@@ -678,7 +678,7 @@ export function Editor({
           </>
         }
       >
-        <ul className="aed-issues">
+        <ul className="aed-issues polvo-scroll">
           {(onRefused ?? []).map((i, n) => (
             <li key={n}>{issueText(i, { names })}</li>
           ))}

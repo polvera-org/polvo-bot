@@ -24,12 +24,15 @@ export function AdvancedSection({
   defaultOpen,
   onChange,
   onLeaveTo,
+  agentId,
 }: {
+  /** The agent being edited; absent while making a new one. */
+  agentId?: string;
   form: EditorForm;
   errors: FormErrors;
   defaultOpen: boolean;
   onChange: (patch: Partial<EditorForm>) => void;
-  /** Go somewhere else (add a workspace or a key) without losing this draft. */
+  /** Go somewhere else (add a folder or a key) without losing this draft. */
   onLeaveTo: (path: string) => void;
 }) {
   const workspaces = useWorkspaces().data ?? [];
@@ -193,12 +196,15 @@ export function AdvancedSection({
             checked={form.directChat}
             onCheckedChange={(on) => onChange({ directChat: on })}
           />
-          <LinkRow
-            to="/team"
-            icon={<Users />}
-            label="Who it can hand work to"
-            description="Set on the team screen, where you see everyone at once."
-          />
+          {/* The team screen opens on this agent. A new one is not there yet, so no row. */}
+          {agentId ? (
+            <LinkRow
+              to={`/team?agent=${agentId}`}
+              icon={<Users />}
+              label="Who it can hand work to"
+              description="Set on the team screen, where you see everyone at once."
+            />
+          ) : null}
         </RowGroup>
       </div>
     </Disclosure>

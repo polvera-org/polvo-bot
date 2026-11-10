@@ -516,7 +516,7 @@ export function EditorForm({ skill }: { skill?: Skill }) {
             ) : null}
           </div>
 
-          <div className="skill-editor__col skill-editor__col--preview">
+          <div className="skill-editor__col skill-editor__col--preview polvo-scroll">
             <Preview name={form.name} description={form.description} body={form.body} />
           </div>
         </div>

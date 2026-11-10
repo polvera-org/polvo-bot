@@ -446,6 +446,7 @@ export function EditorForm({ agent }: { agent?: Agent }) {
         <div id="agent-advanced">
           <AdvancedSection
             key={advancedKey}
+            agentId={agent?.id}
             form={form}
             errors={errors}
             defaultOpen={focus === "advanced" || advancedKey > 0}
