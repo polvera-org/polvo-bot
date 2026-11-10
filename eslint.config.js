@@ -16,6 +16,7 @@ export default tseslint.config(
       "**/build/**",
       "**/*.d.ts",
       "**/coverage/**",
+      "docs/design/**",
       "**/.turbo/**",
       "**/.polvo/**",
       "**/playwright-report/**",
