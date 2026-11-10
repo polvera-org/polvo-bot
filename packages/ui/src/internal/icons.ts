@@ -9,6 +9,7 @@ export { CaretRightIcon } from "@phosphor-icons/react/dist/csr/CaretRight";
 export { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
 export { CheckCircleIcon } from "@phosphor-icons/react/dist/csr/CheckCircle";
 export { CopyIcon } from "@phosphor-icons/react/dist/csr/Copy";
+export { HandPalmIcon } from "@phosphor-icons/react/dist/csr/HandPalm";
 export { InfoIcon } from "@phosphor-icons/react/dist/csr/Info";
 export { LightbulbIcon } from "@phosphor-icons/react/dist/csr/Lightbulb";
 export { SealWarningIcon } from "@phosphor-icons/react/dist/csr/SealWarning";

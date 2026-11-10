@@ -12,6 +12,7 @@
 @import "./components/Textarea/Textarea.css";
 @import "./components/Checkbox/Checkbox.css";
 @import "./components/Badge/Badge.css";
+@import "./components/StatusPill/StatusPill.css";
 @import "./components/Avatar/Avatar.css";
 @import "./components/AgentAvatar/AgentAvatar.css";
 @import "./components/Polvera/Polvera.css";
