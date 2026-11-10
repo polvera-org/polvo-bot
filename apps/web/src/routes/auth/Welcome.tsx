@@ -12,7 +12,7 @@ import {
   Textarea,
   useToast,
 } from "@polvo/ui";
-import { Building2, Cpu, Plus, UserRound } from "lucide-react";
+import { Building2, Cpu, Shuffle, UserRound, UsersRound } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 
@@ -27,12 +27,20 @@ import {
   type SetupStatus,
 } from "../../api";
 import { AuthFrame, Guide } from "./AuthFrame";
-import { ChoiceList } from "./ChoiceList";
+import { CheckList, ChoiceList, FacePicker } from "./ChoiceList";
+import {
+  PERSONALITIES,
+  chosenTeam,
+  initialFaces,
+  leadMessage,
+  listNames,
+  nextName,
+  personalityById,
+  shuffledFaces,
+} from "./lead";
 import { PasswordField } from "./PasswordField";
 import {
   MIN_PASSWORD,
-  NO_TEAMMATE,
-  chosenStarter,
   clearDraft,
   emptyAnswers,
   firstName,
@@ -48,8 +56,10 @@ import {
   type StepId,
 } from "./steps";
 
-/** The guide's octopus before a teammate is picked. */
+/** The guide's octopus before the main agent has a face. */
 const GUIDE_SEED = "polvo-welcome";
+
+const COUNT = ["no", "One", "Two", "Three", "Four", "Five", "Six", "Seven"];
 
 /**
  * Route `/welcome`: the first run on a fresh install. One question per step, from nothing to the
@@ -94,7 +104,12 @@ function WelcomeFlow({ status }: { status: SetupStatus }) {
 
   // Answers start from this tab's draft. The password never left memory, so a reload asks again.
   const [draft] = useState(() => readDraft());
-  const [answers, setAnswers] = useState<Answers>(() => ({ ...emptyAnswers(), ...draft }));
+  const [answers, setAnswers] = useState<Answers>(() => {
+    const a: Answers = { ...emptyAnswers(), ...draft };
+    // The main agent starts with the template's name: the short path is Continue.
+    if (status.lead && a.leadName.trim() === "") a.leadName = status.lead.name;
+    return a;
+  });
   const [furthest, setFurthest] = useState<StepId | null>(draft?.furthest ?? null);
   const steps = useMemo(() => stepsFor(status), [status]);
   const [resumed, setResumed] = useState(
@@ -115,7 +130,9 @@ function WelcomeFlow({ status }: { status: SetupStatus }) {
   const [shownErrors, setShownErrors] = useState<Set<StepId>>(new Set());
   const [codeError, setCodeError] = useState<string | null>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
-  const errors: FieldErrors = shownErrors.has(step) ? problems(step, answers) : {};
+  // The main agent may not share a ready-made agent's name: a hand-off finds teammates by name.
+  const taken = useMemo(() => status.starters.map((s) => s.name), [status.starters]);
+  const errors: FieldErrors = shownErrors.has(step) ? problems(step, answers, { taken }) : {};
 
   const set = <K extends keyof Answers>(key: K, value: Answers[K]) => {
     setAnswers((a) => ({ ...a, [key]: value }));
@@ -129,7 +146,7 @@ function WelcomeFlow({ status }: { status: SetupStatus }) {
 
   /** Continue: show what is missing, or move on (back to where a reload interrupted you). */
   function next() {
-    const missing = problems(step, answers);
+    const missing = problems(step, answers, { taken });
     if (Object.keys(missing).length > 0) {
       setShownErrors((s) => new Set(s).add(step));
       focusFirstInvalid();
@@ -154,7 +171,9 @@ function WelcomeFlow({ status }: { status: SetupStatus }) {
   const bodyRef = useRef<HTMLDivElement>(null);
   const first = useRef(true);
   useEffect(() => {
-    const field = bodyRef.current?.querySelector<HTMLElement>("input:not([type=radio]), textarea");
+    const field = bodyRef.current?.querySelector<HTMLElement>(
+      "input:not([type=radio]):not([type=checkbox]), textarea",
+    );
     const target = field && step !== "ready" ? field : titleRef.current;
     // On the very first paint of the hello step leave focus where the browser put it.
     if (first.current && step === "hello") {
@@ -175,9 +194,23 @@ function WelcomeFlow({ status }: { status: SetupStatus }) {
 
   const complete = useCompleteSetup();
   const recheck = useRecheckHarnesses();
-  const starter = chosenStarter(status.starters, answers.teammate);
+  const lead = status.lead;
+  const leadName = answers.leadName.trim();
+  const leadSeed = answers.leadSeed ?? lead?.avatarSeed ?? GUIDE_SEED;
+  const personality = personalityById(answers.personality);
+  const team = chosenTeam(status.starters, answers.team);
+  const [faces, setFaces] = useState(() =>
+    initialFaces(lead?.avatarSeed ?? GUIDE_SEED, answers.leadSeed),
+  );
+  // Who the app opens on, and who the first message goes to: the main agent, or (on a catalog
+  // without one) the first agent picked.
+  const target = lead
+    ? { name: leadName, seed: leadSeed, firstMessage: leadMessage(lead.firstMessage, leadName) }
+    : team[0]
+      ? { name: team[0].name, seed: team[0].avatarSeed, firstMessage: team[0].firstMessage }
+      : null;
   const canThink = readyHarnesses(status).length > 0;
-  const message = answers.message ?? starter?.firstMessage ?? "";
+  const message = answers.message ?? target?.firstMessage ?? "";
 
   function finish(send: boolean) {
     if (complete.isPending || complete.isSuccess) return;
@@ -189,10 +222,13 @@ function WelcomeFlow({ status }: { status: SetupStatus }) {
           email: answers.email.trim(),
           password: answers.password,
           spaceName: answers.spaceName.trim(),
-          ...(starter ? { firstAgent: starter.id } : {}),
+          ...(lead
+            ? { lead: { name: leadName, avatarSeed: leadSeed, traits: personality.traits } }
+            : {}),
+          ...(status.starters.length > 0 ? { team: team.map((s) => s.id) } : {}),
           ...(status.tokenRequired ? { setupToken: answers.setupCode.trim() } : {}),
         },
-        ...(send && starter && canThink ? { firstMessage: message } : {}),
+        ...(send && target && canThink ? { firstMessage: message } : {}),
       },
       {
         onSuccess: (r) => {
@@ -231,19 +267,20 @@ function WelcomeFlow({ status }: { status: SetupStatus }) {
 
   function submit(e: FormEvent) {
     e.preventDefault();
-    if (step === "ready") finish(Boolean(starter && canThink));
+    if (step === "ready") finish(Boolean(target && canThink));
     else if (step === "check" && !canThink) recheck.mutate();
     else next();
   }
 
   /* ---- what each step shows ---- */
 
-  const guideSeed =
-    (step === "teammate" || step === "ready") && starter ? starter.avatarSeed : GUIDE_SEED;
+  // Once the main agent has a face, it is the one asking: the face you chose greets you at the end.
+  const leadMade = lead !== null && index > steps.indexOf("lead");
+  const guideSeed = leadMade ? leadSeed : step === "ready" && target ? target.seed : GUIDE_SEED;
   const mood = (() => {
-    if (step === "hello" || step === "ready") return "happy" as const;
+    if (step === "hello" || step === "ready" || step === "lead") return "happy" as const;
     if (step === "check") return canThink ? ("happy" as const) : ("surprised" as const);
-    if (step === "space") return "playful" as const;
+    if (step === "space" || step === "team") return "playful" as const;
     return "calm" as const;
   })();
   const avatarState =
@@ -270,35 +307,149 @@ function WelcomeFlow({ status }: { status: SetupStatus }) {
 
   const first_ = firstName(answers.name);
   let title: ReactNode;
-  let lead: ReactNode;
+  let intro: ReactNode;
   let body: ReactNode = null;
   let primary = "Continue";
   let secondary: ReactNode = null;
 
   switch (step) {
-    case "hello":
+    case "hello": {
       title = "Hi. Let's set up polvo.";
-      lead = (
+      const asks: Partial<Record<StepId, string>> = {
+        you: "who you are",
+        lead: "your main agent: the one you talk to",
+        team: lead ? "who's on its team" : "which agents to start with",
+        space: "a name for your first space",
+        check: "a quick look at what this computer can run",
+      };
+      const list = steps.flatMap((s) => asks[s] ?? []);
+      intro = (
         <>
           <p>
             polvo is a chat app for directing a team of AI agents. It runs on this computer, and
             what you set up here stays here.
           </p>
-          <p>Four short questions, about a minute:</p>
+          <p>{COUNT[list.length] ?? list.length} short questions, about a minute:</p>
           <ol className="auth-hello-list">
-            <li>who you are</li>
-            <li>a name for your first space</li>
-            <li>a quick look at what this computer can run</li>
-            <li>your first teammate</li>
+            {list.map((x) => (
+              <li key={x}>{x}</li>
+            ))}
           </ol>
         </>
       );
       primary = "Let's start";
       break;
+    }
+
+    case "lead": {
+      title = "Now, meet your main agent.";
+      intro = (
+        <p>
+          It's the one you talk to. It answers simple things itself and hands the rest to its team.
+          Give it a name, a face and a way of talking. You can change all of it later in Settings.
+        </p>
+      );
+      body = (
+        <>
+          <div className="auth-lead-preview" role="group" aria-label="How it will look">
+            <AgentAvatar seed={leadSeed} size={56} mood="happy" />
+            <div className="auth-lead-preview__who">
+              <span className="auth-lead-preview__name">{leadName || "Your main agent"}</span>
+              <p className="auth-lead-preview__line">{personality.sample}</p>
+            </div>
+          </div>
+          <Input
+            label="Its name"
+            value={answers.leadName}
+            onChange={(e) => set("leadName", e.target.value)}
+            maxLength={80}
+            error={errors.leadName}
+          />
+          <div className="auth-suggestions">
+            <SuggestionChip
+              icon={<Shuffle />}
+              onClick={() => set("leadName", nextName(answers.leadName, taken))}
+            >
+              Suggest another name
+            </SuggestionChip>
+          </div>
+          <div className="auth-section">
+            <div className="auth-section__head">
+              <h2 className="auth-section__title">Its face</h2>
+              <Button
+                size="sm"
+                variant="ghost"
+                leadingIcon={<Shuffle />}
+                onClick={() => setFaces(shuffledFaces(leadSeed))}
+              >
+                Show other faces
+              </Button>
+            </div>
+            <FacePicker
+              label="Its face"
+              seeds={faces}
+              value={leadSeed}
+              onChange={(s) => set("leadSeed", s)}
+            />
+          </div>
+          <div className="auth-section">
+            <h2 className="auth-section__title">How it talks</h2>
+            <ChoiceList
+              label="How it talks"
+              value={personality.id}
+              onChange={(v) => set("personality", v)}
+              choices={PERSONALITIES.map((p) => ({
+                value: p.id,
+                label: p.label,
+                description: p.line,
+              }))}
+            />
+          </div>
+        </>
+      );
+      break;
+    }
+
+    case "team": {
+      title = lead
+        ? `I'm ${leadName}. Who should be on my team?`
+        : "Who do you want to start with?";
+      intro = lead ? (
+        <p>
+          I'll hand work to them and tell you how it went. Pick any, or none: you can add or change
+          teammates later in Settings.
+        </p>
+      ) : (
+        <p>These come ready-made. You can rename them, change what they know, or add more later.</p>
+      );
+      body = (
+        <>
+          <CheckList
+            label={lead ? `${leadName}'s team` : "Your first agents"}
+            values={team.map((s) => s.id)}
+            onChange={(v) => set("team", v)}
+            choices={status.starters.map((s) => ({
+              value: s.id,
+              label: s.name,
+              description: s.job,
+              leading: <AgentAvatar seed={s.avatarSeed} size={44} />,
+            }))}
+          />
+          {team.length === 0 ? (
+            <p className="auth-note auth-note--start" role="status">
+              {lead
+                ? `Nobody picked: ${leadName} works alone until you add someone.`
+                : "Nobody picked: you'll start with an empty team. A new agent needs only a name and a sentence."}
+            </p>
+          ) : null}
+        </>
+      );
+      break;
+    }
 
     case "you":
       title = "First, who are you?";
-      lead = (
+      intro = (
         <p>
           This makes the owner account. It lives on this computer only: there is no polvo account
           online, and nothing is sent anywhere.
@@ -347,7 +498,7 @@ function WelcomeFlow({ status }: { status: SetupStatus }) {
       title = first_
         ? `Nice to meet you, ${first_}. What should we call your first space?`
         : "What should we call your first space?";
-      lead = (
+      intro = (
         <p>
           A space is one team of agents for one company or project, with its own chats. You can add
           more later.
@@ -376,7 +527,7 @@ function WelcomeFlow({ status }: { status: SetupStatus }) {
 
     case "code":
       title = "One more thing: your setup code.";
-      lead = (
+      intro = (
         <p>
           This copy of polvo can be reached from other devices, so it asks for a code that proves
           the install is yours.
@@ -404,7 +555,7 @@ function WelcomeFlow({ status }: { status: SetupStatus }) {
       title = canThink
         ? "This computer is ready for agents."
         : "Your agents need a program to think with.";
-      lead = (
+      intro = (
         <p>
           Agents think with a program on this computer, like Claude Code or Cursor. polvo looks for
           them; it never installs one or signs in for you.
@@ -450,42 +601,9 @@ function WelcomeFlow({ status }: { status: SetupStatus }) {
       break;
     }
 
-    case "teammate":
-      title = "Pick your first teammate.";
-      lead = (
-        <p>These come ready-made. You can rename them, change what they know, or add more later.</p>
-      );
-      body = (
-        <ChoiceList
-          label="Your first teammate"
-          value={starter ? starter.id : NO_TEAMMATE}
-          onChange={(v) => set("teammate", v)}
-          choices={[
-            ...status.starters.map((s) => ({
-              value: s.id,
-              label: s.name,
-              description: s.job,
-              leading: <AgentAvatar seed={s.avatarSeed} size={44} />,
-            })),
-            {
-              value: NO_TEAMMATE,
-              label: "I'll make my own later",
-              description:
-                "Start with an empty team. A new agent needs only a name and a sentence.",
-              leading: (
-                <span className="auth-choice__tile">
-                  <Plus />
-                </span>
-              ),
-            },
-          ]}
-        />
-      );
-      break;
-
     case "ready": {
-      title = starter ? `${starter.name} is ready to meet you.` : "That's everything.";
-      lead = <p>Here's what polvo will set up. Tap anything to change it.</p>;
+      title = target ? `${target.name} is ready to meet you.` : "That's everything.";
+      intro = <p>Here's what polvo will set up. Tap anything to change it.</p>;
       const thinks = readyHarnesses(status).map((h) => h.name);
       body = (
         <>
@@ -496,6 +614,28 @@ function WelcomeFlow({ status }: { status: SetupStatus }) {
               description={`${answers.name.trim()} · ${answers.email.trim()}`}
               onClick={() => go("you")}
             />
+            {lead ? (
+              <NavRow
+                icon={<AgentAvatar seed={leadSeed} size={32} />}
+                label="Main agent"
+                description={`${leadName} · ${personality.label}`}
+                onClick={() => go("lead")}
+              />
+            ) : null}
+            {status.starters.length > 0 ? (
+              <NavRow
+                icon={<UsersRound />}
+                label={lead ? "Its team" : "First agents"}
+                description={
+                  team.length > 0
+                    ? listNames(team.map((s) => s.name))
+                    : lead
+                      ? `Nobody yet: ${leadName} works alone`
+                      : "None yet: you'll make your own"
+                }
+                onClick={() => go("team")}
+              />
+            ) : null}
             <NavRow
               icon={<Building2 />}
               label="First space"
@@ -508,20 +648,10 @@ function WelcomeFlow({ status }: { status: SetupStatus }) {
               description={thinks.length > 0 ? thinks.join(", ") : "Nothing yet: set it up later"}
               onClick={() => go("check")}
             />
-            {status.starters.length > 0 ? (
-              <NavRow
-                icon={starter ? <AgentAvatar seed={starter.avatarSeed} size={32} /> : <Plus />}
-                label="First teammate"
-                description={
-                  starter ? `${starter.name}: ${starter.job}` : "None yet: you'll make your own"
-                }
-                onClick={() => go("teammate")}
-              />
-            ) : null}
           </RowGroup>
-          {starter && canThink ? (
+          {target && canThink ? (
             <Textarea
-              label={`Your first message to ${starter.name}`}
+              label={`Your first message to ${target.name}`}
               hint="Keep it or change it. It goes out when you press the button."
               value={message}
               onChange={(e) => set("message", e.target.value)}
@@ -530,8 +660,8 @@ function WelcomeFlow({ status }: { status: SetupStatus }) {
               maxLength={4000}
             />
           ) : null}
-          {starter && !canThink ? (
-            <Banner tone="info" title={`${starter.name}'s chat will be waiting.`}>
+          {target && !canThink ? (
+            <Banner tone="info" title={`${target.name}'s chat will be waiting.`}>
               They can answer once Claude Code or Cursor is ready on this computer.
             </Banner>
           ) : null}
@@ -542,19 +672,19 @@ function WelcomeFlow({ status }: { status: SetupStatus }) {
                 enterApp();
                 void navigate("/sign-in", { replace: true });
               }}
-              onRetry={() => finish(Boolean(starter && canThink))}
+              onRetry={() => finish(Boolean(target && canThink))}
             />
           ) : null}
         </>
       );
-      if (starter && canThink) {
-        primary = `Say hi to ${starter.name}`;
+      if (target && canThink) {
+        primary = `Say hi to ${target.name}`;
         secondary = (
           <Button variant="secondary" disabled={complete.isPending} onClick={() => finish(false)}>
             Open the chat without sending
           </Button>
         );
-      } else if (starter) primary = `Open ${starter.name}'s chat`;
+      } else if (target) primary = `Open ${target.name}'s chat`;
       else primary = "Open polvo";
       break;
     }
@@ -567,7 +697,7 @@ function WelcomeFlow({ status }: { status: SetupStatus }) {
     <AuthFrame tabTitle={tabTitle} top={progress}>
       <div key={step} className="auth-step">
         <Guide ref={titleRef} seed={guideSeed} title={title} avatar={{ mood, state: avatarState }}>
-          {lead}
+          {intro}
         </Guide>
         <FormStack
           className="auth-form"

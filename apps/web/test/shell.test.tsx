@@ -360,7 +360,7 @@ describe("shell: signing out and first run", () => {
     expect(await screen.findByRole("navigation", { name: "Main" })).toBeInTheDocument();
   });
 
-  it("a fresh install goes to /welcome, and setup lands in an empty app", async () => {
+  it("a fresh install goes to /welcome, and setup lands in the main agent's chat", async () => {
     const user = userEvent.setup();
     const server = startMockServer();
     await server.fetch("/api/__mock/fresh-install", { method: "POST" });
@@ -374,18 +374,19 @@ describe("shell: signing out and first run", () => {
     await user.type(screen.getByLabelText("Email"), "sam@example.com");
     await user.type(screen.getByLabelText("Password"), "correct horse");
     await user.click(screen.getByRole("button", { name: "Continue" }));
+    // The main agent as suggested, and nobody on its team.
+    await user.click(await screen.findByRole("button", { name: "Continue" }));
+    for (const box of await screen.findAllByRole("checkbox")) await user.click(box);
+    await user.click(screen.getByRole("button", { name: "Continue" }));
     await user.type(await screen.findByLabelText("Space name"), "Side project");
     await user.click(screen.getByRole("button", { name: "Continue" }));
     await user.click(await screen.findByRole("button", { name: "Continue" }));
-    await user.click(await screen.findByRole("radio", { name: /I'll make my own later/ }));
-    await user.click(screen.getByRole("button", { name: "Continue" }));
-    await user.click(await screen.findByRole("button", { name: "Open polvo" }));
-    await waitFor(() => expect(path(router)).toBe("/"), { timeout: 3000 });
-    expect(
-      await within(await screen.findByRole("complementary", { name: "Chats" })).findByText(
-        "Nobody here yet",
-      ),
-    ).toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: "Open the chat without sending" }));
+    await waitFor(() => expect(path(router)).toMatch(/^\/chat\//), { timeout: 3000 });
+    // One chat: the main agent's.
+    const chats = await screen.findByRole("complementary", { name: "Chats" });
+    expect(await within(chats).findByText("Otto")).toBeInTheDocument();
+    expect(within(chats).queryByText("Pixel")).toBeNull();
     expect(screen.getByRole("button", { name: /Space: Side project/ })).toBeInTheDocument();
   });
 
