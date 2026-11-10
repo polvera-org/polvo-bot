@@ -129,6 +129,10 @@ export function DeleteDialog({
   }
 
   const formId = `delete-${kind}-form`;
+  // Focus jumps to the phrase, so the dialog's description is what tells a screen reader that
+  // this is permanent: both warning lines, announced on open.
+  const neverId = `delete-${kind}-never`;
+  const plainId = `delete-${kind}-plain`;
   const items = whatGoes(kind, space, spaceCount);
   return (
     <Dialog
@@ -136,6 +140,8 @@ export function DeleteDialog({
       onClose={close}
       title={kind === "space" ? `Delete ${space.name} for good?` : "Delete your account for good?"}
       size="md"
+      tone="danger"
+      describedBy={`${neverId} ${plainId}`}
       className="set-danger"
       initialFocusRef={phraseRef}
       closeOnOverlayClick={false}
@@ -159,13 +165,13 @@ export function DeleteDialog({
     >
       <FormStack id={formId} onSubmit={submit}>
         <div className="set-danger__what">
-          <p className="set-danger__never">
+          <p id={neverId} className="set-danger__never">
             <span className="set-danger__mark">
               <Icon icon={WarningIcon} weight="fill" size={16} />
             </span>
             This deletes everything, now, and it cannot be undone.
           </p>
-          <p className="set-danger__plain">
+          <p id={plainId} className="set-danger__plain">
             {kind === "space"
               ? "All of this space's data is hard deleted from this server the moment you confirm. No copy is kept and nothing can bring it back."
               : "All of your data is hard deleted from this server the moment you confirm. No copy is kept and nothing can bring it back."}
