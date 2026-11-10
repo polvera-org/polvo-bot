@@ -38,4 +38,12 @@ export {
   toolSummary,
   type ClaudeStreamState,
 } from "./stream.js";
-export { claudeSettings, DEFAULT_SANDBOX_DOMAINS, type DevSandbox } from "./settings.js";
+export {
+  claudeSettings,
+  corepackHome,
+  DEFAULT_SANDBOX_DOMAINS,
+  sandboxCacheDirs,
+  sandboxCacheEnv,
+  sandboxCacheRoot,
+  type DevSandbox,
+} from "./settings.js";

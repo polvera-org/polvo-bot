@@ -239,7 +239,7 @@ function kernelEnv(env: Env, config: ApiConfig, buildPath: string[]): Record<str
     PATH: env.PATH,
     POLVO_BUILD_PATH: buildPath.join(path.delimiter),
   };
-  for (const k of ["POLVO_CLAUDE_BIN", "POLVO_CURSOR_BIN", "POLVO_SANDBOX_DOMAINS", "POLVO_SLACK_API_BASE"])
+  for (const k of ["POLVO_CLAUDE_BIN", "POLVO_CURSOR_BIN", "POLVO_SANDBOX_DOMAINS", "POLVO_SLACK_API_BASE", "COREPACK_HOME"])
     if (env[k]?.trim()) out[k] = env[k];
   // Never POLVO_PERMISSION_TOOL=unavailable: the engine always serves `permission`.
   return out;

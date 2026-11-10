@@ -1,7 +1,7 @@
 // The Claude Code harness: `claude -p --output-format stream-json` behind harness contract v2.
 import { randomUUID } from "node:crypto";
 import { accessSync, constants } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 
@@ -18,7 +18,7 @@ import { execCapture, failedHandle, runHarnessProcess } from "@polvo/kernel/harn
 import { buildClaudeArgs } from "./args.js";
 import { authEnv, hasTokenEnv, NOT_SIGNED_IN, type ClaudeAuth } from "./auth.js";
 import { removeRunFiles, writeRunFiles } from "./files.js";
-import { claudeSettings, type DevSandbox } from "./settings.js";
+import { claudeSettings, sandboxCacheDirs, sandboxCacheEnv, type DevSandbox } from "./settings.js";
 import { CLAUDE_MODELS } from "./models.js";
 import { closeOpenTools, createStreamState, mapClaudeMessage } from "./stream.js";
 
@@ -124,6 +124,12 @@ export function createClaudeHarness(o: ClaudeHarnessOptions = {}): Harness {
     const mode = req.conversationId ? "resume" : "start";
     const auth = await authFor(req.env);
     const bin = resolveBin(binName, [req.env.PATH, o.searchPath]);
+    // Development: the space's own package caches, the only writable place besides the checkout.
+    const cacheEnv = o.sandbox ? sandboxCacheEnv(req, o.sandbox) : {};
+    if (o.sandbox)
+      await Promise.all(
+        Object.values(sandboxCacheDirs(req)).map((d) => mkdir(d, { recursive: true, mode: 0o700 })),
+      );
     const files = await writeRunFiles(req, {
       withSkills: !summary,
       withMcp: !summary,
@@ -143,7 +149,7 @@ export function createClaudeHarness(o: ClaudeHarnessOptions = {}): Harness {
     return {
       argv: [bin, ...args],
       stdin: promptWithAttachments(req),
-      env: withPath({ ...CLAUDE_ADAPTER_ENV, ...req.env, ...authEnv(auth) }),
+      env: withPath({ ...CLAUDE_ADAPTER_ENV, ...req.env, ...cacheEnv, ...authEnv(auth) }),
       cleanup: () => removeRunFiles(files),
     };
   }
