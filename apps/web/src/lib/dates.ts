@@ -1,0 +1,26 @@
+const DAY = 24 * 60 * 60 * 1000;
+
+export function formatDate(d: Date | string, opts: Intl.DateTimeFormatOptions): string {
+  return new Intl.DateTimeFormat(undefined, opts).format(typeof d === "string" ? new Date(d) : d);
+}
+
+/** "Today", "Yesterday", a weekday within the week, else "Oct 25" (year only when it differs). */
+export function relativeDay(iso: string, now: Date = new Date()): string {
+  const d = new Date(iso);
+  const midnight = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const days = Math.round((midnight(now) - midnight(d)) / DAY);
+  if (days === 0) return "Today";
+  if (days === 1) return "Yesterday";
+  if (days > 1 && days < 7) return formatDate(d, { weekday: "long" });
+  return formatDate(d, {
+    month: "short",
+    day: "numeric",
+    ...(d.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}),
+  });
+}
+
+/** "Oct 25, 14:05": for run times, deploys, last-used stamps. */
+export function formatStamp(iso: string | null | undefined): string {
+  if (!iso) return "never";
+  return formatDate(iso, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+}

@@ -1,0 +1,37 @@
+/**
+ * The transport switch. `request()` (client.ts) and `subscribeRun()` (sse.ts) reach the network
+ * only through these two functions, so flipping `VITE_MOCK` swaps the whole backend for the
+ * in-browser mock server in `src/mock` without any view knowing.
+ *
+ * The flag is read inline (`import.meta.env.VITE_MOCK === "1"`) on purpose: the build replaces it
+ * with a constant, Rollup folds the branch, and the dynamic `import("../mock")` disappears with
+ * it. With the flag off, no mock code ships.
+ */
+
+/** Minimal EventSource surface the SSE helper uses; the real one and the mock both satisfy it. */
+export interface RunEventSource {
+  addEventListener(type: string, listener: (ev: MessageEvent<unknown>) => void): void;
+  close(): void;
+  onerror: ((ev: Event) => void) | null;
+}
+
+/** True when requests go to the in-browser mock server. */
+export function isMockTransport(): boolean {
+  return import.meta.env.VITE_MOCK === "1";
+}
+
+export async function transportFetch(url: string, init: RequestInit): Promise<Response> {
+  if (import.meta.env.VITE_MOCK === "1") {
+    const { mockFetch } = await import("../mock");
+    return mockFetch(url, init);
+  }
+  return fetch(url, init);
+}
+
+export async function openEventSource(url: string): Promise<RunEventSource> {
+  if (import.meta.env.VITE_MOCK === "1") {
+    const { openMockEventSource } = await import("../mock");
+    return openMockEventSource(url);
+  }
+  return new EventSource(url, { withCredentials: true });
+}
