@@ -58,7 +58,7 @@ steps:
     agent: nebula
     title: "QA and security review of the four fixes (Opus)"
     depends_on: [md-everywhere, web-tools, memory-sandbox, lead-onboarding]
-    status: doing
+    status: done
 
   - id: live-check
     phase: verify
