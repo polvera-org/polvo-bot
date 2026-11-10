@@ -1,0 +1,86 @@
+import type { CredentialRow, WorkspaceRow } from "../types";
+import { fid } from "../ids";
+import { ago, K, SPACE, WORKSPACE } from "./ids";
+
+export const workspaces = (): WorkspaceRow[] => [
+  {
+    id: WORKSPACE.caciSite,
+    spaceId: SPACE.caci,
+    name: "shop-site",
+    source: { kind: "clone", url: "https://git.example.com/caci/shop-site.git" },
+    defaultBranch: "main",
+    status: "ready",
+    createdAt: ago(40),
+    updatedAt: ago(2),
+  },
+  {
+    id: WORKSPACE.polBook,
+    spaceId: SPACE.polvera,
+    name: "book",
+    source: { kind: "path", path: "~/work/polvera-book" },
+    defaultBranch: "main",
+    status: "ready",
+    createdAt: ago(30),
+    updatedAt: ago(1),
+  },
+  {
+    id: WORKSPACE.museApp,
+    spaceId: SPACE.muse,
+    name: "muse-app",
+    source: { kind: "path", path: "~/work/muse-app" },
+    defaultBranch: "main",
+    status: "ready",
+    createdAt: ago(20),
+    updatedAt: ago(1),
+  },
+  {
+    id: WORKSPACE.museDocs,
+    spaceId: SPACE.muse,
+    name: "muse-docs",
+    source: { kind: "clone", url: "https://git.example.com/muse/docs.git" },
+    defaultBranch: "main",
+    status: "cloning",
+    createdAt: ago(0, 1),
+    updatedAt: ago(0, 1),
+  },
+];
+
+/**
+ * Credential metadata only. No secret values, real or fake, exist anywhere in the mock: the
+ * create handler drops `secret` on arrival.
+ */
+export const credentials = (): CredentialRow[] => [
+  {
+    id: fid(K.credential, 101),
+    spaceId: SPACE.caci,
+    name: "Slack (shop team)",
+    type: "bearer",
+    allowedHosts: ["slack.com"],
+    pluginId: "slack",
+    lastUsedAt: ago(0, 3),
+    createdAt: ago(30),
+    updatedAt: ago(30),
+  },
+  {
+    id: fid(K.credential, 201),
+    spaceId: SPACE.polvera,
+    name: "News search API",
+    type: "api_key",
+    allowedHosts: ["api.search.example.com"],
+    pluginId: "research",
+    lastUsedAt: ago(0, 6),
+    createdAt: ago(14),
+    updatedAt: ago(14),
+  },
+  {
+    id: fid(K.credential, 301),
+    spaceId: SPACE.muse,
+    name: "Package registry",
+    type: "bearer",
+    allowedHosts: ["registry.example.com"],
+    pluginId: null,
+    lastUsedAt: null,
+    createdAt: ago(10),
+    updatedAt: ago(10),
+  },
+];

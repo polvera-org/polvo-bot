@@ -1,0 +1,83 @@
+import type {
+  AgentDto,
+  AutomationDto,
+  AutomationRunDto,
+  CredentialDto,
+  DelegationEdgeDto,
+  MessageDto,
+  PageDetailDto,
+  PluginState,
+  RunDto,
+  RunEvent,
+  SessionDiff,
+  SessionDto,
+  SkillDto,
+  SpaceDto,
+  WorkspaceDto,
+} from "@polvo/shared";
+
+import type { Step } from "./player";
+
+/** A row that belongs to one space. Handlers strip `spaceId` before answering. */
+export type Scoped<T> = T & { spaceId: string };
+
+export type SpaceRow = SpaceDto;
+export type AgentRow = Scoped<AgentDto>;
+export type SkillRow = Scoped<SkillDto>;
+export type WorkspaceRow = Scoped<WorkspaceDto>;
+/** Metadata only. The mock never receives, keeps or returns a secret value. */
+export type CredentialRow = Scoped<CredentialDto>;
+export type EdgeRow = Scoped<DelegationEdgeDto>;
+export type AutomationRow = Scoped<AutomationDto>;
+export type AutomationRunRow = Scoped<AutomationRunDto>;
+export type PageRow = Scoped<PageDetailDto>;
+export type SessionRow = Scoped<SessionDto>;
+export type MessageRow = Scoped<MessageDto>;
+export type RunRow = Scoped<RunDto>;
+/** `id` is `<runId>:<seq>`. */
+export type EventRow = { id: string; spaceId: string; event: RunEvent };
+/** `id` is the session id. */
+export type DiffRow = Scoped<SessionDiff> & { id: string };
+/** `id` is `<spaceId>:<pluginId>`. */
+export type PluginStateRow = Scoped<PluginState> & { id: string };
+/** `id` is `<spaceId>:<entryId>`. */
+export type MarketInstallRow = {
+  id: string;
+  spaceId: string;
+  entryId: string;
+  installedId: string;
+};
+/** What is left to play of a scripted run; survives a reload so the run resumes. */
+export type PlaybackRow = {
+  id: string;
+  spaceId: string;
+  steps: Step[];
+  awaiting: { approvalId: string; branch: { approve: Step[]; deny: Step[] } } | null;
+};
+
+/** Table names, one place so domains and fixtures agree. */
+export const T = {
+  spaces: "spaces",
+  agents: "agents",
+  skills: "skills",
+  workspaces: "workspaces",
+  credentials: "credentials",
+  edges: "edges",
+  automations: "automations",
+  automationRuns: "automationRuns",
+  pages: "pages",
+  sessions: "sessions",
+  messages: "messages",
+  runs: "runs",
+  events: "events",
+  diffs: "diffs",
+  pluginStates: "pluginStates",
+  marketInstalls: "marketInstalls",
+  playback: "playback",
+} as const;
+
+/** Drop the store-only `spaceId` before a row goes on the wire. */
+export function strip<R extends { spaceId: string }>(row: R): Omit<R, "spaceId"> {
+  const { spaceId: _drop, ...rest } = row;
+  return rest;
+}
