@@ -13,9 +13,26 @@ second, quieter one; the on/off switch sits in the strip at the top.
   when Slack is on), with the schedule builder inline, then "…do this": _Ask_ (agent picker with avatars),
   _To_ (what to ask), and _Send me the answer_ (on). _Make it_ turns that into three steps. Below it:
   "Or start from a ready-made one" (added switched off, then opened here).
-- **Edit:** the flow. A strip with the name, On, Undo/Redo, Flow/List and Settings; the steps as cards
-  (agent face, clock, hand…) with a one-line summary; the footer saying what is left, then Run it now and
-  Save.
+- **Edit:** the flow. A strip with the name, On, Undo/Redo, Flow/List and Settings; the steps printed on
+  the page (the agent itself, a clock, a hand…) with a one-line summary; the footer saying what is left,
+  then Run it now and Save.
+
+## The look: direction A
+
+The flow is drawn the way the landing's team picture is (`packages/ui/DESIGN-A.md`, "No nested cards").
+
+- **A step has no box.** It is a node (the agent, 44 px, or an icon in a ring; `StepGlyph` in
+  `../parts.tsx`, shared with the run screens), its name and one line. The selected step is a sky tint
+  behind it; hover is an overlay on top, so selected and hovered still reads as selected.
+- **Lines are thin and sky**, and run node to node: a step's own line goes from under its node to its
+  bottom edge, and the connection takes over from there (`RAIL_X` in `Flow.tsx` is the node's middle,
+  `--aed-rail-x` in the CSS). Connections are soft curves. "If yes" and "otherwise" leave from under the
+  step a hair apart and fan out. The list is the same line, straight down, with "Add a step" on it.
+- **The canvas has no frame and no dots**: two hairlines mark where the part you can move ends.
+- **Running** is told by the nodes: an agent wears working, needs you, done or failed; any other step fills
+  its ring (sky, lime, ink, flame). The line into the working step thickens.
+- **The yes and the no are a consent card** (`Card variant="consent"`), beside the line and clear of the
+  step's character, on the step and in its panel. Save is the one ink button; Make it is sky.
 
 ## How it grows
 
@@ -26,21 +43,22 @@ schedule, long text); **Advanced** holds the workspace, where the conversation g
 with, the model, how long to wait for an OK, and another conversation to post in: a newcomer can ignore
 all of them. Text fields hold earlier results as readable chips (`⟨Scout's answer⟩`) via _Insert_; they
 are stored as real references. A step that reaches outside polvo says _Asks you first_; any other step
-offers _Wait for my OK before this_. Dragging a card onto a connection moves it there, but nothing needs
+offers _Wait for my OK before this_. Dragging a step onto a connection moves it there, but nothing needs
 dragging: the list's "…" menu moves steps up and down.
 
 ## States
 
 - **Loading:** skeleton rows under the screen title. **Error:** a banner with _Try again_.
 - **First use / empty:** the sentence. No agents yet: a banner that links to _New agent_.
-- **Problems:** checked live (the server's own check). Each sits on its step (a count on the card, the
+- **Problems:** checked live (the server's own check). Each sits on its step (a count under its name, the
   sentence on the field) or its connection; the footer says "2 things to fix" and lists them. Saving
   with problems works while it is off ("You can save now. It switches on once these are fixed.");
   switching on is refused with a dialog that lists them and _Show me_. While on, saving with problems is
   refused (the real rule) and the dialog offers _Switch off and save_.
-- **Running:** cards light up (working, waiting, done, didn't work), the connection into the working step
-  moves, a waiting OK shows _Yes, go on_ / _No, stop_ on the card, the run bar says where it is, and a
-  step's result is one tap away in its panel. _See the whole run_ opens the run page.
+- **Running:** steps show their state (working, waiting, done, didn't work) on their node and in words,
+  the connection into the working step thickens, a waiting OK shows _Yes, go on_ / _No, stop_ in a consent
+  card under the step, the run bar says where it is, and a step's result is one tap away in its panel.
+  _See the whole run_ opens the run page.
 - **Unsaved:** Undo/Redo (Ctrl/Cmd+Z, Shift+Z), a draft on this device with "Picked up where you left
   off", and a guard when leaving.
 - **A lot of content:** the flow fits itself to view and zooms; the list scrolls. At the catalog's step

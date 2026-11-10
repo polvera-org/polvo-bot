@@ -373,7 +373,11 @@ export function AutomationDetail() {
                   />
                 )}
               </FormField>
-              <NavRow icon={<Icon icon={CalendarDotsIcon} />} label="Next run" value={nextWords(auto)} />
+              <NavRow
+                icon={<Icon icon={CalendarDotsIcon} />}
+                label="Next run"
+                value={nextWords(auto)}
+              />
               {thread ? (
                 <LinkRow
                   to={`/chat/${thread.id}`}

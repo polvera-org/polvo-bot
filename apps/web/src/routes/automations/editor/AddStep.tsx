@@ -1,5 +1,14 @@
 // "Add a step": what can come next, in the owner's words, with the step that asks first marked.
-import { AgentAvatar, Badge, Banner, Icon, NavRow, RowGroup, Sheet, type IconGlyph } from "@polvo/ui";
+import {
+  AgentAvatar,
+  Badge,
+  Banner,
+  Icon,
+  NavRow,
+  RowGroup,
+  Sheet,
+  type IconGlyph,
+} from "@polvo/ui";
 import type { ReactNode } from "react";
 
 import { LinkRow } from "../../../components/LinkRow";
