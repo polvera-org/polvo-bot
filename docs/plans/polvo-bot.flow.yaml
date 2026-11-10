@@ -335,7 +335,7 @@ steps:
     title: "Slack plugin: channel, trigger and send nodes, socket-mode hub (opus)"
     depends_on: [kernel]
     artifacts: [packages/plugin-slack]
-    status: todo
+    status: doing
 
   - id: plugin-research
     phase: implement
