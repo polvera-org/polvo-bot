@@ -255,17 +255,17 @@ export function automationRoutes(app: ZApp, ctx: RouteContext): void {
   /** Takes the plugin's version. An edited copy needs `force` (409 `edited` otherwise). On stays on only if it can run. */
   app.post(
     "/api/automations/:id/update",
-    { schema: { params: idParam, body: applyUpdateInput, response: { 200: automationSchema } } },
+    { schema: { params: idParam, body: applyUpdateInput.nullish(), response: { 200: automationSchema } } },
     async (req) => {
       const space = spaceOf(req);
-      const v = await automations.updateFromSource(space, req.params.id, { force: req.body.force === true });
+      const v = await automations.updateFromSource(space, req.params.id, { force: req.body?.force === true });
       return dtoOf(space, v);
     },
   );
 
   app.post(
     "/api/automations/:id/run",
-    { schema: { params: idParam, body: runNowInput.optional(), response: { 201: automationRunSchema } } },
+    { schema: { params: idParam, body: runNowInput.nullish(), response: { 201: automationRunSchema } } },
     async (req, reply) => {
       const space = spaceOf(req);
       const note = req.body?.note?.trim();
