@@ -1,0 +1,2 @@
+2.1.322 (Claude Code)
+{"loggedIn":false,"authMethod":"none","apiProvider":"firstParty"}
