@@ -1,8 +1,14 @@
-// The flow as a list, top to bottom: always on a phone, and on wider screens for anyone who
-// prefers it. Everything is a tap or a key: add between steps, open, move up or down, remove.
+// The flow as a list, top to bottom, on one thin line: always on a phone, and on wider screens
+// for anyone who prefers it. Everything is a tap or a key: add between steps, open, move up or
+// down, remove.
+import { ArrowDownIcon } from "@phosphor-icons/react/dist/csr/ArrowDown";
+import { ArrowUpIcon } from "@phosphor-icons/react/dist/csr/ArrowUp";
+import { DotsThreeIcon } from "@phosphor-icons/react/dist/csr/DotsThree";
+import { PencilSimpleIcon } from "@phosphor-icons/react/dist/csr/PencilSimple";
+import { PlusIcon } from "@phosphor-icons/react/dist/csr/Plus";
+import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
 import type { AutomationNode } from "@polvo/shared";
-import { Button, IconButton, Menu, MenuItem, MenuSeparator } from "@polvo/ui";
-import { ArrowDown, ArrowUp, MoreHorizontal, Pencil, Plus, Trash2 } from "lucide-react";
+import { Button, Icon, IconButton, Menu, MenuItem, MenuSeparator } from "@polvo/ui";
 
 import { useEditor } from "./context";
 import { OUT, canMove, nodeById, portOf, structure, type Block, type Slot } from "./model/graph";
@@ -132,7 +138,7 @@ function AddHere({ slot, after, small }: { slot: Slot; after: string; small?: bo
       <Button
         variant="ghost"
         size="sm"
-        leadingIcon={<Plus />}
+        leadingIcon={<Icon icon={PlusIcon} />}
         aria-label={`Add a step after ${after}`}
         onClick={() => api.openAdd(slot)}
       >
@@ -155,26 +161,39 @@ function StepRow({ node }: { node: AutomationNode }) {
           aria-label={`${node.label}: actions`}
           placement="bottom-end"
           trigger={(p) => (
-            <IconButton {...p} icon={<MoreHorizontal />} aria-label={`More for ${node.label}`} />
+            <IconButton
+              {...p}
+              variant="ghost"
+              icon={<Icon icon={DotsThreeIcon} />}
+              aria-label={`More for ${node.label}`}
+            />
           )}
         >
-          <MenuItem icon={<Pencil />} onSelect={() => api.select(node.id)}>
+          <MenuItem icon={<Icon icon={PencilSimpleIcon} />} onSelect={() => api.select(node.id)}>
             Edit settings
           </MenuItem>
           {!trigger ? (
             <>
-              <MenuItem icon={<ArrowUp />} disabled={!up} onSelect={() => api.move(node.id, "up")}>
+              <MenuItem
+                icon={<Icon icon={ArrowUpIcon} />}
+                disabled={!up}
+                onSelect={() => api.move(node.id, "up")}
+              >
                 Move up
               </MenuItem>
               <MenuItem
-                icon={<ArrowDown />}
+                icon={<Icon icon={ArrowDownIcon} />}
                 disabled={!down}
                 onSelect={() => api.move(node.id, "down")}
               >
                 Move down
               </MenuItem>
               <MenuSeparator />
-              <MenuItem icon={<Trash2 />} danger onSelect={() => api.remove(node.id)}>
+              <MenuItem
+                icon={<Icon icon={TrashIcon} />}
+                danger
+                onSelect={() => api.remove(node.id)}
+              >
                 Remove
               </MenuItem>
             </>

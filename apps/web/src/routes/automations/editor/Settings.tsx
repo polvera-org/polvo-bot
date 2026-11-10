@@ -1,8 +1,8 @@
 // The quiet part: what it is for, how much it may spend a day, what happens to a missed time,
 // and, for a ready-made one, what you changed from the original.
+import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
 import type { AutomationNode, AutomationUpdatePreview } from "@polvo/shared";
-import { Badge, Button, Input, NavRow, RowGroup, Sheet, Textarea } from "@polvo/ui";
-import { Trash2 } from "lucide-react";
+import { Badge, Button, Icon, Input, NavRow, RowGroup, Sheet, Textarea } from "@polvo/ui";
 
 import type { Automation } from "../../../api";
 import type { Graph } from "./model/graph";
@@ -205,7 +205,7 @@ export function SettingsSheet({
           <RowGroup title="Remove" headingLevel={3}>
             <NavRow
               tone="danger"
-              icon={<Trash2 />}
+              icon={<Icon icon={TrashIcon} />}
               label={`Delete ${automation.name}`}
               description="Its past runs go with it."
               onClick={onDelete}

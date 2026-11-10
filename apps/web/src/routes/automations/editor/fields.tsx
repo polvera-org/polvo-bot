@@ -1,9 +1,11 @@
 // The pieces a step's settings are made of: text that can hold earlier results (as readable
 // chips), the schedule builder, and pickers for agents, workspaces and tools.
+import { PlusIcon } from "@phosphor-icons/react/dist/csr/Plus";
 import {
   AgentAvatar,
   Badge,
   Button,
+  Icon,
   Input,
   Popover,
   SegmentedControl,
@@ -11,7 +13,6 @@ import {
   Textarea,
   type SelectOption,
 } from "@polvo/ui";
-import { Plus } from "lucide-react";
 import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import type { Agent } from "../../../api";
@@ -186,7 +187,7 @@ function InsertMenu({
           {...props}
           variant="ghost"
           size="sm"
-          leadingIcon={<Plus />}
+          leadingIcon={<Icon icon={PlusIcon} />}
           aria-label={`Insert a result into ${label}`}
         >
           Insert

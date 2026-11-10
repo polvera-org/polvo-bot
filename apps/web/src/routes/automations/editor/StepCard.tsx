@@ -1,37 +1,14 @@
-// One step as the owner sees it: who or what does it (an agent's face, a clock, a hand), its name
-// and one line about what it is set to do. The same card sits on the flow and in the phone list.
+// One step as the owner sees it, printed on the page: who or what does it (the agent itself, or
+// an icon in a ring), its name and one line about what it is set to do. No box round it: the
+// flow's line runs from node to node. The same piece sits on the flow and in the phone list.
+import { HandPalmIcon } from "@phosphor-icons/react/dist/csr/HandPalm";
 import type { AutomationNode, NodeRunDto } from "@polvo/shared";
-import { AgentAvatar, Badge, Button, Card } from "@polvo/ui";
-import {
-  CircleHelp,
-  Clock,
-  Globe,
-  Hand,
-  Hash,
-  MessageSquare,
-  Play,
-  Search,
-  Split,
-  Wrench,
-} from "lucide-react";
+import { Badge, Button, Card, Icon } from "@polvo/ui";
 import type { ReactNode } from "react";
 
-import { agentSeed } from "../../../lib/agents";
+import { StepGlyph, glyphStateOf } from "../parts";
 import { useEditor } from "./context";
-import { asksFirst, stepLook, type StepLook } from "./model/words";
-
-const ICONS: Record<Exclude<StepLook, "agent">, ReactNode> = {
-  clock: <Clock />,
-  "hand-start": <Play />,
-  ok: <Hand />,
-  message: <MessageSquare />,
-  branch: <Split />,
-  tool: <Wrench />,
-  publish: <Globe />,
-  slack: <Hash />,
-  research: <Search />,
-  unknown: <CircleHelp />,
-};
+import { asksFirst, stepLook } from "./model/words";
 
 export function runWords(r: NodeRunDto): string {
   if (r.status === "waiting")
@@ -52,46 +29,22 @@ export function runWords(r: NodeRunDto): string {
 const asksYou = (r: NodeRunDto | undefined) =>
   r?.status === "waiting" && r.waitingFor === "approval";
 
+/** The step's node. During a run an agent wears its state; any other step fills its ring. */
 export function StepIcon({ node }: { node: AutomationNode }) {
   const api = useEditor();
   const look = stepLook(node, api.catalog);
-  if (look === "agent") {
-    const agent = api.agents.find((a) => a.id === node.config.agentId);
-    const r = api.stepRun(node.id);
-    const state = asksYou(r)
-      ? "waiting"
-      : r?.status === "running" || r?.status === "waiting"
-        ? "working"
-        : r?.status === "failed" && r.reason !== "denied" && r.reason !== "stopped"
-          ? "error"
-          : "idle";
-    return (
-      <span className="aed-icon aed-icon--agent" aria-hidden>
-        <AgentAvatar
-          seed={agentSeed(agent ?? { name: "agent", avatarSeed: null })}
-          size="md"
-          state={state}
-        />
-      </span>
-    );
-  }
+  const r = api.stepRun(node.id);
   return (
-    <span className="aed-icon" data-look={look} aria-hidden>
-      {ICONS[look]}
-    </span>
+    <StepGlyph
+      look={look}
+      agent={look === "agent" ? api.agents.find((a) => a.id === node.config.agentId) : undefined}
+      state={r ? glyphStateOf(r) : "idle"}
+    />
   );
 }
 
-/** The card's body. `actions` sit at its end (the list's "…" menu). */
-export function StepCard({
-  node,
-  actions,
-  compact,
-}: {
-  node: AutomationNode;
-  actions?: ReactNode;
-  compact?: boolean;
-}) {
+/** The step. `actions` sit at its end (the list's "…" menu). */
+export function StepCard({ node, actions }: { node: AutomationNode; actions?: ReactNode }) {
   const api = useEditor();
   const issues = api.issuesOf(node.id);
   const errors = issues.filter((i) => i.severity === "error").length;
@@ -102,33 +55,32 @@ export function StepCard({
   const summary = api.summaryOf(node);
 
   return (
-    <Card
-      interactive
-      className="aed-card"
+    <div
+      className="aed-step"
       data-trigger={trigger || undefined}
       data-selected={api.selected === node.id || undefined}
       data-problem={errors > 0 ? "error" : warnings > 0 ? "warning" : undefined}
       data-run={
         r ? (asksYou(r) ? "waiting" : r.status === "waiting" ? "running" : r.status) : undefined
       }
-      data-compact={compact || undefined}
+      data-actions={actions ? true : undefined}
     >
-      {/* The card's whole face opens its settings (a plain button: the Card draws it). */}
+      {/* The whole step opens its settings. */}
       <button
         type="button"
-        className="aed-card__main"
+        className="aed-step__main"
         onClick={() => api.select(node.id)}
         aria-label={`${trigger ? "Starts: " : ""}${node.label}. ${summary}${errors ? `. ${errors === 1 ? "1 thing" : `${errors} things`} to fix` : ""}${r ? `. ${runWords(r)}` : ""}`}
       >
         <StepIcon node={node} />
-        <span className="aed-card__text">
-          <span className="aed-card__kicker">{trigger ? "When" : null}</span>
-          <span className="aed-card__title">{node.label}</span>
-          <span className="aed-card__summary">{summary}</span>
-          <span className="aed-card__tags">
+        <span className="aed-step__text">
+          <span className="aed-step__kicker">{trigger ? "When" : null}</span>
+          <span className="aed-step__title">{node.label}</span>
+          <span className="aed-step__summary">{summary}</span>
+          <span className="aed-step__tags">
             {outward ? (
               <Badge variant="warning">
-                <Hand size={12} aria-hidden /> Asks you first
+                <Icon icon={HandPalmIcon} size={12} /> Asks you first
               </Badge>
             ) : null}
             {errors > 0 ? (
@@ -142,11 +94,18 @@ export function StepCard({
             {r ? (
               <Badge
                 variant={
-                  r.status === "failed"
-                    ? "danger"
-                    : r.status === "succeeded"
-                      ? "success"
-                      : "neutral"
+                  asksYou(r)
+                    ? "warning"
+                    : r.status === "failed"
+                      ? // a no, or a stop, is the owner's choice: nothing broke
+                        r.reason === "denied" || r.reason === "stopped"
+                        ? "neutral"
+                        : "danger"
+                      : r.status === "succeeded"
+                        ? "success"
+                        : r.status === "running" || r.status === "waiting"
+                          ? "accent"
+                          : "neutral"
                 }
               >
                 {runWords(r)}
@@ -156,16 +115,17 @@ export function StepCard({
         </span>
       </button>
       {asksYou(r) ? (
-        <div className="aed-card__decide">
+        /* The yes and the no, in the one consent card of the screen. No character inside it. */
+        <Card variant="consent" className="aed-step__decide">
           <Button size="sm" variant="primary" onClick={() => api.decide(node.id, "approve")}>
             Yes, go on
           </Button>
           <Button size="sm" variant="secondary" onClick={() => api.decide(node.id, "deny")}>
             No, stop
           </Button>
-        </div>
+        </Card>
       ) : null}
-      {actions ? <div className="aed-card__actions">{actions}</div> : null}
-    </Card>
+      {actions ? <div className="aed-step__actions">{actions}</div> : null}
+    </div>
   );
 }

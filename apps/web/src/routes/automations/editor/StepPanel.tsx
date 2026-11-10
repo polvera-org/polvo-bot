@@ -1,9 +1,10 @@
 // A step's settings, beside the flow on a wide screen and full screen on a phone. The form is
 // drawn from the step type's `configSchema` and its field hints; rare settings sit under
 // "Advanced", and each problem shows on the field it is about.
+import { HandPalmIcon } from "@phosphor-icons/react/dist/csr/HandPalm";
+import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
 import type { AutomationNode, GraphIssue, JsonSchema } from "@polvo/shared";
-import { Badge, Banner, Button, Input, Select, SidePanel, Switch } from "@polvo/ui";
-import { Hand, Trash2 } from "lucide-react";
+import { Badge, Banner, Button, Card, Icon, Input, Select, SidePanel, Switch } from "@polvo/ui";
 import type { ReactNode } from "react";
 
 import { Disclosure } from "../../../components/Disclosure";
@@ -118,22 +119,21 @@ export function StepPanel({ id, onClose }: { id: string | null; onClose: () => v
             <Button
               variant="ghost"
               tone="subtle"
-              leadingIcon={<Trash2 />}
+              leadingIcon={<Icon icon={TrashIcon} />}
               onClick={() => api.remove(node.id)}
             >
               Remove step
             </Button>
           ) : null}
-          <Button variant="primary" onClick={onClose}>
-            Done
-          </Button>
+          {/* Save, in the footer, is the screen's one ink button; this only closes the panel. */}
+          <Button onClick={onClose}>Done</Button>
         </div>
       }
     >
       <div className="aed-panel__body">
         {r ? <RunResult nodeId={node.id} /> : null}
         {outward ? (
-          <Banner tone="info" icon={<Hand />} title="Asks you first">
+          <Banner tone="info" icon={<Icon icon={HandPalmIcon} />} title="Asks you first">
             This step reaches outside polvo, so each run waits for your yes before it does it.
           </Banner>
         ) : null}
@@ -156,7 +156,7 @@ function OkBefore({ node }: { node: AutomationNode }) {
   return (
     <Button
       variant="secondary"
-      leadingIcon={<Hand />}
+      leadingIcon={<Icon icon={HandPalmIcon} />}
       disabled={api.full}
       onClick={() => api.okBefore(node.id)}
     >
@@ -169,12 +169,19 @@ function RunResult({ nodeId }: { nodeId: string }) {
   const api = useEditor();
   const r = api.stepRun(nodeId)!;
   const words = runWords(r);
+  const asking = r.status === "waiting" && r.waitingFor === "approval";
   return (
     <section className="aed-result" aria-label="This run">
       <p>
         <Badge
           variant={
-            r.status === "failed" ? "danger" : r.status === "succeeded" ? "success" : "neutral"
+            asking
+              ? "warning"
+              : r.status === "failed"
+                ? "danger"
+                : r.status === "succeeded"
+                  ? "success"
+                  : "neutral"
           }
         >
           {words}
@@ -187,15 +194,16 @@ function RunResult({ nodeId }: { nodeId: string }) {
           <pre className="aed-result__out polvo-scroll">{JSON.stringify(r.output, null, 2)}</pre>
         </Disclosure>
       ) : null}
-      {r.status === "waiting" && r.waitingFor === "approval" ? (
-        <div className="aed-row">
+      {asking ? (
+        /* The yes and the no: a plain consent card, no character on it. */
+        <Card variant="consent" className="aed-decide">
           <Button variant="primary" onClick={() => api.decide(nodeId, "approve")}>
             Yes, go on
           </Button>
           <Button variant="secondary" onClick={() => api.decide(nodeId, "deny")}>
             No, stop here
           </Button>
-        </div>
+        </Card>
       ) : null}
     </section>
   );

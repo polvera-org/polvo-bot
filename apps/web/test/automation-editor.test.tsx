@@ -305,7 +305,7 @@ describe("automation editor: the flow on a wide screen", () => {
     // jsdom cannot do. Until then the cards are in the page but hidden, so they are read by
     // attribute here.
     const labels = () =>
-      [...document.querySelectorAll(".aed-card__main")].map(
+      [...document.querySelectorAll(".aed-step__main")].map(
         (b) => b.getAttribute("aria-label")!.split(".")[0],
       );
     await waitFor(() => expect(labels()).toHaveLength(4));

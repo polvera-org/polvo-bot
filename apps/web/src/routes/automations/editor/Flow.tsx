@@ -1,9 +1,13 @@
-// The flow you can see: laid out by itself, top to bottom, with "add a step" on every connection
-// and at every end. Dragging a step onto a connection moves it there, but nothing needs dragging.
+// The flow you can see, drawn the way the team picture is: steps printed on the page (an agent is
+// its own character), thin sky lines from node to node, no boxes. It lays itself out, top to
+// bottom, with "add a step" on every connection and at every end. Dragging a step onto a
+// connection moves it there, but nothing needs dragging.
+import { CornersOutIcon } from "@phosphor-icons/react/dist/csr/CornersOut";
+import { MinusIcon } from "@phosphor-icons/react/dist/csr/Minus";
+import { PlusIcon } from "@phosphor-icons/react/dist/csr/Plus";
 import type { AutomationNode } from "@polvo/shared";
-import { Button, IconButton } from "@polvo/ui";
+import { Button, Icon, IconButton } from "@polvo/ui";
 import {
-  Background,
   BaseEdge,
   EdgeLabelRenderer,
   Handle,
@@ -11,7 +15,7 @@ import {
   ReactFlow,
   ReactFlowProvider,
   applyNodeChanges,
-  getSmoothStepPath,
+  getBezierPath,
   useReactFlow,
   type Edge,
   type EdgeProps,
@@ -19,8 +23,7 @@ import {
   type NodeChange,
   type NodeProps,
 } from "@xyflow/react";
-import { Maximize, Minus, Plus } from "lucide-react";
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 
 import "@xyflow/react/dist/base.css";
 
@@ -36,35 +39,60 @@ type LinkEdge = Edge<LinkData, "link">;
 
 const PORT_WORDS: Record<string, string> = { true: "if yes", false: "otherwise" };
 
+/**
+ * Where a step's node sits across its width: the middle of the 44px node, after the step's 8px
+ * inset (`--aed-rail-x` in editor.css). Lines arrive and leave there, so they run node to node.
+ */
+const RAIL_X = 30;
+const FORK = 9;
+const onRail: CSSProperties = { left: RAIL_X };
+
 const StepNodeView = memo(function StepNodeView({ data }: NodeProps<StepNode>) {
   const api = useEditor();
   const { node, open } = data;
   const branch = node.type === "core.branch";
   return (
-    <div className="aed-node" style={{ width: CARD_W }}>
+    <div
+      className="aed-node"
+      style={{ width: CARD_W }}
+      data-ends={open.length > 0 ? open.length : undefined}
+      data-branch={branch || undefined}
+    >
       {node.kind !== "trigger" ? (
-        <Handle type="target" position={Position.Top} className="aed-handle" />
+        <Handle
+          type="target"
+          position={Position.Top}
+          className="aed-handle aed-handle--in"
+          style={onRail}
+        />
       ) : null}
       <StepCard node={node} />
       {branch ? (
         <>
+          {/* both paths leave from under the step and fan out; a hair apart, so each can be dragged */}
           <Handle
             type="source"
             id="true"
             position={Position.Bottom}
             className="aed-handle"
-            style={{ left: "28%" }}
+            style={{ left: RAIL_X - FORK }}
           />
           <Handle
             type="source"
             id="false"
             position={Position.Bottom}
             className="aed-handle"
-            style={{ left: "72%" }}
+            style={{ left: RAIL_X + FORK }}
           />
         </>
       ) : (
-        <Handle type="source" id="out" position={Position.Bottom} className="aed-handle" />
+        <Handle
+          type="source"
+          id="out"
+          position={Position.Bottom}
+          className="aed-handle"
+          style={onRail}
+        />
       )}
       {open.length > 0 ? (
         <div className="aed-node__ends nodrag nopan">
@@ -73,7 +101,7 @@ const StepNodeView = memo(function StepNodeView({ data }: NodeProps<StepNode>) {
               key={o.port}
               size="sm"
               variant="secondary"
-              leadingIcon={<Plus />}
+              leadingIcon={<Icon icon={PlusIcon} />}
               aria-label={`Add a step after ${node.label}${o.label ? `, ${o.label}` : ""}`}
               onClick={() => api.openAdd({ after: node.id, port: o.port })}
             >
@@ -97,14 +125,14 @@ function LinkView({
   data,
 }: EdgeProps<LinkEdge>) {
   const api = useEditor();
-  const [path, x, y] = getSmoothStepPath({
+  // A soft S from node to node, the curve the team picture draws.
+  const [path, x, y] = getBezierPath({
     sourceX,
     sourceY,
     targetX,
     targetY,
     sourcePosition,
     targetPosition,
-    borderRadius: 12,
   });
   return (
     <>
@@ -124,7 +152,7 @@ function LinkView({
           <IconButton
             size="sm"
             variant="secondary"
-            icon={<Plus />}
+            icon={<Icon icon={PlusIcon} />}
             aria-label={`Add a step between ${data?.between ?? "these steps"}`}
             onClick={() => api.openAdd({ edgeId: id })}
           />
@@ -269,7 +297,6 @@ function Canvas() {
       className="aed-flow"
       aria-label="The flow"
     >
-      <Background gap={24} size={1.5} color="var(--polvo-border)" />
       <Zoom />
     </ReactFlow>
   );
@@ -282,21 +309,21 @@ function Zoom() {
       <IconButton
         size="sm"
         variant="secondary"
-        icon={<Plus />}
+        icon={<Icon icon={PlusIcon} />}
         aria-label="Zoom in"
         onClick={() => void rf.zoomIn()}
       />
       <IconButton
         size="sm"
         variant="secondary"
-        icon={<Minus />}
+        icon={<Icon icon={MinusIcon} />}
         aria-label="Zoom out"
         onClick={() => void rf.zoomOut()}
       />
       <IconButton
         size="sm"
         variant="secondary"
-        icon={<Maximize />}
+        icon={<Icon icon={CornersOutIcon} />}
         aria-label="Fit the whole flow"
         onClick={() => void rf.fitView({ padding: 0.2, maxZoom: 1, duration: 200 })}
       />

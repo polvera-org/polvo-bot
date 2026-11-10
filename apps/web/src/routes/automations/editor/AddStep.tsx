@@ -1,25 +1,29 @@
 // "Add a step": what can come next, in the owner's words, with the step that asks first marked.
-import { AgentAvatar, Badge, Banner, NavRow, RowGroup, Sheet } from "@polvo/ui";
-import { Globe, Hand, Hash, MessageSquare, Search, Split, Wrench } from "lucide-react";
+import { AgentAvatar, Badge, Banner, Icon, NavRow, RowGroup, Sheet, type IconGlyph } from "@polvo/ui";
 import type { ReactNode } from "react";
 
 import { LinkRow } from "../../../components/LinkRow";
+import { STEP_ICONS } from "../parts";
 import { useEditor } from "./context";
 import { addOptions, type AddOption } from "./model/steps";
 
-const ICON: Record<string, ReactNode> = {
-  "core.wait_approval": <Hand />,
-  "core.send_message": <MessageSquare />,
-  "core.branch": <Split />,
-  "core.call_tool": <Wrench />,
-  "preset.publish_page": <Globe />,
+const ICON: Record<string, IconGlyph> = {
+  "core.wait_approval": STEP_ICONS.ok,
+  "core.send_message": STEP_ICONS.message,
+  "core.branch": STEP_ICONS.branch,
+  "core.call_tool": STEP_ICONS.tool,
+  "preset.publish_page": STEP_ICONS.publish,
 };
 const iconFor = (o: AddOption): ReactNode => {
   if (o.type === "core.prompt_agent") return <AgentAvatar seed="ask" size="sm" />;
-  if (ICON[o.key]) return ICON[o.key];
-  if (o.type.startsWith("slack.")) return <Hash />;
-  if (o.type.startsWith("research.")) return <Search />;
-  return <Wrench />;
+  const glyph =
+    ICON[o.key] ??
+    (o.type.startsWith("slack.")
+      ? STEP_ICONS.slack
+      : o.type.startsWith("research.")
+        ? STEP_ICONS.research
+        : STEP_ICONS.tool);
+  return <Icon icon={glyph} />;
 };
 
 export function AddStepSheet({
