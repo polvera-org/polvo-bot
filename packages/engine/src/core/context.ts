@@ -1,0 +1,236 @@
+// What every area of the engine is built from: configuration, injected dependencies, the data
+// directory layout (architecture 14.3) and what the engine knows about an open space.
+import { chown, mkdir } from "node:fs/promises";
+import path from "node:path";
+
+import { DEFAULT_RUN_LIMITS } from "@polvo/kernel";
+import type {
+  EventBus,
+  Logger,
+  Registry,
+  RunAs,
+  RunLimits,
+  Services,
+  SpaceRef,
+} from "@polvo/kernel";
+import { getSpace, getUser, withLandlordDb, withSpaceDb } from "@polvo/db";
+import type { TenantDb } from "@polvo/db";
+import type { Workspaces } from "@polvo/workspaces";
+
+import type { EngineBudget } from "../budget/index.js";
+import type { EgressProxy } from "../egress/index.js";
+import type { SecretRedactor } from "../redact/index.js";
+import type { CredentialStore } from "../secrets/index.js";
+import type { RouterHook } from "../routing/index.js";
+import { EngineError } from "./errors.js";
+
+export interface EngineConfig {
+  /** `POLVO_DATA_DIR`. Mirrors, checkouts, scratch, memory, harness HOMEs and run directories live under it. */
+  dataDir: string;
+  /** `users`: one OS user per space (Linux). `none`: the harness runs as the API's own user (development). */
+  isolation: "none" | "users";
+  /** `POLVO_MAX_RUNS`: harness processes at once. Extra runs wait in `queued`. */
+  maxRuns: number;
+  mcpHost: string;
+  /** 4421 in production; 0 picks a free port (tests). */
+  mcpPort: number;
+  limits: Omit<RunLimits, "maxCostMicrousd">;
+  /** Share of the context window at which a segment is compacted (direction 2). */
+  compactAt: number;
+  /** `usage` events are emitted at most this often. */
+  usageEveryMs: number;
+  /** Cost is checkpointed to the run row at least this often. */
+  checkpointEveryMs: number;
+  /** Consecutive text deltas of one message are merged for this long before they get a seq. */
+  coalesceMs: number;
+  approvalSweepMs: number;
+  shutdownWaitMs: number;
+  /** One tool's `execute`. */
+  toolTimeoutMs: number;
+  /** Overrides every harness's `toolCallHoldMs` (tests). */
+  holdMs: number | null;
+  /** `POLVO_EGRESS_ALLOW`, already split. */
+  egressAllow: string[];
+  /** Harness ids whose `tools/list` includes the `permission` tool. */
+  permissionHarnesses: string[];
+  /** USER and LOGNAME of the child in development. */
+  harnessUser: string | null;
+  /** PATH of the child. Default: `buildHarnessEnv`'s. */
+  harnessPath: string | null;
+  /** Network for sessions with no workspace. */
+  scratchNetwork: boolean;
+  /** Messages a channel may deliver per minute before the rest are dropped. */
+  intakePerMinute: number;
+}
+
+export const DEFAULT_ENGINE_CONFIG: Omit<EngineConfig, "dataDir"> = {
+  isolation: "users",
+  maxRuns: 4,
+  mcpHost: "127.0.0.1",
+  mcpPort: 4421,
+  limits: DEFAULT_RUN_LIMITS,
+  compactAt: 0.8,
+  usageEveryMs: 1000,
+  checkpointEveryMs: 5000,
+  coalesceMs: 50,
+  approvalSweepMs: 30_000,
+  shutdownWaitMs: 15_000,
+  toolTimeoutMs: 120_000,
+  holdMs: null,
+  egressAllow: [],
+  permissionHarnesses: ["claude"],
+  harnessUser: null,
+  harnessPath: null,
+  scratchNetwork: false,
+  intakePerMinute: 30,
+};
+
+/** The engine's settings from the host env. `POLVO_ISOLATION=none` must be set explicitly (architecture 7.4). */
+export function engineConfigFromEnv(
+  env: Readonly<Record<string, string | undefined>>,
+  over: Partial<EngineConfig> = {},
+): EngineConfig {
+  const dataDir = over.dataDir ?? env.POLVO_DATA_DIR;
+  if (!dataDir) throw new Error("POLVO_DATA_DIR is not set");
+  const isolation = env.POLVO_ISOLATION === "none" ? "none" : "users";
+  const maxRuns = Number(env.POLVO_MAX_RUNS);
+  return {
+    ...DEFAULT_ENGINE_CONFIG,
+    isolation,
+    maxRuns: Number.isInteger(maxRuns) && maxRuns > 0 ? maxRuns : DEFAULT_ENGINE_CONFIG.maxRuns,
+    egressAllow: (env.POLVO_EGRESS_ALLOW ?? "").split(/[\s,]+/).filter(Boolean),
+    harnessUser: isolation === "none" ? (env.USER ?? null) : null,
+    ...over,
+    dataDir,
+  };
+}
+
+export interface EngineDeps {
+  config: EngineConfig;
+  log: Logger;
+  /** `(id) => kernel.registry(id)`. Read at call time, so plugin toggles apply at once. */
+  registry: (spaceId: string) => Registry;
+  /** `kernel.events`. */
+  events: EventBus;
+  /** `kernel.services`: handed to tools as `ToolCallContext.services`. */
+  services: Services;
+  redactor: SecretRedactor;
+  credentials: CredentialStore;
+  budget: EngineBudget;
+  workspaces: Workspaces;
+  /** Absent in development (`POLVO_ISOLATION=none`): no proxy variables reach the child. */
+  egress?: EgressProxy | null;
+  /** Absent: every segment uses its agent's default harness and model. */
+  router?: RouterHook | null;
+  now?: () => Date;
+}
+
+/** A space as the engine uses it: the kernel's reference plus what the landlord row adds. */
+export interface SpaceRuntime {
+  space: SpaceRef;
+  /** The 32 hex characters of the space id: the directory name under every data root. */
+  hex: string;
+  /** Null when isolation is `none`. */
+  runAs: RunAs | null;
+  gid: number | null;
+  owner: { userId: string; name: string; email: string };
+}
+
+export const tenantOf = (space: Pick<SpaceRef, "id" | "schemaName">) => ({
+  spaceId: space.id,
+  schemaName: space.schemaName,
+});
+
+/** One tenant-scoped database call. */
+export function inSpace<T>(
+  space: Pick<SpaceRef, "id" | "schemaName">,
+  fn: (db: TenantDb) => Promise<T>,
+): Promise<T> {
+  return withSpaceDb(tenantOf(space), (db) => fn(db));
+}
+
+export interface EnginePaths {
+  mirror(workspaceId: string): string;
+  checkout(sessionId: string): string;
+  scratch(sessionId: string): string;
+  memoryRoot: string;
+  home: string;
+  runDir(runId: string): string;
+  policyFile: string;
+  checkoutsRoot: string;
+  scratchRoot: string;
+}
+
+export function enginePaths(dataDir: string, hex: string): EnginePaths {
+  const root = path.resolve(dataDir);
+  return {
+    mirror: (workspaceId) => path.join(root, "repos", hex, `${workspaceId}.git`),
+    checkout: (sessionId) => path.join(root, "checkouts", hex, sessionId),
+    scratch: (sessionId) => path.join(root, "scratch", hex, sessionId),
+    memoryRoot: path.join(root, "memory", hex),
+    home: path.join(root, "agent-home", hex),
+    runDir: (runId) => path.join(root, "runs", runId),
+    policyFile: path.join(root, "policy", hex, "permission-rules.json"),
+    checkoutsRoot: path.join(root, "checkouts", hex),
+    scratchRoot: path.join(root, "scratch", hex),
+  };
+}
+
+/** The spaces the engine has opened, with what it read from the landlord for each. */
+export class Spaces {
+  private readonly open = new Map<string, SpaceRuntime>();
+
+  constructor(private readonly config: EngineConfig) {}
+
+  /** Reads the landlord row and the owner. Cached until `forget`. */
+  async resolve(space: SpaceRef): Promise<SpaceRuntime> {
+    const known = this.open.get(space.id);
+    if (known) return known;
+    const row = await withLandlordDb((db) => getSpace(db, space.id));
+    if (!row) throw new EngineError("not_found", "That space does not exist.");
+    const user = await withLandlordDb((db) => getUser(db, row.ownerUserId));
+    const users = this.config.isolation === "users";
+    if (users && (row.harnessUid === null || row.harnessGid === null))
+      throw new EngineError(
+        "invalid",
+        "This space has no harness user. Assign one from the agent pool (POLVO_AGENT_POOL).",
+      );
+    const rt: SpaceRuntime = {
+      space: { ...space },
+      hex: space.schemaName.slice("space_".length),
+      runAs: users ? { uid: row.harnessUid!, gid: row.harnessGid! } : null,
+      gid: users ? row.harnessGid : null,
+      owner: {
+        userId: row.ownerUserId,
+        name: user?.name ?? "Owner",
+        email: user?.email ?? "owner@polvo.invalid",
+      },
+    };
+    this.open.set(space.id, rt);
+    return rt;
+  }
+
+  get(spaceId: string): SpaceRuntime | undefined {
+    return this.open.get(spaceId);
+  }
+
+  all(): SpaceRuntime[] {
+    return [...this.open.values()];
+  }
+
+  forget(spaceId: string): void {
+    this.open.delete(spaceId);
+  }
+
+  paths(rt: SpaceRuntime): EnginePaths {
+    return enginePaths(this.config.dataDir, rt.hex);
+  }
+
+  /** The space's harness HOME (architecture 6.5), created on first use and owned by the harness user. */
+  async ensureHome(rt: SpaceRuntime): Promise<string> {
+    const home = this.paths(rt).home;
+    await mkdir(home, { recursive: true, mode: 0o700 });
+    if (rt.runAs) await chown(home, rt.runAs.uid, rt.runAs.gid).catch(() => undefined);
+    return home;
+  }
+}

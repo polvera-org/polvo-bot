@@ -11,3 +11,7 @@ export * from "./budget/index.js";
 export * from "./egress/index.js";
 
 // Core (step engine-core) and delegation: add `export * from "./<area>/index.js";` below.
+export * from "./core/index.js";
+export * from "./events/index.js";
+export * from "./routing/index.js";
+export * from "./audit/index.js";
