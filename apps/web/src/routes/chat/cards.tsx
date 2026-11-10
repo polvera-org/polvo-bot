@@ -21,7 +21,9 @@ import {
   Markdown,
   Menu,
   MenuItem,
+  StatusPill,
   useToast,
+  type StatusTone,
 } from "@polvo/ui";
 import { useEffect, useState, type ReactNode } from "react";
 import { Link } from "react-router";
@@ -48,7 +50,6 @@ import {
   type DelegationPart,
   type RunView,
 } from "./run";
-import { Status, type StatusTone } from "./Status";
 import { changesHeadline, clock, fileVerb, plural, splitPath } from "./words";
 
 /**
@@ -84,10 +85,10 @@ function ChatCard({
     <>
       <h3 className="chat-card__title">
         {pill && tone ? (
-          <Status tone={tone} icon={icon}>
+          <StatusPill tone={tone} icon={icon}>
             {pill}
             {title ? <span className="chat-sr">: </span> : null}
-          </Status>
+          </StatusPill>
         ) : icon ? (
           <span className="chat-card__icon" aria-hidden>
             {icon}
@@ -582,7 +583,7 @@ export function HandoffCard({ part }: { part: DelegationPart }) {
           {env.agent.name} asked {helper.name}
         </span>
         <span className="handoff__task">{part.task}</span>
-        <Status tone={working ? "working" : failed ? "broke" : "done"}>{status}</Status>
+        <StatusPill tone={working ? "working" : failed ? "failed" : "done"}>{status}</StatusPill>
       </span>
       <Icon icon={ArrowUpRightIcon} size={16} className="handoff__go" />
     </Link>
@@ -787,7 +788,7 @@ const RUN_WORDS: Record<AutomationRunDto["status"], { label: string; tone: Statu
   queued: { label: "Waiting to start", tone: "quiet" },
   running: { label: "Running…", tone: "working" },
   succeeded: { label: "Done", tone: "done" },
-  failed: { label: "Couldn't finish", tone: "broke" },
+  failed: { label: "Couldn't finish", tone: "failed" },
   canceled: { label: "Stopped", tone: "quiet" },
 };
 
@@ -863,7 +864,7 @@ export function RoutineRunCard({
           <Icon icon={LightningIcon} size={14} weight="fill" />
           {formatStamp(run.startedAt)}
         </h3>
-        <Status tone={words.tone}>{words.label}</Status>
+        <StatusPill tone={words.tone}>{words.label}</StatusPill>
       </div>
       <p className="routine-run__said">{said}</p>
       <p className="chat-card__note">

@@ -1,9 +1,7 @@
-import { HandPalmIcon } from "@phosphor-icons/react/dist/csr/HandPalm";
 import { LightningIcon } from "@phosphor-icons/react/dist/csr/Lightning";
 import { SparkleIcon } from "@phosphor-icons/react/dist/csr/Sparkle";
-import { XIcon } from "@phosphor-icons/react/dist/csr/X";
 import type { AutomationDto } from "@polvo/shared";
-import { AgentAvatar, Button, Icon, RowGroup, Switch, useToast } from "@polvo/ui";
+import { AgentAvatar, Button, Icon, RowGroup, StatusPill, Switch, useToast } from "@polvo/ui";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router";
 
@@ -18,7 +16,14 @@ import { LinkRow } from "../../components/LinkRow";
 import { PageScaffold } from "../../components/PageScaffold";
 import { QueryView } from "../../components/QueryView";
 import { agentSeed } from "../../lib/agents";
-import { inSentence, lastRunLook, isScheduled, triggerWords, whenWords } from "./words";
+import {
+  STATUS_TONE,
+  inSentence,
+  lastRunLook,
+  isScheduled,
+  triggerWords,
+  whenWords,
+} from "./words";
 
 import "./automations.css";
 
@@ -101,11 +106,13 @@ function AutomationRow({
           <span className="auto-row__text">
             <span className="auto-row__title">{a.name}</span>
             <span className="auto-row__when">{when}</span>
-            <span className="auto-row__line" data-tone={line.tone}>
-              {line.tone === "warning" ? <Icon icon={HandPalmIcon} size={14} /> : null}
-              {line.tone === "danger" ? <Icon icon={XIcon} size={14} /> : null}
-              {line.text}
-            </span>
+            {line.tone === "warning" || line.tone === "danger" ? (
+              <StatusPill tone={STATUS_TONE[line.tone]}>
+                {line.text}
+              </StatusPill>
+            ) : (
+              <span className="auto-row__line">{line.text}</span>
+            )}
           </span>
         </Link>
         <Switch

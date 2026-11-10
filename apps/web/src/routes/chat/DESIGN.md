@@ -24,7 +24,8 @@ The rules are in `packages/ui/DESIGN-A.md`. What they mean here:
 - **Four colours, one job each.** Ink is consent (Approve, Keep, Publish). Sky is conversation and
   work in motion (Send, Run now, Try again, Resume, "Working", links). Lime is your turn (the
   "Needs your OK" pill, the header line, the live line when it stopped at a question). Flame is
-  "it broke" (the "Couldn't finish" pill, Stop). No lime on screen means nothing waits on you.
+  "it broke" ("Couldn't finish" in flame words with a cross, Stop). No lime on screen means
+  nothing waits on you. Every status is the kit's `StatusPill`, the same in every screen.
 - **Never colour alone.** Every status is words with a small glyph; links are underlined.
 
 ## Status through expressions
@@ -92,7 +93,7 @@ turn" with Remove, and starts when the current run ends. Nothing is refused, not
 | A link, an automation's run | Sky underlined words |
 | Stopped at the spending limit | Consent card when the owner can act, else a printed note |
 | Not signed in | Printed note with a lime rule; Try again in sky |
-| Failure | Printed note with a flame rule and a flame pill; Try again in sky |
+| Failure | Printed note with a flame rule and flame status words; Try again in sky |
 | A routine's run | An entry in a log: mono stamp, status words, what it said, ruled by a hairline |
 
 Money is mentioned only when it stopped something.

@@ -5,7 +5,7 @@
 import { ArrowUpRightIcon } from "@phosphor-icons/react/dist/csr/ArrowUpRight";
 import { CaretDownIcon } from "@phosphor-icons/react/dist/csr/CaretDown";
 import type { AutomationNode, NodeRunDto } from "@polvo/shared";
-import { Button, Icon, Markdown } from "@polvo/ui";
+import { Button, Icon, Markdown, StatusPill } from "@polvo/ui";
 import { useId, useState } from "react";
 import { Link } from "react-router";
 
@@ -13,6 +13,7 @@ import { markdownToPlain } from "../../lib/plainText";
 import { StepGlyph, glyphStateOf, useAutomationContext } from "./parts";
 import { stepSummary, referenceNamer } from "./editor/model/words";
 import {
+  STATUS_TONE,
   asksOwner,
   costWords,
   durationWords,
@@ -176,8 +177,10 @@ export function StepItem({
         <StepGlyph look={look} agent={agent} state={glyphStateOf(step)} />
         <span className="auto-step__text">
           <span className="auto-step__title">{label}</span>
-          <span className="auto-step__meta" data-tone={tone(step)}>
-            <span className="auto-step__state">{state}</span>
+          <span className="auto-step__meta">
+            <StatusPill tone={STATUS_TONE[tone(step)]} icon={null}>
+              {state}
+            </StatusPill>
             {took ? <span>{took}</span> : null}
             {cost ? <span>{cost}</span> : null}
           </span>

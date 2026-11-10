@@ -98,31 +98,18 @@
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
-/* The state in a word, in the state's colour: sky words for work in motion, a lime fill (with
-   its rim) when it is your turn, flame words when it cannot work. */
+/* The state in a word is the kit's StatusPill, in the state's colour: sky words for work in
+   motion, the lime pill when it is your turn, flame words when it cannot work. Here it only
+   takes the mono label type. */
 .agent-tile__state,
 .agent-hero__state {
   font-family: var(--polvo-font-mono);
   font-size: var(--polvo-text-xs);
   letter-spacing: var(--polvo-tracking-label);
   text-transform: uppercase;
-  color: var(--polvo-text-muted);
 }
-.agent-tile__state--working,
-.agent-hero__presence[data-state="working"] .agent-hero__state {
-  color: var(--polvo-sky-text);
-}
-.agent-tile__state--needs-you,
-.agent-hero__presence[data-state="needs-you"] .agent-hero__state {
-  padding: 1px var(--polvo-space-2);
-  border-radius: var(--polvo-radius-pill);
-  background-color: var(--polvo-lime);
-  box-shadow: 0 0 0 1.5px var(--polvo-lime-line);
-  color: var(--polvo-on-lime);
-}
-.agent-tile__state--failed,
-.agent-hero__presence[data-state="failed"] .agent-hero__state {
-  color: var(--polvo-danger);
+.agent-tile__state {
+  justify-self: center;
 }
 
 /* ---- the profile ---- */

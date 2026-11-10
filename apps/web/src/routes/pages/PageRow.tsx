@@ -1,7 +1,6 @@
 import { CaretRightIcon } from "@phosphor-icons/react/dist/csr/CaretRight";
 import { GlobeIcon } from "@phosphor-icons/react/dist/csr/Globe";
-import { HandPalmIcon } from "@phosphor-icons/react/dist/csr/HandPalm";
-import { AgentAvatar, Badge, Icon } from "@polvo/ui";
+import { AgentAvatar, Badge, Icon, StatusPill } from "@polvo/ui";
 import { Link } from "react-router";
 
 import type { Agent, Page } from "../../api";
@@ -58,10 +57,11 @@ export function PageRow({
             <Badge dot>Not published yet</Badge>
           )}
           {note ? (
-            <span className={waiting ? "pg-needs" : "pg-row__note"}>
-              {waiting ? <Icon icon={HandPalmIcon} size={14} /> : null}
-              {note}
-            </span>
+            waiting ? (
+              <StatusPill tone="needs">{note}</StatusPill>
+            ) : (
+              <span className="pg-row__note">{note}</span>
+            )
           ) : null}
         </span>
         {live && page.liveUrl ? (

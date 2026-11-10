@@ -26,22 +26,7 @@
   margin-bottom: 0;
 }
 
-/* ---- "needs you": lime is a fill under ink, with a rim on paper, and always comes with words ---- */
-
-.auto-row__line[data-tone="warning"],
-.auto-step__meta[data-tone="warning"] .auto-step__state,
-.auto-ask__status {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  justify-self: start;
-  padding: 2px 9px 2px 7px;
-  border-radius: var(--polvo-radius-control);
-  background-color: var(--polvo-lime);
-  box-shadow: 0 0 0 1.5px var(--polvo-lime-line);
-  color: var(--polvo-on-lime);
-  font-weight: var(--polvo-weight-semibold);
-}
+/* "Needs you", "Didn't work", "Running": the kit's StatusPill, the same as everywhere else. */
 
 /* ---- marks: how a run went, printed on its row ---- */
 
@@ -223,17 +208,7 @@
   color: var(--polvo-text-muted);
   overflow-wrap: anywhere;
 }
-.auto-row__line[data-tone="danger"] {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  color: var(--polvo-danger);
-  font-weight: var(--polvo-weight-semibold);
-}
-.auto-row__line svg {
-  flex: none;
-}
-.auto-row__line[data-tone="warning"] {
+.auto-row__text > .polvo-status--needs {
   margin-top: 2px;
 }
 .auto-row__switch {
@@ -391,10 +366,6 @@
   gap: var(--polvo-space-3);
   padding: var(--polvo-space-4);
 }
-.auto-ask__status {
-  margin: 0;
-  font-size: var(--polvo-text-sm);
-}
 .auto-ask__question {
   width: 100%;
   margin: 0;
@@ -497,19 +468,6 @@
 .auto-step__meta > span + span::before {
   content: "·";
   margin-right: var(--polvo-space-2);
-}
-.auto-step__state {
-  color: var(--polvo-text-muted);
-  font-weight: var(--polvo-weight-semibold);
-}
-.auto-step__meta[data-tone="success"] .auto-step__state {
-  color: var(--polvo-text);
-}
-.auto-step__meta[data-tone="danger"] .auto-step__state {
-  color: var(--polvo-danger);
-}
-.auto-step__meta[data-tone="accent"] .auto-step__state {
-  color: var(--polvo-sky-text);
 }
 .auto-step__summary {
   font-size: var(--polvo-text-sm);

@@ -70,7 +70,7 @@ import { PaperPlaneRightIcon } from "@phosphor-icons/react/dist/csr/PaperPlaneRi
 - `state`: `idle`, `thinking`, `working`, `needs-you`, `done`, `failed`, `sleeping`, `talking`. Each is a face, a pose and a glyph. At 28px and under there is no glyph; up to 44px only needs-you (lime), done and failed (flame) keep one.
 - Avatars up to 44px are still by default, so a list does not move. Larger ones breathe and blink. "Reduce motion" stops all of it and the state still shows.
 - One shared frame loop draws every moving character, and only what is on screen in a visible tab. A character that is only breathing is drawn at `POLVO_IDLE_FPS` (15), and after `POLVO_SLEEP_AFTER` (8s) of that it holds still and the loop sleeps; a new state, an emote, a glance, a pointer or a line wakes it at full rate. A working state moves every frame.
-- Say the state in words next to the avatar as well.
+- Say the state in words next to the avatar as well, with `StatusPill`: the lime pill (rim at `--polvo-control-border`) for your turn, flame words with a cross for a failure, sky words for working, ink for done, muted for nothing to say. The same component on every screen; only the type (a mono label under a name) changes with the place. Under an avatar that already wears the state's glyph, pass `icon={null}`.
 
 `Polvera` (the wizard octopus) is still exported for existing imports. New screens use `PolvoCharacter`, `PolvoIcon` and `PolvoWordmark`.
 

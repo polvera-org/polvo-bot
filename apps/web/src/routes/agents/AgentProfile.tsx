@@ -14,6 +14,7 @@ import {
   MenuItem,
   MenuSeparator,
   SkeletonList,
+  StatusPill,
   useToast,
 } from "@polvo/ui";
 import { useState } from "react";
@@ -25,7 +26,7 @@ import { PageScaffold } from "../../components/PageScaffold";
 import { QueryView } from "../../components/QueryView";
 import { agentSeed } from "../../lib/agents";
 import { ProfileBody } from "./ProfileBody";
-import { copyName, presenceOf } from "./profileText";
+import { copyName, PRESENCE_TONE, presenceOf } from "./profileText";
 import "./agents.css";
 
 /** Route `/agents/:agentId`: who this agent is. Message it, or open the editor. */
@@ -160,7 +161,13 @@ export function AgentProfile() {
               {/* The agent itself, alive on the page: its face and glyph are its state. */}
               <AgentAvatar seed={agentSeed(ag)} size="2xl" animated state={presence.avatar} />
               <p className="agent-hero__presence" data-state={presence.avatar}>
-                <span className="agent-hero__state">{presence.line}</span>
+                <StatusPill
+                  tone={PRESENCE_TONE[presence.avatar]}
+                  icon={null}
+                  className="agent-hero__state"
+                >
+                  {presence.line}
+                </StatusPill>
                 {ag.directChat ? "" : ". Only other agents ask it"}
               </p>
               <p className="agent-hero__job">{ag.job || "No job written yet."}</p>

@@ -1,5 +1,5 @@
 import { PlusIcon } from "@phosphor-icons/react/dist/csr/Plus";
-import { AgentAvatar, Button, Icon } from "@polvo/ui";
+import { AgentAvatar, Button, Icon, StatusPill, type StatusTone } from "@polvo/ui";
 import { Link, useNavigate } from "react-router";
 
 import { useAgents, useThreads, type Thread } from "../../api";
@@ -8,14 +8,13 @@ import { faceOfThread } from "../../layout/status";
 import { agentSeed } from "../../lib/agents";
 import { APP_NAME, useTabTitle } from "../../lib/title";
 import { useActiveSpace } from "../../state/useActiveSpace";
-import { Status, type StatusTone } from "./Status";
 
 import "./chat.css";
 
 /** What an agent's chat is up to, in words, with the colour that has that job. */
 const STATE_WORDS: Record<Thread["state"], { words: string; tone: StatusTone } | null> = {
   waiting_approval: { words: "Needs your OK", tone: "needs" },
-  error: { words: "Couldn't finish", tone: "broke" },
+  error: { words: "Couldn't finish", tone: "failed" },
   working: { words: "Working", tone: "working" },
   idle: null,
 };
@@ -56,11 +55,11 @@ export function Home() {
           ) : team.length === 0 ? (
             "Nobody here yet. Add your first agent and say hello."
           ) : waiting > 0 ? (
-            <Status tone="needs">
+            <StatusPill tone="needs">
               {waiting === 1
                 ? "One of them is waiting for you."
                 : `${waiting} of them are waiting for you.`}
-            </Status>
+            </StatusPill>
           ) : (
             "Who do you need?"
           )}
@@ -91,7 +90,7 @@ export function Home() {
                   />
                   <span className="home__name">{agent.name}</span>
                   {state ? (
-                    <Status tone={state.tone}>{state.words}</Status>
+                    <StatusPill tone={state.tone}>{state.words}</StatusPill>
                   ) : isPaused ? (
                     <span className="home__job">Paused</span>
                   ) : (

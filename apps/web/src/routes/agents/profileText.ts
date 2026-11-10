@@ -1,5 +1,6 @@
 import type { AgentProfileData } from "../../api/agentProfile";
 import type { Thread } from "../../api";
+import type { StatusTone } from "@polvo/ui";
 
 /**
  * Turns the profile's raw facts into the sentences an owner reads. Pure, so a test can hold the
@@ -64,6 +65,15 @@ export const nearLimit = (spend: AgentProfileData["spend"]) => (spendShare(spend
 
 /** The agent's state as its avatar draws it (`AgentAvatar`'s `state`): a face, a pose and a glyph. */
 export type Presence = "idle" | "working" | "needs-you" | "failed" | "sleeping";
+
+/** The kit's StatusPill tone for a presence: lime for your turn, flame for a failure. */
+export const PRESENCE_TONE: Record<Presence, StatusTone> = {
+  idle: "quiet",
+  sleeping: "quiet",
+  working: "working",
+  "needs-you": "needs",
+  failed: "failed",
+};
 
 /** What the avatar and the line under the name show, from the agent's thread and readiness. */
 export function presenceOf(

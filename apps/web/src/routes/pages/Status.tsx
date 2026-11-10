@@ -2,9 +2,8 @@ import { ArrowSquareOutIcon } from "@phosphor-icons/react/dist/csr/ArrowSquareOu
 import { ChatTextIcon } from "@phosphor-icons/react/dist/csr/ChatText";
 import { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
 import { CopyIcon } from "@phosphor-icons/react/dist/csr/Copy";
-import { HandPalmIcon } from "@phosphor-icons/react/dist/csr/HandPalm";
 import { UploadSimpleIcon } from "@phosphor-icons/react/dist/csr/UploadSimple";
-import { AgentAvatar, Banner, Button, Card, Icon } from "@polvo/ui";
+import { AgentAvatar, Banner, Button, Card, Icon, StatusPill } from "@polvo/ui";
 import { useEffect, useState } from "react";
 
 import type { Agent, Page } from "../../api";
@@ -117,10 +116,7 @@ export function Status(p: StatusProps) {
 
       {p.waiting ? (
         <Card variant="consent" className="pg-consent">
-          <p className="pg-needs">
-            <Icon icon={HandPalmIcon} size={14} />
-            Needs you
-          </p>
+          <StatusPill tone="needs">Needs you</StatusPill>
           <h3 className="pg-consent__title">
             Waiting for your OK to publish version {p.waiting.version}
           </h3>

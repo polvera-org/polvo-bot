@@ -1,6 +1,6 @@
 import { ArrowUpRightIcon } from "@phosphor-icons/react/dist/csr/ArrowUpRight";
 import { GlobeIcon } from "@phosphor-icons/react/dist/csr/Globe";
-import { AgentAvatar, Button, Card, Icon, Sheet, useToast } from "@polvo/ui";
+import { AgentAvatar, Button, Card, Icon, Sheet, StatusPill, useToast } from "@polvo/ui";
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
 
@@ -8,7 +8,6 @@ import { useAnswerPublish, usePage, usePublishPage, usePublishRequests } from ".
 import { shortAddress, WHO_CAN_OPEN } from "../pages/lib";
 import { useChatEnv } from "./env";
 import type { CardPart } from "./run";
-import { Status } from "./Status";
 
 /** After an OK given somewhere else, the server needs a moment to put the page up. */
 const SETTLE_TRIES = 8;
@@ -104,11 +103,11 @@ export function PageCard({ card }: { card: Extract<CardPart["card"], { kind: "pa
   };
 
   const badge = live ? (
-    <Status tone="done">Live</Status>
+    <StatusPill tone="done">Live</StatusPill>
   ) : request ? (
-    <Status tone="needs">Waiting for your OK</Status>
+    <StatusPill tone="needs">Waiting for your OK</StatusPill>
   ) : (
-    <Status tone="quiet">Draft {card.version}</Status>
+    <StatusPill tone="quiet">Draft {card.version}</StatusPill>
   );
   /** The agent's question is on the card: a consent surface, so the ink edge and no character. */
   const asks = request !== null && !env.readOnly;
