@@ -168,6 +168,25 @@ importers:
         specifier: ^3.2.0
         version: 3.2.7(@types/debug@4.1.13)(@types/node@22.20.5)(jsdom@26.1.0)(tsx@4.23.15)
 
+  packages/engine:
+    dependencies:
+      '@polvo/db':
+        specifier: workspace:*
+        version: link:../db
+      '@polvo/kernel':
+        specifier: workspace:*
+        version: link:../kernel
+      '@polvo/workspaces':
+        specifier: workspace:*
+        version: link:../workspaces
+    devDependencies:
+      '@types/node':
+        specifier: ^22.0.0
+        version: 22.20.5
+      vitest:
+        specifier: ^3.2.0
+        version: 3.2.7(@types/debug@4.1.13)(@types/node@22.20.5)(jsdom@26.1.0)(tsx@4.23.15)
+
   packages/kernel:
     dependencies:
       zod:

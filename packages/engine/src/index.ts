@@ -1,0 +1,13 @@
+// @polvo/engine: runs, sessions, the event log, the MCP tool proxy, approvals, and the safety
+// layer they stand on. It provides the kernel's service keys at boot. See README.md.
+//
+// Each area is a folder under src/ with its own index.ts, re-exported here with one line.
+// Add a line for a new folder; do not export from inside another area's folder.
+
+// Safety (step engine-safety): secrets, redaction, budget, egress.
+export * from "./secrets/index.js";
+export * from "./redact/index.js";
+export * from "./budget/index.js";
+export * from "./egress/index.js";
+
+// Core (step engine-core) and delegation: add `export * from "./<area>/index.js";` below.

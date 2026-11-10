@@ -1,0 +1,204 @@
+// A run's cost, in three tiers (architecture 4.3, HAR-4, N-3):
+//
+//   1. reported   the harness sent `cost` events            estimated = what the events say
+//   2. tokens     `usage` events and no cost: tokens × price estimated = true
+//   3. engine     neither: context growth × price × factor  estimated = true
+//
+// Tier 3 keeps a running character count of everything that entered the conversation (prompt,
+// instructions, skills, assistant text, tool inputs and summaries). At each turn the whole context
+// is read again, so input tokens grow by running ÷ 4. Output tokens are assistant characters ÷ 4.
+// Time is not used: a run waiting on tests or an approval spends time and no tokens.
+//
+// Money is integer micro-USD; every conversion rounds up, so an estimate errs high.
+import type { HarnessEvent, HarnessModel } from "@polvo/kernel";
+
+export const CHARS_PER_TOKEN = 4;
+
+export interface Price {
+  inputMicrousdPerMTok: number;
+  outputMicrousdPerMTok: number;
+}
+
+/**
+ * Used when the harness lists no price at all. Deliberately high (a top-tier model's list price)
+ * so an unpriced harness reaches its cap early rather than late.
+ */
+export const FALLBACK_PRICE: Price = {
+  inputMicrousdPerMTok: 15_000_000,
+  outputMicrousdPerMTok: 75_000_000,
+};
+
+export type PriceSource = "model" | "most_expensive" | "fallback";
+
+/** The model's price; else the most expensive the harness lists; else {@link FALLBACK_PRICE}. */
+export function priceFor(
+  models: readonly HarnessModel[],
+  modelId: string | null | undefined,
+): { price: Price; source: PriceSource } {
+  const own = models.find((m) => m.id === modelId)?.price;
+  if (own) return { price: own, source: "model" };
+  let top: Price | undefined;
+  for (const m of models) {
+    if (!m.price) continue;
+    const sum = (p: Price) => p.inputMicrousdPerMTok + p.outputMicrousdPerMTok;
+    if (!top || sum(m.price) > sum(top)) top = m.price;
+  }
+  return top
+    ? { price: top, source: "most_expensive" }
+    : { price: FALLBACK_PRICE, source: "fallback" };
+}
+
+/** Tokens × price, rounded up to a whole micro-USD. */
+export function tokensCost(
+  inputTokens: number,
+  outputTokens: number,
+  price: Price,
+  factor = 1,
+): number {
+  const raw =
+    (inputTokens * price.inputMicrousdPerMTok + outputTokens * price.outputMicrousdPerMTok) /
+    1_000_000;
+  return Math.max(0, Math.ceil(raw * factor));
+}
+
+export type CostTier = "reported" | "tokens" | "engine";
+
+export interface CostSnapshot {
+  costMicrousd: number;
+  /** Carried to `usage` events, `runs.cost_estimated` and the "est." label. */
+  estimated: boolean;
+  tier: CostTier;
+  turns: number;
+  inputTokens: number;
+  outputTokens: number;
+}
+
+export interface CostEstimator {
+  /** Text that entered the conversation from the host: prompt, instructions, skill bodies. */
+  seed(text: string): void;
+  observe(ev: HarnessEvent): void;
+  snapshot(): CostSnapshot;
+}
+
+export interface CostEstimatorOptions {
+  models: readonly HarnessModel[];
+  model: string | null | undefined;
+  /** The harness plugin's "estimate factor" setting. Applies to tier 3 only. Default 1. */
+  estimateFactor?: number;
+}
+
+export function createCostEstimator(o: CostEstimatorOptions): CostEstimator {
+  const { price } = priceFor(o.models, o.model);
+  const factor = o.estimateFactor && o.estimateFactor > 0 ? o.estimateFactor : 1;
+
+  // Tier 1.
+  let reported: number | null = null;
+  let reportedEstimated = false;
+  // Tier 2.
+  let usageIn: number | null = null;
+  let usageOut = 0;
+  // Tier 3.
+  let running = 0; // characters now in the context
+  let inputChars = 0; // characters read across all turns
+  let outputChars = 0;
+  const textSeen = new Map<string, number>(); // messageId -> characters counted
+  let turns = 0;
+  let maxTurn = 0;
+
+  const add = (chars: number) => {
+    running += chars;
+  };
+
+  return {
+    seed(text) {
+      add(text.length);
+    },
+
+    observe(ev) {
+      switch (ev.kind) {
+        case "cost":
+          reported = ev.mode === "total" ? ev.microusd : (reported ?? 0) + ev.microusd;
+          reportedEstimated ||= ev.estimated;
+          break;
+        case "usage":
+          if (ev.mode === "total") {
+            usageIn = ev.inputTokens;
+            usageOut = ev.outputTokens;
+          } else {
+            usageIn = (usageIn ?? 0) + ev.inputTokens;
+            usageOut += ev.outputTokens;
+          }
+          break;
+        case "text": {
+          const seen = textSeen.get(ev.messageId) ?? 0;
+          // A delta appends; a whole message replaces what its deltas already counted.
+          const extra = ev.delta ? ev.text.length : Math.max(0, ev.text.length - seen);
+          textSeen.set(ev.messageId, ev.delta ? seen + extra : Math.max(seen, ev.text.length));
+          add(extra);
+          outputChars += extra;
+          break;
+        }
+        case "tool": {
+          let chars = ev.summary.length;
+          if (ev.input !== undefined) {
+            try {
+              chars += JSON.stringify(ev.input)?.length ?? 0;
+            } catch {
+              /* unserializable input: count the summary only */
+            }
+          }
+          add(chars);
+          break;
+        }
+        case "turn":
+          if (ev.n > maxTurn) {
+            turns += ev.n - maxTurn;
+            for (let i = maxTurn; i < ev.n; i++) inputChars += running;
+            maxTurn = ev.n;
+          }
+          break;
+        case "context":
+          // The harness knows its context size better than a character count does.
+          running = ev.usedTokens * CHARS_PER_TOKEN;
+          break;
+        default:
+          break;
+      }
+    },
+
+    snapshot() {
+      if (reported !== null) {
+        return {
+          costMicrousd: Math.max(0, Math.round(reported)),
+          estimated: reportedEstimated,
+          tier: "reported",
+          turns,
+          inputTokens: usageIn ?? 0,
+          outputTokens: usageOut,
+        };
+      }
+      if (usageIn !== null) {
+        return {
+          costMicrousd: tokensCost(usageIn, usageOut, price),
+          estimated: true,
+          tier: "tokens",
+          turns,
+          inputTokens: usageIn,
+          outputTokens: usageOut,
+        };
+      }
+      // No turn event yet: the context has still been read once.
+      const read = turns === 0 ? running : inputChars;
+      const inputTokens = Math.ceil(read / CHARS_PER_TOKEN);
+      const outputTokens = Math.ceil(outputChars / CHARS_PER_TOKEN);
+      return {
+        costMicrousd: tokensCost(inputTokens, outputTokens, price, factor),
+        estimated: true,
+        tier: "engine",
+        turns,
+        inputTokens,
+        outputTokens,
+      };
+    },
+  };
+}

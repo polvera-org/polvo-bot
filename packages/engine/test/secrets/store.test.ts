@@ -1,0 +1,287 @@
+import { randomBytes } from "node:crypto";
+
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import type { SpaceRef } from "@polvo/kernel";
+import { getCredentialSecret, updateCredential, withSpaceDb, withSpaceTx } from "@polvo/db";
+
+import {
+  CredentialDecryptError,
+  CredentialNotFoundError,
+  CredentialNotGrantedError,
+  CredentialsNotConfiguredError,
+  REDACTED,
+  SecretLeakError,
+  SlotEmptyError,
+  createCredentialStore,
+  createSecretRedactor,
+} from "../../src/index.js";
+import type { CredentialStore, SecretRedactor } from "../../src/index.js";
+import { SKIP_MESSAGE, openTestDb, postgresReachable } from "../support/safety-db.js";
+import type { TestDb } from "../support/safety-db.js";
+
+const reachable = await postgresReachable();
+if (!reachable) console.warn(`\n[@polvo/engine secrets] ${SKIP_MESSAGE}\n`);
+
+const ctx = (s: SpaceRef) => ({ spaceId: s.id, schemaName: s.schemaName });
+
+// Fake values, made at runtime. None has a vendor shape.
+const FAKE_A = `fake-cred-a-${randomBytes(6).toString("hex")}`;
+const FAKE_B = `fake-cred-b-${randomBytes(6).toString("hex")}`;
+const FAKE_SLOT = `fake-slot-${randomBytes(6).toString("hex")}`;
+
+describe.skipIf(!reachable)("credential store", () => {
+  let db: TestDb;
+  let space: SpaceRef;
+  let other: SpaceRef;
+  let redactor: SecretRedactor;
+  let store: CredentialStore;
+
+  beforeAll(async () => {
+    db = await openTestDb();
+    space = await db.space();
+    other = await db.space();
+    redactor = createSecretRedactor();
+    store = createCredentialStore({ masterKey: randomBytes(32).toString("hex"), redactor });
+  });
+  afterAll(async () => {
+    await db?.cleanup();
+  });
+
+  it("creates a credential: metadata only, ciphertext at rest, hints computed", async () => {
+    const meta = await store.create(space, {
+      label: "Deploy token",
+      secret: { type: "token", value: FAKE_A },
+    });
+    expect(meta.type).toBe("token");
+    expect(meta.secretFields).toEqual(["value"]);
+    expect(JSON.stringify(meta)).not.toContain(FAKE_A);
+    expect(meta).not.toHaveProperty("ciphertext");
+    expect(meta.hints).toEqual({ value: `…${FAKE_A.slice(-4)}` });
+
+    const row = await withSpaceDb(ctx(space), (d) => getCredentialSecret(d, meta.id));
+    expect(row!.ciphertext.toString("utf8")).not.toContain(FAKE_A);
+    expect(row!.ciphertext.length).toBeGreaterThan(0);
+
+    const listed = await store.list(space);
+    expect(listed.map((c) => c.id)).toContain(meta.id);
+    expect(JSON.stringify(listed)).not.toContain(FAKE_A);
+  });
+
+  it("withSecret decrypts only inside the callback and stamps last-used", async () => {
+    const meta = await store.create(space, {
+      label: "API",
+      secret: { type: "api_key", value: FAKE_B },
+    });
+    expect(meta.lastUsedAt).toBeNull();
+    const len = await store.withSecret(space, meta.id, (s) =>
+      Promise.resolve(s.type === "api_key" ? s.value.length : 0),
+    );
+    expect(len).toBe(FAKE_B.length);
+    expect((await store.get(space, meta.id))!.lastUsedAt).not.toBeNull();
+  });
+
+  it("refuses a callback that returns its own secret", async () => {
+    const meta = await store.create(space, {
+      label: "Leaky",
+      secret: { type: "bearer", value: `fake-leak-${randomBytes(4).toString("hex")}` },
+    });
+    await expect(
+      store.withSecret(space, meta.id, (s) => Promise.resolve(s)),
+    ).rejects.toBeInstanceOf(SecretLeakError);
+    await expect(
+      store.withSecret(space, meta.id, (s) =>
+        Promise.resolve({ out: `prefix ${s.type === "bearer" ? s.value : ""}` }),
+      ),
+    ).rejects.toBeInstanceOf(SecretLeakError);
+  });
+
+  it("feeds the redactor on every write and forgets on delete", async () => {
+    const value = `fake-redact-${randomBytes(6).toString("hex")}`;
+    const meta = await store.create(space, { label: "Redacted", secret: { type: "token", value } });
+    expect(redactor.redact(`x ${value}`)).toBe(`x ${REDACTED}`);
+
+    const next = `fake-redact-next-${randomBytes(6).toString("hex")}`;
+    await store.update(space, meta.id, { secret: { type: "token", value: next } });
+    expect(redactor.redact(next)).toBe(REDACTED);
+    expect(redactor.redact(value)).toBe(value);
+
+    expect(await store.delete(space, meta.id)).toBe(true);
+    expect(redactor.redact(next)).toBe(next);
+
+    // Without a key nothing can be decrypted, so nothing is loaded.
+    expect(
+      await createCredentialStore({ masterKey: null, redactor: createSecretRedactor() }).loadSpace(
+        space,
+      ),
+    ).toBe(0);
+  });
+
+  it("loadSpace decrypts every credential of the space into the redactor", async () => {
+    const key = randomBytes(32).toString("hex");
+    const r1 = createSecretRedactor();
+    const s1 = createCredentialStore({ masterKey: key, redactor: r1 });
+    const sp = await db.space();
+    const value = `fake-load-${randomBytes(6).toString("hex")}`;
+    await s1.create(sp, {
+      label: "L",
+      secret: { type: "basic", username: "someone", password: value },
+    });
+
+    const r2 = createSecretRedactor();
+    const s2 = createCredentialStore({ masterKey: key, redactor: r2 });
+    expect(r2.redact(value)).toBe(value);
+    expect(await s2.loadSpace(sp)).toBe(1);
+    expect(r2.redact(value)).toBe(REDACTED);
+    expect(r2.redact("someone")).toBe("someone");
+    s2.unloadSpace(sp.id);
+    expect(r2.redact(value)).toBe(value);
+  });
+
+  it("a ciphertext copied to another space or another row does not decrypt", async () => {
+    const meta = await store.create(space, {
+      label: "Bound",
+      secret: { type: "token", value: `fake-bound-${randomBytes(4).toString("hex")}` },
+    });
+    const target = await store.create(other, {
+      label: "Target",
+      secret: { type: "token", value: "fake-target-value" },
+    });
+    const sealed = await withSpaceDb(ctx(space), (d) => getCredentialSecret(d, meta.id));
+    await withSpaceTx(ctx(other), (d) =>
+      updateCredential(d, target.id, {
+        ciphertext: sealed!.ciphertext,
+        iv: sealed!.iv,
+        authTag: sealed!.authTag,
+      }),
+    );
+    await expect(
+      store.withSecret(other, target.id, () => Promise.resolve(1)),
+    ).rejects.toBeInstanceOf(CredentialDecryptError);
+    // And the failed decrypt did not stamp last-used.
+    expect((await store.get(other, target.id))!.lastUsedAt).toBeNull();
+    await expect(store.withSecret(other, meta.id, () => Promise.resolve(1))).rejects.toBeInstanceOf(
+      CredentialNotFoundError,
+    );
+  });
+
+  it("plugin slots: one row per slot, has/use, upsert keeps the id", async () => {
+    const one = await store.setSlot(space, {
+      pluginId: "slack",
+      slot: "botToken",
+      secret: { type: "token", value: FAKE_SLOT },
+    });
+    const two = await store.setSlot(space, {
+      pluginId: "slack",
+      slot: "botToken",
+      secret: { type: "token", value: `${FAKE_SLOT}-2` },
+    });
+    expect(two.id).toBe(one.id);
+    expect(two.pluginId).toBe("slack");
+    expect(two.slot).toBe("botToken");
+
+    const secrets = store.pluginSecrets(space, "slack");
+    expect(await secrets.has("botToken")).toBe(true);
+    expect(await secrets.has("appToken")).toBe(false);
+    const got = await secrets.use("botToken", (s) =>
+      Promise.resolve(s.type === "token" && s.value.endsWith("-2")),
+    );
+    expect(got).toBe(true);
+    await expect(secrets.use("appToken", () => Promise.resolve(1))).rejects.toBeInstanceOf(
+      SlotEmptyError,
+    );
+
+    // Another plugin's view does not see it.
+    expect(await store.pluginSecrets(space, "cursor").has("botToken")).toBe(false);
+
+    expect(await store.clearSlot(space, "slack", "botToken")).toBe(true);
+    expect(await secrets.has("botToken")).toBe(false);
+  });
+
+  it("grants: a tool's slots must resolve to granted credentials (AGT-5)", async () => {
+    const key = await store.setSlot(space, {
+      pluginId: "research",
+      slot: "apiKey",
+      secret: { type: "api_key", value: `fake-research-${randomBytes(4).toString("hex")}` },
+    });
+
+    expect(
+      await store.checkGrant(space, {
+        pluginId: "research",
+        slots: ["apiKey", "other"],
+        granted: [key.id],
+      }),
+    ).toEqual({
+      ok: true,
+      credentialIds: [key.id],
+      unset: ["other"],
+    });
+    expect(
+      await store.checkGrant(space, { pluginId: "research", slots: ["apiKey"], granted: [] }),
+    ).toEqual({
+      ok: false,
+      missing: ["apiKey"],
+      unset: [],
+    });
+    expect(
+      (
+        await store.checkGrant(space, {
+          pluginId: "research",
+          slots: ["apiKey"],
+          granted: "plugin_slots",
+        })
+      ).ok,
+    ).toBe(true);
+
+    const denied = store.toolSecrets(space, "research", []);
+    expect(await denied.has("apiKey")).toBe(false);
+    await expect(denied.use("apiKey", () => Promise.resolve(1))).rejects.toBeInstanceOf(
+      CredentialNotGrantedError,
+    );
+    const allowed = store.toolSecrets(space, "research", [key.id]);
+    expect(await allowed.use("apiKey", () => Promise.resolve("ok"))).toBe("ok");
+  });
+
+  it("git auth for host actions, without a leak", async () => {
+    const meta = await store.create(space, {
+      label: "Push",
+      secret: { type: "token", value: `fake-push-${randomBytes(4).toString("hex")}` },
+      config: { username: "polvo-bot" },
+    });
+    const kind = await store.withGitAuth(space, meta.id, (a) =>
+      Promise.resolve(a.kind === "token" ? a.username : "?"),
+    );
+    expect(kind).toBe("polvo-bot");
+  });
+
+  it("updates metadata without touching the secret, and refuses a type change", async () => {
+    const meta = await store.create(space, {
+      label: "Meta",
+      secret: { type: "token", value: "fake-meta-value" },
+    });
+    const before = await withSpaceDb(ctx(space), (d) => getCredentialSecret(d, meta.id));
+    const after = await store.update(space, meta.id, { label: "Meta 2", notes: "n" });
+    expect(after!.label).toBe("Meta 2");
+    const sealed = await withSpaceDb(ctx(space), (d) => getCredentialSecret(d, meta.id));
+    expect(sealed!.iv.equals(before!.iv)).toBe(true);
+    await expect(
+      store.update(space, meta.id, { secret: { type: "api_key", value: "x" } }),
+    ).rejects.toThrow(/cannot take/);
+    expect(
+      await store.update(space, "00000000-0000-0000-0000-000000000000", { label: "x" }),
+    ).toBeNull();
+  });
+
+  it("without a master key: metadata works, writes and decrypts answer not_configured", async () => {
+    const bare = createCredentialStore({ masterKey: undefined });
+    expect(bare.configured).toBe(false);
+    expect(Array.isArray(await bare.list(space))).toBe(true);
+    await expect(
+      bare.create(space, { label: "x", secret: { type: "token", value: "y" } }),
+    ).rejects.toBeInstanceOf(CredentialsNotConfiguredError);
+    const [any] = await bare.list(space);
+    await expect(bare.withSecret(space, any!.id, () => Promise.resolve(1))).rejects.toBeInstanceOf(
+      CredentialsNotConfiguredError,
+    );
+  });
+});
