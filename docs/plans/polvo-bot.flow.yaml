@@ -278,7 +278,7 @@ steps:
     title: "packages/engine: runs, threads and sessions, event log and hub, MCP tool proxy, grants, approvals, compaction, channel intake, recovery (fable)"
     depends_on: [engine-safety, workspaces]
     artifacts: [packages/engine]
-    status: todo
+    status: doing
     notes: "Critical path. The security core."
 
   - id: delegation
