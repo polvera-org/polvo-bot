@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "name": "my-site",
+  "title": "My Site",
+  "description": "A small site built with polvo.",
+  "lang": "en",
+  "colorScheme": "system",
+  "pages": [
+    {
+      "path": "/",
+      "title": "Home",
+      "description": "Welcome.",
+      "entry": "src/pages/Home.tsx"
+    }
+  ],
+  "favicon": "public/favicon.svg"
+}
