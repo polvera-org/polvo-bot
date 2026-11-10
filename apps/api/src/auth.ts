@@ -1,0 +1,83 @@
+// BetterAuth over the landlord tables (AUTH-1 to AUTH-7). Ported from dex `auth.ts`, cut down to
+// one owner: no invitations, no bearer tokens. Sign-up is closed at the source: a user row can
+// only be created for the email that `POST /api/setup` has just claimed in the bootstrap
+// singleton, and only while that claim has no owner yet.
+import { account, bootstrap, session, user, verification } from "@polvo/db";
+import { SESSION_DAYS } from "@polvo/shared";
+import { betterAuth } from "better-auth";
+import { drizzleAdapter } from "better-auth/adapters/drizzle";
+import { APIError } from "better-auth/api";
+import { and, eq, isNull, sql } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/node-postgres";
+import type pg from "pg";
+
+import type { ApiConfig } from "./config.js";
+
+export const SIGNUP_CLOSED_MESSAGE = "This app has an owner already. Sign in instead.";
+
+const authSchema = { user, session, account, verification };
+
+/** Every cookie BetterAuth can set; all carry the `__Host-` prefix in production. */
+const COOKIE_KEYS = ["session_token", "session_data", "account_data", "dont_remember"] as const;
+
+/**
+ * Production: `__Host-` cookies (Secure, Path=/, no Domain), so a page served on a sibling host
+ * cannot toss a cookie over the session. Development over http keeps BetterAuth's defaults.
+ */
+function cookieAdvanced(production: boolean) {
+  if (!production) return {};
+  return {
+    useSecureCookies: false,
+    defaultCookieAttributes: { secure: true, httpOnly: true, sameSite: "lax", path: "/" } as const,
+    cookies: Object.fromEntries(COOKIE_KEYS.map((k) => [k, { name: `__Host-polvo.${k}` }])),
+  };
+}
+
+export function createAuth(pool: pg.Pool, config: Pick<ApiConfig, "publicUrl" | "publicOrigin" | "authSecret" | "production">) {
+  const db = drizzle(pool, { schema: authSchema });
+  return betterAuth({
+    database: drizzleAdapter(db, { provider: "pg", schema: authSchema }),
+    baseURL: config.publicUrl,
+    basePath: "/api/auth",
+    secret: config.authSecret,
+    trustedOrigins: [config.publicOrigin],
+    logger: { level: "error" },
+    emailAndPassword: { enabled: true, autoSignIn: true, minPasswordLength: 8 },
+    advanced: {
+      crossSubDomainCookies: { enabled: false },
+      ...cookieAdvanced(config.production),
+    },
+    session: { expiresIn: 60 * 60 * 24 * SESSION_DAYS, updateAge: 60 * 60 * 24 },
+    databaseHooks: {
+      user: {
+        create: {
+          before: async (newUser) => {
+            const [claim] = await db
+              .select({ id: bootstrap.id })
+              .from(bootstrap)
+              .where(
+                and(
+                  eq(bootstrap.id, 1),
+                  isNull(bootstrap.ownerUserId),
+                  sql`lower(${bootstrap.userEmail}) = lower(${newUser.email})`,
+                ),
+              );
+            if (!claim) throw new APIError("FORBIDDEN", { message: SIGNUP_CLOSED_MESSAGE });
+          },
+        },
+      },
+    },
+  });
+}
+
+export type Auth = ReturnType<typeof createAuth>;
+
+/** Node's incoming headers as a fetch `Headers`, for BetterAuth's server API. */
+export function toHeaders(raw: Record<string, string | string[] | undefined>): Headers {
+  const headers = new Headers();
+  for (const [k, v] of Object.entries(raw)) {
+    if (typeof v === "string") headers.set(k, v);
+    else if (Array.isArray(v)) for (const item of v) headers.append(k, item);
+  }
+  return headers;
+}

@@ -1,0 +1,143 @@
+// The global `onRequest` guard (architecture 12.1). Ported from dex `plugins/api-guard.ts`:
+// normal-form path check, public list on the decoded path, CSRF by origin, session, then the
+// `x-space-id` rule. Dex's bearer tokens and `?access_token=` are dropped (one cookie client).
+import { enterEmptyTenant, landlordQ, setTenant } from "@polvo/db";
+import type { SpaceRef } from "@polvo/kernel";
+import type { FastifyReply, FastifyRequest } from "fastify";
+
+import type { Auth } from "../auth.js";
+import { toHeaders } from "../auth.js";
+import { errorBody } from "./errors.js";
+
+/**
+ * Router options the guard relies on. They pin Fastify 5's defaults on purpose: the guard judges
+ * the decoded, normalized path, so the router must not match a path the guard reads differently.
+ */
+export const API_ROUTER_OPTIONS = {
+  caseSensitive: true,
+  ignoreTrailingSlash: false,
+  ignoreDuplicateSlashes: false,
+  useSemicolonDelimiter: false,
+} as const;
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Routes whose last segment is an opaque id that may hold an encoded `/` (market keys such as
+ * `core/juno`). The router hands the decoded value to the route as one parameter; the guard still
+ * requires a session for them, so the decoded path cannot slip into a public prefix.
+ */
+const ENCODED_SLASH_OK = /^\/api\/market\/[^/]+(\/(install|undo|update))?$/;
+
+/** True when the raw request path is already in normal form (no dot segments, no encoded slashes). */
+export function isNormalizedRequestPath(rawUrl: string): boolean {
+  const rawPath = rawUrl.split("?")[0] ?? "";
+  if (/%5c/i.test(rawPath)) return false;
+  if (/%2f/i.test(rawPath) && !ENCODED_SLASH_OK.test(rawPath)) return false;
+  try {
+    return new URL(rawUrl, "http://placeholder").pathname === rawPath;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Reachable without a session: health, setup, sign-in and sign-out, BetterAuth's own surface
+ * (sign-up there is refused by the auth hook and by the route), and everything outside `/api`
+ * (the web app's static files).
+ */
+export function isPublicPath(path: string): boolean {
+  if (path === "/health") return true;
+  if (path !== "/api" && !path.startsWith("/api/")) return true;
+  return path === "/api/setup" || path === "/api/auth" || path.startsWith("/api/auth/");
+}
+
+const STATE_CHANGING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+function sameOrigin(request: FastifyRequest, origin: string): boolean {
+  const sent = request.headers.origin;
+  if (sent !== undefined) return sent === origin;
+  return request.headers["sec-fetch-site"] === "same-origin";
+}
+
+const firstString = (v: string | string[] | undefined): string | undefined =>
+  Array.isArray(v) ? v[0] : v;
+
+interface SpaceRow {
+  id: string;
+  schema_name: string;
+  slug: string;
+  timezone: string;
+}
+
+/** Same answer for a missing, malformed, unknown or foreign space: no existence leak. */
+export const SPACE_FORBIDDEN = "No access to this space.";
+
+export function createGuard(auth: Auth, opts: { publicOrigin: string }) {
+  return async function guard(request: FastifyRequest, reply: FastifyReply): Promise<void> {
+    // Before any await: AsyncLocalStorage.enterWith reaches the handler only from here.
+    enterEmptyTenant();
+    request.authUser = null;
+    request.space = null;
+
+    const rawUrl = request.raw.url ?? request.url;
+    if (!isNormalizedRequestPath(rawUrl)) {
+      return void (await reply.code(400).send(errorBody("validation_error", "Request path is not in normal form.")));
+    }
+    const parsed = new URL(rawUrl, "http://placeholder");
+    let path: string;
+    try {
+      path = decodeURIComponent(parsed.pathname);
+    } catch {
+      return void (await reply.code(400).send(errorBody("validation_error", "Malformed request path.")));
+    }
+
+    // CSRF: a cookie-carrying state change must come from the app's own origin. Applies to the
+    // public auth routes too (a forged sign-out or setup is still a forged request).
+    if (
+      STATE_CHANGING.has(request.method) &&
+      request.headers.cookie !== undefined &&
+      !sameOrigin(request, opts.publicOrigin)
+    ) {
+      return void (await reply.code(403).send(errorBody("csrf_forbidden", "Cross-site request refused.")));
+    }
+
+    if (isPublicPath(path)) return;
+
+    const result = await auth.api.getSession({ headers: toHeaders(request.headers) });
+    if (!result) {
+      return void (await reply.code(401).send(errorBody("unauthenticated", "Sign in first.")));
+    }
+    request.authUser = { id: result.user.id, name: result.user.name, email: result.user.email };
+
+    const config = request.routeOptions.config;
+    if (config.space === "none") return;
+
+    const safeMethod = request.method === "GET" || request.method === "HEAD";
+    const queryScope = (config.sse === true || config.spaceFromQuery === true) && safeMethod;
+    const rawSpace =
+      firstString(request.headers["x-space-id"]) ??
+      (queryScope ? parsed.searchParams.get("space") : null);
+    const deny = () => reply.code(403).send(errorBody("space_forbidden", SPACE_FORBIDDEN));
+    if (!rawSpace || !UUID_RE.test(rawSpace)) return void (await deny());
+    const spaceId = rawSpace.toLowerCase();
+
+    const { rows } = await landlordQ<SpaceRow>(
+      `SELECT s.id, s.schema_name, s.slug, s.timezone
+         FROM space_members m JOIN spaces s ON s.id = m.space_id
+        WHERE m.space_id = $1 AND m.user_id = $2 AND s.archived_at IS NULL`,
+      [spaceId, result.user.id],
+    );
+    const row = rows[0];
+    if (!row) return void (await deny());
+
+    const space: SpaceRef = {
+      id: row.id,
+      schemaName: row.schema_name,
+      slug: row.slug,
+      timezone: row.timezone,
+    };
+    setTenant({ spaceId: space.id, schemaName: space.schemaName });
+    request.space = space;
+  };
+}

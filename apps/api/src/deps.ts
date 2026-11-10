@@ -1,0 +1,60 @@
+// What `createApp` needs, injected. `assemble` (src/compose.ts) builds the real ones; the tests
+// build the same packages over fakes. The API constructs none of these itself, so a route can
+// only reach a package through what is listed here.
+import type { Automations } from "@polvo/automations";
+import type { Catalog } from "@polvo/bundles";
+import type { CredentialStore, Engine } from "@polvo/engine";
+import type { Kernel, Redactor, SpaceRef } from "@polvo/kernel";
+import type { PagesService } from "@polvo/pages";
+import type { createAssist } from "@polvo/router";
+import type { HarnessCheck } from "@polvo/shared";
+import type pg from "pg";
+import type { Logger } from "pino";
+
+import type { ApiConfig } from "./config.js";
+
+export type Assist = ReturnType<typeof createAssist>;
+
+export interface ApiDeps {
+  config: ApiConfig;
+  /** pino, built with `createApiLogger` so every line goes through the redactor. */
+  log: Logger;
+  /** The pool `@polvo/db` uses (`createPool`), shared with BetterAuth. */
+  pool: pg.Pool;
+  /** Loaded (`kernel.load`), with the engine's and automations' host contributions. */
+  kernel: Kernel;
+  /** Provided and started (`engine.provide()`, `await engine.start()`). */
+  engine: Engine;
+  /** The same store the engine and the kernel's `secrets` use. */
+  credentials: CredentialStore;
+  /** Started after the kernel and engine; `bundleDeps` wired to `market.bundleDeps` (see `createMarket`). */
+  automations: Automations;
+  pages: {
+    service: PagesService;
+    /** The binding of an approval, to finish an owner publish after it was approved. */
+    approvalBinding?: (space: SpaceRef, approvalId: string) => Promise<unknown>;
+  };
+  /** `@polvo/bundles`'s `catalog`. */
+  catalog: Catalog;
+  /** `createAssist(routerConfigFromEnv(env))`. Without a key it answers `unavailable`. */
+  assist: Assist;
+  /** Masks secrets in what the API logs or echoes. */
+  redactor: Redactor;
+  /**
+   * Opens and closes one space in every package, in order. The API calls `open` after it creates
+   * a space (setup, `POST /spaces`); `assemble` calls it for each existing space at boot.
+   */
+  spaces: {
+    open(space: SpaceRef): Promise<void>;
+    close(spaceId: string): Promise<void>;
+  };
+  /**
+   * What harness CLIs this host has, for the setup screen. There may be no space yet, so this is
+   * not `kernel.health` (which needs an open space). `recheck` skips any cached answer.
+   */
+  harnessProbe(opts: { recheck: boolean }): Promise<HarnessCheck[]>;
+  /** The app version, for `GET /about` and `GET /health`. */
+  version: string;
+  /** Where the server runs, in plain words, for Settings › About. Default "This computer". */
+  hostLabel?: string;
+}

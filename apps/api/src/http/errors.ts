@@ -1,0 +1,170 @@
+// The API error contract: every error answers `{ error: { code, message, details? } }` with the
+// status from shared's `API_ERROR_STATUS`. Package errors are mapped here and nowhere else, so a
+// route only throws. Ported from dex `lib/errors.ts` and the error handler of `app.ts`.
+import { AutomationError } from "@polvo/automations";
+import { EngineError } from "@polvo/engine";
+import type { EngineErrorCode } from "@polvo/engine";
+import { KernelError, PluginConfigError } from "@polvo/kernel";
+import type { KernelErrorCode } from "@polvo/kernel";
+import { API_ERROR_STATUS } from "@polvo/shared";
+import type { ApiErrorBody, ApiErrorCode } from "@polvo/shared";
+import type { FastifyError, FastifyReply, FastifyRequest } from "fastify";
+import { hasZodFastifySchemaValidationErrors } from "fastify-type-provider-zod";
+import { ZodError } from "zod";
+
+/** Codes the API sends beyond shared's list. Statuses are fixed here. */
+const EXTRA_STATUS = { csrf_forbidden: 403 } as const;
+export type ErrorCode = ApiErrorCode | keyof typeof EXTRA_STATUS;
+
+export function statusOf(code: ErrorCode): number {
+  return code in API_ERROR_STATUS
+    ? API_ERROR_STATUS[code as ApiErrorCode]
+    : EXTRA_STATUS[code as keyof typeof EXTRA_STATUS];
+}
+
+export function errorBody(code: ErrorCode, message: string, details?: unknown) {
+  return {
+    error: { code, message, ...(details === undefined ? {} : { details }) },
+  } as ApiErrorBody;
+}
+
+/** Thrown by routes; the error handler answers it as is. */
+export class ApiError extends Error {
+  readonly status: number;
+  constructor(
+    readonly code: ErrorCode,
+    message: string,
+    readonly details?: unknown,
+    status?: number,
+  ) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status ?? statusOf(code);
+  }
+  /** Fastify's and `@polvo/pages`' error handlers read this name. */
+  get statusCode(): number {
+    return this.status;
+  }
+}
+
+export const notFound = (what = "That"): ApiError => new ApiError("not_found", `${what} was not found.`);
+export const conflict = (message: string, details?: unknown): ApiError =>
+  new ApiError("conflict", message, details);
+export const invalid = (message: string, details?: unknown): ApiError =>
+  new ApiError("validation_error", message, details);
+
+const ENGINE_CODES: Record<EngineErrorCode, ErrorCode> = {
+  not_found: "not_found",
+  busy: "conflict",
+  invalid: "validation_error",
+  shutting_down: "service_unavailable",
+  agent_unavailable: "conflict",
+  harness_unavailable: "conflict",
+  workspace_unavailable: "conflict",
+  unsaved_work: "conflict",
+  not_a_chat: "conflict",
+  no_checkout: "conflict",
+  refused: "conflict",
+};
+
+const KERNEL_CODES: Partial<Record<KernelErrorCode, ErrorCode>> = {
+  unknown_plugin: "not_found",
+  unknown_action: "not_found",
+  requirement_disabled: "conflict",
+  invalid_config: "validation_error",
+  unknown_space: "service_unavailable",
+};
+
+const AUTOMATION_CODES: Record<AutomationError["code"], ErrorCode> = {
+  not_found: "not_found",
+  invalid_graph: "validation_error",
+  already_running: "conflict",
+  over_budget: "conflict",
+  wrong_state: "conflict",
+  plugin_disabled: "conflict",
+  edited: "conflict",
+  space_closed: "service_unavailable",
+  invalid_input: "validation_error",
+};
+
+/** Errors of the engine's credential store, by `code` (they share no base class). */
+const CREDENTIAL_CODES: Record<string, ErrorCode> = {
+  CredentialsNotConfiguredError: "not_configured",
+  CredentialNotFoundError: "not_found",
+  SlotEmptyError: "conflict",
+  CredentialNotGrantedError: "forbidden",
+  CredentialTypeError: "validation_error",
+};
+
+export const SETTINGS_ISSUES_MESSAGE = "Some settings need another look.";
+
+/** Turns anything a route threw into an {@link ApiError}, or null for an unexpected error. */
+export function toApiError(err: unknown): ApiError | null {
+  if (err instanceof ApiError) return err;
+  if (err instanceof PluginConfigError)
+    return new ApiError("validation_error", SETTINGS_ISSUES_MESSAGE, { issues: err.issues });
+  if (err instanceof KernelError) {
+    const code = KERNEL_CODES[err.code];
+    return code ? new ApiError(code, err.message) : null;
+  }
+  if (err instanceof EngineError) {
+    const code = ENGINE_CODES[err.code];
+    return new ApiError(code, err.message, err.detail ? { reason: err.code, ...err.detail } : { reason: err.code });
+  }
+  if (err instanceof AutomationError) {
+    const code = AUTOMATION_CODES[err.code];
+    return new ApiError(
+      code,
+      err.message,
+      err.issues.length ? { reason: err.code, issues: err.issues } : { reason: err.code },
+    );
+  }
+  if (err instanceof Error && err.name in CREDENTIAL_CODES) {
+    const code = CREDENTIAL_CODES[err.name]!;
+    const message =
+      code === "not_configured"
+        ? "Saving logins is not set up on this server (CREDENTIALS_MASTER_KEY)."
+        : err.message;
+    return new ApiError(code, message);
+  }
+  if (err instanceof ZodError)
+    return new ApiError("validation_error", "The request is not valid.", { issues: err.issues });
+  return null;
+}
+
+/** The app's error handler. Unexpected errors are logged and answered without detail. */
+export function handleError(err: FastifyError, req: FastifyRequest, reply: FastifyReply) {
+  if (hasZodFastifySchemaValidationErrors(err)) {
+    return reply.code(400).send(
+      errorBody("validation_error", "The request is not valid.", {
+        issues: err.validation.map((v) => ({
+          path: v.instancePath,
+          message: v.message ?? "invalid",
+        })),
+      }),
+    );
+  }
+  const mapped = toApiError(err);
+  if (mapped) {
+    if (mapped.status >= 500) req.log.warn({ code: mapped.code, msg: mapped.message }, "request failed");
+    return reply.code(mapped.status).send(errorBody(mapped.code, mapped.message, mapped.details));
+  }
+  const status = typeof err.statusCode === "number" ? err.statusCode : 500;
+  if (status >= 400 && status < 500) {
+    const code: ErrorCode =
+      status === 401
+        ? "unauthenticated"
+        : status === 403
+          ? "forbidden"
+          : status === 404
+            ? "not_found"
+            : status === 409
+              ? "conflict"
+              : status === 429
+                ? "rate_limited"
+                : "validation_error";
+    return reply.code(status).send(errorBody(code, err.message));
+  }
+  req.log.error({ err }, "unhandled error");
+  return reply.code(500).send(errorBody("internal", "Something went wrong on the server."));
+}
