@@ -114,6 +114,19 @@ export const automationSourceSchema = z.object({
 });
 export type AutomationSource = z.infer<typeof automationSourceSchema>;
 
+/** Why an automation cannot run, in words for the owner (`ui-automations`; optional). */
+export const disabledReasonSchema = z.object({
+  /** `needs_plugin`: a step belongs to a plugin that is off here. `needs_fix`: other errors. */
+  kind: z.enum(["needs_plugin", "needs_fix"]),
+  /** "Needs Slack turned on", "2 things to fix". */
+  text: z.string(),
+  pluginId: z.string().optional(),
+  pluginName: z.string().optional(),
+  /** How many errors stand in the way (`needs_fix`). */
+  fixes: z.number().int().nonnegative().optional(),
+});
+export type DisabledReason = z.infer<typeof disabledReasonSchema>;
+
 export const automationSchema = z.object({
   id: z.uuid(),
   name: z.string(),
@@ -145,6 +158,14 @@ export const automationSchema = z.object({
   nextRunAt: isoDate.nullable().optional(),
   /** Set for one installed from a plugin's ready-made automations. */
   source: automationSourceSchema.nullable().optional(),
+  // Added by `ui-automations` (optional, as above).
+  /** Set when the saved graph cannot run, whether it is switched on or not. */
+  disabledReason: disabledReasonSchema.nullable().optional(),
+  /** The newest run, and one line on how it went ("5 kept, 13 dropped"; the reason if it failed). */
+  lastRunId: z.uuid().nullable().optional(),
+  lastRunSummary: z.string().nullable().optional(),
+  /** A run of this automation that waits for the owner's OK right now. */
+  waitingRunId: z.uuid().nullable().optional(),
 });
 export type AutomationDto = z.infer<typeof automationSchema>;
 
@@ -210,6 +231,17 @@ export const nodeRunSchema = z.object({
   waitingFor: z.enum(["approval", "agent"]).nullable().optional(),
   /** The step's result (plain JSON), for "see what it made". */
   output: z.unknown().optional(),
+  /** What the step cost, in millionths of a dollar (agent steps and paid tools). */
+  costMicrousd: z.number().int().nonnegative().nullable().optional(),
+  /**
+   * Why a failed step failed, as a code the screen turns into "what to do next". `denied`: the
+   * owner said no. `stopped`: the owner stopped the run. `budget`, `restart`, `timeout`: the
+   * engine's reasons (AUTO-12, AUTO-13, AUTO-11). `error`: anything else (see `error`).
+   */
+  reason: z
+    .enum(["budget", "restart", "timeout", "denied", "stopped", "error"])
+    .nullable()
+    .optional(),
 });
 export type NodeRunDto = z.infer<typeof nodeRunSchema>;
 
@@ -222,6 +254,12 @@ export const automationRunSchema = z.object({
   nodes: z.array(nodeRunSchema),
   startedAt: isoDate,
   finishedAt: isoDate.nullable(),
+  /**
+   * Set on a run that never happened because its time passed while polvo was not running (more
+   * than 30 minutes late, so it was skipped). Status is `canceled`; every step is `skipped`.
+   * The sentence says so, in plain words.
+   */
+  missedReason: z.string().nullable().optional(),
 });
 export type AutomationRunDto = z.infer<typeof automationRunSchema>;
 

@@ -270,7 +270,9 @@ function finish(
   node: Snapshot["nodes"][number],
   graph: Snapshot,
   catalog: EditorCatalog,
-  result: { output: unknown; summary: string; port?: string } | { error: string },
+  result:
+    | { output: unknown; summary: string; port?: string; costMicrousd?: number }
+    | { error: string; reason?: NodeRunDto["reason"] },
 ) {
   const run = runs(ctx).get(runId);
   const state = live.get(runId);
@@ -280,6 +282,7 @@ function finish(
       status: "failed",
       finishedAt: ctx.now(),
       error: result.error,
+      reason: result.reason ?? "error",
       waitingFor: null,
     });
     if (node.policy?.onFailure !== "continue") {
@@ -298,6 +301,7 @@ function finish(
       finishedAt: ctx.now(),
       summary: result.summary,
       output: result.output,
+      ...(result.costMicrousd ? { costMicrousd: result.costMicrousd } : {}),
       waitingFor: null,
     });
   }
@@ -364,6 +368,7 @@ function perform(
             costMicrousd: 38_000,
           },
           summary: cut(answer.split("\n")[0] ?? answer),
+          costMicrousd: 38_000,
         },
         TAKES["core.prompt_agent"]!,
       );
@@ -437,6 +442,7 @@ export function decide(
   if (decision === "deny") {
     finish(ctx, runId, node, graph, catalog, {
       error: "You said no to this, so this path of the run ends here.",
+      reason: "denied",
     });
     return true;
   }
@@ -468,6 +474,7 @@ export function cancelRun(ctx: MockContext, runId: string): void {
               ...n,
               status: "failed",
               error: "You stopped this run.",
+              reason: "stopped" as const,
               finishedAt: end,
               waitingFor: null,
             }

@@ -153,9 +153,9 @@ export const automations = (): AutomationRow[] => [
     edges: [edge("when", "review"), edge("review", "ok"), edge("ok", "apply")],
     installedBy: null,
     marketEntryId: null,
-    lastRunAt: null,
-    lastRunStatus: null,
-    createdAt: ago(5),
+    lastRunAt: ago(3, 2),
+    lastRunStatus: "succeeded",
+    createdAt: ago(16),
     updatedAt: ago(5),
     dailyCapMicrousd: null,
     version: 1,
@@ -201,6 +201,44 @@ export const automations = (): AutomationRow[] => [
     lastRunStatus: null,
     createdAt: ago(1),
     updatedAt: ago(0, 20),
+    dailyCapMicrousd: null,
+    version: 1,
+  },
+  {
+    id: fid(K.automation, 204),
+    spaceId: SPACE.polvera,
+    name: "Friday recap for the team on Slack",
+    description:
+      "Zine Editor writes three lines on the week; with your OK they go to the team channel.",
+    enabled: false,
+    nodes: [
+      node("when", "core.schedule", "Every Friday at 16:00", { at: "fri 16:00" }, 0),
+      node(
+        "recap",
+        "core.prompt_agent",
+        "Ask Zine Editor",
+        {
+          agentId: AGENT.polZine,
+          prompt:
+            "Write a three-line recap of what we published this week, for the team channel. Friendly, no hype.",
+        },
+        140,
+      ),
+      node(
+        "send",
+        "slack.send",
+        "Send to Slack",
+        { place: "#polvera-team", text: "{{nodes.recap.output.text}}" },
+        280,
+      ),
+    ],
+    edges: [edge("when", "recap"), edge("recap", "send")],
+    installedBy: null,
+    marketEntryId: null,
+    lastRunAt: null,
+    lastRunStatus: null,
+    createdAt: ago(2),
+    updatedAt: ago(2),
     dailyCapMicrousd: null,
     version: 1,
   },
@@ -268,10 +306,20 @@ const DIGEST_TEXT = [
   "5. A survey of 400 adults: most cannot say what a model's training cut-off means.",
 ].join("\n");
 
+const plus = (iso: string, seconds: number) =>
+  new Date(new Date(iso).getTime() + seconds * 1000).toISOString();
+
 const digestRun = (n: number, days: number, failed = false): AutomationRunRow => {
   const start = ago(days, 4);
   const skipped = (nodeId: string): NodeRunDto =>
     step(nodeId, start, null, { status: "skipped", startedAt: null, finishedAt: null });
+  const marks = failed ? [0, 1, 95] : [0, 1, 41, 44, 73, 74];
+  const timed = (nodes: NodeRunDto[]): NodeRunDto[] =>
+    nodes.map((nd, i) =>
+      nd.status === "skipped"
+        ? nd
+        : { ...nd, startedAt: plus(start, marks[i]!), finishedAt: plus(start, marks[i + 1]!) },
+    );
   return {
     id: fid(K.automationRun, n),
     spaceId: SPACE.polvera,
@@ -279,13 +327,14 @@ const digestRun = (n: number, days: number, failed = false): AutomationRunRow =>
     status: failed ? "failed" : "succeeded",
     trigger: "schedule",
     startedAt: start,
-    finishedAt: start,
-    nodes: [
+    finishedAt: plus(start, marks[marks.length - 1]!),
+    nodes: timed([
       step("when", start, "07:00", { output: { scheduledFor: start, firedAt: start } }),
       failed
         ? step("collect", start, null, {
             status: "failed",
             error: "Two of the six feeds did not answer, twice. Nothing was collected.",
+            reason: "error",
           })
         : step("collect", start, "18 stories from 6 feeds", {
             output: { researchRunId: `rr-${n}`, counts: { collect: 18 } },
@@ -300,8 +349,81 @@ const digestRun = (n: number, days: number, failed = false): AutomationRunRow =>
         : // No summary on the last two: the routine's chat line shows the ranking (thread tests).
           step("write", start, null, {
             output: { text: DIGEST_TEXT, state: "succeeded", costMicrousd: 41_000 },
+            costMicrousd: 41_000,
           }),
       failed ? skipped("post") : step("post", start, null, { output: { messageId: `msg-${n}` } }),
+    ]),
+  };
+};
+
+/** A Friday review that never happened: polvo was closed at 15:00 and opened after the 30 minutes. */
+const missedReview = (n: number, days: number): AutomationRunRow => {
+  const start = ago(days, 2);
+  return {
+    id: fid(K.automationRun, n),
+    spaceId: SPACE.polvera,
+    automationId: fid(K.automation, 202),
+    status: "canceled",
+    trigger: "schedule",
+    startedAt: start,
+    finishedAt: start,
+    missedReason:
+      "polvo was not open at 15:00 and only came back more than 30 minutes later, so this one was skipped.",
+    nodes: ["when", "review", "ok", "apply"].map((nodeId) =>
+      step(nodeId, start, null, { status: "skipped", startedAt: null, finishedAt: null }),
+    ),
+  };
+};
+
+const REVIEW_NOTES =
+  "Lesson 4 says a model 'remembers' the chat; say it re-reads it.\nLesson 5's diagram labels are swapped.\nLesson 6 has no judgment scenario yet.";
+
+/** The Friday review: asks for notes, waits for the owner's OK, then applies them. */
+const reviewRun = (n: number, days: number, said: "yes" | "no"): AutomationRunRow => {
+  const start = ago(days, 2);
+  const id = fid(K.automation, 202);
+  const asked = plus(start, 1);
+  const noted = plus(start, 48);
+  const decided = plus(start, 300);
+  const applied = plus(start, 410);
+  const yes = said === "yes";
+  return {
+    id: fid(K.automationRun, n),
+    spaceId: SPACE.polvera,
+    automationId: id,
+    status: yes ? "succeeded" : "failed",
+    trigger: "manual",
+    startedAt: start,
+    finishedAt: yes ? applied : decided,
+    nodes: [
+      step("when", start, "Started by hand", { finishedAt: asked, output: { manual: true } }),
+      step("review", asked, "Lesson 4 says a model 'remembers' the chat; say it re-reads it.", {
+        finishedAt: noted,
+        output: { text: REVIEW_NOTES, state: "succeeded", costMicrousd: 52_000 },
+        costMicrousd: 52_000,
+      }),
+      yes
+        ? step("ok", noted, "You said yes.", {
+            finishedAt: decided,
+            output: { decidedAt: decided, decidedBy: "you" },
+          })
+        : step("ok", noted, null, {
+            status: "failed",
+            finishedAt: decided,
+            error: "You said no to this, so this path of the run ends here.",
+            reason: "denied",
+          }),
+      yes
+        ? step("apply", decided, "Applied the three notes, one commit each.", {
+            finishedAt: applied,
+            output: {
+              text: "Applied the three notes, one commit each.",
+              state: "succeeded",
+              costMicrousd: 118_000,
+            },
+            costMicrousd: 118_000,
+          })
+        : step("apply", decided, null, { status: "skipped", startedAt: null, finishedAt: null }),
     ],
   };
 };
@@ -311,4 +433,7 @@ export const automationRuns = (): AutomationRunRow[] => [
   digestRun(2, 1),
   digestRun(3, 2, true),
   digestRun(4, 3),
+  missedReview(5, 17),
+  reviewRun(6, 3, "yes"),
+  reviewRun(7, 10, "no"),
 ];
