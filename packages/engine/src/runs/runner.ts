@@ -1,0 +1,1556 @@
+// Runs: one harness execution each (architecture 5). Start, queue, execute, watch, end.
+//
+// A run ends exactly once, through `end()`: whoever calls first decides the state and reason
+// (the owner's stop, a watchdog, the budget meter, the harness's own result). Everything after
+// that is `finalize`, which always runs and always in the same order: stop the child, cancel
+// what was waiting, fold the agent's commits under the checkout lease, write the report and the
+// terminal status, store the cost, release everything.
+import { randomBytes, randomUUID } from "node:crypto";
+import { chown, mkdir, rm } from "node:fs/promises";
+
+import { harnessEventSchema, isTerminalRunState, summaryRequest } from "@polvo/kernel";
+import { buildHarnessEnv, createRunWatchdog } from "@polvo/kernel/harness";
+import type { RunWatchdog } from "@polvo/kernel/harness";
+import type {
+  Disposable,
+  EndReason,
+  FinalReport,
+  Grants,
+  Harness,
+  HarnessEvent,
+  HarnessModel,
+  Origin,
+  RunHandle,
+  RunOutcome,
+  RunRequest,
+  RunService,
+  RunState,
+  SpaceRef,
+  StartRunInput,
+  StartedRun,
+} from "@polvo/kernel";
+import {
+  addDelegatedCost,
+  appendMessage,
+  appendRunEvents,
+  checkpointRunUsage,
+  createRun,
+  createSession,
+  finishRun,
+  getActiveRun,
+  getAgent,
+  getRun,
+  getRunByIdempotencyKey,
+  getSession,
+  listAgentCredentialIds,
+  listAgentSkills,
+  listSessionMessages,
+  listSessionRuns,
+  listThreadSegments,
+  markRunRunning,
+  recordThreadActivity,
+  setMessageRun,
+  settleQueuedMessage,
+  touchSession,
+  updateSession,
+} from "@polvo/db";
+import type { Agent, Run, Session, SessionChanges } from "@polvo/db";
+import { attachmentPromptLine } from "@polvo/workspaces";
+
+import type { EngineApprovals } from "../approvals/index.js";
+import type { EngineAudit } from "../audit/index.js";
+import {
+  createCostEstimator,
+  createRunMeter,
+  describeRefusal,
+  formatMicrousd,
+} from "../budget/index.js";
+import type { CostEstimator, RunMeter } from "../budget/index.js";
+import { inSpace } from "../core/context.js";
+import type { EngineDeps, SpaceRuntime, Spaces } from "../core/context.js";
+import { EngineError } from "../core/errors.js";
+import { Tasks, clip, deferred, firstLine, raceTimeout } from "../core/util.js";
+import type { Deferred } from "../core/util.js";
+import { egressPolicy } from "../egress/index.js";
+import { RunLog } from "../events/index.js";
+import type { EventHub } from "../events/index.js";
+import type { Extensions } from "../extension/index.js";
+import type { Workdir, Workdirs } from "../sessions/workdir.js";
+import type { Presence } from "../threads/presence.js";
+import { PERMISSION_TOOL } from "../tools/permission.js";
+import type { ToolProxy } from "../tools/proxy.js";
+import type { RunScope, ScopeRegistry } from "../tools/scope.js";
+import { runInstructions } from "./instructions.js";
+import { pickHarness } from "./routing.js";
+
+/** How a run ends. `error` is shown to the owner; it is redacted before it is stored. */
+export interface RunEnd {
+  state: RunState;
+  endReason: EndReason | null;
+  error?: string;
+}
+
+/** Options the kernel's `StartRunInput` does not carry. For the threads service and for delegation. */
+export interface InternalStart {
+  /** Delegation: the calling run. The child takes its root, depth + 1 and `parent_run_id` from it. */
+  parent?: RunScope;
+  /** Replaces the agent's own grants for this run. */
+  grants?: Grants;
+  /** Caps the run at what its parent has left (DEL-5). */
+  parentRemainingMicrousd?: number;
+  /** Run in the parent's folder under the parent's lease instead of a folder of its own. */
+  shareParentWorkdir?: boolean;
+  /** A queued message this run takes, instead of a new message row. */
+  queuedMessageId?: string;
+  /** Image paths relative to the working folder, already saved there. */
+  attachments?: { path: string; mime: string }[];
+  /** The message row already exists (the threads service wrote it). */
+  messageId?: string;
+  /** The agent, for a session that has none of its own (a segment of a routine's thread). */
+  agentId?: string;
+}
+
+export interface FinishedRun {
+  space: SpaceRef;
+  run: Run;
+  session: Session;
+  threadId: string | null;
+  origin: Origin;
+  outcome: RunOutcome;
+  harness: Harness | null;
+  /** Tokens the conversation held when the run ended, when the harness reports it. */
+  contextTokens: number | null;
+  contextLimitTokens: number | null;
+}
+
+export interface RunHooks {
+  /** Before the terminal event is written. Synchronous: it may only flip in-memory flags. */
+  beforeEnd?(info: Omit<FinishedRun, "run" | "outcome"> & { end: RunEnd }): void;
+}
+
+export interface EngineRuns extends RunService {
+  start(space: SpaceRef, input: StartRunInput, internal?: InternalStart): Promise<StartedRun>;
+  /** A run in exactly this session. Throws `busy` when the session has an active run. */
+  startInSession(
+    space: SpaceRef,
+    session: Session,
+    p: {
+      prompt: string;
+      origin: Origin;
+      harness?: string;
+      model?: string;
+      idempotencyKey?: string;
+    },
+    internal?: InternalStart,
+  ): Promise<StartedRun & { messageId: string }>;
+  /** The owner's Stop (CHAT-14): `cancelled` / `user`, audited. */
+  stop(space: SpaceRef, runId: string, by: { userId: string }): Promise<void>;
+  outcome(space: SpaceRef, runId: string): Promise<RunOutcome | null>;
+  /** True while this process is executing or queueing a run of the session. */
+  isActive(sessionId: string): boolean;
+  activeRunIds(spaceId?: string): string[];
+  /** The hand-over note of a session's conversation, for engine-driven compaction. */
+  summarize(space: SpaceRef, sessionId: string): Promise<{ summary: string; fromHarness: boolean }>;
+  onFinished(fn: (run: FinishedRun) => void | Promise<void>): Disposable;
+  setHooks(hooks: RunHooks): void;
+  /** Refuses new runs, ends the active ones with `shutdown`, waits up to `shutdownWaitMs`. */
+  shutdown(): Promise<void>;
+  /** Resolves when no run is active and no run's aftermath is in flight. */
+  idle(): Promise<void>;
+}
+
+export interface RunnerDeps {
+  deps: EngineDeps;
+  spaces: Spaces;
+  hub: EventHub;
+  scopes: ScopeRegistry;
+  proxy: ToolProxy;
+  approvals: EngineApprovals;
+  audit: EngineAudit;
+  workdirs: Workdirs;
+  presence: Presence;
+  extensions: Extensions;
+  tasks: Tasks;
+}
+
+interface Active {
+  space: SpaceRef;
+  rt: SpaceRuntime;
+  run: Run;
+  session: Session;
+  agent: Agent;
+  threadId: string | null;
+  prompt: string;
+  origin: Origin;
+  internal: InternalStart;
+  firstOfSession: boolean;
+  log: RunLog;
+  done: Deferred<RunOutcome>;
+  abort: AbortController;
+  ending: RunEnd | null;
+  started: boolean;
+  startedAt: number;
+  finalizing: boolean;
+  // Set as the run is prepared.
+  harness: Harness | null;
+  handle: RunHandle | null;
+  scope: RunScope | null;
+  revoke: (() => void) | null;
+  workdir: Workdir | null;
+  lease: (() => void) | null;
+  runDir: string | null;
+  watchdog: RunWatchdog | null;
+  meter: RunMeter | null;
+  estimator: CostEstimator | null;
+  checkpoint: NodeJS.Timeout | null;
+  // What the stream told us.
+  turns: number;
+  resultText: string | null;
+  resultOk: boolean | null;
+  fatal: string | null;
+  lastText: string;
+  openMessage: string | null;
+  deltaSeen: Set<string>;
+  contextTokens: number | null;
+  contextLimit: number | null;
+  models: HarnessModel[];
+  lastUsageAt: number;
+  lastUsageKey: string;
+  rolled: number;
+}
+
+const STATE_OF_REASON: Record<EndReason, RunState> = {
+  user: "cancelled",
+  shutdown: "cancelled",
+  parent: "cancelled",
+  timeout: "timed_out",
+  idle: "timed_out",
+  cap: "capped",
+  turns: "capped",
+  budget: "capped",
+  restart: "failed",
+  error: "failed",
+};
+
+const MAX_SUMMARY = 8000;
+
+export function outcomeOf(
+  run: Run,
+  session: Pick<Session, "threadId" | "segmentIndex">,
+): RunOutcome {
+  const report = run.report as { summary?: unknown } | null;
+  return {
+    runId: run.id,
+    sessionId: run.sessionId,
+    threadId: session.threadId,
+    segmentIndex: session.segmentIndex,
+    state: run.status as RunState,
+    endReason: (run.endReason as EndReason | null) ?? null,
+    summary: typeof report?.summary === "string" ? report.summary : "",
+    costMicrousd: run.costMicrousd + run.toolCostMicrousd + run.delegatedCostMicrousd,
+    estimated: run.costEstimated,
+  };
+}
+
+const authorOf = (
+  origin: Origin,
+): { kind: "owner" | "automation" | "system" | "channel"; ref: string } => {
+  switch (origin.kind) {
+    case "owner":
+      return { kind: "owner", ref: origin.userId };
+    case "channel":
+      return { kind: "channel", ref: origin.channelId };
+    case "automation":
+      return { kind: "automation", ref: origin.automationId };
+    case "delegation":
+      return { kind: "system", ref: origin.parentRunId };
+  }
+};
+
+export function createRunner(r: RunnerDeps): EngineRuns {
+  const { deps, spaces, hub, scopes, proxy, approvals, workdirs, presence, tasks } = r;
+  const { config, redactor, budget, workspaces, events } = deps;
+  const log = deps.log.child({ area: "runs" });
+  const now = () => deps.now?.() ?? new Date();
+
+  const active = new Map<string, Active>();
+  const bySession = new Map<string, string>();
+  const queue: Active[] = [];
+  const finished = new Set<(run: FinishedRun) => void | Promise<void>>();
+  let hooks: RunHooks = {};
+  let running = 0;
+  let shuttingDown = false;
+
+  // --- starting -----------------------------------------------------------------------------
+
+  async function started(space: SpaceRef, run: Run): Promise<StartedRun> {
+    const session = await inSpace(space, (db) => getSession(db, run.sessionId));
+    return {
+      sessionId: run.sessionId,
+      runId: run.id,
+      threadId: session?.threadId ?? null,
+      segmentIndex: session?.segmentIndex ?? null,
+    };
+  }
+
+  async function start(
+    space: SpaceRef,
+    input: StartRunInput,
+    internal: InternalStart = {},
+  ): Promise<StartedRun> {
+    if (shuttingDown) throw new EngineError("shutting_down", "The app is shutting down.");
+    if (input.threadId && input.sessionId)
+      throw new EngineError("invalid", "Pass a thread or a session, not both.");
+    if (input.idempotencyKey) {
+      const key = input.idempotencyKey;
+      const dup = await inSpace(space, (db) => getRunByIdempotencyKey(db, key));
+      if (dup) return started(space, dup);
+    }
+    const p = {
+      prompt: input.prompt,
+      origin: input.origin,
+      ...(input.harness ? { harness: input.harness } : {}),
+      ...(input.model ? { model: input.model } : {}),
+      ...(input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : {}),
+    };
+    if (input.threadId) {
+      if (!threadStarter)
+        throw new EngineError("invalid", "Threads are not available in this engine.");
+      return threadStarter(space, input.threadId, input, internal);
+    }
+    if (input.sessionId) {
+      const id = input.sessionId;
+      const session = await inSpace(space, (db) => getSession(db, id));
+      if (!session) throw new EngineError("not_found", "That session does not exist.");
+      if (session.agentId !== input.agentId)
+        throw new EngineError("invalid", "That session belongs to another agent.");
+      return startInSession(space, session, p, internal);
+    }
+
+    // A session outside any thread: a delegated child, or an automation node's own session.
+    const agent = await inSpace(space, (db) => getAgent(db, input.agentId));
+    if (!agent || agent.deletedAt)
+      throw new EngineError("agent_unavailable", "That agent does not exist.");
+    const parent = internal.parent;
+    const parentSession = parent
+      ? await inSpace(space, (db) => getSession(db, parent.sessionId))
+      : null;
+    const share = !!(parent && internal.shareParentWorkdir && parentSession);
+    const session = await inSpace(space, async (db) => {
+      const created = await createSession(db, {
+        kind: input.origin.kind === "automation" ? "routine" : "chat",
+        agentId: agent.id,
+        title: input.title ?? firstLine(input.prompt, 80),
+        workspaceId: share
+          ? parentSession.workspaceId
+          : input.workspaceId !== undefined
+            ? input.workspaceId
+            : agent.defaultWorkspaceId,
+        parentSessionId: parent?.sessionId ?? null,
+        rootSessionId: parentSession ? (parentSession.rootSessionId ?? parentSession.id) : null,
+        depth: parent ? parent.depth + 1 : 0,
+        originKind: input.origin.kind,
+        originRef: input.origin,
+        automationId: input.origin.kind === "automation" ? input.origin.automationId : null,
+      });
+      if (!share) return created;
+      return (
+        (await updateSession(db, created.id, {
+          slug: parentSession.slug,
+          branch: parentSession.branch,
+          baseSha: parentSession.baseSha,
+          tipSha: parentSession.tipSha,
+          checkoutPath: parentSession.checkoutPath,
+        })) ?? created
+      );
+    });
+    return startInSession(space, session, p, internal);
+  }
+
+  let threadStarter:
+    | ((
+        space: SpaceRef,
+        threadId: string,
+        input: StartRunInput,
+        internal: InternalStart,
+      ) => Promise<StartedRun>)
+    | null = null;
+
+  async function startInSession(
+    space: SpaceRef,
+    session: Session,
+    p: {
+      prompt: string;
+      origin: Origin;
+      harness?: string;
+      model?: string;
+      idempotencyKey?: string;
+    },
+    internal: InternalStart = {},
+  ): Promise<StartedRun & { messageId: string }> {
+    if (shuttingDown) throw new EngineError("shutting_down", "The app is shutting down.");
+    const rt = await spaces.resolve(space);
+    const { agent, prior, busy } = await inSpace(space, async (db) => ({
+      agent:
+        (session.agentId ?? internal.agentId)
+          ? await getAgent(db, (session.agentId ?? internal.agentId)!)
+          : null,
+      prior: await listSessionRuns(db, session.id),
+      busy: await getActiveRun(db, session.id),
+    }));
+    if (!agent || agent.deletedAt)
+      throw new EngineError("agent_unavailable", "This chat's agent no longer exists.");
+    if (busy)
+      throw new EngineError("busy", "A run is already active in this chat.", {
+        activeRunId: busy.id,
+      });
+    if (session.endedAt)
+      throw new EngineError(
+        "invalid",
+        "That part of the thread has ended. Send to the thread instead.",
+      );
+
+    // The pick for a segment is made once, before its first run, and pinned (CHAT-6).
+    const registry = deps.registry(space.id);
+    let pick: Awaited<ReturnType<typeof pickHarness>> | null = null;
+    let harnessId = session.harness;
+    let model = session.model;
+    if (!harnessId) {
+      pick = await pickHarness({
+        space,
+        registry,
+        router: deps.router,
+        redactor,
+        log,
+        agent,
+        prompt: p.prompt,
+        hasAttachments: (internal.attachments?.length ?? 0) > 0,
+        manual: p.harness ? { harness: p.harness, model: p.model ?? null } : null,
+        route: p.origin.kind !== "delegation",
+      });
+      harnessId = pick.harness;
+      model = pick.model;
+      if (pick.costMicrousd > 0)
+        await budget
+          .record(space, {
+            kind: "router",
+            microusd: pick.costMicrousd,
+            estimated: false,
+            ref: `session:${session.id}`,
+          })
+          .catch((err: unknown) =>
+            log.error({ err: redactor.redactError(err) }, "could not record router spend"),
+          );
+    } else if (!registry.harness(harnessId)) {
+      throw new EngineError(
+        "harness_unavailable",
+        `This chat uses the harness "${harnessId}", which is not enabled in this space. Enable it under Plugins, or start a new chat.`,
+      );
+    }
+
+    const grants: Grants =
+      internal.grants ??
+      (await inSpace(space, async (db) => ({
+        tools: agent.allowedTools.filter((name) => {
+          const tool = registry.tool(name)?.value;
+          return !!tool && (!tool.surface || tool.surface.includes("agent"));
+        }),
+        credentials: await listAgentCredentialIds(db, agent.id),
+      })));
+
+    const parent = internal.parent;
+    const limits = { ...config.limits };
+    const created = await inSpace(space, async (db) => {
+      if (pick)
+        await updateSession(db, session.id, {
+          harness: pick.harness,
+          model: pick.model,
+          pickedBy: pick.source,
+          pickReason: pick.reason,
+        });
+      // The message first: its transcript seq must come before its run's.
+      let messageId = internal.messageId ?? internal.queuedMessageId ?? null;
+      if (!messageId) {
+        const { message } = await appendMessage(db, {
+          sessionId: session.id,
+          author: authorOf(p.origin),
+          text: p.prompt,
+          attachments: internal.attachments ?? [],
+          idempotencyKey: p.idempotencyKey ? `run:${p.idempotencyKey}` : null,
+        });
+        messageId = message.id;
+      }
+      const result = await createRun(db, {
+        sessionId: session.id,
+        agentId: agent.id,
+        harness: harnessId,
+        model,
+        parentRunId: parent?.runId ?? null,
+        rootRunId: parent?.rootRunId ?? null,
+        depth: parent ? parent.depth + 1 : 0,
+        grants: {
+          tools: grants.tools,
+          credentials: grants.credentials === "plugin_slots" ? [] : grants.credentials,
+        },
+        limits,
+        permission: "edit",
+        idempotencyKey: p.idempotencyKey ?? null,
+      });
+      if (result.ok) {
+        if (internal.queuedMessageId)
+          await settleQueuedMessage(db, internal.queuedMessageId, {
+            status: "sent",
+            runId: result.run.id,
+          });
+        else await setMessageRun(db, messageId, result.run.id);
+      }
+      const segments =
+        result.ok && session.threadId && prior.length === 0 && (session.segmentIndex ?? 0) > 0
+          ? await listThreadSegments(db, session.threadId)
+          : [];
+      return {
+        result,
+        messageId,
+        segments,
+        session: (await getSession(db, session.id)) ?? session,
+      };
+    });
+    if (!created.result.ok) {
+      if (created.result.reason === "duplicate")
+        return { ...(await started(space, created.result.run)), messageId: created.messageId };
+      throw new EngineError("busy", "A run is already active in this chat.", {
+        activeRunId: created.result.activeRun.id,
+      });
+    }
+    const run = created.result.run;
+
+    const a: Active = {
+      space,
+      rt,
+      run,
+      session: created.session,
+      agent,
+      threadId: created.session.threadId,
+      prompt: p.prompt,
+      origin: p.origin,
+      internal,
+      firstOfSession: prior.length === 0,
+      log: null as unknown as RunLog,
+      done: deferred<RunOutcome>(),
+      abort: new AbortController(),
+      ending: null,
+      started: false,
+      startedAt: Date.now(),
+      finalizing: false,
+      harness: null,
+      handle: null,
+      scope: null,
+      revoke: null,
+      workdir: null,
+      lease: null,
+      runDir: null,
+      watchdog: null,
+      meter: null,
+      estimator: null,
+      checkpoint: null,
+      turns: 0,
+      resultText: null,
+      resultOk: null,
+      fatal: null,
+      lastText: "",
+      openMessage: null,
+      deltaSeen: new Set(),
+      contextTokens: null,
+      contextLimit: null,
+      models: [],
+      lastUsageAt: 0,
+      lastUsageKey: "",
+      rolled: 0,
+    };
+    a.log = new RunLog({
+      runId: run.id,
+      redactor,
+      coalesceMs: config.coalesceMs,
+      store: (rows) => inSpace(space, (db) => appendRunEvents(db, run.id, rows)),
+      publish: (batch) => hub.publish(run.id, batch),
+      onStoreFailure: (err) => {
+        log.error(
+          { runId: run.id, err: redactor.redactError(err) },
+          "run events could not be stored",
+        );
+        end(a, {
+          state: "failed",
+          endReason: "error",
+          error: "The run's events could not be stored.",
+        });
+      },
+      ...(deps.now ? { now: deps.now } : {}),
+    });
+    hub.open(run.id);
+    active.set(run.id, a);
+    bySession.set(session.id, run.id);
+
+    a.log.append({ type: "run.status", status: "queued" });
+    if (a.firstOfSession && created.session.threadId && (created.session.segmentIndex ?? 0) > 0) {
+      const index = created.session.segmentIndex!;
+      const previous = created.segments.find((s) => s.segmentIndex === index - 1);
+      const reason = created.session.startedReason;
+      a.log.append({
+        type: "segment.started",
+        threadId: created.session.threadId,
+        segmentIndex: index,
+        reason:
+          reason === "workspace_changed"
+            ? "workspace-changed"
+            : reason === "clear" || reason === "compact"
+              ? reason
+              : "new",
+        previousSessionId: previous?.id ?? null,
+        ...(reason === "compact" && created.session.summary
+          ? { summary: created.session.summary }
+          : {}),
+      });
+    }
+    if (pick) {
+      if (pick.skipped)
+        a.log.append({
+          type: "notice",
+          code: "router_skipped",
+          message: `The router was skipped (${pick.skipped.detail}). Using ${pick.source === "agent_default" ? "the agent's default" : "the first available harness"}.`,
+        });
+      a.log.append({
+        type: "router.picked",
+        harness: pick.harness,
+        model: pick.model ?? "default",
+        source: pick.source,
+        reason: pick.reason,
+      });
+    }
+
+    events.emit("run.started", {
+      spaceId: space.id,
+      sessionId: session.id,
+      threadId: a.threadId,
+      runId: run.id,
+      agentId: agent.id,
+    });
+    events.emit("session.changed", {
+      spaceId: space.id,
+      sessionId: session.id,
+      threadId: a.threadId,
+    });
+    tasks.spawn(
+      () => presence.refresh(space, a.threadId),
+      () => undefined,
+    );
+
+    queue.push(a);
+    pump();
+    return {
+      sessionId: session.id,
+      runId: run.id,
+      threadId: a.threadId,
+      segmentIndex: created.session.segmentIndex,
+      messageId: created.messageId,
+    };
+  }
+
+  function pump(): void {
+    while (running < config.maxRuns && queue.length > 0) {
+      const a = queue.shift()!;
+      running += 1;
+      a.started = true;
+      tasks.spawn(
+        async () => {
+          try {
+            await execute(a);
+          } catch (err) {
+            log.error({ runId: a.run.id, err: redactor.redactError(err) }, "run failed");
+            end(a, { state: "failed", endReason: "error", error: redactor.redactError(err) });
+          } finally {
+            try {
+              await finalize(a);
+            } finally {
+              running -= 1;
+              pump();
+            }
+          }
+        },
+        (err) => log.error({ runId: a.run.id, err: redactor.redactError(err) }, "run crashed"),
+      );
+    }
+  }
+
+  // --- ending -------------------------------------------------------------------------------
+
+  /** First caller wins. Stops the child; `finalize` does the rest. */
+  function end(a: Active, e: RunEnd): void {
+    if (a.ending) return;
+    a.ending = e;
+    a.abort.abort();
+    a.watchdog?.stop();
+    if (a.handle) void a.handle.cancel(config.limits.killGraceMs).catch(() => undefined);
+    if (!a.started) {
+      // Still waiting for a slot: it never gets a harness.
+      const i = queue.indexOf(a);
+      if (i >= 0) queue.splice(i, 1);
+      a.started = true;
+      tasks.spawn(
+        () => finalize(a),
+        (err) => log.error({ runId: a.run.id, err: redactor.redactError(err) }, "run crashed"),
+      );
+    }
+  }
+
+  // --- executing ----------------------------------------------------------------------------
+
+  async function buildRequest(
+    a: Pick<Active, "space" | "rt" | "session" | "agent">,
+    x: {
+      runId: string;
+      harness: Harness;
+      workdir: Workdir;
+      prompt: string;
+      attachments: { path: string; mime: string }[];
+      model: string | null;
+      capMicrousd: number;
+      mcp: RunRequest["mcp"];
+      token: string;
+      priorCostMicrousd: number;
+    },
+  ): Promise<{ req: RunRequest; closeNetwork: () => void }> {
+    const { space, rt } = a;
+    const home = await spaces.ensureHome(rt);
+    const runDir = spaces.paths(rt).runDir(x.runId);
+    await mkdir(runDir, { recursive: true, mode: 0o750 });
+    if (rt.gid !== null)
+      await chown(runDir, process.getuid?.() ?? 0, rt.gid).catch(() => undefined);
+
+    const network: "on" | "off" = x.workdir.workspace
+      ? x.workdir.workspace.network === "on"
+        ? "on"
+        : "off"
+      : config.scratchNetwork
+        ? "on"
+        : "off";
+    let proxyUrl: string | undefined;
+    let closeNetwork = () => {};
+    if (deps.egress && config.isolation !== "none") {
+      const egress = deps.egress;
+      egress.grant(
+        x.token,
+        egressPolicy({
+          runId: x.runId,
+          network,
+          modelHosts: x.harness.modelHosts,
+          extraAllow: config.egressAllow,
+        }),
+      );
+      proxyUrl = egress.proxyUrl(x.token);
+      closeNetwork = () => egress.revoke(x.token);
+    }
+
+    const skills = await inSpace(space, (db) => listAgentSkills(db, a.agent.id));
+    const conversationId = x.harness.capabilities.resume ? a.session.conversationId : null;
+    const prompt =
+      x.attachments.length > 0
+        ? `${x.prompt}\n\n${attachmentPromptLine(x.attachments.map((f) => f.path))}`
+        : x.prompt;
+    const req: RunRequest = {
+      runId: x.runId,
+      prompt,
+      attachments: x.attachments,
+      workdir: x.workdir.path,
+      home,
+      runDir,
+      conversationId,
+      model: x.model,
+      instructions: runInstructions({
+        agent: a.agent,
+        ownerName: rt.owner.name,
+        session: a.session,
+        workspace: x.workdir.workspace,
+        timezone: space.timezone,
+        now: now(),
+        hasTools: x.mcp !== null,
+        carrySummary: conversationId === null,
+      }),
+      skills: skills.map((s) => ({
+        name: s.name,
+        description: s.description,
+        body: s.body,
+        ...(Array.isArray(s.files) && s.files.length > 0
+          ? { files: s.files as { path: string; content: string }[] }
+          : {}),
+      })),
+      mcp: x.mcp,
+      permission: "edit",
+      network: network === "on",
+      env: buildHarnessEnv({
+        home,
+        ...(config.harnessPath ? { path: config.harnessPath } : {}),
+        ...(config.harnessUser ? { user: config.harnessUser } : {}),
+        ...(proxyUrl ? { proxyUrl } : {}),
+      }),
+      limits: { ...config.limits, maxCostMicrousd: x.capMicrousd },
+      priorCostMicrousd: x.priorCostMicrousd,
+      runAs: rt.runAs,
+    };
+    return { req, closeNetwork };
+  }
+
+  async function execute(a: Active): Promise<void> {
+    const { space, rt, run } = a;
+    if (a.ending) return;
+    const harness = deps.registry(space.id).harness(run.harness);
+    if (!harness)
+      return end(a, {
+        state: "failed",
+        endReason: "error",
+        error: `The harness "${run.harness}" is not enabled in this space.`,
+      });
+    a.harness = harness;
+
+    const parent = a.internal.parent;
+    const plan = await budget.planRun(space, {
+      agentId: a.agent.id,
+      ...(a.internal.parentRemainingMicrousd !== undefined
+        ? { parentRemainingMicrousd: a.internal.parentRemainingMicrousd }
+        : parent
+          ? { parentRemainingMicrousd: parent.meter.state().remainingMicrousd }
+          : {}),
+    });
+    if (!plan.ok)
+      return end(a, {
+        state: "capped",
+        endReason: "budget",
+        error: describeRefusal(plan, space.timezone),
+      });
+
+    try {
+      a.workdir = await workdirs.ensure(space, rt, a.session, a.agent);
+      a.session = a.workdir.session;
+    } catch (err) {
+      return end(a, { state: "failed", endReason: "error", error: redactor.redactError(err) });
+    }
+    if (a.ending) return;
+    const workdir = a.workdir;
+    const shared = !!(parent && a.internal.shareParentWorkdir);
+    if (!shared) a.lease = await workspaces.acquireRun(workdir.path);
+    if (a.ending) return;
+    await redactor.refreshDotenv(workdir.path).catch(() => undefined);
+
+    a.models = await harness.models().catch(() => []);
+    a.contextLimit = a.models.find((m) => m.id === run.model)?.contextWindowTokens ?? null;
+    a.estimator = createCostEstimator({ models: a.models, model: run.model });
+    a.meter = createRunMeter({
+      capMicrousd: plan.capMicrousd,
+      onCap: (_s, e) =>
+        end(a, {
+          state: e.state,
+          endReason: e.endReason,
+          error: `This run reached its budget of ${formatMicrousd(plan.capMicrousd)}.`,
+        }),
+      onWarn: (s) =>
+        a.log.append({
+          type: "notice",
+          code: "budget_warning",
+          message: `This run has used ${formatMicrousd(s.spentMicrousd)} of its ${formatMicrousd(s.capMicrousd)} budget.`,
+        }),
+    });
+    a.watchdog = createRunWatchdog(
+      { timeoutMs: config.limits.timeoutMs, idleTimeoutMs: config.limits.idleTimeoutMs },
+      (reason) =>
+        end(a, {
+          state: "timed_out",
+          endReason: reason,
+          error:
+            reason === "idle"
+              ? "The run was stopped because nothing happened for too long."
+              : "The run was stopped because it took too long.",
+        }),
+    );
+    const watchdog = a.watchdog;
+
+    const grants = run.grants as Grants;
+    const scope: RunScope = {
+      space,
+      rt,
+      runId: run.id,
+      sessionId: a.session.id,
+      threadId: a.threadId,
+      agentId: a.agent.id,
+      agentName: a.agent.name,
+      rootRunId: run.rootRunId ?? run.id,
+      parentRunId: run.parentRunId,
+      depth: run.depth,
+      origin: a.origin,
+      grants: a.internal.grants ?? grants,
+      workdir: workdir.path,
+      checkoutPath: workdir.checkout ? workdir.path : null,
+      workspaceId: a.session.workspaceId,
+      harnessId: harness.id,
+      holdMs: config.holdMs ?? harness.capabilities.toolCallHoldMs,
+      permissionTool: config.permissionHarnesses.includes(harness.id),
+      log: a.log,
+      meter: a.meter,
+      watchdog: { pause: () => watchdog.pause(), resume: () => watchdog.resume() },
+      signal: a.abort.signal,
+    };
+    const issued = scopes.issue(scope);
+    a.scope = scope;
+    a.revoke = () => issued.revoke();
+
+    const toolNames = harness.capabilities.tools
+      ? (await proxy.toolNames(scope)).filter((n) => n !== PERMISSION_TOOL)
+      : [];
+    const prior = await inSpace(space, (db) => listSessionRuns(db, a.session.id));
+    const { req, closeNetwork } = await buildRequest(a, {
+      runId: run.id,
+      harness,
+      workdir,
+      prompt: a.prompt,
+      attachments: a.internal.attachments ?? [],
+      model: run.model,
+      capMicrousd: plan.capMicrousd,
+      mcp: harness.capabilities.tools
+        ? { name: "polvo", url: proxy.url(), token: issued.token, tools: toolNames }
+        : null,
+      token: issued.token,
+      priorCostMicrousd: prior
+        .filter((p) => p.id !== run.id)
+        .reduce((sum, p) => sum + p.costMicrousd, 0),
+    });
+    a.runDir = req.runDir;
+    const revokeScope = a.revoke;
+    a.revoke = () => {
+      revokeScope();
+      closeNetwork();
+    };
+    a.estimator.seed(req.prompt);
+    a.estimator.seed(req.instructions);
+    for (const s of req.skills) a.estimator.seed(s.body);
+    if (a.ending) return;
+
+    await inSpace(space, (db) => markRunRunning(db, run.id));
+    a.log.append({ type: "run.status", status: "running" });
+    if (a.firstOfSession)
+      a.log.append({
+        type: "notice",
+        code: "workspace",
+        message:
+          workdir.workspace && a.session.branch
+            ? `Working in ${workdir.workspace.name} on branch ${a.session.branch}.`
+            : "Working in a scratch folder, with no workspace.",
+      });
+    a.checkpoint = setInterval(() => {
+      checkpoint(a).catch((err: unknown) =>
+        log.error({ runId: run.id, err: redactor.redactError(err) }, "cost checkpoint failed"),
+      );
+    }, config.checkpointEveryMs);
+    a.checkpoint.unref();
+
+    const handle = req.conversationId ? await harness.resume(req) : await harness.start(req);
+    a.handle = handle;
+    if (a.ending) void handle.cancel(config.limits.killGraceMs).catch(() => undefined);
+
+    for await (const raw of handle.events) {
+      const parsed = harnessEventSchema.safeParse(raw);
+      if (!parsed.success) {
+        log.warn({ runId: run.id, harness: harness.id }, "dropped a malformed harness event");
+        continue;
+      }
+      watchdog.touch();
+      onEvent(a, parsed.data);
+    }
+    const exit = await handle.exit;
+    if (a.ending) return;
+    if (a.resultOk === true) return end(a, { state: "succeeded", endReason: null });
+    if (a.resultOk === false)
+      return end(a, {
+        state: "failed",
+        endReason: "error",
+        error: clip(a.resultText || "The harness reported a failure.", 1000),
+      });
+    const tail = exit.stderrTail.trim().split("\n").slice(-3).join(" ");
+    end(a, {
+      state: "failed",
+      endReason: "error",
+      error: clip(
+        a.fatal ??
+          `The harness ended without a result (exit ${exit.code ?? exit.signal ?? "unknown"}).${tail ? ` ${tail}` : ""}`,
+        1000,
+      ),
+    });
+  }
+
+  function closeMessage(a: Active): void {
+    if (a.openMessage === null) return;
+    a.log.append({ type: "text.done", messageId: a.openMessage });
+    a.openMessage = null;
+  }
+
+  function onEvent(a: Active, ev: HarnessEvent): void {
+    a.estimator?.observe(ev);
+    // Once the end is decided only cost still matters: the child is being stopped.
+    const live = !a.ending;
+    switch (ev.kind) {
+      case "conversation":
+        if (a.session.conversationId !== ev.id) {
+          a.session = { ...a.session, conversationId: ev.id };
+          const sessionId = a.session.id;
+          tasks.spawn(
+            () => inSpace(a.space, (db) => updateSession(db, sessionId, { conversationId: ev.id })),
+            (err) =>
+              log.error({ err: redactor.redactError(err) }, "could not store the conversation id"),
+          );
+        }
+        break;
+      case "text": {
+        if (!live) break;
+        if (a.openMessage !== null && a.openMessage !== ev.messageId) closeMessage(a);
+        if (ev.delta) {
+          if (a.openMessage !== ev.messageId) a.lastText = "";
+          a.deltaSeen.add(ev.messageId);
+          a.openMessage = ev.messageId;
+          a.lastText = clip(a.lastText + ev.text, MAX_SUMMARY);
+          a.log.append({ type: "text.delta", messageId: ev.messageId, text: ev.text });
+        } else {
+          // The whole message. If its deltas were already streamed, this only closes it.
+          if (!a.deltaSeen.has(ev.messageId)) {
+            a.lastText = clip(ev.text, MAX_SUMMARY);
+            a.log.append({ type: "text.delta", messageId: ev.messageId, text: ev.text });
+          }
+          a.openMessage = ev.messageId;
+          closeMessage(a);
+        }
+        break;
+      }
+      case "tool":
+        // The harness's echo of an app tool call: the proxy already wrote that call (5.3).
+        if (!live || ev.origin === "app") break;
+        closeMessage(a);
+        if (ev.phase === "start")
+          a.log.append({
+            type: "tool.started",
+            toolCallId: ev.callId,
+            name: ev.name,
+            origin: "harness",
+            summary: ev.summary,
+            ...(ev.input !== undefined ? { input: ev.input } : {}),
+          });
+        else
+          a.log.append({
+            type: "tool.finished",
+            toolCallId: ev.callId,
+            name: ev.name,
+            ok: ev.ok ?? true,
+            summary: ev.summary,
+          });
+        break;
+      case "turn":
+        a.turns = Math.max(a.turns, ev.n);
+        if (live && ev.n > config.limits.maxTurns)
+          end(a, {
+            state: "capped",
+            endReason: "turns",
+            error: `This run reached its limit of ${config.limits.maxTurns} turns.`,
+          });
+        break;
+      case "context":
+        a.contextTokens = ev.usedTokens;
+        if (ev.limitTokens !== null) a.contextLimit = ev.limitTokens;
+        break;
+      case "compacted":
+        if (live)
+          a.log.append({
+            type: "context.compacted",
+            trigger: ev.trigger,
+            ...(ev.preTokens !== undefined ? { preTokens: ev.preTokens } : {}),
+          });
+        break;
+      case "result":
+        a.resultOk = ev.ok;
+        a.resultText = ev.text;
+        if (ev.numTurns !== undefined) a.turns = Math.max(a.turns, ev.numTurns);
+        break;
+      case "error":
+        if (ev.fatal) {
+          a.fatal = ev.message;
+          if (live) a.log.append({ type: "error", message: ev.message });
+        } else if (live) {
+          a.log.append({ type: "notice", code: "harness_note", message: ev.message });
+        }
+        break;
+      case "usage":
+      case "cost":
+        break;
+    }
+    if (a.estimator && a.meter) {
+      const snap = a.estimator.snapshot();
+      a.turns = Math.max(a.turns, snap.turns);
+      a.meter.setOwn(snap.costMicrousd, snap.estimated);
+    }
+    emitUsage(a, false);
+  }
+
+  function emitUsage(a: Active, force: boolean): void {
+    if (!a.estimator || !a.meter || a.log.ended) return;
+    const at = Date.now();
+    if (!force && at - a.lastUsageAt < config.usageEveryMs) return;
+    const snap = a.estimator.snapshot();
+    const state = a.meter.state();
+    const body = {
+      type: "usage" as const,
+      turns: a.turns,
+      costMicrousd: state.spentMicrousd,
+      estimated: snap.estimated,
+      ...(snap.inputTokens > 0 || snap.outputTokens > 0
+        ? { inputTokens: snap.inputTokens, outputTokens: snap.outputTokens }
+        : {}),
+      ...(a.contextTokens !== null ? { contextTokens: a.contextTokens } : {}),
+      ...(a.contextTokens !== null && a.contextLimit ? { contextLimitTokens: a.contextLimit } : {}),
+    };
+    const key = JSON.stringify(body);
+    if (key === a.lastUsageKey) return;
+    if (!force && state.spentMicrousd === 0 && a.turns === 0 && a.contextTokens === null) return;
+    a.lastUsageKey = key;
+    a.lastUsageAt = at;
+    a.log.append(body);
+  }
+
+  /** Stores the cost so far and rolls what is new up to every ancestor (DEL-5). */
+  async function checkpoint(a: Active): Promise<void> {
+    if (!a.estimator || !a.meter) return;
+    const snap = a.estimator.snapshot();
+    const state = a.meter.state();
+    const mine = state.ownMicrousd + state.toolMicrousd;
+    const delta = mine - a.rolled;
+    a.rolled = mine;
+    await inSpace(a.space, async (db) => {
+      await checkpointRunUsage(db, a.run.id, {
+        turns: a.turns,
+        costMicrousd: state.ownMicrousd,
+        costEstimated: snap.estimated,
+        inputTokens: snap.inputTokens,
+        outputTokens: snap.outputTokens,
+      });
+      if (delta > 0 && a.run.parentRunId) await addDelegatedCost(db, a.run.id, delta);
+    });
+    if (delta > 0) {
+      let up = a.run.parentRunId;
+      while (up) {
+        const ancestor = active.get(up);
+        if (!ancestor) break;
+        ancestor.meter?.addDelegated(delta);
+        up = ancestor.run.parentRunId;
+      }
+    }
+  }
+
+  // --- finalize -----------------------------------------------------------------------------
+
+  async function finalize(a: Active): Promise<void> {
+    if (a.finalizing) return;
+    a.finalizing = true;
+    const { space, run } = a;
+    const fail = (what: string) => (err: unknown) =>
+      log.error({ runId: run.id, err: redactor.redactError(err) }, what);
+    const e: RunEnd = a.ending ?? {
+      state: "failed",
+      endReason: "error",
+      error: "The run ended unexpectedly.",
+    };
+    a.ending = e;
+    a.watchdog?.stop();
+    if (a.checkpoint) clearInterval(a.checkpoint);
+    a.abort.abort();
+
+    if (a.scope) {
+      const scope = a.scope;
+      for (const ext of r.extensions.all()) {
+        if (!ext.onRunEnding) continue;
+        await raceTimeout(
+          ext.onRunEnding(scope, { state: e.state, endReason: e.endReason }),
+          config.shutdownWaitMs,
+          null,
+        ).catch(fail(`extension ${ext.name} failed while a run was ending`));
+      }
+    }
+    if (a.handle) {
+      await a.handle.cancel(config.limits.killGraceMs).catch(() => undefined);
+      await a.handle.exit.catch(() => undefined);
+    }
+    // No more tool calls: the token is gone before anything that was waiting is cancelled.
+    a.revoke?.();
+    proxy.holds.dropRun(run.id);
+    const cancelled = await approvals.cancelForRuns(space, [run.id]).catch((err: unknown) => {
+      fail("could not cancel the run's approvals")(err);
+      return [];
+    });
+    for (const approval of cancelled)
+      a.log.append({ type: "approval.resolved", approvalId: approval.id, status: "cancelled" });
+
+    // The checkout: fold what the agent committed, then read what changed (CHAT-25, CHAT-15).
+    const files: FinalReport["files"] = [];
+    let additions = 0;
+    let deletions = 0;
+    let changes: SessionChanges | undefined;
+    let tipSha: string | undefined;
+    const checkout = a.workdir?.checkout ?? null;
+    const shared = !!(a.internal.parent && a.internal.shareParentWorkdir);
+    if (checkout) {
+      if (!shared) {
+        try {
+          const folded = await workspaces.foldAgentCommits(checkout);
+          if (folded.folded)
+            a.log.append({
+              type: "notice",
+              code: "commits_folded",
+              message:
+                folded.commits === 1
+                  ? "The agent made a commit. It was turned back into uncommitted changes for you to review."
+                  : `The agent made ${folded.commits} commits. They were turned back into uncommitted changes for you to review.`,
+            });
+        } catch (err) {
+          fail("could not fold the agent's commits")(err);
+        }
+      }
+      try {
+        const status = await workspaces.status(checkout);
+        for (const f of status.stat.files)
+          files.push({
+            path: f.path,
+            status: f.status === "A" ? "added" : f.status === "D" ? "deleted" : "modified",
+            additions: f.ins,
+            deletions: f.del,
+            hidden: f.hidden,
+          });
+        additions = status.stat.ins;
+        deletions = status.stat.del;
+        tipSha = status.tipSha;
+        changes = !status.clean
+          ? "uncommitted"
+          : a.session.changes === "pr_open"
+            ? "pr_open"
+            : status.appCommits > 0
+              ? "committed"
+              : "none";
+      } catch (err) {
+        fail("could not read the checkout's status")(err);
+      }
+    }
+    if (a.workdir) {
+      await workspaces
+        .commitMemory({
+          root: spaces.paths(a.rt).memoryRoot,
+          message: `Memory after run ${run.id}`,
+        })
+        .catch(fail("could not commit agent memory"));
+    }
+
+    closeMessage(a);
+    emitUsage(a, true);
+    const snap = a.estimator?.snapshot() ?? null;
+    const meter = a.meter?.state() ?? null;
+    const summary = redactor.redact(clip((a.resultText ?? a.lastText ?? "").trim(), MAX_SUMMARY));
+    const error = e.error ? redactor.redact(e.error) : undefined;
+    const report: FinalReport = redactor.redactJson({
+      state: e.state,
+      endReason: e.endReason,
+      summary: e.state === "succeeded" || summary ? summary : (error ?? ""),
+      files,
+      additions,
+      deletions,
+      costMicrousd: meter?.spentMicrousd ?? 0,
+      estimated: snap?.estimated ?? false,
+      turns: a.turns,
+      durationMs: Date.now() - a.startedAt,
+    });
+    hooks.beforeEnd?.({
+      space,
+      session: a.session,
+      threadId: a.threadId,
+      origin: a.origin,
+      harness: a.harness,
+      contextTokens: a.contextTokens,
+      contextLimitTokens: a.contextLimit,
+      end: e,
+    });
+    a.log.finish(report, {
+      type: "run.status",
+      status: e.state,
+      ...(e.endReason ? { endReason: e.endReason } : {}),
+      ...(error ? { error } : {}),
+    });
+    await a.log.flush().catch(fail("could not flush the run's events"));
+
+    await checkpoint(a).catch(fail("cost checkpoint failed"));
+    const finalRun = await inSpace(space, async (db) => {
+      const row = await finishRun(db, run.id, {
+        status: e.state as Exclude<RunState, "queued" | "running">,
+        endReason: e.endReason,
+        errorMessage: error ?? null,
+        report,
+      });
+      if (changes !== undefined || tipSha !== undefined)
+        await updateSession(db, a.session.id, {
+          ...(changes !== undefined ? { changes } : {}),
+          ...(tipSha !== undefined ? { tipSha } : {}),
+        });
+      await touchSession(db, a.session.id);
+      if (a.threadId) {
+        const preview = firstLine(report.summary || error || "");
+        await recordThreadActivity(db, a.threadId, {
+          ...(preview ? { preview } : {}),
+          unread: true,
+        });
+      }
+      return row ?? (await getRun(db, run.id)) ?? run;
+    }).catch((err: unknown) => {
+      fail("could not store the run's end")(err);
+      return run;
+    });
+    const session =
+      (await inSpace(space, (db) => getSession(db, a.session.id)).catch(() => null)) ?? a.session;
+
+    a.lease?.();
+    if (a.workdir) await redactor.refreshDotenv(a.workdir.path).catch(() => undefined);
+    if (a.runDir) await rm(a.runDir, { recursive: true, force: true }).catch(() => undefined);
+    hub.close(run.id);
+    active.delete(run.id);
+    if (bySession.get(a.session.id) === run.id) bySession.delete(a.session.id);
+
+    const outcome: RunOutcome = {
+      ...outcomeOf(finalRun, session),
+      state: e.state,
+      endReason: e.endReason,
+      summary: report.summary,
+    };
+    await presence.refresh(space, a.threadId);
+    events.emit("run.finished", {
+      spaceId: space.id,
+      sessionId: a.session.id,
+      threadId: a.threadId,
+      runId: run.id,
+      state: e.state,
+      endReason: e.endReason,
+    });
+    events.emit("session.changed", {
+      spaceId: space.id,
+      sessionId: a.session.id,
+      threadId: a.threadId,
+    });
+    a.done.resolve(outcome);
+    const info: FinishedRun = {
+      space,
+      run: finalRun,
+      session,
+      threadId: a.threadId,
+      origin: a.origin,
+      outcome,
+      harness: a.harness,
+      contextTokens: a.contextTokens,
+      contextLimitTokens: a.contextLimit,
+    };
+    for (const fn of [...finished])
+      tasks.spawn(async () => {
+        await fn(info);
+      }, fail("a run-finished listener failed"));
+  }
+
+  // --- summaries ----------------------------------------------------------------------------
+
+  async function transcriptSummary(space: SpaceRef, sessionId: string): Promise<string> {
+    const { messages, runs } = await inSpace(space, async (db) => ({
+      messages: await listSessionMessages(db, sessionId),
+      runs: await listSessionRuns(db, sessionId),
+    }));
+    const asked = messages
+      .filter((m) => m.authorKind === "owner" && m.text.trim())
+      .slice(-6)
+      .map((m) => `- ${clip(m.text.trim().replace(/\s+/g, " "), 400)}`);
+    const reported = runs
+      .map((x) => (x.report as { summary?: unknown } | null)?.summary)
+      .filter((s): s is string => typeof s === "string" && s.trim() !== "")
+      .slice(-3)
+      .map((s) => `- ${clip(s.trim().replace(/\s+/g, " "), 800)}`);
+    return redactor.redact(
+      [
+        "What the owner asked, most recent last:",
+        ...(asked.length ? asked : ["- (nothing recorded)"]),
+        "What was reported back, most recent last:",
+        ...(reported.length ? reported : ["- (nothing recorded)"]),
+      ].join("\n"),
+    );
+  }
+
+  async function summarize(
+    space: SpaceRef,
+    sessionId: string,
+  ): Promise<{ summary: string; fromHarness: boolean }> {
+    const rt = await spaces.resolve(space);
+    const session = await inSpace(space, (db) => getSession(db, sessionId));
+    if (!session) throw new EngineError("not_found", "That session does not exist.");
+    const fallback = async () => ({
+      summary: await transcriptSummary(space, sessionId),
+      fromHarness: false,
+    });
+    const harness = session.harness ? deps.registry(space.id).harness(session.harness) : undefined;
+    const agent = session.agentId
+      ? await inSpace(space, (db) => getAgent(db, session.agentId!))
+      : null;
+    if (!harness || !agent || !harness.capabilities.resume || !session.conversationId)
+      return fallback();
+
+    const runId = randomUUID();
+    const token = randomBytes(32).toString("hex");
+    let lease: (() => void) | null = null;
+    let closeNetwork = () => {};
+    let runDir: string | null = null;
+    try {
+      const plan = await budget.planRun(space, { agentId: agent.id });
+      if (!plan.ok) return await fallback();
+      const workdir = await workdirs.ensure(space, rt, session, agent);
+      lease = await workspaces.acquireRun(workdir.path);
+      const built = await buildRequest(
+        { space, rt, session, agent },
+        {
+          runId,
+          harness,
+          workdir,
+          prompt: "",
+          attachments: [],
+          model: session.model,
+          capMicrousd: plan.capMicrousd,
+          mcp: null,
+          token,
+          priorCostMicrousd: 0,
+        },
+      );
+      closeNetwork = built.closeNetwork;
+      runDir = built.req.runDir;
+      const req = summaryRequest(built.req);
+      const models = await harness.models().catch(() => []);
+      const estimator = createCostEstimator({ models, model: session.model });
+      estimator.seed(req.prompt);
+      const handle = await harness.resume(req);
+      const watchdog = createRunWatchdog(
+        { timeoutMs: req.limits.timeoutMs, idleTimeoutMs: req.limits.idleTimeoutMs },
+        () => void handle.cancel(config.limits.killGraceMs).catch(() => undefined),
+      );
+      let text: string | null = null;
+      try {
+        for await (const raw of handle.events) {
+          const parsed = harnessEventSchema.safeParse(raw);
+          if (!parsed.success) continue;
+          watchdog.touch();
+          const ev = parsed.data;
+          estimator.observe(ev);
+          if (ev.kind === "result" && ev.ok) text = ev.text;
+        }
+        await handle.exit;
+      } finally {
+        watchdog.stop();
+      }
+      const snap = estimator.snapshot();
+      if (snap.costMicrousd > 0)
+        await budget.record(space, {
+          kind: "assist",
+          microusd: snap.costMicrousd,
+          estimated: snap.estimated,
+          ref: `summary:${session.id}`,
+        });
+      const summary = redactor.redact(clip((text ?? "").trim(), MAX_SUMMARY));
+      return summary ? { summary, fromHarness: true } : await fallback();
+    } catch (err) {
+      log.warn({ sessionId, err: redactor.redactError(err) }, "summary run failed");
+      return fallback();
+    } finally {
+      closeNetwork();
+      lease?.();
+      if (runDir) await rm(runDir, { recursive: true, force: true }).catch(() => undefined);
+    }
+  }
+
+  // --- the service --------------------------------------------------------------------------
+
+  async function outcome(space: SpaceRef, runId: string): Promise<RunOutcome | null> {
+    const row = await inSpace(space, async (db) => {
+      const run = await getRun(db, runId);
+      if (!run) return null;
+      return { run, session: await getSession(db, run.sessionId) };
+    });
+    if (!row) throw new EngineError("not_found", "That run does not exist.");
+    if (!isTerminalRunState(row.run.status as RunState)) return null;
+    return outcomeOf(row.run, row.session ?? { threadId: null, segmentIndex: null });
+  }
+
+  async function cancel(space: SpaceRef, runId: string, reason: EndReason): Promise<void> {
+    const a = active.get(runId);
+    if (!a || a.space.id !== space.id) return;
+    end(a, { state: STATE_OF_REASON[reason], endReason: reason });
+    await raceTimeout(a.done.promise, config.limits.killGraceMs + config.shutdownWaitMs, null);
+  }
+
+  const self: EngineRuns & {
+    setThreadStarter(fn: NonNullable<typeof threadStarter>): void;
+  } = {
+    start,
+    startInSession,
+    async wait(space, runId, opts) {
+      const a = active.get(runId);
+      if (a && a.space.id === space.id)
+        return raceTimeout(a.done.promise, opts.timeoutMs, null, opts.signal);
+      return outcome(space, runId);
+    },
+    cancel,
+    async stop(space, runId, by) {
+      await cancel(space, runId, "user");
+      await r.audit.record(space, {
+        actor: { kind: "owner", ref: by.userId },
+        action: "run.stop",
+        target: runId,
+      });
+    },
+    outcome,
+    isActive: (sessionId) => bySession.has(sessionId),
+    activeRunIds: (spaceId) =>
+      [...active.values()].filter((a) => !spaceId || a.space.id === spaceId).map((a) => a.run.id),
+    summarize,
+    onFinished(fn) {
+      finished.add(fn);
+      return { dispose: () => void finished.delete(fn) };
+    },
+    setHooks(h) {
+      hooks = h;
+    },
+    setThreadStarter(fn) {
+      threadStarter = fn;
+    },
+    async shutdown() {
+      shuttingDown = true;
+      const all = [...active.values()];
+      for (const a of all) end(a, { state: "cancelled", endReason: "shutdown" });
+      await raceTimeout(Promise.all(all.map((a) => a.done.promise)), config.shutdownWaitMs, null);
+    },
+    async idle() {
+      while (active.size > 0 || tasks.size > 0) {
+        await Promise.all([...active.values()].map((a) => a.done.promise));
+        await tasks.idle();
+      }
+    },
+  };
+  return self;
+}
+
+export type Runner = ReturnType<typeof createRunner> & {
+  setThreadStarter(
+    fn: (
+      space: SpaceRef,
+      threadId: string,
+      input: StartRunInput,
+      internal: InternalStart,
+    ) => Promise<StartedRun>,
+  ): void;
+};

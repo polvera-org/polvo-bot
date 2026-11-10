@@ -18,3 +18,6 @@ export * from "./approvals/index.js";
 export * from "./audit/index.js";
 export * from "./extension/index.js";
 export * from "./tools/index.js";
+export * from "./runs/index.js";
+export * from "./threads/index.js";
+export * from "./sessions/index.js";

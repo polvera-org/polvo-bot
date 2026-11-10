@@ -1,0 +1,6 @@
+export { checkoutRefOf, createWorkdirs } from "./workdir.js";
+export type { Workdir, WorkdirDeps, Workdirs } from "./workdir.js";
+export { asEngineError, createSessionActions } from "./actions.js";
+export type { PrBinding, SessionActions, SessionActionsDeps, SessionStatus } from "./actions.js";
+export { createSessions } from "./service.js";
+export type { EngineSessions } from "./service.js";
