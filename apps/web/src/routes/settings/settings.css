@@ -1,109 +1,200 @@
-/* Settings sections. Tokens only. */
+/* Settings sections. Tokens only: no raw colours, radii or shadows. Hover is an overlay, selected
+   is a fill, so a hovered selected row still reads as selected. */
 
-.settings-section {
+.set-pad {
   display: grid;
-  gap: var(--polvo-space-3);
-  padding: var(--polvo-space-5);
-  background-color: var(--polvo-surface);
-  border: 1px solid var(--polvo-border);
-  border-radius: var(--polvo-radius-lg);
+  gap: var(--polvo-space-4);
+  padding: var(--polvo-space-4);
+  min-width: 0;
 }
-.settings-section__title {
-  margin: 0;
-  font-size: var(--polvo-text-md);
-  font-weight: var(--polvo-weight-bold);
-}
-.settings-section__text {
+
+.set-lede {
   margin: 0;
   font-size: var(--polvo-text-sm);
   color: var(--polvo-text-muted);
-}
-.settings-section > .polvo-segmented {
-  justify-self: start;
+  line-height: 1.5;
 }
 
-.settings-form {
-  display: grid;
-  gap: var(--polvo-space-5);
-}
-.settings-fieldset {
-  display: grid;
-  gap: var(--polvo-space-3);
-  min-width: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-.settings-fieldset__legend {
-  padding: 0;
-  margin-bottom: var(--polvo-space-3);
-  font-size: var(--polvo-text-md);
-  font-weight: var(--polvo-weight-bold);
+.set-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--polvo-space-2);
 }
 
-.ability-list {
+/* ---- General: the theme preview, drawn with the live tokens ---- */
+.set-preview {
   display: grid;
-  padding: var(--polvo-space-1) var(--polvo-space-4);
-  background-color: var(--polvo-surface);
-  border: 1px solid var(--polvo-border);
-  border-radius: var(--polvo-radius-lg);
-}
-.ability-list > * {
-  padding: var(--polvo-space-3) 0;
-}
-.ability-list > * + * {
-  border-top: 1px solid var(--polvo-border);
-}
-
-.check-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: var(--polvo-space-3) var(--polvo-space-4);
+  gap: var(--polvo-space-2);
   padding: var(--polvo-space-4);
-  background-color: var(--polvo-surface);
+  background-color: var(--polvo-bg);
+  border-radius: var(--polvo-radius-card);
   border: 1px solid var(--polvo-border);
-  border-radius: var(--polvo-radius-lg);
 }
-.check-grid--mono {
-  max-height: 260px;
-  font-family: var(--polvo-font-mono);
-  font-size: var(--polvo-text-xs);
-}
-
-.settings-advanced .disclosure__toggle.polvo-button {
-  font-weight: var(--polvo-weight-medium);
-}
-.settings-meta {
+.set-preview__bubble {
   margin: 0;
+  padding: var(--polvo-space-2) var(--polvo-space-3);
+  max-width: 80%;
+  border-radius: var(--polvo-radius-bubble);
   font-size: var(--polvo-text-sm);
 }
-.settings-meta code {
-  font-family: var(--polvo-font-mono);
+.set-preview__bubble--agent {
+  justify-self: start;
+  background-color: var(--polvo-surface-2);
+  color: var(--polvo-text);
+  border-bottom-left-radius: var(--polvo-radius-bubble-tail);
+}
+.set-preview__bubble--own {
+  justify-self: end;
+  background-color: var(--polvo-accent);
+  color: var(--polvo-accent-contrast, var(--polvo-bg));
+  border-bottom-right-radius: var(--polvo-radius-bubble-tail);
+}
+.set-preview__caption {
+  margin: 0;
+  font-size: var(--polvo-text-xs);
+  color: var(--polvo-text-muted);
 }
 
-.settings-row-icon {
+/* ---- rows that carry their own controls ---- */
+.set-row {
+  display: flex;
+  align-items: center;
+  gap: var(--polvo-space-3);
+  min-height: 56px;
+  padding: var(--polvo-space-3) var(--polvo-space-4);
+  min-width: 0;
+}
+.set-row__lead {
+  flex: none;
   display: inline-grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
+  width: 36px;
+  height: 36px;
+}
+.set-row__text {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+.set-row__label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--polvo-space-2);
+  font-weight: var(--polvo-weight-medium);
+  overflow-wrap: anywhere;
+}
+.set-row__line {
+  font-size: var(--polvo-text-sm);
+  color: var(--polvo-text-muted);
+  overflow-wrap: anywhere;
+}
+.set-row__line--warn {
+  color: var(--polvo-warning);
+}
+.set-row__line--bad {
+  color: var(--polvo-danger);
+}
+.set-row__end {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--polvo-space-1);
+}
+.set-tile {
+  display: inline-grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
   border-radius: var(--polvo-radius-full);
   background-color: var(--polvo-surface-2);
   color: var(--polvo-text-muted);
 }
-.settings-row-icon > svg {
-  width: 16px;
-  height: 16px;
+.set-tile > svg {
+  width: 18px;
+  height: 18px;
+}
+.set-tile--accent {
+  background-color: var(--polvo-accent-subtle);
+  color: var(--polvo-accent);
 }
 
-.field-label {
-  display: block;
-  margin-bottom: var(--polvo-space-1);
+/* ---- Budget: one calm bar ---- */
+.set-spend {
+  display: grid;
+  gap: var(--polvo-space-3);
+  padding: var(--polvo-space-4);
+}
+.set-spend__figure {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--polvo-space-2);
+}
+.set-spend__amount {
+  font-size: var(--polvo-text-2xl);
+  font-weight: var(--polvo-weight-bold);
+  font-variant-numeric: tabular-nums;
+}
+.set-spend__of {
+  color: var(--polvo-text-muted);
   font-size: var(--polvo-text-sm);
+}
+.set-bar {
+  position: relative;
+  height: 10px;
+  border-radius: var(--polvo-radius-full);
+  background-color: var(--polvo-surface-2);
+  overflow: hidden;
+}
+.set-bar__fill {
+  height: 100%;
+  border-radius: var(--polvo-radius-full);
+  background-color: var(--polvo-accent);
+  min-width: 2px;
+}
+.set-bar__fill--warn {
+  background-color: var(--polvo-warning);
+}
+.set-bar__fill--over {
+  background-color: var(--polvo-danger);
+}
+.set-who {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--polvo-space-3);
+  padding: var(--polvo-space-3) var(--polvo-space-4);
+}
+.set-who__name {
   font-weight: var(--polvo-weight-medium);
+  overflow-wrap: anywhere;
+}
+.set-who__amount {
+  font-variant-numeric: tabular-nums;
+  color: var(--polvo-text-muted);
+  font-size: var(--polvo-text-sm);
+}
+.set-who .set-bar {
+  grid-column: 2 / -1;
+  height: 6px;
+}
+
+/* ---- checkbox lists inside sheets ---- */
+.set-checks {
+  display: grid;
+  gap: var(--polvo-space-1);
 }
 
 @media (max-width: 767px) {
-  .settings-section {
-    padding: var(--polvo-space-4);
+  .set-row {
+    padding: var(--polvo-space-3);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .set-bar__fill {
+    transition: width var(--polvo-duration-base, 180ms) var(--polvo-ease-emphasized, ease);
   }
 }
