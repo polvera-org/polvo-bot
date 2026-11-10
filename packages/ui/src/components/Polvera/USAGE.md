@@ -23,7 +23,7 @@ Styles come from `import "@polvo/ui/styles.css"` once per app.
 
 | Prop      | Type                 | Default                  | Notes                                                             |
 | --------- | -------------------- | ------------------------ | ----------------------------------------------------------------- |
-| `theme`   | `"light" \| "dark"`  | follows the document     | `data-theme` on `<html>`, then the OS. Light: paper; dark: cobalt |
+| `theme`   | `"light" \| "dark"`  | follows the document     | `data-theme` on `<html>`, then the OS. Always the white (`paper`) variant; the theme only matters for the still mark |
 | `motion`  | `boolean`            | off under reduced motion | `false` draws one settled still frame                             |
 | `cue`     | `PolveraCue \| null` | -                        | `{ key, reaction?, say? }`; a new `key` plays it                  |
 | `label`   | `string`             | `POLVERA_LABEL`          | accessible name (`role="img"`)                                    |

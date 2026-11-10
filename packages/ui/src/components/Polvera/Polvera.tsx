@@ -48,12 +48,11 @@ const SETTLE_SECONDS = 1.5;
 const TICK = 1 / 60;
 
 /**
- * On paper the body is cream with cobalt line. On a dark page it is the engine's `cobalt` theme:
- * a cobalt body traced in cream line, cream hat and glasses. The canvas is transparent, so there
- * is no box behind it: the character is printed on the page.
+ * Always the engine's `paper` theme, the white variant: a cream body with cobalt line, on light
+ * and dark pages alike (Nicolas, 10 Nov 2026: "let's just use the white variant"). The canvas is
+ * transparent, so there is no box behind it: the character is printed on the page.
  */
-const engineTheme = (theme: "light" | "dark"): PolveraTheme =>
-  theme === "dark" ? "cobalt" : "paper";
+const engineTheme = (_theme: "light" | "dark"): PolveraTheme => "paper";
 
 function hasCanvas2d(canvas: HTMLCanvasElement): boolean {
   try {
