@@ -195,8 +195,9 @@ export function PageCard({ card }: { card: Extract<CardPart["card"], { kind: "pa
         description="Publishing needs your OK, because it changes what other people can open."
         footer={
           <>
+            {/* The owner opened this one: closing it answers nothing, so it is not "Not now". */}
             <Button variant="ghost" onClick={() => setAsking(false)}>
-              Not now
+              Cancel
             </Button>
             <Button
               variant="primary"

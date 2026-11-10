@@ -63,7 +63,8 @@ export function PublishSheet({
       footer={
         <>
           <Button variant="ghost" onClick={onClose}>
-            {open ? "Not now" : "Close"}
+            {/* Closing leaves the question waiting. "Not now" is kept for saying no. */}
+            {open ? "Decide later" : "Close"}
           </Button>
           {open ? (
             <Button

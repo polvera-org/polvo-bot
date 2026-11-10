@@ -234,30 +234,6 @@ a.link {
   padding: var(--polvo-space-6) var(--polvo-space-4);
 }
 
-/* ---- pages ---- */
-
-.inline-form {
-  display: flex;
-  gap: var(--polvo-space-2);
-  align-items: flex-end;
-  flex-wrap: wrap;
-}
-.inline-form > * {
-  flex: 1 1 200px;
-}
-.inline-form > .inline-form__action {
-  flex: 0 0 auto;
-}
-.copy-line {
-  display: flex;
-  gap: var(--polvo-space-2);
-  align-items: center;
-}
-.copy-line > :first-child {
-  flex: 1;
-  min-width: 0;
-}
-
 /* full-page loading: a few quiet skeleton rows, no text */
 .page-loading {
   width: min(360px, 80vw);
