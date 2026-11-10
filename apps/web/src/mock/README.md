@@ -242,10 +242,12 @@ GET    /market                       POST /market/:id/install
 
 GET    /workspaces                   POST /workspaces
 PATCH  /workspaces/:id               DELETE /workspaces/:id
+POST   /workspaces/:id/check
 GET    /credentials                  POST /credentials
 PATCH  /credentials/:id              DELETE /credentials/:id
 GET    /budget                       PATCH /budget
-GET    /about
+GET    /space/settings               PATCH /space/settings
+GET    /about                        GET /programs   (host-level; ?recheck=1)
 
 POST   /__mock/reset                 (mock only: back to a fresh install)
 POST   /__mock/fresh-install         (mock only: { machine?, code? })
