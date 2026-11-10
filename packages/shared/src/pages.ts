@@ -5,6 +5,14 @@ import { actorKind, isoDate } from "./common.js";
 /**
  * PROVISIONAL (frozen at `contract-freeze`). Adapted from dex `sites.ts`, renamed to pages.
  *
+ * Two sets of shapes live here.
+ * - The WIRE shapes (second half of this file) mirror `packages/pages` exactly: what
+ *   `GET /pages`, `GET /pages/:name`, the preview, publish and unpublish routes send. The web app
+ *   and the mock speak only these.
+ * - The STORED shapes (first half: `pageSchema`, `pageDeploySchema`, `pageDetailSchema`) are the
+ *   rows the mock keeps and that the chat's mock writes when a scripted run builds a page. They
+ *   never cross the wire; the mock's page handlers turn them into the wire shapes.
+ *
  * A harness builds a page inside a session worktree. The API validates the build, writes an
  * immutable deploy and publishes by switching a pointer atomically; rollback moves the pointer
  * back. The publish target is a small provider interface: `local` (served on the LAN/tailnet by
@@ -44,6 +52,12 @@ export const pageDeploySchema = z.object({
   createdById: z.string(),
   createdAt: isoDate,
   finishedAt: isoDate.nullable(),
+  /** Mock-only extras the page screens read; the chat's mock leaves them out. */
+  threadId: z.uuid().nullable().optional(),
+  warnings: z.array(z.string()).optional(),
+  publishedAt: isoDate.nullable().optional(),
+  /** When the current preview link stops working; absent or past = none. */
+  previewExpiresAt: isoDate.nullable().optional(),
 });
 export type PageDeployDto = z.infer<typeof pageDeploySchema>;
 
@@ -63,9 +77,114 @@ export const pageSchema = z.object({
 });
 export type PageDto = z.infer<typeof pageSchema>;
 
-/** `GET /pages/:name`. */
-export const pageDetailSchema = pageSchema.extend({ deploys: z.array(pageDeploySchema) });
+/** Stored: a page and all its versions, as the mock keeps them. Not on the wire. */
+export const pageDetailSchema = pageSchema.extend({
+  deploys: z.array(pageDeploySchema),
+  /** Mock-only: the last upload an agent made that was refused (see `deployRejectionSchema`). */
+  rejected: z.lazy(() => deployRejectionSchema).nullable().optional(),
+});
 export type PageDetailDto = z.infer<typeof pageDetailSchema>;
 
-export const pageDeleteInput = z.strictObject({ confirmName: z.string() });
-export type PageDeleteInput = z.infer<typeof pageDeleteInput>;
+/* ================================================================================================
+ * WIRE SHAPES: mirror `packages/pages` (`service.ts` PageView / DeploymentView / DeployResult,
+ * `routes.ts`). Fields marked "NOT IN packages/pages YET" are optional additions the screens use
+ * when present and do without when absent; each is listed in the ui-pages report.
+ * ============================================================================================== */
+
+/** Who made a version, so the owner can open that chat. NOT IN packages/pages YET. */
+export const pageMakerSchema = z.object({
+  agentId: z.uuid(),
+  /** The agent's thread (`/chat/:threadId`). */
+  threadId: z.uuid().nullable(),
+});
+export type PageMakerDto = z.infer<typeof pageMakerSchema>;
+
+/** `PageView`: one row of `GET /pages`, and `page` in `GET /pages/:name`. */
+export const pageViewSchema = z.object({
+  id: z.uuid(),
+  name: z.string(),
+  title: z.string(),
+  status: z.enum(PAGE_STATUSES),
+  target: z.enum(PUBLISH_TARGET_KINDS),
+  liveVersion: z.number().int().positive().nullable(),
+  latestVersion: z.number().int().positive().nullable(),
+  /** Set when the page is live. Built by the server, never by a client. */
+  liveUrl: z.string().nullable(),
+  publishedAt: isoDate.nullable(),
+  createdAt: isoDate,
+  updatedAt: isoDate,
+  /** Who made the newest version. NOT IN packages/pages YET. */
+  madeBy: pageMakerSchema.nullable().optional(),
+});
+export type PageViewDto = z.infer<typeof pageViewSchema>;
+
+/** `DeploymentView`: one version of a page. */
+export const deploymentViewSchema = z.object({
+  id: z.uuid(),
+  version: z.number().int().positive(),
+  checksum: z.string(),
+  sizeBytes: z.number().int().nonnegative(),
+  fileCount: z.number().int().nonnegative(),
+  live: z.boolean(),
+  createdAt: isoDate,
+  publishedAt: isoDate.nullable(),
+  /** When the current preview link stops working; null when there is none (never made, or expired). */
+  previewExpiresAt: isoDate.nullable(),
+  /** NOT IN packages/pages YET: the run that made it is stored (`createdByRunId`), the agent is not sent. */
+  madeBy: pageMakerSchema.nullable().optional(),
+  /** NOT IN packages/pages YET: `DeployResult.warnings` is sent once, at upload, and not kept. */
+  warnings: z.array(z.string()).optional(),
+});
+export type DeploymentViewDto = z.infer<typeof deploymentViewSchema>;
+
+/** One reason a build was refused (`DeployIssue`). `message` is plain language. */
+export const deployIssueSchema = z.object({
+  reason: z.string(),
+  message: z.string(),
+  file: z.string().optional(),
+  line: z.number().int().optional(),
+});
+export type DeployIssueDto = z.infer<typeof deployIssueSchema>;
+
+/** The last upload that was refused. NOT IN packages/pages YET: a refused upload writes nothing. */
+export const deployRejectionSchema = z.object({
+  at: isoDate,
+  madeBy: pageMakerSchema.nullable().optional(),
+  issues: z.array(deployIssueSchema),
+});
+export type DeployRejectionDto = z.infer<typeof deployRejectionSchema>;
+
+/** `GET /pages` -> `{ pages }`. */
+export type PageListResponse = { pages: PageViewDto[] };
+
+/** `GET /pages/:name`. `deployments` are newest first. */
+export const pageGetResponseSchema = z.object({
+  page: pageViewSchema,
+  deployments: z.array(deploymentViewSchema),
+  rejected: deployRejectionSchema.nullable().optional(),
+});
+export type PageGetResponse = z.infer<typeof pageGetResponseSchema>;
+
+/** `POST /pages/:name/deployments/:version/preview`. */
+export type PagePreviewResponse = { previewUrl: string; previewExpiresAt: string };
+
+/** `POST /pages/:name/publish`. Without `approvalId` it asks; with it, after approval, it acts. */
+export const pagePublishInput = z.strictObject({
+  version: z.number().int().positive().optional(),
+  approvalId: z.string().min(1).max(100).optional(),
+});
+export type PagePublishInput = z.infer<typeof pagePublishInput>;
+
+/** `202` while the owner has not answered; `200` once it is live. */
+export type PagePublishResponse =
+  | { status: "needs_approval"; approvalId: string }
+  | { status: "ok"; name: string; version: number; liveUrl: string };
+
+/** `POST /pages/:name/unpublish`. */
+export type PageUnpublishResponse = { page: PageViewDto };
+
+/** `422` from `POST /pages/:name/deployments`: nothing was stored. */
+export type PageUploadRejectedBody = {
+  error: { code: string; message: string };
+  issues: DeployIssueDto[];
+};
