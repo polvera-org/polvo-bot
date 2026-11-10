@@ -24,6 +24,26 @@ beforeEach(() => {
   loadMath.mockReset();
 });
 
+describe("Markdown: heading level", () => {
+  const DOC = "# Title\n\n## Part\n\n###### Small";
+
+  it("renders a # as h1 by default", () => {
+    render(<Markdown>{DOC}</Markdown>);
+    expect(screen.getByRole("heading", { level: 1, name: "Title" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 2, name: "Part" })).toBeInTheDocument();
+  });
+
+  it("starts lower when the screen already has its h1, keeping the written size", () => {
+    render(<Markdown topHeading={2}>{DOC}</Markdown>);
+    expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
+    const title = screen.getByRole("heading", { level: 2, name: "Title" });
+    expect(title).toHaveClass("polvo-md__h1");
+    expect(screen.getByRole("heading", { level: 3, name: "Part" })).toHaveClass("polvo-md__h2");
+    // Never past h6.
+    expect(screen.getByRole("heading", { level: 6, name: "Small" })).toHaveClass("polvo-md__h6");
+  });
+});
+
 describe("Markdown: GFM", () => {
   it("renders tables in a scroll container with a header", () => {
     const { container } = render(<Markdown>{TABLE}</Markdown>);
@@ -60,7 +80,17 @@ describe("Markdown: GFM", () => {
   });
 
   it("recognises numeric text", () => {
-    for (const t of ["12", "-3,50", "R$ 1.250,50", "$5", "€ 2", "+4%", "−7", "R$ 0,00 (0)", "R$ 450,00 (2)"]) {
+    for (const t of [
+      "12",
+      "-3,50",
+      "R$ 1.250,50",
+      "$5",
+      "€ 2",
+      "+4%",
+      "−7",
+      "R$ 0,00 (0)",
+      "R$ 450,00 (2)",
+    ]) {
       expect(isNumericText(t), t).toBe(true);
     }
     for (const t of ["", "-", "abc", "R$", "12 apples", "1-2", "(3)"]) {

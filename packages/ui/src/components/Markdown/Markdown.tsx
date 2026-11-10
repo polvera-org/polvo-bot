@@ -29,6 +29,11 @@ export interface MarkdownProps {
   className?: string;
   /** Tighter vertical rhythm, for chat bubbles and small panels. */
   compact?: boolean;
+  /**
+   * The heading level a `#` becomes. Inside a screen that already has its `h1` (the bar's title)
+   * pass 2: `#` renders an `h2`, `##` an `h3`, and so on, and each keeps the size it would have had.
+   */
+  topHeading?: 1 | 2 | 3;
 }
 
 type Plugins = NonNullable<Options["remarkPlugins"]>;
@@ -154,6 +159,26 @@ const components: Components = {
   },
 };
 
+/** `#`…`######` moved down by `offset` levels (never past `h6`), keeping their visual size. */
+function shiftedHeadings(offset: number): Components {
+  const out: Components = {};
+  for (const level of [1, 2, 3, 4, 5, 6] as const) {
+    const Tag = `h${Math.min(level + offset, 6)}` as "h2";
+    out[`h${level}`] = ({ node: _node, className, children, ...rest }) => (
+      <Tag {...rest} className={cx(`polvo-md__h${level}`, className)}>
+        {children}
+      </Tag>
+    );
+  }
+  return out;
+}
+
+const componentsFrom: Record<1 | 2 | 3, Components> = {
+  1: components,
+  2: { ...components, ...shiftedHeadings(1) },
+  3: { ...components, ...shiftedHeadings(2) },
+};
+
 /** Loaded lazy features, shared by every Markdown on the page. */
 const loaded = new Map<() => Promise<LazyPlugins>, LazyPlugins>();
 
@@ -180,7 +205,7 @@ function useLazy(needed: boolean, load: () => Promise<LazyPlugins>): LazyPlugins
  * emoji shortcodes, highlighted code, GitHub-style alerts, `$$` math and mermaid diagrams.
  * No raw HTML, only http(s)/mailto links, images never load.
  */
-export function Markdown({ children, className, compact = false }: MarkdownProps) {
+export function Markdown({ children, className, compact = false, topHeading = 1 }: MarkdownProps) {
   const features = [
     useLazy(HAS_MATH.test(children), loadMath),
     useLazy(HAS_EMOJI.test(children), loadEmoji),
@@ -194,7 +219,7 @@ export function Markdown({ children, className, compact = false }: MarkdownProps
         remarkPlugins={remark}
         rehypePlugins={rehype}
         urlTransform={urlTransform}
-        components={components}
+        components={componentsFrom[topHeading]}
       >
         {children}
       </ReactMarkdown>
