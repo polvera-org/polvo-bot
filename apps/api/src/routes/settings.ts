@@ -74,6 +74,7 @@ async function budgetOf(db: TenantDb, timezone: string): Promise<BudgetDto> {
     perRunLimitUsd: s.runCapMicrousd >= NO_LIMIT_MICROUSD ? null : s.runCapMicrousd / 1_000_000,
     spentThisMonthUsd: spent / 1_000_000,
     estimated: Boolean(est.rows[0]?.e),
+    byAgent: [],
   };
 }
 
