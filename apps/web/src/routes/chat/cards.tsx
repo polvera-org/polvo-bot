@@ -10,7 +10,6 @@ import {
   Markdown,
   Menu,
   MenuItem,
-  Sheet,
   useToast,
 } from "@polvo/ui";
 import {
@@ -21,14 +20,13 @@ import {
   Ellipsis,
   FileText,
   GitPullRequest,
-  Globe,
   Hand,
   Trash2,
   X,
   Zap,
 } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
-import { Link, useNavigate } from "react-router";
+import { Link } from "react-router";
 
 import {
   approvalAnsweredOf,
@@ -38,12 +36,11 @@ import {
   useDecideApproval,
   useDiscardSession,
   useLiveAutomationRun,
-  usePage,
-  usePublishPage,
   useRefreshThread,
 } from "../../api";
 import { formatStamp } from "../../lib/dates";
 import { useChatEnv } from "./env";
+import { PageCard } from "./PageCard";
 import {
   formatDuration,
   type ApprovalPart,
@@ -106,7 +103,7 @@ const APPROVAL_OUTCOME: Record<
   { title: string; note: string }
 > = {
   approved: { title: "You said yes", note: "Done as asked." },
-  denied: { title: "You said no", note: "It was not done." },
+  denied: { title: "You said no", note: "It was not done. Ask again when you want it." },
   expired: {
     title: "Nobody answered in time",
     note: "It was not done. Ask again if you still want it.",
@@ -127,7 +124,7 @@ export interface ApprovalView {
 type Answer = "approve" | "deny" | "always";
 
 /**
- * Approve, Deny and Always allow for one approval, with the failures every answer can meet:
+ * Allow, Not now and Always allow for one approval, with the failures every answer can meet:
  * someone (or the clock) was faster. Then the card shows the answer that was stored, not an error.
  */
 export function useAnswerApproval(id: string, onAnswered?: (decision: "approve" | "deny") => void) {
@@ -169,7 +166,7 @@ export function useAnswerApproval(id: string, onAnswered?: (decision: "approve" 
 }
 
 /**
- * The agent wants to do something that needs your OK. Says exactly what will happen; Approve does
+ * The agent wants to do something that needs your OK. Says exactly what will happen; Allow does
  * precisely that. Once answered (by you, by the clock, or by stopping the run) it stays in the
  * conversation as a record of what was decided.
  */
@@ -179,7 +176,12 @@ export function ApprovalCard({ approval }: { approval: ApprovalView | ApprovalPa
   // The stream says how it ended; until it does, what the server answered us is the truth.
   const status = approval.status !== "pending" ? approval.status : (stored ?? "pending");
   // "Always allow" is for what an agent does (a tool), never for publishing or a pull request.
-  const canRemember = !("kind" in approval) || approval.kind === "tool";
+  // An approval from the run's stream does not say which it is; the thread does.
+  const kind =
+    "kind" in approval && approval.kind !== "approval"
+      ? approval.kind
+      : env.approvalKind?.(approval.id);
+  const canRemember = kind === "tool";
   if (status !== "pending") {
     const words = APPROVAL_OUTCOME[status];
     return (
@@ -208,21 +210,21 @@ export function ApprovalCard({ approval }: { approval: ApprovalView | ApprovalPa
               disabled={pending !== undefined}
               onClick={() => answer("approve")}
             >
-              Approve
+              Allow
             </Button>
             <Button
               loading={pending === "deny"}
               disabled={pending !== undefined}
               onClick={() => answer("deny")}
             >
-              Deny
+              Not now
             </Button>
             {canRemember ? (
               <Button
                 variant="ghost"
                 loading={pending === "always"}
                 disabled={pending !== undefined}
-                title={`Approve, and let ${env.agent.name} do this again without asking`}
+                title={`Allow it, and let ${env.agent.name} do this again without asking`}
                 onClick={() => answer("always")}
               >
                 Always allow
@@ -479,105 +481,7 @@ export function DiscardChanges({
 
 /* ---- page built ---- */
 
-/**
- * The agent built a page. Preview is safe and private; publishing makes it reachable, so it asks
- * first and says where it will be.
- */
-export function PageCard({ card }: { card: Extract<CardPart["card"], { kind: "page" }> }) {
-  const env = useChatEnv();
-  const { toast } = useToast();
-  const page = usePage(card.pageName);
-  const publish = usePublishPage();
-  const navigate = useNavigate();
-  const [asking, setAsking] = useState(false);
-  const data = page.data;
-  const title = data?.title ?? card.pageName;
-  const gone = page.isError;
-  const live = data?.status === "live" && data.liveVersion === card.version;
-  const newerLive = data?.status === "live" && (data.liveVersion ?? 0) > card.version;
-  const where = data?.target.url ?? "";
-  // The page's own screen holds the preview, its versions and its address.
-  const to = `/pages/${encodeURIComponent(card.pageName)}`;
-
-  return (
-    <Card className="chat-card chat-card--page" data-testid="page-card">
-      <Link className="page-thumb" to={to} tabIndex={-1} aria-hidden>
-        <Globe aria-hidden />
-        <span className="page-thumb__title">{title}</span>
-      </Link>
-      <div className="chat-card__head">
-        <h3 className="chat-card__title">{title}</h3>
-        {live ? <Badge variant="success">Live</Badge> : <Badge>Draft {card.version}</Badge>}
-      </div>
-      <div className="chat-card__body">
-        <p className="chat-card__note">
-          {gone
-            ? "This page was removed since."
-            : live
-              ? `Anyone with the address can open it: ${data.liveUrl ?? where}`
-              : newerLive
-                ? "A newer version of this page is live."
-                : "Only you can see it until you publish it."}
-        </p>
-      </div>
-      {gone ? null : (
-        <div className="chat-card__actions">
-          <Button variant={live ? "secondary" : "primary"} onClick={() => void navigate(to)}>
-            Open preview
-          </Button>
-          {!live && !env.readOnly ? (
-            <Button onClick={() => setAsking(true)}>Publish…</Button>
-          ) : null}
-        </div>
-      )}
-      <Sheet
-        open={asking}
-        onClose={() => setAsking(false)}
-        size="sm"
-        title={`Publish "${title}"?`}
-        description="Publishing needs your OK, because it makes the page reachable by other people."
-        footer={
-          <>
-            <Button
-              variant="primary"
-              loading={publish.isPending}
-              onClick={() =>
-                publish.mutate(
-                  { name: card.pageName, version: card.version },
-                  {
-                    onSuccess: () => {
-                      setAsking(false);
-                      toast({ title: "Page published", variant: "success" });
-                    },
-                    onError: () =>
-                      toast({ title: "Couldn't publish. Try again.", variant: "danger" }),
-                  },
-                )
-              }
-            >
-              Publish
-            </Button>
-            <Button onClick={() => setAsking(false)}>Not now</Button>
-          </>
-        }
-      >
-        <Details
-          details={[
-            { label: "Page", value: title },
-            { label: "Version", value: String(card.version) },
-            ...(where ? [{ label: "Address", value: where }] : []),
-            {
-              label: "Who can open it",
-              value: data?.target.private
-                ? "Only devices on your own network"
-                : "Anyone with the address",
-            },
-          ]}
-        />
-      </Sheet>
-    </Card>
-  );
-}
+// The page card reads the page's own state: see PageCard.tsx.
 
 /* ---- handed-off work ---- */
 

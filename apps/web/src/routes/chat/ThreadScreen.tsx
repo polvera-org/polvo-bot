@@ -23,7 +23,7 @@ import {
   UserRound,
   Zap,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 
 import {
@@ -48,8 +48,10 @@ import {
   type Thread,
   type UnsavedWorkDetails,
 } from "../../api";
+import { isPausedRefusal, useAgentStatus, usePauseAgent } from "../../api/agentProfile";
 import { PageScaffold } from "../../components/PageScaffold";
 import { lookOf, UNKNOWN_AGENT, useAgentLook } from "../../lib/agents";
+import { usePageVisible } from "../../lib/visible";
 import { ApprovalCard, DiscardChanges } from "./cards";
 import type { CommandContext, CommandId } from "./commands";
 import { Composer } from "./Composer";
@@ -154,18 +156,46 @@ function ThreadFrame({ threadId }: { threadId: string }) {
     [agent, thread?.title],
   );
   const workspaceName = thread?.segment.workspaceName ?? null;
+  const waitingApprovals = data?.approvals;
 
-  // Opening a thread (or watching a run end in it) reads it.
+  // A thread is read when its end has been seen: it is open, the window is in front, and the
+  // owner is at the latest message. A reply that lands while they are looking is read at once
+  // (the list must not count it as new); one that lands while they are scrolled up or in another
+  // window waits until they come back to the end.
   const unread = thread?.unreadCount ?? 0;
+  const inFront = usePageVisible();
+  const endSeen = thread !== undefined && inFront && !scroll.away;
+  const lastRowId = ids.at(-1) ?? "";
+  const read = useRef<{ row: string; stamp: string } | null>(null);
   useEffect(() => {
-    if (unread > 0 && !marking) markRead(threadId);
+    if (!endSeen || marking) return;
+    const row = `${lastRowId}:${running ? "running" : "still"}`;
+    const stamp = `${row}:${unread}`;
+    const before = read.current;
+    if (before?.stamp === stamp) return;
+    read.current = { row, stamp };
+    // Something is counted as new, or the end moved while it was in view (the count the open
+    // thread holds can be behind the list's).
+    if (unread > 0 || (before !== null && before.row !== row)) markRead(threadId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [unread, threadId]);
+  }, [endSeen, marking, lastRowId, running, unread, threadId]);
 
   const fail = useCallback(
-    (err: unknown, fallback: string) => toast({ title: errorMessage(err, fallback), variant: "danger" }),
+    (err: unknown, fallback: string) =>
+      toast({ title: errorMessage(err, fallback), variant: "danger" }),
     [toast],
   );
+
+  // Paused by the owner: it takes nothing new until resumed. Known from the agent's status, or
+  // learned the moment the server refuses a message for that reason.
+  const statuses = useAgentStatus();
+  const pause = usePauseAgent();
+  const [refused, setRefused] = useState(false);
+  const pausedNow =
+    thread?.agentId != null
+      ? (statuses.data?.find((s) => s.agentId === thread.agentId)?.paused ?? refused)
+      : false;
+  const refetchStatuses = statuses.refetch;
 
   const sendMessage = useCallback(
     async (text: string, attachmentIds: string[] = []) => {
@@ -175,19 +205,42 @@ function ThreadFrame({ threadId }: { threadId: string }) {
         if (res.run) follow(res.run);
         void refresh().catch(() => undefined);
       } catch (err) {
-        fail(err, "Couldn't send your message. Try again.");
+        if (isPausedRefusal(err)) {
+          // Not an error to apologise for: the bar above the box says why, with Resume on it.
+          setRefused(true);
+          void refetchStatuses();
+        } else fail(err, "Couldn't send your message. Try again.");
         throw err;
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [send.mutateAsync, follow, refresh, fail, scroll.stick],
+    [send.mutateAsync, follow, refresh, fail, scroll.stick, refetchStatuses],
   );
+
+  const resume = () => {
+    if (thread?.agentId == null) return;
+    pause.mutate(
+      { id: thread.agentId, paused: false },
+      {
+        onSuccess: () => {
+          setRefused(false);
+          toast({ title: `${look.name} is back at work.`, variant: "success" });
+          void refresh().catch(() => undefined);
+        },
+        onError: () =>
+          toast({ title: "Couldn't resume it. Try again in a moment.", variant: "danger" }),
+      },
+    );
+  };
 
   const askPr = useCallback(() => {
     if (!session) return;
     requestPr.mutate(
       { id: session.id, title: `Changes from ${look.name}` },
-      { onSuccess: setPrApproval, onError: (err) => fail(err, "Couldn't prepare that. Try again.") },
+      {
+        onSuccess: setPrApproval,
+        onError: (err) => fail(err, "Couldn't prepare that. Try again."),
+      },
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session?.id, look.name, fail]);
@@ -201,14 +254,28 @@ function ThreadFrame({ threadId }: { threadId: string }) {
       session,
       workspaceName,
       readOnly: thread?.agentDeleted === true,
+      paused: pausedNow,
       thinksWith: (h, m) => thinksWith(harnesses, h, m),
       openModel: () => setModelOpen(true),
       openChanges: () => setChangesOpen(true),
       say: (text) => void sendMessage(text).catch(() => undefined),
       requestPr: askPr,
+      approvalKind: (id) => waitingApprovals?.find((a) => a.id === id)?.kind,
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [threadId, look, session, workspaceName, harnesses, sendMessage, askPr, agents, thread?.agentDeleted],
+    [
+      threadId,
+      look,
+      session,
+      workspaceName,
+      harnesses,
+      sendMessage,
+      askPr,
+      agents,
+      thread?.agentDeleted,
+      waitingApprovals,
+      pausedNow,
+    ],
   );
 
   if (tail.isPending) {
@@ -239,7 +306,9 @@ function ThreadFrame({ threadId }: { threadId: string }) {
   const routine = thread.kind === "routine";
   /** The agent was deleted: its thread stays to read, and takes nothing new. */
   const gone = thread.agentDeleted === true;
-  const empty = !rows.some((r) => r.kind === "message" || r.kind === "turn" || r.kind === "routine");
+  const empty = !rows.some(
+    (r) => r.kind === "message" || r.kind === "turn" || r.kind === "routine",
+  );
   const hasChanges = session?.changes === "uncommitted";
   const commands: CommandContext = {
     running,
@@ -299,7 +368,8 @@ function ThreadFrame({ threadId }: { threadId: string }) {
       setResetMode(null);
       setUnsaved(null);
       if (mode === "clear") toast({ title: "Chat cleared", variant: "success" });
-      else if (answer === "commit") toast({ title: "Changes kept. New conversation.", variant: "success" });
+      else if (answer === "commit")
+        toast({ title: "Changes kept. New conversation.", variant: "success" });
     } catch (err) {
       const question = unsavedWorkOf(err);
       if (question && answer === "plain") {
@@ -378,7 +448,8 @@ function ThreadFrame({ threadId }: { threadId: string }) {
               ? "Deleted"
               : reconnecting
                 ? "Reconnecting…"
-                : (doing?.label ?? statusLine(thread, agent))}
+                : (doing?.label ??
+                  (pausedNow && thread.state === "idle" ? "Paused" : statusLine(thread, agent)))}
           </span>
           {!routine && workspaceName ? (
             <span className="thread-sub__where"> · in {workspaceName}</span>
@@ -417,7 +488,8 @@ function ThreadFrame({ threadId }: { threadId: string }) {
               onSelect={() =>
                 fromMenu(
                   "new",
-                  blocked ?? (commands.hasConversation ? undefined : "This conversation is already new."),
+                  blocked ??
+                    (commands.hasConversation ? undefined : "This conversation is already new."),
                 )
               }
             >
@@ -466,8 +538,7 @@ function ThreadFrame({ threadId }: { threadId: string }) {
           {gone ? (
             <div className="thread-actions">
               <p className="thread-actions__note">
-                {thread.title} was deleted. This chat stays here to read, but takes no new
-                messages.
+                {thread.title} was deleted. This chat stays here to read, but takes no new messages.
               </p>
             </div>
           ) : routine ? (
@@ -497,19 +568,41 @@ function ThreadFrame({ threadId }: { threadId: string }) {
               </Button>
             </div>
           ) : (
-            <Composer
-              autoFocus
-              threadId={threadId}
-              agentName={look.name}
-              running={running}
-              commands={commands}
-              seed={seed}
-              onSend={sendMessage}
-              onCommand={command}
-              onStop={stop}
-              upload={(file) => uploadAttachment(threadId, file)}
-              onUploadError={(message) => toast({ title: message, variant: "danger" })}
-            />
+            <>
+              {pausedNow ? (
+                <div className="thread-paused" data-testid="thread-paused">
+                  <Banner
+                    tone="info"
+                    title={`${look.name} is paused`}
+                    action={
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        loading={pause.isPending}
+                        onClick={resume}
+                      >
+                        Resume
+                      </Button>
+                    }
+                  >
+                    It takes no new work until you resume it. What you wrote is still in the box.
+                  </Banner>
+                </div>
+              ) : null}
+              <Composer
+                autoFocus
+                threadId={threadId}
+                agentName={look.name}
+                running={running}
+                commands={commands}
+                seed={seed}
+                onSend={sendMessage}
+                onCommand={command}
+                onStop={stop}
+                upload={(file) => uploadAttachment(threadId, file)}
+                onUploadError={(message) => toast({ title: message, variant: "danger" })}
+              />
+            </>
           )}
         </div>
       }
@@ -626,7 +719,8 @@ function ThreadFrame({ threadId }: { threadId: string }) {
 function saidSinceFreshStart(rows: readonly Row[]): boolean {
   for (let i = rows.length - 1; i >= 0; i--) {
     const r = rows[i]!;
-    if (r.kind === "divider" && (r.reason === "new" || r.reason === "workspace-changed")) return false;
+    if (r.kind === "divider" && (r.reason === "new" || r.reason === "workspace-changed"))
+      return false;
     if (r.kind === "message" || r.kind === "turn" || r.kind === "routine") return true;
   }
   return false;

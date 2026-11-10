@@ -103,7 +103,9 @@ function MessageBubble({
           {queued ? (
             <>
               <Clock aria-hidden />
-              <span>Waiting its turn</span>
+              <span>
+                {env.paused ? `Waiting: ${env.agent.name} is paused` : "Waiting its turn"}
+              </span>
               {onRemove ? (
                 <button
                   type="button"

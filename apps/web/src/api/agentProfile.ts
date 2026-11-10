@@ -1,7 +1,7 @@
 import type { AgentPauseInput, AgentProfileDto, AgentStatusDto } from "@polvo/shared";
 import { useMutation } from "@tanstack/react-query";
 
-import { request } from "./client";
+import { ApiError, request } from "./client";
 import { useInvalidateSpace, useSpaceQuery } from "./hooks";
 
 export type AgentProfileData = AgentProfileDto;
@@ -15,6 +15,20 @@ export const listAgentStatus = async () =>
 export const setAgentPaused = (id: string, body: AgentPauseInput) =>
   request<AgentStatus>(`${path(id)}/pause`, { method: "POST", body });
 
+/**
+ * True when the server refused new work because the owner paused the agent (409 with
+ * `details.reason: "paused"`). The owner can fix that with one tap, so it is not a plain error.
+ */
+export function isPausedRefusal(err: unknown): boolean {
+  if (!(err instanceof ApiError) || err.status !== 409) return false;
+  const details = err.details;
+  return (
+    typeof details === "object" &&
+    details !== null &&
+    (details as { reason?: unknown }).reason === "paused"
+  );
+}
+
 export const useAgentProfile = (id: string) =>
   useSpaceQuery(["agent-profile", id], () => getAgentProfile(id), id !== "");
 export const useAgentStatus = () => useSpaceQuery(["agent-profile", "status"], listAgentStatus);
@@ -24,6 +38,7 @@ export function usePauseAgent() {
   const invalidate = useInvalidateSpace();
   return useMutation({
     mutationFn: ({ id, paused }: { id: string; paused: boolean }) => setAgentPaused(id, { paused }),
-    onSuccess: () => invalidate("agent-profile"),
+    // A resumed agent picks up what was left waiting, so its chat is read again too.
+    onSuccess: () => Promise.all([invalidate("agent-profile"), invalidate("threads")]),
   });
 }
