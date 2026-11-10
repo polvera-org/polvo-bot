@@ -523,8 +523,12 @@ describe("engine-gaps additions", () => {
       compaction: "engine",
     };
     expect(harnessCapabilitiesSchema.safeParse(base).success).toBe(true);
-    expect(harnessCapabilitiesSchema.safeParse({ ...base, permissionPrompt: true }).success).toBe(true);
-    expect(harnessCapabilitiesSchema.safeParse({ ...base, permissionPrompt: "yes" }).success).toBe(false);
+    expect(harnessCapabilitiesSchema.safeParse({ ...base, permissionPrompt: true }).success).toBe(
+      true,
+    );
+    expect(harnessCapabilitiesSchema.safeParse({ ...base, permissionPrompt: "yes" }).success).toBe(
+      false,
+    );
   });
 
   it("an agent can be an author, and delegation has notice codes", async () => {
@@ -532,6 +536,8 @@ describe("engine-gaps additions", () => {
     const author: import("../src/index.js").Author = { kind: "agent", agentId: "a1" };
     expect(author.kind).toBe("agent");
     for (const code of ["delegation_refused", "delegation_stopped", "delegation_interrupted"])
-      expect(runEventBodySchema.safeParse({ type: "notice", code, message: "m" }).success).toBe(true);
+      expect(runEventBodySchema.safeParse({ type: "notice", code, message: "m" }).success).toBe(
+        true,
+      );
   });
 });

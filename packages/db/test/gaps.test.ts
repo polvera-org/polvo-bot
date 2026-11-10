@@ -56,8 +56,7 @@ describe.skipIf(!reachable)("engine gaps", () => {
     await t.cleanup();
   });
 
-  const newAgent = (slug: string) =>
-    withSpaceDb(S, (db) => createAgent(db, { name: slug, slug }));
+  const newAgent = (slug: string) => withSpaceDb(S, (db) => createAgent(db, { name: slug, slug }));
 
   it("gap 1: concurrent callers on a thread with no segment get one segment", async () => {
     for (let round = 0; round < 5; round++) {
@@ -65,7 +64,9 @@ describe.skipIf(!reachable)("engine gaps", () => {
       const thread = await withSpaceDb(S, (db) => getOrCreateAgentThread(db, agent.id));
       // Each call on its own pooled connection, all at once.
       const got = await Promise.all(
-        Array.from({ length: 10 }, () => withSpaceDb(S, (db) => ensureCurrentSegment(db, thread.id))),
+        Array.from({ length: 10 }, () =>
+          withSpaceDb(S, (db) => ensureCurrentSegment(db, thread.id)),
+        ),
       );
       expect(new Set(got.map((s) => s.id)).size).toBe(1);
       expect(got[0]).toMatchObject({ segmentIndex: 0, startedReason: "first" });
@@ -99,7 +100,9 @@ describe.skipIf(!reachable)("engine gaps", () => {
       addPermissionRule(db, { ...rule, id, pattern: "ls", createdAt: new Date("2026-01-01") }),
     );
     expect(imported.rule).toMatchObject({ id, pattern: "ls" });
-    expect((await withSpaceDb(S, (db) => addPermissionRule(db, { ...rule, id, pattern: "ls" }))).created).toBe(false);
+    expect(
+      (await withSpaceDb(S, (db) => addPermissionRule(db, { ...rule, id, pattern: "ls" }))).created,
+    ).toBe(false);
     expect((await withSpaceDb(S, (db) => listPermissionRules(db))).map((r) => r.id).sort()).toEqual(
       [a.rule.id, w.rule.id, id].sort(),
     );
@@ -114,7 +117,12 @@ describe.skipIf(!reachable)("engine gaps", () => {
   it("gaps 3, 4, 9, 10: run origin, harness after insert, process, checkpoints only while active", async () => {
     const session = await withSpaceDb(S, (db) => createSession(db, { agentId: ada.id }));
     const created = await withSpaceDb(S, (db) =>
-      createRun(db, { sessionId: session.id, agentId: ada.id, harness: "fake", origin: "delegation" }),
+      createRun(db, {
+        sessionId: session.id,
+        agentId: ada.id,
+        harness: "fake",
+        origin: "delegation",
+      }),
     );
     if (!created.ok) throw new Error("not created");
     const run = created.run;
@@ -129,7 +137,9 @@ describe.skipIf(!reachable)("engine gaps", () => {
     expect(await withSpaceDb(S, (db) => setRunHarness(db, run.id, { harness: "x" }))).toBeNull();
 
     expect(
-      await withSpaceDb(S, (db) => setRunProcess(db, run.id, { pid: 4242, command: "/bin/claude" })),
+      await withSpaceDb(S, (db) =>
+        setRunProcess(db, run.id, { pid: 4242, command: "/bin/claude" }),
+      ),
     ).toMatchObject({ pid: 4242, harnessCommand: "/bin/claude" });
 
     await withSpaceDb(S, (db) => checkpointRunUsage(db, run.id, { turns: 2, costMicrousd: 100 }));
@@ -167,10 +177,20 @@ describe.skipIf(!reachable)("engine gaps", () => {
       appendMessage(db, { sessionId: first.id, author: { kind: "owner", ref: "u" }, text: "sent" }),
     );
     const q1 = await withSpaceDb(S, (db) =>
-      appendMessage(db, { sessionId: first.id, author: { kind: "owner", ref: "u" }, text: "one", status: "queued" }),
+      appendMessage(db, {
+        sessionId: first.id,
+        author: { kind: "owner", ref: "u" },
+        text: "one",
+        status: "queued",
+      }),
     );
     const q2 = await withSpaceDb(S, (db) =>
-      appendMessage(db, { sessionId: first.id, author: { kind: "owner", ref: "u" }, text: "two", status: "queued" }),
+      appendMessage(db, {
+        sessionId: first.id,
+        author: { kind: "owner", ref: "u" },
+        text: "two",
+        status: "queued",
+      }),
     );
     const second = await withSpaceDb(S, (db) => newSegment(db, thread.id));
     const moved = await withSpaceDb(S, (db) => listQueuedMessages(db, second!.id));
@@ -202,11 +222,20 @@ describe.skipIf(!reachable)("engine gaps", () => {
     await withSpaceDb(S, (db) =>
       bindChannel(db, { channelId: "slack", conversationKey: "k1", sessionId: session.id }),
     );
-    expect((await withSpaceDb(S, (db) => getChannelBinding(db, "slack", "k1")))?.placeId).toBe("C123");
-    await withSpaceDb(S, (db) =>
-      bindChannel(db, { channelId: "slack", conversationKey: "k1", sessionId: session.id, placeId: "C9" }),
+    expect((await withSpaceDb(S, (db) => getChannelBinding(db, "slack", "k1")))?.placeId).toBe(
+      "C123",
     );
-    expect((await withSpaceDb(S, (db) => getChannelBinding(db, "slack", "k1")))?.placeId).toBe("C9");
+    await withSpaceDb(S, (db) =>
+      bindChannel(db, {
+        channelId: "slack",
+        conversationKey: "k1",
+        sessionId: session.id,
+        placeId: "C9",
+      }),
+    );
+    expect((await withSpaceDb(S, (db) => getChannelBinding(db, "slack", "k1")))?.placeId).toBe(
+      "C9",
+    );
     expect(await withSpaceDb(S, (db) => setChannelPlace(db, "slack", "none", "C1"))).toBeNull();
   });
 
@@ -225,15 +254,29 @@ describe.skipIf(!reachable)("engine gaps", () => {
   it("gap 8: decideApproval says when this very call expired the approval", async () => {
     const make = (ms: number) =>
       withSpaceDb(S, (db) =>
-        createApproval(db, { originKind: "run", action: "a", summary: "s", binding: {}, expiresInMs: ms }),
+        createApproval(db, {
+          originKind: "run",
+          action: "a",
+          summary: "s",
+          binding: {},
+          expiresInMs: ms,
+        }),
       );
     const late = await make(0);
     await withSpaceDb(S, (db) => db.execute(sql`select pg_sleep(0.01)`));
     const by = { userId: "u", via: "app" as const };
     const first = await withSpaceDb(S, (db) => decideApproval(db, late.id, "approve", by));
-    expect(first).toMatchObject({ changed: false, expiredNow: true, approval: { status: "expired" } });
+    expect(first).toMatchObject({
+      changed: false,
+      expiredNow: true,
+      approval: { status: "expired" },
+    });
     const again = await withSpaceDb(S, (db) => decideApproval(db, late.id, "approve", by));
-    expect(again).toMatchObject({ changed: false, expiredNow: false, approval: { status: "expired" } });
+    expect(again).toMatchObject({
+      changed: false,
+      expiredNow: false,
+      approval: { status: "expired" },
+    });
 
     const fine = await make(60_000);
     expect(await withSpaceDb(S, (db) => decideApproval(db, fine.id, "deny", by))).toMatchObject({
@@ -246,7 +289,11 @@ describe.skipIf(!reachable)("engine gaps", () => {
   it("gap 12: an agent can author a message", async () => {
     const session = await withSpaceDb(S, (db) => createSession(db, { agentId: ada.id }));
     const { message } = await withSpaceDb(S, (db) =>
-      appendMessage(db, { sessionId: session.id, author: { kind: "agent", ref: ada.id }, text: "digest" }),
+      appendMessage(db, {
+        sessionId: session.id,
+        author: { kind: "agent", ref: ada.id },
+        text: "digest",
+      }),
     );
     expect(message).toMatchObject({ authorKind: "agent", authorRef: ada.id });
   });
