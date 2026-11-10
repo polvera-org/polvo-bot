@@ -1,0 +1,67 @@
+// @polvo/kernel/testing: fakes for everything a plugin or the engine depends on, and the
+// conformance suites each plugin step runs against its own implementation. No database, no
+// network, no test-runner dependency.
+
+export { createMemoryLogger, type LogEntry, type MemoryLogger } from "./logger.js";
+export { createFakeSecrets, type FakeSecrets } from "./fake-secrets.js";
+export {
+  createMemoryPluginStateStore,
+  createTestHost,
+  testSpace,
+  type MemoryPluginStateStore,
+  type TestHost,
+  type TestHostOptions,
+} from "./host.js";
+export {
+  REDACTED,
+  createFakeRedactor,
+  createFakeServices,
+  type FakeApprovals,
+  type FakeAudit,
+  type FakeBudget,
+  type FakeIntake,
+  type FakeRedactor,
+  type FakeRuns,
+  type FakeSegment,
+  type FakeServices,
+  type FakeSessions,
+  type FakeTools,
+} from "./fake-services.js";
+export {
+  FAKE_CAPABILITIES,
+  FAKE_CLI_PATH,
+  FAKE_MODELS,
+  createFakeHarness,
+  fakeScripts,
+  type FakeHarness,
+  type FakeHarnessOptions,
+  type FakeMode,
+  type FakeScript,
+  type FakeStep,
+  type FakeToolResult,
+} from "./fake-harness.js";
+export {
+  assertRunLog,
+  checkRunLog,
+  collectRun,
+  listFiles,
+  removeRunDirs,
+  tempRunRequest,
+} from "./runs.js";
+export {
+  ConformanceError,
+  registerConformance,
+  runConformance,
+  type ConformanceCase,
+} from "./conformance/core.js";
+export {
+  HARNESS_SCENARIOS,
+  harnessConformance,
+  runHarnessConformance,
+  type HarnessFixtures,
+  type HarnessScenario,
+} from "./conformance/harness.js";
+export { createToolContext, toolConformance, type ToolFixtures } from "./conformance/tool.js";
+export { channelConformance, type ChannelFixtures } from "./conformance/channel.js";
+export { createNodeRunContext, nodeConformance, type NodeFixtures } from "./conformance/node.js";
+export { pluginConformance, type PluginFixtures } from "./conformance/plugin.js";
