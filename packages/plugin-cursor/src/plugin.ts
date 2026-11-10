@@ -108,7 +108,9 @@ export function createCursorPlugin(): Plugin {
       summary: "Runs agents on Cursor's agent CLI.",
       description: `Agents chat, edit files and run commands through the \`cursor-agent\` CLI on this machine. polvo hands each run its instructions and skills and reads back its text and tool calls. Runs never use \`--force\`: file edits inside the agent's folder are allowed, a short list of build commands is allowed, and anything else is refused. ${CURSOR_LIMITS} Cursor reports no cost, so polvo estimates it at API list prices; that is not what a Cursor subscription bills.`,
       provides: ["harness", "ui"],
-      defaultEnabled: true,
+      // Off until the owner switches it on: the CLI is unverified against a signed-in run, and in
+      // development it has no shell sandbox (see README, "Limits").
+      defaultEnabled: false,
       settings: {
         fields: [
           {

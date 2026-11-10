@@ -137,7 +137,7 @@ const kernel = createKernel({ ..., env: { POLVO_ISOLATION, HOME, USER, PATH, POL
 await kernel.load([claudePlugin, cursorPlugin, /* ... */]);
 ```
 
-The harness registers as `cursor` in every space where the plugin is enabled (`defaultEnabled: true`). Add `@polvo/plugin-cursor: workspace:*` to `apps/api`'s dependencies. The router should treat its `capabilities` as the truth: no attachments, no app-tool agents, a fresh chat per message.
+The harness registers as `cursor` in every space where the plugin is enabled. It is off by default (`defaultEnabled: false`): the owner switches it on in Settings › Plugins after signing in to Cursor. Add `@polvo/plugin-cursor: workspace:*` to `apps/api`'s dependencies. The router should treat its `capabilities` as the truth: no attachments, no app-tool agents, a fresh chat per message.
 
 ## Corrections to architecture table 4.2
 
