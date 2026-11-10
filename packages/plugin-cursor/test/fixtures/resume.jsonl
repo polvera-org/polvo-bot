@@ -1,0 +1,4 @@
+{"type":"system","subtype":"init","apiKeySource":"login","cwd":"/work/project","session_id":"11111111-2222-4333-8444-555555555502","model":"Claude 4 Sonnet","permissionMode":"default"}
+{"type":"user","message":{"role":"user","content":[{"type":"text","text":"What did I ask before?"}]},"session_id":"11111111-2222-4333-8444-555555555502"}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"You asked me to say hello."}]},"session_id":"11111111-2222-4333-8444-555555555502"}
+{"type":"result","subtype":"success","duration_ms":1800,"duration_api_ms":1800,"is_error":false,"result":"You asked me to say hello.","session_id":"11111111-2222-4333-8444-555555555502"}

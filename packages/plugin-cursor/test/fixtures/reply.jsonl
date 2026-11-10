@@ -1,0 +1,5 @@
+{"type":"system","subtype":"init","apiKeySource":"login","cwd":"/work/project","session_id":"11111111-2222-4333-8444-555555555501","model":"Claude 4 Sonnet","permissionMode":"default"}
+{"type":"user","message":{"role":"user","content":[{"type":"text","text":"Say hello."}]},"session_id":"11111111-2222-4333-8444-555555555501"}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Hel"}]},"session_id":"11111111-2222-4333-8444-555555555501"}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"lo!"}]},"session_id":"11111111-2222-4333-8444-555555555501"}
+{"type":"result","subtype":"success","duration_ms":2310,"duration_api_ms":2310,"is_error":false,"result":"Hello!","session_id":"11111111-2222-4333-8444-555555555501","request_id":"00000000-0000-4000-8000-0000000000aa"}

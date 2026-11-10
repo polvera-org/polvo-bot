@@ -1,0 +1,1 @@
+Authentication required to use Cursor Agent. Please run 'cursor-agent login' to authenticate.
