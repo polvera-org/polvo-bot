@@ -143,6 +143,29 @@ describe("approval path through the kernel's fakes", () => {
     expect(fakes.approvals.all()).toEqual([]);
   });
 
+  it("an agent's own publish is finished by its run, not by the owner's listener", async () => {
+    const host = await createTestHost({ plugins: [], host: [pagesHost(pages.service)], space: { id: space.id, slug: space.slug, schemaName: space.schemaName } });
+    try {
+      for (const t of host.registry.tools()) host.fakes.tools.add(t.value);
+      await pages.service.deploy(space, { name: "agent-pub", source: { kind: "directory", base: checkout, dir: ".polvo/out/site" } });
+      // A chat run started by the owner calls with the owner's origin; its approval names the run.
+      const call = { tool: "page_publish", input: { name: "agent-pub" }, origin: { kind: "owner" as const, userId: "owner-1" }, grants: { tools: ["page_publish"], credentials: [] } };
+      const asked = await host.fakes.tools.invoke(space, call);
+      if (asked.status !== "needs_approval") throw new Error(`expected an approval, got ${asked.status}`);
+      const get = host.fakes.approvals.get.bind(host.fakes.approvals);
+      host.fakes.approvals.get = async (s, id) => ({ ...(await get(s, id)), ...(id === asked.approvalId ? { runId: "run-1" } : {}) });
+      await host.fakes.approvals.decide(space, asked.approvalId, "approve", { userId: "owner-1", via: "app" });
+      for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 10));
+      expect((await pages.service.get(space, "agent-pub")).page.status).not.toBe("live");
+      // The agent's waiting call takes the approval and publishes.
+      const done = await host.fakes.tools.invoke(space, { ...call, approvalId: asked.approvalId });
+      expect(done.status).toBe("ok");
+      expect((await pages.service.get(space, "agent-pub")).page.status).toBe("live");
+    } finally {
+      await host.dispose();
+    }
+  });
+
   it("the owner's Publish button: one approval, published when approved (host listener)", async () => {
     const host = await createTestHost({ plugins: [], host: [pagesHost(pages.service)], space: { id: space.id, slug: space.slug, schemaName: space.schemaName } });
     try {

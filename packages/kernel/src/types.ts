@@ -52,6 +52,8 @@ export interface Approval extends Omit<ApprovalDraft, "expiresInMs"> {
   consumedAt?: string;
   expiresAt: string;
   createdAt: string;
+  /** The run that asked, when an agent's run asked: that run finishes it, nobody else. */
+  runId?: string | null;
 }
 
 export interface PluginStatus {

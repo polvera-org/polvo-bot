@@ -6,7 +6,8 @@
  * 13.1 step 3): `requestOwnerPublish` invokes `page_publish` through the `Tools` key with an
  * owner origin, which stores the approval with the binding and returns its id. Once the owner
  * approves, the contribution's `approval.resolved` listener invokes the tool again with the
- * approval id, so one tap on the card publishes. The route can also finish it explicitly
+ * approval id, so one tap on the card publishes. It leaves alone an approval a run asked for
+ * (an agent's `page_publish`): that run's own call completes it. The route can also finish it explicitly
  * (`completeOwnerPublish`); the approval is consumed once, so the second caller is refused
  * harmlessly. After a restart the listener has missed the event: the route path covers that.
  */
@@ -34,6 +35,9 @@ export function pagesHost(service: PagesService): HostContribution {
         if (!approvals || !tools) return;
         const approval = await approvals.get(ctx.space, e.approvalId);
         if (approval.tool !== "page_publish" || approval.origin.kind !== "owner" || approval.consumedAt) return;
+        // An agent's own `page_publish` (asked from a run): the run's waiting call finishes it.
+        // Finishing it here would race that call for the single-use approval.
+        if (approval.runId) return;
         const outcome = await completeOwnerPublish(tools, ctx.space, approval.binding as PublishBinding, approval.origin.userId, approval.id);
         if (outcome.status !== "ok") ctx.log.warn({ approvalId: approval.id, status: outcome.status }, "pages: owner publish not completed");
       });
