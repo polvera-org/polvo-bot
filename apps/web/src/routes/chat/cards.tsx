@@ -27,7 +27,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router";
 
 import {
@@ -37,8 +37,10 @@ import {
   useCommitSession,
   useDecideApproval,
   useDiscardSession,
+  useLiveAutomationRun,
   usePage,
   usePublishPage,
+  useRefreshThread,
 } from "../../api";
 import { formatStamp } from "../../lib/dates";
 import { useChatEnv } from "./env";
@@ -772,13 +774,54 @@ const TRIGGER_WORDS: Record<string, string> = {
   manual: "Started by you",
 };
 
-/** One run of a routine: how it went, how long it took, what came of it, and the way in. */
-export function RoutineRunCard({ run, summary }: { run: AutomationRunDto; summary: string | null }) {
-  const words = RUN_WORDS[run.status];
+const going = (r: AutomationRunDto) => r.status === "queued" || r.status === "running";
+/** Where a run stands, as a key: the status and which steps wait for someone. */
+const standing = (r: AutomationRunDto) =>
+  `${r.status}|${r.nodes
+    .filter((n) => n.status === "waiting")
+    .map((n) => n.nodeId)
+    .join(",")}`;
+/** The placeholder the runner posts with the card; the run itself says more. */
+const STARTED = /: run started$/;
+
+/** What a run did or is doing, in one sentence, from the run itself. */
+function runSentence(run: AutomationRunDto): string {
+  const asks = run.nodes.find((n) => n.status === "waiting" && n.waitingFor === "approval");
+  if (asks) return `Waiting for your OK${asks.label ? ` on "${asks.label}"` : ""}.`;
+  if (going(run)) {
+    const step = run.nodes.find((n) => n.status === "running" || n.status === "waiting");
+    return step?.label ? `Working on "${step.label}".` : "Still at it.";
+  }
+  if (run.status === "failed")
+    return run.nodes.find((n) => n.status === "failed")?.error ?? "A step couldn't finish.";
+  if (run.status === "canceled") return run.missedReason ?? "Stopped before the end.";
+  const last = [...run.nodes].reverse().find((n) => n.status === "succeeded" && n.summary);
+  return last?.summary ?? "No summary for this run.";
+}
+
+/**
+ * One run of a routine: how it went, how long it took, what came of it, and the way in. While
+ * the run goes, the card follows it (`GET /automation-runs/:id`), and when it starts waiting for
+ * the owner or ends, the thread refetches so the question (an approval) and the end show.
+ */
+export function RoutineRunCard({ run: posted, summary }: { run: AutomationRunDto; summary: string | null }) {
+  const env = useChatEnv();
+  const live = useLiveAutomationRun(going(posted) ? posted.id : "").data;
+  const run = live ?? posted;
+  const refresh = useRefreshThread(env.threadId);
+  const now = standing(run);
+  const before = standing(posted);
+  useEffect(() => {
+    if (now !== before) void refresh().catch(() => undefined);
+  }, [now, before, refresh]);
+
+  const waits = run.nodes.some((n) => n.status === "waiting" && n.waitingFor === "approval");
+  const words = waits ? { label: "Waiting for you", variant: "accent" as const } : RUN_WORDS[run.status];
   const took =
     run.finishedAt !== null
       ? formatDuration(Date.parse(run.finishedAt) - Date.parse(run.startedAt))
       : null;
+  const said = summary && !STARTED.test(summary) && !going(run) ? summary : runSentence(run);
   return (
     <Card className="chat-card routine-run" data-testid="routine-run">
       <div className="chat-card__head">
@@ -791,7 +834,7 @@ export function RoutineRunCard({ run, summary }: { run: AutomationRunDto; summar
         </Badge>
       </div>
       <div className="chat-card__body">
-        <p>{summary ?? (run.status === "running" ? "Still at it." : "No summary for this run.")}</p>
+        <p>{said}</p>
         <p className="chat-card__note">
           {[TRIGGER_WORDS[run.trigger] ?? `Started by ${run.trigger}`, took ? `took ${took}` : null]
             .filter(Boolean)
