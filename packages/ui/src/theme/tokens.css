@@ -74,13 +74,15 @@
     /* agent avatars: 8 seeded octopus palettes, flat solid ink, read on cream paper.
        Hues: teal, moss, ochre, plum, apricot, sage, lavender, cocoa. No cobalt (polvera's
        own colour) and no crayon. back = body mixed 45% toward cream (quieter back arms);
-       mark = a lighter or darker shade of the body; face = eyes and mouth (cream or night). */
-    --polvo-avatar-1-body: #2f7f70;
-    --polvo-avatar-1-back: #88b09d;
+       mark = a lighter or darker shade of the body; face = eyes and mouth (cream or night).
+       Face on body is at least 4.5:1 for every entry (the face carries the expression at 24px);
+       test/AgentAvatar.test.tsx checks it from this file. */
+    --polvo-avatar-1-body: #2a7467;
+    --polvo-avatar-1-back: #85aa98;
     --polvo-avatar-1-mark: #7eaa98;
     --polvo-avatar-1-face: #f5ebd3;
-    --polvo-avatar-2-body: #6b7a28;
-    --polvo-avatar-2-back: #a9ad75;
+    --polvo-avatar-2-body: #617022;
+    --polvo-avatar-2-back: #a4a772;
     --polvo-avatar-2-mark: #a2a76c;
     --polvo-avatar-2-face: #f5ebd3;
     --polvo-avatar-3-body: #c68a1c;
@@ -99,8 +101,8 @@
     --polvo-avatar-6-back: #a9c1a5;
     --polvo-avatar-6-mark: #4c746a;
     --polvo-avatar-6-face: #0b1c3d;
-    --polvo-avatar-7-body: #8577c2;
-    --polvo-avatar-7-back: #b7abca;
+    --polvo-avatar-7-body: #9184cc;
+    --polvo-avatar-7-back: #beb2cf;
     --polvo-avatar-7-mark: #5e5a97;
     --polvo-avatar-7-face: #0b1c3d;
     --polvo-avatar-8-body: #87573a;
