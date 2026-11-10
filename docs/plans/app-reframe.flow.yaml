@@ -45,7 +45,7 @@ steps:
     title: "Shell, navigation, chat and status through expressions (Fable)"
     depends_on: [foundation, rename]
     artifacts: [apps/web/src/layout, apps/web/src/routes/chat, apps/web/src/components]
-    status: doing
+    status: done
 
   - id: onboarding
     phase: implement
