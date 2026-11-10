@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/assets/polvo.svg" width="440" alt="Polvo, a small blue octopus mascot, waving"></p>
+<p align="center"><img src="docs/assets/polvo.svg" width="480" alt="Polvo, a small blue octopus, handing work to three helper agents"></p>
 
 <h1 align="center">Polvo</h1>
 
