@@ -17,6 +17,8 @@ export {
   type IconButtonProps,
   type IconButtonSize,
 } from "./components/IconButton/index.js";
+// Icons are Phosphor. Import the glyph per file and draw it through `Icon` (see DESIGN-A.md).
+export { Icon, type IconProps, type IconGlyph, type IconWeight } from "./components/Icon/index.js";
 export { Input, type InputProps, type FieldVariant } from "./components/Input/index.js";
 export { Select, type SelectProps, type SelectOption } from "./components/Select/index.js";
 export {
@@ -72,24 +74,19 @@ export {
 } from "./components/Avatar/index.js";
 export {
   AgentAvatar,
-  agentAvatarTraits,
+  agentAvatarSpec,
+  agentAvatarExpression,
   agentAvatarDetail,
-  AGENT_AVATAR_PALETTE_COUNT,
   AGENT_AVATAR_STATES,
   AGENT_AVATAR_MOODS,
-  agentAvatarFace,
+  POLVO_PRESETS,
   type AgentAvatarMood,
-  type AgentAvatarFace,
   type AgentAvatarProps,
   type AgentAvatarSize,
   type AgentAvatarState,
   type AgentAvatarDetail,
-  type AgentAvatarTraits,
-  type AgentAvatarBody,
-  type AgentAvatarEyes,
-  type AgentAvatarMouth,
-  type AgentAvatarArms,
-  type AgentAvatarMarking,
+  type PolvoLook,
+  type PolvoPresetId,
 } from "./components/AgentAvatar/index.js";
 export {
   Polvera,

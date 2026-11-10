@@ -68,7 +68,7 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     font-size: var(--polvo-text-lg);
-    font-weight: var(--polvo-weight-bold);
+    font-weight: var(--polvo-weight-heavy);
     line-height: var(--polvo-leading-tight);
     letter-spacing: var(--polvo-tracking-tight);
   }

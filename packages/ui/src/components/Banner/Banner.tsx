@@ -1,7 +1,14 @@
-import { AlertCircle, AlertTriangle, CheckCircle2, Info, X } from "lucide-react";
 import { forwardRef, type HTMLAttributes, type ReactNode } from "react";
 
 import { cx } from "../../internal/cx.js";
+import {
+  CheckCircleIcon,
+  InfoIcon,
+  WarningCircleIcon,
+  WarningIcon,
+  XIcon,
+} from "../../internal/icons.js";
+import { Icon } from "../Icon/index.js";
 
 export type BannerTone = "info" | "success" | "warning" | "danger";
 
@@ -19,14 +26,19 @@ export interface BannerProps extends Omit<HTMLAttributes<HTMLDivElement>, "title
   icon?: ReactNode;
 }
 
-const ICONS = { info: Info, success: CheckCircle2, warning: AlertTriangle, danger: AlertCircle };
+const ICONS = {
+  info: InfoIcon,
+  success: CheckCircleIcon,
+  warning: WarningIcon,
+  danger: WarningCircleIcon,
+};
 
 /** Inline message at the top of a list or form, e.g. "Couldn't load your tasks." + Try again. */
 export const Banner = forwardRef<HTMLDivElement, BannerProps>(function Banner(
   { tone = "info", title, children, action, onDismiss, icon, className, ...rest },
   ref,
 ) {
-  const Icon = ICONS[tone];
+  const glyph = ICONS[tone];
   const urgent = tone === "danger" || tone === "warning";
   return (
     <div
@@ -36,7 +48,7 @@ export const Banner = forwardRef<HTMLDivElement, BannerProps>(function Banner(
       className={cx("polvo-banner", `polvo-banner--${tone}`, className)}
     >
       <span className="polvo-banner__icon" aria-hidden="true">
-        {icon ?? <Icon />}
+        {icon ?? <Icon icon={glyph} />}
       </span>
       <div className="polvo-banner__content">
         {title != null ? <p className="polvo-banner__title">{title}</p> : null}
@@ -50,7 +62,7 @@ export const Banner = forwardRef<HTMLDivElement, BannerProps>(function Banner(
           aria-label="Dismiss"
           onClick={onDismiss}
         >
-          <X aria-hidden="true" />
+          <Icon icon={XIcon} />
         </button>
       ) : null}
     </div>

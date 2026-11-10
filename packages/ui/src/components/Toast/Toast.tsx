@@ -1,4 +1,3 @@
-import { AlertCircle, AlertTriangle, CheckCircle2, Info, X } from "lucide-react";
 import {
   createContext,
   useCallback,
@@ -10,6 +9,15 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
+
+import {
+  CheckCircleIcon,
+  InfoIcon,
+  WarningCircleIcon,
+  WarningIcon,
+  XIcon,
+} from "../../internal/icons.js";
+import { Icon } from "../Icon/index.js";
 
 export type ToastVariant = "info" | "success" | "warning" | "danger";
 
@@ -68,10 +76,10 @@ export interface ToastProviderProps {
 }
 
 const ICONS = {
-  info: Info,
-  success: CheckCircle2,
-  warning: AlertTriangle,
-  danger: AlertCircle,
+  info: InfoIcon,
+  success: CheckCircleIcon,
+  warning: WarningIcon,
+  danger: WarningCircleIcon,
 } as const;
 
 function ToastItem({
@@ -82,7 +90,7 @@ function ToastItem({
   onDismiss: (id: string) => void;
 }) {
   const { id, title, description, variant, duration, action } = record;
-  const Icon = ICONS[variant];
+  const glyph = ICONS[variant];
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const remaining = useRef(duration);
   const startedAt = useRef(0);
@@ -125,7 +133,7 @@ function ToastItem({
       onBlur={resume}
     >
       <span className="polvo-toast__icon" aria-hidden="true">
-        <Icon />
+        <Icon icon={glyph} />
       </span>
       <div className="polvo-toast__content">
         <p className="polvo-toast__title">{title}</p>
@@ -149,7 +157,7 @@ function ToastItem({
         aria-label="Dismiss"
         onClick={() => onDismiss(id)}
       >
-        <X aria-hidden="true" />
+        <Icon icon={XIcon} />
       </button>
     </div>
   );

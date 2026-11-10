@@ -1,7 +1,8 @@
-import { ChevronRight } from "lucide-react";
 import { forwardRef, type MouseEvent, type ReactNode, type Ref } from "react";
 
 import { cx } from "../../internal/cx.js";
+import { CaretRightIcon } from "../../internal/icons.js";
+import { Icon } from "../Icon/index.js";
 
 export type NavRowTone = "default" | "danger";
 
@@ -10,7 +11,7 @@ export interface NavRowProps {
   label: ReactNode;
   /** One muted line under the label, in plain words: "What your agents know how to do". */
   description?: ReactNode;
-  /** A lucide icon in a small rounded tile, or an avatar. */
+  /** An icon printed on the row (no tile), or an avatar. */
   icon?: ReactNode;
   /** Short current value before the chevron: "3", "On", "claude". */
   value?: ReactNode;
@@ -75,7 +76,7 @@ export const NavRow = forwardRef<HTMLElement, NavRowProps>(function NavRow(
       {trailing != null ? (
         <span className="polvo-nav-row__trailing">{trailing}</span>
       ) : href !== undefined ? (
-        <ChevronRight className="polvo-nav-row__chevron" aria-hidden="true" />
+        <Icon icon={CaretRightIcon} className="polvo-nav-row__chevron" />
       ) : null}
     </>
   );

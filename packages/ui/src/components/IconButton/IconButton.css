@@ -6,8 +6,7 @@
     border-radius: var(--polvo-radius-pill);
     color: var(--polvo-text-muted);
   }
-  .polvo-icon-button.polvo-button--primary,
-  .polvo-icon-button.polvo-button--danger {
+  .polvo-icon-button:is(.polvo-button--primary, .polvo-button--sky, .polvo-button--danger) {
     color: var(--_fg);
   }
   .polvo-icon-button:hover:not(:disabled) {

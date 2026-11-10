@@ -8,10 +8,11 @@
     font: inherit;
     font-size: var(--polvo-text-sm);
     white-space: nowrap;
+    font-weight: var(--polvo-weight-semibold);
     color: var(--polvo-text-muted);
-    /* tonal at rest (a soft tint of ink over any surface), accent tint when pressed */
-    background-color: var(--polvo-active-overlay);
-    border: 1px solid transparent;
+    /* an edged pill on the page at rest; the sky tint under ink when pressed */
+    background-color: transparent;
+    border: var(--polvo-control-border) solid var(--polvo-border-strong);
     border-radius: var(--polvo-radius-pill);
     cursor: pointer;
     transition:
@@ -19,15 +20,16 @@
       background-color var(--polvo-duration-fast) var(--polvo-ease-standard),
       background-image var(--polvo-duration-fast) var(--polvo-ease-standard);
   }
-  /* Channels: pressed = accent-subtle fill + accent text; hover = overlay image on top. */
+  /* Channels: pressed = sky-tint fill + ink words, no edge; hover = overlay image on top.
+     A hovered chip is still edged and unfilled, so it never reads as the pressed one. */
   .polvo-filter-chip:hover:not(:disabled) {
     color: var(--polvo-text);
     background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
   }
   .polvo-filter-chip[aria-pressed="true"],
   .polvo-filter-chip[aria-pressed="true"]:hover {
-    color: var(--polvo-accent);
-    background-color: var(--polvo-accent-subtle);
+    color: var(--polvo-text);
+    background-color: var(--polvo-selected-bg);
     border-color: transparent;
   }
   .polvo-filter-chip:active:not(:disabled) {

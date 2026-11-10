@@ -21,7 +21,7 @@ Styles come from `import "@polvo/ui/styles.css"` once per app.
 | Prop         | Type              | Default  | Notes                                     |
 | ------------ | ----------------- | -------- | ----------------------------------------- |
 | `label`      | `string`          | required | one word, always visible                  |
-| `icon`       | `ReactNode`       | required | a lucide icon                             |
+| `icon`       | `ReactNode`       | required | a Phosphor icon through `Icon`            |
 | `href`       | `string`          | required |                                           |
 | `onClick`    | `(event) => void` | -        | for client-side routing                   |
 | `current`    | `boolean`         | `false`  | `aria-current="page"`                     |

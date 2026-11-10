@@ -18,7 +18,7 @@ Styles: `import "@polvo/ui/styles.css"` once per app.
 | `hint`    | `ReactNode`                 | -       | helper text, linked via `aria-describedby`         |
 | `error`   | `ReactNode`                 | -       | message; presence sets invalid styling + `aria-invalid` |
 | `variant` | `"default" \| "ghost"`      | `"default"` | `ghost` = borderless until hover/focus; for panel properties and inline edits |
-| `leadingIcon` | `ReactNode`             | -       | decorative icon inside the field (e.g. lucide `Search`), `aria-hidden` |
+| `leadingIcon` | `ReactNode`             | -       | decorative icon inside the field (e.g. Phosphor `MagnifyingGlassIcon` through `Icon`), `aria-hidden` |
 | `id`      | `string`                    | auto    |                                                    |
 | `...rest` | native `<input>` attributes (except `size`) | - | `ref` forwarded to the `<input>`; `className` goes on the `<input>` |
 
@@ -33,9 +33,10 @@ Styles: `import "@polvo/ui/styles.css"` once per app.
 ```
 
 ```tsx
-import { Search } from "lucide-react";
+import { Icon } from "@polvo/ui";
+import { MagnifyingGlassIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGlass";
 
-<Input aria-label="Search tasks" placeholder="Search…" leadingIcon={<Search />} />
+<Input aria-label="Search tasks" placeholder="Search…" leadingIcon={<Icon icon={MagnifyingGlassIcon} />} />
 <Input aria-label="Title" variant="ghost" value={title} onChange={(e) => setTitle(e.target.value)} />
 ```
 

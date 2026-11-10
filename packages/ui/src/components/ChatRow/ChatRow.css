@@ -92,11 +92,12 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     font-size: var(--polvo-text-md);
-    font-weight: var(--polvo-weight-semibold);
+    font-weight: var(--polvo-weight-bold);
     line-height: var(--polvo-leading-tight);
   }
   .polvo-chat-row__time {
     flex: none;
+    font-family: var(--polvo-font-mono);
     font-size: var(--polvo-text-xs);
     font-variant-numeric: var(--polvo-numeric);
     color: var(--polvo-text-subtle);
@@ -118,20 +119,22 @@
   .polvo-chat-row__typing {
     margin-right: var(--polvo-space-2);
   }
-  /* something new: the last line reads in full ink, the time in accent */
+  /* something new: the last line and the time read in full ink */
   .polvo-chat-row--unseen .polvo-chat-row__preview {
     color: var(--polvo-text);
   }
   .polvo-chat-row--unseen .polvo-chat-row__time {
-    color: var(--polvo-accent);
+    color: var(--polvo-text);
     font-weight: var(--polvo-weight-semibold);
   }
+  /* sky words: work in motion. lime words: your turn. flame words: it failed. */
   .polvo-chat-row--accent .polvo-chat-row__preview {
-    color: var(--polvo-accent);
+    color: var(--polvo-sky-text);
+    font-weight: var(--polvo-weight-semibold);
   }
   .polvo-chat-row--warning .polvo-chat-row__preview {
     color: var(--polvo-warning);
-    font-weight: var(--polvo-weight-medium);
+    font-weight: var(--polvo-weight-bold);
   }
   .polvo-chat-row--danger .polvo-chat-row__preview {
     color: var(--polvo-danger);

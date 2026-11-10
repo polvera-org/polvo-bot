@@ -1,4 +1,3 @@
-import { CalendarDays, ChevronLeft, ChevronRight } from "lucide-react";
 import {
   forwardRef,
   useCallback,
@@ -11,6 +10,8 @@ import {
 } from "react";
 
 import { cx } from "../../internal/cx.js";
+import { CalendarBlankIcon, CaretLeftIcon, CaretRightIcon } from "../../internal/icons.js";
+import { Icon } from "../Icon/index.js";
 import type { FieldVariant } from "../Input/index.js";
 import { Popover } from "../Popover/index.js";
 
@@ -235,7 +236,7 @@ function Calendar({
           aria-label="Previous month"
           onClick={() => moveFocus(addMonths(focusedDate, -1))}
         >
-          <ChevronLeft aria-hidden="true" />
+          <Icon icon={CaretLeftIcon} />
         </button>
         <div className="polvo-datepicker__month" aria-live="polite">
           {formatMonth(viewMonth)}
@@ -246,7 +247,7 @@ function Calendar({
           aria-label="Next month"
           onClick={() => moveFocus(addMonths(focusedDate, 1))}
         >
-          <ChevronRight aria-hidden="true" />
+          <Icon icon={CaretRightIcon} />
         </button>
       </div>
       <div className="polvo-datepicker__weekdays" aria-hidden="true">
@@ -468,7 +469,7 @@ export const DatePicker = forwardRef<HTMLButtonElement, DatePickerProps>(functio
             aria-describedby={describedBy}
           >
             <span className="polvo-datepicker__icon" aria-hidden="true">
-              <CalendarDays />
+              <Icon icon={CalendarBlankIcon} />
             </span>
             <span
               id={valueId}

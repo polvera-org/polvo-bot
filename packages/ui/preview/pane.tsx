@@ -3,13 +3,17 @@ import { createRoot } from "react-dom/client";
 
 import "../src/styles.css";
 import "./preview.css";
-import { AgentAvatar, ListGroup, ListRow, ScrollArea, agentAvatarTraits } from "../src/index.js";
-// moods are new; read them from the component until the package index re-exports them
 import {
   AGENT_AVATAR_MOODS,
+  AgentAvatar,
+  ListGroup,
+  ListRow,
+  POLVO_TEAM_COLORS,
+  ScrollArea,
+  agentAvatarSpec,
   type AgentAvatarMood,
   type AgentAvatarState,
-} from "../src/components/AgentAvatar/index.js";
+} from "../src/index.js";
 import { BUBBLES, CHATS, NAMES, PANE_HEIGHT_MESSAGE, readPaneOptions } from "./data.js";
 
 const options = readPaneOptions(window.location.search);
@@ -23,7 +27,15 @@ document.documentElement.dataset.backdrop = backdrop;
 const WALL_SIZES = [24, 32, 40, 48, 128] as const;
 const STRIP_SIZES = [24, 32, 48] as const;
 const STRIP_SEEDS = ["Planner", "Builder", "Scout"] as const;
-const STATE_COLUMNS: readonly AgentAvatarState[] = ["working", "waiting", "error"];
+const STATE_COLUMNS: readonly AgentAvatarState[] = [
+  "thinking",
+  "working",
+  "needs-you",
+  "done",
+  "failed",
+  "sleeping",
+  "talking",
+];
 const BACKDROPS =
   theme === "dark" ? (["theme", "night", "neutral"] as const) : (["theme", "paper"] as const);
 const BACKDROP_LABEL: Record<string, string> = {
@@ -33,24 +45,25 @@ const BACKDROP_LABEL: Record<string, string> = {
   paper: "paper 2",
 };
 
-/** One seed per palette entry, so every body colour shows up in the palette strip. */
-const PALETTE_SEEDS = Array.from({ length: 8 }, (_, i) => {
-  const n = i + 1;
-  return (
-    NAMES.find((name) => agentAvatarTraits(name).palette === n) ??
-    Array.from({ length: 400 }, (_, k) => `palette-${k}`).find(
-      (s) => agentAvatarTraits(s).palette === n,
-    )!
-  );
-});
+/** Polvo, then one seed per crayon, so every body colour shows up in the palette strip. */
+const PALETTE_SEEDS = [
+  "polvo",
+  ...POLVO_TEAM_COLORS.map(
+    (color) =>
+      NAMES.find((name) => agentAvatarSpec(name).color === color) ??
+      Array.from({ length: 400 }, (_, k) => `palette-${k}`).find(
+        (s) => agentAvatarSpec(s).color === color,
+      )!,
+  ),
+];
 
 const MOOD_LABEL: Record<AgentAvatarMood, string> = {
-  neutral: "neutral · round, flat",
-  calm: "calm · round, smile",
-  happy: "happy · arcs, grin",
-  sleepy: "sleepy · half-lids, flat",
-  surprised: "surprised · round, o",
-  playful: "playful · wink, smile",
+  neutral: "neutral · idle",
+  calm: "calm · idle",
+  happy: "happy · smiles",
+  sleepy: "sleepy · sleeps",
+  surprised: "surprised · idle",
+  playful: "playful · smiles",
 };
 
 function Section({ title, note, children }: { title: string; note?: string; children: ReactNode }) {
@@ -184,7 +197,7 @@ function Pane() {
 
       <Section
         title="Every expression and state"
-        note="Columns 1–6 are the resting faces (as moods), 7–9 the states. Each state also changes the pose: working bobs, waiting raises a hand, error leans."
+        note="Columns 1–6 are the moods while idle, the rest the states. Each state is a face, a pose and a glyph; the glyph drops out at 28px and under."
       >
         <ExpressionStrip />
       </Section>
@@ -207,7 +220,7 @@ function Pane() {
         </Section>
       ))}
 
-      <Section title="The 8 palettes on each page tone, 32px">
+      <Section title="Polvo and the 8 crayons on each page tone, 32px">
         {BACKDROPS.map((b) => (
           <div key={b} className="backdrop-strip" data-strip={b}>
             <span className="backdrop-label">{BACKDROP_LABEL[b]}</span>
@@ -226,16 +239,16 @@ function Pane() {
         </div>
       </Section>
 
-      <Section title="the first 30, with their traits">
+      <Section title="the first 30, with their look">
         <ul className="list">
           {NAMES.slice(0, 30).map((name) => {
-            const t = agentAvatarTraits(name);
+            const look = agentAvatarSpec(name);
             return (
               <li key={name}>
                 <AgentAvatar seed={name} size="md" animated={animated} />
                 <span className="list-name">{name}</span>
                 <span className="list-traits">
-                  {t.palette} · {t.body} · {t.eyes} · {t.mouth} · {t.arms} · {t.marking}
+                  {look.color} · {look.head} · {look.accessory}
                 </span>
               </li>
             );

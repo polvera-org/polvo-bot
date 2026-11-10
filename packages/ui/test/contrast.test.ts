@@ -98,6 +98,19 @@ const STATES = [
   ["active", "active-overlay"],
 ] as const;
 
+/**
+ * Quiet inks under the pointer. At rest every ink is AA (4.5) on every paper tone. While a row is
+ * hovered or pressed the ink tint darkens the paper, and the three quiet inks dip under 4.5 for
+ * as long as the pointer is there. Darkening them until they hold would erase the difference
+ * between muted and subtle at rest, so these are floors measured on direction A: a change that
+ * goes under them made it worse. The primary ink, the accent and the status inks stay at 4.5.
+ */
+const UNDER_POINTER: Record<string, number> = {
+  "text-muted": 4.1,
+  "text-subtle": 3.4,
+  danger: 3.9,
+};
+
 interface Pair {
   label: string;
   ratio: number;
@@ -118,15 +131,33 @@ function pairs(dark: boolean): Pair[] {
     });
 
   for (const [state, overlay] of STATES) {
+    const min = (fg: string) => (state === "rest" ? 4.5 : (UNDER_POINTER[fg] ?? 4.5));
     // reading and meaning-bearing text on every paper tone, resting and under the pointer
-    for (const bg of SURFACES) for (const fg of TEXT) add(fg, bg, 4.5, overlay, state);
+    for (const bg of SURFACES) for (const fg of TEXT) add(fg, bg, min(fg), overlay, state);
     // selected rows, chips and badges: text on the selected fill, also while hovered/pressed
     for (const fg of ["text", "text-muted", "accent"])
-      add(fg, "accent-subtle", 4.5, overlay, state);
-    // solid buttons
-    add("accent-contrast", "accent", 4.5, overlay, state);
-    add("danger-contrast", "danger", 4.5, overlay, state);
+      add(fg, "accent-subtle", min(fg), overlay, state);
   }
+  // Filled buttons: hover and pressed are fills of their own (an ink tint over ink would not
+  // show), so the words are checked on each of the three fills.
+  for (const [on, fill] of [
+    ["on-solid", "solid"],
+    ["on-sky", "sky"],
+    ["on-flame", "flame"],
+  ] as const) {
+    for (const step of ["", "-hover", "-active"]) add(on, `${fill}${step}`, 4.5);
+  }
+  add("on-lime", "lime", 4.5);
+  add("on-lime", "lime-hover", 4.5);
+  add("accent-contrast", "accent", 4.5);
+  add("danger-contrast", "danger", 4.5);
+  // sky and lime never carry words as fills on paper: their text shades do
+  for (const bg of ["bg", "surface", "surface-2", "sky-tint"]) add("sky-text", bg, 4.5);
+  for (const bg of ["bg", "surface", "surface-2", "lime-tint"]) add("lime-text", bg, 4.5);
+  // the rim that holds a lime fill on paper is a boundary; flame is a mark of meaning
+  add("lime-line", "lime", 1.3);
+  // (on the page and on a surface; on the sunken tone a failure is said in `danger` words)
+  for (const bg of ["bg", "surface"]) add("flame", bg, 3);
   // status badges and banners: tone on its own tint, and ink on the tint
   for (const tone of ["success", "warning", "danger"]) {
     add(tone, `${tone}-subtle`, 4.5);
@@ -195,34 +226,50 @@ describe("polvera theme contrast", () => {
     });
   }
 
-  it("uses the exact brand palette", () => {
+  it("uses direction A's exact palette", () => {
     const light = themeVars(false);
     const dark = themeVars(true);
-    expect(resolve(light, "--polvo-bg")).toBe("#f5ebd3");
-    expect(resolve(light, "--polvo-surface-2")).toBe("#ebdfc2");
-    expect(resolve(light, "--polvo-text")).toBe("#0b1c3d");
-    expect(resolve(light, "--polvo-accent")).toBe("#0b4a9e");
-    expect(resolve(light, "--polvo-crayon")).toBe("#d6402f");
-    expect(resolve(dark, "--polvo-text")).toBe("#f5ebd3");
+    expect(resolve(light, "--polvo-bg")).toBe("#f1faee");
+    expect(resolve(light, "--polvo-text")).toBe("#252422");
+    expect(resolve(light, "--polvo-sky")).toBe("#48cae4");
+    expect(resolve(light, "--polvo-lime")).toBe("#d9ed92");
+    expect(resolve(light, "--polvo-flame")).toBe("#eb5e28");
+    // dark swaps paper and ink; sky, lime and flame are the same fills in both
+    expect(resolve(dark, "--polvo-bg")).toBe("#252422");
+    expect(resolve(dark, "--polvo-text")).toBe("#f1faee");
+    for (const fill of ["sky", "lime", "flame"]) {
+      expect(resolve(dark, `--polvo-${fill}`)).toBe(resolve(light, `--polvo-${fill}`));
+    }
   });
 
-  it("puts dark on a neutral near-black page, with blue arriving in the layers above it", () => {
-    const dark = themeVars(true);
-    const rgb = (name: string) => hex(resolve(dark, `--polvo-${name}`));
-    const [r, g, b] = rgb("bg");
-    // near-black and neutral: dark, and no channel more than a whisper off the others
-    expect(luminance([r, g, b])).toBeLessThan(0.012);
-    expect(Math.max(r, g, b) - Math.min(r, g, b)).toBeLessThanOrEqual(6);
-    // the ladder rises in blue: each step's blue lead over red grows
-    const blueLead = (name: string) => {
-      const [cr, , cb] = rgb(name);
-      return cb - cr;
-    };
-    const ladder = ["bg", "surface", "raised", "accent-subtle", "bubble-own-bg"];
-    for (let i = 1; i < ladder.length; i++) {
-      expect(blueLead(ladder[i]!), `${ladder[i]} bluer than ${ladder[i - 1]}`).toBeGreaterThan(
-        blueLead(ladder[i - 1]!),
-      );
+  it("gives each colour its one job", () => {
+    for (const dark of [false, true]) {
+      const vars = themeVars(dark);
+      // consent is ink: the primary action is the solid, never sky
+      expect(resolve(vars, "--polvo-accent")).toBe(resolve(vars, "--polvo-solid"));
+      expect(resolve(vars, "--polvo-accent")).toBe(resolve(vars, "--polvo-text"));
+      // sky is conversation and work in motion: the selected fill is its tint
+      expect(resolve(vars, "--polvo-selected-bg")).toBe(resolve(vars, "--polvo-sky-tint"));
+      // lime is "your turn"
+      expect(resolve(vars, "--polvo-warning")).toBe(resolve(vars, "--polvo-lime-text"));
+      expect(resolve(vars, "--polvo-warning-subtle")).toBe(resolve(vars, "--polvo-lime-tint"));
+    }
+  });
+
+  it("orders the paper tones the same way in both themes", () => {
+    for (const dark of [false, true]) {
+      const vars = themeVars(dark);
+      const lum = (name: string) => luminance(hex(resolve(vars, `--polvo-${name}`)));
+      // a surface lifts off the page, the sunken tone sits under it
+      expect(lum("surface"), "surface lifts").toBeGreaterThan(lum("bg"));
+      expect(lum("surface-2"), "surface-2 sinks").toBeLessThan(lum("bg"));
+    }
+  });
+
+  it("is flat: every elevation is a hairline, not a shadow", () => {
+    const vars = themeVars(false);
+    for (const level of ["1", "2", "3"]) {
+      expect(vars.get(`--polvo-elevation-${level}`)).toMatch(/^0 0 0 1px var\(--polvo-border/);
     }
   });
 

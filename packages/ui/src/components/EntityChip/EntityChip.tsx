@@ -1,7 +1,8 @@
-import { ChevronRight } from "lucide-react";
 import { forwardRef, type ButtonHTMLAttributes, type ReactNode } from "react";
 
 import { cx } from "../../internal/cx.js";
+import { CaretRightIcon } from "../../internal/icons.js";
+import { Icon } from "../Icon/index.js";
 
 export interface EntityChipProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "title"> {
   /** Record type icon (task, customer, payment…). Decorative. */
@@ -52,7 +53,7 @@ export const EntityChip = forwardRef<HTMLButtonElement, EntityChipProps>(functio
       {body}
       <span className="polvo-entity-chip__open">
         {openLabel}
-        <ChevronRight aria-hidden="true" />
+        <Icon icon={CaretRightIcon} />
       </span>
     </button>
   );

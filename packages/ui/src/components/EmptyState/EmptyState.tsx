@@ -3,7 +3,7 @@ import { forwardRef, type HTMLAttributes, type ReactNode } from "react";
 import { cx } from "../../internal/cx.js";
 
 export interface EmptyStateProps extends Omit<HTMLAttributes<HTMLDivElement>, "title"> {
-  /** 40px muted icon (lucide). Decorative. */
+  /** 40px muted icon (Phosphor, `weight="regular"`). Decorative. */
   icon?: ReactNode;
   /** Short and human: "Nothing to do. Nice." */
   title: ReactNode;

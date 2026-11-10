@@ -1,20 +1,19 @@
 @layer polvo.components {
-  /* --polvo-agent-avatar-body / -back / -mark / -face are set inline from the seeded palette
-     (var(--polvo-avatar-<n>-*)). Flat solid ink only: no gradients, opacity or shadows.
-     No tile behind the octopus: it sits on the page like the rest of the art. */
+  /* An agent printed on the page: no tile, no ring. The drawing is the Polvo character engine's;
+     this only gives it a square to sit in. A glyph or a raised arm may reach past the edge. */
   .polvo-agent-avatar {
     display: inline-flex;
     flex: none;
+    width: 32px;
+    height: 32px;
+    line-height: 0;
     user-select: none;
   }
   .polvo-agent-avatar > svg {
-    display: block;
     width: 100%;
     height: 100%;
-    overflow: visible;
   }
 
-  /* sizes match Avatar; xl / 2xl are large previews (forms, profile). A number sets px inline. */
   .polvo-agent-avatar--xs {
     width: 20px;
     height: 20px;
@@ -38,154 +37,5 @@
   .polvo-agent-avatar--2xl {
     width: 128px;
     height: 128px;
-  }
-
-  .polvo-agent-avatar__body {
-    fill: var(--polvo-agent-avatar-body);
-  }
-  /* back arms: one quieter flat tone, no line */
-  .polvo-agent-avatar__back {
-    fill: var(--polvo-agent-avatar-back);
-  }
-  .polvo-agent-avatar__mark {
-    fill: var(--polvo-agent-avatar-mark);
-  }
-  .polvo-agent-avatar__face {
-    fill: var(--polvo-agent-avatar-face);
-  }
-  /* the eye highlight is a knockout in the body tone, never white */
-  .polvo-agent-avatar__glint {
-    fill: var(--polvo-agent-avatar-body);
-  }
-  /* strokes: happy eyes, line mouths. Width is set per shape (it scales with the tier). */
-  .polvo-agent-avatar__line {
-    fill: none;
-    stroke: var(--polvo-agent-avatar-face);
-    stroke-linecap: round;
-    stroke-linejoin: round;
-  }
-
-  /* ---- motion. CSS only. Idle life needs --animated; a state's motion runs on its own. All of
-     it stops under reduced motion, leaving the state's face and pose, which carry the meaning. ---- */
-  .polvo-agent-avatar__arm,
-  .polvo-agent-avatar__figure,
-  .polvo-agent-avatar__eye {
-    transform-box: view-box;
-  }
-
-  /* blink: open eyes only (closed arcs, half-lids, dashes and crosses don't) */
-  .polvo-agent-avatar--animated .polvo-agent-avatar__eye--open,
-  .polvo-agent-avatar--working .polvo-agent-avatar__eye--open,
-  .polvo-agent-avatar--waiting .polvo-agent-avatar__eye--open {
-    animation: polvo-agent-avatar-blink 6s ease-in-out infinite;
-    animation-delay: var(--polvo-agent-avatar-delay, 0s);
-  }
-  .polvo-agent-avatar--animated .polvo-agent-avatar__arm {
-    animation: polvo-agent-avatar-sway 3.6s ease-in-out infinite alternate;
-    animation-delay: calc(
-      var(--polvo-agent-avatar-delay, 0s) + var(--polvo-agent-avatar-arm-delay, 0s)
-    );
-  }
-  .polvo-agent-avatar--animated .polvo-agent-avatar__arm--alt {
-    animation-direction: alternate-reverse;
-  }
-  /* back arms rest on the floor like legs: they barely move */
-  .polvo-agent-avatar--animated .polvo-agent-avatar__back {
-    animation-name: polvo-agent-avatar-sway-back;
-  }
-
-  /* working: busy arms and a small bob */
-  .polvo-agent-avatar--working .polvo-agent-avatar__arm {
-    animation: polvo-agent-avatar-sway-busy 0.8s ease-in-out infinite alternate;
-    animation-delay: var(--polvo-agent-avatar-arm-delay, 0s);
-  }
-  .polvo-agent-avatar--working .polvo-agent-avatar__arm--alt {
-    animation-direction: alternate-reverse;
-  }
-  .polvo-agent-avatar--working .polvo-agent-avatar__back {
-    animation-name: polvo-agent-avatar-sway-back;
-  }
-  .polvo-agent-avatar--working .polvo-agent-avatar__figure {
-    animation: polvo-agent-avatar-bob 0.8s ease-in-out infinite alternate;
-  }
-
-  /* waiting: the raised hand waves slowly; the other arms hold still */
-  .polvo-agent-avatar--waiting .polvo-agent-avatar__arm--raised {
-    animation: polvo-agent-avatar-wave 1.2s ease-in-out infinite alternate;
-    animation-delay: var(--polvo-agent-avatar-delay, 0s);
-  }
-
-  /* error: one short shudder when the state arrives, then still (the lean and face stay) */
-  .polvo-agent-avatar--error .polvo-agent-avatar__figure {
-    animation: polvo-agent-avatar-shudder 0.18s ease-in-out 4 alternate;
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .polvo-agent-avatar *,
-    .polvo-agent-avatar--animated *,
-    .polvo-agent-avatar--working *,
-    .polvo-agent-avatar--waiting *,
-    .polvo-agent-avatar--error * {
-      animation: none !important;
-    }
-  }
-
-  @keyframes polvo-agent-avatar-blink {
-    0%,
-    93%,
-    100% {
-      transform: scaleY(1);
-    }
-    96% {
-      transform: scaleY(0.1);
-    }
-  }
-  @keyframes polvo-agent-avatar-sway {
-    from {
-      transform: rotate(-3deg);
-    }
-    to {
-      transform: rotate(3deg);
-    }
-  }
-  @keyframes polvo-agent-avatar-sway-back {
-    from {
-      transform: rotate(-1deg);
-    }
-    to {
-      transform: rotate(1deg);
-    }
-  }
-  @keyframes polvo-agent-avatar-sway-busy {
-    from {
-      transform: rotate(-7deg);
-    }
-    to {
-      transform: rotate(5deg);
-    }
-  }
-  @keyframes polvo-agent-avatar-bob {
-    from {
-      transform: translateY(0);
-    }
-    to {
-      transform: translateY(-2.5px);
-    }
-  }
-  @keyframes polvo-agent-avatar-wave {
-    from {
-      transform: rotate(-12deg);
-    }
-    to {
-      transform: rotate(10deg);
-    }
-  }
-  @keyframes polvo-agent-avatar-shudder {
-    from {
-      transform: translateX(-1.5px);
-    }
-    to {
-      transform: translateX(1.5px);
-    }
   }
 }

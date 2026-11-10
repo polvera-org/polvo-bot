@@ -1,7 +1,8 @@
-import { X } from "lucide-react";
 import { forwardRef, type ButtonHTMLAttributes, type ReactNode } from "react";
 
 import { cx } from "../../internal/cx.js";
+import { XIcon } from "../../internal/icons.js";
+import { Icon } from "../Icon/index.js";
 
 export interface FilterChipProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   /** Filter on. Shows accent-subtle fill and a ×. */
@@ -50,7 +51,7 @@ export const FilterChip = forwardRef<HTMLButtonElement, FilterChipProps>(functio
       {count !== undefined ? <span className="polvo-filter-chip__count polvo-num">{count}</span> : null}
       {selected ? (
         <span className="polvo-filter-chip__icon" aria-hidden="true">
-          <X />
+          <Icon icon={XIcon} />
         </span>
       ) : null}
     </button>

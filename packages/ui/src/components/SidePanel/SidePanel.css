@@ -32,9 +32,11 @@
     max-height: calc(100dvh - 2 * var(--polvo-space-4));
     font-size: var(--polvo-text-sm);
     color: var(--polvo-text);
-    background: var(--polvo-surface);
-    border: 1px solid var(--polvo-border);
-    border-radius: var(--polvo-radius-sheet);
+    /* wide: a column of the page, ruled off by one hairline. Not a card next to the list. */
+    background: var(--polvo-bg);
+    border: none;
+    border-left: 1px solid var(--polvo-border);
+    border-radius: 0;
     animation: polvo-panel-in var(--polvo-duration-slow) var(--polvo-ease-emphasized);
   }
   @media (min-width: 1200px) {
@@ -63,8 +65,9 @@
     min-width: 0;
     margin: 0;
     font-size: var(--polvo-text-lg);
-    font-weight: var(--polvo-weight-bold);
+    font-weight: var(--polvo-weight-heavy);
     line-height: var(--polvo-leading-tight);
+    letter-spacing: var(--polvo-tracking-tight);
     overflow-wrap: anywhere;
   }
   /* an inline-editable title (ghost Input) reads as the heading: same type, text aligned with the subtitle */
@@ -160,8 +163,10 @@
       z-index: var(--polvo-z-overlay);
       width: min(var(--polvo-panel-w), calc(100vw - 2 * var(--polvo-space-3)));
       max-height: none;
+      /* floating over the list: here it is an object, so it gets a surface and a hairline ring */
       background: var(--polvo-raised);
-      border-color: transparent;
+      border: none;
+      border-radius: var(--polvo-radius-sheet);
       box-shadow: var(--polvo-elevation-3);
     }
   }
@@ -173,7 +178,7 @@
       width: auto;
       border: none;
       border-radius: 0;
-      background: var(--polvo-surface);
+      background: var(--polvo-bg);
       box-shadow: none;
       padding-bottom: env(safe-area-inset-bottom);
       animation-name: polvo-sheet-in;

@@ -1,4 +1,3 @@
-import { X } from "lucide-react";
 import {
   forwardRef,
   useCallback,
@@ -11,6 +10,8 @@ import {
 import { createPortal } from "react-dom";
 
 import { cx } from "../../internal/cx.js";
+import { XIcon } from "../../internal/icons.js";
+import { Icon } from "../Icon/index.js";
 
 export type DialogSize = "sm" | "md" | "lg";
 
@@ -150,7 +151,7 @@ export const Dialog = forwardRef<HTMLDivElement, DialogProps>(function Dialog(
             {title}
           </h2>
           <button type="button" className="polvo-dialog__close" aria-label="Close" onClick={onClose}>
-            <X aria-hidden="true" />
+            <Icon icon={XIcon} />
           </button>
         </div>
         {description ? (

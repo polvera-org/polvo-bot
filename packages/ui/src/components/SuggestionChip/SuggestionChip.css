@@ -8,9 +8,11 @@
     padding: 0 calc(var(--polvo-space-3) + 2px);
     font: inherit;
     font-size: var(--polvo-text-sm);
+    font-weight: var(--polvo-weight-semibold);
     color: var(--polvo-text);
-    background-color: var(--polvo-surface-2);
-    border: 1px solid transparent;
+    /* an edged pill printed on the page, like a quiet button */
+    background-color: transparent;
+    border: var(--polvo-control-border) solid var(--polvo-border-strong);
     border-radius: var(--polvo-radius-pill);
     cursor: pointer;
     transition: background-image var(--polvo-duration-fast) var(--polvo-ease-standard);

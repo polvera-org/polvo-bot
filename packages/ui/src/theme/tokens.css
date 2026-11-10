@@ -3,154 +3,147 @@
  * Every visual decision is a custom property on :root; components read these via var().
  * Override any of them from an unlayered user stylesheet (no !important needed).
  *
- * Brand: polvera. Light is paper (cream page, night ink, cobalt identity). Dark is a neutral
- * near-black page with cream ink, where blue arrives in layers: the higher a surface sits, the
- * more cobalt it carries (see the dark ladder below). Crayon is a rare handwritten note, never
- * a general accent. Grouped surfaces separate by tone, not outlines; only things that float
- * (menus, popovers, toasts, dialogs, sheets) get a soft, low elevation. Everything is rounded
- * and friendly: see the radius scale. Contrast of the pairs below is asserted in
- * test/contrast.test.ts. How to use the ladder, radii and elevation: src/theme/README.md.
+ * Look: Polvo, direction A (docs/design/moodboard-a, the approved landing). Four colours, one
+ * job each:
+ *   paper  #f1faee  the page in light, the words in dark. Never pure white.
+ *   ink    #252422  the words, every face, every consent button. The page in dark.
+ *   sky    #48cae4  Polvo, and work in motion. A fill under ink, never text on paper
+ *                   (words use --polvo-sky-text).
+ *   lime   #d9ed92  your turn. A fill under ink, always with words. No lime on a screen means
+ *                   nothing is waiting on you.
+ * Flame (#eb5e28) is the one extra: failed, or cannot be undone.
+ *
+ * The page is printed on its paper. Nothing floats: "elevation" is a hairline, not a shadow, and
+ * a box is drawn only where it carries meaning. Light is the default; dark follows the OS unless
+ * the page forces a theme with data-theme. Contrast of the pairs below is asserted in
+ * test/contrast.test.ts. How to use them: packages/ui/DESIGN-A.md and src/theme/README.md.
  */
 @layer polvo.tokens {
   :root {
     color-scheme: light;
 
-    /* brand palette, exact values. Everything below derives from these four plus paper 2. */
-    --polvo-cream: #f5ebd3;
-    --polvo-paper-2: #ebdfc2;
-    --polvo-night: #0b1c3d;
-    --polvo-cobalt: #0b4a9e;
-    /* crayon: handwritten notes at large size only (3.8:1 on cream, 3.7:1 on night).
-       Never body text, never a general accent. Danger below is a darkened crayon. */
-    --polvo-crayon: #d6402f;
+    /* the owner's palette, exact values. Everything below derives from these four. */
+    --polvo-paper: #f1faee;
+    --polvo-ink: #252422;
+    --polvo-sky: #48cae4;
+    --polvo-lime: #d9ed92;
 
-    /* surfaces: one sheet of paper. surface-2 is the quiet second tone; raised (popover,
-       menu, dialog, toast, input fields) is a lighter, fresher paper that lifts off the page
-       with a soft elevation. Surface ladder (light):
-         bg #f5ebd3 = surface  ->  sidebar / surface-2 #ebdfc2  ->  raised #fbf6ea */
-    --polvo-bg: #f5ebd3;
-    --polvo-surface: #f5ebd3;
-    --polvo-surface-2: #ebdfc2;
-    --polvo-raised: #fbf6ea;
-    --polvo-sidebar-bg: #ebdfc2;
-    /* rules: border is a quiet cobalt tint (decorative divider); border-strong marks a
-       functional boundary (inputs, switches) and holds 3:1 on both paper tones */
-    --polvo-border: #b3bec4;
-    --polvo-border-strong: #4d77ad;
-    /* text: night ink. subtle = placeholders and timestamps only, never meaning-bearing */
-    --polvo-text: #0b1c3d;
-    --polvo-text-muted: #3a455b;
-    --polvo-text-subtle: #4d5667;
-    /* accent: cobalt. Identity, primary actions, links and diagrams */
-    --polvo-accent: #0b4a9e;
-    --polvo-accent-contrast: #f5ebd3;
-    --polvo-accent-subtle: #d4d4cc;
-    --polvo-focus-ring: #0b4a9e;
-    /* status. green = done/money in, amber = waiting, red (darkened crayon) = overdue/danger */
-    --polvo-success: #17603a;
-    --polvo-success-subtle: #d6d8be;
-    --polvo-warning: #7a4a00;
-    --polvo-warning-subtle: #e1d1b1;
-    --polvo-danger: #a02818;
-    --polvo-danger-subtle: #f1d3bc;
-    --polvo-danger-contrast: #f5ebd3;
+    /* surfaces. Three tones of one paper:
+         bg #f1faee         the page: the window, the chat thread, sidebars
+         surface #fbfef9    a card that earned its place, a field, anything raised
+         surface-2 #e4efe0  sunken: your own bubble, tracks, code, a hovered ghost button */
+    --polvo-bg: #f1faee;
+    --polvo-surface: #fbfef9;
+    --polvo-surface-2: #e4efe0;
+    --polvo-raised: #fbfef9;
+    /* rules: border is the hairline between printed things; border-strong marks a functional
+       edge (fields, chips, a floating layer) and holds 3:1 on every tone */
+    --polvo-border: #cfdacb;
+    --polvo-border-strong: #7f8a7c;
+    /* text: ink. subtle = placeholders, timestamps and mono labels, never the only carrier of
+       meaning */
+    --polvo-text: #252422;
+    --polvo-text-muted: #4f524c;
+    --polvo-text-subtle: #676b64;
 
-    /* code syntax (used by Markdown code blocks, which sit on surface-2) */
-    --polvo-syntax-comment: #4d5667;
-    --polvo-syntax-keyword: #0b4a9e;
-    --polvo-syntax-string: #17603a;
-    --polvo-syntax-number: #7a4a00;
-    --polvo-syntax-title: #0b1c3d;
-    --polvo-syntax-attr: #0f5a66;
-    --polvo-syntax-variable: #7a3e12;
-    /* money. out is not bad, so it is ink, never red */
-    --polvo-money-in: #17603a;
-    --polvo-money-in-subtle: #d6d8be;
-    /* interaction overlays: night ink blended over a surface so hover/active work on any fill */
-    --polvo-hover-overlay: rgb(11 28 61 / 0.05);
-    --polvo-active-overlay: rgb(11 28 61 / 0.09);
-    --polvo-overlay-scrim: rgb(11 28 61 / 0.5);
-    /* aliases: resolve per theme through their targets, so dark needs no override */
-    --polvo-selected-bg: var(--polvo-accent-subtle);
+    /* solid ink: the consent colour. The button that lets something happen is solid ink.
+       Hover and pressed are fills of their own: an ink tint over an ink button would not show. */
+    --polvo-solid: #252422;
+    --polvo-solid-hover: #3b3a37;
+    --polvo-solid-active: #111110;
+    --polvo-on-solid: #f1faee;
+    /* sky: Polvo, conversation, work in motion. sky-text is sky dark enough to be words. */
+    --polvo-sky-hover: #2fbcd9;
+    --polvo-sky-active: #1eaac8;
+    --polvo-sky-tint: #d6f1f3;
+    --polvo-sky-text: #0a6f84;
+    --polvo-on-sky: #252422;
+    /* lime: your turn. lime-line is the rim that holds a lime fill on paper. */
+    --polvo-lime-hover: #cde37a;
+    --polvo-lime-tint: #e9f5c4;
+    --polvo-lime-line: #a9c24a;
+    --polvo-lime-text: #50611a;
+    --polvo-on-lime: #252422;
+    /* flame: failed, or cannot be undone. danger is flame dark enough to be words. A flame fill
+       carries ink, so its hover and pressed steps go lighter in both themes. */
+    --polvo-flame: #eb5e28;
+    --polvo-flame-hover: #f07443;
+    --polvo-flame-active: #f38b62;
+    --polvo-on-flame: #252422;
+    --polvo-danger: #b93a15;
+    --polvo-danger-subtle: #fbe3d8;
+    --polvo-danger-contrast: #f1faee;
+
+    /* interaction overlays: ink blended over a surface, so hover and pressed work on any fill */
+    --polvo-hover-overlay: rgb(37 36 34 / 0.06);
+    --polvo-active-overlay: rgb(37 36 34 / 0.11);
+    --polvo-overlay-scrim: rgb(37 36 34 / 0.5);
+
+    /* The kit's older role names, kept so nothing that reads them changes shape. They resolve
+       per theme through their targets, so dark needs no override.
+       accent is the kit's "this one acts" colour: here that is solid ink. Done is ink with a
+       check, not green; waiting is lime. */
+    --polvo-accent: var(--polvo-solid);
+    --polvo-accent-contrast: var(--polvo-on-solid);
+    --polvo-accent-subtle: var(--polvo-sky-tint);
+    --polvo-selected-bg: var(--polvo-sky-tint);
+    --polvo-focus-ring: var(--polvo-text);
+    --polvo-success: var(--polvo-text);
+    --polvo-success-subtle: var(--polvo-surface-2);
+    --polvo-warning: var(--polvo-lime-text);
+    --polvo-warning-subtle: var(--polvo-lime-tint);
+    --polvo-sidebar-bg: var(--polvo-bg);
+    --polvo-field-bg: var(--polvo-surface);
+    --polvo-overdue: var(--polvo-danger);
+    /* money: DM Mono counts. In or out, an amount is ink; the sign says which. */
+    --polvo-money-in: var(--polvo-text);
+    --polvo-money-in-subtle: var(--polvo-surface-2);
     --polvo-money-out: var(--polvo-text);
     --polvo-money-out-subtle: var(--polvo-surface-2);
-    --polvo-overdue: var(--polvo-danger);
-    /* fields (Input, Textarea, Select and DatePicker triggers) sit on the raised tone */
-    --polvo-field-bg: var(--polvo-raised);
-    /* how strongly printed-page rules (site section rules) carry the site's primary colour:
-       full cobalt on paper; dark mixes it toward the page so lines stay quiet on near-black */
+    /* names from the look before direction A. Nothing new should read them. */
+    --polvo-cream: var(--polvo-paper);
+    --polvo-paper-2: var(--polvo-surface-2);
+    --polvo-night: var(--polvo-ink);
+    --polvo-cobalt: var(--polvo-solid);
+    --polvo-crayon: var(--polvo-sky-text);
     --polvo-rule-strength: 100%;
 
-    /* chat bubbles. own = what the owner wrote (a soft cobalt tint on paper, the cobalt layer
-       on dark); agent = what an agent wrote (the raised paper, a neutral step on dark).
-       fg is the message text, muted the timestamp and meta line, link a link inside. */
-    --polvo-bubble-own-bg: #d9e2ee;
-    --polvo-bubble-own-fg: #0b1c3d;
-    --polvo-bubble-own-muted: #3a455b;
-    --polvo-bubble-own-link: #0b4a9e;
-    --polvo-bubble-agent-bg: #fbf6ea;
-    --polvo-bubble-agent-fg: #0b1c3d;
-    --polvo-bubble-agent-muted: #3a455b;
+    /* code syntax (Markdown code blocks sit on surface-2): the four colours' text shades */
+    --polvo-syntax-comment: var(--polvo-text-subtle);
+    --polvo-syntax-keyword: var(--polvo-sky-text);
+    --polvo-syntax-string: var(--polvo-lime-text);
+    --polvo-syntax-number: var(--polvo-danger);
+    --polvo-syntax-title: var(--polvo-text);
+    --polvo-syntax-attr: var(--polvo-sky-text);
+    --polvo-syntax-variable: var(--polvo-text-muted);
 
-    /* presence: an agent's state on its avatar. Never hue alone: each state has its own shape
-       too (see README): working = solid dot with a halo (pulses unless reduced motion),
-       waiting = thick ring (needs you), idle = thin hollow ring, error = solid rounded square.
-       ring = the cut-out drawn around the mark so it separates from the avatar; set it to the
-       surface the avatar sits on. Every colour holds 3:1 on bg, surface-2 and raised. */
-    --polvo-presence-working: #0b4a9e;
-    --polvo-presence-waiting: #7a4a00;
-    --polvo-presence-idle: #5d6474;
-    --polvo-presence-error: #a02818;
+    /* chat. Your messages sit in a sunken bubble; an agent's are printed on the page, so the
+       agent "bubble" is the page itself. muted = the time and meta line, link = a link inside. */
+    --polvo-bubble-own-bg: var(--polvo-surface-2);
+    --polvo-bubble-own-fg: var(--polvo-text);
+    --polvo-bubble-own-muted: var(--polvo-text-muted);
+    --polvo-bubble-own-link: var(--polvo-sky-text);
+    --polvo-bubble-agent-bg: var(--polvo-bg);
+    --polvo-bubble-agent-fg: var(--polvo-text);
+    --polvo-bubble-agent-muted: var(--polvo-text-muted);
+
+    /* presence marks, for the rare place a character cannot be drawn. An agent's state is shown
+       by its avatar (AgentAvatar `state`): face, pose and glyph. Never hue alone. */
+    --polvo-presence-working: var(--polvo-sky-text);
+    --polvo-presence-waiting: var(--polvo-lime-text);
+    --polvo-presence-idle: var(--polvo-text-subtle);
+    --polvo-presence-error: var(--polvo-danger);
     --polvo-presence-ring: var(--polvo-bg);
 
-    /* shadow colours for the elevation scale (night ink on paper) */
-    --polvo-shadow-color: rgb(11 28 61 / 0.08);
-    --polvo-shadow-color-strong: rgb(11 28 61 / 0.14);
-    /* hairline that keeps a floating layer's edge crisp where the shadow is too soft to read */
-    --polvo-elevation-edge: 0 0 0 1px rgb(11 28 61 / 0.05);
+    /* shadow colours. The elevation scale below does not use them (nothing floats); they stay
+       for the one-off that needs a real drop. */
+    --polvo-shadow-color: rgb(37 36 34 / 0.08);
+    --polvo-shadow-color-strong: rgb(37 36 34 / 0.14);
+    --polvo-elevation-edge: 0 0 0 1px var(--polvo-border);
 
-    /* agent avatars: 8 seeded octopus palettes, flat solid ink, read on cream paper.
-       Hues: teal, moss, ochre, plum, apricot, sage, lavender, cocoa. No cobalt (polvera's
-       own colour) and no crayon. back = body mixed 45% toward cream (quieter back arms);
-       mark = a lighter or darker shade of the body; face = eyes and mouth (cream or night).
-       Face on body is at least 4.5:1 for every entry (the face carries the expression at 24px);
-       test/AgentAvatar.test.tsx checks it from this file. */
-    --polvo-avatar-1-body: #2a7467;
-    --polvo-avatar-1-back: #85aa98;
-    --polvo-avatar-1-mark: #7eaa98;
-    --polvo-avatar-1-face: #f5ebd3;
-    --polvo-avatar-2-body: #617022;
-    --polvo-avatar-2-back: #a4a772;
-    --polvo-avatar-2-mark: #a2a76c;
-    --polvo-avatar-2-face: #f5ebd3;
-    --polvo-avatar-3-body: #c68a1c;
-    --polvo-avatar-3-back: #dbb66e;
-    --polvo-avatar-3-mark: #8a6727;
-    --polvo-avatar-3-face: #0b1c3d;
-    --polvo-avatar-4-body: #7d3f68;
-    --polvo-avatar-4-back: #b38c98;
-    --polvo-avatar-4-mark: #ad8493;
-    --polvo-avatar-4-face: #f5ebd3;
-    --polvo-avatar-5-body: #d4733c;
-    --polvo-avatar-5-back: #e3a980;
-    --polvo-avatar-5-mark: #94573c;
-    --polvo-avatar-5-face: #0b1c3d;
-    --polvo-avatar-6-body: #6a9e7f;
-    --polvo-avatar-6-back: #a9c1a5;
-    --polvo-avatar-6-mark: #4c746a;
-    --polvo-avatar-6-face: #0b1c3d;
-    --polvo-avatar-7-body: #9184cc;
-    --polvo-avatar-7-back: #beb2cf;
-    --polvo-avatar-7-mark: #5e5a97;
-    --polvo-avatar-7-face: #0b1c3d;
-    --polvo-avatar-8-body: #87573a;
-    --polvo-avatar-8-back: #b99a7f;
-    --polvo-avatar-8-mark: #b39277;
-    --polvo-avatar-8-face: #f5ebd3;
-
-    /* Polvo character engine (PolvoCharacter, PolvoIcon): flat solid ink, the same in both
-       themes. sky is Polvo's own body colour and no agent wears it; the eight crayons are the
-       team's bodies, each carrying an ink face at 6:1 or better. lime = the "needs you" badge
+    /* Polvo character engine (PolvoCharacter, AgentAvatar, PolvoIcon): flat solid ink, the same
+       in both themes. sky is Polvo's own body colour and no agent wears it; the eight crayons are
+       the team's bodies, each carrying an ink face at 6:1 or better. lime = the "needs you" badge
        (lime-rim keeps it visible on a light page), flame = the "failed" badge. fg / bg are what
        accessories and state glyphs off the body are drawn in: the page's text and background,
        so a cap or a check mark stays visible in dark. test/polvoEngine.test.ts checks the
@@ -171,44 +164,59 @@
     --polvo-char-fg: var(--polvo-text);
     --polvo-char-bg: var(--polvo-bg);
 
+    /* the eight seeded avatar palettes, kept by name: each is now one of the team's crayons.
+       AgentAvatar draws with the character engine and reads --polvo-char-* directly. Order
+       follows the hues the palettes had (teal, moss, ochre, plum, apricot, sage, lavender,
+       cocoa), so an agent that was plum is rose, not coral. */
+    --polvo-avatar-1-body: var(--polvo-char-leaf);
+    --polvo-avatar-2-body: var(--polvo-char-moss);
+    --polvo-avatar-3-body: var(--polvo-char-sun);
+    --polvo-avatar-4-body: var(--polvo-char-rose);
+    --polvo-avatar-5-body: var(--polvo-char-coral);
+    --polvo-avatar-6-body: var(--polvo-char-stone);
+    --polvo-avatar-7-body: var(--polvo-char-lilac);
+    --polvo-avatar-8-body: var(--polvo-char-sand);
+
     /* map (MapView): tile filter pulls OSM's colors toward the paper;
        pin, controls and attribution read the shared tokens so they follow the theme */
     --polvo-map-bg: var(--polvo-surface-2);
-    --polvo-map-tile-filter: saturate(0.6) sepia(0.18) brightness(1);
-    --polvo-map-marker-fill: var(--polvo-accent);
+    --polvo-map-tile-filter: saturate(0.55) brightness(1.02);
+    --polvo-map-marker-fill: var(--polvo-solid);
     --polvo-map-marker-ring: var(--polvo-surface);
-    --polvo-map-marker-dot: var(--polvo-accent-contrast);
-    --polvo-map-marker-shadow: rgb(11 28 61 / 0.35);
+    --polvo-map-marker-dot: var(--polvo-on-solid);
+    --polvo-map-marker-shadow: rgb(37 36 34 / 0.35);
     --polvo-map-control-bg: var(--polvo-raised);
     --polvo-map-control-fg: var(--polvo-text);
     --polvo-map-control-border: var(--polvo-border-strong);
     --polvo-map-control-hover: var(--polvo-surface-2);
-    --polvo-map-attribution-bg: rgb(245 235 211 / 0.86);
+    --polvo-map-attribution-bg: rgb(241 250 238 / 0.86);
     --polvo-map-attribution-fg: var(--polvo-text-muted);
-    --polvo-map-attribution-link: var(--polvo-accent);
+    --polvo-map-attribution-link: var(--polvo-sky-text);
     --polvo-map-attribution-size: 0.625rem;
 
-    /* radii: rounded and friendly. The scale, then the roles components actually read:
+    /* radii: round and plain. The scale, then the roles components actually read:
          sm 6px   small marks inside things: checkbox box, inline code, swatches, map controls
-         md 12px  controls: buttons, inputs, selects, list rows, banners
-         lg 16px  cards and floating layers: popovers, menus, select lists, toasts
-         xl 20px  dialogs, sheets and side panels
-         full     pills: chips, badges, segmented controls, switches, round portraits
+         md 12px  fields: inputs, selects, textareas, list rows, code blocks
+         lg 16px  a card that earned its place (approval), menus, popovers, toasts, banners
+         xl 20px  chat rows, grouped rows
+         sheet    24px: dialogs, sheets, side panels
+         full     pills: every button, chip, badge, segmented control, switch
        A row inside a floating list uses item (lg minus the list's 6px padding), so the inner
-       and outer curves stay concentric. Bubbles are 18px with one tighter tail corner. */
+       and outer curves stay concentric. Your bubble is 16px with one tighter tail corner. */
     --polvo-radius-sm: 6px;
     --polvo-radius-md: 12px;
     --polvo-radius-lg: 16px;
     --polvo-radius-xl: 20px;
     --polvo-radius-full: 9999px;
     --polvo-radius-control: var(--polvo-radius-md);
+    --polvo-radius-button: var(--polvo-radius-full);
     --polvo-radius-item: 10px;
     --polvo-radius-card: var(--polvo-radius-lg);
     --polvo-radius-floating: var(--polvo-radius-lg);
-    --polvo-radius-sheet: var(--polvo-radius-xl);
+    --polvo-radius-sheet: 24px;
     --polvo-radius-pill: var(--polvo-radius-full);
-    --polvo-radius-bubble: 18px;
-    --polvo-radius-bubble-tail: 6px;
+    --polvo-radius-bubble: 16px;
+    --polvo-radius-bubble-tail: 4px;
 
     /* spacing scale (4px base) */
     --polvo-space-0: 0;
@@ -230,25 +238,25 @@
     --polvo-panel-w-compact: 360px;
     --polvo-row-h: 56px;
 
-    /* typography. Four voices:
-       display = Archivo 900 at condensed width, for headlines and titles;
-       serif   = Newsreader, for reading text (markdown, site body);
-       sans    = Archivo at normal width, for app chrome and dense controls;
-       mono    = Fragment Mono, for technical labels and code;
-       hand    = Gochi Hand, for a rare handwritten note in crayon. */
+    /* typography. Figtree speaks, DM Mono counts.
+       sans    = Figtree: everything said in words, headings included (800, tight);
+       mono    = DM Mono: money, time, receipts, small uppercase labels, code.
+       display, serif and hand are older role names; all three are Figtree now. */
     --polvo-font-sans:
-      "Archivo Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-    --polvo-font-display: "Archivo Variable", "Arial Narrow", "Helvetica Neue", Impact, sans-serif;
-    --polvo-font-serif: "Newsreader Variable", "Iowan Old Style", Georgia, "Times New Roman", serif;
-    --polvo-font-mono:
-      "Fragment Mono", ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
-    --polvo-font-hand: "Gochi Hand", "Bradley Hand", "Segoe Print", cursive;
-    --polvo-display-weight: 900;
-    --polvo-display-stretch: 62%;
-    --polvo-display-leading: 0.93;
-    --polvo-display-tracking: -0.005em;
+      "Figtree Variable", "Figtree", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
+      "Helvetica Neue", Arial, sans-serif;
+    --polvo-font-mono: "DM Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    --polvo-font-display: var(--polvo-font-sans);
+    --polvo-font-serif: var(--polvo-font-sans);
+    --polvo-font-hand: var(--polvo-font-sans);
+    --polvo-display-weight: 800;
+    --polvo-display-stretch: 100%;
+    --polvo-display-leading: 1.1;
+    --polvo-display-tracking: -0.025em;
     --polvo-text-xs: 0.75rem;
     --polvo-text-sm: 0.875rem;
+    /* the size a button, a chip and a tab speak in */
+    --polvo-text-control: 0.9375rem;
     --polvo-text-md: 1rem;
     --polvo-text-lg: 1.125rem;
     --polvo-text-xl: 1.5rem;
@@ -257,33 +265,33 @@
     --polvo-weight-medium: 500;
     --polvo-weight-semibold: 600;
     --polvo-weight-bold: 700;
+    --polvo-weight-heavy: 800;
     --polvo-leading-tight: 1.25;
     --polvo-leading-normal: 1.55;
     --polvo-tracking-tight: -0.01em;
+    /* a small uppercase mono label (a group title, an eyebrow) */
+    --polvo-tracking-label: 0.04em;
     --polvo-numeric: tabular-nums;
 
-    /* control sizing (mobile forces md to 44px in base.css). sm is for dense toolbars and
-       inline actions only; anything a person reaches for often is md. item = a row inside a
-       menu or select list. */
+    /* control sizing. md is what a person reaches for: 44px everywhere, phone or desk. sm is for
+       dense toolbars and inline actions only. item = a row inside a menu or select list. */
     --polvo-control-h-sm: 34px;
-    --polvo-control-h-md: 40px;
+    --polvo-control-h-md: 44px;
     --polvo-control-h-lg: 48px;
     --polvo-item-h: 40px;
+    /* the edge of a button, a chip and a checkbox */
+    --polvo-control-border: 1.5px;
 
-    /* elevation: soft and low, for things that float. Grouped surfaces never use it; they
-       separate by tone. Colours come from the shadow tokens above, so dark only swaps those.
-         0  flat: everything on the page
-         1  resting lift: switch thumb, segmented thumb, the chat composer
-         2  floating: menus, popovers, select lists, date pickers, toasts
-         3  modal: dialogs, bottom sheets, the overlay side panel */
+    /* elevation: flat. Nothing floats, so a layer that sits above the page is told apart by one
+       hairline and its lighter paper, never a drop shadow.
+         0  on the page
+         1  a resting edge: switch thumb, the checked segment
+         2  above the page: menus, popovers, select lists, date pickers, toasts
+         3  modal: dialogs, sheets, the overlay side panel (the scrim does the rest) */
     --polvo-elevation-0: none;
-    --polvo-elevation-1: var(--polvo-elevation-edge), 0 1px 2px 0 var(--polvo-shadow-color-strong);
-    --polvo-elevation-2:
-      var(--polvo-elevation-edge), 0 6px 16px -4px var(--polvo-shadow-color-strong),
-      0 2px 4px -2px var(--polvo-shadow-color);
-    --polvo-elevation-3:
-      var(--polvo-elevation-edge), 0 16px 32px -8px var(--polvo-shadow-color-strong),
-      0 4px 8px -4px var(--polvo-shadow-color);
+    --polvo-elevation-1: 0 0 0 1px var(--polvo-border);
+    --polvo-elevation-2: 0 0 0 1px var(--polvo-border-strong);
+    --polvo-elevation-3: 0 0 0 1px var(--polvo-border-strong);
     /* older names, kept: they map onto the elevation scale */
     --polvo-shadow-sm: var(--polvo-elevation-1);
     --polvo-shadow-md: var(--polvo-elevation-2);
@@ -313,222 +321,94 @@
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) {
       color-scheme: dark;
-      /* the dark ladder: a neutral near-black page; each step up carries more cobalt.
-           page       bg #121316                neutral near-black, never visibly blue
-           surface    surface / sidebar #17191d  sidebars, list panels (a barely cool grey)
-           surface-2  #1c1f25                    quiet second tone: tracks, chips, code, agent bubbles
-           raised     #1b2232                    menus, sheets, dialogs, inputs (night mixed into grey)
-           selected   accent-subtle #172e55      selected row, pressed chip, focus glow (cobalt night)
-           own bubble bubble-own-bg #174587      what the owner wrote (cobalt, muted for night)
-           accent     #8fb5f4                    links, primary buttons, focus (cobalt lifted to read)
-         Anchors: night #0b1c3d tints raised and selected, cobalt #0b4a9e tints the own bubble. */
-      --polvo-bg: #121316;
-      --polvo-surface: #17191d;
-      --polvo-surface-2: #1c1f25;
-      --polvo-raised: #1b2232;
-      --polvo-sidebar-bg: #17191d;
-      /* quiet neutral dividers; border-strong (inputs, switches) holds 3:1 on every step */
-      --polvo-border: #2a2d34;
-      --polvo-border-strong: #6e7686;
-      --polvo-text: #f5ebd3;
-      --polvo-text-muted: #c4c0b6;
-      --polvo-text-subtle: #a9a69e;
-      --polvo-accent: #8fb5f4;
-      --polvo-accent-contrast: #121316;
-      --polvo-accent-subtle: #172e55;
-      --polvo-focus-ring: #8fb5f4;
-      --polvo-success: #6cc792;
-      --polvo-success-subtle: #16302a;
-      --polvo-warning: #e5b25a;
-      --polvo-warning-subtle: #302816;
-      --polvo-danger: #f59585;
-      --polvo-danger-subtle: #3a1f1d;
-      --polvo-danger-contrast: #121316;
+      /* dark is the same page turned over: ink is the paper, paper is the ink.
+           bg #252422         the page (warm, never terminal black)
+           surface #302f2c    a card, a field, anything raised: one step lighter
+           surface-2 #1b1a19  sunken: your own bubble, tracks, code: one step darker
+         Sky and lime keep their exact values; on ink they are light enough to be words. */
+      --polvo-bg: #252422;
+      --polvo-surface: #302f2c;
+      --polvo-surface-2: #1b1a19;
+      --polvo-raised: #302f2c;
+      --polvo-border: #44423e;
+      --polvo-border-strong: #7a7872;
+      --polvo-text: #f1faee;
+      --polvo-text-muted: #c0c9bd;
+      --polvo-text-subtle: #969e93;
+      --polvo-solid: #f1faee;
+      --polvo-solid-hover: #ffffff;
+      --polvo-solid-active: #dbe6d8;
+      --polvo-on-solid: #252422;
+      --polvo-sky-hover: #6fd6ea;
+      --polvo-sky-active: #8adfef;
+      --polvo-sky-tint: #2b4a50;
+      --polvo-sky-text: #48cae4;
+      --polvo-lime-hover: #e3f2ab;
+      --polvo-lime-tint: #3d4230;
+      --polvo-lime-line: #7f8c50;
+      --polvo-lime-text: #d9ed92;
+      --polvo-danger: #ff9a76;
+      --polvo-danger-subtle: #4a2c22;
+      --polvo-danger-contrast: #252422;
       --polvo-rule-strength: 45%;
-
-      /* code syntax (used by Markdown code blocks) */
-      --polvo-syntax-comment: #a9a69e;
-      --polvo-syntax-keyword: #8fb5f4;
-      --polvo-syntax-string: #6cc792;
-      --polvo-syntax-number: #e5b25a;
-      --polvo-syntax-title: #f5ebd3;
-      --polvo-syntax-attr: #7cc7d1;
-      --polvo-syntax-variable: #e0b48c;
-      --polvo-money-in: #6cc792;
-      --polvo-money-in-subtle: #16302a;
-      --polvo-hover-overlay: rgb(245 235 211 / 0.06);
-      --polvo-active-overlay: rgb(245 235 211 / 0.11);
+      --polvo-hover-overlay: rgb(241 250 238 / 0.06);
+      --polvo-active-overlay: rgb(241 250 238 / 0.11);
       --polvo-overlay-scrim: rgb(0 0 0 / 0.6);
-
-      /* chat bubbles on the dark ladder */
-      --polvo-bubble-own-bg: #174587;
-      --polvo-bubble-own-fg: #f5ebd3;
-      --polvo-bubble-own-muted: #ccd5e8;
-      --polvo-bubble-own-link: #d4e2ff;
-      --polvo-bubble-agent-bg: #1c1f25;
-      --polvo-bubble-agent-fg: #f5ebd3;
-      --polvo-bubble-agent-muted: #c4c0b6;
-      /* presence on near-black (shapes as in light) */
-      --polvo-presence-working: #8fb5f4;
-      --polvo-presence-waiting: #e5b25a;
-      --polvo-presence-idle: #8a909c;
-      --polvo-presence-error: #f59585;
-      /* shadows barely read on near-black: deeper colour, plus a faint top highlight as the edge */
       --polvo-shadow-color: rgb(0 0 0 / 0.32);
       --polvo-shadow-color-strong: rgb(0 0 0 / 0.48);
-      --polvo-elevation-edge: inset 0 1px 0 0 rgb(245 235 211 / 0.05);
-
-      /* agent avatars on night: lighter bodies, night faces. back = body mixed 45% toward
-         night (the quieter back-arm tone), mark = body mixed 30% toward night. */
-      --polvo-avatar-1-body: #62b5a3;
-      --polvo-avatar-1-back: #3b7075;
-      --polvo-avatar-1-mark: #488784;
-      --polvo-avatar-1-face: #0b1c3d;
-      --polvo-avatar-2-body: #a6b556;
-      --polvo-avatar-2-back: #60704b;
-      --polvo-avatar-2-mark: #78874f;
-      --polvo-avatar-2-face: #0b1c3d;
-      --polvo-avatar-3-body: #e2ae48;
-      --polvo-avatar-3-back: #816c43;
-      --polvo-avatar-3-mark: #a28245;
-      --polvo-avatar-3-face: #0b1c3d;
-      --polvo-avatar-4-body: #be7fa9;
-      --polvo-avatar-4-back: #6d5278;
-      --polvo-avatar-4-mark: #886189;
-      --polvo-avatar-4-face: #0b1c3d;
-      --polvo-avatar-5-body: #ee9c69;
-      --polvo-avatar-5-back: #886255;
-      --polvo-avatar-5-mark: #aa765c;
-      --polvo-avatar-5-face: #0b1c3d;
-      --polvo-avatar-6-body: #97c9a8;
-      --polvo-avatar-6-back: #587b78;
-      --polvo-avatar-6-mark: #6d9588;
-      --polvo-avatar-6-face: #0b1c3d;
-      --polvo-avatar-7-body: #afa4e4;
-      --polvo-avatar-7-back: #656799;
-      --polvo-avatar-7-mark: #7e7bb2;
-      --polvo-avatar-7-face: #0b1c3d;
-      --polvo-avatar-8-body: #c79572;
-      --polvo-avatar-8-back: #725f5a;
-      --polvo-avatar-8-mark: #8f7162;
-      --polvo-avatar-8-face: #0b1c3d;
 
       /* map: invert OSM's light tiles, rotate hues back, mute so the map reads as night */
       --polvo-map-tile-filter: invert(1) hue-rotate(180deg) saturate(0.4) brightness(0.86)
         contrast(0.9);
       --polvo-map-marker-shadow: rgb(0 0 0 / 0.6);
-      --polvo-map-attribution-bg: rgb(18 19 22 / 0.86);
+      --polvo-map-attribution-bg: rgb(37 36 34 / 0.86);
     }
   }
 
   /* dark: forced. Keep values identical to the block above. */
   :root[data-theme="dark"] {
     color-scheme: dark;
-    /* the dark ladder: a neutral near-black page; each step up carries more cobalt.
-         page       bg #121316                neutral near-black, never visibly blue
-         surface    surface / sidebar #17191d  sidebars, list panels (a barely cool grey)
-         surface-2  #1c1f25                    quiet second tone: tracks, chips, code, agent bubbles
-         raised     #1b2232                    menus, sheets, dialogs, inputs (night mixed into grey)
-         selected   accent-subtle #172e55      selected row, pressed chip, focus glow (cobalt night)
-         own bubble bubble-own-bg #174587      what the owner wrote (cobalt, muted for night)
-         accent     #8fb5f4                    links, primary buttons, focus (cobalt lifted to read)
-       Anchors: night #0b1c3d tints raised and selected, cobalt #0b4a9e tints the own bubble. */
-    --polvo-bg: #121316;
-    --polvo-surface: #17191d;
-    --polvo-surface-2: #1c1f25;
-    --polvo-raised: #1b2232;
-    --polvo-sidebar-bg: #17191d;
-    /* quiet neutral dividers; border-strong (inputs, switches) holds 3:1 on every step */
-    --polvo-border: #2a2d34;
-    --polvo-border-strong: #6e7686;
-    --polvo-text: #f5ebd3;
-    --polvo-text-muted: #c4c0b6;
-    --polvo-text-subtle: #a9a69e;
-    --polvo-accent: #8fb5f4;
-    --polvo-accent-contrast: #121316;
-    --polvo-accent-subtle: #172e55;
-    --polvo-focus-ring: #8fb5f4;
-    --polvo-success: #6cc792;
-    --polvo-success-subtle: #16302a;
-    --polvo-warning: #e5b25a;
-    --polvo-warning-subtle: #302816;
-    --polvo-danger: #f59585;
-    --polvo-danger-subtle: #3a1f1d;
-    --polvo-danger-contrast: #121316;
+    /* dark is the same page turned over: ink is the paper, paper is the ink.
+         bg #252422         the page (warm, never terminal black)
+         surface #302f2c    a card, a field, anything raised: one step lighter
+         surface-2 #1b1a19  sunken: your own bubble, tracks, code: one step darker
+       Sky and lime keep their exact values; on ink they are light enough to be words. */
+    --polvo-bg: #252422;
+    --polvo-surface: #302f2c;
+    --polvo-surface-2: #1b1a19;
+    --polvo-raised: #302f2c;
+    --polvo-border: #44423e;
+    --polvo-border-strong: #7a7872;
+    --polvo-text: #f1faee;
+    --polvo-text-muted: #c0c9bd;
+    --polvo-text-subtle: #969e93;
+    --polvo-solid: #f1faee;
+    --polvo-solid-hover: #ffffff;
+    --polvo-solid-active: #dbe6d8;
+    --polvo-on-solid: #252422;
+    --polvo-sky-hover: #6fd6ea;
+    --polvo-sky-active: #8adfef;
+    --polvo-sky-tint: #2b4a50;
+    --polvo-sky-text: #48cae4;
+    --polvo-lime-hover: #e3f2ab;
+    --polvo-lime-tint: #3d4230;
+    --polvo-lime-line: #7f8c50;
+    --polvo-lime-text: #d9ed92;
+    --polvo-danger: #ff9a76;
+    --polvo-danger-subtle: #4a2c22;
+    --polvo-danger-contrast: #252422;
     --polvo-rule-strength: 45%;
-
-    /* code syntax (used by Markdown code blocks) */
-    --polvo-syntax-comment: #a9a69e;
-    --polvo-syntax-keyword: #8fb5f4;
-    --polvo-syntax-string: #6cc792;
-    --polvo-syntax-number: #e5b25a;
-    --polvo-syntax-title: #f5ebd3;
-    --polvo-syntax-attr: #7cc7d1;
-    --polvo-syntax-variable: #e0b48c;
-    --polvo-money-in: #6cc792;
-    --polvo-money-in-subtle: #16302a;
-    --polvo-hover-overlay: rgb(245 235 211 / 0.06);
-    --polvo-active-overlay: rgb(245 235 211 / 0.11);
+    --polvo-hover-overlay: rgb(241 250 238 / 0.06);
+    --polvo-active-overlay: rgb(241 250 238 / 0.11);
     --polvo-overlay-scrim: rgb(0 0 0 / 0.6);
-
-    /* chat bubbles on the dark ladder */
-    --polvo-bubble-own-bg: #174587;
-    --polvo-bubble-own-fg: #f5ebd3;
-    --polvo-bubble-own-muted: #ccd5e8;
-    --polvo-bubble-own-link: #d4e2ff;
-    --polvo-bubble-agent-bg: #1c1f25;
-    --polvo-bubble-agent-fg: #f5ebd3;
-    --polvo-bubble-agent-muted: #c4c0b6;
-    /* presence on near-black (shapes as in light) */
-    --polvo-presence-working: #8fb5f4;
-    --polvo-presence-waiting: #e5b25a;
-    --polvo-presence-idle: #8a909c;
-    --polvo-presence-error: #f59585;
-    /* shadows barely read on near-black: deeper colour, plus a faint top highlight as the edge */
     --polvo-shadow-color: rgb(0 0 0 / 0.32);
     --polvo-shadow-color-strong: rgb(0 0 0 / 0.48);
-    --polvo-elevation-edge: inset 0 1px 0 0 rgb(245 235 211 / 0.05);
-
-    /* agent avatars on night: lighter bodies, night faces. back = body mixed 45% toward
-       night (the quieter back-arm tone), mark = body mixed 30% toward night. */
-    --polvo-avatar-1-body: #62b5a3;
-    --polvo-avatar-1-back: #3b7075;
-    --polvo-avatar-1-mark: #488784;
-    --polvo-avatar-1-face: #0b1c3d;
-    --polvo-avatar-2-body: #a6b556;
-    --polvo-avatar-2-back: #60704b;
-    --polvo-avatar-2-mark: #78874f;
-    --polvo-avatar-2-face: #0b1c3d;
-    --polvo-avatar-3-body: #e2ae48;
-    --polvo-avatar-3-back: #816c43;
-    --polvo-avatar-3-mark: #a28245;
-    --polvo-avatar-3-face: #0b1c3d;
-    --polvo-avatar-4-body: #be7fa9;
-    --polvo-avatar-4-back: #6d5278;
-    --polvo-avatar-4-mark: #886189;
-    --polvo-avatar-4-face: #0b1c3d;
-    --polvo-avatar-5-body: #ee9c69;
-    --polvo-avatar-5-back: #886255;
-    --polvo-avatar-5-mark: #aa765c;
-    --polvo-avatar-5-face: #0b1c3d;
-    --polvo-avatar-6-body: #97c9a8;
-    --polvo-avatar-6-back: #587b78;
-    --polvo-avatar-6-mark: #6d9588;
-    --polvo-avatar-6-face: #0b1c3d;
-    --polvo-avatar-7-body: #afa4e4;
-    --polvo-avatar-7-back: #656799;
-    --polvo-avatar-7-mark: #7e7bb2;
-    --polvo-avatar-7-face: #0b1c3d;
-    --polvo-avatar-8-body: #c79572;
-    --polvo-avatar-8-back: #725f5a;
-    --polvo-avatar-8-mark: #8f7162;
-    --polvo-avatar-8-face: #0b1c3d;
 
     /* map: invert OSM's light tiles, rotate hues back, mute so the map reads as night */
     --polvo-map-tile-filter: invert(1) hue-rotate(180deg) saturate(0.4) brightness(0.86)
       contrast(0.9);
     --polvo-map-marker-shadow: rgb(0 0 0 / 0.6);
-    --polvo-map-attribution-bg: rgb(18 19 22 / 0.86);
+    --polvo-map-attribution-bg: rgb(37 36 34 / 0.86);
   }
 
   /*
@@ -538,8 +418,8 @@
    * Only the --polvo-site-lightbox-* pair are raw colors: theme-independent on purpose.
    */
   :root {
-    /* color roles. Rules between sections are cobalt, as in the printed book; on dark the rule
-       cobalt is mixed toward the page (rule-strength) so lines stay quiet on the near-black page. */
+    /* color roles. A rule between sections is ink at full strength in light; in dark the ink is
+       mixed toward the page (rule-strength) so lines stay quiet. */
     --polvo-site-bg: var(--polvo-bg);
     --polvo-site-surface: var(--polvo-surface);
     --polvo-site-surface-alt: var(--polvo-surface-2);
@@ -555,8 +435,8 @@
     --polvo-site-primary-subtle: var(--polvo-accent-subtle);
     --polvo-site-link: var(--polvo-site-primary);
     --polvo-site-focus: var(--polvo-focus-ring);
-    --polvo-site-heading: var(--polvo-site-primary);
-    --polvo-site-note: var(--polvo-crayon);
+    --polvo-site-heading: var(--polvo-site-text);
+    --polvo-site-note: var(--polvo-sky-text);
     /* bands */
     --polvo-site-hero-bg: var(--polvo-site-bg);
     --polvo-site-hero-fg: var(--polvo-site-text);
@@ -564,40 +444,39 @@
     --polvo-site-cta-fg: var(--polvo-site-primary-contrast);
     --polvo-site-footer-bg: var(--polvo-site-surface-alt);
     --polvo-site-footer-fg: var(--polvo-site-text);
-    --polvo-site-lightbox-bg: rgb(11 28 61 / 0.95);
-    --polvo-site-lightbox-fg: #f5ebd3;
+    --polvo-site-lightbox-bg: rgb(37 36 34 / 0.95);
+    --polvo-site-lightbox-fg: #f1faee;
 
-    /* type: condensed display headlines, serif reading text, mono labels, a rare hand note */
+    /* type: Figtree for headings and body, DM Mono for labels. Sizes follow the landing. */
     --polvo-site-font-heading: var(--polvo-font-display);
-    --polvo-site-font-body: var(--polvo-font-serif);
+    --polvo-site-font-body: var(--polvo-font-sans);
     --polvo-site-font-label: var(--polvo-font-mono);
     --polvo-site-font-hand: var(--polvo-font-hand);
     --polvo-site-heading-weight: var(--polvo-display-weight);
     --polvo-site-heading-stretch: var(--polvo-display-stretch);
     --polvo-site-heading-leading: var(--polvo-display-leading);
     --polvo-site-heading-tracking: var(--polvo-display-tracking);
-    --polvo-site-text-size: 1.1875rem;
-    --polvo-site-lede-size: clamp(1.3125rem, 1.9vw, 1.6875rem);
-    --polvo-site-label-size: 0.75rem;
-    --polvo-site-h1-size: clamp(3.75rem, 10.5vw, 9rem);
-    --polvo-site-h2-size: clamp(3rem, 7.4vw, 7rem);
+    --polvo-site-text-size: 1.0625rem;
+    --polvo-site-lede-size: clamp(1.0625rem, 1.6vw, 1.1875rem);
+    --polvo-site-label-size: 0.78125rem;
+    --polvo-site-h1-size: clamp(2.75rem, 8vw, 5rem);
+    --polvo-site-h2-size: clamp(1.75rem, 4.2vw, 2.625rem);
     /* an h2 that shares its row with content (Section layout="spread") */
-    --polvo-site-h2-spread-size: clamp(2.75rem, 5.2vw, 5rem);
-    --polvo-site-h3-size: clamp(1.75rem, 2.6vw, 2.25rem);
-    /* handwriting is crayon, which only passes contrast as large text: never under 1.5rem */
-    --polvo-site-note-size: clamp(1.5rem, 2vw, 1.75rem);
-    --polvo-site-leading: 1.5;
+    --polvo-site-h2-spread-size: clamp(1.75rem, 3.6vw, 2.375rem);
+    --polvo-site-h3-size: clamp(1.1875rem, 1.6vw, 1.375rem);
+    --polvo-site-note-size: clamp(1.1875rem, 1.6vw, 1.375rem);
+    --polvo-site-leading: 1.55;
 
     /* shape + rhythm */
-    --polvo-site-rule: 1.5px;
+    --polvo-site-rule: 1px;
     --polvo-site-radius: var(--polvo-radius-md);
-    --polvo-site-radius-lg: var(--polvo-radius-xl);
-    --polvo-site-radius-button: var(--polvo-radius-control);
+    --polvo-site-radius-lg: var(--polvo-radius-sheet);
+    --polvo-site-radius-button: var(--polvo-radius-button);
     --polvo-site-shadow: var(--polvo-elevation-0);
-    --polvo-site-container: 82rem;
+    --polvo-site-container: 70rem;
     --polvo-site-narrow: 40rem;
     --polvo-site-gutter: clamp(20px, 4vw, 64px);
-    --polvo-site-section-y: clamp(4rem, 8vw, 7.5rem);
+    --polvo-site-section-y: clamp(3.5rem, 9vw, 7rem);
     --polvo-site-gap: clamp(1.5rem, 3vw, 3rem);
     --polvo-site-duration: var(--polvo-duration-base);
   }

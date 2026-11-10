@@ -19,8 +19,8 @@
   }
 
   .polvo-badge--accent {
-    --_tone: var(--polvo-accent);
-    --_fill: var(--polvo-accent-subtle);
+    --_tone: var(--polvo-sky-text);
+    --_fill: var(--polvo-sky-tint);
   }
   .polvo-badge--success {
     --_tone: var(--polvo-success);
@@ -39,10 +39,24 @@
   .polvo-badge--dot {
     padding: 0;
     height: auto;
+    font-family: var(--polvo-font-sans);
     font-size: var(--polvo-text-sm);
     font-weight: var(--polvo-weight-regular);
     color: var(--polvo-text-muted);
     background: transparent;
+  }
+  /* in a dot the tone is a fill, not words, so it takes the full colour */
+  .polvo-badge--dot.polvo-badge--accent {
+    --_tone: var(--polvo-sky);
+  }
+  .polvo-badge--dot.polvo-badge--warning {
+    --_tone: var(--polvo-lime);
+  }
+  .polvo-badge--dot.polvo-badge--danger {
+    --_tone: var(--polvo-flame);
+  }
+  .polvo-badge--dot.polvo-badge--warning > .polvo-badge__dot {
+    box-shadow: 0 0 0 1.5px var(--polvo-lime-line);
   }
   .polvo-badge--dot.polvo-badge--neutral {
     --_tone: var(--polvo-text-subtle);

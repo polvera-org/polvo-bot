@@ -14,7 +14,7 @@ Styles come from `import "@polvo/ui/styles.css"` once per app.
 
 | Prop              | Type                      | Default  | Notes                                               |
 | ----------------- | ------------------------- | -------- | --------------------------------------------------- |
-| `icon`            | `ReactNode`               | -        | 40px muted lucide icon, decorative                  |
+| `icon`            | `ReactNode`               | -        | 40px muted Phosphor icon (`weight="regular"`), decorative |
 | `title`           | `ReactNode`               | required | 16/560: "Nothing to do. Nice."                      |
 | `description`     | `ReactNode`               | -        | one sentence                                        |
 | `action`          | `ReactNode`               | -        | primary button                                      |
@@ -25,10 +25,11 @@ Styles come from `import "@polvo/ui/styles.css"` once per app.
 ## Examples
 
 ```tsx
-import { Users } from "lucide-react";
+import { Icon } from "@polvo/ui";
+import { UsersIcon } from "@phosphor-icons/react/dist/csr/Users";
 
 <EmptyState
-  icon={<Users />}
+  icon={<Icon icon={UsersIcon} size={40} weight="regular" />}
   title="No customers yet"
   description="Add your first customer, or just tell Polvo about them."
   action={<Button variant="primary" onClick={create}>Add customer</Button>}

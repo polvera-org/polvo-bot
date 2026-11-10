@@ -25,13 +25,16 @@
     color: var(--polvo-accent-contrast);
     background-color: var(--polvo-accent);
   }
+  /* lime is "your turn": a fill under ink, with a rim so it holds on paper */
   .polvo-count-badge--warning {
-    color: var(--polvo-bg);
-    background-color: var(--polvo-warning);
+    color: var(--polvo-on-lime);
+    background-color: var(--polvo-lime);
+    box-shadow: 0 0 0 1.5px var(--polvo-lime-line);
   }
+  /* flame is "this failed": a fill under ink */
   .polvo-count-badge--danger {
-    color: var(--polvo-danger-contrast);
-    background-color: var(--polvo-danger);
+    color: var(--polvo-on-flame);
+    background-color: var(--polvo-flame);
   }
   .polvo-count-badge--neutral {
     color: var(--polvo-text);

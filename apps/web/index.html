@@ -3,13 +3,15 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="description" content="polvo: your agents, one place." />
-    <!-- Browser chrome can't read CSS variables: brand cobalt, kept in sync with the manifest. -->
-    <meta name="theme-color" content="#0B4A9E" />
+    <meta name="description" content="Polvo: one chat, a small team of AI agents." />
+    <!-- Browser chrome can't read CSS variables: the page colour of each theme (--polvo-bg),
+         kept in sync with the manifest and packages/ui/src/theme/tokens.css. -->
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f1faee" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#252422" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <link rel="apple-touch-icon" href="/icon.svg" />
-    <title>polvo</title>
+    <title>Polvo</title>
   </head>
   <body>
     <div id="root"></div>

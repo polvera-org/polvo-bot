@@ -1,4 +1,3 @@
-import { X } from "lucide-react";
 import {
   forwardRef,
   useCallback,
@@ -11,6 +10,8 @@ import {
 import { createPortal } from "react-dom";
 
 import { cx } from "../../internal/cx.js";
+import { XIcon } from "../../internal/icons.js";
+import { Icon } from "../Icon/index.js";
 
 export type SheetSize = "sm" | "md" | "lg";
 
@@ -164,7 +165,7 @@ export const Sheet = forwardRef<HTMLDivElement, SheetProps>(function Sheet(
             ) : null}
           </div>
           <button type="button" className="polvo-sheet__close" aria-label="Close" onClick={onClose}>
-            <X aria-hidden="true" />
+            <Icon icon={XIcon} />
           </button>
         </div>
         <div className="polvo-sheet__body polvo-scroll">{children}</div>

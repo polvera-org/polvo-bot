@@ -61,7 +61,7 @@
   }
   .polvo-toast__title {
     margin: 0;
-    font-weight: var(--polvo-weight-medium);
+    font-weight: var(--polvo-weight-bold);
   }
   .polvo-toast__description {
     margin: var(--polvo-space-1) 0 0;
@@ -81,7 +81,7 @@
     line-height: 1;
     background: transparent;
     border: 1px solid transparent;
-    border-radius: var(--polvo-radius-control);
+    border-radius: var(--polvo-radius-pill);
     cursor: pointer;
     transition:
       color var(--polvo-duration-fast) var(--polvo-ease-standard),

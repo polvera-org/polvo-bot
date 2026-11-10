@@ -14,24 +14,25 @@ Styles come from `import "@polvo/ui/styles.css"` once per app.
 
 | Prop         | Type                                              | Default   | Notes                                                        |
 | ------------ | ------------------------------------------------- | --------- | ------------------------------------------------------------ |
-| `icon`       | `ReactNode`                                       | required  | decorative icon (lucide), rendered `aria-hidden`             |
+| `icon`       | `ReactNode`                                       | required  | decorative Phosphor icon through `Icon`, rendered `aria-hidden` |
 | `aria-label` | `string`                                          | required  | accessible name; also the native tooltip unless `title` is set |
-| `variant`    | `"primary" \| "secondary" \| "ghost" \| "danger"` | `"ghost"` | same fills as `Button`                                       |
-| `size`       | `"sm" \| "md"`                                    | `"md"`    | 32px / 40px (44px under 768px)                               |
+| `variant`    | `"primary" \| "sky" \| "secondary" \| "ghost" \| "danger"` | `"ghost"` | same fills as `Button`; round                         |
+| `size`       | `"sm" \| "md"`                                    | `"md"`    | 34px / 44px                                                  |
 | `type`       | `"button" \| "submit" \| "reset"`                 | `"button"`|                                                              |
 | `...rest`    | native `<button>` attributes (no `children`)      | -         | `ref` forwarded                                              |
 
 ## Examples
 
 ```tsx
-import { X } from "lucide-react";
+import { Icon } from "@polvo/ui";
+import { XIcon } from "@phosphor-icons/react/dist/csr/X";
 
-<IconButton icon={<X />} aria-label="Close" onClick={onClose} />
+<IconButton icon={<Icon icon={XIcon} />} aria-label="Close" onClick={onClose} />
 ```
 
 ```tsx
 // as a Popover / Menu trigger: spread the trigger props
-<Menu trigger={(p) => <IconButton {...p} icon={<MoreHorizontal />} aria-label="More actions" />}>…</Menu>
+<Menu trigger={(p) => <IconButton {...p} icon={<Icon icon={DotsThreeIcon} />} aria-label="More actions" />}>…</Menu>
 ```
 
 ## Do / Don't

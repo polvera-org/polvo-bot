@@ -1,6 +1,6 @@
 // Minimal service worker: makes the app installable and keeps the shell reachable offline.
 // Network first for everything; API calls are never cached.
-const CACHE = "polvo-shell-v2";
+const CACHE = "polvo-shell-v3";
 const SHELL = ["/", "/manifest.webmanifest", "/icon.svg"];
 
 self.addEventListener("install", (event) => {

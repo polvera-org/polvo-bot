@@ -14,7 +14,7 @@ Styles come from `import "@polvo/ui/styles.css"` once per app.
 
 | Prop       | Type                         | Default  | Notes                                            |
 | ---------- | ---------------------------- | -------- | ------------------------------------------------ |
-| `icon`     | `ReactNode`                  | required | a lucide icon, decorative                        |
+| `icon`     | `ReactNode`                  | required | a Phosphor icon through `Icon`, decorative       |
 | `label`    | `string`                     | required | accessible name, tooltip, and text when extended |
 | `extended` | `boolean`                    | `false`  | pill with the label next to the icon             |
 | `...rest`  | native `<button>` attributes | -        | `ref` forwarded                                  |
@@ -22,7 +22,7 @@ Styles come from `import "@polvo/ui/styles.css"` once per app.
 ## Examples
 
 ```tsx
-<Screen title="Chats" fab={<Fab icon={<Plus />} label="New agent" onClick={create} />}>
+<Screen title="Chats" fab={<Fab icon={<Icon icon={PlusIcon} />} label="New agent" onClick={create} />}>
   …
 </Screen>
 ```
