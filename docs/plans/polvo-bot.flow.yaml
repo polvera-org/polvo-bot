@@ -151,7 +151,7 @@ steps:
     title: "Skills: list and skill detail (sonnet)"
     depends_on: [ux-nav, theme-fix]
     artifacts: [apps/web/src/routes/skills]
-    status: todo
+    status: doing
     notes: "One designer per screen, as Nicolas asked."
 
   - id: ui-skill-editor
