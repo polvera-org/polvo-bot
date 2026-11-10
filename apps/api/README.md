@@ -13,7 +13,8 @@ pnpm --filter @polvo/api polvo migrate   # landlord + space migrations
 pnpm --filter @polvo/api dev             # tsx watch src/main.ts
 ```
 
-Ops commands (built `bin/polvo.mjs`):
+Ops commands (built `bin/polvo.mjs`; from the repo root: `pnpm polvo <command>`, which reads
+`apps/api/.env` when the database is not already set in the environment):
 
 - `polvo migrate` runs every migration.
 - `polvo reset-password --email <email>` reads the new password from stdin, rehashes it and ends

@@ -9,6 +9,7 @@
   },
   "scripts": {
     "dev": "turbo run dev",
+    "polvo": "node apps/api/bin/polvo.mjs",
     "dev:stack": "node scripts/dev-stack.mjs",
     "dev:stack:stop": "node scripts/dev-stack.mjs stop",
     "dev:stack:status": "node scripts/dev-stack.mjs status",
