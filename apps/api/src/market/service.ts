@@ -1,12 +1,14 @@
-// The marketplace over `@polvo/bundles`' catalog (architecture 10). Adding copies an entry into
-// the space as ordinary records carrying where they came from: `source_plugin = "bundles"`,
-// `source_key`, `source_version`, `source_hash`, and a `content_hash` the API recomputes on every
-// save, so "edited" is `content_hash <> source_hash`. Automations go through
-// `@polvo/automations`, which calls back into `bundleDeps` here for the agents and skills.
+// The marketplace over `@polvo/bundles`' catalog (architecture 10) and the bundles of the plugins
+// switched on in the space (research's editor, skills and digest routine). Adding copies an entry
+// into the space as ordinary records carrying where they came from: `source_plugin` ("bundles" for
+// the core catalog, the plugin id otherwise), `source_key`, `source_version`, `source_hash`, and a
+// `content_hash` the API recomputes on every save, so "edited" is `content_hash <> source_hash`.
+// Automations go through `@polvo/automations`, which calls back into `bundleDeps` here (core) or
+// the composition's plugin installer for the agents and skills.
 import { randomUUID } from "node:crypto";
 
 import { sourceHash } from "@polvo/bundles";
-import type { BundledAgent, BundledSkill, Listing } from "@polvo/bundles";
+import type { BundledAgent, BundledSkill, Catalog, InstallSet, Listing, StarterPick } from "@polvo/bundles";
 import {
   agents as agentsTable,
   createAgent,
@@ -30,7 +32,8 @@ import {
   withSpaceTx,
 } from "@polvo/db";
 import type { Agent, Skill, TenantDb } from "@polvo/db";
-import type { SpaceRef } from "@polvo/kernel";
+import type { Bundle, BundledAutomation, SpaceRef } from "@polvo/kernel";
+import { listings as researchListings } from "@polvo/plugin-research";
 import type {
   MarketChange,
   MarketContent,
@@ -39,13 +42,14 @@ import type {
   MarketExtras,
   MarketRemoval,
 } from "@polvo/shared";
+import { checkDelegationLine } from "@polvo/shared";
 import { and, eq, isNull, sql } from "drizzle-orm";
 
 import type { ApiDeps } from "../deps.js";
 import { graphToDto, readGraphLoose } from "../dto/automation.js";
 import { ApiError, conflict, notFound } from "../http/errors.js";
 
-/** `source_plugin` of everything the marketplace adds. */
+/** `source_plugin` of everything the core catalog adds. */
 export const MARKET_PLUGIN = "bundles";
 
 const tenant = (space: SpaceRef) => ({ spaceId: space.id, schemaName: space.schemaName });
@@ -114,24 +118,128 @@ export async function rehashSkill(db: TenantDb, skillId: string): Promise<void> 
   await updateSkill(db, skillId, { contentHash: skillContentHash(s) });
 }
 
-const findAgent = async (db: TenantDb, key: string): Promise<Agent | null> => {
+const findAgent = async (db: TenantDb, plugin: string, key: string): Promise<Agent | null> => {
   const [row] = await db
     .select()
     .from(agentsTable)
-    .where(and(eq(agentsTable.sourcePlugin, MARKET_PLUGIN), eq(agentsTable.sourceKey, key), isNull(agentsTable.deletedAt)));
+    .where(and(eq(agentsTable.sourcePlugin, plugin), eq(agentsTable.sourceKey, key), isNull(agentsTable.deletedAt)));
   return row ?? null;
 };
 
-const findSkill = async (db: TenantDb, key: string): Promise<Skill | null> => {
+const findSkill = async (db: TenantDb, plugin: string, key: string): Promise<Skill | null> => {
   const [row] = await db
     .select()
     .from(skillsTable)
-    .where(and(eq(skillsTable.sourcePlugin, MARKET_PLUGIN), eq(skillsTable.sourceKey, key)));
+    .where(and(eq(skillsTable.sourcePlugin, plugin), eq(skillsTable.sourceKey, key)));
   return row ?? null;
 };
 
+/** The lines between live agents. */
+async function liveEdges(db: TenantDb): Promise<{ fromAgentId: string; toAgentId: string }[]> {
+  const r = await db.execute<{ f: string; t: string }>(sql`
+    select e.from_agent_id as f, e.to_agent_id as t from delegation_edges e
+    join agents a on a.id = e.from_agent_id and a.deleted_at is null
+    join agents b on b.id = e.to_agent_id and b.deleted_at is null`);
+  return r.rows.map((x) => ({ fromAgentId: x.f, toAgentId: x.t }));
+}
+
 const versionNewer = (catalog: number, stored: string | null): boolean =>
   stored !== null && Number.isFinite(Number(stored)) && catalog > Number(stored);
+
+// ── Sources: the core catalog, and each switched-on plugin's bundle ───────────────────────────
+
+/** Where entries come from. The core catalog is one; each plugin with a bundle is another. */
+export interface Source {
+  /** `source_plugin` of what it adds: "bundles" for the core catalog, else the plugin id. */
+  plugin: string;
+  /** The plugin's id, null for the core catalog (the DTO's `pluginId`). */
+  pluginId: string | null;
+  agents: Map<string, BundledAgent>;
+  skills: Map<string, BundledSkill>;
+  automations: Map<string, BundledAutomation>;
+  listings: Listing[];
+  installSet(key: string): InstallSet;
+  starters: StarterPick[];
+}
+
+function coreSource(catalog: Catalog): Source {
+  return {
+    plugin: MARKET_PLUGIN,
+    pluginId: null,
+    agents: new Map(catalog.bundle.agents.map((a) => [a.key, a])),
+    skills: new Map(catalog.bundle.skills.map((s) => [s.key, s])),
+    automations: new Map(catalog.bundle.automations.map((a) => [a.key, a])),
+    listings: catalog.listings,
+    installSet: (key) => catalog.installSet(key),
+    starters: catalog.starters,
+  };
+}
+
+/** Listings a plugin package ships for its own bundle. Others get listings built from the bundle. */
+const PLUGIN_LISTINGS: Record<string, readonly Omit<Listing, "traits" | "suggested">[]> = {
+  research: researchListings,
+};
+
+/** A plugin's bundle as a source, with the same install-set rule as `@polvo/bundles`. */
+export function pluginSource(pluginId: string, bundle: Bundle): Source {
+  const agents = new Map((bundle.agents ?? []).map((a) => [a.key, a]));
+  const skills = new Map((bundle.skills ?? []).map((s) => [s.key, s]));
+  const automations = new Map((bundle.automations ?? []).map((a) => [a.key, a]));
+  function installSet(key: string): InstallSet {
+    const out = { agents: new Set<string>(), skills: new Set<string>(), automations: new Set<string>() };
+    const addSkill = (k: string) => {
+      if (skills.has(k)) out.skills.add(k);
+    };
+    const addAgent = (k: string) => {
+      const a = agents.get(k);
+      if (!a || out.agents.has(k)) return;
+      out.agents.add(k);
+      a.skills.forEach(addSkill);
+    };
+    const x = automations.get(key);
+    if (x) {
+      out.automations.add(key);
+      (x.agents ?? []).forEach(addAgent);
+      (x.skills ?? []).forEach(addSkill);
+    } else if (agents.has(key)) addAgent(key);
+    else addSkill(key);
+    return { agents: [...out.agents], skills: [...out.skills], automations: [...out.automations] };
+  }
+  const known = new Map((PLUGIN_LISTINGS[pluginId] ?? []).map((l) => [l.key, l]));
+  const listings: Listing[] = [];
+  for (const [kind, entries] of [
+    ["agent", [...agents.values()]],
+    ["skill", [...skills.values()]],
+    ["automation", [...automations.values()]],
+  ] as const) {
+    for (const e of entries) {
+      const own = known.get(e.key);
+      if (own) {
+        listings.push({ ...own, version: e.version, adds: own.adds.map((a) => ({ ...a })), needsPlugins: [...own.needsPlugins], tags: [...own.tags] });
+        continue;
+      }
+      const set = installSet(e.key);
+      const nameOf = (k: string, m: Map<string, { name: string }>) => m.get(k)?.name ?? k;
+      const adds = [
+        { kind, key: e.key, name: e.name },
+        ...set.agents.filter((k) => k !== e.key).map((k) => ({ kind: "agent" as const, key: k, name: nameOf(k, agents) })),
+        ...set.skills.filter((k) => k !== e.key).map((k) => ({ kind: "skill" as const, key: k, name: nameOf(k, skills) })),
+      ];
+      listings.push({
+        key: e.key,
+        kind,
+        version: e.version,
+        title: e.name,
+        pitch: e.summary,
+        adds,
+        addsText: `Adds ${adds.map((a) => `the ${a.kind} ${a.name}`).join(", ")}.`,
+        needsPlugins: [pluginId],
+        tags: [...(e.tags ?? [])],
+      });
+    }
+  }
+  return { plugin: pluginId, pluginId, agents, skills, automations, listings, installSet, starters: [] };
+}
 
 export interface Market {
   list(space: SpaceRef): Promise<MarketEntryDto[]>;
@@ -144,42 +252,68 @@ export interface Market {
   update(space: SpaceRef, key: string, o: { keepCopy: boolean }): Promise<{ entry: MarketEntryDto; copyId: string | null }>;
   remove(space: SpaceRef, key: string, by: { userId: string }): Promise<{ entry: MarketEntryDto; removal: MarketRemoval }>;
   team(space: SpaceRef, entryIds: string[]): Promise<number>;
+  /** The catalog's team lines between the ready-made agents this space has, as agent ids. */
+  suggestedTeam(space: SpaceRef): Promise<{ fromAgentId: string; toAgentId: string; why: string }[]>;
   /** For `createAutomations({ bundleDeps })`: installs an automation's agents and skills. */
   bundleDeps(space: SpaceRef, req: { pluginId: string; key: string; agents: string[]; skills: string[] }): Promise<{ agents: Record<string, string> }>;
-  /** Whether a bundled record has a newer catalog version. */
+  /** Whether a bundled record has a newer version in the catalog (or its plugin's bundle). */
   updateAvailable(kind: "agent" | "skill", row: { sourcePlugin: string | null; sourceKey: string | null; sourceVersion: string | null }): boolean;
 }
 
 export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "kernel">): Market {
   const { catalog } = deps;
-  const agentEntries = new Map(catalog.bundle.agents.map((a) => [a.key, a]));
-  const skillEntries = new Map(catalog.bundle.skills.map((s) => [s.key, s]));
-  const automationEntries = new Map(catalog.bundle.automations.map((a) => [a.key, a]));
+  const core = coreSource(catalog);
+  /** Plugin sources seen so far, by plugin id: a plugin's bundle is the same in every space. */
+  const seen = new Map<string, Source>();
 
-  const listingOf = (key: string): Listing => {
-    const l = catalog.listing(key);
-    if (!l) throw notFound("That catalog entry");
-    return l;
-  };
+  /** The core catalog, then each plugin switched on in the space that ships a bundle. */
+  function sourcesOf(space: SpaceRef): Source[] {
+    let bundles: { pluginId: string; value: Bundle }[] = [];
+    try {
+      bundles = deps.kernel.registry(space.id).bundles();
+    } catch {
+      bundles = [];
+    }
+    const out = [core];
+    for (const b of bundles) {
+      if (b.pluginId === "core") continue;
+      let s = seen.get(b.pluginId);
+      if (!s) {
+        s = pluginSource(b.pluginId, b.value);
+        seen.set(b.pluginId, s);
+      }
+      out.push(s);
+    }
+    return out;
+  }
+
+  function find(space: SpaceRef, key: string): { src: Source; listing: Listing } {
+    for (const src of sourcesOf(space)) {
+      const listing = src.listings.find((l) => l.key === key);
+      if (listing) return { src, listing };
+    }
+    throw notFound("That catalog entry");
+  }
 
   // ── Installing one record ───────────────────────────────────────────────
 
-  async function installSkill(db: TenantDb, key: string): Promise<{ skill: Skill; created: boolean }> {
-    const existing = await findSkill(db, key);
+  async function installSkill(db: TenantDb, src: Source, key: string): Promise<{ skill: Skill; created: boolean }> {
+    const existing = await findSkill(db, src.plugin, key);
     if (existing) return { skill: existing, created: false };
-    const e = skillEntries.get(key);
+    const e = src.skills.get(key);
     if (!e) throw notFound(`The skill "${key}"`);
     const hash = sourceHash("skill", e);
     const base = skillNameOf(key);
     for (let n = 1; n < 20; n++) {
       const name = n === 1 ? base : `${base}-${n}`;
       try {
+        await db.execute("savepoint market_skill");
         const skill = await createSkill(db, {
           name,
           description: e.description,
           body: e.body,
           files: e.files ?? [],
-          sourcePlugin: MARKET_PLUGIN,
+          sourcePlugin: src.plugin,
           sourceKey: key,
           sourceVersion: String(e.version),
           sourceHash: hash,
@@ -188,26 +322,28 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
         return { skill, created: true };
       } catch (err) {
         if (!isUniqueViolation(err)) throw err;
-        const raced = await findSkill(db, key);
+        await db.execute("rollback to savepoint market_skill");
+        const raced = await findSkill(db, src.plugin, key);
         if (raced) return { skill: raced, created: false };
       }
     }
     throw conflict(`No free name for the skill "${base}".`);
   }
 
-  async function installAgent(db: TenantDb, key: string): Promise<{ agent: Agent; created: boolean; skills: { skill: Skill; created: boolean }[] }> {
-    const e = agentEntries.get(key);
+  async function installAgent(db: TenantDb, src: Source, key: string): Promise<{ agent: Agent; created: boolean; skills: { skill: Skill; created: boolean }[] }> {
+    const e = src.agents.get(key);
     if (!e) throw notFound(`The agent "${key}"`);
     const skills = [];
-    for (const k of e.skills) skills.push(await installSkill(db, k));
-    const existing = await findAgent(db, key);
+    for (const k of e.skills) if (src.skills.has(k)) skills.push(await installSkill(db, src, k));
+    const existing = await findAgent(db, src.plugin, key);
     if (existing) return { agent: existing, created: false, skills };
-    const suggested = catalog.listing(key)?.suggested;
+    const suggested = src.listings.find((l) => l.key === key)?.suggested;
     const hash = sourceHash("agent", e);
     const base = agentSlugOf(e.name);
     for (let n = 1; n < 20; n++) {
       const slug = n === 1 ? base : `${base.slice(0, 36)}-${n}`;
       try {
+        await db.execute("savepoint market_agent");
         const agent = await createAgent(db, {
           name: e.name,
           slug,
@@ -218,7 +354,7 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
           directChat: e.directChat,
           runCapMicrousd: suggested?.runCapMicrousd ?? null,
           weekCapMicrousd: suggested?.weeklyCapMicrousd ?? null,
-          sourcePlugin: MARKET_PLUGIN,
+          sourcePlugin: src.plugin,
           sourceKey: key,
           sourceVersion: String(e.version),
           sourceHash: hash,
@@ -228,7 +364,8 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
         return { agent, created: true, skills };
       } catch (err) {
         if (!isUniqueViolation(err)) throw err;
-        const raced = await findAgent(db, key);
+        await db.execute("rollback to savepoint market_agent");
+        const raced = await findAgent(db, src.plugin, key);
         if (raced) return { agent: raced, created: false, skills };
       }
     }
@@ -238,6 +375,7 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
   // ── What the space has ──────────────────────────────────────────────────
 
   interface Installed {
+    /** By source key; every record that came from the catalog or a plugin. */
     agents: Map<string, Agent>;
     skills: Map<string, Skill>;
     automations: Map<string, { id: string; name: string; sourceVersion: string | null; edited: boolean; graph: unknown }>;
@@ -247,11 +385,11 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
     const [agentRows, skillRows] = await withSpaceDb(tenant(space), async (db) => [await listAgents(db), await listSkills(db)] as const);
     const views = await deps.automations.list(space);
     return {
-      agents: new Map(agentRows.filter((a) => a.sourcePlugin === MARKET_PLUGIN && a.sourceKey).map((a) => [a.sourceKey!, a])),
-      skills: new Map(skillRows.filter((s) => s.sourcePlugin === MARKET_PLUGIN && s.sourceKey).map((s) => [s.sourceKey!, s])),
+      agents: new Map(agentRows.filter((a) => a.sourcePlugin !== null && a.sourceKey).map((a) => [a.sourceKey!, a])),
+      skills: new Map(skillRows.filter((s) => s.sourcePlugin !== null && s.sourceKey).map((s) => [s.sourceKey!, s])),
       automations: new Map(
         views
-          .filter((v) => v.automation.sourcePlugin === MARKET_PLUGIN && v.automation.sourceKey)
+          .filter((v) => v.automation.sourcePlugin !== null && v.automation.sourceKey)
           .map((v) => [
             v.automation.sourceKey!,
             {
@@ -293,8 +431,8 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
     return out;
   }
 
-  function triggerOf(key: string): MarketEntryDto["trigger"] {
-    const a = automationEntries.get(key);
+  function triggerOf(src: Source, key: string): MarketEntryDto["trigger"] {
+    const a = src.automations.get(key);
     if (!a) return null;
     const t = a.graph.nodes.find((n) => n.type === "core.schedule" || n.type === "core.manual" || n.type.endsWith(".trigger") || n.type.includes("trigger"));
     const type = t?.type ?? a.graph.nodes[0]?.type ?? "core.manual";
@@ -302,11 +440,11 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
     return { kind, label: t?.label ?? (kind === "manual" ? "Run by hand" : kind === "schedule" ? "On a schedule" : "When something happens") };
   }
 
-  function entryDto(l: Listing, have: Installed, plugins: Map<string, { name: string; enabled: boolean }>): MarketEntryDto {
+  function entryDto(src: Source, l: Listing, have: Installed, plugins: Map<string, { name: string; enabled: boolean }>): MarketEntryDto {
     const rec = recordOf(have, l.kind, l.key);
-    const agent = l.kind === "agent" ? agentEntries.get(l.key) : undefined;
-    const skill = l.kind === "skill" ? skillEntries.get(l.key) : undefined;
-    const auto = l.kind === "automation" ? automationEntries.get(l.key) : undefined;
+    const agent = l.kind === "agent" ? src.agents.get(l.key) : undefined;
+    const skill = l.kind === "skill" ? src.skills.get(l.key) : undefined;
+    const auto = l.kind === "automation" ? src.automations.get(l.key) : undefined;
     const summary = agent?.summary ?? skill?.summary ?? auto?.summary ?? l.pitch;
     return {
       id: l.key,
@@ -316,7 +454,7 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
       pitch: l.pitch,
       description: agent?.description ?? skill?.description ?? auto?.summary ?? summary,
       version: String(l.version),
-      pluginId: null,
+      pluginId: src.pluginId,
       needsPlugins: l.needsPlugins,
       tags: l.tags,
       avatarSeed: agent?.avatarSeed ?? null,
@@ -326,11 +464,12 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
         pluginId: id,
         name: plugins.get(id)?.name ?? id,
         enabled: plugins.get(id)?.enabled ?? false,
-        bringsIt: false,
+        // Switching the plugin on installs it (AUTO-19): its own routine, installed switched off.
+        bringsIt: src.pluginId === id && (auto?.installOnEnable ?? false),
       })),
       traits: l.traits ? { ...l.traits, expertise: [...l.traits.expertise] } : null,
       suggested: l.suggested ? { runCapMicrousd: l.suggested.runCapMicrousd, weeklyCapMicrousd: l.suggested.weeklyCapMicrousd } : null,
-      trigger: l.kind === "automation" ? triggerOf(l.key) : null,
+      trigger: l.kind === "automation" ? triggerOf(src, l.key) : null,
       whenOn: l.whenOn ?? null,
       installed: rec !== null,
       installedId: rec?.id ?? null,
@@ -342,7 +481,8 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
   }
 
   async function entryNow(space: SpaceRef, key: string): Promise<MarketEntryDto> {
-    return entryDto(listingOf(key), await installed(space), pluginFacts(space));
+    const { src, listing } = find(space, key);
+    return entryDto(src, listing, await installed(space), pluginFacts(space));
   }
 
   const kindOf = (space: SpaceRef) => {
@@ -355,31 +495,31 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
     return (type: string) => types.get(type) ?? (type === "core.schedule" || type === "core.manual" ? "trigger" : "action");
   };
 
-  function catalogContent(space: SpaceRef, l: Listing): MarketContent {
+  function catalogContent(space: SpaceRef, src: Source, l: Listing): MarketContent {
     if (l.kind === "agent") {
-      const a = agentEntries.get(l.key)!;
+      const a = src.agents.get(l.key)!;
       return {
         kind: "agent",
         instructions: a.instructions,
-        skills: a.skills.map((k) => ({ entryId: k, name: skillEntries.get(k)?.name ?? skillNameOf(k) })),
-        firstMessage: catalog.starters.find((s) => s.agent === l.key)?.firstMessage ?? null,
+        skills: a.skills.map((k) => ({ entryId: k, name: src.skills.get(k)?.name ?? skillNameOf(k) })),
+        firstMessage: src.starters.find((s) => s.agent === l.key)?.firstMessage ?? null,
       };
     }
     if (l.kind === "skill") {
-      const s = skillEntries.get(l.key)!;
+      const s = src.skills.get(l.key)!;
       return { kind: "skill", description: s.description, body: s.body };
     }
-    const x = automationEntries.get(l.key)!;
+    const x = src.automations.get(l.key)!;
     const g = graphToDto(x.graph, kindOf(space));
     return {
       kind: "automation",
       nodes: g.nodes,
       edges: g.edges,
-      agents: (x.agents ?? []).map((k) => ({ entryId: k, name: agentEntries.get(k)?.name ?? k, avatarSeed: agentEntries.get(k)?.avatarSeed ?? k })),
+      agents: (x.agents ?? []).map((k) => ({ entryId: k, name: src.agents.get(k)?.name ?? k, avatarSeed: src.agents.get(k)?.avatarSeed ?? k })),
     };
   }
 
-  async function yoursOf(space: SpaceRef, l: Listing, have: Installed): Promise<MarketContent | null> {
+  async function yoursOf(space: SpaceRef, src: Source, l: Listing, have: Installed): Promise<MarketContent | null> {
     if (l.kind === "agent") {
       const a = have.agents.get(l.key);
       if (!a) return null;
@@ -388,7 +528,7 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
         kind: "agent",
         instructions: a.instructions,
         skills: attached.map((s) => ({ entryId: s.sourceKey ?? s.id, name: s.name })),
-        firstMessage: catalog.starters.find((s) => s.agent === l.key)?.firstMessage ?? null,
+        firstMessage: src.starters.find((s) => s.agent === l.key)?.firstMessage ?? null,
       };
     }
     if (l.kind === "skill") {
@@ -419,7 +559,7 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
       const a = have.agents.get(l.key)!;
       const attached = await withSpaceDb(tenant(space), (db) => listAgentSkills(db, a.id));
       return {
-        goes: [`${a.name} and your conversation with it`],
+        goes: [`${a.name}. Your conversation with it stays, to read`],
         stays: attached.map((s) => `The skill ${s.name}`),
       };
     }
@@ -437,8 +577,8 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
   }
 
   /** Every record id an entry's add could have created, by kind. */
-  function installSetIds(have: Installed, key: string): Map<string, "agent" | "skill" | "automation"> {
-    const set = catalog.installSet(key);
+  function installSetIds(src: Source, have: Installed, key: string): Map<string, "agent" | "skill" | "automation"> {
+    const set = src.installSet(key);
     const out = new Map<string, "agent" | "skill" | "automation">();
     for (const k of set.agents) {
       const a = have.agents.get(k);
@@ -466,6 +606,7 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
         return;
       }
       await deleteAgent(db, id);
+      // Archived with it: the chat stays readable (and takes no new messages).
       const thread = await getThreadByAgent(db, id);
       if (thread) await setThreadArchived(db, thread.id, true);
     });
@@ -475,17 +616,17 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
     async list(space) {
       const have = await installed(space);
       const plugins = pluginFacts(space);
-      return catalog.listings.map((l) => entryDto(l, have, plugins));
+      return sourcesOf(space).flatMap((src) => src.listings.map((l) => entryDto(src, l, have, plugins)));
     },
 
     async detail(space, key) {
-      const l = listingOf(key);
+      const { src, listing } = find(space, key);
       const have = await installed(space);
       return {
-        ...entryDto(l, have, pluginFacts(space)),
-        content: catalogContent(space, l),
-        yours: await yoursOf(space, l, have),
-        removal: await removalOf(space, l, have),
+        ...entryDto(src, listing, have, pluginFacts(space)),
+        content: catalogContent(space, src, listing),
+        yours: await yoursOf(space, src, listing, have),
+        removal: await removalOf(space, listing, have),
       };
     },
 
@@ -497,17 +638,17 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
     },
 
     async install(space, key, o = {}) {
-      const l = listingOf(key);
+      const { src, listing: l } = find(space, key);
       const before = await installed(space);
       const already = recordOf(before, l.kind, key);
       if (already && !o.allowExisting) throw conflict("That is in this space already.", { id: already.id });
-      const set = catalog.installSet(key);
+      const set = src.installSet(key);
       // Agents and skills first, in one transaction; then the automations, which find them.
       await withSpaceTx(tenant(space), async (db) => {
-        for (const k of set.skills) await installSkill(db, k);
-        for (const k of set.agents) await installAgent(db, k);
+        for (const k of set.skills) await installSkill(db, src, k);
+        for (const k of set.agents) await installAgent(db, src, k);
       });
-      for (const k of set.automations) await deps.automations.install(space, MARKET_PLUGIN, k);
+      for (const k of set.automations) await deps.automations.install(space, src.plugin, k);
       const after = await installed(space);
       const added: MarketChange[] = [];
       const push = (kind: "agent" | "skill" | "automation", k: string) => {
@@ -523,13 +664,13 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
       for (const k of set.automations) if (k !== key) push("automation", k);
       const self = recordOf(after, l.kind, key);
       if (!self) throw new ApiError("internal", "The entry was not added.");
-      return { entry: entryDto(l, after, pluginFacts(space)), id: self.id, added };
+      return { entry: entryDto(src, l, after, pluginFacts(space)), id: self.id, added };
     },
 
     async undo(space, key, ids, by) {
-      listingOf(key);
+      const { src } = find(space, key);
       const have = await installed(space);
-      const allowed = installSetIds(have, key);
+      const allowed = installSetIds(src, have, key);
       // Automations first (they point at agents), then agents, then skills.
       const order = { automation: 0, agent: 1, skill: 2 } as const;
       const picked = ids
@@ -540,7 +681,7 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
     },
 
     async update(space, key, { keepCopy }) {
-      const l = listingOf(key);
+      const { src, listing: l } = find(space, key);
       const have = await installed(space);
       const rec = recordOf(have, l.kind, key);
       if (!rec) throw notFound("That entry in this space");
@@ -564,7 +705,7 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
       await withSpaceTx(tenant(space), async (db) => {
         if (l.kind === "skill") {
           const s = have.skills.get(key)!;
-          const e = skillEntries.get(key)!;
+          const e = src.skills.get(key)!;
           if (keepCopy) {
             const copy = await createSkill(db, {
               name: `${s.name}-copy-${randomUUID().slice(0, 4)}`,
@@ -586,7 +727,7 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
           return;
         }
         const a = have.agents.get(key)!;
-        const e = agentEntries.get(key)!;
+        const e = src.agents.get(key)!;
         if (keepCopy) {
           const skillIds = (await listAgentSkills(db, a.id)).map((s) => s.id);
           const copy = await createAgent(db, {
@@ -607,7 +748,7 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
           copyId = copy.id;
         }
         const skills = [];
-        for (const k of e.skills) skills.push((await installSkill(db, k)).skill.id);
+        for (const k of e.skills) if (src.skills.has(k)) skills.push((await installSkill(db, src, k)).skill.id);
         const hash = sourceHash("agent", e);
         await updateAgent(db, a.id, {
           name: e.name,
@@ -626,7 +767,7 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
     },
 
     async remove(space, key, by) {
-      const l = listingOf(key);
+      const { listing: l } = find(space, key);
       const have = await installed(space);
       const rec = recordOf(have, l.kind, key);
       if (!rec) throw notFound("That entry in this space");
@@ -641,26 +782,42 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
       const lines = catalog.teamFor(keys);
       let added = 0;
       await withSpaceTx(tenant(space), async (db) => {
+        await db.execute(sql`lock table delegation_edges in share row exclusive mode`);
+        const current = await liveEdges(db);
         for (const t of lines) {
           const from = have.agents.get(t.from);
           const to = have.agents.get(t.to);
           if (!from || !to) continue;
-          // Counted by insert, so a line the space already has is not counted again.
-          const res = await db.execute(
-            sql`insert into delegation_edges (from_agent_id, to_agent_id) values (${from.id}, ${to.id}) on conflict do nothing returning 1`,
+          const line = { fromAgentId: from.id, toAgentId: to.id };
+          // The same rule as `PUT /team/edges`: a line that would make a loop or too long a chain
+          // with what the owner drew is left out, never forced in.
+          if (current.some((x) => x.fromAgentId === from.id && x.toAgentId === to.id)) continue;
+          if (checkDelegationLine(current, line)) continue;
+          await db.execute(
+            sql`insert into delegation_edges (from_agent_id, to_agent_id) values (${from.id}, ${to.id}) on conflict do nothing`,
           );
-          added += res.rows.length;
+          current.push(line);
+          added += 1;
         }
       });
       return added;
     },
 
+    async suggestedTeam(space) {
+      const have = await installed(space);
+      return catalog.teamFor([...have.agents.keys()]).flatMap((t) => {
+        const from = have.agents.get(t.from);
+        const to = have.agents.get(t.to);
+        return from && to ? [{ fromAgentId: from.id, toAgentId: to.id, why: t.why }] : [];
+      });
+    },
+
     async bundleDeps(space, req) {
       const result: Record<string, string> = {};
       await withSpaceTx(tenant(space), async (db) => {
-        for (const k of req.skills) if (skillEntries.has(k)) await installSkill(db, k);
+        for (const k of req.skills) if (core.skills.has(k)) await installSkill(db, core, k);
         for (const k of req.agents) {
-          if (agentEntries.has(k)) result[k] = (await installAgent(db, k)).agent.id;
+          if (core.agents.has(k)) result[k] = (await installAgent(db, core, k)).agent.id;
           else {
             const [row] = await db
               .select()
@@ -674,8 +831,10 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
     },
 
     updateAvailable(kind, row) {
-      if (row.sourcePlugin !== MARKET_PLUGIN || !row.sourceKey) return false;
-      const e = kind === "agent" ? agentEntries.get(row.sourceKey) : skillEntries.get(row.sourceKey);
+      if (row.sourcePlugin === null || !row.sourceKey) return false;
+      const src = row.sourcePlugin === MARKET_PLUGIN ? core : seen.get(row.sourcePlugin);
+      if (!src) return false;
+      const e = kind === "agent" ? src.agents.get(row.sourceKey) : src.skills.get(row.sourceKey);
       return e ? versionNewer(e.version, row.sourceVersion) : false;
     },
   };
