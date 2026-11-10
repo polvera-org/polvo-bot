@@ -365,7 +365,7 @@ steps:
     phase: implement
     agent: ada
     title: "Wire every package into one process, local dev stack on this Mac, end-to-end tests with the fake harness (opus)"
-    depends_on: [api, delegation, engine-gaps, pages, router, bundles, plugin-claude, plugin-cursor, plugin-slack, plugin-research]
+    depends_on: [api, delegation, pages, router, bundles, plugin-claude, plugin-cursor, plugin-slack, plugin-research]
     artifacts: [apps/api/src/compose.ts, apps/api/src/main.ts, apps/api/test/e2e]
     status: todo
 
@@ -422,14 +422,14 @@ steps:
     phase: verify
     agent: nebula
     title: "QA and security review against the acceptance criteria (fable)"
-    depends_on: [integrate-chat, integrate-manage, integrate-pages, integrate-automations, deploy-homelab]
+    depends_on: [integrate-chat, integrate-manage, integrate-pages, integrate-automations, deploy-homelab, engine-gaps]
     status: todo
 
   - id: live-check
     phase: verify
     agent: nova
     title: "Run the stack on this Mac for real: register, create an agent and a skill, chat with a Claude run, build and publish a page, run an automation; fix what breaks (fable)"
-    depends_on: [integrate-chat, integrate-manage, integrate-pages, integrate-automations, deploy-homelab]
+    depends_on: [integrate-chat, integrate-manage, integrate-pages, integrate-automations, deploy-homelab, engine-gaps]
     status: todo
     notes: "No browser automation: API-level and CLI checks. Nothing is deployed or pushed."
 
