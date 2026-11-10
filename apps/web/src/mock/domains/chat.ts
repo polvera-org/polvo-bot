@@ -482,10 +482,14 @@ function decide(ctx: MockContext, approvalId: string): ApprovalDto {
   const approval = getInSpace<ApprovalRow>(ctx, APPROVALS, approvalId, "Approval");
   const { decision } = parse(approvalDecisionInput, ctx.body);
   // The first decision wins; a second one, from anywhere, is told so.
-  if (approval.status !== "pending") throw conflict("This was already answered");
+  // `details.status` is the stored answer, as on the real API.
+  if (approval.status !== "pending")
+    throw new HttpError("conflict", "This was already answered", { status: approval.status });
   if (approval.runId) {
     if (!ctx.player.decide(approval.runId, approval.id, decision))
-      throw conflict("This is no longer waiting for an answer");
+      throw new HttpError("conflict", "This is no longer waiting for an answer", {
+        status: table.get(approval.id)?.status ?? "cancelled",
+      });
   } else {
     table.update(approval.id, {
       status: decision === "approve" ? "approved" : "denied",

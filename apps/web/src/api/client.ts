@@ -46,6 +46,48 @@ export function parseErrorBody(status: number, body: unknown): ApiError {
   return new ApiError(status, "unknown", `Request failed (${status})`);
 }
 
+/* ---- what the app does about some errors wherever they happen ---- */
+
+type ApiErrorListener = (err: ApiError, path: string) => void;
+const errorListeners = new Set<ApiErrorListener>();
+
+/**
+ * Hear every failed request, whichever screen made it. The query client uses it to send the owner
+ * to sign-in on a 401 and to drop a space that is gone. Returns an unsubscribe fn.
+ */
+export function addApiErrorListener(fn: ApiErrorListener): () => void {
+  errorListeners.add(fn);
+  return () => errorListeners.delete(fn);
+}
+
+/** Paths whose 401 is an answer, not a lost sign-in: who is signed in, setup, signing in. */
+const AUTH_PATHS = /^\/(me|setup|auth\/)/;
+
+/** True when a 401 from `path` means the sign-in ran out (not a wrong password). */
+export const isSignedOutError = (err: unknown, path: string): boolean =>
+  err instanceof ApiError && err.status === 401 && !AUTH_PATHS.test(path);
+
+/** Statuses a proxy answers when the API behind it is down or restarting. */
+const UNREACHABLE = new Set([500, 502, 503, 504]);
+
+/** Codes whose server message is not for the owner, in plain words. */
+const PLAIN: Record<string, string> = {
+  network_error: "Can't reach polvo. Check that it is running, then try again.",
+  csrf_forbidden:
+    "polvo refused a request from this page. Open the app at its own address and try again.",
+  space_forbidden: "This space isn't available any more. Pick another one.",
+  internal: "Something went wrong on polvo's side. Try again.",
+};
+
+/**
+ * What to tell the owner about a failure: the server's own sentence where it wrote one for people,
+ * a plain-words line for the few codes whose message is technical, else `fallback`.
+ */
+export function errorMessage(err: unknown, fallback: string): string {
+  if (!(err instanceof ApiError)) return fallback;
+  return PLAIN[err.code] ?? (err.message && err.code !== "unknown" ? err.message : fallback);
+}
+
 export interface RequestOptions {
   method?: "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
   body?: unknown;
@@ -78,7 +120,7 @@ export async function request<T>(path: string, opts: RequestOptions = {}): Promi
     });
   } catch (cause) {
     if (cause instanceof DOMException && cause.name === "AbortError") throw cause;
-    throw new ApiError(0, "network_error", "Cannot reach the server");
+    throw notify(new ApiError(0, "network_error", "Cannot reach the server"), path);
   }
 
   if (res.status === 204) return undefined as T;
@@ -91,6 +133,23 @@ export async function request<T>(path: string, opts: RequestOptions = {}): Promi
       parsed = undefined;
     }
   }
-  if (!res.ok) throw parseErrorBody(res.status, parsed);
+  if (!res.ok) {
+    // No error body at all from a 5xx: the dev proxy (or a gateway) answered for an API that is
+    // down or restarting. Say so, rather than "request failed".
+    if (parsed === undefined && UNREACHABLE.has(res.status))
+      throw notify(new ApiError(res.status, "network_error", "Cannot reach the server"), path);
+    throw notify(parseErrorBody(res.status, parsed), path);
+  }
   return parsed as T;
+}
+
+function notify(err: ApiError, path: string): ApiError {
+  for (const fn of errorListeners) {
+    try {
+      fn(err, path);
+    } catch {
+      /* a listener never breaks the request that failed */
+    }
+  }
+  return err;
 }

@@ -24,6 +24,14 @@ export function rowStatus(
   /** The state in words, for the row's accessible name. */
   spoken: string | null;
 } {
+  if (thread.agentDeleted) {
+    // Its chat stays readable; the row says why nothing new will come.
+    return {
+      preview: thread.lastMessage?.text ?? "No messages",
+      previewPrefix: "Agent deleted · ",
+      spoken: "agent deleted",
+    };
+  }
   switch (thread.state) {
     case "working":
       return { preview: "Working…", tone: "accent", typing: true, spoken: "working" };

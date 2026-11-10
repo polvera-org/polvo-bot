@@ -123,6 +123,14 @@ function MessageBubble({
   );
 }
 
+/** Notices worth a second look: money, and a helper that was refused or stopped. */
+const WARNING_NOTICES: ReadonlySet<string> = new Set([
+  "budget_warning",
+  "delegation_refused",
+  "delegation_stopped",
+  "delegation_interrupted",
+]);
+
 function Part({ part, first, last }: { part: RunPart; first: boolean; last: boolean }) {
   switch (part.kind) {
     case "text":
@@ -142,7 +150,7 @@ function Part({ part, first, last }: { part: RunPart; first: boolean; last: bool
       return <OtherCard part={part} />;
     case "notice":
       return (
-        <p className={`chat-notice${part.code === "budget_warning" ? " chat-notice--warning" : ""}`}>
+        <p className={`chat-notice${WARNING_NOTICES.has(part.code) ? " chat-notice--warning" : ""}`}>
           {part.message}
         </p>
       );
