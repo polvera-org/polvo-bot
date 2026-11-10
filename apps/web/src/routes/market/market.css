@@ -10,12 +10,7 @@
   padding-bottom: var(--polvo-space-6);
   min-width: 0;
 }
-/* Rows run a little past the text column, so the words in a row start on the same edge as the
-   page's own words (its description, a pitch, a label). The page gutter is never narrower. */
-.mk-page .polvo-row-group,
-.mk-listing .polvo-row-group {
-  margin-inline: calc(var(--polvo-space-4) * -1);
-}
+/* Row groups sit in the text column, as on every other screen of the app (no bleed). */
 .mk-shelf {
   display: grid;
   gap: var(--polvo-space-4);
