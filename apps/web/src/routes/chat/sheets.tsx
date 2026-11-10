@@ -25,6 +25,7 @@ import {
   type UnsavedWorkDetails,
   type WorkDecision,
 } from "../../api";
+import { markdownToPlain } from "../../lib/plainText";
 import { useAnswerApproval } from "./cards";
 import { fileVerb, plural, splitPath } from "./words";
 
@@ -184,7 +185,7 @@ export function ApprovalSheet({
       onClose={onClose}
       size="sm"
       title={approval ? `Needs your OK: ${approval.action}` : "Needs your OK"}
-      description={approval?.summary}
+      description={approval ? markdownToPlain(approval.summary) : undefined}
       footer={
         <>
           <Button

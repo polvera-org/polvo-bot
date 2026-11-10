@@ -16,6 +16,7 @@ import { useAgents, useThreads, type Agent, type Thread } from "../api";
 import { useAgentStatus } from "../api/agentProfile";
 import { agentSeed } from "../lib/agents";
 import { chatTime } from "../lib/dates";
+import { markdownToPlain } from "../lib/plainText";
 import { subjectOf } from "./places";
 
 /** What a thread's row says, from its state. One line: state replaces the last message. */
@@ -30,7 +31,7 @@ export function rowStatus(
   if (thread.agentDeleted) {
     // Its chat stays readable; the row says why nothing new will come.
     return {
-      preview: thread.lastMessage?.text ?? "No messages",
+      preview: thread.lastMessage ? markdownToPlain(thread.lastMessage.text) : "No messages",
       previewPrefix: "Agent deleted · ",
       spoken: "agent deleted",
     };
@@ -58,7 +59,7 @@ export function rowStatus(
   const pausedWords = paused ? { previewPrefix: "Paused · ", spoken: "paused" } : null;
   if (thread.lastMessage) {
     return {
-      preview: thread.lastMessage.text,
+      preview: markdownToPlain(thread.lastMessage.text),
       spoken: null,
       ...(thread.lastMessage.from === "owner" ? { previewPrefix: "You: " } : {}),
       ...pausedWords,

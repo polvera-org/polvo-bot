@@ -234,7 +234,7 @@ describe("Markdown: alerts", () => {
 
 describe("Markdown: math (lazy)", () => {
   it("does not load math for ordinary text, including money", () => {
-    render(<Markdown>{"It costs $5 and R$ 10, or $x$."}</Markdown>);
+    render(<Markdown>{"It costs $5 and R$ 10, or $5-$10, or `$x$`."}</Markdown>);
     expect(loadMath).not.toHaveBeenCalled();
   });
 
@@ -252,6 +252,22 @@ describe("Markdown: math (lazy)", () => {
     const { container } = render(<Markdown>{"$$\nx^2 + y^2\n$$"}</Markdown>);
     await waitFor(() => expect(container.querySelector(".katex")).toBeInTheDocument());
     expect(loadMath).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders $x^2$ inline math", async () => {
+    loadMath.mockImplementation(async () => {
+      const [{ default: remarkMath }, { default: rehypeKatex }] = await Promise.all([
+        import("remark-math"),
+        import("rehype-katex"),
+      ]);
+      return {
+        remark: [[remarkMath, { singleDollarTextMath: false }]],
+        rehype: [[rehypeKatex, { trust: false, strict: "ignore", throwOnError: false }]],
+      };
+    });
+    const { container } = render(<Markdown>{"Area is $x^2$, it costs $5 and $10."}</Markdown>);
+    await waitFor(() => expect(container.querySelectorAll(".katex")).toHaveLength(1));
+    expect(container).toHaveTextContent("it costs $5 and $10.");
   });
 });
 

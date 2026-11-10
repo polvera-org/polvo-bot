@@ -40,6 +40,7 @@ import {
 } from "../../api";
 import { formatStamp } from "../../lib/dates";
 import { safeHref } from "../../lib/links";
+import { markdownToPlain } from "../../lib/plainText";
 import { useChatEnv } from "./env";
 import { PageCard } from "./PageCard";
 import {
@@ -191,7 +192,7 @@ export function ApprovalCard({ approval }: { approval: ApprovalView | ApprovalPa
         icon={status === "approved" ? <Check /> : <X />}
         title={words.title}
       >
-        <p>{approval.summary}</p>
+        <Markdown compact>{approval.summary}</Markdown>
         <p className="chat-card__note">{words.note}</p>
       </ChatCard>
     );
@@ -235,7 +236,7 @@ export function ApprovalCard({ approval }: { approval: ApprovalView | ApprovalPa
         )
       }
     >
-      <p>{approval.summary}</p>
+      <Markdown compact>{approval.summary}</Markdown>
       <Details details={approval.details} />
       <p className="chat-card__note">
         {env.readOnly
@@ -501,7 +502,7 @@ export function HandoffCard({ part }: { part: DelegationPart }) {
     ? "Working on it…"
     : failed
       ? "Couldn't finish. Open to see why."
-      : part.summary || "Done.";
+      : markdownToPlain(part.summary || "") || "Done.";
   return (
     <Link
       className="chat-card handoff"
@@ -655,10 +656,10 @@ export function EndCard({
           ) : null
         }
       >
-        <p>
+        <Markdown compact>
           {run.report?.summary ||
             "This task reached the most you allow one task to spend, so it stopped."}
-        </p>
+        </Markdown>
         <p className="chat-card__note">
           Nothing is lost. Continue picks up where it stopped, with a fresh allowance.
         </p>
@@ -786,7 +787,9 @@ export function RoutineRunCard({
     run.finishedAt !== null
       ? formatDuration(Date.parse(run.finishedAt) - Date.parse(run.startedAt))
       : null;
-  const said = summary && !STARTED.test(summary) && !going(run) ? summary : runSentence(run);
+  const said = markdownToPlain(
+    summary && !STARTED.test(summary) && !going(run) ? summary : runSentence(run),
+  );
   return (
     <Card className="chat-card routine-run" data-testid="routine-run">
       <div className="chat-card__head">

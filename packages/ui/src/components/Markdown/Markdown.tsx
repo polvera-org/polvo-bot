@@ -17,6 +17,7 @@ import { loadEmoji, loadHighlight, loadMath, type LazyPlugins } from "./lazy.js"
 import { MermaidBlock } from "./MermaidBlock.js";
 import {
   hastText,
+  normalizeInlineMath,
   rehypeNumericCells,
   remarkAlerts,
   remarkFenceState,
@@ -206,8 +207,9 @@ function useLazy(needed: boolean, load: () => Promise<LazyPlugins>): LazyPlugins
  * No raw HTML, only http(s)/mailto links, images never load.
  */
 export function Markdown({ children, className, compact = false, topHeading = 1 }: MarkdownProps) {
+  const source = normalizeInlineMath(children);
   const features = [
-    useLazy(HAS_MATH.test(children), loadMath),
+    useLazy(HAS_MATH.test(source), loadMath),
     useLazy(HAS_EMOJI.test(children), loadEmoji),
     useLazy(HAS_LANGUAGE_FENCE.test(children), loadHighlight),
   ];
@@ -221,7 +223,7 @@ export function Markdown({ children, className, compact = false, topHeading = 1 
         urlTransform={urlTransform}
         components={componentsFrom[topHeading]}
       >
-        {children}
+        {source}
       </ReactMarkdown>
     </div>
   );

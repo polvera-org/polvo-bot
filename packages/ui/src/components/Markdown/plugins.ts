@@ -8,6 +8,29 @@ export function isNumericText(text: string): boolean {
   return NUMERIC_CELL.test(text.trim());
 }
 
+/**
+ * `$x^2$` inline math. Money is `$5` and `R$ 10` here, so a single-dollar pair only counts as
+ * math the pandoc way: no space just inside either `$`, no digit straight after the opening one
+ * or after the closing one. Matches are rewritten to `$$x^2$$`, which remark-math reads as inline
+ * math. Code spans and fences are left alone.
+ */
+const INLINE_MATH = /(?<![\w$\\])\$(?=[^\s$\d])([^$\n]*?[^\s$\\])\$(?![\d$])/g;
+const CODE = /(^ {0,3}(`{3,}|~{3,})[\s\S]*?(^ {0,3}\2[ \t]*$|(?![\s\S]))|`+[^`\n]*`+)/gm;
+
+export const HAS_INLINE_MATH = new RegExp(INLINE_MATH.source);
+
+export function normalizeInlineMath(source: string): string {
+  if (!source.includes("$")) return source;
+  let out = "";
+  let last = 0;
+  const swap = (text: string) => text.replace(INLINE_MATH, (_m, body: string) => `$$${body}$$`);
+  for (const m of source.matchAll(CODE)) {
+    out += swap(source.slice(last, m.index)) + m[0];
+    last = m.index + m[0].length;
+  }
+  return out + swap(source.slice(last));
+}
+
 export type AlertKind = "note" | "tip" | "important" | "warning" | "caution";
 const ALERT_MARKER = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*\n?/i;
 
