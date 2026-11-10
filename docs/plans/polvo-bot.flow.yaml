@@ -392,7 +392,7 @@ steps:
     title: "Wire threads and chat to the real API: runs, SSE replay, router, harnesses; owns the web API client (opus)"
     depends_on: [contract-freeze]
     artifacts: [apps/web/src/api, apps/web/src/routes/chat]
-    status: doing
+    status: done
 
   - id: integrate-manage
     phase: implement
