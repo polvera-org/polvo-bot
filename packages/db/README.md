@@ -35,7 +35,7 @@ The landlord baseline also creates the `vector` (pgvector) and `pgcrypto` extens
 | Agents           | `agents` (soft delete), `skills`, `agent_skills` (ordered), `agent_credentials` (AGT-5), `delegation_edges`                                                                                                                                                                                                                                                                 |
 | Secrets, plugins | `credentials` (ciphertext only; plugin slots via `plugin_id` + `slot`), `plugin_state`                                                                                                                                                                                                                                                                                      |
 | Conversation     | `threads`, `sessions`, `messages`, `runs`, `run_events`                                                                                                                                                                                                                                                                                                                     |
-| Safety           | `approvals`, `audit_log` (append-only by trigger), `spend`                                                                                                                                                                                                                                                                                                                  |
+| Safety           | `approvals`, `audit_log` (append-only by trigger), `spend`, `permission_rules`                                                                                                                                                                                                                                                                                              |
 | Automations      | `automations` (soft delete), `automation_runs`, `automation_node_runs`                                                                                                                                                                                                                                                                                                      |
 | Channels         | `channel_bindings`, `channel_inbound`                                                                                                                                                                                                                                                                                                                                       |
 | Pages            | `pages`, `page_deployments`                                                                                                                                                                                                                                                                                                                                                 |
@@ -65,12 +65,35 @@ seq, hiding everything older without deleting it.
 | `getOrCreateAgentThread(db, agentId)` / `getOrCreateRoutineThread(db, automationId)` | One thread, race-safe                                              |
 | `listThreads(db, { limit, after })`                                                  | Chat list by last activity, with agent or automation, keyset paged |
 | `pageThread(db, threadId, { before, limit })`                                        | `{ items, nextBefore, segments }`, items oldest first              |
-| `ensureCurrentSegment(db, threadId)`                                                 | The open segment, or a `first` one                                 |
+| `ensureCurrentSegment(db, threadId)`                                                 | The open segment, or a `first` one; concurrent callers get one     |
 | `startSegment(db, threadId, { reason, summary?, workspaceId? })`                     | Ends the open segment, opens the next, in one statement            |
 | `newSegment`, `clearThread`                                                          | `/new`, `/clear`                                                   |
 | `markThreadRead`, `setThreadState`, `recordThreadActivity`                           | Unread, presence, preview                                          |
 
 `appendMessage` updates the thread's preview, activity time and unread count by itself.
+
+When a segment starts (`startSegment`, `newSegment`, `clearThread`, and `ensureCurrentSegment`
+after a segment ended), messages still `queued` in the previous segment move to the new one with
+a fresh `seq`, in their order: they show after the divider and survive `/clear`. Call the segment
+change inside `withTenantDbTx` to make the move atomic with it. `moveQueuedMessages(db, from, to)`
+does the same for sessions outside a thread.
+
+`ensureCurrentSegment` is race-safe across connections: the insert happens only while the thread
+has no current segment, under the thread row's lock, so callers at once all get the same segment.
+
+### Additions for the engine (step `engine-gaps`, migration `0002_engine_gaps`)
+
+| Where                                        | What                                                                                                                                                                                                                                                                                                               |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `permission_rules`                           | Allow rules of the `permission` tool: `scope` (`agent` / `workspace`), `agent_id` or `workspace_id`, `tool_name`, `pattern`, `created_by`, `created_at`. Unique per (scope, agent, workspace, tool, pattern). `listPermissionRules`, `addPermissionRule` (idempotent, `{ rule, created }`), `removePermissionRule` |
+| `runs.origin`, `approvals.origin`            | Nullable origin kind (`ORIGIN_KINDS`). `createRun({ origin })`, `createApproval({ origin })`                                                                                                                                                                                                                       |
+| `runs.harness_command`                       | The binary of the harness process whose pid is `runs.pid`. `setRunProcess(db, id, { pid, command })`, only while the run is active                                                                                                                                                                                 |
+| `setRunHarness(db, id, { harness, model? })` | Sets the harness after insert, only while the run is `queued`                                                                                                                                                                                                                                                      |
+| `checkpointRunUsage`                         | Writes only to an active (`queued` / `running`) run                                                                                                                                                                                                                                                                |
+| `channel_bindings.place_id`                  | Where replies go. `bindChannel({ placeId? })` (a re-bind without one keeps it), `setChannelPlace(db, channelId, conversationKey, placeId)`                                                                                                                                                                         |
+| `spend.agent_id`                             | `recordSpend({ agentId? })`; `agentSpendSince(db, agentId, since, { includeSpend: true })` adds the agent's spend rows to its run costs                                                                                                                                                                            |
+| `decideApproval`                             | Also returns `expiredNow`: true only for the call that expired the row                                                                                                                                                                                                                                             |
+| `AUTHOR_KINDS`                               | Adds `agent` (a message an agent posts outside a run, such as a digest)                                                                                                                                                                                                                                            |
 
 ## Tenant context
 
@@ -141,6 +164,8 @@ folder (architecture 11.4).
 - State changes that race are compare-and-set in the `WHERE` clause and return `null` (or
   `changed: false`) when they lost: `decideApproval`, `consumeApproval`, `finishRun`,
   `finishAutomationRun`, `settleQueuedMessage`, `updateNodeRun(..., expect)`.
+- Queries on one handle run one after another, never with `Promise.all` over one client (pg
+  warns, and a later pg refuses). Parallel work takes a handle each.
 - Patches ignore `undefined` keys; pass `null` to clear a field.
 - Rows come back as Drizzle's inferred types (`Agent`, `Session`, `Run`, ...). Mapping to
   DTOs belongs to `apps/api`.
