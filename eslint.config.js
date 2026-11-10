@@ -23,7 +23,7 @@ export default tseslint.config(
       "**/.playwright/**",
       "**/.claude/worktrees/**",
       // vendored polvera character engine: a verbatim copy, not ours to lint
-      "apps/www/src/vendor/**",
+      "packages/ui/src/components/Polvera/vendor/**",
       "apps/web/public/**",
     ],
   },

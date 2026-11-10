@@ -7,6 +7,7 @@ import {
   Footer,
   Grid,
   Hero,
+  PolveraMark,
   Section,
   Site,
   SiteNav,
@@ -24,7 +25,6 @@ import {
 } from "./art/Figures";
 import { MachineDiagram } from "./art/MachineDiagram";
 import { PolveraHost } from "./art/PolveraHost";
-import { PolveraMark } from "./art/PolveraMark";
 import {
   AGENTS,
   APP_URL,

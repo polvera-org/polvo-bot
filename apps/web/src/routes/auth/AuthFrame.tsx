@@ -1,5 +1,5 @@
-import { AgentAvatar } from "@polvo/ui";
-import { forwardRef, useEffect, type ComponentProps, type ReactNode } from "react";
+import { Polvera, type PolveraCue } from "@polvo/ui";
+import { forwardRef, useEffect, type ReactNode } from "react";
 
 import "./auth.css";
 
@@ -33,28 +33,41 @@ export function AuthFrame({
 }
 
 /**
- * An octopus saying something: the step's question as a message from an agent, the way the app
- * talks everywhere else. The title is the screen's one `h1`.
+ * polvera hosting a step: the teacher octopus (hat, glasses) and the step's question printed
+ * big beside it. `hero`: polvera large and centred, for the welcome. `companion`: smaller, beside
+ * the question. The title is the screen's one `h1`; it takes focus when a step without fields
+ * opens, so it is focusable from script only and never shows a ring (it isn't a control).
+ * `guest`: someone polvera introduces (the main agent's face, once it has one). polvera stays
+ * mounted across steps (it only changes size); a new `wordsKey` makes the words arrive afresh.
  */
-export const Guide = forwardRef<
+export const Host = forwardRef<
   HTMLHeadingElement,
   {
-    seed: string;
     title: ReactNode;
-    children?: ReactNode;
-    /** `key` changes per step so the bubble arrives like a new message. */
-    avatar?: Partial<ComponentProps<typeof AgentAvatar>>;
+    /** One short line under the title. */
+    lead?: ReactNode;
+    size?: "hero" | "companion";
+    cue?: PolveraCue | null;
+    guest?: ReactNode;
+    wordsKey?: string;
   }
->(function Guide({ seed, title, children, avatar }, ref) {
+>(function Host({ title, lead, size = "companion", cue, guest, wordsKey }, ref) {
   return (
-    <div className="auth-guide">
-      <AgentAvatar seed={seed} size={72} animated {...avatar} className="auth-guide__avatar" />
-      <div className="auth-guide__bubble">
-        <h1 ref={ref} tabIndex={-1} className="auth-guide__title">
+    <header className="auth-host" data-size={size}>
+      <div className="auth-host__cast">
+        <Polvera className="auth-host__polvera" cue={cue} />
+        {guest ? (
+          <span key={wordsKey} className="auth-host__guest">
+            {guest}
+          </span>
+        ) : null}
+      </div>
+      <div key={wordsKey} className="auth-host__words">
+        <h1 ref={ref} tabIndex={-1} className="auth-title">
           {title}
         </h1>
-        {children ? <div className="auth-guide__lead">{children}</div> : null}
+        {lead ? <div className="auth-lead">{lead}</div> : null}
       </div>
-    </div>
+    </header>
   );
 });

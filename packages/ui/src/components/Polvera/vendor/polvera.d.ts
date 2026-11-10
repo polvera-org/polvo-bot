@@ -1,5 +1,5 @@
 /*
- * Types for the vendored polvera character engine (the subset this page calls).
+ * Types for the vendored polvera character engine (the subset the kit calls).
  *
  * polvera.js is a byte-for-byte copy of
  *   polvera-org/company-in-a-box  packages/engine/polvera.js  (commit b6da1df, 2026-11-09)
@@ -23,6 +23,7 @@ export interface Polvera {
   render(): Polvera;
   emote(name: string, opts?: { hold?: number }): unknown;
   express(name: string, opts?: { hold?: number }): unknown;
+  say(text: string, opts?: { wpm?: number }): unknown;
   lookAt(x: number, y: number, opts?: { hold?: number }): unknown;
   setTheme(theme: PolveraTheme): unknown;
   setReducedMotion(reduced: boolean): void;

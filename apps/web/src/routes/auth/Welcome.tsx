@@ -11,6 +11,8 @@ import {
   SuggestionChip,
   Textarea,
   useToast,
+  type PolveraCue,
+  type PolveraReaction,
 } from "@polvo/ui";
 import { Building2, Cpu, Shuffle, UserRound, UsersRound } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
@@ -26,7 +28,7 @@ import {
   type HarnessCheck,
   type SetupStatus,
 } from "../../api";
-import { AuthFrame, Guide } from "./AuthFrame";
+import { AuthFrame, Host } from "./AuthFrame";
 import { CheckList, ChoiceList, FacePicker } from "./ChoiceList";
 import {
   PERSONALITIES,
@@ -56,15 +58,14 @@ import {
   type StepId,
 } from "./steps";
 
-/** The guide's octopus before the main agent has a face. */
-const GUIDE_SEED = "polvo-welcome";
-
-const COUNT = ["no", "One", "Two", "Three", "Four", "Five", "Six", "Seven"];
+/** A face for the main agent before the template gives one. */
+const FALLBACK_SEED = "polvo-welcome";
 
 /**
  * Route `/welcome`: the first run on a fresh install. One question per step, from nothing to the
- * first agent's chat. The step is in the address (`?step=space`), so Back, the browser's back
- * and a reload all land on a step; answers live in this tab (never the password). See DESIGN.md.
+ * first agent's chat, hosted by polvera. The step is in the address (`?step=space`), so Back, the
+ * browser's back and a reload all land on a step; answers live in this tab (never the password).
+ * See DESIGN.md.
  */
 export function Welcome() {
   const status = useSetupStatus();
@@ -118,6 +119,8 @@ function WelcomeFlow({ status }: { status: SetupStatus }) {
 
   const step = resolveStep(steps, params.get("step"), answers);
   const index = steps.indexOf(step);
+  // Which way the last move went: the words slide in from that side.
+  const [dir, setDir] = useState<"forward" | "back">("forward");
 
   // Keep the address on the step actually shown (a deep link past an open step lands earlier).
   useEffect(() => {
@@ -140,6 +143,7 @@ function WelcomeFlow({ status }: { status: SetupStatus }) {
   };
 
   function go(to: StepId) {
+    setDir(steps.indexOf(to) >= index ? "forward" : "back");
     setFurthest((f) => (f && steps.indexOf(f) > steps.indexOf(to) ? f : to));
     void setParams(to === "hello" ? {} : { step: to });
   }
@@ -196,11 +200,11 @@ function WelcomeFlow({ status }: { status: SetupStatus }) {
   const recheck = useRecheckHarnesses();
   const lead = status.lead;
   const leadName = answers.leadName.trim();
-  const leadSeed = answers.leadSeed ?? lead?.avatarSeed ?? GUIDE_SEED;
+  const leadSeed = answers.leadSeed ?? lead?.avatarSeed ?? FALLBACK_SEED;
   const personality = personalityById(answers.personality);
   const team = chosenTeam(status.starters, answers.team);
   const [faces, setFaces] = useState(() =>
-    initialFaces(lead?.avatarSeed ?? GUIDE_SEED, answers.leadSeed),
+    initialFaces(lead?.avatarSeed ?? FALLBACK_SEED, answers.leadSeed),
   );
   // Who the app opens on, and who the first message goes to: the main agent, or (on a catalog
   // without one) the first agent picked.
@@ -251,7 +255,7 @@ function WelcomeFlow({ status }: { status: SetupStatus }) {
             err.code === "forbidden" &&
             status.tokenRequired
           ) {
-            setCodeError("That setup code doesn't match. Copy it again from the .env file.");
+            setCodeError("That code doesn't match. Copy it again from the .env file.");
             setShownErrors((s) => new Set(s).add("code"));
             go("code");
           } else if (err instanceof ApiError && err.status === 409) setFailure({ kind: "taken" });
@@ -274,119 +278,122 @@ function WelcomeFlow({ status }: { status: SetupStatus }) {
 
   /* ---- what each step shows ---- */
 
-  // Once the main agent has a face, it is the one asking: the face you chose greets you at the end.
-  const leadMade = lead !== null && index > steps.indexOf("lead");
-  const guideSeed = leadMade ? leadSeed : step === "ready" && target ? target.seed : GUIDE_SEED;
-  const mood = (() => {
-    if (step === "hello" || step === "ready" || step === "lead") return "happy" as const;
-    if (step === "check") return canThink ? ("happy" as const) : ("surprised" as const);
-    if (step === "space" || step === "team") return "playful" as const;
-    return "calm" as const;
-  })();
-  const avatarState =
-    (step === "check" && recheck.isPending) || complete.isPending ? "working" : "idle";
-
   const visible = steps.filter((s) => s !== "hello");
-  const progress =
-    step === "hello" ? null : (
-      <p className="auth-progress">
-        <span className="auth-progress__dots" aria-hidden="true">
-          {visible.map((s, i) => (
-            <span
-              key={s}
-              className="auth-progress__dot"
-              data-state={i < index - 1 ? "done" : i === index - 1 ? "now" : undefined}
-            />
-          ))}
-        </span>
-        <span>
-          Step {index} of {visible.length}
-        </span>
-      </p>
-    );
+  // A short track that fills as you go; on the hello step it is empty and says how long.
+  const progress = (
+    <p className="auth-progress">
+      <span className="auth-progress__track" aria-hidden="true">
+        <span
+          className="auth-progress__fill"
+          style={{ width: `${(index / visible.length) * 100}%` }}
+        />
+      </span>
+      <span>{step === "hello" ? "About a minute" : `Step ${index} of ${visible.length}`}</span>
+    </p>
+  );
 
   const first_ = firstName(answers.name);
-  let title: ReactNode;
-  let intro: ReactNode;
+  // The question, one or two lines (the second in the accent), and at most one line of help.
+  let title: string[];
+  let lead_: ReactNode = null;
   let body: ReactNode = null;
   let primary = "Continue";
   let secondary: ReactNode = null;
 
   switch (step) {
-    case "hello": {
-      title = "Hi. Let's set up polvo.";
-      const asks: Partial<Record<StepId, string>> = {
-        you: "who you are",
-        lead: "your main agent: the one you talk to",
-        team: lead ? "who's on its team" : "which agents to start with",
-        space: "a name for your first space",
-        check: "a quick look at what this computer can run",
-      };
-      const list = steps.flatMap((s) => asks[s] ?? []);
-      intro = (
-        <>
-          <p>
-            polvo is a chat app for directing a team of AI agents. It runs on this computer, and
-            what you set up here stays here.
-          </p>
-          <p>{COUNT[list.length] ?? list.length} short questions, about a minute:</p>
-          <ol className="auth-hello-list">
-            {list.map((x) => (
-              <li key={x}>{x}</li>
-            ))}
-          </ol>
-        </>
-      );
+    case "hello":
+      title = ["Hi, I'm polvera.", "Let's get you set up."];
+      lead_ = <p>Your own team of AI agents, running on this computer.</p>;
       primary = "Let's start";
       break;
-    }
 
-    case "lead": {
-      title = "Now, meet your main agent.";
-      intro = (
-        <p>
-          It's the one you talk to. It answers simple things itself and hands the rest to its team.
-          Give it a name, a face and a way of talking. You can change all of it later in Settings.
-        </p>
+    case "you":
+      title = ["First, who are you?"];
+      lead_ = <p>Your account stays on this computer.</p>;
+      body = (
+        <>
+          {resumed && answers.password === "" ? (
+            <Banner tone="info" title="Picking up where you left off.">
+              Type your password once more: polvo never keeps it while you set up.
+            </Banner>
+          ) : null}
+          <Input
+            label="Your name"
+            autoComplete="name"
+            value={answers.name}
+            onChange={(e) => set("name", e.target.value)}
+            maxLength={80}
+            error={errors.name}
+          />
+          <Input
+            label="Email"
+            type="email"
+            inputMode="email"
+            autoComplete="username"
+            hint="You'll sign in with it."
+            value={answers.email}
+            onChange={(e) => set("email", e.target.value)}
+            maxLength={200}
+            error={errors.email}
+          />
+          <PasswordField
+            label="Password"
+            autoComplete="new-password"
+            hint={passwordHint(answers.password)}
+            value={answers.password}
+            onChange={(e) => set("password", e.target.value)}
+            maxLength={200}
+            error={errors.password}
+          />
+        </>
       );
+      break;
+
+    case "lead":
+      title = ["Meet your main agent."];
+      lead_ = <p>The one you'll talk to. Change it any time.</p>;
       body = (
         <>
           <div className="auth-lead-preview" role="group" aria-label="How it will look">
-            <AgentAvatar seed={leadSeed} size={56} mood="happy" />
+            <AgentAvatar seed={leadSeed} size={56} mood="happy" animated />
             <div className="auth-lead-preview__who">
               <span className="auth-lead-preview__name">{leadName || "Your main agent"}</span>
-              <p className="auth-lead-preview__line">{personality.sample}</p>
+              <p key={personality.id} className="auth-lead-preview__line">
+                {personality.sample}
+              </p>
             </div>
           </div>
-          <Input
-            label="Its name"
-            value={answers.leadName}
-            onChange={(e) => set("leadName", e.target.value)}
-            maxLength={80}
-            error={errors.leadName}
-          />
-          <div className="auth-suggestions">
-            <SuggestionChip
-              icon={<Shuffle />}
-              onClick={() => set("leadName", nextName(answers.leadName, taken))}
-            >
-              Suggest another name
-            </SuggestionChip>
+          <div className="auth-section">
+            <Input
+              label="Name"
+              value={answers.leadName}
+              onChange={(e) => set("leadName", e.target.value)}
+              maxLength={80}
+              error={errors.leadName}
+            />
+            <div className="auth-suggestions">
+              <SuggestionChip
+                icon={<Shuffle />}
+                onClick={() => set("leadName", nextName(answers.leadName, taken))}
+              >
+                Another name
+              </SuggestionChip>
+            </div>
           </div>
           <div className="auth-section">
             <div className="auth-section__head">
-              <h2 className="auth-section__title">Its face</h2>
+              <h2 className="auth-section__title">Face</h2>
               <Button
                 size="sm"
                 variant="ghost"
                 leadingIcon={<Shuffle />}
                 onClick={() => setFaces(shuffledFaces(leadSeed))}
               >
-                Show other faces
+                More faces
               </Button>
             </div>
             <FacePicker
-              label="Its face"
+              label="Face"
               seeds={faces}
               value={leadSeed}
               onChange={(s) => set("leadSeed", s)}
@@ -408,19 +415,11 @@ function WelcomeFlow({ status }: { status: SetupStatus }) {
         </>
       );
       break;
-    }
 
-    case "team": {
-      title = lead
-        ? `I'm ${leadName}. Who should be on my team?`
-        : "Who do you want to start with?";
-      intro = lead ? (
-        <p>
-          I'll hand work to them and tell you how it went. Pick any, or none: you can add or change
-          teammates later in Settings.
-        </p>
-      ) : (
-        <p>These come ready-made. You can rename them, change what they know, or add more later.</p>
+    case "team":
+      title = lead ? [`Who's on ${leadName}'s team?`] : ["Pick your first agents."];
+      lead_ = (
+        <p>{lead ? `${leadName} hands them the work. Pick any.` : "Change them any time."}</p>
       );
       body = (
         <>
@@ -438,72 +437,19 @@ function WelcomeFlow({ status }: { status: SetupStatus }) {
           {team.length === 0 ? (
             <p className="auth-note auth-note--start" role="status">
               {lead
-                ? `Nobody picked: ${leadName} works alone until you add someone.`
-                : "Nobody picked: you'll start with an empty team. A new agent needs only a name and a sentence."}
+                ? `${leadName} works alone for now.`
+                : "No one yet. You can make your own later."}
             </p>
           ) : null}
-        </>
-      );
-      break;
-    }
-
-    case "you":
-      title = "First, who are you?";
-      intro = (
-        <p>
-          This makes the owner account. It lives on this computer only: there is no polvo account
-          online, and nothing is sent anywhere.
-        </p>
-      );
-      body = (
-        <>
-          {resumed && answers.password === "" ? (
-            <Banner tone="info" title="Picking up where you left off.">
-              polvo never keeps your password while you set up, so type it once more.
-            </Banner>
-          ) : null}
-          <Input
-            label="Your name"
-            autoComplete="name"
-            value={answers.name}
-            onChange={(e) => set("name", e.target.value)}
-            maxLength={80}
-            error={errors.name}
-          />
-          <Input
-            label="Email"
-            type="email"
-            inputMode="email"
-            autoComplete="username"
-            hint="You'll sign in with it. polvo never writes to it."
-            value={answers.email}
-            onChange={(e) => set("email", e.target.value)}
-            maxLength={200}
-            error={errors.email}
-          />
-          <PasswordField
-            label="Password"
-            autoComplete="new-password"
-            hint={passwordHint(answers.password)}
-            value={answers.password}
-            onChange={(e) => set("password", e.target.value)}
-            maxLength={200}
-            error={errors.password}
-          />
         </>
       );
       break;
 
     case "space":
       title = first_
-        ? `Nice to meet you, ${first_}. What should we call your first space?`
-        : "What should we call your first space?";
-      intro = (
-        <p>
-          A space is one team of agents for one company or project, with its own chats. You can add
-          more later.
-        </p>
-      );
+        ? [`Nice to meet you, ${first_}.`, "Name your first space."]
+        : ["Name your first space."];
+      lead_ = <p>One project, with its own agents and chats.</p>;
       body = (
         <>
           <Input
@@ -526,21 +472,15 @@ function WelcomeFlow({ status }: { status: SetupStatus }) {
       break;
 
     case "code":
-      title = "One more thing: your setup code.";
-      intro = (
-        <p>
-          This copy of polvo can be reached from other devices, so it asks for a code that proves
-          the install is yours.
-        </p>
-      );
+      title = ["Your setup code, please."];
+      lead_ = <p>It proves this copy of polvo is yours.</p>;
       body = (
         <PasswordField
           label="Setup code"
           autoComplete="off"
           hint={
             <>
-              It's the value of <code>POLVO_SETUP_TOKEN</code> in the <code>.env</code> file on the
-              computer polvo runs on.
+              It's <code>POLVO_SETUP_TOKEN</code> in the <code>.env</code> file.
             </>
           }
           value={answers.setupCode}
@@ -551,19 +491,14 @@ function WelcomeFlow({ status }: { status: SetupStatus }) {
       );
       break;
 
-    case "check": {
+    case "check":
       title = canThink
-        ? "This computer is ready for agents."
-        : "Your agents need a program to think with.";
-      intro = (
-        <p>
-          Agents think with a program on this computer, like Claude Code or Cursor. polvo looks for
-          them; it never installs one or signs in for you.
-        </p>
-      );
+        ? ["This computer is ready."]
+        : ["Your agents need a program to think with."];
+      lead_ = <p>Like Claude Code or Cursor. polvo only looks; it never installs one.</p>;
       body = (
         <>
-          <RowGroup title="What polvo found" aria-busy={recheck.isPending || undefined}>
+          <RowGroup title="On this computer" aria-busy={recheck.isPending || undefined}>
             {status.harnesses.map((h) => (
               <HarnessRow key={h.id} harness={h} othersReady={canThink} />
             ))}
@@ -577,9 +512,9 @@ function WelcomeFlow({ status }: { status: SetupStatus }) {
             </Banner>
           ) : null}
           {!canThink ? (
-            <Banner tone="warning" title="None of them is ready yet.">
-              Follow the line under one of them, then check again. You can also carry on and do it
-              later: everything else works, but your agents can't answer until one is ready.
+            <Banner tone="warning" title="None is ready yet.">
+              Follow a line above, then check again. Or carry on: your agents answer once one is
+              ready.
             </Banner>
           ) : null}
         </>
@@ -599,11 +534,10 @@ function WelcomeFlow({ status }: { status: SetupStatus }) {
         );
       }
       break;
-    }
 
     case "ready": {
-      title = target ? `${target.name} is ready to meet you.` : "That's everything.";
-      intro = <p>Here's what polvo will set up. Tap anything to change it.</p>;
+      title = target ? [`${target.name} is ready to meet you.`] : ["That's everything."];
+      lead_ = <p>Tap a row to change it.</p>;
       const thinks = readyHarnesses(status).map((h) => h.name);
       body = (
         <>
@@ -652,7 +586,7 @@ function WelcomeFlow({ status }: { status: SetupStatus }) {
           {target && canThink ? (
             <Textarea
               label={`Your first message to ${target.name}`}
-              hint="Keep it or change it. It goes out when you press the button."
+              hint="Send it as it is, or make it yours."
               value={message}
               onChange={(e) => set("message", e.target.value)}
               autosize
@@ -662,7 +596,7 @@ function WelcomeFlow({ status }: { status: SetupStatus }) {
           ) : null}
           {target && !canThink ? (
             <Banner tone="info" title={`${target.name}'s chat will be waiting.`}>
-              They can answer once Claude Code or Cursor is ready on this computer.
+              It answers once Claude Code or Cursor is ready here.
             </Banner>
           ) : null}
           {failure ? (
@@ -690,24 +624,65 @@ function WelcomeFlow({ status }: { status: SetupStatus }) {
     }
   }
 
+  /* ---- polvera: what it does on this step ---- */
+
+  // The main agent joins polvera once it has a face (from its team onwards); polvera still hosts.
+  const leadMade = lead !== null && index > steps.indexOf("lead");
+  const guest = leadMade ? (
+    <AgentAvatar
+      seed={leadSeed}
+      size={step === "ready" ? 56 : 44}
+      mood={step === "ready" ? "happy" : "calm"}
+      state={complete.isPending ? "working" : "idle"}
+      animated
+    />
+  ) : null;
+
+  const reaction: PolveraReaction =
+    complete.isPending || recheck.isPending
+      ? "think"
+      : failure || (step === "check" && !canThink)
+        ? "shrug"
+        : step === "hello"
+          ? "wave"
+          : step === "ready"
+            ? "celebrate"
+            : dir === "forward"
+              ? "nod"
+              : "rest";
+  const said = title.join(" ");
+  // polvera plays a cue when its key changes, so typing on a step never replays it.
+  const cue: PolveraCue = {
+    key: `${step}|${reaction}`,
+    reaction,
+    ...(reaction === "think" ? {} : { say: said }),
+  };
+
   const tabTitle =
     step === "hello" ? "Set up polvo" : `Set up polvo: step ${index} of ${visible.length}`;
 
   return (
     <AuthFrame tabTitle={tabTitle} top={progress}>
-      <div key={step} className="auth-step">
-        <Guide ref={titleRef} seed={guideSeed} title={title} avatar={{ mood, state: avatarState }}>
-          {intro}
-        </Guide>
-        <FormStack
-          className="auth-form"
-          onSubmit={submit}
-          aria-label={typeof title === "string" ? title : undefined}
-        >
+      <div className="auth-step" data-dir={dir}>
+        <Host
+          ref={titleRef}
+          size={step === "hello" ? "hero" : "companion"}
+          cue={cue}
+          guest={guest}
+          wordsKey={step}
+          title={title.map((line, i) => (
+            <span key={i} className="auth-title__line">
+              {i > 0 ? " " : null}
+              {line}
+            </span>
+          ))}
+          lead={lead_}
+        />
+        <FormStack key={step} className="auth-form" onSubmit={submit} aria-label={said}>
           <div ref={bodyRef} className="auth-form__body">
             {body}
           </div>
-          <div className="auth-actions">
+          <div className={step === "hello" ? "auth-actions auth-actions--hero" : "auth-actions"}>
             {index > 0 ? (
               <Button variant="ghost" className="auth-actions__back" onClick={back}>
                 Back
@@ -718,6 +693,7 @@ function WelcomeFlow({ status }: { status: SetupStatus }) {
               <Button
                 type="submit"
                 variant="primary"
+                size={step === "hello" ? "lg" : undefined}
                 loading={
                   (step === "ready" && complete.isPending) ||
                   (step === "check" && !canThink && recheck.isPending)
@@ -734,13 +710,12 @@ function WelcomeFlow({ status }: { status: SetupStatus }) {
 }
 
 function passwordHint(password: string): string {
-  const base = "At least 8 characters. A short sentence you'll remember works well.";
-  if (password.length === 0) return base;
+  if (password.length === 0) return `${MIN_PASSWORD} characters or more.`;
   if (password.length < MIN_PASSWORD) {
     const left = MIN_PASSWORD - password.length;
-    return `${left} more character${left === 1 ? "" : "s"} to go.`;
+    return `${left} more to go.`;
   }
-  return "Long enough. If you ever forget it, it can be reset from a terminal on this computer.";
+  return "Long enough.";
 }
 
 /** One program polvo looked for, in the owner's words. */
@@ -795,7 +770,7 @@ function FailureBanner({
           </Button>
         }
       >
-        Someone finished setup first, maybe in another tab. Sign in with that account.
+        Someone finished first, maybe in another tab. Sign in with that account.
       </Banner>
     );
   if (failure.kind === "rejected")

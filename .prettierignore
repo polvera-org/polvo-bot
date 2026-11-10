@@ -1,2 +1,2 @@
-apps/www/src/vendor/
+packages/ui/src/components/Polvera/vendor/
 pnpm-lock.yaml
