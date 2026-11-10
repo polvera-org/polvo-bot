@@ -75,7 +75,7 @@ export function purposeOf(c: Credential): string {
 export function lastUsed(iso: string | null, now: number = Date.now()): string {
   if (!iso) return "Never used";
   const mins = Math.max(0, Math.round((now - new Date(iso).getTime()) / 60_000));
-  const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+  const rtf = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
   if (mins < 60) return `Last used ${mins < 2 ? "just now" : rtf.format(-mins, "minute")}`;
   if (mins < 60 * 24) return `Last used ${rtf.format(-Math.round(mins / 60), "hour")}`;
   return `Last used ${rtf.format(-Math.round(mins / 60 / 24), "day")}`;

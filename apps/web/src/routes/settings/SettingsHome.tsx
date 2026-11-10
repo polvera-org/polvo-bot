@@ -34,7 +34,7 @@ export function SettingsHome() {
 
   return (
     <PageScaffold title="Settings">
-      <RowGroup aria-label="You and your space">
+      <RowGroup aria-label="Space">
         <LinkRow
           to="/settings/about"
           icon={<Avatar name={me?.name ?? "Owner"} size="md" />}

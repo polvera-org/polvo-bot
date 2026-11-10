@@ -58,7 +58,7 @@ export function AboutSettings() {
 
   return (
     <PageScaffold title="About" back="/settings">
-      <RowGroup title="You">
+      <RowGroup title="You" note="After signing out you can sign back in with your email and password.">
         <NavRow
           icon={<Avatar name={me?.name ?? "Owner"} size="md" />}
           label={me?.name ?? "Owner"}
@@ -67,7 +67,6 @@ export function AboutSettings() {
         <NavRow
           icon={<LogOut />}
           label="Sign out"
-          description="You can sign back in with your email and password."
           disabled={signOut.isPending}
           onClick={() =>
             signOut.mutate(undefined, {

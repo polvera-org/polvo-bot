@@ -18,9 +18,9 @@ export function money(usd: number, locale?: string): string {
   }).format(usd);
 }
 
-/** "March" in the owner's language: which month the spend belongs to. */
+/** "March": which month the spend belongs to (the interface is English first). */
 export function monthName(now: Date = new Date()): string {
-  return new Intl.DateTimeFormat(undefined, { month: "long" }).format(now);
+  return new Intl.DateTimeFormat("en", { month: "long" }).format(now);
 }
 
 /** Leaving with unsaved work asks first. `dirty` turns the guard on. */
