@@ -67,8 +67,8 @@ your own folders.
 | `packages/kernel` | The plugin runtime and its contracts |
 | `packages/db` | Postgres schemas, migrations, repositories |
 | `packages/workspaces` | Git checkouts, agent memory, attachments |
-| `packages/plugin-claude`, `plugin-cursor` | The two harnesses |
-| `packages/plugin-slack`, `plugin-research` | Optional plugins |
+| `packages/plugins/claude`, `plugins/cursor` | The two harnesses |
+| `packages/plugins/slack`, `plugins/research` | Optional plugins |
 | `packages/bundles` | The catalog: ready-made agents, skills and automations |
 | `packages/automations` | Automation graphs and their runner |
 | `packages/pages`, `site-kit` | Pages agents build, preview and publish |

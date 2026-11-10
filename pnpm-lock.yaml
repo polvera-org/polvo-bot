@@ -64,16 +64,16 @@ importers:
         version: link:../../packages/pages
       '@polvo/plugin-claude':
         specifier: workspace:*
-        version: link:../../packages/plugin-claude
+        version: link:../../packages/plugins/claude
       '@polvo/plugin-cursor':
         specifier: workspace:*
-        version: link:../../packages/plugin-cursor
+        version: link:../../packages/plugins/cursor
       '@polvo/plugin-research':
         specifier: workspace:*
-        version: link:../../packages/plugin-research
+        version: link:../../packages/plugins/research
       '@polvo/plugin-slack':
         specifier: workspace:*
-        version: link:../../packages/plugin-slack
+        version: link:../../packages/plugins/slack
       '@polvo/router':
         specifier: workspace:*
         version: link:../../packages/router
@@ -339,53 +339,53 @@ importers:
         specifier: ^3.2.0
         version: 3.2.7(@types/debug@4.1.13)(@types/node@22.20.5)(jsdom@26.1.0)(tsx@4.23.15)(yaml@2.9.1)
 
-  packages/plugin-claude:
+  packages/plugins/claude:
     dependencies:
       '@polvo/kernel':
         specifier: workspace:*
-        version: link:../kernel
+        version: link:../../kernel
     devDependencies:
       vitest:
         specifier: ^3.2.0
         version: 3.2.7(@types/debug@4.1.13)(@types/node@22.20.5)(jsdom@26.1.0)(tsx@4.23.15)(yaml@2.9.1)
 
-  packages/plugin-cursor:
+  packages/plugins/cursor:
     dependencies:
       '@polvo/kernel':
         specifier: workspace:*
-        version: link:../kernel
+        version: link:../../kernel
     devDependencies:
       vitest:
         specifier: ^3.2.0
         version: 3.2.7(@types/debug@4.1.13)(@types/node@22.20.5)(jsdom@26.1.0)(tsx@4.23.15)(yaml@2.9.1)
 
-  packages/plugin-research:
+  packages/plugins/research:
     dependencies:
       '@polvo/db':
         specifier: workspace:*
-        version: link:../db
+        version: link:../../db
       '@polvo/kernel':
         specifier: workspace:*
-        version: link:../kernel
+        version: link:../../kernel
       '@polvo/web-tools':
         specifier: workspace:*
-        version: link:../web-tools
+        version: link:../../web-tools
       zod:
         specifier: ^4.6.7
         version: 4.6.7
     devDependencies:
       '@polvo/automations':
         specifier: workspace:*
-        version: link:../automations
+        version: link:../../automations
       vitest:
         specifier: ^3.2.0
         version: 3.2.7(@types/debug@4.1.13)(@types/node@22.20.5)(jsdom@26.1.0)(tsx@4.23.15)(yaml@2.9.1)
 
-  packages/plugin-slack:
+  packages/plugins/slack:
     dependencies:
       '@polvo/kernel':
         specifier: workspace:*
-        version: link:../kernel
+        version: link:../../kernel
       zod:
         specifier: ^4.6.7
         version: 4.6.7

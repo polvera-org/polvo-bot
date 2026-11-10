@@ -35,5 +35,5 @@ memory folder the same rules as its checkout:
 The Cursor harness keeps the memory folder's root out of its deny rules for the same reason.
 
 The rest of what a run can and cannot reach on a developer machine is in "What a run can read on a
-development machine" in [packages/plugin-claude/README.md](../packages/plugin-claude/README.md). The
+development machine" in [packages/plugins/claude/README.md](../packages/plugins/claude/README.md). The
 memory functions are in [packages/workspaces/README.md](../packages/workspaces/README.md).
