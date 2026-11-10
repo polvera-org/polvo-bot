@@ -1,0 +1,169 @@
+// The API's configuration, parsed once from an env-like object (architecture 14.4 names).
+// Every problem is collected and reported together, so a misconfigured host fails at boot with
+// one clear message instead of one variable at a time.
+
+export type Isolation = "none" | "users";
+
+export interface ApiConfig {
+  /** `DATABASE_URL`. */
+  databaseUrl: string;
+  /** `POLVO_DATA_DIR`: repos, checkouts, pages, run files. */
+  dataDir: string;
+  /** `POLVO_PUBLIC_URL`: the origin the web app is served from. CSRF and auth check against it. */
+  publicUrl: string;
+  /** `POLVO_PUBLIC_URL` reduced to its origin (`scheme://host[:port]`). */
+  publicOrigin: string;
+  /** `POLVO_PAGES_URL`: where published pages are served. Null: pages are local-only. */
+  pagesUrl: string | null;
+  /** `POLVO_HOST`, default `127.0.0.1`. */
+  host: string;
+  /** `POLVO_PORT`, default 4420. */
+  port: number;
+  /** `BETTER_AUTH_SECRET`, at least 32 characters. */
+  authSecret: string;
+  /** `CREDENTIALS_MASTER_KEY` (64 hex). Null: credential writes answer 503 `not_configured`. */
+  credentialsMasterKey: string | null;
+  /** `POLVO_SETUP_TOKEN`. Null: setup is only possible where no token is required. */
+  setupToken: string | null;
+  /** `POLVO_OPENROUTER_API_KEY`. Null: the router and the drafting helpers are off. */
+  openrouterApiKey: string | null;
+  /** `POLVO_ROUTER_MODEL` / `POLVO_ROUTER_FALLBACK`. */
+  routerModel: string | null;
+  routerFallback: string | null;
+  /** `POLVO_MAX_RUNS`, default 4. */
+  maxRuns: number;
+  /** `POLVO_ISOLATION`: `users` on the homelab, `none` only in development. Must be set. */
+  isolation: Isolation;
+  /** `POLVO_AGENT_POOL`: the OS user pool range, `first-last` uids. Null with isolation `none`. */
+  agentPool: { first: number; last: number } | null;
+  /** `POLVO_EGRESS_ALLOW`: extra hosts runs may reach with network off. */
+  egressAllow: string[];
+  /** `POLVO_WEB_DIST`: the built web app to serve. Null: the API serves no static files. */
+  webDist: string | null;
+  /** `NODE_ENV === "production"`: `__Host-` cookies, Secure. */
+  production: boolean;
+  /** `POLVO_LOG_LEVEL`, default `info`. */
+  logLevel: string;
+  /** No setup token on a development host bound to loopback (AUTH-1). */
+  setupTokenRequired: boolean;
+}
+
+export class ConfigError extends Error {
+  constructor(readonly problems: string[]) {
+    super(`Configuration problems:\n${problems.map((p) => `  - ${p}`).join("\n")}`);
+    this.name = "ConfigError";
+  }
+}
+
+const LOOPBACK = new Set(["127.0.0.1", "::1", "localhost"]);
+
+export const isLoopbackHost = (host: string): boolean =>
+  LOOPBACK.has(host) || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host);
+
+type Env = Record<string, string | undefined>;
+
+/** Parses the environment. Throws {@link ConfigError} listing every problem at once. */
+export function loadConfig(env: Env): ApiConfig {
+  const problems: string[] = [];
+  const str = (name: string): string | null => {
+    const v = env[name]?.trim();
+    return v ? v : null;
+  };
+  const required = (name: string, what: string): string => {
+    const v = str(name);
+    if (!v) problems.push(`${name} is missing: ${what}.`);
+    return v ?? "";
+  };
+  const int = (name: string, def: number, min: number, max: number): number => {
+    const v = str(name);
+    if (v === null) return def;
+    const n = Number(v);
+    if (!Number.isInteger(n) || n < min || n > max) {
+      problems.push(`${name} must be a whole number from ${min} to ${max} (got "${v}").`);
+      return def;
+    }
+    return n;
+  };
+
+  const databaseUrl = required("DATABASE_URL", "the Postgres connection string");
+  const dataDir = required("POLVO_DATA_DIR", "the folder for repos, checkouts and pages");
+  const publicUrl = required("POLVO_PUBLIC_URL", "the address the web app is opened at");
+  let publicOrigin = "";
+  if (publicUrl) {
+    try {
+      publicOrigin = new URL(publicUrl).origin;
+    } catch {
+      problems.push(`POLVO_PUBLIC_URL is not a URL (got "${publicUrl}").`);
+    }
+  }
+  const pagesUrl = str("POLVO_PAGES_URL");
+  if (pagesUrl) {
+    try {
+      new URL(pagesUrl);
+    } catch {
+      problems.push(`POLVO_PAGES_URL is not a URL (got "${pagesUrl}").`);
+    }
+  }
+  const host = str("POLVO_HOST") ?? "127.0.0.1";
+  const port = int("POLVO_PORT", 4420, 0, 65535);
+
+  const authSecret = required("BETTER_AUTH_SECRET", "a random string of at least 32 characters");
+  if (authSecret && authSecret.length < 32)
+    problems.push("BETTER_AUTH_SECRET must be at least 32 characters.");
+
+  const credentialsMasterKey = str("CREDENTIALS_MASTER_KEY");
+  if (credentialsMasterKey && !/^[0-9a-fA-F]{64}$/.test(credentialsMasterKey))
+    problems.push("CREDENTIALS_MASTER_KEY must be 64 hex characters (32 bytes).");
+
+  const rawIsolation = str("POLVO_ISOLATION");
+  let isolation: Isolation = "users";
+  if (rawIsolation === "none" || rawIsolation === "users") isolation = rawIsolation;
+  else
+    problems.push(
+      rawIsolation
+        ? `POLVO_ISOLATION must be "users" or "none" (got "${rawIsolation}").`
+        : 'POLVO_ISOLATION is missing: "users" on a deployed host, "none" only in development.',
+    );
+
+  let agentPool: ApiConfig["agentPool"] = null;
+  const rawPool = str("POLVO_AGENT_POOL");
+  if (rawPool) {
+    const m = /^(\d+)-(\d+)$/.exec(rawPool);
+    const first = m ? Number(m[1]) : NaN;
+    const last = m ? Number(m[2]) : NaN;
+    if (!m || first > last) problems.push(`POLVO_AGENT_POOL must look like 61000-61099 (got "${rawPool}").`);
+    else agentPool = { first, last };
+  } else if (isolation === "users" && rawIsolation === "users") {
+    problems.push("POLVO_AGENT_POOL is missing: the uid range of the agent users, like 61000-61099.");
+  }
+
+  const egressAllow = (str("POLVO_EGRESS_ALLOW") ?? "")
+    .split(",")
+    .map((h) => h.trim())
+    .filter(Boolean);
+
+  if (problems.length) throw new ConfigError(problems);
+  return {
+    databaseUrl,
+    dataDir,
+    publicUrl,
+    publicOrigin,
+    pagesUrl,
+    host,
+    port,
+    authSecret,
+    credentialsMasterKey,
+    setupToken: str("POLVO_SETUP_TOKEN"),
+    openrouterApiKey: str("POLVO_OPENROUTER_API_KEY"),
+    routerModel: str("POLVO_ROUTER_MODEL"),
+    routerFallback: str("POLVO_ROUTER_FALLBACK"),
+    maxRuns: int("POLVO_MAX_RUNS", 4, 1, 64),
+    isolation,
+    agentPool,
+    egressAllow,
+    webDist: str("POLVO_WEB_DIST"),
+    production: env.NODE_ENV === "production",
+    logLevel: str("POLVO_LOG_LEVEL") ?? "info",
+    setupTokenRequired: !(isolation === "none" && isLoopbackHost(host)),
+  };
+}

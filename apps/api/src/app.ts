@@ -1,0 +1,168 @@
+// `createApp(deps)`: the Fastify app with every route, the guard, the error contract and static
+// hosting. It does not listen, open spaces or start packages: `assemble` does that (src/main.ts).
+import { randomUUID } from "node:crypto";
+
+import multipart from "@fastify/multipart";
+import { pagesRoutes } from "@polvo/pages";
+import { MAX_ATTACHMENT_BYTES } from "@polvo/shared";
+import Fastify from "fastify";
+import type {
+  FastifyBaseLogger,
+  FastifyInstance,
+  RawReplyDefaultExpression,
+  RawRequestDefaultExpression,
+  RawServerDefault,
+} from "fastify";
+import { serializerCompiler, validatorCompiler } from "fastify-type-provider-zod";
+import type { ZodTypeProvider } from "fastify-type-provider-zod";
+
+import { createAuth } from "./auth.js";
+import type { Auth } from "./auth.js";
+import type { ApiDeps } from "./deps.js";
+import { userOf, spaceOf } from "./http/context.js";
+import { ApiError, errorBody, handleError } from "./http/errors.js";
+import { API_ROUTER_OPTIONS, createGuard, isPublicPath } from "./http/guard.js";
+import { createMarket } from "./market/service.js";
+import type { Market } from "./market/service.js";
+import { agentRoutes } from "./routes/agents.js";
+import { automationRoutes } from "./routes/automations.js";
+import { instanceRoutes } from "./routes/instance.js";
+import { marketRoutes } from "./routes/market.js";
+import { pluginRoutes } from "./routes/plugins.js";
+import { runRoutes } from "./routes/runs.js";
+import { sessionRoutes } from "./routes/sessions.js";
+import { settingsRoutes } from "./routes/settings.js";
+import { skillRoutes } from "./routes/skills.js";
+import { spaceRoutes } from "./routes/spaces.js";
+import { teamRoutes } from "./routes/team.js";
+import { threadRoutes } from "./routes/threads.js";
+import { registerStatic } from "./static.js";
+import { SSE_HEARTBEAT_MS } from "./http/sse.js";
+
+export type App = FastifyInstance;
+export type ZApp = FastifyInstance<
+  RawServerDefault,
+  RawRequestDefaultExpression,
+  RawReplyDefaultExpression,
+  FastifyBaseLogger,
+  ZodTypeProvider
+>;
+
+/** What every route module gets. */
+export interface RouteContext {
+  deps: ApiDeps;
+  auth: Auth;
+  market: Market;
+  /** Comment line interval on SSE streams. */
+  sseHeartbeatMs: number;
+}
+
+export interface RouteInfo {
+  method: string;
+  url: string;
+  /** Reachable without a session (by the guard's public list). */
+  public: boolean;
+  space: boolean;
+}
+
+declare module "fastify" {
+  interface FastifyInstance {
+    /** Every route this app serves, for the route table in tests and the README. */
+    polvoRoutes: RouteInfo[];
+    polvoMarket: Market;
+  }
+}
+
+const REQUEST_ID_RE = /^[A-Za-z0-9._-]{8,128}$/;
+
+export interface CreateAppOptions {
+  /** Prebuilt auth (tests reuse one). Default: `createAuth(deps.pool, deps.config)`. */
+  auth?: Auth;
+  /** Default 15 s. */
+  sseHeartbeatMs?: number;
+}
+
+export async function createApp(deps: ApiDeps, opts: CreateAppOptions = {}): Promise<App> {
+  const app = Fastify({
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion -- pins the logger generic to FastifyBaseLogger so ZApp matches
+    loggerInstance: deps.log as FastifyBaseLogger,
+    routerOptions: { ...API_ROUTER_OPTIONS },
+    bodyLimit: 1024 * 1024,
+    trustProxy: deps.config.isolation === "users",
+    requestIdHeader: false,
+    genReqId: (req) => {
+      const sent = req.headers["x-request-id"];
+      return typeof sent === "string" && REQUEST_ID_RE.test(sent) ? sent : randomUUID();
+    },
+  });
+  app.setValidatorCompiler(validatorCompiler);
+  app.setSerializerCompiler(serializerCompiler);
+  app.setErrorHandler(handleError);
+
+  const auth = opts.auth ?? createAuth(deps.pool, deps.config);
+  const market = createMarket(deps);
+  app.decorate("polvoMarket", market);
+  app.decorateRequest("authUser", null);
+  app.decorateRequest("space", null);
+
+  const routes: RouteInfo[] = [];
+  app.decorate("polvoRoutes", routes);
+  app.addHook("onRoute", (r) => {
+    const methods = Array.isArray(r.method) ? r.method : [r.method];
+    for (const method of methods) {
+      if (method === "HEAD" || method === "OPTIONS") continue;
+      routes.push({
+        method,
+        url: r.url,
+        public: isPublicPath(r.url.replace(/\/\*$/, "/x")),
+        space: r.config?.space !== "none",
+      });
+    }
+  });
+
+  app.addHook("onRequest", createGuard(auth, { publicOrigin: deps.config.publicOrigin }));
+  app.addHook("onSend", async (req, reply) => {
+    void reply.header("x-request-id", req.id);
+  });
+
+  await app.register(multipart, {
+    limits: { fileSize: MAX_ATTACHMENT_BYTES, files: 1, fields: 4 },
+  });
+
+  const ctx: RouteContext = { deps, auth, market, sseHeartbeatMs: opts.sseHeartbeatMs ?? SSE_HEARTBEAT_MS };
+  const z = app.withTypeProvider<ZodTypeProvider>();
+  instanceRoutes(z, ctx);
+  spaceRoutes(z, ctx);
+  threadRoutes(z, ctx);
+  sessionRoutes(z, ctx);
+  runRoutes(z, ctx);
+  agentRoutes(z, ctx);
+  skillRoutes(z, ctx);
+  teamRoutes(z, ctx);
+  settingsRoutes(z, ctx);
+  pluginRoutes(z, ctx);
+  marketRoutes(z, ctx);
+  automationRoutes(z, ctx);
+
+  // Pages: the package's own routes, with its own error handler, under the guard.
+  await app.register(pagesRoutes, {
+    prefix: "/api/pages",
+    service: deps.pages.service,
+    resolve: (req) => {
+      if (!req.authUser) return Promise.reject(new ApiError("unauthenticated", "Sign in first."));
+      return Promise.resolve({ space: spaceOf(req), userId: userOf(req).id });
+    },
+    tools: () => deps.engine.tools,
+    approvalBinding:
+      deps.pages.approvalBinding ??
+      (async (space, approvalId) => (await deps.engine.approvals.view(space, approvalId)).binding),
+  });
+
+  if (deps.config.webDist) await registerStatic(app, deps.config.webDist);
+  else
+    app.setNotFoundHandler((req, reply) =>
+      reply.code(404).send(errorBody("not_found", `No route for ${req.method} ${req.url.split("?")[0]}.`)),
+    );
+
+  return app;
+}

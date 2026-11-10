@@ -1,0 +1,292 @@
+// Instance and auth: health, about, me, first-run setup, sign-in and sign-out, BetterAuth's own
+// surface (sign-up refused), and the space's harnesses.
+import { timingSafeEqual } from "node:crypto";
+
+import {
+  claimBootstrap,
+  getBootstrap,
+  getUserByEmail,
+  isUniqueViolation,
+  landlordQ,
+  provisionSpace,
+  releaseBootstrap,
+  setBootstrapOwner,
+  withLandlordDb,
+} from "@polvo/db";
+import type { Space } from "@polvo/db";
+import type { SpaceRef } from "@polvo/kernel";
+import {
+  aboutSchema,
+  meResult,
+  setupInput,
+  setupResult,
+  setupStatusQuery,
+  setupStatusSchema,
+  signInInput,
+  userSchema,
+} from "@polvo/shared";
+import type { AboutDto, HarnessDto, SetupStatus, StarterAgent } from "@polvo/shared";
+import type { FastifyReply } from "fastify";
+import { z } from "zod";
+
+import type { RouteContext, ZApp } from "../app.js";
+import { toHeaders } from "../auth.js";
+import { spaceOf, userOf } from "../http/context.js";
+import { ApiError, errorBody } from "../http/errors.js";
+
+/** An unfinished claim older than this (the sign-up crashed) may be taken over. */
+const STALE_CLAIM_MS = 2 * 60 * 1000;
+
+const SIGN_IN_FAILED = "That email and password don't match.";
+
+/** Copies BetterAuth's cookies onto the reply. */
+function forwardCookies(res: Response, reply: FastifyReply): void {
+  const cookies = res.headers.getSetCookie();
+  if (cookies.length) void reply.header("set-cookie", cookies);
+}
+
+const sameSecret = (a: string, b: string): boolean => {
+  const x = Buffer.from(a);
+  const y = Buffer.from(b);
+  return x.length === y.length && timingSafeEqual(x, y);
+};
+
+export const slugify = (name: string): string =>
+  name
+    .normalize("NFKD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 48) || "space";
+
+export const spaceRefOf = (s: Space): SpaceRef => ({
+  id: s.id,
+  schemaName: s.schemaName,
+  slug: s.slug,
+  timezone: s.timezone,
+});
+
+/** Creates a space with a free slug (`name`, `name-2`, …) and opens it in every package. */
+export async function createSpace(
+  ctx: RouteContext,
+  input: { name: string; ownerUserId: string },
+): Promise<Space> {
+  const base = slugify(input.name);
+  for (let n = 1; n < 50; n++) {
+    const slug = n === 1 ? base : `${base}-${n}`;
+    try {
+      const space = await provisionSpace({ name: input.name, slug, ownerUserId: input.ownerUserId });
+      await ctx.deps.spaces.open(spaceRefOf(space));
+      return space;
+    } catch (err) {
+      if (!isUniqueViolation(err)) throw err;
+    }
+  }
+  throw new ApiError("conflict", "Pick another name for the space.");
+}
+
+export function starterAgents(ctx: RouteContext): StarterAgent[] {
+  const agents = new Map(ctx.deps.catalog.bundle.agents.map((a) => [a.key, a]));
+  return ctx.deps.catalog.starters.flatMap((s) => {
+    const a = agents.get(s.agent);
+    return a
+      ? [{ id: a.key, name: a.name, job: s.blurb, avatarSeed: a.avatarSeed, firstMessage: s.firstMessage }]
+      : [];
+  });
+}
+
+async function setupNeeded(): Promise<boolean> {
+  const claim = await withLandlordDb((db) => getBootstrap(db));
+  return !claim?.ownerUserId;
+}
+
+export function instanceRoutes(app: ZApp, ctx: RouteContext): void {
+  const { deps, auth } = ctx;
+  const none = { space: "none" } as const;
+
+  app.get("/health", { config: none }, async (_req, reply) => {
+    let database = "ok";
+    try {
+      await landlordQ("select 1");
+    } catch {
+      database = "unavailable";
+    }
+    const ok = database === "ok";
+    return reply.code(ok ? 200 : 503).send({ status: ok ? "ok" : "degraded", version: deps.version, database });
+  });
+
+  app.get("/api/about", { config: none, schema: { response: { 200: aboutSchema } } }, (): AboutDto => ({
+    version: deps.version,
+    isolation: deps.config.isolation === "users" ? "user" : "none",
+    host: deps.hostLabel ?? "This computer",
+    demo: false,
+  }));
+
+  app.get("/api/me", { config: none, schema: { response: { 200: meResult } } }, (req) => ({
+    user: userOf(req),
+  }));
+
+  // ── Setup (AUTH-1) ────────────────────────────────────────────────────────
+
+  app.get(
+    "/api/setup",
+    { config: none, schema: { querystring: setupStatusQuery, response: { 200: setupStatusSchema } } },
+    async (req): Promise<SetupStatus> => {
+      const needed = await setupNeeded();
+      return {
+        needed,
+        tokenRequired: deps.config.setupTokenRequired,
+        harnesses: needed ? await deps.harnessProbe({ recheck: req.query.recheck === "1" }) : [],
+        starters: needed ? starterAgents(ctx) : [],
+      };
+    },
+  );
+
+  app.post(
+    "/api/setup",
+    { config: none, schema: { body: setupInput, response: { 201: setupResult } } },
+    async (req, reply) => {
+      const input = req.body;
+      if (!(await setupNeeded())) throw new ApiError("conflict", "This app is set up already. Sign in instead.");
+      if (deps.config.setupTokenRequired) {
+        if (!deps.config.setupToken)
+          throw new ApiError("not_configured", "Set POLVO_SETUP_TOKEN on the server to finish setup.");
+        if (!input.setupToken || !sameSecret(input.setupToken, deps.config.setupToken))
+          throw new ApiError("forbidden", "That setup code is not right.");
+      }
+      if (input.firstAgent && !starterAgents(ctx).some((s) => s.id === input.firstAgent) && !deps.catalog.listing(input.firstAgent))
+        throw new ApiError("validation_error", "That first agent is not in the catalog.");
+
+      // One claimer wins. A claim left by a crashed attempt (no owner, old) may be taken over.
+      let claimed = await withLandlordDb((db) => claimBootstrap(db, input.email));
+      if (!claimed) {
+        const claim = await withLandlordDb((db) => getBootstrap(db));
+        const stale =
+          claim &&
+          !claim.ownerUserId &&
+          (claim.userEmail.toLowerCase() === input.email.toLowerCase() ||
+            Date.now() - claim.claimedAt.getTime() > STALE_CLAIM_MS);
+        if (stale) {
+          await withLandlordDb((db) => releaseBootstrap(db));
+          claimed = await withLandlordDb((db) => claimBootstrap(db, input.email));
+        }
+      }
+      if (!claimed) throw new ApiError("conflict", "Setup is already being finished somewhere else.");
+
+      let res: Response;
+      try {
+        res = await auth.api.signUpEmail({
+          body: { name: input.name, email: input.email, password: input.password },
+          headers: toHeaders(req.headers),
+          asResponse: true,
+        });
+      } catch (err) {
+        await withLandlordDb((db) => releaseBootstrap(db));
+        throw err;
+      }
+      if (!res.ok) {
+        await withLandlordDb((db) => releaseBootstrap(db));
+        throw new ApiError("validation_error", "The owner account could not be created. Check the email and password.");
+      }
+      const owner = await withLandlordDb((db) => getUserByEmail(db, input.email));
+      if (!owner) throw new ApiError("internal", "The owner account was not saved.");
+      await withLandlordDb((db) => setBootstrapOwner(db, owner.id));
+
+      const space = await createSpace(ctx, { name: input.spaceName, ownerUserId: owner.id });
+      let agentId: string | null = null;
+      if (input.firstAgent) {
+        const ref = spaceRefOf(space);
+        const installed = await ctx.market.install(ref, input.firstAgent);
+        agentId = installed.id;
+        // "Its thread exists from the start."
+        await deps.engine.threads.open(ref, agentId);
+      }
+      forwardCookies(res, reply);
+      return reply.code(201).send({
+        user: { id: owner.id, name: owner.name, email: owner.email },
+        spaceId: space.id,
+        agentId,
+      });
+    },
+  );
+
+  // ── Sign-in and sign-out ──────────────────────────────────────────────────
+
+  app.post(
+    "/api/auth/sign-in",
+    { config: none, schema: { body: signInInput, response: { 200: z.object({ user: userSchema }) } } },
+    async (req, reply) => {
+      let res: Response;
+      try {
+        res = await auth.api.signInEmail({
+          body: { email: req.body.email, password: req.body.password },
+          headers: toHeaders(req.headers),
+          asResponse: true,
+        });
+      } catch {
+        throw new ApiError("unauthenticated", SIGN_IN_FAILED);
+      }
+      if (!res.ok) throw new ApiError("unauthenticated", SIGN_IN_FAILED);
+      const body = (await res.json()) as { user?: { id: string; name: string; email: string } };
+      if (!body.user) throw new ApiError("unauthenticated", SIGN_IN_FAILED);
+      forwardCookies(res, reply);
+      return { user: { id: body.user.id, name: body.user.name, email: body.user.email } };
+    },
+  );
+
+  app.post("/api/auth/sign-out", { config: none }, async (req, reply) => {
+    try {
+      const res = await auth.api.signOut({ headers: toHeaders(req.headers), asResponse: true });
+      forwardCookies(res, reply);
+    } catch {
+      // Not signed in: signing out is still done.
+    }
+    return reply.code(204).send();
+  });
+
+  // BetterAuth's own endpoints (get-session, …). Sign-up is closed: setup is the only way in.
+  void app.register((scope, _opts, done) => {
+    scope.removeAllContentTypeParsers();
+    scope.addContentTypeParser("*", { parseAs: "string" }, (_req, body, next) => next(null, body));
+    scope.route({
+      method: ["GET", "POST"],
+      url: "/api/auth/*",
+      config: none,
+      handler: async (req, reply) => {
+        const path = req.url.split("?")[0] ?? "";
+        if (path.startsWith("/api/auth/sign-up"))
+          return reply.code(403).send(errorBody("forbidden", "This app has an owner already. Sign in instead."));
+        const url = new URL(req.url, deps.config.publicUrl);
+        const body = typeof req.body === "string" && req.body.length ? req.body : undefined;
+        const res = await auth.handler(
+          new Request(url, { method: req.method, headers: toHeaders(req.headers), ...(body ? { body } : {}) }),
+        );
+        void reply.code(res.status);
+        res.headers.forEach((value, key) => {
+          if (key !== "set-cookie" && key !== "content-length") void reply.header(key, value);
+        });
+        forwardCookies(res, reply);
+        return reply.send(res.body ? Buffer.from(await res.arrayBuffer()) : null);
+      },
+    });
+    done();
+  });
+
+  // ── Harnesses ─────────────────────────────────────────────────────────────
+
+  app.get("/api/harnesses", async (req) => {
+    const space = spaceOf(req);
+    const items: HarnessDto[] = [];
+    for (const { pluginId, value: h } of deps.kernel.registry(space.id).harnesses()) {
+      let models: { id: string; name: string }[] = [];
+      try {
+        models = (await h.models()).map((m) => ({ id: m.id, name: m.name }));
+      } catch {
+        models = [];
+      }
+      items.push({ id: h.id, name: h.name, models, reportsCost: h.capabilities.cost !== "none", pluginId });
+    }
+    return { items };
+  });
+}

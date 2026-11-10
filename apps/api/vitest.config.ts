@@ -1,0 +1,12 @@
+import { defineConfig } from "vitest/config";
+
+export default defineConfig({
+  test: {
+    include: ["test/**/*.test.ts"],
+    // `test/e2e/**` belongs to the `assemble` step and runs against the composed app.
+    exclude: ["test/e2e/**", "node_modules/**"],
+    // Each file migrates its own throwaway database; under load that needs room.
+    testTimeout: 30_000,
+    hookTimeout: 60_000,
+  },
+});

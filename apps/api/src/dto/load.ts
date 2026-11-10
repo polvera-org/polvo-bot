@@ -1,0 +1,237 @@
+// Loaders: read what a DTO needs from the space, then map it. Shared by the routes that answer
+// threads, sessions and transcripts.
+import type { Engine } from "@polvo/engine";
+import {
+  getActiveRun,
+  getAgent,
+  getAutomationRun,
+  getCurrentSegment,
+  getSession,
+  getThread,
+  getWorkspace,
+  listAgents,
+  listNodeRuns,
+  listSessionMessages,
+  listSessionRuns,
+  listThreads,
+  listWorkspaces,
+  messages as messagesTable,
+  pageThread,
+  sessions as sessionsTable,
+} from "@polvo/db";
+import type { Session, TenantDb, Thread, Workspace } from "@polvo/db";
+import type { SpaceRef } from "@polvo/kernel";
+import { isTerminalRunState } from "@polvo/shared";
+import type {
+  ApprovalDto,
+  RunDto,
+  RunEvent,
+  SessionDetail,
+  SessionDto,
+  ThreadDto,
+  ThreadItem,
+  ThreadTranscript,
+} from "@polvo/shared";
+import { and, eq, inArray, sql } from "drizzle-orm";
+
+import { approvalDto, automationRunDto, iso, messageDto, runDto, sessionDto, threadDto } from "./map.js";
+import type { AttachmentUrl } from "./map.js";
+
+/** `/api/threads/:threadId/attachments/:id?space=`: an `<img>` cannot send the space header. */
+export const attachmentUrlFor =
+  (space: SpaceRef, threadId: string | null): AttachmentUrl =>
+  (id) =>
+    threadId
+      ? `/api/threads/${threadId}/attachments/${id}?space=${space.id}`
+      : `/api/attachments/${id}?space=${space.id}`;
+
+async function lastOwnerMessages(db: TenantDb, threadIds: string[]): Promise<Map<string, Date>> {
+  if (threadIds.length === 0) return new Map();
+  const rows = await db
+    .select({ threadId: messagesTable.threadId, at: sql<Date>`max(${messagesTable.createdAt})` })
+    .from(messagesTable)
+    .where(and(inArray(messagesTable.threadId, threadIds), eq(messagesTable.authorKind, "owner")))
+    .groupBy(messagesTable.threadId);
+  return new Map(rows.filter((r) => r.threadId).map((r) => [r.threadId!, new Date(r.at)]));
+}
+
+/** Every thread of the space, newest activity first. */
+export async function loadThreads(db: TenantDb): Promise<ThreadDto[]> {
+  const items = await listThreads(db, { limit: 500 });
+  const workspaces = new Map((await listWorkspaces(db, { includeArchived: true })).map((w) => [w.id, w]));
+  const agents = new Map((await listAgents(db, { includeDeleted: true })).map((a) => [a.id, a]));
+  const sessionIds = items.map((i) => i.thread.currentSessionId).filter((v): v is string => v !== null);
+  const segments = sessionIds.length
+    ? new Map((await db.select().from(sessionsTable).where(inArray(sessionsTable.id, sessionIds))).map((s) => [s.id, s]))
+    : new Map<string, Session>();
+  const owners = await lastOwnerMessages(db, items.map((i) => i.thread.id));
+  return items
+    .filter((i) => !i.agent?.deletedAt && !i.automation?.deletedAt)
+    .map((i) =>
+      threadDto({
+        thread: i.thread,
+        title: i.agent?.name ?? i.automation?.name ?? i.thread.title,
+        segment: i.thread.currentSessionId ? (segments.get(i.thread.currentSessionId) ?? null) : null,
+        defaultWorkspaceId: i.thread.agentId ? (agents.get(i.thread.agentId)?.defaultWorkspaceId ?? null) : null,
+        workspaces,
+        lastOwnerMessageAt: owners.get(i.thread.id) ?? null,
+      }),
+    );
+}
+
+export async function loadThread(db: TenantDb, thread: Thread): Promise<ThreadDto> {
+  const segment = await getCurrentSegment(db, thread.id);
+  const agent = thread.agentId ? await getAgent(db, thread.agentId) : null;
+  const workspaces = new Map<string, Workspace>();
+  const wsId = segment ? segment.workspaceId : (agent?.defaultWorkspaceId ?? null);
+  if (wsId) {
+    const w = await getWorkspace(db, wsId);
+    if (w) workspaces.set(w.id, w);
+  }
+  let title = agent?.name ?? thread.title;
+  if (thread.automationId) {
+    const [row] = await db.execute<{ name: string }>(sql`select name from automations where id = ${thread.automationId}`).then((r) => r.rows);
+    title = row?.name ?? title;
+  }
+  const owners = await lastOwnerMessages(db, [thread.id]);
+  return threadDto({
+    thread,
+    title,
+    segment,
+    defaultWorkspaceId: agent?.defaultWorkspaceId ?? null,
+    workspaces,
+    lastOwnerMessageAt: owners.get(thread.id) ?? null,
+  });
+}
+
+/** The session as the DTO: its workspace, active run and whether an approval waits. */
+export async function loadSessionDto(
+  db: TenantDb,
+  session: Session,
+  pendingSessionIds: Set<string>,
+): Promise<SessionDto> {
+  const workspace = session.workspaceId ? await getWorkspace(db, session.workspaceId) : null;
+  const activeRun = await getActiveRun(db, session.id);
+  return sessionDto(session, { workspace, activeRun, waiting: pendingSessionIds.has(session.id) });
+}
+
+export async function pendingSessions(engine: Engine, space: SpaceRef): Promise<Set<string>> {
+  const pending = await engine.approvals.list(space, { status: "pending", limit: 500 });
+  return new Set(pending.map((a) => a.sessionId).filter((v): v is string => typeof v === "string"));
+}
+
+/** Every event of the given finished runs, in run order. The active run streams instead. */
+async function finishedEvents(engine: Engine, space: SpaceRef, runs: RunDto[]): Promise<RunEvent[]> {
+  const out: RunEvent[] = [];
+  for (const r of runs) {
+    if (!isTerminalRunState(r.status)) continue;
+    out.push(...((await engine.hub.read(space, r.id)) as unknown as RunEvent[]));
+  }
+  return out;
+}
+
+export async function loadSessionDetail(
+  db: TenantDb,
+  engine: Engine,
+  space: SpaceRef,
+  session: Session,
+): Promise<SessionDetail> {
+  const pending = await pendingSessions(engine, space);
+  const url = attachmentUrlFor(space, session.threadId);
+  const msgs = (await listSessionMessages(db, session.id)).filter((m) => m.status !== "cancelled");
+  const runs = (await listSessionRuns(db, session.id)).map(runDto);
+  const active = await getActiveRun(db, session.id);
+  return {
+    session: await loadSessionDto(db, session, pending),
+    messages: msgs.map((m) => messageDto(m, url)),
+    runs,
+    events: await finishedEvents(engine, space, runs),
+    activeRun: active ? runDto(active) : null,
+  };
+}
+
+const DIVIDER: Record<string, "new" | "compact" | "workspace-changed" | undefined> = {
+  new: "new",
+  compact: "compact",
+  workspace_changed: "workspace-changed",
+};
+
+/** One page of a thread's scroll (`GET /threads/:id/messages`). */
+export async function loadTranscript(
+  db: TenantDb,
+  engine: Engine,
+  space: SpaceRef,
+  thread: Thread,
+  page: { before?: string; limit: number },
+): Promise<ThreadTranscript> {
+  const before = page.before === undefined ? undefined : Number(page.before);
+  const newest = before === undefined;
+  const p = await pageThread(db, thread.id, {
+    ...(before !== undefined && Number.isFinite(before) ? { before } : {}),
+    limit: page.limit,
+  });
+  const url = attachmentUrlFor(space, thread.id);
+  const segmentOf = new Map(p.segments.map((s) => [s.id, s]));
+  const items: ThreadItem[] = [];
+  const runs: RunDto[] = [];
+  let lastSegment: number | null = null;
+  for (const it of p.items) {
+    const seg = segmentOf.get(it.sessionId);
+    const segmentIndex = seg?.segmentIndex ?? 0;
+    if (lastSegment !== null && segmentIndex !== lastSegment && seg) {
+      const reason = DIVIDER[seg.startedReason ?? ""];
+      if (reason) items.push({ kind: "divider", id: `divider-${seg.id}`, at: iso(seg.createdAt), segmentIndex, reason });
+    }
+    lastSegment = segmentIndex;
+    if (it.kind === "run") {
+      runs.push(runDto(it.run));
+      continue;
+    }
+    const m = it.message;
+    if (m.status === "cancelled") continue;
+    const card = m.card as { kind?: string; automationRunId?: string } | null;
+    if (card?.kind === "automation_run" && card.automationRunId) {
+      const run = await getAutomationRun(db, card.automationRunId);
+      if (run) {
+        const nodes = await listNodeRuns(db, run.id);
+        items.push({
+          kind: "routine_run",
+          id: m.id,
+          at: iso(m.createdAt),
+          segmentIndex,
+          run: automationRunDto(run, nodes),
+          summary: m.text || null,
+        });
+        continue;
+      }
+    }
+    items.push({ kind: "message", id: m.id, at: iso(m.createdAt), segmentIndex, message: messageDto(m, url) });
+  }
+
+  let activeRun: RunDto | null = null;
+  let session: SessionDto | null = null;
+  let approvals: ApprovalDto[] = [];
+  if (newest) {
+    const current = await getCurrentSegment(db, thread.id);
+    const pending = await engine.approvals.list(space, { status: "pending", threadId: thread.id });
+    approvals = pending.map(approvalDto);
+    if (current) {
+      const active = await getActiveRun(db, current.id);
+      activeRun = active ? runDto(active) : null;
+      session = await loadSessionDto(db, current, new Set(pending.map((a) => a.sessionId ?? "")));
+    }
+  }
+  const fresh = (await getThread(db, thread.id)) ?? thread;
+  return {
+    thread: await loadThread(db, fresh),
+    items,
+    runs,
+    events: await finishedEvents(engine, space, runs),
+    prevCursor: p.nextBefore === null ? null : String(p.nextBefore),
+    activeRun,
+    session,
+    approvals,
+  };
+}
+
+export { getSession };

@@ -1,0 +1,102 @@
+# @polvo/api
+
+The HTTP API: Fastify 5 with zod schemas, BetterAuth for a single owner, thin routes over
+`@polvo/engine`, `@polvo/kernel`, `@polvo/automations`, `@polvo/pages`, `@polvo/bundles` and
+`@polvo/router`. `createApp(deps)` builds the app from one `ApiDeps` object (`src/deps.ts`). The
+process entry (`src/main.ts`) and the wiring (`src/compose.ts`) live in the `assemble` step.
+
+## Run in development
+
+```sh
+cp apps/api/.env.example apps/api/.env   # fill in the values; never commit it
+pnpm --filter @polvo/api polvo migrate   # landlord + space migrations
+pnpm --filter @polvo/api dev             # tsx watch src/main.ts
+```
+
+Ops commands (built `bin/polvo.mjs`):
+
+- `polvo migrate` runs every migration.
+- `polvo reset-password --email <email>` reads the new password from stdin, rehashes it and ends
+  every session for that user.
+
+Tests run against a real Postgres. They create and drop a throwaway database per file and refuse
+a database called `polvo`:
+
+```sh
+TEST_DATABASE_URL=postgres://polvo:polvo@127.0.0.1:5440/polvo_api pnpm --filter @polvo/api test
+```
+
+Without a reachable database the database suites are skipped with a warning. `TEST_LOG_LEVEL=error`
+shows server errors while debugging.
+
+## Auth rules
+
+- One owner. `POST /api/setup` works once: it checks the setup token, claims the bootstrap row,
+  creates the owner, the first space and an optional starter agent, and signs in. After that it
+  answers 409.
+- No other sign-up: `/api/auth/sign-up*` answers 403, and a BetterAuth hook refuses any user row
+  that is not the current bootstrap claim.
+- A setup token (`POLVO_SETUP_TOKEN`) is required unless `POLVO_ISOLATION=none` and the server
+  binds a loopback host. If it is required but not set, setup answers 503.
+- Sessions last 30 days. Production cookies use the `__Host-` prefix.
+- Public: `/health`, `GET/POST /api/setup`, `/api/auth/*`, and static files. Everything else
+  under `/api` needs a session (401 `unauthenticated`).
+- Space-scoped routes need `x-space-id` naming a non-archived space the user belongs to. Missing,
+  malformed, unknown and foreign spaces all get the same 403 `space_forbidden`. SSE and attachment
+  GETs may pass `?space=` instead, because `EventSource` and `<img>` cannot set headers.
+- CSRF: a state-changing request carrying a cookie must come from `POLVO_PUBLIC_URL`'s origin
+  (`Origin` or `sec-fetch-site: same-origin`), or it gets 403 `csrf_forbidden`.
+- Paths must be in normal form. An encoded `/` is only allowed in market entry ids.
+- Errors are always `{ error: { code, message, details? } }`. Every response has `x-request-id`.
+
+## Routes by domain
+
+| Domain | Routes |
+| --- | --- |
+| Instance | `GET /health`, `GET /api/about`, `GET /api/me`, `GET/POST /api/setup`, `POST /api/auth/sign-in`, `POST /api/auth/sign-out`, `/api/auth/*`, `GET /api/harnesses` |
+| Spaces | `GET/POST /api/spaces`, `PATCH /api/spaces/:id` |
+| Threads | `GET /api/threads`, `GET/PATCH /api/threads/:id`, `GET/POST /api/threads/:id/messages`, `DELETE /api/threads/:id/messages/:messageId`, `POST /api/threads/:id/attachments`, `GET /api/threads/:id/attachments/:attachmentId`, `POST /api/threads/:id/reset`, `POST /api/threads/:id/read` |
+| Sessions | `GET/POST /api/sessions`, `GET/PATCH /api/sessions/:id`, `POST /api/sessions/:id/messages`, `GET /api/sessions/:id/diff`, `POST /api/sessions/:id/commit`, `POST /api/sessions/:id/discard`, `POST /api/sessions/:id/pr` |
+| Runs | `GET /api/runs/:id`, `POST /api/runs/:id/cancel`, `GET /api/runs/:id/events` (SSE) |
+| Approvals | `GET /api/approvals`, `GET /api/approvals/:id`, `POST /api/approvals/:id/decision`, alias `POST /api/runs/:id/approvals/:approvalId` |
+| Agents | `GET/POST /api/agents`, `GET/PATCH/DELETE /api/agents/:id`, `GET /api/agent-editor/options`, `POST /api/agent-editor/draft`, `POST /api/agent-editor/revise` |
+| Skills | `GET/POST /api/skills`, `GET/PATCH/DELETE /api/skills/:id`, `POST /api/skill-editor/draft` |
+| Team | `GET/POST /api/team/edges`, `DELETE /api/team/edges/:id` |
+| Workspaces | `GET/POST /api/workspaces`, `PATCH/DELETE /api/workspaces/:id` |
+| Credentials | `GET/POST /api/credentials`, `PATCH/DELETE /api/credentials/:id` (write-only secrets) |
+| Budget | `GET/PATCH /api/budget` |
+| Plugins | `GET /api/plugins`, `GET/PATCH /api/plugins/:id`, `POST /api/plugins/:id/health`, `POST /api/plugins/:id/actions/:action` |
+| Market | `GET /api/market`, `GET /api/market/extras`, `POST /api/market/team`, `GET/DELETE /api/market/:id`, `POST /api/market/:id/install`, `POST /api/market/:id/undo`, `POST /api/market/:id/update` |
+| Automations | `GET/POST /api/automations`, `GET/PATCH/DELETE /api/automations/:id`, `GET /api/automations/node-types`, `POST /api/automations/:id/run`, `GET /api/automations/:id/runs`, `GET /api/automation-runs/:id`, `POST /api/automation-runs/:id/cancel`, `POST /api/automation-runs/:id/retry` |
+| Pages | Mounted from `@polvo/pages` (`pagesRoutes`) under `/api/pages`; publishing asks for approval (202 `needs_approval`) |
+
+SSE (`GET /api/runs/:id/events`): opens with `: stream open`, then `id/event/data` frames, and a
+`: ping` comment every 15 s. Resume with `?after=<seq>` or `Last-Event-ID`.
+
+Drafting helpers (`*-editor/*`) answer 503 `not_configured` when `OPENROUTER_API_KEY` is unset.
+
+When `POLVO_WEB_DIST` is set, the web build is served with history fallback: a GET outside `/api`
+without a file extension gets `index.html`.
+
+## Pending DTOs
+
+Shapes the API uses that `packages/shared` does not have yet live in `src/dto/pending.ts`, each
+with a one-line note. They move to shared at contract freeze:
+
+- `threadResetInputExt`, `threadSettingsInputExt`: `decision` (commit, discard, carry) and
+  `commitMessage` for the unsaved-work question.
+- `unsavedWorkDetails`: the 409 `details` for unsaved work.
+- `automationEdgeExt`, `automationNodeExt`, `automationInputExt`, `automationPatchExt`: edge
+  `sourcePort`, and `dailyCapMicrousd`.
+- `automationFactsExt`: `issues`, `runnable`, `triggerSummary`, `nextRunAt`, `updateAvailable`, `edited`.
+- `automationRunActionInput`: the empty body of cancel and retry.
+- `credentialSchemaExt`, `pluginActionResultExt`: same as shared, named for freeze.
+- `healthSchema`: `GET /health`.
+- `approvalDecisionInputExt`: `remember`.
+- `discardInput`: `confirm`.
+- `agentTraitsPending`: traits are echoed, not stored.
+- `storedAttachmentPending`, `threadClearedPending`, `delegationEdgeIdPending`: internal shapes.
+- Notes with no shape change: budget stored weekly and shown monthly (x 52/12, "no limit" is a
+  100,000 USD sentinel); `pluginId` on credential create is ignored; plugin `abilities`, `needs`
+  and `contributes` are empty while disabled; plugin health `checkedAt` lives in memory;
+  `lastMessage.from` is inferred; typed slash commands have no engine entry point.
