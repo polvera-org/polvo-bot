@@ -375,7 +375,7 @@ steps:
     title: "Single-PC deploy files: compose for Postgres, systemd units, users and firewall rules, deploy script, env example. Written, not run (opus)"
     depends_on: [api]
     artifacts: [deploy/homelab]
-    status: todo
+    status: doing
 
   - id: contract-freeze
     phase: implement
