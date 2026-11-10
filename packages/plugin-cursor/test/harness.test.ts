@@ -11,6 +11,7 @@ import { collectRun, FAKE_CLI_PATH, removeRunDirs, tempRunRequest } from "@polvo
 
 import { NOT_SIGNED_IN, parseSignedIn, type CursorAuth } from "../src/auth.js";
 import { createCursorHarness, parseVersion, type CursorFeatures } from "../src/harness.js";
+import { cursorPermissions } from "../src/permissions.js";
 import { fixture, sessionOf } from "./support.js";
 
 const made: RunRequest[] = [];
@@ -189,6 +190,18 @@ describe("permissions", () => {
   it("network on lifts only the web fetch deny", async () => {
     const { config } = await echoRun(harness(), req({ network: true }));
     expect(config.permissions.deny).not.toContain("WebFetch(*)");
+  });
+
+  it("the root that holds the agent's memory (linked in from outside the checkout) is not denied", () => {
+    const { deny } = cursorPermissions({
+      req: req({ workdir: "/home/polvo/work/s1", memoryDir: "/srv/polvo/memory/abcd/scout" }),
+      skillsDir: null,
+      configDir: "/home/polvo/run/cursor",
+      home: null,
+    });
+    expect(deny).not.toContain("Read(/srv/*)");
+    expect(deny).not.toContain("Write(/srv/*)");
+    expect(deny).toContain("Read(/etc/*)");
   });
 
   it("the system roots that hold the checkout are not denied (deny beats allow in Cursor)", async () => {

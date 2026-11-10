@@ -162,6 +162,40 @@ describe("claude argv", () => {
     expect(values(read, "--allowedTools")).not.toContain("Bash(make:*)");
   });
 
+  it("the agent's memory, linked in from outside the checkout, is readable and editable", () => {
+    const memoryDir = "/var/lib/polvo/memory/abcd/scout";
+    const r = req({ workdir: "/var/lib/polvo/checkouts/abcd/s1", memoryDir });
+    const allow = values(buildClaudeArgs({ ...base, req: r }), "--allowedTools");
+    expect(allow).toEqual(
+      expect.arrayContaining([`Read(/${memoryDir}/**)`, `Edit(/${memoryDir}/**)`]),
+    );
+    // Only this agent's folder: not the memory root (its .git) nor another agent's folder.
+    expect(allow.some((a) => a.includes("/memory/abcd/**"))).toBe(false);
+    const read = values(
+      buildClaudeArgs({ ...base, req: req({ ...r, permission: "read" }) }),
+      "--allowedTools",
+    );
+    expect(read).toContain(`Read(/${memoryDir}/**)`);
+    expect(read).not.toContain(`Edit(/${memoryDir}/**)`);
+  });
+
+  it("a memory folder on another root keeps that root open; one inside the workdir adds nothing", () => {
+    const deny = values(
+      buildClaudeArgs({
+        ...base,
+        req: req({ workdir: "/home/polvo/work/s1", memoryDir: "/srv/polvo/memory/abcd/scout" }),
+      }),
+      "--disallowedTools",
+    );
+    expect(deny).not.toContain("Read(//srv/**)");
+    expect(deny).toContain("Read(//etc/**)");
+    const inside = buildClaudeArgs({
+      ...base,
+      req: req({ workdir: "/home/polvo/work/s1", memoryDir: "/home/polvo/work/s1/mem" }),
+    });
+    expect(values(inside, "--allowedTools").filter((a) => a.includes("/mem"))).toEqual([]);
+  });
+
   it("outside roots are denied unless they hold the workdir", () => {
     const denies = outsideDenies("/Users/someone/work/repo");
     expect(denies).toEqual(

@@ -193,6 +193,57 @@ describe("claude plugin", () => {
     }
   });
 
+  it("development: the agent's own memory folder, outside the checkout, is readable and writable", async () => {
+    // As on the owner's Mac: `.polvo/memory/<agent>` in the checkout links to
+    // `~/.polvo-dev/memory/<space>/<agent>`, under the denied HOME. Seatbelt checks the target.
+    const home = mkdtempSync(join(tmpdir(), "polvo-fake-home-"));
+    const data = join(home, ".polvo-dev");
+    const memoryRoot = join(data, "memory", "abcd");
+    const dirs = {
+      workdir: join(data, "scratch", "abcd", "s1"),
+      home: join(data, "agent-home", "abcd"),
+      runDir: join(data, "runs", "r1"),
+      memoryDir: join(memoryRoot, "scout"),
+    };
+    for (const d of Object.values(dirs)) mkdirSync(d, { recursive: true });
+    try {
+      const { p, settings } = await prepared({
+        env: { POLVO_ISOLATION: "none", HOME: home, USER: "dev" },
+        req: dirs,
+      });
+      const fs = settings.sandbox!.filesystem;
+      expect(fs.denyRead).toContain(home);
+      expect(fs.allowRead).toContain(dirs.memoryDir);
+      expect(fs.allowWrite).toEqual([dirs.workdir, dirs.memoryDir, sandboxCacheRoot(dirs)]);
+      expect(fs.denyWrite).toContain(join(dirs.memoryDir, ".claude"));
+      // Never the memory root (its .git) or another agent's folder.
+      for (const list of [fs.allowRead!, fs.allowWrite!])
+        expect(list.filter((x) => x === memoryRoot || x.startsWith(memoryRoot + sep))).toEqual([
+          dirs.memoryDir,
+        ]);
+      const allow = p.argv.slice(p.argv.indexOf("--allowedTools") + 1);
+      expect(allow).toEqual(
+        expect.arrayContaining([`Read(/${dirs.memoryDir}/**)`, `Edit(/${dirs.memoryDir}/**)`]),
+      );
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("development: /bin on the build path stays /bin, never / (which re-denies all of HOME)", async () => {
+    const { settings } = await prepared({
+      env: {
+        POLVO_ISOLATION: "none",
+        HOME: "/Users/dev",
+        USER: "dev",
+        POLVO_BUILD_PATH: "/bin:/usr/bin",
+      },
+    });
+    const allowRead = settings.sandbox!.filesystem.allowRead!;
+    expect(allowRead).toEqual(expect.arrayContaining(["/bin", "/usr"]));
+    expect(allowRead).not.toContain("/");
+  });
+
   it("homelab: the run's cache variables are left alone", async () => {
     const { p } = await prepared({ env: { HOME: "/Users/dev" } });
     expect(p.env.npm_config_cache).toBeUndefined();

@@ -4,6 +4,8 @@ import { basename, dirname, join, resolve } from "node:path";
 
 import type { RunRequest } from "@polvo/kernel";
 
+import { memoryDirOf } from "./args.js";
+
 /**
  * Development on the owner's own machine (isolation `none`): runs are the owner, with the real
  * HOME. The CLI's sandbox (Seatbelt on macOS) then confines every Bash command.
@@ -95,9 +97,15 @@ export function sandboxCacheEnv(
   };
 }
 
-/** A `.../bin` directory brings its install root (node's npm lives in `../lib`). */
+/**
+ * A `.../bin` directory brings its install root (node's npm lives in `../lib`). Never `/`: the CLI
+ * re-denies a `denyRead` entry that sits inside an `allowRead` one (2.1.322), so `/bin` widened to
+ * `/` would deny all of HOME again, checkout and memory included.
+ */
 function toolRoots(dirs: string[]): string[] {
-  return dirs.map((d) => resolve(d)).map((d) => (basename(d) === "bin" ? dirname(d) : d));
+  return dirs
+    .map((d) => resolve(d))
+    .map((d) => (basename(d) === "bin" && dirname(d) !== "/" ? dirname(d) : d));
 }
 
 const unique = <T>(list: T[]): T[] => [...new Set(list)];
@@ -113,6 +121,10 @@ export function claudeSettings(req: RunRequest, sandbox: DevSandbox | null): obj
   const runDir = resolve(req.runDir);
   const home = resolve(sandbox.home);
   const caches = sandboxCacheRoot(req);
+  // The agent's memory: a link in the checkout whose target Seatbelt checks, so it needs its own
+  // entries (only this agent's folder, never the memory root with its `.git`).
+  const mem = memoryDirOf(req);
+  const memory = mem ? [mem] : [];
   settings.sandbox = {
     enabled: true,
     // No sandbox means no boundary: refuse to run rather than run open.
@@ -124,14 +136,15 @@ export function claudeSettings(req: RunRequest, sandbox: DevSandbox | null): obj
       denyRead: [home, runDir],
       allowRead: unique([
         workdir,
+        ...memory,
         caches,
         corepackHome(sandbox),
         ...toolRoots(sandbox.buildPath),
         ...HOME_READ.map((p) => join(home, p)),
       ]),
-      // The checkout and the space's own caches; nothing else of the owner's HOME.
-      allowWrite: unique([workdir, caches]),
-      denyWrite: [runDir, join(workdir, ".claude")],
+      // The checkout, the agent's memory and the space's own caches; nothing else of the owner's HOME.
+      allowWrite: unique([workdir, ...memory, caches]),
+      denyWrite: [runDir, join(workdir, ".claude"), ...memory.map((m) => join(m, ".claude"))],
     },
     network: {
       allowedDomains: req.network ? (sandbox.allowedDomains ?? DEFAULT_SANDBOX_DOMAINS) : [],
