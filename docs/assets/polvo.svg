@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 100" role="img" aria-labelledby="polvo-title polvo-desc">
+  <title id="polvo-title">Polvo, waving</title>
+  <desc id="polvo-desc">A small sky-blue octopus with dot eyes and a line mouth, waving one arm. A speech bubble says: Hi, I'm Polvo!</desc>
+  <!--
+    Polvo, for the README. The octopus is the character engine's own drawing, not a redraw:
+    polvoStillFrame(POLVO, "full", "hello") from packages/ui/src/components/PolvoCharacter/engine.ts.
+    Every path below (eight arms, the head, two dot eyes, the mouth) is that frame's path data,
+    unchanged. To refresh it after the engine changes, print that frame again and paste the paths.
+
+    Only the speech bubble is added here. There is no background, so the file works on a light
+    and on a dark page: the ink (#252422) only ever sits on the sky body or the sky bubble.
+    A file cannot read the kit's tokens, so the colours are written out: sky #48cae4 and
+    ink #252422, the character's two tokens in packages/ui/src/theme/tokens.css. (Token names
+    start with two hyphens, which an XML comment may not contain, so they are not spelled here.)
+
+    Motion is CSS only (no script): the raised arm waves three times, then rests, and the eyes
+    blink. Both stop under "reduce motion", which leaves the engine's still pose.
+  -->
+  <style>
+    .wave { animation: polvo-wave 6s ease-in-out infinite; }
+    .blink { animation: polvo-blink 5s linear infinite; }
+    @keyframes polvo-wave {
+      0%, 30%, 100% { transform: rotate(0deg); }
+      5%, 15%, 25% { transform: rotate(-16deg); }
+      10%, 20% { transform: rotate(2deg); }
+    }
+    @keyframes polvo-blink {
+      0%, 95%, 100% { transform: scaleY(1); }
+      97.5% { transform: scaleY(0.1); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .wave, .blink { animation: none; }
+    }
+  </style>
+
+  <!-- The speech bubble: a sky pill with ink words, and a small tail toward Polvo. -->
+  <g fill="#48cae4" stroke="#48cae4" stroke-width="2" stroke-linejoin="round">
+    <rect x="8" y="3" width="106" height="26" rx="13"/>
+    <path d="M100 27L127 25L113 15Z"/>
+  </g>
+  <text x="61" y="20" text-anchor="middle" textLength="78" lengthAdjust="spacingAndGlyphs" fill="#252422" font-family="Figtree, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="800">Hi, I'm Polvo!</text>
+
+  <!-- Polvo, in the engine's own 100 x 100 space, moved right of the bubble. -->
+  <g transform="translate(120 5)">
+    <!-- Seven arms that stay still: the left hand at rest, then three legs a side. -->
+    <path fill="none" stroke="#48cae4" stroke-width="7.6" stroke-linecap="round" stroke-linejoin="round" d="M37 48Q34.15 48.12 32.72 48.06Q31.29 48 29.87 47.81Q28.46 47.63 27.06 47.32Q25.67 47.01 24.31 46.58Q22.94 46.15 21.62 45.6Q20.3 45.06 19.04 44.39Q17.77 43.73 16.62 42.89Q15.46 42.06 14.52 40.98Q13.58 39.9 13.02 38.59Q12.45 37.28 12.43 35.85Q12.41 34.42 13.04 33.14Q13.68 31.86 14.89 31.11Q16.11 30.36 17.53 30.48L18.95 30.6M39 53Q36.77 54.79 35.68 55.71Q34.6 56.64 33.53 57.59Q32.47 58.55 31.43 59.53Q30.4 60.52 29.39 61.53Q28.38 62.54 27.4 63.58Q26.42 64.62 25.47 65.68Q24.51 66.75 23.57 67.82Q22.62 68.89 21.65 69.94Q20.68 70.99 19.66 71.98Q18.64 72.98 17.54 73.89Q16.44 74.8 15.24 75.59Q14.05 76.37 12.76 76.98Q11.46 77.59 10.09 77.97L8.71 78.35M42.5 55Q41.27 57.34 40.68 58.52Q40.08 59.7 39.49 60.88Q38.91 62.07 38.34 63.26Q37.77 64.45 37.22 65.65Q36.66 66.85 36.12 68.06Q35.59 69.27 35.06 70.48Q34.54 71.69 34.01 72.9Q33.48 74.11 32.92 75.31Q32.35 76.51 31.73 77.67Q31.11 78.84 30.4 79.95Q29.69 81.07 28.88 82.11Q28.06 83.15 27.13 84.08Q26.19 85.02 25.13 85.81L24.07 86.6M46.8 56Q46.5 58.41 46.34 59.61Q46.18 60.82 46.02 62.02Q45.86 63.22 45.69 64.43Q45.52 65.63 45.35 66.83Q45.17 68.03 44.99 69.23Q44.81 70.43 44.62 71.63Q44.43 72.83 44.23 74.03Q44.02 75.23 43.77 76.41Q43.52 77.6 43.2 78.78Q42.89 79.95 42.5 81.1Q42.11 82.25 41.61 83.36Q41.12 84.47 40.51 85.52Q39.9 86.57 39.17 87.54L38.44 88.51M61 53Q63.23 54.79 64.32 55.71Q65.4 56.64 66.47 57.59Q67.53 58.55 68.57 59.53Q69.6 60.52 70.61 61.53Q71.62 62.54 72.6 63.58Q73.58 64.62 74.53 65.68Q75.49 66.75 76.43 67.82Q77.38 68.89 78.35 69.94Q79.32 70.99 80.34 71.98Q81.36 72.98 82.46 73.89Q83.56 74.8 84.76 75.59Q85.95 76.37 87.24 76.98Q88.54 77.59 89.91 77.97L91.29 78.35M57.5 55Q58.73 57.34 59.32 58.52Q59.92 59.7 60.51 60.88Q61.09 62.07 61.66 63.26Q62.23 64.45 62.78 65.65Q63.34 66.85 63.88 68.06Q64.41 69.27 64.94 70.48Q65.46 71.69 65.99 72.9Q66.52 74.11 67.08 75.31Q67.65 76.51 68.27 77.67Q68.89 78.84 69.6 79.95Q70.31 81.07 71.12 82.11Q71.94 83.15 72.87 84.08Q73.81 85.02 74.87 85.81L75.93 86.6M53.2 56Q53.5 58.41 53.66 59.61Q53.82 60.82 53.98 62.02Q54.14 63.22 54.31 64.43Q54.48 65.63 54.65 66.83Q54.83 68.03 55.01 69.23Q55.19 70.43 55.38 71.63Q55.57 72.83 55.77 74.03Q55.98 75.23 56.23 76.41Q56.48 77.6 56.8 78.78Q57.11 79.95 57.5 81.1Q57.89 82.25 58.39 83.36Q58.88 84.47 59.49 85.52Q60.1 86.57 60.83 87.54L61.56 88.51"/>
+
+    <!-- The raised arm. It turns about its root (63, 48), which sits under the head. -->
+    <g transform="translate(63 48)">
+      <g class="wave">
+        <path transform="translate(-63 -48)" fill="none" stroke="#48cae4" stroke-width="7.6" stroke-linecap="round" stroke-linejoin="round" d="M63 48Q65.56 46.44 66.79 45.58Q68.03 44.73 69.21 43.8Q70.38 42.87 71.51 41.88Q72.63 40.88 73.69 39.82Q74.75 38.77 75.75 37.64Q76.75 36.52 77.68 35.35Q78.61 34.17 79.47 32.95Q80.34 31.72 81.15 30.46Q81.96 29.19 82.72 27.9Q83.48 26.61 84.21 25.3Q84.93 23.98 85.63 22.66Q86.33 21.33 87.01 19.99Q87.69 18.66 88.37 17.32L89.05 15.98"/>
+      </g>
+    </g>
+
+    <!-- The head: one flat shape, drawn over the arms so the body reads as one thing. -->
+    <path fill="#48cae4" d="M71.91 32.66Q72.05 36 71.71 39.34Q71.36 42.68 70.58 45.31Q69.8 47.94 68.59 50.15Q67.39 52.36 65.8 54.14Q64.21 55.92 62.27 57.23Q60.33 58.54 58.05 59.34Q55.76 60.14 52.88 60.41Q50 60.68 47.12 60.41Q44.24 60.14 41.95 59.34Q39.67 58.54 37.73 57.23Q35.79 55.92 34.2 54.14Q32.61 52.36 31.41 50.15Q30.2 47.94 29.42 45.31Q28.64 42.68 28.29 39.34Q27.95 36 28.09 32.66Q28.23 29.32 28.87 26.69Q29.52 24.06 30.65 21.85Q31.79 19.64 33.38 17.86Q34.97 16.08 36.98 14.77Q38.99 13.46 41.41 12.66Q43.83 11.86 46.91 11.59Q50 11.33 53.09 11.59Q56.17 11.86 58.59 12.66Q61.01 13.46 63.02 14.77Q65.03 16.08 66.62 17.86Q68.21 19.64 69.35 21.85Q70.48 24.06 71.13 26.69Q71.77 29.32 71.91 32.66Z"/>
+
+    <!-- Dot eyes. They close about their own height (y 39.45). -->
+    <g transform="translate(0 39.45)">
+      <g class="blink">
+        <g transform="translate(0 -39.45)" fill="none" stroke="#252422" stroke-width="5.6" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M41.2 39.45h0.01"/>
+          <path d="M58.8 39.45h0.01"/>
+        </g>
+      </g>
+    </g>
+
+    <!-- The line mouth. -->
+    <path fill="#252422" stroke="#252422" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="M44.6 48.34C46.87 51.4 53.13 51.4 55.4 48.34C53.13 51.4 46.87 51.4 44.6 48.34Z"/>
+  </g>
+</svg>
