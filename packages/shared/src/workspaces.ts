@@ -43,3 +43,15 @@ export const workspacePatchInput = z
   })
   .partial();
 export type WorkspacePatchInput = z.input<typeof workspacePatchInput>;
+
+/**
+ * `POST /workspaces/:id/check`: can polvo open it right now? `message` and `fix` are plain words
+ * the screen shows as they are ("The folder is not there any more" / "Check the path, or remove
+ * this workspace.").
+ */
+export const workspaceCheckSchema = z.object({
+  ok: z.boolean(),
+  message: z.string().nullable(),
+  fix: z.string().nullable(),
+});
+export type WorkspaceCheckDto = z.infer<typeof workspaceCheckSchema>;

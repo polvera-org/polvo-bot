@@ -6,6 +6,12 @@ import { z } from "zod";
  * own files.
  */
 
+export const budgetAgentSpend = z.object({
+  agentId: z.uuid(),
+  spentUsd: z.number().nonnegative(),
+});
+export type BudgetAgentSpend = z.infer<typeof budgetAgentSpend>;
+
 /** How much the space may spend on agent runs, and how much it has spent. */
 export const budgetSchema = z.object({
   /** Monthly limit in USD. Null = no limit. */
@@ -16,6 +22,8 @@ export const budgetSchema = z.object({
   spentThisMonthUsd: z.number().nonnegative(),
   /** True when some of the spend is estimated (the harness reported no cost). */
   estimated: z.boolean(),
+  /** This month's spend split by agent, largest first. Empty when the server cannot split it. */
+  byAgent: z.array(budgetAgentSpend).default([]),
 });
 export type BudgetDto = z.infer<typeof budgetSchema>;
 
@@ -38,3 +46,16 @@ export const aboutSchema = z.object({
   demo: z.boolean(),
 });
 export type AboutDto = z.infer<typeof aboutSchema>;
+
+/**
+ * Settings of the active space that the spaces list does not carry (`GET/PATCH /space/settings`,
+ * space-scoped). The time zone is the one schedules read in.
+ */
+export const spaceSettingsSchema = z.object({
+  /** IANA name, e.g. `America/Sao_Paulo`. */
+  timezone: z.string().min(1).max(64),
+});
+export type SpaceSettingsDto = z.infer<typeof spaceSettingsSchema>;
+
+export const spaceSettingsPatch = spaceSettingsSchema.partial();
+export type SpaceSettingsPatch = z.input<typeof spaceSettingsPatch>;
