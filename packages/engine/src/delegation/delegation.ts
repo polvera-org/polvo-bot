@@ -86,8 +86,9 @@ export type DelegationDeps = Pick<EngineDeps, "registry" | "budget" | "redactor"
 
 export interface Delegation extends EngineExtension {
   /**
-   * Closes what a restart left half-linked. Call it for a space BEFORE `engine.openSpace(space)`:
-   * the engine's own recovery ends each interrupted run's log, and nothing can be added after.
+   * Closes what a restart left half-linked. `engine.openSpace(space)` calls it (the extension's
+   * `recoverSpace` hook) before the engine's own recovery. Idempotent: a host that still calls it
+   * itself first changes nothing by doing so.
    */
   recoverSpace(space: SpaceRef): Promise<DelegationRecovery>;
   /** Children at work right now. */
@@ -246,7 +247,15 @@ export function createDelegation(
 
   // --- one delegation, from the budget check to the report ------------------------------------
 
+  /** A refusal also shows as a notice in the caller's transcript, not only on the tool's row. */
   async function call(raw: unknown, ctx: HostToolContext): Promise<HostToolResult> {
+    const result = await delegateCall(raw, ctx);
+    if (!result.ok && result.status === "refused")
+      ctx.scope.log.append({ type: "notice", code: "delegation_refused", message: result.message });
+    return result;
+  }
+
+  async function delegateCall(raw: unknown, ctx: HostToolContext): Promise<HostToolResult> {
     const input = raw as DelegateInput;
     const { scope } = ctx;
     const checked = await check(scope, input);
@@ -516,38 +525,36 @@ export function createDelegation(
         costMicrousd: flight.costMicrousd,
       });
     }
+    if (flight.child)
+      scope.log.append({
+        type: "notice",
+        code: "delegation_stopped",
+        message: `${flight.target.name} was stopped because ${scope.agentName}'s run ended.`,
+      });
   }
 
   // --- the tool ---------------------------------------------------------------------------------
 
-  /**
-   * A fresh tool object each time the engine asks. The proxy calls `available(scope)` on it and
-   * then reads `description` from the same object, so the description can name the agents this
-   * caller may ask. (`HostTool.description` is a plain string; see the README, "Gaps".)
-   */
-  function delegateTool(): HostTool {
-    const tool: HostTool = {
-      name: DELEGATE_TOOL,
-      description: describeDelegate(null),
-      input: delegateInput,
-      summarize: (input) => `Handing off: ${firstLine((input as DelegateInput).task, 80)}`,
-      async available(scope) {
-        const targets = await delegatesOf(scope);
-        tool.description = describeDelegate(targets, {
-          canHandOn: scope.depth + 1 <= cfg.maxDepth,
-        });
-        return targets.length > 0;
-      },
-      call,
-    };
-    return tool;
-  }
+  /** One tool; its description for a run names the agents that caller may ask (`describe`). */
+  const delegateTool: HostTool = {
+    name: DELEGATE_TOOL,
+    description: describeDelegate(null),
+    input: delegateInput,
+    summarize: (input) => `Handing off: ${firstLine((input as DelegateInput).task, 80)}`,
+    async available(scope) {
+      return (await delegatesOf(scope)).length > 0;
+    },
+    async describe(scope) {
+      return describeDelegate(await delegatesOf(scope), {
+        canHandOn: scope.depth + 1 <= cfg.maxDepth,
+      });
+    },
+    call,
+  };
 
   return {
     name: "delegation",
-    get hostTools() {
-      return [delegateTool()];
-    },
+    hostTools: [delegateTool],
     onRunEnding,
     recoverSpace: (space) =>
       recoverDelegations(

@@ -131,12 +131,20 @@ export function createToolProxy(deps: ToolProxyDeps): ToolProxy {
         inputSchema: jsonSchemaOf(tool.input),
       });
     }
-    for (const tool of host)
-      list.push({
-        name: tool.name,
-        description: tool.description,
-        inputSchema: jsonSchemaOf(tool.input),
-      });
+    for (const tool of host) {
+      let description = tool.description;
+      if (tool.describe) {
+        try {
+          description = await tool.describe(scope);
+        } catch (err) {
+          log.warn(
+            { tool: tool.name, err: redactor.redactError(err) },
+            "host tool description failed",
+          );
+        }
+      }
+      list.push({ name: tool.name, description, inputSchema: jsonSchemaOf(tool.input) });
+    }
     list.push({
       name: WAIT_TOOL,
       description:

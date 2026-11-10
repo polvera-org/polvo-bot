@@ -13,7 +13,7 @@
 // Register with `engine.extend(extension)` (see `createEngine` in ../compose). Starting a child
 // run is `engine.runs.start(space, input, { parent: scope, ... })`; see `InternalStart` in
 // ../runs. `src/delegation/` implements this without editing files outside its folder.
-import type { EndReason, RunState } from "@polvo/kernel";
+import type { EndReason, RunState, SpaceRef } from "@polvo/kernel";
 import type { z } from "zod";
 
 import type { RunScope } from "../tools/scope.js";
@@ -35,8 +35,13 @@ export interface HostToolContext {
 export interface HostTool {
   /** Same shape as a plugin tool's name. A host tool wins over a plugin tool of the same name. */
   name: string;
-  /** Shown to the model. */
+  /** Shown to the model. The fallback when `describe` is absent or throws. */
   description: string;
+  /**
+   * The description for one run, read when `tools/list` is answered for it (after `available`
+   * said yes). Lets a tool name what this caller may do, such as who it can delegate to.
+   */
+  describe?(scope: RunScope): string | Promise<string>;
   input: z.ZodType;
   /** Offered in `tools/list` and callable only when this answers true. Default: always. */
   available?(scope: RunScope): boolean | Promise<boolean>;
@@ -49,6 +54,13 @@ export interface HostTool {
 export interface EngineExtension {
   name: string;
   hostTools?: HostTool[];
+  /**
+   * Called by `engine.openSpace(space)` before the engine's own recovery, so an extension can
+   * close what a restart left half-written in the logs of interrupted runs (after that, nothing
+   * can be appended to them). Must be idempotent: a host may still call it itself first. A throw
+   * is logged and does not stop the space from opening.
+   */
+  recoverSpace?(space: SpaceRef): Promise<unknown>;
   /**
    * A run is ending with this state. Awaited (bounded by the engine) before the run's commits are
    * folded and its report is written.
