@@ -76,30 +76,10 @@ html {
   justify-items: center;
   gap: var(--polvo-space-3);
 }
+/* The kit's `Polvera` draws the character; the page only sizes it and colours the still mark. */
 .www-host__stage {
-  position: relative;
-  width: 100%;
   max-width: 36rem;
-  aspect-ratio: 1 / 0.86;
   color: var(--polvo-site-primary);
-}
-.www-host__canvas {
-  position: absolute;
-  inset: 0;
-  display: block;
-  width: 100%;
-  height: 100%;
-  visibility: hidden;
-}
-.www-host__canvas[data-ready] {
-  visibility: visible;
-}
-.www-host__mark {
-  position: absolute;
-  inset-block-start: 50%;
-  inset-inline: 26%;
-  aspect-ratio: 1;
-  transform: translateY(-50%);
 }
 .www-host__meta {
   display: flex;

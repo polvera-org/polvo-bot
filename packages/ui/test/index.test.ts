@@ -14,6 +14,8 @@ describe("@polvo/ui public API", () => {
       "Badge",
       "Avatar",
       "AgentAvatar",
+      "Polvera",
+      "PolveraMark",
       "agentAvatarTraits",
       "agentAvatarDetail",
       "Popover",

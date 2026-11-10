@@ -1,0 +1,29 @@
+/* polvera on the page: a transparent canvas, no box, no shadow. Size it with a width. */
+@layer polvo.components {
+  .polvo-polvera {
+    position: relative;
+    display: block;
+    width: 100%;
+    aspect-ratio: 1 / 0.86;
+    color: var(--polvo-accent);
+  }
+  .polvo-polvera__canvas {
+    position: absolute;
+    inset: 0;
+    display: block;
+    width: 100%;
+    height: 100%;
+    visibility: hidden;
+  }
+  .polvo-polvera__canvas[data-ready] {
+    visibility: visible;
+  }
+  /* The still mark: solid ink in the accent, centred where the body will be. */
+  .polvo-polvera__mark {
+    position: absolute;
+    inset-block-start: 50%;
+    inset-inline: 26%;
+    aspect-ratio: 1;
+    transform: translateY(-50%);
+  }
+}

@@ -92,6 +92,15 @@ export {
   type AgentAvatarMarking,
 } from "./components/AgentAvatar/index.js";
 export {
+  Polvera,
+  PolveraMark,
+  POLVERA_LABEL,
+  POLVERA_REACTIONS,
+  type PolveraProps,
+  type PolveraCue,
+  type PolveraReaction,
+} from "./components/Polvera/index.js";
+export {
   Popover,
   type PopoverProps,
   type PopoverPlacement,
