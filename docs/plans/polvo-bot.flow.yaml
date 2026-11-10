@@ -1,0 +1,327 @@
+# ministack execution flow: polvo-bot v1.
+# Parallelism = absence of an edge. Three tracks run side by side:
+#   prototype (what Nicolas reviews in the browser), engine (the real thing), and plan (requirements + architecture).
+# They meet at `contract-freeze`, the last point to steer before the web app is wired to the real API.
+# Model per step is the suffix in each title: (fable) hardest design and security, (opus) default, (sonnet) mechanical. Steps owned by nicolas have none.
+# Validate with: node <ministack>/scripts/validate-flow.mjs docs/plans/polvo-bot.flow.yaml
+
+slug: polvo-bot
+name: polvo-bot v1
+summary: >
+  A chat app for directing a team of agents across companies. dex-assistant is the shell (web, UI kit, API),
+  agentd is the engine (harness contract, worktrees, MCP proxy, scheduler, budget), and the app never owns the
+  agent loop. A React prototype on mock data is built first, on the real UI kit and behind the real API client,
+  so Nicolas can review and steer while the engine is built in parallel.
+created: "2026-11-10"
+phases: [plan, implement, verify, document]
+
+steps:
+  # ── plan ────────────────────────────────────────────────────────────────
+  - id: brief
+    phase: plan
+    agent: nova
+    title: Crystallize PIVOT.md into a brief with Nicolas (7 decisions, open questions) (fable)
+    depends_on: []
+    artifacts: [docs/plans/polvo-bot.brief.md]
+    status: done
+
+  - id: requirements
+    phase: plan
+    agent: kepler
+    title: Requirements and acceptance criteria for the scope items including automations, plus the chat-only UX questions (opus)
+    depends_on: [brief]
+    artifacts: [docs/plans/polvo-bot.requirements.md]
+    status: todo
+
+  - id: architecture
+    phase: plan
+    agent: turing
+    title: Plugin kernel and seams, harness contract v2, run-event model, automation DAG model (triggers, actions, runs), session and workspace model, schema, router, homelab topology (fable)
+    depends_on: [requirements]
+    artifacts: [docs/plans/polvo-bot.architecture.md]
+    status: todo
+    notes: May reshape the engine steps below. Lists every decision that needs Nicolas.
+
+  # ── prototype track ─────────────────────────────────────────────────────
+  - id: bootstrap
+    phase: implement
+    agent: nova
+    title: New repo, pnpm + turbo workspace, port @dex/ui to @polvo/ui (288 tests green) (fable)
+    depends_on: [brief]
+    artifacts: [package.json, pnpm-workspace.yaml, turbo.json, packages/ui]
+    status: done
+
+  - id: brand-landing
+    phase: implement
+    agent: ada
+    title: polvera theme (paper and night, cobalt ink, brand type) and the landing page in apps/www (fable)
+    depends_on: [bootstrap]
+    artifacts: [packages/ui/src/theme, apps/www]
+    status: todo
+
+  - id: avatar
+    phase: implement
+    agent: ada
+    title: Seeded octopus AgentAvatar with variations and subtle animation, replacing the dex face renderer (opus)
+    depends_on: [bootstrap]
+    artifacts: [packages/ui/src/components/AgentAvatar]
+    status: todo
+
+  - id: landing-review
+    phase: verify
+    agent: nicolas
+    title: Review the landing page in the browser for product vision and polvera brand alignment
+    depends_on: [brand-landing, avatar]
+    status: todo
+
+  - id: proto-shell
+    phase: implement
+    agent: ada
+    title: apps/web shell ported from dex (layout, router, spaces, theme, PWA) on a mock transport behind request() and SSE, with fixtures and route placeholders (opus)
+    depends_on: [bootstrap]
+    artifacts: [apps/web, packages/shared]
+    status: todo
+    notes: The mock sits below the API client, so screens are real components and porting is a transport switch.
+
+  - id: proto-chat
+    phase: implement
+    agent: ada
+    title: Chat prototype - agents as contacts, agent picker, workspace choice, pinned harness and model, rich run transcript, approval and session action cards (fable)
+    depends_on: [proto-shell]
+    artifacts: [apps/web/src/routes/chat]
+    status: todo
+
+  - id: proto-agents
+    phase: implement
+    agent: ada
+    title: Agents and skills prototype - trait composer, AI help in the instructions field, avatar shuffle, skill editor with optional wizard (opus)
+    depends_on: [proto-shell]
+    artifacts: [apps/web/src/routes/agents, apps/web/src/routes/skills]
+    status: todo
+
+  - id: proto-team
+    phase: implement
+    agent: ada
+    title: Delegation hierarchy prototype - react-flow canvas that defines which agent may delegate to which (opus)
+    depends_on: [proto-shell]
+    artifacts: [apps/web/src/routes/team]
+    status: todo
+
+  - id: proto-plugins
+    phase: implement
+    agent: ada
+    title: Plugins and marketplace prototype - Claude, Cursor, Slack, Research toggles per space, bundled agents and skills catalog, workspaces settings (sonnet)
+    depends_on: [proto-shell]
+    artifacts: [apps/web/src/routes/plugins, apps/web/src/routes/market, apps/web/src/routes/settings]
+    status: todo
+
+  - id: proto-pages
+    phase: implement
+    agent: ada
+    title: Pages prototype - page list, preview, publish and rollback (sonnet)
+    depends_on: [proto-shell]
+    artifacts: [apps/web/src/routes/pages]
+    status: todo
+
+  - id: proto-automations
+    phase: implement
+    agent: ada
+    title: Automations prototype - node canvas of triggers and actions, routines as installed automations, run history, the research digest as the bundled example (opus)
+    depends_on: [proto-shell]
+    artifacts: [apps/web/src/routes/automations]
+    status: todo
+    notes: A routine is an automation that is installed and switched on. Shares the react-flow canvas with proto-team.
+
+  - id: proto-review
+    phase: verify
+    agent: nicolas
+    title: Review the app prototype in the browser, queue feedback, iterate until the experience is right
+    depends_on: [landing-review, proto-chat, proto-agents, proto-team, proto-plugins, proto-pages, proto-automations]
+    status: todo
+
+  # ── engine track (provisional until `architecture` is done) ─────────────
+  - id: db
+    phase: implement
+    agent: ada
+    title: packages/db - Drizzle landlord and space schemas (spaces, memberships, agents, skills, credentials, workspaces, sessions, runs, run_events, budgets, automations, automation runs, plugin state) (opus)
+    depends_on: [architecture]
+    artifacts: [packages/db]
+    status: todo
+
+  - id: kernel
+    phase: implement
+    agent: ada
+    title: packages/kernel - plugin kernel with services by key, typed events, disposable registrations, manifests and per-space enablement (fable)
+    depends_on: [architecture]
+    artifacts: [packages/kernel]
+    status: todo
+
+  - id: engine-core
+    phase: implement
+    agent: ada
+    title: packages/engine - port agentd runner, session worktrees, store, budget ledger, redaction and MCP tool proxy (opus)
+    depends_on: [kernel, db]
+    artifacts: [packages/engine]
+    status: todo
+
+  - id: automations
+    phase: implement
+    agent: ada
+    title: packages/automations - DAG runner with a node registry for triggers and actions, persisted runs with per-node state, retries, and the schedule trigger ported from the agentd scheduler (fable)
+    depends_on: [kernel, db]
+    artifacts: [packages/automations]
+    status: todo
+    notes: Plugins contribute node types and can install whole automations as data.
+
+  - id: plugin-claude
+    phase: implement
+    agent: ada
+    title: Claude harness plugin - headless stream-json adapter with resume, cost and MCP config (opus)
+    depends_on: [kernel]
+    artifacts: [packages/plugin-claude]
+    status: todo
+
+  - id: plugin-cursor
+    phase: implement
+    agent: ada
+    title: Cursor harness plugin - cursor-agent stream-json adapter with resume and estimated cost (opus)
+    depends_on: [kernel]
+    artifacts: [packages/plugin-cursor]
+    status: todo
+
+  - id: router
+    phase: implement
+    agent: ada
+    title: First-prompt router - OpenRouter cloudflare/clef-flash picks harness and model, fallback openai/gpt-6-luna-decisions, choice pinned to the session (sonnet)
+    depends_on: [kernel]
+    artifacts: [packages/router]
+    status: todo
+
+  - id: bundles
+    phase: implement
+    agent: ada
+    title: Bundled agents and skills catalog from our Claude workspace, as marketplace manifests (sonnet)
+    depends_on: [kernel]
+    artifacts: [packages/bundles]
+    status: todo
+
+  - id: api
+    phase: implement
+    agent: ada
+    title: apps/api - Fastify, single-owner auth, spaces, agents, skills, credentials, workspaces, sessions and runs with SSE replay, automations; hosts kernel and engine (opus)
+    depends_on: [db, engine-core, automations]
+    artifacts: [apps/api]
+    status: todo
+
+  - id: delegation
+    phase: implement
+    agent: ada
+    title: Host-mediated delegation - MCP delegate tool, hierarchy edges enforced, child grants limited to the parent's (fable)
+    depends_on: [engine-core]
+    artifacts: [packages/engine/src/delegation]
+    status: todo
+
+  - id: plugin-slack
+    phase: implement
+    agent: ada
+    title: Slack plugin - channel and trigger, ported from the socket-mode hub and agentd Slack UI (opus)
+    depends_on: [engine-core]
+    artifacts: [packages/plugin-slack]
+    status: todo
+
+  - id: plugin-research
+    phase: implement
+    agent: ada
+    title: Research plugin - data-only where possible; enabling it installs the research automation (pulse, research and markets as action nodes) and its skills (opus)
+    depends_on: [engine-core, automations]
+    artifacts: [packages/plugin-research]
+    status: todo
+
+  - id: pages
+    phase: implement
+    agent: ada
+    title: Pages pipeline ported from dex sites - site-kit build in the worktree, validate, immutable deploy, pointer switch, local publisher (opus)
+    depends_on: [api]
+    artifacts: [apps/api/src/services/pages, packages/site-kit]
+    status: todo
+
+  - id: deploy-homelab
+    phase: implement
+    agent: ada
+    title: Single-PC deploy - compose for Postgres, systemd units, deploy script, env example (sonnet)
+    depends_on: [api]
+    artifacts: [deploy/homelab]
+    status: todo
+
+  # ── integration ─────────────────────────────────────────────────────────
+  - id: contract-freeze
+    phase: implement
+    agent: nova
+    title: Fold prototype feedback into the plan and freeze the shared DTOs between web and API (fable)
+    depends_on: [proto-review, api]
+    artifacts: [packages/shared]
+    status: todo
+    notes: Last steering point before frontend integration.
+
+  - id: integrate-chat
+    phase: implement
+    agent: ada
+    title: Wire chat to the real API - sessions, runs, SSE replay, router, both harnesses (opus)
+    depends_on: [contract-freeze, plugin-claude, plugin-cursor, router]
+    artifacts: [apps/web/src/api, apps/web/src/routes/chat]
+    status: todo
+
+  - id: integrate-manage
+    phase: implement
+    agent: ada
+    title: Wire agents, skills, hierarchy, plugins and marketplace to the real API (opus)
+    depends_on: [contract-freeze, delegation, bundles, plugin-slack, plugin-research]
+    artifacts: [apps/web/src/routes/agents, apps/web/src/routes/skills, apps/web/src/routes/team, apps/web/src/routes/plugins, apps/web/src/routes/market]
+    status: todo
+
+  - id: integrate-pages
+    phase: implement
+    agent: ada
+    title: Wire pages to the real API (sonnet)
+    depends_on: [contract-freeze, pages]
+    artifacts: [apps/web/src/routes/pages]
+    status: todo
+
+  - id: integrate-automations
+    phase: implement
+    agent: ada
+    title: Wire the automation editor, routines and run history to the real API and runner (opus)
+    depends_on: [contract-freeze, plugin-research]
+    artifacts: [apps/web/src/routes/automations]
+    status: todo
+
+  # ── verify ──────────────────────────────────────────────────────────────
+  - id: review
+    phase: verify
+    agent: nebula
+    title: QA and security review against the acceptance criteria (fable)
+    depends_on: [integrate-chat, integrate-manage, integrate-pages, integrate-automations, deploy-homelab]
+    status: todo
+
+  - id: live-check
+    phase: verify
+    agent: nova
+    title: Run the single-PC stack - chat to a Claude run and resume, a Cursor run, router pick, delegation, an automation run, page publish; API smoke without browser automation (fable)
+    depends_on: [integrate-chat, integrate-manage, integrate-pages, integrate-automations, deploy-homelab]
+    status: todo
+
+  - id: acceptance
+    phase: verify
+    agent: nicolas
+    title: Final review in the browser on the homelab stack
+    depends_on: [review, live-check]
+    status: todo
+
+  # ── document ────────────────────────────────────────────────────────────
+  - id: docs
+    phase: document
+    agent: rosetta
+    title: README, homelab runbook written for a first-time setup, plugin authoring guide, architecture overview (sonnet)
+    depends_on: [acceptance]
+    artifacts: [README.md, docs/runbooks/homelab.md, docs/plugins.md, docs/architecture/overview.md]
+    status: todo

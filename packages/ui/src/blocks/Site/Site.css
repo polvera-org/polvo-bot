@@ -1,0 +1,142 @@
+/* Site root, shared building pieces (container, buttons, skip link) for every block.
+   Everything is scoped under .polvo-site so it never leaks into apps/web. Tokens: --polvo-site-*. */
+@layer polvo.components {
+  .polvo-site {
+    font-family: var(--polvo-site-font-body);
+    font-size: var(--polvo-site-text-size);
+    line-height: var(--polvo-site-leading);
+    color: var(--polvo-site-text);
+    background: var(--polvo-site-bg);
+    -webkit-text-size-adjust: 100%;
+  }
+  .polvo-site *,
+  .polvo-site *::before,
+  .polvo-site *::after {
+    box-sizing: border-box;
+  }
+  .polvo-site :is(h1, h2, h3, h4) {
+    margin: 0;
+    font-family: var(--polvo-site-font-heading);
+    font-weight: var(--polvo-site-heading-weight);
+    letter-spacing: var(--polvo-site-heading-tracking);
+    line-height: var(--polvo-leading-tight);
+    text-wrap: balance;
+  }
+  .polvo-site h1 {
+    font-size: var(--polvo-site-h1-size);
+  }
+  .polvo-site h2 {
+    font-size: var(--polvo-site-h2-size);
+  }
+  .polvo-site :is(h3, h4) {
+    font-size: var(--polvo-site-h3-size);
+  }
+  .polvo-site p {
+    margin: 0;
+  }
+  .polvo-site :is(ul, ol) {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  /* Zero specificity: block rules that size images (nav logo, avatars) win over the reset. */
+  :where(.polvo-site img) {
+    display: block;
+    max-width: 100%;
+    height: auto;
+  }
+  /* Zero specificity: any block rule (buttons, nav) wins over the default link color. */
+  :where(.polvo-site a) {
+    color: var(--polvo-site-link);
+  }
+  .polvo-site :focus-visible {
+    outline: 2px solid var(--polvo-site-focus);
+    outline-offset: 2px;
+  }
+
+  .polvo-site-container {
+    width: 100%;
+    max-width: var(--polvo-site-container);
+    margin-inline: auto;
+    padding-inline: var(--polvo-site-gutter);
+  }
+  .polvo-site-container--narrow {
+    max-width: calc(var(--polvo-site-narrow) + 2 * var(--polvo-site-gutter));
+  }
+
+  /* visually hidden, still focusable/announced */
+  .polvo-site-sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  .polvo-site-skip {
+    position: absolute;
+    inset-block-start: var(--polvo-space-2);
+    inset-inline-start: var(--polvo-space-2);
+    z-index: var(--polvo-z-dropdown);
+    padding: var(--polvo-space-2) var(--polvo-space-4);
+    color: var(--polvo-site-primary-contrast);
+    background: var(--polvo-site-primary);
+    border-radius: var(--polvo-site-radius);
+    transform: translateY(-200%);
+  }
+  .polvo-site-skip:focus {
+    transform: none;
+  }
+
+  /* Buttons are links. Interaction = overlay over the fill, :active after :hover so it wins. */
+  .polvo-site-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--polvo-space-3);
+  }
+  .polvo-site-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: var(--polvo-control-h-lg);
+    padding: var(--polvo-space-2) var(--polvo-space-5);
+    font: inherit;
+    font-weight: var(--polvo-weight-bold);
+    line-height: 1.2;
+    text-align: center;
+    text-decoration: none;
+    border: 2px solid transparent;
+    border-radius: var(--polvo-site-radius-button);
+    transition: background-image var(--polvo-site-duration) var(--polvo-ease-standard);
+  }
+  .polvo-site-button--primary {
+    color: var(--polvo-site-primary-contrast);
+    background-color: var(--polvo-site-primary);
+    border-color: var(--polvo-site-primary);
+  }
+  .polvo-site-button--secondary {
+    color: var(--polvo-site-primary);
+    background-color: transparent;
+    border-color: currentColor;
+  }
+  .polvo-site-button:hover {
+    background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
+  }
+  .polvo-site-button:active {
+    background-image: linear-gradient(var(--polvo-active-overlay), var(--polvo-active-overlay));
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .polvo-site *,
+    .polvo-site *::before,
+    .polvo-site *::after {
+      transition-duration: 0.001ms !important;
+      animation-duration: 0.001ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}

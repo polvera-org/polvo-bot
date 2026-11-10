@@ -1,0 +1,119 @@
+/*
+ * Lazy stylesheet: imported only by LeafletMap.tsx, so it ships in the Leaflet chunk.
+ * Leaflet's own CSS goes in polvo.vendor (below polvo.components), so the rules here and any
+ * unlayered override file restyle it without !important.
+ */
+@import "leaflet/dist/leaflet.css" layer(polvo.vendor);
+
+@layer polvo.components {
+  .polvo-map .leaflet-container {
+    font-family: var(--polvo-font-sans);
+    font-size: var(--polvo-text-xs);
+    background: var(--polvo-map-bg);
+    border-radius: inherit;
+  }
+  .polvo-map .leaflet-container:focus-visible {
+    outline: 2px solid var(--polvo-focus-ring);
+    outline-offset: -2px;
+  }
+
+  /* only tiles are filtered; the pin and controls keep their token colors */
+  .polvo-map .leaflet-tile-pane {
+    filter: var(--polvo-map-tile-filter);
+  }
+
+  /* pin: L.divIcon with inline SVG, colored here (no PNG assets) */
+  .polvo-map .polvo-map__marker {
+    background: none;
+    border: 0;
+    filter: drop-shadow(0 1px 2px var(--polvo-map-marker-shadow));
+  }
+  .polvo-map__marker svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+  }
+  .polvo-map__pin-body {
+    fill: var(--polvo-map-marker-fill);
+    stroke: var(--polvo-map-marker-ring);
+    stroke-width: 2;
+  }
+  .polvo-map__pin-dot {
+    fill: var(--polvo-map-marker-dot);
+  }
+  .polvo-map .polvo-map__marker.leaflet-marker-draggable {
+    cursor: grab;
+  }
+  .polvo-map .polvo-map__marker.leaflet-drag-target {
+    cursor: grabbing;
+  }
+  /* focusable while movable: arrow keys nudge it */
+  .polvo-map .polvo-map__marker:focus-visible {
+    outline: 2px solid var(--polvo-focus-ring);
+    outline-offset: 2px;
+    border-radius: var(--polvo-radius-sm);
+  }
+
+  /* zoom controls */
+  .polvo-map .leaflet-bar {
+    overflow: hidden;
+    border: 1px solid var(--polvo-map-control-border);
+    border-radius: var(--polvo-radius-sm);
+    box-shadow: var(--polvo-shadow-sm);
+  }
+  .polvo-map .leaflet-bar a {
+    width: var(--polvo-control-h-sm);
+    height: var(--polvo-control-h-sm);
+    font: var(--polvo-weight-medium) var(--polvo-text-lg) / var(--polvo-control-h-sm) var(--polvo-font-sans);
+    color: var(--polvo-map-control-fg);
+    background-color: var(--polvo-map-control-bg);
+    border-bottom: 1px solid var(--polvo-map-control-border);
+    border-radius: 0;
+  }
+  .polvo-map .leaflet-bar a:last-child {
+    border-bottom: 0;
+  }
+  .polvo-map .leaflet-bar a:hover {
+    color: var(--polvo-map-control-fg);
+    background-color: var(--polvo-map-control-hover);
+  }
+  .polvo-map .leaflet-bar a:focus-visible {
+    position: relative;
+    z-index: 1;
+    outline: 2px solid var(--polvo-focus-ring);
+    outline-offset: -2px;
+  }
+  .polvo-map .leaflet-bar a.leaflet-disabled,
+  .polvo-map .leaflet-bar a.leaflet-disabled:hover {
+    color: var(--polvo-text-subtle);
+    background-color: var(--polvo-map-control-bg);
+  }
+
+  /* attribution: OSM requires it to stay visible */
+  .polvo-map .leaflet-control-attribution {
+    padding: 0 var(--polvo-space-1);
+    font-size: var(--polvo-map-attribution-size);
+    line-height: 1.6;
+    color: var(--polvo-map-attribution-fg);
+    background: var(--polvo-map-attribution-bg);
+    border-top-left-radius: var(--polvo-radius-sm);
+  }
+  .polvo-map .leaflet-control-attribution a {
+    color: var(--polvo-map-attribution-link);
+  }
+  .polvo-map .leaflet-control-attribution a:focus-visible {
+    outline: 2px solid var(--polvo-focus-ring);
+    outline-offset: 1px;
+    border-radius: 2px;
+  }
+
+  /* zoom/fade animations are also switched off in JS; this covers CSS transitions */
+  @media (prefers-reduced-motion: reduce) {
+    .polvo-map .leaflet-tile,
+    .polvo-map .leaflet-zoom-animated,
+    .polvo-map .leaflet-pan-anim .leaflet-tile {
+      transition: none;
+    }
+  }
+}

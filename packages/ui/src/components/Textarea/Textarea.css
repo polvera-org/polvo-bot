@@ -1,0 +1,71 @@
+@layer polvo.components {
+  /* Same field look as .polvo-input (see Input.css). */
+  .polvo-textarea {
+    width: 100%;
+    min-height: var(--polvo-control-h-md);
+    padding: var(--polvo-space-2) var(--polvo-space-3);
+    font: inherit;
+    font-size: var(--polvo-text-sm);
+    line-height: var(--polvo-leading-normal);
+    color: var(--polvo-text);
+    background: var(--polvo-surface);
+    border: 1px solid var(--polvo-border-strong);
+    border-radius: var(--polvo-radius-md);
+    outline: 2px solid transparent;
+    resize: vertical;
+    transition:
+      border-color var(--polvo-duration-fast) var(--polvo-ease-standard),
+      box-shadow var(--polvo-duration-fast) var(--polvo-ease-standard),
+      background-color var(--polvo-duration-fast) var(--polvo-ease-standard);
+  }
+  .polvo-textarea::placeholder {
+    color: var(--polvo-text-subtle);
+  }
+  .polvo-textarea:hover:not(:disabled) {
+    border-color: var(--polvo-text-subtle);
+  }
+  /* focus declared after hover at equal specificity: focus border always wins */
+  .polvo-textarea:focus {
+    border-color: var(--polvo-accent);
+    box-shadow: 0 0 0 3px var(--polvo-accent-subtle);
+  }
+  .polvo-textarea:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  .polvo-textarea--ghost {
+    background: transparent;
+    border-color: transparent;
+  }
+  .polvo-textarea--ghost:hover:not(:disabled) {
+    border-color: transparent;
+    background-color: var(--polvo-hover-overlay);
+  }
+  .polvo-textarea--ghost:focus,
+  .polvo-textarea--ghost:focus:hover {
+    background-color: var(--polvo-surface);
+    border-color: var(--polvo-accent);
+  }
+
+  /* autosize: JS drives height, so never show the resize grabber or scrollbars */
+  .polvo-textarea--autosize {
+    resize: none;
+    overflow: hidden;
+  }
+  /* invalid listed after hover/focus with matching specificity */
+  .polvo-textarea.polvo-textarea--invalid,
+  .polvo-textarea.polvo-textarea--invalid:hover:not(:disabled),
+  .polvo-textarea.polvo-textarea--invalid:focus {
+    border-color: var(--polvo-danger);
+  }
+  .polvo-textarea.polvo-textarea--invalid:focus {
+    box-shadow: 0 0 0 3px var(--polvo-danger-subtle);
+  }
+
+  @media (max-width: 767px) {
+    .polvo-textarea {
+      font-size: var(--polvo-text-md);
+    }
+  }
+}

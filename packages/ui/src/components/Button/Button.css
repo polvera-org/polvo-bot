@@ -1,0 +1,129 @@
+@layer polvo.components {
+  .polvo-button {
+    --_bg: var(--polvo-surface);
+    --_fg: var(--polvo-text);
+    --_border: var(--polvo-border-strong);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--polvo-space-2);
+    height: var(--polvo-control-h-md);
+    padding: 0 var(--polvo-space-4);
+    font: inherit;
+    font-size: var(--polvo-text-sm);
+    font-weight: var(--polvo-weight-medium);
+    line-height: 1;
+    white-space: nowrap;
+    color: var(--_fg);
+    background-color: var(--_bg);
+    border: 1px solid var(--_border);
+    border-radius: var(--polvo-radius-md);
+    cursor: pointer;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    transition:
+      background-image var(--polvo-duration-fast) var(--polvo-ease-standard),
+      border-color var(--polvo-duration-fast) var(--polvo-ease-standard);
+  }
+
+  /* Interaction = translucent overlay layered over the fill, so hover/active
+     compose with any variant fill and can never clobber each other.
+     :active is declared after :hover at equal specificity, so it wins. */
+  .polvo-button:hover:not(:disabled, [aria-disabled="true"]) {
+    background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
+  }
+  .polvo-button:active:not(:disabled, [aria-disabled="true"]) {
+    background-image: linear-gradient(var(--polvo-active-overlay), var(--polvo-active-overlay));
+  }
+  .polvo-button:focus-visible {
+    outline: 2px solid var(--polvo-focus-ring);
+    outline-offset: 2px;
+  }
+  /* disabled dims only; the variant colors stay, so it never reads as a different button */
+  .polvo-button:disabled,
+  .polvo-button[aria-disabled="true"] {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  .polvo-button--primary {
+    --_bg: var(--polvo-accent);
+    --_fg: var(--polvo-accent-contrast);
+    --_border: transparent;
+  }
+  .polvo-button--secondary {
+    --_bg: var(--polvo-surface);
+    --_border: var(--polvo-border-strong);
+  }
+  .polvo-button--ghost {
+    --_bg: transparent;
+    --_border: transparent;
+  }
+  /* danger is quiet at rest; the filled form is only for the confirm step */
+  .polvo-button--danger {
+    --_bg: var(--polvo-danger-subtle);
+    --_fg: var(--polvo-danger);
+    --_border: transparent;
+  }
+  .polvo-button--danger.polvo-button--solid {
+    --_bg: var(--polvo-danger);
+    --_fg: var(--polvo-danger-contrast);
+  }
+
+  .polvo-button--sm {
+    height: var(--polvo-control-h-sm);
+    padding: 0 var(--polvo-space-3);
+    font-size: var(--polvo-text-sm);
+  }
+  .polvo-button--lg {
+    height: var(--polvo-control-h-lg);
+    padding: 0 var(--polvo-space-5);
+    font-size: var(--polvo-text-md);
+  }
+
+  .polvo-button__icon {
+    display: inline-flex;
+    flex: none;
+    margin-inline: -2px;
+  }
+  .polvo-button__icon > svg {
+    width: 1.15em;
+    height: 1.15em;
+  }
+
+  .polvo-button--loading {
+    cursor: progress;
+  }
+  .polvo-button__spinner {
+    flex: none;
+    width: 1em;
+    height: 1em;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    border-radius: var(--polvo-radius-full);
+    animation: polvo-spin 700ms linear infinite;
+  }
+  @keyframes polvo-spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+
+  /* touch: a button smaller than 44px (sm, icon) gets an invisible hit area that reaches 44px
+     each way, centered on it, like Checkbox. The look doesn't change. */
+  @media (max-width: 767px) {
+    .polvo-button {
+      position: relative;
+    }
+    .polvo-button::after {
+      content: "";
+      position: absolute;
+      inset: min(0px, calc((100% - 44px) / 2));
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .polvo-button__spinner {
+      animation-duration: 2s;
+    }
+  }
+}

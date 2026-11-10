@@ -1,0 +1,54 @@
+---
+slug: polvo-bot
+name: polvo-bot v1
+---
+
+import { ExecutionFlowchart, TodoList, PhaseTimeline } from "ministack/components";
+
+# polvo-bot v1 — Execution Plan
+
+A chat app for directing a team of agents across companies: dex-assistant as the shell, agentd as the engine, and the agent loop left to Claude Code and Cursor. The prototype is built first on mock data so you can review and steer while the engine is built in parallel. Source: [brief](./polvo-bot.brief.md).
+
+<PhaseTimeline src="./polvo-bot.flow.yaml" />
+
+## How the tracks run
+
+- **Prototype track** is what you review. Landing page first (`brand-landing` with `avatar`), then the app prototype screen by screen. It is not throwaway: the screens are real components on `@polvo/ui`, and the mock data sits below the API client, so porting is a transport switch.
+- **Plan track** runs at the same time: `requirements` then `architecture`. The architecture lists every decision that needs you.
+- **Engine track** starts when the architecture lands. Its steps are provisional until then.
+- **`contract-freeze`** is where the tracks meet. It is the last point to steer before the web app is wired to the real API, and it waits for your prototype review.
+
+## Which model runs what
+
+Each step title ends with its model. Opus is the default; Fable takes the steps where a wrong call is expensive; Sonnet takes mechanical ones.
+
+- **Fable** (design, core abstractions, security): `architecture`, `brand-landing`, `proto-chat`, `kernel`, `automations`, `delegation`, `review`, and Nova's own steps (`brief`, `bootstrap`, `contract-freeze`, `live-check`).
+- **Opus** (default): `requirements`, `avatar`, `proto-shell`, `proto-agents`, `proto-team`, `proto-automations`, `db`, `engine-core`, `plugin-claude`, `plugin-cursor`, `api`, `plugin-slack`, `plugin-research`, `pages`, `integrate-chat`, `integrate-manage`, `integrate-automations`.
+- **Sonnet** (mechanical, well specified): `proto-plugins`, `proto-pages`, `router`, `bundles`, `deploy-homelab`, `integrate-pages`, `docs`.
+- **You**: `landing-review`, `proto-review`, `acceptance`.
+
+A step that fails review twice on Sonnet or Opus is re-run one model up.
+
+## Flow
+
+Steps side by side run in parallel; arrows are real dependencies. Steps owned by `nicolas` are your review gates.
+
+<ExecutionFlowchart src="./polvo-bot.flow.yaml" />
+
+## Work
+
+<TodoList src="./polvo-bot.flow.yaml" />
+
+## Risks & open questions
+
+- **Working assumptions you have not confirmed one by one** (brief, "Proposed, not yet decided"): plugin kernel shape, six seams, host-mediated delegation, first-party plugins only, plain octopus avatars, dex stack, orchestrator-mode leftovers frozen. The architecture step builds on them; strike any before it lands.
+- **Landing copy describes the product as designed, not as built.** Every claim needs your approval before anything is published.
+- **Applying the polvera brand to an app is new.** The brandbook was written for the book and lessons. The theme is a proposal until you accept it.
+- **`polvo-bot` and the `@polvo/*` scope are placeholders.** A rename later is mechanical.
+- **Hosted product and CLI harnesses.** Whether a hosted product may drive customers' Claude Code or Cursor subscriptions is unverified. It does not block the homelab target.
+- **Dual-VPS deploy is out of this flow.** Homelab first; the VPS target follows as its own flow.
+- **Automations are a core requirement** (added 10 Nov): node workflows of triggers and actions, run by a DAG runner. A routine is an installed automation. The research pipeline becomes one, shipped by a plugin that is mostly data. How far node types go in v1 (agent prompt, tool call, branch, wait for approval) is for requirements and architecture.
+- **Research plugin scope.** pulse is a whole pipeline with its own database. How much of it becomes action nodes in v1 is for the architecture step.
+- **Local Cursor CLI is from 2025-09.** Update it before the Cursor adapter is written.
+- **Disk.** This Mac has about 14 GB free. Parallel worktrees share the pnpm store; no Docker builds here.
+- **No browser automation.** Agents run unit tests and builds; visual review is yours.

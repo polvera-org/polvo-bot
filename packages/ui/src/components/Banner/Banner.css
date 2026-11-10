@@ -1,0 +1,94 @@
+@layer polvo.components {
+  .polvo-banner {
+    --_tone: var(--polvo-text-muted);
+    --_fill: var(--polvo-surface-2);
+    display: flex;
+    align-items: flex-start;
+    gap: var(--polvo-space-3);
+    padding: var(--polvo-space-3) var(--polvo-space-3) var(--polvo-space-3) var(--polvo-space-4);
+    margin-bottom: var(--polvo-space-3);
+    font-size: var(--polvo-text-sm);
+    color: var(--polvo-text);
+    background: var(--_fill);
+    border-radius: var(--polvo-radius-md);
+  }
+  .polvo-banner--success {
+    --_tone: var(--polvo-success);
+    --_fill: var(--polvo-success-subtle);
+  }
+  .polvo-banner--warning {
+    --_tone: var(--polvo-warning);
+    --_fill: var(--polvo-warning-subtle);
+  }
+  .polvo-banner--danger {
+    --_tone: var(--polvo-danger);
+    --_fill: var(--polvo-danger-subtle);
+  }
+  .polvo-banner__icon {
+    display: inline-flex;
+    flex: none;
+    margin-top: 1px;
+    color: var(--_tone);
+  }
+  .polvo-banner__icon > svg {
+    width: 18px;
+    height: 18px;
+  }
+  .polvo-banner__content {
+    flex: 1 1 auto;
+    min-width: 0;
+    align-self: center;
+  }
+  .polvo-banner__title {
+    margin: 0;
+    font-weight: var(--polvo-weight-medium);
+  }
+  .polvo-banner__text {
+    color: var(--polvo-text-muted);
+  }
+  .polvo-banner__title + .polvo-banner__text {
+    margin-top: 2px;
+  }
+  .polvo-banner__action {
+    flex: none;
+    align-self: center;
+  }
+  .polvo-banner__dismiss {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: var(--polvo-control-h-sm);
+    height: var(--polvo-control-h-sm);
+    margin: calc(var(--polvo-space-1) * -1) 0;
+    padding: 0;
+    color: var(--polvo-text-muted);
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: var(--polvo-radius-md);
+    cursor: pointer;
+  }
+  .polvo-banner__dismiss > svg {
+    width: 16px;
+    height: 16px;
+  }
+  .polvo-banner__dismiss:hover {
+    color: var(--polvo-text);
+    background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
+  }
+  .polvo-banner__dismiss:focus-visible {
+    outline: 2px solid var(--polvo-focus-ring);
+    outline-offset: 1px;
+  }
+
+  @media (max-width: 639px) {
+    .polvo-banner {
+      flex-wrap: wrap;
+    }
+    .polvo-banner__action {
+      order: 3;
+      flex-basis: 100%;
+      padding-left: calc(18px + var(--polvo-space-3));
+    }
+  }
+}

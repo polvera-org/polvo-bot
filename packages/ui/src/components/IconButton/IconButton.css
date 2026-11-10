@@ -1,0 +1,33 @@
+@layer polvo.components {
+  .polvo-icon-button {
+    flex: none;
+    padding: 0;
+    color: var(--polvo-text-muted);
+  }
+  .polvo-icon-button.polvo-button--primary,
+  .polvo-icon-button.polvo-button--danger {
+    color: var(--_fg);
+  }
+  .polvo-icon-button:hover:not(:disabled) {
+    color: var(--_fg);
+  }
+  .polvo-icon-button--md {
+    width: var(--polvo-control-h-md);
+    height: var(--polvo-control-h-md);
+  }
+  .polvo-icon-button--sm {
+    width: var(--polvo-control-h-sm);
+    height: var(--polvo-control-h-sm);
+  }
+  .polvo-icon-button .polvo-button__icon {
+    margin: 0;
+  }
+  .polvo-icon-button .polvo-button__icon > svg {
+    width: 18px;
+    height: 18px;
+  }
+  .polvo-icon-button--sm .polvo-button__icon > svg {
+    width: 16px;
+    height: 16px;
+  }
+}

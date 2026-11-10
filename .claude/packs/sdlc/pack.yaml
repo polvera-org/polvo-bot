@@ -1,0 +1,31 @@
+# SDLC pack — the (only, for now) ministack domain pack.
+#
+# Unlike mstack, a ministack pack is NOT a runtime engine input. There is no
+# state machine reading a playbook. A pack is install-time config: it names which
+# roster agents and skills `ministack install` should compile into the runtimes,
+# plus which knowledge to load and where artifacts live. The *process* lives in
+# CLAUDE.md + the `plan` skill, authored dynamically per task — not here.
+#
+# Adding a second pack (e.g. marketing) = a sibling packs/<id>/pack.yaml naming
+# its own agents/skills. Zero engine change, because there is no engine.
+id: sdlc
+name: Software Development Lifecycle
+description: >-
+  Orchestrator-driven engineering: Nova plans a dynamic flow, elicits specialists
+  as needed, runs independent work in parallel, and gates quality.
+orchestrator: nova
+roster:
+  - nova
+  - kepler
+  - turing
+  - ada
+  - nebula
+  - rosetta
+skills:
+  - plan
+  - implement
+  - review
+  - document
+knowledge:
+  - domains/agentic-engineering
+artifactRoot: docs

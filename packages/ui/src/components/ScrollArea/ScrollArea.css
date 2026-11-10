@@ -1,0 +1,7 @@
+@layer polvo.components {
+  /* `.polvo-scroll` (theme/base.css) supplies the themed scrollbars; this layer
+     only adds scroll-area behaviour. */
+  .polvo-scroll-area {
+    overscroll-behavior: contain;
+  }
+}

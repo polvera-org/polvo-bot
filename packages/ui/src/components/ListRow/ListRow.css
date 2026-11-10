@@ -1,0 +1,184 @@
+@layer polvo.components {
+  .polvo-list-group + .polvo-list-group {
+    margin-top: var(--polvo-space-4);
+  }
+  .polvo-list-group__header {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--polvo-space-3);
+    padding: var(--polvo-space-2) var(--polvo-space-3) var(--polvo-space-1);
+    background: var(--polvo-bg);
+  }
+  .polvo-list-group__header--sticky {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+  }
+  .polvo-list-group__title {
+    margin: 0;
+    font-size: var(--polvo-text-xs);
+    font-weight: var(--polvo-weight-bold);
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--polvo-text-muted);
+  }
+  .polvo-list-group__aside {
+    font-size: var(--polvo-text-xs);
+    color: var(--polvo-text-muted);
+  }
+  .polvo-list-group__list {
+    container: polvo-list / inline-size;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .polvo-list-row {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: var(--polvo-space-3);
+    min-height: var(--polvo-row-h);
+    padding: 10px var(--polvo-space-3);
+    border-radius: var(--polvo-radius-md);
+  }
+
+  /* The row action covers the whole row (z 0); content sits above it and lets clicks
+     through, except real controls inside, which get their own clicks back (z 1). */
+  .polvo-list-row__action {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    border: none;
+    border-radius: inherit;
+    cursor: pointer;
+  }
+  .polvo-list-row__action:focus-visible {
+    outline: 2px solid var(--polvo-focus-ring);
+    outline-offset: -2px;
+  }
+  .polvo-list-row--interactive > :not(.polvo-list-row__action) {
+    position: relative;
+    pointer-events: none;
+  }
+  .polvo-list-row--interactive
+    :is(button, a[href], input, select, textarea, label, [role="button"], [tabindex]):not(
+      .polvo-list-row__action
+    ) {
+    z-index: 1;
+    pointer-events: auto;
+  }
+  /* Zero specificity: a control that positions itself (Checkbox's stretched native input) keeps
+     its own position; everything else becomes positioned so z-index applies. */
+  :where(.polvo-list-row--interactive)
+    :where(button, a[href], input, select, textarea, label, [role="button"], [tabindex]) {
+    position: relative;
+  }
+
+  /* Channels: selected = background-color; hover/active = overlay image on top.
+     A hovered selected row keeps its accent-subtle fill under the overlay. */
+  .polvo-list-row--selected {
+    background-color: var(--polvo-accent-subtle);
+  }
+  .polvo-list-row--interactive:hover {
+    background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
+  }
+  .polvo-list-row--interactive:active {
+    background-image: linear-gradient(var(--polvo-active-overlay), var(--polvo-active-overlay));
+  }
+
+  .polvo-list-row__leading,
+  .polvo-list-row__trailing {
+    display: flex;
+    flex: none;
+    align-items: center;
+  }
+  .polvo-list-row__text {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .polvo-list-row__title,
+  .polvo-list-row__subtitle {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .polvo-list-row__title {
+    font-size: var(--polvo-text-md);
+    font-weight: var(--polvo-weight-semibold);
+    line-height: var(--polvo-leading-tight);
+    color: var(--polvo-text);
+  }
+  .polvo-list-row__subtitle {
+    margin-top: 2px;
+    font-size: var(--polvo-text-sm);
+    color: var(--polvo-text-muted);
+  }
+  .polvo-list-row__signals {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: var(--polvo-space-3);
+    font-size: var(--polvo-text-sm);
+    color: var(--polvo-text-muted);
+  }
+  .polvo-list-row__trailing {
+    font-variant-numeric: var(--polvo-numeric);
+  }
+
+  /* New arrival (see enter.ts). Reduced motion zeroes the duration and distance. */
+  .polvo-list-row--enter {
+    animation: polvo-row-in var(--polvo-duration-base) var(--polvo-ease-out);
+  }
+  @keyframes polvo-row-in {
+    from {
+      opacity: 0;
+      transform: translateY(var(--polvo-enter-distance));
+    }
+  }
+
+  .polvo-list-row--completed .polvo-list-row__title {
+    color: var(--polvo-text-muted);
+    text-decoration: line-through;
+  }
+
+  /* narrow list (a phone, or a column next to an open panel): signals move under the title,
+     aligned with the text column, so the title keeps the width */
+  @container polvo-list (max-width: 600px) {
+    .polvo-list-row {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr) auto;
+      column-gap: 0;
+      row-gap: var(--polvo-space-1);
+    }
+    .polvo-list-row__leading {
+      grid-column: 1;
+      grid-row: 1 / span 2;
+      margin-right: var(--polvo-space-3);
+    }
+    .polvo-list-row__text {
+      grid-column: 2;
+      grid-row: 1;
+    }
+    .polvo-list-row__signals {
+      grid-column: 2;
+      grid-row: 2;
+      flex-wrap: wrap;
+    }
+    .polvo-list-row__trailing {
+      grid-column: 3;
+      grid-row: 1 / span 2;
+      margin-left: var(--polvo-space-3);
+    }
+  }
+}

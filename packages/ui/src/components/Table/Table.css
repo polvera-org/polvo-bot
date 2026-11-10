@@ -1,0 +1,88 @@
+@layer polvo.components {
+  /* Real tabular data only; record lists use ListRow. No outer frame. */
+  .polvo-table__scroll {
+    background: transparent;
+  }
+
+  .polvo-table {
+    width: 100%;
+    font-size: var(--polvo-text-sm);
+    font-variant-numeric: var(--polvo-numeric);
+    color: var(--polvo-text);
+    text-align: left;
+    border-collapse: collapse;
+  }
+
+  .polvo-table__header-cell {
+    padding: var(--polvo-space-2) var(--polvo-space-3);
+    font-size: var(--polvo-text-xs);
+    font-weight: var(--polvo-weight-medium);
+    text-transform: none;
+    color: var(--polvo-text-muted);
+    text-align: left;
+    white-space: nowrap;
+    background: transparent;
+    border-bottom: 1px solid var(--polvo-border);
+  }
+
+  .polvo-table__cell {
+    padding: var(--polvo-space-3);
+    border-bottom: 1px solid var(--polvo-border);
+  }
+  .polvo-table__row:last-child .polvo-table__cell {
+    border-bottom: none;
+  }
+
+  /* Selected sets background-color; row hover uses a translucent overlay so the
+     two compose. Overlay never clobbers fill. */
+  .polvo-table__row--selected,
+  .polvo-table__row[aria-selected="true"] {
+    background-color: var(--polvo-selected-bg);
+  }
+  .polvo-table__body .polvo-table__row:hover {
+    background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
+  }
+
+  .polvo-table__empty {
+    padding: var(--polvo-space-5) var(--polvo-space-3);
+    color: var(--polvo-text-muted);
+    text-align: center;
+  }
+
+  /* narrow: each row becomes a stacked block; cells show their data-label */
+  @media (max-width: 639px) {
+    .polvo-table,
+    .polvo-table__body,
+    .polvo-table__row,
+    .polvo-table__cell {
+      display: block;
+    }
+    .polvo-table__head {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip: rect(0 0 0 0);
+    }
+    .polvo-table__body .polvo-table__row {
+      padding: var(--polvo-space-2) 0;
+      border-bottom: 1px solid var(--polvo-border);
+    }
+    .polvo-table__body .polvo-table__row:last-child {
+      border-bottom: none;
+    }
+    .polvo-table__cell {
+      display: flex;
+      gap: var(--polvo-space-3);
+      padding: var(--polvo-space-1) var(--polvo-space-3);
+      border-bottom: none;
+    }
+    .polvo-table__cell[data-label]::before {
+      content: attr(data-label);
+      flex: 0 0 35%;
+      color: var(--polvo-text-muted);
+      font-size: var(--polvo-text-xs);
+      line-height: var(--polvo-leading-normal);
+    }
+  }
+}

@@ -1,0 +1,81 @@
+/* Figtree (variable, OFL), self-hosted. Missing font degrades to the system stack in --polvo-font-sans. */
+@import "@fontsource-variable/figtree";
+
+@layer polvo.base {
+  :root {
+    font-family: var(--polvo-font-sans);
+    font-size: 16px;
+    line-height: var(--polvo-leading-normal);
+    color: var(--polvo-text);
+    background: var(--polvo-bg);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    margin: 0;
+    background: var(--polvo-bg);
+    color: var(--polvo-text);
+  }
+
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+
+  ::selection {
+    background: var(--polvo-accent-subtle);
+    color: var(--polvo-text);
+  }
+
+  /* tabular figures for amounts, dates and counts */
+  .polvo-num {
+    font-variant-numeric: var(--polvo-numeric);
+  }
+
+  /* visually hidden, still announced by screen readers */
+  .polvo-sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  /* themed scrollbars: opt-in via .polvo-scroll (workspace rule: no default-styled scroll containers) */
+  .polvo-scroll {
+    overflow: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--polvo-border-strong) transparent;
+  }
+  .polvo-scroll::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  .polvo-scroll::-webkit-scrollbar-thumb {
+    background: var(--polvo-border-strong);
+    border-radius: var(--polvo-radius-full);
+  }
+
+  /* touch: controls grow to a 44px hit target below the tablet breakpoint */
+  @media (max-width: 767px) {
+    :root {
+      --polvo-control-h-md: 44px;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    :root {
+      --polvo-duration-fast: 0ms;
+      --polvo-duration-base: 0ms;
+      --polvo-duration-slow: 0ms;
+      --polvo-enter-distance: 0px;
+    }
+  }
+}

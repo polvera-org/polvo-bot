@@ -1,0 +1,31 @@
+@layer polvo.components {
+  .polvo-panel-section {
+    display: flex;
+    flex-direction: column;
+    gap: var(--polvo-space-2);
+    margin-top: var(--polvo-space-5);
+  }
+  .polvo-panel-section__header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--polvo-space-3);
+    min-height: var(--polvo-control-h-sm);
+  }
+  .polvo-panel-section__title {
+    margin: 0;
+    font-size: var(--polvo-text-xs);
+    font-weight: var(--polvo-weight-bold);
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--polvo-text-muted);
+  }
+  /* ghost notes: the text lines up with the section title; the hover box bleeds into the gutter */
+  .polvo-panel-section > .polvo-field:has(.polvo-textarea--ghost) {
+    margin-inline: calc(-1 * (var(--polvo-space-3) + 1px));
+  }
+  .polvo-panel-section__aside {
+    font-size: var(--polvo-text-xs);
+    color: var(--polvo-text-muted);
+  }
+}

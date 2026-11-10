@@ -1,0 +1,47 @@
+@layer polvo.components {
+  .polvo-site-card {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    color: var(--polvo-site-text);
+    background: var(--polvo-site-surface);
+    border: 1px solid var(--polvo-site-border);
+    border-radius: var(--polvo-site-radius-lg);
+    box-shadow: var(--polvo-site-shadow);
+  }
+  .polvo-site-card__media img {
+    width: 100%;
+    aspect-ratio: 4 / 3;
+    object-fit: cover;
+    background: var(--polvo-site-surface-alt);
+  }
+  .polvo-site-card__body {
+    display: grid;
+    gap: var(--polvo-space-2);
+    padding: var(--polvo-space-5);
+  }
+  .polvo-site-card__text {
+    color: var(--polvo-site-text-muted);
+  }
+  /* the title link stretches over the whole card: one link, one big target */
+  .polvo-site-card__link {
+    color: inherit;
+    text-decoration: none;
+  }
+  .polvo-site-card__link::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+  }
+  .polvo-site-card[data-linked]:hover {
+    border-color: var(--polvo-site-primary);
+  }
+  .polvo-site-card__link:focus-visible {
+    outline: none;
+  }
+  .polvo-site-card:has(.polvo-site-card__link:focus-visible) {
+    outline: 2px solid var(--polvo-site-focus);
+    outline-offset: 2px;
+  }
+}

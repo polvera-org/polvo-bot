@@ -1,0 +1,106 @@
+@layer polvo.components {
+  .polvo-field {
+    display: flex;
+    flex-direction: column;
+    gap: var(--polvo-space-1);
+    min-width: 0;
+    font-size: var(--polvo-text-sm);
+  }
+  .polvo-field__label {
+    font-weight: var(--polvo-weight-medium);
+    color: var(--polvo-text);
+  }
+  .polvo-field__hint {
+    color: var(--polvo-text-muted);
+    font-size: var(--polvo-text-xs);
+  }
+  .polvo-field__error {
+    color: var(--polvo-danger);
+    font-size: var(--polvo-text-xs);
+  }
+
+  /* Shared field look (Input, Textarea, Select and DatePicker triggers):
+     border-strong at rest, darker on hover, accent border + soft accent ring on focus. */
+  .polvo-input {
+    width: 100%;
+    height: var(--polvo-control-h-md);
+    padding: 0 var(--polvo-space-3);
+    font: inherit;
+    font-size: var(--polvo-text-sm);
+    color: var(--polvo-text);
+    background: var(--polvo-surface);
+    border: 1px solid var(--polvo-border-strong);
+    border-radius: var(--polvo-radius-md);
+    outline: 2px solid transparent;
+    transition:
+      border-color var(--polvo-duration-fast) var(--polvo-ease-standard),
+      box-shadow var(--polvo-duration-fast) var(--polvo-ease-standard),
+      background-color var(--polvo-duration-fast) var(--polvo-ease-standard);
+  }
+  .polvo-input::placeholder {
+    color: var(--polvo-text-subtle);
+  }
+  .polvo-input:hover:not(:disabled) {
+    border-color: var(--polvo-text-subtle);
+  }
+  /* focus declared after hover at equal specificity: focus border always wins */
+  .polvo-input:focus {
+    border-color: var(--polvo-accent);
+    box-shadow: 0 0 0 3px var(--polvo-accent-subtle);
+  }
+  .polvo-input:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  .polvo-input--ghost {
+    background: transparent;
+    border-color: transparent;
+  }
+  .polvo-input--ghost:hover:not(:disabled) {
+    border-color: transparent;
+    background-color: var(--polvo-hover-overlay);
+  }
+  .polvo-input--ghost:focus,
+  .polvo-input--ghost:focus:hover {
+    background-color: var(--polvo-surface);
+    border-color: var(--polvo-accent);
+  }
+
+  /* invalid listed after hover/focus with matching specificity */
+  .polvo-input.polvo-input--invalid,
+  .polvo-input.polvo-input--invalid:hover:not(:disabled),
+  .polvo-input.polvo-input--invalid:focus {
+    border-color: var(--polvo-danger);
+  }
+  .polvo-input.polvo-input--invalid:focus {
+    box-shadow: 0 0 0 3px var(--polvo-danger-subtle);
+  }
+
+  .polvo-input-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+  }
+  .polvo-input__icon {
+    position: absolute;
+    left: var(--polvo-space-3);
+    display: inline-flex;
+    color: var(--polvo-text-muted);
+    pointer-events: none;
+  }
+  .polvo-input__icon > svg {
+    width: 16px;
+    height: 16px;
+  }
+  .polvo-input--with-icon {
+    padding-left: calc(var(--polvo-space-3) + 16px + var(--polvo-space-2));
+  }
+
+  /* touch: 16px text stops iOS from zooming into focused fields */
+  @media (max-width: 767px) {
+    .polvo-input {
+      font-size: var(--polvo-text-md);
+    }
+  }
+}

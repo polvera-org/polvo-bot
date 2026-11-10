@@ -1,0 +1,12 @@
+@layer polvo.components {
+  .polvo-money {
+    font-variant-numeric: var(--polvo-numeric);
+    white-space: nowrap;
+  }
+  .polvo-money--in {
+    color: var(--polvo-money-in);
+  }
+  .polvo-money--out {
+    color: var(--polvo-money-out);
+  }
+}

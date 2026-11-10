@@ -1,0 +1,17 @@
+@layer polvo.components {
+  .polvo-site-cta__actions {
+    justify-content: center;
+  }
+  /* on the primary-colored band the buttons invert, so they never vanish into the fill */
+  .polvo-site-cta .polvo-site-button--primary {
+    color: var(--polvo-site-cta-bg);
+    background-color: var(--polvo-site-cta-fg);
+    border-color: var(--polvo-site-cta-fg);
+  }
+  .polvo-site-cta .polvo-site-button--secondary {
+    color: var(--polvo-site-cta-fg);
+  }
+  .polvo-site-cta :focus-visible {
+    outline-color: var(--polvo-site-cta-fg);
+  }
+}

@@ -1,0 +1,271 @@
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const mermaid = vi.hoisted(() => ({
+  initialize: vi.fn(),
+  render: vi.fn(),
+}));
+const loadMath = vi.hoisted(() => vi.fn());
+
+vi.mock("../src/components/Markdown/lazy.js", async (importActual) => ({
+  ...(await importActual<typeof import("../src/components/Markdown/lazy.js")>()),
+  loadMath,
+  loadMermaid: () => Promise.resolve(mermaid),
+}));
+
+import { Markdown } from "../src/index.js";
+import { isNumericText } from "../src/components/Markdown/plugins.js";
+
+const TABLE = "| Item | Amount |\n|---|---:|\n| Received | R$ 0,00 |\n| Open | R$ 1.250,50 |";
+
+beforeEach(() => {
+  mermaid.initialize.mockReset();
+  mermaid.render.mockReset();
+  loadMath.mockReset();
+});
+
+describe("Markdown: GFM", () => {
+  it("renders tables in a scroll container with a header", () => {
+    const { container } = render(<Markdown>{TABLE}</Markdown>);
+    const wrap = container.querySelector(".polvo-md__table");
+    expect(wrap).toHaveClass("polvo-scroll");
+    expect(wrap?.querySelector("table")).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "Item" })).toBeInTheDocument();
+    expect(screen.getByRole("cell", { name: "Received" })).toBeInTheDocument();
+  });
+
+  it("drops an empty header band", () => {
+    const { container } = render(
+      <Markdown>{"| | |\n|---|---|\n| Received | R$ 0,00 |\n| Open | R$ 5,00 |"}</Markdown>,
+    );
+    expect(container.querySelector("thead")).toBeNull();
+    expect(screen.getAllByRole("row")).toHaveLength(2);
+  });
+
+  it("right-aligns numeric cells with tabular figures, leaves text alone", () => {
+    render(<Markdown>{"| | |\n|---|---|\n| Received | R$ 0,00 |\n| Rate | -12% |"}</Markdown>);
+    expect(screen.getByRole("cell", { name: "R$ 0,00" })).toHaveClass("polvo-md__num");
+    expect(screen.getByRole("cell", { name: "-12%" })).toHaveClass("polvo-md__num");
+    expect(screen.getByRole("cell", { name: "Received" })).not.toHaveClass("polvo-md__num");
+  });
+
+  it("aligns the header of an all-numeric column too", () => {
+    render(<Markdown>{TABLE}</Markdown>);
+    expect(screen.getByRole("columnheader", { name: "Amount" })).not.toHaveClass("polvo-md__num");
+    // explicit `---:` alignment wins over the numeric class
+    expect(screen.getByRole("cell", { name: "R$ 0,00" })).not.toHaveClass("polvo-md__num");
+    render(<Markdown>{"| Name | Total |\n|---|---|\n| a | 10 |\n| b | 20 |"}</Markdown>);
+    expect(screen.getByRole("columnheader", { name: "Total" })).toHaveClass("polvo-md__num");
+    expect(screen.getByRole("columnheader", { name: "Name" })).not.toHaveClass("polvo-md__num");
+  });
+
+  it("recognises numeric text", () => {
+    for (const t of ["12", "-3,50", "R$ 1.250,50", "$5", "€ 2", "+4%", "−7", "R$ 0,00 (0)", "R$ 450,00 (2)"]) {
+      expect(isNumericText(t), t).toBe(true);
+    }
+    for (const t of ["", "-", "abc", "R$", "12 apples", "1-2", "(3)"]) {
+      expect(isNumericText(t), t).toBe(false);
+    }
+  });
+
+  it("handles a table that is still streaming", () => {
+    const { rerender, container } = render(<Markdown>{"| Item | Amount |"}</Markdown>);
+    expect(container.querySelector("table")).toBeNull();
+    expect(screen.getByText("| Item | Amount |")).toBeInTheDocument();
+    rerender(<Markdown>{"| Item | Amount |\n|---|---|\n| Recei"}</Markdown>);
+    expect(container.querySelector("table")).toBeInTheDocument();
+    rerender(<Markdown>{"| Item | Amount |\n|---|---|\n| Received | R$ 0,00 |\n| Op"}</Markdown>);
+    expect(screen.getByRole("cell", { name: "R$ 0,00" })).toBeInTheDocument();
+  });
+
+  it("renders an unclosed fence as code while streaming", () => {
+    const { container } = render(<Markdown>{"```ts\nconst a = 1;"}</Markdown>);
+    expect(container.querySelector("pre code")?.textContent).toBe("const a = 1;\n");
+  });
+
+  it("renders task lists with disabled, labelled checkboxes", () => {
+    render(<Markdown>{"- [x] done\n- [ ] todo"}</Markdown>);
+    const boxes = screen.getAllByRole("checkbox");
+    expect(boxes.map((b) => b.getAttribute("aria-checked"))).toEqual(["true", "false"]);
+    expect(boxes[0]).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("renders strikethrough, nested lists, headings and rules", () => {
+    const { container } = render(
+      <Markdown>{"## Title\n\n~~gone~~\n\n- a\n  - b\n\n---\n\n> quote"}</Markdown>,
+    );
+    expect(screen.getByRole("heading", { level: 2, name: "Title" })).toBeInTheDocument();
+    expect(container.querySelector("del")?.textContent).toBe("gone");
+    expect(container.querySelector("ul ul li")?.textContent).toBe("b");
+    expect(container.querySelector("hr")).toBeInTheDocument();
+    expect(container.querySelector("blockquote")?.textContent).toContain("quote");
+  });
+
+  it("renders footnotes with in-page links", () => {
+    const { container } = render(<Markdown>{"Claim[^1].\n\n[^1]: The source."}</Markdown>);
+    const section = container.querySelector("section[data-footnotes]");
+    expect(section).toHaveTextContent("The source.");
+    const ref = container.querySelector("a[data-footnote-ref]");
+    expect(ref?.getAttribute("href")).toMatch(/^#/);
+    expect(ref).not.toHaveAttribute("target");
+  });
+
+  it("converts emoji shortcodes", async () => {
+    render(<Markdown>{"Shipped :rocket:"}</Markdown>);
+    expect(await screen.findByText(/Shipped 🚀/)).toBeInTheDocument();
+  });
+});
+
+describe("Markdown: safety", () => {
+  it("opens http(s) and mailto links safely in a new tab", () => {
+    render(<Markdown>{"[a](https://example.com) [b](mailto:x@y.z)"}</Markdown>);
+    for (const name of ["a", "b"]) {
+      const link = screen.getByRole("link", { name });
+      if (name === "a") expect(link).toHaveAttribute("target", "_blank");
+      expect(link).toHaveAttribute("rel", "noopener noreferrer nofollow");
+    }
+  });
+
+  it.each(["javascript:alert(1)", "data:text/html,hi", "vbscript:x", "/relative", "file:///etc"])(
+    "renders %s links as plain text",
+    (url) => {
+      render(<Markdown>{`[click](${url})`}</Markdown>);
+      expect(screen.queryByRole("link")).toBeNull();
+      expect(screen.getByText("click")).toBeInTheDocument();
+    },
+  );
+
+  it("never loads images", () => {
+    const { container } = render(
+      <Markdown>{"![chart](https://evil.test/p.png) ![x](data:image/png;base64,AAAA)"}</Markdown>,
+    );
+    expect(container.querySelector("img")).toBeNull();
+    expect(screen.getByRole("link", { name: "chart" })).toHaveAttribute(
+      "href",
+      "https://evil.test/p.png",
+    );
+    expect(screen.getByText("x")).toBeInTheDocument();
+  });
+
+  it("does not render raw HTML", () => {
+    const { container } = render(
+      <Markdown>{'<script>alert(1)</script><img src=x onerror="alert(1)"><b>hi</b>'}</Markdown>,
+    );
+    expect(container.querySelector("script, img, b")).toBeNull();
+  });
+
+  it("merges className and compact", () => {
+    const { container } = render(
+      <Markdown className="extra" compact>
+        hi
+      </Markdown>,
+    );
+    expect(container.firstChild).toHaveClass("polvo-md", "polvo-md--compact", "extra");
+  });
+});
+
+describe("Markdown: code", () => {
+  it("highlights known languages, labels them and copies", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+    const { container } = render(<Markdown>{"```ts\nconst a = 1;\n```"}</Markdown>);
+    await waitFor(() =>
+      expect(container.querySelector(".hljs-keyword")?.textContent).toBe("const"),
+    );
+    expect(container.querySelector(".polvo-md__code-lang")?.textContent).toBe("ts");
+    fireEvent.click(screen.getByRole("button", { name: "Copy code" }));
+    expect(writeText).toHaveBeenCalledWith("const a = 1;");
+    expect(await screen.findByRole("button", { name: "Copied" })).toBeInTheDocument();
+  });
+
+  it("leaves unlabeled fences unhighlighted", () => {
+    const { container } = render(<Markdown>{"```\nconst a = 1;\n```"}</Markdown>);
+    expect(container.querySelector(".hljs-keyword")).toBeNull();
+    expect(container.querySelector(".polvo-md__code-lang")?.textContent).toBe("");
+  });
+});
+
+describe("Markdown: alerts", () => {
+  it.each(["NOTE", "TIP", "IMPORTANT", "WARNING", "CAUTION"])("renders %s", (kind) => {
+    render(<Markdown>{`> [!${kind}]\n> Body text`}</Markdown>);
+    const note = screen.getByRole("note");
+    expect(note).toHaveClass(`polvo-md__alert--${kind.toLowerCase()}`);
+    expect(note).toHaveTextContent(/Body text/);
+    expect(note).not.toHaveTextContent(`[!${kind}]`);
+    expect(note.querySelector("svg")).toBeInTheDocument();
+  });
+
+  it("leaves plain blockquotes alone", () => {
+    const { container } = render(<Markdown>{"> [!OTHER]\n> hi"}</Markdown>);
+    expect(screen.queryByRole("note")).toBeNull();
+    expect(container.querySelector("blockquote")).toBeInTheDocument();
+  });
+});
+
+describe("Markdown: math (lazy)", () => {
+  it("does not load math for ordinary text, including money", () => {
+    render(<Markdown>{"It costs $5 and R$ 10, or $x$."}</Markdown>);
+    expect(loadMath).not.toHaveBeenCalled();
+  });
+
+  it("loads the math plugins on the first $$ block", async () => {
+    loadMath.mockImplementation(async () => {
+      const [{ default: remarkMath }, { default: rehypeKatex }] = await Promise.all([
+        import("remark-math"),
+        import("rehype-katex"),
+      ]);
+      return {
+        remark: [[remarkMath, { singleDollarTextMath: false }]],
+        rehype: [[rehypeKatex, { trust: false, strict: "ignore", throwOnError: false }]],
+      };
+    });
+    const { container } = render(<Markdown>{"$$\nx^2 + y^2\n$$"}</Markdown>);
+    await waitFor(() => expect(container.querySelector(".katex")).toBeInTheDocument());
+    expect(loadMath).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Markdown: mermaid (lazy)", () => {
+  const DIAGRAM = "```mermaid\ngraph TD; A-->B\n```";
+
+  it("renders a closed fence as an svg using strict settings and token colors", async () => {
+    document.documentElement.style.setProperty("--polvo-surface-2", "#112233");
+    mermaid.render.mockResolvedValue({ svg: '<svg data-testid="diagram"></svg>' });
+    render(<Markdown>{DIAGRAM}</Markdown>);
+    expect(await screen.findByTestId("diagram")).toBeInTheDocument();
+    const config = mermaid.initialize.mock.calls[0]?.[0] as Record<string, unknown>;
+    expect(config).toMatchObject({
+      securityLevel: "strict",
+      htmlLabels: false,
+      theme: "base",
+      themeVariables: { primaryColor: "#112233" },
+    });
+    expect(mermaid.render).toHaveBeenCalledWith(expect.any(String), "graph TD; A-->B");
+    document.documentElement.style.removeProperty("--polvo-surface-2");
+  });
+
+  it("waits for the closing fence while streaming", () => {
+    const { container } = render(<Markdown>{"```mermaid\ngraph TD; A-->B"}</Markdown>);
+    expect(mermaid.render).not.toHaveBeenCalled();
+    expect(container.querySelector("pre")).toBeInTheDocument();
+  });
+
+  it("keeps the code visible when the diagram does not parse", async () => {
+    mermaid.render.mockRejectedValue(new Error("Parse error"));
+    const { container } = render(<Markdown>{DIAGRAM}</Markdown>);
+    await waitFor(() => expect(mermaid.render).toHaveBeenCalled());
+    expect(container.querySelector("pre code")?.textContent).toBe("graph TD; A-->B\n");
+    expect(screen.queryByRole("img", { name: "Diagram" })).toBeNull();
+  });
+
+  it("re-renders when the theme flips", async () => {
+    mermaid.render.mockResolvedValue({ svg: "<svg></svg>" });
+    render(<Markdown>{DIAGRAM}</Markdown>);
+    await waitFor(() => expect(mermaid.render).toHaveBeenCalledTimes(1));
+    act(() => {
+      document.documentElement.setAttribute("data-theme", "dark");
+    });
+    await waitFor(() => expect(mermaid.render).toHaveBeenCalledTimes(2));
+    document.documentElement.removeAttribute("data-theme");
+  });
+});

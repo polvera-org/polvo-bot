@@ -1,0 +1,38 @@
+@layer polvo.components {
+  .polvo-site-section {
+    padding-block: var(--polvo-site-section-y);
+    background: var(--polvo-site-bg);
+    color: var(--polvo-site-text);
+  }
+  .polvo-site-section--alt {
+    background: var(--polvo-site-surface-alt);
+  }
+  .polvo-site-section--accent {
+    background: var(--polvo-site-cta-bg);
+    color: var(--polvo-site-cta-fg);
+  }
+  .polvo-site-section--accent a:not(.polvo-site-button) {
+    color: inherit;
+  }
+  .polvo-site-section__head {
+    display: grid;
+    gap: var(--polvo-space-3);
+    max-width: var(--polvo-site-narrow);
+    margin-bottom: var(--polvo-space-6);
+  }
+  .polvo-site-section__intro {
+    font-size: var(--polvo-text-lg);
+    color: var(--polvo-site-text-muted);
+  }
+  .polvo-site-section--accent .polvo-site-section__intro {
+    color: inherit;
+  }
+  .polvo-site-section[data-align="center"] .polvo-site-section__head {
+    margin-inline: auto;
+    text-align: center;
+  }
+  /* hash targets clear a sticky header */
+  .polvo-site-section[id] {
+    scroll-margin-top: var(--polvo-space-8);
+  }
+}

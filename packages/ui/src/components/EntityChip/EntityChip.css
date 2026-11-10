@@ -1,0 +1,93 @@
+@layer polvo.components {
+  .polvo-entity-chip {
+    display: flex;
+    align-items: center;
+    gap: var(--polvo-space-3);
+    width: 100%;
+    max-width: var(--polvo-reading-max);
+    min-height: var(--polvo-control-h-lg);
+    padding: var(--polvo-space-2) var(--polvo-space-3);
+    font: inherit;
+    font-size: var(--polvo-text-sm);
+    text-align: left;
+    color: var(--polvo-text);
+    background: var(--polvo-surface);
+    border: 1px solid var(--polvo-border);
+    border-radius: var(--polvo-radius-md);
+  }
+  .polvo-entity-chip__icon {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    color: var(--polvo-text-muted);
+    background: var(--polvo-surface-2);
+    border-radius: var(--polvo-radius-sm);
+  }
+  .polvo-entity-chip__icon > svg {
+    width: 16px;
+    height: 16px;
+  }
+  .polvo-entity-chip__text {
+    display: flex;
+    flex: 1 1 auto;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: var(--polvo-space-2);
+    min-width: 0;
+  }
+  .polvo-entity-chip__action {
+    color: var(--polvo-text-muted);
+    white-space: nowrap;
+  }
+  .polvo-entity-chip__title {
+    min-width: 0;
+    overflow: hidden;
+    font-weight: var(--polvo-weight-semibold);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .polvo-entity-chip__meta {
+    flex: none;
+    color: var(--polvo-text-muted);
+    font-variant-numeric: var(--polvo-numeric);
+  }
+  .polvo-entity-chip__open {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 2px;
+    color: var(--polvo-text-muted);
+    font-weight: var(--polvo-weight-medium);
+  }
+  .polvo-entity-chip__open > svg {
+    width: 16px;
+    height: 16px;
+  }
+
+  .polvo-entity-chip--interactive {
+    cursor: pointer;
+  }
+  .polvo-entity-chip--interactive:hover {
+    background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
+  }
+  .polvo-entity-chip--interactive:hover .polvo-entity-chip__open {
+    color: var(--polvo-accent);
+  }
+  .polvo-entity-chip--interactive:active {
+    background-image: linear-gradient(var(--polvo-active-overlay), var(--polvo-active-overlay));
+  }
+  .polvo-entity-chip--interactive:focus-visible {
+    outline: 2px solid var(--polvo-focus-ring);
+    outline-offset: 2px;
+  }
+
+  @media (max-width: 639px) {
+    .polvo-entity-chip__open {
+      font-size: 0;
+      gap: 0;
+    }
+  }
+}

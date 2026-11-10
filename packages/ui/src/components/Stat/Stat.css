@@ -1,0 +1,68 @@
+@layer polvo.components {
+  .polvo-stat {
+    --_tone: var(--polvo-text);
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--polvo-space-1);
+    padding: var(--polvo-space-3) var(--polvo-space-4);
+    font: inherit;
+    text-align: left;
+    color: var(--polvo-text);
+    background: var(--polvo-surface);
+    border: 1px solid var(--polvo-border);
+    border-radius: var(--polvo-radius-lg);
+  }
+  .polvo-stat--positive {
+    --_tone: var(--polvo-money-in);
+  }
+  .polvo-stat--negative {
+    --_tone: var(--polvo-overdue);
+  }
+  .polvo-stat--warning {
+    --_tone: var(--polvo-warning);
+  }
+  .polvo-stat__label {
+    font-size: var(--polvo-text-sm);
+    color: var(--polvo-text-muted);
+  }
+  /* never clips: a value too long for its tile wraps rather than spilling into the next one */
+  .polvo-stat__value {
+    display: flex;
+    flex-direction: column;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    font-size: var(--polvo-stat-value-size, var(--polvo-text-xl));
+    font-weight: var(--polvo-weight-bold);
+    line-height: var(--polvo-leading-tight);
+    letter-spacing: var(--polvo-tracking-tight);
+    color: var(--_tone);
+  }
+  /* the value's color wins over a Money child's own in/out color */
+  .polvo-stat__value .polvo-money {
+    color: inherit;
+  }
+  .polvo-stat__hint {
+    font-size: var(--polvo-text-xs);
+    color: var(--polvo-text-muted);
+  }
+
+  .polvo-stat--interactive {
+    cursor: pointer;
+  }
+  .polvo-stat--interactive:hover {
+    background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
+  }
+  .polvo-stat--interactive:active {
+    background-image: linear-gradient(var(--polvo-active-overlay), var(--polvo-active-overlay));
+  }
+  .polvo-stat--interactive[aria-pressed="true"] {
+    border-color: var(--polvo-accent);
+    box-shadow: inset 0 0 0 1px var(--polvo-accent);
+  }
+  .polvo-stat--interactive:focus-visible {
+    outline: 2px solid var(--polvo-focus-ring);
+    outline-offset: 2px;
+  }
+}

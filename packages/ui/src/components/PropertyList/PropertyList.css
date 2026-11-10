@@ -1,0 +1,39 @@
+@layer polvo.components {
+  /* labels give up width first in a narrow panel (≤ 30%), so values like amounts keep theirs */
+  .polvo-props {
+    display: grid;
+    grid-template-columns: minmax(84px, min(120px, 30%)) minmax(0, 1fr);
+    column-gap: var(--polvo-space-3);
+    row-gap: 2px;
+    align-items: center;
+  }
+  .polvo-prop {
+    display: contents;
+  }
+  .polvo-prop__label {
+    display: flex;
+    align-items: center;
+    min-height: 36px;
+    font-size: var(--polvo-text-sm);
+    color: var(--polvo-text-muted);
+  }
+  .polvo-prop__value {
+    display: flex;
+    align-items: center;
+    gap: var(--polvo-space-2);
+    min-width: 0;
+    min-height: 36px;
+    font-size: var(--polvo-text-sm);
+  }
+  /* fields (ghost Input / Select / DatePicker) fill the value cell */
+  .polvo-prop__value > .polvo-field {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  @media (max-width: 767px) {
+    .polvo-props {
+      grid-template-columns: 96px minmax(0, 1fr);
+    }
+  }
+}

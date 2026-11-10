@@ -1,0 +1,56 @@
+@layer polvo.components {
+  .polvo-badge {
+    --_tone: var(--polvo-text-muted);
+    --_fill: var(--polvo-surface-2);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 22px;
+    padding: 0 var(--polvo-space-2);
+    font-size: var(--polvo-text-xs);
+    font-weight: var(--polvo-weight-medium);
+    font-variant-numeric: var(--polvo-numeric);
+    line-height: 1;
+    white-space: nowrap;
+    border-radius: var(--polvo-radius-full);
+    background-color: var(--_fill);
+    color: var(--_tone);
+  }
+
+  .polvo-badge--accent {
+    --_tone: var(--polvo-accent);
+    --_fill: var(--polvo-accent-subtle);
+  }
+  .polvo-badge--success {
+    --_tone: var(--polvo-success);
+    --_fill: var(--polvo-success-subtle);
+  }
+  .polvo-badge--warning {
+    --_tone: var(--polvo-warning);
+    --_fill: var(--polvo-warning-subtle);
+  }
+  .polvo-badge--danger {
+    --_tone: var(--polvo-danger);
+    --_fill: var(--polvo-danger-subtle);
+  }
+
+  /* dot: color lives in the dot only; the text stays muted and unfilled */
+  .polvo-badge--dot {
+    padding: 0;
+    height: auto;
+    font-size: var(--polvo-text-sm);
+    font-weight: var(--polvo-weight-regular);
+    color: var(--polvo-text-muted);
+    background: transparent;
+  }
+  .polvo-badge--dot.polvo-badge--neutral {
+    --_tone: var(--polvo-text-subtle);
+  }
+  .polvo-badge__dot {
+    flex: none;
+    width: 6px;
+    height: 6px;
+    border-radius: var(--polvo-radius-full);
+    background-color: var(--_tone);
+  }
+}

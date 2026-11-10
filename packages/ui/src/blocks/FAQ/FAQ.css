@@ -1,0 +1,43 @@
+@layer polvo.components {
+  .polvo-site-faq {
+    max-width: var(--polvo-site-narrow);
+    border-top: 1px solid var(--polvo-site-border);
+  }
+  .polvo-site-faq__item {
+    border-bottom: 1px solid var(--polvo-site-border);
+  }
+  .polvo-site-faq__question {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--polvo-space-4);
+    min-height: 3.25rem;
+    padding-block: var(--polvo-space-3);
+    font-weight: var(--polvo-weight-bold);
+    cursor: pointer;
+    list-style: none;
+  }
+  .polvo-site-faq__question::-webkit-details-marker {
+    display: none;
+  }
+  /* chevron drawn from borders: no icon font, no image, follows currentColor */
+  .polvo-site-faq__question::after {
+    content: "";
+    flex: none;
+    width: 0.6rem;
+    height: 0.6rem;
+    border-inline-end: 2px solid currentColor;
+    border-bottom: 2px solid currentColor;
+    transform: rotate(45deg);
+    transition: transform var(--polvo-site-duration) var(--polvo-ease-standard);
+  }
+  .polvo-site-faq__item[open] > .polvo-site-faq__question::after {
+    transform: rotate(-135deg);
+  }
+  .polvo-site-faq__answer {
+    display: grid;
+    gap: var(--polvo-space-3);
+    padding-bottom: var(--polvo-space-4);
+    color: var(--polvo-site-text-muted);
+  }
+}

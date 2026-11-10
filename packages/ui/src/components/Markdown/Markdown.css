@@ -1,0 +1,349 @@
+@layer polvo.components {
+  .polvo-md {
+    display: grid;
+    gap: var(--polvo-space-3);
+    max-width: 100%;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .polvo-md--compact {
+    gap: var(--polvo-space-2);
+  }
+
+  .polvo-md > *,
+  .polvo-md li > * {
+    min-width: 0;
+  }
+
+  .polvo-md p,
+  .polvo-md ul,
+  .polvo-md ol,
+  .polvo-md blockquote,
+  .polvo-md h1,
+  .polvo-md h2,
+  .polvo-md h3,
+  .polvo-md h4,
+  .polvo-md h5,
+  .polvo-md h6 {
+    margin: 0;
+  }
+  /* models put single newlines in prose and expect them to break */
+  .polvo-md p {
+    white-space: pre-wrap;
+  }
+
+  /* headings are scaled down: this is a conversation, not a document */
+  .polvo-md h1,
+  .polvo-md h2,
+  .polvo-md h3,
+  .polvo-md h4,
+  .polvo-md h5,
+  .polvo-md h6 {
+    font-weight: var(--polvo-weight-bold);
+    line-height: 1.3;
+  }
+  .polvo-md h1 {
+    font-size: 1.2em;
+  }
+  .polvo-md h2 {
+    font-size: 1.1em;
+  }
+  .polvo-md h3,
+  .polvo-md h4,
+  .polvo-md h5,
+  .polvo-md h6 {
+    font-size: 1em;
+  }
+  .polvo-md h5,
+  .polvo-md h6 {
+    color: var(--polvo-text-muted);
+  }
+
+  .polvo-md a {
+    color: var(--polvo-accent);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+  .polvo-md a:hover {
+    text-decoration-thickness: 2px;
+  }
+  .polvo-md del {
+    color: var(--polvo-text-muted);
+  }
+  .polvo-md hr {
+    width: 100%;
+    margin: 0;
+    border: 0;
+    border-top: 1px solid var(--polvo-border);
+  }
+
+  /* lists, nested and task */
+  .polvo-md ul,
+  .polvo-md ol {
+    padding-left: var(--polvo-space-5);
+    display: grid;
+    gap: var(--polvo-space-1);
+  }
+  .polvo-md li > ul,
+  .polvo-md li > ol {
+    margin-top: var(--polvo-space-1);
+  }
+  .polvo-md li::marker {
+    color: var(--polvo-text-muted);
+  }
+  .polvo-md ul.contains-task-list {
+    padding-left: 0;
+    list-style: none;
+  }
+  .polvo-md li.task-list-item {
+    list-style: none;
+  }
+  .polvo-md__check {
+    display: inline-block;
+    position: relative;
+    vertical-align: -0.15em;
+    margin-right: var(--polvo-space-2);
+    width: 1em;
+    height: 1em;
+    border: 1.5px solid var(--polvo-border-strong);
+    border-radius: var(--polvo-radius-sm);
+    background: var(--polvo-surface);
+  }
+  .polvo-md__check--on {
+    background: var(--polvo-accent);
+    border-color: var(--polvo-accent);
+  }
+  .polvo-md__check--on::after {
+    content: "";
+    position: absolute;
+    left: 0.28em;
+    top: 0.08em;
+    width: 0.25em;
+    height: 0.5em;
+    border: solid var(--polvo-accent-contrast);
+    border-width: 0 2px 2px 0;
+    transform: rotate(45deg);
+  }
+
+  .polvo-md blockquote {
+    padding-left: var(--polvo-space-3);
+    border-left: 3px solid var(--polvo-border-strong);
+    color: var(--polvo-text-muted);
+  }
+
+  /* GitHub-style alerts: quiet tinted block, colored title */
+  .polvo-md__alert {
+    --polvo-md-alert: var(--polvo-accent);
+    --polvo-md-alert-bg: var(--polvo-accent-subtle);
+    display: grid;
+    gap: var(--polvo-space-1);
+    padding: var(--polvo-space-2) var(--polvo-space-3);
+    background: var(--polvo-md-alert-bg);
+    border-left: 3px solid var(--polvo-md-alert);
+    border-radius: var(--polvo-radius-md);
+  }
+  .polvo-md__alert--tip {
+    --polvo-md-alert: var(--polvo-success);
+    --polvo-md-alert-bg: var(--polvo-success-subtle);
+  }
+  .polvo-md__alert--important,
+  .polvo-md__alert--warning {
+    --polvo-md-alert: var(--polvo-warning);
+    --polvo-md-alert-bg: var(--polvo-warning-subtle);
+  }
+  .polvo-md__alert--caution {
+    --polvo-md-alert: var(--polvo-danger);
+    --polvo-md-alert-bg: var(--polvo-danger-subtle);
+  }
+  .polvo-md__alert-title {
+    display: flex;
+    align-items: center;
+    gap: var(--polvo-space-2);
+    font-size: var(--polvo-text-sm);
+    font-weight: var(--polvo-weight-medium);
+    color: var(--polvo-md-alert);
+  }
+  .polvo-md__alert > :not(.polvo-md__alert-title) {
+    color: var(--polvo-text);
+  }
+
+  /* inline code */
+  .polvo-md code {
+    font-family: var(--polvo-font-mono);
+    font-size: 0.9em;
+    padding: 0 var(--polvo-space-1);
+    background-color: var(--polvo-surface-2);
+    border-radius: var(--polvo-radius-sm);
+  }
+
+  /* fenced code */
+  .polvo-md__code {
+    max-width: 100%;
+    min-width: 0;
+    background-color: var(--polvo-surface-2);
+    border-radius: var(--polvo-radius-md);
+  }
+  .polvo-md__code-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 32px;
+    padding: 0 var(--polvo-space-1) 0 var(--polvo-space-3);
+  }
+  .polvo-md__code-lang {
+    font-size: var(--polvo-text-xs);
+    color: var(--polvo-text-muted);
+  }
+  .polvo-md__code pre {
+    margin: 0;
+    padding: 0 var(--polvo-space-3) var(--polvo-space-3);
+    overflow-x: auto;
+    white-space: pre;
+    overflow-wrap: normal;
+  }
+  .polvo-md__code pre code {
+    padding: 0;
+    background: none;
+    font-size: var(--polvo-text-sm);
+    color: var(--polvo-text);
+  }
+  .polvo-md .hljs-comment,
+  .polvo-md .hljs-quote,
+  .polvo-md .hljs-meta {
+    color: var(--polvo-syntax-comment);
+    font-style: italic;
+  }
+  .polvo-md .hljs-keyword,
+  .polvo-md .hljs-selector-tag,
+  .polvo-md .hljs-doctag,
+  .polvo-md .hljs-literal,
+  .polvo-md .hljs-built_in {
+    color: var(--polvo-syntax-keyword);
+  }
+  .polvo-md .hljs-string,
+  .polvo-md .hljs-regexp,
+  .polvo-md .hljs-addition,
+  .polvo-md .hljs-symbol {
+    color: var(--polvo-syntax-string);
+  }
+  .polvo-md .hljs-number,
+  .polvo-md .hljs-bullet {
+    color: var(--polvo-syntax-number);
+  }
+  .polvo-md .hljs-title,
+  .polvo-md .hljs-section,
+  .polvo-md .hljs-selector-id,
+  .polvo-md .hljs-selector-class {
+    color: var(--polvo-syntax-title);
+  }
+  .polvo-md .hljs-attr,
+  .polvo-md .hljs-attribute,
+  .polvo-md .hljs-type,
+  .polvo-md .hljs-class {
+    color: var(--polvo-syntax-attr);
+  }
+  .polvo-md .hljs-variable,
+  .polvo-md .hljs-template-variable,
+  .polvo-md .hljs-name,
+  .polvo-md .hljs-tag,
+  .polvo-md .hljs-deletion {
+    color: var(--polvo-syntax-variable);
+  }
+  .polvo-md .hljs-emphasis {
+    font-style: italic;
+  }
+  .polvo-md .hljs-strong {
+    font-weight: var(--polvo-weight-bold);
+  }
+
+  /* tables: same look as <Table>, in a horizontal scroller */
+  .polvo-md__table {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+  .polvo-md table {
+    width: 100%;
+    font-size: var(--polvo-text-sm);
+    font-variant-numeric: var(--polvo-numeric);
+    border-collapse: collapse;
+  }
+  .polvo-md th {
+    padding: var(--polvo-space-2) var(--polvo-space-3);
+    font-size: var(--polvo-text-xs);
+    font-weight: var(--polvo-weight-medium);
+    color: var(--polvo-text-muted);
+    text-align: left;
+    white-space: nowrap;
+    border-bottom: 1px solid var(--polvo-border);
+  }
+  .polvo-md td {
+    padding: var(--polvo-space-2) var(--polvo-space-3);
+    text-align: left;
+    vertical-align: top;
+    border-bottom: 1px solid var(--polvo-border);
+  }
+  .polvo-md tbody tr:last-child td {
+    border-bottom: none;
+  }
+  .polvo-md .polvo-md__num {
+    text-align: right;
+    font-variant-numeric: var(--polvo-numeric);
+    white-space: nowrap;
+  }
+
+  /* footnotes */
+  .polvo-md section[data-footnotes] {
+    padding-top: var(--polvo-space-2);
+    border-top: 1px solid var(--polvo-border);
+    font-size: var(--polvo-text-xs);
+    color: var(--polvo-text-muted);
+  }
+  .polvo-md section[data-footnotes] ol {
+    gap: var(--polvo-space-1);
+  }
+  .polvo-md section[data-footnotes] p {
+    display: inline;
+  }
+  .polvo-md .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
+  }
+  .polvo-md a[data-footnote-ref] {
+    font-size: 0.8em;
+    text-decoration: none;
+  }
+  .polvo-md sup {
+    line-height: 0;
+  }
+  .polvo-md a[data-footnote-backref] {
+    margin-left: var(--polvo-space-1);
+    text-decoration: none;
+  }
+
+  /* math + diagrams */
+  .polvo-md .katex-display {
+    margin: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+  .polvo-md__mermaid {
+    display: flex;
+    justify-content: center;
+    padding: var(--polvo-space-3);
+    overflow-x: auto;
+    background: var(--polvo-surface);
+    border: 1px solid var(--polvo-border);
+    border-radius: var(--polvo-radius-md);
+  }
+  .polvo-md__mermaid svg {
+    max-width: 100%;
+    height: auto;
+  }
+}

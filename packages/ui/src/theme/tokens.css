@@ -1,0 +1,368 @@
+/*
+ * @polvo/ui design tokens. The ONLY file allowed to contain raw color values.
+ * Every visual decision is a custom property on :root; components read these via var().
+ * Override any of them from an unlayered user stylesheet (no !important needed).
+ * Spec: docs/design/direction.md section 3 ("Quiet desk").
+ */
+@layer polvo.tokens {
+  :root {
+    color-scheme: light;
+
+    /* surfaces: warm paper. raised = popover/menu/dialog/toast layer */
+    --polvo-bg: #f6f5f1;
+    --polvo-surface: #ffffff;
+    --polvo-surface-2: #efeee9;
+    --polvo-raised: #ffffff;
+    --polvo-sidebar-bg: #efeee9;
+    --polvo-border: #e5e3dc;
+    --polvo-border-strong: #cdcac1;
+    /* text. subtle = placeholders and timestamps only, never meaning-bearing */
+    --polvo-text: #1d1c1a;
+    --polvo-text-muted: #67655e;
+    --polvo-text-subtle: #8d8b83;
+    /* accent: deep teal */
+    --polvo-accent: #0f6b70;
+    --polvo-accent-contrast: #ffffff;
+    --polvo-accent-subtle: #e2f0ef;
+    --polvo-focus-ring: #0f6b70;
+    /* status. green = done/money in, amber = waiting, red = overdue/danger */
+    --polvo-success: #1d7a46;
+    --polvo-success-subtle: #e3f2e8;
+    --polvo-warning: #9a5b00;
+    --polvo-warning-subtle: #fbefdc;
+    --polvo-danger: #b8322a;
+    --polvo-danger-subtle: #fbe8e6;
+    --polvo-danger-contrast: #ffffff;
+
+    /* code syntax (used by Markdown code blocks) */
+    --polvo-syntax-comment: #6b6a62;
+    --polvo-syntax-keyword: #8a3b9e;
+    --polvo-syntax-string: #17703f;
+    --polvo-syntax-number: #9a5b00;
+    --polvo-syntax-title: #0f6b70;
+    --polvo-syntax-attr: #7a4b00;
+    --polvo-syntax-variable: #b8322a;
+    /* money. out is not bad, so it is ink, never red */
+    --polvo-money-in: #1d7a46;
+    --polvo-money-in-subtle: #e3f2e8;
+    /* interaction overlays: blended over a surface so hover/active work on any fill */
+    --polvo-hover-overlay: rgb(40 30 10 / 0.05);
+    --polvo-active-overlay: rgb(40 30 10 / 0.09);
+    --polvo-overlay-scrim: rgb(20 18 12 / 0.32);
+    /* aliases: resolve per theme through their targets, so dark needs no override */
+    --polvo-selected-bg: var(--polvo-accent-subtle);
+    --polvo-money-out: var(--polvo-text);
+    --polvo-money-out-subtle: var(--polvo-surface-2);
+    --polvo-overdue: var(--polvo-danger);
+
+    /* agent avatars: 8 seeded palettes (bg + accent shape) and shared face colors.
+       Hues: teal, sage, sky, lavender, rose, apricot, butter, coral. */
+    --polvo-avatar-1-bg: #a9dbd3;
+    --polvo-avatar-1-accent: #79c2b8;
+    --polvo-avatar-2-bg: #c9ddae;
+    --polvo-avatar-2-accent: #a3c682;
+    --polvo-avatar-3-bg: #b5d3ee;
+    --polvo-avatar-3-accent: #88b5df;
+    --polvo-avatar-4-bg: #d2c8ef;
+    --polvo-avatar-4-accent: #ad9fe0;
+    --polvo-avatar-5-bg: #f1c3d3;
+    --polvo-avatar-5-accent: #e29ab5;
+    --polvo-avatar-6-bg: #f7cfa2;
+    --polvo-avatar-6-accent: #edae6f;
+    --polvo-avatar-7-bg: #f1dc9a;
+    --polvo-avatar-7-accent: #e2c264;
+    --polvo-avatar-8-bg: #f5b9ad;
+    --polvo-avatar-8-accent: #e98f7f;
+    --polvo-avatar-ink: #1b2a30;
+    --polvo-avatar-light: #fffdf8;
+    --polvo-avatar-blush: #e8607a;
+
+    /* map (MapView): tile filter pulls OSM's colors toward the app's warm neutrals;
+       pin, controls and attribution read the shared tokens so they follow the theme */
+    --polvo-map-bg: var(--polvo-surface-2);
+    --polvo-map-tile-filter: saturate(0.72) sepia(0.06) brightness(1.01);
+    --polvo-map-marker-fill: var(--polvo-accent);
+    --polvo-map-marker-ring: var(--polvo-surface);
+    --polvo-map-marker-dot: var(--polvo-accent-contrast);
+    --polvo-map-marker-shadow: rgb(30 25 10 / 0.3);
+    --polvo-map-control-bg: var(--polvo-raised);
+    --polvo-map-control-fg: var(--polvo-text);
+    --polvo-map-control-border: var(--polvo-border);
+    --polvo-map-control-hover: var(--polvo-surface-2);
+    --polvo-map-attribution-bg: rgb(255 255 255 / 0.82);
+    --polvo-map-attribution-fg: var(--polvo-text-muted);
+    --polvo-map-attribution-link: var(--polvo-accent);
+    --polvo-map-attribution-size: 0.625rem;
+
+    /* radii */
+    --polvo-radius-sm: 6px;
+    --polvo-radius-md: 10px;
+    --polvo-radius-lg: 14px;
+    --polvo-radius-xl: 20px;
+    --polvo-radius-full: 9999px;
+
+    /* spacing scale (4px base) */
+    --polvo-space-0: 0;
+    --polvo-space-1: 4px;
+    --polvo-space-2: 8px;
+    --polvo-space-3: 12px;
+    --polvo-space-4: 16px;
+    --polvo-space-5: 24px;
+    --polvo-space-6: 32px;
+    --polvo-space-7: 48px;
+    --polvo-space-8: 64px;
+
+    /* layout */
+    --polvo-page-gutter: clamp(16px, 4vw, 40px);
+    --polvo-page-max: 960px;
+    --polvo-reading-max: 720px;
+    --polvo-panel-w: 440px;
+    /* side-by-side panel on 1200–1359px screens, so the list column keeps room */
+    --polvo-panel-w-compact: 360px;
+    --polvo-row-h: 52px;
+
+    /* typography */
+    --polvo-font-sans:
+      "Figtree Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --polvo-font-mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+    --polvo-text-xs: 0.75rem;
+    --polvo-text-sm: 0.875rem;
+    --polvo-text-md: 1rem;
+    --polvo-text-lg: 1.125rem;
+    --polvo-text-xl: 1.5rem;
+    --polvo-text-2xl: 2rem;
+    --polvo-weight-regular: 400;
+    --polvo-weight-medium: 500;
+    --polvo-weight-semibold: 560;
+    --polvo-weight-bold: 600;
+    --polvo-leading-tight: 1.25;
+    --polvo-leading-normal: 1.55;
+    --polvo-tracking-tight: -0.01em;
+    --polvo-numeric: tabular-nums;
+
+    /* control sizing (mobile forces md to 44px in base.css) */
+    --polvo-control-h-sm: 32px;
+    --polvo-control-h-md: 40px;
+    --polvo-control-h-lg: 48px;
+
+    /* shadows: warm-tinted in light; dark relies on the lighter raised surface */
+    --polvo-shadow-sm: 0 1px 2px rgb(30 25 10 / 0.05);
+    --polvo-shadow-md: 0 2px 4px rgb(30 25 10 / 0.04), 0 8px 24px rgb(30 25 10 / 0.08);
+    --polvo-shadow-lg: 0 4px 8px rgb(30 25 10 / 0.05), 0 24px 56px rgb(30 25 10 / 0.14);
+    --polvo-shadow-composer: 0 1px 2px rgb(30 25 10 / 0.04), 0 6px 20px rgb(30 25 10 / 0.06);
+
+    /* motion */
+    --polvo-duration-fast: 120ms;
+    --polvo-duration-base: 180ms;
+    --polvo-duration-slow: 260ms;
+    --polvo-ease-standard: cubic-bezier(0.2, 0, 0, 1);
+    --polvo-ease-out: cubic-bezier(0, 0, 0.2, 1);
+    --polvo-ease-emphasized: cubic-bezier(0.3, 0, 0, 1);
+    --polvo-enter-distance: 8px;
+
+    /* z-index. Popovers/menus/select lists portal to <body> and float above whatever
+       opened them (sticky panel, overlay panel, dialog), so dropdown sits above modal. */
+    --polvo-z-sticky: 1000;
+    --polvo-z-overlay: 1100;
+    --polvo-z-modal: 1200;
+    --polvo-z-dropdown: 1300;
+    --polvo-z-toast: 1400;
+  }
+
+  /* dark: follows the OS unless the page forces light */
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      color-scheme: dark;
+      --polvo-bg: #131312;
+      --polvo-surface: #1b1b19;
+      --polvo-surface-2: #232320;
+      --polvo-raised: #2a2a26;
+      --polvo-sidebar-bg: #171715;
+      --polvo-border: #30302c;
+      --polvo-border-strong: #4a4a43;
+      --polvo-text: #edece7;
+      --polvo-text-muted: #a3a198;
+      --polvo-text-subtle: #76746c;
+      --polvo-accent: #5cc2bf;
+      --polvo-accent-contrast: #0b1a1a;
+      --polvo-accent-subtle: #173332;
+      --polvo-focus-ring: #7fd6d3;
+      --polvo-success: #62c48a;
+      --polvo-success-subtle: #163021;
+      --polvo-warning: #e3a94b;
+      --polvo-warning-subtle: #33270f;
+      --polvo-danger: #f08a80;
+      --polvo-danger-subtle: #3a1f1c;
+      --polvo-danger-contrast: #1f0d0b;
+
+      /* code syntax (used by Markdown code blocks) */
+      --polvo-syntax-comment: #a3a198;
+      --polvo-syntax-keyword: #c9a0e8;
+      --polvo-syntax-string: #8fd6a5;
+      --polvo-syntax-number: #e3a94b;
+      --polvo-syntax-title: #5cc2bf;
+      --polvo-syntax-attr: #e8b77a;
+      --polvo-syntax-variable: #f08a80;
+      --polvo-money-in: #62c48a;
+      --polvo-money-in-subtle: #163021;
+      --polvo-hover-overlay: rgb(255 255 255 / 0.05);
+      --polvo-active-overlay: rgb(255 255 255 / 0.1);
+      --polvo-overlay-scrim: rgb(0 0 0 / 0.55);
+      --polvo-shadow-sm: 0 1px 2px rgb(0 0 0 / 0.4);
+      --polvo-shadow-md: 0 8px 24px rgb(0 0 0 / 0.5);
+      --polvo-shadow-lg: 0 24px 56px rgb(0 0 0 / 0.6);
+      --polvo-shadow-composer: 0 0 0 1px var(--polvo-border);
+
+      /* agent avatars: deeper, muted backgrounds; the face keeps its ink */
+      --polvo-avatar-1-bg: #68aea4;
+      --polvo-avatar-1-accent: #4f948a;
+      --polvo-avatar-2-bg: #93b26f;
+      --polvo-avatar-2-accent: #799857;
+      --polvo-avatar-3-bg: #7aa6cf;
+      --polvo-avatar-3-accent: #608cb6;
+      --polvo-avatar-4-bg: #a294d0;
+      --polvo-avatar-4-accent: #8677b8;
+      --polvo-avatar-5-bg: #cc8ea6;
+      --polvo-avatar-5-accent: #b2738b;
+      --polvo-avatar-6-bg: #d5a06c;
+      --polvo-avatar-6-accent: #ba8552;
+      --polvo-avatar-7-bg: #d2b45e;
+      --polvo-avatar-7-accent: #b69845;
+      --polvo-avatar-8-bg: #d38f82;
+      --polvo-avatar-8-accent: #b87467;
+      --polvo-avatar-ink: #141c20;
+      --polvo-avatar-light: #f4f1ea;
+      --polvo-avatar-blush: #d9566f;
+
+      /* map: invert OSM's light tiles, rotate hues back, mute so the map reads dark */
+      --polvo-map-tile-filter: invert(1) hue-rotate(180deg) saturate(0.35) brightness(0.88)
+        contrast(0.9);
+      --polvo-map-marker-shadow: rgb(0 0 0 / 0.55);
+      --polvo-map-attribution-bg: rgb(27 27 25 / 0.82);
+    }
+  }
+
+  /* dark: forced. Keep values identical to the block above. */
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --polvo-bg: #131312;
+    --polvo-surface: #1b1b19;
+    --polvo-surface-2: #232320;
+    --polvo-raised: #2a2a26;
+    --polvo-sidebar-bg: #171715;
+    --polvo-border: #30302c;
+    --polvo-border-strong: #4a4a43;
+    --polvo-text: #edece7;
+    --polvo-text-muted: #a3a198;
+    --polvo-text-subtle: #76746c;
+    --polvo-accent: #5cc2bf;
+    --polvo-accent-contrast: #0b1a1a;
+    --polvo-accent-subtle: #173332;
+    --polvo-focus-ring: #7fd6d3;
+    --polvo-success: #62c48a;
+    --polvo-success-subtle: #163021;
+    --polvo-warning: #e3a94b;
+    --polvo-warning-subtle: #33270f;
+    --polvo-danger: #f08a80;
+    --polvo-danger-subtle: #3a1f1c;
+    --polvo-danger-contrast: #1f0d0b;
+
+    /* code syntax (used by Markdown code blocks) */
+    --polvo-syntax-comment: #a3a198;
+    --polvo-syntax-keyword: #c9a0e8;
+    --polvo-syntax-string: #8fd6a5;
+    --polvo-syntax-number: #e3a94b;
+    --polvo-syntax-title: #5cc2bf;
+    --polvo-syntax-attr: #e8b77a;
+    --polvo-syntax-variable: #f08a80;
+    --polvo-money-in: #62c48a;
+    --polvo-money-in-subtle: #163021;
+    --polvo-hover-overlay: rgb(255 255 255 / 0.05);
+    --polvo-active-overlay: rgb(255 255 255 / 0.1);
+    --polvo-overlay-scrim: rgb(0 0 0 / 0.55);
+    --polvo-shadow-sm: 0 1px 2px rgb(0 0 0 / 0.4);
+    --polvo-shadow-md: 0 8px 24px rgb(0 0 0 / 0.5);
+    --polvo-shadow-lg: 0 24px 56px rgb(0 0 0 / 0.6);
+    --polvo-shadow-composer: 0 0 0 1px var(--polvo-border);
+
+    /* agent avatars: deeper, muted backgrounds; the face keeps its ink */
+    --polvo-avatar-1-bg: #68aea4;
+    --polvo-avatar-1-accent: #4f948a;
+    --polvo-avatar-2-bg: #93b26f;
+    --polvo-avatar-2-accent: #799857;
+    --polvo-avatar-3-bg: #7aa6cf;
+    --polvo-avatar-3-accent: #608cb6;
+    --polvo-avatar-4-bg: #a294d0;
+    --polvo-avatar-4-accent: #8677b8;
+    --polvo-avatar-5-bg: #cc8ea6;
+    --polvo-avatar-5-accent: #b2738b;
+    --polvo-avatar-6-bg: #d5a06c;
+    --polvo-avatar-6-accent: #ba8552;
+    --polvo-avatar-7-bg: #d2b45e;
+    --polvo-avatar-7-accent: #b69845;
+    --polvo-avatar-8-bg: #d38f82;
+    --polvo-avatar-8-accent: #b87467;
+    --polvo-avatar-ink: #141c20;
+    --polvo-avatar-light: #f4f1ea;
+    --polvo-avatar-blush: #d9566f;
+
+    /* map: invert OSM's light tiles, rotate hues back, mute so the map reads dark */
+    --polvo-map-tile-filter: invert(1) hue-rotate(180deg) saturate(0.35) brightness(0.88)
+      contrast(0.9);
+    --polvo-map-marker-shadow: rgb(0 0 0 / 0.55);
+    --polvo-map-attribution-bg: rgb(27 27 25 / 0.82);
+  }
+
+  /*
+   * Site token layer: what the .polvo-site blocks read. Defaults alias the app tokens above, so
+   * light/dark (prefers-color-scheme and data-theme) come for free. A site restyles itself by
+   * overriding these (or the --polvo-* tokens) from an unlayered theme.css; no block code changes.
+   * Only the --polvo-site-lightbox-* pair are raw colors: theme-independent on purpose.
+   */
+  :root {
+    /* color roles */
+    --polvo-site-bg: var(--polvo-bg);
+    --polvo-site-surface: var(--polvo-surface);
+    --polvo-site-surface-alt: var(--polvo-surface-2);
+    --polvo-site-text: var(--polvo-text);
+    --polvo-site-text-muted: var(--polvo-text-muted);
+    --polvo-site-border: var(--polvo-border);
+    --polvo-site-primary: var(--polvo-accent);
+    --polvo-site-primary-contrast: var(--polvo-accent-contrast);
+    --polvo-site-primary-subtle: var(--polvo-accent-subtle);
+    --polvo-site-link: var(--polvo-site-primary);
+    --polvo-site-focus: var(--polvo-focus-ring);
+    /* bands */
+    --polvo-site-hero-bg: var(--polvo-site-bg);
+    --polvo-site-hero-fg: var(--polvo-site-text);
+    --polvo-site-cta-bg: var(--polvo-site-primary);
+    --polvo-site-cta-fg: var(--polvo-site-primary-contrast);
+    --polvo-site-footer-bg: var(--polvo-site-surface-alt);
+    --polvo-site-footer-fg: var(--polvo-site-text);
+    --polvo-site-lightbox-bg: rgb(12 12 10 / 0.94);
+    --polvo-site-lightbox-fg: #ffffff;
+
+    /* type */
+    --polvo-site-font-heading: var(--polvo-font-sans);
+    --polvo-site-font-body: var(--polvo-font-sans);
+    --polvo-site-heading-weight: 700;
+    --polvo-site-heading-tracking: var(--polvo-tracking-tight);
+    --polvo-site-text-size: 1.0625rem;
+    --polvo-site-h1-size: clamp(2.25rem, 6vw, 3.75rem);
+    --polvo-site-h2-size: clamp(1.625rem, 3.5vw, 2.25rem);
+    --polvo-site-h3-size: 1.25rem;
+    --polvo-site-leading: 1.6;
+
+    /* shape + rhythm */
+    --polvo-site-radius: var(--polvo-radius-md);
+    --polvo-site-radius-lg: var(--polvo-radius-lg);
+    --polvo-site-radius-button: var(--polvo-radius-full);
+    --polvo-site-shadow: var(--polvo-shadow-sm);
+    --polvo-site-container: 70rem;
+    --polvo-site-narrow: var(--polvo-reading-max);
+    --polvo-site-gutter: var(--polvo-page-gutter);
+    --polvo-site-section-y: clamp(3rem, 8vw, 6rem);
+    --polvo-site-gap: clamp(1rem, 3vw, 2rem);
+    --polvo-site-duration: var(--polvo-duration-base);
+  }
+}

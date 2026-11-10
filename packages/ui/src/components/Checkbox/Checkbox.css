@@ -1,0 +1,134 @@
+@layer polvo.components {
+  .polvo-checkbox {
+    display: flex;
+    flex-direction: column;
+    gap: var(--polvo-space-1);
+    font-size: var(--polvo-text-sm);
+  }
+  .polvo-checkbox__row {
+    display: flex;
+    align-items: center;
+    gap: var(--polvo-space-2);
+  }
+  .polvo-checkbox__control {
+    position: relative;
+    display: inline-flex;
+    flex: none;
+    width: 20px;
+    height: 20px;
+  }
+  /* Native input stays in the tab order + keeps its semantics, but is invisible
+     and stretched over the custom box so the whole target is clickable. */
+  .polvo-checkbox__input {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    opacity: 0;
+    cursor: pointer;
+  }
+  .polvo-checkbox__box {
+    position: absolute;
+    inset: 0;
+    background-color: var(--polvo-surface);
+    border: 1.5px solid var(--polvo-border-strong);
+    border-radius: var(--polvo-radius-sm);
+    pointer-events: none;
+    transition:
+      background-color var(--polvo-duration-fast) var(--polvo-ease-standard),
+      border-color var(--polvo-duration-fast) var(--polvo-ease-standard);
+  }
+  .polvo-checkbox__box::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    opacity: 0;
+    transition:
+      opacity var(--polvo-duration-fast) var(--polvo-ease-out),
+      transform var(--polvo-duration-fast) var(--polvo-ease-out);
+  }
+  .polvo-checkbox__label {
+    color: var(--polvo-text);
+    cursor: pointer;
+  }
+
+  /* Interaction = translucent overlay on top of the fill, so hover/active
+     compose with the checked fill instead of clobbering it. */
+  .polvo-checkbox__input:hover:not(:disabled) + .polvo-checkbox__box {
+    background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
+  }
+  .polvo-checkbox__input:active:not(:disabled) + .polvo-checkbox__box {
+    background-image: linear-gradient(var(--polvo-active-overlay), var(--polvo-active-overlay));
+  }
+  /* selected = background-color; indeterminate overrides the checked glyph */
+  .polvo-checkbox__input:checked + .polvo-checkbox__box,
+  .polvo-checkbox__input:indeterminate + .polvo-checkbox__box {
+    background-color: var(--polvo-accent);
+    border-color: var(--polvo-accent);
+  }
+  .polvo-checkbox__input:checked + .polvo-checkbox__box::after {
+    width: 5px;
+    height: 10px;
+    margin-top: -1px;
+    border: solid var(--polvo-accent-contrast);
+    border-width: 0 2px 2px 0;
+    transform: translate(-50%, -50%) rotate(45deg) scale(1);
+    opacity: 1;
+  }
+  /* check-in: the glyph grows from 60% when it appears */
+  .polvo-checkbox__input:not(:checked) + .polvo-checkbox__box::after {
+    transform: translate(-50%, -50%) rotate(45deg) scale(0.6);
+  }
+  .polvo-checkbox__input:indeterminate + .polvo-checkbox__box::after {
+    width: 10px;
+    height: 2px;
+    border: 0;
+    background-color: var(--polvo-accent-contrast);
+    transform: translate(-50%, -50%);
+    opacity: 1;
+  }
+  .polvo-checkbox__input:focus-visible + .polvo-checkbox__box {
+    outline: 2px solid var(--polvo-focus-ring);
+    outline-offset: 2px;
+  }
+
+  .polvo-checkbox--invalid .polvo-checkbox__box {
+    border-color: var(--polvo-danger);
+  }
+  .polvo-checkbox--invalid .polvo-checkbox__input:checked + .polvo-checkbox__box,
+  .polvo-checkbox--invalid .polvo-checkbox__input:indeterminate + .polvo-checkbox__box {
+    background-color: var(--polvo-danger);
+    border-color: var(--polvo-danger);
+  }
+  .polvo-checkbox--invalid .polvo-checkbox__input:focus-visible + .polvo-checkbox__box {
+    outline-color: var(--polvo-danger);
+  }
+
+  .polvo-checkbox--circle .polvo-checkbox__box {
+    border-radius: var(--polvo-radius-full);
+  }
+  .polvo-checkbox--circle .polvo-checkbox__input:checked + .polvo-checkbox__box {
+    background-color: var(--polvo-success);
+    border-color: var(--polvo-success);
+  }
+
+  .polvo-checkbox--disabled {
+    opacity: 0.45;
+  }
+
+  /* touch: the invisible native input grows to a 44px hit target around the 20px box */
+  @media (max-width: 767px) {
+    .polvo-checkbox__input {
+      inset: -12px;
+      width: auto;
+      height: auto;
+    }
+  }
+  .polvo-checkbox--disabled .polvo-checkbox__input,
+  .polvo-checkbox--disabled .polvo-checkbox__label {
+    cursor: not-allowed;
+  }
+}

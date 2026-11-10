@@ -1,0 +1,43 @@
+@layer polvo.components {
+  /* Portaled to <body>, positioned by JS (flip + shift inside the viewport). */
+  .polvo-popover {
+    position: fixed;
+    z-index: var(--polvo-z-dropdown);
+    box-sizing: border-box;
+    min-width: 12rem;
+    max-width: calc(100vw - 2 * var(--polvo-space-2));
+    max-height: var(--polvo-available-height, 80vh);
+    overflow: auto;
+    padding: 6px;
+    font-family: var(--polvo-font-sans);
+    font-size: var(--polvo-text-sm);
+    color: var(--polvo-text);
+    background: var(--polvo-raised);
+    border: 1px solid var(--polvo-border);
+    border-radius: var(--polvo-radius-lg);
+    box-shadow: var(--polvo-shadow-md);
+    scrollbar-width: thin;
+    scrollbar-color: var(--polvo-border-strong) transparent;
+    animation: polvo-popover-in var(--polvo-duration-base) var(--polvo-ease-out);
+  }
+  .polvo-popover:focus-visible {
+    outline: 2px solid var(--polvo-focus-ring);
+    outline-offset: 2px;
+  }
+  .polvo-popover[data-placement^="top"] {
+    animation-name: polvo-popover-in-up;
+  }
+
+  @keyframes polvo-popover-in {
+    from {
+      opacity: 0;
+      transform: translateY(calc(var(--polvo-enter-distance) * -0.5));
+    }
+  }
+  @keyframes polvo-popover-in-up {
+    from {
+      opacity: 0;
+      transform: translateY(calc(var(--polvo-enter-distance) * 0.5));
+    }
+  }
+}

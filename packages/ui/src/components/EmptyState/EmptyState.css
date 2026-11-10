@@ -1,0 +1,46 @@
+@layer polvo.components {
+  .polvo-empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--polvo-space-2);
+    padding: var(--polvo-space-7) var(--polvo-space-4);
+    text-align: center;
+  }
+  .polvo-empty__icon {
+    display: inline-flex;
+    margin-bottom: var(--polvo-space-1);
+    color: var(--polvo-text-subtle);
+  }
+  .polvo-empty__icon > svg {
+    width: 40px;
+    height: 40px;
+    stroke-width: 1.5;
+  }
+  .polvo-empty__title {
+    margin: 0;
+    font-size: var(--polvo-text-md);
+    font-weight: var(--polvo-weight-semibold);
+    color: var(--polvo-text);
+  }
+  .polvo-empty__description {
+    max-width: 36ch;
+    margin: 0;
+    font-size: var(--polvo-text-sm);
+    color: var(--polvo-text-muted);
+  }
+  .polvo-empty__actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: var(--polvo-space-2);
+    margin-top: var(--polvo-space-3);
+  }
+  .polvo-empty__suggestion {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: var(--polvo-space-2);
+    margin-top: var(--polvo-space-2);
+  }
+}

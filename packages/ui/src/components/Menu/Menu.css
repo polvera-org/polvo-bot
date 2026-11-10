@@ -1,0 +1,73 @@
+@layer polvo.components {
+  .polvo-menu {
+    min-width: 11rem;
+  }
+  .polvo-menu__items {
+    display: flex;
+    flex-direction: column;
+  }
+  .polvo-menu__item {
+    display: flex;
+    align-items: center;
+    gap: var(--polvo-space-2);
+    width: 100%;
+    min-height: 36px;
+    padding: 0 var(--polvo-space-3) 0 var(--polvo-space-2);
+    font: inherit;
+    font-size: var(--polvo-text-sm);
+    text-align: left;
+    color: var(--polvo-text);
+    background: transparent;
+    border: none;
+    border-radius: var(--polvo-radius-sm);
+    cursor: pointer;
+  }
+  .polvo-menu__item:hover:not(:disabled),
+  .polvo-menu__item:focus-visible {
+    background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
+    outline: none;
+  }
+  .polvo-menu__item:active:not(:disabled) {
+    background-image: linear-gradient(var(--polvo-active-overlay), var(--polvo-active-overlay));
+  }
+  .polvo-menu__item:focus-visible {
+    box-shadow: inset 0 0 0 2px var(--polvo-focus-ring);
+  }
+  .polvo-menu__item:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  .polvo-menu__item--danger {
+    color: var(--polvo-danger);
+  }
+  .polvo-menu__icon {
+    display: inline-flex;
+    flex: none;
+    width: 16px;
+    color: var(--polvo-text-muted);
+  }
+  .polvo-menu__item--danger .polvo-menu__icon {
+    color: inherit;
+  }
+  .polvo-menu__icon > svg {
+    width: 16px;
+    height: 16px;
+  }
+  .polvo-menu__label {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .polvo-menu__separator {
+    height: 1px;
+    margin: var(--polvo-space-1) calc(var(--polvo-space-1) * -1);
+    background: var(--polvo-border);
+  }
+
+  @media (max-width: 767px) {
+    .polvo-menu__item {
+      min-height: 44px;
+    }
+  }
+}

@@ -1,0 +1,40 @@
+@layer polvo.components {
+  .polvo-site-prices {
+    display: grid;
+    gap: var(--polvo-space-7);
+  }
+  .polvo-site-prices__group {
+    display: grid;
+    gap: var(--polvo-space-2);
+    max-width: var(--polvo-site-narrow);
+  }
+  .polvo-site-prices__title {
+    padding-bottom: var(--polvo-space-2);
+    border-bottom: 2px solid var(--polvo-site-primary);
+  }
+  .polvo-site-prices__item {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--polvo-space-4);
+    padding-block: var(--polvo-space-3);
+    border-bottom: 1px solid var(--polvo-site-border);
+  }
+  .polvo-site-prices__info {
+    display: grid;
+    gap: var(--polvo-space-1);
+    min-width: 0;
+  }
+  .polvo-site-prices__name {
+    font-weight: var(--polvo-weight-bold);
+  }
+  .polvo-site-prices__desc {
+    font-size: var(--polvo-text-sm);
+    color: var(--polvo-site-text-muted);
+  }
+  .polvo-site-prices__price {
+    flex: none;
+    font-weight: var(--polvo-weight-bold);
+    text-align: end;
+  }
+}

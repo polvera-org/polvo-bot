@@ -1,0 +1,44 @@
+@layer polvo.components {
+  .polvo-page-header {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--polvo-space-3);
+    margin-bottom: var(--polvo-space-5);
+  }
+  .polvo-page-header__leading {
+    display: flex;
+    flex: none;
+    margin-top: 2px;
+  }
+  .polvo-page-header__text {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .polvo-page-header__title {
+    margin: 0;
+    font-size: var(--polvo-text-xl);
+    font-weight: var(--polvo-weight-bold);
+    line-height: var(--polvo-leading-tight);
+    letter-spacing: var(--polvo-tracking-tight);
+    color: var(--polvo-text);
+    overflow-wrap: anywhere;
+  }
+  .polvo-page-header__description {
+    margin: var(--polvo-space-1) 0 0;
+    font-size: var(--polvo-text-sm);
+    color: var(--polvo-text-muted);
+  }
+  .polvo-page-header__actions {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: var(--polvo-space-2);
+  }
+
+  @media (max-width: 767px) {
+    .polvo-page-header {
+      flex-wrap: wrap;
+      margin-bottom: var(--polvo-space-4);
+    }
+  }
+}

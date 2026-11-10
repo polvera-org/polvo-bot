@@ -1,0 +1,230 @@
+@layer polvo.components {
+  .polvo-panel-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--polvo-space-5);
+    align-items: start;
+  }
+  /* A size container, so content can adapt to the column it gets, not the viewport
+     (`@container polvo-panel-main (…)`): the list column is much narrower with the panel open. */
+  .polvo-panel-layout__main {
+    min-width: 0;
+    container: polvo-panel-main / inline-size;
+  }
+
+  /* wide (≥ 1200): the panel pushes; it's a sticky column next to the list. Below 1360 it is
+     the compact width, so the list column keeps room for its titles. */
+  .polvo-panel-layout {
+    --_panel-w: var(--polvo-panel-w);
+  }
+  @media (max-width: 1359px) {
+    .polvo-panel-layout {
+      --_panel-w: min(var(--polvo-panel-w), var(--polvo-panel-w-compact));
+    }
+  }
+  .polvo-side-panel {
+    position: sticky;
+    top: var(--polvo-space-4);
+    z-index: var(--polvo-z-sticky);
+    display: flex;
+    flex-direction: column;
+    width: var(--_panel-w, var(--polvo-panel-w));
+    max-height: calc(100dvh - 2 * var(--polvo-space-4));
+    font-size: var(--polvo-text-sm);
+    color: var(--polvo-text);
+    background: var(--polvo-surface);
+    border: 1px solid var(--polvo-border);
+    border-radius: var(--polvo-radius-xl);
+    animation: polvo-panel-in var(--polvo-duration-slow) var(--polvo-ease-emphasized);
+  }
+  @media (min-width: 1200px) {
+    .polvo-panel-layout[data-panel-open] {
+      grid-template-columns: minmax(0, 1fr) var(--_panel-w);
+    }
+  }
+
+  .polvo-side-panel__header {
+    display: flex;
+    align-items: center;
+    gap: var(--polvo-space-2);
+    padding: var(--polvo-space-4) var(--polvo-space-4) 0 var(--polvo-space-5);
+  }
+  .polvo-side-panel__icon {
+    display: inline-flex;
+    flex: none;
+    color: var(--polvo-text-muted);
+  }
+  .polvo-side-panel__icon > svg {
+    width: 18px;
+    height: 18px;
+  }
+  .polvo-side-panel__title {
+    flex: 1 1 auto;
+    min-width: 0;
+    margin: 0;
+    font-size: var(--polvo-text-lg);
+    font-weight: var(--polvo-weight-bold);
+    line-height: var(--polvo-leading-tight);
+    overflow-wrap: anywhere;
+  }
+  /* an inline-editable title (ghost Input) reads as the heading: same type, text aligned with the subtitle */
+  .polvo-side-panel__title .polvo-input {
+    height: auto;
+    min-height: var(--polvo-control-h-md);
+    font: inherit;
+  }
+  .polvo-side-panel__title .polvo-field:has(.polvo-input--ghost) {
+    margin-left: calc(-1 * (var(--polvo-space-3) + 1px));
+  }
+  /* focused programmatically on open (tabIndex -1) as a reading anchor; not a control */
+  .polvo-side-panel__title:focus {
+    outline: none;
+  }
+  .polvo-side-panel__actions {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: var(--polvo-space-1);
+  }
+
+  .polvo-side-panel__close,
+  .polvo-side-panel__back {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    gap: var(--polvo-space-1);
+    height: var(--polvo-control-h-sm);
+    padding: 0;
+    font: inherit;
+    font-size: var(--polvo-text-sm);
+    font-weight: var(--polvo-weight-medium);
+    color: var(--polvo-text-muted);
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: var(--polvo-radius-md);
+    cursor: pointer;
+  }
+  .polvo-side-panel__close {
+    width: var(--polvo-control-h-sm);
+  }
+  .polvo-side-panel__close > svg,
+  .polvo-side-panel__back > svg {
+    width: 18px;
+    height: 18px;
+  }
+  .polvo-side-panel__close:hover,
+  .polvo-side-panel__back:hover {
+    color: var(--polvo-text);
+    background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
+  }
+  .polvo-side-panel__close:active,
+  .polvo-side-panel__back:active {
+    background-image: linear-gradient(var(--polvo-active-overlay), var(--polvo-active-overlay));
+  }
+  .polvo-side-panel__close:focus-visible,
+  .polvo-side-panel__back:focus-visible {
+    outline: 2px solid var(--polvo-focus-ring);
+    outline-offset: 1px;
+  }
+  /* back button is the mobile affordance only */
+  .polvo-side-panel__back {
+    display: none;
+  }
+
+  .polvo-side-panel__subtitle {
+    margin: var(--polvo-space-1) 0 0;
+    padding: 0 var(--polvo-space-5);
+    color: var(--polvo-text-muted);
+  }
+  .polvo-side-panel__body {
+    flex: 1 1 auto;
+    min-height: 0;
+    padding: var(--polvo-space-4) var(--polvo-space-5) var(--polvo-space-5);
+  }
+  .polvo-side-panel__footer {
+    padding: var(--polvo-space-3) var(--polvo-space-5) var(--polvo-space-4);
+    border-top: 1px solid var(--polvo-border);
+  }
+
+  /* medium (768–1199): overlays from the right, shadow instead of a scrim */
+  @media (max-width: 1199px) {
+    .polvo-side-panel {
+      position: fixed;
+      top: var(--polvo-space-3);
+      right: var(--polvo-space-3);
+      bottom: var(--polvo-space-3);
+      z-index: var(--polvo-z-overlay);
+      width: min(var(--polvo-panel-w), calc(100vw - 2 * var(--polvo-space-3)));
+      max-height: none;
+      background: var(--polvo-raised);
+      box-shadow: var(--polvo-shadow-lg);
+    }
+  }
+
+  /* mobile (< 768): full-screen sheet with a back button and the title in its top bar */
+  @media (max-width: 767px) {
+    .polvo-side-panel {
+      inset: 0;
+      width: auto;
+      border: none;
+      border-radius: 0;
+      background: var(--polvo-surface);
+      box-shadow: none;
+      padding-bottom: env(safe-area-inset-bottom);
+      animation-name: polvo-sheet-in;
+    }
+    .polvo-side-panel__header {
+      flex-wrap: wrap;
+      padding: var(--polvo-space-2) var(--polvo-space-3) 0;
+    }
+    .polvo-side-panel__back {
+      display: inline-flex;
+      height: var(--polvo-control-h-md);
+      padding: 0 var(--polvo-space-2) 0 var(--polvo-space-1);
+      margin-right: auto;
+    }
+    .polvo-side-panel__close {
+      display: none;
+    }
+    .polvo-side-panel__actions {
+      order: 2;
+    }
+    /* line break between the back/actions bar and the icon + title row */
+    .polvo-side-panel__header::after {
+      content: "";
+      order: 3;
+      flex-basis: 100%;
+    }
+    .polvo-side-panel__icon,
+    .polvo-side-panel__title {
+      order: 4;
+    }
+    .polvo-side-panel__title {
+      flex-basis: calc(100% - 32px);
+      padding: var(--polvo-space-2) var(--polvo-space-1) 0;
+    }
+    .polvo-side-panel__icon {
+      padding-top: var(--polvo-space-2);
+    }
+    .polvo-side-panel__subtitle,
+    .polvo-side-panel__body,
+    .polvo-side-panel__footer {
+      padding-left: var(--polvo-space-4);
+      padding-right: var(--polvo-space-4);
+    }
+  }
+
+  @keyframes polvo-panel-in {
+    from {
+      opacity: 0;
+      transform: translateX(calc(var(--polvo-enter-distance) * 2));
+    }
+  }
+  @keyframes polvo-sheet-in {
+    from {
+      transform: translateY(calc(var(--polvo-enter-distance) * 3));
+      opacity: 0;
+    }
+  }
+}

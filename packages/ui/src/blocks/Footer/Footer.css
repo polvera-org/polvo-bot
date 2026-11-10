@@ -1,0 +1,37 @@
+@layer polvo.components {
+  .polvo-site-footer {
+    padding-block: var(--polvo-space-7) var(--polvo-space-6);
+    font-size: var(--polvo-text-sm);
+    color: var(--polvo-site-footer-fg);
+    background: var(--polvo-site-footer-bg);
+    border-top: 1px solid var(--polvo-site-border);
+  }
+  .polvo-site-footer a {
+    color: inherit;
+  }
+  .polvo-site-footer__cols {
+    display: grid;
+    gap: var(--polvo-space-6);
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  }
+  .polvo-site-footer__name {
+    font-family: var(--polvo-site-font-heading);
+    font-size: var(--polvo-text-lg);
+    font-weight: var(--polvo-site-heading-weight);
+  }
+  .polvo-site-footer__tagline {
+    margin-top: var(--polvo-space-1);
+    color: var(--polvo-site-text-muted);
+  }
+  .polvo-site-footer__list {
+    display: grid;
+    align-content: start;
+    gap: var(--polvo-space-2);
+  }
+  .polvo-site-footer__legal {
+    margin-top: var(--polvo-space-6);
+    padding-top: var(--polvo-space-4);
+    color: var(--polvo-site-text-muted);
+    border-top: 1px solid var(--polvo-site-border);
+  }
+}

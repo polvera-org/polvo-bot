@@ -1,0 +1,16 @@
+@layer polvo.components {
+  .polvo-site-image {
+    margin: 0;
+  }
+  .polvo-site-image img {
+    width: 100%;
+    height: auto;
+    border-radius: var(--polvo-site-radius-lg);
+    background: var(--polvo-site-surface-alt);
+  }
+  .polvo-site-image__caption {
+    margin-top: var(--polvo-space-2);
+    font-size: var(--polvo-text-sm);
+    color: var(--polvo-site-text-muted);
+  }
+}

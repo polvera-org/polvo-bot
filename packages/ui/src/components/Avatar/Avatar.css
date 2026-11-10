@@ -1,0 +1,63 @@
+@layer polvo.components {
+  .polvo-avatar {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    overflow: hidden;
+    font-weight: var(--polvo-weight-medium);
+    line-height: 1;
+    color: var(--polvo-text-muted);
+    background-color: var(--polvo-surface-2);
+    border-radius: var(--polvo-radius-full);
+    user-select: none;
+  }
+
+  .polvo-avatar--xs {
+    width: 20px;
+    height: 20px;
+    font-size: 0.625rem;
+  }
+  .polvo-avatar--sm {
+    width: 24px;
+    height: 24px;
+    font-size: var(--polvo-text-xs);
+  }
+  .polvo-avatar--md {
+    width: 32px;
+    height: 32px;
+    font-size: var(--polvo-text-sm);
+  }
+  .polvo-avatar--lg {
+    width: 40px;
+    height: 40px;
+    font-size: var(--polvo-text-md);
+  }
+
+  .polvo-avatar--agent {
+    color: var(--polvo-accent);
+    background-color: var(--polvo-accent-subtle);
+  }
+  .polvo-avatar__glyph {
+    display: inline-flex;
+  }
+  .polvo-avatar__glyph > svg {
+    width: 55%;
+    height: 55%;
+    margin: auto;
+  }
+  .polvo-avatar__glyph {
+    width: 100%;
+    height: 100%;
+  }
+
+  .polvo-avatar__image {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .polvo-avatar__initials {
+    text-transform: uppercase;
+  }
+}

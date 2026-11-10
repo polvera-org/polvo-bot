@@ -1,0 +1,45 @@
+# deps
+node_modules/
+.pnpm-store/
+
+# build output
+dist/
+build/
+.turbo/
+*.tsbuildinfo
+
+# env & secrets: never commit
+.env
+.env.*
+!.env.example
+
+# logs
+*.log
+npm-debug.log*
+
+# test / e2e (playwright artifacts)
+coverage/
+playwright-report/
+test-results/
+.playwright/
+e2e/.auth/
+
+# os / editor
+.DS_Store
+*.swp
+.idea/
+.vscode/
+
+# agent worktrees
+.claude/worktrees/
+
+# web live-check screenshots
+apps/web/test/screenshots/
+
+# Vite dep pre-bundle cache
+.vite/
+
+# local site pipeline (make sites-dev): deploy store, dev sandboxd secret
+.data/
+infra/dev/sandboxd.env
+e2e/screenshots/

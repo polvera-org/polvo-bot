@@ -1,0 +1,163 @@
+@layer polvo.components {
+  .polvo-dialog {
+    position: fixed;
+    inset: 0;
+    z-index: var(--polvo-z-modal);
+    display: grid;
+    place-items: center;
+    padding: var(--polvo-space-4);
+  }
+
+  .polvo-dialog__overlay {
+    position: absolute;
+    inset: 0;
+    background: var(--polvo-overlay-scrim);
+    animation: polvo-dialog-fade var(--polvo-duration-base) var(--polvo-ease-out);
+  }
+
+  .polvo-dialog__panel {
+    --_pad: var(--polvo-space-5);
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    max-height: 85vh;
+    font-family: var(--polvo-font-sans);
+    color: var(--polvo-text);
+    background: var(--polvo-raised);
+    border: 1px solid var(--polvo-border);
+    border-radius: var(--polvo-radius-xl);
+    box-shadow: var(--polvo-shadow-lg);
+    animation: polvo-dialog-in var(--polvo-duration-base) var(--polvo-ease-emphasized);
+  }
+  .polvo-dialog__panel:focus-visible {
+    outline: 2px solid var(--polvo-focus-ring);
+    outline-offset: 2px;
+  }
+  .polvo-dialog__panel--sm {
+    max-width: 26rem;
+  }
+  .polvo-dialog__panel--md {
+    max-width: 32rem;
+  }
+  .polvo-dialog__panel--lg {
+    max-width: 48rem;
+  }
+
+  .polvo-dialog__header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--polvo-space-3);
+    padding: var(--_pad) var(--_pad) var(--polvo-space-2);
+  }
+  .polvo-dialog__title {
+    margin: 0;
+    font-size: var(--polvo-text-lg);
+    font-weight: var(--polvo-weight-bold);
+    line-height: var(--polvo-leading-tight);
+  }
+  .polvo-dialog__close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    width: var(--polvo-control-h-sm);
+    height: var(--polvo-control-h-sm);
+    margin: calc(var(--polvo-space-1) * -1) calc(var(--polvo-space-2) * -1) 0 0;
+    padding: 0;
+    color: var(--polvo-text-muted);
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: var(--polvo-radius-md);
+    cursor: pointer;
+  }
+  /* touch: invisible 44px hit area around the 32px button */
+  @media (max-width: 767px) {
+    .polvo-dialog__close {
+      position: relative;
+    }
+    .polvo-dialog__close::after {
+      content: "";
+      position: absolute;
+      inset: min(0px, calc((100% - 44px) / 2));
+    }
+  }
+  .polvo-dialog__close > svg {
+    width: 18px;
+    height: 18px;
+  }
+  .polvo-dialog__close:hover {
+    background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
+    color: var(--polvo-text);
+  }
+  .polvo-dialog__close:active {
+    background-image: linear-gradient(var(--polvo-active-overlay), var(--polvo-active-overlay));
+  }
+  .polvo-dialog__close:focus-visible {
+    outline: 2px solid var(--polvo-focus-ring);
+    outline-offset: 1px;
+  }
+
+  .polvo-dialog__description {
+    margin: 0;
+    padding: 0 var(--_pad) var(--polvo-space-2);
+    color: var(--polvo-text-muted);
+    font-size: var(--polvo-text-sm);
+  }
+  .polvo-dialog__body {
+    padding: var(--polvo-space-2) var(--_pad) var(--_pad);
+    font-size: var(--polvo-text-sm);
+  }
+  .polvo-dialog__body:empty {
+    display: none;
+  }
+  /* no divider: actions sit on the dialog surface, right-aligned, primary last */
+  .polvo-dialog__footer {
+    display: flex;
+    justify-content: flex-end;
+    gap: var(--polvo-space-2);
+    padding: var(--polvo-space-2) var(--_pad) var(--_pad);
+  }
+
+  /* mobile: bottom sheet, full-width stacked actions with the primary (last) on top */
+  @media (max-width: 767px) {
+    .polvo-dialog {
+      place-items: end stretch;
+      padding: 0;
+    }
+    .polvo-dialog__panel {
+      --_pad: var(--polvo-space-4);
+      max-width: none;
+      max-height: 92dvh;
+      padding-bottom: env(safe-area-inset-bottom);
+      border-bottom: none;
+      border-radius: var(--polvo-radius-xl) var(--polvo-radius-xl) 0 0;
+      animation-name: polvo-dialog-sheet-in;
+      animation-duration: var(--polvo-duration-slow);
+    }
+    .polvo-dialog__footer {
+      flex-direction: column-reverse;
+    }
+    .polvo-dialog__footer > * {
+      width: 100%;
+    }
+  }
+
+  @keyframes polvo-dialog-fade {
+    from {
+      opacity: 0;
+    }
+  }
+  @keyframes polvo-dialog-in {
+    from {
+      opacity: 0;
+      transform: translateY(var(--polvo-enter-distance)) scale(0.98);
+    }
+  }
+  @keyframes polvo-dialog-sheet-in {
+    from {
+      transform: translateY(100%);
+    }
+  }
+}

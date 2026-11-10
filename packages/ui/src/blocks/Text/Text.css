@@ -1,0 +1,18 @@
+@layer polvo.components {
+  .polvo-site-text--narrow {
+    max-width: var(--polvo-site-narrow);
+  }
+  .polvo-site-text[data-align="center"] {
+    margin-inline: auto;
+    text-align: center;
+  }
+  /* Markdown inherits the site's type scale instead of the app's */
+  .polvo-site-text .polvo-md {
+    gap: var(--polvo-space-4);
+    font-size: inherit;
+    line-height: inherit;
+  }
+  .polvo-site-text .polvo-md :is(h1, h2, h3, h4) {
+    font-family: var(--polvo-site-font-heading);
+  }
+}

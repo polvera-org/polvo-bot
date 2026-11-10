@@ -1,0 +1,92 @@
+@layer polvo.components {
+  .polvo-segmented {
+    --_h: var(--polvo-control-h-sm);
+    display: inline-flex;
+    align-items: stretch;
+    gap: 2px;
+    height: var(--_h);
+    padding: 3px;
+    background: var(--polvo-surface-2);
+    border-radius: var(--polvo-radius-full);
+  }
+  .polvo-segmented--md {
+    --_h: var(--polvo-control-h-sm);
+  }
+  .polvo-segmented--sm {
+    --_h: 28px;
+  }
+
+  .polvo-segmented__option {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 0 var(--polvo-space-3);
+    font: inherit;
+    font-size: var(--polvo-text-sm);
+    font-weight: var(--polvo-weight-medium);
+    line-height: 1;
+    white-space: nowrap;
+    color: var(--polvo-text-muted);
+    background-color: transparent;
+    border: none;
+    border-radius: var(--polvo-radius-full);
+    cursor: pointer;
+    transition:
+      color var(--polvo-duration-fast) var(--polvo-ease-standard),
+      background-color var(--polvo-duration-base) var(--polvo-ease-standard),
+      box-shadow var(--polvo-duration-base) var(--polvo-ease-standard);
+  }
+  /* Channels: hover = text color only; checked = raised thumb + shadow. No hover fill,
+     so a hovered option can never look like the checked one (raised is lighter than
+     the track in dark mode too). */
+  .polvo-segmented__option:hover:not(:disabled) {
+    color: var(--polvo-text);
+  }
+  .polvo-segmented__option[aria-checked="true"] {
+    color: var(--polvo-text);
+    background-color: var(--polvo-raised);
+    box-shadow: var(--polvo-shadow-sm);
+  }
+  .polvo-segmented__option:focus-visible {
+    outline: 2px solid var(--polvo-focus-ring);
+    outline-offset: 1px;
+  }
+  .polvo-segmented__option:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  .polvo-segmented__icon {
+    display: inline-flex;
+  }
+  .polvo-segmented__icon > svg {
+    width: 16px;
+    height: 16px;
+  }
+  .polvo-segmented__count {
+    color: var(--polvo-text-muted);
+    font-weight: var(--polvo-weight-regular);
+  }
+  .polvo-segmented--icon-only .polvo-segmented__option {
+    aspect-ratio: 1;
+    padding: 0;
+    width: calc(var(--_h) - 6px);
+  }
+
+  /* touch: the 44px track is all target (the option's hit area covers the track padding), and
+     the compact size reaches 44px through an invisible hit area. */
+  @media (max-width: 767px) {
+    .polvo-segmented--md {
+      --_h: var(--polvo-control-h-md);
+    }
+    .polvo-segmented__option {
+      position: relative;
+    }
+    .polvo-segmented__option::after {
+      content: "";
+      position: absolute;
+      inset: min(-3px, calc((100% - 44px) / 2)) 0;
+    }
+  }
+}

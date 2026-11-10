@@ -1,0 +1,31 @@
+@layer polvo.components {
+  .polvo-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--polvo-space-2);
+    min-height: var(--polvo-control-h-md);
+    margin-bottom: var(--polvo-space-3);
+  }
+  .polvo-toolbar__spacer {
+    flex: 1 1 0;
+  }
+  /* a search Input in the toolbar is 240px, full width on mobile */
+  .polvo-toolbar > .polvo-field {
+    flex: 0 1 240px;
+  }
+  .polvo-toolbar .polvo-input,
+  .polvo-toolbar .polvo-select__trigger {
+    height: var(--polvo-control-h-sm);
+  }
+
+  @media (max-width: 767px) {
+    .polvo-toolbar > .polvo-field {
+      flex-basis: 100%;
+    }
+    .polvo-toolbar .polvo-input,
+    .polvo-toolbar .polvo-select__trigger {
+      height: var(--polvo-control-h-md);
+    }
+  }
+}

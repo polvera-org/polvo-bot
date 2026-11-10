@@ -1,0 +1,11 @@
+/*
+ * Theme entry. Layer order is declared once, here, and decides precedence:
+ *   polvo.tokens < polvo.base < polvo.vendor < polvo.components < (any unlayered user CSS)
+ * polvo.vendor holds third-party CSS (e.g. Leaflet, loaded lazily) so components restyle it.
+ * Unlayered CSS beats every layered rule regardless of specificity, so user
+ * overrides never need !important.
+ */
+@layer polvo.tokens, polvo.base, polvo.vendor, polvo.components;
+
+@import "./tokens.css";
+@import "./base.css";

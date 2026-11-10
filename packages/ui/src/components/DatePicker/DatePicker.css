@@ -1,0 +1,254 @@
+@layer polvo.components {
+  /* Field look matches .polvo-input (Input.css). */
+  .polvo-datepicker__trigger {
+    display: flex;
+    align-items: center;
+    gap: var(--polvo-space-2);
+    width: 100%;
+    height: var(--polvo-control-h-md);
+    padding: 0 var(--polvo-space-3);
+    font: inherit;
+    font-size: var(--polvo-text-sm);
+    font-variant-numeric: var(--polvo-numeric);
+    text-align: left;
+    color: var(--polvo-text);
+    background: var(--polvo-surface);
+    border: 1px solid var(--polvo-border-strong);
+    border-radius: var(--polvo-radius-md);
+    outline: 2px solid transparent;
+    cursor: pointer;
+    transition:
+      border-color var(--polvo-duration-fast) var(--polvo-ease-standard),
+      box-shadow var(--polvo-duration-fast) var(--polvo-ease-standard),
+      background-color var(--polvo-duration-fast) var(--polvo-ease-standard);
+  }
+  .polvo-datepicker__trigger:hover:not(:disabled) {
+    border-color: var(--polvo-text-subtle);
+  }
+  /* focus and expanded share the ring; declared after hover so it wins */
+  .polvo-datepicker__trigger:focus-visible,
+  .polvo-datepicker__trigger[aria-expanded="true"] {
+    border-color: var(--polvo-accent);
+    box-shadow: 0 0 0 3px var(--polvo-accent-subtle);
+  }
+  .polvo-datepicker__trigger:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  .polvo-datepicker__trigger--ghost {
+    background: transparent;
+    border-color: transparent;
+  }
+  .polvo-datepicker__trigger--ghost:hover:not(:disabled) {
+    border-color: transparent;
+    background-color: var(--polvo-hover-overlay);
+  }
+  .polvo-datepicker__trigger--ghost:focus-visible,
+  .polvo-datepicker__trigger--ghost[aria-expanded="true"] {
+    border-color: var(--polvo-accent);
+  }
+  .polvo-datepicker__trigger.polvo-datepicker__trigger--invalid,
+  .polvo-datepicker__trigger.polvo-datepicker__trigger--invalid:hover:not(:disabled),
+  .polvo-datepicker__trigger.polvo-datepicker__trigger--invalid:focus-visible {
+    border-color: var(--polvo-danger);
+  }
+
+  .polvo-datepicker__value,
+  .polvo-datepicker__placeholder {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  /* Real text that names an action ("Add date", "Select…"), unlike a native ::placeholder,
+     so it must meet AA contrast: muted, not subtle. */
+  .polvo-datepicker__placeholder {
+    color: var(--polvo-text-muted);
+  }
+  .polvo-datepicker__icon {
+    display: inline-flex;
+    flex: none;
+    color: var(--polvo-text-muted);
+  }
+  .polvo-datepicker__icon > svg {
+    width: 16px;
+    height: 16px;
+  }
+
+  .polvo-datepicker__popover {
+    padding: var(--polvo-space-2);
+  }
+  .polvo-datepicker__quick {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--polvo-space-1);
+    padding-bottom: var(--polvo-space-2);
+    margin-bottom: var(--polvo-space-2);
+    border-bottom: 1px solid var(--polvo-border);
+  }
+  .polvo-datepicker__quick-pick {
+    height: var(--polvo-control-h-sm);
+    padding: 0 var(--polvo-space-2);
+    font: inherit;
+    font-size: var(--polvo-text-sm);
+    color: var(--polvo-text);
+    background: var(--polvo-surface-2);
+    border: 1px solid transparent;
+    border-radius: var(--polvo-radius-full);
+    cursor: pointer;
+  }
+  .polvo-datepicker__quick-pick[aria-pressed="true"] {
+    color: var(--polvo-accent);
+    background-color: var(--polvo-accent-subtle);
+  }
+  .polvo-datepicker__quick-pick--clear {
+    margin-left: auto;
+    color: var(--polvo-text-muted);
+    background: transparent;
+  }
+  .polvo-datepicker__quick-pick:hover:not(:disabled) {
+    background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
+  }
+  .polvo-datepicker__quick-pick:active:not(:disabled) {
+    background-image: linear-gradient(var(--polvo-active-overlay), var(--polvo-active-overlay));
+  }
+  .polvo-datepicker__quick-pick:focus-visible {
+    outline: 2px solid var(--polvo-focus-ring);
+    outline-offset: 1px;
+  }
+  .polvo-datepicker__quick-pick:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  .polvo-datepicker__calendar {
+    width: 17rem;
+  }
+
+  .polvo-datepicker__header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--polvo-space-1);
+    margin-bottom: var(--polvo-space-2);
+  }
+  .polvo-datepicker__month {
+    font-size: var(--polvo-text-sm);
+    font-weight: var(--polvo-weight-medium);
+  }
+  .polvo-datepicker__nav {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    width: var(--polvo-control-h-sm);
+    height: var(--polvo-control-h-sm);
+    padding: 0;
+    font: inherit;
+    line-height: 1;
+    color: var(--polvo-text-muted);
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: var(--polvo-radius-sm);
+    cursor: pointer;
+  }
+  .polvo-datepicker__nav > svg {
+    width: 16px;
+    height: 16px;
+  }
+  .polvo-datepicker__nav:hover {
+    background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
+    color: var(--polvo-text);
+  }
+  .polvo-datepicker__nav:active {
+    background-image: linear-gradient(var(--polvo-active-overlay), var(--polvo-active-overlay));
+  }
+  .polvo-datepicker__nav:focus-visible {
+    outline: 2px solid var(--polvo-focus-ring);
+    outline-offset: 1px;
+  }
+
+  .polvo-datepicker__weekdays {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    margin-bottom: var(--polvo-space-1);
+  }
+  .polvo-datepicker__weekday {
+    text-align: center;
+    font-size: var(--polvo-text-xs);
+    color: var(--polvo-text-muted);
+  }
+
+  .polvo-datepicker__grid {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .polvo-datepicker__row {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    gap: 2px;
+  }
+  .polvo-datepicker__cell {
+    display: flex;
+  }
+
+  .polvo-datepicker__day {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    aspect-ratio: 1;
+    padding: 0;
+    font: inherit;
+    font-size: var(--polvo-text-sm);
+    font-variant-numeric: var(--polvo-numeric);
+    color: var(--polvo-text);
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: var(--polvo-radius-full);
+    cursor: pointer;
+  }
+  .polvo-datepicker__day:hover:not(:disabled) {
+    background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
+  }
+  .polvo-datepicker__day:active:not(:disabled) {
+    background-image: linear-gradient(var(--polvo-active-overlay), var(--polvo-active-overlay));
+  }
+  .polvo-datepicker__day:focus-visible {
+    outline: 2px solid var(--polvo-focus-ring);
+    outline-offset: -2px;
+  }
+  .polvo-datepicker__day[aria-current="date"] {
+    color: var(--polvo-accent);
+    font-weight: var(--polvo-weight-bold);
+  }
+  /* selected is a solid accent fill, independent from hover/active overlays */
+  .polvo-datepicker__cell[aria-selected="true"] .polvo-datepicker__day {
+    color: var(--polvo-accent-contrast);
+    background-color: var(--polvo-accent);
+    font-weight: var(--polvo-weight-medium);
+  }
+  .polvo-datepicker__day:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+
+  /* touch: day cells and quick picks reach 44px (7 × 44 + gaps fits a 390px phone); field text
+     matches Input (16px). */
+  @media (max-width: 767px) {
+    .polvo-datepicker__trigger {
+      font-size: var(--polvo-text-md);
+    }
+    .polvo-datepicker__calendar {
+      width: min(20rem, calc(100vw - 48px));
+    }
+    .polvo-datepicker__quick-pick,
+    .polvo-datepicker__nav {
+      height: var(--polvo-control-h-md);
+    }
+    .polvo-datepicker__nav {
+      width: var(--polvo-control-h-md);
+    }
+  }
+}

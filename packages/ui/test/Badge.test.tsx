@@ -1,0 +1,31 @@
+import { render, screen } from "@testing-library/react";
+import { createRef } from "react";
+import { describe, expect, it } from "vitest";
+
+import { Badge } from "../src/index.js";
+
+describe("Badge", () => {
+  it("renders children with the variant class", () => {
+    render(<Badge variant="success">Active</Badge>);
+    const el = screen.getByText("Active");
+    expect(el).toHaveClass("polvo-badge", "polvo-badge--success");
+  });
+
+  it("defaults to the neutral variant", () => {
+    render(<Badge>New</Badge>);
+    expect(screen.getByText("New")).toHaveClass("polvo-badge--neutral");
+  });
+
+  it("forwards ref, className and native props", () => {
+    const ref = createRef<HTMLSpanElement>();
+    render(
+      <Badge ref={ref} variant="danger" className="mine" data-x="1" title="failed">
+        Failed
+      </Badge>,
+    );
+    expect(ref.current).toBeInstanceOf(HTMLSpanElement);
+    expect(ref.current).toHaveClass("polvo-badge--danger", "mine");
+    expect(ref.current).toHaveAttribute("data-x", "1");
+    expect(ref.current).toHaveAttribute("title", "failed");
+  });
+});
