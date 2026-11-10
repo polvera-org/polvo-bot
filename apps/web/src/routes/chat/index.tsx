@@ -1,12 +1,15 @@
 import type { RouteObject } from "react-router";
 
-import { ChatHome } from "./ChatHome";
-import { ChatsPage } from "./ChatsPage";
-import { ChatView } from "./ChatView";
+import { Home } from "./Home";
+import { ThreadScreen } from "./ThreadScreen";
+import { WorkScreen } from "./WorkScreen";
 
-/** Chat: home composer, a session thread, and the list of every session. */
+/**
+ * Chat (owner: `proto-chat`). `/` is the chat list on a phone and the team on wider screens;
+ * a thread is the one conversation with an agent, or a routine's run log.
+ */
 export const chatRoutes: RouteObject[] = [
-  { index: true, element: <ChatHome /> },
-  { path: "chat/:sessionId", element: <ChatView /> },
-  { path: "chats", element: <ChatsPage /> },
+  { index: true, element: <Home /> },
+  { path: "chat/:threadId", element: <ThreadScreen /> },
+  { path: "chat/:threadId/work/:sessionId", element: <WorkScreen /> },
 ];

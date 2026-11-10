@@ -1,10 +1,11 @@
-import { Badge, ListGroup, ListRow, PageHeader } from "@polvo/ui";
+import { Badge, ListGroup, ListRow } from "@polvo/ui";
 import { FileText } from "lucide-react";
 import { useNavigate } from "react-router";
 
 import { usePages, type Page } from "../../api";
 import { QueryView } from "../../components/QueryView";
 import { relativeDay } from "../../lib/dates";
+import { PageScaffold } from "../../components/PageScaffold";
 
 export const PAGE_STATUS: Record<
   Page["status"],
@@ -20,11 +21,10 @@ export function PagesPage() {
   const pages = usePages();
   const navigate = useNavigate();
   return (
-    <section className="page page--reading">
-      <PageHeader
-        title="Pages"
-        description="Sites agents build in a workspace. You decide what goes live."
-      />
+    <PageScaffold
+      title="Pages"
+      description="Web pages your agents built. Nothing goes live until you publish it."
+    >
       <QueryView
         query={pages}
         label="pages"
@@ -54,6 +54,6 @@ export function PagesPage() {
           </ListGroup>
         )}
       </QueryView>
-    </section>
+    </PageScaffold>
   );
 }

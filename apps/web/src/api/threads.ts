@@ -47,20 +47,22 @@ export const markThreadRead = (id: string) => request<Thread>(`${t(id)}/read`, {
 /** How often the chat list asks again, so "working" and unread badges stay live without a socket. */
 export const THREADS_REFRESH_MS = 4000;
 
-/** Every thread of the space, newest activity first. Refreshes by itself. */
-export function useThreads() {
+/** Every thread of the space, newest activity first. */
+export const useThreads = () => useSpaceQuery(["threads"], listThreads);
+
+/**
+ * Keeps the thread list fresh while the app is open and visible. Mounted once, by the shell;
+ * every `useThreads()` on screen then updates together.
+ */
+export function useKeepThreadsFresh(): void {
   const spaceId = useActiveSpaceId();
-  const query = useSpaceQuery(["threads"], listThreads);
   const qc = useQueryClient();
-  // Poll only while something is listed and the tab is visible (react-query pauses in background).
-  const enabled = spaceId !== null && query.isSuccess;
   useInterval(
     useCallback(() => {
       void qc.invalidateQueries({ queryKey: spaceKey(spaceId, "threads"), exact: true });
     }, [qc, spaceId]),
-    enabled ? THREADS_REFRESH_MS : null,
+    spaceId !== null ? THREADS_REFRESH_MS : null,
   );
-  return query;
 }
 
 export const useThread = (id: string) =>

@@ -1,19 +1,20 @@
 import {
   Badge,
   Button,
+  IconButton,
   ListGroup,
   ListRow,
-  PageHeader,
   Property,
   PropertyList,
   useToast,
 } from "@polvo/ui";
-import { ArrowLeft, Play } from "lucide-react";
+import { Pencil, Play } from "lucide-react";
 import { useNavigate, useParams } from "react-router";
 
 import { useAutomation, useAutomationRuns, useRunAutomation } from "../../api";
 import { QueryView } from "../../components/QueryView";
 import { formatStamp } from "../../lib/dates";
+import { PageScaffold } from "../../components/PageScaffold";
 
 const RUN_VARIANT = {
   queued: "neutral",
@@ -32,8 +33,37 @@ export function AutomationDetail() {
   const toast = useToast();
   const navigate = useNavigate();
 
+  const name = automation.data?.name;
   return (
-    <section className="page page--reading">
+    <PageScaffold
+      title={name ?? "Automation"}
+      subtitle={automation.data?.description || undefined}
+      back="/automations"
+      actions={
+        <>
+          <IconButton
+            icon={<Pencil />}
+            aria-label="Edit"
+            onClick={() => void navigate(`/automations/${automationId}/edit`)}
+          />
+          <Button
+            variant="primary"
+            size="sm"
+            leadingIcon={<Play />}
+            loading={run.isPending}
+            disabled={!automation.data}
+            onClick={() =>
+              run.mutate(automationId, {
+                onSuccess: () => toast.toast({ title: "Run started", variant: "success" }),
+                onError: () => toast.toast({ title: "Couldn't start the run.", variant: "danger" }),
+              })
+            }
+          >
+            Run now
+          </Button>
+        </>
+      }
+    >
       <QueryView
         query={automation}
         label="this automation"
@@ -42,35 +72,6 @@ export function AutomationDetail() {
       >
         {(a) => (
           <>
-            <PageHeader
-              title={a.name}
-              description={a.description}
-              secondaryActions={
-                <Button
-                  variant="ghost"
-                  leadingIcon={<ArrowLeft />}
-                  onClick={() => void navigate("/automations")}
-                >
-                  All automations
-                </Button>
-              }
-              primaryAction={
-                <Button
-                  variant="primary"
-                  leadingIcon={<Play />}
-                  loading={run.isPending}
-                  onClick={() =>
-                    run.mutate(a.id, {
-                      onSuccess: () => toast.toast({ title: "Run started", variant: "success" }),
-                      onError: () =>
-                        toast.toast({ title: "Couldn't start the run.", variant: "danger" }),
-                    })
-                  }
-                >
-                  Run now
-                </Button>
-              }
-            />
             <PropertyList>
               <Property label="State">{a.enabled ? "On" : "Off"}</Property>
               <Property label="Installed by">{a.installedBy ?? "You"}</Property>
@@ -94,6 +95,7 @@ export function AutomationDetail() {
                   {list.map((r) => (
                     <ListRow
                       key={r.id}
+                      onClick={() => void navigate(`/automations/${automationId}/runs/${r.id}`)}
                       title={formatStamp(r.startedAt)}
                       subtitle={`Started by ${r.trigger}`}
                       signals={[
@@ -109,6 +111,6 @@ export function AutomationDetail() {
           </>
         )}
       </QueryView>
-    </section>
+    </PageScaffold>
   );
 }

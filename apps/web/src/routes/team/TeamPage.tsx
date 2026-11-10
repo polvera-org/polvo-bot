@@ -1,19 +1,11 @@
-import {
-  AgentAvatar,
-  Button,
-  IconButton,
-  ListGroup,
-  ListRow,
-  PageHeader,
-  Select,
-  useToast,
-} from "@polvo/ui";
+import { AgentAvatar, Button, IconButton, ListGroup, ListRow, Select, useToast } from "@polvo/ui";
 import { ArrowRight, Network, Trash2 } from "lucide-react";
 import { useState } from "react";
 
 import { ApiError, useAgents, useCreateEdge, useDeleteEdge, useEdges } from "../../api";
 import { QueryView } from "../../components/QueryView";
 import { agentSeed, useAgentLook } from "../../lib/agents";
+import { PageScaffold } from "../../components/PageScaffold";
 
 /**
  * Route `/team`: who may delegate to whom. Each edge lets one agent hand work to another through
@@ -51,8 +43,11 @@ export function TeamPage() {
   }
 
   return (
-    <section className="page page--reading">
-      <PageHeader title="Team" description="Who may delegate work to whom." />
+    <PageScaffold
+      title="Who can ask whom"
+      back="/settings"
+      description="An agent may hand part of its work to another agent, but only if you allow it here."
+    >
       <div className="inline-form">
         <Select
           label="From"
@@ -124,6 +119,6 @@ export function TeamPage() {
           });
         }}
       </QueryView>
-    </section>
+    </PageScaffold>
   );
 }

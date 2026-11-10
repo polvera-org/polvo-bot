@@ -19,7 +19,7 @@ import {
   ShieldQuestion,
 } from "lucide-react";
 import { useState } from "react";
-import { Link } from "react-router";
+import { Link, useParams } from "react-router";
 
 import {
   decideApproval,
@@ -186,6 +186,7 @@ export function ApprovalCard({
 /** Work handed to another agent; links to the session the delegate works in. */
 export function DelegationCard({ block }: { block: BlockOf<"delegation"> }) {
   const agent = useAgentLook()(block.toAgentId);
+  const { threadId = "" } = useParams();
   return (
     <div className="chat-card chat-card--handoff" data-testid="delegation-card">
       <div className="chat-card__row">
@@ -205,8 +206,8 @@ export function DelegationCard({ block }: { block: BlockOf<"delegation"> }) {
       <p className="chat-card__desc chat-card__prompt">{block.prompt}</p>
       {block.result ? <p className="chat-card__desc">{block.result.summary}</p> : null}
       {block.childSessionId ? (
-        <Link className="link" to={`/chat/${block.childSessionId}`}>
-          Open {agent.name}'s session <ArrowRight size={14} aria-hidden />
+        <Link className="link" to={`/chat/${threadId}/work/${block.childSessionId}`}>
+          See {agent.name}'s work <ArrowRight size={14} aria-hidden />
         </Link>
       ) : null}
     </div>
@@ -229,7 +230,8 @@ export function DiffCard({
   actionable,
 }: {
   block: BlockOf<"diff">;
-  session: Session;
+  /** Null when the thread has no session to act on (history above a "new conversation" line). */
+  session: Session | null;
   actionable: boolean;
 }) {
   const toast = useToast();
@@ -237,9 +239,10 @@ export function DiffCard({
   const discard = useDiscardSession();
   const pr = useOpenPullRequest();
   const [confirmDiscard, setConfirmDiscard] = useState(false);
-  const open = actionable && session.changes === "uncommitted";
+  const open = session !== null && actionable && session.changes === "uncommitted";
   const busy = commit.isPending || discard.isPending || pr.isPending;
-  const title = session.title || "Agent changes";
+  const title = session?.title || "Agent changes";
+  const sessionId = session?.id ?? "";
 
   const fail = (what: string) => () =>
     toast.toast({ title: `Couldn't ${what}. Try again.`, variant: "danger" });
@@ -254,7 +257,7 @@ export function DiffCard({
         <span className="chat-card__meta">
           +{block.additions} −{block.deletions}
         </span>
-        {session.branch ? (
+        {session?.branch ? (
           <span className="chat-card__meta">
             <GitBranch size={12} aria-hidden /> {session.branch}
           </span>
@@ -279,7 +282,7 @@ export function DiffCard({
             disabled={busy}
             onClick={() =>
               commit.mutate(
-                { id: session.id, message: title },
+                { id: sessionId, message: title },
                 {
                   onSuccess: (r) =>
                     toast.toast({
@@ -299,7 +302,7 @@ export function DiffCard({
             loading={pr.isPending}
             disabled={busy}
             onClick={() =>
-              pr.mutate({ id: session.id, title }, { onError: fail("open the pull request") })
+              pr.mutate({ id: sessionId, title }, { onError: fail("open the pull request") })
             }
           >
             Open PR
@@ -308,7 +311,7 @@ export function DiffCard({
             Discard
           </Button>
         </div>
-      ) : actionable && CHANGES_NOTE[session.changes] ? (
+      ) : session && actionable && CHANGES_NOTE[session.changes] ? (
         <span className="chat-card__row chat-card__outcome">
           {session.changes === "discarded" ? (
             <CircleAlert size={14} aria-hidden />
@@ -327,7 +330,7 @@ export function DiffCard({
         open={confirmDiscard}
         onClose={() => setConfirmDiscard(false)}
         onConfirm={() =>
-          discard.mutate(session.id, {
+          discard.mutate(sessionId, {
             onSuccess: () => setConfirmDiscard(false),
             onError: fail("discard the changes"),
           })

@@ -44,6 +44,18 @@ describe("mock route table", () => {
     const list = createMockServer({ storage: null, latency: [0, 0], pace: 0 }).routes.list();
     for (const want of [
       "GET /me",
+      "GET /setup",
+      "POST /setup",
+      "POST /auth/sign-in",
+      "POST /auth/sign-out",
+      "GET /threads",
+      "GET /threads/:id",
+      "GET /threads/:id/messages",
+      "POST /threads/:id/messages",
+      "POST /threads/:id/reset",
+      "POST /threads/:id/read",
+      "GET /budget",
+      "GET /about",
       "GET /spaces",
       "GET /sessions",
       "POST /sessions",

@@ -1,21 +1,12 @@
-import {
-  Badge,
-  Button,
-  ListGroup,
-  ListRow,
-  PageHeader,
-  Property,
-  PropertyList,
-  useToast,
-} from "@polvo/ui";
-import { ArrowLeft } from "lucide-react";
-import { useNavigate, useParams } from "react-router";
+import { Badge, Button, ListGroup, ListRow, Property, PropertyList, useToast } from "@polvo/ui";
+import { useParams } from "react-router";
 
 import { usePage, usePublishPage, useUnpublishPage } from "../../api";
 import { QueryView } from "../../components/QueryView";
 import { formatStamp } from "../../lib/dates";
 import { signals } from "../../lib/signals";
 import { PAGE_STATUS } from "./PagesPage";
+import { PageScaffold } from "../../components/PageScaffold";
 
 const DEPLOY_VARIANT = { building: "accent", ready: "neutral", failed: "danger" } as const;
 
@@ -26,11 +17,27 @@ export function PageDetail() {
   const publish = usePublishPage();
   const unpublish = useUnpublishPage();
   const toast = useToast();
-  const navigate = useNavigate();
   const fail = () => toast.toast({ title: "That didn't work. Try again.", variant: "danger" });
 
+  const live = page.data?.status === "live";
   return (
-    <section className="page page--reading">
+    <PageScaffold
+      title={page.data?.title ?? "Page"}
+      subtitle={page.data?.name}
+      back="/pages"
+      actions={
+        live ? (
+          <Button
+            variant="secondary"
+            size="sm"
+            loading={unpublish.isPending}
+            onClick={() => unpublish.mutate(pageName, { onError: fail })}
+          >
+            Unpublish
+          </Button>
+        ) : null
+      }
+    >
       <QueryView
         query={page}
         label="this page"
@@ -39,30 +46,6 @@ export function PageDetail() {
       >
         {(p) => (
           <>
-            <PageHeader
-              title={p.title}
-              description={p.name}
-              secondaryActions={
-                <Button
-                  variant="ghost"
-                  leadingIcon={<ArrowLeft />}
-                  onClick={() => void navigate("/pages")}
-                >
-                  All pages
-                </Button>
-              }
-              primaryAction={
-                p.status === "live" ? (
-                  <Button
-                    variant="secondary"
-                    loading={unpublish.isPending}
-                    onClick={() => unpublish.mutate(p.name, { onError: fail })}
-                  >
-                    Unpublish
-                  </Button>
-                ) : undefined
-              }
-            />
             <PropertyList>
               <Property label="Status">
                 <Badge variant={PAGE_STATUS[p.status].variant} dot>
@@ -113,6 +96,6 @@ export function PageDetail() {
           </>
         )}
       </QueryView>
-    </section>
+    </PageScaffold>
   );
 }

@@ -2,7 +2,6 @@ import {
   Button,
   ConfirmDialog,
   Input,
-  PageHeader,
   SegmentedControl,
   useToast,
   type ThemeMode,
@@ -13,6 +12,8 @@ import { useState, type FormEvent } from "react";
 import { canResetDemoData, useRenameSpace, useResetDemoData } from "../../api";
 import { applyTheme, useTheme } from "../../state/theme";
 import { useActiveSpace } from "../../state/useActiveSpace";
+import { PageScaffold } from "../../components/PageScaffold";
+import "./settings.css";
 
 /** Route `/settings/general`: space name, theme, and (mock only) reset demo data. */
 export function GeneralSettings() {
@@ -41,8 +42,7 @@ export function GeneralSettings() {
   }
 
   return (
-    <div className="settings-page settings-page--form">
-      <PageHeader title="General" />
+    <PageScaffold title="General" back="/settings">
       <section className="settings-section">
         <h2 className="settings-section__title">Space</h2>
         <form className="inline-form" onSubmit={save}>
@@ -107,6 +107,6 @@ export function GeneralSettings() {
           />
         </section>
       ) : null}
-    </div>
+    </PageScaffold>
   );
 }

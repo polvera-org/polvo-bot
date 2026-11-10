@@ -6,17 +6,19 @@ import {
   Input,
   ListGroup,
   ListRow,
-  PageHeader,
   Select,
   useToast,
 } from "@polvo/ui";
 import { CREDENTIAL_TYPES, type CredentialType } from "@polvo/shared";
-import { KeyRound, Plus, Trash2 } from "lucide-react";
+import { KeyRound, Trash2 } from "lucide-react";
 import { useState, type FormEvent } from "react";
 
 import { ApiError, useCreateCredential, useCredentials, useDeleteCredential } from "../../api";
 import { QueryView } from "../../components/QueryView";
 import { relativeDay } from "../../lib/dates";
+import { PageScaffold } from "../../components/PageScaffold";
+
+import "./settings.css";
 
 const TYPE_LABEL: Record<CredentialType, string> = {
   api_key: "API key",
@@ -34,16 +36,12 @@ export function CredentialsSettings() {
   const remove = useDeleteCredential();
   const [adding, setAdding] = useState(false);
   return (
-    <div className="settings-page">
-      <PageHeader
-        title="Credentials"
-        description="Agents never see these. The host attaches them to requests for the hosts you allow."
-        primaryAction={
-          <Button variant="primary" leadingIcon={<Plus />} onClick={() => setAdding(true)}>
-            Add credential
-          </Button>
-        }
-      />
+    <PageScaffold
+      title="Keys & logins"
+      back="/settings"
+      description="What your agents sign in with: API keys, tokens, passwords. Agents never see them; polvo attaches them only to the sites you allow."
+      primaryAction={{ label: "Add a key", onClick: () => setAdding(true) }}
+    >
       <QueryView
         query={credentials}
         label="credentials"
@@ -79,7 +77,7 @@ export function CredentialsSettings() {
         )}
       </QueryView>
       <AddCredentialDialog open={adding} onClose={() => setAdding(false)} />
-    </div>
+    </PageScaffold>
   );
 }
 

@@ -34,6 +34,10 @@ Views never import this folder. An ESLint `no-restricted-imports` rule enforces 
 which transport is live. The one mock-aware call is `canResetDemoData()` (= `isMockTransport()`),
 which shows the Reset button in Settings → General. That button hits `POST /__mock/reset`.
 
+`createMockServer` (and `configureMockServer`) take `resume: false` to leave a fixture run that is
+in flight exactly where the fixture left it. Tests use it to assert on a "working" agent; the
+browser resumes such runs on load, as it does after any reload.
+
 ## Layout
 
 | File              | What it does                                                                                     |
@@ -64,18 +68,70 @@ The prompt picks one of four scripts (`pickScript` in `scripts.ts`):
 | fix, change, edit, write, refactor, add, update (agent has a workspace) | `diff` | Tool steps and a diff card: Commit, Open PR or Discard        |
 | anything else                                               | `default`    | A plain streamed answer                                               |
 
-The first three chat starters on the home screen trigger `diff`, `approval` and `delegation`.
 Timings come from a generator seeded with the run id, so a given run always plays the same way.
+`buildLongScript` makes the 25-minute run that keeps one fixture agent "working" in the demo.
+
+## Threads
+
+A thread is the one conversation with an agent in a space, or the place a routine posts its runs
+(`packages/shared/src/threads.ts`). It is what the chat list and the thread screen read; sessions
+and runs stay underneath as the engine's units.
+
+- **Every agent has a thread, and so does every automation that is switched on.** Nothing creates
+  them by hand: `ensureThreads(ctx)` in `domains/threads.ts` adds the missing rows on every thread
+  request and drops the ones whose agent or automation is gone. The agents and automations
+  handlers know nothing about threads.
+- **A thread row stores only what cannot be derived**: the current segment, where the visible
+  history starts (`/clear`), when it was last read, and its dividers. The preview line, the unread
+  count and the state (`idle`, `working`, `waiting_approval`, `error`) are computed on every read
+  from messages, runs and automation runs, so they are never stale.
+- **A segment is one engine session.** The first message of a segment creates the session lazily.
+  `POST /threads/:id/reset` with `{ mode: "new" }` ends the segment and leaves a divider;
+  `{ mode: "clear" }` also hides everything before it. Both answer 409 while a run is active or
+  while the segment has uncommitted changes.
+- **Unread** = finished runs since the thread was last opened. `POST /threads/:id/read` clears it;
+  the thread screen calls it on open and when a run ends in view.
+- A routine's thread takes no messages (409). Its items are `routine_run` cards.
+
+What the fixtures show, in the space the demo opens on (polvera):
+
+| Thread                   | State                                                              |
+| ------------------------ | ------------------------------------------------------------------ |
+| Researcher               | **mid-run** ("Working…"), with a "summarised" divider above        |
+| Lesson Writer            | **waits for an approval**; two segments with a "New conversation" divider |
+| Zine Editor              | idle, unread                                                       |
+| Reviewer                 | delegate-only: has a thread, but the chat list hides it            |
+| Morning research digest  | **routine** with run cards, unread                                 |
+
+Other spaces add an unread thread (CACI), a segment with uncommitted changes that blocks `/new`
+(Muse, Builder) and never-used threads (Muse).
+
+## Sign-in and first run
+
+The demo starts set up and signed in. `GET /me` answers 401 otherwise, and the app's guard then
+asks `GET /setup`: a fresh install goes to `/welcome`, everyone else to `/sign-in`.
+`POST /__mock/fresh-install` empties the store and puts the install back to day one, so the setup
+flow can be walked through (`POST /setup` creates the first space). "Reset demo data" brings the
+sample data back.
 
 ## Endpoints
 
 All paths sit under `/api`. Space-scoped routes need an `x-space-id` header (`?space=` for SSE),
-or they answer `space_forbidden`. `/me` and `/spaces` are host-level.
+or they answer `space_forbidden`. `/me`, `/setup`, `/auth/*`, `/about` and `/spaces` are host-level.
 
 ```
 GET    /me
+GET    /setup                        POST /setup
+POST   /auth/sign-in                 POST /auth/sign-out
 GET    /spaces                       POST /spaces              PATCH /spaces/:id
 GET    /harnesses
+
+GET    /threads                      → { items: Thread[] }, newest activity first
+GET    /threads/:id
+GET    /threads/:id/messages         → ThreadTranscript (items, runs, events, activeRun, session)
+POST   /threads/:id/messages         → { message, run }   (201; 409 on a routine's thread)
+POST   /threads/:id/reset            { mode: "new" | "clear" }
+POST   /threads/:id/read
 
 GET    /sessions                     POST /sessions
 GET    /sessions/:id                 PATCH /sessions/:id
@@ -110,15 +166,46 @@ GET    /workspaces                   POST /workspaces
 PATCH  /workspaces/:id               DELETE /workspaces/:id
 GET    /credentials                  POST /credentials
 PATCH  /credentials/:id              DELETE /credentials/:id
+GET    /budget                       PATCH /budget
+GET    /about
 
 POST   /__mock/reset                 (mock only)
+POST   /__mock/fresh-install         (mock only)
 ```
 
 The test `test/mock-router.test.ts` checks the core of this list against `RouteTable.list()`.
 
+## Who owns which file
+
+Fourteen screen designers work at the same time. No two of them edit the same file, because each
+per-domain file has exactly one owning flow step. A step that only *reads* a domain imports its
+hooks from `src/api` and leaves the files alone.
+
+| Domain files (`packages/shared/src/<d>.ts`, `src/api/<d>.ts`, `mock/domains/<d>.ts`, `mock/fixtures/<d>.ts`) | Owning step |
+| --- | --- |
+| `threads`, `chat` (sessions, runs)        | `proto-chat`           |
+| `auth`                                    | `ui-onboarding`        |
+| `agents`                                  | `ui-agent-editor` (`ui-agent-profile` reads) |
+| `skills`                                  | `ui-skill-editor` (`ui-skills` reads) |
+| `team`                                    | `ui-team`              |
+| `plugins`                                 | `ui-plugins`           |
+| `market`                                  | `ui-market`            |
+| `automations`                             | `ui-automation-editor` (`ui-automations` reads) |
+| `pages`                                   | `ui-pages`             |
+| `settings` (workspaces, credentials, budget, about), `spaces` | `ui-settings` |
+
+Shared by everyone and edited by nobody during the parallel steps: `mock/types.ts`,
+`mock/fixtures/index.ts`, `mock/fixtures/ids.ts`, `mock/domains/index.ts`, `src/api/index.ts`,
+`packages/shared/src/index.ts`, `src/router.tsx`. They already list every domain.
+
+**Need a table that is not there?** Do not touch `types.ts`. A table exists the moment a handler
+asks for it: `ctx.db.table<MyRow>("my-table")`. Declare the row type in your own domain file and
+fill the table lazily, the way `ensureThreads` does, or seed it on first read. **Need a field on
+another step's DTO?** Ask Nova; do not edit the file.
+
 ## Adding a domain
 
-Example: a domain called `widgets`.
+Example: a domain called `widgets`. (After the parallel design steps; see the table above.)
 
 1. **Contract.** Add the DTOs and zod inputs to `packages/shared/src/widgets.ts`, then export them
    from `packages/shared/src/index.ts`.
@@ -129,8 +216,10 @@ Example: a domain called `widgets`.
 4. **Handlers.** Write `src/mock/domains/widgets.ts` and export `routes`, built with `route()`.
    Validate bodies with `parse(schema, ctx.body)`, scope rows with `ctx.space()`, and return DTOs
    through `strip()`. Then add `...widgets` to `allRoutes` in `domains/index.ts`.
-5. **Views.** Write `src/routes/widgets/index.tsx` exporting `widgetsRoutes`, spread it in
-   `src/router.tsx`, and add a nav entry in `src/layout/nav.ts` if it needs one.
+5. **Views.** Write `src/routes/widgets/index.tsx` exporting `widgetsRoutes` and spread it in
+   `src/router.tsx`. Build each screen on `PageScaffold` (docs/design/ux.md). A new top-level
+   place is a design decision: it goes through `docs/design/ux.md` before `src/layout/places.ts`.
+   Something tucked into Settings gets a row in `src/layout/destinations.ts`.
 6. **Tests.** Add a smoke case to `test/routes.test.tsx`. If the domain has real logic, add a
    handler test too.
 
@@ -142,6 +231,12 @@ value and never returns one.
 
 `test/helpers.tsx` provides:
 
-- `startMockServer()`: memory storage, no latency, instant runs;
-- `renderApp(path)`: the full app on a memory router;
-- `mountApp(path)`: remounts on the same mock data, which is how tests simulate a reload.
+- `startMockServer({ resume? })`: memory storage, no latency, instant runs;
+- `renderApp(path, { spaceId?, resume?, viewport? })`: the full app on a memory router;
+- `mountApp(path)`: remounts on the same mock data, which is how tests simulate a reload;
+- `stubViewport("phone" | "tablet" | "desktop")`: jsdom has no layout, so tests say how wide the
+  window is. Without it the app behaves as on a desktop.
+
+`test/mock-threads.test.ts` covers the thread, sign-in, budget and about handlers.
+`test/shell.test.tsx` covers the frame: dock, chat list, Settings entries, back, phone or wider,
+the jump sheet. `test/chat-flow.test.tsx` walks a thread end to end.

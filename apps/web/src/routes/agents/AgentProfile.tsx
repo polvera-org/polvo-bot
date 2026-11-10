@@ -1,32 +1,55 @@
 import {
   AgentAvatar,
   Badge,
-  Button,
+  IconButton,
   Card,
   CardBody,
   Markdown,
-  PageHeader,
   Property,
   PropertyList,
 } from "@polvo/ui";
-import { ArrowLeft, MessageSquare } from "lucide-react";
+import { MessageCircle, Pencil } from "lucide-react";
 import { useNavigate, useParams } from "react-router";
 
-import { useAgent, useSkills, useWorkspaces } from "../../api";
+import { useAgent, useSkills, useThreads, useWorkspaces } from "../../api";
 import { QueryView } from "../../components/QueryView";
 import { agentSeed } from "../../lib/agents";
 import { formatStamp } from "../../lib/dates";
+import { PageScaffold } from "../../components/PageScaffold";
 
-/** Route `/agents/:agentId`: read-only profile. The editor lands in a later step. */
-export function AgentDetail() {
+/** Route `/agents/:agentId`: who this agent is. Message it, or open the editor. */
+export function AgentProfile() {
   const { agentId = "" } = useParams();
   const agent = useAgent(agentId);
   const skills = useSkills().data ?? [];
   const workspaces = useWorkspaces().data ?? [];
   const navigate = useNavigate();
+  const thread = (useThreads().data ?? []).find((t) => t.kind === "agent" && t.agentId === agentId);
+  const a = agent.data;
 
   return (
-    <section className="page page--reading">
+    <PageScaffold
+      title={a?.name ?? "Agent"}
+      subtitle={a?.job || undefined}
+      media={a ? <AgentAvatar seed={agentSeed(a)} size={36} /> : undefined}
+      back="/agents"
+      actions={
+        <>
+          {a?.directChat && thread ? (
+            <IconButton
+              icon={<MessageCircle />}
+              aria-label={`Message ${a.name}`}
+              onClick={() => void navigate(`/chat/${thread.id}`)}
+            />
+          ) : null}
+          <IconButton
+            icon={<Pencil />}
+            aria-label="Edit"
+            onClick={() => void navigate(`/agents/${agentId}/edit`)}
+          />
+        </>
+      }
+    >
       <QueryView
         query={agent}
         label="this agent"
@@ -35,31 +58,6 @@ export function AgentDetail() {
       >
         {(a) => (
           <>
-            <PageHeader
-              leading={<AgentAvatar seed={agentSeed(a)} name={a.name} size="lg" />}
-              title={a.name}
-              description={a.job}
-              secondaryActions={
-                <Button
-                  variant="ghost"
-                  leadingIcon={<ArrowLeft />}
-                  onClick={() => void navigate("/agents")}
-                >
-                  All agents
-                </Button>
-              }
-              primaryAction={
-                a.directChat ? (
-                  <Button
-                    variant="primary"
-                    leadingIcon={<MessageSquare />}
-                    onClick={() => void navigate("/")}
-                  >
-                    Chat
-                  </Button>
-                ) : undefined
-              }
-            />
             <PropertyList>
               <Property label="Slug">{a.slug}</Property>
               <Property label="Harness">
@@ -98,6 +96,6 @@ export function AgentDetail() {
           </>
         )}
       </QueryView>
-    </section>
+    </PageScaffold>
   );
 }

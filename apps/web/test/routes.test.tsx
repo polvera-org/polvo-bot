@@ -2,7 +2,7 @@ import { screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { seed } from "../src/mock/fixtures";
-import { SPACE } from "../src/mock/fixtures/ids";
+import { AGENT, SPACE, threadOf } from "../src/mock/fixtures/ids";
 import { T } from "../src/mock/types";
 import { renderApp } from "./helpers";
 
@@ -15,37 +15,75 @@ function first(table: string, key = "id"): string {
 }
 
 async function expectView(path: string, heading?: string | RegExp) {
-  const { container } = renderApp(path, { spaceId: SPACE.polvera });
-  // Markdown bodies (skill detail) may hold their own h1; the page header is the first.
-  const [h1] = await screen.findAllByRole("heading", { level: 1 }, { timeout: 3000 });
-  if (heading) expect(h1).toHaveTextContent(heading);
+  renderApp(path, { spaceId: SPACE.polvera });
+  // Markdown bodies (skill detail) may hold their own h1, hence "all".
+  const h1s = await screen.findAllByRole(
+    "heading",
+    { level: 1, ...(heading ? { name: heading } : {}) },
+    { timeout: 3000 },
+  );
+  expect(h1s.length).toBeGreaterThan(0);
   expect(screen.queryByText("This view couldn't load.")).toBeNull();
-  // The frame is there: primary nav with the chat entry.
-  expect(within(container).getAllByRole("link", { name: /chat/i }).length).toBeGreaterThan(0);
+  // The frame is there: the chat list and the dock with its four places.
+  expect(screen.getByRole("complementary", { name: "Chats" })).toBeInTheDocument();
+  const dock = screen.getByRole("navigation", { name: "Main" });
+  expect(
+    within(dock)
+      .getAllByRole("link")
+      .map((l) => l.getAttribute("href")),
+  ).toEqual(["/", "/automations", "/pages", "/settings"]);
 }
 
-describe("route smoke tests (mock transport)", () => {
-  it("chat home", () => expectView("/"));
-  it("chat thread", () => expectView(`/chat/${first(T.sessions)}`));
-  it("all chats", () => expectView("/chats", /chats/i));
-  it("agents", () => expectView("/agents", "Agents"));
-  it("agent detail", () => expectView(`/agents/${first(T.agents)}`));
-  it("skills", () => expectView("/skills", "Skills"));
-  it("skill detail", () => expectView(`/skills/${first(T.skills)}`));
-  it("team", () => expectView("/team", "Team"));
-  it("automations", () => expectView("/automations", "Automations"));
-  it("automation detail", () => expectView(`/automations/${first(T.automations)}`));
-  it("pages", () => expectView("/pages", "Pages"));
-  it("page detail", () => expectView(`/pages/${first(T.pages, "name")}`));
-  it("plugins", () => expectView("/plugins", "Plugins"));
-  it("market", () => expectView("/market", "Market"));
-  it("settings redirects to general", () => expectView("/settings", "General"));
-  it("settings: workspaces", () => expectView("/settings/workspaces", "Workspaces"));
-  it("settings: credentials", () => expectView("/settings/credentials", "Credentials"));
+const agent = AGENT.polZine;
+const automation = () => first(T.automations);
 
-  it("unknown path keeps the frame and shows the route error", async () => {
-    renderApp("/nope");
-    expect(await screen.findByText("This view couldn't load.")).toBeInTheDocument();
-    expect(screen.getAllByRole("link", { name: /agents/i }).length).toBeGreaterThan(0);
-  });
+/** Every route of the inventory in docs/design/ux.md, by the step that owns it. */
+describe("route smoke tests (mock transport)", () => {
+  // proto-chat
+  it("home", () => expectView("/", "polvera"));
+  it("thread", () => expectView(`/chat/${threadOf(agent)}`, "Zine Editor"));
+  it("handed-off work", () =>
+    expectView(`/chat/${threadOf(AGENT.polLesson)}/work/${first(T.sessions)}`));
+
+  // ui-agent-profile, ui-agent-editor
+  it("agents", () => expectView("/agents", "Agents"));
+  it("agent profile", () => expectView(`/agents/${agent}`, "Zine Editor"));
+  it("new agent", () => expectView("/agents/new", "New agent"));
+  it("edit agent", () => expectView(`/agents/${agent}/edit`, /^Edit /));
+
+  // ui-skills, ui-skill-editor
+  it("skills", () => expectView("/skills", "Skills"));
+  it("skill", () => expectView(`/skills/${first(T.skills)}`));
+  it("new skill", () => expectView("/skills/new", "New skill"));
+  it("edit skill", () => expectView(`/skills/${first(T.skills)}/edit`, /^Edit /));
+
+  // ui-team, ui-plugins, ui-market
+  it("team", () => expectView("/team", "Who can ask whom"));
+  it("plugins", () => expectView("/plugins", "Plugins"));
+  it("plugin", () => expectView("/plugins/claude"));
+  it("marketplace", () => expectView("/market", "Marketplace"));
+  it("marketplace listing", () => expectView("/market/some-entry"));
+
+  // ui-automations, ui-automation-editor
+  it("automations", () => expectView("/automations", "Automations"));
+  it("automation", () => expectView(`/automations/${automation()}`));
+  it("automation run", () => expectView(`/automations/${automation()}/runs/some-run`, "Run"));
+  it("new automation", () => expectView("/automations/new", "New automation"));
+  it("edit automation", () => expectView(`/automations/${automation()}/edit`, /^Edit /));
+
+  // ui-pages
+  it("pages", () => expectView("/pages", "Pages"));
+  it("page", () => expectView(`/pages/${first(T.pages, "name")}`));
+
+  // ui-settings
+  it("settings home", () => expectView("/settings", "Settings"));
+  it("settings: general", () => expectView("/settings/general", "General"));
+  it("settings: spaces", () => expectView("/settings/spaces", "Spaces"));
+  it("settings: workspaces", () => expectView("/settings/workspaces", "Workspaces"));
+  it("settings: keys & logins", () => expectView("/settings/credentials", "Keys & logins"));
+  it("settings: budget", () => expectView("/settings/budgets", "Budget"));
+  it("settings: about", () => expectView("/settings/about", "About"));
+
+  it("unknown path keeps the frame and offers the way home", () =>
+    expectView("/nope", "Not found"));
 });

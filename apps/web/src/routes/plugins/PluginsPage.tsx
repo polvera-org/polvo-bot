@@ -1,9 +1,10 @@
-import { Badge, ListGroup, ListRow, PageHeader, Switch, useToast } from "@polvo/ui";
+import { Badge, ListGroup, ListRow, Switch, useToast } from "@polvo/ui";
 import { Blocks } from "lucide-react";
 
 import { ApiError, usePlugins, useUpdatePlugin } from "../../api";
 import { QueryView } from "../../components/QueryView";
 import { signals } from "../../lib/signals";
+import { PageScaffold } from "../../components/PageScaffold";
 
 /** Route `/plugins`: what this space has switched on. Enabling may install bundled agents. */
 export function PluginsPage() {
@@ -11,11 +12,11 @@ export function PluginsPage() {
   const update = useUpdatePlugin();
   const toast = useToast();
   return (
-    <section className="page page--reading">
-      <PageHeader
-        title="Plugins"
-        description="Harnesses, channels and automation nodes. Each space picks its own."
-      />
+    <PageScaffold
+      title="Plugins"
+      back="/settings"
+      description="Extra abilities for this space: the programs agents think with, places they can post, steps for automations. Switch on what you use."
+    >
       <QueryView
         query={plugins}
         label="plugins"
@@ -62,6 +63,6 @@ export function PluginsPage() {
           </ListGroup>
         )}
       </QueryView>
-    </section>
+    </PageScaffold>
   );
 }

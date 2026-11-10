@@ -1,67 +1,66 @@
-/* Chat. Tokens only (--polvo-*). Hover = overlay image, active/selected = background-color, so they compose.
-   The shell drops its padding on chat routes (.app--chat), so the thread scrolls edge to edge. */
+/* Chat. Tokens only (--polvo-*). Hover = overlay image, active/selected = background-color, so
+   they compose. */
 
-.chat {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  min-height: 0;
-}
-.chat__state {
-  width: min(var(--polvo-reading-max), 100%);
-  margin: 0 auto;
-  padding: var(--polvo-space-6) var(--polvo-page-gutter);
-}
-
-.chat__header {
-  display: flex;
-  align-items: center;
-  gap: var(--polvo-space-2);
-  width: 100%;
-  max-width: calc(var(--polvo-reading-max) + 2 * var(--polvo-page-gutter));
-  margin: 0 auto;
-  padding: var(--polvo-space-3) var(--polvo-page-gutter);
-}
-.chat__header > .polvo-agent-avatar {
-  flex: none;
-}
-.chat__heading {
-  flex: 1;
-  min-width: 0;
-}
-.chat__title,
-.chat__agent {
-  margin: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.chat__title {
-  font-size: var(--polvo-text-md);
-  font-weight: var(--polvo-weight-semibold);
-  line-height: var(--polvo-leading-tight);
-}
-.chat__agent {
-  font-size: var(--polvo-text-xs);
-  color: var(--polvo-text-muted);
-}
-
-.chat__scroll {
-  flex: 1;
-  min-height: 0;
-  padding: var(--polvo-space-3) var(--polvo-page-gutter) var(--polvo-space-5);
-}
-.chat__thread {
+/* ---- thread frame: the kit's Screen is the frame; these are the things inside it ---- */
+.thread {
   display: grid;
   gap: var(--polvo-space-5);
-  max-width: var(--polvo-reading-max);
-  margin: 0 auto;
+  padding: var(--polvo-space-4) var(--polvo-page-gutter) var(--polvo-space-6);
 }
-.chat__composer {
-  width: 100%;
-  max-width: calc(var(--polvo-reading-max) + 2 * var(--polvo-page-gutter));
-  margin: 0 auto;
-  padding: 0 var(--polvo-page-gutter) var(--polvo-space-4);
+.thread__divider {
+  display: flex;
+  align-items: center;
+  gap: var(--polvo-space-3);
+  font-size: var(--polvo-text-xs);
+  color: var(--polvo-text-subtle);
+}
+.thread__divider::before,
+.thread__divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background-color: var(--polvo-border);
+}
+.thread-hello {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: var(--polvo-space-2);
+  min-height: 100%;
+  padding: var(--polvo-space-7) var(--polvo-page-gutter);
+  text-align: center;
+}
+.thread-hello__title {
+  margin: var(--polvo-space-3) 0 0;
+  font-size: var(--polvo-text-lg);
+  font-weight: var(--polvo-weight-bold);
+}
+.thread-hello__text {
+  max-width: 44ch;
+  margin: 0;
+  color: var(--polvo-text-muted);
+}
+/* the composer brings its own surface; the footer around it stays bare */
+.thread-screen > .polvo-screen__footer {
+  border-top: none;
+  padding-top: 0;
+}
+.thread-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--polvo-space-2);
+  padding-top: var(--polvo-space-3);
+}
+.thread-actions__note {
+  flex: 1 1 100%;
+  margin: 0;
+  font-size: var(--polvo-text-sm);
+  color: var(--polvo-text-muted);
+}
+.run-card {
+  justify-self: start;
+  max-width: min(100%, 34rem);
 }
 
 /* ---- messages ---- */
@@ -422,42 +421,6 @@ a.chat-card:focus-visible {
   text-decoration: underline;
 }
 
-/* ---- assistant picker (AgentPicker.tsx): face + name, content-sized, chevron always shown ---- */
-.agent-picker {
-  min-width: 0;
-  max-width: 100%;
-}
-.agent-picker .polvo-select__trigger {
-  width: auto;
-  max-width: 100%;
-  height: var(--polvo-control-h-sm);
-  padding: 0 var(--polvo-space-2) 0 var(--polvo-space-1);
-  font-weight: var(--polvo-weight-medium);
-  color: var(--polvo-text-muted);
-  border-radius: var(--polvo-radius-full);
-}
-.agent-picker .polvo-select__trigger:is(:hover, :focus-visible, [aria-expanded="true"]) {
-  color: var(--polvo-text);
-}
-.agent-picker .polvo-select__trigger .polvo-select__chevron {
-  opacity: 1;
-}
-.agent-picker--static {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--polvo-space-2);
-  min-width: 0;
-  padding: 0 var(--polvo-space-1);
-  font-size: var(--polvo-text-sm);
-  font-weight: var(--polvo-weight-medium);
-  color: var(--polvo-text-muted);
-}
-.agent-picker__name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 /* ---- voice (Mic.tsx) ---- */
 .mic {
   display: inline-flex;
@@ -504,67 +467,75 @@ a.chat-card:focus-visible {
   color: var(--polvo-accent);
 }
 
-/* ---- home ---- */
-.chat-home {
+/* ---- home: the team, standing by (wide screens only; a phone shows the chat list) ---- */
+.home {
   display: grid;
-  align-content: start;
+  align-content: center;
   justify-items: center;
-  gap: var(--polvo-space-5);
+  gap: var(--polvo-space-6);
   height: 100%;
-  overflow-y: auto;
-  padding: max(var(--polvo-space-7), 24vh) var(--polvo-page-gutter) var(--polvo-space-6);
+  padding: var(--polvo-space-7) var(--polvo-page-gutter);
 }
-.chat-home__head {
+.home__head {
   display: grid;
-  gap: var(--polvo-space-2);
+  gap: var(--polvo-space-1);
   text-align: center;
 }
-.chat-home__title {
+.home__title {
   margin: 0;
+  font-family: var(--polvo-font-display);
   font-size: var(--polvo-text-2xl);
-  font-weight: var(--polvo-weight-bold);
-  line-height: var(--polvo-leading-tight);
-  letter-spacing: var(--polvo-tracking-tight);
+  font-weight: var(--polvo-display-weight);
+  font-stretch: var(--polvo-display-stretch);
+  line-height: 1.05;
+  letter-spacing: var(--polvo-display-tracking);
 }
-.chat-home__subtitle {
+.home__text {
   margin: 0;
-  font-size: var(--polvo-text-md);
   color: var(--polvo-text-muted);
 }
-.chat-home__composer {
-  width: min(var(--polvo-reading-max), 100%);
-}
-.chat-home__starters {
+.home__team {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
   gap: var(--polvo-space-2);
-  width: min(var(--polvo-reading-max), 100%);
+  max-width: 44rem;
   margin: 0;
   padding: 0;
   list-style: none;
 }
-
-/* "Today": a quiet list under the starters; hidden by the component when empty. */
-.today {
-  width: min(var(--polvo-reading-max), 100%);
-  margin-top: var(--polvo-space-3);
+.home__agent {
+  display: grid;
+  justify-items: center;
+  gap: var(--polvo-space-1);
+  width: 9.5rem;
+  padding: var(--polvo-space-4) var(--polvo-space-2);
+  color: var(--polvo-text);
+  text-align: center;
+  text-decoration: none;
+  border-radius: var(--polvo-radius-xl);
 }
-
-@media (max-width: 767px) {
-  .chat__header {
-    display: none; /* the top bar shows the chat title on phones */
-  }
-  .chat__composer {
-    padding: 0 var(--polvo-space-3) calc(var(--polvo-space-3) + env(safe-area-inset-bottom));
-  }
-  .chat-home {
-    padding-top: max(var(--polvo-space-6), 12vh);
-  }
-  .chat-home__title {
-    font-size: var(--polvo-text-xl);
-  }
-  .chat-home__starters {
-    justify-content: flex-start;
-  }
+.home__agent:hover {
+  background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
+}
+.home__agent:active {
+  background-image: linear-gradient(var(--polvo-active-overlay), var(--polvo-active-overlay));
+}
+.home__agent:focus-visible {
+  outline: 2px solid var(--polvo-focus-ring);
+  outline-offset: 2px;
+}
+.home__name {
+  margin-top: var(--polvo-space-2);
+  font-weight: var(--polvo-weight-semibold);
+}
+.home__state {
+  font-size: var(--polvo-text-sm);
+  color: var(--polvo-accent);
+}
+.home__state--waiting_approval {
+  color: var(--polvo-warning);
+}
+.home__state--error {
+  color: var(--polvo-danger);
 }
