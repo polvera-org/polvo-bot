@@ -143,45 +143,66 @@ export const agents = (): AgentRow[] => [
 /** What the editor's Advanced section can offer under "What it may use". */
 export const agentTools = (): AgentToolOption[] => [
   {
+    id: "search_web",
+    label: "Search the web",
+    description: "Find pages on the web, with links and dates. Every agent has this.",
+    needsLogin: false,
+    alwaysOn: true,
+  },
+  {
+    id: "ask_web",
+    label: "Ask the web",
+    description: "Get a quick answer from the live web, with its sources. Every agent has this.",
+    needsLogin: false,
+    alwaysOn: true,
+  },
+  {
     id: "read_file",
     label: "Read files",
     description: "Look at files in its workspace.",
     needsLogin: false,
+    alwaysOn: false,
   },
   {
     id: "search",
     label: "Search",
     description: "Find text across its workspace.",
     needsLogin: false,
+    alwaysOn: false,
   },
   {
     id: "edit_file",
     label: "Change files",
     description: "Write and edit files. Changes wait for you to commit.",
     needsLogin: false,
+    alwaysOn: false,
   },
   {
     id: "run_commands",
     label: "Run commands",
     description: "Run tests and scripts on your machine. It asks first.",
     needsLogin: false,
+    alwaysOn: false,
   },
   {
     id: "web_fetch",
     label: "Read web pages",
     description: "Open a link and read what is there.",
     needsLogin: false,
+    alwaysOn: false,
   },
   {
     id: "send_email",
     label: "Send email",
     description: "Send mail from a saved login.",
     needsLogin: true,
+    alwaysOn: false,
   },
   {
     id: "post_slack",
     label: "Post to Slack",
     description: "Post in a channel from a saved login.",
     needsLogin: true,
+    alwaysOn: false,
   },
 ];

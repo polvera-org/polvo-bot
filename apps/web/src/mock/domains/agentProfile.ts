@@ -191,7 +191,13 @@ function buildProfile(ctx: MockContext, agent: AgentRow): AgentProfileDto {
     }),
     access: {
       workspace: workspace ? { id: workspace.id, name: workspace.name } : null,
-      tools: agent.allowedTools.map((id) => {
+      // Every agent also has the always-on tools (web search), unlisted, as the real API says.
+      tools: [
+        ...agent.allowedTools,
+        ...agentTools()
+          .filter((t) => t.alwaysOn && !agent.allowedTools.includes(t.id))
+          .map((t) => t.id),
+      ].map((id) => {
         const f = TOOL_FACTS[id] ?? unknownTool(id);
         return { id, label: toolLabel.get(id) ?? f.label, does: f.does, asksFirst: f.asksFirst };
       }),
