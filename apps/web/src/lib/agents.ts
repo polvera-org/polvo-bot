@@ -1,5 +1,6 @@
 /** Who you talk to: avatar seeds, and the agent a thread or session belongs to. */
 import { useAgents, type Agent } from "../api/agents";
+import { useMarket } from "../api/market";
 
 /** What an avatar needs: a stable seed and a name to show next to it. */
 export interface AgentLook {
@@ -18,6 +19,20 @@ export function lookOf(agent: Pick<Agent, "avatarSeed" | "name"> | null | undefi
 
 /** Look for an id that isn't in the loaded list (deleted, or still loading). */
 export const UNKNOWN_AGENT: AgentLook = { name: "an agent", seed: "agent" };
+
+/** The bundle key the main agent is made from at setup. */
+export const LEAD_KEY = "core/lead";
+
+/**
+ * The space's main agent as the owner named and dressed it, or null while loading or when the
+ * space has none. Draw it with `seed={agentSeed(lead)}`; fall back to `look="polvo"` on null.
+ */
+export function useLeadAgent(): Agent | null {
+  const agents = useAgents().data;
+  const market = useMarket().data;
+  const id = market?.find((e) => e.id === LEAD_KEY)?.installedId;
+  return (id && agents?.find((a) => a.id === id)) || null;
+}
 
 /** Look of an agent by id (a session's `agentId`, a delegation target). */
 export function useAgentLook(): (agentId: string | null | undefined) => AgentLook {

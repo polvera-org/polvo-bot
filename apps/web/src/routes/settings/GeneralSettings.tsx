@@ -2,7 +2,6 @@ import { MonitorIcon } from "@phosphor-icons/react/dist/csr/Monitor";
 import { MoonIcon } from "@phosphor-icons/react/dist/csr/Moon";
 import { SunIcon } from "@phosphor-icons/react/dist/csr/Sun";
 import {
-  AgentAvatar,
   Button,
   FormField,
   FormStack,
@@ -17,6 +16,7 @@ import {
 import { useMemo, useState, type FormEvent } from "react";
 
 import { ApiError, useRenameSpace, useSpaceSettings, useUpdateSpaceSettings } from "../../api";
+import { LeadAvatar } from "../../components/LeadAvatar";
 import { LeaveGuard } from "../../components/LeaveGuard";
 import { PageScaffold } from "../../components/PageScaffold";
 import { applyTheme, resolvedTheme, useTheme } from "../../state/theme";
@@ -140,7 +140,7 @@ export function GeneralSettings() {
               paper, yours in a bubble. No frame around it. */}
           <div className="set-preview" aria-label={`Preview, ${resolved} theme`} role="group">
             <p className="set-preview__bubble set-preview__bubble--agent">
-              <AgentAvatar seed="" look="polvo" size={28} />
+              <LeadAvatar size={28} />
               <span>Morning. The digest is ready.</span>
             </p>
             <p className="set-preview__bubble set-preview__bubble--own">
