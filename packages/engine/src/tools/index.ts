@@ -9,6 +9,7 @@ export {
   patternMatches,
   permissionSubject,
   ruleMatches,
+  rulesAllow,
 } from "./rules.js";
 export type {
   NewPermissionRule,
@@ -20,7 +21,12 @@ export { AUTOMATION_APPROVAL_TTL_MS, MAX_TOOL_TEXT, createToolPipeline } from ".
 export type { EngineTools, RunToolCall, ToolPipelineDeps } from "./pipeline.js";
 export { Holds, PENDING_NOTE } from "./hold.js";
 export type { ToolReply } from "./hold.js";
-export { PERMISSION_TOOL, createPermissionTool, describePermission } from "./permission.js";
+export {
+  PERMISSION_TOOL,
+  createPermissionTool,
+  describePermission,
+  ruleChain,
+} from "./permission.js";
 export type { PermissionBinding, PermissionDeps, PermissionTool } from "./permission.js";
 export { WAIT_TOOL, createToolProxy } from "./proxy.js";
 export type { ToolProxy, ToolProxyDeps } from "./proxy.js";

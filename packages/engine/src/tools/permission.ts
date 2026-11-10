@@ -19,7 +19,7 @@ import type { ApprovalView, EngineApprovals, RememberChoice } from "../approvals
 import { inSpace } from "../core/context.js";
 import { clip } from "../core/util.js";
 import type { ToolReply } from "./hold.js";
-import { assertRulePattern, patternMatches, permissionSubject, ruleMatches } from "./rules.js";
+import { assertRulePattern, patternMatches, permissionSubject, rulesAllow } from "./rules.js";
 import type { PermissionRuleStore } from "./rules.js";
 import type { RunScope } from "./scope.js";
 
@@ -111,6 +111,14 @@ export function describePermission(
   };
 }
 
+/** Every agent whose rules must agree for this run (see `rulesAllow`); null when unknown. */
+export function ruleChain(
+  scope: Pick<RunScope, "agentId" | "parentRunId" | "callerAgentIds">,
+): string[] | null {
+  if (scope.parentRunId === null) return [scope.agentId];
+  return scope.callerAgentIds ? [...scope.callerAgentIds, scope.agentId] : null;
+}
+
 export interface PermissionDeps {
   approvals: EngineApprovals;
   rules: PermissionRuleStore;
@@ -132,9 +140,9 @@ export function createPermissionTool(deps: PermissionDeps) {
     const toolUseId = str(a.tool_use_id) ?? str(m["claudecode/toolUseId"]);
 
     const subject = permissionSubject(toolName, input);
-    const query = { agentId: scope.agentId, workspaceId: scope.workspaceId, toolName, subject };
     const known = await rules.list(scope.space);
-    if (known.some((r) => ruleMatches(r, query))) return allow(input);
+    if (rulesAllow(known, { workspaceId: scope.workspaceId, toolName, subject }, ruleChain(scope)))
+      return allow(input);
     if (scope.signal.aborted) return deny("The run is ending.");
 
     const settings = await inSpace(scope.space, (db) => getSpaceSettings(db));

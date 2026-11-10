@@ -19,6 +19,11 @@ export interface RunScope {
   agentName: string;
   rootRunId: string;
   parentRunId: string | null;
+  /**
+   * The agents this run works for above itself, root first: empty for a run of its own. Unset
+   * for a delegated run whose callers are not known: then only workspace-wide rules apply.
+   */
+  callerAgentIds?: string[];
   depth: number;
   origin: Origin;
   /** Snapshot taken when the run was created. A grant change applies to the next run. */
