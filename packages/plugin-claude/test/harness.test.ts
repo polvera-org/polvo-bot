@@ -1,0 +1,288 @@
+// What the adapter hands the CLI (via the fake CLI's echo), the files it writes, auth, probe.
+import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, describe, expect, it } from "vitest";
+
+import type { RunRequest } from "@polvo/kernel";
+import { buildHarnessEnv } from "@polvo/kernel/harness";
+import { collectRun, FAKE_CLI_PATH, removeRunDirs, tempRunRequest } from "@polvo/kernel/testing";
+
+import {
+  CLAUDE_ADAPTER_ENV,
+  createClaudeHarness,
+  deepCheck,
+  parseLoggedIn,
+  resolveBin,
+} from "../src/harness.js";
+import { skillMarkdown } from "../src/files.js";
+import type { ClaudeAuth } from "../src/auth.js";
+import { fixture, lines, sessionOf } from "./support.js";
+
+const made: RunRequest[] = [];
+const temps: string[] = [];
+afterAll(() => {
+  made.forEach(removeRunDirs);
+  temps.forEach((t) => rmSync(t, { recursive: true, force: true }));
+});
+const temp = () => {
+  const d = mkdtempSync(join(tmpdir(), "polvo-claude-test-"));
+  temps.push(d);
+  return d;
+};
+function req(over: Partial<RunRequest> = {}): RunRequest {
+  const r = tempRunRequest(over);
+  made.push(r);
+  return r;
+}
+const harness = (auth: ClaudeAuth = { kind: "token", value: "sk-ant-oat01-test" }, extra = {}) =>
+  createClaudeHarness({ bin: FAKE_CLI_PATH, auth: () => Promise.resolve(auth), ...extra });
+
+interface Echo {
+  argv: string[];
+  stdin: string;
+  env: Record<string, string>;
+  cwd: string;
+}
+async function echoRun(h: ReturnType<typeof createClaudeHarness>, r: RunRequest): Promise<Echo> {
+  const file = join(temp(), "echo.json");
+  r.env.FAKE_CLI_SCENARIO = "echo";
+  r.env.FAKE_CLI_ECHO_FILE = file;
+  await collectRun(await h.start(r));
+  return JSON.parse(readFileSync(file, "utf8")) as Echo;
+}
+const nodeOwned = (env: Record<string, string>) =>
+  Object.fromEntries(
+    Object.entries(env).filter(
+      ([k]) => !["__CF_USER_TEXT_ENCODING", "PWD", "SHLVL", "_"].includes(k),
+    ),
+  );
+
+describe("what a run gets", () => {
+  it("prompt and attachments on stdin, exactly req.env plus adapter variables and the token", async () => {
+    const r = req({ attachments: [{ path: "uploads/shot.png", mime: "image/png" }] });
+    const echo = await echoRun(harness(), r);
+    expect(echo.stdin).toContain(r.prompt);
+    expect(echo.stdin).toContain("- uploads/shot.png (image/png)");
+    expect(echo.argv.join(" ")).not.toContain(r.prompt);
+    expect(echo.cwd).toBe(realpathSync(r.workdir));
+    expect(nodeOwned(echo.env)).toEqual({
+      ...CLAUDE_ADAPTER_ENV,
+      ...r.env,
+      CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-test",
+    });
+    expect(echo.env.MCP_TOOL_TIMEOUT).toBe("660000");
+  });
+
+  it("an API key goes in ANTHROPIC_API_KEY", async () => {
+    const echo = await echoRun(harness({ kind: "token", value: "sk-ant-api03-x" }), req());
+    expect(echo.env.ANTHROPIC_API_KEY).toBe("sk-ant-api03-x");
+    expect(echo.env.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined();
+  });
+
+  it("development login: the user's HOME and USER, and nothing else from the host", async () => {
+    process.env.POLVO_LEAK_CHECK = "leak";
+    try {
+      const r = req();
+      const echo = await echoRun(harness({ kind: "login", home: "/Users/dev", user: "dev" }), r);
+      expect(nodeOwned(echo.env)).toEqual({
+        ...CLAUDE_ADAPTER_ENV,
+        ...r.env,
+        HOME: "/Users/dev",
+        USER: "dev",
+        LOGNAME: "dev",
+      });
+      expect(Object.values(echo.env)).not.toContain("leak");
+    } finally {
+      delete process.env.POLVO_LEAK_CHECK;
+    }
+  });
+
+  it("a credential the host already put in req.env wins; auth is not asked", async () => {
+    let asked = 0;
+    const h = createClaudeHarness({
+      bin: FAKE_CLI_PATH,
+      auth: () => {
+        asked += 1;
+        return Promise.resolve({ kind: "token", value: "other" });
+      },
+    });
+    const r = req();
+    r.env.CLAUDE_CODE_OAUTH_TOKEN = "from-host";
+    const echo = await echoRun(h, r);
+    expect(echo.env.CLAUDE_CODE_OAUTH_TOKEN).toBe("from-host");
+    expect(asked).toBe(0);
+  });
+
+  it("the run's conversation id is on argv and reported first", async () => {
+    const h = createClaudeHarness({ bin: FAKE_CLI_PATH, uuid: () => sessionOf("tool") });
+    const r = req();
+    r.env.FAKE_CLI_FIXTURE = fixture("tool.jsonl");
+    const { events } = await collectRun(await h.start(r));
+    expect(events[0]).toEqual({ kind: "conversation", id: sessionOf("tool") });
+    expect(events.filter((e) => e.kind === "error")).toEqual([]);
+    expect(events.at(-1)).toMatchObject({ kind: "result", ok: true, text: "done" });
+  });
+
+  it("a crash after a tool started still ends that tool", async () => {
+    const all = lines("tool");
+    const afterStart =
+      all.findIndex(
+        (l) => JSON.stringify(l).includes('"type":"tool_use"') && l.type === "assistant",
+      ) + 1;
+    const r = req();
+    Object.assign(r.env, {
+      FAKE_CLI_FIXTURE: fixture("tool.jsonl"),
+      FAKE_CLI_SCENARIO: "crash",
+      FAKE_CLI_LINES: String(afterStart),
+    });
+    const { events } = await collectRun(await harness().start(r));
+    const tools = events.filter((e) => e.kind === "tool");
+    expect(tools.map((t) => t.kind === "tool" && [t.phase, t.ok])).toEqual([
+      ["start", undefined],
+      ["end", false],
+    ]);
+    expect(events.at(-1)).toMatchObject({ kind: "error", fatal: true });
+  });
+});
+
+describe("per-run files", () => {
+  it("MCP config, instructions and skills in the run directory, private, and removed by cleanup", async () => {
+    const r = req({
+      instructions: "Be brief.",
+      mcp: {
+        name: "polvo",
+        url: "http://127.0.0.1:4421/mcp",
+        token: "run-token",
+        tools: ["page_publish"],
+      },
+      skills: [
+        {
+          name: "Site builder",
+          description: "Use when\nasked to build a site.",
+          body: "Run it.",
+          files: [{ path: "refs/a.md", content: "A" }],
+        },
+        { name: "site builder", description: "Second one.", body: "Two." },
+      ],
+    });
+    const p = await harness().prepare(r);
+    const at = (flag: string) => p.argv[p.argv.indexOf(flag) + 1]!;
+    const mcp = at("--mcp-config");
+    expect(mcp.startsWith(r.runDir)).toBe(true);
+    expect(statSync(mcp).mode & 0o777).toBe(0o640);
+    expect(JSON.parse(readFileSync(mcp, "utf8"))).toEqual({
+      mcpServers: {
+        polvo: {
+          type: "http",
+          url: "http://127.0.0.1:4421/mcp",
+          headers: { Authorization: "Bearer run-token" },
+        },
+      },
+    });
+    expect(readFileSync(at("--append-system-prompt-file"), "utf8")).toBe("Be brief.");
+    const plugin = at("--plugin-dir");
+    expect(
+      JSON.parse(readFileSync(join(plugin, ".claude-plugin", "plugin.json"), "utf8")),
+    ).toMatchObject({ name: "polvo" });
+    expect(readFileSync(join(plugin, "skills", "site-builder", "SKILL.md"), "utf8")).toBe(
+      '---\nname: site-builder\ndescription: "Use when asked to build a site."\n---\n\nRun it.\n',
+    );
+    expect(readFileSync(join(plugin, "skills", "site-builder", "refs", "a.md"), "utf8")).toBe("A");
+    expect(readFileSync(join(plugin, "skills", "site-builder-2", "SKILL.md"), "utf8")).toContain(
+      "Two.",
+    );
+    await p.cleanup();
+    expect(readdirSync(r.runDir)).toEqual([]);
+  });
+
+  it("a skill file that escapes its directory fails the run before any process", async () => {
+    const r = req({
+      skills: [
+        {
+          name: "bad",
+          description: "d",
+          body: "b",
+          files: [{ path: "../../escape.md", content: "x" }],
+        },
+      ],
+    });
+    const { events } = await collectRun(await harness().start(r));
+    expect(events.at(-1)).toMatchObject({ kind: "error", fatal: true });
+    expect((events.at(-1) as { message: string }).message).toContain("escapes");
+    expect(readdirSync(r.runDir)).toEqual([]);
+  });
+
+  it("a summary run gets no skills and no app tools", async () => {
+    const r = req({
+      purpose: "summary",
+      permission: "read",
+      mcp: { name: "polvo", url: "u", token: "t", tools: ["x_y"] },
+      skills: [{ name: "s", description: "d", body: "b" }],
+    });
+    const p = await harness().prepare(r);
+    expect(p.argv).not.toContain("--mcp-config");
+    expect(p.argv).not.toContain("--plugin-dir");
+    await p.cleanup();
+  });
+
+  it("description front matter survives quotes and colons", () => {
+    expect(skillMarkdown({ name: "x", description: 'Say "hi": loudly', body: "b" }, "x")).toContain(
+      'description: "Say \\"hi\\": loudly"',
+    );
+  });
+});
+
+describe("probe and checks", () => {
+  const env = () => buildHarnessEnv({ home: temp() });
+
+  it("signed in through the CLI's own login", async () => {
+    const h = createClaudeHarness({ bin: FAKE_CLI_PATH });
+    const health = await h.probe({
+      env: { ...env(), FAKE_CLI_FIXTURE: fixture("probe-signed-in.txt") },
+    });
+    expect(health).toMatchObject({ status: "ok", version: "2.1.322" });
+  });
+
+  it("not signed in says what to do", async () => {
+    const h = createClaudeHarness({ bin: FAKE_CLI_PATH });
+    const health = await h.probe({
+      env: { ...env(), FAKE_CLI_FIXTURE: fixture("probe-signed-out.txt") },
+    });
+    expect(health.status).toBe("unavailable");
+    expect(health.message).toContain("claude setup-token");
+  });
+
+  it("a binary that is not installed", async () => {
+    const h = createClaudeHarness({ bin: "polvo-no-such-claude" });
+    expect((await h.probe({ env: env() })).status).toBe("unavailable");
+  });
+
+  it("parses auth status printed over several lines", () => {
+    expect(parseLoggedIn('{\n  "loggedIn": true,\n  "authMethod": "claude.ai"\n}')).toBe(true);
+    expect(parseLoggedIn("nonsense")).toBeNull();
+  });
+
+  it("resolves a bare name on the given PATH", () => {
+    const dir = FAKE_CLI_PATH.slice(0, FAKE_CLI_PATH.lastIndexOf("/"));
+    expect(resolveBin("fake-cli.mjs", ["/nonexistent", dir])).toBe(FAKE_CLI_PATH);
+    expect(resolveBin("/abs/claude", [dir])).toBe("/abs/claude");
+  });
+
+  it("deep check reads the json result", async () => {
+    const ok = await deepCheck({
+      bin: FAKE_CLI_PATH,
+      env: { ...env(), FAKE_CLI_FIXTURE: fixture("deep-check-ok.jsonl") },
+    });
+    expect(ok).toEqual({
+      ok: true,
+      message: "Claude Code answered a test prompt. It cost $0.0014.",
+    });
+    const bad = await deepCheck({
+      bin: FAKE_CLI_PATH,
+      env: { ...env(), FAKE_CLI_SCENARIO: "crash", FAKE_CLI_FIXTURE: fixture("reply.jsonl") },
+    });
+    expect(bad.ok).toBe(false);
+  });
+});

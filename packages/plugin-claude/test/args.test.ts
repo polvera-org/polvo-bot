@@ -1,0 +1,162 @@
+import { describe, expect, it } from "vitest";
+
+import { removeRunDirs, tempRunRequest } from "@polvo/kernel/testing";
+
+import { buildClaudeArgs, DEFAULT_BASH_ALLOW, outsideReadDenies } from "../src/args.js";
+
+const req = (over: Parameters<typeof tempRunRequest>[0] = {}) => {
+  const r = tempRunRequest(over);
+  removeRunDirs(r);
+  return r;
+};
+
+/** The values after a variadic flag, up to the next flag. */
+function values(args: string[], flag: string): string[] {
+  const at = args.indexOf(flag);
+  if (at === -1) return [];
+  const out: string[] = [];
+  for (const a of args.slice(at + 1)) {
+    if (a.startsWith("--")) break;
+    out.push(a);
+  }
+  return out;
+}
+const value = (args: string[], flag: string) => args[args.indexOf(flag) + 1];
+
+const base = {
+  mode: "start" as const,
+  conversationId: "0c0e5f7e-0000-4000-8000-000000000001",
+  mcpConfigFile: "/run/claude-mcp.json",
+  instructionsFile: "/run/claude-instructions.md",
+  pluginDir: null,
+  permissionTool: false,
+};
+
+describe("claude argv", () => {
+  it("edit: accept edits, explicit tools, prompts refused, never a bypass", () => {
+    const r = req({
+      mcp: {
+        name: "polvo",
+        url: "http://127.0.0.1:1/mcp",
+        token: "tok-secret",
+        tools: ["page_publish", "wait"],
+      },
+    });
+    const args = buildClaudeArgs({ ...base, req: r });
+    expect(args.slice(0, 5)).toEqual([
+      "-p",
+      "--output-format",
+      "stream-json",
+      "--verbose",
+      "--include-partial-messages",
+    ]);
+    expect(value(args, "--session-id")).toBe(base.conversationId);
+    expect(value(args, "--permission-mode")).toBe("acceptEdits");
+    expect(value(args, "--permission-prompts")).toBe("none");
+    expect(value(args, "--setting-sources")).toBe("");
+    expect(args).toContain("--strict-mcp-config");
+    expect(values(args, "--tools")).toEqual(["Read", "Write", "Edit", "Glob", "Grep", "Bash"]);
+    expect(values(args, "--allowedTools")).toEqual([
+      "Read",
+      "Write",
+      "Edit",
+      "Glob",
+      "Grep",
+      ...DEFAULT_BASH_ALLOW,
+      "mcp__polvo__page_publish",
+      "mcp__polvo__wait",
+    ]);
+    const deny = values(args, "--disallowedTools");
+    expect(deny).toEqual(
+      expect.arrayContaining([
+        "WebFetch",
+        "WebSearch",
+        "Bash(git push:*)",
+        "Bash(curl:*)",
+        "Read(**/.env*)",
+      ]),
+    );
+    expect(deny.some((d) => d.includes(r.runDir))).toBe(true);
+    expect(value(args, "--max-turns")).toBe("80");
+    expect(value(args, "--max-budget-usd")).toBe("5.000000");
+    expect(value(args, "--append-system-prompt-file")).toBe(base.instructionsFile);
+    expect(args.join(" ")).not.toMatch(/bypass|dangerously|tok-secret/i);
+    expect(args).not.toContain("--model");
+  });
+
+  it("resume uses --resume; the budget includes what the conversation already cost", () => {
+    const r = req({
+      conversationId: "c-1",
+      priorCostMicrousd: 1_500_000,
+      model: "claude-opus-5-5",
+    });
+    const args = buildClaudeArgs({ ...base, req: r, mode: "resume", conversationId: "c-1" });
+    expect(value(args, "--resume")).toBe("c-1");
+    expect(args).not.toContain("--session-id");
+    expect(value(args, "--max-budget-usd")).toBe("6.500000");
+    expect(value(args, "--model")).toBe("claude-opus-5-5");
+  });
+
+  it("network on keeps the web tools and allows them", () => {
+    const args = buildClaudeArgs({ ...base, req: req({ network: true }) });
+    expect(values(args, "--tools")).toEqual(expect.arrayContaining(["WebFetch", "WebSearch"]));
+    expect(values(args, "--disallowedTools")).not.toContain("WebFetch");
+  });
+
+  it("read: dontAsk with read-only tools and no shell", () => {
+    const args = buildClaudeArgs({ ...base, req: req({ permission: "read" }) });
+    expect(value(args, "--permission-mode")).toBe("dontAsk");
+    expect(values(args, "--tools")).toEqual(["Read", "Glob", "Grep"]);
+    expect(values(args, "--allowedTools")).toEqual(["Read", "Glob", "Grep"]);
+  });
+
+  it("summary purpose is read-only, without app tools or the permission tool", () => {
+    const r = req({
+      purpose: "summary",
+      mcp: { name: "polvo", url: "u", token: "t", tools: ["x_y"] },
+    });
+    const args = buildClaudeArgs({ ...base, req: r, mcpConfigFile: null, permissionTool: true });
+    expect(value(args, "--permission-mode")).toBe("dontAsk");
+    expect(values(args, "--allowedTools")).toEqual(["Read", "Glob", "Grep"]);
+    expect(args).not.toContain("--permission-prompt-tool");
+  });
+
+  it("the permission tool, when switched on, routes prompts to mcp__polvo__permission", () => {
+    const r = req({ mcp: { name: "polvo", url: "u", token: "t", tools: [] } });
+    const args = buildClaudeArgs({ ...base, req: r, permissionTool: true });
+    expect(value(args, "--permission-prompts")).toBe("host");
+    expect(value(args, "--permission-prompt-tool")).toBe("mcp__polvo__permission");
+    // without the proxy it cannot be asked: prompts are refused
+    const none = buildClaudeArgs({
+      ...base,
+      req: req(),
+      mcpConfigFile: null,
+      permissionTool: true,
+    });
+    expect(value(none, "--permission-prompts")).toBe("none");
+  });
+
+  it("skills come as a plugin directory, and the Skill tool with them", () => {
+    const args = buildClaudeArgs({ ...base, req: req(), pluginDir: "/run/claude-plugin" });
+    expect(value(args, "--plugin-dir")).toBe("/run/claude-plugin");
+    expect(values(args, "--tools")).toContain("Skill");
+    expect(values(args, "--allowedTools")).toContain("Skill");
+  });
+
+  it("extra allowed rules from the settings apply to edit runs only", () => {
+    const edit = buildClaudeArgs({ ...base, req: req(), extraAllowedTools: ["Bash(make:*)"] });
+    expect(values(edit, "--allowedTools")).toContain("Bash(make:*)");
+    const read = buildClaudeArgs({
+      ...base,
+      req: req({ permission: "read" }),
+      extraAllowedTools: ["Bash(make:*)"],
+    });
+    expect(values(read, "--allowedTools")).not.toContain("Bash(make:*)");
+  });
+
+  it("outside roots are denied unless they hold the workdir", () => {
+    const denies = outsideReadDenies("/Users/someone/work/repo");
+    expect(denies).toContain("Read(//etc/**)");
+    expect(denies).not.toContain("Read(//Users/**)");
+  });
+});
