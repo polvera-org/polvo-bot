@@ -24,7 +24,7 @@ export type EngineSessions = SessionService &
 
 const authorRow = (
   a: Author,
-): { kind: "owner" | "automation" | "system" | "channel"; ref?: string } => {
+): { kind: "owner" | "automation" | "system" | "channel" | "agent"; ref?: string } => {
   switch (a.kind) {
     case "owner":
       return { kind: "owner", ref: a.userId };
@@ -34,6 +34,8 @@ const authorRow = (
       return { kind: "channel", ref: a.channelId };
     case "system":
       return { kind: "system" };
+    case "agent":
+      return { kind: "agent", ref: a.agentId };
   }
 };
 

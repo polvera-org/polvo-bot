@@ -125,7 +125,7 @@ export function createBudgetService(o: { now?: () => Date } = {}): EngineBudget 
           };
         }
         if (q.agentId) {
-          const agentSpent = await agentSpendSince(db, q.agentId, start);
+          const agentSpent = await agentSpendSince(db, q.agentId, start, { includeSpend: true });
           if (wouldExceed(caps.agentWeekMicrousd, agentSpent, q.estimateMicrousd)) {
             return {
               ok: false,
@@ -147,6 +147,7 @@ export function createBudgetService(o: { now?: () => Date } = {}): EngineBudget 
           microusd: Math.max(0, Math.round(entry.microusd)),
           estimated: entry.estimated,
           ref: entry.ref ?? null,
+          agentId: entry.agentId ?? null,
         }),
       );
     },
@@ -163,7 +164,10 @@ export function createBudgetService(o: { now?: () => Date } = {}): EngineBudget 
           weekResetsAt: next.toISOString(),
           spaceWeekMicrousd: await spaceSpendSince(db, start),
         };
-        if (q.agentId) usage.agentWeekMicrousd = await agentSpendSince(db, q.agentId, start);
+        if (q.agentId)
+          usage.agentWeekMicrousd = await agentSpendSince(db, q.agentId, start, {
+            includeSpend: true,
+          });
         return usage;
       });
     },
@@ -183,7 +187,7 @@ export function createBudgetService(o: { now?: () => Date } = {}): EngineBudget 
             spentMicrousd: spaceSpent,
           } as const;
         }
-        const agentSpent = await agentSpendSince(db, q.agentId, start);
+        const agentSpent = await agentSpendSince(db, q.agentId, start, { includeSpend: true });
         if (agentSpent >= caps.agentWeekMicrousd) {
           return {
             ok: false,

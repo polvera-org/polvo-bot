@@ -20,6 +20,7 @@ import {
   expireDueApprovals,
   getApproval,
   getAutomationRun,
+  getRun,
   getSession,
   getThreadByAutomation,
   listApprovals,
@@ -151,7 +152,15 @@ export function createApprovals(deps: {
       threadId = session?.threadId ?? null;
       if (!threadId && session?.rootSessionId)
         threadId = (await getSession(db, session.rootSessionId))?.threadId ?? null;
-    } else if (row.automationRunId) {
+    }
+    // A helper's run (delegation) has no thread of its own: it shows in its root run's thread.
+    if (!threadId && row.runId) {
+      const run = await getRun(db, row.runId);
+      if (run?.threadId) threadId = run.threadId;
+      else if (run?.rootRunId && run.rootRunId !== run.id)
+        threadId = (await getRun(db, run.rootRunId))?.threadId ?? null;
+    }
+    if (!threadId && !row.sessionId && row.automationRunId) {
       const run = await getAutomationRun(db, row.automationRunId);
       if (run) threadId = (await getThreadByAutomation(db, run.automationId))?.id ?? null;
     }
@@ -224,7 +233,11 @@ export function createApprovals(deps: {
   }
 
   /** One client runs one query at a time, so the rows are viewed one after another. */
-  async function viewsOf(space: SpaceRef, db: TenantDb, rows: ApprovalRow[]): Promise<ApprovalView[]> {
+  async function viewsOf(
+    space: SpaceRef,
+    db: TenantDb,
+    rows: ApprovalRow[],
+  ): Promise<ApprovalView[]> {
     const out: ApprovalView[] = [];
     for (const row of rows) out.push(await toView(space, db, row));
     return out;
@@ -296,9 +309,11 @@ export function createApprovals(deps: {
         details: clean.details,
         binding: draft.binding ?? null,
         expiresInMs: draft.expiresInMs,
+        origin: o.kind === "session_action" ? "owner" : o.kind,
       });
       if (o.kind !== "session_action") origins.set(row.id, o);
-      if (run) threads.set(row.id, run.threadId);
+      // A helper's run has no thread of its own; `threadOf` finds its root's.
+      if (run?.threadId) threads.set(row.id, run.threadId);
       return toView(space, db, row);
     });
     events.emit("approval.requested", { spaceId: space.id, approvalId: view.id });
@@ -354,7 +369,11 @@ export function createApprovals(deps: {
       const result = await inSpace(space, async (db) => {
         const r = await decideApproval(db, approvalId, decision, by);
         if (!r) throw new EngineError("not_found", "That approval does not exist.");
-        return { view: await toView(space, db, r.approval), changed: r.changed };
+        return {
+          view: await toView(space, db, r.approval),
+          changed: r.changed,
+          expiredNow: r.expiredNow,
+        };
       });
       // A late decision returns the earlier result; it wakes nobody (CHAT-19).
       if (result.changed) {
@@ -370,8 +389,8 @@ export function createApprovals(deps: {
         }
         settled(space, [result.view], opts);
       }
-      // The compare-and-set may have found the row past its expiry and expired it instead.
-      else if (result.view.status === "expired") settled(space, [result.view]);
+      // The compare-and-set found the row past its expiry and expired it: this call announces it.
+      else if (result.expiredNow) settled(space, [result.view]);
       return result.view;
     },
 

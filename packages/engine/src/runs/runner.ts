@@ -50,6 +50,7 @@ import {
   markRunRunning,
   recordThreadActivity,
   setMessageRun,
+  setRunProcess,
   settleQueuedMessage,
   touchSession,
   updateSession,
@@ -426,7 +427,10 @@ export function createRunner(r: RunnerDeps): EngineRuns {
         prompt: p.prompt,
         hasAttachments: (internal.attachments?.length ?? 0) > 0,
         manual: p.harness ? { harness: p.harness, model: p.model ?? null } : null,
-        route: p.origin.kind !== "delegation",
+        // A helper uses its agent's own harness when it has one set (architecture 8); with none
+        // set, the router picks from the task, like any first prompt.
+        route:
+          p.origin.kind !== "delegation" || !(agent.harness && registry.harness(agent.harness)),
       });
       harnessId = pick.harness;
       model = pick.model;
@@ -437,6 +441,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
             microusd: pick.costMicrousd,
             estimated: false,
             ref: `session:${session.id}`,
+            agentId: agent.id,
           })
           .catch((err: unknown) =>
             log.error({ err: redactor.redactError(err) }, "could not record router spend"),
@@ -495,6 +500,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
         limits,
         permission: "edit",
         idempotencyKey: p.idempotencyKey ?? null,
+        origin: p.origin.kind,
       });
       if (result.ok) {
         if (internal.queuedMessageId)
@@ -891,7 +897,9 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       workspaceId: a.session.workspaceId,
       harnessId: harness.id,
       holdMs: config.holdMs ?? harness.capabilities.toolCallHoldMs,
-      permissionTool: config.permissionHarnesses.includes(harness.id),
+      // The harness says; one that does not is inferred from the configuration.
+      permissionTool:
+        harness.capabilities.permissionPrompt ?? config.permissionHarnesses.includes(harness.id),
       log: a.log,
       meter: a.meter,
       watchdog: { pause: () => watchdog.pause(), resume: () => watchdog.resume() },
@@ -952,6 +960,16 @@ export function createRunner(r: RunnerDeps): EngineRuns {
 
     const handle = req.conversationId ? await harness.resume(req) : await harness.start(req);
     a.handle = handle;
+    // Recorded so that recovery can stop this process group if the host dies before it does.
+    if (handle.pid !== undefined) {
+      const proc = { pid: handle.pid, command: handle.command ?? null };
+      await inSpace(space, (db) => setRunProcess(db, run.id, proc)).catch((err: unknown) =>
+        log.warn(
+          { runId: run.id, err: redactor.redactError(err) },
+          "could not record the harness pid",
+        ),
+      );
+    }
     if (a.ending) void handle.cancel(config.limits.killGraceMs).catch(() => undefined);
 
     for await (const raw of handle.events) {
@@ -1460,6 +1478,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
           microusd: snap.costMicrousd,
           estimated: snap.estimated,
           ref: `summary:${session.id}`,
+          agentId: agent.id,
         });
       const summary = redactor.redact(clip((text ?? "").trim(), MAX_SUMMARY));
       return summary ? { summary, fromHarness: true } : await fallback();
