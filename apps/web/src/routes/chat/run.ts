@@ -11,6 +11,8 @@ import {
   type SegmentReason,
 } from "@polvo/shared";
 
+import { stepWords } from "./steps";
+
 /**
  * What one run looks like on screen. Built by ONE reducer from the run's events, whether they
  * arrive live (SSE) or are read back from the log (history): what streams is what replays.
@@ -68,12 +70,7 @@ export interface CompactedPart {
   at: string;
 }
 export type RunPart =
-  | TextPart
-  | ApprovalPart
-  | DelegationPart
-  | CardPart
-  | NoticePart
-  | CompactedPart;
+  TextPart | ApprovalPart | DelegationPart | CardPart | NoticePart | CompactedPart;
 
 /** One thing the agent did (a tool call), in the owner's words where the tool gave any. */
 export interface WorkStep {
@@ -137,6 +134,18 @@ export function newRunView(runId: string, status: RunState = "queued"): RunView 
   };
 }
 
+/**
+ * A notice as the owner reads it, or null when it is not worth a line. Where an agent works is
+ * said at the start of a conversation only when it is a folder the owner gave it: "Working in
+ * book." The branch it works on is in the changes card, where it means something.
+ */
+export function noticeWords(code: NoticeCode, message: string): string | null {
+  if (code !== "workspace") return message;
+  const named = /^Working in (.+) on branch .+\.$/.exec(message);
+  if (named) return `Working in ${named[1]}.`;
+  return /scratch folder|no workspace/i.test(message) ? null : message;
+}
+
 const replacePart = (parts: RunPart[], next: RunPart): RunPart[] =>
   parts.map((p) => (p.kind === next.kind && p.id === next.id ? next : p));
 
@@ -159,7 +168,9 @@ export function applyRunEvent(view: RunView, e: RunEvent): RunView {
         next.endReason = e.endReason ?? null;
         if (e.error) next.error = e.error;
         // Whatever was still streaming is as done as it will get.
-        next.parts = view.parts.map((p) => (p.kind === "text" && !p.done ? { ...p, done: true } : p));
+        next.parts = view.parts.map((p) =>
+          p.kind === "text" && !p.done ? { ...p, done: true } : p,
+        );
       }
       return next;
     }
@@ -174,10 +185,7 @@ export function applyRunEvent(view: RunView, e: RunEvent): RunView {
       next.parts =
         found && found.kind === "text"
           ? replacePart(view.parts, { ...found, text: found.text + e.text })
-          : [
-              ...view.parts,
-              { kind: "text", id: e.messageId, text: e.text, done: false, at: e.at },
-            ];
+          : [...view.parts, { kind: "text", id: e.messageId, text: e.text, done: false, at: e.at }];
       return next;
     }
     case "text.done": {
@@ -193,7 +201,13 @@ export function applyRunEvent(view: RunView, e: RunEvent): RunView {
           id: e.toolCallId,
           name: e.name,
           origin: e.origin,
-          summary: e.summary,
+          // In the owner's words, whatever the program called it (see steps.ts).
+          summary: stepWords({
+            name: e.name,
+            origin: e.origin,
+            summary: e.summary,
+            input: e.input,
+          }),
           progress: null,
           input: e.input ?? null,
           ok: null,
@@ -214,8 +228,7 @@ export function applyRunEvent(view: RunView, e: RunEvent): RunView {
         ok: e.ok,
         result: e.summary ?? null,
         error: e.error ?? null,
-        durationMs:
-          e.durationMs ?? Math.max(0, Date.parse(e.at) - Date.parse(step.startedAt)),
+        durationMs: e.durationMs ?? Math.max(0, Date.parse(e.at) - Date.parse(step.startedAt)),
       });
       return next;
     }
@@ -281,12 +294,16 @@ export function applyRunEvent(view: RunView, e: RunEvent): RunView {
     case "context.compacted":
       next.parts = [...view.parts, { kind: "compacted", id: `${e.runId}:${e.seq}`, at: e.at }];
       return next;
-    case "notice":
+    case "notice": {
+      const message = noticeWords(e.code, e.message);
+      // Nothing worth saying (an agent with no folder works in its own: that is the default).
+      if (message === null) return next;
       next.parts = [
         ...view.parts,
-        { kind: "notice", id: `${e.runId}:${e.seq}`, code: e.code, message: e.message, at: e.at },
+        { kind: "notice", id: `${e.runId}:${e.seq}`, code: e.code, message, at: e.at },
       ];
       return next;
+    }
     case "report":
       next.report = e.report;
       return next;
