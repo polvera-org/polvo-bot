@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { AGENT_TRAITS } from "./agentStyle.js";
 import { timeZoneName, userSchema } from "./spaces.js";
 
 /**
@@ -48,8 +49,14 @@ export const setupStatusSchema = z.object({
   /** True when the server wants the one-time setup token (never on loopback in development). */
   tokenRequired: z.boolean(),
   harnesses: z.array(harnessCheckSchema),
-  /** Three or four bundled agents to start with. Empty = skip that step. */
+  /** Three or four bundled agents to start with: the main agent's team. Empty = skip that step. */
   starters: z.array(starterAgentSchema),
+  /**
+   * The main agent's template: the one the owner talks to, which hands work to the team. Its
+   * `firstMessage` opens with "Hi" so the screen can put the chosen name after it. Null when the
+   * catalog has none (or setup is done).
+   */
+  lead: starterAgentSchema.nullable(),
 });
 export type SetupStatus = z.infer<typeof setupStatusSchema>;
 
@@ -59,12 +66,36 @@ export type SetupStatus = z.infer<typeof setupStatusSchema>;
  */
 export const setupStatusQuery = z.object({ recheck: z.enum(["1"]).optional() });
 
+const knownTraits = new Set(AGENT_TRAITS.map((t) => t.id));
+
+/** The main agent as the owner made it in setup. Its personality is a set of editor trait ids. */
+export const setupLeadInput = z.object({
+  name: z.string().trim().min(1).max(80),
+  avatarSeed: z.string().trim().min(1).max(100),
+  traits: z
+    .array(z.string())
+    .max(10)
+    .refine((ids) => ids.every((id) => knownTraits.has(id)), { message: "Unknown trait" })
+    .default([]),
+});
+export type SetupLeadInput = z.input<typeof setupLeadInput>;
+
 export const setupInput = z.object({
   name: z.string().trim().min(1).max(80),
   email: z.email().max(200),
   password: z.string().min(8).max(200),
   spaceName: z.string().trim().min(1).max(80),
-  /** Bundled catalog entry to add as the first agent. Omitted = start with none. */
+  /**
+   * Make the main agent (`SetupStatus.lead`) with this name, face and personality. It gets a
+   * line to every agent in `team`, and its chat is the one the app opens.
+   */
+  lead: setupLeadInput.optional(),
+  /** Starter ids (`SetupStatus.starters[].id`) to add as the main agent's team. */
+  team: z.array(z.string().max(100)).max(20).optional(),
+  /**
+   * Older clients: one bundled catalog entry to add as the first agent. Read as `team: [it]`
+   * when `team` is absent. Omitted = start with none.
+   */
   firstAgent: z.string().max(100).optional(),
   /** `POLVO_SETUP_TOKEN`. Wrong or missing when required: 403 `forbidden`. */
   setupToken: z.string().max(200).optional(),
@@ -76,7 +107,10 @@ export type SetupInput = z.input<typeof setupInput>;
 export const setupResult = z.object({
   user: userSchema,
   spaceId: z.uuid(),
-  /** The first agent, when one was picked. Its thread exists from the start. */
+  /**
+   * The agent whose chat the app opens: the main agent when one was made, else the first agent
+   * picked. Its thread exists from the start, and so does every team member's.
+   */
   agentId: z.uuid().nullable(),
 });
 export type SetupResult = z.infer<typeof setupResult>;

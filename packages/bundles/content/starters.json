@@ -1,4 +1,9 @@
 {
+  "lead": {
+    "agent": "core/lead",
+    "blurb": "The one you talk to. It hands work to the team and reports back.",
+    "firstMessage": "Hi. Tell me in a few lines what you and your team can do for me. Then ask me two or three questions about my business, and suggest a first thing we could do together."
+  },
   "picks": [
     {
       "agent": "core/pixel",

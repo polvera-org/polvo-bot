@@ -26,6 +26,7 @@ export interface Loaded {
   raw: Map<string, RawListing & { kind: EntryKind }>;
   team: TeamEdge[];
   starters: StarterPick[];
+  lead: StarterPick | null;
 }
 
 function oneOf<T extends string>(meta: Meta, key: string, allowed: readonly T[], source: string): T {
@@ -100,6 +101,6 @@ export function loadContent(): Loaded {
   }
 
   const team = (JSON.parse(read("team.json")) as { edges: TeamEdge[] }).edges;
-  const starters = (JSON.parse(read("starters.json")) as { picks: StarterPick[] }).picks;
-  return { bundle, raw, team, starters };
+  const picks = JSON.parse(read("starters.json")) as { lead?: StarterPick; picks: StarterPick[] };
+  return { bundle, raw, team, starters: picks.picks, lead: picks.lead ?? null };
 }

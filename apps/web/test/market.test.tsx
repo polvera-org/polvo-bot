@@ -36,10 +36,10 @@ describe("marketplace", () => {
     for (const n of ["Pixel", "Juno", "Scout", "Quill"])
       expect(within(first).getByText(n)).toBeInTheDocument();
     const groups = screen.getByRole("radiogroup", { name: "What to look at" });
-    expect(within(groups).getByRole("radio", { name: /Agents 10/ })).toBeChecked();
+    expect(within(groups).getByRole("radio", { name: /Agents 11/ })).toBeChecked();
     expect(within(groups).getByRole("radio", { name: /Skills 12/ })).toBeInTheDocument();
     expect(within(groups).getByRole("radio", { name: /Routines 5/ })).toBeInTheDocument();
-    // ten agents: a search box earns its place; see the skills group for a long one
+    // eleven agents: a search box earns its place; see the skills group for a long one
     expect(screen.getByRole("searchbox")).toBeInTheDocument();
     // already added says so quietly, instead of offering to add again
     const shelf = screen.getByRole("region", { name: "Ready-made agents" });

@@ -3,7 +3,9 @@
 import { timingSafeEqual } from "node:crypto";
 
 import {
+  addDelegationEdge,
   claimBootstrap,
+  getAgent,
   getBootstrap,
   getUserByEmail,
   hasAnyUser,
@@ -13,7 +15,9 @@ import {
   releaseBootstrap,
   setBootstrapOwner,
   takeOverStaleBootstrap,
+  updateAgent,
   withLandlordDb,
+  withSpaceTx,
 } from "@polvo/db";
 import type { Space } from "@polvo/db";
 import type { SpaceRef } from "@polvo/kernel";
@@ -26,6 +30,8 @@ import {
   setupStatusQuery,
   setupStatusSchema,
   signInInput,
+  syncTraits,
+  traitsInInstructions,
   userSchema,
 } from "@polvo/shared";
 import type { AboutDto, HarnessDto, SetupStatus, StarterAgent } from "@polvo/shared";
@@ -38,6 +44,7 @@ import { DEFAULT_AUTH_RATE_LIMIT } from "../config.js";
 import { spaceOf, userOf } from "../http/context.js";
 import { ApiError, errorBody } from "../http/errors.js";
 import { createRateLimiter } from "../http/rate-limit.js";
+import { rehashAgent } from "../market/service.js";
 
 /** An unfinished claim older than this (the sign-up crashed) may be taken over. */
 const STALE_CLAIM_MS = 2 * 60 * 1000;
@@ -101,13 +108,40 @@ export async function createSpace(
   throw new ApiError("conflict", "Pick another name for the space.");
 }
 
+type CatalogPick = { agent: string; blurb: string; firstMessage: string };
+
+function asStarter(ctx: RouteContext, s: CatalogPick): StarterAgent | null {
+  const a = ctx.deps.catalog.bundle.agents.find((x) => x.key === s.agent);
+  return a ? { id: a.key, name: a.name, job: s.blurb, avatarSeed: a.avatarSeed, firstMessage: s.firstMessage } : null;
+}
+
 export function starterAgents(ctx: RouteContext): StarterAgent[] {
-  const agents = new Map(ctx.deps.catalog.bundle.agents.map((a) => [a.key, a]));
-  return ctx.deps.catalog.starters.flatMap((s) => {
-    const a = agents.get(s.agent);
-    return a
-      ? [{ id: a.key, name: a.name, job: s.blurb, avatarSeed: a.avatarSeed, firstMessage: s.firstMessage }]
-      : [];
+  return ctx.deps.catalog.starters.flatMap((s) => asStarter(ctx, s) ?? []);
+}
+
+/** The main agent's template, when the catalog ships one. */
+export function leadAgent(ctx: RouteContext): StarterAgent | null {
+  const lead = ctx.deps.catalog.lead;
+  return lead ? asStarter(ctx, lead) : null;
+}
+
+/**
+ * Names the main agent, gives it the face and personality chosen in setup (the traits live in its
+ * instructions' style block, as the editor keeps them), and a line to each team member.
+ */
+async function shapeLead(
+  space: SpaceRef,
+  leadId: string,
+  lead: { name: string; avatarSeed: string; traits: string[] },
+  teamIds: string[],
+): Promise<void> {
+  await withSpaceTx({ spaceId: space.id, schemaName: space.schemaName }, async (db) => {
+    const agent = await getAgent(db, leadId);
+    if (!agent) throw new ApiError("internal", "The main agent was not saved.");
+    const instructions = syncTraits(agent.instructions, traitsInInstructions(agent.instructions), lead.traits);
+    await updateAgent(db, leadId, { name: lead.name, avatarSeed: lead.avatarSeed, instructions });
+    await rehashAgent(db, leadId);
+    for (const id of teamIds) if (id !== leadId) await addDelegationEdge(db, leadId, id);
   });
 }
 
@@ -173,6 +207,7 @@ export function instanceRoutes(app: ZApp, ctx: RouteContext): void {
         tokenRequired: deps.config.setupTokenRequired,
         harnesses: needed ? await deps.harnessProbe({ recheck }) : [],
         starters: needed ? starterAgents(ctx) : [],
+        lead: needed ? leadAgent(ctx) : null,
       };
     },
   );
@@ -190,8 +225,20 @@ export function instanceRoutes(app: ZApp, ctx: RouteContext): void {
         if (!input.setupToken || !sameSecret(input.setupToken, deps.config.setupToken))
           throw new ApiError("forbidden", "That setup code is not right.");
       }
-      if (input.firstAgent && !starterAgents(ctx).some((s) => s.id === input.firstAgent) && !deps.catalog.listing(input.firstAgent))
-        throw new ApiError("validation_error", "That first agent is not in the catalog.");
+      // The team: the starters picked, or the one first agent an older client sends.
+      const team = [...new Set(input.team ?? (input.firstAgent ? [input.firstAgent] : []))];
+      const starters = starterAgents(ctx);
+      for (const key of team)
+        if (!starters.some((s) => s.id === key) && deps.catalog.listing(key)?.kind !== "agent")
+          throw new ApiError("validation_error", "That agent is not in the catalog.");
+      const leadPick = input.lead ? deps.catalog.lead : null;
+      if (input.lead && !leadPick) throw new ApiError("validation_error", "This install has no main agent to set up.");
+      if (input.lead) {
+        // The delegate tool finds a teammate by name: the main agent needs a name of its own.
+        const name = input.lead.name.toLowerCase();
+        const clash = team.map((k) => deps.catalog.listing(k)?.title ?? "").find((t) => t.toLowerCase() === name);
+        if (clash) throw new ApiError("validation_error", `${clash} is on the team already. Give your main agent another name.`);
+      }
 
       // One claimer wins. Only a claim left by a crashed attempt (no owner, older than two
       // minutes) may be taken over, atomically; a double submit of the same form loses here.
@@ -220,13 +267,21 @@ export function instanceRoutes(app: ZApp, ctx: RouteContext): void {
       await withLandlordDb((db) => setBootstrapOwner(db, owner.id, owner.email));
 
       const space = await createSpace(ctx, { name: input.spaceName, ownerUserId: owner.id, timeZone: input.timeZone });
-      let agentId: string | null = null;
-      if (input.firstAgent) {
-        const ref = spaceRefOf(space);
-        const installed = await ctx.market.install(ref, input.firstAgent);
+      const ref = spaceRefOf(space);
+      // Every agent's thread exists from the start. The main agent's is opened last, so it heads
+      // the chat list (newest activity first), and it is the chat the app opens.
+      const teamIds: string[] = [];
+      for (const key of team) {
+        const installed = await ctx.market.install(ref, key, { allowExisting: true });
+        teamIds.push(installed.id);
+        await deps.engine.threads.open(ref, installed.id);
+      }
+      let agentId: string | null = teamIds[0] ?? null;
+      if (input.lead && leadPick) {
+        const installed = await ctx.market.install(ref, leadPick.agent, { allowExisting: true });
+        await shapeLead(ref, installed.id, input.lead, teamIds);
+        await deps.engine.threads.open(ref, installed.id);
         agentId = installed.id;
-        // "Its thread exists from the start."
-        await deps.engine.threads.open(ref, agentId);
       }
       forwardCookies(res, reply);
       return reply.code(201).send({

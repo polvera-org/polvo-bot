@@ -27,7 +27,7 @@ export function contentOf(kind: EntryKind, entry: Entry): Record<string, unknown
 export const sourceHash = (kind: EntryKind, entry: Entry): string => contentHash(contentOf(kind, entry));
 
 export function createCatalog(): Catalog {
-  const { bundle, raw, team, starters } = loadContent();
+  const { bundle, raw, team, starters, lead } = loadContent();
   const agents = new Map(bundle.agents.map((a) => [a.key, a]));
   const skills = new Map(bundle.skills.map((s) => [s.key, s]));
   const automations = new Map(bundle.automations.map((a) => [a.key, a]));
@@ -96,5 +96,6 @@ export function createCatalog(): Catalog {
       return team.filter((e) => have.has(e.from) && have.has(e.to));
     },
     starters,
+    lead,
   };
 }

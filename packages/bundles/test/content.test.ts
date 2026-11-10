@@ -17,7 +17,7 @@ describe("bundle", () => {
   });
 
   it("has the planned shape", () => {
-    expect(bundle.agents.length).toBe(8);
+    expect(bundle.agents.length).toBe(9);
     expect(bundle.skills.length).toBe(11);
     expect(bundle.automations.length).toBe(4);
   });
@@ -235,6 +235,32 @@ describe("starter picks", () => {
       expect(s.firstMessage).toMatch(/what you can/);
       expect(s.firstMessage).toMatch(/ask me/i);
     }
+  });
+});
+
+describe("the main agent", () => {
+  const lead = catalog.lead!;
+  const agent = bundle.agents.find((a) => a.key === lead?.agent)!;
+
+  it("is a bundled agent that is not also a starter pick", () => {
+    expect(lead).not.toBeNull();
+    expect(agent).toBeDefined();
+    expect(catalog.starters.map((s) => s.agent)).not.toContain(lead.agent);
+    expect(lead.blurb.length).toBeGreaterThan(0);
+  });
+
+  it("hands work to its team through the delegate tool, and reports back", () => {
+    expect(agent.instructions).toMatch(/`delegate`/);
+    expect(agent.instructions).toMatch(/report/i);
+    expect(agent.tools).toEqual([]);
+  });
+
+  it("opens with a message that can be sent as it is, about it and its team", () => {
+    expect(lead.firstMessage).toMatch(/^Hi\b/);
+    expect(lead.firstMessage).not.toMatch(/\.\.\.|…|\[[^\]]*\]|<[^>]*>/);
+    expect(lead.firstMessage).toMatch(/what you and your team can do/);
+    expect(lead.firstMessage).toMatch(/two or three questions about my business/);
+    expect(lead.firstMessage).toMatch(/suggest a first thing/);
   });
 });
 

@@ -1,4 +1,4 @@
-import type { SetupStatus } from "@polvo/shared";
+import { AGENT_TRAITS, type SetupStatus } from "@polvo/shared";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
@@ -12,6 +12,14 @@ import {
   writeDraft,
   type Answers,
 } from "../src/routes/auth/steps";
+import {
+  NAME_IDEAS,
+  PERSONALITIES,
+  initialFaces,
+  leadMessage,
+  nextName,
+  shuffledFaces,
+} from "../src/routes/auth/lead";
 import { MOCK_SETUP_CODE } from "../src/mock/domains/auth";
 import { mountApp, startMockServer, stubViewport } from "./helpers";
 
@@ -58,16 +66,71 @@ async function spaceStep(user: User, name = "Padaria Souza") {
   await user.click(screen.getByRole("button", { name: "Continue" }));
 }
 
+/** The main agent and its team, as suggested: the short path is Continue, Continue. */
+async function leadAndTeam(user: User) {
+  expect(await h1()).toHaveTextContent("Now, meet your main agent.");
+  await user.click(screen.getByRole("button", { name: "Continue" }));
+  expect(await h1()).toHaveTextContent("Who should be on my team?");
+  await user.click(screen.getByRole("button", { name: "Continue" }));
+}
+
+type Mock = ReturnType<typeof startMockServer>;
+async function inSpace<T>(server: Mock, path: string): Promise<T> {
+  const spaces = (await (await server.fetch("/api/spaces")).json()) as { items: { id: string }[] };
+  const res = await server.fetch(`/api${path}`, {
+    headers: { "x-space-id": spaces.items[0]!.id },
+  });
+  return (await res.json()) as T;
+}
+
 describe("first run", () => {
-  it("goes from nothing to a first message in the first agent's chat", async () => {
+  it("goes from nothing to a main agent with a team, and a first message in its chat", async () => {
     const user = userEvent.setup();
     const { router, server } = await fresh({ at: "/automations" });
     expect(await h1()).toHaveTextContent("Let's set up polvo");
+    expect(screen.getByText("Five short questions, about a minute:")).toBeInTheDocument();
+    expect(screen.getByText("your main agent: the one you talk to")).toBeInTheDocument();
     expect(screen.queryByRole("navigation", { name: "Main" })).toBeNull();
 
     await youStep(user);
+    // Right after the account: the main agent, never a worker agent.
+    expect(await h1()).toHaveTextContent("Now, meet your main agent.");
+    expect(screen.getByText("Step 2 of 6")).toBeInTheDocument();
+    const name = screen.getByLabelText("Its name");
+    expect(name).toHaveValue("Otto");
+    expect(name).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "Suggest another name" }));
+    expect(name).toHaveValue("Mara");
+    // A face from the grid, and a personality; the preview follows both.
+    const faces = screen.getByRole("radiogroup", { name: "Its face" });
+    expect(within(faces).getAllByRole("radio")).toHaveLength(6);
+    expect(within(faces).getAllByRole("radio")[0]).toBeChecked();
+    await user.click(within(faces).getByRole("radio", { name: "Face 3" }));
+    expect(within(faces).getByRole("radio", { name: "Face 3" })).toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Show other faces" }));
+    // The chosen face stays, first; the others are new.
+    expect(within(faces).getAllByRole("radio")[0]).toBeChecked();
+    const talks = screen.getByRole("radiogroup", { name: "How it talks" });
+    expect(within(talks).getAllByRole("radio")).toHaveLength(5);
+    expect(within(talks).getByRole("radio", { name: /Warm & encouraging/ })).toBeChecked();
+    await user.click(within(talks).getByRole("radio", { name: /Calm & thorough/ }));
+    const preview = screen.getByRole("group", { name: "How it will look" });
+    expect(preview).toHaveTextContent("Mara");
+    expect(preview).toHaveTextContent(/Let me check a couple of things first/);
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+
+    // The main agent asks for its own team: every starter, picked by default, any can go.
+    expect(await h1()).toHaveTextContent("I'm Mara. Who should be on my team?");
+    const team = screen.getByRole("group", { name: "Mara's team" });
+    const boxes = within(team).getAllByRole("checkbox");
+    expect(boxes).toHaveLength(4);
+    for (const b of boxes) expect(b).toBeChecked();
+    await user.click(within(team).getByRole("checkbox", { name: /Juno/ }));
+    await user.click(within(team).getByRole("checkbox", { name: /Quill/ }));
+    expect(within(team).getByRole("checkbox", { name: /Juno/ })).not.toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+
     expect(await h1()).toHaveTextContent("Nice to meet you, Ana.");
-    expect(screen.getByText("Step 2 of 5")).toBeInTheDocument();
     await spaceStep(user);
 
     expect(await h1()).toHaveTextContent("This computer is ready for agents.");
@@ -76,26 +139,23 @@ describe("first run", () => {
     expect(screen.getByText("Optional")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Continue" }));
 
-    expect(await h1()).toHaveTextContent("Pick your first teammate.");
-    const group = screen.getByRole("radiogroup", { name: "Your first teammate" });
-    // The first ready-made agent is picked already: the shortest path is Continue.
-    expect(within(group).getByRole("radio", { name: /Pixel/ })).toBeChecked();
-    expect(within(group).getAllByRole("radio")).toHaveLength(5);
-    await user.click(screen.getByRole("button", { name: "Continue" }));
-
-    expect(await h1()).toHaveTextContent("Pixel is ready to meet you.");
+    expect(await h1()).toHaveTextContent("Mara is ready to meet you.");
     expect(screen.getByRole("button", { name: /You.*Ana Souza/ })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /Main agent.*Mara · Calm & thorough/ }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Its team.*Pixel and Scout/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /First space.*Padaria Souza/ })).toBeInTheDocument();
-    const box = screen.getByLabelText("Your first message to Pixel");
-    expect((box as HTMLTextAreaElement).value).toMatch(/what you can build for me/);
-    await user.clear(box);
-    await user.type(box, "Hi. What should we look into first?");
-    await user.click(screen.getByRole("button", { name: "Say hi to Pixel" }));
+    const box = screen.getByLabelText<HTMLTextAreaElement>("Your first message to Mara");
+    // Ready to send as it is: what it and its team can do, questions back, a first thing to do.
+    expect(box.value).toMatch(/^Hi Mara\. Tell me in a few lines what you and your team can do/);
+    expect(box.value).toMatch(/two or three questions about my business/);
+    expect(box.value).not.toMatch(/\.\.\.|…|\[|</);
+    const sent = box.value;
+    await user.click(screen.getByRole("button", { name: "Say hi to Mara" }));
 
     await waitFor(() => expect(path(router)).toMatch(/^\/chat\//), { timeout: 3000 });
-    expect(
-      await screen.findByText("Hi. What should we look into first?", {}, { timeout: 3000 }),
-    ).toBeInTheDocument();
+    expect(await screen.findAllByText(sent, {}, { timeout: 3000 })).not.toHaveLength(0);
     expect(await screen.findByRole("navigation", { name: "Main" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Space: Padaria Souza/ })).toBeInTheDocument();
 
@@ -105,6 +165,69 @@ describe("first run", () => {
     const again = await server.fetch("/api/setup", { method: "POST", body: "{}" });
     expect(again.status).toBe(409);
     expect(readDraft()).toBeNull();
+
+    // The main agent as made, its team, a line to each, and its chat at the top of the list.
+    const agents = (
+      await inSpace<{
+        items: { id: string; name: string; avatarSeed: string | null; traits?: string[] }[];
+      }>(server, "/agents")
+    ).items;
+    expect(agents.map((a) => a.name).sort()).toEqual(["Mara", "Pixel", "Scout"]);
+    const mara = agents.find((a) => a.name === "Mara")!;
+    expect(mara.avatarSeed).toBe("lead-moss");
+    expect(mara.traits).toEqual(["plain", "thorough", "asks-first"]);
+    const edges = (
+      await inSpace<{ items: { fromAgentId: string; toAgentId: string }[] }>(server, "/team/edges")
+    ).items;
+    const nameOf = new Map(agents.map((a) => [a.id, a.name]));
+    expect(
+      edges.map((e) => `${nameOf.get(e.fromAgentId)}>${nameOf.get(e.toAgentId)}`).sort(),
+    ).toEqual(["Mara>Pixel", "Mara>Scout"]);
+    const threads = (await inSpace<{ items: { agentId: string | null }[] }>(server, "/threads"))
+      .items;
+    expect(threads[0]!.agentId).toBe(mara.id);
+    expect(path(router)).toBe(
+      `/chat/${(await inSpace<{ items: { id: string }[] }>(server, "/threads")).items[0]!.id}`,
+    );
+  });
+
+  it("the main agent can't take a ready-made agent's name, and may work alone", async () => {
+    const user = userEvent.setup();
+    const { server } = await fresh();
+    await youStep(user);
+    const name = await screen.findByLabelText("Its name");
+    await user.clear(name);
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    expect(name).toHaveAccessibleDescription(
+      "Give your main agent a name. You can change it later.",
+    );
+    await user.type(name, "scout{Enter}");
+    expect(
+      await screen.findByText(/Scout is a ready-made agent's name\. Pick another/),
+    ).toBeInTheDocument();
+    expect(await h1()).toHaveTextContent("Now, meet your main agent.");
+    await user.clear(name);
+    await user.type(name, "Mara{Enter}");
+
+    expect(await h1()).toHaveTextContent("I'm Mara. Who should be on my team?");
+    const team = screen.getByRole("group", { name: "Mara's team" });
+    for (const b of within(team).getAllByRole("checkbox")) await user.click(b);
+    expect(
+      screen.getByText("Nobody picked: Mara works alone until you add someone."),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    await spaceStep(user);
+    await user.click(await button("Continue"));
+    expect(await h1()).toHaveTextContent("Mara is ready to meet you.");
+    expect(
+      screen.getByRole("button", { name: /Its team.*Nobody yet: Mara works alone/ }),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Open the chat without sending" }));
+    await waitFor(async () =>
+      expect(
+        (await inSpace<{ items: { name: string }[] }>(server, "/agents")).items.map((a) => a.name),
+      ).toEqual(["Mara"]),
+    );
   });
 
   it("says what is missing next to the field, and Enter continues", async () => {
@@ -126,8 +249,8 @@ describe("first run", () => {
 
     await user.type(screen.getByLabelText("Email"), "@example.com");
     await user.type(screen.getByLabelText("Password"), " horse{Enter}");
-    expect(await h1()).toHaveTextContent(/What should we call your first space/);
-    expect(screen.getByLabelText("Space name")).toHaveFocus();
+    expect(await h1()).toHaveTextContent("Now, meet your main agent.");
+    expect(screen.getByLabelText("Its name")).toHaveFocus();
   });
 
   it("shows the password on request", async () => {
@@ -146,12 +269,19 @@ describe("first run", () => {
     const user = userEvent.setup();
     await fresh();
     await youStep(user);
+    await user.click(await button("Suggest another name"));
+    await leadAndTeam(user);
     await user.click(await button("Ana's company"));
     expect(screen.getByLabelText("Space name")).toHaveValue("Ana's company");
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    expect(await h1()).toHaveTextContent("I'm Mara.");
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    expect(await screen.findByLabelText("Its name")).toHaveValue("Mara");
     await user.click(screen.getByRole("button", { name: "Back" }));
     expect(await screen.findByLabelText("Your name")).toHaveValue("Ana Souza");
     expect(screen.getByLabelText("Password")).toHaveValue("correct horse");
     await user.click(screen.getByRole("button", { name: "Continue" }));
+    await leadAndTeam(user);
     expect(await screen.findByLabelText("Space name")).toHaveValue("Ana's company");
   });
 
@@ -159,6 +289,11 @@ describe("first run", () => {
     const user = userEvent.setup();
     const first = await fresh();
     await youStep(user);
+    await user.click(await button("Suggest another name"));
+    await user.click(screen.getByRole("radio", { name: /Playful/ }));
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    await user.click(await screen.findByRole("checkbox", { name: /Pixel/ }));
+    await user.click(screen.getByRole("button", { name: "Continue" }));
     await spaceStep(user);
     expect(await h1()).toHaveTextContent("This computer is ready");
     first.unmount();
@@ -174,6 +309,13 @@ describe("first run", () => {
 
     await user.type(screen.getByLabelText("Password"), "correct horse{Enter}");
     expect(await h1()).toHaveTextContent("This computer is ready");
+    // The main agent and its team came back too.
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    expect(await h1()).toHaveTextContent("Mara is ready to meet you.");
+    expect(screen.getByRole("button", { name: /Main agent.*Mara · Playful/ })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /Its team.*Juno, Scout and Quill/ }),
+    ).toBeInTheDocument();
   });
 
   it("a deep link past an unanswered step lands on that step", async () => {
@@ -194,31 +336,35 @@ describe("first run", () => {
     await user.keyboard("ana@example.com");
     await user.tab();
     await user.keyboard("correct horse{Enter}");
+    // The main agent: its name has focus; Enter keeps the suggestion.
+    expect(await h1()).toHaveTextContent("Now, meet your main agent.");
+    expect(screen.getByLabelText("Its name")).toHaveFocus();
+    await user.keyboard("{Enter}");
+    // The team: a step with nothing to type puts focus on its question; Space unticks.
+    expect(await h1()).toHaveTextContent("I'm Otto. Who should be on my team?");
+    expect(await h1()).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole("checkbox", { name: /Pixel/ })).toHaveFocus();
+    await user.keyboard(" ");
+    expect(screen.getByRole("checkbox", { name: /Pixel/ })).not.toBeChecked();
+    for (let i = 0; i < 5; i++) await user.tab(); // Juno, Scout, Quill, Back, Continue
+    expect(screen.getByRole("button", { name: "Continue" })).toHaveFocus();
+    await user.keyboard("{Enter}");
     await user.keyboard("Padaria{Enter}");
     expect(await h1()).toHaveTextContent("This computer is ready");
-    // A step with nothing to type puts focus on its question; Back, Check again, Continue follow.
+    // Back, Check again, Continue follow the question.
     expect(await h1()).toHaveFocus();
     await user.tab();
     await user.tab();
     await user.tab();
     expect(screen.getByRole("button", { name: "Continue" })).toHaveFocus();
     await user.keyboard("{Enter}");
-    expect(await h1()).toHaveTextContent("Pick your first teammate.");
-    // Tab into the group, arrows choose.
-    await user.tab();
-    expect(screen.getByRole("radio", { name: /Pixel/ })).toHaveFocus();
-    await user.keyboard("{ArrowDown}");
-    expect(screen.getByRole("radio", { name: /Juno/ })).toBeChecked();
-    await user.tab();
-    await user.tab();
-    expect(screen.getByRole("button", { name: "Continue" })).toHaveFocus();
-    await user.keyboard("{Enter}");
-    expect(await h1()).toHaveTextContent("Juno is ready to meet you.");
+    expect(await h1()).toHaveTextContent("Otto is ready to meet you.");
     expect(await h1()).toHaveFocus();
-    for (let i = 0; i < 5; i++) await user.tab(); // four summary rows, then the message
-    expect(screen.getByLabelText("Your first message to Juno")).toHaveFocus();
+    for (let i = 0; i < 6; i++) await user.tab(); // five summary rows, then the message
+    expect(screen.getByLabelText("Your first message to Otto")).toHaveFocus();
     await user.keyboard("{Tab}{Tab}{Tab}");
-    expect(screen.getByRole("button", { name: "Say hi to Juno" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Say hi to Otto" })).toHaveFocus();
     await user.keyboard("{Enter}");
     await waitFor(() => expect(path(router)).toMatch(/^\/chat\//), { timeout: 3000 });
   });
@@ -229,6 +375,7 @@ describe("first run: the harness check", () => {
     const user = userEvent.setup();
     await fresh({ machine: "none" });
     await youStep(user);
+    await leadAndTeam(user);
     await spaceStep(user);
     expect(await h1()).toHaveTextContent("Your agents need a program to think with.");
     expect(screen.getByText("Claude Code is not installed.")).toBeInTheDocument();
@@ -251,14 +398,14 @@ describe("first run: the harness check", () => {
     const user = userEvent.setup();
     const { router } = await fresh({ machine: "login" });
     await youStep(user);
+    await leadAndTeam(user);
     await spaceStep(user);
     expect(await h1()).toHaveTextContent("Your agents need a program to think with.");
     await user.click(screen.getByRole("button", { name: "Continue without one" }));
-    await user.click(await button("Continue"));
-    expect(await h1()).toHaveTextContent("Pixel is ready to meet you.");
+    expect(await h1()).toHaveTextContent("Otto is ready to meet you.");
     expect(screen.queryByLabelText(/Your first message/)).toBeNull();
-    expect(screen.getByText("Pixel's chat will be waiting.")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Open Pixel's chat" }));
+    expect(screen.getByText("Otto's chat will be waiting.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Open Otto's chat" }));
     await waitFor(() => expect(path(router)).toMatch(/^\/chat\//), { timeout: 3000 });
   });
 });
@@ -268,6 +415,7 @@ describe("first run: the setup code", () => {
     const user = userEvent.setup();
     const { router } = await fresh({ code: true });
     await youStep(user);
+    await leadAndTeam(user);
     await spaceStep(user);
     expect(await h1()).toHaveTextContent("One more thing: your setup code.");
     expect(screen.getByText("POLVO_SETUP_TOKEN")).toBeInTheDocument();
@@ -275,7 +423,6 @@ describe("first run: the setup code", () => {
     expect(screen.getByText("Paste the setup code to continue.")).toBeInTheDocument();
     await user.type(screen.getByLabelText("Setup code"), "not-it{Enter}");
     await user.click(await button("Continue")); // the check
-    await user.click(await button("Continue")); // the teammate
     await user.click(await button("Open the chat without sending"));
 
     await waitFor(async () =>
@@ -284,7 +431,6 @@ describe("first run: the setup code", () => {
     expect(await screen.findByText(/That setup code doesn't match/)).toBeInTheDocument();
     await user.clear(screen.getByLabelText("Setup code"));
     await user.type(screen.getByLabelText("Setup code"), `${MOCK_SETUP_CODE}{Enter}`);
-    await user.click(await button("Continue"));
     await user.click(await button("Continue"));
     await user.click(await button("Open the chat without sending"));
     await waitFor(() => expect(path(router)).toMatch(/^\/chat\//), { timeout: 3000 });
@@ -297,6 +443,23 @@ describe("first run: the setup code", () => {
     >;
     expect(stepsFor(status)).toEqual(["hello", "you", "space", "check", "ready"]);
     expect(stepsFor({ ...status, tokenRequired: true })).toContain("code");
+  });
+
+  it("asks for the main agent right after the account, then its team", () => {
+    const status = {
+      tokenRequired: false,
+      starters: [{} as SetupStatus["starters"][number]],
+      lead: {} as NonNullable<SetupStatus["lead"]>,
+    };
+    expect(stepsFor(status)).toEqual(["hello", "you", "lead", "team", "space", "check", "ready"]);
+    expect(stepsFor({ ...status, lead: null })).toEqual([
+      "hello",
+      "you",
+      "team",
+      "space",
+      "check",
+      "ready",
+    ]);
   });
 });
 
@@ -364,6 +527,36 @@ describe("demo switches (mock only)", () => {
     expect(status.starters.map((s) => s.name)).toEqual(["Pixel", "Juno", "Scout", "Quill"]);
     for (const s of status.starters) expect(s.firstMessage.length).toBeGreaterThan(10);
   });
+
+  it("offers the main agent's template on a fresh install only", async () => {
+    const server = startMockServer();
+    let status = (await (await server.fetch("/api/setup")).json()) as SetupStatus;
+    expect(status.lead).toBeNull();
+    await server.fetch("/api/__mock/fresh-install", { method: "POST" });
+    status = (await (await server.fetch("/api/setup")).json()) as SetupStatus;
+    expect(status.lead).toMatchObject({ id: "core/lead", name: "Otto", avatarSeed: "otto-lead" });
+    expect(status.lead!.firstMessage).toMatch(/^Hi\. /);
+  });
+
+  it("refuses a main agent named like one of its team", async () => {
+    const server = startMockServer();
+    await server.fetch("/api/__mock/fresh-install", { method: "POST" });
+    const res = await server.fetch("/api/setup", {
+      method: "POST",
+      body: JSON.stringify({
+        name: "Ana",
+        email: "ana@example.com",
+        password: "correct horse",
+        spaceName: "Padaria",
+        lead: { name: "Pixel", avatarSeed: "x", traits: [] },
+        team: ["core/pixel"],
+      }),
+    });
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { error: { message: string } }).error.message).toBe(
+      "Pixel is on the team already. Give your main agent another name.",
+    );
+  });
 });
 
 describe("first run: the steps", () => {
@@ -388,10 +581,34 @@ describe("first run: the steps", () => {
   });
 
   it("keeps everything but the password and the code", () => {
-    writeDraft({ ...done, setupCode: "secret-code" }, "check");
-    const raw = sessionStorage.getItem("polvo.welcome.v1") ?? "";
+    writeDraft(
+      {
+        ...done,
+        setupCode: "secret-code",
+        leadName: "Mara",
+        leadSeed: "lead-sky",
+        personality: "calm",
+        team: ["core/scout"],
+      },
+      "check",
+    );
+    const raw = sessionStorage.getItem("polvo.welcome.v2") ?? "";
     expect(raw).not.toMatch(/correct horse|secret-code/);
-    expect(readDraft()).toMatchObject({ name: "Ana", spaceName: "Padaria", furthest: "check" });
+    expect(readDraft()).toMatchObject({
+      name: "Ana",
+      spaceName: "Padaria",
+      furthest: "check",
+      leadName: "Mara",
+      leadSeed: "lead-sky",
+      personality: "calm",
+      team: ["core/scout"],
+    });
+    // A hand-edited draft: an unknown personality falls back, a broken team means "everyone".
+    sessionStorage.setItem(
+      "polvo.welcome.v2",
+      JSON.stringify({ personality: "grumpy", team: [1, 2] }),
+    );
+    expect(readDraft()).toMatchObject({ personality: "warm", team: null });
   });
 
   it("explains each problem in words that say what to do", () => {
@@ -400,5 +617,46 @@ describe("first run: the steps", () => {
     );
     expect(problems("space", { ...done, spaceName: "" }).spaceName).toMatch(/even a short one/);
     expect(problems("check", emptyAnswers())).toEqual({});
+    expect(problems("lead", { ...done, leadName: " " }).leadName).toMatch(/Give your main agent/);
+    expect(problems("lead", { ...done, leadName: "juno" }, { taken: ["Juno"] }).leadName).toBe(
+      "Juno is a ready-made agent's name. Pick another, so the two don't get mixed up.",
+    );
+  });
+});
+
+describe("first run: the main agent", () => {
+  it("suggests names that are not taken, in turn", () => {
+    expect(nextName("Otto")).toBe("Mara");
+    expect(nextName("Mara", ["Theo"])).toBe("Iris");
+    expect(nextName("someone else")).toBe(NAME_IDEAS[0]);
+    expect(nextName(NAME_IDEAS[NAME_IDEAS.length - 1]!)).toBe(NAME_IDEAS[0]);
+  });
+
+  it("each personality is a set of the editor's traits, one per group", () => {
+    const groups = new Map(AGENT_TRAITS.map((t) => [t.id, t.group]));
+    for (const p of PERSONALITIES) {
+      expect(
+        p.traits.every((id) => groups.has(id)),
+        p.id,
+      ).toBe(true);
+      expect(new Set(p.traits.map((id) => groups.get(id))).size, p.id).toBe(p.traits.length);
+    }
+  });
+
+  it("offers six faces and keeps the chosen one first on a shuffle", () => {
+    expect(initialFaces("otto-lead", null)).toHaveLength(6);
+    expect(initialFaces("otto-lead", "face-x")[0]).toBe("face-x");
+    let n = 0;
+    const faces = shuffledFaces("lead-sky", () => (n++ % 97) / 97);
+    expect(faces).toHaveLength(6);
+    expect(faces[0]).toBe("lead-sky");
+    expect(new Set(faces).size).toBe(6);
+  });
+
+  it("addresses the first message to the chosen name", () => {
+    expect(leadMessage("Hi. Tell me what you can do.", " Mara ")).toBe(
+      "Hi Mara. Tell me what you can do.",
+    );
+    expect(leadMessage("Hi. Tell me.", "")).toBe("Hi. Tell me.");
   });
 });

@@ -134,6 +134,18 @@ describe("setup and settings", () => {
     expect(() => setupInput.parse({ ...ok, email: "nope" })).toThrow();
   });
 
+  it("setup can make a main agent with a personality of editor traits, and its team", () => {
+    const ok = { name: "Sam", email: "sam@example.com", password: "12345678", spaceName: "Home" };
+    const lead = { name: " Mara ", avatarSeed: "mara-1", traits: ["warm", "steady", "keeps-posted"] };
+    expect(setupInput.parse({ ...ok, lead, team: ["core/pixel"] })).toMatchObject({
+      lead: { name: "Mara", avatarSeed: "mara-1", traits: ["warm", "steady", "keeps-posted"] },
+      team: ["core/pixel"],
+    });
+    expect(setupInput.parse({ ...ok, lead: { name: "Mara", avatarSeed: "x" } }).lead?.traits).toEqual([]);
+    expect(() => setupInput.parse({ ...ok, lead: { ...lead, traits: ["grumpy"] } })).toThrow();
+    expect(() => setupInput.parse({ ...ok, lead: { ...lead, name: " " } })).toThrow();
+  });
+
   it("a budget limit can be lifted with null", () => {
     expect(budgetPatch.parse({ monthlyLimitUsd: null })).toEqual({ monthlyLimitUsd: null });
     expect(() => budgetPatch.parse({ monthlyLimitUsd: -1 })).toThrow();

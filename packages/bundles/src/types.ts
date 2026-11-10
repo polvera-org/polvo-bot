@@ -78,6 +78,11 @@ export interface Catalog {
   /** The edges whose two agents are both in `installedAgentKeys`. */
   teamFor(installedAgentKeys: Iterable<string>): TeamEdge[];
   starters: StarterPick[];
+  /**
+   * The main agent first run sets up: the one the owner talks to, which hands work to the
+   * starters picked as its team. Null when the content ships none.
+   */
+  lead: StarterPick | null;
 }
 
 export type { BundledAgent, BundledAutomation, BundledSkill };

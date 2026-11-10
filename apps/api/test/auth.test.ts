@@ -190,6 +190,85 @@ describe.skipIf(!reachable)("auth and setup", () => {
   });
 });
 
+describe.skipIf(!reachable)("setup with a main agent and its team", () => {
+  let w: World;
+  beforeAll(async () => {
+    w = await startWorld();
+  });
+  afterAll(async () => {
+    await w?.close();
+  });
+
+  it("offers the main agent's template, opening with Hi and no blanks", async () => {
+    const s = setupStatusSchema.parse((await w.call("GET", "/api/setup")).json());
+    expect(s.lead).toMatchObject({ id: "core/lead", name: "Otto" });
+    expect(s.lead!.firstMessage).toMatch(/^Hi\. Tell me in a few lines what you and your team can do/);
+    expect(s.starters.map((x) => x.id)).not.toContain("core/lead");
+  });
+
+  it("refuses a main agent named like one of its team, and unknown team members", async () => {
+    const base = { name: "Nic", email: "nic@test.invalid", password: "correct horse battery", spaceName: "Home" };
+    const clash = await w.call("POST", "/api/setup", {
+      body: { ...base, lead: { name: "pixel", avatarSeed: "a", traits: [] }, team: ["core/pixel"] },
+    });
+    expect(clash.statusCode).toBe(400);
+    expect(clash.json()).toMatchObject({ error: { message: "Pixel is on the team already. Give your main agent another name." } });
+    const unknown = await w.call("POST", "/api/setup", { body: { ...base, team: ["core/nope"] } });
+    expect(unknown.statusCode).toBe(400);
+    const badTrait = await w.call("POST", "/api/setup", {
+      body: { ...base, lead: { name: "Mara", avatarSeed: "a", traits: ["grumpy"] } },
+    });
+    expect(badTrait.statusCode).toBe(400);
+    // Nothing was made: setup is still open.
+    expect(setupStatusSchema.parse((await w.call("GET", "/api/setup")).json()).needed).toBe(true);
+  });
+
+  it("makes the main agent as chosen, the team, a line to each, and opens the main agent's chat first", async () => {
+    const res = await w.call("POST", "/api/setup", {
+      body: {
+        name: "Nic",
+        email: "nic@test.invalid",
+        password: "correct horse battery",
+        spaceName: "Home",
+        lead: { name: "Mara", avatarSeed: "mara-7", traits: ["warm", "steady", "keeps-posted"] },
+        team: ["core/pixel", "core/scout"],
+      },
+    });
+    expect(res.statusCode).toBe(201);
+    const result = setupResult.parse(res.json());
+    const cookie = cookieOf(res);
+    const space = result.spaceId;
+
+    const agents = (await w.call("GET", "/api/agents", { cookie, space })).json<{
+      items: { id: string; name: string; avatarSeed: string | null; traits: string[]; instructions: string }[];
+    }>().items;
+    expect(agents.map((a) => a.name).sort()).toEqual(["Mara", "Pixel", "Scout"]);
+    const lead = agents.find((a) => a.name === "Mara")!;
+    expect(result.agentId).toBe(lead.id);
+    expect(lead.avatarSeed).toBe("mara-7");
+    // The personality is the editor's traits, kept in the instructions' style block.
+    expect(lead.traits).toEqual(["warm", "steady", "keeps-posted"]);
+    expect(lead.instructions).toContain("Keep a warm, encouraging tone.");
+    expect(lead.instructions).toMatch(/`delegate`/);
+
+    const edges = (await w.call("GET", "/api/team/edges", { cookie, space })).json<{
+      items: { fromAgentId: string; toAgentId: string }[];
+    }>().items;
+    const byName = new Map(agents.map((a) => [a.id, a.name]));
+    expect(edges.map((e) => `${byName.get(e.fromAgentId)}>${byName.get(e.toAgentId)}`).sort()).toEqual([
+      "Mara>Pixel",
+      "Mara>Scout",
+    ]);
+
+    // Every agent has its chat, the main agent's on top.
+    const threads = (await w.call("GET", "/api/threads", { cookie, space })).json<{
+      items: { agentId: string | null }[];
+    }>().items;
+    expect(threads.map((t) => t.agentId).sort()).toEqual(agents.map((a) => a.id).sort());
+    expect(threads[0]!.agentId).toBe(lead.id);
+  });
+});
+
 describe.skipIf(!reachable)("setup off loopback", () => {
   let w: World;
   beforeAll(async () => {

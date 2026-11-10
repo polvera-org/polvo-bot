@@ -388,3 +388,92 @@
   width: 16px;
   height: 16px;
 }
+/* Pick-any rows get a rounded square, so they don't read as pick-one. */
+.auth-choice__mark--square {
+  border-radius: var(--polvo-radius-sm);
+}
+
+/* ---- the main agent: preview, faces, sections ---- */
+
+/* How it will look in the chat list and sound in a chat: avatar, name, one line in its voice. */
+.auth-lead-preview {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: end;
+  gap: var(--polvo-space-3);
+  padding: var(--polvo-space-4);
+  border-radius: var(--polvo-radius-card);
+  background-color: var(--polvo-surface-2);
+}
+.auth-lead-preview__who {
+  display: grid;
+  gap: var(--polvo-space-2);
+  min-width: 0;
+}
+.auth-lead-preview__name {
+  font-weight: var(--polvo-weight-semibold);
+  overflow-wrap: anywhere;
+}
+.auth-lead-preview__line {
+  margin: 0;
+  justify-self: start;
+  padding: var(--polvo-space-2) var(--polvo-space-3);
+  border-radius: var(--polvo-radius-bubble);
+  border-bottom-left-radius: var(--polvo-radius-bubble-tail);
+  background-color: var(--polvo-bubble-agent-bg);
+  color: var(--polvo-bubble-agent-fg);
+  line-height: var(--polvo-leading-normal);
+}
+
+.auth-section {
+  display: grid;
+  gap: var(--polvo-space-2);
+}
+.auth-section__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--polvo-space-2);
+}
+.auth-section__title {
+  margin: 0;
+  font-size: var(--polvo-text-sm);
+  font-weight: var(--polvo-weight-semibold);
+}
+
+.auth-faces {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: var(--polvo-space-2);
+}
+@media (max-width: 479px) {
+  .auth-faces {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+.auth-face {
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  min-height: 64px;
+  border-radius: var(--polvo-radius-card);
+  background-color: var(--polvo-surface-2);
+  border: 1.5px solid transparent;
+  cursor: pointer;
+  transition:
+    background-color var(--polvo-duration-fast) var(--polvo-ease-standard),
+    border-color var(--polvo-duration-fast) var(--polvo-ease-standard);
+}
+/* Same rule as the rows: hover is an overlay, chosen is a fill and a border. */
+.auth-face:hover {
+  background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
+}
+.auth-face[data-checked] {
+  background-color: var(--polvo-selected-bg, var(--polvo-accent-subtle));
+  border-color: var(--polvo-accent);
+}
+.auth-face:has(.auth-choice__input:focus-visible) {
+  outline: 2px solid var(--polvo-focus-ring);
+  outline-offset: 2px;
+}
