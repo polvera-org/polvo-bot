@@ -1,6 +1,6 @@
 ---
 key: core/build-a-page
-version: 1
+version: 2
 name: Build a page
 summary: Builds a small website and asks you before it goes live.
 pitch: Landing page, menu, event page or portfolio, built from ready-made blocks and shown to you as a private preview first.
@@ -59,6 +59,7 @@ If `polvo-site` is not found, or `page_deploy` is not among your tools, stop and
 
 ## Rules
 
+- Write and edit the site's files with your file tools, not with shell commands (`cat > file`, heredocs, `sed -i`): every shell write makes the owner stop and approve it. Run each `polvo-site` command by itself, not chained with other commands.
 - Imports: `react`, `react-dom` and `@polvo/ui` only. Anything else fails the build.
 - Every page's default export is a React component, and everything goes inside `<Site>`.
 - Write links between pages root-relative (`/about/`, `/`); the build makes them relative. Links to other websites are fine.
