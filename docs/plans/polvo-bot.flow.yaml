@@ -262,7 +262,7 @@ steps:
     title: "packages/router: first-prompt router over OpenRouter (cloudflare/clef-flash, fallback openai/gpt-6-luna-decisions) and instruction-drafting help (sonnet)"
     depends_on: [direction]
     artifacts: [packages/router]
-    status: doing
+    status: done
 
   - id: engine-safety
     phase: implement
