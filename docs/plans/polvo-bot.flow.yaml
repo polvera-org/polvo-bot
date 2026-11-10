@@ -270,7 +270,7 @@ steps:
     title: "packages/engine: secrets, redactor, budget and estimator, egress proxy (opus)"
     depends_on: [kernel, db]
     artifacts: [packages/engine/src/secrets, packages/engine/src/redact, packages/engine/src/budget, packages/engine/src/egress]
-    status: doing
+    status: done
 
   - id: engine-core
     phase: implement
