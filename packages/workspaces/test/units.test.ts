@@ -1,0 +1,374 @@
+import { existsSync, readFileSync, readlinkSync, statSync, writeFileSync } from "node:fs";
+import path from "node:path";
+
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
+
+import {
+  CheckoutLocks,
+  KeyedMutex,
+  assertPushable,
+  attachmentPromptLine,
+  buildGitEnv,
+  ciConfigPaths,
+  classifyRemoteUrl,
+  isSensitivePath,
+  makeSlug,
+  parseGithubRemote,
+  privilegedCommand,
+  pushRefspec,
+  slugify,
+  sniffImage,
+  stripUserInfo,
+} from "../src/index.js";
+import { makeFixture, newCheckout, sh, type Fixture } from "./helpers.js";
+
+const PNG = Buffer.concat([
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+  Buffer.alloc(16),
+]);
+const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0]);
+const GIF = Buffer.from("GIF89a....", "latin1");
+const WEBP = Buffer.concat([
+  Buffer.from("RIFF", "latin1"),
+  Buffer.alloc(4),
+  Buffer.from("WEBPVP8 ", "latin1"),
+]);
+
+describe("pure helpers", () => {
+  test("privilege drop matches architecture 14.2", () => {
+    expect(privilegedCommand("git", ["status"], null)).toEqual({ bin: "git", args: ["status"] });
+    expect(privilegedCommand("git", ["status"], { uid: 1001, gid: 2001 })).toEqual({
+      bin: "/usr/bin/setpriv",
+      args: [
+        "--reuid",
+        "1001",
+        "--regid",
+        "2001",
+        "--clear-groups",
+        "--inh-caps=-all",
+        "--ambient-caps=-all",
+        "--bounding-set=-all",
+        "--no-new-privs",
+        "--",
+        "git",
+        "status",
+      ],
+    });
+    expect(() => privilegedCommand("git", [], { uid: -1, gid: 0 })).toThrow();
+  });
+
+  test("git env is built from scratch with hooks, fsmonitor and protocols off", () => {
+    const env = buildGitEnv({ safeDirs: ["/a"], protocols: ["https"] });
+    const cfg = Object.fromEntries(
+      Array.from({ length: Number(env.GIT_CONFIG_COUNT) }, (_, i): [string, string | undefined] => [
+        env[`GIT_CONFIG_KEY_${i}`] ?? "",
+        env[`GIT_CONFIG_VALUE_${i}`],
+      ]),
+    );
+    expect(cfg).toMatchObject({
+      "safe.directory": "/a",
+      "protocol.allow": "never",
+      "protocol.https.allow": "always",
+      "protocol.file.allow": "never",
+      "protocol.ext.allow": "never",
+      "core.hooksPath": "/dev/null",
+      "core.fsmonitor": "false",
+      "credential.helper": "",
+      "gc.auto": "0",
+    });
+    expect(env).toMatchObject({
+      GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_TERMINAL_PROMPT: "0",
+    });
+    expect(env.HOME).toBe("/nonexistent");
+    expect(Object.keys(env).some((k) => k === "GIT_DIR" || k === "GIT_WORK_TREE")).toBe(false);
+  });
+
+  test("slugs", () => {
+    expect(slugify("Fix the Typo in README!")).toBe("fix-the-typo-in-readme");
+    expect(slugify("Ação rápida")).toBe("acao-rapida");
+    expect(slugify("---")).toBe("task");
+    expect(makeSlug("Hello world")).toMatch(/^hello-world-[0-9a-f]{6}$/);
+  });
+
+  test("sensitive and CI paths", () => {
+    for (const p of [
+      ".env",
+      "a/.env.local",
+      "k/server.pem",
+      "id_ed25519",
+      ".netrc",
+      "credentials.json",
+    ]) {
+      expect(isSensitivePath(p)).toBe(true);
+    }
+    expect(isSensitivePath("src/env.ts")).toBe(false);
+    expect(
+      ciConfigPaths([".github/workflows/x.yml", "src/a.ts", ".gitlab-ci.yml", "Jenkinsfile"]),
+    ).toEqual([".github/workflows/x.yml", ".gitlab-ci.yml", "Jenkinsfile"]);
+  });
+
+  test("push guards", () => {
+    expect(pushRefspec("agent/fix-abc123")).toBe(
+      "refs/heads/agent/fix-abc123:refs/heads/agent/fix-abc123",
+    );
+    for (const b of [
+      "main",
+      "+agent/x",
+      "agent/x:refs/heads/main",
+      "agent/",
+      "agent/a/b",
+      "refs/heads/agent/x",
+    ]) {
+      expect(() => assertPushable(b)).toThrow();
+    }
+    expect(() => assertPushable("agent/x", "agent/x")).toThrow();
+  });
+
+  test("remote URLs", () => {
+    expect(classifyRemoteUrl("https://github.com/a/b.git", { allowLocal: false })).toBe("https");
+    expect(classifyRemoteUrl("git@github.com:a/b.git", { allowLocal: false })).toBe("ssh");
+    expect(classifyRemoteUrl("ssh://git@host:22/a/b.git", { allowLocal: false })).toBe("ssh");
+    expect(classifyRemoteUrl("/srv/x.git", { allowLocal: true })).toBe("file");
+    for (const u of [
+      "/srv/x.git",
+      "file:///x",
+      "ext::sh -c id",
+      "-uexploit",
+      "http://h/x",
+      "https://u:p@h/x",
+      "fd::3",
+      "",
+    ]) {
+      expect(() => classifyRemoteUrl(u, { allowLocal: false })).toThrow();
+    }
+    expect(stripUserInfo("https://user:tok@github.com/a/b.git")).toBe("https://github.com/a/b.git");
+    expect(stripUserInfo("git@github.com:a/b.git")).toBe("git@github.com:a/b.git");
+    expect(parseGithubRemote("https://github.com/acme/app.git")).toEqual({
+      owner: "acme",
+      repo: "app",
+    });
+    expect(parseGithubRemote("git@github.com:acme/app.git")).toEqual({
+      owner: "acme",
+      repo: "app",
+    });
+    expect(parseGithubRemote("ssh://git@github.com/acme/app")).toEqual({
+      owner: "acme",
+      repo: "app",
+    });
+    expect(parseGithubRemote("https://gitlab.com/acme/app.git")).toBeNull();
+  });
+
+  test("image sniffing", () => {
+    expect(sniffImage(PNG)?.ext).toBe("png");
+    expect(sniffImage(JPEG)?.ext).toBe("jpg");
+    expect(sniffImage(GIF)?.ext).toBe("gif");
+    expect(sniffImage(WEBP)?.ext).toBe("webp");
+    expect(sniffImage(Buffer.from("<svg></svg>"))).toBeNull();
+    expect(attachmentPromptLine([".polvo/attachments/m/1.png"])).toContain(
+      ".polvo/attachments/m/1.png",
+    );
+    expect(attachmentPromptLine([])).toBe("");
+  });
+});
+
+describe("locks", () => {
+  test("keyed mutex is FIFO per key and independent across keys", async () => {
+    const m = new KeyedMutex();
+    const order: string[] = [];
+    const slow = (tag: string, ms: number) =>
+      m.run("k", async () => {
+        order.push(`${tag}+`);
+        await new Promise((r) => setTimeout(r, ms));
+        order.push(`${tag}-`);
+      });
+    await Promise.all([
+      slow("a", 20),
+      slow("b", 1),
+      m.run("other", () => {
+        order.push("o");
+        return Promise.resolve();
+      }),
+    ]);
+    expect(order.indexOf("a-")).toBeLessThan(order.indexOf("b+"));
+    expect(order.indexOf("o")).toBeLessThan(order.indexOf("a-"));
+    expect(m.isLocked("k")).toBe(false);
+  });
+
+  test("checkout lock: actions refuse during a run, a run waits for an action", async () => {
+    const l = new CheckoutLocks();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const action = l.action("c", () => gate);
+    let runStarted = false;
+    const run = l.acquireRun("c").then((r) => {
+      runStarted = true;
+      return r;
+    });
+    await new Promise((r) => setTimeout(r, 5));
+    expect(runStarted).toBe(false);
+    await expect(l.action("c", () => Promise.resolve(1))).rejects.toMatchObject({ code: "busy" });
+    release();
+    await action;
+    const rel = await run;
+    expect(runStarted).toBe(true);
+    rel();
+    rel();
+    expect(l.isRunning("c")).toBe(false);
+    expect(await l.action("c", () => Promise.resolve(2))).toBe(2);
+  });
+});
+
+describe("memory and attachments", () => {
+  let f: Fixture;
+  beforeAll(() => {
+    f = makeFixture();
+  });
+  afterAll(() => f.cleanup());
+
+  test("memory lives outside checkouts, is linked in, and gets history", async () => {
+    const root = path.join(f.data, "memory", "space1");
+    const { dir } = await f.ws.ensureMemory({ root, agentSlug: "ada", gid: null });
+    expect(dir).toBe(path.join(root, "ada"));
+    expect(statSync(path.join(root, ".git")).mode & 0o777).toBe(0o700);
+    expect(await f.ws.commitMemory({ root })).toMatchObject({ sha: null, files: [] });
+
+    const c = await newCheckout(f, { memory: { agentSlug: "ada", dir } });
+    const link = path.join(c.checkoutPath, ".polvo", "memory", "ada");
+    expect(readlinkSync(link)).toBe(dir);
+    // the agent writes through the link
+    writeFileSync(path.join(link, "notes.md"), "the owner prefers tabs\n");
+    const one = await f.ws.commitMemory({ root, message: "run 1" });
+    expect(one.files).toEqual(["ada/notes.md"]);
+    // memory never shows up in the session diff
+    expect((await f.ws.diff(c)).stat.files).toEqual([]);
+    writeFileSync(path.join(dir, "notes.md"), "the owner prefers spaces\n");
+    const two = await f.ws.commitMemory({ root, message: "run 2" });
+    expect(sh(root, "rev-parse", `${two.sha}^`)).toBe(one.sha);
+    expect(sh(root, "log", "--format=%s")).toBe("run 2\nrun 1");
+    // ensureMemory is idempotent and a second agent gets its own folder
+    await f.ws.ensureMemory({ root, agentSlug: "ada", gid: null });
+    const kepler = await f.ws.ensureMemory({ root, agentSlug: "kepler", gid: null });
+    expect(existsSync(kepler.dir)).toBe(true);
+    await expect(f.ws.ensureMemory({ root, agentSlug: "../x", gid: null })).rejects.toMatchObject({
+      code: "config",
+    });
+  });
+
+  test("relinking memory into a carried checkout or scratch folder", async () => {
+    const root = path.join(f.data, "memory", "space1");
+    const { dir } = await f.ws.ensureMemory({ root, agentSlug: "nova", gid: null });
+    const p = path.join(f.data, "scratch", "space1", "chat9");
+    await f.ws.createScratch({ path: p, gid: null, memory: { agentSlug: "nova", dir } });
+    expect(readlinkSync(path.join(p, ".polvo", "memory", "nova"))).toBe(dir);
+    await f.ws.linkMemory({ path: p, agentSlug: "nova", memoryDir: dir, runAs: null });
+    expect(readlinkSync(path.join(p, ".polvo", "memory", "nova"))).toBe(dir);
+  });
+
+  test("attachments: images only, four per message, 10 MB, excluded from git", async () => {
+    const c = await newCheckout(f);
+    const saved = [];
+    for (const data of [PNG, JPEG, GIF, WEBP]) {
+      saved.push(
+        await f.ws.saveAttachment({ path: c.checkoutPath, messageId: "msg_1", data, runAs: null }),
+      );
+    }
+    expect(saved.map((s) => s.relPath)).toEqual([
+      ".polvo/attachments/msg_1/1.png",
+      ".polvo/attachments/msg_1/2.jpg",
+      ".polvo/attachments/msg_1/3.gif",
+      ".polvo/attachments/msg_1/4.webp",
+    ]);
+    expect(readFileSync(path.join(c.checkoutPath, saved[0]!.relPath)).equals(PNG)).toBe(true);
+    await expect(
+      f.ws.saveAttachment({ path: c.checkoutPath, messageId: "msg_1", data: PNG, runAs: null }),
+    ).rejects.toMatchObject({ code: "toolarge" });
+    await expect(
+      f.ws.saveAttachment({
+        path: c.checkoutPath,
+        messageId: "msg_2",
+        data: Buffer.from("<svg/>"),
+        runAs: null,
+      }),
+    ).rejects.toMatchObject({ code: "unsupported" });
+    await expect(
+      f.ws.saveAttachment({
+        path: c.checkoutPath,
+        messageId: "msg_2",
+        data: Buffer.concat([PNG, Buffer.alloc(10 * 1024 * 1024)]),
+        runAs: null,
+      }),
+    ).rejects.toMatchObject({ code: "toolarge" });
+    await expect(
+      f.ws.saveAttachment({ path: c.checkoutPath, messageId: "../../x", data: PNG, runAs: null }),
+    ).rejects.toMatchObject({ code: "config" });
+    expect(sh(c.checkoutPath, "status", "--porcelain")).toBe("");
+    expect(await f.ws.isClean(c)).toBe(true);
+  });
+});
+
+describe("credentials", () => {
+  test("a token reaches git only through a temporary askpass helper", async () => {
+    const { withRemoteEnv } = await import("../src/remote.js");
+    const { spawnSync } = await import("node:child_process");
+    let helper = "";
+    await withRemoteEnv(
+      "https://github.com/acme/app.git",
+      { kind: "token", username: "x-access-token", token: "tok-123" },
+      { allowLocal: false },
+      (env, protocols) => {
+        expect(protocols).toEqual(["https"]);
+        helper = env.GIT_ASKPASS!;
+        expect(readFileSync(helper, "utf8")).not.toContain("tok-123");
+        expect(statSync(path.dirname(helper)).mode & 0o077).toBe(0);
+        const run = (prompt: string) =>
+          spawnSync(helper, [prompt], {
+            env: { ...env, PATH: "/usr/bin:/bin" },
+            encoding: "utf8",
+          }).stdout.trim();
+        expect(run("Username for 'https://github.com': ")).toBe("x-access-token");
+        expect(run("Password for 'https://x-access-token@github.com': ")).toBe("tok-123");
+        return Promise.resolve();
+      },
+    );
+    expect(existsSync(helper)).toBe(false);
+  });
+
+  test("an ssh key goes to a 0600 temp file, with host keys pinned", async () => {
+    const { withRemoteEnv } = await import("../src/remote.js");
+    let keyDir = "";
+    await withRemoteEnv(
+      "git@github.com:acme/app.git",
+      { kind: "ssh_key", privateKey: "KEY", knownHosts: "github.com ssh-ed25519 AAAA" },
+      { allowLocal: false },
+      (env) => {
+        const cmd = env.GIT_SSH_COMMAND!;
+        expect(cmd).toContain("-F /dev/null");
+        expect(cmd).toContain("StrictHostKeyChecking=yes");
+        expect(cmd).not.toContain("KEY");
+        const key = /-i '([^']+)'/.exec(cmd)![1]!;
+        keyDir = path.dirname(key);
+        expect(statSync(key).mode & 0o777).toBe(0o600);
+        return Promise.resolve();
+      },
+    );
+    expect(existsSync(keyDir)).toBe(false);
+    await expect(
+      withRemoteEnv(
+        "git@github.com:a/b.git",
+        { kind: "ssh_key", privateKey: "K" },
+        { allowLocal: false },
+        () => Promise.resolve(),
+      ),
+    ).rejects.toMatchObject({ code: "config" });
+    await expect(
+      withRemoteEnv(
+        "git@github.com:a/b.git",
+        { kind: "token", username: "u", token: "t" },
+        { allowLocal: false },
+        () => Promise.resolve(),
+      ),
+    ).rejects.toMatchObject({ code: "config" });
+  });
+});

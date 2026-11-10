@@ -1,0 +1,223 @@
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
+import path from "node:path";
+
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
+
+import { isWorkspaceError } from "../src/index.js";
+import { makeFixture, mirrorOf, newCheckout, sh, type Fixture } from "./helpers.js";
+
+let f: Fixture;
+beforeAll(() => {
+  f = makeFixture();
+});
+afterAll(() => f.cleanup());
+
+describe("mirrors", () => {
+  test("a path workspace is mirrored without touching the owner's repository", async () => {
+    const refsBefore = sh(f.owner, "for-each-ref");
+    const mirrorPath = path.join(f.data, "repos", "space1", "path.git");
+    mkdirSync(path.dirname(mirrorPath), { recursive: true });
+    const lines: string[] = [];
+    const r = await f.ws.createMirror({
+      source: { kind: "path", path: f.owner },
+      mirrorPath,
+      gid: null,
+      onProgress: (l) => lines.push(l),
+    });
+    expect(r.defaultBranch).toBe("main");
+    // the owner's origin had a token in it: stripped, never copied
+    expect(r.remoteUrl).toBe("https://github.com/acme/app.git");
+    expect(readFileSync(path.join(mirrorPath, "config"), "utf8")).not.toContain("secret-token");
+    expect(sh(f.owner, "for-each-ref")).toBe(refsBefore);
+    expect(sh(f.owner, "status", "--porcelain")).toBe("");
+    expect(existsSync(path.join(mirrorPath, "hooks"))).toBe(false);
+    expect(readFileSync(path.join(mirrorPath, "info", "exclude"), "utf8")).toContain(".polvo/");
+    expect(sh(mirrorPath, "config", "--get", "gc.auto")).toBe("0");
+  });
+
+  test("a clone URL workspace (a local bare repo standing in for the remote)", async () => {
+    const mirrorPath = path.join(f.data, "repos", "space2", "clone.git");
+    mkdirSync(path.dirname(mirrorPath), { recursive: true });
+    const r = await f.ws.createMirror({
+      source: { kind: "clone", url: f.remote },
+      mirrorPath,
+      gid: null,
+    });
+    expect(r).toEqual({ defaultBranch: "main", remoteUrl: f.remote });
+  });
+
+  test("a non-repository path is refused with a plain reason, and nothing is left behind", async () => {
+    const notRepo = path.join(f.tmp, "plain");
+    mkdirSync(notRepo);
+    const mirrorPath = path.join(f.data, "repos", "space1", "bad.git");
+    await expect(
+      f.ws.createMirror({ source: { kind: "path", path: notRepo }, mirrorPath, gid: null }),
+    ).rejects.toMatchObject({ code: "notfound", message: "the path is not a git repository" });
+    expect(existsSync(mirrorPath)).toBe(false);
+  });
+
+  test("credentials in a clone URL are refused", async () => {
+    const mirrorPath = path.join(f.data, "repos", "space1", "cred.git");
+    await expect(
+      f.ws.createMirror({
+        source: { kind: "clone", url: "https://x:tok@github.com/a/b.git" },
+        mirrorPath,
+        gid: null,
+      }),
+    ).rejects.toMatchObject({ code: "config" });
+  });
+
+  test("a mirror outside the data directory is refused", async () => {
+    await expect(
+      f.ws.createMirror({
+        source: { kind: "path", path: f.owner },
+        mirrorPath: path.join(f.tmp, "out.git"),
+        gid: null,
+      }),
+    ).rejects.toMatchObject({ code: "confinement" });
+  });
+
+  test("mirror files are group-readable and never group-writable when a gid is given", async () => {
+    const gid = process.getgid!();
+    const mirrorPath = path.join(f.data, "repos", "space3", "g.git");
+    mkdirSync(path.dirname(mirrorPath), { recursive: true });
+    await f.ws.createMirror({ source: { kind: "path", path: f.owner }, mirrorPath, gid });
+    const walk = (p: string): string[] => {
+      const st = lstatSync(p);
+      const bad = st.mode & 0o020 ? [p] : [];
+      if (!st.isDirectory()) return bad;
+      return [...bad, ...readdirSync(p).flatMap((e: string) => walk(path.join(p, e)))];
+    };
+    expect(walk(mirrorPath)).toEqual([]);
+    expect(statSync(path.join(mirrorPath, "polvo", "index")).mode & 0o777).toBe(0o700);
+    expect(statSync(path.join(mirrorPath, "HEAD")).mode & 0o040).toBe(0o040);
+  });
+
+  test("update base fetches new commits and never touches agent/* branches", async () => {
+    const c = await newCheckout(f);
+    const tipBefore = sh(c.mirrorPath, "rev-parse", c.branch);
+    writeFileSync(path.join(f.owner, "NEW.md"), "new\n");
+    sh(f.owner, "add", "-A");
+    sh(f.owner, "commit", "-q", "-m", "new");
+    // an upstream branch with the same agent name must not overwrite ours
+    sh(f.owner, "branch", "-f", c.branch, "HEAD");
+    await f.ws.updateBase({ mirrorPath: c.mirrorPath });
+    expect(sh(c.mirrorPath, "rev-parse", "main")).toBe(sh(f.owner, "rev-parse", "main"));
+    expect(sh(c.mirrorPath, "rev-parse", c.branch)).toBe(tipBefore);
+    sh(f.owner, "branch", "-D", c.branch);
+  });
+});
+
+describe("checkouts", () => {
+  test("borrows objects from the mirror, on agent/<slug>, with the app's layout", async () => {
+    const memoryDir = path.join(f.data, "memory", "space1", "ada");
+    mkdirSync(memoryDir, { recursive: true });
+    const c = await newCheckout(f, { memory: { agentSlug: "ada", dir: memoryDir } });
+    const gitDir = path.join(c.checkoutPath, ".git");
+    expect(readFileSync(path.join(gitDir, "objects", "info", "alternates"), "utf8").trim()).toBe(
+      path.join(c.mirrorPath, "objects"),
+    );
+    expect(sh(c.checkoutPath, "count-objects")).toMatch(/^0 objects/);
+    expect(sh(c.checkoutPath, "symbolic-ref", "--short", "HEAD")).toBe(c.branch);
+    expect(c.branch).toMatch(/^agent\/[a-z0-9-]+$/);
+    expect(sh(c.mirrorPath, "rev-parse", c.branch)).toBe(c.baseSha);
+    expect(existsSync(path.join(gitDir, "hooks"))).toBe(false);
+    expect(readFileSync(path.join(gitDir, "info", "exclude"), "utf8")).toContain(".polvo/");
+    for (const d of ["attachments", "scratch", "memory"]) {
+      expect(statSync(path.join(c.checkoutPath, ".polvo", d)).isDirectory()).toBe(true);
+    }
+    expect(readlinkSync(path.join(c.checkoutPath, ".polvo", "memory", "ada"))).toBe(memoryDir);
+    expect(sh(c.checkoutPath, "status", "--porcelain")).toBe("");
+    expect(readFileSync(path.join(c.checkoutPath, "README.md"), "utf8")).toBe("hello\n");
+  });
+
+  test("the same slug twice is a conflict, and the first checkout is untouched", async () => {
+    const mirrorPath = await mirrorOf(f);
+    await f.ws.createCheckout({
+      mirrorPath,
+      checkoutPath: path.join(f.data, "checkouts", "space1", "dup1"),
+      baseBranch: "main",
+      slug: "dup-abc123",
+      runAs: null,
+    });
+    const err = await f.ws
+      .createCheckout({
+        mirrorPath,
+        checkoutPath: path.join(f.data, "checkouts", "space1", "dup2"),
+        baseBranch: "main",
+        slug: "dup-abc123",
+        runAs: null,
+      })
+      .catch((e: unknown) => e);
+    expect(isWorkspaceError(err, "conflict")).toBe(true);
+    expect(existsSync(path.join(f.data, "checkouts", "space1", "dup2"))).toBe(false);
+    expect(existsSync(path.join(f.data, "checkouts", "space1", "dup1", ".git"))).toBe(true);
+  });
+
+  test("bad slugs and base branches are refused before git runs", async () => {
+    const mirrorPath = await mirrorOf(f);
+    const base = {
+      mirrorPath,
+      checkoutPath: path.join(f.data, "checkouts", "space1", "bad"),
+      runAs: null,
+    };
+    for (const slug of ["--upload-pack=x", "Upper", "a/b", "", "a..b", "x".repeat(61)]) {
+      await expect(
+        f.ws.createCheckout({ ...base, baseBranch: "main", slug }),
+      ).rejects.toMatchObject({ code: "config" });
+    }
+    await expect(
+      f.ws.createCheckout({ ...base, baseBranch: "--orphan", slug: "ok" }),
+    ).rejects.toMatchObject({ code: "config" });
+    await expect(
+      f.ws.createCheckout({ ...base, baseBranch: "nope", slug: "ok" }),
+    ).rejects.toMatchObject({ code: "base" });
+    expect(sh(mirrorPath, "branch", "--list", "agent/ok")).toBe("");
+  });
+
+  test("scratch folders have the layout without .git", async () => {
+    const p = path.join(f.data, "scratch", "space1", "chat1");
+    const r = await f.ws.createScratch({ path: p, gid: null });
+    expect(r.path).toBe(p);
+    expect(existsSync(path.join(p, ".git"))).toBe(false);
+    expect(statSync(path.join(p, ".polvo", "attachments")).isDirectory()).toBe(true);
+    await f.ws.removeDirectory({ path: p, runAs: null });
+    expect(existsSync(p)).toBe(false);
+  });
+
+  test("stale listing reports idle folders and deletes nothing", async () => {
+    const c = await newCheckout(f);
+    const old = (Date.now() - 30 * 86_400_000) / 1000;
+    const touchAll = (p: string): void => {
+      const st = lstatSync(p);
+      if (st.isSymbolicLink()) return;
+      if (st.isDirectory()) for (const e of readdirSync(p)) touchAll(path.join(p, e));
+      utimesSync(p, old, old);
+    };
+    touchAll(c.checkoutPath);
+    const stale = await f.ws.listStale({
+      roots: [path.join(f.data, "checkouts", "space1")],
+      days: 14,
+    });
+    const mine = stale.find((s) => s.path === c.checkoutPath);
+    expect(mine).toMatchObject({ kind: "checkout" });
+    expect(mine!.idleDays).toBeGreaterThanOrEqual(29);
+    writeFileSync(path.join(c.checkoutPath, "src", "fresh.ts"), "x\n");
+    const again = await f.ws.listStale({
+      roots: [path.join(f.data, "checkouts", "space1")],
+      days: 14,
+    });
+    expect(again.find((s) => s.path === c.checkoutPath)).toBeUndefined();
+    expect(existsSync(c.checkoutPath)).toBe(true);
+  });
+});
