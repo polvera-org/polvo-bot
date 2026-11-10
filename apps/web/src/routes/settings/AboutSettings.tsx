@@ -1,14 +1,16 @@
+import { ArrowCounterClockwiseIcon } from "@phosphor-icons/react/dist/csr/ArrowCounterClockwise";
+import { SignOutIcon } from "@phosphor-icons/react/dist/csr/SignOut";
 import {
   Avatar,
   Badge,
   Banner,
   Button,
   ConfirmDialog,
+  Icon,
   NavRow,
   RowGroup,
   useToast,
 } from "@polvo/ui";
-import { LogOut, RotateCcw } from "lucide-react";
 import { useState } from "react";
 
 import {
@@ -67,7 +69,7 @@ export function AboutSettings() {
           description={me?.email ? `Signed in as ${me.email}` : "The owner of this polvo"}
         />
         <NavRow
-          icon={<LogOut />}
+          icon={<Icon icon={SignOutIcon} />}
           label="Sign out"
           disabled={signOut.isPending}
           onClick={() =>
@@ -143,7 +145,7 @@ export function AboutSettings() {
       {canResetDemoData() ? (
         <RowGroup title="Demo" note="Only on the demo. A real install has no such button.">
           <NavRow
-            icon={<RotateCcw />}
+            icon={<Icon icon={ArrowCounterClockwiseIcon} />}
             tone="danger"
             label="Start over as a fresh install"
             description="Forgets everything you changed here and shows first-run setup again."

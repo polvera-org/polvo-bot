@@ -1,3 +1,10 @@
+import { DotsThreeIcon } from "@phosphor-icons/react/dist/csr/DotsThree";
+import { GlobeIcon } from "@phosphor-icons/react/dist/csr/Globe";
+import { KeyIcon } from "@phosphor-icons/react/dist/csr/Key";
+import { LockIcon } from "@phosphor-icons/react/dist/csr/Lock";
+import { PathIcon } from "@phosphor-icons/react/dist/csr/Path";
+import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
+import { UsersIcon } from "@phosphor-icons/react/dist/csr/Users";
 import {
   AgentAvatar,
   Button,
@@ -5,6 +12,7 @@ import {
   ConfirmDialog,
   FormField,
   FormStack,
+  Icon,
   IconButton,
   Input,
   Menu,
@@ -15,7 +23,6 @@ import {
   useToast,
 } from "@polvo/ui";
 import { CREDENTIAL_TYPES, type CredentialType } from "@polvo/shared";
-import { Globe, KeyRound, Lock, MoreHorizontal, Route, Trash2, Users } from "lucide-react";
 import { useState, type FormEvent } from "react";
 
 import {
@@ -136,7 +143,7 @@ export function CredentialsSettings() {
       primaryAction={{ label: "Add a key", onClick: () => setAdding("other") }}
     >
       <p className="set-lede">
-        <Lock size={14} aria-hidden className="set-lede__icon" />
+        <Icon icon={LockIcon} size={14} className="set-lede__icon" />
         Kept encrypted on this machine and never shown again once you save them. Agents only use the
         ones you allow.
       </p>
@@ -150,13 +157,10 @@ export function CredentialsSettings() {
             <div className="set-row" key={c.id}>
               <span className="set-row__lead">
                 <span className="set-tile">
-                  {isRouterKey(c) ? (
-                    <Route aria-hidden />
-                  ) : isSearchKey(c) ? (
-                    <Globe aria-hidden />
-                  ) : (
-                    <KeyRound aria-hidden />
-                  )}
+                  <Icon
+                    icon={isRouterKey(c) ? PathIcon : isSearchKey(c) ? GlobeIcon : KeyIcon}
+                    size={22}
+                  />
                 </span>
               </span>
               <div className="set-row__text">
@@ -180,15 +184,19 @@ export function CredentialsSettings() {
                     <IconButton
                       {...p}
                       variant="ghost"
-                      icon={<MoreHorizontal />}
+                      icon={<Icon icon={DotsThreeIcon} />}
                       aria-label={`More for ${c.name}`}
                     />
                   )}
                 >
-                  <MenuItem icon={<Users />} onSelect={() => setSharing(c)}>
+                  <MenuItem icon={<Icon icon={UsersIcon} />} onSelect={() => setSharing(c)}>
                     Who may use it
                   </MenuItem>
-                  <MenuItem icon={<Trash2 />} danger onSelect={() => setRemoving(c)}>
+                  <MenuItem
+                    icon={<Icon icon={TrashIcon} />}
+                    danger
+                    onSelect={() => setRemoving(c)}
+                  >
                     Remove…
                   </MenuItem>
                 </Menu>
@@ -203,8 +211,8 @@ export function CredentialsSettings() {
                 ) : (
                   <div className="set-row">
                     <span className="set-row__lead">
-                      <span className="set-tile set-tile--accent">
-                        <Route aria-hidden />
+                      <span className="set-tile">
+                        <Icon icon={PathIcon} size={22} />
                       </span>
                     </span>
                     <div className="set-row__text">
@@ -213,7 +221,8 @@ export function CredentialsSettings() {
                       <span className="set-row__line">Not set up yet. Optional.</span>
                     </div>
                     <div className="set-row__end">
-                      <Button size="sm" variant="primary" onClick={() => setAdding("router")}>
+                      {/* An edged pill: the bar's "Add a key" is this screen's one ink button. */}
+                      <Button size="sm" variant="secondary" onClick={() => setAdding("router")}>
                         Add key
                       </Button>
                     </div>
@@ -226,8 +235,8 @@ export function CredentialsSettings() {
                 ) : (
                   <div className="set-row">
                     <span className="set-row__lead">
-                      <span className="set-tile set-tile--accent">
-                        <Globe aria-hidden />
+                      <span className="set-tile">
+                        <Icon icon={GlobeIcon} size={22} />
                       </span>
                     </span>
                     <div className="set-row__text">
@@ -240,7 +249,7 @@ export function CredentialsSettings() {
                     <div className="set-row__end">
                       <Button
                         size="sm"
-                        variant="primary"
+                        variant="secondary"
                         aria-label="Add a web search key"
                         onClick={() => setAdding("search")}
                       >

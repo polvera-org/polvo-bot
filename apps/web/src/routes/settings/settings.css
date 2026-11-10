@@ -27,37 +27,41 @@
 }
 
 /* ---- General: the theme preview, drawn with the live tokens ---- */
+/* A piece of a chat, printed on the page: no frame. Polvo's words sit on the paper next to its
+   face; yours are the one bubble, in the chat's own bubble tokens. */
 .set-preview {
   display: grid;
   gap: var(--polvo-space-2);
-  padding: var(--polvo-space-4);
-  background-color: var(--polvo-bg);
-  border-radius: var(--polvo-radius-card);
-  border: 1px solid var(--polvo-border);
+  min-width: 0;
 }
 .set-preview__bubble {
   margin: 0;
-  padding: var(--polvo-space-2) var(--polvo-space-3);
-  max-width: 80%;
-  border-radius: var(--polvo-radius-bubble);
-  font-size: var(--polvo-text-sm);
+  max-width: 85%;
+  font-size: var(--polvo-text-md);
+  overflow-wrap: anywhere;
 }
 .set-preview__bubble--agent {
+  display: flex;
+  align-items: center;
+  gap: var(--polvo-space-2);
   justify-self: start;
-  background-color: var(--polvo-surface-2);
-  color: var(--polvo-text);
-  border-bottom-left-radius: var(--polvo-radius-bubble-tail);
+  color: var(--polvo-bubble-agent-fg);
 }
 .set-preview__bubble--own {
   justify-self: end;
-  background-color: var(--polvo-accent);
-  color: var(--polvo-accent-contrast, var(--polvo-bg));
+  padding: var(--polvo-space-2) var(--polvo-space-3);
+  border-radius: var(--polvo-radius-bubble);
   border-bottom-right-radius: var(--polvo-radius-bubble-tail);
+  background-color: var(--polvo-bubble-own-bg);
+  color: var(--polvo-bubble-own-fg);
 }
 .set-preview__caption {
   margin: 0;
+  font-family: var(--polvo-font-mono);
   font-size: var(--polvo-text-xs);
-  color: var(--polvo-text-muted);
+  letter-spacing: var(--polvo-tracking-label);
+  text-transform: uppercase;
+  color: var(--polvo-text-subtle);
 }
 
 /* ---- rows that carry their own controls ---- */
@@ -87,7 +91,8 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--polvo-space-2);
-  font-weight: var(--polvo-weight-medium);
+  font-weight: var(--polvo-weight-semibold);
+  line-height: var(--polvo-leading-tight);
   overflow-wrap: anywhere;
 }
 .set-row__line {
@@ -107,22 +112,13 @@
   align-items: center;
   gap: var(--polvo-space-1);
 }
+/* The icon at the start of a row, printed on the row: no tile behind it. */
 .set-tile {
   display: inline-grid;
   place-items: center;
   width: 36px;
   height: 36px;
-  border-radius: var(--polvo-radius-full);
-  background-color: var(--polvo-surface-2);
-  color: var(--polvo-text-muted);
-}
-.set-tile > svg {
-  width: 18px;
-  height: 18px;
-}
-.set-tile--accent {
-  background-color: var(--polvo-accent-subtle);
-  color: var(--polvo-accent);
+  color: var(--polvo-text);
 }
 
 /* ---- Budget: one calm bar ---- */
@@ -137,9 +133,12 @@
   align-items: baseline;
   gap: var(--polvo-space-2);
 }
+/* The number is printed on the page, heavy, the way the landing prints a figure. */
 .set-spend__amount {
   font-size: var(--polvo-text-2xl);
-  font-weight: var(--polvo-weight-bold);
+  font-weight: var(--polvo-weight-heavy);
+  letter-spacing: var(--polvo-tracking-tight);
+  line-height: 1.1;
   font-variant-numeric: tabular-nums;
 }
 .set-spend__of {
@@ -153,17 +152,19 @@
   background-color: var(--polvo-surface-2);
   overflow: hidden;
 }
+/* Sky while money is simply being spent; lime (your turn) close to the limit; flame at it. */
 .set-bar__fill {
   height: 100%;
   border-radius: var(--polvo-radius-full);
-  background-color: var(--polvo-accent);
+  background-color: var(--polvo-sky);
   min-width: 2px;
 }
 .set-bar__fill--warn {
-  background-color: var(--polvo-warning);
+  background-color: var(--polvo-lime);
+  box-shadow: inset 0 0 0 1.5px var(--polvo-lime-line);
 }
 .set-bar__fill--over {
-  background-color: var(--polvo-danger);
+  background-color: var(--polvo-flame);
 }
 .set-who {
   display: grid;
@@ -173,7 +174,7 @@
   padding: var(--polvo-space-3) var(--polvo-space-4);
 }
 .set-who__name {
-  font-weight: var(--polvo-weight-medium);
+  font-weight: var(--polvo-weight-semibold);
   overflow-wrap: anywhere;
 }
 .set-who__amount {
@@ -187,10 +188,53 @@
 }
 
 /* ---- About: the danger zone's delete dialogs ---- */
+/* The most serious consent in the app. Plain: no mascot, no fill, nothing boxed inside it. Flame
+   means "this cannot be undone", so the dialog wears a flame edge where an approval wears ink,
+   the warning is flame words, and the list is marked in flame. The confirm is the kit's solid
+   flame button. */
+.set-danger.polvo-dialog__panel {
+  border: 2px solid var(--polvo-flame);
+}
 .set-danger__what {
   display: grid;
   gap: var(--polvo-space-2);
   min-width: 0;
+}
+.set-danger__never {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--polvo-space-2);
+  margin: 0;
+  font-size: var(--polvo-text-md);
+  font-weight: var(--polvo-weight-heavy);
+  line-height: 1.3;
+  color: var(--polvo-danger);
+}
+/* the flame fill under ink, as a small round mark before the words */
+.set-danger__mark {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin-top: -1px;
+  border-radius: var(--polvo-radius-full);
+  background-color: var(--polvo-flame);
+  color: var(--polvo-on-flame);
+}
+.set-danger__plain {
+  margin: 0;
+  font-size: var(--polvo-text-sm);
+  line-height: 1.5;
+  color: var(--polvo-text);
+}
+.set-danger__label {
+  margin: 0;
+  font-family: var(--polvo-font-mono);
+  font-size: var(--polvo-text-xs);
+  letter-spacing: var(--polvo-tracking-label);
+  text-transform: uppercase;
+  color: var(--polvo-text-muted);
 }
 .set-danger__list {
   margin: 0;

@@ -22,6 +22,25 @@ section is a real URL, and each page stays short enough for a phone.
 | `/settings/budgets` | what was spent this month, as one calm bar and a list of who spent it | Edit the limits through rows | per-job limit |
 | `/settings/about` | who is signed in | none; Sign out is a quiet row | the programs list is a group, not a table; "Danger zone" last: delete this space, delete account (each a dialog that lists what goes, then asks for `sudo delete <space name>` and the password) |
 
+## Direction A
+
+Every section is rows printed on the page: a small mono label, then rows ruled by hairlines
+(`RowGroup`). Nothing is a card and nothing sits in a box inside a group. An icon at the start of
+a row is printed on the row with no tile behind it. Icons are Phosphor through the kit's `Icon`.
+
+- **One ink button per screen**: the bar's primary action. A row's own action ("Add key",
+  "Switch", "Check", "Replace") is an edged pill.
+- **General**: the theme preview is a piece of a chat printed on the page, with no frame: Polvo's
+  words on the paper next to its face, yours in the one bubble.
+- **Budget**: the amount is a heavy number on the page. The bar is sky while money is simply being
+  spent, lime (your turn) close to the limit, flame at it, always with words.
+- **Danger zone** (About): two rows in flame words. The delete dialog is the most serious consent
+  in the app, so it is plain and has no mascot or expressions: a flame edge where an approval
+  wears ink (flame means "this cannot be undone"), the warning in flame words behind a small flame
+  mark, the list of what goes marked in flame, and the kit's solid flame confirm. The behaviour is
+  unchanged: the confirm stays off until `sudo delete <space name>` matches exactly and a password
+  is typed, and the server checks both again.
+
 ## States
 
 - First use and empty: workspaces and keys teach in one line plus the same action as the bar.
@@ -41,6 +60,6 @@ Claude Code and Cursor); "space" glossed on its screen. No token counts anywhere
 
 ## Moments of delight
 
-General: the preview card changes the moment the theme is picked. Keys: after saving, the secret
-field empties and the row says "Saved. It will not be shown again." Budget: the bar fills in the
-accent and turns warm when close to a limit, with words as well as colour.
+General: the preview changes the moment the theme is picked. Keys: after saving, the secret
+field empties and the row says "Saved. It will not be shown again." Budget: the bar fills in sky
+and turns lime when close to a limit, with words as well as colour.
