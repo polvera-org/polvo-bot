@@ -33,7 +33,13 @@ export const useAgent = (id: string) =>
 
 /** An agent's thread changes with it (made with a chat agent, renamed, archived on delete). */
 const agentsAndChats = (invalidate: ReturnType<typeof useInvalidateSpace>) =>
-  Promise.all([invalidate("agents"), invalidate("threads"), invalidate("team")]).then(() => undefined);
+  Promise.all([
+    invalidate("agents"),
+    invalidate("threads"),
+    invalidate("team"),
+    // The profile joins what an edit changes (skills, tools, program, limits, helpers).
+    invalidate("agent-profile"),
+  ]).then(() => undefined);
 
 export function useCreateAgent() {
   const invalidate = useInvalidateSpace();
