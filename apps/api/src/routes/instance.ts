@@ -29,12 +29,14 @@ import {
   setupResult,
   setupStatusQuery,
   setupStatusSchema,
+  checkDelegationLine,
   signInInput,
   syncTraits,
   traitsInInstructions,
   userSchema,
 } from "@polvo/shared";
 import type { AboutDto, HarnessDto, SetupStatus, StarterAgent } from "@polvo/shared";
+import { sql } from "drizzle-orm";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 
@@ -44,7 +46,7 @@ import { DEFAULT_AUTH_RATE_LIMIT } from "../config.js";
 import { spaceOf, userOf } from "../http/context.js";
 import { ApiError, errorBody } from "../http/errors.js";
 import { createRateLimiter } from "../http/rate-limit.js";
-import { rehashAgent } from "../market/service.js";
+import { liveEdges, rehashAgent } from "../market/service.js";
 
 /** An unfinished claim older than this (the sign-up crashed) may be taken over. */
 const STALE_CLAIM_MS = 2 * 60 * 1000;
@@ -126,14 +128,13 @@ export function leadAgent(ctx: RouteContext): StarterAgent | null {
 }
 
 /**
- * Names the main agent, gives it the face and personality chosen in setup (the traits live in its
- * instructions' style block, as the editor keeps them), and a line to each team member.
+ * Names the main agent and gives it the face and personality chosen in setup (the traits live in
+ * its instructions' style block, as the editor keeps them).
  */
 async function shapeLead(
   space: SpaceRef,
   leadId: string,
   lead: { name: string; avatarSeed: string; traits: string[] },
-  teamIds: string[],
 ): Promise<void> {
   await withSpaceTx({ spaceId: space.id, schemaName: space.schemaName }, async (db) => {
     const agent = await getAgent(db, leadId);
@@ -141,7 +142,24 @@ async function shapeLead(
     const instructions = syncTraits(agent.instructions, traitsInInstructions(agent.instructions), lead.traits);
     await updateAgent(db, leadId, { name: lead.name, avatarSeed: lead.avatarSeed, instructions });
     await rehashAgent(db, leadId);
-    for (const id of teamIds) if (id !== leadId) await addDelegationEdge(db, leadId, id);
+  });
+}
+
+/**
+ * A line from the main agent to each team member, under the same rule and lock as `market.team()`
+ * and `POST /team/edges`: a line that would make a loop or too long a chain is left out.
+ */
+async function leadLines(space: SpaceRef, leadId: string, teamIds: string[]): Promise<void> {
+  await withSpaceTx({ spaceId: space.id, schemaName: space.schemaName }, async (db) => {
+    await db.execute(sql`lock table delegation_edges in share row exclusive mode`);
+    const current = await liveEdges(db);
+    for (const id of teamIds) {
+      const line = { fromAgentId: leadId, toAgentId: id };
+      if (current.some((x) => x.fromAgentId === leadId && x.toAgentId === id)) continue;
+      if (checkDelegationLine(current, line)) continue;
+      await addDelegationEdge(db, leadId, id);
+      current.push(line);
+    }
   });
 }
 
@@ -268,20 +286,38 @@ export function instanceRoutes(app: ZApp, ctx: RouteContext): void {
 
       const space = await createSpace(ctx, { name: input.spaceName, ownerUserId: owner.id, timeZone: input.timeZone });
       const ref = spaceRefOf(space);
+      // The owner and the space exist now: from here a failed step is logged and skipped, never
+      // the end of setup. The owner lands in what was made and can add the rest from the app.
+      const attempt = async <T>(step: string, fn: () => Promise<T>): Promise<T | null> => {
+        try {
+          return await fn();
+        } catch (err) {
+          // The error's name only: a message could carry anything.
+          req.log.error({ step, spaceId: space.id, err: err instanceof Error ? err.name : "error" }, "setup: a step failed; carrying on");
+          return null;
+        }
+      };
       // Every agent's thread exists from the start. The main agent's is opened last, so it heads
       // the chat list (newest activity first), and it is the chat the app opens.
       const teamIds: string[] = [];
       for (const key of team) {
-        const installed = await ctx.market.install(ref, key, { allowExisting: true });
+        const installed = await attempt(`install ${key}`, () => ctx.market.install(ref, key, { allowExisting: true }));
+        if (!installed) continue;
         teamIds.push(installed.id);
-        await deps.engine.threads.open(ref, installed.id);
+        await attempt(`open the chat of ${key}`, () => deps.engine.threads.open(ref, installed.id));
       }
       let agentId: string | null = teamIds[0] ?? null;
       if (input.lead && leadPick) {
-        const installed = await ctx.market.install(ref, leadPick.agent, { allowExisting: true });
-        await shapeLead(ref, installed.id, input.lead, teamIds);
-        await deps.engine.threads.open(ref, installed.id);
-        agentId = installed.id;
+        const lead = input.lead;
+        const installed = await attempt("install the main agent", () =>
+          ctx.market.install(ref, leadPick.agent, { allowExisting: true }),
+        );
+        if (installed) {
+          await attempt("shape the main agent", () => shapeLead(ref, installed.id, lead));
+          await attempt("draw the main agent's lines", () => leadLines(ref, installed.id, teamIds));
+          await attempt("open the main agent's chat", () => deps.engine.threads.open(ref, installed.id));
+          agentId = installed.id;
+        }
       }
       forwardCookies(res, reply);
       return reply.code(201).send({

@@ -134,8 +134,8 @@ const findSkill = async (db: TenantDb, plugin: string, key: string): Promise<Ski
   return row ?? null;
 };
 
-/** The lines between live agents. */
-async function liveEdges(db: TenantDb): Promise<{ fromAgentId: string; toAgentId: string }[]> {
+/** The lines between live agents. Lock `delegation_edges` first when checking a new one against them. */
+export async function liveEdges(db: TenantDb): Promise<{ fromAgentId: string; toAgentId: string }[]> {
   const r = await db.execute<{ f: string; t: string }>(sql`
     select e.from_agent_id as f, e.to_agent_id as t from delegation_edges e
     join agents a on a.id = e.from_agent_id and a.deleted_at is null
