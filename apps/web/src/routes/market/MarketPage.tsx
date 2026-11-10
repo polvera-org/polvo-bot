@@ -74,7 +74,8 @@ export function MarketPage() {
             <RowGroup>
               <LinkRow
                 to="/plugins"
-                icon={<Icon icon={PuzzlePieceIcon} />}
+                className="mk-more"
+                icon={<Icon icon={PuzzlePieceIcon} size={24} />}
                 label="Some come with add-ons"
                 description="Plugins can bring their own ready-made agents and routines. Switch one on and they are added."
               />

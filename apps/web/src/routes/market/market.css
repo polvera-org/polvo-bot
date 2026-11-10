@@ -75,6 +75,15 @@
   height: 32px;
 }
 
+/* a link row under the shelf keeps the shelf's column for the picture, so the words line up */
+.mk-more .polvo-nav-row__icon {
+  min-width: 44px;
+}
+.mk-more .polvo-nav-row__icon > svg {
+  width: 24px;
+  height: 24px;
+}
+
 /* ---- a row on the shelf: the name is the link and stretches over the row; Add sits above it ---- */
 
 .mk-row {
