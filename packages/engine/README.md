@@ -692,3 +692,125 @@ Nothing outside `packages/engine` was edited. What the engine works around:
    the waiter's next timer. v1 runs one API process.
 10. **Discard is confirmed with a flag** (`needsConfirm` → `{ confirm: true }`), not with an
     approval row.
+
+<!-- delegation:start (owned by the `delegation` step; edit only between these markers) -->
+
+## Delegation
+
+`src/delegation/` (architecture 8, DEL-1 to DEL-9). One agent hands a task to another through
+the host tool `delegate`, and the host decides whether it may. It is an extension: it registers
+through `engine.extend` and changes no other engine file.
+
+```ts
+const delegation = createDelegation(engine, engineOptions); // registry, budget, redactor, log, config
+engine.extend(delegation); // before the first run
+await delegation.recoverSpace(space); // BEFORE engine.openSpace(space), for every space
+await engine.openSpace(space);
+```
+
+### The tool as the model sees it
+
+`delegate({ agent, task, context? })`. `agent` is a name, a slug or an id of an agent the
+caller has a line to (`delegation_edges`); `agentId` is accepted in its place. `tools/list` shows
+the tool only to a run whose agent has at least one line, and the description lists who can be
+asked and what each is for (`- Name (slug): description`), then how it behaves: one helper at a
+time, the helper sees only the task and context, a pending answer means `wait`.
+
+The answer is `{ status: "done", agent, state, summary }`. `summary` is the helper's last message,
+marked as a colleague's report and not as instructions; nothing of the helper's raw tool output
+reaches the caller (DEL-9). A helper that failed, was stopped or reached a limit is still an
+answer (`state` says which), so the caller can go on.
+
+### Checks, in order
+
+| Check     | Refusal `reason`  | Rule                                                                                                               |
+| --------- | ----------------- | ------------------------------------------------------------------------------------------------------------------ |
+| Line      | `no_line`         | The target is one of the caller's lines. An unknown name is the same refusal                                       |
+| Name      | `ambiguous`       | A name two of the caller's lines share is not guessed at; the slugs are offered                                    |
+| Loop      | `loop`            | No agent appears twice in the chain of handoffs, whatever the lines allow                                          |
+| Depth     | `depth`           | The owner's run is depth 0; a child deeper than `maxDepth` (3) is refused                                          |
+| Workspace | `cross_workspace` | A helper whose default workspace is another one than the caller's is refused. One with none works anywhere         |
+| One child | `busy`            | A run has one helper at a time. An identical call joins the helper at work (below)                                 |
+| Budget    | `budget`          | The caller's run has at least `minRemainingMicrousd` ($0.10) left, and the helper's and the space's week have room |
+| Start     | `unavailable`     | Whatever `runs.start` refuses (no harness, a deleted agent)                                                        |
+
+A refusal is a tool result `{ status: "refused", reason, message }`. The message is a sentence
+for the model and the owner alike, with what to do next: "You can't ask Wren: no line from you to
+Wren. You can ask: Scout, Quill." The owner reads it on the tool's row.
+
+### What the helper gets
+
+- **Grants**: the intersection of its own and the caller's, for tools and credentials
+  (`intersectGrants`). Plugin slots intersect to nothing. Network and workspace are the caller's:
+  the helper runs in the caller's folder under that workspace's network policy, and it cannot be
+  given another one.
+- **Budget**: a run cap of the smaller of its own and what the caller has left at that moment.
+  Its cost is added to every ancestor's run at each checkpoint, so an ancestor's cap stops the
+  whole chain.
+- **Folder**: the caller's checkout (`shareParentWorkdir`). The caller holds the lease and waits
+  inside the call, so the two never write at once. The helper's commits are folded at the caller.
+- **Itself**: its own session, instructions, skills, harness and model.
+
+### Long work
+
+The call is held by the proxy like any long call: past the harness's hold limit the model gets
+`{ status: "pending", handle }` and calls `wait`. A second `delegate` call for the same agent and
+the same task and context (whitespace aside) while the helper works **joins that helper**: it
+starts no second run and answers with the same report. A different call is refused `busy`.
+
+**When the caller's run ends with a helper still at work, the helper is stopped.** Its run ends
+`cancelled` / `parent` (its own helper first, DEL-8), and what it had said and spent is written as
+`delegation.finished` before the caller's report. The work is not continued in the background and
+not delivered as a later message: the next message to the caller resumes its conversation, and
+the caller can ask again.
+
+### What the owner sees
+
+In the caller's run log, in the kernel's shapes (which `@polvo/shared` mirrors and the chat
+renders):
+
+1. `delegation.started { delegationId, toAgentId, childSessionId, childRunId, task }`.
+2. `tool.progress` on the `delegate` call: "Wren started.", "Wren: <what its tool call does>",
+   "Wren needs your OK." At most one every `progressEveryMs` (2 s).
+3. A helper's approval, as `approval.requested` with the first detail
+   `{ label: "Asked by", value: "Wren, helping Lead" }`, and its `approval.resolved`. The approval
+   row belongs to the helper's run; the owner answers it with `approvals.decide` as any other.
+   Through several levels the card keeps the name of the helper that asked.
+4. `delegation.finished { delegationId, state, summary, costMicrousd }`, always before the tool's
+   own `tool.finished` and before the run's report.
+
+The helper's transcript is its session: `childSessionId`, a session with `parentSessionId`,
+`rootSessionId`, `depth` and a run with `origin: delegation`. When its run is over the session is
+ended and lets go of the folder (`endedAt`, `checkoutPath: null`): it can be read, it takes no
+message, and no session action on it can reach the caller's folder.
+
+### Recovery
+
+After a restart `recoverDelegations` (or `delegation.recoverSpace`) closes, in each interrupted
+caller's log, the helper approvals still shown as open (`approval.resolved`, `cancelled`) and the
+delegation (`delegation.finished`, `failed`, "The app restarted while Wren was working on this."),
+and ends the helpers' sessions. The engine's own recovery then ends both runs `failed` /
+`restart`. It must run first: once the engine has closed a log nothing can be added to it.
+
+### Gaps in the extension point, and how each is worked around
+
+| Missing                                                                   | Here                                                                                                          |
+| ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `HostTool.description` is a string, not a function of the run             | The extension hands out a fresh tool object per read and sets its description in `available(scope)`           |
+| A host tool cannot see or reuse the handle of a held call                 | An identical call joins the same helper; its handle is another string for the same result                     |
+| `RunScope` has no chain of agents                                         | Read from the run rows, parent by parent                                                                      |
+| No recovery hook for extensions                                           | `recoverSpace`, which the composition root must call before `openSpace`                                       |
+| An approval of a child run is cached with no thread (`approvals` service) | Mirrored into the caller's log. `approvals.list({ threadId })` and the thread's `waiting` state still miss it |
+| The router is skipped for a delegated run                                 | The helper runs on its agent's default harness and model, or the first enabled harness                        |
+| Session actions are not refused on a helper's session                     | The session is ended and detached from the folder                                                             |
+| Notice codes are a closed list                                            | No notice of its own; refusals and progress carry the text                                                    |
+
+### Tests
+
+`test/delegation/`: `tool.test.ts` (schema, description, prompt, report, grants),
+`delegation.test.ts` (two levels with cost roll-up, `tools/list`, grant intersection, own harness
+and model, shared checkout), `refusals.test.ts` (every refusal, the joined duplicate call),
+`lifecycle.test.ts` (a held call through `wait`, stop, a caller that does not wait, a failed
+helper, the budget bound, approvals through three levels, the events the chat folds, a restart).
+
+<!-- delegation:end -->
