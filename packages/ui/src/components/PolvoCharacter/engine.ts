@@ -1288,10 +1288,68 @@ export interface PolvoClock {
   motion: boolean;
   /** Glyph pop-in, 0..1 (may overshoot a little). Default 1. */
   pop?: number;
+  /** Where it is looking: x right, y down, each -1..1. The eyes go there and the body leans a little. */
+  look?: PolvoGaze;
+  /** How far each hand ([screen-left, screen-right]) has turned toward something near it. */
+  reach?: readonly [PolvoReach, PolvoReach];
+  /** A small hop: how far off the ground it is now, in drawing units (0 = standing). */
+  hop?: number;
+}
+
+/** A direction to look in: x right, y down, each -1..1. [0, 0] is straight ahead. */
+export type PolvoGaze = readonly [number, number];
+
+/** One hand turning toward a point: 0 = its own pose, 1 = pointing along `angle` (degrees). */
+export interface PolvoReach {
+  amount: number;
+  /** In the arm's own space: 0 points away from the body, 90 down, -90 up. */
+  angle: number;
 }
 
 export function polvoStaticClock(): PolvoClock {
   return { t: 0.2, swayPh: 0, blink: 0, talk: -1, breathPh: 0, motion: false };
+}
+
+/**
+ * Where to look for a point in the drawing's own 100 x 100 space (it may lie outside it, like a
+ * cursor elsewhere on the page). Close to the face the look is slight; far away it is full.
+ */
+export function polvoGaze(tier: PolvoTier, point: readonly [number, number]): PolvoGaze {
+  const head = POLVO_TIERS[tier].head;
+  const dx = point[0] - head.cx;
+  const dy = point[1] - head.cy;
+  const dist = Math.hypot(dx, dy);
+  if (dist < 0.001) return [0, 0];
+  const k = clamp(dist / 70, 0, 1) / dist;
+  return [dx * k, dy * k];
+}
+
+/**
+ * Which hand turns toward a point, and how much. Only the hand on the point's side moves, and
+ * only when the point is within `radius` of where that hand starts; the other stays at rest.
+ */
+export function polvoReachFor(
+  tier: PolvoTier,
+  point: readonly [number, number],
+  radius = 85,
+): [PolvoReach, PolvoReach] {
+  const root = POLVO_TIERS[tier].hand.root;
+  const side = point[0] < 50 ? 0 : 1;
+  /* arms are written for the screen-right side and mirrored, so mirror the point for the left */
+  const dx = (side === 0 ? 100 - point[0] : point[0]) - root[0];
+  const dy = point[1] - root[1];
+  const near = clamp(1 - Math.hypot(dx, dy) / radius, 0, 1);
+  const out: [PolvoReach, PolvoReach] = [
+    { amount: 0, angle: 0 },
+    { amount: 0, angle: 0 },
+  ];
+  out[side] = {
+    /* ease in and out, so a hand neither snaps up at the edge nor locks on at the centre */
+    amount: near * near * (3 - 2 * near),
+    /* an arm does not fold back through its own body */
+    angle: clamp(Math.atan2(dy, dx) / DEG, -100, 125),
+  };
+  return out;
 }
 
 export interface PolvoFrameOptions {
@@ -1362,6 +1420,21 @@ export function polvoFrame(
   }
   if (expression === "happy" && motion) bounce = -Math.abs(Math.sin((dynT * TAU) / 1.3)) * 3;
 
+  /* attention: a hand turns toward something near it, the body hops, the face follows a look.
+     All three are absent in a still pose, so a state's still drawing never depends on them. */
+  const look: PolvoGaze = motion && clock.look ? clock.look : [0, 0];
+  if (motion && clock.reach) {
+    for (let side = 0; side < 2; side++) {
+      const r = clock.reach[side as 0 | 1];
+      if (r.amount <= 0.001) continue;
+      hA[side] = lerp(hA[side]!, r.angle, r.amount);
+      hB[side] = lerp(hB[side]!, 12, r.amount);
+      hC[side] = lerp(hC[side]!, -18, r.amount);
+      hL[side] = hL[side]! * (1 + 0.08 * r.amount);
+    }
+  }
+  if (motion && clock.hop) bounce -= clock.hop;
+
   let arms = "";
   let back = "";
   if (!quiet) {
@@ -1423,8 +1496,8 @@ export function polvoFrame(
     const thick = num(v, `${p}t`) * (1 - blink);
     const w = lerp(num(v, `${p}w`), Math.max(num(v, `${p}w`), 0.95), blink * num(v, `${p}t`));
     const h = num(v, `${p}h`);
-    const ex = hb.cx + (i === 0 ? -gap : gap) + num(v, `${p}x`) * T.eyeR;
-    const ey = eyeY + num(v, `${p}y`) * T.eyeR;
+    const ex = hb.cx + (i === 0 ? -gap : gap) + (num(v, `${p}x`) + look[0] * 0.75) * T.eyeR;
+    const ey = eyeY + (num(v, `${p}y`) + look[1] * 0.55) * T.eyeR;
     return {
       d: eyePath(ex, ey, w * T.eyeR, h * T.eyeR, num(v, `${p}r`)),
       sw: lerp(T.line, 2 * T.eyeR * num(v, `${p}s`), thick),
@@ -1444,8 +1517,8 @@ export function polvoFrame(
     }
     mouth = {
       d: mouthPath(
-        hb.cx + num(v, "mx") * T.mouthW,
-        hb.cy + hb.ry * T.mouthY + num(v, "my") * T.depth,
+        hb.cx + num(v, "mx") * T.mouthW + look[0] * 0.4 * T.eyeR,
+        hb.cy + hb.ry * T.mouthY + num(v, "my") * T.depth + look[1] * 0.3 * T.eyeR,
         mw * T.mouthW,
         mt * T.depth,
         mb * T.depth,
@@ -1481,7 +1554,7 @@ export function polvoFrame(
   }
 
   return {
-    transform: `translate(0 ${f(bounce + bob)}) rotate(${f(num(v, "tilt"))} 50 72)`,
+    transform: `translate(${f(look[0] * 0.9)} ${f(bounce + bob)}) rotate(${f(num(v, "tilt") + look[0] * 2.4)} 50 72)`,
     color: spec.color,
     sw: T.sw,
     arms,

@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { createRef } from "react";
 import { describe, expect, it } from "vitest";
 
@@ -131,6 +131,36 @@ describe("PolvoCharacter", () => {
     expect(words).toEqual([0, 1, 2]);
     expect(ended).toBe(1);
     expect(part(svg, "arms")).toHaveAttribute("d", still.arms);
+  });
+
+  it("can be given a life of its own, and takes a tap without changing the state it names", () => {
+    const ref = createRef<PolvoCharacterHandle>();
+    const { unmount } = render(<PolvoCharacter ref={ref} alive expression="idle" />);
+    const svg = screen.getByRole("img", { name: "Polvo, idle" });
+    fireEvent.pointerMove(window, { clientX: 400, clientY: 20 });
+    fireEvent.pointerDown(svg);
+    ref.current!.hop();
+    ref.current!.emote("happy", 1);
+    /* play is not state: the name and the state attribute still say idle */
+    expect(svg).toHaveAttribute("data-expression", "idle");
+    expect(screen.getByRole("img", { name: "Polvo, idle" })).toBe(svg);
+    unmount();
+    fireEvent.pointerMove(window, { clientX: 10, clientY: 10 });
+  });
+
+  it("has no life of its own where motion is switched off", () => {
+    render(
+      <PolvoMotion motion={false}>
+        <PolvoCharacter alive expression="idle" />
+      </PolvoMotion>,
+    );
+    const svg = screen.getByRole("img", { name: "Polvo, idle" });
+    const still = polvoStillFrame(normalizePolvoSpec(), "full", "idle");
+    fireEvent.pointerMove(window, { clientX: 400, clientY: 20 });
+    fireEvent.pointerDown(svg);
+    expect(part(svg, "arms")).toHaveAttribute("d", still.arms);
+    expect(part(svg, "eye0")).toHaveAttribute("d", still.eyes[0].d);
+    expect(svg.querySelector('[data-part="root"]')).toHaveAttribute("transform", still.transform);
   });
 
   it("passes attributes through and cleans up when it leaves", () => {

@@ -1,5 +1,6 @@
 import {
   forwardRef,
+  useEffect,
   useImperativeHandle,
   useLayoutEffect,
   useMemo,
@@ -18,6 +19,7 @@ import {
   type PolvoSpec,
   type PolvoTier,
 } from "./engine.js";
+import { createPolvoIdle, type PolvoIdleAction } from "./idle.js";
 import { usePolvoMotion } from "./motion.js";
 import { collectPolvoNodes, paintPolvoParts, PolvoParts } from "./parts.js";
 import { createPolvoLive, type PolvoLive, type PolvoSayOptions } from "./runtime.js";
@@ -43,6 +45,13 @@ export interface PolvoCharacterProps extends Omit<
   /** false hides the state glyph beside the head. */
   glyph?: boolean;
   /**
+   * A life of its own, for the one place a character is the centre of attention (a hero): its
+   * eyes follow the pointer, the nearer hand turns toward it when it is close, a tap makes it
+   * hop, and now and then it looks around, waves or thinks by itself. Nothing of this happens
+   * with motion off, off screen or in a hidden tab. Leave it off for avatars: state is not play.
+   */
+  alive?: boolean;
+  /**
    * Accessible name. Default "<name>, <state>", so the state is not carried by the drawing alone.
    * Pass "" when the text next to it already says who and what.
    */
@@ -52,7 +61,26 @@ export interface PolvoCharacterProps extends Omit<
 export interface PolvoCharacterHandle {
   /** Speak a line: the mouth follows the vowels. With motion off, every word is reported at once. */
   say(text: string, options?: PolvoSayOptions): void;
+  /** Show another expression for a moment, then return to the state it is in. */
+  emote(expression: PolvoExpression, seconds: number): void;
+  /** One small hop. */
+  hop(): void;
   readonly element: SVGSVGElement | null;
+}
+
+/** How long a pointer may rest before the character stops staring at it (seconds). */
+const STARE_SECONDS = 6;
+/** How long after a pointer move or a tap before it does something by itself again (seconds). */
+const QUIET_AFTER_POINTER = 1.5;
+
+function perform(live: PolvoLive, action: PolvoIdleAction): void {
+  if (action.kind === "look") live.glance(action.to, action.seconds);
+  else if (action.kind === "hop") live.hop();
+  else if (action.kind === "emote") live.emote(action.expression, action.seconds);
+  else {
+    live.blink();
+    window.setTimeout(() => live.blink(), 280);
+  }
 }
 
 /**
@@ -71,6 +99,7 @@ export const PolvoCharacter = forwardRef<PolvoCharacterHandle, PolvoCharacterPro
       quiet = false,
       mouth = true,
       glyph = true,
+      alive = false,
       label,
       className,
       ...rest
@@ -121,10 +150,79 @@ export const PolvoCharacter = forwardRef<PolvoCharacterHandle, PolvoCharacterPro
       liveRef.current?.setAnimated(moving);
     }, [moving]);
 
+    /* a life of its own: attention to the pointer, a reaction to a tap, and idle play */
+    useEffect(() => {
+      const svg = svgRef.current;
+      if (!alive || !moving || !svg) return;
+      const idle = createPolvoIdle(Math.random);
+      const seconds = () => performance.now() / 1000;
+      let pointer: { x: number; y: number } | null = null;
+      let pointerAt = -Infinity;
+      let frame = 0;
+
+      const follow = () => {
+        frame = 0;
+        const box = svg.getBoundingClientRect();
+        if (!pointer || box.width === 0 || box.height === 0) return;
+        liveRef.current?.attend([
+          ((pointer.x - box.left) / box.width) * 100,
+          ((pointer.y - box.top) / box.height) * 100,
+        ]);
+      };
+      const queue = () => {
+        if (!frame && pointer) frame = requestAnimationFrame(follow);
+      };
+      const onMove = (event: PointerEvent) => {
+        /* a finger is not a cursor: there is nothing to follow between taps */
+        if (event.pointerType === "touch") return;
+        pointer = { x: event.clientX, y: event.clientY };
+        pointerAt = seconds();
+        queue();
+      };
+      const release = () => {
+        pointer = null;
+        liveRef.current?.attend(null);
+      };
+      const onTap = () => {
+        const live = liveRef.current;
+        if (!live) return;
+        live.hop();
+        live.emote("happy", 1.3);
+        idle.defer(seconds(), 3);
+      };
+
+      window.addEventListener("pointermove", onMove, { passive: true });
+      window.addEventListener("scroll", queue, { passive: true });
+      window.addEventListener("blur", release);
+      document.documentElement.addEventListener("pointerleave", release);
+      svg.addEventListener("pointerdown", onTap);
+      const timer = window.setInterval(() => {
+        const live = liveRef.current;
+        if (!live?.active) return;
+        const now = seconds();
+        if (pointer && now - pointerAt > STARE_SECONDS) release();
+        const action = idle.next(now, live.busy || now - pointerAt < QUIET_AFTER_POINTER);
+        if (action) perform(live, action);
+      }, 200);
+
+      return () => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("scroll", queue);
+        window.removeEventListener("blur", release);
+        document.documentElement.removeEventListener("pointerleave", release);
+        svg.removeEventListener("pointerdown", onTap);
+        window.clearInterval(timer);
+        if (frame) cancelAnimationFrame(frame);
+        liveRef.current?.attend(null);
+      };
+    }, [alive, moving]);
+
     useImperativeHandle(
       ref,
       () => ({
         say: (text, options) => liveRef.current?.say(text, options),
+        emote: (next, seconds) => liveRef.current?.emote(next, seconds),
+        hop: () => liveRef.current?.hop(),
         get element() {
           return svgRef.current;
         },

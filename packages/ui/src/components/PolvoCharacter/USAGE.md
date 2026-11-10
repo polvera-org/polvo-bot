@@ -30,8 +30,17 @@ Styles come from `import "@polvo/ui/styles.css"` once per app.
 | `quiet`      | `boolean`              | `false`             | head and eyes only, never moving                                       |
 | `mouth`      | `boolean`              | `true`              |                                                                        |
 | `glyph`      | `boolean`              | `true`              | the state glyph beside the head                                        |
+| `alive`      | `boolean`              | `false`             | a life of its own: follows the pointer, idle play, reacts to a tap     |
 | `label`      | `string`               | `"<name>, <state>"` | `""` makes it decorative                                               |
-| `ref`        | `PolvoCharacterHandle` | -                   | `say(text, { wave, onWord, onEnd })`                                   |
+| `ref`        | `PolvoCharacterHandle` | -                   | `say(text, { wave, onWord, onEnd })`, `emote(state, seconds)`, `hop()` |
+
+`alive` is for the one place a character is the centre of attention, such as a hero. Its eyes
+follow the cursor and the body leans a little; the hand on the cursor's side turns toward it when
+it is close; a tap or click makes it hop. Left alone it looks around, blinks twice, hops, thinks
+or waves now and then (`createPolvoIdle`: one thing at a time, a rest after each, a cooldown per
+kind, never the same thing twice in a row). It only plays expressions that claim nothing: never
+"needs you", "done" or "failed". Play never changes `expression`, the name or `data-expression`.
+Nothing of it runs with motion off, off screen or in a hidden tab.
 
 Detail tiers: 80 px and up draws 8 tentacles and every glyph; 45 to 79 draws 6; 29 to 44 draws 4
 and only the three badges (needs you, done, failed); 28 and under draws 4 nubs and no glyph.
@@ -60,6 +69,8 @@ polvo.current?.say("Hi, I'm Polvo!", { wave: true, onWord: (i) => light(i) });
 - Don't put the character on an approval card or any screen that asks for access: consent
   surfaces stay plain.
 - Don't add gradients, outlines, shadows or opacity around it. It is printed on the page.
+- Don't set `alive` on an avatar in a list or a chat. There a face shows the agent's state, and
+  a wave or a hop would say something that is not happening.
 
 ## Theming hooks
 
