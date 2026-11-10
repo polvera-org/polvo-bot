@@ -5,6 +5,9 @@ import type {
   CredentialCreateInput,
   CredentialDto,
   CredentialUpdateInput,
+  SpaceSettingsDto,
+  SpaceSettingsPatch,
+  WorkspaceCheckDto,
   WorkspaceCreateInput,
   WorkspaceDto,
   WorkspacePatchInput,
@@ -31,6 +34,35 @@ export function useUpdateBudget() {
   return useMutation({ mutationFn: updateBudget, onSuccess: () => invalidate("budget") });
 }
 
+/* ---- space settings: the time zone schedules use (space-scoped) ---- */
+
+export type SpaceSettings = SpaceSettingsDto;
+export const getSpaceSettings = () => request<SpaceSettings>("/space/settings");
+export const updateSpaceSettings = (body: SpaceSettingsPatch) =>
+  request<SpaceSettings>("/space/settings", { method: "PATCH", body });
+export const useSpaceSettings = () => useSpaceQuery(["space-settings"], getSpaceSettings);
+export function useUpdateSpaceSettings() {
+  const invalidate = useInvalidateSpace();
+  return useMutation({
+    mutationFn: updateSpaceSettings,
+    onSuccess: () => invalidate("space-settings"),
+  });
+}
+
+/**
+ * Archive a space: host-level, answers 204. Added by `ui-settings` next to the spaces hooks it
+ * does not own (rename and add live in `spaces.ts`).
+ */
+export const archiveSpace = (id: string) =>
+  request<void>(`/spaces/${encodeURIComponent(id)}/archive`, { method: "POST", space: false });
+export function useArchiveSpace() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: archiveSpace,
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["spaces"] }),
+  });
+}
+
 /* ---- about: facts about this install (host-level, the same in every space) ---- */
 
 export const getAbout = () => request<About>("/about", { space: false });
@@ -47,6 +79,10 @@ export const createWorkspace = (body: WorkspaceCreateInput) =>
 export const updateWorkspace = (id: string, body: WorkspacePatchInput) =>
   request<Workspace>(ws(id), { method: "PATCH", body });
 export const deleteWorkspace = (id: string) => request<void>(ws(id), { method: "DELETE" });
+/** "Can polvo reach it?" Never throws for an unreachable folder: that is `ok: false`. */
+export const checkWorkspace = (id: string) =>
+  request<WorkspaceCheckDto>(`${ws(id)}/check`, { method: "POST" });
+export const useCheckWorkspace = () => useMutation({ mutationFn: checkWorkspace });
 
 export const useWorkspaces = () => useSpaceQuery(["workspaces"], listWorkspaces);
 

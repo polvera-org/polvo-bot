@@ -1,108 +1,270 @@
 import {
   Badge,
   Button,
-  Dialog,
+  ConfirmDialog,
   IconButton,
   Input,
-  ListGroup,
-  ListRow,
+  Menu,
+  MenuItem,
+  RowGroup,
   SegmentedControl,
+  Sheet,
+  FormField,
   useToast,
 } from "@polvo/ui";
-import { FolderGit2, Trash2 } from "lucide-react";
+import { FolderGit2, MoreHorizontal, Trash2 } from "lucide-react";
 import { useState, type FormEvent } from "react";
 
 import {
   ApiError,
+  useAgents,
+  useCheckWorkspace,
   useCreateWorkspace,
   useDeleteWorkspace,
   useWorkspaces,
+  type Agent,
   type Workspace,
 } from "../../api";
-import { QueryView } from "../../components/QueryView";
+import { Disclosure } from "../../components/Disclosure";
 import { PageScaffold } from "../../components/PageScaffold";
-
+import { QueryView } from "../../components/QueryView";
 import "./settings.css";
 
-const STATUS_VARIANT = {
-  ready: "success",
-  cloning: "accent",
-  missing: "warning",
-  error: "danger",
-} as const;
+const SENTENCE = "A folder of work an agent can open: usually a project's code.";
 
-const sourceText = (w: Workspace) => (w.source.kind === "path" ? w.source.path : w.source.url);
+/** Where the workspace comes from, in words an owner would use. */
+export function whereFrom(w: Workspace): string {
+  if (w.source.kind === "path") return `A folder on this computer: ${w.source.path}`;
+  return `Copied from ${w.source.url.replace(/^https?:\/\//, "").replace(/\.git$/, "")}`;
+}
 
-/** Route `/settings/workspaces`: repos and folders agents work in. */
+/** Who works in it: the agents whose starting folder it is. */
+export function usedBy(w: Workspace, agents: Agent[]): string {
+  const names = agents.filter((a) => a.defaultWorkspaceId === w.id).map((a) => a.name);
+  if (names.length === 0) return "No agent starts here yet";
+  if (names.length === 1) return `Used by ${names[0]}`;
+  return `Used by ${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
+type CheckState =
+  | { state: "checking" }
+  | { state: "ok" }
+  | { state: "bad"; message: string; fix: string | null };
+
+/**
+ * Route `/settings/workspaces`: says what a workspace is, lists them with where they come from
+ * and who uses them, checks that polvo can reach each, adds and removes. Git words live only
+ * under "Advanced" in the add sheet.
+ */
 export function WorkspacesSettings() {
   const workspaces = useWorkspaces();
+  const agents = useAgents();
+  const check = useCheckWorkspace();
   const remove = useDeleteWorkspace();
+  const { toast } = useToast();
   const [adding, setAdding] = useState(false);
+  const [removing, setRemoving] = useState<Workspace | null>(null);
+  const [checks, setChecks] = useState<Record<string, CheckState>>({});
+
+  const runCheck = (w: Workspace) => {
+    setChecks((c) => ({ ...c, [w.id]: { state: "checking" } }));
+    check.mutate(w.id, {
+      onSuccess: (r) =>
+        setChecks((c) => ({
+          ...c,
+          [w.id]: r.ok
+            ? { state: "ok" }
+            : { state: "bad", message: r.message ?? "polvo can't open it.", fix: r.fix },
+        })),
+      onError: () => {
+        setChecks((c) => {
+          const { [w.id]: _gone, ...rest } = c;
+          return rest;
+        });
+        toast({ title: "Couldn't check that. Try again.", variant: "danger" });
+      },
+    });
+  };
+
+  const using = removing ? (agents.data ?? []).filter((a) => a.defaultWorkspaceId === removing.id) : [];
+
   return (
     <PageScaffold
       title="Workspaces"
       back="/settings"
-      description="Folders and code your agents may work in. Each conversation gets its own copy, so nothing changes until you say so."
-      primaryAction={{ label: "Add workspace", onClick: () => setAdding(true) }}
+      description={`${SENTENCE} Each conversation works on its own copy, so nothing changes until you say so.`}
+      primaryAction={{ label: "Add a workspace", onClick: () => setAdding(true) }}
     >
       <QueryView
         query={workspaces}
         label="workspaces"
-        empty={{ icon: <FolderGit2 />, title: "No workspaces yet" }}
+        empty={{
+          icon: <FolderGit2 />,
+          title: "No workspaces yet",
+          description: `${SENTENCE} Add one so an agent can read and change real files.`,
+          action: <Button onClick={() => setAdding(true)}>Add a workspace</Button>,
+        }}
       >
         {(list) => (
-          <ListGroup sticky={false}>
-            {list.map((w) => (
-              <ListRow
-                key={w.id}
-                title={w.name}
-                subtitle={`${sourceText(w)} · ${w.defaultBranch}`}
-                signals={[
-                  <Badge key="s" variant={STATUS_VARIANT[w.status]} dot>
-                    {w.status}
-                  </Badge>,
-                ]}
-                trailing={
-                  <IconButton
-                    size="sm"
-                    variant="ghost"
-                    icon={<Trash2 />}
-                    aria-label={`Remove ${w.name}`}
-                    onClick={() => remove.mutate(w.id)}
-                  />
-                }
-              />
-            ))}
-          </ListGroup>
+          <RowGroup title={list.length === 1 ? "1 workspace" : `${list.length} workspaces`}>
+            {list.map((w) => {
+              const c = checks[w.id];
+              const cloning = w.status === "cloning";
+              const trouble = w.status === "missing" || w.status === "error";
+              return (
+                <div className="set-row" key={w.id}>
+                  <span className="set-row__lead">
+                    <span className="set-tile">
+                      <FolderGit2 aria-hidden />
+                    </span>
+                  </span>
+                  <div className="set-row__text">
+                    <span className="set-row__label">
+                      {w.name}
+                      {cloning ? <Badge variant="accent">Copying…</Badge> : null}
+                    </span>
+                    <span className="set-row__line">{whereFrom(w)}</span>
+                    <span className="set-row__line">
+                      {usedBy(w, agents.data ?? [])}
+                    </span>
+                    <span
+                      className={`set-row__line ${c?.state === "bad" || (!c && trouble) ? "set-row__line--bad" : ""}`}
+                      role="status"
+                    >
+                      {c?.state === "checking" ? "Checking…" : null}
+                      {c?.state === "ok" ? "polvo can reach it" : null}
+                      {c?.state === "bad"
+                        ? `polvo can't reach it: ${c.message}${c.fix ? ` ${c.fix}` : ""}`
+                        : null}
+                      {!c && trouble ? "polvo couldn't reach it last time. Check it again." : null}
+                    </span>
+                  </div>
+                  <div className="set-row__end">
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      loading={c?.state === "checking"}
+                      onClick={() => runCheck(w)}
+                      aria-label={`Check ${w.name}`}
+                    >
+                      Check
+                    </Button>
+                    <Menu
+                      aria-label={`Actions for ${w.name}`}
+                      trigger={(p) => (
+                        <IconButton
+                          {...p}
+                          variant="ghost"
+                          icon={<MoreHorizontal />}
+                          aria-label={`More for ${w.name}`}
+                        />
+                      )}
+                    >
+                      <MenuItem icon={<Trash2 />} danger onSelect={() => setRemoving(w)}>
+                        Remove…
+                      </MenuItem>
+                    </Menu>
+                  </div>
+                </div>
+              );
+            })}
+          </RowGroup>
         )}
       </QueryView>
-      <AddWorkspaceDialog open={adding} onClose={() => setAdding(false)} />
+
+      <AddWorkspaceSheet open={adding} onClose={() => setAdding(false)} />
+
+      <ConfirmDialog
+        open={removing !== null}
+        onClose={() => setRemoving(null)}
+        title={`Remove ${removing?.name ?? "this workspace"}?`}
+        description={
+          using.length > 0
+            ? `${using.map((a) => a.name).join(", ")} will start in a blank scratch folder instead. Your files are not deleted.`
+            : "No agent starts in it. Your files are not deleted."
+        }
+        confirmLabel="Remove"
+        loading={remove.isPending}
+        onConfirm={() => {
+          if (!removing) return;
+          remove.mutate(removing.id, {
+            onSuccess: () => {
+              toast({ title: `${removing.name} removed`, variant: "success" });
+              setRemoving(null);
+            },
+            onError: () => {
+              toast({ title: "Couldn't remove it. Try again.", variant: "danger" });
+              setRemoving(null);
+            },
+          });
+        }}
+      />
     </PageScaffold>
   );
 }
 
-function AddWorkspaceDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const create = useCreateWorkspace();
-  const toast = useToast();
-  const [kind, setKind] = useState<"path" | "clone">("path");
-  const [name, setName] = useState("");
-  const [where, setWhere] = useState("");
+const slug = (s: string) =>
+  s
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
 
-  function submit(e: FormEvent) {
-    e.preventDefault();
+/** A name worth offering, from the last part of a folder or git address. */
+export function suggestName(where: string): string {
+  const tail = where.trim().replace(/\/+$/, "").replace(/\.git$/, "").split("/").pop() ?? "";
+  return slug(tail);
+}
+
+type Mode = "empty" | "folder";
+
+function AddWorkspaceSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const create = useCreateWorkspace();
+  const { toast } = useToast();
+  const [mode, setMode] = useState<Mode>("empty");
+  const [name, setName] = useState("");
+  const [folder, setFolder] = useState("");
+  const [url, setUrl] = useState("");
+  const [branch, setBranch] = useState("main");
+  const [tried, setTried] = useState(false);
+
+  const fromGit = url.trim() !== "";
+  const suggested = fromGit ? suggestName(url) : mode === "folder" ? suggestName(folder) : "";
+  const finalName = name.trim() || suggested;
+  const folderMissing = !fromGit && mode === "folder" && folder.trim() === "";
+  const nameMissing = finalName === "";
+
+  const close = () => {
+    setName("");
+    setFolder("");
+    setUrl("");
+    setBranch("main");
+    setMode("empty");
+    setTried(false);
+    onClose();
+  };
+
+  function submit(e?: FormEvent) {
+    e?.preventDefault();
+    setTried(true);
+    if (folderMissing || nameMissing) return;
+    const source = fromGit
+      ? ({ kind: "clone", url: url.trim() } as const)
+      : mode === "folder"
+        ? ({ kind: "path", path: folder.trim() } as const)
+        : ({ kind: "path", path: `~/polvo-workspaces/${slug(finalName) || "workspace"}` } as const);
     create.mutate(
-      {
-        name: name.trim(),
-        source: kind === "path" ? { kind, path: where.trim() } : { kind, url: where.trim() },
-      },
+      { name: finalName, source, defaultBranch: branch.trim() || "main" },
       {
         onSuccess: () => {
-          setName("");
-          setWhere("");
-          onClose();
+          toast({
+            title: `${finalName} added`,
+            description: fromGit ? "polvo is copying it over now." : undefined,
+            variant: "success",
+          });
+          close();
         },
         onError: (err) =>
-          toast.toast({
+          toast({
             title: err instanceof ApiError ? err.message : "Couldn't add the workspace.",
             variant: "danger",
           }),
@@ -111,49 +273,76 @@ function AddWorkspaceDialog({ open, onClose }: { open: boolean; onClose: () => v
   }
 
   return (
-    <Dialog
+    <Sheet
       open={open}
-      onClose={onClose}
-      title="Add workspace"
-      size="sm"
+      onClose={close}
+      title="Add a workspace"
+      description={SENTENCE}
       footer={
         <>
-          <Button variant="ghost" onClick={onClose}>
+          <Button variant="ghost" onClick={close}>
             Cancel
           </Button>
-          <Button
-            type="submit"
-            form="add-workspace"
-            variant="primary"
-            loading={create.isPending}
-            disabled={name.trim() === "" || where.trim() === ""}
-          >
-            Add
+          <Button variant="primary" loading={create.isPending} onClick={() => submit()}>
+            Add workspace
           </Button>
         </>
       }
     >
-      <form id="add-workspace" className="stack" onSubmit={submit}>
-        <SegmentedControl
-          aria-label="Source"
-          value={kind}
-          onValueChange={(v) => setKind(v === "clone" ? "clone" : "path")}
-          options={[
-            { value: "path", label: "Local folder" },
-            { value: "clone", label: "Clone a repo" },
-          ]}
-        />
-        <Input label="Name" value={name} onChange={(e) => setName(e.target.value)} required />
+      <form className="stack" onSubmit={submit}>
+        {fromGit ? null : (
+          <>
+            <FormField label="Where does the work live?">
+              <SegmentedControl
+                aria-label="Where does the work live?"
+                value={mode}
+                onValueChange={(v) => setMode(v === "folder" ? "folder" : "empty")}
+                options={[
+                  { value: "empty", label: "A new empty folder" },
+                  { value: "folder", label: "A folder I have" },
+                ]}
+              />
+            </FormField>
+            {mode === "folder" ? (
+              <Input
+                label="Folder"
+                hint="Where it is on this computer, like ~/work/website."
+                placeholder="~/work/website"
+                value={folder}
+                error={tried && folderMissing ? "Say which folder." : undefined}
+                onChange={(e) => setFolder(e.target.value)}
+              />
+            ) : (
+              <p className="set-lede">polvo makes the folder for you. Agents can fill it from nothing.</p>
+            )}
+          </>
+        )}
         <Input
-          label={kind === "path" ? "Folder" : "Clone URL"}
-          placeholder={
-            kind === "path" ? "~/work/project" : "https://git.example.com/team/project.git"
-          }
-          value={where}
-          onChange={(e) => setWhere(e.target.value)}
-          required
+          label="Name"
+          hint="What you will call it. You can change it later."
+          placeholder={suggested || "Website"}
+          value={name}
+          error={tried && nameMissing ? "Give it a name." : undefined}
+          onChange={(e) => setName(e.target.value)}
         />
+        <Disclosure summary="Advanced" defaultOpen={fromGit}>
+          <div className="stack">
+            <Input
+              label="Copy from a git address"
+              hint="If the project lives on GitHub or similar, paste its git address and polvo copies it. Leave empty otherwise."
+              placeholder="https://github.com/your-team/website.git"
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+            />
+            <Input
+              label="Branch to start from"
+              hint="Almost always “main”."
+              value={branch}
+              onChange={(e) => setBranch(e.target.value)}
+            />
+          </div>
+        </Disclosure>
       </form>
-    </Dialog>
+    </Sheet>
   );
 }
