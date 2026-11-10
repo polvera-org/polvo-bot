@@ -1,19 +1,20 @@
 @layer polvo.components {
-  /* --polvo-agent-avatar-bg / -accent are set inline from the seeded palette
-     (var(--polvo-avatar-<n>-bg|accent)); everything else reads shared tokens. */
+  /* --polvo-agent-avatar-body / -back / -mark / -face are set inline from the seeded palette
+     (var(--polvo-avatar-<n>-*)). Flat solid ink only: no gradients, opacity or shadows.
+     No tile behind the octopus: it sits on the page like the rest of the art. */
   .polvo-agent-avatar {
     display: inline-flex;
     flex: none;
-    border-radius: var(--polvo-radius-full);
     user-select: none;
   }
   .polvo-agent-avatar > svg {
     display: block;
     width: 100%;
     height: 100%;
+    overflow: visible;
   }
 
-  /* sizes match Avatar; xl is the large preview (forms, profile) */
+  /* sizes match Avatar; xl / 2xl are large previews (forms, profile). A number sets px inline. */
   .polvo-agent-avatar--xs {
     width: 20px;
     height: 20px;
@@ -34,41 +35,126 @@
     width: 96px;
     height: 96px;
   }
+  .polvo-agent-avatar--2xl {
+    width: 128px;
+    height: 128px;
+  }
 
-  .polvo-agent-avatar__bg {
-    fill: var(--polvo-agent-avatar-bg);
+  .polvo-agent-avatar__body {
+    fill: var(--polvo-agent-avatar-body);
   }
-  .polvo-agent-avatar__accent {
-    fill: var(--polvo-agent-avatar-accent);
+  /* back arms: one quieter flat tone, no line */
+  .polvo-agent-avatar__back {
+    fill: var(--polvo-agent-avatar-back);
   }
-  .polvo-agent-avatar__ink {
-    fill: var(--polvo-avatar-ink);
+  .polvo-agent-avatar__mark {
+    fill: var(--polvo-agent-avatar-mark);
   }
-  .polvo-agent-avatar__light {
-    fill: var(--polvo-avatar-light);
+  .polvo-agent-avatar__face {
+    fill: var(--polvo-agent-avatar-face);
   }
-  /* strokes: eyes shut, brows, line mouths */
+  /* the eye highlight is a knockout in the body tone, never white */
+  .polvo-agent-avatar__glint {
+    fill: var(--polvo-agent-avatar-body);
+  }
+  /* strokes: happy eyes, line mouths. Width is set per shape (it scales with the tier). */
   .polvo-agent-avatar__line {
     fill: none;
-    stroke: var(--polvo-avatar-ink);
-    stroke-width: 5;
+    stroke: var(--polvo-agent-avatar-face);
     stroke-linecap: round;
     stroke-linejoin: round;
   }
-  .polvo-agent-avatar__brows {
-    stroke-width: 4.5;
+
+  /* ---- motion. CSS only, off unless --animated or --working; never under reduced motion ---- */
+  .polvo-agent-avatar__arm,
+  .polvo-agent-avatar__figure {
+    transform-box: view-box;
   }
-  /* filled mouths (open, grin) get a rounded ink outline */
-  .polvo-agent-avatar__fill-line {
-    stroke: var(--polvo-avatar-ink);
-    stroke-width: 4;
-    stroke-linejoin: round;
+  .polvo-agent-avatar__eye {
+    transform-box: view-box;
   }
-  .polvo-agent-avatar__tongue {
-    fill: var(--polvo-avatar-blush);
+
+  .polvo-agent-avatar--animated .polvo-agent-avatar__eye:not(.polvo-agent-avatar__eye--closed),
+  .polvo-agent-avatar--working .polvo-agent-avatar__eye:not(.polvo-agent-avatar__eye--closed) {
+    animation: polvo-agent-avatar-blink 6s ease-in-out infinite;
+    animation-delay: var(--polvo-agent-avatar-delay, 0s);
   }
-  .polvo-agent-avatar__cheeks {
-    fill: var(--polvo-avatar-blush);
-    opacity: 0.55;
+  .polvo-agent-avatar--animated .polvo-agent-avatar__arm {
+    animation: polvo-agent-avatar-sway 3.6s ease-in-out infinite alternate;
+    animation-delay: calc(
+      var(--polvo-agent-avatar-delay, 0s) + var(--polvo-agent-avatar-arm-delay, 0s)
+    );
+  }
+  .polvo-agent-avatar--animated .polvo-agent-avatar__arm--alt {
+    animation-direction: alternate-reverse;
+  }
+  /* back arms rest on the floor like legs: they barely move */
+  .polvo-agent-avatar--animated .polvo-agent-avatar__back {
+    animation-name: polvo-agent-avatar-sway-back;
+  }
+
+  .polvo-agent-avatar--working .polvo-agent-avatar__arm {
+    animation: polvo-agent-avatar-sway-busy 0.8s ease-in-out infinite alternate;
+    animation-delay: var(--polvo-agent-avatar-arm-delay, 0s);
+  }
+  .polvo-agent-avatar--working .polvo-agent-avatar__arm--alt {
+    animation-direction: alternate-reverse;
+  }
+  .polvo-agent-avatar--working .polvo-agent-avatar__back {
+    animation-name: polvo-agent-avatar-sway-back;
+  }
+  .polvo-agent-avatar--working .polvo-agent-avatar__figure {
+    animation: polvo-agent-avatar-bob 0.8s ease-in-out infinite alternate;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .polvo-agent-avatar *,
+    .polvo-agent-avatar--animated *,
+    .polvo-agent-avatar--working * {
+      animation: none !important;
+    }
+  }
+
+  @keyframes polvo-agent-avatar-blink {
+    0%,
+    93%,
+    100% {
+      transform: scaleY(1);
+    }
+    96% {
+      transform: scaleY(0.1);
+    }
+  }
+  @keyframes polvo-agent-avatar-sway {
+    from {
+      transform: rotate(-3deg);
+    }
+    to {
+      transform: rotate(3deg);
+    }
+  }
+  @keyframes polvo-agent-avatar-sway-back {
+    from {
+      transform: rotate(-1deg);
+    }
+    to {
+      transform: rotate(1deg);
+    }
+  }
+  @keyframes polvo-agent-avatar-sway-busy {
+    from {
+      transform: rotate(-7deg);
+    }
+    to {
+      transform: rotate(5deg);
+    }
+  }
+  @keyframes polvo-agent-avatar-bob {
+    from {
+      transform: translateY(0);
+    }
+    to {
+      transform: translateY(-2.5px);
+    }
   }
 }

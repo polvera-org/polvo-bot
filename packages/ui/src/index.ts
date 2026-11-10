@@ -73,15 +73,18 @@ export {
 export {
   AgentAvatar,
   agentAvatarTraits,
+  agentAvatarDetail,
   AGENT_AVATAR_PALETTE_COUNT,
   type AgentAvatarProps,
   type AgentAvatarSize,
+  type AgentAvatarState,
+  type AgentAvatarDetail,
   type AgentAvatarTraits,
+  type AgentAvatarBody,
   type AgentAvatarEyes,
   type AgentAvatarMouth,
-  type AgentAvatarCheeks,
-  type AgentAvatarBrows,
-  type AgentAvatarBackground,
+  type AgentAvatarArms,
+  type AgentAvatarMarking,
 } from "./components/AgentAvatar/index.js";
 export {
   Popover,
