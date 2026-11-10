@@ -7,6 +7,7 @@ export * from "./hooks";
 export * from "./sse";
 export * from "./auth";
 export * from "./spaces";
+export * from "./threads";
 export * from "./chat";
 export * from "./agents";
 export * from "./skills";

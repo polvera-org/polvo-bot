@@ -1,4 +1,4 @@
-import type { CredentialRow, WorkspaceRow } from "../types";
+import type { BudgetRow, CredentialRow, WorkspaceRow } from "../types";
 import { fid } from "../ids";
 import { ago, K, SPACE, WORKSPACE } from "./ids";
 
@@ -83,4 +83,10 @@ export const credentials = (): CredentialRow[] => [
     createdAt: ago(10),
     updatedAt: ago(10),
   },
+];
+
+/** Spending limits per space. Muse has none set, so its budget screen starts empty. */
+export const budgets = (): BudgetRow[] => [
+  { id: SPACE.polvera, spaceId: SPACE.polvera, monthlyLimitUsd: 60, perRunLimitUsd: 4 },
+  { id: SPACE.caci, spaceId: SPACE.caci, monthlyLimitUsd: 25, perRunLimitUsd: null },
 ];

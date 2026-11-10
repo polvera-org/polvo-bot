@@ -17,6 +17,11 @@ export interface MockServerOptions {
   latency?: readonly [number, number];
   /** Run pacing multiplier. 1 = realistic, 0 = instant. */
   pace?: number;
+  /**
+   * Pick up runs the data holds mid-way (after a reload, or the fixtures' in-flight run).
+   * Default true. Tests that look at a "working" thread pass false so it stays that way.
+   */
+  resume?: boolean;
 }
 
 export interface MockServer {
@@ -144,7 +149,7 @@ export function createMockServer(opts: MockServerOptions = {}): MockServer {
     return new MockEventSource(url, db, player);
   }
 
-  player.resumeAll();
+  if (opts.resume ?? true) player.resumeAll();
 
   return {
     fetch: handle,

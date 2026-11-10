@@ -1,4 +1,7 @@
 import type {
+  AboutDto,
+  BudgetDto,
+  BudgetPatch,
   CredentialCreateInput,
   CredentialDto,
   CredentialUpdateInput,
@@ -6,7 +9,7 @@ import type {
   WorkspaceDto,
   WorkspacePatchInput,
 } from "@polvo/shared";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { request } from "./client";
 import { useInvalidateSpace, useSpaceQuery } from "./hooks";
@@ -14,6 +17,25 @@ import { isMockTransport } from "./transport";
 
 export type Workspace = WorkspaceDto;
 export type Credential = CredentialDto;
+export type Budget = BudgetDto;
+export type About = AboutDto;
+
+/* ---- budget: how much this space may spend on agent runs ---- */
+
+export const getBudget = () => request<Budget>("/budget");
+export const updateBudget = (body: BudgetPatch) =>
+  request<Budget>("/budget", { method: "PATCH", body });
+export const useBudget = () => useSpaceQuery(["budget"], getBudget);
+export function useUpdateBudget() {
+  const invalidate = useInvalidateSpace();
+  return useMutation({ mutationFn: updateBudget, onSuccess: () => invalidate("budget") });
+}
+
+/* ---- about: facts about this install (host-level, the same in every space) ---- */
+
+export const getAbout = () => request<About>("/about", { space: false });
+export const useAbout = () =>
+  useQuery({ queryKey: ["about"], queryFn: getAbout, staleTime: 5 * 60_000 });
 
 /* ---- workspaces: the repos (or folders) agents work in ---- */
 

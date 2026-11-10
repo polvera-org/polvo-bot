@@ -89,6 +89,18 @@ export const agents = (): AgentRow[] => [
     directChat: false,
   }),
   agent({
+    id: AGENT.polZine,
+    spaceId: SPACE.polvera,
+    name: "Zine Editor",
+    slug: "zine-editor",
+    job: "Turns a lesson into a zine issue and a web post",
+    instructions: "One idea per page. Cut anything the drawing already says.",
+    skills: [SKILL.polOutline],
+    defaultWorkspaceId: WORKSPACE.polBook,
+    harness: "claude",
+    model: "sonnet",
+  }),
+  agent({
     id: AGENT.museBuilder,
     spaceId: SPACE.muse,
     name: "Builder",
