@@ -699,6 +699,7 @@ export function Editor({
           title={`Delete ${automation.name}?`}
           description="It stops for good and its past runs go with it. This can't be undone."
           confirmLabel={`Delete ${automation.name}`}
+          irreversible
         />
       ) : null}
       <LeaveDialog

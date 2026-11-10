@@ -190,6 +190,7 @@ function Confirms({
           page.status === "live" ? "Its address stops working. " : ""
         }It can't be undone.`}
         confirmLabel="Delete page"
+        irreversible
         loading={remove.isPending}
         onConfirm={() =>
           remove.mutate(page.name, {

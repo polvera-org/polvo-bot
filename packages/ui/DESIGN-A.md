@@ -46,6 +46,7 @@ If it can be printed directly on the page without a border or a card, it should 
 - A list is rows ruled by hairlines (`RowGroup`, `ChatList`, `ListGroup`), not a box around rows.
 - A number is printed on the page (`Stat`), an icon on its row (`NavRow`, `EntityChip`): no tile behind it.
 - A side panel at full width is a column of the page behind one hairline.
+- A confirm that cannot be undone (every hard delete) wears the flame edge: `Dialog tone="danger"` or `ConfirmDialog irreversible`. Nothing else does: archive, stop, take down and switch off can be taken back.
 - A card has to earn its place: an object you can pick up (`Card`), something floating over the page (menu, dialog, sheet, toast), or the one thing waiting on a yes or a no: `<Card variant="consent">`, the ink edge. Never a card inside a card.
 
 ## Icons: Phosphor

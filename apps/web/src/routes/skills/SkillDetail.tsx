@@ -305,6 +305,7 @@ function SkillPage({ skill }: { skill: Skill }) {
         }
         confirmLabel="Delete skill"
         tone="danger"
+        irreversible
         loading={remove.isPending}
         onConfirm={() =>
           remove.mutate(skill.id, {

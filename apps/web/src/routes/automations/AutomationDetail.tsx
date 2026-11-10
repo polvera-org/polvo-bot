@@ -497,6 +497,7 @@ export function AutomationDetail() {
               title={`Delete ${auto.name}?`}
               description={`It stops for good. Its chat and its ${runs.data?.length ?? 0} past runs are removed too. This can't be undone.`}
               confirmLabel={`Delete ${auto.name}`}
+              irreversible
             />
           </div>
         )}

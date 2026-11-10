@@ -232,6 +232,7 @@ export function AgentProfile() {
         title={`Delete ${a?.name ?? "this agent"}?`}
         description={`You lose its instructions, its skills and permissions, and its place on the team. Its chat stays, and you can still read it. This can't be undone.`}
         confirmLabel="Delete"
+        irreversible
       />
     </PageScaffold>
   );

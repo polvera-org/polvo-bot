@@ -482,6 +482,7 @@ export function DiscardDialog(props: {
       }
       confirmLabel={deep ? "Discard everything" : "Discard changes"}
       tone="danger"
+      irreversible
     />
   );
 }

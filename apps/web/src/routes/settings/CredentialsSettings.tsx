@@ -313,6 +313,7 @@ export function CredentialsSettings() {
             : undefined
         }
         confirmLabel="Remove"
+        irreversible
         loading={remove.isPending}
         onConfirm={() => {
           if (!removing) return;
