@@ -7,5 +7,6 @@
 // Safety (step engine-safety): secrets, redaction, budget, egress.
 export * from "./secrets/index.js";
 export * from "./redact/index.js";
+export * from "./budget/index.js";
 
 // Core (step engine-core) and delegation: add `export * from "./<area>/index.js";` below.
