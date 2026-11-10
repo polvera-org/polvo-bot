@@ -53,7 +53,8 @@ const env = {
 };
 const errors = (g: Graph) => validateGraph(g, env).filter((i) => i.severity === "error");
 const option = (key: string) => addOptions(catalog).find((o) => o.key === key)!;
-const edgesOf = (g: Graph) => g.edges.map((e) => `${e.source}${e.sourcePort ? `:${e.sourcePort}` : ""}>${e.target}`).sort();
+const edgesOf = (g: Graph) =>
+  g.edges.map((e) => `${e.source}${e.sourcePort ? `:${e.sourcePort}` : ""}>${e.target}`).sort();
 
 const morning = () =>
   sentenceGraph(
@@ -77,14 +78,27 @@ describe("the sentence start", () => {
     ]);
     expect(g.nodes.find((n) => n.id === "tell")?.config.text).toBe("{{nodes.ask.output.text}}");
     expect(validateGraph(g, env)).toEqual([]);
-    expect(suggestName({ trigger: { type: "core.manual", config: {} }, agentId: "agent_scout", prompt: "Give me a digest of what changed overnight.", tellMe: true }, agents)).toBe(
-      "Give me a digest of what",
-    );
+    expect(
+      suggestName(
+        {
+          trigger: { type: "core.manual", config: {} },
+          agentId: "agent_scout",
+          prompt: "Give me a digest of what changed overnight.",
+          tellMe: true,
+        },
+        agents,
+      ),
+    ).toBe("Give me a digest of what");
   });
 
   it("without 'tell me' it is two steps and still valid", () => {
     const g = sentenceGraph(
-      { trigger: { type: "core.manual", config: {} }, agentId: "agent_juno", prompt: "Plan my day", tellMe: false },
+      {
+        trigger: { type: "core.manual", config: {} },
+        agentId: "agent_juno",
+        prompt: "Plan my day",
+        tellMe: false,
+      },
       catalog,
       agents,
     );
@@ -96,15 +110,29 @@ describe("the sentence start", () => {
 describe("growing the flow", () => {
   it("adds a step on a connection, between its two ends, filled in from the step before", () => {
     const g = morning();
-    const { graph, id } = addStep(g, { edgeId: g.edges[1]!.id }, option("core.wait_approval"), catalog, agents);
+    const { graph, id } = addStep(
+      g,
+      { edgeId: g.edges[1]!.id },
+      option("core.wait_approval"),
+      catalog,
+      agents,
+    );
     expect(id).toBe("ok");
     expect(edgesOf(graph)).toEqual(["ask>ok", "ok>tell", "when>ask"]);
-    expect(String(graph.nodes.find((n) => n.id === "ok")?.config.summary)).toContain("{{nodes.ask.output.text}}");
+    expect(String(graph.nodes.find((n) => n.id === "ok")?.config.summary)).toContain(
+      "{{nodes.ask.output.text}}",
+    );
     expect(errors(graph)).toEqual([]);
   });
 
   it("adds at the end, and a second agent step gets its own id", () => {
-    const { graph } = addStep(morning(), { after: "tell", port: "out" }, option("core.prompt_agent"), catalog, agents);
+    const { graph } = addStep(
+      morning(),
+      { after: "tell", port: "out" },
+      option("core.prompt_agent"),
+      catalog,
+      agents,
+    );
     expect(graph.nodes.map((n) => n.id)).toContain("ask_2");
     // A new "Ask an agent" still needs an agent and a prompt: validation says so on the step.
     expect(errors(graph).map((i) => [i.nodeId, i.field])).toEqual([
@@ -129,7 +157,13 @@ describe("growing the flow", () => {
 
   it("reorders steps in a chain, up and down", () => {
     let g = morning();
-    g = addStep(g, { after: "tell", port: "out" }, option("core.wait_approval"), catalog, agents).graph;
+    g = addStep(
+      g,
+      { after: "tell", port: "out" },
+      option("core.wait_approval"),
+      catalog,
+      agents,
+    ).graph;
     expect(canMove(g, "ask", "up")).toBe(false); // the trigger stays first
     expect(canMove(g, "ok", "up")).toBe(true);
     g = moveStep(g, "ok", "up");
@@ -140,23 +174,49 @@ describe("growing the flow", () => {
 
   it("moves a step onto another connection (drag to rearrange)", () => {
     let g = morning();
-    g = addStep(g, { after: "tell", port: "out" }, option("core.wait_approval"), catalog, agents).graph;
+    g = addStep(
+      g,
+      { after: "tell", port: "out" },
+      option("core.wait_approval"),
+      catalog,
+      agents,
+    ).graph;
     g = moveStepTo(g, "ok", { edgeId: g.edges.find((e) => e.source === "when")!.id });
     expect(readingOrder(g)).toEqual(["when", "ok", "ask", "tell"]);
   });
 
   it("branches: yes keeps what came after, otherwise starts empty", () => {
     const g0 = morning();
-    const { graph: g, id } = addStep(g0, { edgeId: g0.edges[1]!.id }, option("core.branch"), catalog, agents);
+    const { graph: g, id } = addStep(
+      g0,
+      { edgeId: g0.edges[1]!.id },
+      option("core.branch"),
+      catalog,
+      agents,
+    );
     expect(id).toBe("check");
     expect(edgesOf(g)).toEqual(["ask>check", "check:true>tell", "when>ask"]);
-    expect(g.nodes.find((n) => n.id === "check")?.config).toEqual({ left: "{{nodes.ask.output.text}}", op: "not_empty" });
+    expect(g.nodes.find((n) => n.id === "check")?.config).toEqual({
+      left: "{{nodes.ask.output.text}}",
+      op: "not_empty",
+    });
     expect(errors(g)).toEqual([]);
-    const withNo = addStep(g, { after: "check", port: "false" }, option("core.send_message"), catalog, agents).graph;
+    const withNo = addStep(
+      g,
+      { after: "check", port: "false" },
+      option("core.send_message"),
+      catalog,
+      agents,
+    ).graph;
     expect(structure(withNo).blocks).toEqual([
       { kind: "step", id: "when" },
       { kind: "step", id: "ask" },
-      { kind: "branch", id: "check", yes: [{ kind: "step", id: "tell" }], no: [{ kind: "step", id: "tell_2" }] },
+      {
+        kind: "branch",
+        id: "check",
+        yes: [{ kind: "step", id: "tell" }],
+        no: [{ kind: "step", id: "tell_2" }],
+      },
     ]);
     // Removing the branch keeps "yes" and takes the "otherwise" steps with it.
     const { graph: back, removed } = removeStep(withNo, "check");
@@ -167,9 +227,15 @@ describe("growing the flow", () => {
   it("reads joins and parallel lanes, and lays everything out without overlaps", () => {
     let g = morning();
     g = addStep(g, { edgeId: g.edges[1]!.id }, option("core.branch"), catalog, agents).graph;
-    g = addStep(g, { after: "check", port: "false" }, option("core.send_message"), catalog, agents).graph;
+    g = addStep(
+      g,
+      { after: "check", port: "false" },
+      option("core.send_message"),
+      catalog,
+      agents,
+    ).graph;
     g = addConnection(g, "tell_2", "out", "tell");
-    // tell is now a join after both paths? No: tell is on "yes" and also after tell_2.
+    // "tell" is now a join: the "yes" path reaches it directly, "otherwise" through tell_2.
     const s = structure(g);
     expect(s.loose).toEqual([]);
     const laid = layout(g);
@@ -194,7 +260,9 @@ describe("words", () => {
     expect(names("{{now}}")).toBe("The current time");
     const tell = g.nodes.find((n) => n.id === "tell")!;
     expect(stepSummary(tell, catalog, agents, names)).toBe("Scout's answer");
-    expect(stepSummary(g.nodes[0]!, catalog, agents, names)).toBe("Every weekday at 08:00, your time");
+    expect(stepSummary(g.nodes[0]!, catalog, agents, names)).toBe(
+      "Every weekday at 08:00, your time",
+    );
   });
 
   it("offers only results of steps that come before", () => {
@@ -207,14 +275,30 @@ describe("words", () => {
 
   it("names a published page's address", () => {
     const g = morning();
-    const publish = addStep(g, { after: "tell", port: "out" }, option("preset.publish_page"), catalog, agents);
-    const { main } = referenceOptions(publish.graph, "x", new Set(["when", "ask", "tell", publish.id]), catalog, agents);
+    const publish = addStep(
+      g,
+      { after: "tell", port: "out" },
+      option("preset.publish_page"),
+      catalog,
+      agents,
+    );
+    const { main } = referenceOptions(
+      publish.graph,
+      "x",
+      new Set(["when", "ask", "tell", publish.id]),
+      catalog,
+      agents,
+    );
     expect(main.map((o) => o.label)).toContain("The page's address");
     expect(publish.graph.nodes.find((n) => n.id === publish.id)?.label).toBe("Publish a page");
   });
 
   it("keeps a name the owner gave, and follows the agent otherwise", () => {
-    const node = { type: "core.prompt_agent", config: { agentId: "agent_juno" }, label: "Ask Scout" };
+    const node = {
+      type: "core.prompt_agent",
+      config: { agentId: "agent_juno" },
+      label: "Ask Scout",
+    };
     expect(isAutoLabel(node, catalog, agents)).toBe(true);
     expect(autoLabel(node, catalog, agents)).toBe("Ask Juno");
     expect(isAutoLabel({ ...node, label: "Morning check" }, catalog, agents)).toBe(false);
@@ -242,7 +326,13 @@ describe("schedule builder model", () => {
     });
 
   it("human choices write the grammar", () => {
-    const s: ScheduleState = { mode: "days", days: [0, 1, 2, 3, 4, 5, 6], hour: 6, minute: 15, everyHours: 6 };
+    const s: ScheduleState = {
+      mode: "days",
+      days: [0, 1, 2, 3, 4, 5, 6],
+      hour: 6,
+      minute: 15,
+      everyHours: 6,
+    };
     expect(toGrammar(s)).toBe("daily 06:15");
     expect(toGrammar({ ...s, days: [3, 1] })).toBe("mon,wed 06:15");
     expect(toGrammar({ ...s, days: [] })).toBe("");
@@ -255,7 +345,11 @@ describe("schedule builder model", () => {
       .map((b) => b.graph.nodes.find((n) => n.type === "core.schedule")?.config.at)
       .filter((a): a is string => typeof a === "string")
       .map(humanSchedule);
-    expect(at.sort()).toEqual(["Every Friday at 16:00", "Every Sunday at 18:00", "Every weekday at 08:00"]);
+    expect(at.sort()).toEqual([
+      "Every Friday at 16:00",
+      "Every Sunday at 18:00",
+      "Every weekday at 08:00",
+    ]);
   });
 });
 
