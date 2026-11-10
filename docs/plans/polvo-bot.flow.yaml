@@ -57,7 +57,7 @@ steps:
     title: polvera theme (paper and night, cobalt ink, brand type) and the landing page in apps/www (fable)
     depends_on: [bootstrap]
     artifacts: [packages/ui/src/theme, apps/www]
-    status: doing
+    status: done
 
   - id: avatar
     phase: implement
@@ -72,7 +72,7 @@ steps:
     agent: nicolas
     title: Review the landing page in the browser for product vision and polvera brand alignment
     depends_on: [brand-landing, avatar]
-    status: todo
+    status: doing
 
   - id: proto-shell
     phase: implement
