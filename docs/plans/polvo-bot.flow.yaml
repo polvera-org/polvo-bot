@@ -195,7 +195,7 @@ steps:
     title: "Automations: list, routine detail, run history and run detail (sonnet)"
     depends_on: [ux-nav, theme-fix]
     artifacts: [apps/web/src/routes/automations]
-    status: todo
+    status: doing
     notes: "One designer per screen, as Nicolas asked."
 
   - id: ui-automation-editor
