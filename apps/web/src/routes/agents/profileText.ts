@@ -86,6 +86,9 @@ export function presenceOf(
 /** "Thinks with Claude Code · Sonnet", or the router's default. */
 export function thinksWithLine(t: AgentProfileData["thinksWith"]): string {
   if (!t) return "Polvo picks the program and model for each task.";
+  // "Claude" + "Claude Opus" reads twice; the model's name already says the program.
+  if (t.modelName && t.modelName.toLowerCase().startsWith(t.harnessName.toLowerCase()))
+    return `Thinks with ${t.modelName}.`;
   return `Thinks with ${t.harnessName}${t.modelName ? ` · ${t.modelName}` : ""}.`;
 }
 
