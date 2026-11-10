@@ -1,4 +1,5 @@
 import {
+  spaceSettingsPatch,
   budgetPatch,
   credentialCreateInput,
   credentialUpdateInput,
@@ -8,7 +9,8 @@ import {
   type BudgetDto,
 } from "@polvo/shared";
 
-import { parse, route, type MockContext } from "../http";
+import { monthlySpendUsd, spaceTimezones } from "../fixtures/settings";
+import { conflict, invalid, notFound, parse, route, type MockContext } from "../http";
 import {
   strip,
   T,
@@ -16,9 +18,19 @@ import {
   type BudgetRow,
   type CredentialRow,
   type RunRow,
+  type SpaceRow,
   type WorkspaceRow,
 } from "../types";
 import { byNewest, getInSpace, inSpace, items } from "./util";
+
+function isTimeZone(tz: string): boolean {
+  try {
+    new Intl.DateTimeFormat(undefined, { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /** Limits are stored; the month's spend is added up from the runs. */
 function budgetOf(ctx: MockContext): BudgetDto {
@@ -26,14 +38,26 @@ function budgetOf(ctx: MockContext): BudgetDto {
   const row = ctx.db.table<BudgetRow>(T.budgets).get(spaceId);
   const month = ctx.now().slice(0, 7);
   const runs = inSpace<RunRow>(ctx, T.runs).filter((r) => r.createdAt.startsWith(month));
-  const spent = runs.reduce((sum, r) => sum + (r.costUsd ?? 0), 0);
+  const perAgent = new Map<string, number>();
+  for (const a of inSpace<AgentRow>(ctx, T.agents)) {
+    if (monthlySpendUsd[a.id]) perAgent.set(a.id, monthlySpendUsd[a.id] ?? 0);
+  }
+  for (const r of runs) perAgent.set(r.agentId, (perAgent.get(r.agentId) ?? 0) + (r.costUsd ?? 0));
+  const round = (n: number) => Math.round(n * 100) / 100;
+  const byAgent = [...perAgent]
+    .map(([agentId, usd]) => ({ agentId, spentUsd: round(usd) }))
+    .sort((a, b) => b.spentUsd - a.spentUsd);
   return {
     monthlyLimitUsd: row?.monthlyLimitUsd ?? null,
     perRunLimitUsd: row?.perRunLimitUsd ?? null,
-    spentThisMonthUsd: Math.round(spent * 100) / 100,
+    spentThisMonthUsd: round(byAgent.reduce((sum, a) => sum + a.spentUsd, 0)),
     estimated: runs.some((r) => r.costUsd === null),
+    byAgent,
   };
 }
+
+type SpaceSettingsRow = { id: string; spaceId: string; timezone: string };
+const SPACE_SETTINGS = "space-settings";
 
 /** Workspaces, credentials, the budget and "about": the Settings domain. */
 export const routes = [
@@ -51,6 +75,52 @@ export const routes = [
     };
     table.insert({ ...row, ...v });
     return budgetOf(ctx);
+  }),
+
+  route("GET", "/space/settings", (ctx) => {
+    const spaceId = ctx.space();
+    const row = ctx.db.table<SpaceSettingsRow>(SPACE_SETTINGS).get(spaceId);
+    return { timezone: row?.timezone ?? spaceTimezones[spaceId] ?? "UTC" };
+  }),
+
+  route("PATCH", "/space/settings", (ctx) => {
+    const spaceId = ctx.space();
+    const v = parse(spaceSettingsPatch, ctx.body);
+    if (v.timezone && !isTimeZone(v.timezone)) throw invalid("That time zone is not known.");
+    const table = ctx.db.table<SpaceSettingsRow>(SPACE_SETTINGS);
+    const current = table.get(spaceId)?.timezone ?? spaceTimezones[spaceId] ?? "UTC";
+    const row = table.insert({ id: spaceId, spaceId, timezone: v.timezone ?? current });
+    return { timezone: row.timezone };
+  }),
+
+  // Host-level: archive a space. The last one cannot go.
+  route("POST", "/spaces/:id/archive", (ctx) => {
+    const spaces = ctx.db.table<SpaceRow>(T.spaces);
+    const space = spaces.get(ctx.params.id ?? "");
+    if (!space) throw notFound("Space");
+    if (spaces.all().length < 2) throw conflict("You need at least one space.");
+    spaces.remove(space.id);
+    return undefined;
+  }),
+
+  route("POST", "/workspaces/:id/check", (ctx) => {
+    const ws = getInSpace<WorkspaceRow>(ctx, T.workspaces, ctx.params.id ?? "", "Workspace");
+    const where = ws.source.kind === "path" ? ws.source.path : ws.source.url;
+    if (ws.status === "ready") return { ok: true, message: null, fix: null };
+    if (ws.status === "cloning")
+      return {
+        ok: false,
+        message: "polvo is still copying it over.",
+        fix: "Give it a minute and check again.",
+      };
+    return {
+      ok: false,
+      message: ws.source.kind === "path" ? `There is no folder at ${where}.` : `Couldn't reach ${where}.`,
+      fix:
+        ws.source.kind === "path"
+          ? "Check the folder is still there, or remove this workspace."
+          : "Check the address and your connection, or remove this workspace.",
+    };
   }),
 
   // Host-level: the same for every space.
