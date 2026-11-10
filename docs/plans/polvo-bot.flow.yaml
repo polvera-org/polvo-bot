@@ -246,7 +246,7 @@ steps:
     title: "packages/db: Drizzle landlord and space schemas incl. threads, repositories, migrations, research tables (opus)"
     depends_on: [direction]
     artifacts: [packages/db]
-    status: doing
+    status: done
 
   - id: workspaces
     phase: implement
