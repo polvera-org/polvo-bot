@@ -1,0 +1,233 @@
+/* Agents list and profile. Tokens only: no raw colour, radius or shadow. */
+
+/* ---- the list: people, not rows ---- */
+
+.agents-page {
+  display: grid;
+  gap: var(--polvo-space-5);
+  padding-bottom: var(--polvo-space-6);
+}
+.agents-group {
+  display: grid;
+  gap: var(--polvo-space-3);
+}
+.agents-group__title {
+  margin: 0;
+  font-size: var(--polvo-text-sm);
+  font-weight: var(--polvo-weight-semibold);
+  color: var(--polvo-text-muted);
+}
+.agents-group__note {
+  margin: calc(-1 * var(--polvo-space-2)) 0 0;
+  font-size: var(--polvo-text-sm);
+  color: var(--polvo-text-muted);
+}
+.agents-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--polvo-space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+@media (min-width: 560px) {
+  .agents-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (min-width: 900px) {
+  .agents-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.agent-tile {
+  display: grid;
+  justify-items: center;
+  align-content: start;
+  gap: var(--polvo-space-1);
+  height: 100%;
+  min-height: 44px;
+  padding: var(--polvo-space-4) var(--polvo-space-3);
+  border-radius: var(--polvo-radius-card);
+  background-color: var(--polvo-surface-2);
+  color: var(--polvo-text);
+  text-align: center;
+  text-decoration: none;
+  /* Hover is an overlay on its own channel, so it never reads as a selected fill. */
+  background-image: linear-gradient(transparent, transparent);
+}
+.agent-tile:hover {
+  background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
+}
+.agent-tile:focus-visible {
+  outline: 2px solid var(--polvo-focus-ring);
+  outline-offset: 2px;
+}
+.agent-tile__name {
+  max-width: 100%;
+  font-weight: var(--polvo-weight-semibold);
+  overflow-wrap: anywhere;
+}
+.agent-tile__job {
+  max-width: 100%;
+  font-size: var(--polvo-text-sm);
+  color: var(--polvo-text-muted);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.agent-tile__state {
+  font-size: var(--polvo-text-sm);
+  font-weight: var(--polvo-weight-medium);
+  color: var(--polvo-text-muted);
+}
+.agent-tile__state--working {
+  color: var(--polvo-accent);
+}
+.agent-tile__state--waiting {
+  color: var(--polvo-warning);
+}
+.agent-tile__state--error {
+  color: var(--polvo-danger);
+}
+
+/* ---- the profile ---- */
+
+.agent-profile {
+  display: grid;
+  gap: var(--polvo-space-5);
+  padding-bottom: var(--polvo-space-6);
+}
+.agent-hero {
+  display: grid;
+  justify-items: center;
+  gap: var(--polvo-space-3);
+  padding-top: var(--polvo-space-2);
+  text-align: center;
+}
+.agent-hero__job {
+  margin: 0;
+  max-width: 28rem;
+  font-size: var(--polvo-text-md);
+  color: var(--polvo-text);
+  overflow-wrap: anywhere;
+}
+.agent-hero__presence {
+  margin: 0;
+  font-size: var(--polvo-text-sm);
+  color: var(--polvo-text-muted);
+}
+.agent-hero__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--polvo-space-2);
+  width: 100%;
+}
+@media (max-width: 480px) {
+  .agent-hero__actions > * {
+    flex: 1 1 100%;
+  }
+}
+
+.agent-facts {
+  margin: 0;
+  padding: var(--polvo-space-4);
+  display: grid;
+  gap: var(--polvo-space-3);
+  list-style: none;
+  border-radius: var(--polvo-radius-card);
+  background-color: var(--polvo-surface-2);
+}
+.agent-facts__item {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.agent-facts__item--quiet {
+  color: var(--polvo-text-muted);
+}
+
+.agent-people {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--polvo-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.agent-person {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--polvo-space-2);
+  min-height: 44px;
+  padding: var(--polvo-space-1) var(--polvo-space-3) var(--polvo-space-1) var(--polvo-space-2);
+  border-radius: var(--polvo-radius-pill);
+  background-color: var(--polvo-surface-2);
+  color: var(--polvo-text);
+  text-decoration: none;
+  background-image: linear-gradient(transparent, transparent);
+}
+.agent-person:hover {
+  background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
+}
+.agent-person:focus-visible {
+  outline: 2px solid var(--polvo-focus-ring);
+  outline-offset: 2px;
+}
+
+.agent-subhead {
+  margin: 0 0 var(--polvo-space-2);
+  font-size: var(--polvo-text-sm);
+  color: var(--polvo-text-muted);
+}
+.agent-block {
+  display: grid;
+  gap: var(--polvo-space-4);
+  padding: var(--polvo-space-4);
+  border-radius: var(--polvo-radius-card);
+  background-color: var(--polvo-surface-2);
+}
+.agent-block__none {
+  margin: 0;
+  color: var(--polvo-text-muted);
+}
+
+.agent-spend {
+  display: grid;
+  gap: var(--polvo-space-2);
+}
+.agent-spend__line {
+  margin: 0;
+}
+.agent-spend__track {
+  height: 8px;
+  border-radius: var(--polvo-radius-pill);
+  background-color: var(--polvo-bg);
+  overflow: hidden;
+}
+.agent-spend__fill {
+  height: 100%;
+  border-radius: var(--polvo-radius-pill);
+  background-color: var(--polvo-accent);
+}
+.agent-spend__fill--near {
+  background-color: var(--polvo-warning);
+}
+.agent-spend__warn {
+  margin: 0;
+  font-size: var(--polvo-text-sm);
+  font-weight: var(--polvo-weight-medium);
+}
+
+.agent-quiet {
+  margin: 0;
+  font-size: var(--polvo-text-sm);
+  color: var(--polvo-text-muted);
+  overflow-wrap: anywhere;
+}
+.agent-instructions {
+  max-height: 60vh;
+}
