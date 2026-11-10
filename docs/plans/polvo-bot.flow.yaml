@@ -212,7 +212,7 @@ steps:
     title: "Pages: list, page detail with preview, deploys, publish and rollback (sonnet)"
     depends_on: [ux-nav, theme-fix]
     artifacts: [apps/web/src/routes/pages]
-    status: doing
+    status: done
     notes: "One designer per screen, as Nicolas asked."
 
   - id: ui-settings
