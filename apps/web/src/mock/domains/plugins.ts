@@ -1,5 +1,6 @@
 import {
   pluginPatchInput,
+  type AgentProgramOption,
   type HarnessDto,
   type PluginActionResult,
   type PluginDto,
@@ -252,6 +253,31 @@ function requiredBy(ctx: MockContext, id: string): AutomationRow[] {
   return inSpace<AutomationRow>(ctx, T.automations).filter(
     (a) => a.enabled && a.nodes.some((n) => n.type.startsWith(`${id}.`)),
   );
+}
+
+/** `GET /agent-editor/options` programs: every harness plugin, switched on or not, and why not ready. */
+export function programOptions(ctx: MockContext): AgentProgramOption[] {
+  const out: AgentProgramOption[] = [];
+  for (const m of pluginManifests) {
+    if (!m.provides.includes("harness")) continue;
+    const dto = toDto(ctx, m.id);
+    const on = dto.state.enabled;
+    const ok = on && dto.status.health?.status === "ok";
+    for (const h of m.contributes.harnesses)
+      out.push({
+        id: h.id,
+        name: h.name,
+        enabled: on,
+        ready: ok,
+        reason: ok
+          ? null
+          : on
+            ? (dto.status.health?.message ?? `${h.name} is not ready.`)
+            : `${m.name} is switched off. Switch it on in Plugins to use it.`,
+        models: on ? h.models : [],
+      });
+  }
+  return out;
 }
 
 function toDto(ctx: MockContext, id: string): PluginDto {

@@ -262,6 +262,34 @@ export const pluginManifests: PluginManifest[] = [
         },
       ],
     },
+    // A short copy of the guide `@polvo/plugin-slack` ships (`slackSetupGuide`).
+    setupGuide: {
+      title: "Connect a Slack app",
+      intro:
+        "Each space has its own Slack app, so two companies never share a bot. It takes about five minutes.",
+      steps: [
+        {
+          title: "Create the app from our manifest",
+          body: 'Open api.slack.com/apps, choose "Create New App", then "From a manifest", and paste the text below.',
+          copy: JSON.stringify(
+            { display_information: { name: "polvo" }, settings: { socket_mode_enabled: true } },
+            null,
+            2,
+          ),
+        },
+        {
+          title: "Install it to your workspace",
+          body: 'Choose "Install to Workspace", then copy the token that starts with xoxb- into "Bot token".',
+        },
+        {
+          title: "Make an app-level token",
+          body: "Under App-Level Tokens, add the `connections:write` scope and copy the token that starts with xapp- into \"App token\".",
+        },
+      ],
+      scopes: [],
+      events: [],
+      manifest: { display_information: { name: "polvo" }, settings: { socket_mode_enabled: true } },
+    },
     needsCredentials: [],
   },
   {
