@@ -100,6 +100,8 @@ export {
   type PolveraCue,
   type PolveraReaction,
 } from "./components/Polvera/index.js";
+// The Polvo character engine (moodboard A): Polvo, every agent in the same grammar, and the logo.
+export * from "./components/PolvoCharacter/index.js";
 export {
   Popover,
   type PopoverProps,

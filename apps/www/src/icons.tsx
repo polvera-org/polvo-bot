@@ -1,0 +1,67 @@
+/*
+ * Every icon on the page is a Phosphor icon (phosphoricons.com), the product's icon set. They
+ * are imported one file each, so the page ships only the icons it draws. Decorative: the words
+ * next to an icon, or the control's own label, say what it means.
+ */
+import { ArrowUpRightIcon } from "@phosphor-icons/react/dist/csr/ArrowUpRight";
+import { BinocularsIcon } from "@phosphor-icons/react/dist/csr/Binoculars";
+import { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
+import { ClockIcon } from "@phosphor-icons/react/dist/csr/Clock";
+import { ExclamationMarkIcon } from "@phosphor-icons/react/dist/csr/ExclamationMark";
+import { GithubLogoIcon } from "@phosphor-icons/react/dist/csr/GithubLogo";
+import { GlobeIcon } from "@phosphor-icons/react/dist/csr/Globe";
+import { GoogleLogoIcon } from "@phosphor-icons/react/dist/csr/GoogleLogo";
+import { HammerIcon } from "@phosphor-icons/react/dist/csr/Hammer";
+import { HandPalmIcon } from "@phosphor-icons/react/dist/csr/HandPalm";
+import { LightningIcon } from "@phosphor-icons/react/dist/csr/Lightning";
+import { ListChecksIcon } from "@phosphor-icons/react/dist/csr/ListChecks";
+import { MoonIcon } from "@phosphor-icons/react/dist/csr/Moon";
+import { NotebookIcon } from "@phosphor-icons/react/dist/csr/Notebook";
+import { PaperPlaneRightIcon } from "@phosphor-icons/react/dist/csr/PaperPlaneRight";
+import { PauseIcon } from "@phosphor-icons/react/dist/csr/Pause";
+import { PlayIcon } from "@phosphor-icons/react/dist/csr/Play";
+import { SealCheckIcon } from "@phosphor-icons/react/dist/csr/SealCheck";
+import { SlackLogoIcon } from "@phosphor-icons/react/dist/csr/SlackLogo";
+import { SunIcon } from "@phosphor-icons/react/dist/csr/Sun";
+import { TerminalWindowIcon } from "@phosphor-icons/react/dist/csr/TerminalWindow";
+import { UserIcon } from "@phosphor-icons/react/dist/csr/User";
+
+const ICONS = {
+  check: CheckIcon,
+  hand: HandPalmIcon,
+  alert: ExclamationMarkIcon,
+  send: PaperPlaneRightIcon,
+  open: ArrowUpRightIcon,
+  pause: PauseIcon,
+  play: PlayIcon,
+  clock: ClockIcon,
+  bolt: LightningIcon,
+  sun: SunIcon,
+  moon: MoonIcon,
+  you: UserIcon,
+  research: BinocularsIcon,
+  plan: ListChecksIcon,
+  build: HammerIcon,
+  review: SealCheckIcon,
+  learn: NotebookIcon,
+  slack: SlackLogoIcon,
+  google: GoogleLogoIcon,
+  search: GlobeIcon,
+  github: GithubLogoIcon,
+  program: TerminalWindowIcon,
+} as const;
+
+export type IconName = keyof typeof ICONS;
+
+export function Icon({
+  name,
+  size = 16,
+  weight = "bold",
+}: {
+  name: IconName;
+  size?: number;
+  weight?: "regular" | "bold" | "fill";
+}) {
+  const Drawn = ICONS[name];
+  return <Drawn className="icon" size={size} weight={weight} aria-hidden="true" />;
+}

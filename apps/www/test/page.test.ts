@@ -1,0 +1,44 @@
+// @vitest-environment node
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+
+import * as content from "../src/content";
+
+const html = readFileSync(fileURLToPath(new URL("../index.html", import.meta.url)), "utf8");
+const words = JSON.stringify(content);
+
+describe("what the page says about itself", () => {
+  it("lives at polvo.work", () => {
+    expect(content.DOMAIN).toBe("polvo.work");
+    expect(html).toContain('<link rel="canonical" href="https://polvo.work/" />');
+    expect(html).toContain('<meta property="og:url" content="https://polvo.work/" />');
+    expect(html).toMatch(/<meta\s+property="og:title"/);
+    expect(html).toMatch(/<meta\s+property="og:description"/);
+  });
+
+  it("never calls itself unfinished", () => {
+    const unfinished = /in development|not released|isn.t released|unreleased|\bbeta\b/i;
+    expect(html).not.toMatch(unfinished);
+    expect(words).not.toMatch(unfinished);
+  });
+
+  it("does not put the app, or anything an agent publishes, on polvo.work", () => {
+    /* the domain is the product's home; your polvo runs on your own computer */
+    expect(words.split(content.DOMAIN)).toHaveLength(2);
+    expect(content.APP_URL).not.toContain(content.DOMAIN);
+    expect(content.MOCK.approval.summary).toContain("visible only to you");
+    expect(content.DEMO.approval.summary).toContain("visible only to you");
+    expect(words).not.toMatch(/app store listing|sign up|our servers|our cloud/i);
+    expect(content.YOURS.lede).toContain("no hosted version");
+  });
+
+  it("marks what does not exist yet as Soon, and nothing else", () => {
+    const soon = content.CONNECTIONS.items.filter((item) => item.soon).map((item) => item.name);
+    expect(soon).toEqual(["Google Workspace"]);
+    expect(content.CONNECTIONS.items.map((item) => item.name)).toContain("Slack");
+    expect(content.CONNECTIONS.items[0]!.name).toBe("Slack");
+    /* it is also on the list of what it can't do yet */
+    expect(content.LIMITS.items.map((item) => item.title).join(" ")).toContain("Google Workspace");
+  });
+});

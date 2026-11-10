@@ -1,563 +1,1560 @@
 /*
- * polvo landing page: page-specific art and layout.
+ * The landing, in direction A (docs/design/moodboard-a). No raw colours here: every colour is a
+ * token from theme/polvo-a.css. Rules are unlayered, so where they restyle a kit component they
+ * win over the kit's layers, and they only load in apps/www.
  *
- * Every colour, face and size role comes from @polvo/ui tokens: no raw colour lives here, so
- * light and dark follow the kit. Unlayered on purpose, which puts these rules above the kit's
- * layers. Art sits straight on the paper: rules, paper tone and spacing, no cards or shadows.
- * Shapes are rounded like the app (the kit's radius scale), and the one message the owner
- * writes in fig. 1 wears the app's own-message bubble. In dark the page is near-black and blue
- * arrives in layers, as in the app.
+ * The page is printed on its paper. Nothing is boxed unless the box carries meaning: a screen has
+ * an edge because it is a screen, an approval has one because it is an object you act on.
+ * Diagrams, lists and Polvo are drawn straight on the page.
+ * Motion has one switch: `.no-motion` on .page (set from the system preference, and by the
+ * pause button in the top bar).
  */
 
-html {
+/* ------------------------------------------------------------------ */
+/* Base                                                                */
+/* ------------------------------------------------------------------ */
+html.polvo-a {
   scroll-behavior: smooth;
+  scrollbar-width: thin;
+  scrollbar-color: var(--a-line-strong) transparent;
+  -webkit-text-size-adjust: 100%;
 }
-@media (prefers-reduced-motion: reduce) {
-  html {
-    scroll-behavior: auto;
-  }
+html.polvo-a::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+html.polvo-a::-webkit-scrollbar-thumb {
+  background: var(--a-line-strong);
+  border-radius: 999px;
+}
+html.polvo-a:has(.no-motion) {
+  scroll-behavior: auto;
+}
+.polvo-a body {
+  margin: 0;
+  background: var(--a-bg);
+  color: var(--a-text);
+  font-family: var(--a-font-sans);
+  font-size: 16px;
+  line-height: 1.55;
+  transition:
+    background-color 0.25s ease,
+    color 0.25s ease;
+}
+.polvo-a ::selection {
+  background: var(--a-lime);
+  color: var(--a-on-lime);
 }
 
-/* ---------- shared ---------- */
-
-.polvo-site :is(h1, h2, h3) {
-  overflow-wrap: break-word;
+.page {
+  min-height: 100vh;
+  overflow-x: clip;
 }
-.www-figure {
-  min-width: 0;
+.page :is(h1, h2, h3, h4, p, ul, ol, dl, dd, figure) {
   margin: 0;
 }
-.www-caption {
-  max-width: 62ch;
-  margin-top: var(--polvo-space-4);
-  color: var(--polvo-site-text-muted);
+.page :is(ul, ol) {
+  padding: 0;
+  list-style: none;
 }
-.www-stack {
+.page :is(h1, h2, h3, h4) {
+  text-wrap: balance;
+}
+.page :is(p, li, dd) {
+  text-wrap: pretty;
+}
+/* plain links only: a link that is a kit button keeps the button's own colour and focus ring
+   (these rules are unlayered, so they would otherwise beat the kit's) */
+:where(.page) a:where(:not(.polvo-button)) {
+  color: inherit;
+}
+:where(.page) :where(a:not(.polvo-button), summary):focus-visible {
+  outline: 2px solid var(--a-text);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+.page section {
+  scroll-margin-top: 76px;
+}
+
+.wrap {
+  width: min(1120px, 100% - 40px);
+  margin-inline: auto;
+}
+.block {
+  padding-block: clamp(56px, 9vw, 112px);
+  border-top: 1px solid var(--a-line);
+}
+.block-head {
   display: grid;
-  gap: var(--polvo-space-7);
+  gap: 10px;
+  max-width: 720px;
+  margin-bottom: clamp(28px, 4vw, 48px);
 }
-.www-stack > * {
-  min-width: 0;
-}
-.www-h3 {
-  color: var(--polvo-site-heading);
-}
-.www-reading {
-  max-width: 38rem;
-}
-
-/* "the app waits for you here": the same mark in fig. 1, fig. 2 and fig. 6 */
-.www-a {
-  display: inline-grid;
-  flex: none;
-  place-items: center;
-  width: 1.625rem;
-  height: 1.625rem;
-  font-family: var(--polvo-site-font-label);
-  font-size: var(--polvo-site-label-size);
-  line-height: 1;
-  color: var(--polvo-site-primary-contrast);
-  background: var(--polvo-site-primary);
-  border-radius: var(--polvo-radius-full);
-}
-
-.www-arrow {
-  display: block;
-  flex: none;
-  width: 4rem;
-  height: 0.75rem;
-  color: var(--polvo-site-primary);
-}
-
-/* ---------- hero: polvera hosts ---------- */
-
-.www-host {
-  display: grid;
+.block-head--center {
   justify-items: center;
-  gap: var(--polvo-space-3);
-}
-/* The kit's `Polvera` draws the character; the page only sizes it and colours the still mark. */
-.www-host__stage {
-  max-width: 36rem;
-  color: var(--polvo-site-primary);
-}
-.www-host__meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: var(--polvo-space-2) var(--polvo-space-4);
-  max-width: 36rem;
-  color: var(--polvo-site-text-muted);
+  margin-inline: auto;
   text-align: center;
 }
-
-/* ---------- 01 the chat ---------- */
-
-.www-chat-layout {
-  display: grid;
-  align-items: start;
-  gap: var(--polvo-site-gap);
+.eyebrow,
+.m-label {
+  font-family: var(--a-font-mono);
+  font-size: 12.5px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--a-text-3);
 }
-.www-chat-layout > * {
-  min-width: 0;
+.page h2 {
+  font-size: clamp(28px, 4.2vw, 42px);
+  line-height: 1.1;
+  letter-spacing: -0.025em;
+  font-weight: 800;
 }
-@media (min-width: 900px) {
-  .www-chat-layout {
-    grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+.page h3 {
+  font-size: 19px;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+  font-weight: 700;
+}
+.lede {
+  font-size: clamp(17px, 1.6vw, 19px);
+  color: var(--a-text-2);
+  max-width: 62ch;
+}
+.small {
+  font-size: 14px;
+  color: var(--a-text-2);
+}
+.mono {
+  font-family: var(--a-font-mono);
+  font-size: 13px;
+}
+.quote {
+  font-weight: 700;
+  color: var(--a-text);
+}
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  align-items: center;
+}
+.row--center {
+  justify-content: center;
+}
+.icon {
+  display: block;
+  flex: none;
+}
+.skip {
+  position: absolute;
+  left: 12px;
+  top: -80px;
+  z-index: 30;
+  padding: 10px 16px;
+  border-radius: 999px;
+  background: var(--a-solid);
+  color: var(--a-on-solid);
+  font-weight: 700;
+  text-decoration: none;
+}
+.page .skip {
+  color: var(--a-on-solid);
+}
+.skip:focus {
+  top: 12px;
+}
+
+/* a line Polvo says: each word lights as it is spoken */
+.w {
+  display: inline-block;
+  transition:
+    opacity 0.18s ease,
+    transform 0.22s cubic-bezier(0.2, 0.9, 0.3, 1.3);
+}
+
+/* content eases in the first time it comes on screen */
+.reveal {
+  opacity: 0;
+  transform: translateY(14px);
+  transition:
+    opacity 0.5s ease,
+    transform 0.5s cubic-bezier(0.2, 0.8, 0.3, 1);
+}
+.reveal.is-seen {
+  opacity: 1;
+  transform: none;
+}
+
+/* something new in a scene: a message, a card, a result */
+.enter {
+  animation: enter 0.36s cubic-bezier(0.2, 0.8, 0.3, 1) both;
+}
+@keyframes enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
   }
 }
-.www-chat__sheet {
-  border-block: var(--polvo-site-rule) solid var(--polvo-site-border);
-}
-.www-chat__bar {
+
+/* Polvo in one state, and the line it says */
+.says {
   display: flex;
-  flex-wrap: wrap;
-  gap: var(--polvo-space-1) var(--polvo-space-5);
-  padding-block: var(--polvo-space-3);
-  color: var(--polvo-site-primary);
-  border-bottom: 1px solid var(--polvo-site-border);
-}
-.www-chat__turn {
-  padding-block: var(--polvo-space-5);
-}
-/* what you wrote sits to the right, in the app's own-message bubble */
-.www-chat__turn--you {
-  display: grid;
-  justify-items: end;
-  text-align: start;
-}
-.www-chat__turn + .www-chat__turn {
-  border-top: 1px solid var(--polvo-site-border);
-}
-.www-chat__turn--agent {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: start;
-  gap: var(--polvo-space-4);
-}
-.www-chat__who {
-  color: var(--polvo-site-text-muted);
-}
-.www-chat__prompt {
-  max-width: 30ch;
-  margin-top: var(--polvo-space-2);
-  padding: var(--polvo-space-3) var(--polvo-space-4);
-  font-size: var(--polvo-site-lede-size);
-  line-height: 1.3;
-  color: var(--polvo-bubble-own-fg);
-  background: var(--polvo-bubble-own-bg);
-  border-radius: var(--polvo-radius-bubble) var(--polvo-radius-bubble)
-    var(--polvo-radius-bubble-tail) var(--polvo-radius-bubble);
-}
-.www-chat__work {
-  display: grid;
-  gap: var(--polvo-space-4);
-  min-width: 0;
-}
-.www-chat__steps {
-  display: grid;
-  gap: var(--polvo-space-1);
-  padding-left: var(--polvo-space-4);
-  border-left: var(--polvo-site-rule) solid var(--polvo-site-border);
-}
-.www-chat__steps li {
-  display: grid;
-  grid-template-columns: 3.5em minmax(0, 1fr);
-  gap: var(--polvo-space-2);
-  overflow-wrap: anywhere;
-}
-.www-chat__verb {
-  color: var(--polvo-site-primary);
-}
-.www-chat__diff {
-  padding: var(--polvo-space-3) var(--polvo-space-4);
-  background: var(--polvo-site-surface-alt);
-  border-radius: var(--polvo-radius-control);
-}
-.www-chat__file {
-  margin-bottom: var(--polvo-space-1);
-}
-.www-chat__line {
-  display: grid;
-  grid-template-columns: 2ch minmax(0, 1fr);
-  overflow-wrap: anywhere;
-}
-/* no red and green: removed is quiet, added is cobalt, and the sign says which */
-.www-chat__line[data-sign="-"] {
-  color: var(--polvo-site-text-muted);
-}
-.www-chat__line[data-sign="+"] {
-  color: var(--polvo-site-primary);
-}
-.www-chat__approval {
-  display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: var(--polvo-space-2) var(--polvo-space-3);
-  padding-top: var(--polvo-space-4);
-  border-top: 1px solid var(--polvo-site-border);
+  gap: 14px;
+  margin-bottom: 14px;
 }
-.www-chat__choices {
-  display: inline-flex;
-  gap: var(--polvo-space-3);
-  color: var(--polvo-site-primary);
+.says__line {
+  max-width: 22ch;
+  font-size: 19px;
+  line-height: 1.3;
+  font-weight: 700;
 }
 
-/* ---------- 02 the machine ---------- */
-
-.www-machine {
+/* you, wherever you appear in a diagram: a small ink disc */
+.you-dot {
   display: grid;
-  gap: var(--polvo-site-gap);
-  grid-template-areas:
-    "fig"
-    "steps"
-    "owns";
+  place-items: center;
+  flex: none;
+  border-radius: 50%;
+  background: var(--a-solid);
+  color: var(--a-on-solid);
 }
-.www-machine > * {
+
+/* the beats of a scene, in words, with the current one marked */
+.beats {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px;
+  font-family: var(--a-font-mono);
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--a-text-3);
+}
+.beats li {
+  padding: 3px 10px;
+  border-radius: 999px;
+  transition:
+    background-color 0.2s ease,
+    color 0.2s ease;
+}
+.beats li.is-past {
+  color: var(--a-text);
+}
+.beats li.is-on {
+  background: var(--a-solid);
+  color: var(--a-on-solid);
+}
+
+/* ------------------------------------------------------------------ */
+/* The kit, in this look. Sky is conversation, solid ink is consent,   */
+/* an edged ghost is everything else.                                  */
+/* ------------------------------------------------------------------ */
+.polvo-a .polvo-button {
+  border-width: 1.5px;
+  border-radius: 999px;
+  font-weight: 700;
+  text-decoration: none;
+}
+.polvo-a .polvo-button--md {
+  height: 44px;
+  padding-inline: 18px;
+  font-size: 15px;
+}
+.polvo-a .polvo-button--lg {
+  height: 48px;
+  padding-inline: 22px;
+  font-size: 16px;
+}
+/* Hover and pressed are fills of their own, not a tint laid over the rest fill: an ink tint on
+   an ink button would not show. */
+.polvo-a .polvo-button--primary:hover:not(:disabled, [aria-disabled="true"]) {
+  background-image: none;
+  background-color: var(--a-solid-hover);
+}
+.polvo-a .polvo-button--primary:active:not(:disabled, [aria-disabled="true"]) {
+  background-image: none;
+  background-color: var(--a-solid-active);
+}
+.polvo-a .polvo-button--secondary {
+  --_bg: transparent;
+  --_border: var(--a-line-strong);
+}
+.polvo-a
+  :is(.polvo-button--secondary, .polvo-button--ghost):hover:not(:disabled, [aria-disabled="true"]) {
+  background-image: none;
+  background-color: var(--a-sunken);
+}
+.polvo-a
+  :is(.polvo-button--secondary, .polvo-button--ghost):active:not(
+    :disabled,
+    [aria-disabled="true"]
+  ) {
+  background-image: none;
+  background-color: var(--a-line);
+}
+.polvo-a .polvo-button.a-sky {
+  --_bg: var(--a-sky);
+  --_fg: var(--a-on-sky);
+}
+.polvo-a .polvo-button.a-sky:hover:not(:disabled, [aria-disabled="true"]) {
+  background-color: var(--a-sky-hover);
+}
+.polvo-a .polvo-button.a-sky:active:not(:disabled, [aria-disabled="true"]) {
+  background-color: var(--a-sky-active);
+}
+/* lime is "your turn": a fill under ink, with a rim so it holds on paper */
+.polvo-a .polvo-count-badge--warning {
+  color: var(--a-on-lime);
+  background-color: var(--a-lime);
+  box-shadow: 0 0 0 1.5px var(--a-lime-line);
+}
+.polvo-a .polvo-chat-row--accent .polvo-chat-row__preview {
+  color: var(--a-sky-text);
+  font-weight: 600;
+}
+.polvo-a .polvo-chat-row--warning .polvo-chat-row__preview {
+  font-weight: 700;
+}
+.polvo-a .polvo-chat-row__name {
+  font-weight: 700;
+}
+.polvo-a .polvo-chat-row__time {
+  font-family: var(--a-font-mono);
+}
+
+/* the kit's FAQ, printed on the page: hairlines, no boxes */
+.polvo-site-faq {
+  display: grid;
   min-width: 0;
 }
-.www-machine__fig {
-  grid-area: fig;
+.polvo-site-faq__item {
+  border-top: 1px solid var(--a-line);
 }
-.www-diagram {
-  display: block;
-  width: 100%;
-  height: auto;
+.polvo-site-faq__item:last-child {
+  border-bottom: 1px solid var(--a-line);
 }
-.www-diagram--wide {
+.polvo-site-faq__question {
+  position: relative;
+  padding: 16px 40px 16px 0;
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.3;
+  list-style: none;
+  cursor: pointer;
+}
+.polvo-site-faq__question::-webkit-details-marker {
   display: none;
 }
-.www-diagram--tall {
-  max-width: 30rem;
-}
-.www-diagram__node {
-  fill: none;
-  stroke: var(--polvo-site-primary);
-  stroke-width: 1.5;
-}
-.www-diagram__node--foreign {
-  stroke-dasharray: 6 5;
-}
-.www-diagram__edge {
-  fill: none;
-  stroke: var(--polvo-site-primary);
-  stroke-width: 1.5;
-}
-.www-diagram__head,
-.www-diagram__approval {
-  fill: var(--polvo-site-primary);
-}
-.www-diagram__title {
-  font-family: var(--polvo-site-font-heading);
-  font-weight: var(--polvo-site-heading-weight);
-  font-stretch: var(--polvo-site-heading-stretch);
-  fill: var(--polvo-site-heading);
-}
-.www-diagram__text {
-  font-family: var(--polvo-site-font-label);
-  fill: var(--polvo-site-text);
-}
-.www-diagram__approval-text {
-  font-family: var(--polvo-site-font-label);
-  fill: var(--polvo-site-primary-contrast);
-}
-.www-steps {
+.polvo-site-faq__question::after {
+  content: "+";
+  position: absolute;
+  right: 4px;
+  top: 12px;
+  width: 28px;
+  height: 28px;
   display: grid;
-  grid-area: steps;
-  align-content: start;
-  max-width: 38rem;
+  place-items: center;
+  border-radius: 50%;
+  font-family: var(--a-font-mono);
+  font-size: 18px;
+  color: var(--a-text-2);
 }
-.www-steps li {
+.polvo-site-faq__question:hover::after {
+  background: var(--a-sunken);
+  color: var(--a-text);
+}
+.polvo-site-faq__item[open] > .polvo-site-faq__question::after {
+  content: "\2212";
+  background: var(--a-solid);
+  color: var(--a-on-solid);
+}
+.polvo-site-faq__item[open] > .polvo-site-faq__question:hover::after {
+  background: var(--a-solid-hover);
+  color: var(--a-on-solid);
+}
+.polvo-site-faq__answer {
   display: grid;
-  grid-template-columns: 2.25rem minmax(0, 1fr);
-  align-items: baseline;
-  gap: var(--polvo-space-3);
-  padding-block: var(--polvo-space-3);
-  border-top: 1px solid var(--polvo-site-border);
+  gap: 10px;
+  max-width: 62ch;
+  padding: 0 40px 18px 0;
+  color: var(--a-text-2);
 }
-.www-steps__n {
-  color: var(--polvo-site-primary);
+
+/* ------------------------------------------------------------------ */
+/* Top bar                                                             */
+/* ------------------------------------------------------------------ */
+.top {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 60px;
+  padding: 8px max(20px, calc((100% - 1120px) / 2));
+  background: var(--a-bg);
+  border-bottom: 1px solid var(--a-line);
+  transition: background-color 0.25s ease;
 }
-.www-machine__owns {
-  display: grid;
-  grid-area: owns;
-  align-content: start;
-  gap: var(--polvo-space-4);
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 40px;
+  color: var(--a-text);
+  text-decoration: none;
 }
-.www-owns li {
-  padding-block: var(--polvo-space-2);
-  border-top: 1px solid var(--polvo-site-border);
+.top__nav {
+  display: flex;
+  gap: 2px;
+  margin-left: auto;
 }
-/* tall drawing beside the words */
-@media (min-width: 860px) {
-  .www-machine {
-    grid-template-columns: minmax(0, 24rem) minmax(0, 1fr);
-    grid-template-rows: auto 1fr;
-    grid-template-areas:
-      "fig steps"
-      "fig owns";
+.top__nav a {
+  padding: 8px 10px;
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--a-text-2);
+  text-decoration: none;
+}
+.top__nav a:hover {
+  color: var(--a-text);
+  background: var(--a-sunken);
+}
+.top__nav a:active {
+  background: var(--a-line);
+}
+.top__tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.top__open {
+  margin-left: 4px;
+}
+@media (max-width: 959px) {
+  .top__nav {
+    display: none;
+  }
+  .top__tools {
+    margin-left: auto;
   }
 }
-/* wide drawing across the page, the words under it */
-@media (min-width: 1200px) {
-  .www-machine {
-    grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
-    grid-template-rows: auto;
-    grid-template-areas:
-      "fig fig"
-      "steps owns";
-  }
-  .www-diagram--wide {
-    display: block;
-  }
-  .www-diagram--tall {
+@media (max-width: 559px) {
+  .top__open {
     display: none;
   }
 }
 
-/* the one crayon note on the page */
-.www-note {
-  display: flex;
-  align-items: center;
-  gap: var(--polvo-space-4);
-  max-width: 26rem;
-  margin-top: var(--polvo-space-5);
+/* ------------------------------------------------------------------ */
+/* The first fold: Polvo, one sentence, and the app at work under it   */
+/* ------------------------------------------------------------------ */
+/* kept short on purpose: the top half of the app has to fit in the first fold under it */
+.hero {
+  padding-block: clamp(8px, 2vw, 20px) clamp(56px, 9vw, 104px);
 }
-.www-note__drawing {
-  flex: none;
-  width: 4.5rem;
-  height: 4.5rem;
-  fill: none;
-  stroke: var(--polvo-site-note);
-  stroke-width: 4;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  transform: rotate(5deg);
-}
-
-/* ---------- 03 the team ---------- */
-
-.www-agent {
+.hero__in {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px;
+  justify-items: center;
+  text-align: center;
+}
+.hero__polvo {
+  width: clamp(132px, 20vw, 172px);
+  height: auto;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.hero__hello {
+  font-size: clamp(44px, 8vw, 80px);
+  line-height: 1;
+  letter-spacing: -0.04em;
+  font-weight: 800;
+}
+.hero__hello .w {
+  opacity: 0.14;
+  transform: translateY(6px);
+}
+.hero__hello .w.is-on {
+  opacity: 1;
+  transform: none;
+}
+/* the name, underlined in sky: the line is the accent, the word stays ink */
+.hero__hello .u {
+  text-decoration-line: underline;
+  text-decoration-color: var(--a-sky);
+  text-decoration-thickness: 0.1em;
+  text-underline-offset: 0.12em;
+  text-decoration-skip-ink: none;
+}
+.pitch {
+  max-width: 46ch;
+  font-size: clamp(18px, 2vw, 21px);
+  line-height: 1.4;
+  font-weight: 500;
+}
+.hero__in .row {
+  margin-top: 6px;
+}
+.hero__demo {
+  margin-top: clamp(20px, 3vw, 28px);
+}
+
+/* ------------------------------------------------------------------ */
+/* Screens: the app, drawn on the page                                 */
+/* ------------------------------------------------------------------ */
+.mocks {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  gap: 24px 20px;
   align-items: start;
-  gap: var(--polvo-space-5);
-  padding-top: var(--polvo-space-5);
-  border-top: var(--polvo-site-rule) solid var(--polvo-site-border);
+  width: 100%;
 }
-.www-agent__body {
+.mock-fig {
   display: grid;
-  gap: var(--polvo-space-2);
+  gap: 8px;
+  width: 100%;
+  max-width: 420px;
   min-width: 0;
 }
-.www-agent__job {
-  color: var(--polvo-site-primary);
+.mock,
+.demo__app,
+.phone {
+  overflow: hidden;
+  background: var(--a-bg);
+  color: var(--a-text);
+  font-size: 14.5px;
+  line-height: 1.45;
+  text-align: left;
+  cursor: default;
+  user-select: none;
 }
-.www-agent__skills {
+.mock {
+  border: 1px solid var(--a-line-strong);
+  border-radius: 22px;
+}
+.mock-cap {
+  max-width: 48ch;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--a-text-3);
+}
+.mock-cap--center {
+  max-width: 60ch;
+  margin: 20px auto 0;
+  text-align: center;
+}
+.m-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 58px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--a-line);
+}
+.m-id {
+  flex: 1;
+  min-width: 0;
+}
+.m-title {
+  font-size: 15.5px;
+  line-height: 1.2;
+  font-weight: 800;
+}
+.m-sub {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow: hidden;
+  font-size: 12.5px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--a-text-2);
+}
+.m-sub--working {
+  color: var(--a-sky-text);
+  font-weight: 600;
+}
+.m-sub--needs {
+  color: var(--a-lime-text);
+  font-weight: 700;
+}
+.m-group {
+  display: flex;
+  justify-content: space-between;
+  padding: 12px 14px 4px;
+  font-family: var(--a-font-mono);
+  font-size: 11.5px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--a-text-3);
+}
+.m-body {
+  display: grid;
+  gap: 14px;
+  padding: 14px 12px;
+}
+
+/* A thread has a fixed height. A short one starts at the top; once it no longer fits, the newest
+   message stays in view and the oldest leave at the top. (In a reversed column the auto margin
+   takes the spare room while there is some, and gives way when there is none.) */
+.thread {
+  display: flex;
+  flex-direction: column-reverse;
+  height: var(--thread-h, 440px);
+  overflow: hidden;
+}
+.thread__in {
+  display: grid;
+  flex: none;
+  gap: 14px;
+  align-content: start;
+  margin-bottom: auto;
+  padding: 14px 12px;
+}
+
+/* your messages sit in a bubble; an agent's are printed on the page */
+.msg-you {
+  justify-self: end;
+  max-width: min(86%, 520px);
+  padding: 9px 13px;
+  border-radius: 16px 16px 4px 16px;
+  background: var(--a-sunken);
+}
+.msg {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr);
+  gap: 9px;
+  align-items: start;
+}
+.msg__text {
+  max-width: 62ch;
+  padding-top: 5px;
+}
+.msg__text--quiet {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--a-sky-text);
+  font-weight: 600;
+}
+.msg__text .receipt__line {
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+/* a hand-off is tied to the message above it by one rule on the left: no box */
+.handoffs {
+  display: grid;
+  gap: 14px;
+  margin-left: 15px;
+  padding-left: 14px;
+  border-left: 2px solid var(--a-line);
+}
+.handoff {
+  display: grid;
+  grid-template-columns: 46px minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+}
+.handoff__text {
+  display: grid;
+  gap: 2px;
+  justify-items: start;
+}
+.handoff__title {
+  font-family: var(--a-font-mono);
+  font-size: 11.5px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--a-text-3);
+}
+.handoff__task {
+  font-weight: 700;
+}
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.status--done {
+  color: var(--a-text);
+}
+.status--working {
+  color: var(--a-sky-text);
+}
+.status--needs {
+  padding: 2px 9px 2px 7px;
+  border-radius: 999px;
+  background: var(--a-lime);
+  color: var(--a-on-lime);
+}
+.link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--a-sky-text);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.composer {
+  display: flex;
+  gap: 8px;
+  padding: 10px 12px 12px;
+  border-top: 1px solid var(--a-line);
+}
+.composer > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+.polvo-a .composer .polvo-input {
+  height: 42px;
+  border-radius: 999px;
+}
+.polvo-a .composer .composer__send {
+  width: 42px;
+  height: 42px;
+  flex: none;
+}
+
+/* Approval: plain on purpose. No character, and the action is ink, not sky. */
+.approve {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+  margin: 12px;
+  padding: 16px;
+  border: 1.5px solid var(--a-text);
+  border-radius: 16px;
+  background: var(--a-surface);
+}
+.approve--chat {
+  gap: 10px;
+  width: min(100%, 460px);
+  margin: 0;
+  padding: 14px;
+}
+.page .approve__title {
+  font-size: 19px;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+  font-weight: 800;
+}
+.page .approve--chat .approve__title {
+  font-size: 17px;
+}
+.approve__literal {
+  overflow-wrap: anywhere;
+}
+.facts {
+  display: grid;
+  width: 100%;
+}
+.facts > div {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 10px;
+  padding: 7px 0;
+  border-top: 1px solid var(--a-line);
+}
+.facts dt {
+  padding-top: 3px;
+  font-family: var(--a-font-mono);
+  font-size: 11px;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--a-text-3);
+}
+.facts dd {
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.approve__actions {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--polvo-space-2);
-  margin-top: var(--polvo-space-2);
-}
-@media (max-width: 420px) {
-  .www-agent {
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--polvo-space-3);
-  }
-}
-
-/* ---------- 04 delegation ---------- */
-
-.www-handoffs {
-  border-bottom: 1px solid var(--polvo-site-border);
-}
-.www-handoff {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
-  gap: var(--polvo-space-3);
-  padding-block: var(--polvo-space-3);
-  border-top: 1px solid var(--polvo-site-border);
+  gap: 8px 14px;
+  width: 100%;
 }
-.www-handoff__who {
-  display: flex;
-  align-items: center;
-  gap: var(--polvo-space-3);
-  min-width: 0;
-  font-family: var(--polvo-site-font-heading);
-  font-size: 1.5rem;
-  font-weight: var(--polvo-site-heading-weight);
-  font-stretch: var(--polvo-site-heading-stretch);
-  line-height: 1;
-  color: var(--polvo-site-heading);
+.approve__actions .polvo-button {
+  flex: 1 1 auto;
 }
-.www-handoff__link {
-  display: flex;
-}
-@media (max-width: 480px) {
-  .www-handoff {
-    gap: var(--polvo-space-2);
-  }
-  .www-handoff__who {
-    gap: var(--polvo-space-2);
-    font-size: 1.25rem;
-  }
-  .www-handoff .www-arrow {
-    width: 2rem;
-  }
-}
-.www-access {
-  display: grid;
-  gap: var(--polvo-space-4);
-  max-width: 26rem;
-  padding: var(--polvo-space-4);
-  border: var(--polvo-site-rule) solid var(--polvo-site-border);
-  border-radius: var(--polvo-site-radius-lg);
-}
-.www-access__inner {
-  width: 68%;
-  padding: var(--polvo-space-4) var(--polvo-space-4) var(--polvo-space-7);
-  background: var(--polvo-site-surface-alt);
-  border: var(--polvo-site-rule) solid var(--polvo-site-border);
-  border-radius: var(--polvo-site-radius);
-}
-
-/* ---------- 05 routines ---------- */
-
-.www-flow {
-  display: grid;
-  max-width: 30rem;
-}
-.www-flow__step {
+/* the moment "Allow" is tapped in a scene: the pressed fill, and one ring going out */
+.polvo-a .approve__actions .polvo-button.is-pressed {
   position: relative;
-  display: grid;
-  grid-template-columns: 1.625rem minmax(0, 1fr);
-  gap: var(--polvo-space-4);
-  padding-bottom: var(--polvo-space-5);
+  overflow: visible;
+  background-image: none;
+  background-color: var(--a-solid-active);
+  transform: scale(0.96);
 }
-/* the line from one step down to the next */
-.www-flow__step::before {
+.approve__actions .polvo-button.is-pressed::after {
   content: "";
   position: absolute;
-  inset-block: 1.625rem 0;
-  inset-inline-start: calc(0.8125rem - var(--polvo-site-rule) / 2);
-  border-left: var(--polvo-site-rule) solid var(--polvo-site-border);
+  inset: -5px;
+  border: 2px solid var(--a-text);
+  border-radius: inherit;
+  animation: tap 0.6s ease-out both;
 }
-.www-flow__step:last-child {
-  padding-bottom: 0;
+@keyframes tap {
+  from {
+    opacity: 1;
+    transform: scale(0.94);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.1);
+  }
 }
-.www-flow__step:last-child::before {
-  display: none;
+.approve__note {
+  font-size: 12.5px;
+  color: var(--a-text-2);
 }
-.www-flow__mark {
-  display: grid;
-  place-items: center;
-  width: 1.625rem;
-  height: 1.625rem;
-  line-height: 1;
-  color: var(--polvo-site-primary);
-  border: var(--polvo-site-rule) solid var(--polvo-site-border);
-  /* a step is a rounded square, a trigger a circle: the shape says which, not only the glyph */
-  border-radius: var(--polvo-radius-sm);
-}
-.www-flow__mark[data-kind="trigger"] {
-  border-radius: var(--polvo-radius-full);
-}
-.www-flow__kind {
-  color: var(--polvo-site-primary);
-}
-.www-flow__text {
-  font-family: var(--polvo-site-font-heading);
-  font-size: 1.5rem;
-  font-weight: var(--polvo-site-heading-weight);
-  font-stretch: var(--polvo-site-heading-stretch);
-  line-height: 1.05;
-  color: var(--polvo-site-heading);
-}
-
-/* ---------- 06 pages ---------- */
-
-.www-deploys {
-  max-width: 30rem;
-  border-bottom: 1px solid var(--polvo-site-border);
-}
-.www-deploy {
-  display: grid;
-  grid-template-columns: clamp(5.25rem, 26vw, 7.5rem) minmax(0, 1fr) auto;
+/* what an answered request turns into: one printed line */
+.outcome {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--polvo-space-3);
-  min-height: 3rem;
-  padding-block: var(--polvo-space-2);
-  color: var(--polvo-site-text-muted);
-  border-top: 1px solid var(--polvo-site-border);
+  gap: 2px 6px;
+  margin-left: 41px;
+  font-size: 13.5px;
 }
-.www-deploy__pointer {
+.outcome b {
+  font-weight: 700;
+}
+.outcome span {
+  color: var(--a-text-2);
+}
+
+/* Chat list */
+.inbox {
+  padding: 6px;
+}
+
+/* The desktop app, playing one job. Its top half sits in the first fold. */
+.demo {
+  gap: 14px;
+  justify-items: center;
+  max-width: none;
+}
+.demo__app {
+  display: grid;
+  grid-template-columns: 272px minmax(0, 1fr);
+  width: 100%;
+  max-width: 1000px;
+  border: 1px solid var(--a-line-strong);
+  border-radius: 22px;
+}
+.demo__side {
+  min-width: 0;
+  border-right: 1px solid var(--a-line);
+}
+.demo__main {
+  min-width: 0;
+}
+.demo .thread {
+  --thread-h: 470px;
+}
+.demo .thread__in {
+  padding-inline: clamp(12px, 2.4vw, 24px);
+}
+.demo .mock-cap {
+  max-width: 72ch;
+  text-align: center;
+}
+@media (max-width: 799px) {
+  .demo__app {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .demo__side {
+    display: none;
+  }
+  .demo .thread {
+    --thread-h: 440px;
+  }
+}
+
+/* The phone: the same app, added to a home screen */
+.phone-fig {
+  justify-items: center;
+  max-width: 340px;
+  margin-inline: auto;
+}
+.phone {
+  width: 100%;
+  border: 2px solid var(--a-text);
+  border-radius: 38px;
+}
+.phone__bar {
+  padding: 11px 0 0;
+  font-family: var(--a-font-mono);
+  font-size: 12px;
+  font-weight: 500;
+  text-align: center;
+}
+.phone .thread {
+  --thread-h: 390px;
+}
+.phone .composer {
+  padding-bottom: 8px;
+}
+.phone__home {
+  display: block;
+  width: 34%;
+  height: 5px;
+  margin: 0 auto 9px;
+  border-radius: 3px;
+  background: var(--a-line-strong);
+}
+.phone-fig .mock-cap {
+  text-align: center;
+}
+
+/* Receipt: the foot of an answer, opened */
+.receipt {
+  display: grid;
+  gap: 8px;
+  margin-left: 41px;
+}
+.receipt__line {
   display: flex;
   align-items: center;
-  gap: var(--polvo-space-2);
-  color: var(--polvo-site-primary);
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
 }
-.www-deploy__pointer .www-arrow {
-  flex: 1 1 0;
-  width: auto;
-  min-width: 1.25rem;
+.receipt__line .mono {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--a-text-2);
 }
-.www-deploy__live {
-  font-family: var(--polvo-site-font-heading);
-  font-size: 1.5rem;
-  font-weight: var(--polvo-site-heading-weight);
-  font-stretch: var(--polvo-site-heading-stretch);
-  line-height: 1;
-  text-transform: uppercase;
+.receipt__time {
+  margin-left: auto;
+  font-family: var(--a-font-mono);
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--a-text-3);
 }
-.www-deploy[data-live] {
-  color: var(--polvo-site-text);
+.receipt__steps {
+  display: grid;
+  gap: 5px;
+  padding-left: 12px;
+  border-left: 2px solid var(--a-line);
+  font-size: 13.5px;
+  color: var(--a-text-2);
 }
-.www-deploy[data-live] .www-deploy__id {
-  color: var(--polvo-site-primary);
+.receipt__facts {
+  font-family: var(--a-font-mono);
+  font-size: 12px;
+  line-height: 1.7;
 }
 
-/* ---------- 07 plugins ---------- */
-
-.www-plugins {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
-  gap: var(--polvo-space-6) var(--polvo-site-gap);
+/* Automations */
+.routine {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
 }
-.www-plugin {
+.routine + .routine {
+  border-top: 1px solid var(--a-line);
+}
+.routine__text {
+  min-width: 0;
+}
+.routine__name {
+  font-weight: 700;
+}
+.routine__when {
+  font-family: var(--a-font-mono);
+  font-size: 12px;
+  color: var(--a-text-3);
+}
+.routine__what {
+  font-size: 13px;
+  color: var(--a-text-2);
+}
+.run {
   display: grid;
-  align-content: start;
+  grid-template-columns: 48px minmax(0, 1fr);
+  gap: 10px;
+  margin-top: 8px;
+  padding: 14px;
+  border-top: 1px solid var(--a-line);
+}
+.run__text {
+  display: grid;
+  gap: 6px;
   justify-items: start;
-  gap: var(--polvo-space-2);
-  padding-top: var(--polvo-space-4);
-  border-top: var(--polvo-site-rule) solid var(--polvo-site-border);
 }
-.www-plugin__name {
-  color: var(--polvo-site-heading);
+.run__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
 }
-.www-plugin__text {
-  color: var(--polvo-site-text-muted);
+.run__stamp {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 700;
+}
+.run__note {
+  font-family: var(--a-font-mono);
+  font-size: 12px;
+  color: var(--a-text-3);
 }
 
-/* ---------- 09 limits ---------- */
-
-.www-open {
+/* Budget */
+.budget {
   display: grid;
-  gap: var(--polvo-space-4);
-  max-width: 46rem;
-  margin-top: var(--polvo-space-8);
+  gap: 10px;
+  padding: 16px 14px;
 }
-.www-open__list li {
-  display: grid;
-  grid-template-columns: 1.5rem minmax(0, 1fr);
+.budget__top {
+  display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  padding-block: var(--polvo-space-2);
-  border-top: 1px solid var(--polvo-site-border);
+  justify-content: space-between;
+  gap: 6px 10px;
 }
-.www-open__list li::before {
-  content: "?";
-  font-family: var(--polvo-site-font-label);
-  font-size: var(--polvo-site-label-size);
-  color: var(--polvo-site-primary);
+.budget__top b {
+  font-size: 28px;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  font-weight: 800;
+}
+.budget__top .mono {
+  color: var(--a-text-2);
+}
+.bar {
+  display: flex;
+  gap: 2px;
+  height: 14px;
+  overflow: hidden;
+  border-radius: 7px;
+  background: var(--a-line);
+}
+.bar i {
+  display: block;
+  height: 100%;
+}
+.budget .m-label {
+  margin-top: 8px;
+  font-size: 11.5px;
+}
+.budget .m-label:first-child {
+  margin-top: 0;
+}
+.spend li {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  gap: 9px;
+  align-items: center;
+  padding: 6px 0;
+  border-top: 1px solid var(--a-line);
+}
+.limits > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 0;
+  border-top: 1px solid var(--a-line);
+  font-size: 14px;
+}
+.budget__note {
+  font-size: 12.5px;
+  color: var(--a-text-2);
+}
+
+/* Onboarding */
+.onb {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+  padding: 26px 18px 22px;
+}
+.page .onb__hello {
+  font-size: 32px;
+  line-height: 1.02;
+  letter-spacing: -0.03em;
+  font-weight: 800;
+}
+.onb > p {
+  font-size: 15.5px;
+  color: var(--a-text-2);
+}
+.onb .onb__time {
+  font-size: 12px;
+  color: var(--a-text-3);
+}
+
+/* ------------------------------------------------------------------ */
+/* The team picture: you, Polvo, and the curves out to its agents.     */
+/* Everything is placed in pixels from the measured width (diagrams.tsx)*/
+/* and printed on the page: no boxes.                                  */
+/* ------------------------------------------------------------------ */
+.org-fig {
+  display: grid;
+  gap: 18px;
+  justify-items: center;
+}
+.org {
+  position: relative;
+  width: 100%;
+  max-width: 860px;
+}
+.org__lines,
+.loop__lines {
+  position: absolute;
+  left: 0;
+  top: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+.org__owner {
+  fill: none;
+  stroke: var(--a-line-strong);
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-dasharray: 0.1 9;
+}
+.org__curve {
+  fill: none;
+  stroke: var(--a-sky);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  transition: stroke-width 0.3s ease;
+}
+.org__curve.is-busy {
+  stroke-width: 5;
+}
+.org__you,
+.org__node {
+  position: absolute;
+  display: grid;
+  gap: 2px;
+  justify-items: center;
+  transform: translateX(-50%);
+  text-align: center;
+}
+.org__node .polvo-character {
+  display: block;
+}
+.org__name {
+  font-size: 15.5px;
+  line-height: 1.25;
+  font-weight: 800;
+}
+.org__name--lead {
+  font-size: 20px;
+  letter-spacing: -0.01em;
+}
+.org__role {
+  font-family: var(--a-font-mono);
+  font-size: 11px;
+  line-height: 1.4;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--a-text-3);
+}
+/* work on its way down a line, or a result on its way back up */
+.packet {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--a-solid);
+  pointer-events: none;
+  offset-rotate: 0deg;
+  offset-distance: 0%;
+  animation: travel 1.1s cubic-bezier(0.45, 0, 0.3, 1) both;
+}
+.packet--up {
+  animation-direction: reverse;
+}
+@keyframes travel {
+  to {
+    offset-distance: 100%;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* The loop: five steps round a ring, and two gates that wait for you  */
+/* ------------------------------------------------------------------ */
+.loop {
+  display: grid;
+  gap: clamp(24px, 5vw, 64px);
+  align-items: center;
+}
+@media (min-width: 900px) {
+  .loop {
+    grid-template-columns: minmax(0, 6fr) minmax(0, 5fr);
+  }
+}
+.loop__fit {
+  display: grid;
+  justify-items: center;
+  width: 100%;
+  min-width: 0;
+}
+.loop__ring {
+  position: relative;
+}
+.loop__track {
+  fill: none;
+  stroke: var(--a-line);
+  stroke-width: 2;
+}
+.loop__arrow {
+  fill: var(--a-line-strong);
+}
+/* the hand turns about the middle of the ring and carries the marker from step to step */
+.loop__hand {
+  position: absolute;
+  width: 0;
+  height: 0;
+  transition: transform 0.9s cubic-bezier(0.5, 0, 0.2, 1);
+}
+.loop__marker {
+  position: absolute;
+  left: -7px;
+  width: 14px;
+  height: 14px;
+  margin-top: -7px;
+  border-radius: 50%;
+  background: var(--a-sky);
+}
+.loop__centre {
+  position: absolute;
+  display: grid;
+  gap: 4px;
+  justify-items: center;
+  width: 60%;
+  transform: translate(-50%, -50%);
+  text-align: center;
+}
+.loop__now {
+  min-height: 1.5em;
+  padding: 1px 10px;
+  border-radius: 999px;
+  font-size: 15px;
+  line-height: 1.4;
+  font-weight: 800;
+}
+/* lime is the only thing that asks for you, and it always comes with words */
+.loop__now--gate {
+  background: var(--a-lime);
+  color: var(--a-on-lime);
+}
+.loop__node {
+  position: absolute;
+  z-index: 1;
+  width: 0;
+  height: 0;
+}
+.loop__dot {
+  position: absolute;
+  left: calc(var(--node) / -2);
+  top: calc(var(--node) / -2);
+  display: grid;
+  place-items: center;
+  width: var(--node);
+  height: var(--node);
+  border: 2px solid var(--a-line-strong);
+  border-radius: 50%;
+  background: var(--a-bg);
+  color: var(--a-text);
+  transition:
+    background-color 0.25s ease,
+    border-color 0.25s ease,
+    transform 0.25s ease;
+}
+.loop__node.is-on .loop__dot {
+  border-color: var(--a-sky);
+  background: var(--a-sky);
+  color: var(--a-on-sky);
+  transform: scale(1.12);
+}
+.loop__node--gate .loop__dot {
+  border-color: var(--a-lime-line);
+  background: var(--a-lime);
+  color: var(--a-on-lime);
+}
+.loop__node--gate.is-on .loop__dot {
+  border-color: var(--a-text);
+  background: var(--a-lime);
+  color: var(--a-on-lime);
+  animation: gate 1.1s ease-in-out infinite;
+}
+.loop__node--gate.is-passed .loop__dot {
+  border-color: var(--a-solid);
+  background: var(--a-solid);
+  color: var(--a-on-solid);
+}
+@keyframes gate {
+  50% {
+    transform: scale(1.2);
+  }
+}
+/* your face at each gate */
+.loop__you {
+  position: absolute;
+  left: calc(var(--node) / 2 - 11px);
+  top: calc(var(--node) / -2 - 9px);
+  width: 22px;
+  height: 22px;
+  box-shadow: 0 0 0 2px var(--a-bg);
+}
+.loop__label {
+  position: absolute;
+  left: -48px;
+  top: calc(var(--node) / 2 + 6px);
+  width: 96px;
+  font-size: 12.5px;
+  line-height: 1.2;
+  font-weight: 700;
+  text-align: center;
+}
+.loop__list {
+  display: grid;
+  max-width: 520px;
+  margin-inline: auto;
+}
+.loop__list li {
+  display: grid;
+  gap: 2px;
+  padding: 9px 0 9px 14px;
+  border-left: 3px solid var(--a-line);
+  transition: border-color 0.25s ease;
+}
+.loop__list li.is-on {
+  border-left-color: var(--a-sky);
+}
+.loop__list li.is-gate {
+  border-left-color: var(--a-lime-line);
+}
+.loop__list li.is-gate.is-on {
+  border-left-color: var(--a-text);
+}
+.page .loop__list h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 16.5px;
+}
+.loop__list p {
+  font-size: 15px;
+  color: var(--a-text-2);
+}
+.gate-mark {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--a-lime);
+  color: var(--a-on-lime);
+  box-shadow: 0 0 0 1.5px var(--a-lime-line);
+}
+
+/* ------------------------------------------------------------------ */
+/* Typography sections                                                 */
+/* ------------------------------------------------------------------ */
+.split {
+  display: grid;
+  gap: clamp(8px, 4vw, 64px);
+}
+.split > * {
+  min-width: 0;
+}
+@media (min-width: 900px) {
+  .split {
+    grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+    align-items: start;
+  }
+  .split--mock {
+    grid-template-columns: minmax(0, 6fr) minmax(0, 5fr);
+  }
+  /* the picture on the left, the words on the right */
+  .split--flip {
+    align-items: center;
+  }
+  .split--flip > :first-child {
+    order: 2;
+  }
+  .split .block-head {
+    margin-bottom: 0;
+  }
+  .split--mock .block-head {
+    margin-bottom: 28px;
+  }
+}
+/* points are printed on the page, one hairline between them: no cards */
+.points {
+  display: grid;
+}
+.points li {
+  display: grid;
+  gap: 4px;
+  padding: 16px 0;
+  border-top: 1px solid var(--a-line);
+}
+.points p {
+  max-width: 56ch;
+  color: var(--a-text-2);
+}
+.points--wide {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  column-gap: clamp(24px, 4vw, 56px);
+}
+/* connections: a mark, a name, one sentence */
+.conns {
+  display: grid;
+}
+.conn {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  gap: 3px 12px;
+  padding: 16px 0;
+  border-top: 1px solid var(--a-line);
+}
+.conn__icon {
+  grid-row: 1 / span 2;
+  padding-top: 1px;
+}
+.page .conn h3 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+.conn p {
+  max-width: 56ch;
+  color: var(--a-text-2);
+}
+/* not here yet: quieter, and it says so in words */
+.conn.is-soon :is(.conn__icon, h3) {
+  color: var(--a-text-3);
+}
+.soon {
+  padding: 1px 9px;
+  border: 1.5px solid var(--a-line-strong);
+  border-radius: 999px;
+  font-family: var(--a-font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--a-text-2);
+}
+.steps {
+  display: grid;
+  gap: 12px;
+  margin-bottom: 28px;
+  counter-reset: step;
+}
+.steps li {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  gap: 10px;
+  max-width: 56ch;
+  font-size: 16px;
+}
+.steps li::before {
+  counter-increment: step;
+  content: counter(step);
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin-top: 1px;
+  border-radius: 50%;
+  background: var(--a-sunken);
+  color: var(--a-text-2);
+  font-family: var(--a-font-mono);
+  font-size: 12px;
+}
+.aside-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 36px;
+  margin-bottom: clamp(24px, 4vw, 40px);
+}
+.aside-head .block-head {
+  flex: 1 1 28ch;
+  margin-bottom: 0;
+}
+.closing__in {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px 56px;
+}
+.closing__copy {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+  flex: 1 1 28ch;
+  min-width: 0;
+}
+.closing__copy .quote {
+  font-size: 19px;
+}
+.foot {
+  padding: 28px 0 56px;
+  border-top: 1px solid var(--a-line);
+  font-size: 13px;
+  color: var(--a-text-3);
+}
+.foot__in {
+  display: grid;
+  gap: 6px;
+}
+.foot .brand {
+  margin-bottom: 6px;
+}
+.foot .mono {
+  font-size: 12.5px;
+  color: var(--a-text-2);
+}
+
+/* ------------------------------------------------------------------ */
+/* Motion off, and small screens                                       */
+/* ------------------------------------------------------------------ */
+.no-motion *,
+.no-motion *::before,
+.no-motion *::after {
+  transition: none !important;
+  animation: none !important;
+}
+.no-motion .reveal,
+.no-motion .w {
+  opacity: 1;
+  transform: none;
+}
+@media (max-width: 380px) {
+  .wrap {
+    width: calc(100% - 32px);
+  }
+  .top {
+    padding-inline: 16px;
+  }
+  .org__name {
+    font-size: 14.5px;
+  }
+  .org__role {
+    font-size: 10px;
+    letter-spacing: 0.02em;
+  }
 }

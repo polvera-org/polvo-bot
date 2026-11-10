@@ -1,31 +1,41 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="polvo-a" data-theme="light">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
-    <title>polvo, by polvera</title>
+    <title>polvo: one chat, a small team of AI agents, on your own computer</title>
     <meta
       name="description"
-      content="polvo is a small chat app for running your companies with a team of agents. You plan, they do the work. In development, not released."
+      content="Polvo is your main agent. You tell it the job; it hands parts to a small team, asks before anything goes out, and stops at your spending limits. It runs on your own computer."
+    />
+    <!-- polvo.work is the product's home on the web. The app itself runs on your own computer. -->
+    <link rel="canonical" href="https://polvo.work/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="polvo" />
+    <meta property="og:url" content="https://polvo.work/" />
+    <meta
+      property="og:title"
+      content="polvo: one chat, a small team of AI agents, on your own computer"
+    />
+    <meta
+      property="og:description"
+      content="You tell Polvo the job. It hands parts to a small team, asks before anything goes out, and stops at your spending limits. It runs on your own computer."
     />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <script>
-      // A saved Light/Dark choice is applied before first paint; otherwise the system decides.
-      // Same key as src/theme.tsx.
+      // Light is the default whatever the system says. A saved Dark choice is applied before
+      // first paint. Same key as src/theme.tsx.
       try {
-        var saved = localStorage.getItem("polvo-www-theme");
-        if (saved === "light" || saved === "dark") {
-          document.documentElement.setAttribute("data-theme", saved);
+        if (localStorage.getItem("polvo-www-theme") === "dark") {
+          document.documentElement.setAttribute("data-theme", "dark");
         }
       } catch (e) {}
     </script>
   </head>
   <body>
     <div id="root"></div>
-    <noscript
-      >polvo, by polvera. In development, not released. This page needs JavaScript.</noscript
-    >
+    <noscript>polvo, by polvera. polvo.work. This page needs JavaScript.</noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
