@@ -36,4 +36,10 @@ if (recordDir && argv.includes("-p")) {
   writeFileSync(path.join(recordDir, `${Date.now()}-${session}.json`), JSON.stringify(record, null, 2));
 }
 
-await import("../../e2e/support/fake-claude.mjs");
+// The plugin's "Try it" asks for one JSON result (`--output-format json`), not a stream.
+const format = flag("--output-format");
+if (format === "json") {
+  process.stdout.write(`${JSON.stringify({ type: "result", is_error: false, result: "ok", total_cost_usd: 0.0001 })}\n`);
+} else {
+  await import("../../e2e/support/fake-claude.mjs");
+}
