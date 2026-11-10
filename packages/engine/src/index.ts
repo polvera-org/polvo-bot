@@ -21,3 +21,6 @@ export * from "./tools/index.js";
 export * from "./runs/index.js";
 export * from "./threads/index.js";
 export * from "./sessions/index.js";
+export * from "./intake/index.js";
+export * from "./recovery/index.js";
+export * from "./compose/index.js";
