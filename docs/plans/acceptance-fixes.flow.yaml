@@ -27,7 +27,7 @@ steps:
     title: "Rich markdown in every message and plain-text previews (Sonnet)"
     depends_on: [plan]
     artifacts: [apps/web/src/routes/chat/Conversation.tsx]
-    status: doing
+    status: done
 
   - id: web-tools
     phase: implement
