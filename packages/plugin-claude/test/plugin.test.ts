@@ -230,6 +230,20 @@ describe("claude plugin", () => {
     }
   });
 
+  it("development: /bin on the build path stays /bin, never / (which re-denies all of HOME)", async () => {
+    const { settings } = await prepared({
+      env: {
+        POLVO_ISOLATION: "none",
+        HOME: "/Users/dev",
+        USER: "dev",
+        POLVO_BUILD_PATH: "/bin:/usr/bin",
+      },
+    });
+    const allowRead = settings.sandbox!.filesystem.allowRead!;
+    expect(allowRead).toEqual(expect.arrayContaining(["/bin", "/usr"]));
+    expect(allowRead).not.toContain("/");
+  });
+
   it("homelab: the run's cache variables are left alone", async () => {
     const { p } = await prepared({ env: { HOME: "/Users/dev" } });
     expect(p.env.npm_config_cache).toBeUndefined();

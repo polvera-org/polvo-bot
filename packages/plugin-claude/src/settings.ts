@@ -97,9 +97,15 @@ export function sandboxCacheEnv(
   };
 }
 
-/** A `.../bin` directory brings its install root (node's npm lives in `../lib`). */
+/**
+ * A `.../bin` directory brings its install root (node's npm lives in `../lib`). Never `/`: the CLI
+ * re-denies a `denyRead` entry that sits inside an `allowRead` one (2.1.322), so `/bin` widened to
+ * `/` would deny all of HOME again, checkout and memory included.
+ */
 function toolRoots(dirs: string[]): string[] {
-  return dirs.map((d) => resolve(d)).map((d) => (basename(d) === "bin" ? dirname(d) : d));
+  return dirs
+    .map((d) => resolve(d))
+    .map((d) => (basename(d) === "bin" && dirname(d) !== "/" ? dirname(d) : d));
 }
 
 const unique = <T>(list: T[]): T[] => [...new Set(list)];
