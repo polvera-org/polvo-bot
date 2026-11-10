@@ -65,7 +65,8 @@
   .polvo-map .leaflet-bar a {
     width: var(--polvo-control-h-sm);
     height: var(--polvo-control-h-sm);
-    font: var(--polvo-weight-medium) var(--polvo-text-lg) / var(--polvo-control-h-sm) var(--polvo-font-sans);
+    font: var(--polvo-weight-medium) var(--polvo-text-lg) / var(--polvo-control-h-sm)
+      var(--polvo-font-sans);
     color: var(--polvo-map-control-fg);
     background-color: var(--polvo-map-control-bg);
     border-bottom: 1px solid var(--polvo-map-control-border);
