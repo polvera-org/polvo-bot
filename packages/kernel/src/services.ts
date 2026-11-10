@@ -1,0 +1,242 @@
+// Cross-package service keys (architecture 2.3). `engine` provides them at boot; `automations`,
+// the plugins and `pages` consume them and never import `engine`. Fakes for all of them are in
+// `@polvo/kernel/testing`.
+import { serviceKey, type Disposable, type SpaceRef } from "./kernel.js";
+import type { InboundMessage } from "./points/channel.js";
+import type { EndReason, RunState } from "./points/harness.js";
+import type { Card, SegmentReason } from "./points/run-events.js";
+import type { Approval, ApprovalDraft, Author } from "./types.js";
+
+export const Runs = serviceKey<RunService>("runs");
+export const Tools = serviceKey<ToolInvoker>("tools");
+export const Approvals = serviceKey<ApprovalService>("approvals");
+export const Sessions = serviceKey<SessionService>("sessions");
+export const Budget = serviceKey<BudgetService>("budget");
+export const Intake = serviceKey<ChannelIntake>("channel-intake");
+export const Audit = serviceKey<AuditLog>("audit");
+export const Redact = serviceKey<Redactor>("redact");
+
+/** Where a run, a tool call or an approval came from. */
+export type Origin =
+  | { kind: "owner"; userId: string }
+  | { kind: "channel"; channelId: string; conversationKey: string }
+  | { kind: "automation"; automationId: string; automationRunId: string; nodeId: string }
+  | { kind: "delegation"; parentRunId: string };
+
+// --- threads ---------------------------------------------------------------------------------
+//
+// The product's unit is a thread: one per (space, agent) and one per routine. A thread is an
+// ordered list of segments. A segment is one engine session (one harness conversation, one
+// checkout, one pinned harness and model). `segmentIndex` is 0-based and has no gaps.
+
+/** A thread and its current (latest) segment. */
+export interface ThreadRef {
+  threadId: string;
+  /** The session of the current segment. */
+  sessionId: string;
+  segmentIndex: number;
+}
+
+// --- runs ------------------------------------------------------------------------------------
+
+export interface RunService {
+  start(space: SpaceRef, input: StartRunInput): Promise<StartedRun>;
+  /** Null: still running when `timeoutMs` passed. */
+  wait(
+    space: SpaceRef,
+    runId: string,
+    opts: { timeoutMs: number; signal?: AbortSignal },
+  ): Promise<RunOutcome | null>;
+  cancel(space: SpaceRef, runId: string, reason: EndReason): Promise<void>;
+}
+
+export interface StartRunInput {
+  agentId: string;
+  prompt: string;
+  origin: Origin;
+  /**
+   * The thread to continue. The run goes to the thread's current segment; the engine opens the
+   * first segment, or a new one after compaction, as needed. Set this or `sessionId`, not both.
+   * With neither, the engine creates a session outside any thread (a node's or a child's).
+   */
+  threadId?: string;
+  /** Follow-up in exactly this session (segment) when set. */
+  sessionId?: string;
+  /** Null = scratch. Ignored on a follow-up. */
+  workspaceId?: string | null;
+  harness?: string;
+  model?: string;
+  title?: string;
+  /** Unique per space; a repeat returns the first result. */
+  idempotencyKey?: string;
+}
+
+export interface StartedRun {
+  sessionId: string;
+  runId: string;
+  /** Null for a session outside any thread. */
+  threadId: string | null;
+  segmentIndex: number | null;
+}
+
+export interface RunOutcome {
+  runId: string;
+  sessionId: string;
+  threadId: string | null;
+  segmentIndex: number | null;
+  state: RunState;
+  endReason: EndReason | null;
+  /** The final report text, redacted. */
+  summary: string;
+  costMicrousd: number;
+  estimated: boolean;
+}
+
+// --- tools -----------------------------------------------------------------------------------
+
+/** What a caller may use. Architecture 7.1. */
+export interface Grants {
+  /** Tool names. */
+  tools: string[];
+  /**
+   * Credential ids. `plugin_slots` is for a tool node in an automation, where no agent is
+   * involved and the node itself is the grant (architecture 9.2): the invoker allows exactly the
+   * credential slots of the plugin that owns the tool.
+   */
+  credentials: string[] | "plugin_slots";
+}
+
+export interface ToolInvoker {
+  /** The only way a tool runs (architecture 7.2). Never throws for a tool failure. */
+  invoke(space: SpaceRef, call: ToolCall): Promise<ToolOutcome>;
+}
+
+export interface ToolCall {
+  tool: string;
+  input: unknown;
+  origin: Origin;
+  grants: Grants;
+  idempotencyKey?: string;
+  /** Set on the second call, after approval. */
+  approvalId?: string;
+}
+
+export const REFUSAL_REASONS = [
+  /** The tool or a credential it needs is not granted. */
+  "grant",
+  "budget",
+  "denied",
+  "expired",
+  /** `confirm()` answered `{ blocked }`. */
+  "blocked",
+  /** No such tool in the space, or its plugin is disabled. */
+  "unavailable",
+] as const;
+export type RefusalReason = (typeof REFUSAL_REASONS)[number];
+
+export type ToolOutcome =
+  | { status: "ok"; output: unknown; text: string; costMicrousd: number }
+  | { status: "needs_approval"; approvalId: string }
+  | { status: "refused"; reason: RefusalReason; message: string }
+  | { status: "error"; message: string };
+
+// --- approvals -------------------------------------------------------------------------------
+
+export interface ApprovalService {
+  request(space: SpaceRef, draft: ApprovalDraft): Promise<{ approvalId: string }>;
+  get(space: SpaceRef, approvalId: string): Promise<Approval>;
+  /** Compare-and-set: the first decision wins and a late call returns the earlier result. */
+  decide(
+    space: SpaceRef,
+    approvalId: string,
+    decision: "approve" | "deny",
+    by: { userId: string; via: "app" | "channel" },
+  ): Promise<Approval>;
+  /** Null: still pending when `timeoutMs` passed. */
+  wait(
+    space: SpaceRef,
+    approvalId: string,
+    opts: { timeoutMs: number; signal?: AbortSignal },
+  ): Promise<Approval | null>;
+}
+
+// --- sessions and threads --------------------------------------------------------------------
+
+export interface PostMessage {
+  author: Author;
+  text: string;
+  card?: Card;
+  /** Unique per space; a repeat returns the first result. */
+  idempotencyKey?: string;
+}
+
+export interface StartSegmentInput {
+  reason: SegmentReason;
+  /** `workspace-changed`: the new workspace. Otherwise the previous segment's workspace is kept. */
+  workspaceId?: string | null;
+  /** `compact`: the summary to seed the new segment with. */
+  summary?: string;
+}
+
+export interface SessionService {
+  post(space: SpaceRef, sessionId: string, msg: PostMessage): Promise<{ messageId: string }>;
+  /** The routine's own thread, created on first use (AUTO-14). */
+  routineThread(space: SpaceRef, automationId: string): Promise<ThreadRef>;
+  /** The one thread the owner has with this agent in the space, created on first use. */
+  agentThread(space: SpaceRef, agentId: string): Promise<ThreadRef>;
+  /**
+   * Ends the thread's current segment and opens the next one (`/new`, `/clear`, engine
+   * compaction, a workspace change). Rejects while the current segment has a run in progress.
+   */
+  startSegment(space: SpaceRef, threadId: string, input: StartSegmentInput): Promise<ThreadRef>;
+}
+
+// --- budget, intake, audit, redaction --------------------------------------------------------
+
+export type BudgetCap = "run" | "agent_week" | "space_week" | "call";
+
+export interface BudgetService {
+  check(
+    space: SpaceRef,
+    q: { agentId?: string; estimateMicrousd: number },
+  ): Promise<{ ok: true } | { ok: false; cap: BudgetCap; resetsAt?: string }>;
+  /** Spend that is not a harness run's own cost. */
+  record(
+    space: SpaceRef,
+    entry: {
+      kind: "router" | "assist" | "node";
+      microusd: number;
+      estimated: boolean;
+      ref?: string;
+    },
+  ): Promise<void>;
+}
+
+export interface ChannelIntake {
+  /** A channel plugin calls this for every inbound message. The host gates, dedups and routes. */
+  receive(space: SpaceRef, msg: InboundMessage): Promise<void>;
+  /**
+   * For triggers. The listener sees messages of one channel after the owner gate and dedup. If it
+   * resolves true it claimed the message, which then does not also start a chat (SLK-7).
+   */
+  listen(
+    space: SpaceRef,
+    channelId: string,
+    fn: (msg: InboundMessage) => Promise<boolean>,
+  ): Disposable;
+}
+
+export interface AuditLog {
+  write(
+    space: SpaceRef,
+    row: { actor: Author; action: string; target?: string; detail?: Record<string, unknown> },
+  ): Promise<void>;
+}
+
+export interface Redactor {
+  redact(text: string): string;
+  /** Redacts every string in a JSON value, keys included. Returns a copy. */
+  redactJson<T>(value: T): T;
+  /** True for files that are hidden from diffs and skipped by commits (SAFE-5). */
+  isSensitivePath(path: string): boolean;
+}

@@ -1,0 +1,366 @@
+// Harness contract v2 (architecture section 4), plus context reporting for threads (direction
+// section 2). A harness plugin implements `Harness` and registers it in `enable`.
+import { z } from "zod";
+
+export const HARNESS_CONTRACT_VERSION = 2;
+
+export const RUN_STATES = [
+  "queued",
+  "running",
+  "succeeded",
+  "failed",
+  "cancelled",
+  "capped",
+  "timed_out",
+] as const;
+export const TERMINAL_RUN_STATES = [
+  "succeeded",
+  "failed",
+  "cancelled",
+  "capped",
+  "timed_out",
+] as const;
+export const END_REASONS = [
+  "user",
+  "timeout",
+  "idle",
+  "cap",
+  "turns",
+  "budget",
+  "restart",
+  "shutdown",
+  "parent",
+  "error",
+] as const;
+export type RunState = (typeof RUN_STATES)[number];
+export type EndReason = (typeof END_REASONS)[number];
+export const isTerminalRunState = (s: RunState): boolean =>
+  (TERMINAL_RUN_STATES as readonly string[]).includes(s);
+
+export const HARNESS_ID_RE = /^[a-z][a-z0-9-]{1,30}$/;
+
+export interface HarnessCapabilities {
+  /** Supports `resume(conversationId)`. */
+  resume: boolean;
+  /** Can reach the MCP proxy. */
+  tools: boolean;
+  /**
+   * `exact`: `cost` events carry what the provider billed. `estimated`: the adapter reports its
+   * own estimate. `none`: no `cost` events; the engine estimates (architecture 4.3).
+   */
+  cost: "exact" | "estimated" | "none";
+  /** Reports token counts in `usage` events. */
+  usage: boolean;
+  textDeltas: boolean;
+  /** Can read image attachments by path. */
+  images: boolean;
+  /** Enforces a cost cap itself (Claude `--max-budget-usd`). */
+  hardBudget: boolean;
+  /** How long the proxy may hold one tool call before answering with a handle (architecture 7.3). */
+  toolCallHoldMs: number;
+  /** Emits `context` events, so the engine can tell when a conversation nears its limit. */
+  contextUsage: boolean;
+  /**
+   * What happens when a conversation fills its context window.
+   * `self`: the harness compacts by itself on resume and reports it with a `compacted` event;
+   * the segment continues.
+   * `engine`: the harness does not; the engine asks for a summary (`summaryRequest`), starts a
+   * new conversation seeded with it, and records a new segment.
+   */
+  compaction: "self" | "engine";
+}
+
+export interface HarnessModel {
+  id: string;
+  name: string;
+  /** A hint for the router. */
+  tier: "fast" | "balanced" | "deep";
+  price?: { inputMicrousdPerMTok: number; outputMicrousdPerMTok: number; pricedAt: string };
+  /** The model's context limit, for harnesses whose `context` events carry no limit. */
+  contextWindowTokens?: number;
+}
+
+export interface HarnessHealth {
+  status: "ok" | "unavailable";
+  version?: string;
+  message: string;
+}
+
+/** `edit`: may change files in the workdir. `read`: may not. v1 runs every session in `edit`. */
+export const PERMISSION_MODES = ["edit", "read"] as const;
+export type PermissionMode = (typeof PERMISSION_MODES)[number];
+
+export interface RunLimits {
+  timeoutMs: number;
+  /** No event for this long ends the run. Paused while the proxy holds a tool call for the run. */
+  idleTimeoutMs: number;
+  maxTurns: number;
+  maxCostMicrousd: number;
+  killGraceMs: number;
+}
+
+/** Architecture section 4 defaults. `maxCostMicrousd` comes from the agent. */
+export const DEFAULT_RUN_LIMITS: Omit<RunLimits, "maxCostMicrousd"> = {
+  timeoutMs: 30 * 60_000,
+  idleTimeoutMs: 5 * 60_000,
+  maxTurns: 80,
+  killGraceMs: 10_000,
+};
+
+export interface RunAs {
+  uid: number;
+  gid: number;
+}
+
+export interface RunSkill {
+  name: string;
+  description: string;
+  body: string;
+  files?: { path: string; content: string }[];
+}
+
+export interface RunRequest {
+  runId: string;
+  /** Sent on stdin where the CLI allows, never on argv if avoidable. */
+  prompt: string;
+  /** Paths relative to `workdir`. */
+  attachments: { path: string; mime: string }[];
+  /** The session checkout or scratch folder. The child's cwd. */
+  workdir: string;
+  /** The space's harness HOME (architecture 6.5). */
+  home: string;
+  /** Private per-run directory for config files. Whatever `prepare` writes there is removed by `cleanup`. */
+  runDir: string;
+  /** Null on the first run of a session (a thread segment). */
+  conversationId: string | null;
+  model: string | null;
+  /** The agent's instructions plus host lines (memory path, branch, time, a carried summary). */
+  instructions: string;
+  skills: RunSkill[];
+  /** The MCP proxy for this run, and the app tools granted to it. Null: no app tools. */
+  mcp: { name: "polvo"; url: string; token: string; tools: string[] } | null;
+  permission: PermissionMode;
+  /** False: the adapter also removes the harness's own web tools. */
+  network: boolean;
+  /** The EXACT child env; nothing is inherited (HAR-2). */
+  env: Record<string, string>;
+  limits: RunLimits;
+  /** For harnesses whose cost is cumulative across resume. */
+  priorCostMicrousd: number;
+  /** Null only in development (`POLVO_ISOLATION=none`). */
+  runAs: RunAs | null;
+  /**
+   * `summary`: the engine is asking for a summary of the conversation so far (see
+   * `summaryRequest`). Adapters may skip skills and tools for it. Default `turn`.
+   */
+  purpose?: "turn" | "summary";
+}
+
+export interface PreparedRun {
+  /** Binary and arguments. Never contains the MCP token or any secret. */
+  argv: string[];
+  stdin?: string;
+  /** `req.env` plus adapter-specific variables (auth token, MCP timeout). */
+  env: Record<string, string>;
+  /** Removes whatever `prepare` wrote, including files inside the workdir. Safe to call twice. */
+  cleanup(): Promise<void>;
+}
+
+export type HarnessEvent =
+  /** The conversation id to store on the session. At most once per run, before any text. */
+  | { kind: "conversation"; id: string }
+  /** `delta: true` appends to `messageId`; `delta: false` is the whole message and closes it. */
+  | { kind: "text"; messageId: string; text: string; delta: boolean }
+  /** `origin: 'app'` marks the harness's echo of an MCP tool call; the engine drops it (architecture 5.3). */
+  | {
+      kind: "tool";
+      callId: string;
+      name: string;
+      phase: "start" | "end";
+      origin: "harness" | "app";
+      summary: string;
+      input?: unknown;
+      ok?: boolean;
+    }
+  | { kind: "turn"; n: number }
+  | { kind: "usage"; inputTokens: number; outputTokens: number; mode: "delta" | "total" }
+  | { kind: "cost"; microusd: number; mode: "delta" | "total"; estimated: boolean }
+  /** Tokens the conversation now holds. `limitTokens` null: unknown, use the model's `contextWindowTokens`. */
+  | { kind: "context"; usedTokens: number; limitTokens: number | null }
+  /** The harness compacted its own context (capability `compaction: 'self'`). */
+  | { kind: "compacted"; trigger: "auto" | "manual"; preTokens?: number }
+  /** Exactly one per run that ended by itself, and the last event. Absent after a crash or cancel. */
+  | {
+      kind: "result";
+      ok: boolean;
+      text: string;
+      stopReason: string;
+      numTurns?: number;
+      durationMs?: number;
+    }
+  | { kind: "error"; message: string; fatal: boolean };
+
+export type HarnessEventKind = HarnessEvent["kind"];
+
+export interface HarnessExit {
+  code: number | null;
+  signal: string | null;
+  /** Raw; the caller redacts. */
+  stderrTail: string;
+}
+
+export interface RunHandle {
+  /** Ends when the process ends. Never throws. Single consumer. */
+  events: AsyncIterable<HarnessEvent>;
+  /** SIGTERM to the process group, SIGKILL after grace. Resolves when the tree is dead. Idempotent. */
+  cancel(graceMs?: number): Promise<void>;
+  exit: Promise<HarnessExit>;
+}
+
+export interface Harness {
+  /** `^[a-z][a-z0-9-]{1,30}$`, unique in a space: `claude`, `cursor`. */
+  id: string;
+  name: string;
+  capabilities: HarnessCapabilities;
+  /** Hosts the harness itself must reach (egress allowlist, architecture 7.4). */
+  modelHosts: string[];
+  models(): Promise<HarnessModel[]>;
+  /** Never throws: a missing binary or login is `status: 'unavailable'` with an actionable message (HAR-6). */
+  probe(opts: { binary?: string; env: Record<string, string> }): Promise<HarnessHealth>;
+  /** Writes per-run config and returns the command line. No process is started. */
+  prepare(req: RunRequest): Promise<PreparedRun>;
+  /** `req.conversationId` is null. */
+  start(req: RunRequest): Promise<RunHandle>;
+  /** `req.conversationId` is set. Rejects if `!capabilities.resume`. */
+  resume(req: RunRequest): Promise<RunHandle>;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Summaries without a new contract method.
+//
+// When a harness has `compaction: 'engine'` and a segment nears its limit, the engine obtains the
+// summary through an ordinary run: `harness.resume(summaryRequest(req))` on the old conversation.
+// The summary is the `text` of that run's `result` event. A harness without `resume` cannot be
+// asked; the engine then builds the summary from the stored transcript itself.
+// ---------------------------------------------------------------------------------------------
+
+export const SUMMARY_PROMPT = [
+  "This conversation is about to continue in a fresh context. Write the hand-over note for it.",
+  "Reply with the note only, in plain text, at most 400 words:",
+  "1. What the owner asked for, in their words where it matters.",
+  "2. What is done, with the files touched.",
+  "3. What is in progress or decided but not done.",
+  "4. Anything the owner said to do or avoid that still applies.",
+  "Do not call tools. Do not change files.",
+].join("\n");
+
+/** Turns the request of a segment's next run into the request for its summary. */
+export function summaryRequest(req: RunRequest): RunRequest {
+  return {
+    ...req,
+    purpose: "summary",
+    prompt: SUMMARY_PROMPT,
+    attachments: [],
+    skills: [],
+    mcp: null,
+    permission: "read",
+    network: false,
+    limits: {
+      ...req.limits,
+      timeoutMs: Math.min(req.limits.timeoutMs, 5 * 60_000),
+      idleTimeoutMs: Math.min(req.limits.idleTimeoutMs, 2 * 60_000),
+      maxTurns: Math.min(req.limits.maxTurns, 4),
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Schemas. Adapters build events by hand; the engine and the conformance suite check them here.
+// ---------------------------------------------------------------------------------------------
+
+const count = z.number().int().nonnegative();
+
+export const harnessEventSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("conversation"), id: z.string().min(1) }),
+  z.strictObject({
+    kind: z.literal("text"),
+    messageId: z.string().min(1),
+    text: z.string(),
+    delta: z.boolean(),
+  }),
+  z.strictObject({
+    kind: z.literal("tool"),
+    callId: z.string().min(1),
+    name: z.string().min(1),
+    phase: z.enum(["start", "end"]),
+    origin: z.enum(["harness", "app"]),
+    summary: z.string(),
+    input: z.unknown().optional(),
+    ok: z.boolean().optional(),
+  }),
+  z.strictObject({ kind: z.literal("turn"), n: z.number().int().positive() }),
+  z.strictObject({
+    kind: z.literal("usage"),
+    inputTokens: count,
+    outputTokens: count,
+    mode: z.enum(["delta", "total"]),
+  }),
+  z.strictObject({
+    kind: z.literal("cost"),
+    microusd: count,
+    mode: z.enum(["delta", "total"]),
+    estimated: z.boolean(),
+  }),
+  z.strictObject({
+    kind: z.literal("context"),
+    usedTokens: count,
+    limitTokens: z.number().int().positive().nullable(),
+  }),
+  z.strictObject({
+    kind: z.literal("compacted"),
+    trigger: z.enum(["auto", "manual"]),
+    preTokens: count.optional(),
+  }),
+  z.strictObject({
+    kind: z.literal("result"),
+    ok: z.boolean(),
+    text: z.string(),
+    stopReason: z.string(),
+    numTurns: count.optional(),
+    durationMs: z.number().nonnegative().optional(),
+  }),
+  z.strictObject({ kind: z.literal("error"), message: z.string(), fatal: z.boolean() }),
+]);
+
+export const harnessCapabilitiesSchema = z.strictObject({
+  resume: z.boolean(),
+  tools: z.boolean(),
+  cost: z.enum(["exact", "estimated", "none"]),
+  usage: z.boolean(),
+  textDeltas: z.boolean(),
+  images: z.boolean(),
+  hardBudget: z.boolean(),
+  toolCallHoldMs: z.number().int().positive(),
+  contextUsage: z.boolean(),
+  compaction: z.enum(["self", "engine"]),
+});
+
+export const harnessModelSchema = z.strictObject({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  tier: z.enum(["fast", "balanced", "deep"]),
+  price: z
+    .strictObject({
+      inputMicrousdPerMTok: count,
+      outputMicrousdPerMTok: count,
+      pricedAt: z.string().min(1),
+    })
+    .optional(),
+  contextWindowTokens: z.number().int().positive().optional(),
+});
+
+export const harnessHealthSchema = z.strictObject({
+  status: z.enum(["ok", "unavailable"]),
+  version: z.string().optional(),
+  message: z.string(),
+});
