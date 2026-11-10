@@ -46,7 +46,7 @@ Pages            what agents built for the web                          /pages
 Settings         one list that leads to all of the below                /settings
   Your team        Agents · Skills · Who can ask whom
   Add-ons          Plugins · Marketplace
-  This space       Workspaces · Keys & logins · Budget · (Spaces, from the card on top)
+  This space       Folders · Keys & logins · Budget · (Spaces, from the card on top)
   App              General · About
 ```
 
@@ -306,7 +306,11 @@ key"). No jargon, and no word of ours without a gloss the first time a screen sh
 | harness     | "the program the agent thinks with (Claude Code, Cursor)"                 |
 | credentials | "keys & logins"                                                           |
 | delegation  | "hand work to", "ask"                                                     |
-| workspace   | "a folder or code project the agent may work in"                          |
+| workspace   | "folder": "a folder or code project the agent may work in"                |
+| scratch folder | "an empty folder of its own"                                           |
+| approval, approve, deny | "needs your OK"; "Allow", "Not now"                           |
+| skill name (`fact-check`) | its title, "Fact check"                                     |
+| tool call   | what it is doing, in a sentence ("Reading its notes")                     |
 | session, segment | never shown; say "conversation"                                      |
 | routine     | "an automation that is switched on and reports in your chats"             |
 
@@ -382,14 +386,62 @@ import { LinkRow } from "../../components/LinkRow";
 
 **`Disclosure`** — the one "Advanced" section of a form: `<Disclosure summary="Advanced">…</Disclosure>`.
 
-**`ComingSoon`** — the stand-in on every screen not designed yet. Replace the element, keep the
-route.
+**`Section`** — a titled stretch of a long form or page: an `h2`, one muted line, the content.
+`quiet` is the small heading over a list. Both editors and the plugin page use it; do not write
+another `__section` class.
+
+```tsx
+<Section id="skill-what" title="What it knows" description="Written once, used by any agent.">…</Section>
+```
+
+**`LeaveGuard`**, **`LeaveDialog`** — "Leave without saving?". `<LeaveGuard dirty={changed} />`
+anywhere in a form asks before any navigation that would lose work. `LeaveDialog` is the same
+question for a leave you start yourself (a Cancel button, a link out of an editor).
+
+**`Moment`** — the full-screen beat after something was made ("Meet Scribe", "Fact check is
+saved"): a mark, a title, one line, one next step. The mark pops once and stands still under
+reduced motion. Use it for a first, not for every save.
+
+**`WritingHelp`** — everything around "Write it for me": `SuggestionWorking`, `SuggestionCard`
+(what would change, as a line diff, with Use it / Keep mine), `WritingHelpOff` (no model-routing
+key: said once per device in plain words, with the way to add one and a hand-written way on) and
+`WritingHelpFailed`. `helpIsOff(err)` tells the two failures apart. A suggestion never overwrites
+the owner's text until they accept it.
+
+**`CopyLine`**, **`copyText`** — one line the owner must type somewhere else (a command, an
+address), shown exactly, with Copy. `copyText(text)` resolves to whether it worked; it cannot on
+plain http, so always say so when it returns false. Never call `navigator.clipboard` directly.
+
+**`BackButton`** — the bar's back arrow. When the chat list is out of sight (a phone, or a tablet
+screen that took the whole width) it carries the number of chats that want you, in the warning
+colour if one is asking for an OK. `PageScaffold` places it; you do not use it.
 
 **`NotFound`**, **`RouteError`** — already wired in the router; you do not use them.
 
-Hooks: `useIsPhone()` / `useViewport()` from `lib/viewport` (pick a control by width; layout
-itself stays in CSS) and `useGoBack(parent)` from `lib/back` (a Cancel button that behaves like
-back).
+Hooks and helpers, in `apps/web/src/lib/`:
+
+| From | What | Use it for |
+| --- | --- | --- |
+| `viewport` | `useIsPhone()`, `useViewport()` | picking a control by width; layout itself stays in CSS |
+| `back` | `useGoBack(parent)` | a Cancel button that behaves like back |
+| `waiting` | `wantsYou(thread)`, `useWaitingElsewhere()` | the one definition of "needs you" (unread, or waiting for an OK). The dock, the back arrow and the list all read it |
+| `visible` | `usePageVisible()` | "the owner can see this": nothing is marked read in a hidden tab |
+| `skills` | `skillTitle(name)`, `skillSlug(text)` | a skill's name as people read it ("Fact check"), never its file name (`fact-check`) |
+| `diff` | `lineDiff(before, after)`, `hasChanges()` | a line diff for a suggestion or a change list |
+
+Words that are decided once and reused:
+
+- **An agent's question** is answered **Allow** / **Not now** / **Always allow**. "Not now" always
+  means no (and the agent may ask again). A way out that leaves the question open is "Decide
+  later". A sheet the owner opened themselves closes with "Cancel".
+- **Sheet and dialog footers**: the quiet way out first, the primary last. On a phone they stack
+  with the primary on top.
+- **What an agent is doing** is a sentence, never a tool name: `stepWords()` in
+  `routes/chat/steps.ts` turns every step into words ("Reading its notes", "Building the site").
+  A new tool gets a line there.
+- **A page in a chat** is `routes/chat/PageCard.tsx`: it reads the page itself, so it says Draft,
+  Waiting for your OK or Live as things are now, not as they were when the message was sent.
+- **A workspace is a "folder"** in every label, title and message. "Scratch" is never shown.
 
 ### In the kit: `@polvo/ui`
 
@@ -445,7 +497,18 @@ Already in the kit and still the right choice: `Button`, `IconButton`, `Input`, 
 `Select`, `Switch`, `SegmentedControl`, `Menu`, `ConfirmDialog`, `Banner`, `EmptyState`,
 `SkeletonList`, `Badge`, `AgentAvatar`, `SidePanel`, `Markdown`, toasts. Never a raw `<select>`,
 `<input>` or `<button>` where one of these exists, and every scrolling element carries the
-`polvo-scroll` class.
+`polvo-scroll` class. A raw `<button>` is right only for a surface that is itself the content (a
+message bubble, a step in a run, a face to pick); it then needs its own `:focus-visible` rule.
+
+`Markdown` takes `topHeading` (default 1): pass 2 or 3 when the text sits under a screen's own
+headings, so the page keeps one `h1` and an agent's "# Title" does not shout over the bar.
+
+`AgentAvatar` is how an agent says how it is, at every size. `state` is `idle`, `working`,
+`waiting` (an arm up: it needs you) or `error`; `mood` applies while idle (`happy` after
+finishing, `sleepy` while paused, `surprised` when your message lands). The chat list, the
+thread's header and the thread itself must agree: `rowStatus()` in `layout/Roster.tsx` and
+`faceOf()` in `routes/chat/ThreadScreen.tsx` are the two places that decide, and both are tested.
+Small sizes draw fewer details by themselves; do not pass a size-specific face.
 
 Data: a screen calls `apps/web/src/api/*` and nothing else. It never imports `src/mock`.
 
@@ -453,8 +516,8 @@ Data: a screen calls `apps/web/src/api/*` and nothing else. It never imports `sr
 
 ## 7 Screen inventory
 
-Every route is registered and points at a file in the folder its step owns. "Stand-in" means a
-`ComingSoon` screen; "plain" means a working screen from the prototype that still needs design.
+Every route is registered and points at a file in the folder its step owns. "Stand-in" meant a
+placeholder screen when the parallel steps began (none is left, and the placeholder is deleted); "plain" means a working screen from the prototype that still needs design.
 
 ### `proto-chat` — `routes/chat/`
 
@@ -530,7 +593,7 @@ Every route is registered and points at a file in the folder its step owns. "Sta
 | `/settings` | Settings home | built | Lead to everything tucked away, each row explained in a line. Order and words come from `layout/destinations.ts`. | Hold any setting itself. Grow a search box (that is the jump sheet). |
 | `/settings/general` | General | plain | Theme; the space's name. | Collect unrelated odds and ends. |
 | `/settings/spaces` | Spaces | stand-in | List spaces, show the current one, rename, add. | Explain multi-tenancy. |
-| `/settings/workspaces` | Workspaces | plain | Say what a workspace is, list them, add one. | Assume the owner knows git. |
+| `/settings/workspaces` | Folders | plain | Say what a workspace is, list them, add one. | Assume the owner knows git. |
 | `/settings/credentials` | Keys & logins | plain | Reassure (kept encrypted, never shown again), list, add. | Ever show a secret. |
 | `/settings/budgets` | Budget | stand-in | Show what was spent this month and set the limits where agents stop and ask. | Show token counts. |
 | `/settings/about` | About | built, plain | Who is signed in, version, where it runs, sign out. | — |
@@ -541,22 +604,31 @@ Any unknown address shows "Not found" inside the frame with one button home.
 
 ## 8 Who owns which file
 
-Fourteen designers work at once, so no two steps edit the same file.
+The parallel steps are over: fourteen screens were designed at once, four builders wired them to
+the real server, and one pass (`ux-polish`) then went over the app as a single thing. From here
+the app has one owner at a time, and these rules replace "nobody touches the shared files".
 
-- **Your screens**: the folder named in section 7. Routes are exported from that folder's
-  `index.tsx`; `router.tsx` already spreads them, so you never touch it. To add a child route, add
-  it to your own `index.tsx`.
-- **Your data**: each domain's four files (shared contract, API client, mock handlers, fixtures)
-  have exactly one owning step. The table is in `apps/web/src/mock/README.md` ("Who owns which
-  file"). If you only read a domain, import its hooks and leave its files alone.
-- **Nobody's during the parallel steps**: `router.tsx`, `layout/*`, `components/*`, the kit's
-  existing components and tokens, and the index files that list every domain. If you need a change
-  there, ask Nova.
-- **A new mock table** needs no shared edit: `ctx.db.table("name")` creates it on first use.
-- **A new shared part** goes in a new file (a new kit folder, or a new file in
-  `apps/web/src/components/`), and into section 6 of this document at the next merge.
+- **A screen** still lives in the folder named in section 7 and exports its routes from that
+  folder's `index.tsx`; `router.tsx` spreads them. A heavy screen is loaded on first use from its
+  own `index.tsx` (see `routes/automations/editor/index.tsx`), with the same bar while it arrives.
+- **Shared parts are now open for change, with one rule: change the part, not a copy.** If two
+  screens need the same thing, it moves to `apps/web/src/components/` (needs the router or the
+  API), `apps/web/src/lib/` (a hook or a helper) or `packages/ui` (generic, with a `USAGE.md`
+  line and a test), the copies are deleted in the same change, and section 6 gains a paragraph.
+  A screen's own CSS file holds only what is particular to that screen.
+- **`layout/*`** (the frame, the chat list, the dock, the jump list in `destinations.ts`) is one
+  thing. A change to a label there is a change to the words in section 5: update both.
+- **Words** in section 5's table and section 6's "decided once" list are the source. A screen
+  that needs a new word for one of ours adds a row there first.
+- **Data**: a screen calls `apps/web/src/api/*` and nothing else. Each domain's contract lives in
+  `packages/shared` and its mock mirror in `apps/web/src/mock` (see that folder's README); a
+  change to either belongs to whoever changes the server, never to a screen pass. Anything that
+  exists only in the mock is shown behind `isMockTransport()`.
+- **Tests travel with the part.** A moved or shared piece has a test where it lives
+  (`apps/web/test/shared-pieces.test.tsx`, `packages/ui/test/*`); a decided wording has one
+  assertion somewhere, so it cannot drift back.
 - Want the whole tablet width? Set `handle: { focus: true }` on your route (see `RouteHandle` in
-  `layout/Shell.tsx`).
+  `layout/Shell.tsx`). The back arrow then carries the "needs you" count by itself.
 
 ---
 
