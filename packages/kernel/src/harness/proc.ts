@@ -1,0 +1,325 @@
+// Process plumbing shared by harness adapters: privilege drop, own process group, line reader,
+// tree kill. No knowledge of any CLI. Ported from cib:apps/agentd/src/harness/proc.ts.
+import { spawn, type ChildProcess } from "node:child_process";
+import { createInterface } from "node:readline";
+
+import type { RunAs } from "../points/harness.js";
+
+/** spawn-compatible; tests inject fakes that return a ChildProcess-shaped emitter. */
+export type SpawnFn = (bin: string, args: string[], opts: Record<string, unknown>) => ChildProcess;
+
+const STDERR_TAIL_CHARS = 4096;
+const POLL_MS = 20;
+const HARD_STOP_MS = 5000;
+export const SETPRIV_BIN = "/usr/bin/setpriv";
+
+/**
+ * The command line that runs `bin args` as `runAs` with every capability set emptied. Node's
+ * `spawn({ uid, gid })` from a non-root parent holding ambient capabilities keeps them in the
+ * child; setpriv clears the inheritable, ambient and bounding sets first.
+ */
+export function dropPrivileges(
+  bin: string,
+  args: string[],
+  runAs: RunAs | null | undefined,
+): { bin: string; args: string[] } {
+  if (!runAs) return { bin, args };
+  return {
+    bin: SETPRIV_BIN,
+    args: [
+      `--reuid=${runAs.uid}`,
+      `--regid=${runAs.gid}`,
+      "--init-groups",
+      "--inh-caps=-all",
+      "--ambient-caps=-all",
+      "--bounding-set=-all",
+      "--",
+      bin,
+      ...args,
+    ],
+  };
+}
+
+const CAP_FIELDS = ["CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb"];
+
+/**
+ * Capability sets of a process started exactly like a harness child (Linux: reads its own
+ * /proc/self/status). Resolves e.g. `{ CapEff: '0000000000000000', ... }`; rejects when the probe fails.
+ */
+export function probeChildCaps(
+  runAs: RunAs | null | undefined,
+  { spawnFn = spawn }: { spawnFn?: SpawnFn } = {},
+): Promise<Record<string, string>> {
+  const cmd = dropPrivileges("/bin/cat", ["/proc/self/status"], runAs);
+  return new Promise((resolve, reject) => {
+    const child = spawnFn(cmd.bin, cmd.args, {
+      env: { PATH: "/usr/bin:/bin" },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let out = "";
+    let err = "";
+    child.stdout!.on("data", (b: Buffer | string) => {
+      out += String(b);
+    });
+    child.stderr!.on("data", (b: Buffer | string) => {
+      err += String(b);
+    });
+    child.on("error", (e: NodeJS.ErrnoException) =>
+      reject(new Error(`cap probe could not start: ${e.code ?? e.message}`)),
+    );
+    child.on("close", (code) => {
+      if (code !== 0) {
+        reject(new Error(`cap probe exited ${code}: ${err.trim().slice(0, 200)}`));
+        return;
+      }
+      const caps: Record<string, string> = {};
+      for (const m of out.matchAll(/^(Cap\w+):\s*([0-9a-f]+)$/gm)) {
+        if (CAP_FIELDS.includes(m[1]!)) caps[m[1]!] = m[2]!;
+      }
+      resolve(caps);
+    });
+  });
+}
+
+type QueueNode<T> = { ev: T; next: QueueNode<T> | null };
+
+/** Single-consumer async queue. `put` after `close` is ignored; the iterable ends once drained and closed. */
+export interface EventQueue<T> {
+  put(ev: T): void;
+  close(): void;
+  iterable: AsyncGenerator<T, void>;
+}
+
+export function eventQueue<T = unknown>(): EventQueue<T> {
+  let head: QueueNode<T> | null = null;
+  let tail: QueueNode<T> | null = null;
+  let closed = false;
+  let wake: (() => void) | null = null;
+  const signal = () => {
+    if (!wake) return;
+    const w = wake;
+    wake = null;
+    w();
+  };
+  async function* drain(): AsyncGenerator<T, void> {
+    for (;;) {
+      if (head) {
+        const node: QueueNode<T> = head;
+        head = node.next;
+        if (!head) tail = null;
+        yield node.ev;
+      } else if (closed) {
+        return;
+      } else {
+        await new Promise<void>((resolve) => {
+          wake = resolve;
+        });
+      }
+    }
+  }
+  return {
+    put(ev: T) {
+      if (closed) return;
+      const node: QueueNode<T> = { ev, next: null };
+      if (tail) tail.next = node;
+      else head = node;
+      tail = node;
+      signal();
+    },
+    close() {
+      closed = true;
+      signal();
+    },
+    iterable: drain(),
+  };
+}
+
+export interface SpawnHarnessOptions {
+  bin: string;
+  args: string[];
+  cwd?: string;
+  /** The EXACT child env. Never merged with `process.env`. */
+  env: Record<string, string>;
+  /** Written to stdin, which is then closed. */
+  stdin?: string;
+  runAs?: RunAs | null;
+  /** Each stdout line, without its newline. */
+  onLine?: (line: string) => void;
+  spawnFn?: SpawnFn;
+}
+
+export interface ProcExit {
+  code: number | null;
+  signal: string | null;
+  /** The last 4096 characters of stderr. Raw; the caller redacts. */
+  stderrTail: string;
+  /** Set when the binary could not be started (`ENOENT`, `EACCES`). */
+  spawnError: string | null;
+}
+
+export interface SpawnedHarness {
+  pid: number | undefined;
+  /** SIGTERM to the process group, SIGKILL after `graceMs`. Resolves when the tree is dead. Idempotent. */
+  cancel: (graceMs?: number) => Promise<void>;
+  /** Resolves after the process closed and stdout was fully read. Never rejects. */
+  exit: Promise<ProcExit>;
+  wasCancelled: () => boolean;
+}
+
+/**
+ * Spawns `bin args` with exactly `env` in its own process group, dropping to `runAs` through
+ * setpriv when given. The prompt goes through stdin.
+ */
+export function spawnHarness({
+  bin,
+  args,
+  cwd,
+  env,
+  stdin = "",
+  runAs = null,
+  onLine,
+  spawnFn = spawn,
+}: SpawnHarnessOptions): SpawnedHarness {
+  const cmd = dropPrivileges(bin, args, runAs);
+  const child = spawnFn(cmd.bin, cmd.args, {
+    cwd,
+    env,
+    detached: true,
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  let stderrTail = "";
+  let spawnError: string | null = null;
+  let cancelled = false;
+  let cancelPromise: Promise<void> | null = null;
+
+  const exit = new Promise<ProcExit>((resolve) => {
+    let childResult: { code: number | null; signal: string | null } | null = null;
+    let linesDone = false;
+    const settle = () => {
+      if (childResult && linesDone) resolve({ ...childResult, stderrTail, spawnError });
+    };
+    child.on("error", (err: NodeJS.ErrnoException) => {
+      spawnError = err.code || err.message;
+      if (child.pid === undefined) {
+        childResult = { code: null, signal: null };
+        linesDone = true;
+        settle();
+      }
+    });
+    child.on("close", (code: number | null, signal: string | null) => {
+      childResult = { code, signal };
+      settle();
+    });
+    const rl = createInterface({ input: child.stdout!, crlfDelay: Infinity });
+    rl.on("line", (line) => onLine?.(line));
+    rl.on("close", () => {
+      linesDone = true;
+      settle();
+    });
+  });
+
+  child.stderr!.on("data", (chunk: Buffer) => {
+    stderrTail = (stderrTail + chunk.toString("utf8")).slice(-STDERR_TAIL_CHARS);
+  });
+  child.stdin!.on("error", () => {});
+  child.stdin!.end(stdin);
+
+  const pid = child.pid;
+  const signalGroup = (sig: NodeJS.Signals) => {
+    try {
+      process.kill(-pid!, sig);
+    } catch {
+      /* group already gone */
+    }
+  };
+  const groupAlive = () => {
+    try {
+      process.kill(-pid!, 0);
+      return true;
+    } catch (err) {
+      return (err as NodeJS.ErrnoException).code === "EPERM";
+    }
+  };
+
+  function cancel(graceMs = 5000): Promise<void> {
+    if (cancelPromise) return cancelPromise;
+    cancelled = true;
+    cancelPromise = (async () => {
+      if (pid === undefined || !groupAlive()) return;
+      signalGroup("SIGTERM");
+      const started = Date.now();
+      let killed = false;
+      while (groupAlive() && Date.now() - started < graceMs + HARD_STOP_MS) {
+        if (!killed && Date.now() - started >= graceMs) {
+          signalGroup("SIGKILL");
+          killed = true;
+        }
+        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+      }
+      await exit;
+    })();
+    return cancelPromise;
+  }
+
+  return { pid, cancel, exit, wasCancelled: () => cancelled };
+}
+
+export interface ExecResult {
+  /** True when the process ran and exited 0. */
+  ok: boolean;
+  code: number | null;
+  stdout: string;
+  stderr: string;
+  /** Why it did not run to a clean exit: `ENOENT`, `timeout`, `exit 3`. */
+  error: string | null;
+}
+
+/**
+ * Runs a short command and captures its output, for `Harness.probe` (`claude --version`). Exact
+ * env, own process group, killed as a tree at the timeout. Never rejects.
+ */
+export async function execCapture(
+  bin: string,
+  args: string[],
+  opts: {
+    env: Record<string, string>;
+    timeoutMs?: number;
+    cwd?: string;
+    stdin?: string;
+    spawnFn?: SpawnFn;
+  },
+): Promise<ExecResult> {
+  const lines: string[] = [];
+  const proc = spawnHarness({
+    bin,
+    args,
+    env: opts.env,
+    onLine: (line) => lines.push(line),
+    ...(opts.cwd ? { cwd: opts.cwd } : {}),
+    ...(opts.stdin !== undefined ? { stdin: opts.stdin } : {}),
+    ...(opts.spawnFn ? { spawnFn: opts.spawnFn } : {}),
+  });
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    void proc.cancel(500);
+  }, opts.timeoutMs ?? 10_000);
+  const exit = await proc.exit;
+  clearTimeout(timer);
+  const error = exit.spawnError
+    ? exit.spawnError
+    : timedOut
+      ? "timeout"
+      : exit.code === 0
+        ? null
+        : exit.signal
+          ? `signal ${exit.signal}`
+          : `exit ${exit.code}`;
+  return {
+    ok: error === null,
+    code: exit.code,
+    stdout: lines.join("\n"),
+    stderr: exit.stderrTail,
+    error,
+  };
+}
