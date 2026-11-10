@@ -5,8 +5,6 @@ import { createHash } from "node:crypto";
 import type { ApprovalView } from "@polvo/engine";
 import type {
   Agent,
-  AutomationNodeRun,
-  AutomationRun,
   CredentialMeta,
   Message,
   Run,
@@ -20,10 +18,8 @@ import type {
   AgentDto,
   ApprovalDto,
   AttachmentDto,
-  AutomationRunDto,
   CredentialDto,
   MessageDto,
-  NodeRunDto,
   RunDto,
   SessionDto,
   SkillDto,
@@ -352,49 +348,5 @@ export function approvalDto(a: ApprovalView): ApprovalDto {
 
 // ── Automation runs ────────────────────────────────────────────────────────
 
-const RUN_STATUS: Record<string, AutomationRunDto["status"]> = {
-  queued: "queued",
-  running: "running",
-  succeeded: "succeeded",
-  partial: "succeeded",
-  failed: "failed",
-  cancelled: "canceled",
-  skipped: "canceled",
-};
-
-const NODE_STATUS: Record<string, NodeRunDto["status"]> = {
-  pending: "pending",
-  running: "running",
-  waiting: "running",
-  succeeded: "succeeded",
-  failed: "failed",
-  skipped: "skipped",
-};
-
-export const automationRunStatus = (s: string): AutomationRunDto["status"] => RUN_STATUS[s] ?? "failed";
-
-function nodeSummary(n: AutomationNodeRun): string | null {
-  const out = n.output as { summary?: unknown } | null;
-  return out && typeof out.summary === "string" ? out.summary : null;
-}
-
-export function automationRunDto(r: AutomationRun, nodes: AutomationNodeRun[]): AutomationRunDto {
-  const trigger = r.triggerType.startsWith("core.") ? r.triggerType.slice(5) : r.triggerType;
-  return {
-    id: r.id,
-    automationId: r.automationId,
-    status: automationRunStatus(r.status),
-    trigger,
-    nodes: nodes.map((n) => ({
-      nodeId: n.nodeId,
-      status: NODE_STATUS[n.status] ?? "pending",
-      startedAt: isoOrNull(n.startedAt),
-      finishedAt: isoOrNull(n.finishedAt),
-      summary: nodeSummary(n),
-      error: n.error,
-      sessionId: n.sessionId,
-    })),
-    startedAt: iso(r.startedAt ?? r.createdAt),
-    finishedAt: isoOrNull(r.finishedAt),
-  };
-}
+// Automation runs: `dto/automation.ts` (the automations domain).
+export { automationRunDto, automationRunStatus } from "./automation.js";
