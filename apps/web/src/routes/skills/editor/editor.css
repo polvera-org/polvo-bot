@@ -1,0 +1,323 @@
+/* Skill editor. Tokens only: no raw colour, radius or shadow. */
+
+.skill-editor {
+  container-type: inline-size;
+  container-name: skill-editor;
+  display: grid;
+  gap: var(--polvo-space-5);
+  padding-bottom: var(--polvo-space-6);
+}
+
+/* One column on a phone and in a narrow stage; two (writing | how it reads) when there is room. */
+.skill-editor__layout {
+  display: grid;
+  gap: var(--polvo-space-6);
+  grid-template-columns: minmax(0, 1fr);
+}
+.skill-editor__col {
+  display: grid;
+  gap: var(--polvo-space-6);
+  align-content: start;
+  min-width: 0;
+}
+.skill-editor__toggle {
+  display: block;
+}
+.skill-editor__layout[data-view="write"] .skill-editor__col--preview,
+.skill-editor__layout[data-view="preview"] .skill-editor__write {
+  display: none;
+}
+@container skill-editor (min-width: 52rem) {
+  .skill-editor__layout {
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+    align-items: start;
+  }
+  .skill-editor__toggle {
+    display: none;
+  }
+  .skill-editor__layout[data-view] .skill-editor__col--preview,
+  .skill-editor__layout[data-view] .skill-editor__write {
+    display: grid;
+  }
+  .skill-editor__col--preview {
+    position: sticky;
+    top: var(--polvo-space-4);
+    max-height: calc(100vh - 8rem);
+    overflow: auto;
+  }
+}
+
+/* ---- sections ---- */
+
+.skill-editor__section {
+  display: grid;
+  gap: var(--polvo-space-3);
+  scroll-margin-top: var(--polvo-space-4);
+}
+.skill-editor__section-head {
+  display: grid;
+  gap: var(--polvo-space-1);
+}
+.skill-editor__section-title {
+  margin: 0;
+  font-size: var(--polvo-text-lg);
+  font-weight: var(--polvo-weight-semibold);
+  color: var(--polvo-text);
+}
+.skill-editor__muted {
+  margin: 0;
+  color: var(--polvo-text-muted);
+  font-size: var(--polvo-text-sm);
+}
+.skill-editor__origin {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--polvo-space-2);
+}
+.skill-editor__sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ---- the writing surface ---- */
+
+.skill-editor__write {
+  display: grid;
+  gap: var(--polvo-space-3);
+}
+.skill-editor__tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--polvo-space-1);
+}
+.skill-editor__page {
+  min-height: 22rem;
+  line-height: var(--polvo-leading-relaxed, 1.6);
+  font-family: var(--polvo-font-mono, ui-monospace, monospace);
+  font-size: var(--polvo-text-md);
+  padding: var(--polvo-space-4);
+}
+.skill-editor__starts {
+  display: grid;
+  gap: var(--polvo-space-2);
+}
+.skill-editor__chips,
+.skill-editor__helpers {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--polvo-space-2);
+}
+.skill-editor__helpers:empty {
+  display: none;
+}
+.skill-editor__questions {
+  display: grid;
+  gap: var(--polvo-space-4);
+}
+
+/* ---- a proposal from the writing help ---- */
+
+.skill-editor__proposal {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--polvo-space-3);
+  width: 100%;
+  padding: var(--polvo-space-3) var(--polvo-space-4);
+  border-radius: var(--polvo-radius-lg);
+  background: var(--polvo-surface-2);
+  color: var(--polvo-text-muted);
+  font-size: var(--polvo-text-sm);
+}
+.skill-editor__proposal--ready {
+  display: grid;
+  background: var(--polvo-accent-subtle);
+  color: var(--polvo-text);
+}
+.skill-editor__proposal-title {
+  margin: 0;
+  font-weight: var(--polvo-weight-semibold);
+}
+.skill-editor__draft,
+.skill-editor__diff {
+  max-height: 22rem;
+  overflow: auto;
+  padding: var(--polvo-space-3);
+  border-radius: var(--polvo-radius-md);
+  background: var(--polvo-raised);
+  color: var(--polvo-text);
+  font-size: var(--polvo-text-sm);
+  line-height: var(--polvo-leading-normal);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.skill-editor__diff-line {
+  margin: 0;
+  padding-left: var(--polvo-space-2);
+  border-left: 3px solid transparent;
+  white-space: pre-wrap;
+}
+.skill-editor__diff-line--added {
+  border-left-color: var(--polvo-success);
+  background: var(--polvo-success-subtle);
+}
+.skill-editor__diff-line--removed {
+  border-left-color: var(--polvo-danger);
+  background: var(--polvo-danger-subtle);
+  text-decoration: line-through;
+}
+
+/* ---- how an agent will read it ---- */
+
+.skill-editor__preview {
+  display: grid;
+  gap: var(--polvo-space-4);
+  align-content: start;
+}
+.skill-editor__glance,
+.skill-editor__page-view {
+  display: grid;
+  gap: var(--polvo-space-2);
+  padding: var(--polvo-space-4);
+  border-radius: var(--polvo-radius-lg);
+  background: var(--polvo-surface-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.skill-editor__page-view {
+  background: var(--polvo-surface);
+  box-shadow: var(--polvo-shadow-sm);
+}
+.skill-editor__glance-name {
+  margin: 0;
+}
+.skill-editor__glance-line {
+  margin: 0;
+  color: var(--polvo-text);
+}
+
+/* ---- what changed ---- */
+
+.skill-editor__changes {
+  display: grid;
+  gap: var(--polvo-space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.skill-editor__change-title {
+  margin: 0 0 var(--polvo-space-1);
+  font-size: var(--polvo-text-sm);
+  font-weight: var(--polvo-weight-semibold);
+}
+.skill-editor__change-body {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.skill-editor__was {
+  color: var(--polvo-text-muted);
+  text-decoration: line-through;
+}
+
+/* ---- footer: Cancel and Save, stacked on a phone with the primary on top ---- */
+
+.skill-editor__footer {
+  display: flex;
+  align-items: center;
+  gap: var(--polvo-space-2);
+  width: 100%;
+}
+.skill-editor__status {
+  flex: 1;
+  min-width: 0;
+}
+@media (max-width: 767px) {
+  .skill-editor__footer {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+  .skill-editor__status {
+    text-align: center;
+  }
+}
+
+/* ---- the moment after saving ---- */
+
+.skill-editor__saved {
+  position: fixed;
+  inset: 0;
+  z-index: var(--polvo-z-modal);
+  display: grid;
+  place-items: center;
+  padding: var(--polvo-space-5);
+  background: var(--polvo-bg);
+  animation: skill-editor-fade var(--polvo-duration-base) var(--polvo-ease-out);
+}
+.skill-editor__saved-body {
+  display: grid;
+  justify-items: center;
+  gap: var(--polvo-space-3);
+  max-width: 24rem;
+  text-align: center;
+}
+.skill-editor__tick {
+  display: grid;
+  place-items: center;
+  width: 4.5rem;
+  height: 4.5rem;
+  border-radius: var(--polvo-radius-full);
+  background: var(--polvo-success-subtle);
+  color: var(--polvo-success);
+  animation: skill-editor-pop var(--polvo-duration-slow) var(--polvo-ease-emphasized);
+}
+.skill-editor__tick svg {
+  width: 2.25rem;
+  height: 2.25rem;
+}
+.skill-editor__saved-title {
+  margin: 0;
+  font-family: var(--polvo-font-display);
+  font-size: var(--polvo-text-2xl);
+  color: var(--polvo-text);
+  overflow-wrap: anywhere;
+}
+.skill-editor__saved-line {
+  margin: 0 0 var(--polvo-space-3);
+  color: var(--polvo-text-muted);
+}
+.skill-editor__saved-more {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--polvo-space-2);
+}
+@keyframes skill-editor-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes skill-editor-pop {
+  from {
+    transform: scale(0.6);
+    opacity: 0;
+  }
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .skill-editor__saved,
+  .skill-editor__tick {
+    animation: none;
+  }
+}

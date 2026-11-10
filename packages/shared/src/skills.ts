@@ -37,9 +37,37 @@ export const skillSchema = z.object({
   body: z.string(),
   isBundled: z.boolean(),
   bundledVersion: z.string().nullable(),
+  /** A bundled (marketplace) skill the owner has changed since it was added. Provisional. */
+  editedSinceInstall: z.boolean().optional(),
   createdByKind: actorKind,
   createdById: z.string(),
   createdAt: isoDate,
   updatedAt: isoDate,
 });
 export type SkillDto = z.infer<typeof skillSchema>;
+
+/**
+ * "Help me write it": the owner's answers to three or four plain questions. Every one is optional
+ * except the first. Provisional (the real helper needs a model key; see `POST /skill-editor/draft`).
+ */
+export const skillDraftInput = z.object({
+  /** What should the agent be able to do? */
+  purpose: z.string().trim().min(1).max(400),
+  /** What does a good result look like? */
+  goodResult: z.string().trim().max(600).default(""),
+  /** Rules, or things to avoid. */
+  rules: z.string().trim().max(600).default(""),
+  /** An example, if there is one. */
+  example: z.string().trim().max(2000).default(""),
+});
+export type SkillDraftInput = z.input<typeof skillDraftInput>;
+
+/** What the helper sends back: a whole first version for the owner to accept, edit or discard. */
+export const skillDraftResult = z.object({
+  name: z.string(),
+  description: z.string(),
+  body: z.string(),
+  /** One plain sentence on what was written and from what. */
+  summary: z.string(),
+});
+export type SkillDraftResult = z.infer<typeof skillDraftResult>;

@@ -1,10 +1,17 @@
-import type { SkillCreateInput, SkillDto, SkillPatch } from "@polvo/shared";
+import type {
+  SkillCreateInput,
+  SkillDraftInput,
+  SkillDraftResult,
+  SkillDto,
+  SkillPatch,
+} from "@polvo/shared";
 import { useMutation } from "@tanstack/react-query";
 
 import { request } from "./client";
 import { useInvalidateSpace, useSpaceQuery } from "./hooks";
 
 export type Skill = SkillDto;
+export type { SkillDraftInput, SkillDraftResult };
 
 const path = (id: string) => `/skills/${encodeURIComponent(id)}`;
 
@@ -37,3 +44,7 @@ export function useDeleteSkill() {
   const invalidate = useInvalidateSpace();
   return useMutation({ mutationFn: deleteSkill, onSuccess: () => invalidate("skills") });
 }
+
+/** "Help me write it". Answers 503 `not_configured` when no key is set. */
+export const draftSkill = (body: SkillDraftInput) =>
+  request<SkillDraftResult>("/skill-editor/draft", { method: "POST", body });
