@@ -58,6 +58,29 @@ describe("Section + Grid", () => {
     expect(container.querySelector(".polvo-site-container--narrow")).toBeInTheDocument();
   });
 
+  it("renders an eyebrow label and wraps children only for the spread layout", () => {
+    const { container, rerender } = render(
+      <Section id="machine" eyebrow="02 The machine" heading="No magic" layout="spread">
+        <p>body</p>
+      </Section>,
+    );
+    const section = container.firstElementChild!;
+    expect(section).toHaveAttribute("data-layout", "spread");
+    expect(section.querySelector(".polvo-site-section__eyebrow")).toHaveTextContent(
+      "02 The machine",
+    );
+    expect(section.querySelector(".polvo-site-section__body")).toHaveTextContent("body");
+    // the eyebrow is not part of the region's name
+    expect(screen.getByRole("region", { name: "No magic" })).toBe(section);
+    rerender(
+      <Section heading="No magic">
+        <p>body</p>
+      </Section>,
+    );
+    expect(container.firstElementChild).not.toHaveAttribute("data-layout");
+    expect(container.querySelector(".polvo-site-section__body")).toBeNull();
+  });
+
   it("Grid sets column count and can be a list", () => {
     render(
       <Grid as="ul" columns={4}>
@@ -114,7 +137,13 @@ describe("SiteNav", () => {
       <SiteNav
         name="Silva"
         links={links}
-        logo={{ src: "/logo-512.png", srcSet: "/logo-480.png 480w, /logo-512.png 512w", sizes: "100vw", width: 512, height: 512 }}
+        logo={{
+          src: "/logo-512.png",
+          srcSet: "/logo-480.png 480w, /logo-512.png 512w",
+          sizes: "100vw",
+          width: 512,
+          height: 512,
+        }}
       />,
     );
     expect(container.querySelector(".polvo-site-nav__logo")).toHaveAttribute("sizes", "4rem");
@@ -152,6 +181,24 @@ describe("SiteNav", () => {
     );
   });
 
+  it("renders an inline mark as decoration and trailing controls inside the nav", () => {
+    const { container } = render(
+      <SiteNav
+        name="polvo"
+        links={links}
+        mark={<svg data-testid="mark" viewBox="0 0 10 10" />}
+        extra={<button type="button">Theme</button>}
+      />,
+    );
+    const mark = container.querySelector(".polvo-site-nav__mark");
+    expect(mark).toHaveAttribute("aria-hidden", "true");
+    expect(mark).toContainElement(screen.getByTestId("mark"));
+    // the name stays the home link's accessible name
+    expect(screen.getByRole("link", { name: "polvo" })).toBeInTheDocument();
+    const nav = screen.getByRole("navigation", { name: "Main navigation" });
+    expect(within(nav).getByRole("button", { name: "Theme" })).toBeInTheDocument();
+  });
+
   it("drops unsafe hrefs and rejects more than 6 links", () => {
     render(<SiteNav name="Silva" links={[{ label: "Evil", href: "javascript:alert(1)" }]} />);
     expect(screen.queryByRole("link", { name: "Evil" })).toBeNull();
@@ -183,6 +230,25 @@ describe("Hero", () => {
   it("works without an image", () => {
     const { container } = render(<Hero heading="Hi" />);
     expect(container.firstElementChild).not.toHaveAttribute("data-has-image");
+  });
+
+  it("takes drawn media in the picture's place; an image wins when both are set", () => {
+    const { container, rerender } = render(
+      <Hero heading="Hi" media={<svg data-testid="art" viewBox="0 0 10 10" />} />,
+    );
+    expect(container.firstElementChild).toHaveAttribute("data-has-image", "true");
+    expect(container.querySelector(".polvo-site-hero__media")).toContainElement(
+      screen.getByTestId("art"),
+    );
+    rerender(
+      <Hero
+        heading="Hi"
+        image={img("h", "Counter")}
+        media={<svg data-testid="art" viewBox="0 0 10 10" />}
+      />,
+    );
+    expect(screen.queryByTestId("art")).toBeNull();
+    expect(screen.getByRole("img", { name: "Counter" })).toBeInTheDocument();
   });
 });
 

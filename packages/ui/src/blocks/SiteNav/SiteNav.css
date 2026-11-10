@@ -3,7 +3,7 @@
     position: relative;
     color: var(--polvo-site-text);
     background: var(--polvo-site-bg);
-    border-bottom: 1px solid var(--polvo-site-border);
+    border-bottom: var(--polvo-site-rule) solid var(--polvo-site-border);
   }
   .polvo-site-nav__inner {
     position: relative;
@@ -18,14 +18,26 @@
     align-items: center;
     gap: var(--polvo-space-3);
     font-family: var(--polvo-site-font-heading);
-    font-size: var(--polvo-text-lg);
+    font-size: 1.75rem;
     font-weight: var(--polvo-site-heading-weight);
-    color: var(--polvo-site-text);
+    font-stretch: var(--polvo-site-heading-stretch);
+    line-height: 1;
+    color: var(--polvo-site-primary);
     text-decoration: none;
   }
   .polvo-site-nav__logo {
     width: auto;
     height: 2rem;
+  }
+  .polvo-site-nav__mark {
+    display: inline-flex;
+    flex: none;
+    width: 2rem;
+    height: 2rem;
+  }
+  .polvo-site-nav__extra {
+    display: flex;
+    align-items: center;
   }
   .polvo-site-nav__menu {
     display: flex;
@@ -41,13 +53,21 @@
   .polvo-site-nav__link {
     display: inline-block;
     padding-block: var(--polvo-space-2);
+    font-family: var(--polvo-site-font-label);
+    font-size: var(--polvo-site-label-size);
+    letter-spacing: 0.01em;
     color: var(--polvo-site-text);
     text-decoration: none;
-    border-bottom: 2px solid transparent;
+    border-bottom: var(--polvo-site-rule) solid transparent;
   }
+  /* hover = underline only; current = underline + primary ink. Hover never sets color, so a
+     hovered current link keeps its ink. */
   .polvo-site-nav__link:hover,
   .polvo-site-nav__link[aria-current="page"] {
     border-bottom-color: var(--polvo-site-primary);
+  }
+  .polvo-site-nav__link[aria-current="page"] {
+    color: var(--polvo-site-primary);
   }
   .polvo-site-nav__toggle,
   .polvo-site-nav__burger {

@@ -5,10 +5,8 @@
     flex-direction: column;
     overflow: hidden;
     color: var(--polvo-site-text);
-    background: var(--polvo-site-surface);
-    border: 1px solid var(--polvo-site-border);
-    border-radius: var(--polvo-site-radius-lg);
-    box-shadow: var(--polvo-site-shadow);
+    /* printed on the page: a rule above, no fill, frame or shadow */
+    border-top: var(--polvo-site-rule) solid var(--polvo-site-border);
   }
   .polvo-site-card__media img {
     width: 100%;
@@ -19,7 +17,7 @@
   .polvo-site-card__body {
     display: grid;
     gap: var(--polvo-space-2);
-    padding: var(--polvo-space-5);
+    padding: var(--polvo-space-4) 0 0;
   }
   .polvo-site-card__text {
     color: var(--polvo-site-text-muted);
@@ -34,8 +32,10 @@
     position: absolute;
     inset: 0;
   }
-  .polvo-site-card[data-linked]:hover {
-    border-color: var(--polvo-site-primary);
+  .polvo-site-card[data-linked]:hover .polvo-site-card__link {
+    text-decoration: underline;
+    text-decoration-thickness: 2px;
+    text-underline-offset: 0.18em;
   }
   .polvo-site-card__link:focus-visible {
     outline: none;

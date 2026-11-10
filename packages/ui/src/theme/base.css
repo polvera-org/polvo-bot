@@ -1,5 +1,15 @@
-/* Figtree (variable, OFL), self-hosted. Missing font degrades to the system stack in --polvo-font-sans. */
-@import "@fontsource-variable/figtree";
+/* polvera type, self-hosted through packages (all OFL). No CDN: the app must work offline.
+   - Archivo Variable, the build with the width axis (wdth 62-125, wght 100-900): one file gives
+     both the condensed 900 display face and the normal-width UI sans.
+   - Newsreader Variable with the optical-size axis, roman and italic, for reading text.
+   - Fragment Mono 400 for technical labels and code.
+   - Gochi Hand 400 for a rare handwritten note.
+   A missing font degrades to the system stacks in --polvo-font-*. */
+@import "@fontsource-variable/archivo/wdth.css";
+@import "@fontsource-variable/newsreader/opsz.css";
+@import "@fontsource-variable/newsreader/opsz-italic.css";
+@import "@fontsource/fragment-mono/400.css";
+@import "@fontsource/gochi-hand/400.css";
 
 @layer polvo.base {
   :root {
@@ -11,6 +21,28 @@
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
+  }
+
+  /* brand type roles as utilities, for the places a component does not already cover */
+  .polvo-display {
+    font-family: var(--polvo-font-display);
+    font-weight: var(--polvo-display-weight);
+    font-stretch: var(--polvo-display-stretch);
+    line-height: var(--polvo-display-leading);
+    letter-spacing: var(--polvo-display-tracking);
+  }
+  .polvo-reading {
+    font-family: var(--polvo-font-serif);
+  }
+  .polvo-label {
+    font-family: var(--polvo-font-mono);
+    font-size: var(--polvo-text-xs);
+    letter-spacing: 0.01em;
+  }
+  /* a previous owner's note in a second-hand book: rare, large, crayon */
+  .polvo-hand {
+    font-family: var(--polvo-font-hand);
+    color: var(--polvo-crayon);
   }
 
   body {

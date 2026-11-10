@@ -44,7 +44,7 @@ Library image: `src` is `media:<id>` from `media.list`, with its `width` / `heig
 
 ## Theming hooks
 
-Tokens read: `--polvo-site-surface`, `--polvo-site-border`, `--polvo-site-radius-lg`, `--polvo-site-shadow`, `--polvo-site-primary`, `--polvo-site-text-muted`
+Tokens read: `--polvo-site-border`, `--polvo-site-rule`, `--polvo-site-primary`, `--polvo-site-text-muted`
 
 Restyle by overriding `--polvo-site-*` tokens (or the `--polvo-*` tokens they alias) in your unlayered `theme.css`; never edit block code. Full token list: `packages/ui/src/theme/tokens.css` ("Site token layer").
 

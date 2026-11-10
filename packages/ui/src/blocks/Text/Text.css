@@ -14,5 +14,6 @@
   }
   .polvo-site-text .polvo-md :is(h1, h2, h3, h4) {
     font-family: var(--polvo-site-font-heading);
+    font-stretch: var(--polvo-site-heading-stretch);
   }
 }

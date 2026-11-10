@@ -18,8 +18,9 @@
     margin: 0;
     font-family: var(--polvo-site-font-heading);
     font-weight: var(--polvo-site-heading-weight);
+    font-stretch: var(--polvo-site-heading-stretch);
     letter-spacing: var(--polvo-site-heading-tracking);
-    line-height: var(--polvo-leading-tight);
+    line-height: var(--polvo-site-heading-leading);
     text-wrap: balance;
   }
   .polvo-site h1 {
@@ -30,6 +31,7 @@
   }
   .polvo-site :is(h3, h4) {
     font-size: var(--polvo-site-h3-size);
+    line-height: 1;
   }
   .polvo-site p {
     margin: 0;
@@ -48,6 +50,30 @@
   /* Zero specificity: any block rule (buttons, nav) wins over the default link color. */
   :where(.polvo-site a) {
     color: var(--polvo-site-link);
+    text-underline-offset: 0.2em;
+  }
+  :where(.polvo-site a:hover) {
+    text-decoration-thickness: 2px;
+  }
+
+  /* brand type roles for page art and captions */
+  .polvo-site-label {
+    font-family: var(--polvo-site-font-label);
+    font-size: var(--polvo-site-label-size);
+    line-height: 1.45;
+    letter-spacing: 0.01em;
+  }
+  .polvo-site-lede {
+    font-size: var(--polvo-site-lede-size);
+    line-height: 1.3;
+  }
+  /* a previous owner's note in a second-hand book. One per page at most. */
+  .polvo-site-note {
+    font-family: var(--polvo-site-font-hand);
+    font-size: clamp(1.375rem, 2vw, 1.75rem);
+    line-height: 1.15;
+    color: var(--polvo-site-note);
+    transform: rotate(-1.4deg);
   }
   .polvo-site :focus-visible {
     outline: 2px solid var(--polvo-site-focus);
@@ -104,12 +130,15 @@
     justify-content: center;
     min-height: var(--polvo-control-h-lg);
     padding: var(--polvo-space-2) var(--polvo-space-5);
-    font: inherit;
-    font-weight: var(--polvo-weight-bold);
-    line-height: 1.2;
+    font-family: var(--polvo-site-font-heading);
+    font-size: 1.375rem;
+    font-weight: var(--polvo-site-heading-weight);
+    font-stretch: var(--polvo-site-heading-stretch);
+    letter-spacing: 0.01em;
+    line-height: 1;
     text-align: center;
     text-decoration: none;
-    border: 2px solid transparent;
+    border: var(--polvo-site-rule) solid transparent;
     border-radius: var(--polvo-site-radius-button);
     transition: background-image var(--polvo-site-duration) var(--polvo-ease-standard);
   }
@@ -123,8 +152,12 @@
     background-color: transparent;
     border-color: currentColor;
   }
+  /* the overlay is quiet on a cobalt fill, so hover also underlines: a cue that is not colour */
   .polvo-site-button:hover {
     background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
+    text-decoration: underline;
+    text-decoration-thickness: 2px;
+    text-underline-offset: 0.18em;
   }
   .polvo-site-button:active {
     background-image: linear-gradient(var(--polvo-active-overlay), var(--polvo-active-overlay));

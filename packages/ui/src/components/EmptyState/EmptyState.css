@@ -19,8 +19,12 @@
   }
   .polvo-empty__title {
     margin: 0;
-    font-size: var(--polvo-text-md);
-    font-weight: var(--polvo-weight-semibold);
+    font-family: var(--polvo-font-display);
+    font-size: var(--polvo-text-xl);
+    font-weight: var(--polvo-display-weight);
+    font-stretch: var(--polvo-display-stretch);
+    line-height: 1.05;
+    letter-spacing: var(--polvo-display-tracking);
     color: var(--polvo-text);
   }
   .polvo-empty__description {

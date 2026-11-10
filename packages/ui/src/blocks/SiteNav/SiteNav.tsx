@@ -1,4 +1,4 @@
-import type { HTMLAttributes } from "react";
+import type { HTMLAttributes, ReactNode } from "react";
 
 import { cx } from "../../internal/cx.js";
 import { ActionLinks } from "../internal/ActionLinks.js";
@@ -20,10 +20,17 @@ export interface SiteNavProps extends Omit<HTMLAttributes<HTMLElement>, "childre
   name: string;
   /** Optional logo shown before the name. Decorative: the name already labels the link. */
   logo?: Omit<SiteImageSource, "alt">;
+  /**
+   * Inline mark (an SVG that draws in `currentColor`) shown before the name, so it follows
+   * the theme. Decorative, like `logo`; `logo` wins when both are set.
+   */
+  mark?: ReactNode;
   homeHref?: string;
   /** At most 6. */
   links: ReadonlyArray<SiteNavLink>;
   cta?: SiteAction;
+  /** Trailing controls after the links (a theme toggle). Kit components only. */
+  extra?: ReactNode;
   /** Id of the page's `<main>`, target of the skip link. Default `main`. */
   mainId?: string;
 }
@@ -40,9 +47,11 @@ const NAV_LOGO_SIZES = "4rem";
 export function SiteNav({
   name,
   logo,
+  mark,
   homeHref = "/",
   links,
   cta,
+  extra,
   mainId = "main",
   className,
   ...rest
@@ -71,6 +80,10 @@ export function SiteNav({
               alt=""
               decoding="async"
             />
+          ) : mark ? (
+            <span className="polvo-site-nav__mark" aria-hidden="true">
+              {mark}
+            </span>
           ) : null}
           <span>{name}</span>
         </a>
@@ -98,6 +111,7 @@ export function SiteNav({
             })}
           </ul>
           {cta ? <ActionLinks actions={[cta]} /> : null}
+          {extra ? <div className="polvo-site-nav__extra">{extra}</div> : null}
         </nav>
       </div>
     </header>

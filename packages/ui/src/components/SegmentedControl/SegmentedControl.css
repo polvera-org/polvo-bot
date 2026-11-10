@@ -7,7 +7,7 @@
     height: var(--_h);
     padding: 3px;
     background: var(--polvo-surface-2);
-    border-radius: var(--polvo-radius-full);
+    border-radius: var(--polvo-radius-md);
   }
   .polvo-segmented--md {
     --_h: var(--polvo-control-h-sm);
@@ -30,23 +30,27 @@
     color: var(--polvo-text-muted);
     background-color: transparent;
     border: none;
-    border-radius: var(--polvo-radius-full);
+    border-radius: var(--polvo-radius-sm);
     cursor: pointer;
     transition:
       color var(--polvo-duration-fast) var(--polvo-ease-standard),
-      background-color var(--polvo-duration-base) var(--polvo-ease-standard),
-      box-shadow var(--polvo-duration-base) var(--polvo-ease-standard);
+      background-color var(--polvo-duration-base) var(--polvo-ease-standard);
   }
-  /* Channels: hover = text color only; checked = raised thumb + shadow. No hover fill,
-     so a hovered option can never look like the checked one (raised is lighter than
-     the track in dark mode too). */
+  /* Channels: hover = text color only; checked = solid accent fill with its contrast ink
+     (paper tones are too close to mark a thumb without a shadow). No hover fill, so a
+     hovered option can never look like the checked one. The checked rule restates :hover:
+     the hover selector above is more specific and would otherwise repaint the checked
+     label in page ink on the accent fill. */
   .polvo-segmented__option:hover:not(:disabled) {
     color: var(--polvo-text);
   }
-  .polvo-segmented__option[aria-checked="true"] {
-    color: var(--polvo-text);
-    background-color: var(--polvo-raised);
-    box-shadow: var(--polvo-shadow-sm);
+  .polvo-segmented__option[aria-checked="true"],
+  .polvo-segmented__option[aria-checked="true"]:hover:not(:disabled) {
+    color: var(--polvo-accent-contrast);
+    background-color: var(--polvo-accent);
+  }
+  .polvo-segmented__option[aria-checked="true"] .polvo-segmented__count {
+    color: inherit;
   }
   .polvo-segmented__option:focus-visible {
     outline: 2px solid var(--polvo-focus-ring);

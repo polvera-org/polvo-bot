@@ -15,12 +15,14 @@ Styles come from `import "@polvo/ui/styles.css"` once per app (already done in t
 | Prop | Type | Default | Notes |
 | ---- | ---- | ------- | ----- |
 | `id` | `string` | - | anchor for nav links; also names the heading id (`<id>-heading`) |
+| `eyebrow` | `string` | - | small mono label above the heading ("02 The machine") |
 | `heading` | `string` | - | when set the section is a labelled region |
 | `headingLevel` | `1 \| 2 \| 3 \| 4` | `2` |  |
 | `intro` | `string` | - | one sentence under the heading |
 | `tone` | `"default" \| "alt" \| "accent"` | `"default"` | `alt` = tinted band, `accent` = primary-colored band |
 | `width` | `"default" \| "narrow"` | `"default"` | `narrow` = reading width |
 | `align` | `"start" \| "center"` | `"start"` | alignment of heading + intro |
+| `layout` | `"stack" \| "spread"` | `"stack"` | `spread` = heading left, content right on wide screens, like a book spread |
 | `...rest` | `<section>` attributes | - |  |
 
 ## Examples

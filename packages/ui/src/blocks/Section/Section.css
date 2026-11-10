@@ -1,8 +1,10 @@
 @layer polvo.components {
+  /* bands separate the way book sections do: a rule, then room. No tinted cards. */
   .polvo-site-section {
     padding-block: var(--polvo-site-section-y);
     background: var(--polvo-site-bg);
     color: var(--polvo-site-text);
+    border-top: var(--polvo-site-rule) solid var(--polvo-site-border);
   }
   .polvo-site-section--alt {
     background: var(--polvo-site-surface-alt);
@@ -10,26 +12,54 @@
   .polvo-site-section--accent {
     background: var(--polvo-site-cta-bg);
     color: var(--polvo-site-cta-fg);
+    border-top: 0;
   }
   .polvo-site-section--accent a:not(.polvo-site-button) {
     color: inherit;
   }
   .polvo-site-section__head {
     display: grid;
-    gap: var(--polvo-space-3);
-    max-width: var(--polvo-site-narrow);
-    margin-bottom: var(--polvo-space-6);
+    align-content: start;
+    gap: var(--polvo-space-5);
+    min-width: 0;
+    margin-bottom: var(--polvo-space-7);
+  }
+  .polvo-site-section__eyebrow {
+    font-family: var(--polvo-site-font-label);
+    font-size: var(--polvo-site-label-size);
+    line-height: 1.45;
+    letter-spacing: 0.01em;
+    color: var(--polvo-site-primary);
+  }
+  .polvo-site-section__heading {
+    max-width: 13ch;
+    color: var(--polvo-site-heading);
   }
   .polvo-site-section__intro {
-    font-size: var(--polvo-text-lg);
-    color: var(--polvo-site-text-muted);
+    max-width: 34ch;
+    font-size: var(--polvo-site-lede-size);
+    line-height: 1.3;
   }
-  .polvo-site-section--accent .polvo-site-section__intro {
+  .polvo-site-section--accent :is(.polvo-site-section__eyebrow, .polvo-site-section__heading) {
     color: inherit;
   }
   .polvo-site-section[data-align="center"] .polvo-site-section__head {
+    justify-items: center;
     margin-inline: auto;
     text-align: center;
+  }
+  .polvo-site-section__body {
+    min-width: 0;
+  }
+  @media (min-width: 900px) {
+    .polvo-site-section[data-layout="spread"] > .polvo-site-container {
+      display: grid;
+      grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+      gap: var(--polvo-site-gap);
+    }
+    .polvo-site-section[data-layout="spread"] .polvo-site-section__head {
+      margin-bottom: 0;
+    }
   }
   /* hash targets clear a sticky header */
   .polvo-site-section[id] {
