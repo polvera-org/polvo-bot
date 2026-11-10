@@ -319,7 +319,7 @@ steps:
     title: "Cursor CLI harness plugin; first verifies the current CLI (opus)"
     depends_on: [kernel]
     artifacts: [packages/plugin-cursor]
-    status: doing
+    status: done
 
   - id: bundles
     phase: implement
