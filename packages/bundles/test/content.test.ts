@@ -242,6 +242,32 @@ describe("starter picks", () => {
   });
 });
 
+describe("a page always ends as a private preview", () => {
+  const pixel = bundle.agents.find((a) => a.key === "core/pixel")!;
+  const skill = bundle.skills.find((s) => s.key === "core/build-a-page")!;
+
+  it("Pixel deploys every build, even when a teammate said not to publish, and returns the link", () => {
+    expect(pixel.tools).toContain("page_deploy");
+    expect(pixel.instructions).toMatch(/Every build ends with `page_deploy`/);
+    expect(pixel.instructions).toMatch(/do not publish/);
+    expect(pixel.instructions).toMatch(/A private preview is not publishing/);
+    expect(pixel.instructions).toMatch(/`previewUrl`/);
+    expect(pixel.instructions).toMatch(/Never tell anyone to open a file path/);
+  });
+
+  it("the skill says deploy is not publish and never points at a file path", () => {
+    expect(skill.body).toMatch(/\*\*Deploy is not publish\.\*\*/);
+    expect(skill.body).toMatch(/Always finish a build with `page_deploy`/);
+    expect(skill.body).toMatch(/Deploy, always:/);
+    expect(skill.body).toMatch(/Never send anyone to `\.polvo\/out\/site\/`/);
+  });
+
+  it("no agent or skill tells the owner to open a built file", () => {
+    for (const text of [...bundle.agents.map((a) => a.instructions), ...bundle.skills.map((s) => s.body)])
+      expect(text).not.toMatch(/open [^.\n]*index\.html/i);
+  });
+});
+
 describe("the main agent", () => {
   const lead = catalog.lead!;
   const agent = bundle.agents.find((a) => a.key === lead?.agent)!;
@@ -257,6 +283,13 @@ describe("the main agent", () => {
     expect(agent.instructions).toMatch(/`delegate`/);
     expect(agent.instructions).toMatch(/report/i);
     expect(agent.tools).toEqual([]);
+  });
+
+  it("asks for a private preview when it hands over a page, and never sends the owner to a file path", () => {
+    expect(agent.instructions).toMatch(/private preview \(`page_deploy`\) is not publishing/);
+    expect(agent.instructions).toMatch(/Never tell a teammate "do not deploy"/);
+    expect(agent.instructions).toMatch(/Never tell the owner to open a file path/);
+    expect(agent.instructions).toMatch(/internal tool names/);
   });
 
   it("opens with a message that can be sent as it is, about it and its team", () => {

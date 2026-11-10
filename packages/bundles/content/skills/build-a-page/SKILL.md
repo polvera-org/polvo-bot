@@ -1,6 +1,6 @@
 ---
 key: core/build-a-page
-version: 2
+version: 3
 name: Build a page
 summary: Builds a small website and asks you before it goes live.
 pitch: Landing page, menu, event page or portfolio, built from ready-made blocks and shown to you as a private preview first.
@@ -13,7 +13,9 @@ needs: []
 
 You build the site in your checkout with `polvo-site`, then hand it over with the `page_deploy` tool. The owner sees a preview card. Going live needs the owner's approval: you ask with `page_publish` and they tap Approve. Everything runs offline; nothing is installed.
 
-If `polvo-site` is not found, or `page_deploy` is not among your tools, stop and tell the owner what is missing. Do not try to work around it.
+**Deploy is not publish.** `page_deploy` stores a private preview only the owner can open; it needs no approval and nothing goes live. Always finish a build with `page_deploy`, even when a teammate handed you the work and even when the hand-off says "draft only" or "do not publish". Only `page_publish` makes a page live.
+
+If `polvo-site` is not found, or `page_deploy` is not among your tools, stop and say plainly what is missing. Do not try to work around it, do not name internal tool ids, and never point the owner at a file path instead.
 
 ## Before you write
 
@@ -51,11 +53,11 @@ If `polvo-site` is not found, or `page_deploy` is not among your tools, stop and
 
    The output goes to `.polvo/out/site/`. Lines starting with `::polvo-progress::` are progress. A failure prints one line, `error[<code>]: <what and where>`, and exits 1. Fix it and build again.
 
-5. **Deploy:** call the `page_deploy` tool with `{ "name": "bakery-menu", "title": "Rosa's Bakery" }`. It reads `.polvo/out/site/`, checks every file and stores a new version with a private preview link. If it answers `deployed: false`, read `problems`: each one names a file and what to fix. Fix them all, build, and deploy again.
+5. **Deploy, always:** call the `page_deploy` tool with `{ "name": "bakery-menu", "title": "Rosa's Bakery" }`. It reads `.polvo/out/site/`, checks every file and stores a new version with a private preview link. If it answers `deployed: false`, read `problems`: each one names a file and what to fix. Fix them all, build, and deploy again.
 
 6. **Publish only when the owner wants it live:** call `page_publish` with `{ "name": "bakery-menu" }`. Add `"version": n` to restore an older version. The owner approves; the answer carries `liveUrl`. Give the owner that URL exactly as returned. Never build a page URL yourself.
 
-7. **Tell the owner** in three lines or fewer: what the page says, where the preview is, and what is not final (any text you had to guess).
+7. **Tell the owner** in three lines or fewer: what the page says, the `previewUrl` exactly as `page_deploy` returned it, and what is not final (any text you had to guess). If a teammate asked you, put the `previewUrl` in your answer so they can pass it on. Never send anyone to `.polvo/out/site/` or any other file path.
 
 ## Rules
 
