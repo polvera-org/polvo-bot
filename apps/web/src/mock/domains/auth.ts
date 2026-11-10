@@ -1,6 +1,8 @@
 import {
   setupInput,
   signInInput,
+  syncTraits,
+  traitsInInstructions,
   type HarnessCheck,
   type SetupResult,
   type SetupStatus,
@@ -9,9 +11,16 @@ import {
 } from "@polvo/shared";
 
 import { OWNER } from "../fixtures";
-import { marketCatalog, marketStarters } from "../fixtures/market";
+import { marketCatalog, marketLead, marketStarters } from "../fixtures/market";
 import { conflict, HttpError, parse, route, type MockContext } from "../http";
-import { T, type InstallRow, type PluginStateRow, type SpaceRow } from "../types";
+import {
+  T,
+  type AgentRow,
+  type EdgeRow,
+  type InstallRow,
+  type PluginStateRow,
+  type SpaceRow,
+} from "../types";
 import { installEntry } from "./market";
 import { slugify } from "./util";
 
@@ -146,14 +155,61 @@ function starters(): StarterAgent[] {
   });
 }
 
+/** The main agent's template (`starters.json` `lead`): Otto, with its first message. */
+function lead(): StarterAgent | null {
+  const e = marketCatalog.find((x) => x.id === marketLead.entryId);
+  return e && e.template.kind === "agent"
+    ? {
+        id: e.id,
+        name: e.name,
+        job: marketLead.blurb,
+        avatarSeed: e.avatarSeed ?? e.template.agent.slug,
+        firstMessage: marketLead.firstMessage,
+      }
+    : null;
+}
+
 function status(ctx: MockContext): SetupStatus {
   const m = machine(ctx);
+  const needed = !install(ctx).setupDone;
   return {
-    needed: !install(ctx).setupDone,
+    needed,
     tokenRequired: m.tokenRequired,
     harnesses: HARNESSES[m.machine],
     starters: starters(),
+    lead: needed ? lead() : null,
   };
+}
+
+/**
+ * The main agent as the owner made it: name, face, and the personality's traits written into the
+ * instructions' style block the way the editor keeps them. Then a line to each team member.
+ */
+function shapeLead(
+  ctx: MockContext,
+  leadId: string,
+  v: { name: string; avatarSeed: string; traits: string[] },
+  teamIds: string[],
+): void {
+  const agents = ctx.db.table<AgentRow>(T.agents);
+  const row = agents.get(leadId);
+  if (!row) return;
+  agents.update(leadId, {
+    name: v.name,
+    avatarSeed: v.avatarSeed,
+    traits: v.traits,
+    instructions: syncTraits(row.instructions, traitsInInstructions(row.instructions), v.traits),
+    editedSinceInstall: true,
+  });
+  const edges = ctx.db.table<EdgeRow>(T.edges);
+  for (const to of teamIds)
+    edges.insert({
+      id: ctx.uuid(),
+      spaceId: row.spaceId,
+      fromAgentId: leadId,
+      toAgentId: to,
+      createdAt: ctx.now(),
+    });
 }
 
 /** `{ machine?: "ready" | "login" | "none", code?: boolean }`; anything else falls back. */
@@ -188,8 +244,23 @@ export const routes = [
       const v = parse(setupInput, ctx.body);
       if (machine(ctx).tokenRequired && v.setupToken?.trim() !== MOCK_SETUP_CODE)
         throw new HttpError("forbidden", "That setup code doesn't match.");
-      if (v.firstAgent && !starters().some((s) => s.id === v.firstAgent))
-        throw new HttpError("validation_error", "That agent isn't in the catalog.");
+      const team = [...new Set(v.team ?? (v.firstAgent ? [v.firstAgent] : []))];
+      const offered = starters();
+      for (const key of team)
+        if (!offered.some((s) => s.id === key))
+          throw new HttpError("validation_error", "That agent isn't in the catalog.");
+      const leadPick = v.lead ? lead() : null;
+      if (v.lead && !leadPick)
+        throw new HttpError("validation_error", "This install has no main agent to set up.");
+      if (v.lead) {
+        const name = v.lead.name.toLowerCase();
+        const clash = offered.find((s) => team.includes(s.id) && s.name.toLowerCase() === name);
+        if (clash)
+          throw new HttpError(
+            "validation_error",
+            `${clash.name} is on the team already. Give your main agent another name.`,
+          );
+      }
 
       const id = ctx.uuid();
       const space: SpaceRow = {
@@ -218,11 +289,13 @@ export const routes = [
       };
       ctx.db.table<OwnerRow>(OWNER_TABLE).insert(row);
 
-      let agentId: string | null = null;
-      if (v.firstAgent) {
-        const inSpace: MockContext = { ...ctx, spaceId: id, space: () => id };
-        agentId = installEntry(inSpace, v.firstAgent)?.id ?? null;
-      }
+      // The main agent goes in first: chats made at the same moment keep that order, so its chat
+      // heads the list (the real API opens it last, which the newest-first list puts on top).
+      const inSpace: MockContext = { ...ctx, spaceId: id, space: () => id };
+      const leadId = v.lead && leadPick ? (installEntry(inSpace, leadPick.id)?.id ?? null) : null;
+      const teamIds = team.flatMap((key) => installEntry(inSpace, key)?.id ?? []);
+      if (leadId && v.lead) shapeLead(inSpace, leadId, v.lead, teamIds);
+      const agentId = leadId ?? teamIds[0] ?? null;
       setInstall(ctx, { setupDone: true, signedIn: true });
       return { user: asUser(row), spaceId: id, agentId };
     },

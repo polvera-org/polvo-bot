@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { SPACE } from "../src/mock/fixtures/ids";
-import { marketStarters, marketTeam } from "../src/mock/fixtures/market";
+import { marketLead, marketStarters, marketTeam } from "../src/mock/fixtures/market";
 import { startMockServer } from "./helpers";
 
 const server = () => startMockServer();
@@ -50,11 +50,12 @@ const names = async (s: Server, what: "agents" | "skills") =>
 afterEach(() => undefined);
 
 describe("market mock: the catalog", () => {
-  it("lists the real catalog: 8 agents, 11 skills, 4 automations, and what plugins ship", async () => {
+  it("lists the real catalog: 9 agents (the main agent first), 11 skills, 4 automations, and what plugins ship", async () => {
     const s = server();
     const all = await list(s);
     const core = all.filter((e) => e.id.startsWith("core/"));
     expect(core.filter((e) => e.kind === "agent").map((e) => e.name)).toEqual([
+      "Otto",
       "Juno",
       "Noor",
       "Bram",
@@ -129,8 +130,8 @@ describe("market mock: the catalog", () => {
         "--input-type=module",
         "-e",
         `import { catalog } from ${JSON.stringify(dist)};
-         const { listings, team, starters } = catalog;
-         console.log(JSON.stringify({ listings, team, starters }));`,
+         const { listings, team, starters, lead } = catalog;
+         console.log(JSON.stringify({ listings, team, starters, lead }));`,
       ],
       { encoding: "utf8" },
     );
@@ -146,6 +147,7 @@ describe("market mock: the catalog", () => {
       }[];
       team: unknown[];
       starters: { agent: string }[];
+      lead: { agent: string; blurb: string; firstMessage: string };
     };
     const s = server();
     const all = await list(s);
@@ -165,7 +167,12 @@ describe("market mock: the catalog", () => {
       expect(mine?.needsPlugins).toEqual(l.needsPlugins);
     }
     expect(marketTeam).toEqual(catalog.team);
-    expect(catalog.listings).toHaveLength(23);
+    expect(catalog.listings).toHaveLength(24);
+    expect({ ...marketLead }).toEqual({
+      entryId: catalog.lead.agent,
+      blurb: catalog.lead.blurb,
+      firstMessage: catalog.lead.firstMessage,
+    });
     expect(marketStarters.map((x) => x.entryId)).toEqual(catalog.starters.map((x) => x.agent));
   });
 });

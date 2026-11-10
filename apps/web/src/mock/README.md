@@ -162,8 +162,9 @@ After a change to the fixtures, data saved earlier in the browser is stale: use 
 The demo starts set up and signed in as the fixture owner (any password works for them). `GET /me`
 answers 401 otherwise, and the app's guard then asks `GET /setup`: a fresh install goes to
 `/welcome`, everyone else to `/sign-in`. `POST /setup` creates the owner (name, email and a hashed
-password, kept in the `authOwner` table), the first space and, when picked, the first agent from the
-catalog; that owner then signs in with their own password only.
+password, kept in the `authOwner` table), the first space, the main agent (`lead`: `core/lead`
+renamed, with the chosen face and traits) and its team (`team`: starter ids), with a line from the
+main agent to each; that owner then signs in with their own password only.
 
 To walk the first run by hand (mock builds only; a real API build ignores all of these):
 
@@ -181,7 +182,8 @@ address bar (`applyReviewSwitches` in `src/api/auth.ts`). Under them sit `POST /
 (`{ machine?, code? }`) and `POST /__mock/sample-data`.
 
 `GET /setup?recheck=1` looks for the programs again; `GET /setup` also lists the ready-made agents
-offered as a first teammate (`starters`, from the bundled catalog's agents).
+offered as the main agent's team (`starters`, from the bundled catalog's agents) and the main
+agent's template (`lead`, with its first message).
 
 ## Endpoints
 
