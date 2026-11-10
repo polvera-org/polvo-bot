@@ -109,4 +109,4 @@ steps:
     title: "Docs for the new look, the character engine and Polvo (Opus)"
     depends_on: [acceptance]
     artifacts: [docs]
-    status: todo
+    status: done
