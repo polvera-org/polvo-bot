@@ -22,6 +22,7 @@ export default tseslint.config(
       "**/test-results/**",
       "**/.playwright/**",
       "**/.claude/worktrees/**",
+      "apps/web/public/**",
     ],
   },
 
@@ -68,8 +69,8 @@ export default tseslint.config(
         {
           patterns: [
             {
-              group: ["@dex/*/src", "@dex/*/src/*", "@dex/*/dist/*"],
-              message: "Import from the package's public index (@dex/<pkg>), not its internals.",
+              group: ["@polvo/*/src", "@polvo/*/src/*", "@polvo/*/dist/*"],
+              message: "Import from the package's public index (@polvo/<pkg>), not its internals.",
             },
           ],
         },
@@ -88,6 +89,35 @@ export default tseslint.config(
     },
     rules: {
       ...reactHooks.configs.recommended.rules,
+    },
+  },
+
+  // The mock server is a transport detail: only src/api/transport.ts (and src/mock itself, tests)
+  // may load it. Views never import it, so the build drops it when VITE_MOCK is off.
+  // Restates the package-internals pattern: overriding a rule replaces its options.
+  {
+    files: [
+      "apps/web/src/routes/**/*.{ts,tsx}",
+      "apps/web/src/components/**/*.{ts,tsx}",
+      "apps/web/src/layout/**/*.{ts,tsx}",
+    ],
+    rules: {
+      "@typescript-eslint/no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              group: ["@polvo/*/src", "@polvo/*/src/*", "@polvo/*/dist/*"],
+              message: "Import from the package's public index (@polvo/<pkg>), not its internals.",
+            },
+            {
+              group: ["**/mock", "**/mock/*", "**/mock/**"],
+              message:
+                "Views never import the mock. Go through src/api; the transport switch picks mock or real.",
+            },
+          ],
+        },
+      ],
     },
   },
 
