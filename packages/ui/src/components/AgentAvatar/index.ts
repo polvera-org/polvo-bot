@@ -6,20 +6,13 @@ export {
   type AgentAvatarMood,
 } from "./AgentAvatar.js";
 export {
-  agentAvatarTraits,
-  agentAvatarFace,
-  AGENT_AVATAR_PALETTE_COUNT,
+  agentAvatarSpec,
+  agentAvatarExpression,
+  agentAvatarDetail,
   AGENT_AVATAR_STATES,
   AGENT_AVATAR_MOODS,
-  type AgentAvatarTraits,
-  type AgentAvatarFace,
-  type AgentAvatarBody,
-  type AgentAvatarEyes,
-  type AgentAvatarMouth,
-  type AgentAvatarArms,
-  type AgentAvatarMarking,
-  type AgentAvatarEyeShape,
-  type AgentAvatarMouthShape,
-  type AgentAvatarPose,
+  POLVO_PRESETS,
+  type AgentAvatarDetail,
+  type PolvoLook,
+  type PolvoPresetId,
 } from "./traits.js";
-export { agentAvatarDetail, type AgentAvatarDetail } from "./geometry.js";

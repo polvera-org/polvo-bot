@@ -1,19 +1,18 @@
-import { forwardRef, useId, type CSSProperties, type HTMLAttributes } from "react";
+import { forwardRef, useMemo, type CSSProperties, type HTMLAttributes } from "react";
 
 import { cx } from "../../internal/cx.js";
+import { polvoStillFrame, type PolvoSpec } from "../PolvoCharacter/engine.js";
+import { usePolvoMotion } from "../PolvoCharacter/motion.js";
+import { PolvoParts } from "../PolvoCharacter/parts.js";
+import { PolvoCharacter } from "../PolvoCharacter/PolvoCharacter.js";
 import {
   agentAvatarDetail,
-  octopusGeometry,
+  agentAvatarExpression,
+  agentAvatarSpec,
   type AgentAvatarDetail,
-  type ArmShape,
-  type EyeShape,
-  type FacePart,
-} from "./geometry.js";
-import {
-  agentAvatarFace,
-  agentAvatarTraits,
   type AgentAvatarMood,
   type AgentAvatarState,
+  type PolvoPresetId,
 } from "./traits.js";
 
 export type { AgentAvatarMood, AgentAvatarState } from "./traits.js";
@@ -21,25 +20,30 @@ export type { AgentAvatarMood, AgentAvatarState } from "./traits.js";
 export type AgentAvatarSize = "xs" | "sm" | "md" | "lg" | "xl" | "2xl";
 
 export interface AgentAvatarProps extends Omit<HTMLAttributes<HTMLSpanElement>, "children"> {
-  /** Drives every trait. Pass `avatarSeed ?? name`; empty falls back to a fixed seed. */
+  /** Drives the whole look. Pass `avatarSeed ?? name`; empty is Polvo itself. */
   seed: string;
   /** Accessible name. Without it the avatar is decorative (`aria-hidden`). */
   name?: string;
   /** Named size, or a pixel size (square). */
   size?: AgentAvatarSize | number;
-  /** Idle life: an occasional blink and a slow arm sway. Off by default (dense lists). */
+  /**
+   * Breathing, blinking and the motion of a state. Default: on from 45px up, off below, so a
+   * list of small avatars stays still. Always off under "reduce motion"; the face, the pose and
+   * the glyph of the state stay.
+   */
   animated?: boolean;
   /**
-   * What the agent is doing; each state has its own face and pose. `working`: eyes narrowed on
-   * the task, busy arms. `waiting` (for your approval): looking up with a hand raised. `error`:
-   * crossed eyes, a frown and a lean. State motion runs even with `animated` off and always stops
-   * under reduced motion; the face and pose stay.
+   * What the agent is doing: `idle`, `thinking`, `working`, `needs-you`, `done`, `failed`,
+   * `sleeping` or `talking`. Each is a face, a pose and a glyph beside the head (no glyph at
+   * 28px and under; only needs-you, done and failed keep one up to 44px).
    */
   state?: AgentAvatarState;
   /** Resting-face override while `idle` (the other states take precedence). */
   mood?: AgentAvatarMood;
-  /** Level of detail. Default: picked from `size` (≤28px tiny, ≤52px small, else full). */
+  /** Level of detail. Default: picked from `size` (≤28px tiny, ≤44px small, ≤79px mid, else full). */
   detail?: AgentAvatarDetail;
+  /** Override what the seed draws: a preset (`"polvo"` for the main agent) or parts of a spec. */
+  look?: PolvoPresetId | Partial<PolvoSpec>;
 }
 
 const SIZE_PX: Record<AgentAvatarSize, number> = {
@@ -51,115 +55,48 @@ const SIZE_PX: Record<AgentAvatarSize, number> = {
   "2xl": 128,
 };
 
-/** Seconds; one blink cycle. The seeded phase offsets it so a list never blinks in unison. */
-const BLINK_PERIOD = 6;
-
-function Arm({ arm, index, back }: { arm: ArmShape; index: number; back?: boolean }) {
-  const style = {
-    transformOrigin: `${arm.root[0]}px ${arm.root[1]}px`,
-    "--polvo-agent-avatar-arm-delay": `${-index * 0.55}s`,
-  } as CSSProperties;
-  return (
-    <path
-      className={cx(
-        "polvo-agent-avatar__arm",
-        back ? "polvo-agent-avatar__back" : "polvo-agent-avatar__body",
-        index % 2 === 1 && "polvo-agent-avatar__arm--alt",
-        arm.raised && "polvo-agent-avatar__arm--raised",
-      )}
-      style={style}
-      d={arm.d}
-    />
-  );
-}
-
-function Part({ part, className }: { part: FacePart; className?: string }) {
-  switch (part.kind) {
-    case "ellipse":
-      return (
-        <ellipse
-          className={cx("polvo-agent-avatar__face", className)}
-          cx={part.cx}
-          cy={part.cy}
-          rx={part.rx}
-          ry={part.ry}
-        />
-      );
-    case "fill":
-      return <path className={cx("polvo-agent-avatar__face", className)} d={part.d} />;
-    case "stroke":
-      return (
-        <path
-          className={cx("polvo-agent-avatar__line", className)}
-          d={part.d}
-          strokeWidth={part.width}
-        />
-      );
-  }
-}
-
-function Eye({ eye }: { eye: EyeShape }) {
-  return (
-    <g
-      className={cx(
-        "polvo-agent-avatar__eye",
-        // only open eyes blink
-        eye.open ? "polvo-agent-avatar__eye--open" : "polvo-agent-avatar__eye--closed",
-      )}
-      style={{ transformOrigin: `${eye.cx}px ${eye.cy}px` }}
-      data-eye={eye.shape}
-    >
-      {eye.parts.map((part, i) => (
-        <Part key={i} part={part} />
-      ))}
-      {eye.glint && (
-        <circle
-          className="polvo-agent-avatar__glint"
-          cx={eye.glint.cx}
-          cy={eye.glint.cy}
-          r={eye.glint.r}
-        />
-      )}
-    </g>
-  );
-}
+/** Up to this size an avatar is a list item, and stays still unless asked to move. */
+const STILL_UP_TO = 44;
 
 /**
- * Seeded, deterministic octopus for an agent: a plain relative of polvera (never the hat or the
- * glasses). Same seed → same octopus, on every render.
+ * An agent, drawn by the Polvo character engine: Polvo's grammar with the agent's own crayon,
+ * head and accessory. Same seed → same agent, on every render and every screen.
  */
 export const AgentAvatar = forwardRef<HTMLSpanElement, AgentAvatarProps>(function AgentAvatar(
   {
     seed,
     name,
     size = "md",
-    animated = false,
+    animated,
     state = "idle",
     mood,
     detail,
+    look,
     className,
     style,
     ...rest
   },
   ref,
 ) {
-  // useId output contains characters (":", "«") that are awkward inside url(#…)
-  const clipId = `polvo-agent-avatar-${useId().replace(/[^\w-]/g, "")}`;
-  const traits = agentAvatarTraits(seed);
   const px = typeof size === "number" ? size : SIZE_PX[size];
-  const face = agentAvatarFace(traits, state, mood);
-  const geo = octopusGeometry(traits, detail ?? agentAvatarDetail(px), face);
-  const { x, y, size: vb } = geo.viewBox;
-  const p = traits.palette;
+  const tier = detail ?? agentAvatarDetail(px);
+  const expression = agentAvatarExpression(state, mood);
+  /* callers pass a fresh `look` object each render; only a real change of look counts */
+  const lookKey = typeof look === "string" ? look : JSON.stringify(look ?? null);
+  const spec = useMemo(
+    () => agentAvatarSpec(seed, look),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `lookKey` stands for `look`
+    [seed, lookKey],
+  );
+  const motion = usePolvoMotion();
+  const moving = (animated ?? px > STILL_UP_TO) && motion;
+  const still = useMemo(
+    () => (moving ? null : polvoStillFrame(spec, tier, expression)),
+    [moving, spec, tier, expression],
+  );
 
-  const vars = {
-    "--polvo-agent-avatar-body": `var(--polvo-avatar-${p}-body)`,
-    "--polvo-agent-avatar-back": `var(--polvo-avatar-${p}-back)`,
-    "--polvo-agent-avatar-mark": `var(--polvo-avatar-${p}-mark)`,
-    "--polvo-agent-avatar-face": `var(--polvo-avatar-${p}-face)`,
-    "--polvo-agent-avatar-delay": `${(-traits.phase * BLINK_PERIOD).toFixed(2)}s`,
-    ...(typeof size === "number" ? { width: size, height: size } : null),
-  } as CSSProperties;
+  const box: CSSProperties | undefined =
+    typeof size === "number" ? { width: size, height: size } : undefined;
 
   return (
     <span
@@ -168,62 +105,41 @@ export const AgentAvatar = forwardRef<HTMLSpanElement, AgentAvatarProps>(functio
       className={cx(
         "polvo-agent-avatar",
         typeof size === "string" && `polvo-agent-avatar--${size}`,
-        animated && "polvo-agent-avatar--animated",
+        moving && "polvo-agent-avatar--animated",
         state !== "idle" && `polvo-agent-avatar--${state}`,
         className,
       )}
-      style={{ ...vars, ...style }}
+      style={{ ...box, ...style }}
       role={name ? "img" : undefined}
       aria-label={name}
       aria-hidden={name ? undefined : true}
-      data-palette={p}
-      data-detail={geo.detail}
+      data-color={spec.color}
+      data-detail={tier}
       data-state={state}
+      data-expression={expression}
       data-mood={mood}
     >
-      <svg viewBox={`${x} ${y} ${vb} ${vb}`} aria-hidden="true" focusable="false">
-        {geo.marking && (
-          <defs>
-            <clipPath id={clipId}>
-              <path d={geo.mantle} />
-            </clipPath>
-          </defs>
-        )}
-        <g
-          className="polvo-agent-avatar__pose"
-          transform={geo.tilt ? `rotate(${geo.tilt} ${geo.pivot[0]} ${geo.pivot[1]})` : undefined}
+      {still ? (
+        <svg
+          className="polvo-character"
+          viewBox="0 0 100 100"
+          aria-hidden="true"
+          focusable="false"
+          data-expression={expression}
+          data-tier={tier}
         >
-          <g className="polvo-agent-avatar__figure">
-            {geo.backArms.map((arm, i) => (
-              <Arm key={`b${i}`} arm={arm} index={i} back />
-            ))}
-            <path className="polvo-agent-avatar__body polvo-agent-avatar__mantle" d={geo.mantle} />
-            {geo.marking && (
-              <g className="polvo-agent-avatar__marking" clipPath={`url(#${clipId})`}>
-                {geo.marking.kind === "circle" ? (
-                  <circle
-                    className="polvo-agent-avatar__mark"
-                    cx={geo.marking.cx}
-                    cy={geo.marking.cy}
-                    r={geo.marking.r}
-                  />
-                ) : (
-                  <path className="polvo-agent-avatar__mark" d={geo.marking.d} />
-                )}
-              </g>
-            )}
-            {geo.frontArms.map((arm, i) => (
-              <Arm key={`f${i}`} arm={arm} index={i} />
-            ))}
-            <g className="polvo-agent-avatar__eyes">
-              {geo.eyes.map((eye, i) => (
-                <Eye key={i} eye={eye} />
-              ))}
-            </g>
-            <Part part={geo.mouth.part} className="polvo-agent-avatar__mouth" />
-          </g>
-        </g>
-      </svg>
+          <PolvoParts frame={still} />
+        </svg>
+      ) : (
+        <PolvoCharacter
+          spec={spec}
+          size={px}
+          detail={tier}
+          expression={expression}
+          label=""
+          focusable="false"
+        />
+      )}
     </span>
   );
 });
