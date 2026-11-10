@@ -117,7 +117,7 @@ steps:
     title: "The thread: one persistent conversation per agent, compaction and new-conversation dividers, slash menu, rich run transcript, approvals, diff and commit cards, routine threads (fable)"
     depends_on: [ux-nav, theme-fix]
     artifacts: [apps/web/src/routes/chat]
-    status: doing
+    status: done
 
   - id: ui-onboarding
     phase: implement
@@ -169,7 +169,7 @@ steps:
     title: "Plugins: list, plugin detail and its settings form (sonnet)"
     depends_on: [ux-nav, theme-fix]
     artifacts: [apps/web/src/routes/plugins]
-    status: doing
+    status: done
     notes: "One designer per screen, as Nicolas asked."
 
   - id: ui-market
