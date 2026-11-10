@@ -1,6 +1,9 @@
-/* Preview layout only. Colours come from the theme tokens (scoped per pane in main.tsx). */
+/* Preview layout only. Every colour is a theme token; each pane is an iframe whose root carries
+   data-theme, so tokens.css decides light and dark with its own selectors. */
 body {
   margin: 0;
+  background: var(--polvo-bg);
+  color: var(--polvo-text);
 }
 main {
   padding: 16px;
@@ -17,7 +20,7 @@ main {
   font-size: 20px;
 }
 .note {
-  margin: 0;
+  margin: 0 0 8px;
   color: var(--polvo-text-muted);
   font-size: 13px;
 }
@@ -28,11 +31,24 @@ main {
 .panes--both {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 560px), 1fr));
 }
+.pane-frame {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  border: 0;
+}
+
+/* ---- inside a pane ---- */
+/* the dark pane can swap its page for night blue or a near-black grey derived from night
+   (zero chroma), to check the palette holds on both */
+:root[data-backdrop="night"] body {
+  background: var(--polvo-night);
+}
+:root[data-backdrop="neutral"] body {
+  background: oklch(from var(--polvo-night) 0.18 0 h);
+}
 .pane {
-  background: var(--polvo-bg);
-  color: var(--polvo-text);
   padding: 16px;
-  border-radius: var(--polvo-radius-lg, 12px);
   min-width: 0;
 }
 .pane h2 {
@@ -40,8 +56,11 @@ main {
   font-size: 16px;
   text-transform: capitalize;
 }
+.wall-block {
+  margin-top: 20px;
+}
 .wall-block h3 {
-  margin: 16px 0 8px;
+  margin: 0 0 8px;
   font-size: 13px;
   font-weight: 500;
   color: var(--polvo-text-muted);
@@ -54,6 +73,106 @@ main {
   align-items: flex-end;
   gap: 12px;
 }
+
+.chat-lists {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+}
+.chat-time {
+  color: var(--polvo-text-subtle);
+  font-size: 12px;
+}
+
+.bubble-sizes {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+}
+.bubbles h4 {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--polvo-text-subtle);
+}
+.bubble-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.bubble {
+  background: var(--polvo-surface-2);
+  border-radius: var(--polvo-radius-lg, 12px);
+  padding: 6px 10px;
+  font-size: 14px;
+  line-height: 1.35;
+  min-width: 0;
+}
+.bubble-name {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--polvo-text-muted);
+}
+
+.strip-scroll {
+  max-width: 100%;
+}
+.strip {
+  border-collapse: collapse;
+}
+.strip th,
+.strip td {
+  padding: 6px 8px;
+  text-align: center;
+  vertical-align: middle;
+}
+.strip thead th {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--polvo-text-muted);
+  max-width: 88px;
+  vertical-align: bottom;
+}
+.strip tbody th {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--polvo-text-muted);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.backdrop-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: var(--polvo-radius-lg, 12px);
+}
+.backdrop-strip[data-strip="theme"] {
+  background: var(--polvo-bg);
+}
+.backdrop-strip[data-strip="night"] {
+  background: var(--polvo-night);
+}
+.backdrop-strip[data-strip="neutral"] {
+  background: oklch(from var(--polvo-night) 0.18 0 h);
+}
+.backdrop-strip[data-strip="paper"] {
+  background: var(--polvo-paper-2);
+}
+.backdrop-label {
+  width: 120px;
+  font-size: 12px;
+  color: var(--polvo-text-muted);
+}
+.backdrop-strip[data-strip="night"] .backdrop-label,
+.backdrop-strip[data-strip="neutral"] .backdrop-label {
+  color: var(--polvo-cream);
+}
+
 .list {
   list-style: none;
   margin: 0;
