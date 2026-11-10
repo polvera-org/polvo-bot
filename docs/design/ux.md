@@ -1,6 +1,8 @@
 # polvo: how the app is laid out and how every screen is built
 
-This is the one document every screen designer reads before drawing anything. It settles where
+This is the one document every screen designer reads before drawing anything. For the look
+(colour, type, icons, the character engine), read `packages/ui/DESIGN-A.md`: it wins where the two
+differ. It settles where
 things live, how you move between them at each width, and the grammar all screens share. It takes
 about fifteen minutes.
 
@@ -371,7 +373,7 @@ the bar), `titleAction` (makes the title a button), `footer` (pinned: a form's S
 ```tsx
 import { LinkRow } from "../../components/LinkRow";
 
-<LinkRow to="/settings/credentials" icon={<KeyRound />} label="Keys & logins"
+<LinkRow to="/settings/credentials" icon={<Icon icon={KeyIcon} />} label="Keys & logins"
          description="What your agents sign in with" value={3} />
 ```
 
@@ -379,7 +381,7 @@ import { LinkRow } from "../../components/LinkRow";
 
 ```tsx
 <QueryView query={skills} label="skills"
-           empty={{ icon: <Sparkles />, title: "No skills yet", description: "…", action: <Button>…</Button> }}>
+           empty={{ icon: <Icon icon={SparkleIcon} />, title: "No skills yet", description: "…", action: <Button>…</Button> }}>
   {(list) => <RowGroup>…</RowGroup>}
 </QueryView>
 ```
@@ -503,9 +505,11 @@ message bubble, a step in a run, a face to pick); it then needs its own `:focus-
 `Markdown` takes `topHeading` (default 1): pass 2 or 3 when the text sits under a screen's own
 headings, so the page keeps one `h1` and an agent's "# Title" does not shout over the bar.
 
-`AgentAvatar` is how an agent says how it is, at every size. `state` is `idle`, `working`,
-`waiting` (an arm up: it needs you) or `error`; `mood` applies while idle (`happy` after
-finishing, `sleepy` while paused, `surprised` when your message lands). The chat list, the
+`AgentAvatar` is how an agent says how it is, at every size. It is drawn by the Polvo character
+engine. `state` is `idle`, `thinking`, `working`, `needs-you`, `done`, `failed`, `sleeping` or
+`talking` (the old `waiting` and `error` still mean `needs-you` and `failed`); `mood` applies while
+idle. Say the state in words next to it too, with `StatusPill`. Never put it on a consent surface.
+Full rules: `packages/ui/DESIGN-A.md`. The chat list, the
 thread's header and the thread itself must agree: `rowStatus()` in `layout/Roster.tsx` and
 `faceOf()` in `routes/chat/ThreadScreen.tsx` are the two places that decide, and both are tested.
 Small sizes draw fewer details by themselves; do not pass a size-specific face.
@@ -531,7 +535,7 @@ placeholder screen when the parallel steps began (none is left, and the placehol
 
 | Route | Screen | Now | Must | Must not |
 | --- | --- | --- | --- | --- |
-| `/welcome` | First run | plain form | Get from nothing to talking with a first agent: owner, space name, a check that a program to think with is ready, a first agent. One question per step. | Ask for anything that can wait until Settings. Show a step the owner cannot act on. |
+| `/welcome` | First run | built | Get from nothing to talking with your main agent: owner, the main agent (name, look, personality), its team, space name, a check that a program to think with is ready. One question per step. See `routes/auth/DESIGN.md`. | Ask for anything that can wait until Settings. Show a step the owner cannot act on. |
 | `/sign-in` | Sign in | plain form | Two fields and a button. | Offer sign-up: there is one owner. |
 
 ### `ui-agent-profile` — `routes/agents/`
