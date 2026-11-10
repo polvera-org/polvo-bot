@@ -4,6 +4,9 @@
  * Every colour, face and size role comes from @polvo/ui tokens: no raw colour lives here, so
  * light and dark follow the kit. Unlayered on purpose, which puts these rules above the kit's
  * layers. Art sits straight on the paper: rules, paper tone and spacing, no cards or shadows.
+ * Shapes are rounded like the app (the kit's radius scale), and the one message the owner
+ * writes in fig. 1 wears the app's own-message bubble. In dark the page is near-black and blue
+ * arrives in layers, as in the app.
  */
 
 html {
@@ -138,6 +141,12 @@ html {
 .www-chat__turn {
   padding-block: var(--polvo-space-5);
 }
+/* what you wrote sits to the right, in the app's own-message bubble */
+.www-chat__turn--you {
+  display: grid;
+  justify-items: end;
+  text-align: start;
+}
 .www-chat__turn + .www-chat__turn {
   border-top: 1px solid var(--polvo-site-border);
 }
@@ -153,8 +162,13 @@ html {
 .www-chat__prompt {
   max-width: 30ch;
   margin-top: var(--polvo-space-2);
+  padding: var(--polvo-space-3) var(--polvo-space-4);
   font-size: var(--polvo-site-lede-size);
   line-height: 1.3;
+  color: var(--polvo-bubble-own-fg);
+  background: var(--polvo-bubble-own-bg);
+  border-radius: var(--polvo-radius-bubble) var(--polvo-radius-bubble)
+    var(--polvo-radius-bubble-tail) var(--polvo-radius-bubble);
 }
 .www-chat__work {
   display: grid;
@@ -179,6 +193,7 @@ html {
 .www-chat__diff {
   padding: var(--polvo-space-3) var(--polvo-space-4);
   background: var(--polvo-site-surface-alt);
+  border-radius: var(--polvo-radius-control);
 }
 .www-chat__file {
   margin-bottom: var(--polvo-space-1);
@@ -418,7 +433,7 @@ html {
   max-width: 26rem;
   padding: var(--polvo-space-4);
   border: var(--polvo-site-rule) solid var(--polvo-site-border);
-  border-radius: var(--polvo-site-radius);
+  border-radius: var(--polvo-site-radius-lg);
 }
 .www-access__inner {
   width: 68%;
@@ -463,7 +478,8 @@ html {
   line-height: 1;
   color: var(--polvo-site-primary);
   border: var(--polvo-site-rule) solid var(--polvo-site-border);
-  border-radius: var(--polvo-site-radius);
+  /* a step is a rounded square, a trigger a circle: the shape says which, not only the glyph */
+  border-radius: var(--polvo-radius-sm);
 }
 .www-flow__mark[data-kind="trigger"] {
   border-radius: var(--polvo-radius-full);
