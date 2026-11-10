@@ -1,0 +1,30 @@
+/* Disclosure toggle. Tokens only. */
+
+.disclosure {
+  display: grid;
+  justify-items: start;
+  min-width: 0;
+  max-width: 100%;
+}
+.disclosure__toggle.polvo-button {
+  max-width: 100%;
+  padding: 0 var(--polvo-space-2);
+  margin-left: calc(-1 * var(--polvo-space-2));
+  font-weight: var(--polvo-weight-regular);
+  color: var(--polvo-text-muted);
+}
+.disclosure__toggle.polvo-button:hover {
+  color: var(--polvo-text);
+}
+.disclosure__chevron {
+  flex: none;
+  transition: transform var(--polvo-duration-fast) var(--polvo-ease-standard);
+}
+.disclosure[data-open] .disclosure__chevron {
+  transform: rotate(90deg);
+}
+.disclosure__content {
+  width: 100%;
+  min-width: 0;
+  padding-top: var(--polvo-space-2);
+}

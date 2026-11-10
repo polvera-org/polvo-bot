@@ -1,0 +1,570 @@
+/* Chat. Tokens only (--polvo-*). Hover = overlay image, active/selected = background-color, so they compose.
+   The shell drops its padding on chat routes (.app--chat), so the thread scrolls edge to edge. */
+
+.chat {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.chat__state {
+  width: min(var(--polvo-reading-max), 100%);
+  margin: 0 auto;
+  padding: var(--polvo-space-6) var(--polvo-page-gutter);
+}
+
+.chat__header {
+  display: flex;
+  align-items: center;
+  gap: var(--polvo-space-2);
+  width: 100%;
+  max-width: calc(var(--polvo-reading-max) + 2 * var(--polvo-page-gutter));
+  margin: 0 auto;
+  padding: var(--polvo-space-3) var(--polvo-page-gutter);
+}
+.chat__header > .polvo-agent-avatar {
+  flex: none;
+}
+.chat__heading {
+  flex: 1;
+  min-width: 0;
+}
+.chat__title,
+.chat__agent {
+  margin: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.chat__title {
+  font-size: var(--polvo-text-md);
+  font-weight: var(--polvo-weight-semibold);
+  line-height: var(--polvo-leading-tight);
+}
+.chat__agent {
+  font-size: var(--polvo-text-xs);
+  color: var(--polvo-text-muted);
+}
+
+.chat__scroll {
+  flex: 1;
+  min-height: 0;
+  padding: var(--polvo-space-3) var(--polvo-page-gutter) var(--polvo-space-5);
+}
+.chat__thread {
+  display: grid;
+  gap: var(--polvo-space-5);
+  max-width: var(--polvo-reading-max);
+  margin: 0 auto;
+}
+.chat__composer {
+  width: 100%;
+  max-width: calc(var(--polvo-reading-max) + 2 * var(--polvo-page-gutter));
+  margin: 0 auto;
+  padding: 0 var(--polvo-page-gutter) var(--polvo-space-4);
+}
+
+/* ---- messages ---- */
+.msg {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  animation: chat-enter var(--polvo-duration-base) var(--polvo-ease-out);
+}
+.msg--user {
+  justify-self: end;
+  max-width: 85%;
+  padding: var(--polvo-space-2) var(--polvo-space-4);
+  background-color: var(--polvo-accent-subtle);
+  color: var(--polvo-text);
+  border-radius: var(--polvo-radius-xl) var(--polvo-radius-xl) 6px var(--polvo-radius-xl);
+  white-space: pre-wrap;
+}
+/* face in a gutter, the turn's content beside it */
+.msg--assistant {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr);
+  gap: var(--polvo-space-3);
+  align-items: start;
+}
+.msg__avatar {
+  display: flex;
+  min-height: 1px;
+}
+.msg__body {
+  display: grid;
+  gap: var(--polvo-space-2);
+  justify-items: start;
+  min-width: 0;
+}
+.msg__status {
+  margin: 0;
+  font-size: var(--polvo-text-sm);
+}
+@keyframes chat-enter {
+  from {
+    opacity: 0;
+    transform: translateY(var(--polvo-enter-distance));
+  }
+}
+
+/* ---- tool activity: one quiet line, details on demand ---- */
+.msg__body > .tool-line {
+  justify-self: stretch; /* details use the column width; the toggle stays content-sized */
+}
+.tool-line .disclosure__toggle.polvo-button {
+  font-size: var(--polvo-text-sm);
+}
+.tool-line__text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tool-line__icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+.tool-line--ok .tool-line__icon {
+  color: var(--polvo-success);
+}
+.tool-line--failed .tool-line__icon {
+  color: var(--polvo-danger);
+}
+.tool-line--failed .tool-line__text {
+  color: var(--polvo-text);
+}
+.tool-line__spin {
+  animation: chat-spin 1s linear infinite;
+}
+/* nothing behind "Details": the same line, not a toggle (matches the ghost sm button) */
+.tool-line--plain {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--polvo-space-2);
+  max-width: 100%;
+  min-height: var(--polvo-control-h-sm);
+  font-size: var(--polvo-text-sm);
+  color: var(--polvo-text-muted);
+}
+.tool-details {
+  display: grid;
+  gap: var(--polvo-space-3);
+  padding: var(--polvo-space-3);
+  font-size: var(--polvo-text-sm);
+  overflow-wrap: anywhere;
+  background-color: var(--polvo-surface-2);
+  border-radius: var(--polvo-radius-md);
+}
+.tool-details__section {
+  display: grid;
+  gap: var(--polvo-space-1);
+  min-width: 0;
+}
+.tool-details__heading {
+  margin: 0;
+  font-size: var(--polvo-text-xs);
+  color: var(--polvo-text-muted);
+}
+.tool-details__props .polvo-prop__label,
+.tool-details__props .polvo-prop__value {
+  min-height: 0;
+  padding: calc(var(--polvo-space-1) / 2) 0;
+}
+.tool-details__text,
+.tool-details__title,
+.tool-details__more {
+  margin: 0;
+}
+.tool-details__title {
+  font-weight: var(--polvo-weight-medium);
+}
+.tool-details__more {
+  color: var(--polvo-text-muted);
+}
+.tool-details__list {
+  display: grid;
+  gap: var(--polvo-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tool-details__item {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--polvo-space-2);
+  min-width: 0;
+}
+.tool-details__meta {
+  color: var(--polvo-text-muted);
+}
+/*
+ * Wraps instead of scrolling sideways: long tokens break, newlines and indentation stay. A very
+ * long command scrolls inside its box rather than stretching the chat.
+ */
+.tool-details__command {
+  max-height: 24rem;
+  margin: 0;
+  overflow-y: auto;
+  padding: var(--polvo-space-2);
+  font-family: var(--polvo-font-mono);
+  font-size: var(--polvo-text-sm);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--polvo-text);
+  background-color: var(--polvo-surface);
+  border: 1px solid var(--polvo-border);
+  border-radius: var(--polvo-radius-sm);
+}
+.tool-details__toggle {
+  justify-self: start;
+}
+@keyframes chat-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tool-line__spin {
+    animation: none;
+  }
+}
+
+/* ---- cards pushed by the run ---- */
+.chat-card {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--polvo-space-2);
+  max-width: 100%;
+  padding: var(--polvo-space-2) var(--polvo-space-3);
+  font-size: var(--polvo-text-sm);
+  color: var(--polvo-text);
+  background-color: var(--polvo-surface);
+  border: 1px solid var(--polvo-border);
+  border-radius: var(--polvo-radius-md);
+  text-decoration: none;
+}
+.chat-card > svg {
+  flex: none;
+  color: var(--polvo-text-muted);
+}
+a.chat-card:hover {
+  background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
+}
+a.chat-card:active {
+  background-image: linear-gradient(var(--polvo-active-overlay), var(--polvo-active-overlay));
+}
+a.chat-card:focus-visible {
+  outline: 2px solid var(--polvo-focus-ring);
+  outline-offset: 2px;
+}
+.chat-card__title {
+  font-weight: var(--polvo-weight-semibold);
+}
+.chat-card__meta {
+  color: var(--polvo-text-muted);
+  font-size: var(--polvo-text-xs);
+}
+.chat-card__desc {
+  margin: 0;
+  flex-basis: 100%;
+  color: var(--polvo-text-muted);
+}
+.chat-card__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--polvo-space-2);
+  flex-basis: 100%;
+}
+.chat-card--confirm {
+  display: grid;
+  gap: var(--polvo-space-2);
+  width: min(100%, 520px);
+  padding: var(--polvo-space-3) var(--polvo-space-4);
+  border-left: 3px solid var(--polvo-warning);
+  background-color: var(--polvo-warning-subtle);
+}
+.chat-card--confirm .chat-card__row > svg {
+  color: var(--polvo-warning);
+}
+
+.chat-card__props {
+  flex-basis: 100%;
+}
+.chat-card__blocked,
+.chat-card__outcome {
+  font-size: var(--polvo-text-sm);
+}
+.chat-card__blocked {
+  color: var(--polvo-text);
+}
+.chat-card__blocked > svg {
+  flex: none;
+  color: var(--polvo-warning);
+}
+.chat-card__outcome {
+  color: var(--polvo-text-muted);
+}
+.chat-card__outcome--approve > svg {
+  color: var(--polvo-success);
+}
+.chat-card__outcome--deny > svg,
+.chat-card__outcome--expired > svg {
+  color: var(--polvo-text-muted);
+}
+.chat-card__warn {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--polvo-space-2);
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--polvo-text);
+}
+.chat-card__warn > svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--polvo-warning);
+}
+.chat-card__checks--failed {
+  color: var(--polvo-text);
+}
+.chat-card--preview,
+.chat-card--handoff {
+  display: grid;
+  gap: var(--polvo-space-2);
+  width: min(100%, 520px);
+  padding: var(--polvo-space-3) var(--polvo-space-4);
+}
+.chat-card--preview .chat-card__row > svg:first-child,
+.chat-card--handoff .chat-card__row > svg:first-child {
+  color: var(--polvo-text-muted);
+}
+.chat-card__prompt {
+  color: var(--polvo-text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.chat-card .link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--polvo-space-1);
+}
+.tool-line__progress {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--polvo-text-muted);
+  font-size: var(--polvo-text-xs);
+}
+
+/* ---- composer ---- */
+.composer {
+  display: grid;
+  gap: var(--polvo-space-1);
+  padding: var(--polvo-space-2) var(--polvo-space-2) var(--polvo-space-2) var(--polvo-space-3);
+  background-color: var(--polvo-surface);
+  border: 1px solid var(--polvo-border);
+  border-radius: var(--polvo-radius-xl);
+  box-shadow: var(--polvo-shadow-composer);
+  transition: border-color var(--polvo-duration-fast) var(--polvo-ease-standard);
+}
+.composer:focus-within {
+  border-color: var(--polvo-border-strong);
+}
+.composer .composer__input,
+.composer .composer__input:hover,
+.composer .composer__input:focus,
+.composer .composer__input:focus-visible {
+  max-height: 240px;
+  padding: var(--polvo-space-2) var(--polvo-space-1) 0;
+  font-size: var(--polvo-text-md);
+  border-color: transparent;
+  background-color: transparent;
+  box-shadow: none;
+  outline: none;
+}
+.composer__bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--polvo-space-3);
+}
+.composer__start {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+.composer__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--polvo-space-1);
+}
+.composer .composer__send {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--polvo-radius-full);
+}
+.composer__warning {
+  margin: 0;
+  padding: var(--polvo-space-2) var(--polvo-space-1) 0;
+  font-size: var(--polvo-text-sm);
+  color: var(--polvo-danger);
+}
+.composer__warning .link {
+  font-weight: var(--polvo-weight-medium);
+  text-decoration: underline;
+}
+
+/* ---- assistant picker (AgentPicker.tsx): face + name, content-sized, chevron always shown ---- */
+.agent-picker {
+  min-width: 0;
+  max-width: 100%;
+}
+.agent-picker .polvo-select__trigger {
+  width: auto;
+  max-width: 100%;
+  height: var(--polvo-control-h-sm);
+  padding: 0 var(--polvo-space-2) 0 var(--polvo-space-1);
+  font-weight: var(--polvo-weight-medium);
+  color: var(--polvo-text-muted);
+  border-radius: var(--polvo-radius-full);
+}
+.agent-picker .polvo-select__trigger:is(:hover, :focus-visible, [aria-expanded="true"]) {
+  color: var(--polvo-text);
+}
+.agent-picker .polvo-select__trigger .polvo-select__chevron {
+  opacity: 1;
+}
+.agent-picker--static {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--polvo-space-2);
+  min-width: 0;
+  padding: 0 var(--polvo-space-1);
+  font-size: var(--polvo-text-sm);
+  font-weight: var(--polvo-weight-medium);
+  color: var(--polvo-text-muted);
+}
+.agent-picker__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---- voice (Mic.tsx) ---- */
+.mic {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--polvo-space-2);
+}
+.mic__button {
+  touch-action: none; /* hold must not scroll / long-press-select */
+  padding: 0 var(--polvo-space-3);
+}
+.mic__time {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--polvo-space-2);
+  font-size: var(--polvo-text-sm);
+  font-variant-numeric: tabular-nums;
+  color: var(--polvo-danger);
+}
+.mic__pulse {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background-color: var(--polvo-danger);
+  animation: mic-pulse 1.1s ease-in-out infinite;
+}
+@keyframes mic-pulse {
+  50% {
+    opacity: 0.25;
+    transform: scale(0.8);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mic__pulse {
+    animation: none;
+  }
+}
+/* "on" = background-color (hover is an overlay image, so the two compose). */
+.composer .mic__speak {
+  padding: 0 var(--polvo-space-3);
+  color: var(--polvo-text-muted);
+}
+.composer .mic__speak--on {
+  background-color: var(--polvo-accent-subtle);
+  color: var(--polvo-accent);
+}
+
+/* ---- home ---- */
+.chat-home {
+  display: grid;
+  align-content: start;
+  justify-items: center;
+  gap: var(--polvo-space-5);
+  height: 100%;
+  overflow-y: auto;
+  padding: max(var(--polvo-space-7), 24vh) var(--polvo-page-gutter) var(--polvo-space-6);
+}
+.chat-home__head {
+  display: grid;
+  gap: var(--polvo-space-2);
+  text-align: center;
+}
+.chat-home__title {
+  margin: 0;
+  font-size: var(--polvo-text-2xl);
+  font-weight: var(--polvo-weight-bold);
+  line-height: var(--polvo-leading-tight);
+  letter-spacing: var(--polvo-tracking-tight);
+}
+.chat-home__subtitle {
+  margin: 0;
+  font-size: var(--polvo-text-md);
+  color: var(--polvo-text-muted);
+}
+.chat-home__composer {
+  width: min(var(--polvo-reading-max), 100%);
+}
+.chat-home__starters {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--polvo-space-2);
+  width: min(var(--polvo-reading-max), 100%);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* "Today": a quiet list under the starters; hidden by the component when empty. */
+.today {
+  width: min(var(--polvo-reading-max), 100%);
+  margin-top: var(--polvo-space-3);
+}
+
+@media (max-width: 767px) {
+  .chat__header {
+    display: none; /* the top bar shows the chat title on phones */
+  }
+  .chat__composer {
+    padding: 0 var(--polvo-space-3) calc(var(--polvo-space-3) + env(safe-area-inset-bottom));
+  }
+  .chat-home {
+    padding-top: max(var(--polvo-space-6), 12vh);
+  }
+  .chat-home__title {
+    font-size: var(--polvo-text-xl);
+  }
+  .chat-home__starters {
+    justify-content: flex-start;
+  }
+}
