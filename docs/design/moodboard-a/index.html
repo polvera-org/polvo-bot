@@ -1,0 +1,1295 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Polvo · moodboard A</title>
+<meta name="description" content="Moodboard A for Polvo: logo, palette, one character engine for the mascot and every agent, and UI samples in light and dark.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Figtree:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+/* ------------------------------------------------------------------ */
+/* Tokens. Scoped by [data-theme] so any block can force a theme.      */
+/* ------------------------------------------------------------------ */
+[data-theme="light"] {
+  --bg: #f1faee; --surface: #fbfef9; --sunken: #e4efe0; --line: #cfdacb; --line-strong: #7f8a7c;
+  --text: #252422; --text-2: #4f524c; --text-3: #676b64;
+  --sky: #48cae4; --sky-hover: #2fbcd9; --sky-active: #1eaac8; --sky-tint: #d6f1f3; --sky-text: #0a6f84; --on-sky: #252422;
+  --lime: #d9ed92; --lime-hover: #cde37a; --lime-tint: #e9f5c4; --lime-line: #a9c24a; --lime-text: #50611a; --on-lime: #252422;
+  --danger: #b93a15; --danger-fill: #eb5e28; --danger-tint: #fbe3d8; --on-danger: #252422;
+  --solid: #252422; --solid-hover: #3b3a37; --solid-active: #111110; --on-solid: #f1faee;
+  --pv-fg: #252422; --pv-bg: #f1faee;
+  color-scheme: light;
+}
+[data-theme="dark"] {
+  --bg: #252422; --surface: #302f2c; --sunken: #1b1a19; --line: #44423e; --line-strong: #7a7872;
+  --text: #f1faee; --text-2: #c0c9bd; --text-3: #969e93;
+  --sky: #48cae4; --sky-hover: #6fd6ea; --sky-active: #8adfef; --sky-tint: #2b4a50; --sky-text: #48cae4; --on-sky: #252422;
+  --lime: #d9ed92; --lime-hover: #e3f2ab; --lime-tint: #3d4230; --lime-line: #7f8c50; --lime-text: #d9ed92; --on-lime: #252422;
+  --danger: #ff9a76; --danger-fill: #eb5e28; --danger-tint: #4a2c22; --on-danger: #252422;
+  --solid: #f1faee; --solid-hover: #ffffff; --solid-active: #dbe6d8; --on-solid: #252422;
+  --pv-fg: #f1faee; --pv-bg: #252422;
+  color-scheme: dark;
+}
+:root {
+  --sans: "Figtree", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: "DM Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --r-s: 10px; --r-m: 16px; --r-l: 24px;
+}
+
+/* ------------------------------------------------------------------ */
+/* Base                                                                */
+/* ------------------------------------------------------------------ */
+*, *::before, *::after { box-sizing: border-box; }
+html { scroll-behavior: smooth; scrollbar-color: var(--line-strong) transparent; -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font-family: var(--sans); font-size: 16px; line-height: 1.55;
+  -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility;
+  transition: background-color .25s ease, color .25s ease;
+}
+[data-theme] { color: var(--text); }
+h1, h2, h3, h4, p, ul, ol, dl, dd, figure { margin: 0; }
+ul, ol { padding: 0; list-style: none; }
+h1, h2, h3, h4 { text-wrap: balance; }
+p, li, dd { text-wrap: pretty; }
+a { color: inherit; }
+button, input { font: inherit; color: inherit; }
+svg { display: block; }
+.pv { overflow: visible; }
+:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; border-radius: 6px; }
+::selection { background: var(--lime); color: #252422; }
+
+.wrap { width: min(1120px, 100% - 40px); margin-inline: auto; }
+section { scroll-margin-top: 76px; }
+.block { padding-block: clamp(56px, 9vw, 112px); border-top: 1px solid var(--line); }
+.eyebrow { font-family: var(--mono); font-size: 12.5px; letter-spacing: .04em; text-transform: uppercase; color: var(--text-3); }
+.block-head { display: grid; gap: 10px; max-width: 720px; margin-bottom: clamp(28px, 4vw, 48px); }
+h2 { font-size: clamp(28px, 4.2vw, 42px); line-height: 1.1; letter-spacing: -0.025em; font-weight: 800; }
+h3 { font-size: 19px; line-height: 1.25; letter-spacing: -0.01em; font-weight: 700; }
+h4 { font-size: 15px; font-weight: 700; }
+.lede { font-size: clamp(17px, 1.6vw, 19px); color: var(--text-2); max-width: 62ch; }
+.small { font-size: 14px; color: var(--text-2); }
+.mono { font-family: var(--mono); font-size: 13px; }
+.muted { color: var(--text-3); }
+.ref {
+  display: inline-block; font-family: var(--mono); font-size: 11px; line-height: 1; white-space: nowrap;
+  padding: 3px 6px; border: 1px solid var(--line-strong); border-radius: 6px; color: var(--text-2); vertical-align: 1px;
+}
+blockquote.said {
+  margin: 0; padding: 2px 0 2px 14px; border-left: 3px solid var(--line-strong); color: var(--text); font-style: normal;
+}
+blockquote.said::before { content: "Owner: "; font-family: var(--mono); font-size: 12px; color: var(--text-3); }
+
+/* Buttons. Sky is conversation. Solid ink is consent. Ghost is everything else. */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  min-height: 44px; padding: 10px 18px; border-radius: 999px; border: 1.5px solid transparent;
+  font-weight: 700; font-size: 15px; line-height: 1.1; text-decoration: none; cursor: pointer;
+  transition: background-color .15s ease, border-color .15s ease, transform .06s ease;
+}
+.btn:active { transform: translateY(1px); }
+.btn-sky { background: var(--sky); color: var(--on-sky); }
+.btn-sky:hover { background: var(--sky-hover); }
+.btn-sky:active { background: var(--sky-active); }
+.btn-solid { background: var(--solid); color: var(--on-solid); }
+.btn-solid:hover { background: var(--solid-hover); }
+.btn-solid:active { background: var(--solid-active); }
+.btn-ghost { background: transparent; color: var(--text); border-color: var(--line-strong); }
+.btn-ghost:hover { background: var(--sunken); }
+.btn-ghost:active { background: var(--line); }
+.btn-s { min-height: 36px; padding: 6px 14px; font-size: 14px; }
+
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 6px 13px; border-radius: 999px;
+  border: 1.5px solid var(--line-strong); background: transparent; color: var(--text); font-size: 14px; font-weight: 600;
+  cursor: pointer; transition: background-color .15s ease, border-color .15s ease, color .15s ease;
+}
+.chip:hover:not([aria-pressed="true"]) { background: var(--sunken); }
+.chip[aria-pressed="true"] { background: var(--solid); border-color: var(--solid); color: var(--on-solid); }
+.chip[aria-pressed="true"]:hover { background: var(--solid-hover); border-color: var(--solid-hover); }
+.chip .dot { width: 12px; height: 12px; border-radius: 50%; flex: none; }
+.swatch-btn {
+  width: 36px; height: 36px; border-radius: 50%; border: 0; padding: 0; cursor: pointer; background: var(--c);
+  box-shadow: 0 0 0 2px var(--bg), 0 0 0 3.5px transparent; transition: box-shadow .15s ease;
+}
+.swatch-btn:hover:not([aria-pressed="true"]) { box-shadow: 0 0 0 2px var(--bg), 0 0 0 3.5px var(--line-strong); }
+.swatch-btn[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--text); }
+
+.seg { display: inline-flex; padding: 3px; border-radius: 999px; background: var(--sunken); border: 1px solid var(--line); }
+.seg button {
+  min-height: 34px; padding: 4px 14px; border-radius: 999px; border: 0; background: transparent; color: var(--text-2);
+  font-size: 14px; font-weight: 600; cursor: pointer; transition: background-color .15s ease, color .15s ease;
+}
+.seg button:hover:not([aria-pressed="true"]) { color: var(--text); }
+.seg button[aria-pressed="true"] { background: var(--surface); color: var(--text); box-shadow: 0 0 0 1px var(--line-strong); }
+
+.field {
+  width: 100%; min-height: 44px; padding: 10px 14px; border-radius: 12px; border: 1.5px solid var(--line-strong);
+  background: var(--surface); color: var(--text);
+}
+.field::placeholder { color: var(--text-3); }
+.field:hover { border-color: var(--text-2); }
+.field:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; border-radius: 12px; }
+
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-l); padding: clamp(18px, 2.6vw, 28px); }
+/* Column grids never squeeze a column below a readable width: tracks have a floor and wrap. */
+.grid-2 { display: grid; gap: clamp(16px, 2.4vw, 28px); grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr)); }
+.grid-3 { display: grid; gap: clamp(16px, 2.4vw, 28px); grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 979px) { .grid-3 { grid-template-columns: 1fr; } }
+.grid-2 > *, .grid-3 > * { min-width: 0; }
+.stack { display: grid; gap: 14px; align-content: start; }
+.row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+
+/* ------------------------------------------------------------------ */
+/* Top bar                                                             */
+/* ------------------------------------------------------------------ */
+.top {
+  position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 16px;
+  padding: 10px max(20px, calc((100% - 1120px) / 2)); background: var(--bg); border-bottom: 1px solid var(--line);
+  transition: background-color .25s ease;
+}
+.brand { display: inline-flex; align-items: center; gap: 8px; text-decoration: none; color: var(--text); min-height: 40px; }
+.top-nav { display: flex; gap: 2px; margin-left: auto; }
+.top-nav a { padding: 8px 10px; border-radius: 999px; font-size: 14px; font-weight: 600; color: var(--text-2); text-decoration: none; }
+.top-nav a:hover { color: var(--text); background: var(--sunken); }
+@media (max-width: 820px) { .top-nav { display: none; } .top .seg { margin-left: auto; } }
+
+/* ------------------------------------------------------------------ */
+/* 1 Hero                                                              */
+/* ------------------------------------------------------------------ */
+.hero { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: clamp(16px, 5vw, 64px); align-items: center; padding-block: clamp(40px, 8vw, 104px); }
+.hero-polvo { display: block; width: 100%; max-width: 380px; margin-inline: auto; padding: 0; border: 0; background: none; cursor: pointer; border-radius: 32px; }
+.hero-polvo svg { width: 100%; height: auto; }
+.hero-copy { display: grid; gap: 18px; justify-items: start; }
+.hero h1 { font-size: clamp(46px, 9.2vw, 96px); line-height: .98; letter-spacing: -0.04em; font-weight: 800; }
+.hero h1 .w { display: inline-block; transition: opacity .18s ease, transform .22s cubic-bezier(.2, .9, .3, 1.3); }
+.js-say .w { opacity: .14; transform: translateY(6px); }
+.js-say .w.on { opacity: 1; transform: none; }
+.pitch { font-size: clamp(19px, 2.2vw, 24px); line-height: 1.35; color: var(--text); max-width: 26ch; font-weight: 500; }
+.promises { display: flex; flex-wrap: wrap; gap: 8px; }
+.promises li { padding: 5px 12px; border-radius: 999px; border: 1.5px solid var(--line-strong); color: var(--text); font-size: 14px; font-weight: 600; }
+@media (max-width: 720px) {
+  .hero { grid-template-columns: 1fr; text-align: left; }
+  .hero-polvo { max-width: 230px; margin-inline: 0; }
+}
+
+/* ------------------------------------------------------------------ */
+/* 2 Logo                                                              */
+/* ------------------------------------------------------------------ */
+.variant { display: grid; gap: 14px; align-content: start; }
+.variant-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.badge { display: inline-block; padding: 3px 9px; border-radius: 999px; background: var(--solid); color: var(--on-solid); font-size: 12px; font-weight: 700; }
+.strip { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 16px; padding: 18px; border-radius: var(--r-m); border: 1px solid var(--line); }
+.strip.on-paper { background: #f1faee; color: #252422; }
+.strip.on-ink { background: #252422; color: #f1faee; }
+.strip figure { display: grid; gap: 6px; justify-items: center; }
+.strip figcaption { font-family: var(--mono); font-size: 11px; opacity: .7; }
+.strip.center { align-items: center; gap: 22px 32px; }
+.lockup { display: inline-flex; align-items: center; gap: 12px; }
+.lockup.bare { gap: 6px; }
+
+/* ------------------------------------------------------------------ */
+/* 3 Palette                                                           */
+/* ------------------------------------------------------------------ */
+.colors { display: grid; gap: 14px; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 1010px) { .colors { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 500px) { .colors { grid-template-columns: 1fr; } }
+.color { border-radius: var(--r-l); padding: 18px; min-height: 210px; display: grid; align-content: space-between; gap: 18px; border: 1px solid var(--line); }
+.color h3 { font-size: 22px; }
+.color .hex { font-family: var(--mono); font-size: 13px; }
+.color p { font-size: 14px; line-height: 1.4; }
+.scale { display: flex; border-radius: 12px; overflow: hidden; border: 1px solid var(--line); }
+.scale span { flex: 1; min-width: 0; height: 52px; display: grid; place-items: end center; padding-bottom: 5px; font-family: var(--mono); font-size: 9.5px; }
+@media (max-width: 560px) { .scale span { font-size: 0; height: 40px; } }
+.tokens { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.token { display: flex; align-items: center; gap: 8px; font-family: var(--mono); font-size: 11.5px; min-width: 0; }
+.token i { width: 22px; height: 22px; border-radius: 6px; border: 1px solid var(--line-strong); flex: none; }
+.token span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.contrast { display: grid; gap: 0; }
+.c-row { display: grid; grid-template-columns: minmax(0, 1fr) 96px 96px; gap: 8px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 13.5px; }
+.c-row.head { font-family: var(--mono); font-size: 11.5px; color: var(--text-3); text-transform: uppercase; letter-spacing: .04em; }
+.c-row .name { min-width: 0; }
+.c-row .name small { display: block; color: var(--text-3); font-size: 12px; }
+.c-cell { display: flex; align-items: center; gap: 6px; font-family: var(--mono); font-size: 12px; }
+.c-chip { width: 26px; height: 22px; border-radius: 6px; display: grid; place-items: center; font-family: var(--sans); font-weight: 700; font-size: 11px; border: 1px solid var(--line); flex: none; }
+.verdict { font-family: var(--mono); font-size: 10.5px; padding: 2px 5px; border-radius: 5px; border: 1px solid currentColor; }
+.verdict.pass { color: var(--text-2); }
+.verdict.warn { color: var(--lime-text); }
+.verdict.fail { color: var(--danger); font-weight: 500; }
+@media (max-width: 480px) { .c-row { grid-template-columns: minmax(0, 1fr) 76px 76px; } .c-chip { display: none; } }
+.crayons { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 10px; }
+.crayon { border-radius: 14px; padding: 10px; color: #252422; font-size: 13px; font-weight: 600; display: grid; gap: 14px; }
+.crayon small { font-family: var(--mono); font-weight: 400; font-size: 11px; }
+.specimen { display: grid; gap: 18px; }
+.specimen .big { font-size: clamp(34px, 6vw, 60px); font-weight: 800; letter-spacing: -0.035em; line-height: 1; }
+.specimen .receipt { font-family: var(--mono); font-size: 13.5px; line-height: 1.7; color: var(--text-2); border-top: 1px dashed var(--line-strong); padding-top: 12px; }
+.type-rows { display: grid; gap: 10px; }
+.type-rows > div { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 12px; align-items: baseline; }
+.type-rows .k { font-family: var(--mono); font-size: 11.5px; color: var(--text-3); }
+
+/* ------------------------------------------------------------------ */
+/* 4 Engine                                                            */
+/* ------------------------------------------------------------------ */
+.engine { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: clamp(16px, 3vw, 36px); align-items: start; }
+@media (max-width: 900px) { .engine { grid-template-columns: 1fr; } }
+.stage { display: grid; gap: 16px; }
+/* Nothing here is boxed unless the box carries meaning: the character is printed on the page. */
+.stage-main { display: grid; place-items: center; min-height: 300px; padding: 16px; }
+.stage-main > div { width: min(260px, 100%); }
+.stage-main svg { width: 100%; height: auto; }
+.stage-cap { display: grid; gap: 2px; text-align: center; }
+.sizes { display: flex; align-items: flex-end; justify-content: center; gap: clamp(12px, 4vw, 26px); padding: 16px 12px 12px; border-radius: var(--r-m); }
+/* the second strip is the other theme, so its fill is the point */
+.sizes[data-theme] { background: var(--bg); }
+.sizes figure { display: grid; gap: 6px; justify-items: center; }
+.sizes figcaption { font-family: var(--mono); font-size: 11px; color: var(--text-3); }
+.controls { display: grid; gap: 20px; }
+.control { display: grid; gap: 8px; }
+.control > label, .control > .label { font-family: var(--mono); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--text-3); }
+.say { display: flex; gap: 8px; }
+.say .field { flex: 1; min-width: 0; }
+.sheet { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+.sheet { gap: 22px 12px; }
+.sheet figure { display: grid; gap: 6px; justify-items: center; align-content: start; text-align: center; padding: 0 6px; }
+.sheet figcaption b { display: block; font-size: 14px; }
+.sheet figcaption span { display: block; font-size: 12.5px; color: var(--text-2); line-height: 1.35; }
+.rules { display: grid; gap: 10px; counter-reset: r; }
+.rules li { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 8px; font-size: 15px; }
+.rules li::before { counter-increment: r; content: counter(r); font-family: var(--mono); font-size: 12px; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; background: var(--sunken); color: var(--text-2); margin-top: 1px; }
+.tiers { display: grid; gap: 6px; font-size: 14px; }
+.tiers div { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 10px; }
+.tiers dt, .tiers .k { font-family: var(--mono); font-size: 12px; color: var(--text-3); padding-top: 2px; }
+
+/* ------------------------------------------------------------------ */
+/* 5 Team                                                              */
+/* ------------------------------------------------------------------ */
+/* Cards stack: avatar on top, text below at the full card width. A card is never narrower than
+   280px (or the screen), so the text measure stays between about 26 and 44 characters:
+   1 column at 360, 2 at 768, 3 from about 930 up. Class names are prefixed (tcard-) so nothing
+   else on the page can restyle them. */
+.team { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 14px; }
+.tcard { display: flex; flex-direction: column; align-items: flex-start; gap: 14px; min-width: 0; padding: 20px; border-radius: var(--r-l); border: 1px solid var(--line); background: var(--surface); }
+.tcard-av { width: 92px; flex: none; }
+.tcard-av svg { display: block; width: 100%; height: auto; }
+.tcard-body { display: block; width: 100%; min-width: 0; }
+.tcard-name { display: block; font-size: 21px; font-weight: 800; letter-spacing: -0.015em; line-height: 1.15; }
+.tcard-title { display: block; margin-top: 2px; font-size: 13.5px; font-weight: 600; color: var(--text-2); }
+.tcard-job { display: block; margin-top: 10px; font-size: 15px; line-height: 1.45; color: var(--text); max-width: 46ch; }
+.tcard-now { display: block; margin-top: 12px; font-size: 13.5px; font-weight: 600; color: var(--text); }
+.tcard-now span { font-family: var(--mono); font-size: 11.5px; font-weight: 400; text-transform: uppercase; letter-spacing: .04em; color: var(--text-3); margin-right: 6px; }
+.tcard-foot { display: block; margin-top: 14px; }
+.tcard-meta { display: block; margin-top: 8px; font-family: var(--mono); font-size: 11.5px; color: var(--text-3); }
+.tag { display: inline-block; white-space: nowrap; font-size: 12px; font-weight: 700; line-height: 1.3; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line-strong); color: var(--text-2); }
+.tag.day1 { background: var(--solid); border-color: var(--solid); color: var(--on-solid); }
+/* Polvo's card spans the row. Avatar beside the text when there is room, above it when not. */
+.tcard-lead { grid-column: 1 / -1; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 16px 28px; background: var(--bg); border-color: var(--line-strong); }
+.tcard-lead .tcard-av { width: 132px; }
+.tcard-lead .tcard-body { flex: 1 1 24ch; width: auto; min-width: min(24ch, 100%); max-width: 62ch; }
+.tcard-lead .tcard-name { font-size: 26px; }
+.tcard-lead .tcard-job { font-size: 16.5px; }
+
+/* ------------------------------------------------------------------ */
+/* 6 UI samples                                                        */
+/* ------------------------------------------------------------------ */
+.sample { display: grid; gap: 18px; padding-block: clamp(24px, 4vw, 40px); border-top: 1px solid var(--line); }
+.sample:first-of-type { border-top: 0; padding-top: 0; }
+.sample-head { display: grid; gap: 6px; max-width: 760px; }
+.pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(12px, 2.4vw, 28px); align-items: start; }
+@media (max-width: 760px) { .pair { grid-template-columns: 1fr; } }
+.mock { background: var(--bg); color: var(--text); border: 1px solid var(--line-strong); border-radius: 22px; overflow: hidden; font-size: 14.5px; line-height: 1.45; width: 100%; max-width: 400px; margin-inline: auto; }
+.mock-tag { font-family: var(--mono); font-size: 11px; color: var(--text-3); text-align: center; margin-top: 6px; }
+.m-head { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-bottom: 1px solid var(--line); min-height: 58px; }
+.m-head .id { min-width: 0; flex: 1; }
+.m-title { font-weight: 800; font-size: 15.5px; line-height: 1.2; }
+.m-sub { font-size: 12.5px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.m-sub.working { color: var(--sky-text); font-weight: 600; }
+.av { display: inline-block; flex: none; line-height: 0; }
+.dots { display: inline-flex; gap: 3px; margin-right: 4px; vertical-align: 2px; }
+.dots i { width: 4px; height: 4px; border-radius: 50%; background: currentColor; animation: dot 1.1s infinite ease-in-out; }
+.dots i:nth-child(2) { animation-delay: .15s; } .dots i:nth-child(3) { animation-delay: .3s; }
+@keyframes dot { 0%, 60%, 100% { opacity: .3; } 30% { opacity: 1; } }
+
+.meter { flex: none; display: inline-flex; align-items: center; gap: 7px; padding: 6px 10px; border-radius: 999px; background: var(--surface); border: 1px solid var(--line-strong); font-family: var(--mono); font-size: 12px; white-space: nowrap; color: var(--text); }
+.meter i { display: block; width: 30px; height: 6px; border-radius: 3px; background: var(--line); position: relative; overflow: hidden; }
+.meter i::after { content: ""; position: absolute; inset: 0 auto 0 0; width: var(--left, 64%); background: var(--text); border-radius: 3px; }
+.meter.low { background: var(--lime); border-color: var(--lime); color: var(--on-lime); }
+.meter.low i { background: var(--lime-line); } .meter.low i::after { background: var(--on-lime); }
+.meter.out { background: var(--danger-fill); border-color: var(--danger-fill); color: var(--on-danger); }
+.meter.out i { background: var(--on-danger); } .meter.out i::after { width: 0; }
+
+.m-body { padding: 14px 12px; display: grid; gap: 14px; }
+.msg-you { justify-self: end; max-width: 86%; padding: 9px 13px; border-radius: 16px 16px 4px 16px; background: var(--sunken); }
+.msg { display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 9px; align-items: start; }
+.msg .txt { padding-top: 5px; }
+.handoff { margin-left: 15px; padding-left: 16px; border-left: 2px solid var(--line); display: grid; gap: 10px; }
+.handoff-title { font-family: var(--mono); font-size: 11.5px; text-transform: uppercase; letter-spacing: .04em; color: var(--text-3); }
+.task { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 9px; align-items: center; }
+.task b { font-weight: 700; }
+.task .line2 { font-size: 12.5px; color: var(--text-2); display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: center; }
+.cost { font-family: var(--mono); font-size: 12px; color: var(--text-2); }
+.status { display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; font-weight: 600; white-space: nowrap; }
+.status svg { flex: none; }
+.status.checked { color: var(--text); }
+.status.unchecked { color: var(--text-2); }
+.status.working { color: var(--sky-text); }
+.status.failed { color: var(--danger); }
+.status.needs { color: var(--on-lime); background: var(--lime); padding: 2px 8px 2px 6px; border-radius: 999px; }
+.link { color: var(--sky-text); font-weight: 600; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.link:hover { color: var(--text); }
+.composer { display: flex; gap: 8px; padding: 10px 12px 12px; border-top: 1px solid var(--line); }
+.composer .field { border-radius: 999px; min-height: 42px; padding: 8px 14px; }
+.send { width: 42px; height: 42px; border-radius: 50%; border: 0; background: var(--sky); color: var(--on-sky); display: grid; place-items: center; cursor: pointer; flex: none; }
+.send:hover { background: var(--sky-hover); } .send:active { background: var(--sky-active); }
+
+/* Approval: plain on purpose. No character, no brand colour on the action. */
+.approve { margin: 12px; padding: 16px; border-radius: 16px; background: var(--surface); border: 1.5px solid var(--text); display: grid; gap: 14px; }
+.approve-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; justify-content: space-between; }
+.asked { font-size: 12.5px; color: var(--text-2); display: inline-flex; align-items: center; gap: 6px; }
+.asked i { width: 10px; height: 10px; border-radius: 50%; }
+.approve h4 { font-size: 19px; line-height: 1.2; letter-spacing: -0.01em; font-weight: 800; }
+.facts { display: grid; gap: 0; }
+.facts div { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 10px; padding: 7px 0; border-top: 1px solid var(--line); }
+.facts dt { font-family: var(--mono); font-size: 11.5px; text-transform: uppercase; letter-spacing: .03em; color: var(--text-3); padding-top: 3px; }
+.facts dd { font-size: 14px; }
+.facts .cant { color: var(--danger); font-weight: 600; }
+.check { position: relative; display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 9px; align-items: start; font-size: 13.5px; color: var(--text-2); cursor: pointer; }
+.check input { position: absolute; opacity: 0; width: 22px; height: 22px; margin: 0; cursor: pointer; }
+.check .box { width: 22px; height: 22px; border-radius: 6px; border: 1.5px solid var(--line-strong); background: var(--bg); display: grid; place-items: center; color: transparent; }
+.check:hover .box { border-color: var(--text); }
+.check input:checked + .box { background: var(--solid); border-color: var(--solid); color: var(--on-solid); }
+.check input:focus-visible + .box { outline: 2px solid var(--text); outline-offset: 2px; }
+.approve .row .btn { flex: 1 1 auto; }
+
+/* Budget */
+.budget { padding: 16px 14px; display: grid; gap: 14px; }
+.budget-top { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.budget-top b { font-size: 26px; font-weight: 800; letter-spacing: -0.02em; line-height: 1; }
+.bar { display: flex; gap: 2px; height: 14px; border-radius: 7px; overflow: hidden; background: var(--line); }
+.bar i { display: block; height: 100%; }
+.spend { display: grid; gap: 0; }
+.spend > div { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; gap: 9px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); }
+.spend .key { width: 12px; height: 12px; border-radius: 4px; }
+.spend .amt { font-family: var(--mono); font-size: 13px; }
+.spend small { display: block; font-size: 12px; color: var(--text-2); }
+/* a suggestion, printed under its row: no box, no tint */
+.nudge { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; font-size: 13px; color: var(--text-2); }
+.foot { font-size: 12.5px; color: var(--text-2); padding: 10px 14px 14px; border-top: 1px solid var(--line); }
+.meters { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 14px; border-top: 1px solid var(--line); align-items: center; }
+
+/* Inbox */
+.inbox { display: grid; }
+.group { font-family: var(--mono); font-size: 11.5px; text-transform: uppercase; letter-spacing: .04em; color: var(--text-3); padding: 12px 14px 4px; display: flex; justify-content: space-between; }
+.need { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 9px 14px; border: 0; background: transparent; text-align: left; width: 100%; cursor: pointer; color: var(--text); }
+.need:hover { background: var(--sunken); }
+.need.on { background: var(--sky-tint); }
+.need.on:hover { background: var(--sky-tint); box-shadow: inset 3px 0 0 var(--sky-text); }
+.need.on .when { color: var(--text-2); }
+.need b { display: block; font-weight: 700; font-size: 14.5px; }
+.need span.l { display: block; font-size: 13px; color: var(--text-2); }
+.need .when { font-family: var(--mono); font-size: 11.5px; color: var(--text-3); white-space: nowrap; }
+.count { display: inline-grid; place-items: center; min-width: 24px; height: 24px; padding: 0 7px; border-radius: 12px; background: var(--lime); color: var(--on-lime); font-family: var(--mono); font-size: 12.5px; font-weight: 500; }
+
+/* Receipts */
+.rc { display: grid; }
+.rc-row { display: grid; grid-template-columns: 42px minmax(0, 1fr); gap: 8px; padding: 10px 14px; border-top: 1px solid var(--line); }
+.rc-row:first-child { border-top: 0; }
+.rc-time { font-family: var(--mono); font-size: 11.5px; color: var(--text-3); padding-top: 2px; }
+.rc-what { font-size: 14px; }
+.rc-meta { display: flex; flex-wrap: wrap; gap: 2px 12px; align-items: center; margin-top: 3px; }
+/* an opened receipt is printed under its row, tied to it by one rule on the left: no box */
+.rc-open { margin: 0 14px 14px 64px; padding: 0 0 0 12px; border-left: 2px solid var(--line); font-family: var(--mono); font-size: 12px; line-height: 1.7; color: var(--text-2); }
+.rc-open b { color: var(--text); font-weight: 500; }
+@media (max-width: 420px) { .rc-open { margin-left: 14px; } }
+
+/* Onboarding */
+.onb { padding: 22px 16px 16px; display: grid; gap: 14px; justify-items: start; }
+.onb h4 { font-size: 30px; line-height: 1.02; letter-spacing: -0.03em; font-weight: 800; }
+.onb p { font-size: 15.5px; color: var(--text-2); }
+.onb label { font-size: 13px; font-weight: 600; display: grid; gap: 6px; width: 100%; }
+/* The deal is printed on the screen itself: no box, no second background. Space and one hairline
+   separate it from the hello above. Cards are kept for things that are a separate object you act
+   on, like an approval. */
+.deal { margin: 6px 16px 0; padding: 18px 0 20px; border-top: 1px solid var(--line); display: grid; gap: 11px; }
+.deal h5 { margin: 0; font-size: 12px; font-family: var(--mono); text-transform: uppercase; letter-spacing: .04em; color: var(--text-3); font-weight: 400; }
+.deal ul { display: grid; gap: 8px; }
+.deal li { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 9px; font-size: 14.5px; align-items: start; }
+.deal li svg { margin-top: 2px; }
+.steps { display: flex; gap: 6px; align-items: center; padding: 0 16px 16px; font-family: var(--mono); font-size: 11.5px; color: var(--text-3); }
+.steps i { width: 18px; height: 4px; border-radius: 2px; background: var(--line); }
+.steps i.on { background: var(--text); }
+
+/* ------------------------------------------------------------------ */
+/* 7 Notes                                                             */
+/* ------------------------------------------------------------------ */
+.notes { display: grid; gap: 12px; }
+.note { display: grid; gap: 6px; padding: 14px 0; border-top: 1px solid var(--line); }
+.note p { font-size: 15px; color: var(--text-2); }
+.note p b { color: var(--text); }
+.questions { display: grid; gap: 10px; counter-reset: q; }
+.questions li { display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 10px; padding: 14px; border-radius: var(--r-m); background: var(--surface); border: 1px solid var(--line); font-size: 15px; }
+.questions li::before { counter-increment: q; content: counter(q); width: 26px; height: 26px; border-radius: 50%; background: var(--lime); color: var(--on-lime); display: grid; place-items: center; font-family: var(--mono); font-size: 12.5px; }
+.questions b { display: block; }
+.questions span { color: var(--text-2); font-size: 14.5px; }
+footer { padding: 28px 0 56px; border-top: 1px solid var(--line); font-size: 13px; color: var(--text-3); }
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { transition: none !important; animation: none !important; }
+  .dots i { opacity: .7; }
+}
+.no-motion .dots i { animation: none; opacity: .7; }
+@media (max-width: 380px) { .wrap { width: calc(100% - 32px); } .top { padding-inline: 16px; } }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <a class="brand" href="#hero" aria-label="Polvo, moodboard A. Back to top."><span id="brand-icon"></span><span id="brand-word"></span></a>
+  <nav class="top-nav" aria-label="Sections">
+    <a href="#logo">Logo</a><a href="#palette">Palette</a><a href="#engine">Engine</a><a href="#team">Team</a><a href="#ui">UI</a><a href="#notes">Notes</a>
+  </nav>
+  <div class="seg" role="group" aria-label="Theme">
+    <button type="button" data-set-theme="light" aria-pressed="true">Light</button>
+    <button type="button" data-set-theme="dark" aria-pressed="false">Dark</button>
+  </div>
+</header>
+
+<main>
+
+<!-- 1 HERO -->
+<section id="hero" class="hero wrap">
+  <button type="button" class="hero-polvo" id="hero-polvo" aria-label="Polvo. Press to hear the greeting again."></button>
+  <div class="hero-copy">
+    <p class="eyebrow">Moodboard A · light by default · flat</p>
+    <h1 id="hero-say" aria-label="Hi, I'm Polvo!"><span class="w" aria-hidden="true">Hi,</span> <span class="w" aria-hidden="true">I'm</span> <span class="w" aria-hidden="true">Polvo!</span></h1>
+    <p class="pitch">One chat with me, a small team of agents behind it, all on your own machine.</p>
+    <ul class="promises" aria-label="Three promises">
+      <li>You always see the bill</li>
+      <li>I ask before anything leaves</li>
+      <li>It stays yours</li>
+    </ul>
+    <div class="row">
+      <button type="button" class="btn btn-sky" id="say-again">Say it again</button>
+      <a class="btn btn-ghost" href="#engine">See the engine</a>
+    </div>
+  </div>
+</section>
+
+<!-- 2 LOGO -->
+<section id="logo" class="block">
+  <div class="wrap">
+    <div class="block-head">
+      <p class="eyebrow">02 · Logo</p>
+      <h2>The icon is the avatar.</h2>
+      <p class="lede">Three icon directions and one drawn wordmark. Each icon is shown at 180, 64, 32 and 16 px on paper and on ink. Nothing here uses a font file: the wordmark is five letters in the same round stroke that draws a tentacle.</p>
+    </div>
+
+    <div class="grid-3" id="variants">
+      <article class="variant" data-variant="face">
+        <div class="variant-head"><h3>A · Face</h3><span class="badge">Recommended</span></div>
+        <div class="strip on-paper" data-sizes></div>
+        <div class="strip on-ink" data-sizes></div>
+        <p class="small">Polvo itself, straight from the engine's small-size drawing, on an ink tile. Same grammar as every avatar in the app, so the brand and the product are one thing. On a dark tab bar the tile disappears and Polvo stays. It can also carry state: see the favicon below.</p>
+      </article>
+      <article class="variant" data-variant="p">
+        <div class="variant-head"><h3>B · Letter</h3></div>
+        <div class="strip on-paper" data-sizes></div>
+        <div class="strip on-ink" data-sizes></div>
+        <p class="small">A <b>p</b> whose bowl is the head and whose stem is one arm. Reads as a letter first and a character second. Tidy next to the wordmark, but it is a second drawing of Polvo that the engine cannot animate.</p>
+      </article>
+      <article class="variant" data-variant="eight">
+        <div class="variant-head"><h3>C · Eight</h3></div>
+        <div class="strip on-paper" data-sizes></div>
+        <div class="strip on-ink" data-sizes></div>
+        <p class="small">Seen from above: one centre, eight arms, the orchestrator and its team. No face, so nothing for mascot sceptics to object to <span class="ref">TL;DR 9</span>, and nothing to root for either. I would keep it as the quiet-mode mark <span class="ref">7.30</span>.</p>
+      </article>
+    </div>
+
+    <div class="grid-2" style="margin-top: clamp(20px, 3vw, 36px)">
+      <div class="stack">
+        <h3>Wordmark and lockups</h3>
+        <div class="strip on-paper center" id="lock-light"></div>
+        <div class="strip on-ink center" id="lock-dark"></div>
+        <p class="small">Lowercase <b>polvo</b> as a mark, <b>Polvo</b> in sentences and in its own voice. Stroke weight equals a tentacle at avatar size. Clear space around any lockup is one <b>o</b>.</p>
+      </div>
+      <div class="stack">
+        <h3>Colourways and a favicon that carries state</h3>
+        <div class="strip on-paper center" id="ways-light"></div>
+        <div class="strip on-ink center" id="ways-dark"></div>
+        <p class="small">Ink tile is the default. Sky tile and paper tile are for places that already sit on ink or on a photo. Last two: the browser tab icon at rest, and with one arm up and a lime dot when somebody needs you <span class="ref">7.14</span> <span class="ref">7.21</span>. An idea, not built.</p>
+        <p class="small muted">Also tried: an <b>l</b> with a resting curl, like an arm tip. <span id="tail-word" style="display:inline-block;vertical-align:middle;margin-left:6px"></span> It opens a hole before the <b>v</b>, so I dropped it.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 3 PALETTE -->
+<section id="palette" class="block">
+  <div class="wrap">
+    <div class="block-head">
+      <p class="eyebrow">03 · Palette and tokens</p>
+      <h2>Four colours, one job each.</h2>
+      <blockquote class="said">"I don't like the blues that we're using, let's try this palette instead: #48cae4, #f1faee, #252422, #d9ed92"</blockquote>
+      <p class="lede">Two of the four are too light to be text on paper, so the roles are strict. Sky is Polvo and work in motion. Lime means it is your turn. Ink says everything.</p>
+    </div>
+
+    <div class="colors">
+      <div class="color" style="background:#f1faee;color:#252422">
+        <div><h3>Paper</h3><span class="hex">#f1faee</span></div>
+        <p><b>The page.</b> Light theme background, dark theme text. Never pure white: the faint green keeps sky and lime from looking cold.</p>
+      </div>
+      <div class="color" style="background:#252422;color:#f1faee;border-color:#44423e">
+        <div><h3>Ink</h3><span class="hex">#252422</span></div>
+        <p><b>The words, every face, every consent button.</b> Dark theme background. Warm, so it never reads as terminal black.</p>
+      </div>
+      <div class="color" style="background:#48cae4;color:#252422;border-color:#48cae4">
+        <div><h3>Sky</h3><span class="hex">#48cae4</span></div>
+        <p><b>Polvo, and work in motion.</b> Polvo's body, the send button, "Working…". Only as a fill under ink, never as text on paper.</p>
+      </div>
+      <div class="color" style="background:#d9ed92;color:#252422;border-color:#d9ed92">
+        <div><h3>Lime</h3><span class="hex">#d9ed92</span></div>
+        <p><b>Your turn.</b> Needs your OK, ready for you, low budget. Always a fill under ink, always with words. If the screen has no lime, nothing is waiting on you. (Outside the mocks, this board uses it twice: the "needs you" badge on a character, and the question numbers at the end.)</p>
+      </div>
+    </div>
+
+    <div class="grid-2" style="margin-top: clamp(20px, 3vw, 36px)">
+      <div class="stack">
+        <h3>Derived tints and shades</h3>
+        <p class="small">Tints mix toward paper, shades mix toward ink, so every step stays inside the family.</p>
+        <div class="scale" id="scale-sky" aria-label="Sky scale"></div>
+        <div class="scale" id="scale-lime" aria-label="Lime scale"></div>
+        <div class="scale" id="scale-ink" aria-label="Ink to paper scale"></div>
+        <h3 style="margin-top:10px">One colour I am asking for</h3>
+        <div class="row" style="align-items:stretch">
+          <div class="crayon" style="background:#eb5e28;min-width:120px">Flame<small>#eb5e28</small></div>
+          <p class="small" style="flex:1;min-width:200px">The four have no way to say "this failed" or "this cannot be undone". Flame is the sibling of your ink in the palette it came from. It is used for those two things only, and never without a word and a shape next to it. See question 2.</p>
+        </div>
+      </div>
+      <div class="stack">
+        <h3>Team crayons</h3>
+        <p class="small">Body colours for agents. None is blue: sky belongs to Polvo alone. Every one carries an ink face at 6:1 or better (number shown).</p>
+        <div class="crayons" id="crayons"></div>
+      </div>
+    </div>
+
+    <div class="grid-2" style="margin-top: clamp(20px, 3vw, 36px)">
+      <div class="panel stack" data-theme="light">
+        <h3>Light tokens <span class="tag">default</span></h3>
+        <div class="tokens" id="tokens-light"></div>
+      </div>
+      <div class="panel stack" data-theme="dark">
+        <h3>Dark tokens</h3>
+        <div class="tokens" id="tokens-dark"></div>
+      </div>
+    </div>
+
+    <div class="grid-2" style="margin-top: clamp(20px, 3vw, 36px)">
+      <div class="stack">
+        <h3>Contrast, computed on this page</h3>
+        <p class="small">WCAG 2 ratios read from the tokens above. Text needs 4.5, large text and control edges need 3. Rows marked <span class="verdict fail">never text</span> fail on purpose: they are the raw palette, listed so nobody tries.</p>
+        <div class="contrast" id="contrast"></div>
+      </div>
+      <div class="stack">
+        <h3>Type</h3>
+        <div class="specimen">
+          <div class="big">Hi, I'm Polvo!</div>
+          <div class="type-rows">
+            <div><span class="k">Figtree 800</span><span style="font-size:26px;font-weight:800;letter-spacing:-0.02em;line-height:1.1">Send email to 1,240 people?</span></div>
+            <div><span class="k">Figtree 700</span><span style="font-size:17px;font-weight:700">Who needs you</span></div>
+            <div><span class="k">Figtree 400</span><span>On it. Dora drafts, Mar checks the two numbers. I'll come back when it's ready or if I'm stuck.</span></div>
+            <div><span class="k">Figtree 600</span><span style="font-size:13px;font-weight:600;color:var(--text-2)">Done and checked · Needs your OK · Couldn't finish</span></div>
+          </div>
+          <div class="receipt">09:02  Mar   checked 2 figures      1m 42s   $0.04<br>09:04  Dora  drafted newsletter    4m 10s   $0.31<br>this week                 $6.40 left of $10.00</div>
+        </div>
+        <p class="small"><b>Figtree speaks, DM Mono counts.</b> Figtree's round, plain letters match the circles of the wordmark and do not look like a developer tool. DM Mono is used only for money, time and receipts, where columns must line up and a till-receipt feel helps <span class="ref">7.12</span>. Sizes: 15 to 16 px in the app, never below 12.5.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 4 ENGINE -->
+<section id="engine" class="block">
+  <div class="wrap">
+    <div class="block-head">
+      <p class="eyebrow">04 · Unified character engine</p>
+      <h2>One grammar draws Polvo and everyone on the team.</h2>
+      <blockquote class="said">"super minimal and flat like these references but with a mouth and eyes (just dots and lines) so we can animate expressions too."</blockquote>
+      <p class="lede">One parametric SVG engine, <span class="mono">polvo-engine.js</span>. A body, round-capped tentacles in the same colour, dot eyes, a line mouth, and at most one accessory. It replaces both the avatar engine and the old mascot rig.</p>
+    </div>
+
+    <div class="engine">
+      <div class="stage">
+        <div class="stage-main"><div id="stage"></div></div>
+        <div class="stage-cap"><b id="stage-name">Polvo</b><span class="small" id="stage-meaning"></span></div>
+        <div class="sizes" id="sizes-a" aria-label="Legibility at 24, 32, 48 and 96 pixels"></div>
+        <div class="sizes" id="sizes-b" aria-label="Same sizes on the other theme"></div>
+        <p class="small muted" style="text-align:center">Actual pixels: 24, 32, 48, 96. Second row is the other theme.</p>
+      </div>
+
+      <div class="controls">
+        <div class="control"><span class="label">Who</span><div class="chips" id="ctl-who"></div></div>
+        <div class="control"><span class="label">Expression</span><div class="chips" id="ctl-expr"></div></div>
+        <div class="control">
+          <label for="say-text">Say something (the mouth follows the vowels)</label>
+          <div class="say"><input class="field" id="say-text" value="Hi, I'm Polvo!" maxlength="80" autocomplete="off"><button type="button" class="btn btn-sky" id="say-go">Say</button></div>
+        </div>
+        <div class="control"><span class="label">Colour (sky is Polvo's)</span><div class="row" id="ctl-color"></div></div>
+        <div class="control"><span class="label">Accessory (one, or none)</span><div class="chips" id="ctl-acc"></div></div>
+        <div class="control"><span class="label">Head</span><div class="chips" id="ctl-head"></div></div>
+        <div class="control"><span class="label">View</span>
+          <div class="chips">
+            <button type="button" class="chip" id="ctl-motion" aria-pressed="true">Motion</button>
+            <button type="button" class="chip" id="ctl-quiet" aria-pressed="false">Quiet mode</button>
+          </div>
+          <p class="small muted" id="motion-note">Blink, breathe and tentacle sway are on. With "reduce motion" set in your system, the page starts with motion off and every state is a still pose.</p>
+        </div>
+      </div>
+    </div>
+
+    <h3 style="margin: clamp(28px, 4vw, 48px) 0 14px">The state sheet</h3>
+    <p class="small" style="max-width:70ch;margin-bottom:14px">Every state changes the face and the silhouette, never only the colour, and most add one small glyph beside the head. The words are the fixed status vocabulary from the research <span class="ref">7.11</span>: no bare "working", and "done" only after a check <span class="ref">TL;DR 4</span>.</p>
+    <div class="sheet" id="sheet"></div>
+
+    <div class="grid-2" style="margin-top: clamp(24px, 3.5vw, 44px)">
+      <div class="stack">
+        <h3>The grammar</h3>
+        <ol class="rules">
+          <li><span><b>One body, one colour.</b> Head and tentacles share a fill, so the silhouette is a single shape. Arms in front of the body are invisible on purpose; gestures happen beside it.</span></li>
+          <li><span><b>The face is ink.</b> Two dots, one line. Eyes turn into arcs or dashes, the mouth opens into a filled shape when talking. No brows, no cheeks, no highlights.</span></li>
+          <li><span><b>One accessory at most,</b> tied to the role, worn on the head or held in a tentacle (the pencil). It is built from the head's own outline or the tentacle's tip, so it cannot float. On the body it is ink; off the body it takes the text colour, so a cap stays visible in dark.</span></li>
+          <li><span><b>Sky is Polvo's.</b> Polvo wears nothing. Agents are Polvo plus one colour and one prop.</span></li>
+          <li><span><b>Flat, solid, no grain.</b> No gradients, outlines, shadows or opacity. I am not allowing paper grain in the product: it blurs a 24 px face and fights dark mode. If grain appears anywhere it is on a marketing still, baked into the image.</span></li>
+          <li><span><b>Motion means something.</b> Idle only blinks, breathes and sways. Working is the one state that keeps moving in a list.</span></li>
+          <li><span><b>One state glyph, top left of the head.</b> Marks in the text colour say what the agent is doing: three dots (thinking), a turning ring (working), a speech bubble (talking), Zs (sleeping). Badges are a flat disc and ask you to react: ink "!" on lime (needs you; the one place a rim is allowed, a darker lime so the dot shows on paper), a check (done), ink "x" on flame (failed). Idle and happy have none. They pop in, bob a little, and stand still with motion off. Every accessory, the raised arm and the pencil live on the right, so the left corner is always free.</span></li>
+        </ol>
+      </div>
+      <div class="stack">
+        <h3>Detail by size</h3>
+        <p class="small">The smaller the avatar, the bigger the head and the fewer the tentacles. Faces are specified per size, not drawn large and shrunk.</p>
+        <dl class="tiers">
+          <div><dt>80 px up</dt><dd>8 tentacles: two hands and six legs. Full accessories. Every state glyph.</dd></div>
+          <div><dt>45 to 79</dt><dd>6 tentacles. Hands still gesture. Every state glyph.</dd></div>
+          <div><dt>29 to 44</dt><dd>4 tentacles. The outer pair doubles as hands. Only the three badges: needs you, done, failed. They sit on the avatar's corner like any badge.</dd></div>
+          <div><dt>28 down</dt><dd>4 nubs and a face. Thin accessories drop; colour and solid hats carry identity. No glyph: a 5 px mark is noise, so the pose and the words next to it carry the state. This is also the app icon.</dd></div>
+          <div><dt>Quiet</dt><dd>Head and eyes only, never moving, for people who do not want a mascot <span class="ref">7.30</span>.</dd></div>
+        </dl>
+        <h3 style="margin-top:10px">What it replaces</h3>
+        <p class="small">The current avatar engine draws lumpy seeded octopuses with markings and eye glints; the old mascot rig draws an outlined character with a wizard hat on a 120 Hz spring simulation. Different line, different fill, different face. This engine keeps the good parts of both (seeded traits, a pixel budget per size, text-driven mouth) in about 1,100 lines with no dependencies.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 5 TEAM -->
+<section id="team" class="block">
+  <div class="wrap">
+    <div class="block-head">
+      <p class="eyebrow">05 · The team</p>
+      <h2>Polvo, plus the people it hands work to.</h2>
+      <p class="lede">Each agent owns a theme, not a task <span class="ref">7.15</span>. Names, colours and head shapes come from a seed; the accessory comes from the role. Day one starts with Polvo and two specialists, because three good ones beat a roster nobody can manage <span class="ref">TL;DR 5</span>.</p>
+      <div class="row">
+        <button type="button" class="btn btn-sky" id="team-next">Generate another</button>
+        <button type="button" class="btn btn-ghost" id="team-reset">Back to the first team</button>
+        <span class="mono muted" id="team-seed"></span>
+      </div>
+    </div>
+    <div class="team" id="team-grid" aria-live="polite"></div>
+  </div>
+</section>
+
+<!-- 6 UI -->
+<section id="ui" class="block">
+  <div class="wrap">
+    <div class="block-head">
+      <p class="eyebrow">06 · UI samples</p>
+      <h2>Calm screens that answer three questions.</h2>
+      <p class="lede">What is happening, what does it cost, and what needs me. Static mocks, each shown in light (default) and dark. Avatars are live engine instances.</p>
+    </div>
+
+    <div class="sample">
+      <div class="sample-head">
+        <h3>Chat thread: Polvo delegates, and shows it</h3>
+        <p class="small">You talk to one lead <span class="ref">7.20</span>. The hand-off is visible: who was asked, what each returned, what each cost. Polvo's messages have no bubble; yours do. The budget meter sits in the header of every thread <span class="ref">7.3</span>.</p>
+      </div>
+      <div class="pair" data-mock="thread"></div>
+    </div>
+
+    <div class="sample">
+      <div class="sample-head">
+        <h3>Approval card: plain on purpose</h3>
+        <p class="small">No character, no brand colour on the action <span class="ref">7.28</span>. What goes, to whom, the cost, and whether it can be undone, all on the card <span class="ref">7.9</span>. Asked only because a message leaves <span class="ref">7.8</span>. One checkbox stops the same question coming back. The thread header keeps its small still avatar; the card itself has none.</p>
+      </div>
+      <div class="pair" data-mock="approve"></div>
+    </div>
+
+    <div class="sample">
+      <div class="sample-head">
+        <h3>Budget: always in the frame, broken down when opened</h3>
+        <p class="small">The top complaint in the category is usage that runs out with no warning <span class="ref">TL;DR 2</span>. Spend is split per agent, per routine and for agents talking to agents <span class="ref">7.4</span>. A routine that keeps finding nothing offers to run less often <span class="ref">7.6</span>. Three meter states: fine, low (lime, your turn), out.</p>
+      </div>
+      <div class="pair" data-mock="budget"></div>
+    </div>
+
+    <div class="sample">
+      <div class="sample-head">
+        <h3>Who needs you</h3>
+        <p class="small">Three kinds of notification and no others: needs a decision, blocked, ready <span class="ref">7.14</span>. The face and its badge show the state before you read the line <span class="ref">7.26</span>: lime "!" for decide and blocked, a check for ready. Blocked includes a dropped login, told before a task fails on it <span class="ref">7.24</span>.</p>
+      </div>
+      <div class="pair" data-mock="inbox"></div>
+    </div>
+
+    <div class="sample">
+      <div class="sample-head">
+        <h3>Receipts: one line per job</h3>
+        <p class="small">What was done, how long, what it cost, and whether it was checked <span class="ref">7.12</span>. Four fixed statuses <span class="ref">7.11</span>. A correction you gave is shown as stored <span class="ref">7.13</span>.</p>
+      </div>
+      <div class="pair" data-mock="receipts"></div>
+    </div>
+
+    <div class="sample">
+      <div class="sample-head">
+        <h3>Onboarding, first screen</h3>
+        <p class="small">Polvo says hello and asks one thing. Under it, the deal, printed straight on the screen with no box and no character near it: what Polvo can read, what it will always ask about, where it runs <span class="ref">7.18</span> <span class="ref">7.2</span>. The access step that follows has no mascot at all.</p>
+      </div>
+      <div class="pair" data-mock="onboard"></div>
+    </div>
+  </div>
+</section>
+
+<!-- 7 NOTES -->
+<section id="notes" class="block">
+  <div class="wrap">
+    <div class="block-head">
+      <p class="eyebrow">07 · Rationale and open questions</p>
+      <h2>Why it looks like this.</h2>
+      <p class="lede">Reference tags point at <span class="mono">docs/research/assistant-market-sentiment.md</span>: "TL;DR n" is section 1, "7.n" is the numbered list in section 7.</p>
+    </div>
+
+    <div class="grid-2">
+      <div class="notes">
+        <h3>From your words</h3>
+        <div class="note"><blockquote class="said">"an unified mascot/avatar system that speaks the same design language"</blockquote><p>One file draws Polvo, every agent, the app icon and the favicon. An agent is Polvo's drawing with a different colour, head and one prop.</p></div>
+        <div class="note"><blockquote class="said">"The bot will name itself Polvo rather than polvera"</blockquote><p>Polvo has no wizard hat and no glasses. Both belong to the book brand's teacher. Polvo is the bare form in its own colour, and props are how you tell the team apart.</p></div>
+        <div class="note"><blockquote class="said">"simplicity is one of the keys... beyond just engineers"</blockquote><p>One sans, one accent, pill buttons, plain words ("Needs your OK", "Couldn't finish"). No terminal look, no model names on screen, mono type only where numbers line up.</p></div>
+        <div class="note"><blockquote class="said">"on A let's do light mode as the default"</blockquote><p>The page opens light whatever the system says. Dark is a real second theme, not an inversion: lime and sky get stronger there, and accessories flip to paper.</p></div>
+      </div>
+      <div class="notes">
+        <h3>From the research</h3>
+        <div class="note"><p><b>The mascot has to earn its place by showing state</b> <span class="ref">TL;DR 9</span> <span class="ref">7.26</span>. A face that only smiles is decoration. So the engine was built states-first, and each state has a different silhouette.</p></div>
+        <div class="note"><p><b>Hardworking and sincere, not plush</b> <span class="ref">7.29</span>. Small dot eyes, no cheeks, no sparkle, no bounce at rest. "Happy" exists but is rare. "Failed" exists and says so.</p></div>
+        <div class="note"><p><b>Never soften consent</b> <span class="ref">7.28</span>. Approval cards and the access disclosure have no character. The action button there is ink, not sky.</p></div>
+        <div class="note"><p><b>The bill is furniture</b> <span class="ref">TL;DR 2</span> <span class="ref">7.3</span> <span class="ref">7.5</span>. A meter in every header, a cost on every job line.</p></div>
+        <div class="note"><p><b>Lime is the only thing that asks for you</b> <span class="ref">TL;DR 6</span> <span class="ref">7.14</span>. It is reserved for ready, blocked and decide. That is what makes a quiet screen trustworthy.</p></div>
+        <div class="note"><p><b>Light customising, no "choose your companion"</b> <span class="ref">7.27</span>. Colour, head, one prop. Three taps, shown in section 04.</p></div>
+      </div>
+    </div>
+
+    <h3 style="margin: clamp(28px, 4vw, 48px) 0 14px">Open questions for you</h3>
+    <ol class="questions">
+      <li><div><b>Bare Polvo, or Polvo with glasses?</b><span>Both references wear round glasses. I left Polvo bare so it differs from polvera and survives 16 px. Try "glasses" on Polvo in section 04 and tell me which one is Polvo.</span></div></li>
+      <li><div><b>May I add flame (#eb5e28) as a fifth colour?</b><span>Only for "failed" and "cannot be undone". If no, failure is ink plus shape and words, which works but is quieter than I would like.</span></div></li>
+      <li><div><b>Is "your turn" the right job for lime?</b><span>The alternative is lime as the main button colour, which is prettier and loses the signal.</span></div></li>
+      <li><div><b>Are the eight team crayons too sweet?</b><span>They are saturated mid-tones so an ink face reads on all of them. A calmer option is to draw agents in tints and shades of sky and lime only, which costs you telling them apart at a glance.</span></div></li>
+      <li><div><b>Lowercase "polvo" in the mark, "Polvo" in speech?</b><span>Or capital P in the wordmark too.</span></div></li>
+      <li><div><b>Is the accessory fixed by role, or the owner's choice?</b><span>I tied it to the role so the team reads at a glance. The engine does not care.</span></div></li>
+      <li><div><b>Is "sleeping" the right face for paused and out of budget?</b><span>It tells you nothing is being spent. It could also read as lazy.</span></div></li>
+      <li><div><b>Figtree throughout, or a display face with more character?</b><span>I chose plain on purpose. A second family is an easy swap in the tokens.</span></div></li>
+      <li><div><b>Should the favicon change when someone needs you?</b><span>Cheap to build and useful, but it is a notification channel, so it should follow the same three-kinds rule.</span></div></li>
+    </ol>
+
+    <h3 style="margin: clamp(28px, 4vw, 48px) 0 14px">Not checked</h3>
+    <p class="small" style="max-width:74ch">Earlier versions were reviewed in a browser by the owner. This revision (state glyphs beside the head, example states on the team cards, and the unboxed onboarding deal, opened receipt, budget suggestion, engine stage, state sheet and type specimen) has not been seen in one yet. The character, the glyphs in every state with every accessory at 32, 48 and 96 px on paper and on ink, the team, the size tiers and the logos were rasterised as still images from the engine and inspected. Glyph motion (pop-in, bob, the turning ring) was written but never watched. The page script was run in a headless DOM with every control clicked and no errors, and the contrast table was recomputed outside the page. Layout, both themes on real screens, hover and pressed states, motion timing and the 360 px view were written to spec but not seen. Fonts load from Google; offline the page falls back to the system sans.</p>
+  </div>
+</section>
+</main>
+
+<footer><div class="wrap">Polvo · moodboard A · a proposal, not a decision. Mock data throughout.</div></footer>
+
+<div id="probe-light" data-theme="light" hidden></div>
+<div id="probe-dark" data-theme="dark" hidden></div>
+
+<script src="polvo-engine.js"></script>
+<script src="polvo-brand.js"></script>
+<script>
+(function () {
+  'use strict';
+  var E = window.PolvoEngine, B = window.PolvoBrand;
+  var $ = function (s, r) { return (r || document).querySelector(s); };
+  var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
+  var root = document.documentElement;
+
+  /* ---------------- theme ---------------- */
+  function setTheme(t) {
+    root.setAttribute('data-theme', t);
+    $$('[data-set-theme]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.getAttribute('data-set-theme') === t)); });
+    try { localStorage.setItem('polvo-mb-a-theme', t); } catch (e) { /* private window: fine */ }
+    syncInverse();
+  }
+  function syncInverse() {
+    var other = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+    var b = $('#sizes-b');
+    if (b) b.setAttribute('data-theme', other);
+  }
+  $$('[data-set-theme]').forEach(function (b) { b.addEventListener('click', function () { setTheme(b.getAttribute('data-set-theme')); }); });
+  var saved = null;
+  try { saved = localStorage.getItem('polvo-mb-a-theme'); } catch (e) { saved = null; }
+  setTheme(saved === 'dark' ? 'dark' : 'light'); /* light is the default, whatever the system prefers */
+
+  /* ---------------- motion ---------------- */
+  var mq = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+  function setMotion(on) {
+    E.setMotion(on);
+    document.body.classList.toggle('no-motion', !on);
+    var b = $('#ctl-motion');
+    b.setAttribute('aria-pressed', String(on));
+    $('#motion-note').textContent = on
+      ? 'Blink, breathe and tentacle sway are on. With "reduce motion" set in your system, the page starts with motion off and every state is a still pose.'
+      : 'Motion is off. Every state is a still pose, speech shows the whole line at once.';
+  }
+
+  /* ---------------- small helpers ---------------- */
+  function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+  function ico(name, size) {
+    var p = {
+      check: 'M4 10.5l3.5 3.5L16 5.5',
+      checks: 'M2 10.5l3.5 3.5L13 6M9.5 13l1 1L18 6',
+      cross: 'M5 5l10 10M15 5L5 15',
+      hand: 'M10 3v8M10 15.5v.5',
+      send: 'M4 10h11M11 5l5 5-5 5',
+      loop: 'M4 10a6 6 0 0 1 10.5-4M16 10a6 6 0 0 1-10.5 4M14.5 2.5V6H11M5.5 17.5V14H9',
+      swap: 'M4 7h12M13 4l3 3-3 3M16 13H4M7 10l-3 3 3 3'
+    }[name];
+    var s = size || 16;
+    return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' + p + '"/></svg>';
+  }
+  var hexToRgb = function (h) { h = h.trim(); return [1, 3, 5].map(function (i) { return parseInt(h.slice(i, i + 2), 16); }); };
+  var lin = function (c) { c /= 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
+  var lum = function (h) { var r = hexToRgb(h).map(lin); return 0.2126 * r[0] + 0.7152 * r[1] + 0.0722 * r[2]; };
+  var ratio = function (a, b) { var x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+  var mix = function (a, b, k) { var A = hexToRgb(a), C = hexToRgb(b); return '#' + A.map(function (v, i) { return ('0' + Math.round(v + (C[i] - v) * k).toString(16)).slice(-2); }).join(''); };
+
+  /* ---------------- team data (shared by sections 4, 5, 6) ---------------- */
+  var FIRST_SEED = 'team-001';
+  var baseTeam = E.team(FIRST_SEED);
+  var byRole = {};
+  baseTeam.forEach(function (s) { byRole[s.role] = s; });
+  byRole.polvo = baseTeam[0];
+
+  /* Mount every [data-pv] placeholder inside a container. */
+  function mountAll(scope, lookup) {
+    $$('[data-pv]', scope).forEach(function (n) {
+      if (n.__ctl) return;
+      var spec = (lookup || byRole)[n.getAttribute('data-pv')] || E.POLVO;
+      n.__ctl = E.mount(n, spec, {
+        px: parseInt(n.getAttribute('data-px'), 10) || 40,
+        expr: n.getAttribute('data-expr') || 'idle',
+        animate: n.hasAttribute('data-live'),
+        quiet: n.hasAttribute('data-quiet'),
+        label: n.hasAttribute('data-label') ? n.getAttribute('data-label') : ''
+      });
+    });
+  }
+  function av(key, px, expr, live) {
+    return '<span class="av" data-pv="' + key + '" data-px="' + px + '" data-expr="' + (expr || 'idle') + '"' + (live ? ' data-live' : '') + '></span>';
+  }
+
+  /* ---------------- brand in the top bar + favicon ---------------- */
+  $('#brand-icon').innerHTML = B.icon('face', 30, { bare: true, label: '' });
+  $('#brand-word').innerHTML = B.wordmark({ height: 24 });
+  try {
+    var fav = document.createElement('link');
+    fav.rel = 'icon'; fav.type = 'image/svg+xml';
+    fav.href = 'data:image/svg+xml,' + encodeURIComponent(B.icon('face', 32, {}));
+    document.head.appendChild(fav);
+  } catch (e) { /* no favicon is fine */ }
+
+  /* ---------------- 1 hero ---------------- */
+  var heroBtn = $('#hero-polvo');
+  var hero = E.mount(heroBtn, E.POLVO, { px: 320, expr: 'idle', label: '' });
+  var heroWords = $$('#hero-say .w');
+  var heroH1 = $('#hero-say');
+  function greet() {
+    heroH1.classList.add('js-say');
+    heroWords.forEach(function (w) { w.classList.remove('on'); });
+    hero.say("Hi, I'm Polvo!", {
+      wave: true,
+      onWord: function (i) { if (heroWords[i]) heroWords[i].classList.add('on'); },
+      onEnd: function () { heroWords.forEach(function (w) { w.classList.add('on'); }); }
+    });
+  }
+  heroBtn.addEventListener('click', greet);
+  $('#say-again').addEventListener('click', greet);
+
+  /* ---------------- 2 logo ---------------- */
+  $$('#variants .variant').forEach(function (v) {
+    var id = v.getAttribute('data-variant');
+    $$('[data-sizes]', v).forEach(function (strip) {
+      strip.innerHTML = [180, 64, 32, 16].map(function (px) {
+        return '<figure>' + B.icon(id, px, { label: 'Icon ' + px + ' px' }) + '<figcaption>' + px + '</figcaption></figure>';
+      }).join('');
+    });
+  });
+  function lockups(color) {
+    return '<span class="lockup">' + B.icon('face', 52, { label: '' }) + B.wordmark({ height: 46, color: color }) + '</span>' +
+      '<span class="lockup bare">' + B.icon('face', 56, { bare: true, label: '' }) + B.wordmark({ height: 46, color: color }) + '</span>' +
+      B.wordmark({ height: 30, color: color });
+  }
+  $('#lock-light').innerHTML = lockups('#252422');
+  $('#lock-dark').innerHTML = lockups('#f1faee');
+  function ways() {
+    return '<figure>' + B.icon('face', 64, {}) + '<figcaption>ink tile</figcaption></figure>' +
+      '<figure>' + B.icon('face', 64, { tile: '#48cae4', body: '#252422', ink: '#48cae4' }) + '<figcaption>sky tile</figcaption></figure>' +
+      '<figure>' + B.icon('face', 64, { tile: '#f1faee', body: '#48cae4' }) + '<figcaption>paper tile</figcaption></figure>' +
+      '<figure>' + B.icon('face', 32, {}) + '<figcaption>tab, idle</figcaption></figure>' +
+      '<figure>' + B.icon('face', 32, { expr: 'needs', dot: true }) + '<figcaption>needs you</figcaption></figure>';
+  }
+  $('#ways-light').innerHTML = ways();
+  $('#ways-dark').innerHTML = ways();
+  $('#tail-word').innerHTML = B.wordmark({ height: 22, tail: true, label: 'polvo, variant with a curled l' });
+
+  /* ---------------- 3 palette ---------------- */
+  var PAPER = '#f1faee', INK = '#252422', SKY = '#48cae4', LIME = '#d9ed92';
+  function scale(id, base, tints, shades) {
+    var steps = tints.map(function (k) { return mix(base, PAPER, k); }).concat([base]).concat(shades.map(function (k) { return mix(base, INK, k); }));
+    $(id).innerHTML = steps.map(function (h) {
+      return '<span style="background:' + h + ';color:' + (ratio(h, INK) > ratio(h, PAPER) ? INK : PAPER) + '" title="' + h + '">' + h.slice(1) + '</span>';
+    }).join('');
+  }
+  scale('#scale-sky', SKY, [0.85, 0.7, 0.5, 0.25], [0.2, 0.4, 0.6, 0.8]);
+  scale('#scale-lime', LIME, [0.6, 0.35], [0.15, 0.3, 0.45, 0.6, 0.75, 0.88]);
+  scale('#scale-ink', PAPER, [], [0.08, 0.16, 0.3, 0.45, 0.6, 0.75, 0.88, 1]);
+
+  $('#crayons').innerHTML = E.COLORS.map(function (c) {
+    return '<div class="crayon" style="background:' + c.hex + '">' + c.id + '<small>' + c.hex + ' · ' + ratio(INK, c.hex).toFixed(1) + '</small></div>';
+  }).join('');
+
+  var TOKENS = ['bg', 'surface', 'sunken', 'line', 'line-strong', 'text', 'text-2', 'text-3',
+    'sky', 'sky-hover', 'sky-active', 'sky-tint', 'sky-text',
+    'lime', 'lime-hover', 'lime-tint', 'lime-line', 'lime-text',
+    'danger', 'danger-fill', 'danger-tint', 'solid', 'solid-hover', 'solid-active', 'on-solid'];
+  function readTokens(probe) {
+    var cs = getComputedStyle(probe), out = {};
+    TOKENS.concat(['on-sky', 'on-lime', 'on-danger']).forEach(function (t) { out[t] = cs.getPropertyValue('--' + t).trim(); });
+    return out;
+  }
+  var TL = readTokens($('#probe-light')), TD = readTokens($('#probe-dark'));
+  function tokenList(id, T) {
+    $(id).innerHTML = TOKENS.map(function (t) {
+      return '<div class="token"><i style="background:' + T[t] + '"></i><span title="--' + t + ': ' + T[t] + '">' + t + '<br>' + T[t] + '</span></div>';
+    }).join('');
+  }
+  tokenList('#tokens-light', TL); tokenList('#tokens-dark', TD);
+
+  /* [label, note, foreground token, background token, kind]  kind: text 4.5 | ui 3 | never (raw palette, fails by design) */
+  /*PAIRS*/
+  var PAIRS = [
+    ["Body text on page", "", "text", "bg", "text"],
+    ["Body text on card", "", "text", "surface", "text"],
+    ["Body text on your bubble", "", "text", "sunken", "text"],
+    ["Second text on page", "", "text-2", "bg", "text"],
+    ["Second text on card", "", "text-2", "surface", "text"],
+    ["Second text, ghost button hover", "", "text-2", "sunken", "text"],
+    ["Hint text on page", "", "text-3", "bg", "text"],
+    ["Hint text on card", "", "text-3", "surface", "text"],
+    ["Hint text on sunken", "", "text-3", "sunken", "text"],
+    ["Link and Working on page", "", "sky-text", "bg", "text"],
+    ["Link on card", "", "sky-text", "surface", "text"],
+    ["Text on selected row", "", "text", "sky-tint", "text"],
+    ["Second text on selected row", "", "text-2", "sky-tint", "text"],
+    ["Failed text on page", "", "danger", "bg", "text"],
+    ["Failed text on card", "", "danger", "surface", "text"],
+    ["Sky button", "rest", "on-sky", "sky", "text"],
+    ["Sky button", "hover", "on-sky", "sky-hover", "text"],
+    ["Sky button", "pressed", "on-sky", "sky-active", "text"],
+    ["Lime chip", "rest", "on-lime", "lime", "text"],
+    ["Lime chip", "hover", "on-lime", "lime-hover", "text"],
+    ["Consent button", "rest", "on-solid", "solid", "text"],
+    ["Consent button", "hover", "on-solid", "solid-hover", "text"],
+    ["Consent button", "pressed", "on-solid", "solid-active", "text"],
+    ["Out-of-budget pill", "", "on-danger", "danger-fill", "text"],
+    ["Field and chip edge", "needs 3", "line-strong", "bg", "ui"],
+    ["Field edge on card", "needs 3", "line-strong", "surface", "ui"],
+    ["Raw sky as text", "never", "sky", "bg", "never"],
+    ["Raw lime as text", "never", "lime", "bg", "never"]
+  ];
+  /*END*/
+  function cell(T, p) {
+    var r = ratio(T[p[2]], T[p[3]]);
+    var need = p[4] === 'ui' ? 3 : 4.5;
+    var cls, word;
+    if (p[4] === 'never') { cls = r >= 4.5 ? 'pass' : 'fail'; word = r >= 4.5 ? 'ok here' : 'never text'; }
+    else if (r >= need) { cls = 'pass'; word = p[4] === 'ui' ? 'ok' : (r >= 7 ? 'AAA' : 'AA'); }
+    else if (r >= 3) { cls = 'warn'; word = 'large only'; }
+    else { cls = 'fail'; word = 'fail'; }
+    return '<span class="c-cell"><span class="c-chip" style="background:' + T[p[3]] + ';color:' + T[p[2]] + '">Aa</span>' + r.toFixed(1) + ' <span class="verdict ' + cls + '">' + word + '</span></span>';
+  }
+  $('#contrast').innerHTML = '<div class="c-row head"><span>Pair</span><span>Light</span><span>Dark</span></div>' +
+    PAIRS.map(function (p) {
+      return '<div class="c-row"><span class="name">' + p[0] + (p[1] ? ' <small>' + p[1] + '</small>' : '') + '</span>' + cell(TL, p) + cell(TD, p) + '</div>';
+    }).join('');
+
+  /* ---------------- 4 engine demo ---------------- */
+  var MEANING = {
+    idle: 'Idle. Nothing to do. Blinks and breathes.',
+    happy: 'Happy. A first run went well, or you said thanks. Rare.',
+    thinking: 'Thinking. Planning, before work starts.',
+    working: 'Working. The only state that keeps moving in a list.',
+    needs: 'Stopped, needs you. Hand up, eyes on you.',
+    done: 'Done and checked.',
+    sleeping: 'Paused, or out of budget. Nothing is being spent.',
+    talking: 'Talking. The mouth follows the words.',
+    failed: 'Failed. Says so plainly, no excuses.'
+  };
+  var demo = { spec: E.normalize(E.POLVO), expr: 'idle', quiet: false };
+  var stage = E.mount($('#stage'), demo.spec, { px: 260, label: 'Live character' });
+  var sizeCtls = [];
+  ['#sizes-a', '#sizes-b'].forEach(function (id) {
+    [24, 32, 48, 96].forEach(function (px) {
+      var fig = document.createElement('figure');
+      var cap = document.createElement('figcaption');
+      cap.textContent = px;
+      sizeCtls.push(E.mount(fig, demo.spec, { px: px, label: '' }));
+      fig.appendChild(cap);
+      $(id).appendChild(fig);
+    });
+  });
+  syncInverse();
+  var allDemo = [stage].concat(sizeCtls);
+
+  function chipGroup(host, items, current, onPick) {
+    host.innerHTML = '';
+    items.forEach(function (it) {
+      var b = document.createElement('button');
+      b.type = 'button'; b.className = it.swatch ? 'swatch-btn' : 'chip';
+      if (it.swatch) { b.style.setProperty('--c', it.swatch); b.setAttribute('aria-label', it.label); b.title = it.label; }
+      else b.innerHTML = (it.dot ? '<span class="dot" style="background:' + it.dot + '"></span>' : '') + esc(it.label);
+      b.setAttribute('aria-pressed', String(it.id === current));
+      b.addEventListener('click', function () { onPick(it.id); });
+      host.appendChild(b);
+    });
+  }
+  function drawControls() {
+    chipGroup($('#ctl-who'), baseTeam.map(function (s) { return { id: s.seed, label: s.name, dot: s.color }; }), demo.who, function (id) {
+      var s = baseTeam.filter(function (x) { return x.seed === id; })[0];
+      demo.who = id; demo.spec = E.normalize(s); applySpec();
+    });
+    chipGroup($('#ctl-expr'), E.EXPRESSION_ORDER.map(function (k) { return { id: k, label: E.EXPRESSIONS[k].label }; }), demo.expr, function (id) {
+      demo.expr = id; allDemo.forEach(function (c) { c.set(id); }); drawControls(); caption();
+    });
+    chipGroup($('#ctl-color'), [{ id: E.SKY, swatch: E.SKY, label: 'sky (Polvo)' }].concat(E.COLORS.map(function (c) { return { id: c.hex, swatch: c.hex, label: c.id }; })), demo.spec.color, function (id) {
+      demo.spec.color = id; applySpec();
+    });
+    chipGroup($('#ctl-acc'), E.ACCESSORIES.map(function (a) { return { id: a, label: a }; }), demo.spec.accessory, function (id) {
+      demo.spec.accessory = id; applySpec();
+    });
+    chipGroup($('#ctl-head'), Object.keys(E.HEADS).map(function (h) { return { id: h, label: h }; }), demo.spec.head, function (id) {
+      demo.spec.head = id; applySpec();
+    });
+  }
+  function caption() {
+    $('#stage-name').textContent = demo.spec.name + (demo.spec.title ? ' · ' + demo.spec.title : '');
+    $('#stage-meaning').textContent = MEANING[demo.expr] || '';
+  }
+  function applySpec() {
+    allDemo.forEach(function (c) { c.update(demo.spec); });
+    drawControls(); caption();
+  }
+  demo.who = demo.spec.seed;
+  drawControls(); caption();
+
+  $('#say-go').addEventListener('click', sayDemo);
+  $('#say-text').addEventListener('keydown', function (e) { if (e.key === 'Enter') sayDemo(); });
+  function sayDemo() {
+    var text = $('#say-text').value.trim() || "Hi, I'm Polvo!";
+    allDemo.forEach(function (c) { c.say(text); });
+  }
+  $('#ctl-motion').addEventListener('click', function () { setMotion(!E.motion); });
+  $('#ctl-quiet').addEventListener('click', function () {
+    demo.quiet = !demo.quiet;
+    this.setAttribute('aria-pressed', String(demo.quiet));
+    allDemo.forEach(function (c) { c.quiet(demo.quiet); });
+  });
+
+  /* state sheet: still poses, so it reads the same with motion off */
+  $('#sheet').innerHTML = E.EXPRESSION_ORDER.map(function (k) {
+    var parts = MEANING[k].split('. ');
+    return '<figure>' + E.svg(E.POLVO, { px: 96, expr: k, label: 'Polvo, ' + E.EXPRESSIONS[k].label, talk: k === 'talking' ? 0.7 : undefined }) +
+      '<figcaption><b>' + parts[0].replace(/\.$/, '') + '</b><span>' + esc(parts.slice(1).join('. ')) + '</span></figcaption></figure>';
+  }).join('');
+
+  /* ---------------- 5 team ---------------- */
+  var teamCtls = [];
+  var teamN = 1;
+  var DAY1 = { orchestrator: true, content: true, support: true };
+  /* An example state per card, so the team shows the state glyphs at the size they are met in the app. */
+  var NOW = {
+    orchestrator: ['thinking', 'Planning the week'],
+    content: ['working', 'Drafting newsletter #18'],
+    support: ['needs', 'Needs your OK on 3 replies'],
+    engineering: ['done', 'Signup form fixed and checked'],
+    finance: ['sleeping', 'Paused until Friday'],
+    research: ['talking', 'Reporting 3 price changes'],
+    design: ['failed', "Couldn't export the page"]
+  };
+  function drawTeam(seed) {
+    teamCtls.forEach(function (c) { c.destroy(); });
+    teamCtls = [];
+    var t = E.team(seed);
+    var grid = $('#team-grid');
+    grid.innerHTML = t.map(function (s, i) {
+      var lead = i === 0;
+      var prop = s.accessory === 'pencil' ? 'holds a pencil' : s.accessory;
+      return '<article class="tcard' + (lead ? ' tcard-lead' : '') + '">' +
+        '<div class="tcard-av" data-i="' + i + '"></div>' +
+        '<div class="tcard-body"><h3 class="tcard-name">' + esc(s.name) + '</h3>' +
+        '<p class="tcard-title">' + esc(s.title) + '</p>' +
+        '<p class="tcard-job">' + esc(s.job) + '</p>' +
+        (NOW[s.role] ? '<p class="tcard-now"><span>Example state</span>' + esc(NOW[s.role][1]) + '</p>' : '') +
+        '<p class="tcard-foot"><span class="tag' + (DAY1[s.role] ? ' day1' : '') + '">' + (DAY1[s.role] ? 'Day one' : 'Add when the work shows up') + '</span></p>' +
+        '<p class="tcard-meta">' + (lead ? 'sky · no accessory' : esc(s.colorId + ' · ' + s.head + ' head · ' + prop)) + '</p></div></article>';
+    }).join('');
+    $$('.tcard-av', grid).forEach(function (n) {
+      var s = t[parseInt(n.getAttribute('data-i'), 10)];
+      var lead = s.role === 'orchestrator';
+      var now = NOW[s.role] ? NOW[s.role][0] : 'idle';
+      var c = E.mount(n, s, { px: lead ? 132 : 92, expr: now, label: s.name + ', ' + s.title + ', ' + E.EXPRESSIONS[now].label.toLowerCase() });
+      var card = n.parentNode;
+      card.addEventListener('mouseenter', function () { c.set('happy'); });
+      card.addEventListener('mouseleave', function () { c.set(now); });
+      teamCtls.push(c);
+    });
+    $('#team-seed').textContent = 'seed: ' + seed;
+  }
+  drawTeam(FIRST_SEED);
+  $('#team-next').addEventListener('click', function () { teamN += 1; drawTeam('team-' + ('00' + teamN).slice(-3)); });
+  $('#team-reset').addEventListener('click', function () { teamN = 1; drawTeam(FIRST_SEED); });
+
+  /* ---------------- 6 UI mocks ---------------- */
+  var C = byRole.content, R = byRole.research, F = byRole.finance, S = byRole.support, D = byRole.design, G = byRole.engineering;
+  function status(kind) {
+    var m = {
+      checked: [ico('checks', 15), 'Done and checked'],
+      unchecked: [ico('check', 15), 'Done, not checked'],
+      needs: [ico('hand', 14), 'Needs your OK'],
+      blocked: [ico('hand', 14), 'Blocked'],
+      ready: [ico('check', 14), 'Ready'],
+      failed: [ico('cross', 14), "Couldn't finish"],
+      working: ['<span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>', 'Working…']
+    }[kind];
+    var cls = kind === 'blocked' || kind === 'ready' ? 'needs' : kind;
+    return '<span class="status ' + cls + '">' + m[0] + m[1] + '</span>';
+  }
+  function meter(state) {
+    if (state === 'low') return '<span class="meter low" style="--left:9%" title="Budget left this week"><i></i>$0.90 left</span>';
+    if (state === 'out') return '<span class="meter out" title="Budget used up"><i></i>$0 · paused</span>';
+    return '<span class="meter" style="--left:64%" title="Budget left this week"><i></i>$6.40 left</span>';
+  }
+  var MOCKS = {
+    thread: function () {
+      return '<div class="m-head">' + av('polvo', 48, 'working', true) +
+        '<div class="id"><div class="m-title">Polvo</div><div class="m-sub working"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>Working, asked ' + esc(C.name) + ' and ' + esc(R.name) + '</div></div>' + meter() + '</div>' +
+        '<div class="m-body">' +
+        '<div class="msg-you">Turn Tuesday\'s notes into this week\'s newsletter and get it ready to send.</div>' +
+        '<div class="msg">' + av('polvo', 32, 'talking') + '<div class="txt">On it. ' + esc(C.name) + ' drafts, ' + esc(R.name) + ' checks the two numbers. I\'ll come back when it\'s ready or if I\'m stuck.</div></div>' +
+        '<div class="handoff"><div class="handoff-title">Polvo handed off 2 jobs</div>' +
+        '<div class="task">' + av('content', 28, 'working', true) + '<div><b>' + esc(C.name) + '</b> · draft newsletter #18<div class="line2">' + status('working') + '<span class="cost">$0.12 so far</span></div></div></div>' +
+        '<div class="task">' + av('research', 28, 'done') + '<div><b>' + esc(R.name) + '</b> · check 2 figures<div class="line2">' + status('checked') + '<span class="cost">1m 42s · $0.04</span><span class="link" role="link" tabindex="0">Receipt</span></div></div></div>' +
+        '</div>' +
+        '<div class="msg">' + av('polvo', 32, 'idle') + '<div class="txt">' + esc(R.name) + ' found one thing: signups were 412, not 420. ' + esc(C.name) + ' is fixing the draft now.</div></div>' +
+        '</div>' +
+        '<div class="composer"><input class="field" placeholder="Message Polvo" aria-label="Message Polvo"><button type="button" class="send" aria-label="Send">' + ico('send', 18) + '</button></div>';
+    },
+    approve: function (theme) {
+      return '<div class="m-head">' + av('polvo', 40, 'needs') +
+        '<div class="id"><div class="m-title">Polvo</div><div class="m-sub">Waiting on you for one thing</div></div>' + meter() + '</div>' +
+        '<div class="approve"><div class="approve-top">' + status('needs') + '<span class="asked"><i style="background:' + C.color + '"></i>Asked by ' + esc(C.name) + ', ' + esc(C.title.toLowerCase()) + '</span></div>' +
+        '<h4>Send email to 1,240 people?</h4>' +
+        '<dl class="facts">' +
+        '<div><dt>What</dt><dd>Newsletter #18, "What we shipped in October". <span class="link" role="link" tabindex="0">Read the draft</span></dd></div>' +
+        '<div><dt>To</dt><dd>Subscribers list, 1,240 people</dd></div>' +
+        '<div><dt>From</dt><dd>you@yourdomain.com</dd></div>' +
+        '<div><dt>Cost</dt><dd><span class="mono">$0.00</span> to send. <span class="mono">$0.31</span> already spent preparing it.</dd></div>' +
+        '<div><dt>Undo</dt><dd class="cant">Can\'t be unsent once it goes.</dd></div>' +
+        '</dl>' +
+        '<label class="check"><input type="checkbox" id="again-' + theme + '"><span class="box">' + ico('check', 14) + '</span><span>Don\'t ask again for newsletters from this routine</span></label>' +
+        '<div class="row"><button type="button" class="btn btn-solid">Send it</button><button type="button" class="btn btn-ghost">Not yet</button><button type="button" class="btn btn-ghost">Edit first</button></div>' +
+        '</div>';
+    },
+    budget: function () {
+      var rows = [
+        [E.SKY, 'You and Polvo', '', 1.10],
+        [C.color, C.name + ' · ' + C.title, '', 0.92],
+        [R.color, R.name + ' · ' + R.title, '', 0.48],
+        [S.color, 'Morning inbox sort', 'Routine, run by ' + S.name, 0.86],
+        ['var(--text-3)', 'Agents talking to agents', '', 0.24]
+      ];
+      return '<div class="m-head"><div class="id"><div class="m-title">Budget</div><div class="m-sub">This week, resets Monday</div></div>' + meter() + '</div>' +
+        '<div class="budget"><div class="budget-top"><b>$6.40 left</b><span class="cost">$3.60 of $10.00 spent</span></div>' +
+        '<div class="bar" role="img" aria-label="Spent 3 dollars 60 of 10">' + rows.map(function (r) { return '<i style="width:' + (r[3] * 10).toFixed(1) + '%;background:' + r[0] + '"></i>'; }).join('') + '</div>' +
+        '<div class="spend">' + rows.map(function (r, i) {
+          return '<div><span class="key" style="background:' + r[0] + '"></span><span>' + esc(r[1]) + (r[2] ? '<small>' + esc(r[2]) + '</small>' : '') + '</span><span class="amt">$' + r[3].toFixed(2) + '</span>' +
+            (i === 3 ? '<span class="nudge"><span style="flex:1;min-width:150px">Ran 6 times, found nothing 4 times. Run it once a day?</span><button type="button" class="btn btn-ghost btn-s">Yes, daily</button></span>' : '') + '</div>';
+        }).join('') + '</div></div>' +
+        '<div class="meters"><span class="small">Meter states:</span>' + meter() + meter('low') + meter('out') + '</div>' +
+        '<div class="foot">Runs on the Claude subscription you already pay for. At $0 routines pause and agents sleep. Nothing is charged past your limit.</div>';
+    },
+    inbox: function () {
+      function row(key, expr, name, line, when, on) {
+        return '<button type="button" class="need' + (on ? ' on' : '') + '">' + av(key, 40, expr, false) + '<span><b>' + esc(name) + '</b><span class="l">' + esc(line) + '</span></span><span class="when">' + when + '</span></button>';
+      }
+      return '<div class="m-head"><div class="id"><div class="m-title">Who needs you</div><div class="m-sub">3 things. Everything else can wait.</div></div><span class="count" aria-label="3 waiting">3</span></div>' +
+        '<div class="inbox">' +
+        '<div class="group"><span>Needs a decision</span><span>2</span></div>' +
+        row('content', 'needs', C.name, 'Send newsletter #18 to 1,240 people?', '2m', true) +
+        row('finance', 'needs', F.name, 'Renew the design tool at $15 a month? Due Friday.', '1h') +
+        '<div class="group"><span>Blocked</span><span>1</span></div>' +
+        row('support', 'needs', S.name, 'Lost the mail login. Sign in again and I\'ll carry on.', '12m') +
+        '<div class="group"><span>Ready</span><span>2</span></div>' +
+        row('research', 'done', R.name, 'Competitor pricing: 3 changes found.', '$0.07') +
+        row('design', 'done', D.name, 'Landing page v2 is up for you to look at.', '$0.21') +
+        '</div><div class="foot">' + esc(G.name) + ' and Polvo are working. Nobody else needs you.</div>';
+    },
+    receipts: function () {
+      function r(time, st, who, what, meta) {
+        return '<div class="rc-row"><span class="rc-time">' + time + '</span><div><div class="rc-what"><b>' + esc(who) + '</b> ' + esc(what) + '</div><div class="rc-meta">' + status(st) + '<span class="cost">' + meta + '</span></div></div></div>';
+      }
+      return '<div class="m-head"><div class="id"><div class="m-title">Receipts</div><div class="m-sub">Today · 4 jobs · $0.36</div></div>' + meter() + '</div>' +
+        '<div class="rc">' +
+        r('09:05', 'needs', C.name, 'wants to send newsletter #18', 'waiting 2m · $0.00') +
+        r('09:04', 'unchecked', C.name, 'drafted newsletter #18', '4m 10s · $0.31') +
+        r('09:02', 'checked', R.name, 'checked 2 figures against their sources', '1m 42s · $0.04') +
+        '<div class="rc-open"><b>What changed</b><br>signups 420 → 412 (source: dashboard export)<br>churn 2.1% confirmed<br><b>You said</b> "write signups, not sign-ups"<br>Saved to ' + esc(C.name) + '\'s notes. Will be reread every run.</div>' +
+        r('07:00', 'failed', S.name, 'morning inbox sort: mail login expired', '8s · $0.01') +
+        '</div>';
+    },
+    onboard: function (theme) {
+      return '<div class="onb">' + av('polvo', 112, 'hello', true) +
+        '<h4>Hi, I\'m Polvo!</h4>' +
+        '<p>I run a small team of agents that works for you, on this machine. We start with me and two helpers.</p>' +
+        '<label>What should I call you?<input class="field" placeholder="Your name" id="name-' + theme + '" autocomplete="off"></label>' +
+        '<button type="button" class="btn btn-sky">Let\'s start</button></div>' +
+        '<div class="deal"><h5>The deal, before anything else</h5><ul>' +
+        ['I read only the folders and accounts you pick.', 'I draft. I never send, pay, publish or delete without your OK.', 'You see what every job cost, and I stop at your budget.', 'Everything runs here, on the AI subscription you already pay for.'].map(function (t) { return '<li>' + ico('check', 16) + '<span>' + t + '</span></li>'; }).join('') +
+        '</ul></div>' +
+        '<div class="steps"><i class="on"></i><i></i><i></i><i></i><span>1 of 4 · hello, access, first job, budget</span></div>';
+    }
+  };
+  $$('[data-mock]').forEach(function (pair) {
+    var kind = pair.getAttribute('data-mock');
+    pair.innerHTML = ['light', 'dark'].map(function (theme) {
+      return '<div><div class="mock" data-theme="' + theme + '">' + MOCKS[kind](theme) + '</div><div class="mock-tag">' + theme + (theme === 'light' ? ' · default' : '') + '</div></div>';
+    }).join('');
+    mountAll(pair);
+  });
+
+  /* ---------------- start ---------------- */
+  setMotion(!(mq && mq.matches));
+  if (mq && mq.addEventListener) mq.addEventListener('change', function (e) { setMotion(!e.matches); });
+  if (E.motion) setTimeout(greet, 600);
+})();
+</script>
+</body>
+</html>

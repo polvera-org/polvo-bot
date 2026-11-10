@@ -1,0 +1,1812 @@
+<!doctype html>
+<html lang="pt-BR" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Polvo Bot · Moodboard B · Engenharia agêntica de verdade</title>
+<meta name="color-scheme" content="dark light">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+/* ------------------------------------------------------------------ tokens
+   Escuro primeiro. Qualquer elemento com data-theme vira um escopo de tema,
+   o que permite mostrar claro e escuro lado a lado na mesma página. */
+:root, [data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #161614; --surface: #1e1d1b; --surface-2: #272624;
+  --line: #3b3936; --line-strong: #6f6c66;
+  --text: #f1faee; --muted: #aab3a7; --faint: #8a9287;
+  --accent: #8f9bff; --accent-hover: #a9b2ff; --accent-active: #c3c9ff; --on-accent: #161614; --accent-soft: #2a2c52;
+  --ok: #d9ed92; --ok-soft: #2b3216;
+  --warn: #ffc56b; --warn-soft: #3a2c10;
+  --danger: #ff9a8a; --danger-soft: #3f1f1b;
+  --info: #48cae4;
+  --pv-print: #8f9bff;
+  --shadow: 0 1px 0 rgba(0,0,0,.4), 0 18px 40px -18px rgba(0,0,0,.7);
+}
+[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f1faee; --surface: #fbfefa; --surface-2: #e4eee0;
+  --line: #cdd9c9; --line-strong: #7d887a;
+  --text: #252422; --muted: #585f56; --faint: #636a61;
+  --accent: #2430c4; --accent-hover: #1a24a0; --accent-active: #121a7c; --on-accent: #ffffff; --accent-soft: #dde2fb;
+  --ok: #49650a; --ok-soft: #e3efc0;
+  --warn: #8a5200; --warn-soft: #fbe9c8;
+  --danger: #b3261e; --danger-soft: #fadcd8;
+  --info: #0b7189;
+  --pv-print: #2430c4;
+  --shadow: 0 1px 0 rgba(37,36,34,.06), 0 18px 40px -22px rgba(37,36,34,.35);
+}
+:root {
+  --f-display: "Bricolage Grotesque", "Avenir Next", "Segoe UI", system-ui, sans-serif;
+  --f-ui: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --f-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  /* tintas dos personagens: meio-tom, valem nos dois temas */
+  --pv-tinta: #5566ff; --pv-ciano: #0e89a7; --pv-lilas: #9b62e0; --pv-rosa: #d44a89;
+  --pv-menta: #1f9166; --pv-pessego: #cc6126; --pv-areia: #907f42;
+}
+/* o rosto é um vazado: usa a cor da superfície onde o personagem está */
+[data-theme] { --pv-knock: var(--bg); --pv-acc: var(--text); --pv-ink: var(--text); --pv-alert: var(--warn); --pv-ok: var(--ok); }
+.on-surface { --pv-knock: var(--surface); }
+.on-surface-2 { --pv-knock: var(--surface-2); }
+
+/* ------------------------------------------------------------------ base */
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; scrollbar-color: var(--line-strong) var(--bg); }
+body { margin: 0; background: var(--bg); color: var(--text); font: 400 16px/1.55 var(--f-ui); -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; overflow-x: hidden; }
+h1, h2, h3, h4, p, ul, ol, figure { margin: 0; }
+ul, ol { padding: 0; list-style: none; }
+a { color: var(--accent); text-underline-offset: 3px; }
+a:hover { color: var(--accent-hover); }
+button { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+::selection { background: var(--accent); color: var(--on-accent); }
+code, .mono { font-family: var(--f-mono); font-size: .88em; font-variant-ligatures: none; }
+svg.pv { display: block; flex: none; align-self: center; }
+.wrap { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
+.scroll { overflow: auto; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+.scroll::-webkit-scrollbar { height: 8px; width: 8px; }
+.scroll::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 8px; }
+.scroll::-webkit-scrollbar-track { background: transparent; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.label { font: 500 12px/1.3 var(--f-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.muted { color: var(--muted); }
+.small { font-size: 14px; line-height: 1.5; }
+.tiny { font-size: 13px; line-height: 1.45; }
+.num { font-family: var(--f-mono); font-variant-numeric: tabular-nums; }
+
+/* ------------------------------------------------------------------ controles */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; padding: 9px 15px; border-radius: 10px; border: 1px solid transparent; background: transparent; color: var(--text); font: 600 14px/1.1 var(--f-ui); cursor: pointer; text-decoration: none; white-space: nowrap; transition: background-color .12s, border-color .12s, color .12s; }
+.btn-primary { background: var(--accent); color: var(--on-accent); }
+.btn-primary:hover { background: var(--accent-hover); color: var(--on-accent); }
+.btn-primary:active { background: var(--accent-active); color: var(--on-accent); }
+.btn-ghost { border-color: var(--line-strong); }
+.btn-ghost:hover { background: var(--surface-2); color: var(--text); }
+.btn-ghost:active { background: var(--accent-soft); color: var(--text); }
+.btn-quiet { color: var(--muted); }
+.btn-quiet:hover { background: var(--surface-2); color: var(--text); }
+.btn-quiet:active { background: var(--accent-soft); color: var(--text); }
+.btn-sm { min-height: 32px; padding: 6px 10px; font-size: 13px; border-radius: 8px; }
+.btn[disabled] { opacity: 1; color: var(--faint); border-color: var(--line); background: transparent; cursor: not-allowed; }
+.btn[aria-pressed="true"], .btn[aria-pressed="true"]:hover { background: var(--accent-soft); color: var(--text); border-color: var(--accent); }
+
+.seg { display: inline-flex; flex-wrap: wrap; gap: 4px; padding: 4px; background: var(--surface-2); border-radius: 12px; }
+.seg button { min-height: 34px; padding: 6px 11px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font: 500 13px/1.1 var(--f-ui); cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+.seg button:hover { background: var(--surface); color: var(--text); }
+.seg button[aria-pressed="true"], .seg button[aria-pressed="true"]:hover { background: var(--accent-soft); color: var(--text); box-shadow: inset 0 0 0 1px var(--accent); }
+
+.sw { position: relative; width: 38px; height: 22px; flex: none; border-radius: 22px; border: 1px solid var(--line-strong); background: var(--surface-2); cursor: pointer; padding: 0; transition: background-color .12s, border-color .12s; }
+.sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--muted); transition: transform .14s, background-color .12s; }
+.sw:hover { border-color: var(--text); }
+.sw[aria-checked="true"] { background: var(--warn-soft); border-color: var(--warn); }
+.sw[aria-checked="true"]::after { transform: translateX(16px); background: var(--warn); }
+.sw[aria-disabled="true"] { cursor: not-allowed; }
+.sw-row { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+
+.field { width: 100%; min-height: 42px; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--line-strong); background: var(--bg); color: var(--text); font: 400 14px/1.4 var(--f-ui); }
+.field::placeholder { color: var(--faint); }
+.field:hover { border-color: var(--text); }
+.field:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-color: var(--accent); }
+textarea.field { resize: vertical; min-height: 64px; }
+
+.st { display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px 4px 7px; border-radius: 999px; font: 600 12px/1.2 var(--f-ui); white-space: nowrap; }
+.st::before { font: 700 12px/1 var(--f-mono); }
+.st-need { background: var(--warn-soft); color: var(--warn); } .st-need::before { content: "!"; }
+.st-ok { background: var(--ok-soft); color: var(--ok); } .st-ok::before { content: "\2713"; }
+.st-fail { background: var(--danger-soft); color: var(--danger); } .st-fail::before { content: "\00d7"; }
+.st-work { background: var(--accent-soft); color: var(--accent); } .st-work::before { content: "\2026"; }
+.st-idle { background: var(--surface-2); color: var(--muted); } .st-idle::before { content: "\00b7"; }
+
+.menu-wrap { position: relative; display: inline-block; }
+.menu-btn { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 4px 10px 4px 6px; border-radius: 10px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--text); font: 500 13px/1.1 var(--f-ui); cursor: pointer; }
+.menu-btn:hover { background: var(--surface-2); }
+.menu-btn[aria-expanded="true"], .menu-btn[aria-expanded="true"]:hover { border-color: var(--accent); background: var(--accent-soft); }
+.menu-btn .car { width: 8px; height: 8px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(45deg) translateY(-2px); margin-left: 2px; }
+.menu { position: absolute; z-index: 30; top: calc(100% + 6px); left: 0; min-width: 190px; padding: 6px; border-radius: 12px; border: 1px solid var(--line-strong); background: var(--surface); box-shadow: var(--shadow); --pv-knock: var(--surface); }
+.menu button { display: flex; align-items: center; gap: 9px; width: 100%; padding: 6px 8px; border: 0; border-radius: 8px; background: transparent; color: var(--text); font: 500 13px/1.2 var(--f-ui); cursor: pointer; text-align: left; }
+.menu button small { color: var(--muted); font-size: 12px; margin-left: auto; padding-left: 10px; }
+.menu button:hover { background: var(--surface-2); }
+.menu button[aria-selected="true"], .menu button[aria-selected="true"]:hover { background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+
+/* ------------------------------------------------------------------ topo */
+.top { position: sticky; top: 0; z-index: 40; background: var(--bg); border-bottom: 1px solid var(--line); }
+.top .wrap { display: flex; align-items: center; gap: 14px; min-height: 58px; }
+.lock { display: inline-flex; align-items: center; gap: 9px; color: var(--text); text-decoration: none; }
+.lock:hover { color: var(--text); }
+.wm { font: 800 22px/1 var(--f-display); letter-spacing: -.03em; display: inline-flex; align-items: baseline; gap: .26em; white-space: nowrap; }
+.wm b { font: 500 .66em/1 var(--f-mono); letter-spacing: -.02em; color: var(--accent); }
+.top nav { display: flex; gap: 2px; margin-left: 10px; flex: 1; min-width: 0; }
+.top nav a { padding: 8px 10px; border-radius: 8px; color: var(--muted); text-decoration: none; font: 500 13px/1 var(--f-ui); white-space: nowrap; }
+.top nav a:hover { background: var(--surface-2); color: var(--text); }
+.top .tools { display: flex; gap: 6px; margin-left: auto; }
+@media (max-width: 900px) { .top nav { display: none; } }
+
+/* ------------------------------------------------------------------ seções */
+section { padding: 84px 0; border-top: 1px solid var(--line); scroll-margin-top: 58px; }
+.sec-head { display: grid; gap: 12px; max-width: 760px; margin-bottom: 40px; }
+.sec-head .label b { color: var(--accent); font-weight: 500; }
+h2 { font: 700 clamp(30px, 4.4vw, 44px)/1.05 var(--f-display); letter-spacing: -.025em; }
+h3 { font: 700 20px/1.2 var(--f-display); letter-spacing: -.015em; }
+h4 { font: 600 15px/1.3 var(--f-ui); }
+.lead { font-size: 18px; line-height: 1.5; color: var(--muted); }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 22px; --pv-knock: var(--surface); }
+.grid { display: grid; gap: 18px; }
+.g2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.g3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 900px) { .g3 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 680px) { .g2, .g3 { grid-template-columns: minmax(0, 1fr); } section { padding: 60px 0; } .wrap { padding: 0 16px; } .card { padding: 18px; } }
+.stack { display: grid; gap: 12px; align-content: start; }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.note { border-left: 2px solid var(--accent); padding: 2px 0 2px 14px; color: var(--muted); font-size: 14px; line-height: 1.5; }
+.note strong { color: var(--text); font-weight: 600; }
+.sub { margin: 44px 0 16px; display: grid; gap: 6px; max-width: 760px; }
+
+/* ------------------------------------------------------------------ 1. hero */
+.hero { border-top: 0; padding: 56px 0 76px; position: relative; overflow: hidden; }
+.hero .wrap { display: grid; grid-template-columns: minmax(0, 1.08fr) minmax(0, .92fr); gap: 48px; align-items: center; }
+.hero h1 { font: 800 clamp(40px, 6.6vw, 76px)/.96 var(--f-display); letter-spacing: -.04em; margin: 16px 0 22px; text-wrap: balance; }
+.hero h1 em { font-style: normal; color: var(--accent); }
+.hero .lead { max-width: 33em; }
+.flow-line { display: flex; flex-wrap: wrap; gap: 6px 4px; align-items: center; margin-top: 30px; font: 500 13px/1.3 var(--f-mono); color: var(--muted); }
+.flow-line i { font-style: normal; color: var(--faint); }
+.flow-line .you { color: var(--warn); }
+/* o Polvo é impresso direto no fundo do hero: sem cartão, sem moldura */
+/* O balão mora dentro da caixa da figura e fica no fluxo normal (nada de position: absolute):
+   é a primeira linha da grade, o Polvo é a segunda. Assim ele não tem como cair sobre a coluna
+   de texto, em nenhuma largura. A margem negativa só o aproxima da cabeça, dentro do vazio que
+   o desenho deixa acima dela (14% da altura). */
+.hero-art { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; margin: 0 auto; width: min(100%, 440px); }
+.hero-art > [data-pv] { width: 100%; cursor: pointer; }
+.hero-art .pv { width: 100%; height: auto; }
+.bubble { position: relative; z-index: 1; margin: 0 0 -8% 4%; max-width: 92%; padding: 11px 15px; border-radius: 16px 16px 4px 16px; background: var(--text); color: var(--bg); font: 700 clamp(17px, 2.3vw, 22px)/1.2 var(--f-display); letter-spacing: -.01em; min-height: calc(1.2em + 22px); overflow-wrap: anywhere; }
+.bubble:empty { visibility: hidden; }
+@media (max-width: 860px) { .hero .wrap { grid-template-columns: minmax(0, 1fr); gap: 28px; } .hero { padding-top: 36px; } .hero-art { width: min(100%, 340px); } }
+
+/* ------------------------------------------------------------------ 2. logo */
+.tile { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 12px; display: grid; place-items: center; }
+.variant { display: grid; gap: 14px; align-content: start; }
+.variant .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.variant .pair .tile { aspect-ratio: 1; padding: 10px; overflow: hidden; }
+.variant .pair .tile > [data-pv] { width: 78%; }
+.variant .pair .tile .pv { width: 100%; height: auto; }
+.badge { display: inline-flex; align-items: center; padding: 3px 8px; border-radius: 999px; background: var(--accent); color: var(--on-accent); font: 700 11px/1.3 var(--f-mono); letter-spacing: .04em; text-transform: uppercase; vertical-align: middle; margin-left: 6px; }
+.crop { width: 78%; aspect-ratio: 1; border-radius: 22%; overflow: hidden; background: var(--pv-tinta); display: grid; place-items: center; }
+.crop > [data-pv] { width: 100%; }
+.crop .pv { width: 100%; height: auto; }
+.sizes { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.sizes .tile { padding: 22px 18px; display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-around; gap: 16px; }
+.sizes figure { display: grid; justify-items: center; gap: 8px; }
+.sizes figcaption { font: 500 12px/1 var(--f-mono); color: var(--muted); }
+.appicon { width: 180px; height: 180px; border-radius: 40px; background: var(--surface-2); display: grid; place-items: center; border: 1px solid var(--line); --pv-knock: var(--surface-2); }
+.locks { display: grid; grid-template-columns: 1.3fr 1fr; gap: 12px; }
+.locks .tile { padding: 34px 20px; }
+.lock-h { display: inline-flex; align-items: center; gap: 14px; }
+.lock-h .wm { font-size: clamp(34px, 6vw, 52px); }
+.lock-v { display: grid; justify-items: center; gap: 6px; text-align: center; }
+.lock-v .wm { font-size: 34px; }
+.tagline { font: 500 12px/1.3 var(--f-mono); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+@media (max-width: 760px) { .sizes, .locks { grid-template-columns: minmax(0, 1fr); } .appicon { width: 132px; height: 132px; border-radius: 30px; } .appicon .pv { width: 96px; height: 96px; } }
+
+/* ------------------------------------------------------------------ 3. paleta */
+.origin { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.origin .sw-big { height: 74px; border-radius: 12px; border: 1px solid var(--line); margin-bottom: 10px; }
+.inks { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 10px; }
+.inks figure { display: grid; justify-items: center; gap: 6px; padding: 14px 6px 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); --pv-knock: var(--surface); text-align: center; }
+.inks i { width: 100%; height: 6px; border-radius: 6px; display: block; }
+@media (max-width: 860px) { .origin { grid-template-columns: repeat(2, minmax(0, 1fr)); } .inks { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (max-width: 420px) { .inks { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.themepanel { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 16px; padding: 20px; display: grid; gap: 16px; align-content: start; min-width: 0; }
+.toks { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 8px; }
+.tok { display: grid; gap: 5px; font: 500 12px/1.25 var(--f-mono); color: var(--muted); min-width: 0; }
+.tok i { height: 38px; border-radius: 8px; border: 1px solid var(--line-strong); display: block; }
+.tok b { color: var(--text); font-weight: 500; overflow-wrap: anywhere; }
+table.ct { width: 100%; border-collapse: collapse; font-size: 13px; min-width: 430px; }
+table.ct th { text-align: left; font: 500 12px/1.3 var(--f-mono); color: var(--muted); padding: 6px 8px; border-bottom: 1px solid var(--line-strong); white-space: nowrap; }
+table.ct td { padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+table.ct td.num { text-align: right; white-space: nowrap; }
+.aa { display: inline-block; min-width: 76px; text-align: center; padding: 3px 7px; border-radius: 6px; font: 700 11px/1.3 var(--f-mono); }
+.aa-pass { background: var(--ok-soft); color: var(--ok); }
+.aa-big { background: var(--warn-soft); color: var(--warn); }
+.aa-fail { background: var(--danger-soft); color: var(--danger); }
+.demo { display: inline-grid; place-items: center; min-width: 46px; height: 26px; padding: 0 8px; border-radius: 6px; font: 600 13px/1 var(--f-ui); border: 1px solid var(--line); }
+.type-row { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 18px; padding: 22px 0; border-top: 1px solid var(--line); align-items: start; }
+.type-row:first-child { border-top: 0; padding-top: 0; }
+@media (max-width: 680px) { .type-row { grid-template-columns: minmax(0, 1fr); gap: 8px; } }
+.t-display { font: 800 clamp(34px, 6vw, 60px)/.98 var(--f-display); letter-spacing: -.035em; }
+pre.code { margin: 0; padding: 16px 18px; border-radius: 12px; background: var(--bg); border: 1px solid var(--line); font: 400 13px/1.7 var(--f-mono); color: var(--text); }
+pre.code .c { color: var(--faint); } pre.code .k { color: var(--accent); } pre.code .s { color: var(--ok); } pre.code .w { color: var(--warn); }
+
+/* ------------------------------------------------------------------ 4. motor */
+.lab { display: grid; grid-template-columns: minmax(0, 360px) minmax(0, 1fr); gap: 18px; }
+.stage { display: grid; justify-items: center; align-content: center; gap: 10px; min-height: 380px; background: var(--bg); border: 1px solid var(--line); border-radius: 16px; padding: 18px; --pv-knock: var(--bg); position: relative; }
+.stage .pv { width: min(100%, 270px); height: auto; }
+.stage-name { font: 700 20px/1.1 var(--f-display); }
+.ctl { display: grid; gap: 8px; }
+.ctl + .ctl { margin-top: 18px; }
+.say { display: flex; gap: 8px; }
+@media (max-width: 860px) { .lab { grid-template-columns: minmax(0, 1fr); } .stage { min-height: 300px; } }
+.gram { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
+.gram li { padding: 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); display: grid; gap: 4px; align-content: start; }
+.gram li b { font: 700 16px/1.2 var(--f-display); }
+.gram li span { font-size: 13px; line-height: 1.45; color: var(--muted); }
+@media (max-width: 900px) { .gram { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 420px) { .gram { grid-template-columns: minmax(0, 1fr); } }
+table.leg { border-collapse: collapse; min-width: 640px; width: 100%; }
+table.leg th { font: 500 12px/1.3 var(--f-mono); color: var(--muted); padding: 8px 10px; text-align: center; border-bottom: 1px solid var(--line-strong); white-space: nowrap; }
+table.leg th:first-child, table.leg td:first-child { text-align: left; }
+table.leg td { padding: 8px 10px; border-bottom: 1px solid var(--line); text-align: center; vertical-align: middle; }
+table.leg td .pv { margin: 0 auto; }
+table.leg td:first-child { font: 600 14px/1.2 var(--f-ui); white-space: nowrap; }
+table.leg td:first-child small { display: block; font: 400 12px/1.3 var(--f-ui); color: var(--muted); }
+table.leg .sep { border-left: 1px solid var(--line); }
+
+/* ------------------------------------------------------------------ 5. time */
+.team { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+.member { display: grid; gap: 10px; align-content: start; justify-items: start; padding: 18px; border-radius: 16px; border: 1px solid var(--line); background: var(--surface); --pv-knock: var(--surface); min-width: 0; }
+.member.lead-card { grid-column: span 2; grid-template-columns: auto minmax(0, 1fr); column-gap: 18px; align-items: center; border-color: var(--line-strong); }
+.member.lead-card > .pvbox { grid-row: span 4; }
+.member h3 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.member h3 small { font: 500 12px/1.3 var(--f-mono); color: var(--muted); letter-spacing: .04em; text-transform: uppercase; }
+.member p { font-size: 14px; line-height: 1.5; color: var(--muted); }
+.member .meta { font: 500 12px/1.4 var(--f-mono); color: var(--faint); }
+.member .jar { display: none; }
+@media (max-width: 980px) { .team { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 520px) { .team { grid-template-columns: minmax(0, 1fr); } .member.lead-card { grid-column: auto; grid-template-columns: minmax(0, 1fr); } .member.lead-card > .pvbox { grid-row: auto; } }
+
+/* ------------------------------------------------------------------ 6. esteira */
+.pipe { border: 1px solid var(--line-strong); border-radius: 20px; background: var(--surface); --pv-knock: var(--surface); }
+.pipe-top { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; padding: 16px 20px; border-bottom: 1px solid var(--line); }
+.pipe-top h3 { margin-right: auto; }
+.map { display: flex; align-items: flex-start; padding: 22px 20px 16px; background: var(--bg); --pv-knock: var(--bg); border-bottom: 1px solid var(--line); }
+.map-node { display: grid; justify-items: center; gap: 6px; flex: none; width: 76px; text-align: center; font: 600 12px/1.2 var(--f-ui); color: var(--muted); }
+.map-node .ring { width: 52px; height: 52px; border-radius: 50%; display: grid; place-items: center; border: 2px solid transparent; }
+.map-node[data-s="now"] { color: var(--text); } .map-node[data-s="now"] .ring { border-color: var(--accent); }
+.map-node[data-s="done"] { color: var(--text); }
+.map-gate .ring { border: 2px dashed var(--warn); color: var(--warn); }
+.map-gate { color: var(--warn); }
+.map-gate[data-s="now"] .ring { border-style: solid; background: var(--warn-soft); border-color: var(--warn); }
+.map-gate[data-s="done"] .ring { border-style: solid; border-color: var(--ok); color: var(--ok); }
+.map-gate[data-s="done"] { color: var(--ok); }
+.map-link { flex: 1 1 14px; min-width: 14px; height: 2px; margin-top: 26px; background-image: linear-gradient(90deg, var(--line-strong) 50%, transparent 50%); background-size: 8px 2px; }
+.map-link[data-s="done"] { background: var(--accent); }
+.narr { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 14px 20px; border-bottom: 1px solid var(--line); min-height: 68px; }
+.narr p { flex: 1 1 240px; font-size: 15px; line-height: 1.4; }
+.narr .cost { font: 500 13px/1.3 var(--f-mono); color: var(--muted); white-space: nowrap; }
+.steps { display: grid; }
+.step { display: grid; grid-template-columns: 30px 52px minmax(0, 1.5fr) minmax(0, 1fr) auto; gap: 6px 16px; align-items: center; padding: 16px 20px; border-bottom: 1px solid var(--line); }
+.step[data-s="now"] { background: var(--accent-soft); --pv-knock: var(--accent-soft); }
+.step .n { font: 500 13px/1 var(--f-mono); color: var(--faint); }
+.step[data-s="now"] .n { color: var(--text); }
+.step h4 { font: 700 18px/1.2 var(--f-display); display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+.step .jar { display: none; font: 500 12px/1.3 var(--f-mono); color: var(--muted); letter-spacing: 0; }
+.jargon .jar { display: inline; }
+.jargon .member .jar { display: block; }
+.step .gets { font-size: 14px; color: var(--text); margin-top: 2px; }
+.step .learn { font-size: 13px; line-height: 1.45; color: var(--muted); margin-top: 4px; }
+.step .learn b { font: 500 12px/1 var(--f-mono); color: var(--accent); letter-spacing: .04em; text-transform: uppercase; margin-right: 6px; }
+.step[data-s="now"] .learn, .step[data-s="now"] .jar { color: var(--text); }
+.step .cfg { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.step .end { display: grid; justify-items: end; gap: 6px; }
+.step .price { font: 500 14px/1 var(--f-mono); white-space: nowrap; }
+.step .mv { display: flex; gap: 2px; }
+.icon-btn { width: 30px; height: 30px; display: inline-grid; place-items: center; border-radius: 8px; border: 0; background: transparent; color: var(--muted); cursor: pointer; font: 500 15px/1 var(--f-mono); }
+.icon-btn:hover { background: var(--surface-2); color: var(--text); }
+.icon-btn:active { background: var(--accent-soft); color: var(--text); }
+.icon-btn[disabled] { color: var(--line-strong); cursor: not-allowed; background: transparent; }
+.step[data-s="now"] .icon-btn { color: var(--text); }
+.gate { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 12px 20px 12px 66px; border-bottom: 1px solid var(--line); background: var(--warn-soft); color: var(--text); }
+.gate .who { display: inline-flex; align-items: center; gap: 8px; font: 700 14px/1.2 var(--f-ui); color: var(--warn); }
+.gate p { flex: 1 1 220px; font-size: 13px; line-height: 1.45; }
+.gate[data-s="done"] { background: var(--ok-soft); } .gate[data-s="done"] .who { color: var(--ok); }
+.gate[data-s="now"] { box-shadow: inset 3px 0 0 var(--warn); }
+.step[data-s="now"] .icon-btn[disabled] { color: var(--line-strong); }
+.person { width: 18px; height: 18px; flex: none; }
+.pipe-foot { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; padding: 16px 20px; }
+.pipe-foot .sum { margin-right: auto; font: 500 13px/1.5 var(--f-mono); color: var(--muted); }
+.pipe-foot .sum b { color: var(--text); font-weight: 500; }
+@media (max-width: 940px) {
+  .step { grid-template-columns: 26px 48px minmax(0, 1fr) auto; }
+  .step .cfg { grid-column: 3 / -1; }
+  .step .end { grid-row: 1; grid-column: 4; }
+  .gate { padding-left: 20px; }
+}
+@media (max-width: 520px) {
+  .step { grid-template-columns: 48px minmax(0, 1fr) auto; padding: 14px 16px; }
+  .step .n { display: none; }
+  .step .cfg { grid-column: 1 / -1; }
+  .step .end { grid-column: 3; }
+  .pipe-top, .narr, .pipe-foot, .gate { padding-left: 16px; padding-right: 16px; }
+  .map { padding-left: 12px; padding-right: 12px; }
+}
+
+/* telas estáticas */
+.mocks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; align-items: start; }
+@media (max-width: 860px) { .mocks { grid-template-columns: minmax(0, 1fr); } }
+.mock { border: 1px solid var(--line); border-radius: 18px; background: var(--surface); --pv-knock: var(--surface); overflow: hidden; min-width: 0; }
+.mock-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 11px 18px; border-bottom: 1px solid var(--line); }
+.mock-body { padding: 18px; display: grid; gap: 14px; }
+.mock-why { padding: 12px 18px; border-top: 1px solid var(--line); background: var(--bg); font-size: 13px; line-height: 1.5; color: var(--muted); }
+.mock-why b { color: var(--text); font-weight: 600; }
+.msg { display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 10px; align-items: start; }
+.msg .txt { font-size: 14.5px; line-height: 1.5; }
+.msg .txt b.nm { display: block; font: 600 13px/1.3 var(--f-ui); margin-bottom: 2px; }
+.msg.me { grid-template-columns: minmax(0, 1fr); justify-items: end; }
+.msg.me .txt { background: var(--surface-2); padding: 9px 13px; border-radius: 14px 14px 4px 14px; max-width: 86%; }
+.deleg { display: grid; gap: 6px; margin-top: 10px; }
+.deleg li { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; gap: 9px; align-items: center; padding: 7px 10px; border-radius: 10px; background: var(--bg); --pv-knock: var(--bg); font-size: 13px; line-height: 1.35; }
+.deleg li span b { font-weight: 600; }
+.composer { display: flex; gap: 8px; align-items: center; padding: 6px 6px 6px 14px; border-radius: 12px; border: 1px solid var(--line-strong); background: var(--bg); color: var(--faint); font-size: 14px; }
+.composer span { flex: 1; }
+.appr h3 { font-size: 22px; }
+.appr .plain { display: grid; gap: 7px; font-size: 14.5px; line-height: 1.45; }
+.appr .plain li { padding-left: 16px; position: relative; }
+.appr .plain li::before { content: ""; position: absolute; left: 0; top: .62em; width: 6px; height: 2px; background: var(--muted); }
+.risk { display: grid; gap: 6px; }
+.risk li { display: grid; grid-template-columns: 62px minmax(0, 1fr); gap: 10px; align-items: baseline; font-size: 13.5px; line-height: 1.4; padding: 8px 10px; border-radius: 10px; background: var(--bg); }
+.risk code { display: block; color: var(--muted); overflow-wrap: anywhere; }
+.lv { font: 700 11px/1.3 var(--f-mono); letter-spacing: .04em; text-transform: uppercase; }
+.lv-hi { color: var(--danger); } .lv-md { color: var(--warn); } .lv-lo { color: var(--muted); }
+.evid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.evid li { padding: 10px; border-radius: 10px; border: 1px solid var(--line); font-size: 12.5px; line-height: 1.4; color: var(--muted); }
+.evid b { display: block; font: 500 15px/1.2 var(--f-mono); color: var(--text); margin-bottom: 3px; }
+@media (max-width: 480px) { .evid { grid-template-columns: minmax(0, 1fr); } }
+.meter { height: 10px; border-radius: 10px; background: var(--surface-2); overflow: hidden; }
+.meter i { display: block; height: 100%; background: var(--accent); border-radius: 10px 2px 2px 10px; }
+.big-num { font: 500 30px/1 var(--f-mono); letter-spacing: -.03em; }
+.big-num small { font-size: 14px; color: var(--muted); letter-spacing: 0; }
+.bars { display: grid; gap: 9px; }
+.bars li { display: grid; grid-template-columns: 24px 70px minmax(0, 1fr) 62px; gap: 9px; align-items: center; font-size: 13px; }
+.bars .bar { height: 8px; border-radius: 2px 6px 6px 2px; background: var(--accent); min-width: 2px; }
+.bars .v { font: 500 13px/1 var(--f-mono); text-align: right; }
+.bars .track { display: block; }
+.inbox li { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 12px; align-items: start; padding: 13px 0; border-top: 1px solid var(--line); }
+.inbox li:first-child { border-top: 0; padding-top: 0; }
+.inbox li:last-child { padding-bottom: 0; }
+.inbox h4 { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+.inbox p { font-size: 13.5px; line-height: 1.45; color: var(--muted); margin: 3px 0 9px; }
+.rec li { display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 12px; padding: 12px 0; border-top: 1px solid var(--line); }
+.rec li:first-child { border-top: 0; padding-top: 0; }
+.rec li:last-child { padding-bottom: 0; }
+.rec h4 { font-size: 14.5px; }
+.rec p { font-size: 13.5px; line-height: 1.45; color: var(--muted); margin-top: 2px; }
+.rec .facts { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 7px; font: 500 12px/1.4 var(--f-mono); color: var(--muted); }
+.onb { display: grid; gap: 16px; }
+.onb-hi { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 14px; align-items: center; }
+.onb-hi h3 { font-size: 24px; }
+.acc-list { display: grid; gap: 8px; }
+.acc-list li { display: grid; grid-template-columns: 132px minmax(0, 1fr); gap: 10px; font-size: 13.5px; line-height: 1.45; padding: 9px 12px; border-radius: 10px; background: var(--bg); }
+.acc-list li b { font: 500 12px/1.5 var(--f-mono); color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+@media (max-width: 480px) { .acc-list li { grid-template-columns: minmax(0, 1fr); gap: 2px; } .onb-hi { grid-template-columns: 64px minmax(0, 1fr); } .onb-hi .pv { width: 64px; height: 64px; } }
+
+/* ------------------------------------------------------------------ 7. notas */
+.dec { display: grid; gap: 0; }
+.dec li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); gap: 8px 28px; padding: 18px 0; border-top: 1px solid var(--line); }
+.dec li:first-child { border-top: 0; }
+.dec h4 { font: 700 17px/1.25 var(--f-display); }
+.dec p { font-size: 14.5px; line-height: 1.55; color: var(--muted); }
+.dec p q, .dec p em { color: var(--text); font-style: normal; }
+.dec .src { display: block; margin-top: 6px; font: 500 12px/1.4 var(--f-mono); color: var(--faint); }
+@media (max-width: 760px) { .dec li { grid-template-columns: minmax(0, 1fr); } }
+.qs { display: grid; gap: 10px; counter-reset: q; }
+.qs li { counter-increment: q; display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 4px 10px; padding: 14px 16px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); font-size: 14.5px; line-height: 1.5; }
+.qs li::before { content: counter(q, decimal-leading-zero); font: 500 13px/1.7 var(--f-mono); color: var(--accent); }
+.qs li b { font-weight: 600; }
+.qs li span { color: var(--muted); }
+footer { padding: 34px 0 60px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { transition: none !important; animation: none !important; }
+}
+</style>
+</head>
+<body>
+<header class="top" id="topo">
+  <div class="wrap">
+    <a class="lock" href="#topo" aria-label="Polvo Bot, início">
+      <span data-pv data-role="polvo" data-size="30" data-eyes="0"></span>
+      <span class="wm">Polvo<b>Bot</b></span>
+    </a>
+    <nav aria-label="Seções">
+      <a href="#logo">Logo</a><a href="#paleta">Paleta</a><a href="#motor">Motor</a><a href="#time">Time</a><a href="#esteira">Esteira</a><a href="#notas">Notas</a>
+    </nav>
+    <div class="tools">
+      <button class="btn btn-ghost btn-sm" id="quietBtn" aria-pressed="false" title="Para os personagens: sem piscar, respirar ou balançar">Quieto</button>
+      <button class="btn btn-ghost btn-sm" id="themeBtn" aria-label="Mudar para o tema claro">Claro</button>
+    </div>
+  </div>
+</header>
+
+<main>
+<!-- =============================================================== 1. HERO -->
+<section class="hero">
+  <div class="wrap">
+    <div>
+      <p class="label"><b style="color:var(--accent);font-weight:500">Moodboard B</b> · direção código · pt-BR</p>
+      <h1>Engenharia agêntica <em>de verdade.</em></h1>
+      <p class="lead">Você lidera um time de agentes por uma esteira que já vem montada: entender, planejar, construir, testar, revisar, documentar. Nada entra no seu código sem passar por você. A esteira é sua para mudar, e cada etapa conta o que fez para você aprender junto.</p>
+      <div class="row" style="margin-top:28px">
+        <a class="btn btn-primary" href="#esteira">Ver a esteira</a>
+        <button class="btn btn-ghost" id="heroSay" type="button">Repetir a fala</button>
+      </div>
+      <p class="flow-line" aria-label="A esteira padrão, com duas paradas para você aprovar">
+        entender <i>→</i> planejar <i>→</i> <span class="you">você aprova</span> <i>→</i> construir <i>→</i> testar <i>→</i> revisar <i>→</i> <span class="you">você aprova</span> <i>→</i> documentar
+      </p>
+    </div>
+    <div>
+      <div class="hero-art">
+        <p class="sr">O Polvo diz: Oi, eu sou o Polvo!</p>
+        <div class="bubble" id="heroBubble" aria-hidden="true">Oi, eu sou o Polvo!</div>
+        <span id="heroPolvo" data-pv data-role="polvo" data-size="400" data-animated data-label="Polvo, um polvo azul de óculos escuros"></span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- =============================================================== 2. LOGO -->
+<section id="logo">
+  <div class="wrap">
+    <div class="sec-head">
+      <p class="label"><b>02</b> · Logo</p>
+      <h2>O logo é o Polvo, desenhado pelo motor.</h2>
+      <p class="lead">Dois caminhos para o ícone, saídos da mesma gramática chapada. Nos dois, a barra dos óculos sobre o azul é o que se reconhece de longe.</p>
+    </div>
+
+    <div class="grid g2">
+      <article class="card variant">
+        <div class="pair">
+          <div class="tile" data-theme="dark"><span data-pv data-role="polvo" data-size="120" data-eyes="0"></span></div>
+          <div class="tile" data-theme="light"><span data-pv data-role="polvo" data-size="120" data-eyes="0"></span></div>
+        </div>
+        <h3>A · Polvo de óculos <span class="badge">recomendado</span></h3>
+        <p class="small muted">Figura inteira, chapada, duas tintas. É literalmente o personagem do produto em pose de descanso, com os óculos opacos. Silhueta em T que aguenta 16 px.</p>
+      </article>
+      <article class="card variant">
+        <div class="pair">
+          <div class="tile" data-theme="dark"><div class="crop"><span data-pv data-role="polvo" data-size="120" data-eyes="0" data-viewbox="6 0 88 88"></span></div></div>
+          <div class="tile" data-theme="light"><div class="crop"><span data-pv data-role="polvo" data-size="120" data-eyes="0" data-viewbox="6 0 88 88"></span></div></div>
+        </div>
+        <h3>B · Selo-rosto</h3>
+        <p class="small muted">O quadrado azul vira a cabeça; sobram óculos e sorriso. Fortíssimo como ícone de app, mas perde os tentáculos: deixa de ser polvo e vira "um rosto de óculos".</p>
+      </article>
+    </div>
+
+    <div class="sub"><h3>A em 16, 32, 64 e 180 px</h3><p class="small muted">Cada tamanho usa o nível de detalhe desenhado para ele: em 16 e 32 px são quatro tentáculos grossos e a barra; a boca entra a partir de 32 px.</p></div>
+    <div class="sizes">
+      <div class="tile" data-theme="dark">
+        <figure><span data-pv data-role="polvo" data-size="16" data-eyes="0" data-mouth="0"></span><figcaption>16</figcaption></figure>
+        <figure><span data-pv data-role="polvo" data-size="32" data-eyes="0"></span><figcaption>32</figcaption></figure>
+        <figure><span data-pv data-role="polvo" data-size="64" data-eyes="0"></span><figcaption>64</figcaption></figure>
+        <figure><div class="appicon"><span data-pv data-role="polvo" data-size="132" data-eyes="0"></span></div><figcaption>180 · ícone do app</figcaption></figure>
+      </div>
+      <div class="tile" data-theme="light">
+        <figure><span data-pv data-role="polvo" data-size="16" data-eyes="0" data-mouth="0"></span><figcaption>16</figcaption></figure>
+        <figure><span data-pv data-role="polvo" data-size="32" data-eyes="0"></span><figcaption>32</figcaption></figure>
+        <figure><span data-pv data-role="polvo" data-size="64" data-eyes="0"></span><figcaption>64</figcaption></figure>
+        <figure><div class="appicon"><span data-pv data-role="polvo" data-size="132" data-eyes="0"></span></div><figcaption>180 · ícone do app</figcaption></figure>
+      </div>
+    </div>
+
+    <div class="sub"><h3>Wordmark e assinatura</h3><p class="small muted">"Polvo" em Bricolage Grotesque 800, apertado. "Bot" em JetBrains Mono, menor e na cor de ação: a metade simpática e a metade engenharia do nome, no próprio nome.</p></div>
+    <div class="locks">
+      <div class="tile" data-theme="dark">
+        <div class="lock-h"><span data-pv data-role="polvo" data-size="72" data-eyes="0"></span><span class="wm">Polvo<b>Bot</b></span></div>
+      </div>
+      <div class="tile" data-theme="light">
+        <div class="lock-v"><span data-pv data-role="polvo" data-size="96" data-eyes="0"></span><span class="wm">Polvo<b>Bot</b></span><span class="tagline">Engenharia agêntica de verdade</span></div>
+      </div>
+    </div>
+
+    <div class="grid g2" style="margin-top:24px">
+      <div class="note"><strong>Por que A.</strong> Logo, avatar e ilustração saem do mesmo desenho, então nunca divergem. A barra dos óculos mais larga que a cabeça dá uma silhueta que nenhum outro mascote de agente tem. E continua sendo um polvo, coisa que B abandona.</div>
+      <div class="note"><strong>A gravura pontilhada saiu.</strong> A primeira versão tinha um terceiro caminho, pontilhado sobre papel, e usava essa textura no hero. Por decisão sua, o Polvo é chapado em todo lugar, do favicon ao hero, impresso direto no fundo. O pontilhado sobrou só como um interruptor de experimento no laboratório do motor.</div>
+      <div class="note"><strong>Óculos no escuro.</strong> O acessório usa sempre a tinta de maior contraste com o fundo: preto no papel, papel na noite. Preto sobre fundo quase preto apagaria justamente a parte dos óculos que passa da cabeça. É a pergunta aberta nº 1.</div>
+      <div class="note"><strong>Logo x produto.</strong> No logo os óculos são opacos. No produto, dois pontos vazados aparecem na lente para o Polvo piscar, olhar e dormir como os outros agentes.</div>
+    </div>
+  </div>
+</section>
+
+<!-- =============================================================== 3. PALETA -->
+<section id="paleta">
+  <div class="wrap">
+    <div class="sec-head">
+      <p class="label"><b>03</b> · Paleta, tokens e tipografia</p>
+      <h2>Tinta azul e preto sobre papel. De noite, o negativo.</h2>
+      <p class="lead">Parti da referência, não da paleta geral: um azul de tinta, um preto, um papel. Três das suas quatro cores ficaram, em papéis de função. Escuro é o padrão; claro é o segundo tema.</p>
+    </div>
+
+    <div class="origin">
+      <div><div class="sw-big" style="background:#f1faee"></div><h4 class="mono">#f1faee</h4><p class="tiny muted">Ficou. É o papel: fundo do tema claro e cor do texto no escuro.</p></div>
+      <div><div class="sw-big" style="background:#252422"></div><h4 class="mono">#252422</h4><p class="tiny muted">Ficou. É a tinta neutra: texto no claro e a base quente dos cinzas do escuro.</p></div>
+      <div><div class="sw-big" style="background:#d9ed92"></div><h4 class="mono">#d9ed92</h4><p class="tiny muted">Ficou, com um só trabalho: "pronto e verificado" no tema escuro.</p></div>
+      <div><div class="sw-big" style="background:#48cae4"></div><h4 class="mono">#48cae4</h4><p class="tiny muted">Saiu do papel principal. Vira cor de dado no escuro e origem do ciano de um agente. A marca é o azul da referência.</p></div>
+    </div>
+
+    <div class="sub"><h3>Sete tintas de personagem, as mesmas nos dois temas</h3><p class="small muted">Cada corpo fica em meio-tom, a meio caminho entre o papel e a noite. Assim a mesma tinta tem contraste com o fundo claro, com o fundo escuro e com o acessório, e o rosto pode ser um vazado na cor do fundo. Azul é só do Polvo.</p></div>
+    <div class="inks" id="inks"></div>
+    <div class="scroll" style="margin-top:14px"><table class="ct" id="ctInks"></table></div>
+
+    <div class="sub"><h3>Tokens</h3><p class="small muted">Contrastes calculados nesta página, a partir dos valores em uso (WCAG 2.1). Texto pede 4,5:1; bordas de controle e desenho pedem 3:1. O que falha aparece marcado.</p></div>
+    <div class="grid g2">
+      <div class="themepanel" data-theme="dark">
+        <p class="label">Escuro · padrão</p>
+        <div class="toks" id="tokDark"></div>
+        <div class="scroll"><table class="ct" id="ctDark"></table></div>
+      </div>
+      <div class="themepanel" data-theme="light">
+        <p class="label">Claro · segundo tema</p>
+        <div class="toks" id="tokLight"></div>
+        <div class="scroll"><table class="ct" id="ctLight"></table></div>
+      </div>
+    </div>
+    <p class="note" style="margin-top:16px"><strong>Falha conhecida e assumida:</strong> <code>--line</code> é divisória decorativa e fica abaixo de 3:1 de propósito. Nenhuma informação depende dela; borda de controle usa <code>--line-strong</code>. As tintas de personagem passam 3:1 como desenho e nunca são usadas em texto.</p>
+
+    <div class="sub"><h3>Tipografia</h3></div>
+    <div class="card">
+      <div class="type-row">
+        <div><h4>Bricolage Grotesque</h4><p class="tiny muted">Títulos e wordmark. 700 e 800, espaçamento apertado. Tem um desenho meio torto, de letra recortada, que conversa com o traço à mão da referência.</p></div>
+        <p class="t-display">Seu time planeja, constrói e revisa. Você decide.</p>
+      </div>
+      <div class="type-row">
+        <div><h4>Inter</h4><p class="tiny muted">Interface e texto corrido. 400, 500, 600. Escolhida pela leitura em 13 e 14 px e pelos acentos do português.</p></div>
+        <div class="stack">
+          <p style="font-size:18px;line-height:1.5">A revisão ficou pronta. Três arquivos merecem sua atenção; o resto é texto de tela.</p>
+          <p class="small muted">14 px · Caio conferiu 9 arquivos e achou 1 aviso de segurança. Nina rodou 42 testes, todos passaram. Faltou só você.</p>
+          <p class="tiny muted">13 px · rótulos, legendas, metadados de recibo.</p>
+        </div>
+      </div>
+      <div class="type-row">
+        <div><h4>JetBrains Mono</h4><p class="tiny muted">Código, números, custo e rótulos. Tudo que é medido ou copiado. Sem ligaduras.</p></div>
+        <pre class="code scroll"><span class="c"># esteira.yaml · fica no seu repositório, com histórico</span>
+<span class="k">etapas</span>:
+  - <span class="k">entender</span>:  { quem: <span class="s">lia</span>,  modelo: rapido }
+  - <span class="k">planejar</span>:  { quem: <span class="s">tito</span>, modelo: forte, <span class="w">voce_aprova</span>: true }
+  - <span class="k">construir</span>: { quem: <span class="s">bia</span>,  copia_isolada: true }
+  - <span class="k">revisar</span>:   { quem: <span class="s">caio</span>, <span class="w">voce_aprova</span>: sempre }
+<span class="k">teto_diario</span>: <span class="s">R$ 20,00</span></pre>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- =============================================================== 4. MOTOR -->
+<section id="motor">
+  <div class="wrap">
+    <div class="sec-head">
+      <p class="label"><b>04</b> · Motor de personagem</p>
+      <h2>Um motor, uma gramática, o time inteiro.</h2>
+      <p class="lead">Hoje existem dois desenhos que não se parecem: o avatar dos agentes e o motor do polvera. Aqui uma única função recebe uma semente e uma função no time, e desenha qualquer um deles, do Polvo ao revisor, de 16 a 400 px.</p>
+    </div>
+
+    <ul class="gram">
+      <li><b>Corpo</b><span>Uma cúpula. Quatro formas: redondo, alto, largo, sino. Uma tinta chapada.</span></li>
+      <li><b>Tentáculos</b><span>Traços grossos de ponta redonda. Três posturas: saia, onda, cacho. Seis em tamanho normal, quatro no mínimo.</span></li>
+      <li><b>Olhos</b><span>Dois pontos. Viram arco, traço ou curva para dizer feliz, concentrado ou dormindo.</span></li>
+      <li><b>Boca</b><span>Uma linha. Curva, abre e fecha. É ela que fala.</span></li>
+      <li><b>Acessório</b><span>Um por função, vestido na cabeça ou seguro num tentáculo, na tinta de contraste. Óculos escuros são só do Polvo.</span></li>
+    </ul>
+
+    <div class="lab" style="margin-top:18px">
+      <div class="stage" id="labStage">
+        <span id="labPv" data-pv data-role="polvo" data-size="270" data-animated></span>
+        <p class="stage-name" id="labName">Polvo</p>
+        <p class="tiny muted" id="labMeta" style="text-align:center"></p>
+      </div>
+      <div class="card">
+        <div class="ctl"><p class="label">Expressão</p><div class="seg" id="labExpr" role="group" aria-label="Expressão"></div></div>
+        <div class="ctl"><p class="label">Quem</p><div class="seg" id="labWho" role="group" aria-label="Personagem"></div></div>
+        <div class="ctl"><p class="label">Acabamento</p>
+          <div class="seg" id="labMode" role="group" aria-label="Acabamento">
+            <button type="button" data-v="plano" aria-pressed="true">Plano · padrão</button>
+            <button type="button" data-v="pontilhado" aria-pressed="false">Pontilhado · experimento</button>
+          </div>
+          <p class="tiny muted">O pontilhado não faz parte da direção; fica aqui como possibilidade do motor. Nele, olhos e boca usam tinta cheia de contraste (preto no claro, papel no escuro) para não se perderem entre os pontos.</p>
+        </div>
+        <div class="ctl"><label class="label" for="labText">Fazer falar</label>
+          <form class="say" id="labSay">
+            <input class="field" id="labText" type="text" value="Oi, eu sou o Polvo!" maxlength="80" autocomplete="off">
+            <button class="btn btn-primary" type="submit">Falar</button>
+          </form>
+          <p class="tiny muted">A boca segue o texto: abre nas vogais, arredonda em "o" e "u", fecha em "m", "b" e "p".</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="sub"><h3>Legibilidade em 24, 32, 48 e 96 px</h3><p class="small muted">Parados de propósito: o estado tem que ser lido sem movimento e sem cor. Cada expressão troca a forma dos olhos, a boca e a pose. A marquinha ao lado (!, ✓, z) some em 24 px, e por isso nunca é o único sinal.</p></div>
+    <div class="card scroll" style="padding:8px 14px"><table class="leg" id="legTable"></table></div>
+
+    <div class="grid g3" style="margin-top:18px">
+      <div class="note"><strong>Vida.</strong> Pisca, respira e balança os tentáculos, cada personagem na sua fase, para uma lista não piscar em coro. Com "reduzir movimento" ligado no sistema, ou no botão Quieto, tudo para e a expressão fica.</div>
+      <div class="note"><strong>Estado sem cor.</strong> Nenhuma expressão muda a tinta do corpo. "Precisa de você" levanta um braço e arregala os olhos; no Polvo, os óculos descem e ele espia por cima.</div>
+      <div class="note"><strong>Rosto vazado.</strong> Olhos e boca são buracos na tinta, na cor da superfície onde o personagem está. Por isso funcionam em qualquer tema sem uma cor de rosto por agente.</div>
+    </div>
+  </div>
+</section>
+
+<!-- =============================================================== 5. TIME -->
+<section id="time">
+  <div class="wrap">
+    <div class="sec-head">
+      <p class="label"><b>05</b> · O time</p>
+      <h2>Um líder de óculos e seis especialistas.</h2>
+      <p class="lead">Cada um tem uma responsabilidade de engenharia, dita primeiro em português comum. O Polvo é fixo. Os outros nascem de uma semente: mesmo nome, mesmo desenho, sempre.</p>
+    </div>
+    <div class="row" style="margin-bottom:18px">
+      <button class="btn btn-primary" id="rerollBtn" type="button">Gerar outro time</button>
+      <button class="btn btn-ghost" id="resetTeamBtn" type="button">Voltar ao original</button>
+      <span class="mono muted" id="teamSeed">semente: original</span>
+    </div>
+    <div class="team" id="teamGrid"></div>
+    <p class="note" style="margin-top:18px"><strong>Time pequeno por padrão.</strong> No primeiro uso o Polvo trabalha sozinho, com habilidades. Um especialista entra quando a etapa pede isolamento ou trabalho em paralelo, e cada um mostra quanto custou. A crítica a "quatro avatares e zero revisão humana" é sobre teatro de time; aqui cada agente precisa justificar o lugar.</p>
+  </div>
+</section>
+
+<!-- =============================================================== 6. ESTEIRA -->
+<section id="esteira">
+  <div class="wrap">
+    <div class="sec-head">
+      <p class="label"><b>06</b> · A esteira</p>
+      <h2>A tela principal é a esteira. Ela já vem pronta e é sua.</h2>
+      <p class="lead">Cada etapa tem um verbo no nome, alguém responsável, uma entrega e uma coisa que você aprende ali. Troque quem faz, onde você quer ser consultado e que modelo usar. Depois rode.</p>
+    </div>
+
+    <div class="pipe" id="pipe">
+      <div class="pipe-top">
+        <h3>Esteira padrão</h3>
+        <span class="sw-row"><button class="sw" role="switch" id="jarSw" aria-checked="false" aria-label="Mostrar termos técnicos" type="button"></button>Termos técnicos</span>
+        <button class="btn btn-quiet btn-sm" id="pipeReset" type="button">Restaurar padrão</button>
+      </div>
+      <div class="map scroll" id="pipeMap" aria-label="Mapa da esteira"></div>
+      <div class="narr" aria-live="polite">
+        <span id="narrPolvo" data-pv data-role="polvo" data-size="44" data-animated></span>
+        <p id="narrText"></p>
+        <span class="cost" id="narrCost"></span>
+        <span class="row" id="narrActions"></span>
+      </div>
+      <div class="steps" id="pipeSteps"></div>
+      <div class="pipe-foot">
+        <p class="sum" id="pipeSum"></p>
+        <button class="btn btn-ghost" id="pipeAdd" type="button">+ Etapa</button>
+        <button class="btn btn-primary" id="pipeRun" type="button">Simular uma rodada</button>
+      </div>
+    </div>
+
+    <div class="sub"><h3>O resto do produto, em seis telas</h3><p class="small muted">Montagens estáticas. Cada uma responde a uma reclamação medida na pesquisa.</p></div>
+
+    <div class="mocks">
+      <!-- conversa -->
+      <article class="mock">
+        <div class="mock-bar"><span class="label">Conversa</span><span class="st st-work">trabalhando</span></div>
+        <div class="mock-body">
+          <div class="msg me"><div class="txt">Quero login com Google no painel. Sem quebrar o login por senha.</div></div>
+          <div class="msg">
+            <span data-pv data-agent="polvo" data-size="32"></span>
+            <div class="txt"><b class="nm">Polvo</b>Entendi. Dividi assim e volto com o plano para você aprovar antes de alguém mexer no código.
+              <ul class="deleg">
+                <li><span data-pv data-agent="lia" data-size="24" data-expr="pronto"></span><span><b>Lia</b> · confirmar o que conta como pronto</span><span class="st st-ok">pronto</span></li>
+                <li><span data-pv data-agent="tito" data-size="24" data-expr="trabalhando"></span><span><b>Tito</b> · desenhar o plano</span><span class="st st-work">agora</span></li>
+                <li><span data-pv data-agent="bia" data-size="24"></span><span><b>Bia</b> · construir, depois do seu ok</span><span class="st st-idle">na fila</span></li>
+              </ul>
+              <p class="tiny muted" style="margin-top:10px">Estimativa: <span class="num">R$ 4,00 a R$ 5,00</span>, uns 25 min. Aviso antes se for passar disso.</p>
+            </div>
+          </div>
+          <div class="composer"><span>Responder ao Polvo…</span><button class="btn btn-primary btn-sm" type="button">Enviar</button></div>
+        </div>
+        <p class="mock-why"><b>Por quê.</b> Uma porta de entrada só, com a delegação à vista: quem foi chamado, o que cada um devolveu, quanto vai custar. Pesquisa §7.20 e §3.</p>
+      </article>
+
+      <!-- aprovação -->
+      <article class="mock appr">
+        <div class="mock-bar"><span class="label">Parada humana · revisão</span><span class="st st-need">precisa de você</span></div>
+        <div class="mock-body">
+          <div><h3>Login com Google</h3><p class="tiny muted num" style="margin-top:4px">pedido por você às 14:02 · 23 min · R$ 4,10 · +212 −38 em 9 arquivos</p></div>
+          <div><p class="label" style="margin-bottom:8px">O que muda, em português</p>
+            <ul class="plain">
+              <li>Quem entrar com Google pela primeira vez ganha uma conta automaticamente.</li>
+              <li>A tela de login ganha um botão. O login por senha continua igual.</li>
+              <li>Uma tabela nova guarda a ligação entre a conta e o Google.</li>
+            </ul>
+          </div>
+          <div><p class="label" style="margin-bottom:8px">Olhe primeiro</p>
+            <ul class="risk">
+              <li><span class="lv lv-hi">Alto</span><span>Muda como a sessão é criada.<code>auth/sessao.ts</code></span></li>
+              <li><span class="lv lv-md">Médio</span><span>Cria uma tabela. Dá para desfazer.<code>db/migracoes/014_google.sql</code></span></li>
+              <li><span class="lv lv-lo">Baixo</span><span>Seis arquivos de tela e de texto.</span></li>
+            </ul>
+          </div>
+          <ul class="evid">
+            <li><b>42 / 42</b>testes passaram, 3 novos</li>
+            <li><b>1 aviso</b>segurança: segredo lido do ambiente, ok</li>
+            <li><b>não</b>toca em produção nem apaga nada</li>
+          </ul>
+          <div><label class="label" for="explain" style="display:block;margin-bottom:8px">Modo aprendizado · diga com suas palavras o que isso faz</label>
+            <textarea class="field scroll" id="explain" rows="2" placeholder="Ex.: agora dá para entrar com Google, e na primeira vez a conta é criada sozinha…"></textarea></div>
+          <div class="row">
+            <button class="btn btn-primary" type="button">Aprovar e integrar</button>
+            <button class="btn btn-ghost" type="button">Pedir ajuste</button>
+            <button class="btn btn-quiet" type="button">Ver o diff inteiro</button>
+          </div>
+        </div>
+        <p class="mock-why"><b>Por quê.</b> Revisar virou o gargalo; a resposta é baratear a revisão sem torná-la opcional: mudanças por ordem de risco, prova de teste, quem integra é você (§10.2, §10.6.2). O campo de explicar vem da regra dos estagiários do r/brdev (§10.5). Sem mascote aqui de propósito: personagem não amacia pedido de aprovação (§6, §7.28).</p>
+      </article>
+
+      <!-- custo -->
+      <article class="mock">
+        <div class="mock-bar"><span class="label">Custo</span><span class="tiny muted">na sua assinatura do Claude Code</span></div>
+        <div class="mock-body">
+          <div class="row" style="justify-content:space-between;align-items:flex-end">
+            <p class="big-num">R$ 6,40 <small>de R$ 20,00 hoje</small></p>
+            <p class="tiny muted">sobra para umas 3 tarefas deste tamanho</p>
+          </div>
+          <div class="meter" role="img" aria-label="32% do teto diário usado"><i style="width:32%"></i></div>
+          <div><p class="label" style="margin-bottom:10px">Esta tarefa · R$ 4,10 · por quem</p>
+            <ul class="bars">
+              <li><span data-pv data-agent="bia" data-size="24"></span><span>Bia</span><span class="track"><span class="bar" style="width:100%;display:block"></span></span><span class="v">R$ 1,90</span></li>
+              <li><span data-pv data-agent="tito" data-size="24"></span><span>Tito</span><span class="track"><span class="bar" style="width:47%;display:block"></span></span><span class="v">R$ 0,90</span></li>
+              <li><span data-pv data-agent="caio" data-size="24"></span><span>Caio</span><span class="track"><span class="bar" style="width:32%;display:block"></span></span><span class="v">R$ 0,60</span></li>
+              <li><span data-pv data-agent="nina" data-size="24"></span><span>Nina</span><span class="track"><span class="bar" style="width:21%;display:block"></span></span><span class="v">R$ 0,40</span></li>
+              <li><span data-pv data-agent="lia" data-size="24"></span><span>Lia</span><span class="track"><span class="bar" style="width:16%;display:block"></span></span><span class="v">R$ 0,30</span></li>
+            </ul>
+          </div>
+          <p class="tiny muted">Conversa entre agentes: <span class="num">R$ 0,35</span>, já incluída. Modelo forte só em planejar, construir e revisar.</p>
+        </div>
+        <p class="mock-why"><b>Por quê.</b> Acabar o uso sem aviso é a reclamação nº 1 da categoria (§1.2). No Brasil custo pesa mais: "é caro para a maioria dos devs" (§10.2). Por isso em reais, por agente, e na moldura, não escondido em configurações (§7.3, §10.6.6).</p>
+      </article>
+
+      <!-- inbox -->
+      <article class="mock">
+        <div class="mock-bar"><span class="label">Quem precisa de você</span><span class="tiny muted num">3</span></div>
+        <div class="mock-body">
+          <ul class="inbox">
+            <li><span data-pv data-agent="caio" data-size="40" data-expr="bloqueado"></span>
+              <div><h4>Caio <span class="st st-need">parou e precisa de você</span></h4><p>Revisão de "Login com Google" pronta. Falta você aprovar para integrar.</p><button class="btn btn-primary btn-sm" type="button">Abrir revisão</button></div></li>
+            <li><span data-pv data-agent="nina" data-size="40" data-expr="bloqueado"></span>
+              <div><h4>Nina <span class="st st-fail">falhou</span></h4><p>O teste de pagamento não roda sem a chave do ambiente de teste. Não tentei contornar.</p><button class="btn btn-ghost btn-sm" type="button">Ver o erro</button></div></li>
+            <li><span data-pv data-agent="tito" data-size="40" data-expr="pronto"></span>
+              <div><h4>Tito <span class="st st-ok">pronto, falta conferir</span></h4><p>Plano de "Exportar relatório em CSV" escrito. Duas abordagens, recomendo a primeira.</p><button class="btn btn-ghost btn-sm" type="button">Ler o plano</button></div></li>
+          </ul>
+        </div>
+        <p class="mock-why"><b>Por quê.</b> Só três motivos para chamar você: pronto, travado, precisa de decisão (§1.6, §7.14). Vocabulário fixo de estado, nunca um "trabalhando" solto, e falha dita em uma linha (§7.11). Rodar quatro agentes cansa (§10.2); a tela responde só "quem precisa de mim?".</p>
+      </article>
+
+      <!-- recibos -->
+      <article class="mock">
+        <div class="mock-bar"><span class="label">Recibos · Login com Google</span><button class="btn btn-quiet btn-sm" type="button">Ver tudo</button></div>
+        <div class="mock-body">
+          <ul class="rec">
+            <li><span data-pv data-agent="tito" data-size="32"></span>
+              <div><h4>Tito planejou</h4><p>Comparou dois caminhos e escolheu usar a biblioteca que o projeto já tem. Você aprovou às 14:09.</p><p class="facts"><span>4 min</span><span>R$ 0,90</span><span>modelo forte</span><a href="#esteira">ler o plano</a></p></div></li>
+            <li><span data-pv data-agent="bia" data-size="32"></span>
+              <div><h4>Bia construiu</h4><p>9 arquivos numa cópia isolada do repositório. Nada foi tocado fora dela.</p><p class="facts"><span>14 min</span><span>R$ 1,90</span><span>+212 −38</span><a href="#esteira">ver a transcrição</a></p></div></li>
+            <li><span data-pv data-agent="nina" data-size="32"></span>
+              <div><h4>Nina testou</h4><p>42 testes, 3 novos, todos passaram. Não testou: login com conta Google suspensa.</p><p class="facts"><span>3 min</span><span>R$ 0,40</span><span>modelo rápido</span><a href="#esteira">ver a prova</a></p></div></li>
+          </ul>
+        </div>
+        <p class="mock-why"><b>Por quê.</b> "Ainda não sei o que ele fez de verdade" é reclamação de gasto e de confiança ao mesmo tempo (§1.7, §7.12). Cada recibo diz o que foi feito, quanto custou, quanto demorou e o que ficou de fora. É também a memória do projeto entre rodadas (§10.6.7).</p>
+      </article>
+
+      <!-- onboarding -->
+      <article class="mock">
+        <div class="mock-bar"><span class="label">Primeira tela</span><span class="tiny muted">passo 1 de 2</span></div>
+        <div class="mock-body onb">
+          <div class="onb-hi">
+            <span data-pv data-agent="polvo" data-size="84" data-expr="feliz" data-animated></span>
+            <div><p class="tiny muted">Oi, eu sou o Polvo!</p><h3>Conecte seu repositório</h3></div>
+          </div>
+          <div class="stack">
+            <label class="sr" for="repo">Endereço do repositório</label>
+            <input class="field" id="repo" type="text" placeholder="github.com/voce/seu-projeto" autocomplete="off">
+            <div class="row"><button class="btn btn-primary" type="button">Conectar</button><button class="btn btn-ghost" type="button">Usar uma pasta deste computador</button></div>
+          </div>
+          <ul class="acc-list">
+            <li><b>O que eu leio</b><span>O código deste repositório. Mais nada.</span></li>
+            <li><b>O que eu faço</b><span>Mudanças numa cópia isolada, que você vê antes de entrar.</span></li>
+            <li><b>Sempre pergunto</b><span>Antes de integrar, apagar ou publicar qualquer coisa.</span></li>
+            <li><b>Quem paga</b><span>Sua assinatura do Claude Code, com teto diário em reais.</span></li>
+          </ul>
+        </div>
+        <p class="mock-why"><b>Por quê.</b> Um pedido só na primeira tela, e o acesso explicado na entrada: o que lê, o que faz, o que sempre pergunta (§7.18). O Polvo dá oi; a lista de acesso é texto puro. Um repositório e um terminal têm raio de dano mais claro que e-mail e banco (§10.7).</p>
+      </article>
+    </div>
+  </div>
+</section>
+
+<!-- =============================================================== 7. NOTAS -->
+<section id="notas">
+  <div class="wrap">
+    <div class="sec-head">
+      <p class="label"><b>07</b> · Notas</p>
+      <h2>Por que cada escolha, e o que ainda é pergunta.</h2>
+      <p class="lead">Referências com § apontam para <code>docs/research/assistant-market-sentiment.md</code>. Citações entre aspas são suas, do briefing.</p>
+    </div>
+
+    <ul class="dec">
+      <li><h4>Tinta azul e preto sobre papel, escuro primeiro</h4><p>A imagem de referência tem três coisas: azul de tinta, bloco preto, papel. A paleta parte daí, com escuro como padrão (<q>make the coding version dark mode first</q>) e três das suas quatro cores mantidas em papéis de função. Os cinzas do escuro são quentes, puxados do seu #252422, para não parecer mais um tema azul-marinho de ferramenta de dev.<span class="src">referência ref-b-sunglasses · briefing</span></p></li>
+      <li><h4>Um motor para o Polvo e para todos</h4><p><q>an unified mascot/avatar system that speaks the same design language… super minimal and flat… with a mouth and eyes (just dots and lines)</q>. Corpo, tentáculos, dois pontos, uma linha, um acessório. Substitui o par AgentAvatar + polvera.js, que hoje são dois estilos.<span class="src">briefing · packages/ui AgentAvatar e Polvera/vendor</span></p></li>
+      <li><h4>O rosto mostra trabalho, não só simpatia</h4><p>O mascote bem recebido é o que parece trabalhar e mostra o estado: <em>"cute, hardworking, sincere"</em>. O rejeitado é o que só sorri. Oito expressões ligadas a estados reais, sem trocar a cor do corpo.<span class="src">§6 · §7.26 · §7.29</span></p></li>
+      <li><h4>Sem personagem onde você consente</h4><p>Fofura que baixa a guarda na hora de dar permissão tem nome: "cutewashing". O cartão de aprovação e a lista de acesso são texto puro. Existe o botão Quieto para quem não quer mascote nenhum; em ferramenta de dev, mascote é incomum e o modo quieto é a opção segura.<span class="src">§6 · §7.28 · §7.30 · §10.7</span></p></li>
+      <li><h4>Chapado em tudo, inclusive no hero</h4><p><q>We can even drop the gravure approach and just use the normal flat engine even on the header</q>. Saíram o cartão de papel, a assinatura e o pontilhado. O Polvo do hero é o mesmo desenho do avatar de 24 px, impresso direto no fundo. O que sobra de feito à mão é o próprio traço: formas simples, uma tinta por personagem, nada de degradê.<span class="src">sua revisão do moodboard · §6 sobre arte com cara de feita à mão</span></p></li>
+      <li><h4>O lápis fica na mão</h4><p>Na primeira versão o lápis do Tito flutuava ao lado da cabeça. Agora um tentáculo o segura em toda pose, e é esse mesmo tentáculo que acena quando ele precisa de você. Regra para todo acessório: ou está vestido na cabeça, ou está seguro num tentáculo.<span class="src">sua revisão do moodboard</span></p></li>
+      <li><h4>A esteira já vem pronta e é sua para mudar</h4><p><q>a pre-configured pipeline for you that's yours to evolve and learn with your use</q>. Os kits populares codificam a mesma coisa (planejar, construir, avaliar), e a queixa é "sem padrão compartilhado". As pessoas querem um padrão que funciona e que dá para mexer, não uma tela em branco.<span class="src">§10.3 · §10.6.9</span></p></li>
+      <li><h4>Etapa com nome de verbo; jargão sob demanda</h4><p><q>make agentic engineering and agent orchestration accessible to more people beyond just engineers</q>. "Entender" antes de "requisitos", "Você aprova" antes de "merge". O interruptor Termos técnicos mostra o nome de engenharia para quem quer aprender ou já sabe.<span class="src">briefing</span></p></li>
+      <li><h4>Você aprova o plano e a mudança; a última parada não desliga</h4><p>A crítica mais afiada a times de agentes é o líder aprovar o plano do próprio time com "0 revisões humanas em vez de 4". Aqui o plano é uma parada humana, e a aprovação final não pode ser removida da esteira. Revisão mais barata, nunca opcional.<span class="src">§10.2 · §10.6.2 · §10.6.4</span></p></li>
+      <li><h4>Cada etapa diz o que você aprende</h4><p>O medo de desaprender é o primeiro motivo de quem resiste, e no Brasil o pedido é por regras para aprender com IA: "se não conseguem explicar, o código não entra". Daí o "você aprende" em cada etapa e o campo de explicar antes de aprovar.<span class="src">§10.1 · §10.4 · §10.5 · §10.6.3</span></p></li>
+      <li><h4>Custo em reais, por etapa e por agente</h4><p>Limite que acaba sem aviso é a maior reclamação da categoria, e o custo aperta mais aqui. Estimativa antes de rodar, medidor sempre à vista, modelo certo por etapa, e dito cedo que roda na assinatura que a pessoa já paga.<span class="src">§1.2 · §7.3 a §7.7 · §10.6.6</span></p></li>
+      <li><h4>"De verdade", e nada de "vibe coding"</h4><p>O título responde ao cansaço com exagero e código descartável. O termo "vibe coding" fica fora: no Brasil está ligado a demissão. Quem lidera é o dev.<span class="src">§10.6.1 · §10.6.10</span></p></li>
+    </ul>
+
+    <div class="sub"><h3>Perguntas abertas para você</h3></div>
+    <ol class="qs">
+      <li><div><b>Óculos no tema escuro.</b> <span>Usei a tinta de contraste: pretos no papel, cor de papel na noite. A alternativa é manter sempre pretos e, no escuro, mostrar o Polvo sobre um selo de papel. Qual das duas é "o Polvo" para você?</span></div></li>
+      <li><div><b>Olhos na lente.</b> <span>No produto, dois pontos vazados na lente deixam o Polvo piscar e dormir como os outros. No logo, lente opaca. Vale a diferença, ou os óculos deveriam ser sempre opacos e a expressão ficar só na boca e na pose?</span></div></li>
+      <li><div><b>A palavra.</b> <span>Escrevi "esteira" na interface e deixei "pipeline" como termo técnico. "Fluxo" é a terceira opção. Qual soa certo para quem não é engenheiro sem soar errado para quem é?</span></div></li>
+      <li><div><b>Nomes de gente ou de função.</b> <span>Lia, Tito, Bia, Nina, Caio e Dora são propostas. Nomes aproximam, mas alimentam a leitura de "teatro de time". A alternativa é chamar pelo que fazem: Planejador, Revisor.</span></div></li>
+      <li><div><b>Time visível desde o início?</b> <span>A pesquisa recomenda começar com um líder e habilidades, e mostrar especialistas quando houver trabalho paralelo (§10.6.5). O moodboard mostra os sete para testar o sistema visual. O produto abre com quantos?</span></div></li>
+      <li><div><b>Modo aprendizado.</b> <span>O campo "diga com suas palavras" fica ligado por padrão, opcional, ou só em times com gente júnior?</span></div></li>
+      <li><div><b>Uma tinta por agente.</b> <span>Seis cores ajudam a reconhecer quem é quem no medidor de custo e na caixa de entrada. Uma versão mais sóbria teria todos em azul, diferenciados só por forma e acessório.</span></div></li>
+      <li><div><b>O papel claro.</b> <span>#f1faee, da sua paleta, puxa levemente para o verde. Fica bonito com o azul, mas a referência usa um papel mais neutro (#f4f3ee). Mantém ou neutraliza?</span></div></li>
+      <li><div><b>Custo quando roda em assinatura.</b> <span>Em assinatura não existe preço por tarefa. Mostrar reais estimados, porcentagem do limite da assinatura, ou os dois?</span></div></li>
+    </ol>
+
+    <div class="sub"><h3>O que não foi conferido</h3></div>
+    <p class="note">Esta página não foi aberta em navegador por quem a montou. Os desenhos do motor foram rasterizados fora do navegador e olhados nos dois temas; os contrastes são calculados em tempo real na seção 3; o script passou por verificação de sintaxe. Layout, fontes, animação, hover e a largura de 360 px precisam do seu olho. A parte brasileira da pesquisa é pequena (6 posts do r/brdev, 30 do X) e os preços das telas são inventados para ilustrar.</p>
+  </div>
+</section>
+</main>
+
+<footer><div class="wrap">Polvo Bot · moodboard B · direção código · nada aqui é final.</div></footer>
+
+<script id="pv-engine">
+/*
+ * Motor de personagem do Polvo Bot (moodboard B).
+ * UM motor paramétrico desenha o Polvo e todos os agentes com a mesma gramática:
+ * corpo, tentáculos, olhos de ponto, boca de linha e um acessório por função.
+ * Núcleo puro (semente -> traços -> peças SVG), sem DOM; o wrapper `mount` cuida do DOM.
+ * Coordenadas: viewBox 0 0 100 100, +y para baixo. Cores só por variáveis CSS:
+ *   --pv-b corpo · --pv-knock rosto (cor do papel, como um vazado de serigrafia)
+ *   --pv-acc acessório (tinta de contraste) · --pv-ink marcas de estado
+ */
+(function (root) {
+  'use strict';
+  var TAU = Math.PI * 2, RAD = Math.PI / 180;
+
+  function xmur3(str) {
+    var h = 1779033703 ^ str.length;
+    for (var i = 0; i < str.length; i++) { h = Math.imul(h ^ str.charCodeAt(i), 3432918353); h = (h << 13) | (h >>> 19); }
+    h = Math.imul(h ^ (h >>> 16), 2246822507); h = Math.imul(h ^ (h >>> 13), 3266489909);
+    return (h ^ (h >>> 16)) >>> 0;
+  }
+  function mulberry32(a) {
+    return function () {
+      a = (a + 0x6d2b79f5) | 0;
+      var t = Math.imul(a ^ (a >>> 15), a | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  function pick(list, r) { return list[Math.floor(r * list.length) % list.length]; }
+  function n2(v) { return Math.round(v * 100) / 100; }
+  function lerp(a, b, k) { return a + (b - a) * k; }
+
+  /* ---------------------------------------------------------------- tabelas */
+
+  var ROLES = {
+    polvo:         { acc: 'oculos',   hue: 'tinta', body: 'redondo', arms: 'cacho', gap: 0.42, eye: 1, mouth: 'sorriso', side: 1 },
+    requisitos:    { acc: 'antena' },
+    arquitetura:   { acc: 'lapis' },
+    implementacao: { acc: 'capacete' },
+    testes:        { acc: 'faixa' },
+    revisao:       { acc: 'lupa' },
+    docs:          { acc: 'boina' },
+    nenhum:        { acc: 'nenhum' }
+  };
+  var HUES = ['ciano', 'lilas', 'rosa', 'menta', 'pessego', 'areia'];
+  var BODY_NAMES = ['redondo', 'alto', 'largo', 'sino'];
+  var ARM_NAMES = ['saia', 'onda', 'cacho'];
+  var BODIES = {
+    redondo: { w: 1,    top: 0,  bulge: 1.07, crown: 0.62 },
+    alto:    { w: 0.88, top: -3, bulge: 1.05, crown: 0.6 },
+    largo:   { w: 1.14, top: 3,  bulge: 1.08, crown: 0.68 },
+    sino:    { w: 1.08, top: 0,  bulge: 0.84, crown: 0.44 }
+  };
+  /* Nível de detalhe: desenhado para o tamanho em que vive, não encolhido. */
+  var LOD = {
+    tiny:  { n: 4, sw: 11,  yt: 11, yb: 63, hw: 26, len: 24, eye: 5.2, line: 5.4, mw: 7.5, curl: 0.25, topk: 0.5, glyph: false },
+    small: { n: 6, sw: 8.2, yt: 12, yb: 58, hw: 22, len: 32, eye: 3.9, line: 3.5, mw: 6.6, curl: 0.75, topk: 0.8, glyph: true },
+    full:  { n: 6, sw: 6.8, yt: 14, yb: 55, hw: 20, len: 37, eye: 3.0, line: 2.4, mw: 6.2, curl: 1,    topk: 1,   glyph: true }
+  };
+  /* Expressões: olhos, boca, pose e uma marca. Nenhuma muda a cor do corpo. */
+  var EXPR = {
+    ocioso:      { eyes: 'dot',   mouth: { w: 1,    c: 1.2, o: 0 },              sway: 1,    speed: 1,   blink: 1 },
+    feliz:       { eyes: 'arc',   mouth: { w: 1.15, c: 2.0, o: 0.8 },            sway: 1.2,  speed: 1.6, bounce: 1.4 },
+    pensando:    { eyes: 'dot',   look: [0.7, -0.6], mouth: { w: 0.55, c: 0, o: 0, dx: 0.5 }, tilt: -5, sway: 0.5, speed: 0.7, blink: 1, glyph: 'dots' },
+    trabalhando: { eyes: 'dash',  look: [0, 0.35], mouth: { w: 0.5, c: 0, o: 0 }, sway: 1.3,  speed: 2.6, bob: 1, type: 1 },
+    bloqueado:   { eyes: 'dot',   eyeScale: 1.28, mouth: { w: 0.42, c: 0, o: 0.85, round: 1 }, sway: 0.6, speed: 1, raise: 'wave', drop: 1, glyph: 'alert' },
+    pronto:      { eyes: 'dot',   mouth: { w: 1.25, c: 2.7, o: 0 },              sway: 0.8,  speed: 1,   blink: 1, raise: 'still', glyph: 'check' },
+    dormindo:    { eyes: 'sleep', mouth: { w: 0.4,  c: 0, o: 0.4, round: 1 },    sway: 0.25, speed: 0.4, breathe: 2, sink: 2, glyph: 'zzz' },
+    falando:     { eyes: 'dot',   mouth: { w: 1,    c: 0.8, o: 0 },              sway: 1,    speed: 1,   blink: 1, talk: 1 }
+  };
+  var EXPR_NAMES = ['ocioso', 'feliz', 'pensando', 'trabalhando', 'bloqueado', 'pronto', 'dormindo', 'falando'];
+
+  /* ---------------------------------------------------------------- traços */
+
+  function traits(seed, role, over) {
+    var s = String(seed == null || seed === '' ? 'polvo' : seed);
+    var def = ROLES[role] || ROLES.nenhum;
+    var r = mulberry32(xmur3(s + '|polvo-bot-b'));
+    /* A ordem importa: acrescentar um traço no fim mantém as sementes antigas. */
+    var tr = {
+      seed: s, role: role || 'nenhum',
+      hue: pick(HUES, r()),
+      body: pick(BODY_NAMES, r()),
+      arms: pick(ARM_NAMES, r()),
+      gap: 0.36 + r() * 0.14,
+      eye: 0.92 + r() * 0.22,
+      mouth: pick(['sorriso', 'reto', 'sorriso'], r()),
+      side: r() < 0.5 ? -1 : 1,
+      phase: r(),
+      wob: [r(), r(), r(), r(), r(), r(), r(), r()].map(function (v) { return v * 2 - 1; }),
+      acc: def.acc || 'nenhum'
+    };
+    var k;
+    for (k in def) if (k !== 'acc' && def[k] != null) tr[k] = def[k];
+    if (over) for (k in over) if (over[k] != null) tr[k] = over[k];
+    return tr;
+  }
+
+  /* ---------------------------------------------------------------- geometria */
+
+  function smooth(pts) {
+    var d = 'M' + n2(pts[0][0]) + ' ' + n2(pts[0][1]);
+    for (var i = 1; i < pts.length - 1; i++) {
+      var mx = (pts[i][0] + pts[i + 1][0]) / 2, my = (pts[i][1] + pts[i + 1][1]) / 2;
+      d += 'Q' + n2(pts[i][0]) + ' ' + n2(pts[i][1]) + ' ' + n2(mx) + ' ' + n2(my);
+    }
+    var l = pts[pts.length - 1];
+    return d + 'L' + n2(l[0]) + ' ' + n2(l[1]);
+  }
+  function offsetLine(pts, fn) {
+    var out = [];
+    for (var i = 0; i < pts.length; i++) {
+      var a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)];
+      var dx = b[0] - a[0], dy = b[1] - a[1], m = Math.sqrt(dx * dx + dy * dy) || 1;
+      var off = fn(i / (pts.length - 1));
+      out.push([pts[i][0] - dy / m * off, pts[i][1] + dx / m * off]);
+    }
+    return out;
+  }
+  function bodyPath(cx, yt, yb, hb, B) {
+    var h = yb - yt, c1 = hb * B.bulge, c2 = hb * B.crown, y1 = yb - h * 0.62;
+    return 'M' + n2(cx - hb) + ' ' + n2(yb) +
+      'C' + n2(cx - c1) + ' ' + n2(y1) + ' ' + n2(cx - c2) + ' ' + n2(yt) + ' ' + n2(cx) + ' ' + n2(yt) +
+      'C' + n2(cx + c2) + ' ' + n2(yt) + ' ' + n2(cx + c1) + ' ' + n2(y1) + ' ' + n2(cx + hb) + ' ' + n2(yb) +
+      'Q' + n2(cx) + ' ' + n2(yb + h * 0.07) + ' ' + n2(cx - hb) + ' ' + n2(yb) + 'Z';
+  }
+  /* meia-largura do corpo numa altura y (amostra a cúbica do contorno) */
+  function halfWidthAt(y, yt, yb, hb, B) {
+    var h = yb - yt, p0 = [hb, yb], p1 = [hb * B.bulge, yb - h * 0.62], p2 = [hb * B.crown, yt], p3 = [0, yt];
+    var lo = 0, hi = 1, t = 0.5, i, u, py;
+    for (i = 0; i < 18; i++) {
+      t = (lo + hi) / 2; u = 1 - t;
+      py = u * u * u * p0[1] + 3 * u * u * t * p1[1] + 3 * u * t * t * p2[1] + t * t * t * p3[1];
+      if (py > y) lo = t; else hi = t;
+    }
+    u = 1 - t;
+    return u * u * u * p0[0] + 3 * u * u * t * p1[0] + 3 * u * t * t * p2[0] + t * t * t * p3[0];
+  }
+  function armSpec(style, u, outer, L) {
+    var a = Math.abs(u);
+    if (style === 'cacho') {
+      if (outer) return { th0: 90 - (u < 0 ? -1 : 1) * 50, bend: 52, curl: 245 * L.curl, len: 1.36, wave: 0, quiet: 1 };
+      return { th0: 90 - u * 22, bend: 6, curl: 26 * L.curl, len: 0.8 + 0.12 * a, wave: 0 };
+    }
+    if (style === 'onda') return { th0: 90 - u * 30, bend: 4, curl: 18 * L.curl, len: 0.88 + 0.14 * a, wave: 22 };
+    return { th0: 90 - u * 36, bend: 8, curl: 44 * L.curl, len: 0.84 + 0.2 * a, wave: 0 };
+  }
+
+  /* ---------------------------------------------------------------- um quadro */
+
+  var B_ = 'var(--pv-b)', K_ = 'var(--pv-knock)', A_ = 'var(--pv-acc)', I_ = 'var(--pv-ink)';
+
+  /*
+   * frame(traços, expressão, tempo em s, opções) -> { transform, parts, extras }
+   * opções: lod 'tiny'|'small'|'full' · mode 'plano'|'pontilhado' · motion bool
+   *         blink 0..1 (1 = aberto) · drop 0..1 (óculos descem) · talk {open, round}
+   *         eyes/mouth false para a marca estática do logo
+   */
+  function frame(tr, exprName, t, o) {
+    o = o || {};
+    var E = EXPR[exprName] || EXPR.ocioso;
+    var L = LOD[o.lod || 'full'];
+    var B = BODIES[tr.body] || BODIES.redondo;
+    var motion = o.motion !== false;
+    var stip = o.mode === 'pontilhado';
+    var parts = [], extras = [];
+    function P(list, k, tag, a) { list.push({ k: k, t: tag, a: a }); }
+
+    var cx = 50, ph = tr.phase * TAU, tt = motion ? t : 0;
+    var br = motion ? Math.sin(tt * (E.breathe ? 0.9 : 1.5) + ph) * 0.7 * (E.breathe || 1) : 0;
+    var sink = E.sink || 0;
+    var yt = L.yt + B.top * L.topk + sink - br, yb = L.yb + sink, h = yb - yt, hb = L.hw * B.w;
+    var isP = tr.acc === 'oculos';
+    var i, k, s;
+
+    /* -- tentáculos (atrás do corpo) */
+    /* O lápis é segurado: o tentáculo de fora, do lado `side`, fica erguido com ele em toda pose.
+       Nas poses de braço levantado é esse mesmo tentáculo que acena, com o lápis na ponta. */
+    var n = L.n, sideIdx = tr.side > 0 ? n - 1 : 0;
+    var holdIdx = tr.acc === 'lapis' ? sideIdx : -1, raiseIdx = E.raise ? sideIdx : -1;
+    for (i = 0; i < n; i++) {
+      var held = i === holdIdx;
+      var u = -1 + 2 * i / (n - 1), sg = u < 0 ? -1 : 1, outer = i === 0 || i === n - 1;
+      var sp = armSpec(tr.arms, u, outer, L);
+      var x0 = cx + u * (hb - L.sw * 0.55), y0 = yb - L.sw * 0.4;
+      var len = L.len * sp.len * (1 + tr.wob[i % 8] * 0.06);
+      var th0 = sp.th0, bend = sp.bend, curl = sp.curl, wave = sp.wave, amp = (sp.quiet ? 3.5 : 7) * E.sway;
+      if (held) {
+        y0 = yb - h * 0.3; x0 = cx + sg * halfWidthAt(y0, yt, yb, hb, B) * 0.88;
+        th0 = 90 - sg * 145; bend = -25; curl = -25; wave = 0; len = L.len * 0.56; amp = 1.5;
+        if (motion) { if (E.raise === 'wave') th0 += sg * 10 * Math.sin(tt * 7); else if (E.type) th0 += 4 * Math.sin(tt * 11); }
+      } else if (i === raiseIdx) {
+        y0 = yb - h * 0.3; x0 = cx + sg * halfWidthAt(y0, yt, yb, hb, B) * 0.88;
+        th0 = 90 - sg * 152; bend = -22; curl = -46; wave = 0; len = L.len * 0.82; amp = 2;
+        if (E.raise === 'wave' && motion) th0 += sg * 13 * Math.sin(tt * 7);
+      }
+      var N = 16, st = len / N, x = x0, y = y0, pts = [[x, y]];
+      for (k = 1; k <= N; k++) {
+        s = k / N;
+        var th = th0 - sg * (bend * s + curl * Math.pow(s, 2.4)) + wave * Math.sin(s * 5.2 + i * 1.7) * s;
+        if (motion) {
+          th += amp * Math.sin(tt * E.speed * 1.25 + ph + i * 1.9 - s * 2.6) * s;
+          if (E.type && !sp.quiet && i !== raiseIdx && !held) th += 9 * Math.sin(tt * 10 + i * Math.PI) * s;
+        }
+        x += Math.cos(th * RAD) * st; y += Math.sin(th * RAD) * st;
+        pts.push([x, y]);
+      }
+      if (held) {
+        /* lápis: ponta, corpo, um respiro (a virola) e a borracha. Desenhado antes do tentáculo,
+           que passa por cima e o agarra pelo meio; por isso nunca se solta do personagem. */
+        var pc = pts[N], tau = (14 + (motion && E.raise === 'wave' ? 7 * Math.sin(tt * 7) : 0)) * RAD;
+        var pax = sg * Math.sin(tau), pay = -Math.cos(tau), pqx = -pay, pqy = pax;
+        var pw = L.line * (n === 4 ? 1.25 : 1.75), pl = h * 0.62, ps0 = -pl * 0.34, ps3 = pl * 0.66, ps2 = ps3 - pw * 1.35;
+        var pe1 = ps0 + pw * 0.8, pg = n === 4 ? 0 : pw * 0.5, ph2 = pw / 2;
+        var pt = function (a, w) { return n2(pc[0] + pax * a + pqx * w) + ' ' + n2(pc[1] + pay * a + pqy * w); };
+        var pmid = ps2 + (ps3 - ps2) * 0.56, pmw = ph2 * 0.44;
+        /* madeira apontada na tinta do corpo, grafite na tinta de contraste: lê como lápis, não como lâmina */
+        P(parts, 'pen0', 'path', { d: 'M' + pt(ps2, -ph2) + 'L' + pt(ps3, 0) + 'L' + pt(ps2, ph2) + 'Z', fill: B_, stroke: B_, 'stroke-width': n2(L.line * 0.3), 'stroke-linejoin': 'round' });
+        P(parts, 'pen3', 'path', { d: 'M' + pt(pmid, -pmw) + 'L' + pt(ps3, 0) + 'L' + pt(pmid, pmw) + 'Z', fill: A_, stroke: A_, 'stroke-width': n2(L.line * 0.3), 'stroke-linejoin': 'round' });
+        P(parts, 'pen1', 'path', { d: 'M' + pt(pe1 + pg, -ph2) + 'L' + pt(ps2, -ph2) + 'L' + pt(ps2, ph2) + 'L' + pt(pe1 + pg, ph2) + 'Z', fill: A_, stroke: A_, 'stroke-width': n2(L.line * 0.3), 'stroke-linejoin': 'round' });
+        P(parts, 'pen2', 'path', { d: 'M' + pt(ps0, -ph2) + 'L' + pt(pe1, -ph2) + 'L' + pt(pe1, ph2) + 'L' + pt(ps0, ph2) + 'Z', fill: A_, stroke: A_, 'stroke-width': n2(L.line * 0.3), 'stroke-linejoin': 'round' });
+      }
+      if (!stip) {
+        P(parts, 'arm' + i, 'path', { d: smooth(pts), fill: 'none', stroke: B_, 'stroke-width': n2(L.sw), 'stroke-linecap': 'round', 'stroke-linejoin': 'round' });
+      } else {
+        for (k = -1; k <= 1; k++) {
+          (function (row) {
+            var op = offsetLine(pts, function (q) { return row * L.sw * 0.44 * (1 - 0.6 * q); });
+            P(parts, 'arm' + i + 'r' + row, 'path', { d: smooth(op), fill: 'none', stroke: B_, 'stroke-width': 1.55, 'stroke-linecap': 'round', 'stroke-dasharray': '0.01 2.35' });
+          })(k);
+        }
+      }
+    }
+
+    /* -- corpo */
+    if (!stip) {
+      P(parts, 'body', 'path', { d: bodyPath(cx, yt, yb, hb, B), fill: B_ });
+    } else {
+      for (i = 0; i < 7; i++) {
+        var ins = i * 2.7;
+        if (hb - ins < 2.5) break;
+        P(parts, 'ring' + i, 'path', { d: bodyPath(cx, yt + ins, yb - ins * 0.55, hb - ins, B), fill: 'none', stroke: B_, 'stroke-width': n2(1.6 - i * 0.07), 'stroke-linecap': 'round', 'stroke-dasharray': '0.01 ' + n2(2.2 + i * 0.75) });
+      }
+    }
+
+    /* -- rosto */
+    var ey = yt + h * 0.54, gap = hb * tr.gap, er = L.eye * tr.eye * (E.eyeScale || 1);
+    var gh = h * 0.34, gw = hb * 1.72;
+    var drop = isP ? (o.drop != null ? o.drop : (E.drop || 0)) : 0;
+    var lensY = ey + drop * gh * 0.42;
+    var my = isP ? ey + gh / 2 + (yb - ey - gh / 2) * 0.5 + drop * gh * 0.26 : ey + h * 0.23;
+    /* plano: rosto vazado na cor do fundo. pontilhado: rosto em tinta cheia de contraste
+       (preto no claro, papel no escuro), para não se perder entre os pontos do corpo. */
+    var faceInk = stip ? A_ : K_;
+    var lx = (E.look ? E.look[0] : 0) * er * 0.9, ly = (E.look ? E.look[1] : 0) * er * 0.9;
+    var open = E.blink && motion && o.blink != null ? o.blink : 1;
+
+    function eyePart(key, x, y, r, ink) {
+      var kind = E.eyes, w = L.line * (isP && !drop ? 0.82 : 1);
+      if (kind === 'dot') {
+        var ry = Math.max(r * 0.16, r * open);
+        P(parts, key, 'path', { d: 'M' + n2(x - r) + ' ' + n2(y) + 'a' + n2(r) + ' ' + n2(ry) + ' 0 1 0 ' + n2(r * 2) + ' 0a' + n2(r) + ' ' + n2(ry) + ' 0 1 0 ' + n2(-r * 2) + ' 0Z', fill: ink, stroke: 'none', 'stroke-width': 0, 'stroke-linecap': 'round' });
+      } else {
+        var d;
+        if (kind === 'arc') d = 'M' + n2(x - r * 1.25) + ' ' + n2(y + r * 0.55) + 'Q' + n2(x) + ' ' + n2(y - r * 1.5) + ' ' + n2(x + r * 1.25) + ' ' + n2(y + r * 0.55);
+        else if (kind === 'sleep') d = 'M' + n2(x - r * 1.25) + ' ' + n2(y - r * 0.3) + 'Q' + n2(x) + ' ' + n2(y + r * 1.3) + ' ' + n2(x + r * 1.25) + ' ' + n2(y - r * 0.3);
+        else d = 'M' + n2(x - r * 1.2) + ' ' + n2(y) + 'L' + n2(x + r * 1.2) + ' ' + n2(y);
+        P(parts, key, 'path', { d: d, fill: 'none', stroke: ink, 'stroke-width': n2(w), 'stroke-linecap': 'round' });
+      }
+    }
+    function mouthPart() {
+      var M = E.mouth, sc = L.line / 2.4;
+      var w = L.mw * M.w, c = M.c * sc, op = M.o, rnd = M.round ? 1 : 0;
+      if (exprName === 'ocioso' && tr.mouth === 'reto') c = 0.3 * sc;
+      if (E.talk) {
+        var tk = o.talk || (motion ? { open: 0, round: 0 } : { open: 0.55, round: 0 });
+        op = tk.open; w = L.mw * (1 - 0.42 * tk.round) * (0.82 + 0.18 * tk.open); rnd = tk.round;
+      }
+      var mx = cx + (M.dx || 0) * L.mw + lx * 0.4, d;
+      var lw = L.line * (isP ? 0.92 : 1);
+      if (op > 0.06) {
+        var dep = op * L.line * 1.9 + c * 0.5, up = rnd * op * L.line * 0.9;
+        d = 'M' + n2(mx - w) + ' ' + n2(my) + 'Q' + n2(mx) + ' ' + n2(my - up) + ' ' + n2(mx + w) + ' ' + n2(my) + 'Q' + n2(mx) + ' ' + n2(my + dep * 2) + ' ' + n2(mx - w) + ' ' + n2(my) + 'Z';
+        P(parts, 'mouth', 'path', { d: d, fill: faceInk, stroke: faceInk, 'stroke-width': n2(lw * 0.7), 'stroke-linecap': 'round', 'stroke-linejoin': 'round' });
+      } else {
+        d = 'M' + n2(mx - w) + ' ' + n2(my) + 'Q' + n2(mx) + ' ' + n2(my + c * 2) + ' ' + n2(mx + w) + ' ' + n2(my);
+        P(parts, 'mouth', 'path', { d: d, fill: 'none', stroke: faceInk, 'stroke-width': n2(lw), 'stroke-linecap': 'round', 'stroke-linejoin': 'round' });
+      }
+    }
+
+    if (isP) {
+      if (o.mouth !== false) mouthPart();
+      var y1 = lensY - gh / 2, y2 = lensY + gh / 2, bw = gw * 0.085, yBr = y1 + gh * 0.44;
+      P(parts, 'lens', 'path', {
+        d: 'M' + n2(cx - gw) + ' ' + n2(y1) + 'L' + n2(cx + gw) + ' ' + n2(y1) + 'L' + n2(cx + gw * 0.93) + ' ' + n2(y2) + 'L' + n2(cx + bw + gw * 0.08) + ' ' + n2(y2) +
+          'L' + n2(cx + bw) + ' ' + n2(yBr) + 'L' + n2(cx - bw) + ' ' + n2(yBr) + 'L' + n2(cx - bw - gw * 0.08) + ' ' + n2(y2) + 'L' + n2(cx - gw * 0.93) + ' ' + n2(y2) + 'Z',
+        fill: A_, stroke: A_, 'stroke-width': n2(L.line * 0.5), 'stroke-linejoin': 'round'
+      });
+      if (o.eyes !== false) {
+        var pr = gh * (L.n === 4 ? 0.25 : L.sw > 7 ? 0.22 : 0.185) * (E.eyeScale || 1), px = lerp(gw * 0.49, gap * 1.05, drop), py = ey - drop * gh * 0.42;
+        eyePart('eyeL', cx - px + lx, py + ly, pr, drop > 0.5 ? faceInk : K_);
+        eyePart('eyeR', cx + px + lx, py + ly, pr, drop > 0.5 ? faceInk : K_);
+      }
+    } else {
+      eyePart('eyeL', cx - gap + lx, ey + ly, er, faceInk);
+      eyePart('eyeR', cx + gap + lx, ey + ly, er, faceInk);
+      mouthPart();
+      var sd = tr.side, ya, wa;
+      if (tr.acc === 'capacete') {
+        ya = yt + h * 0.3; wa = halfWidthAt(ya, yt, yb, hb, B) + 0.7;
+        P(parts, 'acc1', 'path', { d: 'M' + n2(cx - wa) + ' ' + n2(ya) + 'C' + n2(cx - wa) + ' ' + n2(yt - h * 0.2) + ' ' + n2(cx + wa) + ' ' + n2(yt - h * 0.2) + ' ' + n2(cx + wa) + ' ' + n2(ya) + 'Z', fill: A_ });
+        P(parts, 'acc2', 'path', { d: 'M' + n2(cx - wa - L.line * (sd < 0 ? 2.3 : 0.9)) + ' ' + n2(ya) + 'L' + n2(cx + wa + L.line * (sd > 0 ? 2.3 : 0.9)) + ' ' + n2(ya), fill: 'none', stroke: A_, 'stroke-width': n2(L.line * 1.3), 'stroke-linecap': 'round' });
+      } else if (tr.acc === 'faixa') {
+        ya = yt + h * 0.25; wa = halfWidthAt(ya, yt, yb, hb, B);
+        P(parts, 'acc1', 'path', { d: 'M' + n2(cx - wa) + ' ' + n2(ya) + 'Q' + n2(cx) + ' ' + n2(ya - h * 0.045) + ' ' + n2(cx + wa) + ' ' + n2(ya), fill: 'none', stroke: A_, 'stroke-width': n2(h * 0.115) });
+        P(parts, 'acc2', 'path', { d: 'M' + n2(cx + sd * (wa + h * 0.17)) + ' ' + n2(ya + h * 0.09) + 'L' + n2(cx + sd * wa * 0.98) + ' ' + n2(ya) + 'L' + n2(cx + sd * (wa + h * 0.08)) + ' ' + n2(ya + h * 0.2), fill: 'none', stroke: A_, 'stroke-width': n2(L.line * 1.05), 'stroke-linecap': 'round', 'stroke-linejoin': 'round' });
+      } else if (tr.acc === 'lupa') {
+        var rl = L.eye * tr.eye * 2.15, cxl = cx + sd * gap, hk = 1.85;
+        /* o cabo termina dentro do corpo em qualquer forma: a lupa fica no rosto, não ao lado */
+        while (hk > 1.15 && Math.abs(cxl + sd * rl * hk - cx) + L.line * 0.7 > halfWidthAt(Math.min(ey + rl * hk, yb - 1), yt, yb, hb, B)) hk -= 0.1;
+        P(parts, 'acc1', 'path', { d: 'M' + n2(cxl + sd * rl * 0.72) + ' ' + n2(ey + rl * 0.72) + 'L' + n2(cxl + sd * rl * hk) + ' ' + n2(ey + rl * hk), fill: 'none', stroke: A_, 'stroke-width': n2(L.line * 1.35), 'stroke-linecap': 'round' });
+        P(parts, 'acc2', 'circle', { cx: n2(cxl), cy: n2(ey), r: n2(rl), fill: 'none', stroke: A_, 'stroke-width': n2(L.line * 0.92) });
+      } else if (tr.acc === 'antena') {
+        /* a base nasce dentro da cabeça, medida na largura real do corpo naquela altura */
+        var aby = yt + h * 0.08, abx = Math.min(hb * 0.26, halfWidthAt(aby, yt, yb, hb, B) * 0.6);
+        var tx = cx - sd * (abx + hb * 0.16), ty = Math.max(yt - h * 0.2, 4.5);
+        P(parts, 'acc1', 'path', { d: 'M' + n2(cx - sd * abx) + ' ' + n2(aby) + 'L' + n2(tx) + ' ' + n2(ty), fill: 'none', stroke: A_, 'stroke-width': n2(L.line * 0.95), 'stroke-linecap': 'round' });
+        P(parts, 'acc2', 'circle', { cx: n2(tx), cy: n2(ty), r: n2(L.line * 0.98), fill: A_ });
+      } else if (tr.acc === 'boina') {
+        var bcx = cx + sd * hb * 0.14, bcy = yt + h * 0.035;
+        P(parts, 'acc1', 'ellipse', { cx: n2(bcx), cy: n2(bcy), rx: n2(hb * 0.84), ry: n2(h * 0.125), fill: A_, transform: 'rotate(' + (-sd * 11) + ' ' + n2(bcx) + ' ' + n2(bcy) + ')' });
+        P(parts, 'acc2', 'path', { d: 'M' + n2(bcx) + ' ' + n2(bcy - h * 0.1) + 'L' + n2(bcx + sd * 1.2) + ' ' + n2(bcy - h * 0.19), fill: 'none', stroke: A_, 'stroke-width': n2(L.line * 0.9), 'stroke-linecap': 'round' });
+      }
+    }
+
+    /* -- marca de estado (fora do corpo, some no tamanho mínimo) */
+    if (E.glyph && L.glyph && o.glyph !== false) {
+      var gs = E.raise ? -tr.side : tr.side, gx, gy, hop;
+      if (E.glyph === 'alert') {
+        gx = cx + gs * Math.min(hb + 13, 38); gy = yt + 5; hop = motion ? -Math.abs(Math.sin(tt * 3.4)) * 1.6 : 0;
+        P(extras, 'g1', 'path', { d: 'M' + n2(gx) + ' ' + n2(gy - 7 + hop) + 'L' + n2(gx) + ' ' + n2(gy + 1.5 + hop), fill: 'none', stroke: 'var(--pv-alert)', 'stroke-width': n2(L.line * 1.25), 'stroke-linecap': 'round' });
+        P(extras, 'g2', 'circle', { cx: n2(gx), cy: n2(gy + 7.4 + hop), r: n2(L.line * 0.7), fill: 'var(--pv-alert)' });
+      } else if (E.glyph === 'check') {
+        gx = cx + gs * Math.min(hb + 13, 38); gy = yt + 6;
+        P(extras, 'g1', 'path', { d: 'M' + n2(gx - 4.6) + ' ' + n2(gy) + 'L' + n2(gx - 1.2) + ' ' + n2(gy + 3.6) + 'L' + n2(gx + 5) + ' ' + n2(gy - 4.4), fill: 'none', stroke: 'var(--pv-ok)', 'stroke-width': n2(L.line * 1.15), 'stroke-linecap': 'round', 'stroke-linejoin': 'round' });
+      } else if (E.glyph === 'dots') {
+        for (i = 0; i < 3; i++) {
+          hop = motion ? -Math.max(0, Math.sin(tt * 3 - i * 0.9)) * 1.6 : 0;
+          P(extras, 'g' + i, 'circle', { cx: n2(cx + gs * (hb * 0.78 + i * 5.6)), cy: n2(yt + 3 - i * 5.2 + hop), r: n2(1.25 + i * 0.6), fill: I_ });
+        }
+      } else if (E.glyph === 'zzz') {
+        for (i = 0; i < 2; i++) {
+          var zs = 3.2 + i * 1.9, zx = cx + gs * (hb * 0.82 + i * 8.5), zy = yt + 2 - i * 8.5 + (motion ? Math.sin(tt * 1.2 + i * 1.4) * 1.1 : 0);
+          P(extras, 'g' + i, 'path', { d: 'M' + n2(zx - zs / 2) + ' ' + n2(zy - zs / 2) + 'h' + n2(zs) + 'l' + n2(-zs) + ' ' + n2(zs) + 'h' + n2(zs), fill: 'none', stroke: I_, 'stroke-width': n2(L.line * 0.72), 'stroke-linecap': 'round', 'stroke-linejoin': 'round' });
+        }
+      }
+    }
+
+    /* -- pose do conjunto */
+    var dy = 0, rot = E.tilt || 0;
+    if (motion) {
+      if (E.bounce) dy -= Math.abs(Math.sin(tt * 4.6 + ph)) * 1.5 * E.bounce;
+      if (E.bob) dy += Math.sin(tt * 9) * 0.55;
+      if (E.talk && o.talk) dy -= o.talk.open * 0.5;
+    }
+    var tf = (dy ? 'translate(0 ' + n2(dy) + ')' : '') + (rot ? 'rotate(' + rot + ' 50 ' + n2(yb) + ')' : '');
+    return { transform: tf, parts: parts, extras: extras, stipple: stip };
+  }
+
+  /* ---------------------------------------------------------------- fala */
+
+  var VOWELS = { a: [1, 0], e: [0.62, 0], i: [0.36, 0], o: [0.8, 0.9], u: [0.45, 1] };
+  function plain(ch) { return ch.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, ''); }
+  /* texto -> linha do tempo de boca: [{at, dur, open, round, i}] */
+  function speech(text) {
+    var out = [], at = 0.12;
+    for (var i = 0; i < text.length; i++) {
+      var c = plain(text[i]), v = VOWELS[c], dur, sh;
+      if (v) { dur = 0.115; sh = v; }
+      else if (c === ' ') { dur = 0.07; sh = [0.04, 0]; }
+      else if (',;:'.indexOf(c) >= 0) { dur = 0.3; sh = [0, 0]; }
+      else if ('.!?'.indexOf(c) >= 0) { dur = 0.36; sh = [0, 0]; }
+      else if ('mbp'.indexOf(c) >= 0) { dur = 0.07; sh = [0, 0]; }
+      else { dur = 0.055; sh = [0.2, 0]; }
+      out.push({ at: at, dur: dur, open: sh[0], round: sh[1], i: i });
+      at += dur;
+    }
+    out.total = at + 0.15;
+    return out;
+  }
+
+  /* ---------------------------------------------------------------- serializar */
+
+  function esc(v) { return String(v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;'); }
+  function partsToString(list) {
+    return list.map(function (p) {
+      var s = '<' + p.t;
+      for (var k in p.a) s += ' ' + k + '="' + esc(p.a[k]) + '"';
+      return s + '/>';
+    }).join('');
+  }
+  /* SVG como texto (para exportar, testar em node ou usar como favicon) */
+  function toSVG(tr, expr, t, o, colors, size) {
+    var f = frame(tr, expr, t, o);
+    var s = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="' + (size || 100) + '" height="' + (size || 100) + '">' +
+      (f.stipple ? '<defs>' + ROUGH + '</defs>' : '') +
+      '<g' + (f.transform ? ' transform="' + f.transform + '"' : '') + (f.stipple ? ' filter="url(#pv-rough)"' : '') + '>' + partsToString(f.parts) + '</g>' + partsToString(f.extras) + '</svg>';
+    if (colors) s = s.replace(/var\(--pv-([a-z]+)\)/g, function (m, k) { return colors[k] || '#f0f'; });
+    return s;
+  }
+  var ROUGH = '<filter id="pv-rough" x="-10%" y="-10%" width="120%" height="120%"><feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" seed="7" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="1.1" xChannelSelector="R" yChannelSelector="G"/></filter>';
+
+  /* ---------------------------------------------------------------- DOM */
+
+  var NS = 'http://www.w3.org/2000/svg';
+  var instances = [], quiet = false, running = false, io = null, defsReady = false;
+
+  function lodFor(size) { return size <= 28 ? 'tiny' : size <= 56 ? 'small' : 'full'; }
+
+  function ensureDefs() {
+    if (defsReady || typeof document === 'undefined') return;
+    var holder = document.createElementNS(NS, 'svg');
+    holder.setAttribute('width', '0'); holder.setAttribute('height', '0'); holder.setAttribute('aria-hidden', 'true');
+    holder.style.position = 'absolute';
+    holder.innerHTML = '<defs>' + ROUGH + '</defs>';
+    document.body.appendChild(holder);
+    defsReady = true;
+  }
+
+  function applyParts(group, cache, list) {
+    var sig = list.map(function (p) { return p.k + p.t + Object.keys(p.a).length; }).join('|');
+    if (cache.sig !== sig) {
+      while (group.firstChild) group.removeChild(group.firstChild);
+      cache.nodes = {}; cache.vals = {}; cache.sig = sig;
+      list.forEach(function (p) {
+        var el = document.createElementNS(NS, p.t);
+        group.appendChild(el); cache.nodes[p.k] = el; cache.vals[p.k] = {};
+      });
+    }
+    for (var i = 0; i < list.length; i++) {
+      var p = list[i], el = cache.nodes[p.k], vals = cache.vals[p.k];
+      for (var k in p.a) { var v = String(p.a[k]); if (vals[k] !== v) { el.setAttribute(k, v); vals[k] = v; } }
+    }
+  }
+
+  /*
+   * mount(el, opções) -> instância
+   * opções: seed, role, hue, traits (sobrescreve), size (px), expr, animated, mode,
+   *         detail (lod forçado), label (nome acessível), eyes/mouth/glyph false
+   */
+  function mount(el, opts) {
+    var inst = { el: el, o: {}, c1: {}, c2: {}, vis: true, drop: 0, talk: { open: 0, round: 0 }, line: null, t0: 0 };
+    var svg = document.createElementNS(NS, 'svg');
+    svg.setAttribute('viewBox', '0 0 100 100');
+    svg.setAttribute('class', 'pv');
+    svg.style.overflow = 'visible';
+    var g = document.createElementNS(NS, 'g'), gx = document.createElementNS(NS, 'g');
+    svg.appendChild(g); svg.appendChild(gx);
+    inst.svg = svg; inst.g = g; inst.gx = gx;
+
+    inst.set = function (next) {
+      for (var k in next) inst.o[k] = next[k];
+      var o = inst.o;
+      inst.tr = traits(o.seed, o.role, o.traits);
+      if (o.hue) inst.tr.hue = o.hue;
+      inst.lod = o.detail || lodFor(o.size || 48);
+      if (o.size) { svg.setAttribute('width', o.size); svg.setAttribute('height', o.size); }
+      svg.style.setProperty('--pv-b', o.mode === 'pontilhado' ? 'var(--pv-print)' : 'var(--pv-' + inst.tr.hue + ')');
+      if (o.label) { svg.setAttribute('role', 'img'); svg.setAttribute('aria-label', o.label); svg.removeAttribute('aria-hidden'); }
+      else { svg.setAttribute('aria-hidden', 'true'); svg.removeAttribute('role'); }
+      svg.setAttribute('data-expr', o.expr || 'ocioso');
+      if (o.mode === 'pontilhado') ensureDefs();
+      inst.render(now());
+      if (o.animated) start();
+      return inst;
+    };
+    inst.express = function (name) { return inst.set({ expr: name }); };
+    /* fala: move a boca conforme o texto; onChar(i) revela o texto em sincronia */
+    inst.say = function (text, onChar, onEnd) {
+      inst.prev = inst.o.expr === 'falando' ? inst.prev : inst.o.expr;
+      inst.line = speech(text); inst.t0 = now(); inst.onChar = onChar; inst.onEnd = onEnd; inst.sent = -1;
+      inst.set({ expr: 'falando' });
+      if (quiet || !inst.o.animated) { if (onChar) onChar(text.length - 1); inst.endSay(); }
+      return inst;
+    };
+    inst.endSay = function () {
+      var done = inst.onEnd; inst.line = null; inst.onChar = null; inst.onEnd = null;
+      inst.talk.open = 0; inst.talk.round = 0;
+      inst.set({ expr: inst.prev || 'ocioso' });
+      if (done) done();
+    };
+    inst.render = function (t) {
+      var o = inst.o, motion = !!o.animated && !quiet, E = EXPR[o.expr] || EXPR.ocioso, tr = inst.tr;
+      var blink = 1;
+      if (motion && E.blink) {
+        var per = 3.1 + tr.phase * 2.6, x = ((t + tr.phase * 7) % per) / per, w = 0.17 / per;
+        if (x > 1 - w) blink = 1 - Math.sin(Math.PI * (x - (1 - w)) / w);
+      }
+      var target = tr.acc === 'oculos' ? (E.drop || 0) : 0;
+      inst.drop = motion ? inst.drop + (target - inst.drop) * 0.16 : target;
+      if (Math.abs(inst.drop - target) < 0.004) inst.drop = target;
+      var talk = null;
+      if (E.talk && motion) {
+        var to = 0, tro = 0;
+        if (inst.line) {
+          var el = t - inst.t0, ln = inst.line;
+          for (var i = 0; i < ln.length; i++) {
+            if (el >= ln[i].at && el < ln[i].at + ln[i].dur) { to = ln[i].open; tro = ln[i].round; if (inst.sent < ln[i].i) { inst.sent = ln[i].i; if (inst.onChar) inst.onChar(ln[i].i); } break; }
+          }
+          if (el > ln.total) { if (inst.onChar) inst.onChar(ln[ln.length - 1].i); inst.endSay(); return; }
+        } else {
+          /* sem texto: conversa genérica em laço */
+          to = 0.25 + 0.6 * Math.abs(Math.sin(t * 7.3) * Math.sin(t * 2.9 + 1)); tro = 0.5 + 0.5 * Math.sin(t * 3.1);
+        }
+        inst.talk.open += (to - inst.talk.open) * 0.38; inst.talk.round += (tro - inst.talk.round) * 0.3;
+        talk = inst.talk;
+      }
+      var f = frame(tr, o.expr, t, { lod: inst.lod, mode: o.mode, motion: motion, blink: blink, drop: inst.drop, talk: talk, eyes: o.eyes, mouth: o.mouth, glyph: o.glyph });
+      if (inst.tf !== f.transform) { if (f.transform) g.setAttribute('transform', f.transform); else g.removeAttribute('transform'); inst.tf = f.transform; }
+      if (inst.st !== f.stipple) { if (f.stipple) g.setAttribute('filter', 'url(#pv-rough)'); else g.removeAttribute('filter'); inst.st = f.stipple; }
+      applyParts(g, inst.c1, f.parts);
+      applyParts(gx, inst.c2, f.extras);
+    };
+    inst.destroy = function () {
+      var i = instances.indexOf(inst); if (i >= 0) instances.splice(i, 1);
+      if (io) io.unobserve(svg);
+      if (svg.parentNode) svg.parentNode.removeChild(svg);
+    };
+
+    el.appendChild(svg);
+    instances.push(inst);
+    if (io) io.observe(svg);
+    svg.__pv = inst;
+    inst.set(opts || {});
+    return inst;
+  }
+
+  function now() { return (typeof performance !== 'undefined' ? performance.now() : Date.now()) / 1000; }
+  function tick() {
+    if (quiet) { running = false; return; }
+    var t = now(), any = false;
+    for (var i = 0; i < instances.length; i++) {
+      var inst = instances[i];
+      if (!inst.o.animated) continue;
+      any = true;
+      if (inst.vis) inst.render(t);
+    }
+    if (any) root.requestAnimationFrame(tick); else running = false;
+  }
+  function start() { if (!running && !quiet && root.requestAnimationFrame) { running = true; root.requestAnimationFrame(tick); } }
+  function setQuiet(q) {
+    quiet = !!q;
+    instances.slice().forEach(function (inst) {
+      if (quiet && inst.line) { if (inst.onChar) inst.onChar(inst.line[inst.line.length - 1].i); inst.endSay(); }
+      else inst.render(now());
+    });
+    if (!quiet) start();
+  }
+
+  if (typeof IntersectionObserver !== 'undefined') {
+    io = new IntersectionObserver(function (entries) {
+      entries.forEach(function (e) { if (e.target.__pv) e.target.__pv.vis = e.isIntersecting; });
+    }, { rootMargin: '80px' });
+  }
+
+  root.PolvoEngine = {
+    traits: traits, frame: frame, toSVG: toSVG, speech: speech, mount: mount, lodFor: lodFor,
+    setQuiet: setQuiet, isQuiet: function () { return quiet; },
+    EXPR: EXPR, EXPR_NAMES: EXPR_NAMES, ROLES: ROLES, HUES: HUES, BODY_NAMES: BODY_NAMES, ARM_NAMES: ARM_NAMES, LOD: LOD
+  };
+})(typeof window !== 'undefined' ? window : globalThis);
+</script>
+
+<script id="pv-app">
+(function () {
+  'use strict';
+  var PV = window.PolvoEngine;
+  function $(s, r) { return (r || document).querySelector(s); }
+  function $$(s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); }
+  function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+  function brl(v) { return 'R$ ' + v.toFixed(2).replace('.', ','); }
+  function fmt(v) { return v.toFixed(2).replace('.', ','); }
+
+  /* ------------------------------------------------------------ o time */
+  var TEAM0 = [
+    { id: 'polvo', nome: 'Polvo', role: 'polvo', seed: 'polvo', hue: 'tinta', titulo: 'líder', verbo: 'Lidera', desc: 'Conversa com você, divide o trabalho, cobra o resultado e avisa quando precisa de uma decisão sua.', acc: 'óculos escuros', modelo: 'forte', expr: 'ocioso', st: ['idle', 'esperando seu pedido'] },
+    { id: 'lia', nome: 'Lia', role: 'requisitos', seed: 'lia', hue: 'ciano', titulo: 'requisitos', verbo: 'Entende', desc: 'Transforma o seu pedido em critérios que dá para conferir depois.', acc: 'antena', modelo: 'rápido', expr: 'ocioso', st: ['idle', 'livre'] },
+    { id: 'tito', nome: 'Tito', role: 'arquitetura', seed: 'tito', hue: 'lilas', titulo: 'arquitetura', verbo: 'Planeja', desc: 'Desenha o plano antes de alguém mexer no código, e diz o que descartou.', acc: 'lápis no tentáculo', modelo: 'forte', expr: 'pensando', st: ['work', 'pensando no plano'] },
+    { id: 'bia', nome: 'Bia', role: 'implementacao', seed: 'bia', hue: 'pessego', traits: { body: 'redondo', arms: 'saia' }, titulo: 'implementação', verbo: 'Constrói', desc: 'Escreve o código numa cópia isolada do repositório.', acc: 'capacete', modelo: 'forte', expr: 'trabalhando', st: ['work', 'construindo'] },
+    { id: 'nina', nome: 'Nina', role: 'testes', seed: 'nina', hue: 'menta', titulo: 'testes', verbo: 'Testa', desc: 'Prova que funciona, mostra a prova e diz o que não testou.', acc: 'faixa', modelo: 'rápido', expr: 'pronto', st: ['ok', 'pronto e verificado'] },
+    { id: 'caio', nome: 'Caio', role: 'revisao', seed: 'caio', hue: 'rosa', titulo: 'revisão e segurança', verbo: 'Revisa', desc: 'Procura erro, risco e atalho malfeito antes de chegar em você.', acc: 'lupa', modelo: 'forte', expr: 'bloqueado', st: ['need', 'precisa de você'] },
+    { id: 'dora', nome: 'Dora', role: 'docs', seed: 'dora', hue: 'areia', traits: { body: 'largo', arms: 'saia' }, titulo: 'documentação', verbo: 'Documenta', desc: 'Explica o que mudou, para o time e para o você do futuro.', acc: 'boina', modelo: 'rápido', expr: 'dormindo', st: ['idle', 'sem tarefa'] }
+  ];
+  var team = TEAM0.map(function (a) { return Object.assign({}, a); });
+  var teamN = 0;
+  function agent(id) { for (var i = 0; i < team.length; i++) if (team[i].id === id) return team[i]; return team[0]; }
+  function agentOpts(a) { return { seed: a.seed, role: a.role, hue: a.hue, traits: a.traits || null }; }
+
+  /* ------------------------------------------------------------ montar avatares */
+  function optsFrom(el) {
+    var d = el.dataset, o = { size: +d.size || 32, expr: d.expr || 'ocioso', animated: d.animated != null, mode: d.mode || 'plano' };
+    if (d.agent) { var a = agentOpts(agent(d.agent)); o.seed = a.seed; o.role = a.role; o.hue = a.hue; o.traits = a.traits; }
+    else { o.seed = d.seed || 'polvo'; o.role = d.role || 'polvo'; if (d.hue) o.hue = d.hue; }
+    if (d.eyes === '0') o.eyes = false;
+    if (d.mouth === '0') o.mouth = false;
+    if (d.label) o.label = d.label;
+    if (d.detail) o.detail = d.detail;
+    if (d.glyph === '0') o.glyph = false;
+    return o;
+  }
+  function mountAll(root) {
+    $$('[data-pv]', root).forEach(function (el) {
+      if (el.__inst) return;
+      el.style.display = 'inline-flex';
+      el.__inst = PV.mount(el, optsFrom(el));
+      if (el.dataset.viewbox) el.__inst.svg.setAttribute('viewBox', el.dataset.viewbox);
+    });
+  }
+  function unmountIn(root) { $$('[data-pv]', root).forEach(function (el) { if (el.__inst) { el.__inst.destroy(); el.__inst = null; } }); }
+  function refreshAgents() { $$('[data-agent]').forEach(function (el) { if (el.__inst) el.__inst.set(agentOpts(agent(el.dataset.agent))); }); }
+
+  /* ------------------------------------------------------------ tema e modo quieto */
+  var rootEl = document.documentElement, themeBtn = $('#themeBtn'), quietBtn = $('#quietBtn');
+  function setTheme(t) {
+    rootEl.setAttribute('data-theme', t);
+    themeBtn.textContent = t === 'dark' ? 'Claro' : 'Escuro';
+    themeBtn.setAttribute('aria-label', t === 'dark' ? 'Mudar para o tema claro' : 'Mudar para o tema escuro');
+    try { localStorage.setItem('polvo-mb-b-tema', t); } catch (e) {}
+  }
+  var saved = null;
+  try { saved = localStorage.getItem('polvo-mb-b-tema'); } catch (e) {}
+  setTheme(saved === 'light' ? 'light' : 'dark');
+  themeBtn.addEventListener('click', function () { setTheme(rootEl.getAttribute('data-theme') === 'dark' ? 'light' : 'dark'); });
+
+  function setQuiet(q) { PV.setQuiet(q); quietBtn.setAttribute('aria-pressed', q ? 'true' : 'false'); }
+  var mq = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+  setQuiet(!!(mq && mq.matches));
+  if (mq) { var onMq = function (e) { setQuiet(e.matches); }; if (mq.addEventListener) mq.addEventListener('change', onMq); else if (mq.addListener) mq.addListener(onMq); }
+  quietBtn.addEventListener('click', function () { setQuiet(!PV.isQuiet()); });
+
+  /* ------------------------------------------------------------ 3. paleta (antes de montar: cria avatares) */
+  var HUE_NAMES = { tinta: 'tinta · Polvo', ciano: 'ciano', lilas: 'lilás', rosa: 'rosa', menta: 'menta', pessego: 'pêssego', areia: 'areia' };
+  var HUE_KEYS = ['tinta', 'ciano', 'lilas', 'rosa', 'menta', 'pessego', 'areia'];
+  var HUE_ROLE = { tinta: 'polvo', ciano: 'requisitos', lilas: 'arquitetura', rosa: 'revisao', menta: 'testes', pessego: 'implementacao', areia: 'docs' };
+  function cssVar(el, name) { return getComputedStyle(el).getPropertyValue(name).trim(); }
+  function lum(hex) {
+    var h = hex.replace('#', ''); if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
+    var n = parseInt(h, 16), c = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map(function (v) { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); });
+    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+  }
+  function ratio(a, b) { var x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); }
+  function badge(r, min) {
+    if (r >= min) return '<span class="aa aa-pass">' + (min >= 4.5 ? 'AA' : 'passa 3:1') + '</span>';
+    if (min >= 4.5 && r >= 3) return '<span class="aa aa-big">só grande</span>';
+    return '<span class="aa aa-fail">falha</span>';
+  }
+  var TOKENS = [
+    ['--bg', 'página'], ['--surface', 'cartão'], ['--surface-2', 'controle'], ['--line', 'divisória'], ['--line-strong', 'borda'],
+    ['--text', 'texto'], ['--muted', 'secundário'], ['--faint', 'terciário'],
+    ['--accent', 'ação'], ['--accent-hover', 'ação hover'], ['--accent-active', 'ação active'], ['--accent-soft', 'selecionado'],
+    ['--ok', 'pronto'], ['--warn', 'precisa de você'], ['--danger', 'falhou'], ['--info', 'dado']
+  ];
+  var PAIRS = [
+    ['--text', '--bg', 'texto', 4.5], ['--text', '--surface', 'texto em cartão', 4.5], ['--text', '--surface-2', 'texto em controle · hover fantasma', 4.5],
+    ['--muted', '--bg', 'secundário', 4.5], ['--muted', '--surface', 'secundário em cartão', 4.5], ['--muted', '--surface-2', 'aba inativa', 4.5],
+    ['--faint', '--bg', 'terciário', 4.5], ['--faint', '--surface', 'terciário em cartão', 4.5], ['--faint', '--surface-2', 'terciário em controle', 4.5],
+    ['--accent', '--bg', 'link', 4.5], ['--accent', '--surface', 'link em cartão', 4.5], ['--accent', '--accent-soft', 'rótulo na etapa atual', 4.5],
+    ['--on-accent', '--accent', 'botão principal', 4.5], ['--on-accent', '--accent-hover', 'botão · hover', 4.5], ['--on-accent', '--accent-active', 'botão · active', 4.5],
+    ['--text', '--accent-soft', 'selecionado · active fantasma', 4.5],
+    ['--warn', '--warn-soft', 'etiqueta precisa de você', 4.5], ['--text', '--warn-soft', 'faixa de parada humana', 4.5], ['--warn', '--surface', 'aviso em cartão', 4.5],
+    ['--ok', '--ok-soft', 'etiqueta pronto', 4.5], ['--ok', '--surface', 'pronto em cartão', 4.5],
+    ['--danger', '--danger-soft', 'etiqueta falhou', 4.5], ['--danger', '--surface', 'risco alto em cartão', 4.5],
+    ['--info', '--surface', 'dado em cartão', 4.5],
+    ['--line-strong', '--surface', 'borda de controle', 3], ['--line-strong', '--bg', 'borda de campo', 3],
+    ['--line', '--surface', 'divisória decorativa', 3]
+  ];
+  function renderTokens(panel, tokEl, ctEl) {
+    tokEl.innerHTML = TOKENS.map(function (t) {
+      return '<div class="tok"><i style="background:var(' + t[0] + ')"></i><b>' + t[0].slice(2) + '</b><span>' + cssVar(panel, t[0]) + ' · ' + t[1] + '</span></div>';
+    }).join('');
+    ctEl.innerHTML = '<thead><tr><th>amostra</th><th>par</th><th>uso</th><th style="text-align:right">razão</th><th></th></tr></thead><tbody>' + PAIRS.map(function (p) {
+      var fg = cssVar(panel, p[0]), bg = cssVar(panel, p[1]), r = ratio(fg, bg);
+      return '<tr><td><span class="demo" style="color:' + fg + ';background:' + bg + '">Aa</span></td><td class="mono">' + p[0].slice(2) + ' / ' + p[1].slice(2) + '</td><td>' + p[2] + '</td><td class="num">' + fmt(r) + ':1</td><td>' + badge(r, p[3]) + '</td></tr>';
+    }).join('') + '</tbody>';
+  }
+  function renderInks() {
+    var dark = $('.themepanel[data-theme="dark"]'), light = $('.themepanel[data-theme="light"]');
+    $('#inks').innerHTML = HUE_KEYS.map(function (h) {
+      return '<figure><span data-pv data-role="' + HUE_ROLE[h] + '" data-seed="' + (h === 'tinta' ? 'polvo' : 'tinta-' + h) + '" data-hue="' + h + '" data-size="56"></span><span class="tiny">' + HUE_NAMES[h] + '</span><span class="mono muted" style="font-size:12px">' + cssVar(rootEl, '--pv-' + h) + '</span></figure>';
+    }).join('');
+    var cols = [[dark, '--bg', 'fundo escuro'], [dark, '--surface-2', 'controle escuro'], [dark, '--text', 'acessório no escuro'], [light, '--bg', 'fundo claro'], [light, '--surface-2', 'controle claro'], [light, '--text', 'acessório no claro']];
+    $('#ctInks').innerHTML = '<thead><tr><th>tinta</th>' + cols.map(function (c) { return '<th style="text-align:right">' + c[2] + '</th>'; }).join('') + '<th>pior caso</th></tr></thead><tbody>' + HUE_KEYS.map(function (h) {
+      var ink = cssVar(rootEl, '--pv-' + h), worst = 99;
+      var tds = cols.map(function (c) { var r = ratio(ink, cssVar(c[0], c[1])); worst = Math.min(worst, r); return '<td class="num">' + fmt(r) + '</td>'; }).join('');
+      return '<tr><td><span class="demo" style="background:' + ink + ';border-color:transparent;min-width:26px"></span> <span class="mono">' + h + ' ' + ink + '</span></td>' + tds + '<td>' + badge(worst, 3) + '</td></tr>';
+    }).join('') + '</tbody>';
+  }
+  renderTokens($('.themepanel[data-theme="dark"]'), $('#tokDark'), $('#ctDark'));
+  renderTokens($('.themepanel[data-theme="light"]'), $('#tokLight'), $('#ctLight'));
+  renderInks();
+
+  /* ------------------------------------------------------------ 5. time */
+  var teamGrid = $('#teamGrid');
+  function renderTeam() {
+    unmountIn(teamGrid);
+    teamGrid.innerHTML = team.map(function (a) {
+      var lead = a.id === 'polvo';
+      return '<article class="member' + (lead ? ' lead-card' : '') + '">' +
+        '<div class="pvbox"><span data-pv data-agent="' + a.id + '" data-size="' + (lead ? 150 : 104) + '" data-expr="' + a.expr + '" data-animated data-label="' + esc(a.nome + ', ' + a.titulo + ', ' + a.st[1]) + '"></span></div>' +
+        '<h3>' + esc(a.nome) + ' <small>' + esc(a.titulo) + '</small></h3>' +
+        '<p><b style="color:var(--text);font-weight:600">' + esc(a.verbo) + '.</b> ' + esc(a.desc) + '</p>' +
+        '<span class="st st-' + a.st[0] + '">' + esc(a.st[1]) + '</span>' +
+        '<p class="meta">' + esc(a.acc) + ' · modelo ' + esc(a.modelo) + '</p></article>';
+    }).join('');
+    mountAll(teamGrid);
+  }
+  function lcg(seed) { var s = seed >>> 0; return function () { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; }; }
+  function reroll(n) {
+    teamN = n;
+    if (n === 0) { team = TEAM0.map(function (a) { return Object.assign({}, a); }); }
+    else {
+      var r = lcg(n * 7919 + 17), hues = PV.HUES.slice(), i, j, t;
+      for (i = hues.length - 1; i > 0; i--) { j = Math.floor(r() * (i + 1)); t = hues[i]; hues[i] = hues[j]; hues[j] = t; }
+      team = TEAM0.map(function (a, k) { var c = Object.assign({}, a); if (a.id !== 'polvo') { c.seed = a.id + '-' + n; c.hue = hues[(k - 1) % hues.length]; c.traits = null; } return c; });
+    }
+    $('#teamSeed').textContent = n === 0 ? 'semente: original' : 'semente: time-' + n;
+    refreshAgents();
+  }
+  $('#rerollBtn').addEventListener('click', function () { reroll(teamN + 1); });
+  $('#resetTeamBtn').addEventListener('click', function () { reroll(0); });
+  renderTeam();
+
+  /* ------------------------------------------------------------ 4. laboratório do motor */
+  var EXPR_LABEL = { ocioso: ['Ocioso', 'esperando trabalho'], feliz: ['Feliz', 'deu certo'], pensando: ['Pensando', 'planejando'], trabalhando: ['Trabalhando', 'executando'], bloqueado: ['Precisa de você', 'travado ou esperando decisão'], pronto: ['Pronto', 'terminou e conferiu'], dormindo: ['Dormindo', 'sem tarefa há um tempo'], falando: ['Falando', 'respondendo'] };
+  var lab = { who: 'polvo', expr: 'ocioso', mode: 'plano' };
+  var labEl = $('#labPv');
+  function press(group, v) { $$('button', group).forEach(function (b) { b.setAttribute('aria-pressed', b.dataset.v === v ? 'true' : 'false'); }); }
+  $('#labExpr').innerHTML = PV.EXPR_NAMES.map(function (e) { return '<button type="button" data-v="' + e + '" aria-pressed="' + (e === lab.expr) + '">' + EXPR_LABEL[e][0] + '</button>'; }).join('');
+  $('#labWho').innerHTML = team.map(function (a) { return '<button type="button" data-v="' + a.id + '" aria-pressed="' + (a.id === lab.who) + '">' + a.nome + '</button>'; }).join('');
+  function labSync() {
+    var a = agent(lab.who), inst = labEl.__inst;
+    labEl.dataset.agent = lab.who;
+    if (inst) { var o = agentOpts(a); o.expr = lab.expr; o.mode = lab.mode; inst.set(o); var tr = inst.tr; $('#labMeta').textContent = a.titulo + ' · corpo ' + tr.body + ' · tentáculos em ' + tr.arms + ' · ' + a.acc; }
+    $('#labName').textContent = a.nome;
+    press($('#labExpr'), lab.expr); press($('#labWho'), lab.who); press($('#labMode'), lab.mode);
+  }
+  $('#labExpr').addEventListener('click', function (e) { var b = e.target.closest('button'); if (!b) return; lab.expr = b.dataset.v; labSync(); });
+  $('#labWho').addEventListener('click', function (e) { var b = e.target.closest('button'); if (!b) return; lab.who = b.dataset.v; labSync(); renderLeg(); });
+  $('#labMode').addEventListener('click', function (e) { var b = e.target.closest('button'); if (!b) return; lab.mode = b.dataset.v; labSync(); });
+  $('#labSay').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var text = $('#labText').value.trim(); if (!text || !labEl.__inst) return;
+    press($('#labExpr'), 'falando');
+    labEl.__inst.say(text, null, function () { press($('#labExpr'), lab.expr); });
+  });
+  var legTable = $('#legTable'), SIZES = [24, 32, 48, 96];
+  function renderLeg() {
+    unmountIn(legTable);
+    var other = lab.who === 'polvo' ? 'caio' : lab.who, oa = agent(other);
+    var head = '<thead><tr><th>estado</th>' + SIZES.map(function (s) { return '<th>Polvo ' + s + '</th>'; }).join('') + SIZES.map(function (s, i) { return '<th' + (i === 0 ? ' class="sep"' : '') + '>' + esc(oa.nome) + ' ' + s + '</th>'; }).join('') + '</tr></thead>';
+    legTable.innerHTML = head + '<tbody>' + PV.EXPR_NAMES.map(function (e) {
+      function cell(id, s, sep) { return '<td' + (sep ? ' class="sep"' : '') + '><span data-pv data-agent="' + id + '" data-size="' + s + '" data-expr="' + e + '"></span></td>'; }
+      return '<tr><td>' + EXPR_LABEL[e][0] + '<small>' + EXPR_LABEL[e][1] + '</small></td>' + SIZES.map(function (s) { return cell('polvo', s, false); }).join('') + SIZES.map(function (s, i) { return cell(other, s, i === 0); }).join('') + '</tr>';
+    }).join('') + '</tbody>';
+    mountAll(legTable);
+  }
+
+  /* ------------------------------------------------------------ 6. esteira */
+  var PERSON = '<svg class="person" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="10" cy="6.5" r="3.2"/><path d="M3.5 17.5c.6-3.6 3.2-5.4 6.5-5.4s5.9 1.8 6.5 5.4"/></svg>';
+  var STEPS0 = [
+    { id: 'entender', nome: 'Entender', termo: 'requisitos · critérios de aceite', quem: 'lia', fazendo: 'transformando o pedido em critérios que dá para conferir', entrega: 'Uma lista do que conta como pronto.', aprende: 'Como um pedido vago vira algo que dá para testar.', modelo: 'rapido', custo: { rapido: 0.3, forte: 0.8 }, gate: false },
+    { id: 'planejar', nome: 'Planejar', termo: 'arquitetura · documento de design', quem: 'tito', fazendo: 'desenhando o plano e anotando o que descartou', entrega: 'Um plano curto, com as alternativas descartadas.', aprende: 'Por que esse caminho, e o que cada alternativa custaria.', modelo: 'forte', custo: { rapido: 0.35, forte: 0.9 }, gate: true, gateTxt: 'O plano só vira código depois que você ler.' },
+    { id: 'construir', nome: 'Construir', termo: 'implementação · branch em worktree isolado', quem: 'bia', fazendo: 'escrevendo o código numa cópia isolada', entrega: 'O código pronto, fora do seu ramo principal.', aprende: 'Quais arquivos mudaram e o motivo de cada um.', modelo: 'forte', custo: { rapido: 0.7, forte: 1.9 }, gate: false },
+    { id: 'testar', nome: 'Testar', termo: 'testes automatizados · CI', quem: 'nina', fazendo: 'rodando os testes e guardando a prova', entrega: 'Testes rodando, com o resultado anexado.', aprende: 'O que foi testado e, principalmente, o que não foi.', modelo: 'rapido', custo: { rapido: 0.4, forte: 1.0 }, gate: false },
+    { id: 'revisar', nome: 'Revisar', termo: 'code review · análise de segurança', quem: 'caio', fazendo: 'lendo a mudança por ordem de risco', entrega: 'A mudança resumida, do mais arriscado ao menos.', aprende: 'Onde olhar primeiro quando o diff é grande.', modelo: 'forte', custo: { rapido: 0.25, forte: 0.6 }, gate: true, lock: true, gateTxt: 'Nada entra no seu código sem você. Esta parada não desliga.' },
+    { id: 'documentar', nome: 'Documentar', termo: 'docs · changelog', quem: 'dora', fazendo: 'escrevendo o que mudou e por quê', entrega: 'O registro da mudança, em linguagem de gente.', aprende: 'Como explicar a mudança para quem não estava aqui.', modelo: 'rapido', custo: { rapido: 0.2, forte: 0.5 }, gate: false }
+  ];
+  var EXTRA = [
+    { id: 'medir', nome: 'Medir', termo: 'desempenho · benchmark', quem: 'nina', fazendo: 'medindo tempo e memória antes e depois', entrega: 'Números de antes e depois, lado a lado.', aprende: 'Como saber se ficou mais rápido de verdade.', modelo: 'rapido', custo: { rapido: 0.3, forte: 0.7 }, gate: false },
+    { id: 'ensaiar', nome: 'Ensaiar', termo: 'deploy em homologação', quem: 'bia', fazendo: 'publicando num ambiente de teste', entrega: 'Um endereço de teste para você clicar.', aprende: 'O caminho do código até um servidor.', modelo: 'rapido', custo: { rapido: 0.25, forte: 0.6 }, gate: true, gateTxt: 'Você testa com a mão antes de seguir.' }
+  ];
+  function cloneSteps(list) { return list.map(function (s) { var c = Object.assign({}, s); c.custo = Object.assign({}, s.custo); return c; }); }
+  var steps = cloneSteps(STEPS0);
+  var run = { on: false, pos: -1, phase: 'idle', spent: 0, timer: null, stops: 0 };
+  var pipeMap = $('#pipeMap'), pipeSteps = $('#pipeSteps'), pipeEl = $('#pipe');
+  var openMenu = null;
+
+  function cost(s) { return s.custo[s.modelo]; }
+  function total() { return steps.reduce(function (t, s) { return t + cost(s); }, 0); }
+  function seq() { var out = []; steps.forEach(function (s, i) { out.push({ type: 'step', i: i }); if (s.gate) out.push({ type: 'gate', i: i }); }); return out; }
+  function stateAt(k) { if (!run.on) return 'idle'; return k < run.pos ? 'done' : k === run.pos ? 'now' : 'idle'; }
+
+  function closeMenu() { if (openMenu) { unmountIn(openMenu.menu); openMenu.menu.remove(); openMenu.btn.setAttribute('aria-expanded', 'false'); openMenu = null; } }
+
+  function renderPipe() {
+    closeMenu();
+    unmountIn(pipeMap); unmountIn(pipeSteps);
+    var sq = seq(), mapHtml = '', listHtml = '', k = 0, n = 0;
+    sq.forEach(function (it, idx) {
+      var s = steps[it.i], a = agent(s.quem), st = stateAt(idx);
+      if (idx > 0) mapHtml += '<span class="map-link" data-s="' + (run.on && idx <= run.pos ? 'done' : 'idle') + '"></span>';
+      if (it.type === 'step') {
+        n++;
+        var ex = st === 'now' ? 'trabalhando' : st === 'done' ? 'pronto' : 'ocioso';
+        mapHtml += '<div class="map-node" data-s="' + st + '"><span class="ring"><span data-pv data-agent="' + s.quem + '" data-size="40" data-expr="' + ex + '"' + (st === 'now' ? ' data-animated' : '') + ' data-glyph="0"></span></span>' + esc(s.nome) + '</div>';
+        listHtml += '<div class="step" data-s="' + st + '">' +
+          '<span class="n">' + (n < 10 ? '0' : '') + n + '</span>' +
+          '<span data-pv data-agent="' + s.quem + '" data-size="48" data-expr="' + ex + '"' + (st === 'now' ? ' data-animated' : '') + '></span>' +
+          '<div><h4>' + esc(s.nome) + ' <span class="jar">' + esc(s.termo) + '</span></h4><p class="gets">' + esc(s.entrega) + '</p><p class="learn"><b>Você aprende</b>' + esc(s.aprende) + '</p></div>' +
+          '<div class="cfg">' +
+            '<span class="menu-wrap"><button type="button" class="menu-btn" data-act="who" data-i="' + it.i + '" aria-haspopup="listbox" aria-expanded="false" aria-label="Quem faz ' + esc(s.nome) + ': ' + esc(a.nome) + '"><span data-pv data-agent="' + s.quem + '" data-size="24"></span>' + esc(a.nome) + '<span class="car"></span></button></span>' +
+            '<span class="seg" role="group" aria-label="Modelo de ' + esc(s.nome) + '"><button type="button" data-act="model" data-i="' + it.i + '" data-v="rapido" aria-pressed="' + (s.modelo === 'rapido') + '">Rápido</button><button type="button" data-act="model" data-i="' + it.i + '" data-v="forte" aria-pressed="' + (s.modelo === 'forte') + '">Forte</button></span>' +
+            '<span class="sw-row"><button type="button" class="sw" role="switch" data-act="gate" data-i="' + it.i + '" aria-checked="' + !!s.gate + '"' + (s.lock ? ' aria-disabled="true" title="Esta parada não desliga"' : '') + ' aria-label="Você aprova depois de ' + esc(s.nome) + '"></button>Você aprova</span>' +
+          '</div>' +
+          '<div class="end"><span class="price">' + brl(cost(s)) + '</span><span class="mv">' +
+            '<button type="button" class="icon-btn" data-act="up" data-i="' + it.i + '" aria-label="Mover ' + esc(s.nome) + ' para antes"' + (it.i === 0 ? ' disabled' : '') + '>↑</button>' +
+            '<button type="button" class="icon-btn" data-act="down" data-i="' + it.i + '" aria-label="Mover ' + esc(s.nome) + ' para depois"' + (it.i === steps.length - 1 ? ' disabled' : '') + '>↓</button>' +
+            '<button type="button" class="icon-btn" data-act="del" data-i="' + it.i + '" aria-label="Remover ' + esc(s.nome) + '"' + (s.lock || steps.length <= 2 ? ' disabled title="A revisão não pode ser removida"' : '') + '>×</button>' +
+          '</span></div></div>';
+      } else {
+        mapHtml += '<div class="map-node map-gate" data-s="' + st + '"><span class="ring">' + PERSON + '</span>você</div>';
+        var txt = st === 'done' ? 'Aprovado por você.' : (s.gateTxt || 'Você confere antes de seguir.');
+        listHtml += '<div class="gate" data-s="' + st + '"><span class="who">' + PERSON + (st === 'done' ? 'Você aprovou' : 'Você aprova') + '</span><p>' + esc(txt) + '</p>' +
+          (st === 'now' ? '<span class="row"><button type="button" class="btn btn-primary btn-sm" data-act="approve">Aprovar</button><button type="button" class="btn btn-ghost btn-sm" data-act="redo">Pedir ajuste</button></span>' : '') + '</div>';
+      }
+      k++;
+    });
+    pipeMap.innerHTML = mapHtml; pipeSteps.innerHTML = listHtml;
+    mountAll(pipeMap); mountAll(pipeSteps);
+
+    var gates = steps.filter(function (s) { return s.gate; }).length;
+    $('#pipeSum').innerHTML = '<b>' + steps.length + '</b> etapas · <b>' + gates + '</b> ' + (gates === 1 ? 'parada' : 'paradas') + ' para você · estimativa <b>' + brl(total()) + '</b> por rodada';
+    $('#pipeAdd').disabled = !EXTRA.some(function (x) { return !steps.some(function (s) { return s.id === x.id; }); });
+    renderNarr(sq);
+  }
+
+  function renderNarr(sq) {
+    var text, expr = 'ocioso', actions = '', narr = $('#narrPolvo').__inst;
+    if (!run.on) { text = 'Esta é a esteira que já vem pronta. Mude o que quiser e depois simule uma rodada com o pedido "login com Google".'; }
+    else if (run.phase === 'work') { var s = steps[sq[run.pos].i]; text = agent(s.quem).nome + ' está em "' + s.nome + '", ' + s.fazendo + '.'; expr = 'falando'; }
+    else if (run.phase === 'gate') { var g = steps[sq[run.pos].i]; text = 'Parei aqui. ' + agent(g.quem).nome + ' terminou "' + g.nome + '" e a próxima etapa depende de você.'; expr = 'bloqueado'; }
+    else { text = 'Pronto e verificado. A rodada custou ' + brl(run.spent) + ' e parou ' + run.stops + (run.stops === 1 ? ' vez' : ' vezes') + ' para você decidir.'; expr = 'pronto'; }
+    $('#narrText').textContent = text;
+    $('#narrCost').textContent = run.on ? 'gasto ' + brl(run.spent) + ' de ' + brl(total()) : '';
+    $('#narrActions').innerHTML = actions;
+    if (narr) narr.set({ expr: expr });
+    $('#pipeRun').textContent = run.on ? (run.phase === 'done' ? 'Rodar de novo' : 'Parar') : 'Simular uma rodada';
+  }
+
+  function stopRun() { clearTimeout(run.timer); run.on = false; run.pos = -1; run.phase = 'idle'; run.spent = 0; run.stops = 0; }
+  function advance() {
+    clearTimeout(run.timer);
+    var sq = seq();
+    if (run.pos >= sq.length) { run.phase = 'done'; renderPipe(); return; }
+    var it = sq[run.pos];
+    if (it.type === 'step') {
+      run.phase = 'work'; renderPipe();
+      run.timer = setTimeout(function () { run.spent += cost(steps[it.i]); run.pos++; advance(); }, 1700);
+    } else { run.phase = 'gate'; renderPipe(); }
+  }
+  $('#pipeRun').addEventListener('click', function () {
+    if (run.on && run.phase !== 'done') { stopRun(); renderPipe(); return; }
+    stopRun(); run.on = true; run.pos = 0; advance();
+  });
+  $('#pipeReset').addEventListener('click', function () { stopRun(); steps = cloneSteps(STEPS0); renderPipe(); });
+  $('#pipeAdd').addEventListener('click', function () {
+    var x = EXTRA.filter(function (e) { return !steps.some(function (s) { return s.id === e.id; }); })[0];
+    if (!x) return;
+    stopRun(); steps.push(cloneSteps([x])[0]); renderPipe();
+  });
+  $('#jarSw').addEventListener('click', function () {
+    var on = this.getAttribute('aria-checked') !== 'true';
+    this.setAttribute('aria-checked', on ? 'true' : 'false');
+    pipeEl.classList.toggle('jargon', on);
+  });
+  pipeEl.addEventListener('click', function (e) {
+    var b = e.target.closest('[data-act]'); if (!b) return;
+    var act = b.dataset.act, i = +b.dataset.i, t;
+    if (act === 'approve') { run.stops++; run.pos++; advance(); return; }
+    if (act === 'redo') { run.pos = Math.max(0, run.pos - 1); advance(); return; }
+    if (act === 'pick') { steps[+b.dataset.step].quem = b.dataset.v; stopRun(); renderPipe(); return; }
+    if (act === 'who') {
+      var was = openMenu && openMenu.btn === b; closeMenu(); if (was) return;
+      var menu = document.createElement('div'); menu.className = 'menu'; menu.setAttribute('role', 'listbox');
+      menu.innerHTML = team.map(function (a) { return '<button type="button" role="option" data-act="pick" data-step="' + i + '" data-v="' + a.id + '" aria-selected="' + (steps[i].quem === a.id) + '"><span data-pv data-agent="' + a.id + '" data-size="24"></span>' + esc(a.nome) + '<small>' + esc(a.titulo) + '</small></button>'; }).join('');
+      b.parentNode.appendChild(menu); mountAll(menu); b.setAttribute('aria-expanded', 'true'); openMenu = { btn: b, menu: menu };
+      var sel = $('[aria-selected="true"]', menu); if (sel) sel.focus();
+      return;
+    }
+    if (act === 'gate') { if (steps[i].lock) return; steps[i].gate = !steps[i].gate; }
+    else if (act === 'model') { steps[i].modelo = b.dataset.v; }
+    else if (act === 'up' && i > 0) { t = steps[i - 1]; steps[i - 1] = steps[i]; steps[i] = t; }
+    else if (act === 'down' && i < steps.length - 1) { t = steps[i + 1]; steps[i + 1] = steps[i]; steps[i] = t; }
+    else if (act === 'del' && !steps[i].lock && steps.length > 2) { steps.splice(i, 1); }
+    else return;
+    stopRun(); renderPipe();
+  });
+  document.addEventListener('click', function (e) { if (openMenu && !e.target.closest('.menu-wrap')) closeMenu(); });
+  document.addEventListener('keydown', function (e) {
+    if (!openMenu) return;
+    if (e.key === 'Escape') { var btn = openMenu.btn; closeMenu(); btn.focus(); return; }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      var items = $$('button', openMenu.menu), at = items.indexOf(document.activeElement);
+      e.preventDefault(); items[(at + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length].focus();
+    }
+  });
+
+  /* ------------------------------------------------------------ montar tudo */
+  mountAll(document);
+  labSync(); renderLeg(); renderPipe();
+
+  /* ------------------------------------------------------------ 1. a fala do hero */
+  var heroEl = $('#heroPolvo'), bubble = $('#heroBubble'), LINE = 'Oi, eu sou o Polvo!';
+  function heroSpeak() {
+    var inst = heroEl.__inst; if (!inst) return;
+    bubble.textContent = PV.isQuiet() ? LINE : '';
+    inst.say(LINE, function (i) { bubble.textContent = LINE.slice(0, i + 1); }, function () { bubble.textContent = LINE; });
+  }
+  $('#heroSay').addEventListener('click', heroSpeak);
+  heroEl.addEventListener('click', heroSpeak);
+  setTimeout(heroSpeak, 700);
+
+  /* ------------------------------------------------------------ favicon desenhado pelo motor */
+  try {
+    var inner = PV.toSVG(PV.traits('polvo', 'polvo'), 'ocioso', 0, { lod: 'tiny', motion: false, eyes: false, mouth: false }, { b: '#5566ff', knock: '#f4f3ee', acc: '#16161a', ink: '#16161a' }, 52);
+    var ico = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#f4f3ee"/>' + inner.replace('<svg ', '<svg x="6" y="6" ') + '</svg>';
+    var link = document.createElement('link'); link.rel = 'icon'; link.type = 'image/svg+xml'; link.href = 'data:image/svg+xml,' + encodeURIComponent(ico);
+    document.head.appendChild(link);
+  } catch (e) {}
+})();
+</script>
+</body>
+</html>
