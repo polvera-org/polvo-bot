@@ -1,29 +1,6 @@
-import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type RefObject,
-} from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 
-/** True while a media query matches. False where there is no `matchMedia` (tests, old browsers). */
-export function useMediaQuery(query: string): boolean {
-  const subscribe = useCallback(
-    (notify: () => void) => {
-      if (typeof window.matchMedia !== "function") return () => undefined;
-      const list = window.matchMedia(query);
-      list.addEventListener("change", notify);
-      return () => list.removeEventListener("change", notify);
-    },
-    [query],
-  );
-  return useSyncExternalStore(
-    subscribe,
-    () => typeof window.matchMedia === "function" && window.matchMedia(query).matches,
-    () => false,
-  );
-}
+import { SCRIPT_START, scriptNext, type ScriptAt, type ScriptStep } from "./script";
 
 /**
  * True once the element has come on screen, and it stays true. Without an IntersectionObserver
@@ -51,25 +28,81 @@ export function useSeen<T extends Element>(): [RefObject<T | null>, boolean] {
 }
 
 /**
- * Which of the elements (by id, in page order) sits on the reading line: a thin band across the
- * middle of the window. It keeps the last answer while the band is between two of them.
+ * True while any part of the element is on screen. Without an IntersectionObserver it is always
+ * true. A scene uses it to play only while someone can see it.
  */
-export function useActiveId(ids: readonly string[]): string {
-  const [active, setActive] = useState(ids[0] ?? "");
-  const key = ids.join("|");
+export function useInView<T extends Element>(): [RefObject<T | null>, boolean] {
+  const ref = useRef<T>(null);
+  const [inView, setInView] = useState(() => typeof IntersectionObserver === "undefined");
   useEffect(() => {
-    if (typeof IntersectionObserver === "undefined") return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) if (entry.isIntersecting) setActive(entry.target.id);
-      },
-      { rootMargin: "-45% 0px -45% 0px" },
-    );
-    for (const id of key.split("|")) {
-      const node = document.getElementById(id);
-      if (node) observer.observe(node);
-    }
+    const node = ref.current;
+    if (!node || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver((entries) => {
+      for (const entry of entries) setInView(entry.isIntersecting);
+    });
+    observer.observe(node);
     return () => observer.disconnect();
-  }, [key]);
-  return active;
+  }, []);
+  return [ref, inView];
+}
+
+/**
+ * Walks a script: each step is held for its own length, then the next one, round and round.
+ * While `running` is false it stays where it is, and picks up from there.
+ */
+export function useScript(steps: readonly ScriptStep[], running: boolean): ScriptAt {
+  const [at, setAt] = useState<ScriptAt>(SCRIPT_START);
+  useEffect(() => {
+    const step = steps[at.index];
+    if (!running || !step) return;
+    const timer = window.setTimeout(
+      () => setAt((now) => scriptNext(now, steps.length)),
+      step.seconds * 1000,
+    );
+    return () => window.clearTimeout(timer);
+  }, [running, at, steps]);
+  return at;
+}
+
+/**
+ * How many characters of `text` have been typed so far, while `on`. `run` names this pass of the
+ * typing, so a new pass starts from nothing instead of flashing the last one.
+ */
+export function useTyped(text: string, on: boolean, seconds: number, run: number): number {
+  const [typed, setTyped] = useState({ run: -1, count: 0 });
+  useEffect(() => {
+    if (!on) return;
+    const start = Date.now();
+    const total = Math.max(0.2, seconds) * 1000;
+    const timer = window.setInterval(() => {
+      const share = Math.min(1, (Date.now() - start) / total);
+      setTyped({ run, count: Math.round(share * text.length) });
+    }, 45);
+    return () => window.clearInterval(timer);
+  }, [on, text, seconds, run]);
+  return on && typed.run === run ? typed.count : 0;
+}
+
+/**
+ * The element's width in pixels, kept up to date. `fallback` is used until it has been measured,
+ * and wherever there is no layout to measure (tests).
+ */
+export function useWidth<T extends Element>(fallback: number): [RefObject<T | null>, number] {
+  const ref = useRef<T>(null);
+  const [width, setWidth] = useState(fallback);
+  /* measured before the first paint, so a narrow screen never shows the fallback's layout */
+  useLayoutEffect(() => {
+    const node = ref.current;
+    if (!node) return;
+    const measure = () => {
+      const next = node.getBoundingClientRect().width;
+      if (next > 0) setWidth(Math.round(next));
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+  return [ref, width];
 }

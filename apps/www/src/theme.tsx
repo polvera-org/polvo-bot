@@ -1,7 +1,8 @@
-import { SegmentedControl } from "@polvo/ui";
+import { IconButton } from "@polvo/ui";
 import { useCallback, useState } from "react";
 
 import { CONTROLS } from "./content";
+import { Icon } from "./icons";
 
 /** Same key as the pre-paint script in index.html. */
 const STORAGE_KEY = "polvo-www-theme";
@@ -9,11 +10,6 @@ const MOTION_QUERY = "(prefers-reduced-motion: reduce)";
 
 /** Light is the default whatever the system says; dark is a second theme the visitor picks. */
 export type PageTheme = "light" | "dark";
-
-const OPTIONS = [
-  { value: "light", label: CONTROLS.light },
-  { value: "dark", label: CONTROLS.dark },
-] as const;
 
 /** The visitor's saved choice. Anything else, or blocked storage, means light. */
 export function readStoredTheme(): PageTheme {
@@ -57,16 +53,18 @@ export interface ThemeToggleProps {
   onChange: (theme: PageTheme) => void;
 }
 
+/**
+ * One icon button. It shows where a press takes you: the moon in the light theme, the sun in the
+ * dark one. Its name says the same in words.
+ */
 export function ThemeToggle({ theme, onChange }: ThemeToggleProps) {
+  const dark = theme === "dark";
   return (
-    <SegmentedControl
-      aria-label={CONTROLS.theme}
+    <IconButton
       size="sm"
-      options={OPTIONS}
-      value={theme}
-      onValueChange={(next) => {
-        if (next === "light" || next === "dark") onChange(next);
-      }}
+      aria-label={dark ? CONTROLS.toLight : CONTROLS.toDark}
+      icon={<Icon name={dark ? "sun" : "moon"} size={18} />}
+      onClick={() => onChange(dark ? "light" : "dark")}
     />
   );
 }

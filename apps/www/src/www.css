@@ -3,8 +3,9 @@
  * token from theme/polvo-a.css. Rules are unlayered, so where they restyle a kit component they
  * win over the kit's layers, and they only load in apps/www.
  *
- * The page is printed on its paper. Nothing is boxed unless the box carries meaning: a mock has
+ * The page is printed on its paper. Nothing is boxed unless the box carries meaning: a screen has
  * an edge because it is a screen, an approval has one because it is an object you act on.
+ * Diagrams, lists and Polvo are drawn straight on the page.
  * Motion has one switch: `.no-motion` on .page (set from the system preference, and by the
  * pause button in the top bar).
  */
@@ -90,6 +91,11 @@ html.polvo-a:has(.no-motion) {
   max-width: 720px;
   margin-bottom: clamp(28px, 4vw, 48px);
 }
+.block-head--center {
+  justify-items: center;
+  margin-inline: auto;
+  text-align: center;
+}
 .eyebrow,
 .m-label {
   font-family: var(--a-font-mono);
@@ -133,19 +139,12 @@ html.polvo-a:has(.no-motion) {
   gap: 10px 14px;
   align-items: center;
 }
+.row--center {
+  justify-content: center;
+}
 .icon {
   display: block;
   flex: none;
-}
-.sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  margin: -1px;
-  padding: 0;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
 }
 .skip {
   position: absolute;
@@ -185,6 +184,68 @@ html.polvo-a:has(.no-motion) {
 .reveal.is-seen {
   opacity: 1;
   transform: none;
+}
+
+/* something new in a scene: a message, a card, a result */
+.enter {
+  animation: enter 0.36s cubic-bezier(0.2, 0.8, 0.3, 1) both;
+}
+@keyframes enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+/* Polvo in one state, and the line it says */
+.says {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 14px;
+}
+.says__line {
+  max-width: 22ch;
+  font-size: 19px;
+  line-height: 1.3;
+  font-weight: 700;
+}
+
+/* you, wherever you appear in a diagram: a small ink disc */
+.you-dot {
+  display: grid;
+  place-items: center;
+  flex: none;
+  border-radius: 50%;
+  background: var(--a-solid);
+  color: var(--a-on-solid);
+}
+
+/* the beats of a scene, in words, with the current one marked */
+.beats {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px;
+  font-family: var(--a-font-mono);
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--a-text-3);
+}
+.beats li {
+  padding: 3px 10px;
+  border-radius: 999px;
+  transition:
+    background-color 0.2s ease,
+    color 0.2s ease;
+}
+.beats li.is-past {
+  color: var(--a-text);
+}
+.beats li.is-on {
+  background: var(--a-solid);
+  color: var(--a-on-solid);
 }
 
 /* ------------------------------------------------------------------ */
@@ -243,12 +304,6 @@ html.polvo-a:has(.no-motion) {
 }
 .polvo-a .polvo-button.a-sky:active:not(:disabled, [aria-disabled="true"]) {
   background-color: var(--a-sky-active);
-}
-.polvo-a .polvo-segmented {
-  box-shadow: 0 0 0 1px var(--a-line);
-}
-.polvo-a .polvo-segmented__option {
-  font-weight: 600;
 }
 /* lime is "your turn": a fill under ink, with a rim so it holds on paper */
 .polvo-a .polvo-count-badge--warning {
@@ -375,9 +430,12 @@ html.polvo-a:has(.no-motion) {
 .top__tools {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
 }
-@media (max-width: 899px) {
+.top__open {
+  margin-left: 4px;
+}
+@media (max-width: 959px) {
   .top__nav {
     display: none;
   }
@@ -392,36 +450,28 @@ html.polvo-a:has(.no-motion) {
 }
 
 /* ------------------------------------------------------------------ */
-/* Hero                                                                */
+/* The first fold: Polvo, one sentence, and the app at work under it   */
 /* ------------------------------------------------------------------ */
+/* kept short on purpose: the top half of the app has to fit in the first fold under it */
 .hero {
+  padding-block: clamp(8px, 2vw, 20px) clamp(56px, 9vw, 104px);
+}
+.hero__in {
   display: grid;
-  grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
-  gap: clamp(16px, 5vw, 64px);
-  align-items: center;
-  padding-block: clamp(40px, 8vw, 104px);
+  gap: 10px;
+  justify-items: center;
+  text-align: center;
 }
 .hero__polvo {
-  display: grid;
-  gap: 4px;
-  justify-items: center;
-  width: 100%;
-  max-width: 380px;
-  margin-inline: auto;
-}
-.hero__polvo .polvo-character {
-  width: 100%;
+  width: clamp(132px, 20vw, 172px);
   height: auto;
-}
-.hero__copy {
-  display: grid;
-  gap: 18px;
-  justify-items: start;
-  min-width: 0;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
 }
 .hero__hello {
-  font-size: clamp(46px, 9.2vw, 96px);
-  line-height: 0.98;
+  font-size: clamp(44px, 8vw, 80px);
+  line-height: 1;
   letter-spacing: -0.04em;
   font-weight: 800;
 }
@@ -433,182 +483,29 @@ html.polvo-a:has(.no-motion) {
   opacity: 1;
   transform: none;
 }
+/* the name, underlined in sky: the line is the accent, the word stays ink */
+.hero__hello .u {
+  text-decoration-line: underline;
+  text-decoration-color: var(--a-sky);
+  text-decoration-thickness: 0.1em;
+  text-underline-offset: 0.12em;
+  text-decoration-skip-ink: none;
+}
 .pitch {
-  max-width: 26ch;
-  font-size: clamp(19px, 2.2vw, 24px);
-  line-height: 1.35;
+  max-width: 46ch;
+  font-size: clamp(18px, 2vw, 21px);
+  line-height: 1.4;
   font-weight: 500;
 }
-.promises {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+.hero__in .row {
+  margin-top: 6px;
 }
-.promises li {
-  padding: 5px 12px;
-  border-radius: 999px;
-  border: 1.5px solid var(--a-line-strong);
-  font-size: 14px;
-  font-weight: 600;
-}
-@media (max-width: 720px) {
-  .hero {
-    grid-template-columns: 1fr;
-  }
-  .hero__polvo {
-    max-width: 230px;
-    margin-inline: 0;
-    justify-items: start;
-  }
+.hero__demo {
+  margin-top: clamp(20px, 3vw, 28px);
 }
 
 /* ------------------------------------------------------------------ */
-/* Story                                                               */
-/* ------------------------------------------------------------------ */
-.story {
-  display: grid;
-  gap: clamp(24px, 5vw, 72px);
-}
-.story__chapters {
-  display: grid;
-  gap: clamp(64px, 11vw, 144px);
-  min-width: 0;
-}
-.chapter {
-  display: grid;
-  gap: 12px;
-  justify-items: start;
-  align-content: start;
-  min-width: 0;
-}
-.chapter__polvo {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  margin-bottom: 4px;
-}
-.chapter__says {
-  max-width: 20ch;
-  font-size: 18px;
-  line-height: 1.3;
-  font-weight: 700;
-}
-.page .chapter__heading {
-  font-size: clamp(24px, 3vw, 32px);
-  line-height: 1.12;
-  letter-spacing: -0.02em;
-  font-weight: 800;
-}
-.chapter__body {
-  max-width: 60ch;
-  font-size: 17px;
-  color: var(--a-text-2);
-}
-@media (min-width: 960px) {
-  .story {
-    grid-template-columns: minmax(0, 280px) minmax(0, 1fr);
-    align-items: start;
-  }
-  /* Polvo stays in view while the chapters pass */
-  .story__stage {
-    position: sticky;
-    top: 96px;
-    align-self: start;
-  }
-}
-.stage {
-  display: grid;
-  gap: 12px;
-  justify-items: start;
-}
-.stage__polvo {
-  width: 100%;
-  max-width: 240px;
-  height: auto;
-}
-.stage__state {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 10px;
-}
-.stage__state b {
-  font-size: 22px;
-  line-height: 1.2;
-  letter-spacing: -0.015em;
-  font-weight: 800;
-}
-/* lime is the only thing that asks for you, and it always comes with words */
-.stage__state b[data-state="needs"] {
-  padding: 2px 12px;
-  border-radius: 999px;
-  background: var(--a-lime);
-  color: var(--a-on-lime);
-}
-.stage__says {
-  min-height: 2.7em;
-  max-width: 17ch;
-  font-size: 19px;
-  line-height: 1.3;
-  font-weight: 600;
-}
-.stage__says .w {
-  opacity: 0.3;
-}
-.stage__says .w.is-on {
-  opacity: 1;
-}
-.stage__steps {
-  display: flex;
-  gap: 6px;
-}
-.stage__steps li {
-  width: 18px;
-  height: 4px;
-  border-radius: 2px;
-  background: var(--a-line);
-  transition: background-color 0.2s ease;
-}
-.stage__steps li.is-on {
-  background: var(--a-text);
-}
-
-/* the team, printed on the page: a face, a name, one job */
-.team {
-  display: grid;
-  gap: 12px;
-  width: 100%;
-  margin-top: 8px;
-}
-.team__list {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
-  gap: 14px 24px;
-}
-.team__list li {
-  display: grid;
-  grid-template-columns: 64px minmax(0, 1fr);
-  gap: 12px;
-  align-items: center;
-}
-.team__list b {
-  display: block;
-  font-size: 17px;
-  font-weight: 800;
-}
-.team__list span {
-  display: block;
-  font-size: 14px;
-  line-height: 1.4;
-  color: var(--a-text-2);
-}
-.team__note {
-  font-size: 14px;
-  color: var(--a-text-2);
-}
-
-/* ------------------------------------------------------------------ */
-/* Mocks: the app, drawn on the page                                   */
+/* Screens: the app, drawn on the page                                 */
 /* ------------------------------------------------------------------ */
 .mocks {
   display: grid;
@@ -616,7 +513,6 @@ html.polvo-a:has(.no-motion) {
   gap: 24px 20px;
   align-items: start;
   width: 100%;
-  margin-top: 14px;
 }
 .mock-fig {
   display: grid;
@@ -625,22 +521,32 @@ html.polvo-a:has(.no-motion) {
   max-width: 420px;
   min-width: 0;
 }
-.mock {
+.mock,
+.demo__app,
+.phone {
   overflow: hidden;
-  border: 1px solid var(--a-line-strong);
-  border-radius: 22px;
   background: var(--a-bg);
   color: var(--a-text);
   font-size: 14.5px;
   line-height: 1.45;
+  text-align: left;
   cursor: default;
   user-select: none;
+}
+.mock {
+  border: 1px solid var(--a-line-strong);
+  border-radius: 22px;
 }
 .mock-cap {
   max-width: 48ch;
   font-size: 13px;
   line-height: 1.45;
   color: var(--a-text-3);
+}
+.mock-cap--center {
+  max-width: 60ch;
+  margin: 20px auto 0;
+  text-align: center;
 }
 .m-head {
   display: flex;
@@ -692,10 +598,29 @@ html.polvo-a:has(.no-motion) {
   gap: 14px;
   padding: 14px 12px;
 }
+
+/* A thread has a fixed height. A short one starts at the top; once it no longer fits, the newest
+   message stays in view and the oldest leave at the top. (In a reversed column the auto margin
+   takes the spare room while there is some, and gives way when there is none.) */
+.thread {
+  display: flex;
+  flex-direction: column-reverse;
+  height: var(--thread-h, 440px);
+  overflow: hidden;
+}
+.thread__in {
+  display: grid;
+  flex: none;
+  gap: 14px;
+  align-content: start;
+  margin-bottom: auto;
+  padding: 14px 12px;
+}
+
 /* your messages sit in a bubble; an agent's are printed on the page */
 .msg-you {
   justify-self: end;
-  max-width: 86%;
+  max-width: min(86%, 520px);
   padding: 9px 13px;
   border-radius: 16px 16px 4px 16px;
   background: var(--a-sunken);
@@ -707,6 +632,7 @@ html.polvo-a:has(.no-motion) {
   align-items: start;
 }
 .msg__text {
+  max-width: 62ch;
   padding-top: 5px;
 }
 .msg__text--quiet {
@@ -715,6 +641,10 @@ html.polvo-a:has(.no-motion) {
   gap: 6px;
   color: var(--a-sky-text);
   font-weight: 600;
+}
+.msg__text .receipt__line {
+  flex-wrap: wrap;
+  margin-top: 8px;
 }
 /* a hand-off is tied to the message above it by one rule on the left: no box */
 .handoffs {
@@ -726,16 +656,14 @@ html.polvo-a:has(.no-motion) {
 }
 .handoff {
   display: grid;
-  grid-template-columns: 48px minmax(0, 1fr) 16px;
+  grid-template-columns: 46px minmax(0, 1fr);
   gap: 10px;
   align-items: start;
-  color: var(--a-text-3);
 }
 .handoff__text {
   display: grid;
   gap: 2px;
   justify-items: start;
-  color: var(--a-text);
 }
 .handoff__title {
   font-family: var(--a-font-mono);
@@ -806,11 +734,20 @@ html.polvo-a:has(.no-motion) {
   border-radius: 16px;
   background: var(--a-surface);
 }
+.approve--chat {
+  gap: 10px;
+  width: min(100%, 460px);
+  margin: 0;
+  padding: 14px;
+}
 .page .approve__title {
   font-size: 19px;
   line-height: 1.2;
   letter-spacing: -0.01em;
   font-weight: 800;
+}
+.page .approve--chat .approve__title {
+  font-size: 17px;
 }
 .approve__literal {
   overflow-wrap: anywhere;
@@ -848,14 +785,134 @@ html.polvo-a:has(.no-motion) {
 .approve__actions .polvo-button {
   flex: 1 1 auto;
 }
+/* the moment "Allow" is tapped in a scene: the pressed fill, and one ring going out */
+.polvo-a .approve__actions .polvo-button.is-pressed {
+  position: relative;
+  overflow: visible;
+  background-image: none;
+  background-color: var(--a-solid-active);
+  transform: scale(0.96);
+}
+.approve__actions .polvo-button.is-pressed::after {
+  content: "";
+  position: absolute;
+  inset: -5px;
+  border: 2px solid var(--a-text);
+  border-radius: inherit;
+  animation: tap 0.6s ease-out both;
+}
+@keyframes tap {
+  from {
+    opacity: 1;
+    transform: scale(0.94);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.1);
+  }
+}
 .approve__note {
   font-size: 12.5px;
+  color: var(--a-text-2);
+}
+/* what an answered request turns into: one printed line */
+.outcome {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+  margin-left: 41px;
+  font-size: 13.5px;
+}
+.outcome b {
+  font-weight: 700;
+}
+.outcome span {
   color: var(--a-text-2);
 }
 
 /* Chat list */
 .inbox {
   padding: 6px;
+}
+
+/* The desktop app, playing one job. Its top half sits in the first fold. */
+.demo {
+  gap: 14px;
+  justify-items: center;
+  max-width: none;
+}
+.demo__app {
+  display: grid;
+  grid-template-columns: 272px minmax(0, 1fr);
+  width: 100%;
+  max-width: 1000px;
+  border: 1px solid var(--a-line-strong);
+  border-radius: 22px;
+}
+.demo__side {
+  min-width: 0;
+  border-right: 1px solid var(--a-line);
+}
+.demo__main {
+  min-width: 0;
+}
+.demo .thread {
+  --thread-h: 470px;
+}
+.demo .thread__in {
+  padding-inline: clamp(12px, 2.4vw, 24px);
+}
+.demo .mock-cap {
+  max-width: 72ch;
+  text-align: center;
+}
+@media (max-width: 799px) {
+  .demo__app {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .demo__side {
+    display: none;
+  }
+  .demo .thread {
+    --thread-h: 440px;
+  }
+}
+
+/* The phone: the same app, added to a home screen */
+.phone-fig {
+  justify-items: center;
+  max-width: 340px;
+  margin-inline: auto;
+}
+.phone {
+  width: 100%;
+  border: 2px solid var(--a-text);
+  border-radius: 38px;
+}
+.phone__bar {
+  padding: 11px 0 0;
+  font-family: var(--a-font-mono);
+  font-size: 12px;
+  font-weight: 500;
+  text-align: center;
+}
+.phone .thread {
+  --thread-h: 390px;
+}
+.phone .composer {
+  padding-bottom: 8px;
+}
+.phone__home {
+  display: block;
+  width: 34%;
+  height: 5px;
+  margin: 0 auto 9px;
+  border-radius: 3px;
+  background: var(--a-line-strong);
+}
+.phone-fig .mock-cap {
+  text-align: center;
 }
 
 /* Receipt: the foot of an answer, opened */
@@ -870,6 +927,11 @@ html.polvo-a:has(.no-motion) {
   gap: 6px;
   font-size: 13px;
   font-weight: 600;
+}
+.receipt__line .mono {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--a-text-2);
 }
 .receipt__time {
   margin-left: auto;
@@ -1035,7 +1097,278 @@ html.polvo-a:has(.no-motion) {
 }
 
 /* ------------------------------------------------------------------ */
-/* Sections after the story                                            */
+/* The team picture: you, Polvo, and the curves out to its agents.     */
+/* Everything is placed in pixels from the measured width (diagrams.tsx)*/
+/* and printed on the page: no boxes.                                  */
+/* ------------------------------------------------------------------ */
+.org-fig {
+  display: grid;
+  gap: 18px;
+  justify-items: center;
+}
+.org {
+  position: relative;
+  width: 100%;
+  max-width: 860px;
+}
+.org__lines,
+.loop__lines {
+  position: absolute;
+  left: 0;
+  top: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+.org__owner {
+  fill: none;
+  stroke: var(--a-line-strong);
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-dasharray: 0.1 9;
+}
+.org__curve {
+  fill: none;
+  stroke: var(--a-sky);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  transition: stroke-width 0.3s ease;
+}
+.org__curve.is-busy {
+  stroke-width: 5;
+}
+.org__you,
+.org__node {
+  position: absolute;
+  display: grid;
+  gap: 2px;
+  justify-items: center;
+  transform: translateX(-50%);
+  text-align: center;
+}
+.org__node .polvo-character {
+  display: block;
+}
+.org__name {
+  font-size: 15.5px;
+  line-height: 1.25;
+  font-weight: 800;
+}
+.org__name--lead {
+  font-size: 20px;
+  letter-spacing: -0.01em;
+}
+.org__role {
+  font-family: var(--a-font-mono);
+  font-size: 11px;
+  line-height: 1.4;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--a-text-3);
+}
+/* work on its way down a line, or a result on its way back up */
+.packet {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--a-solid);
+  pointer-events: none;
+  offset-rotate: 0deg;
+  offset-distance: 0%;
+  animation: travel 1.1s cubic-bezier(0.45, 0, 0.3, 1) both;
+}
+.packet--up {
+  animation-direction: reverse;
+}
+@keyframes travel {
+  to {
+    offset-distance: 100%;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* The loop: five steps round a ring, and two gates that wait for you  */
+/* ------------------------------------------------------------------ */
+.loop {
+  display: grid;
+  gap: clamp(24px, 5vw, 64px);
+  align-items: center;
+}
+@media (min-width: 900px) {
+  .loop {
+    grid-template-columns: minmax(0, 6fr) minmax(0, 5fr);
+  }
+}
+.loop__fit {
+  display: grid;
+  justify-items: center;
+  width: 100%;
+  min-width: 0;
+}
+.loop__ring {
+  position: relative;
+}
+.loop__track {
+  fill: none;
+  stroke: var(--a-line);
+  stroke-width: 2;
+}
+.loop__arrow {
+  fill: var(--a-line-strong);
+}
+/* the hand turns about the middle of the ring and carries the marker from step to step */
+.loop__hand {
+  position: absolute;
+  width: 0;
+  height: 0;
+  transition: transform 0.9s cubic-bezier(0.5, 0, 0.2, 1);
+}
+.loop__marker {
+  position: absolute;
+  left: -7px;
+  width: 14px;
+  height: 14px;
+  margin-top: -7px;
+  border-radius: 50%;
+  background: var(--a-sky);
+}
+.loop__centre {
+  position: absolute;
+  display: grid;
+  gap: 4px;
+  justify-items: center;
+  width: 60%;
+  transform: translate(-50%, -50%);
+  text-align: center;
+}
+.loop__now {
+  min-height: 1.5em;
+  padding: 1px 10px;
+  border-radius: 999px;
+  font-size: 15px;
+  line-height: 1.4;
+  font-weight: 800;
+}
+/* lime is the only thing that asks for you, and it always comes with words */
+.loop__now--gate {
+  background: var(--a-lime);
+  color: var(--a-on-lime);
+}
+.loop__node {
+  position: absolute;
+  z-index: 1;
+  width: 0;
+  height: 0;
+}
+.loop__dot {
+  position: absolute;
+  left: calc(var(--node) / -2);
+  top: calc(var(--node) / -2);
+  display: grid;
+  place-items: center;
+  width: var(--node);
+  height: var(--node);
+  border: 2px solid var(--a-line-strong);
+  border-radius: 50%;
+  background: var(--a-bg);
+  color: var(--a-text);
+  transition:
+    background-color 0.25s ease,
+    border-color 0.25s ease,
+    transform 0.25s ease;
+}
+.loop__node.is-on .loop__dot {
+  border-color: var(--a-sky);
+  background: var(--a-sky);
+  color: var(--a-on-sky);
+  transform: scale(1.12);
+}
+.loop__node--gate .loop__dot {
+  border-color: var(--a-lime-line);
+  background: var(--a-lime);
+  color: var(--a-on-lime);
+}
+.loop__node--gate.is-on .loop__dot {
+  border-color: var(--a-text);
+  background: var(--a-lime);
+  color: var(--a-on-lime);
+  animation: gate 1.1s ease-in-out infinite;
+}
+.loop__node--gate.is-passed .loop__dot {
+  border-color: var(--a-solid);
+  background: var(--a-solid);
+  color: var(--a-on-solid);
+}
+@keyframes gate {
+  50% {
+    transform: scale(1.2);
+  }
+}
+/* your face at each gate */
+.loop__you {
+  position: absolute;
+  left: calc(var(--node) / 2 - 11px);
+  top: calc(var(--node) / -2 - 9px);
+  width: 22px;
+  height: 22px;
+  box-shadow: 0 0 0 2px var(--a-bg);
+}
+.loop__label {
+  position: absolute;
+  left: -48px;
+  top: calc(var(--node) / 2 + 6px);
+  width: 96px;
+  font-size: 12.5px;
+  line-height: 1.2;
+  font-weight: 700;
+  text-align: center;
+}
+.loop__list {
+  display: grid;
+  max-width: 520px;
+  margin-inline: auto;
+}
+.loop__list li {
+  display: grid;
+  gap: 2px;
+  padding: 9px 0 9px 14px;
+  border-left: 3px solid var(--a-line);
+  transition: border-color 0.25s ease;
+}
+.loop__list li.is-on {
+  border-left-color: var(--a-sky);
+}
+.loop__list li.is-gate {
+  border-left-color: var(--a-lime-line);
+}
+.loop__list li.is-gate.is-on {
+  border-left-color: var(--a-text);
+}
+.page .loop__list h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 16.5px;
+}
+.loop__list p {
+  font-size: 15px;
+  color: var(--a-text-2);
+}
+.gate-mark {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--a-lime);
+  color: var(--a-on-lime);
+  box-shadow: 0 0 0 1.5px var(--a-lime-line);
+}
+
+/* ------------------------------------------------------------------ */
+/* Typography sections                                                 */
 /* ------------------------------------------------------------------ */
 .split {
   display: grid;
@@ -1051,6 +1384,13 @@ html.polvo-a:has(.no-motion) {
   }
   .split--mock {
     grid-template-columns: minmax(0, 6fr) minmax(0, 5fr);
+  }
+  /* the picture on the left, the words on the right */
+  .split--flip {
+    align-items: center;
+  }
+  .split--flip > :first-child {
+    order: 2;
   }
   .split .block-head {
     margin-bottom: 0;
@@ -1076,6 +1416,46 @@ html.polvo-a:has(.no-motion) {
 .points--wide {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
   column-gap: clamp(24px, 4vw, 56px);
+}
+/* connections: a mark, a name, one sentence */
+.conns {
+  display: grid;
+}
+.conn {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  gap: 3px 12px;
+  padding: 16px 0;
+  border-top: 1px solid var(--a-line);
+}
+.conn__icon {
+  grid-row: 1 / span 2;
+  padding-top: 1px;
+}
+.page .conn h3 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+.conn p {
+  max-width: 56ch;
+  color: var(--a-text-2);
+}
+/* not here yet: quieter, and it says so in words */
+.conn.is-soon :is(.conn__icon, h3) {
+  color: var(--a-text-3);
+}
+.soon {
+  padding: 1px 9px;
+  border: 1.5px solid var(--a-line-strong);
+  border-radius: 999px;
+  font-family: var(--a-font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--a-text-2);
 }
 .steps {
   display: grid;
@@ -1144,6 +1524,10 @@ html.polvo-a:has(.no-motion) {
 .foot .brand {
   margin-bottom: 6px;
 }
+.foot .mono {
+  font-size: 12.5px;
+  color: var(--a-text-2);
+}
 
 /* ------------------------------------------------------------------ */
 /* Motion off, and small screens                                       */
@@ -1165,5 +1549,12 @@ html.polvo-a:has(.no-motion) {
   }
   .top {
     padding-inline: 16px;
+  }
+  .org__name {
+    font-size: 14.5px;
+  }
+  .org__role {
+    font-size: 10px;
+    letter-spacing: 0.02em;
   }
 }

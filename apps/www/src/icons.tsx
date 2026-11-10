@@ -1,34 +1,67 @@
-/* The few line icons the page needs, drawn on a 20 px grid in the text colour. Decorative. */
+/*
+ * Every icon on the page is a Phosphor icon (phosphoricons.com), the product's icon set. They
+ * are imported one file each, so the page ships only the icons it draws. Decorative: the words
+ * next to an icon, or the control's own label, say what it means.
+ */
+import { ArrowUpRightIcon } from "@phosphor-icons/react/dist/csr/ArrowUpRight";
+import { BinocularsIcon } from "@phosphor-icons/react/dist/csr/Binoculars";
+import { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
+import { ClockIcon } from "@phosphor-icons/react/dist/csr/Clock";
+import { ExclamationMarkIcon } from "@phosphor-icons/react/dist/csr/ExclamationMark";
+import { GithubLogoIcon } from "@phosphor-icons/react/dist/csr/GithubLogo";
+import { GlobeIcon } from "@phosphor-icons/react/dist/csr/Globe";
+import { GoogleLogoIcon } from "@phosphor-icons/react/dist/csr/GoogleLogo";
+import { HammerIcon } from "@phosphor-icons/react/dist/csr/Hammer";
+import { HandPalmIcon } from "@phosphor-icons/react/dist/csr/HandPalm";
+import { LightningIcon } from "@phosphor-icons/react/dist/csr/Lightning";
+import { ListChecksIcon } from "@phosphor-icons/react/dist/csr/ListChecks";
+import { MoonIcon } from "@phosphor-icons/react/dist/csr/Moon";
+import { NotebookIcon } from "@phosphor-icons/react/dist/csr/Notebook";
+import { PaperPlaneRightIcon } from "@phosphor-icons/react/dist/csr/PaperPlaneRight";
+import { PauseIcon } from "@phosphor-icons/react/dist/csr/Pause";
+import { PlayIcon } from "@phosphor-icons/react/dist/csr/Play";
+import { SealCheckIcon } from "@phosphor-icons/react/dist/csr/SealCheck";
+import { SlackLogoIcon } from "@phosphor-icons/react/dist/csr/SlackLogo";
+import { SunIcon } from "@phosphor-icons/react/dist/csr/Sun";
+import { TerminalWindowIcon } from "@phosphor-icons/react/dist/csr/TerminalWindow";
+import { UserIcon } from "@phosphor-icons/react/dist/csr/User";
 
-const PATHS = {
-  check: "M4 10.5l3.5 3.5L16 5.5",
-  cross: "M5 5l10 10M15 5L5 15",
-  hand: "M10 3v8M10 15.5v.5",
-  send: "M4 10h11M11 5l5 5-5 5",
-  open: "M7 13l6-6M8 7h5v5",
-  pause: "M7 5v10M13 5v10",
-  play: "M7 5l8 5-8 5z",
-  clock: "M10 6v4l2.5 2M10 3a7 7 0 100 14 7 7 0 000-14z",
-  bolt: "M11 3l-5 8h4l-1 6 5-8h-4z",
+const ICONS = {
+  check: CheckIcon,
+  hand: HandPalmIcon,
+  alert: ExclamationMarkIcon,
+  send: PaperPlaneRightIcon,
+  open: ArrowUpRightIcon,
+  pause: PauseIcon,
+  play: PlayIcon,
+  clock: ClockIcon,
+  bolt: LightningIcon,
+  sun: SunIcon,
+  moon: MoonIcon,
+  you: UserIcon,
+  research: BinocularsIcon,
+  plan: ListChecksIcon,
+  build: HammerIcon,
+  review: SealCheckIcon,
+  learn: NotebookIcon,
+  slack: SlackLogoIcon,
+  google: GoogleLogoIcon,
+  search: GlobeIcon,
+  github: GithubLogoIcon,
+  program: TerminalWindowIcon,
 } as const;
 
-export type IconName = keyof typeof PATHS;
+export type IconName = keyof typeof ICONS;
 
-export function Icon({ name, size = 16 }: { name: IconName; size?: number }) {
-  return (
-    <svg
-      className="icon"
-      viewBox="0 0 20 20"
-      width={size}
-      height={size}
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={2}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d={PATHS[name]} />
-    </svg>
-  );
+export function Icon({
+  name,
+  size = 16,
+  weight = "bold",
+}: {
+  name: IconName;
+  size?: number;
+  weight?: "regular" | "bold" | "fill";
+}) {
+  const Drawn = ICONS[name];
+  return <Drawn className="icon" size={size} weight={weight} aria-hidden="true" />;
 }

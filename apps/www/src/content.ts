@@ -1,10 +1,10 @@
 /*
  * Every word on the landing page lives here, so it can be reviewed in one place.
  *
- * Rules: say only what the app does today. No testimonials, logos, user counts, benchmarks or
- * prices. Say what is not settled. The story headings are in Polvo's voice; everything a person
- * has to rely on (approvals, limits, the "yours" and "limits" sections) is in plain third person.
- * Words inside a mock are the app's own words wherever the app has them.
+ * Rules: say only what the app does. No testimonials, logos of customers, user counts,
+ * benchmarks or prices. The section headings are in Polvo's voice; everything a person has to
+ * rely on (approvals, limits, "yours") is in plain third person. Words inside a mock are the
+ * app's own words wherever the app has them. Anything that does not exist yet is marked "Soon".
  */
 import type { PolvoExpression } from "@polvo/ui";
 
@@ -23,161 +23,387 @@ export function appUrl(configured: unknown): string {
   return `${base.replace(/\/+$/, "")}/`;
 }
 
+/** The product's home on the web. The app itself runs on the owner's machine, not there. */
+export const DOMAIN = "polvo.work";
+
 export const OPEN_APP = {
   label: "Open the app",
   note: "Opens the copy of polvo running on this computer.",
 } as const;
 
 export const NAV_LINKS = [
-  { label: "How it works", href: "#story" },
+  { label: "Team", href: "#team" },
+  { label: "Your OK", href: "#ok" },
+  { label: "The loop", href: "#loop" },
+  { label: "Phone", href: "#phone" },
+  { label: "Connections", href: "#connections" },
   { label: "Yours", href: "#yours" },
-  { label: "Set up", href: "#start" },
-  { label: "Limits", href: "#limits" },
-  { label: "Questions", href: "#faq" },
 ] as const;
 
 export const HERO = {
-  eyebrow: "In development · runs on your own computer",
+  eyebrow: "Runs on your own computer",
   greeting: "Hi, I'm Polvo!",
   pitch: "One chat with me, a small team of AI agents behind it, all running on your own computer.",
-  promises: [
-    "You set the spending limits",
-    "I ask before I publish or send",
-    "It runs on your computer",
-  ],
-  secondary: { label: "See how it works", href: "#story" },
-  again: "Say hello again",
+  secondary: { label: "See how it works", href: "#team" },
+  polvo: "Polvo, saying hello",
 } as const;
 
-export const STORY = {
-  eyebrow: "How it works",
-  heading: "One job, from hello to done.",
-  lede: "Watch Polvo's face. Each state it shows here is a state the work is really in: thinking, working, waiting on you, done, resting.",
-  stageLabel: "Polvo is",
-} as const;
+/* ------------------------------------------------------------------ */
+/* The first fold: one job, played from the first message to the result */
+/* ------------------------------------------------------------------ */
 
-export interface Chapter {
-  id: string;
-  /** The state Polvo shows while this chapter is on screen. */
-  state: PolvoExpression;
-  /** That state in one word, printed next to Polvo. */
-  stateLabel: string;
-  /** What Polvo says as the chapter arrives. */
-  says: string;
-  heading: string;
-  body: readonly string[];
-}
+export type DemoStepId =
+  "rest" | "typing" | "sent" | "plan" | "handoff" | "scout" | "ask" | "tap" | "allowed" | "result";
 
-export const CHAPTERS: readonly Chapter[] = [
-  {
-    id: "job",
-    state: "thinking",
-    stateLabel: "Thinking",
-    says: "Let me work out who does what.",
-    heading: "You tell me the job.",
-    body: [
-      "One chat, plain words, the way you'd message a teammate. I'm your main agent: I answer simple things myself and work out who should do the rest.",
-    ],
-  },
-  {
-    id: "team",
-    state: "working",
-    stateLabel: "Working",
-    says: "Scout finds the prices. Pixel builds the page.",
-    heading: "I hand parts of it to my team.",
-    body: [
-      "Behind me is a small team, and each agent does one kind of work. Every hand-off is printed in the chat: who was asked, what for, and what came back.",
-      "Open a hand-off to read that agent's work, step by step.",
-    ],
-  },
-  {
-    id: "ok",
-    state: "needs",
-    stateLabel: "Needs you",
-    says: "This one is your call.",
-    heading: "I stop and ask before it goes live.",
-    body: [
-      "Publishing a page, opening a pull request, sending something through a plugin, running a command you haven't allowed yet: the work waits for you.",
-      "The card says exactly what will happen, with the facts under it. There is no mascot on it, on purpose. If you don't answer in time, the answer is no.",
-    ],
-  },
-  {
-    id: "done",
-    state: "done",
-    stateLabel: "Done",
-    says: "Done. Here's what it took.",
-    heading: "Done comes with a receipt.",
-    body: [
-      "Every answer, mine or a teammate's, ends with one line: how long the work took and how many steps. Open it to see each step and what the job cost. A cost that is an estimate says so.",
-      "If one of us couldn't finish, the chat says that too, and you can try again.",
-    ],
-  },
-  {
-    id: "routines",
-    state: "talking",
-    stateLabel: "Reporting",
-    says: "Every weekday at eight. No need to ask.",
-    heading: "Some work starts by itself.",
-    body: [
-      "An automation runs on a schedule, or when you press Run. It reports in your chats like any other work, and it can stop and wait for your OK.",
-      "A few come ready-made. Each one is a switch: on or off.",
-    ],
-  },
-  {
-    id: "budget",
-    state: "sleeping",
-    stateLabel: "Resting",
-    says: "Limit reached. I'll wait here.",
-    heading: "At your limit, I stop.",
-    body: [
-      "You set the limits: everything together per month, a single job, and one per agent if you want it. At a limit the agent pauses and asks in its chat. You let it carry on or leave it stopped. Nothing is lost.",
-      "Settings shows what was spent this month, and who spent it.",
-    ],
-  },
+/** The loop the demo plays, in order, with how long each moment is held (seconds). */
+export const DEMO_STEPS: readonly { id: DemoStepId; seconds: number }[] = [
+  { id: "rest", seconds: 0.8 },
+  { id: "typing", seconds: 2.4 },
+  { id: "sent", seconds: 0.9 },
+  { id: "plan", seconds: 2.2 },
+  { id: "handoff", seconds: 1.9 },
+  { id: "scout", seconds: 2 },
+  { id: "ask", seconds: 2.4 },
+  { id: "tap", seconds: 0.7 },
+  { id: "allowed", seconds: 1.6 },
+  { id: "result", seconds: 6 },
 ];
 
-/** The agents named in the story. Names and jobs are the bundled team's own. */
+export const DEMO = {
+  caption:
+    "The app, playing one job from the first message to the result: you ask, Polvo hands parts to Scout and Pixel, you approve publishing the page, and the answer comes back with what it took. A drawing of the real screens with a made-up job.",
+  beats: [
+    { label: "You ask", from: "typing" },
+    { label: "Polvo plans", from: "plan" },
+    { label: "The team works", from: "handoff" },
+    { label: "You approve", from: "ask" },
+    { label: "Done", from: "result" },
+  ],
+  chats: "Chats",
+  lead: "Polvo",
+  leadIdle: "Your main agent",
+  you: "What do the three pottery studios near us charge for a beginner class? Make it a page I can keep open.",
+  composer: "Message Polvo",
+  thinking: "Thinking…",
+  writing: "Writing…",
+  working: "Working…",
+  needs: "Needs your OK",
+  waitingScout: "Waiting for Scout",
+  waitingPixel: "Waiting for Pixel",
+  plan: "On it. Scout looks up the prices and Pixel builds the page. I'll come back when it's ready, or if I need you.",
+  scout: {
+    name: "Scout",
+    idle: "Looks things up, with sources.",
+    title: "Polvo asked Scout",
+    task: "Look up the beginner class price at three studios",
+    workingLine: "Working on it…",
+    done: "Three prices found, each with its source.",
+  },
+  pixel: {
+    name: "Pixel",
+    idle: "Builds a small website.",
+    title: "Polvo asked Pixel",
+    task: "Build a one-page price comparison",
+    workingLine: "Working on it…",
+    done: "Page built and published: class-prices, version 1.",
+  },
+  others: [
+    { who: "quill", name: "Quill", preview: "Writes in your voice.", time: "Tue" },
+    { who: "juno", name: "Juno", preview: "Plans the next steps.", time: "Mon" },
+  ],
+  approval: {
+    status: "Needs your OK",
+    action: "Publish page",
+    summary:
+      "Version 1 of class-prices goes live at 127.0.0.1:4430/studio/class-prices, visible only to you.",
+    allow: "Allow",
+    deny: "Not now",
+    yes: "You said yes",
+    yesNote: "Done as asked.",
+  },
+  answer:
+    "Done. The page is live: three studios, three prices, each with its source. The cheapest beginner class is $45.",
+  receipt: "Worked 4 min · 9 steps",
+  cost: "about $0.31",
+  time: "14:06",
+} as const;
+
+/* ------------------------------------------------------------------ */
+/* Team: the org picture                                               */
+/* ------------------------------------------------------------------ */
+
+export type OrgStepId = "rest" | "ask" | "handoff" | "work" | "report" | "answer" | "hold";
+
+export const ORG_STEPS: readonly { id: OrgStepId; seconds: number }[] = [
+  { id: "rest", seconds: 1.4 },
+  { id: "ask", seconds: 1.2 },
+  { id: "handoff", seconds: 1.3 },
+  { id: "work", seconds: 2.6 },
+  { id: "report", seconds: 1.3 },
+  { id: "answer", seconds: 1.2 },
+  { id: "hold", seconds: 2.2 },
+];
+
 export const TEAM = {
-  note: "You choose who is on the team, and you can chat with any of them directly.",
+  eyebrow: "The team",
+  heading: "You talk to me. I hand the work to my team.",
+  body: [
+    "Behind me is a small team, and each agent does one kind of work. I work out who should do what, hand each part over, and bring the results back to you.",
+    "Every hand-off is printed in the chat: who was asked, what for, and what came back. You choose who is on the team, and you can chat with any of them directly.",
+  ],
+  you: "You",
+  lead: "Polvo",
+  beats: [
+    { label: "You ask", from: "ask" },
+    { label: "Polvo hands off", from: "handoff" },
+    { label: "They work", from: "work" },
+    { label: "Results come back", from: "report" },
+    { label: "Polvo answers", from: "answer" },
+  ],
+  /* Names are the bundled team's own. `role` is their job in one word, printed under the name. */
   agents: [
-    { id: "scout", name: "Scout", job: "Looks things up and answers in one page, with sources." },
-    { id: "pixel", name: "Pixel", job: "Builds a small website and asks you before it goes live." },
-    { id: "quill", name: "Quill", job: "Writes posts, emails, docs and changelogs in your voice." },
-    { id: "juno", name: "Juno", job: "Breaks a goal into small steps and says what to do first." },
+    { id: "scout", name: "Scout", role: "Research" },
+    { id: "pixel", name: "Pixel", role: "Pages" },
+    { id: "quill", name: "Quill", role: "Writing" },
+    { id: "juno", name: "Juno", role: "Planning" },
+  ],
+  caption:
+    "You at the top, Polvo under you, four agents under Polvo. Work travels down the lines and results come back up.",
+} as const;
+
+/* ------------------------------------------------------------------ */
+/* Your OK                                                             */
+/* ------------------------------------------------------------------ */
+
+export const OK = {
+  eyebrow: "Your OK",
+  state: "needs" as PolvoExpression,
+  stateLabel: "Needs you",
+  says: "This one is your call.",
+  heading: "I stop and ask before anything goes out.",
+  body: [
+    "Publishing a page, opening a pull request, posting to Slack, running a command you haven't allowed yet: the work waits for you.",
+    "The card says exactly what will happen, with the facts under it. There is no mascot on it, on purpose. If you don't answer in time, the answer is no.",
   ],
 } as const;
 
-/** What the mocks show. One made-up job, told in the app's own words. */
-export const MOCK = {
-  tag: "Drawn from the app's real screens, in the new look. Made-up job.",
-  thread: {
-    title: "Polvo",
-    you: "Find out what the three pottery studios near us charge for a beginner class. Make it a page I can keep open.",
-    thinking: "Thinking…",
-    plan: "On it. Scout looks up the prices and Pixel builds the page. I'll come back when it's ready, or if I need you.",
-    waiting: "Waiting for Pixel",
-    handoffs: [
-      {
-        helper: "scout",
-        title: "Polvo asked Scout",
-        task: "Look up the beginner class price at three studios",
-        status: "Three prices found, each with its source.",
-        state: "done",
-      },
-      {
-        helper: "pixel",
-        title: "Polvo asked Pixel",
-        task: "Build a one-page price comparison",
-        status: "Working on it…",
-        state: "working",
-      },
-    ],
-    composer: "Message Polvo",
-    captionJob:
-      "The chat with your main agent. Your messages sit in a bubble; Polvo's are printed on the page.",
-    captionTeam:
-      "A hand-off in the chat: who was asked, the task, and what came back. Scout is done, Pixel is still working.",
+/* ------------------------------------------------------------------ */
+/* The loop                                                            */
+/* ------------------------------------------------------------------ */
+
+export type LoopIcon = "research" | "plan" | "build" | "review" | "learn";
+
+export interface LoopStage {
+  id: string;
+  label: string;
+  text: string;
+  /** A gate is a place where nothing moves until the owner says yes. */
+  gate: boolean;
+  icon?: LoopIcon;
+  /** What Polvo shows while the loop is at this stage. */
+  state: PolvoExpression;
+}
+
+export const LOOP: {
+  eyebrow: string;
+  heading: string;
+  lede: string;
+  gateWaiting: string;
+  caption: string;
+  stages: readonly LoopStage[];
+} = {
+  eyebrow: "How a job runs",
+  heading: "Every job runs the same loop.",
+  lede: "Five steps, and two places where nothing moves until you say yes.",
+  gateWaiting: "Waiting for you",
+  caption:
+    "A loop of five steps: research, planning, building, reviewing, learning. You confirm twice: after planning and after reviewing.",
+  stages: [
+    {
+      id: "research",
+      label: "Research",
+      text: "Scout looks things up and says where each fact came from.",
+      gate: false,
+      icon: "research",
+      state: "working",
+    },
+    {
+      id: "planning",
+      label: "Planning",
+      text: "Juno breaks the goal into small steps and says what comes first.",
+      gate: false,
+      icon: "plan",
+      state: "thinking",
+    },
+    {
+      id: "confirm-plan",
+      label: "You confirm",
+      text: "You read the plan and say yes, or change it.",
+      gate: true,
+      state: "needs",
+    },
+    {
+      id: "building",
+      label: "Building",
+      text: "The right agent does the work: Pixel a page, Quill the words, Bram the code.",
+      gate: false,
+      icon: "build",
+      state: "working",
+    },
+    {
+      id: "reviewing",
+      label: "Reviewing",
+      text: "Wren checks a change and says plainly what is wrong.",
+      gate: false,
+      icon: "review",
+      state: "thinking",
+    },
+    {
+      id: "confirm-result",
+      label: "You confirm",
+      text: "Publishing, sending and pull requests wait for your OK.",
+      gate: true,
+      state: "needs",
+    },
+    {
+      id: "learning",
+      label: "Learning",
+      text: "Agents keep notes on what they learned and reread them next time.",
+      gate: false,
+      icon: "learn",
+      state: "happy",
+    },
+  ],
+};
+
+/* ------------------------------------------------------------------ */
+/* Receipts and limits                                                 */
+/* ------------------------------------------------------------------ */
+
+export const BILL = {
+  eyebrow: "The bill",
+  state: "done" as PolvoExpression,
+  stateLabel: "Done",
+  says: "Done. Here's what it took.",
+  heading: "Done comes with a receipt. At your limit, I stop.",
+  body: [
+    "Every answer, mine or a teammate's, ends with one line: how long the work took and how many steps. Open it to see each step and what the job cost. A cost that is an estimate says so.",
+    "You set the limits: everything together per month, a single job, and one per agent if you want it. At a limit the agent pauses and asks in its chat. Nothing is lost.",
+  ],
+} as const;
+
+/* ------------------------------------------------------------------ */
+/* Phone                                                               */
+/* ------------------------------------------------------------------ */
+
+export type PhoneStepId = "rest" | "you" | "draft" | "ask" | "tap" | "posted";
+
+export const PHONE_STEPS: readonly { id: PhoneStepId; seconds: number }[] = [
+  { id: "rest", seconds: 1 },
+  { id: "you", seconds: 1.5 },
+  { id: "draft", seconds: 2.2 },
+  { id: "ask", seconds: 2.6 },
+  { id: "tap", seconds: 0.7 },
+  { id: "posted", seconds: 5 },
+];
+
+export const PHONE = {
+  eyebrow: "Anywhere",
+  heading: "Your Polvo, in your pocket.",
+  body: [
+    "polvo is a web app you can add to your phone's home screen. It opens your own polvo: the phone reaches the computer it runs on, over your home network or your own private tunnel.",
+    "There is no app store and no hosted service in between. Ask for something on the bus, and answer an approval from wherever your phone can reach home.",
+  ],
+  mock: {
+    title: "Quill",
+    idle: "Writes in your voice.",
+    working: "Writing…",
+    needs: "Needs your OK",
+    you: "Tell the studio channel the new class prices page is up.",
+    draft: "Here's the post. It goes out when you say so.",
+    approval: {
+      status: "Needs your OK",
+      action: "Post to #studio on Slack",
+      message: "The new class prices page is up. Three studios compared, sources included.",
+      facts: [["Where", "#studio"]],
+      allow: "Allow",
+      deny: "Not now",
+      yes: "You said yes",
+      yesNote: "Done as asked.",
+    },
+    posted: "Posted to #studio.",
+    composer: "Message Quill",
+    time: "9:41",
   },
+  caption:
+    "The same app on a phone: you ask Quill to post to Slack, read the exact message on the approval card, and allow it.",
+} as const;
+
+/* ------------------------------------------------------------------ */
+/* Connections                                                         */
+/* ------------------------------------------------------------------ */
+
+export type ConnectionIcon = "slack" | "google" | "search" | "github" | "program";
+
+export const CONNECTIONS = {
+  eyebrow: "Connections",
+  heading: "It works with the tools you already use.",
+  lede: "A connection is switched on per space, with your own keys. Anything that sends something outside asks you first.",
+  soon: "Soon",
+  items: [
+    {
+      icon: "slack",
+      name: "Slack",
+      text: "Message your agents from Slack. An agent posts to a channel only after you approve the exact text.",
+      soon: false,
+    },
+    {
+      icon: "google",
+      name: "Google Workspace",
+      text: "Next on the list.",
+      soon: true,
+    },
+    {
+      icon: "search",
+      name: "Web search",
+      text: "Every agent can search the web, and ask a question that comes back with its sources.",
+      soon: false,
+    },
+    {
+      icon: "github",
+      name: "GitHub",
+      text: "An agent can open a pull request. It asks you first.",
+      soon: false,
+    },
+    {
+      icon: "program",
+      name: "Claude Code and Cursor",
+      text: "The AI programs your agents work through, signed in as you.",
+      soon: false,
+    },
+  ] satisfies { icon: ConnectionIcon; name: string; text: string; soon: boolean }[],
+} as const;
+
+/* ------------------------------------------------------------------ */
+/* Automations                                                         */
+/* ------------------------------------------------------------------ */
+
+export const ROUTINES = {
+  eyebrow: "Automations",
+  state: "talking" as PolvoExpression,
+  stateLabel: "Reporting",
+  says: "Every weekday at eight. No need to ask.",
+  heading: "Some work starts by itself.",
+  body: [
+    "An automation runs on a schedule, or when you press Run. It reports in your chats like any other work, and it can stop and wait for your OK.",
+    "A few come ready-made. Each one is a switch: on or off.",
+  ],
+} as const;
+
+/** What the still mocks show. Made-up jobs, told in the app's own words. */
+export const MOCK = {
+  tag: "The screens on this page are drawn from the app's real components, in the new look. The jobs are made up.",
+  lead: "Polvo",
   approval: {
     status: "Needs your OK",
     title: "Needs your OK: Publish page",
@@ -360,16 +586,16 @@ export const LIMITS = {
   says: "Couldn't do these. Not yet.",
   items: [
     {
-      title: "It isn't released.",
-      text: "polvo is in development. There is nothing to download or sign up for on this page. The button opens a copy you run yourself.",
-    },
-    {
       title: "One owner.",
       text: "One person per install. There are no shared accounts for a team of people.",
     },
     {
       title: "Published pages are private.",
       text: "A page an agent publishes is visible only to you, signed in, on your network.",
+    },
+    {
+      title: "Google Workspace isn't connected.",
+      text: "Slack is the first connection. Google Workspace comes next.",
     },
     {
       title: "Getting started takes a terminal.",
@@ -394,12 +620,12 @@ export const FAQ_SECTION = {
     {
       question: "What does it ask me about?",
       answer:
-        "Publishing a page, opening a pull request, sending something through a plugin, and tools you haven't allowed yet, such as running a command or reading a file outside its folder.\n\nFor a tool you can answer Always allow. Publishing and pull requests ask every time.",
+        "Publishing a page, opening a pull request, posting to Slack, and tools you haven't allowed yet, such as running a command or reading a file outside its folder.\n\nFor a command you can answer Always allow. Publishing, pull requests and Slack posts ask every time.",
     },
     {
       question: "What does it cost?",
       answer:
-        "polvo has no price: it isn't released. The agents' work runs through your own AI program and its plan. polvo shows what each job cost and stops at the limits you set.",
+        "polvo doesn't charge you anything. The agents' work runs through your own AI program and its plan. polvo shows what each job cost and stops at the limits you set.",
     },
     {
       question: "Where does my data go?",
@@ -407,9 +633,9 @@ export const FAQ_SECTION = {
         "The app and its data stay on your computer. What you ask an agent goes to the AI program you chose, under your own login, the same as when you use that program directly.",
     },
     {
-      question: "Can I change the agents?",
+      question: "Can I use it from my phone?",
       answer:
-        "Yes. You name your main agent, pick its face and how it talks, and choose who is on its team.",
+        "Yes. Add it to your home screen and it opens like an app. It is still your own polvo: the phone has to reach the computer it runs on, over your network or your own tunnel.",
     },
     {
       question: "Is Polvo always the name?",
@@ -426,14 +652,13 @@ export const CLOSING = {
 } as const;
 
 export const FOOTER = {
-  line: "polvo, by polvera. In development, not released.",
+  line: "polvo, by polvera.",
   privacy: "This page collects nothing and sends nothing.",
 } as const;
 
 export const CONTROLS = {
-  theme: "Theme",
-  light: "Light",
-  dark: "Dark",
+  toDark: "Switch to dark theme",
+  toLight: "Switch to light theme",
   pause: "Pause motion",
   play: "Play motion",
   skip: "Skip to content",

@@ -1,10 +1,10 @@
 /*
  * The app, drawn on the page. Each mock is built from the same @polvo/ui components the app uses
  * (Button, ChatRow, Switch, Input, TypingDots, PolvoCharacter) in the landing's theme scope, and
- * shows only what the app has today, in the app's own words (see content.ts, MOCK).
+ * shows only what the app has today, in the app's own words (see content.ts).
  *
  * A mock is a picture: it is `inert`, so nothing in it takes focus or a click, and the caption
- * under it says what it shows. The approval card and the paused card never carry a character.
+ * under it says what it shows. Anything that asks for your OK never carries a character.
  */
 import {
   Button,
@@ -17,13 +17,14 @@ import {
   TypingDots,
   type PolvoExpression,
 } from "@polvo/ui";
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 
 import { CAST, castColor, type CastId } from "./cast";
 import { MOCK } from "./content";
 import { Icon } from "./icons";
+import type { StatusTone } from "./script";
 
-function Face({
+export function Face({
   who,
   size,
   expression = "idle",
@@ -35,18 +36,29 @@ function Face({
   return <PolvoCharacter spec={CAST[who]} size={size} expression={expression} label="" />;
 }
 
-function MockFigure({
+export function MockFigure({
   name,
   caption,
+  className,
+  frame = "mock",
+  figureRef,
   children,
 }: {
   name: string;
   caption: string;
+  className?: string;
+  /** The class of the drawn screen: a plain panel, the desktop app or the phone. */
+  frame?: string;
+  figureRef?: Ref<HTMLElement>;
   children: ReactNode;
 }) {
   return (
-    <figure className="mock-fig" data-mock={name}>
-      <div className="mock" inert>
+    <figure
+      ref={figureRef}
+      className={className ? `mock-fig ${className}` : "mock-fig"}
+      data-mock={name}
+    >
+      <div className={frame} inert>
         {children}
       </div>
       <figcaption className="mock-cap">{caption}</figcaption>
@@ -54,19 +66,19 @@ function MockFigure({
   );
 }
 
-function MockHead({
+export function MockHead({
   who,
   expression,
   title,
   sub,
-  tone,
+  tone = "plain",
   busy = false,
 }: {
   who?: CastId;
   expression?: PolvoExpression;
   title: string;
   sub?: string;
-  tone?: "working" | "needs";
+  tone?: StatusTone;
   busy?: boolean;
 }) {
   return (
@@ -75,7 +87,7 @@ function MockHead({
       <div className="m-id">
         <p className="m-title">{title}</p>
         {sub ? (
-          <p className={tone ? `m-sub m-sub--${tone}` : "m-sub"}>
+          <p className={`m-sub m-sub--${tone}`}>
             {busy ? <TypingDots label="" /> : null}
             {sub}
           </p>
@@ -85,13 +97,15 @@ function MockHead({
   );
 }
 
-function Composer() {
+/** The message box. `value` is what has been typed so far. */
+export function Composer({ label, value = "" }: { label: string; value?: string }) {
   return (
     <div className="composer">
       <Input
         className="composer__field"
-        aria-label={MOCK.thread.composer}
-        placeholder={MOCK.thread.composer}
+        aria-label={label}
+        placeholder={label}
+        value={value}
         readOnly
       />
       <IconButton
@@ -104,90 +118,87 @@ function Composer() {
   );
 }
 
-/** Chapter 1: you hand Polvo a job. */
-export function JobMock() {
-  const t = MOCK.thread;
+/**
+ * A chat thread of a fixed height. A short conversation starts at the top; once it no longer
+ * fits, the newest message stays in view and the oldest leave at the top, as in the app.
+ */
+export function Thread({ children }: { children: ReactNode }) {
   return (
-    <MockFigure name="job" caption={t.captionJob}>
-      <MockHead
-        who="polvo"
-        expression="thinking"
-        title={t.title}
-        sub={t.thinking}
-        tone="working"
-        busy
-      />
-      <div className="m-body">
-        <p className="msg-you">{t.you}</p>
-        <div className="msg">
-          <Face who="polvo" size={32} expression="thinking" />
-          <p className="msg__text msg__text--quiet">
-            <TypingDots label="" /> {t.thinking}
-          </p>
-        </div>
-      </div>
-      <Composer />
-    </MockFigure>
+    <div className="thread">
+      <div className="thread__in">{children}</div>
+    </div>
   );
 }
 
-/** Chapter 2: the hand-off, printed in the chat with one rule on the left. */
-export function TeamMock() {
-  const t = MOCK.thread;
+/**
+ * A request for your OK, as it appears in a chat: what will happen, in full, and two answers.
+ * No character on it, and the button that lets it happen is ink.
+ */
+export function AskCard({
+  testId,
+  status,
+  action,
+  summary,
+  facts = [],
+  allow,
+  deny,
+  pressed = false,
+}: {
+  testId: string;
+  status: string;
+  action: string;
+  summary: string;
+  facts?: readonly (readonly [string, string])[];
+  allow: string;
+  deny: string;
+  /** The moment "Allow" is being tapped. */
+  pressed?: boolean;
+}) {
   return (
-    <MockFigure name="team" caption={t.captionTeam}>
-      <MockHead
-        who="polvo"
-        expression="working"
-        title={t.title}
-        sub={t.waiting}
-        tone="working"
-        busy
-      />
-      <div className="m-body">
-        <p className="msg-you">{t.you}</p>
-        <div className="msg">
-          <Face who="polvo" size={32} expression="talking" />
-          <p className="msg__text">{t.plan}</p>
-        </div>
-        <ul className="handoffs">
-          {t.handoffs.map((h) => (
-            <li key={h.helper} className="handoff">
-              <Face who={h.helper} size={48} expression={h.state} />
-              <div className="handoff__text">
-                <p className="handoff__title">{h.title}</p>
-                <p className="handoff__task">{h.task}</p>
-                <p className={`status status--${h.state}`}>
-                  {h.state === "working" ? (
-                    <TypingDots label="" />
-                  ) : (
-                    <Icon name="check" size={15} />
-                  )}
-                  {h.status}
-                </p>
-              </div>
-              <Icon name="open" size={16} />
-            </li>
+    <div className="approve approve--chat enter" data-testid={testId}>
+      <p className="status status--needs">
+        <Icon name="hand" size={14} />
+        {status}
+      </p>
+      <h4 className="approve__title">{action}</h4>
+      <p className="approve__literal">{summary}</p>
+      {facts.length > 0 ? (
+        <dl className="facts">
+          {facts.map(([label, value]) => (
+            <div key={label}>
+              <dt>{label}</dt>
+              <dd>{value}</dd>
+            </div>
           ))}
-        </ul>
+        </dl>
+      ) : null}
+      <div className="approve__actions">
+        <Button variant="primary" className={pressed ? "is-pressed" : undefined}>
+          {allow}
+        </Button>
+        <Button>{deny}</Button>
       </div>
-      <Composer />
-    </MockFigure>
+    </div>
   );
 }
 
-/** Chapter 3: the approval card. No character on it; the action is ink. */
+/** What an answered request turns into. */
+export function Outcome({ title, note }: { title: string; note: string }) {
+  return (
+    <p className="outcome enter">
+      <Icon name="check" size={15} />
+      <b>{title}</b>
+      <span>{note}</span>
+    </p>
+  );
+}
+
+/** The approval card on its own, with every fact. No character on it; the action is ink. */
 export function ApprovalMock() {
   const a = MOCK.approval;
   return (
     <MockFigure name="approval" caption={a.caption}>
-      <MockHead
-        who="polvo"
-        expression="needs"
-        title={MOCK.thread.title}
-        sub={a.status}
-        tone="needs"
-      />
+      <MockHead who="polvo" expression="needs" title={MOCK.lead} sub={a.status} tone="needs" />
       <div className="approve" data-testid="approval-card">
         <p className="status status--needs">
           <Icon name="hand" size={14} />
@@ -220,7 +231,7 @@ const ROW_STATE = {
   failed: "failed",
 } as const satisfies Record<string, PolvoExpression>;
 
-/** Chapter 3, beside the card: the chat list is where you see who needs you. */
+/** Beside the card: the chat list is where you see who needs you. */
 export function InboxMock() {
   const inbox = MOCK.inbox;
   return (
@@ -252,7 +263,7 @@ export function InboxMock() {
   );
 }
 
-/** Chapter 4: the foot of an answer, opened. */
+/** The foot of an answer, opened. */
 export function ReceiptMock() {
   const r = MOCK.receipt;
   return (
@@ -281,7 +292,7 @@ export function ReceiptMock() {
   );
 }
 
-/** Chapter 5: automations are switches, and a run reports in the chat. */
+/** Automations are switches, and a run reports in the chat. */
 export function RoutineMock() {
   const r = MOCK.routine;
   const on = r.rows.filter((row) => row.enabled);
@@ -335,7 +346,7 @@ export function RoutineMock() {
   );
 }
 
-/** Chapter 6: this month's spend, who spent it, and where agents stop. */
+/** This month's spend, who spent it, and where agents stop. */
 export function BudgetMock() {
   const b = MOCK.budget;
   const month = new Intl.DateTimeFormat("en", { month: "long" }).format(new Date());
@@ -388,12 +399,12 @@ export function BudgetMock() {
   );
 }
 
-/** Chapter 6, beside the budget: a job that reached its limit waits in the chat. */
+/** Beside the budget: a job that reached its limit waits in the chat. */
 export function PausedMock() {
   const p = MOCK.budget.paused;
   return (
     <MockFigure name="paused" caption={p.caption}>
-      <MockHead who="polvo" expression="sleeping" title={MOCK.thread.title} sub={p.sub} />
+      <MockHead who="polvo" expression="sleeping" title={MOCK.lead} sub={p.sub} />
       <div className="approve" data-testid="paused-card">
         <p className="status status--needs">
           <Icon name="clock" size={14} />
