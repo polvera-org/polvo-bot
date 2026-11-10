@@ -39,7 +39,7 @@ steps:
     title: Plugin kernel and seams, harness contract v2, run-event model, automation DAG model (triggers, actions, runs), session and workspace model, schema, router, homelab topology (fable)
     depends_on: [requirements]
     artifacts: [docs/plans/polvo-bot.architecture.md]
-    status: doing
+    status: done
     notes: May reshape the engine steps below. Lists every decision that needs Nicolas.
 
   # ── prototype track ─────────────────────────────────────────────────────
