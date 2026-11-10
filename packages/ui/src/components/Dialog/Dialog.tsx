@@ -29,9 +29,21 @@ export interface DialogProps {
   closeOnOverlayClick?: boolean;
   /** Element focused when the dialog opens; defaults to the first focusable inside. */
   initialFocusRef?: RefObject<HTMLElement | null>;
+  /**
+   * `danger` draws a flame edge (`--polvo-control-border`): the dialog confirms something that
+   * cannot be undone. Use it on every hard delete, and only there.
+   */
+  tone?: DialogTone;
+  /**
+   * Ids of elements in the body that also describe the dialog (a warning printed there), added
+   * to `aria-describedby` after `description`, so a screen reader announces them on open.
+   */
+  describedBy?: string;
   className?: string;
   id?: string;
 }
+
+export type DialogTone = "default" | "danger";
 
 const FOCUSABLE_SELECTOR =
   'a[href],area[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),iframe,object,embed,[tabindex]:not([tabindex="-1"]),[contenteditable]:not([contenteditable="false"])';
@@ -53,6 +65,8 @@ export const Dialog = forwardRef<HTMLDivElement, DialogProps>(function Dialog(
     size = "md",
     closeOnOverlayClick = true,
     initialFocusRef,
+    tone = "default",
+    describedBy,
     className,
     id,
   },
@@ -62,6 +76,7 @@ export const Dialog = forwardRef<HTMLDivElement, DialogProps>(function Dialog(
   const baseId = id ?? autoId;
   const titleId = `${baseId}-title`;
   const descriptionId = description ? `${baseId}-description` : undefined;
+  const describedByIds = [descriptionId, describedBy].filter(Boolean).join(" ") || undefined;
 
   const panelRef = useRef<HTMLDivElement | null>(null);
   const previousFocus = useRef<HTMLElement | null>(null);
@@ -142,9 +157,14 @@ export const Dialog = forwardRef<HTMLDivElement, DialogProps>(function Dialog(
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        aria-describedby={descriptionId}
+        aria-describedby={describedByIds}
         tabIndex={-1}
-        className={cx("polvo-dialog__panel", `polvo-dialog__panel--${size}`, className)}
+        className={cx(
+          "polvo-dialog__panel",
+          `polvo-dialog__panel--${size}`,
+          tone === "danger" && "polvo-dialog__panel--danger",
+          className,
+        )}
       >
         <div className="polvo-dialog__header">
           <h2 id={titleId} className="polvo-dialog__title">

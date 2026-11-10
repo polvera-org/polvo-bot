@@ -498,6 +498,7 @@ export function EditorForm({ agent }: { agent?: Agent }) {
           title={`Delete ${agent.name}?`}
           description="You can't message it again. Its chat stays to read, marked as deleted. Skills, folders and keys it used stay where they are. This can't be undone."
           confirmLabel={`Delete ${agent.name}`}
+          irreversible
         />
       ) : null}
       {created ? (

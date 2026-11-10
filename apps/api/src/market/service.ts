@@ -750,13 +750,17 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
         }
         const skills = [];
         for (const k of e.skills) if (src.skills.has(k)) skills.push((await installSkill(db, src, k)).skill.id);
-        const hash = sourceHash("agent", e);
+        // The name and the look are the owner's: an update brings new behaviour, never renames
+        // the agent or redraws it (the main agent was named and dressed at setup). The hashes
+        // take the kept name and look, so the copy reads as unedited after the update.
+        // (A null seed hashes as "", the way `agentContentHash` does.)
+        const hash = sourceHash("agent", { ...e, name: a.name, avatarSeed: a.avatarSeed ?? "" });
         await updateAgent(db, a.id, {
-          name: e.name,
+          name: a.name,
           description: e.description,
           instructions: e.instructions,
           allowedTools: e.tools,
-          avatarSeed: e.avatarSeed,
+          avatarSeed: a.avatarSeed,
           directChat: e.directChat,
           sourceVersion: String(e.version),
           sourceHash: hash,

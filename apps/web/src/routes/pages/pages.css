@@ -2,24 +2,7 @@
    background beside its state; the only cards are the preview (an object you look at) and the one
    that asks for a yes or a no. Tokens only: no raw colour, radius or shadow. */
 
-/* ---- "needs you": lime is a fill under ink, with a rim on paper, and always comes with words ---- */
-
-.pg-needs {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  margin: 0;
-  padding: 2px 9px 2px 7px;
-  border-radius: var(--polvo-radius-control);
-  background-color: var(--polvo-lime);
-  box-shadow: 0 0 0 1.5px var(--polvo-lime-line);
-  color: var(--polvo-on-lime);
-  font-size: var(--polvo-text-sm);
-  font-weight: var(--polvo-weight-semibold);
-}
-.pg-needs svg {
-  flex: none;
-}
+/* "Needs you" is the kit's StatusPill (tone="needs"): lime under ink, with its rim. */
 
 /* ---- the list ---- */
 

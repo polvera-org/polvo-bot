@@ -1,0 +1,47 @@
+@layer polvo.components {
+  /* A state in words. Only `needs` is a fill: lime under ink, with its rim on paper. The others
+     are words in their colour, so a list never shouts. */
+  .polvo-status {
+    display: inline-flex;
+    align-items: center;
+    justify-self: start;
+    gap: 6px;
+    min-width: 0;
+    max-width: 100%;
+    font-family: var(--polvo-font-sans);
+    font-size: var(--polvo-text-sm);
+    font-weight: var(--polvo-weight-semibold);
+    line-height: var(--polvo-leading-tight);
+  }
+  .polvo-status > svg,
+  .polvo-status > .polvo-typing {
+    flex: none;
+  }
+  .polvo-status__words {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .polvo-status--needs {
+    padding: 2px 10px;
+    border-radius: var(--polvo-radius-pill);
+    background-color: var(--polvo-lime);
+    box-shadow: 0 0 0 var(--polvo-control-border) var(--polvo-lime-line);
+    color: var(--polvo-on-lime);
+  }
+  .polvo-status--needs:has(> svg) {
+    padding-left: 8px;
+  }
+  .polvo-status--failed {
+    color: var(--polvo-danger);
+  }
+  .polvo-status--working {
+    color: var(--polvo-sky-text);
+  }
+  .polvo-status--done {
+    color: var(--polvo-text);
+  }
+  .polvo-status--quiet {
+    font-weight: var(--polvo-weight-medium);
+    color: var(--polvo-text-muted);
+  }
+}

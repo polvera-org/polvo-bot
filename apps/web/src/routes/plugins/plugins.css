@@ -11,12 +11,7 @@
   padding-bottom: var(--polvo-space-6);
   min-width: 0;
 }
-/* Rows run a little past the text column, so the picture in a row starts on the same edge as
-   the page's own words. The page gutter is never narrower. */
-.plugins-page .polvo-row-group,
-.plugin .polvo-row-group {
-  margin-inline: calc(var(--polvo-space-4) * -1);
-}
+/* Row groups sit in the text column, as on every other screen of the app (no bleed). */
 .plugins-page__quiet {
   margin: 0;
   color: var(--polvo-text-muted);

@@ -317,21 +317,79 @@ export function polvoStateFrame(state: PolvoState, motion: boolean): PolvoFrame 
 /* The shared loop                                                     */
 /* ------------------------------------------------------------------ */
 
+/**
+ * How often a character that is only breathing is drawn. Idle breath is slow, so a few frames a
+ * second read as smooth, and a page of resting avatars does not repaint at 60fps.
+ */
+export const POLVO_IDLE_FPS = 15;
+/** Seconds of only breathing before a character holds still and the loop sleeps. */
+export const POLVO_SLEEP_AFTER = 8;
+/** Expressions that are a resting face: breathing only, nothing that needs every frame. */
+const RESTING: ReadonlySet<PolvoExpression> = new Set<PolvoExpression>(["idle", "happy", "sleeping"]);
+
+/**
+ * How much drawing a character needs right now:
+ * - `busy`: something is happening (a working state, a line, an emote, a hop, a pointer, a
+ *   glance), so every frame, and it counts as activity that keeps it awake;
+ * - `quick`: a short transition that must be smooth (a blink, a blend to a new pose, a glyph
+ *   popping in), so every frame, but it does not keep it awake;
+ * - `breathing`: only breathing, so `POLVO_IDLE_FPS`;
+ * - `asleep`: breathing for `POLVO_SLEEP_AFTER` seconds already, so it holds still and is not
+ *   drawn until something wakes it.
+ */
+export type PolvoPace = "busy" | "quick" | "breathing" | "asleep";
+
+export function polvoPace(
+  state: PolvoState,
+  quiet: { quietFor: number; blendUntil: number },
+): PolvoPace {
+  const busy =
+    !RESTING.has(state.expr) ||
+    state.talkLine !== null ||
+    state.emoteUntil > 0 ||
+    state.hopT >= 0 ||
+    state.pointer !== null ||
+    state.t < state.glanceUntil + 0.8 ||
+    state.reach[0].amount > 0 ||
+    state.reach[1].amount > 0;
+  if (busy) return "busy";
+  const quick =
+    state.blinkT >= 0 ||
+    state.nextBlink - state.t < 0.12 ||
+    state.t < quiet.blendUntil ||
+    state.glyphT < 0.4;
+  if (quick) return "quick";
+  return quiet.quietFor >= POLVO_SLEEP_AFTER ? "asleep" : "breathing";
+}
+
 interface Entry {
   state: PolvoState;
   paint: (frame: PolvoFrame) => void;
   animated: boolean;
   visible: boolean;
+  /** Seconds (real time) since it last did anything but breathe. */
+  quietFor: number;
+  /** Time not yet drawn while breathing at the slower rate. */
+  owed: number;
+  /** The expression last drawn, and until when (in `state.t`) it is still blending into it. */
+  lastExpr: PolvoExpression;
+  blendUntil: number;
 }
 
 const entries = new Set<Entry>();
 const byNode = new WeakMap<Element, Entry>();
 let rafId = 0;
+let timerId: ReturnType<typeof setTimeout> | 0 = 0;
 let lastTs = 0;
 let observer: IntersectionObserver | null = null;
 
 const tabHidden = (): boolean => typeof document !== "undefined" && document.hidden;
 let watchingTab = false;
+
+function step(entry: Entry, dt: number): void {
+  advancePolvo(entry.state, dt);
+  entry.paint(polvoStateFrame(entry.state, true));
+}
 
 function tick(ts: number): void {
   rafId = 0;
@@ -340,20 +398,47 @@ function tick(ts: number): void {
     lastTs = 0;
     return;
   }
-  const dt = lastTs ? Math.min(0.05, (ts - lastTs) / 1000) : 0.016;
+  const real = lastTs ? Math.min(0.25, (ts - lastTs) / 1000) : 0.016;
   lastTs = ts;
-  let any = false;
+  let fast = false;
+  let slow = false;
   for (const entry of entries) {
+    /* off screen or still: not drawn, and not counted, so the loop can stop */
     if (!entry.animated || !entry.visible) continue;
-    any = true;
-    advancePolvo(entry.state, dt);
-    entry.paint(polvoStateFrame(entry.state, true));
+    const { state } = entry;
+    if (state.expr !== entry.lastExpr) {
+      entry.lastExpr = state.expr;
+      entry.blendUntil = state.t + 0.8;
+    }
+    const pace = polvoPace(state, entry);
+    if (pace === "busy") entry.quietFor = 0;
+    else entry.quietFor += real;
+    if (pace === "busy" || pace === "quick") {
+      fast = true;
+      entry.owed = 0;
+      step(entry, Math.min(0.05, real));
+    } else if (pace === "breathing") {
+      slow = true;
+      entry.owed += real;
+      if (entry.owed >= 1 / POLVO_IDLE_FPS - 0.004) {
+        step(entry, entry.owed);
+        entry.owed = 0;
+      }
+    }
   }
-  if (any) rafId = requestAnimationFrame(tick);
-  else lastTs = 0;
+  if (fast) rafId = requestAnimationFrame(tick);
+  else if (slow) {
+    /* only breathing: no frame callbacks in between, just one a little later */
+    timerId = setTimeout(() => {
+      timerId = 0;
+      rafId = requestAnimationFrame(tick);
+    }, 1000 / POLVO_IDLE_FPS);
+  } else lastTs = 0;
 }
 
-function wake(): void {
+/** Start the loop if it sleeps, or bring a slow wait forward. `entry` did something: it is awake. */
+function wake(entry?: Entry): void {
+  if (entry) entry.quietFor = 0;
   if (rafId || typeof requestAnimationFrame === "undefined") return;
   if (!watchingTab && typeof document !== "undefined") {
     watchingTab = true;
@@ -362,7 +447,10 @@ function wake(): void {
     });
   }
   if (tabHidden()) return;
-  lastTs = 0;
+  if (timerId) {
+    clearTimeout(timerId);
+    timerId = 0;
+  } else lastTs = 0;
   rafId = requestAnimationFrame(tick);
 }
 
@@ -372,7 +460,10 @@ function observe(node: Element, entry: Entry): void {
     (changes) => {
       for (const change of changes) {
         const found = byNode.get(change.target);
-        if (found) found.visible = change.isIntersecting;
+        if (!found) continue;
+        /* scrolled back into view: it breathes again for a while */
+        if (change.isIntersecting && !found.visible) found.quietFor = 0;
+        found.visible = change.isIntersecting;
       }
       wake();
     },
@@ -428,7 +519,16 @@ export function createPolvoLive(
   init: PolvoLiveInit,
 ): PolvoLive {
   const state = createPolvoState(init.spec, init.tier, init.expression, init.opts);
-  const entry: Entry = { state, paint, animated: init.animated, visible: true };
+  const entry: Entry = {
+    state,
+    paint,
+    animated: init.animated,
+    visible: true,
+    quietFor: 0,
+    owed: 0,
+    lastExpr: state.expr,
+    blendUntil: 0,
+  };
   const still = () => paint(polvoStateFrame(state, false));
   const repaint = () => {
     if (entry.animated) paint(polvoStateFrame(state, true));
@@ -438,7 +538,13 @@ export function createPolvoLive(
   entries.add(entry);
   if (node) observe(node, entry);
   repaint();
-  if (entry.animated) wake();
+  if (entry.animated) wake(entry);
+  /* anything asked of a moving character wakes it (and the loop) for the next frames */
+  const play = (act: () => void) => {
+    if (!entry.animated) return;
+    act();
+    wake(entry);
+  };
 
   return {
     get expression() {
@@ -453,7 +559,7 @@ export function createPolvoLive(
       if (!entry.animated) {
         snapPolvo(state);
         still();
-      } else wake();
+      } else wake(entry);
     },
     update(next) {
       state.spec = next.spec;
@@ -470,23 +576,23 @@ export function createPolvoLive(
         settlePolvo(state);
         snapPolvo(state);
         still();
-      } else wake();
+      } else wake(entry);
     },
     /* attention and play only exist while it moves: a still character stays a still pose */
     attend(point) {
-      if (entry.animated) attendPolvo(state, point);
+      play(() => attendPolvo(state, point));
     },
     glance(to, seconds) {
-      if (entry.animated) glancePolvo(state, to, seconds);
+      play(() => glancePolvo(state, to, seconds));
     },
     emote(expression, seconds) {
-      if (entry.animated) emotePolvo(state, expression, seconds);
+      play(() => emotePolvo(state, expression, seconds));
     },
     hop() {
-      if (entry.animated) hopPolvo(state);
+      play(() => hopPolvo(state));
     },
     blink() {
-      if (entry.animated) blinkPolvo(state);
+      play(() => blinkPolvo(state));
     },
     get busy() {
       return state.talkLine !== null || state.emoteUntil > 0 || state.hopT >= 0;
@@ -501,10 +607,18 @@ export function createPolvoLive(
         finishPolvoSpeech(state);
         snapPolvo(state);
         still();
-      } else wake();
+      } else wake(entry);
     },
     destroy() {
       entries.delete(entry);
+      /* the last one gone: nothing is left to draw, so nothing stays scheduled */
+      if (entries.size === 0) {
+        if (rafId && typeof cancelAnimationFrame !== "undefined") cancelAnimationFrame(rafId);
+        if (timerId) clearTimeout(timerId);
+        rafId = 0;
+        timerId = 0;
+        lastTs = 0;
+      }
       if (node) {
         observer?.unobserve(node);
         byNode.delete(node);

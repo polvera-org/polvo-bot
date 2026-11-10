@@ -2,6 +2,7 @@ import { DiceFiveIcon } from "@phosphor-icons/react/dist/csr/DiceFive";
 import { AgentAvatar, agentAvatarSpec, Button, Icon, Input } from "@polvo/ui";
 import { useEffect, useRef, useState, type Ref } from "react";
 
+import { lookName } from "../../auth/lead";
 import { seedOf, type EditorForm, type FormErrors } from "./form";
 
 const roll = () => Math.random().toString(36).slice(2, 8);
@@ -106,7 +107,7 @@ export function Hero({
             type="button"
             className="agent-editor__look"
             aria-pressed={s === seed}
-            aria-label={`Look ${i + 1}${s === seed ? ", chosen" : ""}`}
+            aria-label={`Look ${i + 1}: ${lookName(s)}`}
             onClick={() => choose(s)}
           >
             <AgentAvatar seed={s} size={44} mood={s === seed ? "happy" : undefined} />

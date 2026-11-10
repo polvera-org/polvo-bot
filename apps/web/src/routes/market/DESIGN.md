@@ -21,8 +21,7 @@ waits on you and a chat bubble.
 - **Ink is the yes.** _Add … to polvera_, _Add N teammates_, _Switch on Slack_ and _Replace mine_ are solid ink.
   _Say hello_ starts a conversation, so it is sky. Lime is only what waits on you (the banner for an add-on that is
   off or a copy you changed, the dot of _Newer version_). Flame is only taking something out.
-- **Rows start on the page's edge.** The row groups run 16 px past the text column on both sides, so a row's picture
-  and the page's own words (description, pitch, labels) share one left edge.
+- **Rows sit in the text column.** Row groups do not bleed past it, the same as every other screen of the app.
 - **No mascot where you say yes.** The update sheet, the take-out dialog and the "needs Slack" banner are plain
   words and buttons.
 

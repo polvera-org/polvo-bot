@@ -348,6 +348,13 @@
 .aed-decide {
   padding: var(--polvo-space-3);
 }
+.aed-step__question {
+  flex: 1 0 100%;
+  margin: 0 0 var(--polvo-space-1);
+  font-size: var(--polvo-text-sm);
+  font-weight: var(--polvo-weight-semibold);
+  overflow-wrap: anywhere;
+}
 .aed-step__decide > .polvo-button,
 .aed-decide > .polvo-button {
   flex: 1 1 auto;

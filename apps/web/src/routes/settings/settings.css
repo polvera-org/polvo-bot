@@ -189,12 +189,9 @@
 
 /* ---- About: the danger zone's delete dialogs ---- */
 /* The most serious consent in the app. Plain: no mascot, no fill, nothing boxed inside it. Flame
-   means "this cannot be undone", so the dialog wears a flame edge where an approval wears ink,
-   the warning is flame words, and the list is marked in flame. The confirm is the kit's solid
-   flame button. */
-.set-danger.polvo-dialog__panel {
-  border: 2px solid var(--polvo-flame);
-}
+   means "this cannot be undone", so the dialog wears the kit's flame edge (`tone="danger"`, as
+   every hard delete does), the warning is flame words, and the list is marked in flame. The
+   confirm is the kit's solid flame button. */
 .set-danger__what {
   display: grid;
   gap: var(--polvo-space-2);

@@ -21,8 +21,7 @@ is printed on the page: rows ruled by hairlines, no fill behind a status, no til
 - **Colour has one job each.** Ink: it works, and the yes of a dialog (_Save settings_, _Switch off_: nothing is
   deleted, so it is not flame). Lime: it half works and wants a look, or the banner that waits on you. Flame: it
   does not work. Switched off is quiet: muted, outlined.
-- **Rows start on the page's edge.** Row groups run 16 px past the text column on both sides, so a row's icon and
-  the page's own words share one left edge.
+- **Rows sit in the text column.** Row groups do not bleed past it, the same as every other screen of the app.
 
 ## The list
 

@@ -556,6 +556,7 @@ export function EditorForm({ skill }: { skill?: Skill }) {
               : "No agent has it right now. This can't be undone."
           }
           confirmLabel={`Delete ${savedTitle}`}
+          irreversible
         />
       ) : null}
       {created ? (

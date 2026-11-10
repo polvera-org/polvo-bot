@@ -99,17 +99,11 @@ const STATES = [
 ] as const;
 
 /**
- * Quiet inks under the pointer. At rest every ink is AA (4.5) on every paper tone. While a row is
- * hovered or pressed the ink tint darkens the paper, and the three quiet inks dip under 4.5 for
- * as long as the pointer is there. Darkening them until they hold would erase the difference
- * between muted and subtle at rest, so these are floors measured on direction A: a change that
- * goes under them made it worse. The primary ink, the accent and the status inks stay at 4.5.
+ * Every ink holds AA (4.5) on every paper tone at rest and under the pointer too: a hovered or
+ * pressed row darkens the paper, and the quiet inks (muted, subtle, danger) are dark enough to
+ * stay readable there. No floors under 4.5 for text.
  */
-const UNDER_POINTER: Record<string, number> = {
-  "text-muted": 4.1,
-  "text-subtle": 3.4,
-  danger: 3.9,
-};
+const UNDER_POINTER: Record<string, number> = {};
 
 interface Pair {
   label: string;

@@ -114,6 +114,8 @@
   background-color: var(--polvo-solid);
   color: var(--polvo-on-solid);
 }
+/* The word under a name is the kit's StatusPill (its colour is the state's); here it only takes
+   the picture's mono label type. */
 .team-you__word,
 .team-member__tag {
   font-family: var(--polvo-font-mono);
@@ -121,6 +123,8 @@
   line-height: 1.4;
   letter-spacing: var(--polvo-tracking-label);
   text-transform: uppercase;
+}
+.team-you__word {
   color: var(--polvo-text-muted);
 }
 
@@ -181,26 +185,16 @@
   font-size: 20px;
   letter-spacing: var(--polvo-tracking-tight);
 }
+/* The word under a name takes the colour of its state (the kit's StatusPill): sky words for work
+   in motion, the lime pill when it is your turn, flame words when it failed. Centred under the
+   name, cut short with an ellipsis. */
 .team-member__tag {
-  max-width: 100%;
+  justify-self: center;
+}
+.team-member__tag > .polvo-status__words {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-/* The word under a name takes the colour of its state: sky words for work in motion, a lime
-   fill (with its rim) when it is your turn, flame words when it failed. */
-.team-member__tag[data-tone="working"] {
-  color: var(--polvo-sky-text);
-}
-.team-member__tag[data-tone="needs-you"] {
-  padding: 0 6px;
-  border-radius: var(--polvo-radius-pill);
-  background-color: var(--polvo-lime);
-  box-shadow: 0 0 0 1.5px var(--polvo-lime-line);
-  color: var(--polvo-on-lime);
-}
-.team-member__tag[data-tone="failed"] {
-  color: var(--polvo-danger);
 }
 .team-picture[data-narrow] .team-member__name {
   font-size: 14.5px;

@@ -4,7 +4,17 @@
 import { HandPalmIcon } from "@phosphor-icons/react/dist/csr/HandPalm";
 import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
 import type { AutomationNode, GraphIssue, JsonSchema } from "@polvo/shared";
-import { Badge, Banner, Button, Card, Icon, Input, Select, SidePanel, Switch } from "@polvo/ui";
+import {
+  Banner,
+  Button,
+  Card,
+  Icon,
+  Input,
+  Select,
+  SidePanel,
+  StatusPill,
+  Switch,
+} from "@polvo/ui";
 import type { ReactNode } from "react";
 
 import { Disclosure } from "../../../components/Disclosure";
@@ -12,7 +22,7 @@ import { useEditor, type EditorApi } from "./context";
 import { AgentPicker, OptionalPicker, RefText, ScheduleField } from "./fields";
 import { nodeById } from "./model/graph";
 import { OP_NEEDS_RIGHT, asksFirst, autoLabel, isAutoLabel, opWord } from "./model/words";
-import { StepIcon, runWords } from "./StepCard";
+import { StepIcon, runTone, runWords } from "./StepCard";
 
 /** The owner's words for settings the catalog names for engineers. */
 const FIELD_WORDS: Record<string, Record<string, { label: string; hint?: string }>> = {
@@ -173,19 +183,7 @@ function RunResult({ nodeId }: { nodeId: string }) {
   return (
     <section className="aed-result" aria-label="This run">
       <p>
-        <Badge
-          variant={
-            asking
-              ? "warning"
-              : r.status === "failed"
-                ? "danger"
-                : r.status === "succeeded"
-                  ? "success"
-                  : "neutral"
-          }
-        >
-          {words}
-        </Badge>
+        <StatusPill tone={runTone(r)}>{words}</StatusPill>
       </p>
       {r.summary ? <p className="aed-result__summary">{r.summary}</p> : null}
       {r.error ? <p className="aed-error">{r.error}</p> : null}

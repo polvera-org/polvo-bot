@@ -247,6 +247,7 @@ export function RemoveRow({ entry, spaceName }: { entry: MarketEntryDetail; spac
         title={`Take ${entry.name} out of ${spaceName}?`}
         description="This can't be undone from here. You can add it again from the marketplace."
         confirmLabel="Take out"
+        irreversible
       >
         {removal ? (
           <div className="mk-removal">

@@ -46,6 +46,7 @@ If it can be printed directly on the page without a border or a card, it should 
 - A list is rows ruled by hairlines (`RowGroup`, `ChatList`, `ListGroup`), not a box around rows.
 - A number is printed on the page (`Stat`), an icon on its row (`NavRow`, `EntityChip`): no tile behind it.
 - A side panel at full width is a column of the page behind one hairline.
+- A confirm that cannot be undone (every hard delete) wears the flame edge: `Dialog tone="danger"` or `ConfirmDialog irreversible`. Nothing else does: archive, stop, take down and switch off can be taken back.
 - A card has to earn its place: an object you can pick up (`Card`), something floating over the page (menu, dialog, sheet, toast), or the one thing waiting on a yes or a no: `<Card variant="consent">`, the ink edge. Never a card inside a card.
 
 ## Icons: Phosphor
@@ -65,13 +66,16 @@ import { PaperPlaneRightIcon } from "@phosphor-icons/react/dist/csr/PaperPlaneRi
 
 `AgentAvatar` draws with the Polvo character engine. Props are unchanged; `state`, `look` and the auto `animated` are new. See `src/components/AgentAvatar/USAGE.md`.
 
-- The main agent is Polvo: sky, no accessory (`look="polvo"`, or the seeds `otto-lead` and empty). Every other agent is one of eight crayons with one accessory. `POLVO_PRESETS` holds the bundled team's looks.
+- "Polvo" is two things. The product's mascot (loading, sign-in, an empty roster, a new space) is always Polvo's own look. The space's main agent is drawn from the seed the owner chose at setup wherever the screen means *your* main agent (in the app, `LeadAvatar`); Polvo's look is only its default.
+- The main agent is Polvo by default: sky, no accessory (`look="polvo"`, or the seeds `otto-lead` and empty). Every other agent is one of eight crayons with one accessory. `POLVO_PRESETS` holds the bundled team's looks.
 - `state`: `idle`, `thinking`, `working`, `needs-you`, `done`, `failed`, `sleeping`, `talking`. Each is a face, a pose and a glyph. At 28px and under there is no glyph; up to 44px only needs-you (lime), done and failed (flame) keep one.
 - Avatars up to 44px are still by default, so a list does not move. Larger ones breathe and blink. "Reduce motion" stops all of it and the state still shows.
-- Say the state in words next to the avatar as well.
+- One shared frame loop draws every moving character, and only what is on screen in a visible tab. A character that is only breathing is drawn at `POLVO_IDLE_FPS` (15), and after `POLVO_SLEEP_AFTER` (8s) of that it holds still and the loop sleeps; a new state, an emote, a glance, a pointer or a line wakes it at full rate. A working state moves every frame.
+- Say the state in words next to the avatar as well, with `StatusPill`: the lime pill (rim at `--polvo-control-border`) for your turn, flame words with a cross for a failure, sky words for working, ink for done, muted for nothing to say. The same component on every screen; only the type (a mono label under a name) changes with the place. Under an avatar that already wears the state's glyph, pass `icon={null}`.
 
 `Polvera` (the wizard octopus) is still exported for existing imports. New screens use `PolvoCharacter`, `PolvoIcon` and `PolvoWordmark`.
 
 ## Known limits
 
-- Contrast is asserted in `test/contrast.test.ts`. Every ink is AA at rest on every paper tone. While a row is hovered or pressed, `text-muted`, `text-subtle` and `danger` dip under 4.5:1 (floors 4.1, 3.4 and 3.9). Do not put the only copy of something important in subtle ink on a pressable row.
+- The budget bar in Settings turns lime near the limit. That is lime's job stretched on purpose: the owner decides whether to raise the limit.
+- Contrast is asserted in `test/contrast.test.ts`. Every ink is AA (4.5:1) on every paper tone, at rest and while a row is hovered or pressed. `text-muted`, `text-subtle` and light `danger` were darkened to hold that, so in light muted and subtle sit closer than before (about 7.5 and 6.3:1 on the page): keep subtle for times, labels and placeholders, not for a second level of reading text.

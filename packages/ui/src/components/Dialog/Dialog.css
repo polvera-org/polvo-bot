@@ -30,6 +30,11 @@
     box-shadow: var(--polvo-elevation-3);
     animation: polvo-dialog-in var(--polvo-duration-base) var(--polvo-ease-emphasized);
   }
+  /* flame means "this cannot be undone": the hard-delete confirm wears a flame edge where an
+     approval card wears ink, at the width of a control's edge */
+  .polvo-dialog__panel--danger {
+    border: var(--polvo-control-border) solid var(--polvo-flame);
+  }
   .polvo-dialog__panel:focus-visible {
     outline: 2px solid var(--polvo-focus-ring);
     outline-offset: 2px;

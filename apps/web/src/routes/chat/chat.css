@@ -182,56 +182,8 @@
   transform: none;
 }
 
-/* ---- status, in words ----
-   needs: a lime pill (your turn). failed: a flame pill. working: sky words with moving dots.
-   done: ink with a check. broke: flame words where a pill would shout. quiet: muted words. */
-.chat-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  max-width: 100%;
-  font-size: var(--polvo-text-sm);
-  font-weight: var(--polvo-weight-semibold);
-  line-height: var(--polvo-leading-tight);
-}
-.chat-status > .polvo-glyph {
-  flex: none;
-}
-.chat-status__words {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.chat-status--needs,
-.chat-status--failed {
-  padding: 3px 10px;
-  font-size: var(--polvo-text-xs);
-  font-weight: var(--polvo-weight-bold);
-  border: 1px solid transparent;
-  border-radius: var(--polvo-radius-pill);
-}
-.chat-status--needs {
-  color: var(--polvo-on-lime);
-  background-color: var(--polvo-lime);
-  border-color: var(--polvo-lime-line);
-}
-.chat-status--failed {
-  color: var(--polvo-on-flame);
-  background-color: var(--polvo-flame);
-}
-.chat-status--working {
-  color: var(--polvo-sky-text);
-}
-.chat-status--done {
-  color: var(--polvo-text);
-}
-.chat-status--broke {
-  color: var(--polvo-danger);
-}
-.chat-status--quiet {
-  font-weight: var(--polvo-weight-medium);
-  color: var(--polvo-text-muted);
-}
+/* ---- status, in words: the kit's StatusPill (a lime pill for your turn, coloured words for the
+   rest), the same everywhere in the app ---- */
 
 /* ---- the scroll ---- */
 
@@ -976,10 +928,10 @@
   -webkit-line-clamp: 2;
   line-clamp: 2;
 }
-.handoff .chat-status {
+.handoff .polvo-status {
   font-weight: var(--polvo-weight-medium);
 }
-.handoff .chat-status__words {
+.handoff .polvo-status__words {
   display: -webkit-box;
   overflow: hidden;
   -webkit-box-orient: vertical;
@@ -1417,7 +1369,7 @@
   margin: 0;
   color: var(--polvo-text-muted);
 }
-.home__text > .chat-status {
+.home__text > .polvo-status {
   font-size: var(--polvo-text-sm);
 }
 .home__team {

@@ -3,7 +3,7 @@
 // flow's line runs from node to node. The same piece sits on the flow and in the phone list.
 import { HandPalmIcon } from "@phosphor-icons/react/dist/csr/HandPalm";
 import type { AutomationNode, NodeRunDto } from "@polvo/shared";
-import { Badge, Button, Card, Icon } from "@polvo/ui";
+import { Badge, Button, Card, Icon, StatusPill, type StatusTone } from "@polvo/ui";
 import type { ReactNode } from "react";
 
 import { StepGlyph, glyphStateOf } from "../parts";
@@ -28,6 +28,16 @@ export function runWords(r: NodeRunDto): string {
 /** The step waits for the owner's yes or no. */
 const asksYou = (r: NodeRunDto | undefined) =>
   r?.status === "waiting" && r.waitingFor === "approval";
+
+/** How a step's run reads, in the kit's status look. A no, or a stop, is the owner's choice: nothing broke. */
+export function runTone(r: NodeRunDto): StatusTone {
+  if (asksYou(r)) return "needs";
+  if (r.status === "failed")
+    return r.reason === "denied" || r.reason === "stopped" ? "quiet" : "failed";
+  if (r.status === "succeeded") return "done";
+  if (r.status === "running" || r.status === "waiting") return "working";
+  return "quiet";
+}
 
 /** The step's node. During a run an agent wears its state; any other step fills its ring. */
 export function StepIcon({ node }: { node: AutomationNode }) {
@@ -89,34 +99,18 @@ export function StepCard({ node, actions }: { node: AutomationNode; actions?: Re
               </Badge>
             ) : null}
             {errors === 0 && warnings > 0 ? (
-              <Badge variant="warning">{warnings === 1 ? "1 tip" : `${warnings} tips`}</Badge>
+              // A tip is not the owner's turn: neutral, never lime.
+              <Badge>{warnings === 1 ? "1 tip" : `${warnings} tips`}</Badge>
             ) : null}
-            {r ? (
-              <Badge
-                variant={
-                  asksYou(r)
-                    ? "warning"
-                    : r.status === "failed"
-                      ? // a no, or a stop, is the owner's choice: nothing broke
-                        r.reason === "denied" || r.reason === "stopped"
-                        ? "neutral"
-                        : "danger"
-                      : r.status === "succeeded"
-                        ? "success"
-                        : r.status === "running" || r.status === "waiting"
-                          ? "accent"
-                          : "neutral"
-                }
-              >
-                {runWords(r)}
-              </Badge>
-            ) : null}
+            {r ? <StatusPill tone={runTone(r)}>{runWords(r)}</StatusPill> : null}
           </span>
         </span>
       </button>
       {asksYou(r) ? (
         /* The yes and the no, in the one consent card of the screen. No character inside it. */
         <Card variant="consent" className="aed-step__decide">
+          {/* The question with its answers, printed literally (Markdown could hide a link). */}
+          <p className="aed-step__question">{r?.summary || "Shall it go on?"}</p>
           <Button size="sm" variant="primary" onClick={() => api.decide(node.id, "approve")}>
             Yes, go on
           </Button>

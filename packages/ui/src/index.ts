@@ -67,6 +67,12 @@ export { Textarea, type TextareaProps } from "./components/Textarea/index.js";
 export { Checkbox, type CheckboxProps, type CheckboxShape } from "./components/Checkbox/index.js";
 export { Badge, type BadgeProps, type BadgeVariant } from "./components/Badge/index.js";
 export {
+  StatusPill,
+  statusMark,
+  type StatusPillProps,
+  type StatusTone,
+} from "./components/StatusPill/index.js";
+export {
   Avatar,
   type AvatarProps,
   type AvatarSize,
@@ -111,6 +117,7 @@ export {
   ConfirmDialog,
   type DialogProps,
   type DialogSize,
+  type DialogTone,
   type ConfirmDialogProps,
   type ConfirmTone,
 } from "./components/Dialog/index.js";

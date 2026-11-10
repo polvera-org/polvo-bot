@@ -1,5 +1,4 @@
 import { ArrowCounterClockwiseIcon } from "@phosphor-icons/react/dist/csr/ArrowCounterClockwise";
-import { HandPalmIcon } from "@phosphor-icons/react/dist/csr/HandPalm";
 import { PlayIcon } from "@phosphor-icons/react/dist/csr/Play";
 import { StopIcon } from "@phosphor-icons/react/dist/csr/Stop";
 import type { AutomationNode, AutomationRunDto, NodeRunDto } from "@polvo/shared";
@@ -10,11 +9,11 @@ import {
   Card,
   ConfirmDialog,
   Icon,
-  Markdown,
   NavRow,
   RowGroup,
   Skeleton,
   SkeletonList,
+  StatusPill,
   useToast,
   type AgentAvatarState,
 } from "@polvo/ui";
@@ -73,13 +72,9 @@ function Approval({ runId, step, label }: { runId: string; step: NodeRunDto; lab
     );
   return (
     <Card variant="consent" role="region" className="auto-ask" aria-label="Waiting for your OK">
-      <p className="auto-ask__status">
-        <Icon icon={HandPalmIcon} size={14} />
-        {label} is waiting for you
-      </p>
-      <div className="auto-ask__question">
-        <Markdown compact>{step.summary || "Shall it go on?"}</Markdown>
-      </div>
+      <StatusPill tone="needs">{label} is waiting for you</StatusPill>
+      {/* Printed literally, as the chat's approval card does: Markdown could hide a link's address. */}
+      <p className="auto-ask__question">{step.summary || "Shall it go on?"}</p>
       <div className="auto-ask__buttons">
         <Button
           variant="primary"

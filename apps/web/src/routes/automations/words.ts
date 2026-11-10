@@ -1,6 +1,7 @@
 // The owner's words for automations, runs and what went wrong. Pure functions, no React: the list,
 // the detail and the run page all say the same thing because they all call these.
 import type { AutomationDto, AutomationNode, AutomationRunDto, NodeRunDto } from "@polvo/shared";
+import type { StatusTone } from "@polvo/ui";
 
 import { markdownToPlain } from "../../lib/plainText";
 import { humanSchedule } from "./editor/model/schedule";
@@ -145,6 +146,15 @@ export function nextWords(a: AutomationDto, now?: Date): string {
 // ---------- how a run went ----------
 
 export type Tone = "success" | "danger" | "warning" | "accent" | "neutral";
+
+/** The kit's StatusPill tone for a run tone: your turn, it broke, working, done, nothing to say. */
+export const STATUS_TONE: Record<Tone, StatusTone> = {
+  warning: "needs",
+  danger: "failed",
+  accent: "working",
+  success: "done",
+  neutral: "quiet",
+};
 
 export interface RunLook {
   /** One or two words: "Done", "Didn't work". */

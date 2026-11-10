@@ -1,5 +1,5 @@
 import { UserIcon } from "@phosphor-icons/react/dist/csr/User";
-import { AgentAvatar, Icon, usePolvoMotion } from "@polvo/ui";
+import { AgentAvatar, Icon, StatusPill, usePolvoMotion, type StatusTone } from "@polvo/ui";
 import {
   useLayoutEffect,
   useMemo,
@@ -9,8 +9,23 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 
-import { memberNow, summary, type LiveOf, type Member, type Team } from "./model";
+import {
+  memberNow,
+  summary,
+  type LiveOf,
+  type Member,
+  type MemberNow,
+  type Team,
+} from "./model";
 import type { Joined } from "./useTeamEdit";
+
+/** The word under a name, in the kit's status look: lime for your turn, flame for a failure. */
+const TAG_TONE: Record<MemberNow["tone"], StatusTone> = {
+  working: "working",
+  "needs-you": "needs",
+  failed: "failed",
+  quiet: "quiet",
+};
 
 /** jsdom has no layout; tests and the first paint use this width. */
 const FALLBACK_WIDTH = 720;
@@ -334,9 +349,10 @@ export function TeamPicture({
             <AgentAvatar seed={m.seed} size={size} state={now.state} mood={happy} />
             <span className="team-member__name">{m.name}</span>
             {now.word ? (
-              <span className="team-member__tag" data-tone={now.tone}>
+              // The avatar already wears the state's glyph: words alone under the name.
+              <StatusPill tone={TAG_TONE[now.tone]} icon={null} className="team-member__tag">
                 {now.word}
-              </span>
+              </StatusPill>
             ) : null}
           </button>
         );

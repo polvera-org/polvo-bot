@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 
 import { useUndoMarketInstall } from "../../api";
+import { LeadAvatar } from "../../components/LeadAvatar";
 import { useSayHello, type Moment } from "./useAdd";
 
 /** How long "Undo" stays. Long enough to read the line, short enough to mean it. */
@@ -64,8 +65,8 @@ export function AddedMoment({
                 <AgentAvatar key={a.seed} seed={a.seed} name={a.name} size={FACE_PX} mood="happy" />
               ))
           ) : (
-            // A skill or a routine has no face of its own: Polvo reports it done.
-            <AgentAvatar seed="" look="polvo" size={FACE_PX} state="done" />
+            // A skill or a routine has no face of its own: your main agent reports it done.
+            <LeadAvatar size={FACE_PX} state="done" />
           )}
         </div>
       ) : null}

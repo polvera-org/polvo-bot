@@ -1,7 +1,7 @@
 import { StorefrontIcon } from "@phosphor-icons/react/dist/csr/Storefront";
 import { UsersThreeIcon } from "@phosphor-icons/react/dist/csr/UsersThree";
 import type { ThreadState } from "@polvo/shared";
-import { AgentAvatar, Button, Icon, RowGroup } from "@polvo/ui";
+import { AgentAvatar, Button, Icon, RowGroup, StatusPill } from "@polvo/ui";
 import { Link, useNavigate } from "react-router";
 
 import { useAgents, useThreads, type Agent } from "../../api";
@@ -10,7 +10,7 @@ import { LinkRow } from "../../components/LinkRow";
 import { PageScaffold } from "../../components/PageScaffold";
 import { QueryView } from "../../components/QueryView";
 import { agentSeed } from "../../lib/agents";
-import { presenceOf } from "./profileText";
+import { PRESENCE_TONE, presenceOf } from "./profileText";
 import "./agents.css";
 
 /** Route `/agents`: everyone who works for the owner in this space, as people. */
@@ -117,7 +117,9 @@ function Tile({
       />
       <span className="agent-tile__name">{agent.name}</span>
       {word ? (
-        <span className={`agent-tile__state agent-tile__state--${presence.avatar}`}>{word}</span>
+        <StatusPill tone={PRESENCE_TONE[presence.avatar]} icon={null} className="agent-tile__state">
+          {word}
+        </StatusPill>
       ) : null}
       <span className="agent-tile__job">{agent.job || "No job written yet"}</span>
     </Link>
