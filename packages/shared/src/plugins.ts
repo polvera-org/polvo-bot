@@ -92,6 +92,29 @@ export const settingsSchema = z.object({
 });
 export type SettingsSchema = z.infer<typeof settingsSchema>;
 
+/**
+ * What the owner does outside polvo before the settings work, as data (Slack: create the app from
+ * a manifest, copy two tokens). The settings screen shows it above the fields.
+ */
+export const pluginSetupGuideSchema = z.object({
+  title: z.string(),
+  intro: z.string(),
+  steps: z.array(
+    z.object({
+      title: z.string(),
+      body: z.string(),
+      /** Text to copy, shown in a code box (the app manifest). */
+      copy: z.string().optional(),
+    }),
+  ),
+  /** The permissions it asks for, each with why. */
+  scopes: z.array(z.object({ scope: z.string(), why: z.string() })).default([]),
+  events: z.array(z.object({ event: z.string(), why: z.string() })).default([]),
+  /** The app manifest, as the external service takes it. */
+  manifest: z.record(z.string(), z.unknown()).nullable().default(null),
+});
+export type PluginSetupGuide = z.input<typeof pluginSetupGuideSchema>;
+
 export const pluginManifestSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -118,6 +141,8 @@ export const pluginManifestSchema = z.object({
     bundles: z.array(z.string()).default([]),
   }),
   settings: settingsSchema.default({ fields: [], actions: [] }),
+  /** Steps outside polvo before the settings work. Null when there are none. */
+  setupGuide: pluginSetupGuideSchema.nullable().optional(),
   /** @deprecated Keys now live in `settings` (secret fields). Always empty. */
   needsCredentials: z.array(z.string()).default([]),
 });
@@ -170,6 +195,10 @@ export const pluginStatusSchema = z.object({
 export type PluginStatus = z.infer<typeof pluginStatusSchema>;
 
 /** `GET /plugins`: manifest joined with this space's state and last health result. */
+export const pluginDtoSchema = pluginManifestSchema.extend({
+  state: pluginStateSchema.extend({ secretsSet: z.array(z.string()) }),
+  status: pluginStatusSchema,
+});
 export type PluginDto = PluginManifest & { state: PluginStateDto; status: PluginStatus };
 
 export const pluginPatchInput = z.object({
@@ -204,3 +233,4 @@ export type PluginActionResult = z.infer<typeof pluginActionResultSchema>;
 
 /** `GET /harnesses`: what a session can run on in this space (enabled harness plugins). */
 export type HarnessDto = HarnessContribution & { pluginId: string };
+export const harnessDtoSchema = harnessContribution.extend({ pluginId: z.string() });
