@@ -101,7 +101,7 @@ steps:
     title: "Nicolas reviews the app locally (human)"
     depends_on: [live-check]
     artifacts: []
-    status: doing
+    status: done
 
   - id: docs
     phase: document
