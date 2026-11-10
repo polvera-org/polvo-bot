@@ -192,7 +192,7 @@ export function ApprovalCard({ approval }: { approval: ApprovalView | ApprovalPa
         icon={status === "approved" ? <Check /> : <X />}
         title={words.title}
       >
-        <Markdown compact>{approval.summary}</Markdown>
+        <p className="chat-card__literal">{approval.summary}</p>
         <p className="chat-card__note">{words.note}</p>
       </ChatCard>
     );
@@ -236,7 +236,9 @@ export function ApprovalCard({ approval }: { approval: ApprovalView | ApprovalPa
         )
       }
     >
-      <Markdown compact>{approval.summary}</Markdown>
+      {/* The safety gate: what the agent asks to do, exactly as written. Markdown could hide or
+          restyle part of it (a link's address, text that looks like a heading or a note). */}
+      <p className="chat-card__literal">{approval.summary}</p>
       <Details details={approval.details} />
       <p className="chat-card__note">
         {env.readOnly
