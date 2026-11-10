@@ -47,11 +47,11 @@ export const CORE_SOURCE: CoreSource[] = [
   {
     key: "core/lead",
     kind: "agent",
-    version: "2",
-    name: "Otto",
+    version: "3",
+    name: "Polvo",
     summary: "Your main agent. Talk to it, and it gets the team on the job.",
     pitch:
-      "The one you talk to. Tell Otto what you want; it answers simple things itself, hands the rest to the right teammate, and reports back in plain words.",
+      "The one you talk to. Tell Polvo what you want; it answers simple things itself, hands the rest to the right teammate, and reports back in plain words.",
     tags: ["coordination", "main"],
     needsPlugins: [],
     description:

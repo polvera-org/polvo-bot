@@ -202,7 +202,7 @@ describe.skipIf(!reachable)("setup with a main agent and its team", () => {
 
   it("offers the main agent's template, opening with Hi and no blanks", async () => {
     const s = setupStatusSchema.parse((await w.call("GET", "/api/setup")).json());
-    expect(s.lead).toMatchObject({ id: "core/lead", name: "Otto" });
+    expect(s.lead).toMatchObject({ id: "core/lead", name: "Polvo" });
     expect(s.lead!.firstMessage).toMatch(/^Hi\. Tell me in a few lines what you and your team can do/);
     expect(s.starters.map((x) => x.id)).not.toContain("core/lead");
   });
@@ -252,7 +252,7 @@ describe.skipIf(!reachable)("setup with a main agent and its team", () => {
     expect(lead.instructions).toContain("Keep a warm, encouraging tone.");
     expect(lead.instructions).toMatch(/`delegate`/);
     // Renamed: the template's own name is nowhere in what the agent is told.
-    expect(lead.instructions).not.toContain("Otto");
+    expect(lead.instructions).not.toContain("Polvo");
 
     const edges = (await w.call("GET", "/api/team/edges", { cookie, space })).json<{
       items: { fromAgentId: string; toAgentId: string }[];
@@ -319,7 +319,7 @@ describe.skipIf(!reachable)("setup when a step fails", () => {
     expect(agents.map((a) => a.name).sort()).toEqual(["Max", "Quill", "Scout"]);
     const max = agents.find((a) => a.name === "Max")!;
     expect(result.agentId).toBe(max.id);
-    expect(max.instructions).not.toContain("Otto");
+    expect(max.instructions).not.toContain("Polvo");
 
     // Max > Scout would close the loop Scout > Max: left out, as the team page would.
     const edges = (await w.call("GET", "/api/team/edges", { cookie, space })).json<{

@@ -302,7 +302,7 @@ function WelcomeFlow({ status }: { status: SetupStatus }) {
 
   switch (step) {
     case "hello":
-      title = ["Hi, I'm polvera.", "Let's get you set up."];
+      title = ["Hi, I'm Polvo!", "Let's get you set up."];
       lead_ = <p>Your own team of AI agents, running on this computer.</p>;
       primary = "Let's start";
       break;

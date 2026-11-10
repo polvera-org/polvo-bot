@@ -21,7 +21,7 @@ Agents (9). All are offered in chat. Names are friendly on purpose; they are tea
 
 | Key | Name | Job | Skills |
 | --- | --- | --- | --- |
-| `core/lead` | Otto | The main agent: the one you talk to; answers simple things, hands the rest to the team with `delegate`, reports back | break-down-a-request, keep-memory-tidy |
+| `core/lead` | Polvo | The main agent: the one you talk to; answers simple things, hands the rest to the team with `delegate`, reports back | break-down-a-request, keep-memory-tidy |
 | `core/juno` | Juno | Breaks a goal into small steps and says what to do first | break-down-a-request, keep-memory-tidy |
 | `core/noor` | Noor | Pins down what you mean, so everyone knows when it is done | define-done, keep-memory-tidy |
 | `core/bram` | Bram | Writes and fixes code in your workspace | make-a-code-change, keep-memory-tidy |

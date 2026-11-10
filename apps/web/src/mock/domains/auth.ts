@@ -160,7 +160,7 @@ function starters(): StarterAgent[] {
   });
 }
 
-/** The main agent's template (`starters.json` `lead`): Otto, with its first message. */
+/** The main agent's template (`starters.json` `lead`): Polvo, with its first message. */
 function lead(): StarterAgent | null {
   const e = marketCatalog.find((x) => x.id === marketLead.entryId);
   return e && e.template.kind === "agent"

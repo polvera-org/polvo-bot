@@ -44,7 +44,7 @@ animations." So:
 
 ## The steps (one question each)
 
-1. **Hello**: "Hi, I'm polvera. / Let's get you set up." and "Your own team of AI agents, running on
+1. **Hello**: "Hi, I'm Polvo! / Let's get you set up." and "Your own team of AI agents, running on
    this computer." The bar says _About a minute_ over an empty progress track. _Let's start_, wide.
 2. **You** ("First, who are you?" / "Your account stays on this computer."): name, email ("You'll
    sign in with it."), password (with _Show password_; "8 characters or more.", counting down while
@@ -52,7 +52,7 @@ animations." So:
 3. **Main agent** ("Meet your main agent." / "The one you'll talk to. Change it any time."), only
    when `GET /setup` carries `lead`: a live preview on top (its octopus, its name, one line in its
    voice, arriving like a new message), then
-   - _Name_, prefilled with the template's (`Otto`), and _Another name_ cycling through friendly
+   - _Name_, prefilled with the template's (`Polvo`), and _Another name_ cycling through friendly
      names (Mara, Theo, Iris…). A ready-made agent's name is refused, because a hand-off finds
      teammates by name.
    - _Face_: six octopuses by avatar seed in a radio grid (three a row on a phone), and _More
