@@ -1,0 +1,163 @@
+# @polvo/plugin-cursor
+
+The Cursor harness: `cursor-agent -p --output-format stream-json` behind harness contract v2 (`@polvo/kernel`). Imports `@polvo/kernel` and node builtins only.
+
+```ts
+import { cursorPlugin } from "@polvo/plugin-cursor";
+await kernel.load([claudePlugin, cursorPlugin, ...]);
+```
+
+## Verified against cursor-agent 2025.09.12-4852336
+
+**No prompt has been run.** The CLI on the development Mac (macOS, 2026-11-10) is not signed in, and its updater fails. Per the direction file, real-CLI work stopped there: no login was attempted and no credential file was read. Every capability that only a run could prove is therefore **off**. The plugin is built from three sources, kept apart below.
+
+### 1. Run on this machine
+
+All in a temporary directory outside any repository.
+
+| Command                                                                                                              | Result                                                                                                                                                                                                                                                                                                                              |
+| -------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `cursor-agent --version`                                                                                             | `2025.09.12-4852336`                                                                                                                                                                                                                                                                                                                |
+| `cursor-agent update` (twice: inside the tool sandbox, then outside it, five-minute limit each)                      | Prints `Checking for updates...`, exits 0 (sandboxed) and 1 (unsandboxed). Version unchanged. Nothing else printed                                                                                                                                                                                                                  |
+| `cursor-agent status`                                                                                                | `Starting login process...` then `Not logged in`, exit 0. No browser opened. Same outside the sandbox                                                                                                                                                                                                                               |
+| `cursor-agent --help`, `mcp --help`, `mcp list/login --help`, `create-chat`, `ls`, `resume`, `agent`, `login --help` | Flags: `-p`, `--output-format text\|json\|stream-json` (default stream-json), `--resume [chatId]`, `--model`, `-f/--force`, `--api-key`. Commands: `create-chat`, `mcp login\|list\|list-tools\|disable`, `status`, `update`. **No** `--stream-partial-output`, `--approve-mcps`, `--list-models`, `--mode`, `--trust`, `--sandbox` |
+
+The recorded status text is `test/fixtures/probe-signed-out.txt`.
+
+### 2. Read from the installed bundle (code, not behaviour)
+
+`~/.local/share/cursor-agent/versions/2025.09.12-4852336/*.js` is plain JavaScript. Reading program code is not reading credentials; no file under `~/.cursor` or any auth file was opened. Each fact below is from the code and has not been seen in a run.
+
+- **Prompt on stdin.** In print mode a non-TTY stdin is read to the end and, when not empty, replaces the prompt arguments (`runChat`). Without a prompt: `No prompt provided for print mode`, exit 1.
+- **Stream writer** (`hU`, chat-\*.js): `system/init` (`session_id`, `model` display name, `apiKeySource` env\|flag\|login, `permissionMode: default`), `user` echoing the prompt, **one `assistant` line per text delta** (no `timestamp_ms`), `tool_call` `started`/`completed` with the tool call's protobuf JSON, and on success one `result` (`subtype: success`, `is_error: false`, `result` = all text joined, `duration_ms`, `duration_api_ms`, `session_id`, optional `request_id`). Thinking deltas are dropped. **No usage, no cost.** On an error: message on stderr, exit 1, no result line. SIGINT: `Operation cancelled`, exit 130; SIGTERM: exit 143.
+- **Tool results** are a oneof: `success`, `failure` (shell: non-zero exit), `timeout`, `spawnError`, `rejected` (refused by permissions).
+- **Session id.** A new chat gets a random UUID; `--resume <id>` loads `<config dir>/chats/<md5 of cwd>/<id>/store.db` and reports that id. The print-mode path supports it.
+- **Config dir.** `CURSOR_CONFIG_DIR`, else `$XDG_CONFIG_HOME/cursor`, else `~/.cursor`. It holds `cli-config.json`, the global `mcp.json` and the chats. `CURSOR_DATA_DIR` (default `~/.cursor`) holds per-project state (`projects/<slug>`, MCP approvals). The CLI creates or repairs `cli-config.json` on start. Schema: `version`, `editor.vimMode`, `permissions {allow, deny}`, optional `channel` (`static|prod|lab`; `static` skips the background update check), `model`, `hasChangedDefaultModel`.
+- **Sign-in** lives under HOME, not the config dir: `~/.<name>/auth.json` or the login keychain. `status` reads the stored tokens and prints `Logged in`, `Not logged in` or `Partially authenticated`; it prints no account details. **An API key is exchanged for tokens that are written to that same store**, replacing a browser login. A signed-out print run first tries the interactive browser login (an Ink screen waiting on a key press) and otherwise exits with `Authentication required to use Cursor Agent. Please run 'cursor-agent login' to authenticate.`
+- **Permissions in print mode.** Without `--force` every "needs approval" is answered no; nothing can prompt. Rules are merged from the config dir's `cli-config.json`, every `.cursor/cli.json` from the repository root down to the cwd, `<repo>/.claude/settings.json` and `~/.claude/settings.json` (`Bash(...)` counts as `Shell(...)`); deny wins. Reads are never blocked unless a `Read(...)` deny matches. A write inside the cwd is allowed unless it touches a dot path (other than `.cursor`, `.vscode`) or `cli.json`, `cli-config.json`, `mcp-approvals.json`; outside the cwd it needs approval (refused); an explicit `Write(...)` allow overrides all of that. Shell: every simple command of a line must match a `Shell(...)` allow; redirects or an unparseable line need approval (refused). `Shell(cmd)` matches the first word, `Shell(cmd:args)` globs the arguments, `*` is the only wildcard.
+- **MCP.** Servers come from `<cwd>/.cursor/mcp.json` and `<config dir>/mcp.json`. Every MCP call needs approval unless `--force`: no allow rule applies to MCP in this version. **So without `--force`, MCP tools cannot run at all.**
+- **Rules** load from `.cursor/rules` and `CLAUDE.md` in the cwd and every parent directory.
+- **Hosts:** `api2.cursor.sh` (agent) and `repo42.cursor.sh` (repository indexing).
+
+### 3. Cursor's public docs (newer CLIs, binary named `agent`)
+
+`--stream-partial-output` (delta lines with `timestamp_ms`; flushes with `model_call_id` before a tool call, and without either at the end, both repeating text), one `assistant` line per complete message otherwise, `--approve-mcps`, `--list-models`/`models`, `--mode plan|ask`, `--trust`, `--sandbox`, `Mcp(server:tool)` and `WebFetch(...)` permission rules, `approvalMode`, `sandbox.readBoundary`, `status --format json`. None of this exists in the local binary. The mapper accepts both stream shapes; the partial-output path is behind a feature switch.
+
+## Capabilities
+
+| Flag             | Value     | Why                                                                                                                                                                                                                    |
+| ---------------- | --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `resume`         | **false** | `--resume <id>` exists and the code supports it in print mode, but no run has shown it. `resume()` rejects; the engine starts a fresh chat with its own summary                                                        |
+| `tools`          | **false** | MCP calls need approval without `--force` in 2025.09.12, and `--force` is never used. A per-run `mcp.json` in `CURSOR_CONFIG_DIR` is possible, so no file of the user would be touched, but the calls would be refused |
+| `textDeltas`     | **false** | 2025.09.12 writes deltas, newer CLIs do not without `--stream-partial-output`, which this one lacks. Text is buffered and sent whole                                                                                   |
+| `cost`           | `none`    | The CLI reports none. The engine estimates at API list prices (`models.ts`), labelled "est."                                                                                                                           |
+| `usage`          | false     | No token counts                                                                                                                                                                                                        |
+| `contextUsage`   | false     | No token counts                                                                                                                                                                                                        |
+| `compaction`     | `engine`  | The CLI reports no compaction                                                                                                                                                                                          |
+| `images`         | false     | Docs say images named in the prompt are read; not shown with polvo                                                                                                                                                     |
+| `hardBudget`     | false     | No cost cap flag                                                                                                                                                                                                       |
+| `toolCallHoldMs` | 45 000    | Unknown; irrelevant while `tools` is false                                                                                                                                                                             |
+
+`createCursorHarness({ features: { resume, partialOutput } })` switches the first and third on. Both paths pass the kernel's conformance suite on fixtures; they stay off until a signed-in run proves them.
+
+## What the host passes
+
+`HostContext.env`, the same names as the Claude plugin:
+
+| Variable               | Use                                                                                       |
+| ---------------------- | ----------------------------------------------------------------------------------------- |
+| `POLVO_ISOLATION=none` | Development: runs are the current user, with their own `cursor-agent login` and real HOME |
+| `HOME`, `USER`         | That user. Read only with `POLVO_ISOLATION=none`                                          |
+| `POLVO_BUILD_PATH`     | Directories of node, npm/pnpm and git (PATH syntax), put first on every run's PATH        |
+| `PATH`                 | Where a bare binary name is looked up. Never given to runs                                |
+| `POLVO_CURSOR_BIN`     | Default binary, overridden by the `binaryPath` setting                                    |
+
+Settings: `binaryPath` (default `cursor-agent`), `apiKey` (secret, `api_key`), `defaultModel` (select; empty means `--model` is left out and the account's own pick applies), `estimateFactor` (number, default 1, for the engine's estimator), `extraAllowedCommands` (comma separated `Shell(...)` bodies such as `make` or `cargo:build*`). Action `testPrompt`: probes first, and only when healthy sends one prompt in an empty temporary folder with no shell and no writes allowed.
+
+Sign-in per run, in order: `CURSOR_API_KEY` already in `req.env`; the `apiKey` secret (HOME stays the space's harness HOME, because the CLI writes the exchanged tokens under HOME); with `POLVO_ISOLATION=none`, the developer's HOME, USER and LOGNAME; otherwise nothing, and the run fails with the sign-in message.
+
+## Command line
+
+```
+cursor-agent -p --output-format stream-json [--model <id>]
+  env: req.env (+ CURSOR_API_KEY | HOME USER LOGNAME) + CURSOR_CONFIG_DIR=<dir> CURSOR_DATA_DIR=<dir>
+  stdin: [<polvo-instructions>…] [<polvo-skills>…] <owner-message>…
+```
+
+Never `--force`/`--yolo`. The config dir is `<runDir>/cursor-config` and is removed with the run. With `resume` switched on it is `<space HOME>/.polvo/cursor/<sha256(workdir)[:16]>`, kept so the chat can be resumed (the host should remove it with the session). Nothing is written to `~/.cursor` or into the checkout; the CLI's own per-project state goes to the same directory through `CURSOR_DATA_DIR`. A probe gets a throwaway config dir too.
+
+Instructions go ahead of the first message of a chat (there is no flag for them, and rules files would have to be written into the checkout). Skills are written to `<runDir>/cursor-skills/<slug>/SKILL.md` plus their files, and every message carries a short index (name, description, path). The model reads a SKILL.md with its Read tool when one fits. This has not been tested with a model (SKL-5's sentinel test is open).
+
+## Permissions (`cli-config.json`)
+
+- **edit:** allow `Shell(ls|pwd|npm|npx|pnpm|node|polvo-site)`, `Shell(git:status*|git:diff*|git:log*)` and the extra commands. No `Write(...)` allow, on purpose: Cursor's default (inside the checkout, no dot paths) is narrower than any allow rule.
+- **always denied:** git commit, push, pull, fetch, clone, reset, checkout, switch, branch, worktree, config, remote, rebase, merge and `--output`; `curl`, `wget`, `ssh`, `scp`, `nc`, `security` (the macOS keychain tool), `cursor-agent`, `agent`; reading `.env*`, `*.pem`, `*.key`, `id_*`; writing under `.cursor/`, `.claude/`, `.git/`, `.env*`; reading or writing `~/.cursor`, `~/.cursor-agent`, `~/.config`, `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.docker`, `~/.kube`, `~/.claude`, `~/.claude.json`, `~/.netrc`, `~/.npmrc`, `~/Library/Keychains` (for the space HOME and the developer's HOME); writing the runDir and the config dir; reading and writing the system roots (`/etc`, `/var`, `/tmp`, `/private`, `/Users`, ...) that hold neither the checkout nor the skills; `WebFetch(*)` unless the run has network.
+- **read and summary:** no allow; `Shell(*)` and `Write(*)` denied.
+
+## Stream to events
+
+| CLI                                                                        | Event                                                                                                                                                                                                                     |
+| -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `system/init` `session_id`                                                 | `conversation` (on resume, the given id before the first byte; a different id is a non-fatal `error`)                                                                                                                     |
+| `assistant` lines                                                          | buffered; one `text` with `delta: false` at the next tool call or the result, `messageId` `<chat id>:<n>`                                                                                                                 |
+| `assistant` with `timestamp_ms`, no `model_call_id` (`partialOutput` only) | `text` with `delta: true`; the flushes close the message without repeating it                                                                                                                                             |
+| first `assistant` or tool start of a model call                            | `turn` (approximate: a model call is everything until a tool finishes)                                                                                                                                                    |
+| `tool_call` `started` / `completed`                                        | `tool` start / end; name from the `<kind>ToolCall` key (`Read`, `Write`, `Edit`, `Shell`, `Grep`, `Glob`, `List`, ...) or `function.name`; `ok` = `success` present and no failure case; `mcp__polvo__*` is `origin: app` |
+| `result`                                                                   | open tools end with `ok: false`, held text is closed, then `result`                                                                                                                                                       |
+| exit without a result                                                      | held text and open tools are closed; with the sign-in message on stderr, a non-fatal `error` with `NOT_SIGNED_IN`; then the kernel's fatal `error`                                                                        |
+
+## Limits, in plain words
+
+The app can show `CURSOR_LIMITS`: "Cursor can't ask before it acts: it edits files only inside the conversation's folder, runs only a short list of build commands, can't use polvo's tools, and starts each message as a fresh chat."
+
+- **No approvals.** Cursor has nothing like Claude's permission prompt tool. Anything outside the rules is refused, not asked.
+- **No app tools**, so a Cursor agent cannot publish pages, delegate or use research tools.
+- **No resume** until verified: every message is a new Cursor chat; the engine carries a summary.
+- **Cost is an estimate** at API list prices, not what the Cursor subscription bills.
+- **Reads are wide.** Cursor never blocks a read unless a deny rule matches, so in development a run can read the rest of `/Users` except the denied credential folders. There is no shell sandbox (2025.09.12 has none), so an allowed command such as `node` or `npm` can read and write whatever the user can.
+- **Your other config leaks in, in development.** Cursor also merges the permission rules of `~/.claude/settings.json` and of the checkout's `.claude/settings.json` and `.cursor/cli.json`. Allow rules there widen what a Cursor run may do; polvo's deny rules still win. Rules files (`.cursor/rules`, `CLAUDE.md`) in the checkout and in every parent folder are loaded as instructions.
+- **An API key in development** must not share the developer's HOME: the CLI would overwrite the developer's own Cursor login with it. The plugin keeps the space's HOME for key runs. On macOS the store may be the login keychain, which does not follow HOME; unverified.
+- **Signed out**, the CLI tries an interactive browser login before failing. Health says so first; do not start runs when health is not ok.
+
+## Turning a capability on
+
+Once `cursor-agent login` has been run (or a key pasted) and, ideally, `cursor-agent update` works, run these in an empty temporary folder, record each stream (scrub ids and paths), and flip only what was seen:
+
+1. `printf 'Reply with ok.' | cursor-agent -p --output-format stream-json` with `CURSOR_CONFIG_DIR` set: the stream shape, deltas or whole messages, the chat id.
+2. `printf 'What did I just ask?' | cursor-agent -p --output-format stream-json --resume <id>` with the same config dir: `resume`.
+3. A prompt that writes a file and runs `npm --version`, then one that runs `curl`: allow and deny rules, and that dot files are refused.
+4. With a newer CLI only: `--stream-partial-output` (`partialOutput`); a per-run `<config dir>/mcp.json` plus whatever replaced `--force` for MCP (`Mcp(polvo:*)` allow rules, `--approve-mcps`), without `--force` (`tools`); `--list-models`.
+5. Through a logging CONNECT proxy: which hosts it reaches (`modelHosts`, architecture 7.4).
+
+## For `assemble`
+
+```ts
+import { cursorPlugin } from "@polvo/plugin-cursor";
+const kernel = createKernel({ ..., env: { POLVO_ISOLATION, HOME, USER, PATH, POLVO_BUILD_PATH, POLVO_CURSOR_BIN } });
+await kernel.load([claudePlugin, cursorPlugin, /* ... */]);
+```
+
+The harness registers as `cursor` in every space where the plugin is enabled (`defaultEnabled: true`). Add `@polvo/plugin-cursor: workspace:*` to `apps/api`'s dependencies. The router should treat its `capabilities` as the truth: no attachments, no app-tool agents, a fresh chat per message.
+
+## Corrections to architecture table 4.2
+
+| Row             | Was                                                       | Is                                                                                                     |
+| --------------- | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| start           | `--force`, prompt as last argument                        | No `--force`, ever. Prompt on stdin (read from the bundle)                                             |
+| conversation id | `create-chat` up front                                    | Not needed: `system/init` carries it. `create-chat` exists but is unused                               |
+| instructions    | `.cursor/rules/polvo-agent.mdc` in the workdir            | Ahead of the first message on stdin; nothing in the checkout                                           |
+| skills          | rule files in the workdir                                 | `<runDir>/cursor-skills` plus an index in each message                                                 |
+| MCP             | `<home>/.cursor/mcp.json`                                 | `CURSOR_CONFIG_DIR/mcp.json` would be per-run, but calls are refused without `--force`: `tools: false` |
+| permission      | `--force`; deny rules in `<home>/.cursor/cli-config.json` | Allow and deny rules in `CURSOR_CONFIG_DIR/cli-config.json`; print mode refuses the rest               |
+| text            | `textDeltas` if partial output                            | Off; 2025.09.12 has no `--stream-partial-output`                                                       |
+| model hosts     | `api2.cursor.sh` + ?                                      | `api2.cursor.sh`, `repo42.cursor.sh` (from the bundle; no proxy run)                                   |
+| models          | -                                                         | `gpt-5`, `sonnet-4`, `sonnet-4-thinking` (the help's examples; no list command)                        |
+
+## Tests
+
+`pnpm --filter @polvo/plugin-cursor test`. No test runs the real CLI or touches the network. The kernel's fake CLI replays `test/fixtures/`:
+
+- `probe-signed-out.txt`: recorded on this machine (`--version` and `status`).
+- `reply.jsonl` (one line per delta, as the 2025.09.12 writer emits), `tool.jsonl` (Cursor's documented example, ids replaced), `resume.jsonl`, `shell.jsonl` (failure and refusal), `partial.jsonl` (the documented partial-output shape), `probe-signed-in.txt`, `signed-out-stderr.txt`: **written** from the bundle's writer and the docs, not recorded. Replace them with recorded output when a signed-in run is possible.
+
+The harness conformance suite runs twice: as shipped, and with `resume` and `partialOutput` on. It skips `error`: this CLI never writes a failed result (a failure is a non-zero exit with no result line, which `crash` covers).
