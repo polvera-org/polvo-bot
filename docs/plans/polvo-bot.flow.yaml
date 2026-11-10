@@ -423,14 +423,14 @@ steps:
     agent: nebula
     title: "QA and security review against the acceptance criteria (fable)"
     depends_on: [ux-polish, deploy-homelab, engine-gaps]
-    status: todo
+    status: done
 
   - id: live-check
     phase: verify
     agent: nova
     title: "Run the stack on this Mac for real: register, create an agent and a skill, chat with a Claude run, build and publish a page, run an automation; fix what breaks (fable)"
     depends_on: [ux-polish, deploy-homelab, engine-gaps]
-    status: todo
+    status: done
     notes: "No browser automation: API-level and CLI checks. Nothing is deployed or pushed."
 
   - id: acceptance
