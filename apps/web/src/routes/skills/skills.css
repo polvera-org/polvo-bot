@@ -1,0 +1,281 @@
+/* Skills list and skill page. Tokens only: no raw colour, radius or shadow. */
+
+.skill-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--polvo-space-2);
+}
+
+/* ---- the list ---- */
+
+.skill-list {
+  display: grid;
+  gap: var(--polvo-space-5);
+}
+.skill-row {
+  display: flex;
+  align-items: center;
+  gap: var(--polvo-space-3);
+  min-height: 56px;
+  padding: var(--polvo-space-3) var(--polvo-space-4);
+  color: var(--polvo-text);
+  text-decoration: none;
+  font-family: var(--polvo-font-sans);
+}
+.skill-row:hover {
+  background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
+}
+.skill-row:active {
+  background-image: linear-gradient(var(--polvo-active-overlay), var(--polvo-active-overlay));
+}
+.skill-row:focus-visible {
+  outline: 2px solid var(--polvo-focus-ring);
+  outline-offset: -2px;
+}
+.skill-row__text {
+  display: grid;
+  flex: 1 1 auto;
+  gap: 2px;
+  min-width: 0;
+}
+.skill-row__name {
+  font-weight: var(--polvo-weight-medium);
+  overflow-wrap: anywhere;
+}
+.skill-row__line {
+  font-size: var(--polvo-text-sm);
+  line-height: var(--polvo-leading-normal);
+  color: var(--polvo-text-muted);
+}
+.skill-row__meta {
+  font-size: var(--polvo-text-xs);
+  color: var(--polvo-text-subtle);
+}
+.skill-row__meta:empty {
+  display: none;
+}
+.skill-row__who {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+}
+.skill-row__who > * + * {
+  margin-inline-start: calc(var(--polvo-space-1) * -1);
+}
+.skill-row__more {
+  margin-inline-start: var(--polvo-space-1);
+  font-size: var(--polvo-text-xs);
+  color: var(--polvo-text-muted);
+}
+@media (max-width: 480px) {
+  .skill-row {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: var(--polvo-space-2);
+  }
+}
+
+/* ---- the skill page ---- */
+
+.skill-page {
+  container-type: inline-size;
+  container-name: skill-page;
+  display: grid;
+  gap: var(--polvo-space-5);
+  padding-bottom: var(--polvo-space-6);
+}
+.skill-page__top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--polvo-space-3);
+}
+.skill-glance {
+  display: grid;
+  gap: var(--polvo-space-1);
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: var(--polvo-space-4) var(--polvo-space-5);
+  border-radius: var(--polvo-radius-xl);
+  background: var(--polvo-accent-subtle);
+}
+.skill-glance__label {
+  margin: 0;
+  font-size: var(--polvo-text-xs);
+  color: var(--polvo-text-muted);
+}
+.skill-glance__line {
+  margin: 0;
+  font-size: var(--polvo-text-lg);
+  line-height: var(--polvo-leading-normal);
+  color: var(--polvo-text);
+  overflow-wrap: anywhere;
+}
+
+.skill-page__layout {
+  display: grid;
+  gap: var(--polvo-space-5);
+  grid-template-columns: minmax(0, 1fr);
+}
+.skill-side {
+  display: grid;
+  gap: var(--polvo-space-5);
+  align-content: start;
+  min-width: 0;
+}
+.skill-side__title {
+  margin: 0;
+  font-size: var(--polvo-text-sm);
+  font-weight: var(--polvo-weight-semibold);
+  color: var(--polvo-text-muted);
+}
+.skill-side__muted {
+  margin: 0;
+  font-size: var(--polvo-text-sm);
+  color: var(--polvo-text-muted);
+}
+/* The page: a comfortable measure, set in the kit's reading type (Markdown). */
+.skill-doc {
+  min-width: 0;
+  max-width: 40rem;
+  overflow-wrap: anywhere;
+  font-size: var(--polvo-text-lg);
+  line-height: var(--polvo-leading-relaxed, 1.65);
+}
+.skill-doc__empty {
+  display: grid;
+  gap: var(--polvo-space-3);
+  justify-items: start;
+  padding: var(--polvo-space-5);
+  border-radius: var(--polvo-radius-xl);
+  background: var(--polvo-surface-2);
+  font-size: var(--polvo-text-md);
+  color: var(--polvo-text-muted);
+}
+.skill-doc__empty p {
+  margin: 0;
+}
+
+/* who has it */
+.skill-who,
+.skill-origin {
+  display: grid;
+  gap: var(--polvo-space-3);
+  justify-items: start;
+}
+.skill-who__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--polvo-space-2);
+  width: 100%;
+}
+.skill-who__list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--polvo-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.skill-who__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--polvo-space-2);
+  min-height: 44px;
+  padding: var(--polvo-space-1) var(--polvo-space-3) var(--polvo-space-1) var(--polvo-space-1);
+  border-radius: var(--polvo-radius-pill);
+  background: var(--polvo-surface-2);
+  color: var(--polvo-text);
+  font-size: var(--polvo-text-sm);
+  text-decoration: none;
+}
+.skill-who__chip:hover {
+  background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
+}
+.skill-who__chip:focus-visible {
+  outline: 2px solid var(--polvo-focus-ring);
+  outline-offset: 2px;
+}
+.skill-who__sheet {
+  display: flex;
+  flex-direction: column;
+}
+.skill-nudge {
+  display: grid;
+  gap: var(--polvo-space-2);
+  justify-items: start;
+  padding: var(--polvo-space-4);
+  border-radius: var(--polvo-radius-xl);
+  background: var(--polvo-surface-2);
+  width: 100%;
+  color: var(--polvo-text-muted);
+}
+.skill-nudge > svg {
+  width: 20px;
+  height: 20px;
+  color: var(--polvo-accent);
+}
+.skill-nudge__text {
+  margin: 0;
+  font-size: var(--polvo-text-sm);
+  color: var(--polvo-text);
+}
+.skill-origin__line {
+  margin: 0;
+  font-size: var(--polvo-text-md);
+}
+
+/* outline: only where there is room beside the page */
+.skill-outline {
+  display: none;
+}
+.skill-outline__list {
+  display: grid;
+  gap: 2px;
+  margin: var(--polvo-space-2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+.skill-outline__link {
+  display: block;
+  width: 100%;
+  min-height: 32px;
+  padding: var(--polvo-space-1) var(--polvo-space-2);
+  border: 0;
+  border-radius: var(--polvo-radius-md);
+  background: transparent;
+  color: var(--polvo-text-muted);
+  font: inherit;
+  font-size: var(--polvo-text-sm);
+  text-align: start;
+  cursor: pointer;
+}
+.skill-outline__link:hover {
+  background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
+  color: var(--polvo-text);
+}
+.skill-outline__link:focus-visible {
+  outline: 2px solid var(--polvo-focus-ring);
+  outline-offset: -2px;
+}
+
+/* Wide stage: the page on the left, the facts beside it. */
+@container skill-page (min-width: 46rem) {
+  .skill-page__layout {
+    grid-template-columns: minmax(0, 1fr) 16rem;
+    align-items: start;
+    gap: var(--polvo-space-6);
+  }
+  .skill-side {
+    order: 2;
+    position: sticky;
+    top: var(--polvo-space-4);
+  }
+  .skill-doc {
+    order: 1;
+  }
+  .skill-outline {
+    display: block;
+  }
+}
