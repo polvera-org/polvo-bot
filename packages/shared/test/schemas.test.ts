@@ -54,7 +54,8 @@ describe("sessions and runs", () => {
     );
     expect(isRunEvent({ runId: "r", seq: 1, type: "nope" })).toBe(false);
     expect(isTerminalRunState("succeeded")).toBe(true);
-    expect(isTerminalRunState("awaiting_approval")).toBe(false);
+    expect(isTerminalRunState("capped")).toBe(true);
+    expect(isTerminalRunState("running")).toBe(false);
   });
 });
 
@@ -95,8 +96,10 @@ describe("threads", () => {
       model: null,
       pickedBy: null,
       workspaceId: null,
+      workspaceName: null,
       branch: null,
     },
+    clearedAt: null,
     createdAt: now,
     updatedAt: now,
   };

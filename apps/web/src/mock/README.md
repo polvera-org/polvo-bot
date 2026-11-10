@@ -48,7 +48,7 @@ browser resumes such runs on load, as it does after any reload.
 | `router.ts`       | `RouteTable`: `METHOD /path/:param` patterns. Static segments beat params, so order does not matter |
 | `http.ts`         | `route()`, `MockContext`, `HttpError` helpers (`notFound`, `conflict`, `invalid`), zod `parse()` |
 | `store.ts`        | `MockDb`: named tables keyed by `id`, seeded from `fixtures/`, debounced save to localStorage    |
-| `player.ts`       | `RunPlayer`: plays scripted run events into the store, with approval pauses and resume after reload |
+| `player.ts`       | `RunPlayer`: plays scripted run events into the store, with approval pauses, expiry and resume after reload |
 | `scripts.ts`      | Builds a run's events from the prompt (see below)                                                |
 | `types.ts`        | Row types (DTO plus `spaceId`) and table names `T`                                               |
 | `fixtures/*.ts`   | Seed data, one file per domain. Stable ids come from `fid(kind, n)`                              |
@@ -56,21 +56,54 @@ browser resumes such runs on load, as it does after any reload.
 
 Persistence is localStorage key `polvo.mock.v1`, so edits survive a reload. "Reset demo data" in
 Settings → General starts over as a fresh install; `?demo=1` reseeds the samples. The default latency is 80 to 220 ms per request. Runs play
-at realistic pace: text arrives in 30 to 60 ms chunks and a tool call takes 0.4 to 1.2 s.
+at realistic pace: text arrives in 30 to 60 ms chunks and a tool call takes 0.4 to 1.2 s. Both are
+options (`latency`, `pace`); tests switch both off, and an unpaced run plays in a single tick,
+stopping only where its script waits for an approval.
 
 ## Scripted runs
 
-The prompt picks one of four scripts (`pickScript` in `scripts.ts`):
+Every message starts a scripted run. A word in the message picks the script (`SCRIPT_TRIGGERS` and
+`pickScript` in `scripts.ts`). The table is read top to bottom and the first match wins, so
+"fix the page" builds a page. Words match whole, in any case.
 
-| The prompt contains                                         | Script       | What you see                                                         |
-| ----------------------------------------------------------- | ------------ | -------------------------------------------------------------------- |
-| approve, install, deploy, push, run                         | `approval`   | Tool steps, then an approval card. Approve or Deny picks the branch. |
-| delegate, ask, research (agent has a team edge)             | `delegation` | Hand-off card linking to a child session that runs on its own         |
-| fix, change, edit, write, refactor, add, update (agent has a workspace) | `diff` | Tool steps and a diff card: Commit, Open PR or Discard        |
-| anything else                                               | `default`    | A plain streamed answer                                               |
+| Say a message with…                                    | Script       | What you get                                                                 |
+| ------------------------------------------------------ | ------------ | ---------------------------------------------------------------------------- |
+| expire, expires, timeout                               | `expire`     | An approval that nobody has to answer: it expires after 20 seconds            |
+| budget, expensive, limit                               | `budget`     | A warning, then the run stops at the per-task limit ("Paused at the spending limit") |
+| fail, crash, break                                     | `failure`    | A step fails twice, then the run fails with a plain reason and "Try again"    |
+| compact, tidy, summarise, summarize                    | `compact`    | The program tidies its own context mid-run: a "Context tidied up" line        |
+| page, site, website, landing                           | `page`       | Builds a page (it really appears under Pages) and posts a card: preview, publish |
+| long, essay, explain, detail                           | `long`       | A long streamed answer with headings, a list, a table, code and a link        |
+| steps, investigate, audit, thorough                    | `steps`      | Many steps (one of them fails and is retried), then a short answer            |
+| image, picture, sketch, chart, draw                    | `image`      | A picture in the conversation                                                 |
+| approve, install, deploy, push, run                    | `approval`   | Steps, then an approval card. Approve or Deny picks the branch                |
+| delegate, ask, research                                | `delegation` | Hands a task to a helper; the card opens the helper's work (needs an agent it may ask) |
+| fix, change, edit, write, refactor, add, update        | `diff`       | Changes to keep or discard, one private file among them (needs a workspace)   |
+| anything else                                          | `default`    | A plain streamed answer                                                       |
 
-Timings come from a generator seeded with the run id, so a given run always plays the same way.
-`buildLongScript` makes the 25-minute run that keeps one fixture agent "working" in the demo.
+Two more things a message can steer: the word **cursor** makes the router pick Cursor (where that
+plugin is on), and a first message longer than 160 characters makes it pick the larger model.
+
+Where each one is reachable by hand:
+
+- **Shop Assistant** (CACI) has a workspace that was added by URL and two helpers, so every script
+  runs there, and its changes can become a pull request.
+- **Zine Editor** and **Lesson Writer** (polvera) work in a local folder: changes can be kept or
+  discarded, there is no pull request to offer.
+- An agent without a workspace or without helpers answers `diff` or `delegation` words with a
+  plain reply.
+
+Events use the kernel's vocabulary (`packages/kernel/README.md`, "Run events"): a run starts
+`queued`, a new conversation's first run says `segment.started` and `router.picked`, every tool
+call is `tool.started` … `tool.finished`, and every run ends with `usage`, `report`, then the
+terminal `run.status`. A run that waits for an OK is still `running`; the approval is a row of its
+own (`/approvals`). Timings come from a generator seeded with the run id, so a given run always
+plays the same way. `buildLongScript` makes the 25-minute run that keeps one fixture agent
+"working" in the demo.
+
+**While a run is going, a new message is queued**, not refused: it comes back with
+`status: "queued"` and `run: null`, shows in the scroll, can be removed
+(`DELETE /threads/:id/messages/:messageId`), and starts its own run when the current one ends.
 
 ## Threads
 
@@ -85,11 +118,25 @@ and runs stay underneath as the engine's units.
 - **A thread row stores only what cannot be derived**: the current segment, where the visible
   history starts (`/clear`), when it was last read, and its dividers. The preview line, the unread
   count and the state (`idle`, `working`, `waiting_approval`, `error`) are computed on every read
-  from messages, runs and automation runs, so they are never stale.
+  from messages, runs, approvals and automation runs, so they are never stale.
+- **A thread is read in pages, newest first.** `GET /threads/:id/messages` answers the newest 40
+  items with the run in flight, the current session and the approvals still waiting;
+  `?before=<prevCursor>` answers the page before it (no run, no session), until `prevCursor` is
+  null. Each page carries the runs its messages started and all events of the finished ones.
 - **A segment is one engine session.** The first message of a segment creates the session lazily.
   `POST /threads/:id/reset` with `{ mode: "new" }` ends the segment and leaves a divider;
-  `{ mode: "clear" }` also hides everything before it. Both answer 409 while a run is active or
-  while the segment has uncommitted changes.
+  `{ mode: "clear" }` also hides everything before it and sets `clearedAt`. Both answer 409 while
+  a run is active or while the segment has changes nobody kept or discarded.
+- **`PATCH /threads/:id`** changes what the conversation thinks with and where it works. Another
+  model of the same program applies from the next message. Another program or workspace ends the
+  segment (divider `new` or `workspace-changed`). Before the first message it is only remembered.
+- **Dividers** are segment boundaries: `new`, `compact` (the engine summarised a full conversation
+  and carried on in a new one) and `workspace-changed`. When the program tidies its own context
+  the segment stays, and the run records `context.compacted` instead.
+- **Pictures**: `POST /threads/:id/attachments` takes `{ name, mediaType, dataUrl }` (JSON here,
+  multipart on the real API; only `uploadAttachment` in `src/api/threads.ts` knows) and answers an
+  attachment whose id goes in the message's `attachmentIds`. Large pictures are scaled down
+  before they are stored.
 - **Unread** = finished runs since the thread was last opened. `POST /threads/:id/read` clears it;
   the thread screen calls it on open and when a run ends in view.
 - A routine's thread takes no messages (409). Its items are `routine_run` cards.
@@ -98,14 +145,17 @@ What the fixtures show, in the space the demo opens on (polvera):
 
 | Thread                   | State                                                              |
 | ------------------------ | ------------------------------------------------------------------ |
-| Researcher               | **mid-run** ("Working…"), with a "summarised" divider above        |
-| Lesson Writer            | **waits for an approval**; two segments with a "New conversation" divider |
-| Zine Editor              | idle, unread                                                       |
+| Zine Editor              | idle, unread; **a long thread**: about 300 messages over six weeks, five conversations (ended by hand and by tidying up), a built page along the way. Scroll up to page through it |
+| Researcher               | **mid-run** ("Working…"), with a "Context tidied up" line in it     |
+| Lesson Writer            | **waits for an approval**; two conversations with a divider, and a task handed to Researcher |
 | Reviewer                 | delegate-only: has a thread, but the chat list hides it            |
 | Morning research digest  | **routine** with run cards, unread                                 |
 
-Other spaces add an unread thread (CACI), a segment with uncommitted changes that blocks `/new`
-(Muse, Builder) and never-used threads (Muse).
+Other spaces add a thread whose changes can become a pull request (CACI, Shop Assistant), a
+segment with unsaved changes that makes `/new` ask first (Muse, Builder) and never-used threads
+with suggested first messages (Muse).
+
+After a change to the fixtures, data saved earlier in the browser is stale: use "Reset demo data".
 
 ## Sign-in and first run
 
@@ -146,9 +196,11 @@ GET    /spaces                       POST /spaces              PATCH /spaces/:id
 GET    /harnesses
 
 GET    /threads                      → { items: Thread[] }, newest activity first
-GET    /threads/:id
-GET    /threads/:id/messages         → ThreadTranscript (items, runs, events, activeRun, session)
-POST   /threads/:id/messages         → { message, run }   (201; 409 on a routine's thread)
+GET    /threads/:id                  PATCH /threads/:id   { harness?, model?, workspaceId? }
+GET    /threads/:id/messages?before=&limit=   → ThreadTranscript: one page, newest first
+POST   /threads/:id/messages         → { message, run | null }   (201; queued while a run is going)
+DELETE /threads/:id/messages/:messageId      (a queued message only; 409 once sent)
+POST   /threads/:id/attachments      { name, mediaType, dataUrl } → Attachment (201)
 POST   /threads/:id/reset            { mode: "new" | "clear" }
 POST   /threads/:id/read
 
@@ -156,10 +208,14 @@ GET    /sessions                     POST /sessions
 GET    /sessions/:id                 PATCH /sessions/:id
 POST   /sessions/:id/messages        → { message, run }
 GET    /sessions/:id/diff
-POST   /sessions/:id/commit          POST /sessions/:id/discard   POST /sessions/:id/pr
+POST   /sessions/:id/commit          → { session, commit, skipped }   (private files are left out)
+POST   /sessions/:id/discard
+POST   /sessions/:id/pr              → a pending Approval (201); the pull request opens on approve
+GET    /approvals?status=            GET /approvals/:id
+POST   /approvals/:id/decision       { decision: "approve" | "deny" }   (409 once answered)
 GET    /runs/:id                     POST /runs/:id/cancel
 GET    /runs/:id/events?after=&space=   (SSE, one event name per RunEvent type)
-POST   /runs/:id/approvals/:approvalId  { decision: "approve" | "deny" }
+POST   /runs/:id/approvals/:approvalId  (older spelling of the decision route, kept as an alias)
 
 GET    /agents                       POST /agents
 GET    /agents/:id                   PATCH /agents/:id         DELETE /agents/:id
@@ -251,12 +307,23 @@ value and never returns one.
 
 `test/helpers.tsx` provides:
 
-- `startMockServer({ resume? })`: memory storage, no latency, instant runs;
+- `startMockServer({ resume? })`: memory storage, no latency, unpaced runs (one tick each);
 - `renderApp(path, { spaceId?, resume?, viewport? })`: the full app on a memory router;
 - `mountApp(path)`: remounts on the same mock data, which is how tests simulate a reload;
 - `stubViewport("phone" | "tablet" | "desktop")`: jsdom has no layout, so tests say how wide the
   window is. Without it the app behaves as on a desktop.
 
-`test/mock-threads.test.ts` covers the thread, sign-in, budget and about handlers.
-`test/shell.test.tsx` covers the frame: dock, chat list, Settings entries, back, phone or wider,
-the jump sheet. `test/chat-flow.test.tsx` walks a thread end to end.
+`test/mock-threads.test.ts` covers the thread handlers (paging, queueing, reset, settings) and the
+sign-in, budget and about handlers. `test/mock-player.test.ts` covers the run player (approvals,
+expiry, stopping). `test/shell.test.tsx` covers the frame: dock, chat list, Settings entries, back,
+phone or wider, the jump sheet.
+
+Chat: `test/chat-run.test.ts` proves that what streams equals what replays, for every script;
+`test/chat-history.test.ts` covers paging, the timeline and scroll anchoring;
+`test/chat-commands.test.ts` the slash commands, drafts and first messages;
+`test/chat-flow.test.tsx` walks threads end to end and `test/chat-cards.test.tsx` every card and
+the composer. `test/chat-helpers.ts` has what keeps them quick on a busy machine: keys typed with
+no pause, the message box found inside the composer instead of by role over the whole page, text
+pasted rather than typed where the typing is not the point. To hold a run still in a test, send a
+message with an approval word (it waits for the answer) or open a fixture thread with
+`resume: false`; do not count timer ticks.

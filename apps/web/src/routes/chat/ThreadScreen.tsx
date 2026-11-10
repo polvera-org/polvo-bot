@@ -2,37 +2,75 @@ import {
   AgentAvatar,
   Banner,
   Button,
-  ConfirmDialog,
   IconButton,
   Menu,
   MenuItem,
   MenuSeparator,
   SkeletonList,
+  SuggestionChip,
   useToast,
+  type AgentAvatarState,
 } from "@polvo/ui";
-import { Eraser, Ellipsis, Pencil, Play, SquarePen, UserRound, Zap } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  ArrowDown,
+  Brain,
+  Ellipsis,
+  Eraser,
+  Folder,
+  Pencil,
+  Play,
+  SquarePen,
+  UserRound,
+  Zap,
+} from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 
 import {
   ApiError,
   cancelRun,
+  commitSession,
+  discardSession,
+  resetThread,
+  uploadAttachment,
   useAgents,
+  useCommitSession,
+  useDiscardSession,
+  useEdges,
+  useHarnesses,
   useMarkThreadRead,
   useRefreshThread,
-  useResetThread,
+  useRemoveQueuedMessage,
+  useRequestPullRequest,
   useRunAutomation,
   useSendThreadMessage,
-  useThreadTranscript,
+  useSkills,
   type Agent,
+  type Approval,
   type Thread,
 } from "../../api";
 import { PageScaffold } from "../../components/PageScaffold";
-import { lookOf, UNKNOWN_AGENT } from "../../lib/agents";
+import { lookOf, UNKNOWN_AGENT, useAgentLook } from "../../lib/agents";
+import { ApprovalCard, DiscardDialog } from "./cards";
+import type { CommandContext, CommandId } from "./commands";
 import { Composer } from "./Composer";
-import { Scroll } from "./Scroll";
-import { buildThreadScroll } from "./transcript";
+import { Conversation } from "./Conversation";
+import { ChatEnvContext, type ChatEnv } from "./env";
+import { buildTimeline } from "./history";
+import { activityOf } from "./run";
+import {
+  ApprovalSheet,
+  ChangesSheet,
+  ModelSheet,
+  ResetDialog,
+  WorkspaceSheet,
+  type ResetMode,
+} from "./sheets";
+import { startersFor } from "./starters";
 import { useLiveRun } from "./useLiveRun";
+import { useThreadHistory } from "./useThreadHistory";
+import { useThreadScroll } from "./useThreadScroll";
+import { thinksWith } from "./words";
 
 import "./chat.css";
 
@@ -50,6 +88,13 @@ export function statusLine(thread: Thread, agent: Agent | undefined): string {
   }
 }
 
+const AVATAR_STATE: Record<Thread["state"], AgentAvatarState> = {
+  idle: "idle",
+  working: "working",
+  waiting_approval: "waiting",
+  error: "error",
+};
+
 /** Route `/chat/:threadId`. Keyed by id so all live state resets when switching threads. */
 export function ThreadScreen() {
   const { threadId = "" } = useParams();
@@ -57,27 +102,56 @@ export function ThreadScreen() {
 }
 
 /**
- * The thread frame: a header that is the agent (tap it for the profile), one scroll that never
- * ends, and a composer slot pinned under it. A routine's thread has the same frame with run cards
- * in the scroll and "Run now" where the composer would be.
+ * A thread: the header that is the agent, one scroll that never ends, and the message box. A
+ * routine's thread is the same frame with run cards in the scroll and "Run now" where the box
+ * would be.
  */
 function ThreadFrame({ threadId }: { threadId: string }) {
-  const transcript = useThreadTranscript(threadId);
+  const { tail, history, hasOlder, loadingOlder, olderFailed, loadOlder } =
+    useThreadHistory(threadId);
   const agents = useAgents().data ?? [];
+  const harnesses = useHarnesses().data;
+  const skills = useSkills().data;
+  const edges = useEdges().data;
+  const agentLook = useAgentLook();
+  const refresh = useRefreshThread(threadId);
   const send = useSendThreadMessage(threadId);
-  const reset = useResetThread(threadId);
+  const removeQueued = useRemoveQueuedMessage(threadId);
+  const commit = useCommitSession();
+  const discard = useDiscardSession();
+  const requestPr = useRequestPullRequest();
   const runNow = useRunAutomation();
   const { mutate: markRead, isPending: marking } = useMarkThreadRead();
-  const refresh = useRefreshThread(threadId);
   const navigate = useNavigate();
-  const toast = useToast();
-  const { live, running, lost, failure, follow } = useLiveRun(transcript.data?.activeRun, refresh);
-  const [confirmClear, setConfirmClear] = useState(false);
-  const scroller = useRef<HTMLDivElement>(null);
-  const stick = useRef(true);
+  const { toast } = useToast();
+  const { live, running, lost, follow } = useLiveRun(tail.data?.activeRun, refresh);
 
-  const thread = transcript.data?.thread;
-  const itemCount = transcript.data?.items.length ?? 0;
+  const [resetMode, setResetMode] = useState<ResetMode | null>(null);
+  const [resetBusy, setResetBusy] = useState<"keep" | "discard" | "plain" | null>(null);
+  const [changesOpen, setChangesOpen] = useState(false);
+  const [discarding, setDiscarding] = useState(false);
+  const [modelOpen, setModelOpen] = useState(false);
+  const [workspaceOpen, setWorkspaceOpen] = useState(false);
+  const [prApproval, setPrApproval] = useState<Approval | null>(null);
+  const [seed, setSeed] = useState<{ text: string; nonce: number } | null>(null);
+
+  const rows = useMemo(() => (history ? buildTimeline({ history, live }) : []), [history, live]);
+  const ids = useMemo(() => rows.map((r) => r.id), [rows]);
+  const scroll = useThreadScroll({
+    ids,
+    revision: rows,
+    onNearTop: hasOlder && !loadingOlder && !olderFailed ? loadOlder : null,
+  });
+
+  const data = tail.data;
+  const thread = data?.thread;
+  const session = data?.session ?? null;
+  const agent = agents.find((a) => a.id === thread?.agentId);
+  const look = useMemo(
+    () => (agent ? lookOf(agent) : { ...UNKNOWN_AGENT, name: thread?.title ?? "an agent" }),
+    [agent, thread?.title],
+  );
+  const workspaceName = thread?.segment.workspaceName ?? null;
 
   // Opening a thread (or watching a run end in it) reads it.
   const unread = thread?.unreadCount ?? 0;
@@ -86,27 +160,71 @@ function ThreadFrame({ threadId }: { threadId: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [unread, threadId]);
 
-  const scrollToEnd = useCallback(() => {
-    const el = scroller.current;
-    if (el && stick.current) el.scrollTop = el.scrollHeight;
-  }, []);
-  useEffect(scrollToEnd, [live, itemCount, scrollToEnd]);
+  const fail = useCallback(
+    (err: unknown, fallback: string) =>
+      toast({ title: err instanceof ApiError ? err.message : fallback, variant: "danger" }),
+    [toast],
+  );
 
-  if (transcript.isPending) {
+  const sendMessage = useCallback(
+    async (text: string, attachmentIds: string[] = []) => {
+      try {
+        const res = await send.mutateAsync({ text, attachmentIds });
+        scroll.stick();
+        if (res.run) follow(res.run);
+        void refresh().catch(() => undefined);
+      } catch (err) {
+        fail(err, "Couldn't send your message. Try again.");
+        throw err;
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [send.mutateAsync, follow, refresh, fail, scroll.stick],
+  );
+
+  const askPr = useCallback(() => {
+    if (!session) return;
+    requestPr.mutate(
+      { id: session.id, title: `Changes from ${look.name}` },
+      { onSuccess: setPrApproval, onError: (err) => fail(err, "Couldn't prepare that. Try again.") },
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session?.id, look.name, fail]);
+
+  const env = useMemo<ChatEnv>(
+    () => ({
+      threadId,
+      agent: look,
+      asker: null,
+      lookOf: agentLook,
+      session,
+      workspaceName,
+      readOnly: false,
+      thinksWith: (h, m) => thinksWith(harnesses, h, m),
+      openModel: () => setModelOpen(true),
+      openChanges: () => setChangesOpen(true),
+      say: (text) => void sendMessage(text).catch(() => undefined),
+      requestPr: askPr,
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [threadId, look, session, workspaceName, harnesses, sendMessage, askPr, agents],
+  );
+
+  if (tail.isPending) {
     return (
       <PageScaffold title="Chat" back="/" backOn="phone">
         <SkeletonList label="Loading chat" />
       </PageScaffold>
     );
   }
-  if (transcript.isError || !thread) {
+  if (tail.isError || !thread || !data || !history) {
     return (
       <PageScaffold title="Chat" back="/" backOn="phone">
         <Banner
           tone="danger"
           title="Couldn't open this chat."
           action={
-            <Button size="sm" onClick={() => void transcript.refetch()}>
+            <Button size="sm" onClick={() => void tail.refetch()}>
               Try again
             </Button>
           }
@@ -117,69 +235,130 @@ function ThreadFrame({ threadId }: { threadId: string }) {
     );
   }
 
-  const data = transcript.data;
   const routine = thread.kind === "routine";
-  const agent = agents.find((a) => a.id === thread.agentId);
-  const look = agent ? lookOf(agent) : { ...UNKNOWN_AGENT, name: thread.title };
-  const items = buildThreadScroll(data, live?.runId ?? null);
-  const empty = items.length === 0 && !live;
+  const empty = !rows.some((r) => r.kind === "message" || r.kind === "turn" || r.kind === "routine");
+  const hasChanges = session?.changes === "uncommitted";
+  const commands: CommandContext = {
+    running,
+    hasChanges,
+    hasKept: session?.changes === "committed",
+    canOpenPr: session?.canOpenPr ?? false,
+    hasConversation: thread.segment.sessionId !== null,
+    hasHistory: !empty,
+  };
 
-  async function doReset(mode: "new" | "clear") {
-    try {
-      await reset.mutateAsync(mode);
-      stick.current = true;
-      if (mode === "clear") toast.toast({ title: "History cleared", variant: "success" });
-    } catch (err) {
-      toast.toast({
-        title: err instanceof ApiError ? err.message : "Couldn't do that. Try again.",
-        variant: "danger",
-      });
-      throw err;
-    }
-  }
-
-  async function onSend(text: string) {
-    // Typed exactly, these two are commands, not messages.
-    const command = text.trim().toLowerCase();
-    if (command === "/new" || command === "/clear") {
-      await doReset(command === "/new" ? "new" : "clear");
-      return;
-    }
-    try {
-      const res = await send.mutateAsync(text);
-      stick.current = true;
-      follow(res.run);
-      void refresh().catch(() => undefined);
-    } catch (err) {
-      toast.toast({
-        title:
-          err instanceof ApiError && err.status === 409
-            ? `${look.name} is still working on your last message.`
-            : "Couldn't send your message. Try again.",
-        variant: "danger",
-      });
-      throw err;
-    }
-  }
-
-  async function onStop() {
+  const stop = () => {
     if (!live) return;
+    cancelRun(live.runId).catch(() =>
+      toast({ title: "Couldn't stop it. Try again.", variant: "danger" }),
+    );
+  };
+
+  const keep = (note = "") => {
+    if (!session) return;
+    commit.mutate(
+      { id: session.id, message: note || "Changes from chat" },
+      {
+        onSuccess: (res) => {
+          setChangesOpen(false);
+          toast({
+            title: "Changes kept",
+            description:
+              res.skipped.length > 0
+                ? `${res.skipped.length} private ${res.skipped.length === 1 ? "file" : "files"} left out.`
+                : undefined,
+            variant: "success",
+          });
+        },
+        onError: (err) => fail(err, "Couldn't keep the changes. Try again."),
+      },
+    );
+  };
+
+  /** `/new` and `/clear`. Waiting changes are settled first, as the owner chose. */
+  const reset = async (mode: ResetMode, changes: "keep" | "discard" | "plain") => {
+    setResetBusy(changes);
     try {
-      await cancelRun(live.runId);
-    } catch {
-      toast.toast({ title: "Couldn't stop it. Try again.", variant: "danger" });
+      if (session && changes === "keep") await commitSession(session.id, "Changes from chat");
+      if (session && changes === "discard") await discardSession(session.id);
+      await resetThread(threadId, mode);
+      await refresh().catch(() => undefined);
+      scroll.stick();
+      setResetMode(null);
+      if (mode === "clear") toast({ title: "Chat cleared", variant: "success" });
+    } catch (err) {
+      fail(err, "Couldn't do that. Try again.");
+    } finally {
+      setResetBusy(null);
     }
-  }
+  };
+
+  const command = (id: CommandId, note: string) => {
+    switch (id) {
+      case "new":
+        // Nothing is lost by a new conversation, so it only asks when changes are waiting.
+        if (hasChanges) setResetMode("new");
+        else void reset("new", "plain");
+        return;
+      case "clear":
+        setResetMode("clear");
+        return;
+      case "diff":
+        setChangesOpen(true);
+        return;
+      case "commit":
+        keep(note);
+        return;
+      case "discard":
+        setDiscarding(true);
+        return;
+      case "pr":
+        askPr();
+        return;
+      case "stop":
+        stop();
+        return;
+      case "model":
+        setModelOpen(true);
+        return;
+    }
+  };
+
+  /** The same commands from the "…" menu; one that can't run now says why instead of failing. */
+  const fromMenu = (id: CommandId, why: string | undefined) => {
+    if (why) toast({ title: why, variant: "info" });
+    else command(id, "");
+  };
+  const blocked = running ? "Wait until the agent is done, or stop it first." : undefined;
 
   const profile = routine
     ? `/automations/${thread.automationId ?? ""}`
     : `/agents/${thread.agentId ?? ""}`;
+  const doing = live ? activityOf(live, (id) => agentLook(id).name) : null;
+  const starters =
+    !routine && agent
+      ? startersFor({
+          name: agent.name,
+          job: agent.job,
+          skills: (skills ?? []).filter((s) => agent.skills.includes(s.id)).map((s) => s.name),
+          workspace: workspaceName,
+          canAsk: (edges ?? []).some((e) => e.fromAgentId === agent.id),
+        })
+      : [];
+  const waiting = data.approvals.filter((a) => a.runId === null);
 
   return (
     <PageScaffold
       className="thread-screen"
       title={thread.title}
-      subtitle={statusLine(thread, agent)}
+      subtitle={
+        <span className="thread-sub">
+          <span className="thread-sub__status">{doing?.label ?? statusLine(thread, agent)}</span>
+          {!routine && workspaceName ? (
+            <span className="thread-sub__where"> · in {workspaceName}</span>
+          ) : null}
+        </span>
+      }
       back="/"
       backOn="phone"
       media={
@@ -191,7 +370,8 @@ function ThreadFrame({ threadId }: { threadId: string }) {
           <AgentAvatar
             seed={look.seed}
             size={36}
-            state={thread.state === "working" ? "working" : "idle"}
+            state={AVATAR_STATE[thread.state]}
+            animated={thread.state === "working"}
           />
         )
       }
@@ -208,12 +388,29 @@ function ThreadFrame({ threadId }: { threadId: string }) {
           >
             <MenuItem
               icon={<SquarePen />}
-              onSelect={() => void doReset("new").catch(() => undefined)}
+              onSelect={() =>
+                fromMenu(
+                  "new",
+                  blocked ?? (commands.hasConversation ? undefined : "This conversation is already new."),
+                )
+              }
             >
               New conversation
             </MenuItem>
-            <MenuItem icon={<Eraser />} onSelect={() => setConfirmClear(true)}>
-              Clear history
+            <MenuItem
+              icon={<Eraser />}
+              onSelect={() =>
+                fromMenu("clear", blocked ?? (empty ? "Nothing to clear yet." : undefined))
+              }
+            >
+              Clear this chat…
+            </MenuItem>
+            <MenuSeparator />
+            <MenuItem icon={<Brain />} onSelect={() => setModelOpen(true)}>
+              Thinks with…
+            </MenuItem>
+            <MenuItem icon={<Folder />} onSelect={() => setWorkspaceOpen(true)}>
+              Works in…
             </MenuItem>
             <MenuSeparator />
             <MenuItem icon={<UserRound />} onSelect={() => void navigate(profile)}>
@@ -226,88 +423,175 @@ function ThreadFrame({ threadId }: { threadId: string }) {
         )
       }
       padded={false}
-      bodyRef={scroller}
-      onBodyScroll={(e) => {
-        const el = e.currentTarget;
-        stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-      }}
+      bodyRef={scroll.ref}
+      onBodyScroll={scroll.onScroll}
       footer={
-        routine ? (
-          <div className="thread-actions">
-            <p className="thread-actions__note">
-              A routine reports here after every run. It doesn't read messages.
-            </p>
+        <div className="thread-foot">
+          {scroll.away ? (
             <Button
-              variant="primary"
-              leadingIcon={<Play />}
-              loading={runNow.isPending}
-              onClick={() =>
-                runNow.mutate(thread.automationId ?? "", {
-                  onSuccess: () => void refresh().catch(() => undefined),
-                  onError: () =>
-                    toast.toast({ title: "Couldn't start it. Try again.", variant: "danger" }),
-                })
-              }
+              className="thread-jump"
+              size="sm"
+              leadingIcon={<ArrowDown />}
+              onClick={scroll.jumpToLatest}
             >
-              Run now
+              {scroll.unseen ? "New messages" : "Jump to latest"}
             </Button>
-            <Button variant="ghost" onClick={() => void navigate(`${profile}/edit`)}>
-              Edit
-            </Button>
-          </div>
-        ) : (
-          <Composer
-            autoFocus
-            placeholder={`Message ${look.name}`}
-            running={running}
-            onStop={() => void onStop()}
-            onSend={onSend}
-          />
-        )
+          ) : null}
+          {routine ? (
+            <div className="thread-actions">
+              <p className="thread-actions__note">
+                A routine reports here after every run. It doesn't read messages.
+              </p>
+              <Button
+                variant="primary"
+                leadingIcon={<Play />}
+                loading={runNow.isPending}
+                onClick={() =>
+                  runNow.mutate(thread.automationId ?? "", {
+                    onSuccess: () => {
+                      scroll.stick();
+                      void refresh().catch(() => undefined);
+                    },
+                    onError: () =>
+                      toast({ title: "Couldn't start it. Try again.", variant: "danger" }),
+                  })
+                }
+              >
+                Run now
+              </Button>
+              <Button variant="ghost" onClick={() => void navigate(profile)}>
+                Open the automation
+              </Button>
+            </div>
+          ) : (
+            <Composer
+              autoFocus
+              threadId={threadId}
+              agentName={look.name}
+              running={running}
+              commands={commands}
+              seed={seed}
+              onSend={sendMessage}
+              onCommand={command}
+              onStop={stop}
+              upload={(file) => uploadAttachment(threadId, file)}
+              onUploadError={(message) => toast({ title: message, variant: "danger" })}
+            />
+          )}
+        </div>
       }
     >
-      {empty ? (
-        <div className="thread-hello">
-          {routine ? (
-            <span className="routine-tile routine-tile--lg" aria-hidden>
-              <Zap />
-            </span>
-          ) : (
-            <AgentAvatar seed={look.seed} size="xl" animated />
-          )}
-          <p className="thread-hello__title">
-            {routine ? "No runs yet" : `Say hello to ${look.name}`}
-          </p>
-          <p className="thread-hello__text">
-            {routine
-              ? "When this routine runs, what it did shows up here."
-              : agent?.job || "Ask for something. The conversation stays here for next time."}
-          </p>
+      <ChatEnvContext.Provider value={env}>
+        <div className="thread-body">
+          {empty ? (
+            <div className="thread-hello">
+              {routine ? (
+                <span className="routine-tile routine-tile--lg" aria-hidden>
+                  <Zap />
+                </span>
+              ) : (
+                <AgentAvatar seed={look.seed} size="xl" animated />
+              )}
+              <p className="thread-hello__title">
+                {routine ? "No runs yet" : `Say hello to ${look.name}`}
+              </p>
+              <p className="thread-hello__text">
+                {routine
+                  ? "When this routine runs, what it did shows up here."
+                  : agent?.job || "Ask for something. The conversation stays here for next time."}
+              </p>
+              {starters.length > 0 ? (
+                <ul className="thread-hello__starters" role="list" aria-label="Ways to start">
+                  {starters.map((text) => (
+                    <li key={text}>
+                      <SuggestionChip onClick={() => setSeed({ text, nonce: Date.now() })}>
+                        {text}
+                      </SuggestionChip>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </div>
+          ) : null}
+          {rows.length > 0 ? (
+            <Conversation
+              rows={rows}
+              hasOlder={hasOlder}
+              loadingOlder={loadingOlder}
+              olderFailed={olderFailed}
+              onLoadOlder={loadOlder}
+              onRemoveQueued={(id) =>
+                removeQueued.mutate(id, {
+                  onError: (err) => fail(err, "Couldn't remove it. Try again."),
+                  onSettled: () => void refresh().catch(() => undefined),
+                })
+              }
+            />
+          ) : null}
+          {waiting.length > 0 ? (
+            <div className="chat chat--waiting" aria-label="Waiting for you">
+              {waiting.map((a) => (
+                <ApprovalCard key={a.id} approval={a} />
+              ))}
+            </div>
+          ) : null}
+          {lost ? (
+            <div className="chat">
+              <Banner
+                tone="warning"
+                title="Lost the connection."
+                action={
+                  <Button size="sm" onClick={() => void refresh().catch(() => undefined)}>
+                    Reload
+                  </Button>
+                }
+              >
+                What you see may be behind. The agent keeps working either way.
+              </Banner>
+            </div>
+          ) : null}
         </div>
-      ) : (
-        <Scroll
-          items={items}
-          live={live}
-          running={running}
-          failure={failure}
-          lost={lost}
-          agent={look}
-          session={data.session}
-        />
-      )}
-      <ConfirmDialog
-        open={confirmClear}
-        onClose={() => setConfirmClear(false)}
-        onConfirm={() =>
-          void doReset("clear")
-            .catch(() => undefined)
-            .finally(() => setConfirmClear(false))
-        }
-        title={`Clear your history with ${thread.title}?`}
-        description="The messages disappear from this chat and the agent starts fresh. What it made (files, pages, commits) stays."
-        confirmLabel="Clear history"
-        tone="danger"
-        loading={reset.isPending}
+      </ChatEnvContext.Provider>
+
+      <ResetDialog
+        mode={resetMode}
+        agentName={look.name}
+        hasChanges={hasChanges}
+        busy={resetBusy}
+        onClose={() => setResetMode(null)}
+        onReset={(changes) => resetMode && void reset(resetMode, changes)}
+      />
+      <ChangesSheet
+        open={changesOpen}
+        onClose={() => setChangesOpen(false)}
+        session={session}
+        workspaceName={workspaceName}
+        keeping={commit.isPending}
+        onKeep={() => keep()}
+        onDiscard={() => setDiscarding(true)}
+      />
+      <DiscardDialog
+        open={discarding}
+        onClose={() => setDiscarding(false)}
+        loading={discard.isPending}
+        onConfirm={() => {
+          if (!session) return;
+          discard.mutate(session.id, {
+            onSuccess: () => {
+              setChangesOpen(false);
+              toast({ title: "Changes discarded", variant: "success" });
+            },
+            onError: (err) => fail(err, "Couldn't discard. Try again."),
+            onSettled: () => setDiscarding(false),
+          });
+        }}
+      />
+      <ApprovalSheet approval={prApproval} onClose={() => setPrApproval(null)} />
+      <ModelSheet open={modelOpen} onClose={() => setModelOpen(false)} thread={thread} />
+      <WorkspaceSheet
+        open={workspaceOpen}
+        onClose={() => setWorkspaceOpen(false)}
+        thread={thread}
       />
     </PageScaffold>
   );

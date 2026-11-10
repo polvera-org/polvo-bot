@@ -1,7 +1,13 @@
 import {
+  attachmentCreateInput,
   isTerminalRunState,
+  MAX_ATTACHMENT_BYTES,
+  threadPageQuery,
   threadResetInput,
+  threadSettingsInput,
+  type AttachmentDto,
   type RunEvent,
+  type SegmentReason,
   type ThreadDto,
   type ThreadItem,
   type ThreadPreview,
@@ -9,7 +15,8 @@ import {
   type ThreadTranscript,
 } from "@polvo/shared";
 
-import { conflict, notFound, parse, route, type MockContext } from "../http";
+import { conflict, invalid, notFound, parse, route, type MockContext } from "../http";
+import { APPROVALS, type ApprovalRow } from "../player";
 import {
   strip,
   T,
@@ -21,8 +28,19 @@ import {
   type RunRow,
   type SessionRow,
   type ThreadRow,
+  type WorkspaceRow,
 } from "../types";
-import { activeRun, newSession, sendPrompt } from "./chat";
+import {
+  activeRun,
+  ATTACHMENTS,
+  ensureApprovals,
+  installQueue,
+  moveQueue,
+  newSession,
+  sendPrompt,
+  type AttachmentRow,
+} from "./chat";
+import { enabledPlugins } from "./plugins";
 import { inSpace } from "./util";
 
 /**
@@ -34,13 +52,30 @@ import { inSpace } from "./util";
  */
 
 /**
+ * What only the mock keeps on a thread, next to the shared row: when `/clear` hid the history,
+ * and what the owner chose for the segment that has not started yet.
+ */
+export type ThreadRowX = ThreadRow & {
+  clearedAt?: string | null;
+  next?: {
+    reason?: SegmentReason;
+    harness?: string;
+    model?: string;
+    /** `undefined`: the agent's default. */
+    workspaceId?: string | null;
+  } | null;
+};
+
+/**
  * Every agent has a thread, and so does every automation that is switched on. Rows are created
  * the first time the list is read after an agent or automation appears, and dropped with it, so
  * the agents and automations domains never need to know threads exist.
  */
-export function ensureThreads(ctx: MockContext): ThreadRow[] {
+export function ensureThreads(ctx: MockContext): ThreadRowX[] {
+  installQueue(ctx);
+  ensureApprovals(ctx);
   const spaceId = ctx.space();
-  const table = ctx.db.table<ThreadRow>(T.threads);
+  const table = ctx.db.table<ThreadRowX>(T.threads);
   const agents = new Map(inSpace<AgentRow>(ctx, T.agents).map((a) => [a.id, a]));
   const automations = new Map(inSpace<AutomationRow>(ctx, T.automations).map((a) => [a.id, a]));
   table.removeWhere(
@@ -79,7 +114,7 @@ export function ensureThreads(ctx: MockContext): ThreadRow[] {
   return rows;
 }
 
-function threadOf(ctx: MockContext): ThreadRow {
+function threadOf(ctx: MockContext): ThreadRowX {
   const row = ensureThreads(ctx).find((t) => t.id === ctx.params.id);
   if (!row) throw notFound("Thread");
   return row;
@@ -97,6 +132,7 @@ function visibleSessions(ctx: MockContext, row: ThreadRow): SessionRow[] {
 export function oneLine(text: string, max = 140): string {
   const plain = text
     .replace(/```[\s\S]*?```/g, " ")
+    .replace(/\|/g, " ")
     .replace(/[`*_#>]/g, "")
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
     .replace(/\s+/g, " ")
@@ -119,14 +155,6 @@ function lastText(events: RunEvent[]): string {
   return text;
 }
 
-const STATE: Record<SessionRow["status"], ThreadState> = {
-  idle: "idle",
-  archived: "idle",
-  running: "working",
-  awaiting_approval: "waiting_approval",
-  error: "error",
-};
-
 const runsOfRoutine = (ctx: MockContext, automationId: string) =>
   ctx.db
     .table<AutomationRunRow>(T.automationRuns)
@@ -140,7 +168,18 @@ export function runSummary(run: AutomationRunRow): string | null {
   return [...run.nodes].reverse().find((n) => n.summary)?.summary ?? null;
 }
 
-function routineDto(ctx: MockContext, row: ThreadRow, automation: AutomationRow): ThreadDto {
+const NO_SEGMENT: ThreadDto["segment"] = {
+  index: 0,
+  sessionId: null,
+  harness: null,
+  model: null,
+  pickedBy: null,
+  workspaceId: null,
+  workspaceName: null,
+  branch: null,
+};
+
+function routineDto(ctx: MockContext, row: ThreadRowX, automation: AutomationRow): ThreadDto {
   const runs = runsOfRoutine(ctx, automation.id);
   const last = runs[runs.length - 1];
   const at = (r: AutomationRunRow) => r.finishedAt ?? r.startedAt;
@@ -167,21 +206,28 @@ function routineDto(ctx: MockContext, row: ThreadRow, automation: AutomationRow)
     lastMessage,
     unreadCount: runs.filter((r) => r.finishedAt !== null && at(r) > row.readAt).length,
     state: busy ? "working" : last?.status === "failed" ? "error" : "idle",
-    segment: {
-      index: 0,
-      sessionId: null,
-      harness: null,
-      model: null,
-      pickedBy: null,
-      workspaceId: null,
-      branch: null,
-    },
+    segment: NO_SEGMENT,
+    clearedAt: null,
     createdAt: row.createdAt,
     updatedAt: lastMessage?.at ?? row.createdAt,
   };
 }
 
-function agentDto(ctx: MockContext, row: ThreadRow, agent: AgentRow): ThreadDto {
+const workspaceName = (ctx: MockContext, id: string | null) =>
+  id ? (ctx.db.table<WorkspaceRow>(T.workspaces).get(id)?.name ?? null) : null;
+
+/** Where the next segment will work, and what it will think with, before its first prompt. */
+function upcoming(row: ThreadRowX, agent: AgentRow) {
+  const next = row.next ?? {};
+  return {
+    harness: next.harness ?? agent.harness,
+    model: next.model ?? agent.model,
+    workspaceId: next.workspaceId === undefined ? agent.defaultWorkspaceId : next.workspaceId,
+    pickedBy: next.harness ? ("owner" as const) : agent.harness ? ("owner" as const) : null,
+  };
+}
+
+function agentDto(ctx: MockContext, row: ThreadRowX, agent: AgentRow): ThreadDto {
   const sessions = visibleSessions(ctx, row);
   const ids = new Set(sessions.map((s) => s.id));
   const current = row.currentSessionId
@@ -190,13 +236,17 @@ function agentDto(ctx: MockContext, row: ThreadRow, agent: AgentRow): ThreadDto 
   const runs = ctx.db.table<RunRow>(T.runs).where((r) => ids.has(r.sessionId));
   const lastPrompt = ctx.db
     .table<MessageRow>(T.messages)
-    .where((m) => ids.has(m.sessionId))
+    .where((m) => ids.has(m.sessionId) && m.status === "sent")
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
     .pop();
 
   let lastMessage: ThreadPreview | null = null;
   if (lastPrompt) {
-    lastMessage = { text: oneLine(lastPrompt.text), at: lastPrompt.createdAt, from: "owner" };
+    lastMessage = {
+      text: oneLine(lastPrompt.text) || "A picture",
+      at: lastPrompt.createdAt,
+      from: "owner",
+    };
     const run = runs.find((r) => r.id === lastPrompt.runId);
     if (run && isTerminalRunState(run.status)) {
       const events = ctx.db
@@ -207,9 +257,11 @@ function agentDto(ctx: MockContext, row: ThreadRow, agent: AgentRow): ThreadDto 
       const said =
         run.status === "failed"
           ? "Couldn't finish that."
-          : run.status === "canceled"
+          : run.status === "cancelled"
             ? "Stopped."
-            : oneLine(lastText(events));
+            : run.status === "capped"
+              ? "Paused at the spending limit."
+              : oneLine(lastText(events));
       if (said)
         lastMessage = { text: said, at: run.finishedAt ?? lastPrompt.createdAt, from: "agent" };
     }
@@ -218,20 +270,24 @@ function agentDto(ctx: MockContext, row: ThreadRow, agent: AgentRow): ThreadDto 
   const active = current
     ? runs.find((r) => r.sessionId === current.id && !isTerminalRunState(r.status))
     : undefined;
+  const waiting =
+    active !== undefined &&
+    ctx.db
+      .table<ApprovalRow>(APPROVALS)
+      .find((a) => a.runId === active.id && a.status === "pending") !== undefined;
   const state: ThreadState = active
-    ? active.status === "awaiting_approval"
+    ? waiting
       ? "waiting_approval"
       : "working"
-    : current
-      ? STATE[current.status] === "error"
-        ? "error"
-        : "idle"
+    : current?.status === "error"
+      ? "error"
       : "idle";
   const busyAt = state === "idle" ? null : (current?.updatedAt ?? null);
   const updatedAt = [lastMessage?.at, busyAt, row.createdAt]
     .filter((v): v is string => typeof v === "string")
     .sort()
     .pop();
+  const ahead = upcoming(row, agent);
 
   return {
     id: row.id,
@@ -243,7 +299,7 @@ function agentDto(ctx: MockContext, row: ThreadRow, agent: AgentRow): ThreadDto 
     unreadCount: runs.filter(
       (r) =>
         isTerminalRunState(r.status) &&
-        r.status !== "canceled" &&
+        r.status !== "cancelled" &&
         (r.finishedAt ?? "") > row.readAt,
     ).length,
     state,
@@ -255,23 +311,26 @@ function agentDto(ctx: MockContext, row: ThreadRow, agent: AgentRow): ThreadDto 
           model: current.model,
           pickedBy: current.pickedBy,
           workspaceId: current.workspaceId,
+          workspaceName: workspaceName(ctx, current.workspaceId),
           branch: current.branch,
         }
       : {
           index: row.segmentIndex,
           sessionId: null,
-          harness: agent.harness,
-          model: agent.model,
-          pickedBy: agent.harness ? "owner" : null,
-          workspaceId: agent.defaultWorkspaceId,
+          harness: ahead.harness,
+          model: ahead.model,
+          pickedBy: ahead.pickedBy,
+          workspaceId: ahead.workspaceId,
+          workspaceName: workspaceName(ctx, ahead.workspaceId),
           branch: null,
         },
+    clearedAt: row.clearedAt ?? null,
     createdAt: row.createdAt,
     updatedAt: updatedAt ?? row.createdAt,
   };
 }
 
-function toDto(ctx: MockContext, row: ThreadRow): ThreadDto | null {
+function toDto(ctx: MockContext, row: ThreadRowX): ThreadDto | null {
   if (row.kind === "routine") {
     const automation = ctx.db.table<AutomationRow>(T.automations).get(row.automationId ?? "");
     return automation ? routineDto(ctx, row, automation) : null;
@@ -280,16 +339,19 @@ function toDto(ctx: MockContext, row: ThreadRow): ThreadDto | null {
   return agent ? agentDto(ctx, row, agent) : null;
 }
 
-function dtoOf(ctx: MockContext, row: ThreadRow): ThreadDto {
+function dtoOf(ctx: MockContext, row: ThreadRowX): ThreadDto {
   const dto = toDto(ctx, row);
   if (!dto) throw notFound("Thread");
   return dto;
 }
 
-function transcript(ctx: MockContext, row: ThreadRow): ThreadTranscript {
-  const thread = dtoOf(ctx, row);
+/** A divider that shares its timestamp with a message opens the segment, so it sorts first. */
+const sortKey = (i: ThreadItem) => `${i.at}~${i.kind === "divider" ? 0 : 1}~${i.id}`;
+
+/** Every item of the thread the owner can see, oldest first. */
+function allItems(ctx: MockContext, row: ThreadRowX): ThreadItem[] {
   if (row.kind === "routine") {
-    const items: ThreadItem[] = runsOfRoutine(ctx, row.automationId ?? "").map((run) => ({
+    return runsOfRoutine(ctx, row.automationId ?? "").map((run) => ({
       kind: "routine_run",
       id: run.id,
       at: run.startedAt,
@@ -297,23 +359,8 @@ function transcript(ctx: MockContext, row: ThreadRow): ThreadTranscript {
       run: strip(run),
       summary: runSummary(run),
     }));
-    return { thread, items, runs: [], events: [], activeRun: null, session: null };
   }
-
-  const sessions = visibleSessions(ctx, row);
-  const segmentOf = new Map(sessions.map((s) => [s.id, s.segmentIndex]));
-  const runs = ctx.db
-    .table<RunRow>(T.runs)
-    .where((r) => segmentOf.has(r.sessionId))
-    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-  const active = runs.find((r) => !isTerminalRunState(r.status)) ?? null;
-  const finished = new Set(runs.filter((r) => r !== active).map((r) => r.id));
-  const events = ctx.db
-    .table<EventRow>(T.events)
-    .where((e) => finished.has(e.event.runId))
-    .map((e) => e.event)
-    .sort((a, b) => (a.runId === b.runId ? a.seq - b.seq : 0));
-
+  const segmentOf = new Map(visibleSessions(ctx, row).map((s) => [s.id, s.segmentIndex]));
   const items: ThreadItem[] = ctx.db
     .table<MessageRow>(T.messages)
     .where((m) => segmentOf.has(m.sessionId))
@@ -325,30 +372,159 @@ function transcript(ctx: MockContext, row: ThreadRow): ThreadTranscript {
       message: strip(m),
     }));
   for (const mark of row.marks) {
-    // A "new conversation" line above the first visible segment would divide nothing.
-    const shown =
-      mark.reason === "new"
-        ? mark.segmentIndex > row.visibleFrom
-        : mark.segmentIndex >= row.visibleFrom;
-    if (shown) items.push({ kind: "divider", ...mark });
+    // A divider above the first visible segment would divide nothing.
+    if (mark.segmentIndex > row.visibleFrom) items.push({ kind: "divider", ...mark });
   }
-  // A divider that shares its timestamp with a message opens the segment, so it goes first.
-  const rank = (i: ThreadItem) => (i.kind === "divider" ? 0 : 1);
-  items.sort((a, b) => a.at.localeCompare(b.at) || rank(a) - rank(b));
+  return items.sort((a, b) => sortKey(a).localeCompare(sortKey(b)));
+}
 
-  const current = sessions.find((s) => s.id === row.currentSessionId);
+/** One page of the scroll, newest page first; `before` is the `prevCursor` of the page after. */
+function transcript(ctx: MockContext, row: ThreadRowX): ThreadTranscript {
+  const q = parse(threadPageQuery, Object.fromEntries(ctx.query));
+  if (row.kind === "agent" && row.currentSessionId) moveQueue(ctx, row.currentSessionId);
+  const thread = dtoOf(ctx, row);
+  const all = allItems(ctx, row);
+  let end = all.length;
+  if (q.before !== undefined) {
+    const before = q.before;
+    end = all.findIndex((i) => sortKey(i) >= before);
+    if (end === -1) end = all.length;
+  }
+  const start = Math.max(0, end - q.limit);
+  const items = all.slice(start, end);
+  const first = items[0];
+  const prevCursor = start > 0 && first ? sortKey(first) : null;
+  const tail = q.before === undefined;
+
+  const runIds = new Set(
+    items.flatMap((i) => (i.kind === "message" && i.message.runId ? [i.message.runId] : [])),
+  );
+  const runs = ctx.db
+    .table<RunRow>(T.runs)
+    .where((r) => runIds.has(r.id))
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const active = runs.find((r) => !isTerminalRunState(r.status)) ?? null;
+  const finished = new Set(runs.filter((r) => r !== active).map((r) => r.id));
+  const events = ctx.db
+    .table<EventRow>(T.events)
+    .where((e) => finished.has(e.event.runId))
+    .map((e) => e.event)
+    .sort((a, b) => (a.runId === b.runId ? a.seq - b.seq : a.runId.localeCompare(b.runId)));
+
+  const current = row.currentSessionId
+    ? ctx.db.table<SessionRow>(T.sessions).get(row.currentSessionId)
+    : undefined;
   return {
     thread,
     items,
     runs: runs.map(strip),
     events,
-    activeRun: active ? strip(active) : null,
-    session: current ? strip(current) : null,
+    prevCursor,
+    activeRun: tail && active ? strip(active) : null,
+    session: tail && current ? strip(current) : null,
+    approvals: tail
+      ? ctx.db
+          .table<ApprovalRow>(APPROVALS)
+          .where((a) => a.threadId === row.id && a.status === "pending")
+          .map(strip)
+      : [],
   };
 }
 
 /** Newest activity first; a thread nobody wrote in sorts by when it was created. */
 const byActivity = (a: ThreadDto, b: ThreadDto) => b.updatedAt.localeCompare(a.updatedAt);
+
+function currentSession(ctx: MockContext, row: ThreadRowX): SessionRow | undefined {
+  return row.currentSessionId
+    ? ctx.db.table<SessionRow>(T.sessions).get(row.currentSessionId)
+    : undefined;
+}
+
+/** Refuse to end a segment that is busy or holds work nobody decided about. */
+function requireRest(ctx: MockContext, current: SessionRow | undefined) {
+  if (current && activeRun(ctx, current.id))
+    throw conflict("The agent is still working. Stop it or wait, then try again.");
+  if (current?.changes === "uncommitted")
+    throw conflict("There are changes that are not kept yet. Keep or discard them first.");
+}
+
+/** End the current segment. The next one opens with the owner's next message. */
+function endSegment(
+  ctx: MockContext,
+  row: ThreadRowX,
+  reason: SegmentReason,
+  next: NonNullable<ThreadRowX["next"]> = {},
+): ThreadRowX {
+  const current = currentSession(ctx, row);
+  const now = ctx.now();
+  // Nothing was said in this segment yet: there is nothing to end.
+  const index = current ? row.segmentIndex + 1 : row.segmentIndex;
+  const divider = current && reason !== "clear";
+  const patch: Partial<ThreadRowX> = {
+    currentSessionId: null,
+    segmentIndex: index,
+    next: { ...(current ? {} : (row.next ?? {})), ...next, reason },
+    readAt: now,
+    marks: divider
+      ? [
+          ...row.marks,
+          {
+            id: ctx.uuid(),
+            at: now,
+            segmentIndex: index,
+            reason: reason === "workspace-changed" ? "workspace-changed" : "new",
+          },
+        ]
+      : row.marks,
+  };
+  if (reason === "clear") {
+    patch.visibleFrom = index;
+    // Only say "earlier messages hidden" when something is.
+    if (current || row.visibleFrom < index) patch.clearedAt = now;
+  }
+  return ctx.db.table<ThreadRowX>(T.threads).update(row.id, patch) ?? row;
+}
+
+const MAX_STORED_PICTURE = 400_000;
+
+/** Bytes a base64 data URL carries. */
+function dataUrlBytes(dataUrl: string): number {
+  const base64 = dataUrl.slice(dataUrl.indexOf(",") + 1);
+  return Math.floor((base64.length * 3) / 4);
+}
+
+/**
+ * The mock keeps pictures in localStorage, which is small. A big one is drawn again at screen
+ * size; where there is no canvas (tests) it is kept as it came.
+ */
+async function shrink(dataUrl: string): Promise<{ url: string; width: number | null; height: number | null }> {
+  // Small pictures are stored as they came. Only a large one is decoded, to be scaled down so the
+  // demo data still fits in the browser's storage.
+  if (
+    dataUrl.length <= MAX_STORED_PICTURE ||
+    typeof Image === "undefined" ||
+    typeof document === "undefined"
+  )
+    return { url: dataUrl, width: null, height: null };
+  const img = new Image();
+  const loaded = await new Promise<boolean>((resolve) => {
+    img.onload = () => resolve(true);
+    img.onerror = () => resolve(false);
+    // jsdom never loads images; do not wait for it.
+    setTimeout(() => resolve(false), 1500);
+    img.src = dataUrl;
+  });
+  if (!loaded || !img.naturalWidth) return { url: dataUrl, width: null, height: null };
+  const { naturalWidth: w, naturalHeight: h } = img;
+  const scale = Math.min(1, 1280 / Math.max(w, h));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(w * scale);
+  canvas.height = Math.round(h * scale);
+  const g = canvas.getContext("2d");
+  if (!g) return { url: dataUrl, width: w, height: h };
+  g.drawImage(img, 0, 0, canvas.width, canvas.height);
+  return { url: canvas.toDataURL("image/jpeg", 0.82), width: canvas.width, height: canvas.height };
+}
 
 export const routes = [
   route("GET", "/threads", (ctx) => ({
@@ -370,18 +546,67 @@ export const routes = [
       if (row.kind !== "agent") throw conflict("A routine thread only shows its runs");
       const agent = ctx.db.table<AgentRow>(T.agents).get(row.agentId ?? "");
       if (!agent) throw notFound("Agent");
-      let session = row.currentSessionId
-        ? ctx.db.table<SessionRow>(T.sessions).get(row.currentSessionId)
-        : undefined;
+      let session = currentSession(ctx, row);
       // The first prompt of a segment opens its session; the router pins harness and model then.
-      session ??= newSession(ctx, {
-        agent,
-        workspaceId: agent.defaultWorkspaceId,
-        threadId: row.id,
-        segmentIndex: row.segmentIndex,
-      });
-      ctx.db.table<ThreadRow>(T.threads).update(row.id, { currentSessionId: session.id });
+      if (!session) {
+        const ahead = upcoming(row, agent);
+        session = newSession(ctx, {
+          agent,
+          workspaceId: ahead.workspaceId,
+          ...(row.next?.harness ? { harness: row.next.harness } : {}),
+          ...(row.next?.model ? { model: row.next.model } : {}),
+          threadId: row.id,
+          segmentIndex: row.segmentIndex,
+          segmentReason: row.next?.reason ?? null,
+        });
+        ctx.db
+          .table<ThreadRowX>(T.threads)
+          .update(row.id, { currentSessionId: session.id, next: null });
+      }
       return sendPrompt(ctx, session, ctx.body);
+    },
+    201,
+  ),
+
+  /** Take back a message that is still waiting its turn. */
+  route("DELETE", "/threads/:id/messages/:messageId", (ctx) => {
+    const row = threadOf(ctx);
+    const messages = ctx.db.table<MessageRow>(T.messages);
+    const message = messages.get(ctx.params.messageId ?? "");
+    const session = message
+      ? ctx.db.table<SessionRow>(T.sessions).get(message.sessionId)
+      : undefined;
+    if (!message || session?.threadId !== row.id) throw notFound("Message");
+    if (message.status !== "queued") throw conflict("This message was already sent");
+    messages.remove(message.id);
+    return undefined;
+  }),
+
+  /**
+   * A picture for the next message. PROVISIONAL: JSON with a data URL here; multipart on the
+   * real API. Ids go in `attachmentIds` when the message is sent.
+   */
+  route(
+    "POST",
+    "/threads/:id/attachments",
+    async (ctx): Promise<AttachmentDto> => {
+      const row = threadOf(ctx);
+      if (row.kind !== "agent") throw conflict("A routine thread takes no messages");
+      const v = parse(attachmentCreateInput, ctx.body);
+      const sizeBytes = dataUrlBytes(v.dataUrl);
+      if (sizeBytes > MAX_ATTACHMENT_BYTES) throw invalid("That picture is larger than 10 MB");
+      const stored = await shrink(v.dataUrl);
+      const saved = ctx.db.table<AttachmentRow>(ATTACHMENTS).insert({
+        id: ctx.uuid(),
+        spaceId: row.spaceId,
+        messageId: null,
+        name: v.name,
+        mediaType: v.mediaType,
+        sizeBytes,
+        ...stored,
+      });
+      const { spaceId: _s, messageId: _m, ...dto } = saved;
+      return dto;
     },
     201,
   ),
@@ -389,42 +614,65 @@ export const routes = [
   /**
    * `/new` and `/clear`: end the current segment and start a fresh one with no carried context.
    * `new` keeps the earlier messages above a divider; `clear` also hides them. Refused while a
-   * run is going, and while the old segment still has uncommitted changes.
+   * run is going, and while the old segment still has changes nobody kept or discarded.
    */
   route("POST", "/threads/:id/reset", (ctx) => {
     const row = threadOf(ctx);
     if (row.kind !== "agent") throw conflict("A routine thread can't be reset");
     const { mode } = parse(threadResetInput, ctx.body);
-    const current = row.currentSessionId
-      ? ctx.db.table<SessionRow>(T.sessions).get(row.currentSessionId)
-      : undefined;
-    if (current && activeRun(ctx, current.id))
-      throw conflict("The agent is still working. Stop it or wait, then try again.");
-    if (current?.changes === "uncommitted")
-      throw conflict("There are changes that are not saved yet. Commit or discard them first.");
-    // Nothing was said in this segment yet: there is nothing to end.
-    const next = current ? row.segmentIndex + 1 : row.segmentIndex;
-    const marks =
-      current && mode === "new"
-        ? [
-            ...row.marks,
-            { id: ctx.uuid(), at: ctx.now(), segmentIndex: next, reason: "new" as const },
-          ]
-        : row.marks;
-    const updated = ctx.db.table<ThreadRow>(T.threads).update(row.id, {
-      currentSessionId: null,
-      segmentIndex: next,
-      visibleFrom: mode === "clear" ? next : row.visibleFrom,
-      marks,
-      readAt: ctx.now(),
-    });
-    return dtoOf(ctx, updated ?? row);
+    requireRest(ctx, currentSession(ctx, row));
+    return dtoOf(ctx, endSegment(ctx, row, mode));
+  }),
+
+  /**
+   * What the conversation thinks with and where it works. Another model of the same program
+   * applies from the next message. Another program or another workspace starts a new
+   * conversation, with a divider.
+   */
+  route("PATCH", "/threads/:id", (ctx) => {
+    const row = threadOf(ctx);
+    if (row.kind !== "agent") throw conflict("A routine thread has no settings here");
+    const agent = ctx.db.table<AgentRow>(T.agents).get(row.agentId ?? "");
+    if (!agent) throw notFound("Agent");
+    const v = parse(threadSettingsInput, ctx.body);
+    if (v.harness && !enabledPlugins(ctx).has(v.harness))
+      throw invalid("That program is not switched on in this space");
+    if (v.workspaceId && !ctx.db.table<WorkspaceRow>(T.workspaces).get(v.workspaceId))
+      throw notFound("Workspace");
+    const current = currentSession(ctx, row);
+    const table = ctx.db.table<ThreadRowX>(T.threads);
+    if (!current) {
+      // Nothing said yet in this segment: remember the choice for its first prompt.
+      const next = { ...(row.next ?? {}), ...v };
+      return dtoOf(ctx, table.update(row.id, { next }) ?? row);
+    }
+    const moved = v.workspaceId !== undefined && v.workspaceId !== current.workspaceId;
+    const switched = v.harness !== undefined && v.harness !== current.harness;
+    if (moved || switched) {
+      requireRest(ctx, current);
+      return dtoOf(
+        ctx,
+        endSegment(ctx, row, moved ? "workspace-changed" : "new", {
+          harness: v.harness ?? current.harness,
+          model: v.model ?? (switched ? undefined : current.model),
+          workspaceId: v.workspaceId === undefined ? current.workspaceId : v.workspaceId,
+        }),
+      );
+    }
+    if (v.model !== undefined && v.model !== current.model) {
+      if (activeRun(ctx, current.id))
+        throw conflict("The agent is still working. Change this when it is done.");
+      ctx.db
+        .table<SessionRow>(T.sessions)
+        .update(current.id, { model: v.model, pickedBy: "owner", updatedAt: ctx.now() });
+    }
+    return dtoOf(ctx, row);
   }),
 
   /** The owner opened the thread: nothing in it is unread any more. */
   route("POST", "/threads/:id/read", (ctx) => {
     const row = threadOf(ctx);
-    const updated = ctx.db.table<ThreadRow>(T.threads).update(row.id, { readAt: ctx.now() });
+    const updated = ctx.db.table<ThreadRowX>(T.threads).update(row.id, { readAt: ctx.now() });
     return dtoOf(ctx, updated ?? row);
   }),
 ];

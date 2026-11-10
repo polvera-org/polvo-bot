@@ -1,0 +1,121 @@
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type UIEvent } from "react";
+
+import {
+  bottomOf,
+  isAtBottom,
+  isAway,
+  isNearTop,
+  scrollTopAfter,
+  wasPrepended,
+  type ScrollMetrics,
+} from "./scrollLogic";
+
+const measure = (el: HTMLElement): ScrollMetrics => ({
+  scrollTop: el.scrollTop,
+  scrollHeight: el.scrollHeight,
+  clientHeight: el.clientHeight,
+});
+
+export interface ThreadScrollOptions {
+  /** Ids of the rows on screen, oldest first. */
+  ids: readonly string[];
+  /** Changes whenever what is drawn changes (new rows, a streamed word). */
+  revision: unknown;
+  /** Called when the owner gets near the top and there is more above. */
+  onNearTop: (() => void) | null;
+}
+
+export interface ThreadScroll {
+  ref: React.RefObject<HTMLDivElement | null>;
+  onScroll: (e: UIEvent<HTMLDivElement>) => void;
+  /** The owner scrolled well away from the end: offer "Jump to latest". */
+  away: boolean;
+  /** Something arrived at the end while they were away. */
+  unseen: boolean;
+  jumpToLatest: () => void;
+  /** Follow the end again (the owner just sent something). */
+  stick: () => void;
+}
+
+/**
+ * Keeps a thread's scroll where a messenger keeps it: opened at the newest message, glued to the
+ * end while you are reading the end, left alone while you read something older, and held still
+ * when earlier messages are added above. The decisions are in `scrollLogic.ts`; this wires them
+ * to the element.
+ */
+export function useThreadScroll({ ids, revision, onNearTop }: ThreadScrollOptions): ThreadScroll {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const stuck = useRef(true);
+  const seen = useRef<{ firstId: string | null; lastId: string | null; metrics: ScrollMetrics } | null>(
+    null,
+  );
+  const [away, setAway] = useState(false);
+  const [unseen, setUnseen] = useState(false);
+  const nearTop = useRef(onNearTop);
+  useEffect(() => {
+    nearTop.current = onNearTop;
+  }, [onNearTop]);
+
+  // After every change to the content, before the browser paints.
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const firstId = ids[0] ?? null;
+    const lastId = ids.at(-1) ?? null;
+    const before = seen.current;
+    if (!before) {
+      el.scrollTop = bottomOf(el);
+    } else {
+      const top = scrollTopAfter({
+        before: before.metrics,
+        after: el,
+        prepended: wasPrepended(before.firstId, ids),
+        stuck: stuck.current,
+      });
+      if (top !== null) el.scrollTop = top;
+      if (!stuck.current && lastId !== before.lastId && lastId !== null) setUnseen(true);
+    }
+    seen.current = { firstId, lastId, metrics: measure(el) };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [revision]);
+
+  const hasRows = ids.length > 0;
+  // Content that grows on its own (a picture loads, a card opens): stay at the end if we were.
+  useEffect(() => {
+    const el = ref.current;
+    const content = el?.firstElementChild;
+    if (!el || !content || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (stuck.current) el.scrollTop = bottomOf(el);
+      if (seen.current) seen.current.metrics = measure(el);
+    });
+    observer.observe(content);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [hasRows]);
+
+  const onScroll = useCallback((e: UIEvent<HTMLDivElement>) => {
+    const m = measure(e.currentTarget);
+    if (seen.current) seen.current.metrics = m;
+    stuck.current = isAtBottom(m);
+    setAway(isAway(m));
+    if (stuck.current) setUnseen(false);
+    if (isNearTop(m)) nearTop.current?.();
+  }, []);
+
+  const jumpToLatest = useCallback(() => {
+    const el = ref.current;
+    stuck.current = true;
+    setUnseen(false);
+    setAway(false);
+    if (el) el.scrollTop = bottomOf(el);
+  }, []);
+
+  const stick = useCallback(() => {
+    stuck.current = true;
+    const el = ref.current;
+    if (el) el.scrollTop = bottomOf(el);
+  }, []);
+
+  return { ref, onScroll, away, unseen, jumpToLatest, stick };
+}

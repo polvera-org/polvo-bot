@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { AutomationRunDto } from "./automations.js";
 import { isoDate } from "./common.js";
 import type { RunEvent } from "./run-events.js";
-import type { MessageDto, RunDto, SessionDto } from "./sessions.js";
+import type { ApprovalDto, MessageDto, RunDto, SessionDto } from "./sessions.js";
 
 /**
  * PROVISIONAL (frozen at `contract-freeze`). The product's unit of conversation.
@@ -14,7 +14,11 @@ import type { MessageDto, RunDto, SessionDto } from "./sessions.js";
  * owner sees a single scroll; segment boundaries are quiet dividers.
  *
  * `/new` ends the current segment and keeps the earlier messages above a divider. `/clear` also
- * hides them. When the harness compacts its context, the segment stays and a divider is recorded.
+ * hides them. When the harness compacts its own context, the segment stays and the run that was
+ * going records `context.compacted`. When the engine does it, a new segment starts, seeded with a
+ * summary (divider reason `compact`).
+ *
+ * A thread is endless, so its scroll is read in pages, newest first (`ThreadTranscript`).
  */
 
 export const THREAD_KINDS = ["agent", "routine"] as const;
@@ -50,6 +54,8 @@ export const threadSegmentSchema = z.object({
   pickedBy: z.enum(["owner", "router", "agent"]).nullable(),
   /** Null = the space's scratch folder (no git actions). */
   workspaceId: z.uuid().nullable(),
+  /** The workspace's name, as the owner called it. Null with no workspace. */
+  workspaceName: z.string().nullable(),
   /** `agent/<slug>`; null without a workspace or before the first prompt. */
   branch: z.string().nullable(),
 });
@@ -70,14 +76,19 @@ export const threadSchema = z.object({
   unreadCount: z.number().int().nonnegative(),
   state: threadState,
   segment: threadSegmentSchema,
+  /** When `/clear` last hid the earlier messages. Null if nothing is hidden. */
+  clearedAt: isoDate.nullable(),
   createdAt: isoDate,
   /** Time of the last activity; the chat list sorts on it. */
   updatedAt: isoDate,
 });
 export type ThreadDto = z.infer<typeof threadSchema>;
 
-/** Why a divider sits in the scroll. */
-export const THREAD_DIVIDER_REASONS = ["new", "compacted", "workspace"] as const;
+/**
+ * Why a divider sits in the scroll: a segment boundary the owner can see. (`clear` draws no
+ * divider: what was above it is hidden, see `ThreadDto.clearedAt`.)
+ */
+export const THREAD_DIVIDER_REASONS = ["new", "compact", "workspace-changed"] as const;
 export type ThreadDividerReason = (typeof THREAD_DIVIDER_REASONS)[number];
 
 interface ThreadItemBase {
@@ -95,23 +106,57 @@ export type ThreadItem =
   | (ThreadItemBase & { kind: "divider"; reason: ThreadDividerReason })
   | (ThreadItemBase & { kind: "routine_run"; run: AutomationRunDto; summary: string | null });
 
+/** Items per page of `GET /threads/:id/messages` when `limit` is not given. */
+export const THREAD_PAGE_SIZE = 40;
+
+/** `GET /threads/:id/messages?before=<cursor>&limit=<n>`. */
+export const threadPageQuery = z.object({
+  /** `prevCursor` of the page after this one. Omitted: the newest page. */
+  before: z.string().min(1).optional(),
+  limit: z.coerce.number().int().min(1).max(200).default(THREAD_PAGE_SIZE),
+});
+export type ThreadPageQuery = z.input<typeof threadPageQuery>;
+
 /**
- * `GET /threads/:id/messages`: everything to draw the scroll. `events` holds every event of the
- * finished runs of the visible segments; the active run, if any, streams from `/runs/:id/events`.
+ * `GET /threads/:id/messages`: one page of the scroll, oldest first within the page. The newest
+ * page comes first; `prevCursor` fetches the page before it, until it is null.
+ *
+ * `runs` and `events` cover the runs started by this page's messages. `events` holds every event
+ * of the finished ones; the active run, if any, streams from `/runs/:id/events`.
  */
 export interface ThreadTranscript {
   thread: ThreadDto;
   items: ThreadItem[];
   runs: RunDto[];
   events: RunEvent[];
+  /** Pass as `before` to read the page before this one. Null: this page starts the thread. */
+  prevCursor: string | null;
+  /** Newest page only: the run in flight, if any. */
   activeRun: RunDto | null;
-  /** The current segment's session (diff, commit, discard, PR act on it). Null before a prompt. */
+  /** Newest page only: the current segment's session (changes act on it). Null before a prompt. */
   session: SessionDto | null;
+  /** Newest page only: approvals of this thread that still wait for the owner. */
+  approvals: ApprovalDto[];
 }
 
 /** `POST /threads/:id/reset`: `/new` keeps the earlier messages above a divider, `/clear` hides them. */
 export const threadResetInput = z.object({ mode: z.enum(["new", "clear"]) });
 export type ThreadResetInput = z.infer<typeof threadResetInput>;
+
+/**
+ * `PATCH /threads/:id`: what the conversation thinks with, and where it works. A model of the same
+ * program applies from the next message. A different program or workspace starts a new
+ * conversation (a new segment), because the old one lives in the old program's store.
+ */
+export const threadSettingsInput = z
+  .object({
+    harness: z.string().min(1).max(64),
+    model: z.string().min(1).max(200),
+    /** Null = no folder, just chat. */
+    workspaceId: z.uuid().nullable(),
+  })
+  .partial();
+export type ThreadSettingsInput = z.infer<typeof threadSettingsInput>;
 
 /** States in which the agent is busy: the avatar moves and the composer offers Stop. */
 export const isThreadBusy = (state: ThreadState): boolean =>

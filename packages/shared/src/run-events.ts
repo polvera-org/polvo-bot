@@ -1,129 +1,253 @@
-import type { ApiErrorBody } from "./errors.js";
-
 /**
- * PROVISIONAL (frozen at `contract-freeze`). Adapted from dex `run-events.ts`.
+ * PROVISIONAL (frozen at `contract-freeze`). The run-event vocabulary, as the engine speaks it.
  *
- * A run is one turn of a session: the harness works on a prompt and the host records what it
- * reports as an append-only, sequenced event stream. The same stream feeds the live SSE view
- * (`GET /runs/:id/events?after=<seq>`) and the transcript on reload, so replay is free.
+ * A run is one turn of a conversation: the agent works on a prompt and the host records what it
+ * reports as an append-only log keyed `(runId, seq)`. The same events are stored, streamed
+ * (`GET /runs/:id/events?after=<seq>`) and replayed on reload, so what the owner saw live is
+ * exactly what the transcript shows later.
+ *
+ * Names and fields follow `packages/kernel` ("Run events" in its README, architecture 5.2), which
+ * is the authority. This file is the browser-safe mirror the web app and the mock are typed
+ * against. One addition the kernel does not have yet: the `image` card (see `Card`).
  *
  * Sent over SSE as `event: <type>`, `data: <JSON>`, `id: <seq>`.
  */
 
-export type RunState =
-  | "queued"
-  | "running"
-  | "awaiting_approval" // paused on an approval request
-  | "succeeded" // terminal
-  | "failed" // terminal
-  | "canceled"; // terminal
-
-export const RUN_STATES: readonly RunState[] = [
+export const RUN_STATES = [
   "queued",
   "running",
-  "awaiting_approval",
   "succeeded",
   "failed",
-  "canceled",
-];
-export const TERMINAL_RUN_STATES: readonly RunState[] = ["succeeded", "failed", "canceled"];
-export const isTerminalRunState = (s: RunState): boolean => TERMINAL_RUN_STATES.includes(s);
+  "cancelled",
+  "capped",
+  "timed_out",
+] as const;
+export type RunState = (typeof RUN_STATES)[number];
 
-/** One labelled line on an approval card (command, path, target branch). */
+export const TERMINAL_RUN_STATES: readonly RunState[] = [
+  "succeeded",
+  "failed",
+  "cancelled",
+  "capped",
+  "timed_out",
+];
+export const isTerminalRunState = (s: string): boolean =>
+  (TERMINAL_RUN_STATES as readonly string[]).includes(s);
+
+/** Why a run ended, when it did not simply succeed. */
+export const END_REASONS = [
+  "user",
+  "timeout",
+  "idle",
+  "cap",
+  "turns",
+  "budget",
+  "restart",
+  "shutdown",
+  "parent",
+  "error",
+] as const;
+export type EndReason = (typeof END_REASONS)[number];
+
+/** One labelled line on an approval card (command, path, target address). */
 export interface ApprovalDetail {
   label: string;
   value: string;
 }
 
-export type ApprovalDecision = "approve" | "deny" | "expired";
+export const APPROVAL_STATUSES = ["pending", "approved", "denied", "expired", "cancelled"] as const;
+export type ApprovalStatus = (typeof APPROVAL_STATUSES)[number];
+/** How an approval ended. */
+export type ApprovalOutcome = Exclude<ApprovalStatus, "pending">;
 
-/** A changed file in a session's worktree, as summarised after a run. */
-export interface DiffFileSummary {
+/** Why a thread segment began (the divider drawn above it). */
+export const SEGMENT_REASONS = ["new", "clear", "compact", "workspace-changed"] as const;
+export type SegmentReason = (typeof SEGMENT_REASONS)[number];
+
+export const NOTICE_CODES = [
+  "workspace",
+  "router_skipped",
+  "commits_folded",
+  "restart",
+  "budget_warning",
+  "harness_note",
+] as const;
+export type NoticeCode = (typeof NOTICE_CODES)[number];
+
+/** A changed file, as the final report lists it. `hidden`: a sensitive file, counted, never shown. */
+export interface ReportFile {
   path: string;
   status: "added" | "modified" | "deleted" | "renamed";
   additions: number;
   deletions: number;
+  hidden: boolean;
 }
+
+/** What a run amounted to. Sent immediately before the terminal `run.status`. */
+export interface FinalReport {
+  state: RunState;
+  endReason: EndReason | null;
+  summary: string;
+  files: ReportFile[];
+  additions: number;
+  deletions: number;
+  costMicrousd: number;
+  estimated: boolean;
+  turns: number;
+  durationMs: number;
+}
+
+/**
+ * The closed card set: things a run puts in the conversation that are more than text. Adding a
+ * kind is a change here and in `apps/web`.
+ */
+export type Card =
+  | {
+      kind: "document";
+      title: string;
+      body: string;
+      fields?: ApprovalDetail[];
+      links?: { label: string; url: string }[];
+    }
+  | { kind: "link"; title: string; url: string }
+  | { kind: "page"; pageName: string; version: number; previewUrl: string; liveUrl?: string }
+  /** An approval with no run behind it (a routine's thread). */
+  | { kind: "approval"; approvalId: string }
+  | { kind: "automation_run"; automationId: string; automationRunId: string }
+  /** PROVISIONAL, not in the kernel yet: a picture the agent made or found. */
+  | { kind: "image"; url: string; alt: string; width?: number; height?: number };
+export type CardKind = Card["kind"];
 
 /** Every event type, in the order a client should register SSE listeners. */
 export const RUN_EVENT_TYPES = [
   "run.status",
+  "segment.started",
+  "router.picked",
   "text.delta",
   "text.done",
   "tool.started",
   "tool.progress",
   "tool.finished",
-  "diff.summary",
   "approval.requested",
   "approval.resolved",
   "delegation.started",
   "delegation.finished",
+  "card",
   "usage",
+  "context.compacted",
+  "notice",
+  "report",
   "error",
 ] as const;
 export type RunEventType = (typeof RUN_EVENT_TYPES)[number];
 
 export type RunEventBody =
-  /** Lifecycle. A terminal status (succeeded / failed / canceled) is the run finished / failed. */
-  | { type: "run.status"; status: RunState; error?: ApiErrorBody["error"] }
+  /** Lifecycle. The first event is `queued`; the last is a terminal status. */
+  | { type: "run.status"; status: RunState; endReason?: EndReason; error?: string }
+  /**
+   * This run is the first of a new segment of its thread: second event, right after `queued`.
+   * Never sent for a thread's first segment.
+   */
+  | {
+      type: "segment.started";
+      threadId: string;
+      segmentIndex: number;
+      reason: SegmentReason;
+      previousSessionId: string | null;
+      /** `compact` only: the summary carried into this segment. */
+      summary?: string;
+    }
+  /** What the conversation thinks with, decided in the first run of a segment. */
+  | {
+      type: "router.picked";
+      harness: string;
+      model: string;
+      source: "owner" | "router" | "fallback" | "agent_default";
+      reason: string;
+    }
   /** Streamed assistant text; `messageId` groups the deltas of one message. */
   | { type: "text.delta"; messageId: string; text: string }
   | { type: "text.done"; messageId: string }
-  /** The harness called a tool (its own, or one of ours through the MCP proxy). */
-  | { type: "tool.started"; toolCallId: string; name: string; input: unknown }
-  /** Plain-language progress from a running tool (redacted). */
+  /**
+   * The agent used a tool: its own (`harness`) or one of ours (`app`). `summary` says what it is
+   * doing in plain words ("Reading the brief"); `input` is the detail behind it.
+   */
+  | {
+      type: "tool.started";
+      toolCallId: string;
+      name: string;
+      origin: "harness" | "app";
+      summary: string;
+      input?: unknown;
+    }
+  /** Plain-language progress from a running tool. */
   | { type: "tool.progress"; toolCallId: string; message: string }
   | {
       type: "tool.finished";
       toolCallId: string;
       name: string;
       ok: boolean;
-      output?: unknown;
-      error?: { code: string; message: string };
+      /** What came of it, in plain words ("24 tests passed"). */
+      summary?: string;
+      error?: string;
       durationMs?: number;
     }
-  /** What the run changed in the session worktree (uncommitted). */
-  | {
-      type: "diff.summary";
-      files: DiffFileSummary[];
-      additions: number;
-      deletions: number;
-    }
-  /** The run is paused until the owner decides (`POST /runs/:id/approvals/:approvalId`). */
+  /** The run waits until the owner decides (`POST /approvals/:id/decision`), or `expiresAt`. */
   | {
       type: "approval.requested";
       approvalId: string;
+      toolCallId?: string;
       action: string;
       summary: string;
       details?: ApprovalDetail[];
+      expiresAt: string;
     }
-  | { type: "approval.resolved"; approvalId: string; decision: ApprovalDecision }
-  /** Host-mediated delegation to another agent (allowed by a delegation edge). */
+  | {
+      type: "approval.resolved";
+      approvalId: string;
+      status: ApprovalOutcome;
+      via?: "app" | "channel";
+    }
+  /** Work handed to another agent. The helper works in its own session with its own log. */
   | {
       type: "delegation.started";
       delegationId: string;
       toAgentId: string;
-      prompt: string;
-      /** The child session the delegate works in, when it has one. */
-      childSessionId: string | null;
+      childSessionId: string;
+      childRunId: string;
+      task: string;
     }
   | {
       type: "delegation.finished";
       delegationId: string;
-      ok: boolean;
+      state: RunState;
       summary: string;
+      costMicrousd: number;
     }
-  /** Cost and usage, cumulative for the run. `estimated` when the harness reports none. */
+  | { type: "card"; toolCallId?: string; card: Card }
+  /** Cumulative for the run. Money is integer micro-USD. */
   | {
       type: "usage";
-      inputTokens: number;
-      outputTokens: number;
-      costUsd?: number;
-      estimated?: boolean;
+      turns: number;
+      costMicrousd: number;
+      estimated: boolean;
+      inputTokens?: number;
+      outputTokens?: number;
+      /** How full the conversation is, when the program the agent thinks with reports it. */
+      contextTokens?: number;
+      contextLimitTokens?: number;
     }
-  | { type: "error"; error: ApiErrorBody["error"] };
+  /** The conversation was tidied up to make room, and carries on. */
+  | { type: "context.compacted"; trigger: "auto" | "manual"; preTokens?: number }
+  | { type: "notice"; code: NoticeCode; message: string }
+  | { type: "report"; report: FinalReport }
+  | { type: "error"; message: string };
 
-export type RunEvent = { runId: string; seq: number } & RunEventBody;
+/** The body of one event type: `RunEventOf<"tool.started">`. */
+export type RunEventOf<T extends RunEventType> = Extract<RunEventBody, { type: T }>;
+
+/** `at`: ISO time the event was numbered. Durations in the transcript come from it. */
+export type RunEvent = { runId: string; seq: number; at: string } & RunEventBody;
 
 /** Structural guard for events arriving over the wire. */
 export function isRunEvent(v: unknown): v is RunEvent {

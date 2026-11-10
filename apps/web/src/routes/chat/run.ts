@@ -1,0 +1,379 @@
+import {
+  isTerminalRunState,
+  type ApprovalDetail,
+  type ApprovalStatus,
+  type Card,
+  type EndReason,
+  type FinalReport,
+  type NoticeCode,
+  type RunEvent,
+  type RunState,
+  type SegmentReason,
+} from "@polvo/shared";
+
+/**
+ * What one run looks like on screen. Built by ONE reducer from the run's events, whether they
+ * arrive live (SSE) or are read back from the log (history): what streams is what replays.
+ *
+ * A run is drawn as a turn: the things the agent said and showed (`parts`, in order) and, apart
+ * from them, the work it did to get there (`steps`). Steps never interleave with the answer; they
+ * collapse into one line (see `activityOf` and `workLine`).
+ */
+
+export interface TextPart {
+  kind: "text";
+  id: string;
+  text: string;
+  done: boolean;
+  at: string;
+}
+export interface ApprovalPart {
+  kind: "approval";
+  id: string;
+  action: string;
+  summary: string;
+  details: ApprovalDetail[];
+  expiresAt: string;
+  status: ApprovalStatus;
+  at: string;
+}
+export interface DelegationPart {
+  kind: "delegation";
+  id: string;
+  toAgentId: string;
+  childSessionId: string;
+  task: string;
+  /** Null while the helper is still at it. */
+  state: RunState | null;
+  summary: string | null;
+  at: string;
+}
+export interface CardPart {
+  kind: "card";
+  id: string;
+  card: Exclude<Card, { kind: "approval" }>;
+  at: string;
+}
+export interface NoticePart {
+  kind: "notice";
+  id: string;
+  code: NoticeCode;
+  message: string;
+  at: string;
+}
+/** The program summarised its own context mid-run: a "context tidied up" line. */
+export interface CompactedPart {
+  kind: "compacted";
+  id: string;
+  at: string;
+}
+export type RunPart =
+  | TextPart
+  | ApprovalPart
+  | DelegationPart
+  | CardPart
+  | NoticePart
+  | CompactedPart;
+
+/** One thing the agent did (a tool call), in the owner's words where the tool gave any. */
+export interface WorkStep {
+  id: string;
+  name: string;
+  origin: "harness" | "app";
+  summary: string;
+  /** The latest progress line while it runs. */
+  progress: string | null;
+  input: unknown;
+  /** Null while running. */
+  ok: boolean | null;
+  result: string | null;
+  error: string | null;
+  startedAt: string;
+  durationMs: number | null;
+}
+
+export interface RunUsage {
+  turns: number;
+  costMicrousd: number;
+  estimated: boolean;
+  contextTokens: number | null;
+  contextLimitTokens: number | null;
+}
+
+export interface RunView {
+  runId: string;
+  lastSeq: number;
+  status: RunState;
+  endReason: EndReason | null;
+  /** What went wrong, in plain words, when the run failed. */
+  error: string | null;
+  parts: RunPart[];
+  steps: WorkStep[];
+  startedAt: string | null;
+  finishedAt: string | null;
+  usage: RunUsage | null;
+  report: FinalReport | null;
+  /** Set on the first run of a new conversation. */
+  segment: { reason: SegmentReason; summary: string | null } | null;
+  /** Set on the run where a program and model were picked. */
+  pick: { harness: string; model: string; source: string; reason: string } | null;
+}
+
+export function newRunView(runId: string, status: RunState = "queued"): RunView {
+  return {
+    runId,
+    lastSeq: 0,
+    status,
+    endReason: null,
+    error: null,
+    parts: [],
+    steps: [],
+    startedAt: null,
+    finishedAt: null,
+    usage: null,
+    report: null,
+    segment: null,
+    pick: null,
+  };
+}
+
+const replacePart = (parts: RunPart[], next: RunPart): RunPart[] =>
+  parts.map((p) => (p.kind === next.kind && p.id === next.id ? next : p));
+
+const patchStep = (steps: WorkStep[], id: string, patch: Partial<WorkStep>): WorkStep[] =>
+  steps.map((s) => (s.id === id ? { ...s, ...patch } : s));
+
+/**
+ * Apply one event. Pure, and safe to feed the same event twice or out of a reconnect overlap:
+ * an event at or below `lastSeq`, or of another run, changes nothing.
+ */
+export function applyRunEvent(view: RunView, e: RunEvent): RunView {
+  if (e.runId !== view.runId || e.seq <= view.lastSeq) return view;
+  const next: RunView = { ...view, lastSeq: e.seq };
+  switch (e.type) {
+    case "run.status": {
+      next.status = e.status;
+      if (e.status === "running" && !view.startedAt) next.startedAt = e.at;
+      if (isTerminalRunState(e.status)) {
+        next.finishedAt = e.at;
+        next.endReason = e.endReason ?? null;
+        if (e.error) next.error = e.error;
+        // Whatever was still streaming is as done as it will get.
+        next.parts = view.parts.map((p) => (p.kind === "text" && !p.done ? { ...p, done: true } : p));
+      }
+      return next;
+    }
+    case "segment.started":
+      next.segment = { reason: e.reason, summary: e.summary ?? null };
+      return next;
+    case "router.picked":
+      next.pick = { harness: e.harness, model: e.model, source: e.source, reason: e.reason };
+      return next;
+    case "text.delta": {
+      const found = view.parts.find((p) => p.kind === "text" && p.id === e.messageId);
+      next.parts =
+        found && found.kind === "text"
+          ? replacePart(view.parts, { ...found, text: found.text + e.text })
+          : [
+              ...view.parts,
+              { kind: "text", id: e.messageId, text: e.text, done: false, at: e.at },
+            ];
+      return next;
+    }
+    case "text.done": {
+      const found = view.parts.find((p) => p.kind === "text" && p.id === e.messageId);
+      if (found && found.kind === "text")
+        next.parts = replacePart(view.parts, { ...found, done: true });
+      return next;
+    }
+    case "tool.started":
+      next.steps = [
+        ...view.steps.filter((s) => s.id !== e.toolCallId),
+        {
+          id: e.toolCallId,
+          name: e.name,
+          origin: e.origin,
+          summary: e.summary,
+          progress: null,
+          input: e.input ?? null,
+          ok: null,
+          result: null,
+          error: null,
+          startedAt: e.at,
+          durationMs: null,
+        },
+      ];
+      return next;
+    case "tool.progress":
+      next.steps = patchStep(view.steps, e.toolCallId, { progress: e.message });
+      return next;
+    case "tool.finished": {
+      const step = view.steps.find((s) => s.id === e.toolCallId);
+      if (!step) return next;
+      next.steps = patchStep(view.steps, e.toolCallId, {
+        ok: e.ok,
+        result: e.summary ?? null,
+        error: e.error ?? null,
+        durationMs:
+          e.durationMs ?? Math.max(0, Date.parse(e.at) - Date.parse(step.startedAt)),
+      });
+      return next;
+    }
+    case "approval.requested":
+      next.parts = [
+        ...view.parts.filter((p) => !(p.kind === "approval" && p.id === e.approvalId)),
+        {
+          kind: "approval",
+          id: e.approvalId,
+          action: e.action,
+          summary: e.summary,
+          details: e.details ?? [],
+          expiresAt: e.expiresAt,
+          status: "pending",
+          at: e.at,
+        },
+      ];
+      return next;
+    case "approval.resolved": {
+      const found = view.parts.find((p) => p.kind === "approval" && p.id === e.approvalId);
+      if (found && found.kind === "approval")
+        next.parts = replacePart(view.parts, { ...found, status: e.status });
+      return next;
+    }
+    case "delegation.started":
+      next.parts = [
+        ...view.parts,
+        {
+          kind: "delegation",
+          id: e.delegationId,
+          toAgentId: e.toAgentId,
+          childSessionId: e.childSessionId,
+          task: e.task,
+          state: null,
+          summary: null,
+          at: e.at,
+        },
+      ];
+      return next;
+    case "delegation.finished": {
+      const found = view.parts.find((p) => p.kind === "delegation" && p.id === e.delegationId);
+      if (found && found.kind === "delegation")
+        next.parts = replacePart(view.parts, { ...found, state: e.state, summary: e.summary });
+      return next;
+    }
+    case "card":
+      // An approval card is drawn from the approval itself, never twice.
+      if (e.card.kind === "approval") return next;
+      next.parts = [
+        ...view.parts,
+        { kind: "card", id: `${e.runId}:${e.seq}`, card: e.card, at: e.at },
+      ];
+      return next;
+    case "usage":
+      next.usage = {
+        turns: e.turns,
+        costMicrousd: e.costMicrousd,
+        estimated: e.estimated,
+        contextTokens: e.contextTokens ?? null,
+        contextLimitTokens: e.contextLimitTokens ?? null,
+      };
+      return next;
+    case "context.compacted":
+      next.parts = [...view.parts, { kind: "compacted", id: `${e.runId}:${e.seq}`, at: e.at }];
+      return next;
+    case "notice":
+      next.parts = [
+        ...view.parts,
+        { kind: "notice", id: `${e.runId}:${e.seq}`, code: e.code, message: e.message, at: e.at },
+      ];
+      return next;
+    case "report":
+      next.report = e.report;
+      return next;
+    case "error":
+      // Kept for the failure card; the terminal status carries the plain-words version.
+      if (!view.error) next.error = e.message;
+      return next;
+  }
+}
+
+/** A finished run, read back from its log. Same reducer as the live view. */
+export function replayRun(runId: string, events: readonly RunEvent[]): RunView {
+  let view = newRunView(runId);
+  for (const e of events) view = applyRunEvent(view, e);
+  return view;
+}
+
+export const isRunning = (view: RunView): boolean => !isTerminalRunState(view.status);
+
+export const pendingApproval = (view: RunView): ApprovalPart | null => {
+  const found = view.parts.find((p) => p.kind === "approval" && p.status === "pending");
+  return found && found.kind === "approval" ? found : null;
+};
+
+export interface Activity {
+  /** `waiting`: on the owner or a helper. `working`: a step is running. `writing`: text streams. */
+  tone: "starting" | "working" | "writing" | "waiting";
+  label: string;
+}
+
+/**
+ * The one calm line of a run in flight: what the agent is doing right now, never a list.
+ * `helperName` turns an agent id into a name for "Waiting for …".
+ */
+export function activityOf(
+  view: RunView,
+  helperName: (agentId: string) => string = () => "a helper",
+): Activity | null {
+  if (!isRunning(view)) return null;
+  if (view.status === "queued") return { tone: "starting", label: "Getting ready…" };
+  if (pendingApproval(view)) return { tone: "waiting", label: "Needs your OK" };
+  const helper = view.parts.find((p) => p.kind === "delegation" && p.state === null);
+  if (helper && helper.kind === "delegation")
+    return { tone: "waiting", label: `Waiting for ${helperName(helper.toAgentId)}` };
+  const open = [...view.steps].reverse().find((s) => s.ok === null);
+  if (open) return { tone: "working", label: open.progress ?? open.summary };
+  const last = view.parts.at(-1);
+  if (last?.kind === "text" && !last.done) return { tone: "writing", label: "Writing…" };
+  return { tone: "working", label: "Thinking…" };
+}
+
+/** How long the run took (or has taken so far, given `now`), in ms. Null before it started. */
+export function runDurationMs(view: RunView, now?: number): number | null {
+  if (view.report && isTerminalRunState(view.status)) return view.report.durationMs;
+  if (!view.startedAt) return null;
+  const end = view.finishedAt ? Date.parse(view.finishedAt) : now;
+  return end === undefined ? null : Math.max(0, end - Date.parse(view.startedAt));
+}
+
+/** "42s", "3 min", "1 h 5 min". */
+export function formatDuration(ms: number): string {
+  const s = Math.round(ms / 1000);
+  if (s < 1) return "under a second";
+  if (s < 60) return `${s}s`;
+  const m = Math.round(s / 60);
+  if (m < 60) return `${m} min`;
+  const h = Math.floor(m / 60);
+  return m % 60 === 0 ? `${h} h` : `${h} h ${m % 60} min`;
+}
+
+/** "about $0.42", "$1.20", "less than 1¢". Cost in millionths of a dollar. */
+export function formatCost(microusd: number, estimated = false): string {
+  const usd = microusd / 1_000_000;
+  if (usd > 0 && usd < 0.01) return "less than 1¢";
+  const text = new Intl.NumberFormat(undefined, {
+    style: "currency",
+    currency: "USD",
+    minimumFractionDigits: 2,
+  }).format(usd);
+  return estimated ? `about ${text}` : text;
+}
+
+/** The quiet line a finished run leaves where its work was: "Worked 42s · 6 steps". */
+export function workLine(view: RunView): string | null {
+  if (view.steps.length === 0) return null;
+  const ms = runDurationMs(view);
+  const steps = `${view.steps.length} ${view.steps.length === 1 ? "step" : "steps"}`;
+  const verb = view.status === "cancelled" ? "Stopped after" : "Worked";
+  return ms === null ? steps : `${verb} ${formatDuration(ms)} · ${steps}`;
+}

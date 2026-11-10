@@ -1,7 +1,12 @@
 import { z } from "zod";
 
 import { isoDate } from "./common.js";
-import { RUN_STATES, type RunEvent, type RunState } from "./run-events.js";
+import {
+  APPROVAL_STATUSES,
+  END_REASONS,
+  RUN_STATES,
+  type RunEvent,
+} from "./run-events.js";
 
 /**
  * PROVISIONAL (frozen at `contract-freeze`). Replaces dex's chats.
@@ -14,7 +19,8 @@ import { RUN_STATES, type RunEvent, type RunState } from "./run-events.js";
  * app talks to `/threads`; `/sessions` stays for the engine and for delegated work.
  */
 
-export const runStateSchema = z.enum(RUN_STATES as [RunState, ...RunState[]]);
+export const runStateSchema = z.enum(RUN_STATES);
+export const endReasonSchema = z.enum(END_REASONS);
 
 export const SESSION_STATUSES = [
   "idle",
@@ -55,6 +61,8 @@ export const sessionSchema = z.object({
   changes: sessionChanges,
   /** Set once a PR was opened. */
   prUrl: z.string().nullable(),
+  /** The workspace has a remote the app may push to, so "Open a pull request" can be offered. */
+  canOpenPr: z.boolean(),
   /** Parent session when this one was started by a delegation. */
   parentSessionId: z.uuid().nullable(),
   /** The thread this session is a segment of. Null for delegated work (see `parentSessionId`). */
@@ -83,22 +91,71 @@ export const sessionPatchInput = z.object({
 });
 export type SessionPatchInput = z.input<typeof sessionPatchInput>;
 
-/** A message the owner sent. Assistant output lives in the run event stream. */
+/**
+ * A picture attached to a message. Images only in v1 (PNG, JPEG, WebP, GIF), at most four per
+ * message. `url` is served by the host; the agent gets the file by path.
+ */
+export const ATTACHMENT_MEDIA_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"] as const;
+export const MAX_ATTACHMENTS = 4;
+export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+
+export const attachmentSchema = z.object({
+  id: z.uuid(),
+  name: z.string(),
+  mediaType: z.enum(ATTACHMENT_MEDIA_TYPES),
+  sizeBytes: z.number().int().nonnegative(),
+  url: z.string(),
+  width: z.number().int().positive().nullable(),
+  height: z.number().int().positive().nullable(),
+});
+export type AttachmentDto = z.infer<typeof attachmentSchema>;
+
+/**
+ * `POST /threads/:id/attachments`. PROVISIONAL: the mock takes the file as a data URL in JSON; the
+ * real route is multipart. Only `uploadAttachment` in the web client knows the difference.
+ */
+export const attachmentCreateInput = z.object({
+  name: z.string().trim().min(1).max(200),
+  mediaType: z.enum(ATTACHMENT_MEDIA_TYPES),
+  dataUrl: z.string().startsWith("data:image/"),
+});
+export type AttachmentCreateInput = z.infer<typeof attachmentCreateInput>;
+
+/** Who wrote a message. Agent output is not a message: it lives in the run event stream. */
+export const MESSAGE_AUTHORS = ["owner", "agent", "automation", "system", "channel"] as const;
+
+/**
+ * Something said by anyone but the agent itself. `agent` as author means another agent wrote it:
+ * the task at the top of handed-off work.
+ */
 export const messageSchema = z.object({
   id: z.uuid(),
   sessionId: z.uuid(),
-  /** The run this prompt started. */
+  author: z.enum(MESSAGE_AUTHORS),
+  /**
+   * `queued`: sent while the agent was busy. It waits its turn and starts a run when the current
+   * one ends; until then it can be removed.
+   */
+  status: z.enum(["sent", "queued"]),
+  /** The run this prompt started. Null while queued. */
   runId: z.uuid().nullable(),
   text: z.string(),
+  attachments: z.array(attachmentSchema),
   createdAt: isoDate,
 });
 export type MessageDto = z.infer<typeof messageSchema>;
 
-export const messageCreateInput = z.object({
-  text: z.string().trim().min(1).max(20_000),
-  /** Client timezone, so the agent reads "today" in local time. */
-  timezone: z.string().max(64).optional(),
-});
+export const messageCreateInput = z
+  .object({
+    text: z.string().trim().max(20_000).default(""),
+    /** Ids from `POST /threads/:id/attachments`. */
+    attachmentIds: z.array(z.uuid()).max(MAX_ATTACHMENTS).default([]),
+    /** Client timezone, so the agent reads "today" in local time. */
+    timezone: z.string().max(64).optional(),
+  })
+  .refine((v) => v.text !== "" || v.attachmentIds.length > 0, {
+    message: "Write something or attach a picture",
+  });
 export type MessageCreateInput = z.input<typeof messageCreateInput>;
 
 export const runSchema = z.object({
@@ -106,7 +163,10 @@ export const runSchema = z.object({
   sessionId: z.uuid(),
   agentId: z.uuid(),
   status: runStateSchema,
-  error: z.object({ code: z.string(), message: z.string() }).nullable(),
+  /** Why it ended, when it did not simply succeed (`user`: stopped, `budget`: hit a limit). */
+  endReason: endReasonSchema.nullable(),
+  /** What went wrong, in plain words. Never a stack trace or a host path. */
+  error: z.string().nullable(),
   /** Last event seq; the transcript is complete up to here. */
   lastSeq: z.number().int().nonnegative(),
   costUsd: z.number().nonnegative().nullable(),
@@ -116,7 +176,11 @@ export const runSchema = z.object({
 });
 export type RunDto = z.infer<typeof runSchema>;
 
-export const messageCreateResult = z.object({ message: messageSchema, run: runSchema });
+/** `run` is null when the message was queued behind a run that is still going. */
+export const messageCreateResult = z.object({
+  message: messageSchema,
+  run: runSchema.nullable(),
+});
 export type MessageCreateResult = z.infer<typeof messageCreateResult>;
 
 /**
@@ -132,6 +196,33 @@ export interface SessionDetail {
   activeRun: RunDto | null;
 }
 
+/* ---- approvals: a resource of their own, because not every approval has a run ---- */
+
+/** What is being asked: a tool call of a run, or an action the owner started (PR, publish). */
+export const APPROVAL_KINDS = ["tool", "pull_request", "page_publish"] as const;
+
+export const approvalSchema = z.object({
+  id: z.uuid(),
+  kind: z.enum(APPROVAL_KINDS),
+  status: z.enum(APPROVAL_STATUSES),
+  /** Short name of the action: "Run a command", "Open a pull request". */
+  action: z.string(),
+  /** One sentence: exactly what will happen. */
+  summary: z.string(),
+  /** The exact target: command, branch, address. Approve does precisely this. */
+  details: z.array(z.object({ label: z.string(), value: z.string() })),
+  /** The run that waits on it. Null for an action the owner started. */
+  runId: z.uuid().nullable(),
+  sessionId: z.uuid().nullable(),
+  threadId: z.uuid().nullable(),
+  requestedAt: isoDate,
+  /** After this, nobody answered: the agent is told no. */
+  expiresAt: isoDate,
+  decidedAt: isoDate.nullable(),
+});
+export type ApprovalDto = z.infer<typeof approvalSchema>;
+
+/** `POST /approvals/:id/decision`. The first decision wins; a second one answers 409. */
 export const approvalDecisionInput = z.object({ decision: z.enum(["approve", "deny"]) });
 export type ApprovalDecisionInput = z.infer<typeof approvalDecisionInput>;
 
@@ -142,6 +233,8 @@ export const diffFileSchema = z.object({
   status: z.enum(["added", "modified", "deleted", "renamed"]),
   additions: z.number().int().nonnegative(),
   deletions: z.number().int().nonnegative(),
+  /** A private file (keys, `.env`): listed, never shown, never committed. `patch` is empty. */
+  hidden: z.boolean(),
   /** Unified diff for this file. */
   patch: z.string(),
 });
@@ -163,6 +256,8 @@ export type CommitInput = z.infer<typeof commitInput>;
 export const commitResult = z.object({
   session: sessionSchema,
   commit: z.object({ sha: z.string(), message: z.string() }),
+  /** Private files that were left out of the commit. */
+  skipped: z.array(z.string()),
 });
 export type CommitResult = z.infer<typeof commitResult>;
 
@@ -172,8 +267,10 @@ export const pullRequestInput = z.object({
 });
 export type PullRequestInput = z.infer<typeof pullRequestInput>;
 
-export const pullRequestResult = z.object({
-  session: sessionSchema,
-  pr: z.object({ url: z.string(), number: z.number().int().positive() }),
-});
-export type PullRequestResult = z.infer<typeof pullRequestResult>;
+/**
+ * `POST /sessions/:id/pr` does not act: pushing is outward, so it answers with a pending approval
+ * (kind `pull_request`). The pull request opens when the owner approves it; the session then
+ * reads `changes: "pr_open"` and carries `prUrl`.
+ */
+export const pullRequestResult = approvalSchema;
+export type PullRequestResult = ApprovalDto;

@@ -1,8 +1,9 @@
 import type {
+  ApprovalDto,
+  AttachmentDto,
   CommitResult,
   MessageCreateResult,
   MessageDto,
-  PullRequestResult,
   RunDto,
   SessionCreateInput,
   SessionDetail,
@@ -10,21 +11,26 @@ import type {
   SessionDto,
   SessionPatchInput,
 } from "@polvo/shared";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useCallback } from "react";
+import { useMutation } from "@tanstack/react-query";
 
-import { useActiveSpaceId } from "../state/activeSpace";
 import { request } from "./client";
 import { useInvalidateSpace, useSpaceQuery } from "./hooks";
-import { spaceKey } from "./queryClient";
 
+/**
+ * The engine side of chat: sessions (one conversation of a thread, or a piece of handed-off
+ * work), runs, the changes a session made, and approvals. Screens talk to threads (`threads.ts`);
+ * what is here acts on the session a thread is currently in.
+ */
 export type Session = SessionDto;
+export type Approval = ApprovalDto;
+export type Attachment = AttachmentDto;
 export type { MessageCreateResult, MessageDto, RunDto, SessionDetail, SessionDiff };
 
 const s = (id: string) => `/sessions/${encodeURIComponent(id)}`;
+const a = (id: string) => `/approvals/${encodeURIComponent(id)}`;
 
 /** Browser IANA zone, so the agent reads "today" in the owner's local time. */
-function browserTimezone(): string | undefined {
+export function browserTimezone(): string | undefined {
   try {
     return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
   } catch {
@@ -45,63 +51,43 @@ export const sendMessage = (sessionId: string, text: string) =>
   });
 export const cancelRun = (runId: string) =>
   request<RunDto>(`/runs/${encodeURIComponent(runId)}/cancel`, { method: "POST" });
-/** Answer an approval request. 409 when the run is no longer waiting on it. */
-export const decideApproval = (runId: string, approvalId: string, decision: "approve" | "deny") =>
-  request<{ approvalId: string; decision: "approve" | "deny" }>(
-    `/runs/${encodeURIComponent(runId)}/approvals/${encodeURIComponent(approvalId)}`,
-    { method: "POST", body: { decision } },
-  );
+
 export const getSessionDiff = (id: string) => request<SessionDiff>(`${s(id)}/diff`);
+/** Keep the changes. Private files are left out; `skipped` names them. */
 export const commitSession = (id: string, message: string) =>
   request<CommitResult>(`${s(id)}/commit`, { method: "POST", body: { message } });
 export const discardSession = (id: string) =>
   request<Session>(`${s(id)}/discard`, { method: "POST" });
-export const openPullRequest = (id: string, title: string, body?: string) =>
-  request<PullRequestResult>(`${s(id)}/pr`, { method: "POST", body: { title, body } });
+/**
+ * Ask to open a pull request. Nothing leaves the machine yet: the answer is an approval that
+ * says exactly what would be pushed, and it happens when that approval is approved.
+ */
+export const requestPullRequest = (id: string, title: string, body?: string) =>
+  request<Approval>(`${s(id)}/pr`, { method: "POST", body: { title, body } });
+
+/** Approvals still waiting (default) or with any status. */
+export const listApprovals = async (status?: Approval["status"]) =>
+  (await request<{ items: Approval[] }>("/approvals", { query: { status } })).items;
+export const getApproval = (id: string) => request<Approval>(a(id));
+/** Answer an approval. The first answer wins; a second one fails with 409. */
+export const decideApproval = (id: string, decision: "approve" | "deny") =>
+  request<Approval>(`${a(id)}/decision`, { method: "POST", body: { decision } });
 
 export const useSessions = () => useSpaceQuery(["sessions"], listSessions);
 export const useSession = (id: string) =>
   useSpaceQuery(["sessions", id], () => getSession(id), id !== "");
 export const useSessionDiff = (id: string, enabled = true) =>
   useSpaceQuery(["sessions", id, "diff"], () => getSessionDiff(id), id !== "" && enabled);
+export const useApproval = (id: string, enabled = true) =>
+  useSpaceQuery(["approvals", id], () => getApproval(id), id !== "" && enabled);
 
-/** New session with an agent + its first prompt. Resolves to the session (navigate to it). */
-export function useStartSession() {
-  const invalidate = useInvalidateSpace();
-  return useMutation({
-    mutationFn: async (input: { agentId: string; text: string; workspaceId?: string | null }) => {
-      const session = await createSession({
-        agentId: input.agentId,
-        ...(input.workspaceId !== undefined ? { workspaceId: input.workspaceId } : {}),
-      });
-      const sent = await sendMessage(session.id, input.text);
-      return { session, ...sent };
-    },
-    onSuccess: () => invalidate("sessions"),
-  });
-}
-
-export function useSendMessage(sessionId: string) {
-  const invalidate = useInvalidateSpace();
-  return useMutation({
-    mutationFn: (text: string) => sendMessage(sessionId, text),
-    onSuccess: () => invalidate("sessions"),
-  });
-}
-
-/** Refetch a session's detail (after a run ends, to fold the live view into history). */
-export function useRefreshSession(id: string): () => Promise<void> {
-  const qc = useQueryClient();
-  const spaceId = useActiveSpaceId();
-  return useCallback(async () => {
-    await qc.invalidateQueries({ queryKey: spaceKey(spaceId, "sessions") });
-    await qc.refetchQueries({ queryKey: spaceKey(spaceId, "sessions", id) });
-  }, [qc, spaceId, id]);
-}
-
+/** Session actions change what the thread shows (state, changes), so both are refreshed. */
 function useSessionAction<A, R>(fn: (a: A) => Promise<R>) {
   const invalidate = useInvalidateSpace();
-  return useMutation({ mutationFn: fn, onSuccess: () => invalidate("sessions") });
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: () => Promise.all([invalidate("sessions"), invalidate("threads")]),
+  });
 }
 
 export const useCommitSession = () =>
@@ -109,9 +95,27 @@ export const useCommitSession = () =>
     commitSession(id, message),
   );
 export const useDiscardSession = () => useSessionAction(discardSession);
-export const useOpenPullRequest = () =>
-  useSessionAction(({ id, title }: { id: string; title: string }) => openPullRequest(id, title));
+export const useRequestPullRequest = () =>
+  useSessionAction(({ id, title }: { id: string; title: string }) =>
+    requestPullRequest(id, title),
+  );
 export const useUpdateSession = () =>
   useSessionAction(({ id, patch }: { id: string; patch: SessionPatchInput }) =>
     updateSession(id, patch),
   );
+
+export function useDecideApproval() {
+  const invalidate = useInvalidateSpace();
+  return useMutation({
+    mutationFn: ({ id, decision }: { id: string; decision: "approve" | "deny" }) =>
+      decideApproval(id, decision),
+    // Also on failure: a 409 means someone (or the clock) answered first, so read it again.
+    onSettled: () =>
+      Promise.all([invalidate("approvals"), invalidate("threads"), invalidate("sessions")]),
+  });
+}
+
+export function useCancelRun() {
+  const invalidate = useInvalidateSpace();
+  return useMutation({ mutationFn: cancelRun, onSettled: () => invalidate("threads") });
+}
