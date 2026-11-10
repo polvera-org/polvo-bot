@@ -1,0 +1,155 @@
+// The marketplace contract, live: the core catalog through the web app's own client
+// (`apps/web/src/api/market.ts`): browse, detail, add (one entry and a set), undo, update with
+// keep-a-copy, remove, the team shape; ids with `/` travel percent-encoded. "Edited" is the source
+// hash differing from the content hash; "update available" is a newer catalog version than the
+// copy's (an older copy is made by lowering its stored version, as an old install would have it).
+import {
+  agentSchema,
+  marketEntryDetail,
+  marketEntrySchema,
+  marketExtras,
+  marketInstallResult,
+  marketRemoveResult,
+  marketUpdateResult,
+} from "@polvo/shared";
+import type { AgentPatch } from "@polvo/shared";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { z } from "zod";
+
+import { SKIP_MESSAGE, dbReachable } from "../e2e/support/stack.js";
+import { refusal, startManage } from "./support/manage.js";
+import type { Manage } from "./support/manage.js";
+
+const reachable = await dbReachable();
+if (!reachable) console.warn(SKIP_MESSAGE);
+
+interface MarketClient {
+  listMarket(): Promise<unknown[]>;
+  getMarketEntry(id: string): Promise<unknown>;
+  getMarketExtras(): Promise<unknown>;
+  installMarketEntry(id: string): Promise<unknown>;
+  undoMarketInstall(id: string, ids: string[]): Promise<void>;
+  updateMarketEntry(id: string, body: { keepCopy?: boolean }): Promise<unknown>;
+  removeMarketEntry(id: string): Promise<unknown>;
+  applyMarketTeam(entryIds: string[]): Promise<unknown>;
+  canPretendMarketStates(): boolean;
+}
+interface AgentsClient {
+  getAgent(id: string): Promise<unknown>;
+  updateAgent(id: string, body: AgentPatch): Promise<unknown>;
+  listAgents(): Promise<unknown[]>;
+}
+
+describe.skipIf(!reachable)("market contract (web client against the composed server)", () => {
+  let m: Manage;
+  let web: MarketClient;
+  let agents: AgentsClient;
+  const list = async () => z.array(marketEntrySchema).parse(await web.listMarket());
+  const schema = () => `space_${m.spaceId.replace(/-/g, "")}`;
+
+  beforeAll(async () => {
+    m = await startManage({ mode: "fake" });
+    web = await m.web<MarketClient>("api/market.ts");
+    agents = await m.web<AgentsClient>("api/agents.ts");
+  });
+  afterAll(async () => {
+    await m?.stop();
+  });
+
+  it("listMarket: the catalog, nothing added yet; the demo control is mock-only", async () => {
+    const all = await list();
+    expect(all.length).toBeGreaterThan(5);
+    expect(new Set(all.map((e) => e.kind))).toEqual(new Set(["agent", "skill", "automation"]));
+    expect(all.every((e) => !e.installed && e.id.includes("/"))).toBe(true);
+    expect(web.canPretendMarketStates()).toBe(false);
+  });
+
+  it("getMarketEntry: an id with a slash, percent-encoded; content and no copy yet", async () => {
+    const agent = (await list()).find((e) => e.kind === "agent" && e.adds.some((a) => a.kind === "skill"))!;
+    const d = marketEntryDetail.parse(await web.getMarketEntry(agent.id));
+    expect(d.id).toBe(agent.id);
+    expect(d.content.kind).toBe("agent");
+    expect(d.yours).toBeNull();
+    expect(d.removal).toBeNull();
+    expect((await refusal(web.getMarketEntry("core/no-such-thing"))).status).toBe(404);
+  });
+
+  it("getMarketExtras: starters and the team shape", async () => {
+    const x = marketExtras.parse(await web.getMarketExtras());
+    expect(x.starters.length).toBeGreaterThan(0);
+    expect(x.team.length).toBeGreaterThan(0);
+  });
+
+  it("installMarketEntry then undoMarketInstall: an agent with its skills, and back", async () => {
+    const e = (await list()).find((x) => x.kind === "agent" && x.adds.some((a) => a.kind === "skill"))!;
+    const r = marketInstallResult.parse(await web.installMarketEntry(e.id));
+    expect(r.kind).toBe("agent");
+    expect(r.added[0]).toMatchObject({ kind: "agent", entryId: e.id, alreadyHad: false });
+    expect(r.added.some((a) => a.kind === "skill")).toBe(true);
+    expect(r.entry).toMatchObject({ installed: true, installedId: r.id, edited: false, updateAvailable: false });
+    // The agent is a chat agent with its thread.
+    const threads = await m.c.get<{ items: { agentId: string | null }[] }>("/api/threads");
+    expect(threads.json.items.some((t) => t.agentId === r.id)).toBe(true);
+    expect((await refusal(web.installMarketEntry(e.id))).status).toBe(409);
+
+    await web.undoMarketInstall(e.id, r.added.map((a) => a.id));
+    const after = (await list()).find((x) => x.id === e.id)!;
+    expect(after.installed).toBe(false);
+    expect((await refusal(agents.getAgent(r.id))).status).toBe(404);
+  });
+
+  it("an automation adds its agent too (a set)", async () => {
+    const auto = (await list()).find((x) => x.kind === "automation" && x.needsPlugins.length === 0 && x.adds.some((a) => a.kind === "agent"));
+    if (!auto) return;
+    const r = marketInstallResult.parse(await web.installMarketEntry(auto.id));
+    expect(r.kind).toBe("automation");
+    expect(r.added.some((a) => a.kind === "agent")).toBe(true);
+    const removed = marketRemoveResult.parse(await web.removeMarketEntry(auto.id));
+    expect(removed.entry.installed).toBe(false);
+  });
+
+  it("updateMarketEntry: update available on an older copy; keep a copy of mine, then take the new one", async () => {
+    const e = (await list()).find((x) => x.kind === "agent")!;
+    const r = marketInstallResult.parse(await web.installMarketEntry(e.id));
+    // An older copy, as an install from an earlier catalog would have it.
+    await m.composed.deps.pool.query(`update ${schema()}.agents set source_version = '0' where id = $1`, [r.id]);
+    expect((await list()).find((x) => x.id === e.id)).toMatchObject({ updateAvailable: true, edited: false, installedVersion: "0" });
+    expect(agentSchema.parse(await agents.getAgent(r.id)).updateAvailable).toBe(true);
+
+    // The owner changed theirs: "edited", and the agent no longer offers the update itself.
+    await agents.updateAgent(r.id, { instructions: "My own words." });
+    expect((await list()).find((x) => x.id === e.id)).toMatchObject({ updateAvailable: true, edited: true });
+    expect(agentSchema.parse(await agents.getAgent(r.id))).toMatchObject({ editedSinceInstall: true, updateAvailable: false });
+    const d = marketEntryDetail.parse(await web.getMarketEntry(e.id));
+    expect(d.yours).toMatchObject({ kind: "agent", instructions: "My own words." });
+
+    const u = marketUpdateResult.parse(await web.updateMarketEntry(e.id, { keepCopy: true }));
+    expect(u.entry).toMatchObject({ updateAvailable: false, edited: false, installedVersion: e.version });
+    expect(u.copyId).not.toBeNull();
+    const copy = agentSchema.parse(await agents.getAgent(u.copyId!));
+    expect(copy.instructions).toBe("My own words.");
+    expect(copy.isBundled).toBe(false);
+    expect((await refusal(web.updateMarketEntry(e.id, {}))).status).toBe(409);
+  });
+
+  it("removeMarketEntry: says what goes and what stays", async () => {
+    const e = (await list()).find((x) => x.kind === "agent" && x.installed)!;
+    const d = marketEntryDetail.parse(await web.getMarketEntry(e.id));
+    expect(d.removal?.goes.length).toBeGreaterThan(0);
+    const r = marketRemoveResult.parse(await web.removeMarketEntry(e.id));
+    expect(r.entry.installed).toBe(false);
+    expect(r.removal).toEqual(d.removal);
+    expect((await refusal(web.removeMarketEntry(e.id))).status).toBe(404);
+  });
+
+  it("applyMarketTeam: the suggested lines between the agents added", async () => {
+    const x = marketExtras.parse(await web.getMarketExtras());
+    const pick = x.team[0]!;
+    await web.installMarketEntry(pick.from);
+    await web.installMarketEntry(pick.to);
+    const r = z.object({ added: z.number() }).parse(await web.applyMarketTeam([pick.from, pick.to]));
+    expect(r.added).toBeGreaterThan(0);
+    // Again: nothing new.
+    expect(z.object({ added: z.number() }).parse(await web.applyMarketTeam([pick.from, pick.to])).added).toBe(0);
+  });
+});
