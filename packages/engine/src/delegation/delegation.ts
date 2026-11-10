@@ -40,7 +40,7 @@ import type {
   HostToolResult,
 } from "../extension/index.js";
 import type { RunScope } from "../tools/scope.js";
-import { intersectGrants, ownGrants } from "./grants.js";
+import { helperKeeps, intersectGrants, ownGrants } from "./grants.js";
 import { recoverDelegations } from "./recovery.js";
 import type { DelegationRecovery } from "./recovery.js";
 import { refuse, sentences } from "./refusals.js";
@@ -314,14 +314,17 @@ export function createDelegation(
         sentences.helperBudget(target.name, whyNoBudget(plan, target, space.timezone)),
       );
 
-    // DEL-4: what the helper may use is what both it and its caller may use.
+    // DEL-4: what the helper may use is what both it and its caller may use, except the tools
+    // that belong to the helper's own job (`helperKeeps`: the page tools).
+    const registry = deps.registry(space.id);
     const grants = intersectGrants(
       parent.grants,
       ownGrants(
         target,
         await inSpace(space, (db) => listAgentCredentialIds(db, target.id)),
-        deps.registry(space.id),
+        registry,
       ),
+      helperKeeps(registry),
     );
 
     // 6. The child: its own session, instructions, skills, harness and model; the caller's folder
@@ -433,6 +436,12 @@ export function createDelegation(
           progress(`${target.name} needs your OK.`, true);
           break;
         }
+        case "card":
+          // A page the helper deployed is the owner's to open: show its preview card in the
+          // caller's thread too, where the owner is looking (the helper's work is a side screen).
+          if (e.card.kind === "page")
+            parent.log.append({ type: "card", toolCallId: flight.toolCallId, card: e.card });
+          break;
         case "approval.resolved":
           if (flight.approvals.delete(e.approvalId))
             parent.log.append({

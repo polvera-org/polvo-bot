@@ -171,7 +171,7 @@ These port the agentd commands (`COMMANDS` in `cib:apps/agentd/src/types.ts`, ha
 - **DEL-1** The team view is a react-flow canvas of the space's agents. The owner draws directed edges "A may delegate to B" and removes them. Changes are saved and survive reload.
 - **DEL-2** The canvas refuses an edge that would create a cycle, and says why.
 - **DEL-3** **[P: delegation through the host]** Delegation is one app-provided MCP tool. Given agent A calls it for agent B, then the call succeeds only if the edge A→B exists. It is refused otherwise, with the list of allowed targets.
-- **DEL-4** The child run's grants are the intersection of the child agent's grants and the parent run's grants. Given B has a tool that A lacks, then B's delegated run cannot use it.
+- **DEL-4** The child run's grants are the intersection of the child agent's grants and the parent run's grants. Given B has a tool that A lacks, then B's delegated run cannot use it. Exception: a tool marked `helperKeeps` (the page tools; no credential slots, anything outward still asks the owner) stays with B when B's own agent lists it, so a main agent with no tools can hand a page to its page maker.
 - **DEL-5** The child's spend counts against its own budget and the parent run's per-run cap. The child cannot start if the parent's remaining cap is below a minimum (default $0.10).
 - **DEL-6** Depth limit (default 3, measured from the owner's chat). A delegation beyond it is refused. The runtime also refuses a delegation to any agent already in the current chain, even if the graph allows it.
 - **DEL-7** The parent transcript shows a delegation card: child agent, task text, live state, and the child's final summary. Tapping opens the child's own transcript (read-only, replayable like any run).

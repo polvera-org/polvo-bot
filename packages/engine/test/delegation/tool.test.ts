@@ -6,6 +6,7 @@ import {
   DELEGATION_REFUSALS,
   delegateInput,
   describeDelegate,
+  helperKeeps,
   helperPrompt,
   intersectGrants,
   ownGrants,
@@ -137,6 +138,30 @@ describe("a helper's grants", () => {
         { tools: ["a"], credentials: "plugin_slots" },
       ),
     ).toEqual({ tools: ["a"], credentials: [] });
+  });
+
+  it("keep the helper's own `helperKeeps` tools (the page tools) when the caller lacks them", () => {
+    const tools = [
+      { pluginId: "core", value: { name: "page_deploy", helperKeeps: true } },
+      { pluginId: "p", value: { name: "slack_post" } },
+    ];
+    const registry = {
+      tool: (name: string) => tools.find((t) => t.value.name === name),
+      tools: () => tools,
+    } as unknown as Registry;
+    const keeps = helperKeeps(registry);
+    // A main agent with only web search hands a page to its page maker.
+    expect(
+      intersectGrants(
+        { tools: ["search_web"], credentials: [] },
+        { tools: ["page_deploy", "slack_post", "search_web"], credentials: ["c"] },
+        keeps,
+      ),
+    ).toEqual({ tools: ["page_deploy", "search_web"], credentials: [] });
+    // Only the helper's own: a caller cannot hand a helper a page tool it does not list.
+    expect(
+      intersectGrants({ tools: ["page_deploy"], credentials: [] }, { tools: [], credentials: [] }, keeps).tools,
+    ).toEqual([]);
   });
 
   it("leave out tools that are gone or not offered to agents", () => {

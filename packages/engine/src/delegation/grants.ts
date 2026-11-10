@@ -3,9 +3,18 @@
 import { agentToolGrants, type Grants, type Registry } from "@polvo/kernel";
 import type { Agent } from "@polvo/db";
 
-/** Tools and credentials that are in both lists. Order follows `own`. */
-export function intersectGrants(parent: Grants, own: Grants): Grants {
-  const tools = new Set(parent.tools);
+/**
+ * Tools and credentials that are in both lists. Order follows `own`. `keeps` names the tools a
+ * helper keeps from `own` even when the caller lacks them (`ToolDef.helperKeeps`, such as the page
+ * tools: a main agent with no tools of its own hands a page to its page maker, which must deploy it).
+ */
+export function intersectGrants(
+  parent: Grants,
+  own: Grants,
+  keeps: (tool: string) => boolean = () => false,
+): Grants {
+  const parentTools = new Set(parent.tools);
+  const tools = { has: (name: string) => parentTools.has(name) || keeps(name) };
   // `plugin_slots` belongs to automation nodes. An agent's run never carries it, and it names no
   // credential a helper could be shown to share, so it intersects to nothing.
   const credentials = new Set(Array.isArray(parent.credentials) ? parent.credentials : []);
@@ -15,6 +24,11 @@ export function intersectGrants(parent: Grants, own: Grants): Grants {
       ? [...new Set(own.credentials)].filter((id) => credentials.has(id))
       : [],
   };
+}
+
+/** Whether a helper keeps `tool` from its own grants regardless of its caller. */
+export function helperKeeps(registry: Pick<Registry, "tool">): (tool: string) => boolean {
+  return (tool) => registry.tool(tool)?.value.helperKeeps === true;
 }
 
 /** The agent's own grants, as a run of its own would get them (with every `everyAgent` tool). */

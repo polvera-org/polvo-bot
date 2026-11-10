@@ -1,6 +1,6 @@
 export { ASKED_BY, DEFAULT_DELEGATION_CONFIG, createDelegation } from "./delegation.js";
 export type { Delegation, DelegationConfig, DelegationDeps } from "./delegation.js";
-export { intersectGrants, ownGrants } from "./grants.js";
+export { helperKeeps, intersectGrants, ownGrants } from "./grants.js";
 export { recoverDelegations } from "./recovery.js";
 export type { DelegationRecovery, DelegationRecoveryDeps } from "./recovery.js";
 export { DELEGATION_REFUSALS } from "./refusals.js";

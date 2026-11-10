@@ -38,6 +38,13 @@ export interface ToolDef<I extends z.ZodType = z.ZodType, O extends z.ZodType = 
    * `read` tool with no credential slots may be: nothing it does needs the owner's say.
    */
   everyAgent?: boolean;
+  /**
+   * A delegated helper keeps this tool when its own agent lists it, even if its caller does not
+   * (the one exception to DEL-4's intersection). For tools whose job belongs to the helper and
+   * that give the caller nothing it could misuse: no credential slots, and anything outward still
+   * asks the owner. The page tools are: the main agent hands a page to Pixel, which must deploy it.
+   */
+  helperKeeps?: boolean;
   /** Plugin secret fields it reads; checked against the caller's grants. */
   credentialSlots?: string[];
   /** The output is wrapped as untrusted content before a model sees it (SAFE-12). */
@@ -70,6 +77,8 @@ export function defineTool<I extends z.ZodType, O extends z.ZodType>(
     throw new Error(
       `tool ${t.name}: only a read tool with no credential slots may be granted to every agent`,
     );
+  if (t.helperKeeps && (t.credentialSlots?.length ?? 0) > 0)
+    throw new Error(`tool ${t.name}: a tool with credential slots cannot be kept by a helper`);
   return t;
 }
 

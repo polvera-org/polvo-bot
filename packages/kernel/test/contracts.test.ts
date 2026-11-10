@@ -393,6 +393,8 @@ describe("tools and nodes", () => {
     expect(() => defineTool({ ...tool, everyAgent: true, effect: "write" })).toThrow(/every agent/);
     expect(() => defineTool({ ...tool, everyAgent: true, credentialSlots: ["apiKey"] })).toThrow(/every agent/);
     expect(defineTool({ ...tool, everyAgent: true }).everyAgent).toBe(true);
+    expect(() => defineTool({ ...tool, helperKeeps: true, credentialSlots: ["apiKey"] })).toThrow(/kept by a helper/);
+    expect(defineTool({ ...tool, helperKeeps: true, effect: "write" }).helperKeeps).toBe(true);
   });
 
   it("grants an agent its listed tools, then every everyAgent tool", () => {
