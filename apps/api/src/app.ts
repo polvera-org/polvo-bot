@@ -25,6 +25,7 @@ import { API_ROUTER_OPTIONS, createGuard, isPublicPath } from "./http/guard.js";
 import { pageMakers } from "./pages-makers.js";
 import { createMarket } from "./market/service.js";
 import type { Market } from "./market/service.js";
+import { accountRoutes } from "./routes/account.js";
 import { agentProfileRoutes } from "./routes/agentProfile.js";
 import { agentRoutes } from "./routes/agents.js";
 import { automationRoutes } from "./routes/automations.js";
@@ -135,6 +136,7 @@ export async function createApp(deps: ApiDeps, opts: CreateAppOptions = {}): Pro
   const z = app.withTypeProvider<ZodTypeProvider>();
   instanceRoutes(z, ctx);
   spaceRoutes(z, ctx);
+  accountRoutes(z, ctx);
   threadRoutes(z, ctx);
   sessionRoutes(z, ctx);
   runRoutes(z, ctx);
