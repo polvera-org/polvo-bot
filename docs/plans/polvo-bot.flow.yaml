@@ -142,7 +142,7 @@ steps:
     title: "Agent creation and editing: traits, instructions with AI help, avatar, skills, workspace, limits (sonnet)"
     depends_on: [ux-nav, theme-fix]
     artifacts: [apps/web/src/routes/agents/editor]
-    status: doing
+    status: done
     notes: "One designer per screen, as Nicolas asked."
 
   - id: ui-skills
