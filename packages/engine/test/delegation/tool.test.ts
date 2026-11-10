@@ -148,10 +148,25 @@ describe("a helper's grants", () => {
               pluginId: "p",
               value: { surface: name === "node_only" ? ["automation"] : undefined },
             },
+      tools: () => [],
     } as unknown as Registry;
     expect(ownGrants({ allowedTools: ["read", "gone", "node_only"] }, ["c1"], registry)).toEqual({
       tools: ["read"],
       credentials: ["c1"],
     });
+  });
+
+  it("add every tool granted to every agent, so a helper keeps web search", () => {
+    const tools = [
+      { pluginId: "core", value: { name: "search_web", everyAgent: true } },
+      { pluginId: "p", value: { name: "read" } },
+    ];
+    const registry = {
+      tool: (name: string) => tools.find((t) => t.value.name === name),
+      tools: () => tools,
+    } as unknown as Registry;
+    const own = ownGrants({ allowedTools: [] }, [], registry);
+    expect(own.tools).toEqual(["search_web"]);
+    expect(intersectGrants({ tools: ["search_web", "read"], credentials: [] }, own).tools).toEqual(["search_web"]);
   });
 });

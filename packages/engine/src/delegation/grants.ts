@@ -1,6 +1,6 @@
 // DEL-4: a helper may use what its own agent may use and its caller may use, and nothing else.
 // `delegate` and `wait` are not grants; they follow from the lines between agents.
-import type { Grants, Registry } from "@polvo/kernel";
+import { agentToolGrants, type Grants, type Registry } from "@polvo/kernel";
 import type { Agent } from "@polvo/db";
 
 /** Tools and credentials that are in both lists. Order follows `own`. */
@@ -17,17 +17,14 @@ export function intersectGrants(parent: Grants, own: Grants): Grants {
   };
 }
 
-/** The agent's own grants, as a run of its own would get them. */
+/** The agent's own grants, as a run of its own would get them (with every `everyAgent` tool). */
 export function ownGrants(
   agent: Pick<Agent, "allowedTools">,
   credentialIds: string[],
   registry: Registry,
 ): Grants {
   return {
-    tools: agent.allowedTools.filter((name) => {
-      const tool = registry.tool(name)?.value;
-      return !!tool && (!tool.surface || tool.surface.includes("agent"));
-    }),
+    tools: agentToolGrants(agent.allowedTools, registry),
     credentials: credentialIds,
   };
 }
