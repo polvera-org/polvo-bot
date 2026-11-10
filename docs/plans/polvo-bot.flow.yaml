@@ -335,7 +335,7 @@ steps:
     title: "Research plugin: tools ported from pulse, research and markets, plus the bundled routine and skills (opus)"
     depends_on: [kernel, db]
     artifacts: [packages/plugin-research]
-    status: todo
+    status: doing
 
   - id: pages
     phase: implement
