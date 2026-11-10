@@ -343,7 +343,7 @@ steps:
     title: "packages/pages and site-kit: deploy store, validation, publish and rollback, local target, page tools (opus)"
     depends_on: [kernel, db]
     artifacts: [packages/pages, packages/site-kit]
-    status: doing
+    status: done
 
   - id: api
     phase: implement
