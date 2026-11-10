@@ -1,5 +1,8 @@
-import { Avatar, Button, Menu, MenuItem, MenuSeparator } from "@polvo/ui";
-import { Check, ChevronsUpDown, Plus, Settings2 } from "lucide-react";
+import { CaretUpDownIcon } from "@phosphor-icons/react/dist/csr/CaretUpDown";
+import { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
+import { PlusIcon } from "@phosphor-icons/react/dist/csr/Plus";
+import { SlidersHorizontalIcon } from "@phosphor-icons/react/dist/csr/SlidersHorizontal";
+import { Avatar, Button, Icon, Menu, MenuItem, MenuSeparator } from "@polvo/ui";
 import { useState } from "react";
 import { useNavigate } from "react-router";
 
@@ -30,7 +33,7 @@ export function SpaceSwitcher() {
               <span className="sr-only">Space: </span>
               {name}
             </span>
-            <ChevronsUpDown className="space-switch__chevron" aria-hidden />
+            <Icon icon={CaretUpDownIcon} size={14} className="space-switch__chevron" />
           </Button>
         )}
       >
@@ -39,7 +42,7 @@ export function SpaceSwitcher() {
           return (
             <MenuItem
               key={s.id}
-              icon={current ? <Check /> : <span />}
+              icon={current ? <Icon icon={CheckIcon} /> : <span />}
               aria-current={current || undefined}
               onSelect={() => {
                 if (current) return;
@@ -53,10 +56,13 @@ export function SpaceSwitcher() {
           );
         })}
         <MenuSeparator />
-        <MenuItem icon={<Plus />} onSelect={() => setCreating(true)}>
+        <MenuItem icon={<Icon icon={PlusIcon} />} onSelect={() => setCreating(true)}>
           New space…
         </MenuItem>
-        <MenuItem icon={<Settings2 />} onSelect={() => void navigate("/settings/spaces")}>
+        <MenuItem
+          icon={<Icon icon={SlidersHorizontalIcon} />}
+          onSelect={() => void navigate("/settings/spaces")}
+        >
           Manage spaces
         </MenuItem>
       </Menu>

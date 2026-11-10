@@ -1,26 +1,33 @@
 /* Writing help: a suggestion beside the owner's text, and the line diff it is read against.
    Tokens only. */
 
+/* Printed beside the text it is about, tied to it by one sky rule on the left: no box. The one
+   box inside is the draft itself, the thing you can take. */
 .suggestion {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--polvo-space-3);
   width: 100%;
-  padding: var(--polvo-space-3) var(--polvo-space-4);
-  border-radius: var(--polvo-radius-card);
-  background-color: var(--polvo-surface-2);
+  padding: var(--polvo-space-1) 0 var(--polvo-space-1) var(--polvo-space-4);
+  border-left: 2px solid var(--polvo-border);
   color: var(--polvo-text-muted);
   font-size: var(--polvo-text-sm);
 }
+/* work in motion is sky */
+.suggestion--working {
+  border-left-color: var(--polvo-sky);
+  color: var(--polvo-sky-text);
+  font-weight: var(--polvo-weight-semibold);
+}
 .suggestion--ready {
   display: grid;
-  background-color: var(--polvo-accent-subtle);
+  border-left-color: var(--polvo-sky);
   color: var(--polvo-text);
 }
 .suggestion__title {
   margin: 0;
-  font-weight: var(--polvo-weight-semibold);
+  font-weight: var(--polvo-weight-bold);
 }
 .suggestion__note {
   margin: 0;
@@ -33,15 +40,18 @@
   gap: var(--polvo-space-2);
 }
 .suggestion__link {
-  color: var(--polvo-accent);
-  font-weight: var(--polvo-weight-medium);
+  color: var(--polvo-sky-text);
+  font-weight: var(--polvo-weight-semibold);
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 .suggestion__draft,
 .line-diff {
   max-height: 22rem;
   padding: var(--polvo-space-3);
+  border: 1px solid var(--polvo-border);
   border-radius: var(--polvo-radius-control);
-  background-color: var(--polvo-raised);
+  background-color: var(--polvo-surface);
   color: var(--polvo-text);
   font-size: var(--polvo-text-sm);
   line-height: var(--polvo-leading-normal);

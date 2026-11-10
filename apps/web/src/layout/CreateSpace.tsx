@@ -1,4 +1,4 @@
-import { Button, Card, CardBody, CardHeader, CardTitle, Dialog, FormStack, Input } from "@polvo/ui";
+import { AgentAvatar, Button, Dialog, FormStack, Input } from "@polvo/ui";
 import { useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 
 import { errorMessage, useCreateSpace, type Space } from "../api";
@@ -96,22 +96,20 @@ export function CreateFirstSpace() {
   const [pending, setPending] = useState(false);
   return (
     <div className="page-center">
-      <Card>
-        <CardHeader>
-          <CardTitle>Create your first space</CardTitle>
-        </CardHeader>
-        <CardBody>
-          <CreateSpaceForm
-            formId="first-space-form"
-            onCreated={() => undefined}
-            onPendingChange={setPending}
-          >
-            <Button type="submit" variant="primary" loading={pending}>
-              Continue
-            </Button>
-          </CreateSpaceForm>
-        </CardBody>
-      </Card>
+      {/* Printed on the page: Polvo, the question, the one field. No card around a form. */}
+      <div className="first-space">
+        <AgentAvatar seed="" look="polvo" size="xl" mood="happy" />
+        <h1 className="first-space__title">Create your first space</h1>
+        <CreateSpaceForm
+          formId="first-space-form"
+          onCreated={() => undefined}
+          onPendingChange={setPending}
+        >
+          <Button type="submit" variant="primary" loading={pending}>
+            Continue
+          </Button>
+        </CreateSpaceForm>
+      </div>
     </div>
   );
 }

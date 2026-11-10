@@ -1,7 +1,9 @@
-/* App frame and app-wide helpers. Tokens only: no raw colors. Unlayered, so it wins over
-   @polvo/ui layers.
+/* App frame and app-wide helpers, direction A (packages/ui/DESIGN-A.md). Tokens only: no raw
+   colours. Unlayered, so it wins over @polvo/ui layers.
    Interaction rule everywhere here: hover/active = overlay (background-image), selected =
-   fill (background-color). They compose, so a hovered selected row still reads as selected. */
+   fill (background-color). They compose, so a hovered selected row still reads as selected.
+   A filled pill (the lime "needs you" line) changes its fill instead, through the kit button's
+   own --_bg-hover / --_bg-active. */
 
 .text-muted {
   color: var(--polvo-text-muted);
@@ -31,19 +33,23 @@
 }
 
 a.link {
-  color: var(--polvo-accent);
+  color: var(--polvo-sky-text);
+  font-weight: var(--polvo-weight-semibold);
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 /* ---- frame: chat list + stage + dock (docs/design/ux.md, "Layouts") ----
    Breakpoints (the same numbers are in src/lib/viewport.ts):
      phone   < 768        one pane at a time
-     tablet  768 – 1099   list 320px + stage
-     desktop >= 1100      list 340px + stage
-   Both panes are always rendered; these rules only decide which one shows. */
+     tablet  768 – 1099   list 304px + stage
+     desktop >= 1100      list 320px + stage
+   Both panes are always rendered; these rules only decide which one shows.
+   The list is a column of the page behind one hairline: same paper, no panel fill. */
 
 .shell {
   display: grid;
-  grid-template: "roster stage" minmax(0, 1fr) "dock stage" auto / 320px minmax(0, 1fr);
+  grid-template: "roster stage" minmax(0, 1fr) "dock stage" auto / 304px minmax(0, 1fr);
   height: 100dvh;
   overflow: hidden;
   background-color: var(--polvo-bg);
@@ -70,7 +76,7 @@ a.link {
 }
 @media (min-width: 1100px) {
   .shell {
-    grid-template-columns: 340px minmax(0, 1fr);
+    grid-template-columns: 320px minmax(0, 1fr);
   }
 }
 
@@ -131,6 +137,16 @@ a.link {
 .roster__scroll > .polvo-empty {
   padding-top: var(--polvo-space-7);
 }
+/* a group of the list is named by a small mono label, like every group on the page */
+.roster__scroll .polvo-chat-list__title {
+  padding: var(--polvo-space-3) var(--polvo-space-3) var(--polvo-space-1);
+  font-family: var(--polvo-font-mono);
+  font-size: var(--polvo-text-xs);
+  font-weight: var(--polvo-weight-regular);
+  letter-spacing: var(--polvo-tracking-label);
+  text-transform: uppercase;
+  color: var(--polvo-text-subtle);
+}
 /* room for the floating button, so the last row is never under it */
 .shell__roster:has(> .roster__fab) > .roster__scroll {
   padding-bottom: calc(var(--polvo-space-6) + 56px);
@@ -142,6 +158,30 @@ a.link {
   display: flex;
 }
 
+/* who needs me: the one lime thing on the list, and only while somebody waits on the owner.
+   Lime is a fill under ink, held on the paper by its rim (--polvo-lime-line). */
+.roster__needs {
+  display: flex;
+  padding: var(--polvo-space-1) var(--polvo-space-1) var(--polvo-space-2);
+}
+.needs-you.polvo-button {
+  --_bg: var(--polvo-lime);
+  --_fg: var(--polvo-on-lime);
+  --_border: var(--polvo-lime-line);
+  --_bg-hover: var(--polvo-lime-hover);
+  --_bg-active: var(--polvo-lime-hover);
+  flex: 1 1 auto;
+  justify-content: flex-start;
+  min-width: 0;
+  min-height: 40px;
+  height: auto;
+  padding-block: var(--polvo-space-1);
+  line-height: var(--polvo-leading-tight);
+  white-space: normal;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
 /* the space's name is the list's title, and the way to another space */
 .space-switch.polvo-button {
   flex: 1 1 auto;
@@ -151,7 +191,7 @@ a.link {
   height: 44px;
   padding: 0 var(--polvo-space-2);
   font-size: var(--polvo-text-lg);
-  font-weight: var(--polvo-weight-bold);
+  font-weight: var(--polvo-weight-heavy);
   letter-spacing: var(--polvo-tracking-tight);
 }
 .space-switch__avatar {
@@ -165,43 +205,7 @@ a.link {
 }
 .space-switch__chevron {
   flex: none;
-  width: 14px;
-  height: 14px;
   color: var(--polvo-text-subtle);
-}
-
-/* a routine's face: a quiet tile, so it never reads as an agent */
-.routine-tile {
-  display: inline-grid;
-  flex: none;
-  place-items: center;
-  width: 44px;
-  height: 44px;
-  color: var(--polvo-text-muted);
-  background-color: var(--polvo-surface-2);
-  border-radius: var(--polvo-radius-lg);
-}
-.routine-tile > svg {
-  width: 20px;
-  height: 20px;
-}
-.routine-tile--sm {
-  width: 36px;
-  height: 36px;
-  border-radius: var(--polvo-radius-md);
-}
-.routine-tile--sm > svg {
-  width: 18px;
-  height: 18px;
-}
-.routine-tile--lg {
-  width: 96px;
-  height: 96px;
-  border-radius: var(--polvo-radius-xl);
-}
-.routine-tile--lg > svg {
-  width: 40px;
-  height: 40px;
 }
 
 /* ---- jump sheet ---- */
@@ -223,18 +227,34 @@ a.link {
 .jump__results .polvo-nav-row {
   border-radius: var(--polvo-radius-lg);
 }
+/* the group's name: `polvo-label` (mono, uppercase, subtle) with the rows' own indent */
 .jump__group-title {
   margin: 0;
-  padding: var(--polvo-space-2) var(--polvo-space-3) var(--polvo-space-1);
-  font-size: var(--polvo-text-xs);
-  font-weight: var(--polvo-weight-semibold);
-  color: var(--polvo-text-muted);
+  padding: var(--polvo-space-3) var(--polvo-space-4) var(--polvo-space-1);
+  font-weight: var(--polvo-weight-regular);
 }
 .jump .polvo-empty {
   padding: var(--polvo-space-6) var(--polvo-space-4);
 }
 
-/* full-page loading: a few quiet skeleton rows, no text */
-.page-loading {
-  width: min(360px, 80vw);
+/* ---- the first space: printed on the page, no card around the form ---- */
+
+.first-space {
+  display: grid;
+  justify-items: center;
+  gap: var(--polvo-space-4);
+  width: min(100%, 24rem);
+  text-align: center;
+}
+.first-space__title {
+  margin: 0;
+  font-size: var(--polvo-text-xl);
+  font-weight: var(--polvo-weight-heavy);
+  line-height: var(--polvo-display-leading);
+  letter-spacing: var(--polvo-display-tracking);
+}
+.first-space > .polvo-form-stack,
+.first-space > form {
+  width: 100%;
+  text-align: left;
 }

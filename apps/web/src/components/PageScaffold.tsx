@@ -1,11 +1,12 @@
-import { Button, Fab, Screen, type ScreenProps } from "@polvo/ui";
-import { Plus } from "lucide-react";
-import { useEffect, type ReactNode } from "react";
+import { PlusIcon } from "@phosphor-icons/react/dist/csr/Plus";
+import { Button, Fab, Icon, Screen, type ScreenProps } from "@polvo/ui";
+import type { ReactNode } from "react";
 import { useNavigate } from "react-router";
 
 import { useGoBack } from "../lib/back";
-import { BackButton } from "./BackButton";
+import { useTabTitle } from "../lib/title";
 import { useIsPhone } from "../lib/viewport";
+import { BackButton } from "./BackButton";
 
 /** The one thing you can add or start on this screen. */
 export interface PrimaryAction {
@@ -59,11 +60,8 @@ export function PageScaffold({
   const phone = useIsPhone();
   const navigate = useNavigate();
   const goBack = useGoBack(back ?? "/");
-  const tabTitle = documentTitle ?? (typeof title === "string" ? title : undefined);
-
-  useEffect(() => {
-    if (tabTitle) document.title = `${tabTitle} · polvo`;
-  }, [tabTitle]);
+  // The browser tab: "Skills · Polvo".
+  useTabTitle((documentTitle ?? (typeof title === "string" ? title : "")) || undefined);
 
   const runPrimary = primaryAction
     ? () => {
@@ -86,7 +84,7 @@ export function PageScaffold({
               <Button
                 variant="primary"
                 size="sm"
-                leadingIcon={primaryAction.icon ?? <Plus />}
+                leadingIcon={primaryAction.icon ?? <Icon icon={PlusIcon} />}
                 disabled={primaryAction.disabled}
                 onClick={runPrimary}
               >
@@ -99,7 +97,7 @@ export function PageScaffold({
       fab={
         primaryAction && phone ? (
           <Fab
-            icon={primaryAction.icon ?? <Plus />}
+            icon={primaryAction.icon ?? <Icon icon={PlusIcon} />}
             label={primaryAction.label}
             disabled={primaryAction.disabled}
             onClick={runPrimary}

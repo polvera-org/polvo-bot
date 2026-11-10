@@ -1,0 +1,19 @@
+/* A routine's mark: a bolt printed on the page, in the slot an agent's face would take. */
+
+.routine-mark {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  color: var(--polvo-text);
+}
+.routine-mark--sm {
+  width: 40px;
+  height: 40px;
+}
+.routine-mark--lg {
+  width: 96px;
+  height: 96px;
+  color: var(--polvo-text-muted);
+}

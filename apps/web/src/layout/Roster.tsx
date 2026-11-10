@@ -1,3 +1,4 @@
+import { HandPalmIcon } from "@phosphor-icons/react/dist/csr/HandPalm";
 import {
   AgentAvatar,
   Banner,
@@ -5,19 +6,20 @@ import {
   ChatList,
   ChatRow,
   EmptyState,
+  Icon,
   SkeletonList,
-  type AgentAvatarState,
   type ChatRowProps,
 } from "@polvo/ui";
-import { Bot, Zap } from "lucide-react";
 import { useHref, useLinkClickHandler, useLocation, useNavigate } from "react-router";
 
 import { useAgents, useThreads, type Agent, type Thread } from "../api";
 import { useAgentStatus } from "../api/agentProfile";
+import { RoutineMark } from "../components/RoutineMark";
 import { agentSeed } from "../lib/agents";
 import { chatTime } from "../lib/dates";
 import { markdownToPlain } from "../lib/plainText";
 import { subjectOf } from "./places";
+import { askingElsewhere, faceOfThread } from "./status";
 
 /** What a thread's row says, from its state. One line: state replaces the last message. */
 export function rowStatus(
@@ -72,13 +74,6 @@ export function rowStatus(
   };
 }
 
-const ROW_FACE: Record<Thread["state"], AgentAvatarState> = {
-  idle: "idle",
-  working: "working",
-  waiting_approval: "waiting",
-  error: "error",
-};
-
 function ThreadRow({
   thread,
   agent,
@@ -95,7 +90,6 @@ function ThreadRow({
   const href = useHref(to);
   const onClick = useLinkClickHandler<HTMLElement>(to);
   const { spoken, ...status } = rowStatus(thread, agent, paused);
-  const resting = paused && thread.state === "idle" && !thread.agentDeleted;
   const unread = thread.unreadCount;
   const label = [thread.title, spoken, unread > 0 ? `${unread} new` : null]
     .filter(Boolean)
@@ -109,15 +103,12 @@ function ThreadRow({
           <AgentAvatar
             seed={agentSeed(agent ?? { name: thread.title, avatarSeed: null })}
             size={44}
-            // The face says the state too: waiting looks up with a raised arm, an error leans.
-            state={thread.agentDeleted ? "idle" : ROW_FACE[thread.state]}
-            // A paused agent rests: half-closed eyes, until it is resumed.
-            {...(resting ? { mood: "sleepy" as const } : {})}
+            // The face says the state too, and at this size the three that matter carry a mark:
+            // lime for "needs you", a check for "done, come and read", flame for "failed".
+            state={faceOfThread(thread, paused)}
           />
         ) : (
-          <span className="routine-tile" aria-hidden>
-            <Zap />
-          </span>
+          <RoutineMark />
         )
       }
       time={thread.lastMessage ? chatTime(thread.lastMessage.at) : undefined}
@@ -127,6 +118,30 @@ function ThreadRow({
       onClick={onClick}
       actionLabel={label}
     />
+  );
+}
+
+/**
+ * Who needs me: one lime line at the top of the list while a chat other than the open one is
+ * stopped at a question. It names the chat when there is one, counts them when there are more,
+ * and goes to the first. No lime on screen means nobody is waiting on the owner.
+ */
+function NeedsYou({ asking }: { asking: readonly Thread[] }) {
+  const navigate = useNavigate();
+  const first = asking[0];
+  if (!first) return null;
+  return (
+    <div className="roster__needs">
+      <Button
+        className="needs-you"
+        size="sm"
+        leadingIcon={<Icon icon={HandPalmIcon} size={16} />}
+        onClick={() => void navigate(`/chat/${first.id}`)}
+        data-testid="needs-you"
+      >
+        {asking.length === 1 ? `${first.title} needs you` : `${asking.length} chats need you`}
+      </Button>
+    </div>
   );
 }
 
@@ -173,11 +188,12 @@ export function Roster() {
   if (people.length === 0 && routines.length === 0) {
     return (
       <EmptyState
-        icon={<Bot />}
+        // Polvo itself, standing by: the list is empty, not broken.
+        icon={<AgentAvatar seed="" look="polvo" size={72} />}
         title="Nobody here yet"
         description="Add your first agent and it shows up here, ready to talk."
         action={
-          <Button variant="primary" onClick={() => void navigate("/agents/new")}>
+          <Button variant="sky" onClick={() => void navigate("/agents/new")}>
             Add an agent
           </Button>
         }
@@ -187,6 +203,7 @@ export function Roster() {
 
   return (
     <>
+      <NeedsYou asking={askingElsewhere([...people, ...routines], subject.threadId)} />
       {people.length > 0 ? (
         <ChatList aria-label="Agents">
           {people.map((t) => (

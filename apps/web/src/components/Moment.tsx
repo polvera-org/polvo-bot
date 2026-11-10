@@ -1,4 +1,5 @@
-import { Check } from "lucide-react";
+import { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
+import { Icon } from "@polvo/ui";
 import type { ReactNode } from "react";
 
 import "./moment.css";
@@ -35,8 +36,9 @@ export function Moment({
       <div className="moment__body">
         <div className="moment__mark">
           {mark ?? (
+            // Done is ink with a check: one solid disc, no tint behind it.
             <span className="moment__tick" aria-hidden>
-              <Check />
+              <Icon icon={CheckIcon} size={36} />
             </span>
           )}
         </div>

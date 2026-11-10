@@ -1,4 +1,4 @@
-/* A titled stretch of a long form or page. Tokens only. */
+/* A titled stretch of a long form or page, printed on the page: no box. Tokens only. */
 
 .form-section {
   display: grid;
@@ -13,7 +13,9 @@
 .form-section__title {
   margin: 0;
   font-size: var(--polvo-text-lg);
-  font-weight: var(--polvo-weight-semibold);
+  font-weight: var(--polvo-weight-heavy);
+  line-height: var(--polvo-leading-tight);
+  letter-spacing: var(--polvo-tracking-tight);
   color: var(--polvo-text);
 }
 .form-section__note {
@@ -22,8 +24,12 @@
   font-size: var(--polvo-text-sm);
   line-height: var(--polvo-leading-normal);
 }
-/* quiet: the small heading a `RowGroup` has, for groups of facts that are not rows */
+/* quiet: the small mono label a `RowGroup` has, for groups of facts that are not rows */
 .form-section--quiet > .form-section__head > .form-section__title {
-  font-size: var(--polvo-text-sm);
-  color: var(--polvo-text-muted);
+  font-family: var(--polvo-font-mono);
+  font-size: var(--polvo-text-xs);
+  font-weight: var(--polvo-weight-regular);
+  letter-spacing: var(--polvo-tracking-label);
+  text-transform: uppercase;
+  color: var(--polvo-text-subtle);
 }
