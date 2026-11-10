@@ -77,7 +77,7 @@ steps:
     title: "Market and plugins (Fable)"
     depends_on: [foundation, rename]
     artifacts: [apps/web/src/routes/market, apps/web/src/routes/plugins]
-    status: doing
+    status: done
 
   - id: review
     phase: verify
