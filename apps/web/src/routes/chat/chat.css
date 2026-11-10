@@ -25,13 +25,20 @@
 .thread-foot {
   position: relative;
 }
-.thread-jump {
+.thread-foot .thread-jump {
   position: absolute;
   right: 0;
   bottom: calc(100% + var(--polvo-space-3));
-  z-index: 1;
+  z-index: 5;
+  border: 1px solid var(--polvo-border);
   border-radius: var(--polvo-radius-pill);
+  /* Opaque: it floats over message text and must never let it show through. */
+  background: var(--polvo-surface-2);
+  color: var(--polvo-text);
   box-shadow: var(--polvo-shadow-md);
+}
+.thread-foot .thread-jump:hover {
+  background: var(--polvo-surface);
 }
 .thread-sub {
   display: flex;
