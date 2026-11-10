@@ -65,7 +65,7 @@ steps:
     agent: nova
     title: "Restart the API with the keys, real search and real onboarding on a throwaway space (Nova)"
     depends_on: [review]
-    status: doing
+    status: done
 
   - id: acceptance
     phase: verify
