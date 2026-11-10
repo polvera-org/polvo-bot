@@ -208,6 +208,8 @@ export interface BudgetService {
       microusd: number;
       estimated: boolean;
       ref?: string;
+      /** The agent it was spent for, when there is one (counts toward that agent's week). */
+      agentId?: string;
     },
   ): Promise<void>;
 }

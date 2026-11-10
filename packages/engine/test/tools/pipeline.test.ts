@@ -353,6 +353,37 @@ describe.skipIf(!reachable)("the tool pipeline", () => {
     return { status: res.status, body: text ? (JSON.parse(text) as Rpc) : null };
   };
 
+  /**
+   * A `tools/call` as a harness makes it: any call may be held past `holdMs` (150 ms here) and
+   * answer `pending` with a handle, which is followed through `wait`. On a loaded machine even a
+   * plain read can take longer than that, so a test never assumes the first answer is final.
+   */
+  const callThrough = async (
+    url: string,
+    token: string,
+    id: number,
+    name: string,
+    args: unknown,
+  ) => {
+    let res = await rpc(url, token, {
+      jsonrpc: "2.0",
+      id,
+      method: "tools/call",
+      params: { name, arguments: args },
+    });
+    for (let i = 0; i < 200; i++) {
+      const body = textOf(res.body) as { status?: string; handle?: string } | null;
+      if (body?.status !== "pending" || !body.handle) return res;
+      res = await rpc(url, token, {
+        jsonrpc: "2.0",
+        id,
+        method: "tools/call",
+        params: { name: "wait", arguments: { handle: body.handle } },
+      });
+    }
+    throw new Error(`${name} stayed pending`);
+  };
+
   it("speaks MCP to a run's token only, and lists only what the run was granted", async () => {
     const sent = await begin(fakeScripts.hang(), [
       "test_read",
@@ -360,6 +391,15 @@ describe.skipIf(!reachable)("the tool pipeline", () => {
       "test_auto",
       "not_registered",
     ]);
+    try {
+      await mcpChecks(sent);
+    } finally {
+      // A failed assertion must not leave a hanging run holding a slot for the next tests.
+      await t.engine.runs.stop(t.space, sent.runId, { userId: t.ownerId });
+    }
+  });
+
+  async function mcpChecks(sent: Awaited<ReturnType<typeof begin>>) {
     const req = await until(() => fake.runs.find((r) => r.runId === sent.runId), "the run request");
     const { url, token, tools: named } = req.mcp!;
     expect(new URL(url).hostname).toBe("127.0.0.1");
@@ -400,23 +440,13 @@ describe.skipIf(!reachable)("the tool pipeline", () => {
     expect(read?.inputSchema).toMatchObject({ type: "object", required: ["text"] });
 
     // Not granted: refused, and the refusal is in the transcript like any other call.
-    const denied = await rpc(url, token, {
-      jsonrpc: "2.0",
-      id: 5,
-      method: "tools/call",
-      params: { name: "test_pricey", arguments: {} },
-    });
+    const denied = await callThrough(url, token, 5, "test_pricey", {});
     expect(denied.body?.result?.isError).toBe(true);
     expect(textOf(denied.body)).toMatchObject({
       status: "refused",
       reason: "grant",
     });
-    const ok = await rpc(url, token, {
-      jsonrpc: "2.0",
-      id: 6,
-      method: "tools/call",
-      params: { name: "test_read", arguments: { text: "hi" } },
-    });
+    const ok = await callThrough(url, token, 6, "test_read", { text: "hi" });
     expect(textOf(ok.body)).toEqual({ text: "hi" });
     const other = await rpc(url, token, {
       jsonrpc: "2.0",
@@ -441,7 +471,7 @@ describe.skipIf(!reachable)("the tool pipeline", () => {
     ]);
     // The tool's cost went to the run.
     expect(await t.db((d) => getRun(d, sent.runId))).toMatchObject({ toolCostMicrousd: 500 });
-  });
+  }
 
   it("holds an approval past the hold limit and completes it through wait", async () => {
     posted.length = 0;

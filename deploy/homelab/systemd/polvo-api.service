@@ -1,0 +1,129 @@
+# polvo-api: the one Node 22 process of polvo-bot (architecture 1.2, 14.1). API and web app on
+# 127.0.0.1:4420, pages on 127.0.0.1:4430, MCP tool proxy on 127.0.0.1:4421, egress proxy on
+# 127.0.0.1:4422. Harness CLIs (claude, cursor-agent) run as its children, each dropped to the
+# space's pool user (polvo-agent-NN) through /usr/bin/setpriv.
+#
+# Installed by `deploy.sh install` to /etc/systemd/system/. Code: /opt/polvo/current (a symlink
+# that `deploy.sh release` and `rollback` switch). Config: /etc/polvo/polvo.env (env.example).
+#
+# ASSUMPTION: the process entry is apps/api/dist/main.js, written by the `assemble` step and
+# built by `pnpm build`. It must listen on POLVO_HOST:POLVO_PORT, stop cleanly on SIGTERM within
+# TimeoutStopSec, and exit non-zero on a fatal boot error so Restart= applies.
+[Unit]
+Description=polvo-bot API (web app, engine, tool and egress proxies, pages)
+Documentation=file:/opt/polvo/current/deploy/homelab/README.md
+# The database must answer and the egress filter must be loaded before any harness can start.
+Requires=polvo-db.service polvo-firewall.service
+After=network-online.target polvo-db.service polvo-firewall.service
+Wants=network-online.target
+# Five failed starts in five minutes: give up and stay failed (journalctl -u polvo-api).
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=polvo
+Group=polvo
+# Supplementary groups come from /etc/group at start: polvo is a member of every polvo-agent-NN
+# group (deploy.sh install). Restart this unit after the pool grows.
+WorkingDirectory=/opt/polvo/current/apps/api
+EnvironmentFile=/etc/polvo/polvo.env
+Environment=NODE_ENV=production
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+
+# Fail closed: refuse to start when the egress table is not loaded. "+" runs this one line with
+# full privileges (listing nftables needs CAP_NET_ADMIN, which the service itself does not get).
+ExecStartPre=+/bin/sh -c '/usr/sbin/nft list table inet polvo >/dev/null'
+# Migrations before the port opens. A failed migration leaves the unit failed and the error in
+# the journal; nothing half-migrated serves requests. Idempotent: does nothing when current.
+ExecStartPre=/usr/bin/node /opt/polvo/current/apps/api/bin/polvo.mjs migrate
+ExecStart=/usr/bin/node /opt/polvo/current/apps/api/dist/main.js
+
+Restart=on-failure
+RestartSec=5
+# Migrations may take a while on an upgrade.
+TimeoutStartSec=300
+# The engine ends runs and closes proxies on SIGTERM; then systemd kills what is left.
+KillSignal=SIGTERM
+TimeoutStopSec=30
+# Every harness child is in this unit's cgroup: stopping the unit kills all of them (14.1).
+KillMode=control-group
+# Files the app and its harness children create are never world-readable (14.2).
+UMask=0007
+
+# ── Privilege drop (architecture 14.2) ────────────────────────────────────────────────────
+# The service runs as the unprivileged user `polvo`, holding only these capabilities:
+#   CAP_SETUID, CAP_SETGID  setpriv switches a harness or git child to the space's pool uid/gid.
+#   CAP_SETPCAP             setpriv --bounding-set=-all empties the child's bounding set; the
+#                           kernel requires CAP_SETPCAP to drop bounding-set entries.
+#   CAP_KILL                stopping a run kills its process group, which runs as another uid.
+#   CAP_CHOWN               the engine gives each space's harness HOME (agent-home/<space>) to
+#                           that space's pool user (packages/engine/src/core/context.ts
+#                           ensureHome). Without it the chown fails silently and the harness
+#                           cannot use its HOME.
+# Children never keep them: setpriv clears the inheritable, ambient and bounding sets.
+# The cost (architecture 14.2, risk 3): a bug that runs code inside this process can become any
+# non-root user. `sudo deploy.sh verify` checks a child ends with CapEff 0 and the pool uid.
+AmbientCapabilities=CAP_SETUID CAP_SETGID CAP_SETPCAP CAP_KILL CAP_CHOWN
+CapabilityBoundingSet=CAP_SETUID CAP_SETGID CAP_SETPCAP CAP_KILL CAP_CHOWN
+# Inherited by every child and cannot be unset: no setuid binary (sudo, su, ping) and no file
+# capability ever raises a harness's privileges. Ambient capabilities above still work with it.
+NoNewPrivileges=yes
+
+# ── Filesystem ────────────────────────────────────────────────────────────────────────────
+# The whole system is read-only for the app and its children, except the data directory.
+ProtectSystem=strict
+ReadWritePaths=/var/lib/polvo
+# /home, /root and /run/user are invisible (your own clone and SSH keys included).
+ProtectHome=yes
+# A /tmp private to this unit. Shared by all harness users of all spaces, with the sticky bit;
+# UMask=0007 keeps one pool user's temp files unreadable to another.
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+# Each pool user sees only its own processes in /proc (kernel 5.8+).
+ProtectProc=invisible
+
+# ── Kernel interfaces ─────────────────────────────────────────────────────────────────────
+# On the homelab the harness runs without the CLI's own sandbox (the OS user is the boundary),
+# so no user namespaces are needed.
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+RemoveIPC=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+SystemCallArchitectures=native
+# @system-service includes setuid/setgid, capset and prctl, which setpriv needs. If a harness
+# fails to start with "Operation not permitted", this line is the first suspect: comment it out,
+# daemon-reload, restart, and report it.
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+# ── Hardening deliberately NOT applied, and why ───────────────────────────────────────────
+# MemoryDenyWriteExecute=yes   breaks Node: the V8 JIT writes executable memory.
+# RestrictSUIDSGID=yes         also forbids the setgid bit on directories, and the data layout
+#                              needs setgid dirs (checkouts/, scratch/, memory/ are 2770, so new
+#                              files keep the space's group; packages/workspaces).
+# PrivateUsers=yes             maps every other uid to nobody: setpriv to a pool uid would fail.
+# DynamicUser=yes              the data directory must belong to a fixed uid across restarts.
+# IPAddressDeny=               the egress proxy and the Slack, OpenRouter and git calls of the
+#                              app itself need the internet. Harness egress is filtered per uid
+#                              by polvo.nft instead.
+# User namespaces              not allowed (RestrictNamespaces); see above.
+
+# ── Resources (tune to the machine) ───────────────────────────────────────────────────────
+# Room for POLVO_MAX_RUNS=4 harness processes plus the API. Above MemoryHigh the kernel reclaims
+# hard; at MemoryMax the OOM killer picks a process inside this unit.
+MemoryHigh=6G
+MemoryMax=8G
+TasksMax=2048
+LimitNOFILE=65536
+CPUWeight=100
+
+[Install]
+WantedBy=multi-user.target

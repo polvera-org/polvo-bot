@@ -185,6 +185,7 @@ interface Harness {
 | `toolCallHoldMs` | How long the proxy may hold one tool call before answering with a handle |
 | `contextUsage` | Emits `context` events |
 | `compaction` | `self`: the CLI compacts its own context and the adapter emits `compacted`. `engine`: it does not, and the engine summarises and starts a new conversation ([Threads and compaction](#threads-and-compaction)) |
+| `permissionPrompt?` | Optional. `true`: the CLI sends the prompts it would show a person to the proxy's `permission` tool. `false`: it does not. Absent: the engine infers it from its configuration, as before |
 
 **Permission modes.** `edit` (may change files in the workdir) and `read` (may not). v1 runs every chat turn in `edit`; the summary run uses `read`. `edit` maps to the CLI's "accept edits" mode with an explicit tool allowlist, never to a mode that bypasses permissions (direction file, section 3).
 
@@ -203,6 +204,8 @@ interface Harness {
 | `priorCostMicrousd` | For a CLI whose reported cost is cumulative across resume |
 | `runAs` | `{ uid, gid }` or null (development only) |
 | `purpose` | `turn` (default) or `summary` |
+
+**The handle.** `RunHandle` is `{ events, cancel(graceMs?), exit, pid?, command? }`. `pid` is the harness process, the leader of its own process group, and `command` the binary started as it; `runHarnessProcess` fills both. The engine records them so that recovery after a host crash can stop that group, after checking `ps` still shows that binary. Both are optional: a handle without them is fine.
 
 **The event stream.** `RunHandle.events` is an async iterable of `HarnessEvent` that ends when the process ends and never throws.
 
@@ -450,7 +453,7 @@ The seams between packages. The engine provides them; everyone else consumes the
 | `Tools` | `ToolInvoker` | `invoke`: the only way a tool runs |
 | `Approvals` | `ApprovalService` | `request`, `get`, `decide` (first decision wins), `wait` |
 | `Sessions` | `SessionService` | `post`, `routineThread`, `agentThread`, `startSegment` |
-| `Budget` | `BudgetService` | `check`, `record` |
+| `Budget` | `BudgetService` | `check`, `record` (an entry may name the `agentId` whose week it counts toward) |
 | `Intake` | `ChannelIntake` | `receive` (channel plugins), `listen` (triggers) |
 | `Audit` | `AuditLog` | `write` |
 | `Redact` | `Redactor` | `redact`, `redactJson`, `isSensitivePath` |
@@ -470,6 +473,8 @@ const result = await services.get(Tools).invoke(space, { tool, input, origin, gr
 // { status: "refused", reason, message }         -> reason: grant | budget | denied | expired | blocked | unavailable
 // { status: "error", message }
 ```
+
+`Author` (who posted a message) is `owner`, `channel`, `automation`, `system` or `agent` (`{ kind: "agent", agentId }`, a message an agent posts outside a run).
 
 `Origin` says where something came from: `owner`, `channel`, `automation` or `delegation`. `Grants` is `{ tools: string[]; credentials: string[] | "plugin_slots" }`; `plugin_slots` is what a tool node passes, and means exactly the credential slots of the plugin that owns the tool.
 
@@ -499,7 +504,7 @@ type RunEvent = { runId: string; seq: number; at: string } & RunEventBody;
 | `card` | `toolCallId?`, `card` |
 | `usage` | `turns`, `costMicrousd`, `estimated`, `inputTokens?`, `outputTokens?`, `contextTokens?`, `contextLimitTokens?` |
 | `context.compacted` | `trigger: auto \| manual`, `preTokens?` |
-| `notice` | `code`, `message` |
+| `notice` | `code` (one of `NOTICE_CODES`), `message`. Delegation adds `delegation_refused`, `delegation_stopped`, `delegation_interrupted` |
 | `report` | `report: FinalReport` |
 | `error` | `message` |
 

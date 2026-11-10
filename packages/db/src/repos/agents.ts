@@ -73,18 +73,17 @@ export async function getAgentWithGrants(
 ): Promise<AgentWithGrants | null> {
   const agent = await getAgent(db, id);
   if (!agent) return null;
-  const [skillRows, credRows] = await Promise.all([
-    db
-      .select({ id: agentSkills.skillId })
-      .from(agentSkills)
-      .where(eq(agentSkills.agentId, id))
-      .orderBy(asc(agentSkills.position), asc(agentSkills.skillId)),
-    db
-      .select({ id: agentCredentials.credentialId })
-      .from(agentCredentials)
-      .where(eq(agentCredentials.agentId, id))
-      .orderBy(asc(agentCredentials.credentialId)),
-  ]);
+  // One client runs one query at a time: sequential, never Promise.all over `db`.
+  const skillRows = await db
+    .select({ id: agentSkills.skillId })
+    .from(agentSkills)
+    .where(eq(agentSkills.agentId, id))
+    .orderBy(asc(agentSkills.position), asc(agentSkills.skillId));
+  const credRows = await db
+    .select({ id: agentCredentials.credentialId })
+    .from(agentCredentials)
+    .where(eq(agentCredentials.agentId, id))
+    .orderBy(asc(agentCredentials.credentialId));
   return { agent, skillIds: skillRows.map((r) => r.id), credentialIds: credRows.map((r) => r.id) };
 }
 

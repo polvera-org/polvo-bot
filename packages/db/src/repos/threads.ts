@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import { and, desc, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
 
 import type { TenantDb } from "../pool.js";
 import { agents, automations, messages, runs, sessions, threads } from "../schema/tenant.js";
@@ -223,11 +223,14 @@ export async function pageThread(
   const runIds = picked.filter((r) => r.kind === "run").map((r) => r.id);
   const sessionIds = [...new Set(picked.map((r) => r.session_id))];
 
-  const [messageRows, runRows, segmentRows] = await Promise.all([
-    messageIds.length ? db.select().from(messages).where(inArray(messages.id, messageIds)) : [],
-    runIds.length ? db.select().from(runs).where(inArray(runs.id, runIds)) : [],
-    sessionIds.length ? db.select().from(sessions).where(inArray(sessions.id, sessionIds)) : [],
-  ]);
+  // One client runs one query at a time: sequential, never Promise.all over `db`.
+  const messageRows = messageIds.length
+    ? await db.select().from(messages).where(inArray(messages.id, messageIds))
+    : [];
+  const runRows = runIds.length ? await db.select().from(runs).where(inArray(runs.id, runIds)) : [];
+  const segmentRows = sessionIds.length
+    ? await db.select().from(sessions).where(inArray(sessions.id, sessionIds))
+    : [];
   const byMessage = new Map(messageRows.map((m) => [m.id, m]));
   const byRun = new Map(runRows.map((r) => [r.id, r]));
 
@@ -265,6 +268,10 @@ export async function getCurrentSegment(db: TenantDb, threadId: string): Promise
  * earlier item. The new session takes the agent (or automation) and title of the thread.
  * Null when the thread does not exist.
  *
+ * Messages still `queued` in the ended segment follow the thread into the new one (they take a
+ * fresh transcript seq, in their order, so they show below the divider and survive `/clear`).
+ * Call inside `withTenantDbTx` to make that move atomic with the segment change.
+ *
  * Uncommitted work in the old segment's checkout is the engine's to resolve first
  * (direction 2: the owner commits or discards).
  */
@@ -273,9 +280,25 @@ export async function startSegment(
   threadId: string,
   start: SegmentStart,
 ): Promise<Session | null> {
+  const opened = await insertSegment(db, threadId, start, false);
+  return opened ? openedSegment(db, opened) : null;
+}
+
+/**
+ * The one statement that opens a segment. With `onlyIfNone` it opens one only while the thread
+ * has no current segment: the thread row lock taken by the update makes a concurrent second
+ * caller re-check `current_session_id` once the first has committed, and insert nothing.
+ * `reason: null` means `first` for a thread that never had a segment, else `new`.
+ */
+async function insertSegment(
+  db: TenantDb,
+  threadId: string,
+  start: Omit<SegmentStart, "reason"> & { reason: SegmentReason | null },
+  onlyIfNone: boolean,
+): Promise<{ id: string; previous: string | null } | null> {
   const id = randomUUID();
   const hasWorkspace = start.workspaceId !== undefined;
-  await db.execute(sql`
+  const res = await db.execute<{ id: string; previous: string | null }>(sql`
     with prev as (
       select current_session_id from threads where id = ${threadId}
     ),
@@ -283,15 +306,16 @@ export async function startSegment(
       update threads set
         segment_count = segment_count + 1,
         current_session_id = ${id}::uuid,
-        cleared_before = case when ${start.reason} = 'clear' then nextval('transcript_seq') else cleared_before end,
+        cleared_before = case when ${start.reason}::text = 'clear' then nextval('transcript_seq') else cleared_before end,
         last_activity_at = now(),
         updated_at = now()
-      where id = ${threadId}
+      where id = ${threadId} and (not ${onlyIfNone}::boolean or current_session_id is null)
       returning id, kind, agent_id, automation_id, title, segment_count - 1 as idx
     ),
     ended as (
       update sessions set ended_at = now(), updated_at = now()
       where id = (select current_session_id from prev) and ended_at is null
+        and exists (select 1 from t)
       returning id
     )
     insert into sessions (
@@ -301,7 +325,9 @@ export async function startSegment(
     select
       ${id}::uuid,
       case t.kind when 'agent' then 'chat' else 'routine' end,
-      t.agent_id, t.automation_id, t.title, t.id, t.idx, ${start.reason}, ${start.summary ?? null},
+      t.agent_id, t.automation_id, t.title, t.id, t.idx,
+      coalesce(${start.reason}::text, case when t.idx = 0 then 'first' else 'new' end),
+      ${start.summary ?? null},
       case
         when ${hasWorkspace} then ${start.workspaceId ?? null}::uuid
         when p.current_session_id is not null then (select s.workspace_id from sessions s where s.id = p.current_session_id)
@@ -309,13 +335,60 @@ export async function startSegment(
       end,
       ${start.harness ?? null}, ${start.model ?? null}, ${start.pickedBy ?? null}, ${start.pickReason ?? null},
       case t.kind when 'agent' then 'owner' else 'automation' end
-    from t cross join prev p`);
+    from t cross join prev p
+    returning id, (select current_session_id from prev) as previous`);
   // (`ended` runs although nothing reads it: a data-modifying WITH always runs to completion.)
-  const [row] = await db.select().from(sessions).where(eq(sessions.id, id));
+  const row = res.rows[0];
+  return row ? { id: row.id, previous: row.previous } : null;
+}
+
+/** Moves what was still queued in the previous segment into the new one, then reads the new one. */
+async function openedSegment(
+  db: TenantDb,
+  opened: { id: string; previous: string | null },
+): Promise<Session | null> {
+  if (opened.previous) await moveQueuedMessages(db, opened.previous, opened.id);
+  const [row] = await db.select().from(sessions).where(eq(sessions.id, opened.id));
   return row ?? null;
 }
 
-/** The open segment, or a `first` one opened now. */
+/**
+ * Moves the messages still `queued` in one session to another, oldest first, each with a fresh
+ * transcript seq (so a thread shows them after the new segment's divider). Returns the moved
+ * messages in their new order. `startSegment` calls it; call it yourself only for sessions
+ * outside a thread.
+ */
+export async function moveQueuedMessages(
+  db: TenantDb,
+  fromSessionId: string,
+  toSessionId: string,
+): Promise<Message[]> {
+  const waiting = await db
+    .select({ id: messages.id })
+    .from(messages)
+    .where(and(eq(messages.sessionId, fromSessionId), eq(messages.status, "queued")))
+    .orderBy(asc(messages.seq));
+  const moved: Message[] = [];
+  for (const { id } of waiting) {
+    const [row] = await db
+      .update(messages)
+      .set({
+        sessionId: toSessionId,
+        threadId: sql`(select ${sessions.threadId} from ${sessions} where ${sessions.id} = ${toSessionId})`,
+        seq: sql`nextval('transcript_seq')`,
+        updatedAt: sql`now()`,
+      })
+      .where(and(eq(messages.id, id), eq(messages.status, "queued")))
+      .returning();
+    if (row) moved.push(row);
+  }
+  return moved;
+}
+
+/**
+ * The open segment, or a `first` one opened now. Safe under concurrency: callers that race on a
+ * thread with no open segment all get the same one (see `insertSegment`).
+ */
 export async function ensureCurrentSegment(
   db: TenantDb,
   threadId: string,
@@ -323,14 +396,16 @@ export async function ensureCurrentSegment(
 ): Promise<Session> {
   const current = await getCurrentSegment(db, threadId);
   if (current) return current;
-  const thread = one(
-    await db.select().from(threads).where(eq(threads.id, threadId)),
-    `thread ${threadId}`,
-  );
-  const reason: SegmentReason = thread.segmentCount === 0 ? "first" : "new";
-  const session = await startSegment(db, threadId, { ...start, reason });
-  if (!session) throw new Error(`thread ${threadId}: could not start a segment`);
-  return session;
+  const opened = await insertSegment(db, threadId, { ...start, reason: null }, true);
+  if (opened) {
+    const session = await openedSegment(db, opened);
+    if (session) return session;
+  }
+  // Another caller opened it first, or the thread does not exist.
+  const now = await getCurrentSegment(db, threadId);
+  if (now) return now;
+  one(await db.select().from(threads).where(eq(threads.id, threadId)), `thread ${threadId}`);
+  throw new Error(`thread ${threadId}: could not start a segment`);
 }
 
 /** `/new`: a fresh segment; earlier messages stay visible above a divider. */

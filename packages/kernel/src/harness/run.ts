@@ -107,6 +107,8 @@ export function runHarnessProcess(o: ProcessRunOptions): RunHandle {
       await exit;
     },
     exit,
+    // spawnHarness starts the child detached: it leads its own process group.
+    ...(proc.pid !== undefined ? { pid: proc.pid, command: bin } : {}),
   };
 }
 

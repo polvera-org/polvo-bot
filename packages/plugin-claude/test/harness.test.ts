@@ -286,3 +286,22 @@ describe("probe and checks", () => {
     expect(bad.ok).toBe(false);
   });
 });
+
+describe("the process for recovery", () => {
+  it("the handle carries the process group leader's pid and the binary started", async () => {
+    const r = req();
+    r.env.FAKE_CLI_SCENARIO = "echo";
+    r.env.FAKE_CLI_ECHO_FILE = join(temp(), "echo.json");
+    const handle = await harness().start(r);
+    expect(handle.pid).toEqual(expect.any(Number));
+    expect(handle.command).toBe(FAKE_CLI_PATH);
+    await collectRun(handle);
+  });
+});
+
+describe("capabilities", () => {
+  it("says it asks the permission tool exactly when configured to", () => {
+    expect(harness().capabilities.permissionPrompt).toBe(false);
+    expect(harness(undefined, { permissionTool: true }).capabilities.permissionPrompt).toBe(true);
+  });
+});

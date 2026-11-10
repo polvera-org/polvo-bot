@@ -2,7 +2,8 @@
 // this interface and injects it. The engine asks once per segment, for its first prompt
 // (CHAT-3), and never blocks a chat on the answer (CHAT-4): a hook that throws, or answers with
 // something that is not a candidate, falls back to the agent's default. When the owner picked by
-// hand (CHAT-7), or the run is a delegated child, the hook is not called at all.
+// hand (CHAT-7), or the run is a delegated child whose agent has its own harness set, the hook is
+// not called at all.
 
 import type { SpaceRef } from "@polvo/kernel";
 

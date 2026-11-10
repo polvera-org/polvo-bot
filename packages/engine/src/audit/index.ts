@@ -31,6 +31,8 @@ export function actorOf(author: Author): AuditRow["actor"] {
       return { kind: "channel", ref: author.channelId };
     case "system":
       return { kind: "system" };
+    case "agent":
+      return { kind: "agent", ref: author.agentId };
   }
 }
 

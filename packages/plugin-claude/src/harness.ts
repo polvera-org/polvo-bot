@@ -222,7 +222,8 @@ export function createClaudeHarness(o: ClaudeHarnessOptions = {}): Harness {
   return {
     id: CLAUDE_HARNESS_ID,
     name: "Claude Code",
-    capabilities: CLAUDE_CAPABILITIES,
+    // Prompts for its own tools go to polvo's `permission` tool exactly when configured to.
+    capabilities: { ...CLAUDE_CAPABILITIES, permissionPrompt: o.permissionTool ?? false },
     modelHosts: CLAUDE_MODEL_HOSTS,
     models: () => Promise.resolve(CLAUDE_MODELS.map((m) => ({ ...m }))),
     probe,

@@ -4,7 +4,7 @@ import { and, asc, eq, gt, gte, inArray, sql } from "drizzle-orm";
 
 import type { TenantDb } from "../pool.js";
 import { ACTIVE_RUN_STATES, runEvents, runs, sessions } from "../schema/tenant.js";
-import type { EndReason } from "../schema/tenant.js";
+import type { EndReason, OriginKind } from "../schema/tenant.js";
 import { one } from "./util.js";
 
 /**
@@ -33,6 +33,8 @@ export interface RunCreate {
   limits?: Record<string, unknown>;
   permission?: string | null;
   idempotencyKey?: string | null;
+  /** Where the run came from: `owner` (a chat), `channel`, `automation`, `delegation`. */
+  origin?: OriginKind | null;
 }
 
 export type RunCreateResult =
@@ -68,6 +70,7 @@ export async function createRun(db: TenantDb, input: RunCreate): Promise<RunCrea
       limits: input.limits ?? {},
       permission: input.permission ?? null,
       idempotencyKey: input.idempotencyKey ?? null,
+      origin: input.origin ?? null,
     })
     .onConflictDoNothing()
     .returning();
@@ -172,7 +175,49 @@ export async function finishRun(
   return row ?? null;
 }
 
-/** Usage checkpoint (at least every 5 s while active). Absolute values, not deltas. */
+/**
+ * Sets the harness and model of a run that has not started yet (the router decides after the
+ * run row exists). Compare-and-set on `queued`: null when the run is running or over.
+ */
+export async function setRunHarness(
+  db: TenantDb,
+  id: string,
+  pick: { harness: string; model?: string | null },
+): Promise<Run | null> {
+  const [row] = await db
+    .update(runs)
+    .set({
+      harness: pick.harness,
+      ...(pick.model !== undefined ? { model: pick.model } : {}),
+      updatedAt: sql`now()`,
+    })
+    .where(and(eq(runs.id, id), eq(runs.status, "queued")))
+    .returning();
+  return row ?? null;
+}
+
+/**
+ * Records the harness process of an active run: the process group leader's pid and the binary
+ * it was started as. Recovery signals that group after a crash, and only while it still runs
+ * that binary. Null when the run is no longer active.
+ */
+export async function setRunProcess(
+  db: TenantDb,
+  id: string,
+  proc: { pid: number; command: string | null },
+): Promise<Run | null> {
+  const [row] = await db
+    .update(runs)
+    .set({ pid: proc.pid, harnessCommand: proc.command, updatedAt: sql`now()` })
+    .where(and(eq(runs.id, id), isActive()))
+    .returning();
+  return row ?? null;
+}
+
+/**
+ * Usage checkpoint (at least every 5 s while active). Absolute values, not deltas. Only an
+ * active run is changed: a late checkpoint cannot rewrite a finished run's totals.
+ */
 export async function checkpointRunUsage(
   db: TenantDb,
   id: string,
@@ -194,7 +239,7 @@ export async function checkpointRunUsage(
       ...(u.outputTokens !== undefined ? { outputTokens: u.outputTokens } : {}),
       updatedAt: sql`now()`,
     })
-    .where(eq(runs.id, id));
+    .where(and(eq(runs.id, id), isActive()));
 }
 
 /** Adds an app tool's cost to the run. */

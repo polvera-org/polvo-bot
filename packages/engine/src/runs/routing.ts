@@ -46,7 +46,7 @@ export async function pickHarness(p: {
   prompt: string;
   hasAttachments: boolean;
   manual: { harness: string; model: string | null } | null;
-  /** False for a delegated child: it uses its agent's default. */
+  /** False: use the agent's default (a delegated child whose agent has a harness set). */
   route: boolean;
 }): Promise<Pick> {
   const harnesses = p.registry.harnesses().map((r) => r.value);

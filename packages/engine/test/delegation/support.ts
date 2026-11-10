@@ -74,6 +74,7 @@ export interface TeamOptions {
   /** More harnesses than the default fake one (id `fake`). */
   harnesses?: (playbook: FakeScript) => FakeHarness[];
   dataDir?: string;
+  router?: Parameters<typeof startEngine>[0]["router"];
 }
 
 export async function startTeam(o: TeamOptions): Promise<Team> {
@@ -94,6 +95,7 @@ export async function startTeam(o: TeamOptions): Promise<Team> {
     tools: TEAM_TOOLS,
     ...(o.config ? { config: o.config } : {}),
     ...(o.dataDir ? { dataDir: o.dataDir } : {}),
+    ...(o.router ? { router: o.router } : {}),
   });
   const delegation = createDelegation(t.engine, {
     registry: (id) => t.kernel.registry(id),

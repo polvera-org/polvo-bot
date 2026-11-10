@@ -3,7 +3,7 @@ import { Intake } from "@polvo/kernel";
 import type { Channel, InboundMessage, OutboundMessage } from "@polvo/kernel";
 import { createFakeHarness, fakeScripts } from "@polvo/kernel/testing";
 import type { FakeHarness } from "@polvo/kernel/testing";
-import { getThread, listAudit, listThreadSegments } from "@polvo/db";
+import { getChannelBinding, getThread, listAudit, listThreadSegments } from "@polvo/db";
 import type { Agent } from "@polvo/db";
 
 import { startEngine, until } from "../support/engine.js";
@@ -118,6 +118,20 @@ describe.skipIf(!reachable)("channel intake", () => {
     await settle();
     expect(fake.calls.at(-1)).toMatchObject({ mode: "resume", req: { prompt: "and the kitchen" } });
     await until(() => lastReply() === "second", "the second reply");
+  });
+
+  it("keeps where a conversation answers on its binding, so a restart still knows", async () => {
+    // Bound by the test above, from place C1.
+    expect(await t.db((d) => getChannelBinding(d, "chat", "C1:100"))).toMatchObject({
+      placeId: "C1",
+    });
+    fake.script(fakeScripts.reply("moved"));
+    await t.engine.intake.receive(
+      t.space,
+      inbound("over here now", { isThreadReply: true, place: { id: "C2", kind: "channel" } }),
+    );
+    await settle();
+    expect((await t.db((d) => getChannelBinding(d, "chat", "C1:100")))?.placeId).toBe("C2");
   });
 
   it("gives a listener the first say; one that claims a message keeps it out of chat", async () => {

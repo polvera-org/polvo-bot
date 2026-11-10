@@ -1,0 +1,626 @@
+#!/usr/bin/env bash
+# deploy.sh: set up and update polvo-bot on one Linux machine. README.md in this folder is the
+# procedure; this script does the repeatable parts of it.
+#
+#   sudo ./deploy.sh install [--yes]          system setup: users, groups, directories, units,
+#                                             firewall table, Postgres. Root. Safe to rerun.
+#   ./deploy.sh release <git-ref> [--yes]     build <git-ref> from this clone and switch to it.
+#                                             Your admin user, NOT root (uses sudo for 4 steps).
+#   ./deploy.sh rollback [--yes]              switch back to the release before the current one.
+#   ./deploy.sh status                        which release runs, unit states, health.
+#   sudo ./deploy.sh verify                   read-only checks: isolation, firewall, listeners.
+#
+# Promises: idempotent (running a command twice leaves the same state); prints what it will do
+# before doing it; asks before replacing a changed file, restarting the app, or deleting old
+# release folders (--yes answers "yes" to those, never to anything else); never touches the
+# Postgres volume (no `down`, no `volume rm`); never prints a secret.
+#
+# Layout it manages (README.md, "What goes where"):
+#   /opt/polvo/releases/<sha12>/   built code, owned by the admin user, read-only to polvo
+#   /opt/polvo/current             symlink to the active release (units run from here)
+#   /opt/polvo/stack/compose.yaml  Postgres
+#   /etc/polvo/                    polvo.env, postgres.env (you write them), polvo.nft (rendered)
+#   /var/lib/polvo/                data directory (POLVO_DATA_DIR)
+#   /var/backups/polvo/            backups (polvo-backup)
+set -euo pipefail
+umask 022
+
+PREFIX=/opt/polvo
+RELEASES=$PREFIX/releases
+CURRENT=$PREFIX/current
+STACK=$PREFIX/stack
+ETC=/etc/polvo
+ENV_FILE=$ETC/polvo.env
+PG_ENV_FILE=$ETC/postgres.env
+DATA=/var/lib/polvo
+BACKUPS=/var/backups/polvo
+UNIT_DIR=/etc/systemd/system
+UNITS=(polvo-api.service polvo-db.service polvo-firewall.service polvo-backup.service polvo-backup.timer)
+PG_VOLUME=polvo_pgdata
+HEALTH_URL=http://127.0.0.1:4420/health
+KEEP_RELEASES=3
+POOL_MAX=99
+
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+ME=$(basename "$0")
+
+log() { printf '[%s] %s\n' "$ME" "$*"; }
+warn() { printf '[%s] WARN: %s\n' "$ME" "$*" >&2; }
+die() {
+  printf '[%s] ERROR: %s\n' "$ME" "$*" >&2
+  exit 1
+}
+need_cmd() { command -v "$1" >/dev/null 2>&1 || die "missing command: $1 (README.md, Prerequisites)"; }
+
+ASSUME_YES=0
+# confirm "<question>": yes/no on the terminal. --yes answers yes. No terminal and no --yes: stop.
+confirm() {
+  if [[ $ASSUME_YES -eq 1 ]]; then
+    log "$1 -> yes (--yes)"
+    return 0
+  fi
+  [[ -r /dev/tty ]] || die "$1: needs a terminal to answer, or --yes"
+  local a
+  printf '[%s] %s [y/N] ' "$ME" "$1" >/dev/tty
+  read -r a </dev/tty
+  [[ $a == y || $a == Y || $a == yes ]]
+}
+
+# Value of KEY in the env file, without sourcing it (never executes or prints the file).
+env_get() {
+  local key=$1 v
+  v=$(sed -n "s/^[[:space:]]*${key}=//p" "$ENV_FILE" | tail -n 1)
+  v=${v%$'\r'}
+  v=${v#\"}
+  v=${v%\"}
+  printf '%s' "$v"
+}
+
+pool_users() { getent passwd | awk -F: '$1 ~ /^polvo-agent-[0-9]+$/ { print $1 }'; }
+
+wait_health() {
+  local i
+  for ((i = 0; i < $1; i += 2)); do
+    curl -fsS --max-time 3 -o /dev/null "$HEALTH_URL" 2>/dev/null && return 0
+    sleep 2
+  done
+  return 1
+}
+
+# install_file <src> <dest> <mode> [owner:group]: copy when missing; when different, show the
+# diff and ask. Same content: nothing happens.
+CHANGED=0
+install_file() {
+  local src=$1 dest=$2 mode=$3 owner=${4:-root:root}
+  if [[ -f $dest ]] && cmp -s "$src" "$dest"; then
+    chmod "$mode" "$dest"
+    chown "$owner" "$dest"
+    log "  same: $dest"
+    return 0
+  fi
+  if [[ -f $dest ]]; then
+    diff -u "$dest" "$src" || true
+    confirm "replace $dest with the version above?" || {
+      warn "kept the old $dest"
+      return 0
+    }
+  fi
+  install -m "$mode" -o "${owner%%:*}" -g "${owner##*:}" "$src" "$dest"
+  CHANGED=1
+  log "  wrote: $dest"
+}
+
+# ensure_dir <path> <owner:group> <mode>: create or correct the top directory only (never recursive).
+ensure_dir() {
+  local path=$1 owner=$2 mode=$3
+  if [[ -d $path ]]; then
+    log "  exists: $path ($owner $mode enforced)"
+  else
+    log "  create: $path ($owner $mode)"
+  fi
+  install -d -o "${owner%%:*}" -g "${owner##*:}" -m "$mode" "$path"
+}
+
+# ─────────────────────────────────────────────────────────────────────────────────────────
+# install (root)
+# ─────────────────────────────────────────────────────────────────────────────────────────
+cmd_install() {
+  [[ $EUID -eq 0 ]] || die "install needs root: sudo $0 install"
+  local admin=${POLVO_ADMIN:-${SUDO_USER:-}}
+  [[ -n $admin && $admin != root ]] || die "run it with sudo from your own (admin) user, or set POLVO_ADMIN=<user>; releases are built as that user, not as root"
+  id "$admin" >/dev/null 2>&1 || die "user $admin does not exist"
+
+  # ── Preflight ──
+  [[ -d /run/systemd/system ]] || die "systemd is not running"
+  [[ -x /usr/bin/setpriv ]] || die "/usr/bin/setpriv missing (package util-linux)"
+  for c in nft docker git curl node getent useradd groupadd usermod sed awk diff cmp; do need_cmd "$c"; done
+  docker compose version >/dev/null 2>&1 || die "docker compose v2 missing (package docker-compose-plugin)"
+  [[ -x /usr/bin/node ]] || die "/usr/bin/node missing: the unit runs /usr/bin/node (README.md, Node 22)"
+  local nodemajor
+  nodemajor=$(/usr/bin/node -p 'process.versions.node.split(".")[0]')
+  [[ $nodemajor -ge 22 ]] || die "Node 22 or newer needed at /usr/bin/node, found $nodemajor"
+
+  [[ -f $ENV_FILE ]] || die "$ENV_FILE missing: write it first (README.md, step 4)"
+  [[ -f $PG_ENV_FILE ]] || die "$PG_ENV_FILE missing: write it first (README.md, step 4)"
+  local m
+  m=$(stat -c %a "$PG_ENV_FILE")
+  [[ $m == 600 || $m == 400 ]] || die "$PG_ENV_FILE has mode $m; it must be 0600 (sudo chmod 600 $PG_ENV_FILE)"
+  m=$(stat -c %a "$ENV_FILE")
+  [[ ${m: -1} == 0 ]] || die "$ENV_FILE is readable by everyone (mode $m); it must be 0640 root:polvo"
+  [[ -n $(sed -n 's/^POSTGRES_PASSWORD=\(.\+\)$/\1/p' "$PG_ENV_FILE") ]] || die "POSTGRES_PASSWORD is empty in $PG_ENV_FILE"
+
+  [[ $(env_get POLVO_ISOLATION) == users ]] || die "POLVO_ISOLATION must be \"users\" in $ENV_FILE on this host"
+  [[ $(env_get POLVO_DATA_DIR) == "$DATA" ]] || die "POLVO_DATA_DIR must be $DATA (the unit allows writes only there)"
+  local pool first last
+  pool=$(env_get POLVO_AGENT_POOL)
+  [[ $pool =~ ^([0-9]+)-([0-9]+)$ ]] || die "POLVO_AGENT_POOL must look like 61001-61008 in $ENV_FILE (got \"$pool\")"
+  first=${BASH_REMATCH[1]}
+  last=${BASH_REMATCH[2]}
+  ((first <= last)) || die "POLVO_AGENT_POOL: first uid is above the last"
+  ((first > 60000 && last < 65534)) || die "POLVO_AGENT_POOL must sit between 60001 and 65533 (outside login users and nobody)"
+  ((last - first + 1 <= POOL_MAX)) || die "POLVO_AGENT_POOL holds more than $POOL_MAX users"
+
+  if [[ $(sysctl -n fs.protected_hardlinks 2>/dev/null || echo 0) != 1 ]]; then
+    warn "fs.protected_hardlinks is not 1; packages/workspaces relies on it. Set it: echo fs.protected_hardlinks=1 | sudo tee /etc/sysctl.d/60-polvo.conf && sudo sysctl --system"
+  fi
+
+  cat <<EOF
+
+install will make sure that (only what is missing or different changes):
+  - system user and group 'polvo' exist (no login shell, home $DATA)
+  - harness users polvo-agent-01.. exist for uids $first-$last, each with its own group of the
+    same number, no login, no password; 'polvo' is a member of every one of those groups
+  - directories exist with these owners and modes (top level only, never recursive):
+      $DATA polvo:polvo 0711, its repos checkouts scratch memory agent-home runs 0711,
+      pages policy 0700; $BACKUPS root:root 0700; $ETC root:polvo 0750;
+      $PREFIX root 0755, $RELEASES $admin 0755, $STACK root 0755
+  - $ETC/polvo.nft is rendered from polvo.nft for that uid range (checked with nft -c)
+  - units in $UNIT_DIR: ${UNITS[*]}
+  - /usr/local/sbin/polvo-backup and polvo-restore, $STACK/compose.yaml
+  - the Docker volume $PG_VOLUME exists (created empty if missing, never removed)
+  - polvo-firewall, polvo-db and polvo-backup.timer are enabled and started;
+    polvo-api is enabled (started by 'deploy.sh release')
+Changed files are shown as a diff and replaced only if you agree.
+
+EOF
+  confirm "go ahead?" || die "cancelled; nothing was changed"
+
+  # ── Users and groups ──
+  log "service user"
+  if getent passwd polvo >/dev/null; then
+    log "  exists: polvo"
+  else
+    useradd --system --user-group --home-dir "$DATA" --no-create-home --shell /usr/sbin/nologin \
+      --comment "polvo-bot service" polvo
+    log "  created: polvo"
+  fi
+
+  log "harness user pool ($first-$last)"
+  local uid n name owner gname added_group=0
+  for ((uid = first; uid <= last; uid++)); do
+    n=$((uid - first + 1))
+    name=$(printf 'polvo-agent-%02d' "$n")
+    owner=$(getent passwd "$uid" | cut -d: -f1 || true)
+    [[ -z $owner || $owner == "$name" ]] || die "uid $uid already belongs to '$owner'; choose another POLVO_AGENT_POOL"
+    gname=$(getent group "$uid" | cut -d: -f1 || true)
+    [[ -z $gname || $gname == "$name" ]] || die "gid $uid already belongs to group '$gname'; choose another POLVO_AGENT_POOL"
+    if getent passwd "$name" >/dev/null; then
+      [[ $(id -u "$name") == "$uid" ]] || die "$name exists with uid $(id -u "$name"), expected $uid; fix by hand"
+      log "  exists: $name ($uid)"
+    else
+      [[ -n $gname ]] || groupadd --gid "$uid" "$name"
+      # Locked password (useradd's default), no shell, no home: setpriv starts the CLI directly,
+      # and the engine passes the space's HOME (agent-home/<space>) in the child env.
+      useradd --uid "$uid" --gid "$uid" --no-create-home --home-dir /nonexistent \
+        --shell /usr/sbin/nologin --comment "polvo harness user" "$name"
+      log "  created: $name ($uid)"
+    fi
+    if id -nG polvo | tr ' ' '\n' | grep -qx "$name"; then
+      :
+    else
+      usermod -aG "$name" polvo
+      added_group=1
+      log "  polvo joined group $name"
+    fi
+  done
+  # Pool users beyond the configured range are left alone (they may own data); say so.
+  local u
+  while read -r u; do
+    uid=$(id -u "$u")
+    ((uid >= first && uid <= last)) || warn "$u (uid $uid) is outside POLVO_AGENT_POOL; left as is"
+  done < <(pool_users)
+
+  # ── Directories ──
+  log "directories"
+  ensure_dir "$DATA" polvo:polvo 0711
+  local d
+  for d in repos checkouts scratch memory agent-home runs; do ensure_dir "$DATA/$d" polvo:polvo 0711; done
+  for d in pages policy; do ensure_dir "$DATA/$d" polvo:polvo 0700; done
+  ensure_dir "$BACKUPS" root:root 0700
+  ensure_dir "$ETC" root:polvo 0750
+  ensure_dir "$PREFIX" root:root 0755
+  ensure_dir "$RELEASES" "$admin:$(id -gn "$admin")" 0755
+  ensure_dir "$STACK" root:root 0755
+  chown root:polvo "$ENV_FILE"
+  chmod 0640 "$ENV_FILE"
+  chown root:root "$PG_ENV_FILE"
+
+  # ── Files ──
+  log "firewall table"
+  local rendered
+  rendered=$(mktemp)
+  # shellcheck disable=SC2064  # expand now: the path is fixed
+  trap "rm -f '$rendered'" EXIT
+  sed -e "s/@POOL_FIRST@/$first/g" -e "s/@POOL_LAST@/$last/g" "$HERE/polvo.nft" >"$rendered"
+  grep -q '@POOL_' "$rendered" && die "polvo.nft: a placeholder was left unreplaced"
+  nft -c -f "$rendered" || die "nft rejected the rendered table; nothing loaded"
+  CHANGED=0
+  install_file "$rendered" "$ETC/polvo.nft" 0644
+  local nft_changed=$CHANGED
+
+  log "units and scripts"
+  CHANGED=0
+  for u in "${UNITS[@]}"; do install_file "$HERE/systemd/$u" "$UNIT_DIR/$u" 0644; done
+  local units_changed=$CHANGED
+  install_file "$HERE/backup.sh" /usr/local/sbin/polvo-backup 0755
+  install_file "$HERE/restore.sh" /usr/local/sbin/polvo-restore 0755
+  install_file "$HERE/compose.yaml" "$STACK/compose.yaml" 0644
+
+  # ── Postgres volume: create when missing, never anything else ──
+  log "database volume"
+  if docker volume inspect "$PG_VOLUME" >/dev/null 2>&1; then
+    log "  exists: $PG_VOLUME"
+  else
+    docker volume create "$PG_VOLUME" >/dev/null
+    log "  created: $PG_VOLUME (empty; Postgres initialises it on first start)"
+  fi
+
+  # ── Enable and start ──
+  log "systemd"
+  systemctl daemon-reload
+  systemctl enable polvo-firewall.service polvo-db.service polvo-backup.timer polvo-api.service >/dev/null
+  if [[ $nft_changed -eq 1 ]] && systemctl is-active --quiet polvo-firewall.service; then
+    systemctl reload polvo-firewall.service
+  else
+    systemctl start polvo-firewall.service
+  fi
+  nft list table inet polvo >/dev/null || die "the firewall table is not loaded: journalctl -u polvo-firewall"
+  log "  polvo-firewall active"
+  systemctl start polvo-db.service
+  log "  polvo-db active (Postgres healthy)"
+  systemctl start polvo-backup.timer
+  log "  polvo-backup.timer active"
+
+  if systemctl is-active --quiet polvo-api.service; then
+    if [[ $units_changed -eq 1 || $added_group -eq 1 ]]; then
+      warn "polvo-api runs with the old unit or group list; a restart applies it and ends active runs"
+      if confirm "restart polvo-api now?"; then
+        systemctl restart polvo-api.service
+        wait_health 120 || die "polvo-api not healthy after restart: journalctl -u polvo-api -n 100"
+        log "  polvo-api restarted and healthy"
+      fi
+    fi
+  elif [[ -e $CURRENT ]]; then
+    log "  polvo-api is stopped; start it with: sudo systemctl start polvo-api"
+  else
+    log "  next: build and start a release as $admin: $HERE/deploy.sh release <git-ref>"
+  fi
+  log "install done. Check isolation with: sudo $0 verify"
+}
+
+# ─────────────────────────────────────────────────────────────────────────────────────────
+# release (admin user)
+# ─────────────────────────────────────────────────────────────────────────────────────────
+src_repo() {
+  if [[ -n ${POLVO_SRC:-} ]]; then
+    printf '%s' "$POLVO_SRC"
+  else
+    git -C "$HERE" rev-parse --show-toplevel 2>/dev/null ||
+      die "run deploy.sh from your git clone of polvo-bot (or set POLVO_SRC=<clone>); /opt/polvo releases have no .git"
+  fi
+}
+
+# Names of harness processes running right now (a restart ends them).
+active_runs() {
+  local u users=()
+  while read -r u; do users+=("$u"); done < <(pool_users)
+  [[ ${#users[@]} -gt 0 ]] || return 0
+  local list
+  list=$(
+    IFS=,
+    printf '%s' "${users[*]}"
+  )
+  pgrep -a -u "$list" 2>/dev/null || true
+}
+
+switch_current() {
+  local target=$1
+  sudo ln -sfn "$target" "$PREFIX/current.new"
+  sudo mv -T "$PREFIX/current.new" "$CURRENT"
+}
+
+check_installed_copies() {
+  local dir=$1 u stale=0
+  for u in "${UNITS[@]}"; do
+    cmp -s "$dir/deploy/homelab/systemd/$u" "$UNIT_DIR/$u" 2>/dev/null || {
+      warn "$UNIT_DIR/$u differs from this release"
+      stale=1
+    }
+  done
+  cmp -s "$dir/deploy/homelab/backup.sh" /usr/local/sbin/polvo-backup 2>/dev/null || {
+    warn "/usr/local/sbin/polvo-backup differs from this release"
+    stale=1
+  }
+  cmp -s "$dir/deploy/homelab/restore.sh" /usr/local/sbin/polvo-restore 2>/dev/null || {
+    warn "/usr/local/sbin/polvo-restore differs from this release"
+    stale=1
+  }
+  cmp -s "$dir/deploy/homelab/compose.yaml" "$STACK/compose.yaml" 2>/dev/null || {
+    warn "$STACK/compose.yaml differs from this release"
+    stale=1
+  }
+  [[ $stale -eq 0 ]] || warn "to apply them: sudo $dir/deploy/homelab/deploy.sh install"
+}
+
+restart_and_check() {
+  log "restarting polvo-api (migrations run first)"
+  sudo systemctl restart polvo-api.service
+  if wait_health 300; then
+    log "polvo-api is healthy"
+    return 0
+  fi
+  return 1
+}
+
+cmd_release() {
+  [[ $EUID -ne 0 ]] || die "run release as your admin user, not root: it builds code, which must not run as root"
+  [[ $# -eq 1 ]] || die "usage: $ME release <git-ref>   (a tag, branch or commit)"
+  local ref=$1
+  for c in git tar pnpm node curl sudo pgrep; do need_cmd "$c"; done
+  [[ -d $RELEASES && -w $RELEASES ]] || die "$RELEASES missing or not writable by $(id -un): run sudo $HERE/deploy.sh install first"
+
+  local src sha short dir prev
+  src=$(src_repo)
+  if [[ -n $(git -C "$src" remote) && ${POLVO_NO_FETCH:-0} != 1 ]]; then
+    log "fetching tags and branches in $src"
+    git -C "$src" fetch --tags --quiet || die "git fetch failed (POLVO_NO_FETCH=1 to build from what is local)"
+  fi
+  sha=$(git -C "$src" rev-parse --verify --quiet "$ref^{commit}") || die "'$ref' is not a commit in $src"
+  short=${sha:0:12}
+  dir=$RELEASES/$short
+  prev=$(readlink "$CURRENT" 2>/dev/null || true)
+
+  cat <<EOF
+
+release will:
+  1. $([[ -f $dir/.polvo-release ]] && echo "reuse the build in $dir" || echo "export $ref ($short) to $dir, pnpm install --frozen-lockfile, pnpm build")
+  2. dump the database first (sudo polvo-backup --db-only --label pre-$short)
+  3. point $CURRENT at $dir (now: ${prev:-nothing})
+  4. restart polvo-api: migrations run, then the app starts; active agent runs end
+  5. wait for $HEALTH_URL, then offer to remove release folders beyond the newest $KEEP_RELEASES
+EOF
+  confirm "go ahead?" || die "cancelled; nothing was changed"
+
+  if [[ ! -f $dir/.polvo-release ]]; then
+    local stage=$dir.partial
+    rm -rf -- "${stage:?}"
+    mkdir -p "$stage"
+    log "exporting $short"
+    git -C "$src" archive --format=tar "$sha" | tar -x -C "$stage"
+    log "pnpm install --frozen-lockfile"
+    (cd "$stage" && CI=true pnpm install --frozen-lockfile)
+    log "pnpm build"
+    (cd "$stage" && pnpm build)
+    printf '%s\n' "$sha" >"$stage/.polvo-release"
+    # Readable and traversable by polvo, writable by nobody but you.
+    chmod -R a+rX,go-w "$stage"
+    mv -T "$stage" "$dir"
+  fi
+  [[ -f $dir/apps/api/dist/main.js ]] || die "$dir/apps/api/dist/main.js missing: this ref has no server entry (step 'assemble')"
+  [[ -f $dir/apps/api/dist/ops/cli.js ]] || die "$dir/apps/api/dist/ops/cli.js missing: the build did not produce the migrate command"
+  [[ -f $dir/apps/web/dist/index.html ]] || warn "$dir/apps/web/dist/index.html missing: the web app will not be served"
+  check_installed_copies "$dir"
+
+  local runs
+  runs=$(active_runs)
+  if [[ -n $runs ]]; then
+    warn "agents are working right now; a restart ends these runs (their checkouts stay):"
+    printf '%s\n' "$runs" >&2
+    confirm "restart anyway?" || die "stopped before switching; $dir is built, run release again later"
+  fi
+
+  log "database dump before the switch"
+  sudo /usr/local/sbin/polvo-backup --db-only --label "pre-$short"
+
+  if [[ $prev != "$dir" ]]; then
+    switch_current "$dir"
+    [[ -z $prev ]] || printf '%s\n' "$prev" >"$RELEASES/.previous"
+    log "current -> $dir"
+  else
+    log "current already is $dir"
+  fi
+
+  if ! restart_and_check; then
+    warn "polvo-api did not become healthy. See: journalctl -u polvo-api -n 100"
+    [[ -z $prev || $prev == "$dir" ]] || warn "to go back: $HERE/deploy.sh rollback (README.md, Rolling back: migrations may need the pre-$short dump)"
+    exit 1
+  fi
+  prune_releases "$dir" "$prev"
+  log "deployed $short${prev:+ (previous: $(basename "$prev"))}"
+}
+
+prune_releases() {
+  local keep_a=$1 keep_b=${2:-} d
+  local -a all old=()
+  mapfile -t all < <(find "$RELEASES" -mindepth 1 -maxdepth 1 -type d ! -name '*.partial' -printf '%T@ %p\n' | sort -rn | cut -d' ' -f2-)
+  local i=0
+  for d in "${all[@]}"; do
+    i=$((i + 1))
+    [[ $d == "$keep_a" || $d == "$keep_b" ]] && continue
+    ((i > KEEP_RELEASES)) && old+=("$d")
+  done
+  [[ ${#old[@]} -gt 0 ]] || return 0
+  log "old release folders (code only, can be rebuilt): ${old[*]}"
+  if confirm "remove them?"; then
+    for d in "${old[@]}"; do rm -rf -- "${d:?}"; done
+    log "removed ${#old[@]} old release(s)"
+  fi
+}
+
+# ─────────────────────────────────────────────────────────────────────────────────────────
+# rollback (admin user)
+# ─────────────────────────────────────────────────────────────────────────────────────────
+cmd_rollback() {
+  [[ $EUID -ne 0 ]] || die "run rollback as your admin user, not root"
+  need_cmd sudo
+  [[ -f $RELEASES/.previous ]] || die "no previous release recorded in $RELEASES/.previous"
+  local prev cur
+  prev=$(cat "$RELEASES/.previous")
+  cur=$(readlink "$CURRENT" 2>/dev/null || true)
+  [[ -d $prev && -f $prev/.polvo-release ]] || die "previous release $prev is gone; deploy it again with: $HERE/deploy.sh release <ref>"
+  [[ $prev != "$cur" ]] || die "current already is $prev"
+
+  cat <<EOF
+
+rollback will:
+  1. point $CURRENT at $prev (now: ${cur:-nothing})
+  2. restart polvo-api; active agent runs end
+
+Database migrations are not undone. If the release you leave ran a migration, the old code may
+fail against the newer schema. Then restore the dump taken before that release
+(sudo ls /var/backups/polvo/db/manual/, then README.md "Restore").
+EOF
+  confirm "roll back?" || die "cancelled; nothing was changed"
+  switch_current "$prev"
+  [[ -z $cur ]] || printf '%s\n' "$cur" >"$RELEASES/.previous"
+  restart_and_check || die "polvo-api did not become healthy after rollback: journalctl -u polvo-api -n 100"
+  log "rolled back to $(basename "$prev")"
+}
+
+# ─────────────────────────────────────────────────────────────────────────────────────────
+# status (anyone)
+# ─────────────────────────────────────────────────────────────────────────────────────────
+cmd_status() {
+  local cur prev u code
+  cur=$(readlink "$CURRENT" 2>/dev/null || echo none)
+  prev=$(cat "$RELEASES/.previous" 2>/dev/null || echo none)
+  printf 'current:  %s\nprevious: %s\n' "$cur" "$prev"
+  [[ -f $cur/.polvo-release ]] && printf 'commit:   %s\n' "$(cat "$cur/.polvo-release")"
+  for u in "${UNITS[@]}"; do printf '%-24s %s\n' "$u" "$(systemctl is-active "$u" 2>/dev/null || true)"; done
+  code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 "$HEALTH_URL" || true)
+  printf 'health:   %s\n' "${code:-no answer}"
+}
+
+# ─────────────────────────────────────────────────────────────────────────────────────────
+# verify (root, read-only)
+# ─────────────────────────────────────────────────────────────────────────────────────────
+FAILS=0
+pass() { printf 'PASS  %s\n' "$*"; }
+fail() {
+  printf 'FAIL  %s\n' "$*"
+  FAILS=$((FAILS + 1))
+}
+note() { printf 'NOTE  %s\n' "$*"; }
+
+# Runs a command as pool user $1 exactly the way the kernel starts a harness.
+as_pool() {
+  local uid=$1
+  shift
+  /usr/bin/setpriv --reuid="$uid" --regid="$uid" --init-groups \
+    --inh-caps=-all --ambient-caps=-all --bounding-set=-all -- "$@"
+}
+
+cmd_verify() {
+  [[ $EUID -eq 0 ]] || die "verify needs root: sudo $0 verify"
+  local first_user uid caps line
+  first_user=$(pool_users | head -n 1)
+  [[ -n $first_user ]] || die "no polvo-agent-NN users: run install first"
+  uid=$(id -u "$first_user")
+
+  # Firewall table.
+  if nft list table inet polvo >/dev/null 2>&1; then pass "nftables table inet polvo is loaded"; else fail "nftables table inet polvo is NOT loaded"; fi
+
+  # The exact privilege drop of architecture 14.2, started the way polvo-api starts it: as polvo,
+  # with the unit's ambient capabilities and no_new_privs.
+  if caps=$(systemd-run --quiet --wait --pipe --collect --uid=polvo --gid=polvo \
+    -p NoNewPrivileges=yes \
+    -p "AmbientCapabilities=CAP_SETUID CAP_SETGID CAP_SETPCAP CAP_KILL CAP_CHOWN" \
+    -p "CapabilityBoundingSet=CAP_SETUID CAP_SETGID CAP_SETPCAP CAP_KILL CAP_CHOWN" \
+    /usr/bin/setpriv --reuid="$uid" --regid="$uid" --init-groups \
+    --inh-caps=-all --ambient-caps=-all --bounding-set=-all -- \
+    /bin/sh -c 'id -u; grep "^Cap" /proc/self/status' 2>&1); then
+    if [[ $(head -n 1 <<<"$caps") == "$uid" ]]; then pass "polvo can start a child as $first_user (uid $uid)"; else fail "child runs as uid $(head -n 1 <<<"$caps"), expected $uid"; fi
+    local bad=0
+    while read -r line; do
+      [[ $line =~ ^Cap(Inh|Prm|Eff|Bnd|Amb):[[:space:]]+0+$ ]] || bad=1
+    done < <(grep '^Cap' <<<"$caps")
+    if [[ $bad -eq 0 ]]; then pass "the child holds no capability (CapInh/Prm/Eff/Bnd/Amb all 0)"; else
+      fail "the child still holds capabilities:"
+      grep '^Cap' <<<"$caps"
+    fi
+  else
+    fail "polvo could not start a child as $first_user: $caps"
+  fi
+
+  # Egress: the pool user reaches the two proxies and nothing else.
+  # By address, so the check tests the filter and not only DNS (which is blocked too).
+  if as_pool "$uid" curl -sS --max-time 5 -o /dev/null http://1.1.1.1/ 2>/dev/null; then
+    fail "$first_user reached http://1.1.1.1 directly"
+  else pass "$first_user cannot reach the internet directly"; fi
+  if as_pool "$uid" curl -sS --max-time 3 -o /dev/null "$HEALTH_URL" 2>/dev/null; then
+    fail "$first_user reached the API on 127.0.0.1:4420"
+  else pass "$first_user cannot reach the API port"; fi
+  if as_pool "$uid" bash -c 'exec 3<>/dev/tcp/127.0.0.1/5432' 2>/dev/null; then
+    fail "$first_user reached Postgres on 127.0.0.1:5432"
+  else pass "$first_user cannot reach Postgres"; fi
+  if systemctl is-active --quiet polvo-api; then
+    if as_pool "$uid" bash -c 'exec 3<>/dev/tcp/127.0.0.1/4421' 2>/dev/null; then pass "$first_user reaches the MCP proxy (4421)"; else fail "$first_user cannot reach the MCP proxy on 127.0.0.1:4421"; fi
+    if as_pool "$uid" bash -c 'exec 3<>/dev/tcp/127.0.0.1/4422' 2>/dev/null; then pass "$first_user reaches the egress proxy (4422)"; else fail "$first_user cannot reach the egress proxy on 127.0.0.1:4422"; fi
+  else
+    note "polvo-api is not running: the proxy checks (4421, 4422) were skipped"
+  fi
+
+  # Files the pool user must not read.
+  if as_pool "$uid" cat "$ENV_FILE" >/dev/null 2>&1; then fail "$first_user can read $ENV_FILE"; else pass "$first_user cannot read $ENV_FILE"; fi
+  if as_pool "$uid" ls "$DATA" >/dev/null 2>&1; then fail "$first_user can list $DATA"; else pass "$first_user cannot list $DATA"; fi
+
+  # Group membership and kernel setting.
+  local missing=0 u
+  while read -r u; do id -nG polvo | tr ' ' '\n' | grep -qx "$u" || missing=1; done < <(pool_users)
+  if [[ $missing -eq 0 ]]; then pass "polvo is in every polvo-agent-NN group"; else fail "polvo is missing from some polvo-agent-NN group (rerun install)"; fi
+  if [[ $(sysctl -n fs.protected_hardlinks) == 1 ]]; then pass "fs.protected_hardlinks=1"; else fail "fs.protected_hardlinks is not 1"; fi
+
+  # Listeners: everything should be loopback; tailscaled and sshd are yours to judge.
+  echo
+  note "TCP listeners not on loopback (expect only sshd, tailscaled and what you run yourself):"
+  ss -H -tlnp | awk '$4 !~ /^(127\.|\[::1\]|::1)/ { print "      " $4 "  " $6 }' || true
+  note "polvo's own ports must all be on 127.0.0.1:"
+  ss -H -tlnp | awk '$4 ~ /:(4420|4421|4422|4430|5432)$/ { print "      " $4 }' || true
+  if ss -H -tln | awk '$4 ~ /:(4420|4421|4422|4430|5432)$/ && $4 !~ /^127\.0\.0\.1:/ { bad=1 } END { exit bad ? 0 : 1 }'; then
+    fail "one of polvo's ports listens beyond 127.0.0.1"
+  else pass "polvo's ports listen on 127.0.0.1 only"; fi
+
+  echo
+  if [[ $FAILS -eq 0 ]]; then log "all checks passed"; else die "$FAILS check(s) failed"; fi
+}
+
+# ─────────────────────────────────────────────────────────────────────────────────────────
+cmd=${1:-}
+[[ $# -gt 0 ]] && shift
+args=()
+for a in "$@"; do
+  if [[ $a == --yes ]]; then ASSUME_YES=1; else args+=("$a"); fi
+done
+set -- "${args[@]+"${args[@]}"}"
+
+case $cmd in
+  install) cmd_install "$@" ;;
+  release) cmd_release "$@" ;;
+  rollback) cmd_rollback "$@" ;;
+  status) cmd_status "$@" ;;
+  verify) cmd_verify "$@" ;;
+  *)
+    sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
+    exit 2
+    ;;
+esac

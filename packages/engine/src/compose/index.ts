@@ -2,7 +2,7 @@
 // them to each other, and returns one object. `apps/api` calls `createEngine` once; see
 // "What the API must call" in the README for the order.
 import type { Disposable, Services, SpaceRef } from "@polvo/kernel";
-import { Approvals, Audit, Intake, Runs, Sessions, Tools } from "@polvo/kernel";
+import { Approvals, Audit, Budget, Intake, Redact, Runs, Sessions, Tools } from "@polvo/kernel";
 
 import { createApprovals } from "../approvals/index.js";
 import type { EngineApprovals } from "../approvals/index.js";
@@ -26,7 +26,7 @@ import { createPresence, createThreads } from "../threads/index.js";
 import type { EngineThreads } from "../threads/index.js";
 import {
   ScopeRegistry,
-  createFileRuleStore,
+  createDbRuleStore,
   createPermissionTool,
   createToolPipeline,
   createToolProxy,
@@ -34,7 +34,10 @@ import {
 import type { EngineTools, PermissionRuleStore, ToolProxy } from "../tools/index.js";
 
 export interface EngineOptions extends EngineDeps {
-  /** Where "always allow" rules are kept. Default: a file per space under the data directory. */
+  /**
+   * Where "always allow" rules are kept. Default: the space's `permission_rules` table, after a
+   * one-time import of the file an earlier version kept under the data directory.
+   */
   rules?: PermissionRuleStore;
 }
 
@@ -50,7 +53,11 @@ export interface Engine {
   hub: EventHub;
   proxy: ToolProxy;
   rules: PermissionRuleStore;
-  /** Registers `Runs`, `Sessions`, `Tools`, `Approvals`, `Intake` and `Audit` on the kernel's services. */
+  /**
+   * Registers `Runs`, `Sessions`, `Tools`, `Approvals`, `Intake` and `Audit` on the kernel's
+   * services, and `Budget` and `Redact` (the budget service and redactor it was given) unless the
+   * host already provided those two: then they are left as they are.
+   */
   provide(services?: Services): Disposable;
   /** Starts the MCP proxy and the approval sweeper. Call before any space is opened. */
   start(): Promise<{ mcpUrl: string }>;
@@ -75,9 +82,11 @@ export function createEngine(o: EngineOptions): Engine {
   const extensions = new Extensions();
   const rules =
     o.rules ??
-    createFileRuleStore(
-      (space) => enginePaths(config.dataDir, space.schemaName.slice("space_".length)).policyFile,
-    );
+    createDbRuleStore({
+      legacyFile: (space) =>
+        enginePaths(config.dataDir, space.schemaName.slice("space_".length)).policyFile,
+      log,
+    });
 
   const audit = createAudit({ redactor, log });
   const approvals = createApprovals({
@@ -198,6 +207,9 @@ export function createEngine(o: EngineOptions): Engine {
         services.provide(Intake, intake),
         services.provide(Audit, audit),
       ];
+      // Hosts were told to provide these two themselves; one that did keeps its own.
+      if (!services.maybe(Budget)) handles.push(services.provide(Budget, deps.budget));
+      if (!services.maybe(Redact)) handles.push(services.provide(Redact, redactor));
       return {
         async dispose() {
           for (const h of handles) await h.dispose();
@@ -221,6 +233,18 @@ export function createEngine(o: EngineOptions): Engine {
               "could not load the space's secrets",
             ),
           );
+      // Extensions first: once the engine has ended an interrupted run's log, nothing can be added.
+      for (const ext of extensions.all()) {
+        if (!ext.recoverSpace) continue;
+        await ext
+          .recoverSpace(space)
+          .catch((err: unknown) =>
+            log.error(
+              { spaceId: space.id, extension: ext.name, err: redactor.redactError(err) },
+              "an extension could not recover the space",
+            ),
+          );
+      }
       return recoverSpace(
         {
           spaces,
@@ -231,6 +255,7 @@ export function createEngine(o: EngineOptions): Engine {
           events,
           log,
           isLive: (runId) => hub.isLive(runId),
+          killGraceMs: config.limits.killGraceMs,
         },
         space,
       );
