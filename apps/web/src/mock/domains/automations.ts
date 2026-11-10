@@ -1,58 +1,347 @@
-import { automationInput, automationPatch, type AutomationNodeType } from "@polvo/shared";
+import {
+  automationInput,
+  automationPatch,
+  automationGraphSchema,
+  describeSchedule,
+  installBundledInput,
+  nextScheduleSlot,
+  runNowInput,
+  stepDecisionInput,
+  type AutomationDto,
+  type AutomationEdge,
+  type AutomationNode,
+  type AutomationNodeType,
+  type AutomationSource,
+  type AutomationUpdatePreview,
+  type BundledAutomationDto,
+  type EditorCatalog,
+  type GraphIssue,
+} from "@polvo/shared";
 
+import { bundledAgents, bundledAutomations } from "../fixtures/automations-bundled";
+import { fullEditorCatalog } from "../fixtures/automations-catalog";
+import { researchDigestBundle } from "../fixtures/automations";
+import { AUTOMATION, OWNER } from "../fixtures/ids";
 import { coreNodeTypes, pluginManifests } from "../fixtures/plugins";
-import { parse, route, type MockContext } from "../http";
-import { strip, T, type AutomationRow, type AutomationRunRow } from "../types";
+import { HttpError, invalid, notFound, parse, route, type MockContext } from "../http";
+import {
+  strip,
+  T,
+  type AgentRow,
+  type AutomationRow,
+  type AutomationRunRow,
+  type WorkspaceRow,
+} from "../types";
+import { cancelRun, decide, settleOrphans, startRun } from "./automations-run";
+import { isRunnable, validateGraph } from "./automations-validate";
 import { enabledPlugins } from "./plugins";
-import { byNewest, getInSpace, inSpace, items } from "./util";
+import { byNewest, getInSpace, inSpace } from "./util";
 
-const SUMMARIES: Record<string, string> = {
-  "core.schedule": "Started on schedule",
-  "core.manual": "Started by hand",
-  "core.agent_prompt": "Agent answered",
-  "research.gather": "16 stories from 6 feeds",
-  "research.digest": "5 kept, 11 dropped",
-  "slack.message": "Message received",
-  "slack.post": "Posted to channel",
-};
+// ---------- the catalog this space sees ----------
 
-/** Walk the nodes in order, one every ~0.9s, then finish the run. */
-function simulate(ctx: MockContext, runId: string, automationId: string) {
-  const runs = ctx.db.table<AutomationRunRow>(T.automationRuns);
-  const step = (i: number) => {
-    const run = runs.get(runId);
-    if (!run) return;
-    const nodes = run.nodes.map((n, j) =>
-      j === i
-        ? {
-            ...n,
-            status: "succeeded" as const,
-            finishedAt: ctx.now(),
-            summary: SUMMARIES[n.nodeId] ?? n.summary ?? "Done",
-          }
-        : j === i + 1
-          ? { ...n, status: "running" as const, startedAt: ctx.now() }
-          : n,
-    );
-    const done = i >= nodes.length - 1;
-    runs.update(runId, {
-      nodes,
-      ...(done ? { status: "succeeded" as const, finishedAt: ctx.now() } : {}),
-    });
-    if (done) {
-      ctx.db
-        .table<AutomationRow>(T.automations)
-        .update(automationId, { lastRunAt: ctx.now(), lastRunStatus: "succeeded" });
-    } else ctx.later(900, () => step(i + 1));
+/** The editor catalog with only the step types and tools of plugins switched on in this space. */
+export function catalogFor(ctx: MockContext): EditorCatalog {
+  const on = enabledPlugins(ctx);
+  // Core and the starter catalog are always on; the Research and Slack plugins per space.
+  const has = (pluginId: string) => pluginId === "core" || on.has(pluginId);
+  const tools = fullEditorCatalog.tools.filter((t) => has(t.pluginId));
+  return {
+    ...fullEditorCatalog,
+    nodeTypes: fullEditorCatalog.nodeTypes.filter((n) => has(n.pluginId)),
+    tools,
+    presets: fullEditorCatalog.presets.filter(
+      (p) => p.type !== "core.call_tool" || tools.some((t) => t.name === p.config.tool),
+    ),
   };
-  ctx.later(900, () => step(0));
 }
 
-export const routes = [
-  route("GET", "/automations", (ctx) =>
-    items(inSpace<AutomationRow>(ctx, T.automations).sort(byNewest)),
-  ),
+function validationEnv(ctx: MockContext) {
+  const space = ctx.space();
+  const agents = new Set(inSpace<AgentRow>(ctx, T.agents).map((a) => a.id));
+  const workspaces = new Set(
+    ctx.db
+      .table<WorkspaceRow>(T.workspaces)
+      .where((w) => w.spaceId === space)
+      .map((w) => w.id),
+  );
+  return {
+    catalog: catalogFor(ctx),
+    pluginName: (id: string) => pluginManifests.find((m) => m.id === id)?.name,
+    agentExists: (id: string) => agents.has(id),
+    workspaceExists: (id: string) => workspaces.has(id),
+  };
+}
 
+const issuesOf = (ctx: MockContext, g: { nodes: unknown[]; edges: unknown[] }): GraphIssue[] =>
+  validateGraph({ nodes: g.nodes, edges: g.edges }, validationEnv(ctx));
+
+// ---------- where an installed automation came from ----------
+
+/** The original a plugin shipped, kept per installed copy (a table of its own, made on first use). */
+interface SourceRow {
+  id: string; // the automation's id
+  spaceId: string;
+  plugin: string;
+  key: string;
+  installedVersion: number;
+  name: string;
+  nodes: AutomationNode[];
+  edges: AutomationEdge[];
+}
+const SOURCES = "automationSources";
+
+/** The graph without what does not count as an edit (where steps sit on the canvas). */
+const content = (g: { name: string; nodes: AutomationNode[]; edges: AutomationEdge[] }) =>
+  JSON.stringify({
+    name: g.name,
+    nodes: g.nodes.map(({ position: _p, kind: _k, ...n }) => n),
+    edges: g.edges.map((e) => ({ s: e.source, p: e.sourcePort ?? "out", t: e.target })),
+  });
+
+function sourceRow(ctx: MockContext, row: AutomationRow): SourceRow | null {
+  const table = ctx.db.table<SourceRow>(SOURCES);
+  const found = table.get(row.id);
+  if (found) return found;
+  // The fixture digest was installed before this table existed: record its original lazily.
+  if (row.id === AUTOMATION.digest) {
+    const agentId = row.nodes.find((n) => n.type === "core.prompt_agent")?.config.agentId;
+    const g = researchDigestBundle.graph(typeof agentId === "string" ? agentId : "");
+    return table.insert({
+      id: row.id,
+      spaceId: row.spaceId,
+      plugin: researchDigestBundle.pluginId,
+      key: researchDigestBundle.key,
+      installedVersion: 1,
+      name: researchDigestBundle.name,
+      nodes: g.nodes,
+      edges: g.edges,
+    });
+  }
+  return null;
+}
+
+function latestVersion(ctx: MockContext, src: SourceRow): number | null {
+  if (src.plugin === "research")
+    return enabledPlugins(ctx).has("research") ? researchDigestBundle.version : null;
+  return bundledAutomations.find((b) => b.key === src.key)?.version ?? null;
+}
+
+function sourceOf(ctx: MockContext, row: AutomationRow): AutomationSource | null {
+  const src = sourceRow(ctx, row);
+  if (!src) return null;
+  const latest = latestVersion(ctx, src);
+  return {
+    plugin: src.plugin,
+    key: src.key,
+    installedVersion: src.installedVersion,
+    latestVersion: latest,
+    edited: content(row) !== content(src),
+    updateAvailable: latest !== null && latest > src.installedVersion,
+  };
+}
+
+// ---------- the view (AutomationView, flat) ----------
+
+function triggerSummary(row: Pick<AutomationRow, "nodes">, catalog: EditorCatalog): string {
+  const trigger = row.nodes.find(
+    (n) => catalog.nodeTypes.find((t) => t.type === n.type)?.kind === "trigger",
+  );
+  if (!trigger) return "No trigger yet";
+  const c = trigger.config;
+  switch (trigger.type) {
+    case "core.schedule":
+      return typeof c.at === "string" ? describeSchedule(c.at) : "Schedule";
+    case "core.manual":
+      return "Runs when started by hand";
+    case "slack.message":
+      return [
+        "Message on Slack",
+        typeof c.place === "string" && c.place ? `in ${c.place}` : "",
+        typeof c.contains === "string" && c.contains ? `containing "${c.contains}"` : "",
+      ]
+        .filter(Boolean)
+        .join(" ");
+    default:
+      return catalog.nodeTypes.find((t) => t.type === trigger.type)?.label ?? "Trigger";
+  }
+}
+
+function view(ctx: MockContext, row: AutomationRow): AutomationDto {
+  const issues = issuesOf(ctx, row);
+  const catalog = catalogFor(ctx);
+  const schedule = row.nodes.find((n) => n.type === "core.schedule");
+  const next =
+    row.enabled && schedule && typeof schedule.config.at === "string"
+      ? nextScheduleSlot(schedule.config.at, new Date())
+      : null;
+  return {
+    ...strip(row),
+    dailyCapMicrousd: row.dailyCapMicrousd ?? null,
+    version: row.version ?? 1,
+    issues,
+    runnable: isRunnable(issues),
+    triggerSummary: triggerSummary(row, catalog),
+    nextRunAt: next ? next.toISOString() : null,
+    source: sourceOf(ctx, row),
+  };
+}
+
+/** Refuses a graph with errors where the save rule says so. */
+function refuse(issues: GraphIssue[], message: string): never {
+  throw invalid(message, { code: "invalid_graph", issues });
+}
+
+const SWITCH_ON_REFUSED =
+  "It cannot be switched on while it has problems. Fix what is marked, or save it switched off for now.";
+
+/** Fills `kind` from the catalog, so a node always says whether it starts the automation. */
+function withKinds(ctx: MockContext, nodes: AutomationNode[]): AutomationNode[] {
+  const catalog = catalogFor(ctx);
+  return nodes.map((n) => {
+    const kind = catalog.nodeTypes.find((t) => t.type === n.type)?.kind;
+    return kind && kind !== n.kind ? { ...n, kind } : n;
+  });
+}
+
+// ---------- ready-made automations ----------
+
+function bundledList(ctx: MockContext): BundledAutomationDto[] {
+  const space = ctx.space();
+  const installed = ctx.db.table<SourceRow>(SOURCES).where((s) => s.spaceId === space);
+  const autos = new Set(inSpace<AutomationRow>(ctx, T.automations).map((a) => a.id));
+  const idOf = (key: string) => installed.find((s) => s.key === key && autos.has(s.id))?.id ?? null;
+  const out: BundledAutomationDto[] = bundledAutomations.map((b) => ({
+    pluginId: "bundles",
+    key: b.key,
+    version: b.version,
+    name: b.name,
+    summary: b.summary,
+    whenOn: b.whenOn,
+    installedId: idOf(b.key),
+    nodes: b.graph.nodes,
+    edges: b.graph.edges,
+  }));
+  if (enabledPlugins(ctx).has("research")) {
+    const g = researchDigestBundle.graph(researchDigestBundle.agentKey);
+    out.push({
+      pluginId: researchDigestBundle.pluginId,
+      key: researchDigestBundle.key,
+      version: researchDigestBundle.version,
+      name: researchDigestBundle.name,
+      summary: researchDigestBundle.summary,
+      whenOn: researchDigestBundle.whenOn,
+      installedId:
+        idOf(researchDigestBundle.key) ?? (autos.has(AUTOMATION.digest) ? AUTOMATION.digest : null),
+      nodes: g.nodes,
+      edges: g.edges,
+    });
+  }
+  return out;
+}
+
+/** The agent a bundled key stands for in this space; installing adds it when it is missing. */
+function agentForKey(ctx: MockContext, key: string): string {
+  const space = ctx.space();
+  const agents = inSpace<AgentRow>(ctx, T.agents);
+  if (key === researchDigestBundle.agentKey) {
+    const researcher = agents.find((a) => a.name === "Researcher");
+    if (researcher) return researcher.id;
+  }
+  const bundled = bundledAgents.find((a) => a.key === key);
+  const name = bundled?.name ?? key.split("/").pop() ?? "Helper";
+  const existing = agents.find((a) => a.name.toLowerCase() === name.toLowerCase());
+  if (existing) return existing.id;
+  const now = ctx.now();
+  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+  return ctx.db.table<AgentRow>(T.agents).insert({
+    id: ctx.uuid(),
+    spaceId: space,
+    name,
+    slug,
+    job: bundled?.summary ?? "A ready-made teammate",
+    instructions: `You are ${name}. ${bundled?.summary ?? ""}`.trim(),
+    harness: null,
+    model: null,
+    defaultWorkspaceId: null,
+    allowedTools: [],
+    skills: [],
+    avatarSeed: bundled?.avatarSeed ?? slug,
+    directChat: true,
+    traits: [],
+    credentialIds: [],
+    perRunLimitUsd: null,
+    weeklyLimitUsd: null,
+    isBundled: true,
+    bundledVersion: "1",
+    createdByKind: "user",
+    createdById: OWNER.id,
+    createdAt: now,
+    updatedAt: now,
+  }).id;
+}
+
+function install(ctx: MockContext, key: string): AutomationRow {
+  const entry = bundledList(ctx).find((b) => b.key === key);
+  if (!entry) throw notFound("Ready-made automation");
+  const map = (nodes: AutomationNode[]) =>
+    nodes.map((n) =>
+      n.type === "core.prompt_agent" && typeof n.config.agentId === "string"
+        ? { ...n, config: { ...n.config, agentId: agentForKey(ctx, n.config.agentId) } }
+        : n,
+    );
+  const nodes = withKinds(ctx, map(entry.nodes));
+  const now = ctx.now();
+  const row = ctx.db.table<AutomationRow>(T.automations).insert({
+    id: ctx.uuid(),
+    spaceId: ctx.space(),
+    name: entry.name,
+    description: entry.summary,
+    // Installed switched off (AUTO-19): the owner switches it on.
+    enabled: false,
+    nodes,
+    edges: entry.edges,
+    installedBy: entry.pluginId,
+    marketEntryId: null,
+    lastRunAt: null,
+    lastRunStatus: null,
+    createdAt: now,
+    updatedAt: now,
+    dailyCapMicrousd: null,
+    version: 1,
+  });
+  ctx.db.table<SourceRow>(SOURCES).insert({
+    id: row.id,
+    spaceId: row.spaceId,
+    plugin: entry.pluginId,
+    key: entry.key,
+    installedVersion: entry.version,
+    name: entry.name,
+    nodes,
+    edges: entry.edges,
+  });
+  return row;
+}
+
+// ---------- routes ----------
+
+const get = (ctx: MockContext) =>
+  getInSpace<AutomationRow>(ctx, T.automations, ctx.params.id ?? "", "Automation");
+
+const sameGraph = (
+  a: Pick<AutomationRow, "nodes" | "edges">,
+  b: Pick<AutomationRow, "nodes" | "edges">,
+) =>
+  JSON.stringify({ n: a.nodes.map(({ position: _p, ...n }) => n), e: a.edges }) ===
+  JSON.stringify({ n: b.nodes.map(({ position: _p, ...n }) => n), e: b.edges });
+
+export const routes = [
+  route("GET", "/automations", (ctx) => ({
+    items: inSpace<AutomationRow>(ctx, T.automations)
+      .sort(byNewest)
+      .map((r) => view(ctx, r)),
+  })),
+
+  /** Older, simpler list of step types (kept for screens that read it). */
   route("GET", "/automations/node-types", (ctx) => {
     const on = enabledPlugins(ctx);
     const types: AutomationNodeType[] = [...coreNodeTypes];
@@ -60,45 +349,124 @@ export const routes = [
     return { items: types };
   }),
 
-  route("GET", "/automations/:id", (ctx) =>
-    strip(getInSpace<AutomationRow>(ctx, T.automations, ctx.params.id ?? "", "Automation")),
+  /** `EditorCatalog`: what the editor draws its steps, forms and reference picker from. */
+  route("GET", "/automations/catalog", (ctx) => catalogFor(ctx)),
+
+  /** Checks a graph without saving it. */
+  route("POST", "/automations/validate", (ctx) => {
+    const g = parse(automationGraphSchema, ctx.body);
+    return { issues: issuesOf(ctx, g) };
+  }),
+
+  route("GET", "/automations/bundled", (ctx) => ({ items: bundledList(ctx) })),
+
+  route(
+    "POST",
+    "/automations/bundled/install",
+    (ctx) => {
+      const { key } = parse(installBundledInput, ctx.body);
+      return view(ctx, install(ctx, key));
+    },
+    201,
   ),
+
+  route("GET", "/automations/:id", (ctx) => view(ctx, get(ctx))),
+
+  route("GET", "/automations/:id/update-preview", (ctx): AutomationUpdatePreview => {
+    const row = get(ctx);
+    const src = sourceRow(ctx, row);
+    const source = sourceOf(ctx, row);
+    if (!src || !source) throw notFound("Original");
+    const before = new Map(
+      src.nodes.map((n) => [n.id, content({ name: "", nodes: [n], edges: [] })]),
+    );
+    const after = new Map(
+      row.nodes.map((n) => [n.id, content({ name: "", nodes: [n], edges: [] })]),
+    );
+    return {
+      source,
+      current: { name: row.name, description: row.description, nodes: row.nodes, edges: row.edges },
+      incoming: { name: src.name, description: "", nodes: src.nodes, edges: src.edges },
+      // Read as "from the original to now": what the owner added, removed and changed.
+      diff: {
+        added: [...after.keys()].filter((id) => !before.has(id)),
+        removed: [...before.keys()].filter((id) => !after.has(id)),
+        changed: [...after.keys()].filter(
+          (id) => before.has(id) && before.get(id) !== after.get(id),
+        ),
+        edgesChanged:
+          content({ name: "", nodes: [], edges: src.edges }) !==
+          content({ name: "", nodes: [], edges: row.edges }),
+      },
+    };
+  }),
 
   route(
     "POST",
     "/automations",
     (ctx) => {
       const v = parse(automationInput, ctx.body);
+      const nodes = withKinds(ctx, v.nodes);
+      const issues = issuesOf(ctx, { nodes, edges: v.edges });
+      if (v.enabled && !isRunnable(issues)) refuse(issues, SWITCH_ON_REFUSED);
       const now = ctx.now();
-      return strip(
-        ctx.db.table<AutomationRow>(T.automations).insert({
-          ...v,
-          id: ctx.uuid(),
-          spaceId: ctx.space(),
-          installedBy: null,
-          marketEntryId: null,
-          lastRunAt: null,
-          lastRunStatus: null,
-          createdAt: now,
-          updatedAt: now,
-        }),
-      );
+      const row = ctx.db.table<AutomationRow>(T.automations).insert({
+        ...v,
+        nodes,
+        id: ctx.uuid(),
+        spaceId: ctx.space(),
+        installedBy: null,
+        marketEntryId: null,
+        lastRunAt: null,
+        lastRunStatus: null,
+        createdAt: now,
+        updatedAt: now,
+        dailyCapMicrousd: v.dailyCapMicrousd ?? null,
+        version: 1,
+      });
+      return view(ctx, row);
     },
     201,
   ),
 
   route("PATCH", "/automations/:id", (ctx) => {
-    const a = getInSpace<AutomationRow>(ctx, T.automations, ctx.params.id ?? "", "Automation");
+    const a = get(ctx);
     const v = parse(automationPatch, ctx.body);
-    return strip(
-      ctx.db.table<AutomationRow>(T.automations).update(a.id, { ...v, updatedAt: ctx.now() }) ?? a,
-    );
+    const next = {
+      ...a,
+      ...v,
+      ...(v.nodes ? { nodes: withKinds(ctx, v.nodes) } : {}),
+    };
+    // Save rule: errors may be saved while off (a draft); never switched on, never while on.
+    if (next.enabled) {
+      const issues = issuesOf(ctx, next);
+      if (!isRunnable(issues))
+        refuse(
+          issues,
+          a.enabled && v.enabled !== true
+            ? "It is switched on, so it can only be saved without problems. Fix what is marked, or switch it off first."
+            : SWITCH_ON_REFUSED,
+        );
+    }
+    const changedGraph = !sameGraph(a, next);
+    const row = ctx.db.table<AutomationRow>(T.automations).update(a.id, {
+      ...v,
+      ...(v.nodes ? { nodes: next.nodes } : {}),
+      ...(changedGraph ? { version: (a.version ?? 1) + 1 } : {}),
+      updatedAt: ctx.now(),
+    });
+    return view(ctx, row ?? a);
   }),
 
   route("DELETE", "/automations/:id", (ctx) => {
-    const a = getInSpace<AutomationRow>(ctx, T.automations, ctx.params.id ?? "", "Automation");
+    const a = get(ctx);
+    for (const r of ctx.db
+      .table<AutomationRunRow>(T.automationRuns)
+      .where((r) => r.automationId === a.id))
+      cancelRun(ctx, r.id);
     ctx.db.table<AutomationRow>(T.automations).remove(a.id);
     ctx.db.table<AutomationRunRow>(T.automationRuns).removeWhere((r) => r.automationId === a.id);
+    ctx.db.table<SourceRow>(SOURCES).remove(a.id);
     return undefined;
   }),
 
@@ -106,52 +474,76 @@ export const routes = [
     "POST",
     "/automations/:id/run",
     (ctx) => {
-      const a = getInSpace<AutomationRow>(ctx, T.automations, ctx.params.id ?? "", "Automation");
-      const now = ctx.now();
-      const run: AutomationRunRow = {
-        id: ctx.uuid(),
-        spaceId: a.spaceId,
-        automationId: a.id,
-        status: "running",
-        trigger: "manual",
-        startedAt: now,
-        finishedAt: null,
-        nodes: a.nodes.map((n, i) => ({
-          nodeId: n.id,
-          status: i === 0 ? "running" : "pending",
-          startedAt: i === 0 ? now : null,
-          finishedAt: null,
-          summary: null,
-          error: null,
-          sessionId: null,
-        })),
-      };
-      ctx.db.table<AutomationRunRow>(T.automationRuns).insert(run);
-      ctx.db
-        .table<AutomationRow>(T.automations)
-        .update(a.id, { lastRunAt: now, lastRunStatus: "running" });
-      if (run.nodes.length > 0) simulate(ctx, run.id, a.id);
-      else
-        ctx.db
-          .table<AutomationRunRow>(T.automationRuns)
-          .update(run.id, { status: "succeeded", finishedAt: now });
-      return strip(run);
+      const a = get(ctx);
+      const { note } = parse(runNowInput, ctx.body ?? {});
+      settleOrphans(ctx, a.id);
+      const issues = issuesOf(ctx, a);
+      if (!isRunnable(issues))
+        refuse(
+          issues,
+          "It cannot run while it has problems. Fix what is marked, save, then try again.",
+        );
+      const busy = ctx.db
+        .table<AutomationRunRow>(T.automationRuns)
+        .where((r) => r.automationId === a.id && (r.status === "running" || r.status === "queued"));
+      if (busy.length > 0)
+        throw new HttpError(
+          "conflict",
+          "It is already running. Wait for that run to finish, or stop it.",
+        );
+      return strip(
+        startRun(ctx, a, catalogFor(ctx), { name: OWNER.name, ...(note ? { note } : {}) }),
+      );
     },
     201,
   ),
 
   route("GET", "/automations/:id/runs", (ctx) => {
-    const a = getInSpace<AutomationRow>(ctx, T.automations, ctx.params.id ?? "", "Automation");
-    return items(
-      inSpace<AutomationRunRow>(ctx, T.automationRuns)
+    const a = get(ctx);
+    settleOrphans(ctx, a.id);
+    return {
+      items: inSpace<AutomationRunRow>(ctx, T.automationRuns)
         .filter((r) => r.automationId === a.id)
-        .sort((x, y) => y.startedAt.localeCompare(x.startedAt)),
-    );
+        .sort((x, y) => y.startedAt.localeCompare(x.startedAt))
+        .map(strip),
+    };
   }),
 
-  route("GET", "/automation-runs/:id", (ctx) =>
-    strip(
-      getInSpace<AutomationRunRow>(ctx, T.automationRuns, ctx.params.id ?? "", "Automation run"),
-    ),
-  ),
+  route("GET", "/automation-runs/:id", (ctx) => {
+    const run = getInSpace<AutomationRunRow>(
+      ctx,
+      T.automationRuns,
+      ctx.params.id ?? "",
+      "Automation run",
+    );
+    settleOrphans(ctx, run.automationId);
+    return strip(ctx.db.table<AutomationRunRow>(T.automationRuns).get(run.id) ?? run);
+  }),
+
+  /** The owner's yes or no to a step that waits ("Wait for my OK", or a step that goes out). */
+  route("POST", "/automation-runs/:id/steps/:nodeId/decision", (ctx) => {
+    const run = getInSpace<AutomationRunRow>(
+      ctx,
+      T.automationRuns,
+      ctx.params.id ?? "",
+      "Automation run",
+    );
+    const { decision } = parse(stepDecisionInput, ctx.body);
+    const a = ctx.db.table<AutomationRow>(T.automations).get(run.automationId);
+    if (!a) throw notFound("Automation");
+    if (!decide(ctx, run.id, ctx.params.nodeId ?? "", decision, catalogFor(ctx)))
+      throw new HttpError("conflict", "That step is not waiting for you any more.");
+    return strip(ctx.db.table<AutomationRunRow>(T.automationRuns).get(run.id) ?? run);
+  }),
+
+  route("POST", "/automation-runs/:id/cancel", (ctx) => {
+    const run = getInSpace<AutomationRunRow>(
+      ctx,
+      T.automationRuns,
+      ctx.params.id ?? "",
+      "Automation run",
+    );
+    cancelRun(ctx, run.id);
+    return strip(ctx.db.table<AutomationRunRow>(T.automationRuns).get(run.id) ?? run);
+  }),
 ];
