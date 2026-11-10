@@ -1392,7 +1392,7 @@ html.polvo-a:has(.no-motion) {
   margin-bottom: 28px;
   counter-reset: step;
 }
-/* The call to action under the setup steps needs air; a later rule zeroes the list's margin. */
+/* The call to action under the setup steps needs air (Nicolas: it was touching the list). */
 .steps + .row {
   margin-top: var(--polvo-space-6);
 }
