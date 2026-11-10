@@ -145,13 +145,13 @@ export async function loadWebClient(base: string): Promise<{
   web: WebClient;
   state: WebState;
   browser: Browser;
-  restore(): void;
+  restore: () => void;
 }> {
   const browser = new Browser(base);
   const realFetch = globalThis.fetch;
   const target = new URL(base).origin;
 
-  globalThis.fetch = (async (input: RequestInfo | URL, init: RequestInit = {}) => {
+  globalThis.fetch = async (input: string | URL | Request, init: RequestInit = {}) => {
     const url = new URL(typeof input === "string" || input instanceof URL ? input : input.url);
     if (url.origin !== target) return realFetch(input, init);
     const headers = new Headers(init.headers);
@@ -161,19 +161,20 @@ export async function loadWebClient(base: string): Promise<{
     const res = await realFetch(url, { ...init, headers, redirect: "manual" });
     browser.absorb(res);
     return res;
-  }) as typeof fetch;
+  };
 
+  type SseMessage = { data: string };
   class NodeEventSource {
     onerror: ((ev: Event) => void) | null = null;
     onopen: ((ev: Event) => void) | null = null;
-    readonly listeners = new Map<string, ((ev: MessageEvent<unknown>) => void)[]>();
+    readonly listeners = new Map<string, ((ev: SseMessage) => void)[]>();
     private closed = false;
     private readonly ctrl = new AbortController();
     constructor(readonly url: string) {
       browser.streams.add(this.ctrl);
       void this.run();
     }
-    addEventListener(type: string, fn: (ev: MessageEvent<unknown>) => void): void {
+    addEventListener(type: string, fn: (ev: SseMessage) => void): void {
       this.listeners.set(type, [...(this.listeners.get(type) ?? []), fn]);
     }
     close(): void {
@@ -204,7 +205,7 @@ export async function loadWebClient(base: string): Promise<{
             const data = field("data");
             if (data === undefined) continue;
             const type = field("event") ?? "message";
-            for (const fn of this.listeners.get(type) ?? []) fn({ data } as MessageEvent<unknown>);
+            for (const fn of this.listeners.get(type) ?? []) fn({ data });
           }
         }
         throw new Error("stream ended");
@@ -243,7 +244,7 @@ export async function loadWebClient(base: string): Promise<{
     web,
     state,
     browser,
-    restore() {
+    restore: () => {
       browser.dropStreams();
       globalThis.fetch = realFetch;
       g.EventSource = had.EventSource;
