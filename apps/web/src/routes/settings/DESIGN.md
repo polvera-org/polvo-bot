@@ -20,7 +20,7 @@ section is a real URL, and each page stays short enough for a phone.
 | `/settings/workspaces` ("Folders": the word "workspace" is never shown) | one sentence on what a folder is, then the list | Add a folder | git branch, clone address under "Advanced"; the git words appear only in that disclosure |
 | `/settings/credentials` | a reassurance line, then the model-routing row, then keys by what they are for | Add a key | which sites it may be used on (Advanced) |
 | `/settings/budgets` | what was spent this month, as one calm bar and a list of who spent it | Edit the limits through rows | per-job limit |
-| `/settings/about` | who is signed in | none; Sign out is a quiet row | the programs list is a group, not a table |
+| `/settings/about` | who is signed in | none; Sign out is a quiet row | the programs list is a group, not a table; "Danger zone" last: delete this space, delete account (each a dialog that lists what goes, then asks for `sudo delete <space name>` and the password) |
 
 ## States
 

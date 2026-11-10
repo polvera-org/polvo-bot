@@ -16,6 +16,7 @@ import type {
   ApprovalRemember,
   AttachmentDto,
   CommitResult,
+  DeleteResult,
   MessageCreateResult,
   RunDto,
   RunEvent,
@@ -61,6 +62,8 @@ export interface WebClient {
   createSpace(name: string): Promise<SpaceDto>;
   renameSpace(id: string, name: string): Promise<SpaceDto>;
   archiveSpace(id: string): Promise<void>;
+  deleteSpace(id: string, body: { confirm: string; password: string }): Promise<DeleteResult>;
+  deleteAccount(body: { confirm: string; password: string; spaceId: string }): Promise<DeleteResult>;
 
   listThreads(): Promise<ThreadDto[]>;
   getThread(id: string): Promise<ThreadDto>;

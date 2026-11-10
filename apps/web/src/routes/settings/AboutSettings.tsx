@@ -23,6 +23,7 @@ import {
   type HarnessCheck,
 } from "../../api";
 import { PageScaffold } from "../../components/PageScaffold";
+import { DangerZone } from "./DangerZone";
 import "./settings.css";
 
 /** What where polvo runs means for safety, in plain words. */
@@ -43,7 +44,8 @@ export function programState(h: HarnessCheck): { label: string; tone: "success" 
 
 /**
  * Route `/settings/about`: who is signed in, the version, where polvo runs and what that means
- * for safety, the programs found on this machine, and the way out.
+ * for safety, the programs found on this machine, the way out, and the danger zone (hard delete
+ * of this space or of the whole account).
  */
 export function AboutSettings() {
   const me = useMe().data;
@@ -135,6 +137,8 @@ export function AboutSettings() {
           })
         )}
       </RowGroup>
+
+      <DangerZone />
 
       {canResetDemoData() ? (
         <RowGroup title="Demo" note="Only on the demo. A real install has no such button.">

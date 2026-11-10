@@ -1,8 +1,13 @@
 import {
+  accountDeleteInput,
+  deletePhrase,
+  matchesDeletePhrase,
   setupInput,
   signInInput,
+  spaceDeleteInput,
   syncTraits,
   traitsInInstructions,
+  type DeleteResult,
   type HarnessCheck,
   type SetupResult,
   type SetupStatus,
@@ -12,7 +17,7 @@ import {
 
 import { OWNER } from "../fixtures";
 import { marketCatalog, marketLead, marketStarters } from "../fixtures/market";
-import { conflict, HttpError, parse, route, type MockContext } from "../http";
+import { conflict, HttpError, notFound, parse, route, type MockContext } from "../http";
 import {
   T,
   type AgentRow,
@@ -212,6 +217,17 @@ function shapeLead(
     });
 }
 
+/** The phrase, then the password: the same order and answers as the real API. */
+async function confirmDelete(ctx: MockContext, confirm: string, password: string, space: SpaceRow): Promise<void> {
+  if (!matchesDeletePhrase(confirm, space.name))
+    throw new HttpError("validation_error", `To confirm, type ${deletePhrase(space.name)} exactly.`, {
+      reason: "phrase",
+    });
+  const row = owner(ctx);
+  if (row && row.passwordHash !== (await hashPassword(password)))
+    throw new HttpError("forbidden", "That password isn't right.", { reason: "password" });
+}
+
 /** `{ machine?: "ready" | "login" | "none", code?: boolean }`; anything else falls back. */
 function freshInstallBody(body: unknown): { machine: Exclude<Machine, "demo">; code: boolean } {
   const o = (typeof body === "object" && body !== null ? body : {}) as Record<string, unknown>;
@@ -321,6 +337,29 @@ export const routes = [
     install(ctx);
     setInstall(ctx, { signedIn: false });
     return undefined;
+  }),
+
+  // Hard delete of one space: the phrase and the password, as the real API checks them. The
+  // sample install has no stored password, so any password passes there (as with sign-in).
+  route("DELETE", "/spaces/:id", async (ctx): Promise<DeleteResult> => {
+    const v = parse(spaceDeleteInput, ctx.body);
+    const space = ctx.db.table<SpaceRow>(T.spaces).get(ctx.params.id ?? "");
+    if (!space) throw notFound("Space");
+    await confirmDelete(ctx, v.confirm, v.password, space);
+    for (const name of Object.values(T))
+      ctx.db.table<{ id: string; spaceId?: string }>(name).removeWhere((r) => r.spaceId === space.id);
+    ctx.db.table<SpaceRow>(T.spaces).remove(space.id);
+    return { leftovers: [] };
+  }),
+
+  // Hard delete of the account: everything goes, and the next visit runs first-run setup.
+  route("DELETE", "/account", async (ctx): Promise<DeleteResult> => {
+    const v = parse(accountDeleteInput, ctx.body);
+    const space = ctx.db.table<SpaceRow>(T.spaces).get(v.spaceId);
+    if (!space) throw notFound("Space");
+    await confirmDelete(ctx, v.confirm, v.password, space);
+    freshInstall(ctx, "ready");
+    return { leftovers: [] };
   }),
 
   /**
