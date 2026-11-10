@@ -85,7 +85,7 @@ steps:
     title: "QA, accessibility and consistency review of the reframed app (Opus)"
     depends_on: [shell-chat, onboarding, automations-pages, team-settings, market-plugins]
     artifacts: []
-    status: doing
+    status: done
 
   - id: live-check
     phase: verify
