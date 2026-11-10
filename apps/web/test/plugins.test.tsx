@@ -1,0 +1,236 @@
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it } from "vitest";
+
+import { SPACE } from "../src/mock/fixtures/ids";
+import { renderApp } from "./helpers";
+
+const polvera = { spaceId: SPACE.polvera };
+const caci = { spaceId: SPACE.caci };
+const muse = { spaceId: SPACE.muse };
+
+interface PluginRow {
+  id: string;
+  state: { enabled: boolean; secretsSet: string[] };
+}
+async function plugins(server: ReturnType<typeof renderApp>["server"], space: string) {
+  const res = await server.fetch("/api/plugins", { headers: { "x-space-id": space } });
+  return ((await res.json()) as { items: PluginRow[] }).items;
+}
+async function automations(server: ReturnType<typeof renderApp>["server"], space: string) {
+  const res = await server.fetch("/api/automations", { headers: { "x-space-id": space } });
+  return ((await res.json()) as { items: { name: string; enabled: boolean }[] }).items;
+}
+
+describe("plugins list", () => {
+  it("shows what is on and off, with an honest mark, and no version numbers", async () => {
+    renderApp("/plugins", polvera);
+    const on = await screen.findByRole("region", { name: /Switched on/ });
+    // Research is on but has no key: it comes first and says why.
+    const rows = within(on).getAllByRole("link");
+    expect(rows[0]).toHaveTextContent("Research");
+    expect(rows[0]).toHaveTextContent("Needs attention");
+    expect(rows[0]).toHaveTextContent(/web search key/);
+    expect(rows[1]).toHaveTextContent("Claude Code");
+    expect(rows[1]).toHaveTextContent("Working");
+    const off = screen.getByRole("region", { name: /Switched off/ });
+    expect(within(off).getByRole("link", { name: /Cursor/ })).toHaveTextContent("Off");
+    expect(within(off).getByRole("link", { name: /Slack/ })).toHaveTextContent("Off");
+    expect(screen.getByText(/needs attention/i, { selector: "[role=alert], div, p" })).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/\b1\.0\.0\b/);
+    expect(screen.getByRole("link", { name: /Marketplace/ })).toBeInTheDocument();
+  });
+
+  it("opens a plugin from its row", async () => {
+    const user = userEvent.setup();
+    const { router } = renderApp("/plugins", polvera);
+    await user.click(await screen.findByRole("link", { name: /Claude Code/ }));
+    expect(router.state.location.pathname).toBe("/plugins/claude");
+  });
+
+  it("marks a lost Slack connection in CACI", async () => {
+    renderApp("/plugins", caci);
+    const row = await screen.findByRole("link", { name: /Slack/ });
+    expect(row).toHaveTextContent("Needs attention");
+    expect(row).toHaveTextContent(/lost its connection/);
+  });
+});
+
+describe("plugin page", () => {
+  it("answers three questions in order", async () => {
+    renderApp("/plugins/claude", polvera);
+    await screen.findByRole("heading", { level: 1, name: "Claude Code" });
+    const heads = (await screen.findAllByRole("heading", { level: 2 })).map((h) => h.textContent);
+    const mine = heads.filter((h) =>
+      /^(What it adds|Is it working\?|What it needs from you)$/.test(h ?? ""),
+    );
+    expect(mine).toEqual(["What it adds", "Is it working?", "What it needs from you"]);
+    expect(screen.getByText("Your agents can:")).toBeInTheDocument();
+    expect(
+      await screen.findByText(/Claude Code 2\.1\.322 is installed and signed in/),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "Claude Code" })).toBeChecked();
+  });
+
+  it("Try it shows the answer", async () => {
+    const user = userEvent.setup();
+    renderApp("/plugins/claude", polvera);
+    await user.click(await screen.findByRole("button", { name: "Try it" }));
+    expect(await screen.findByText(/I can hear you/)).toBeInTheDocument();
+  });
+
+  it("Try it failing says what to do and offers another go", async () => {
+    const user = userEvent.setup();
+    renderApp("/plugins/claude", polvera);
+    await user.click(await screen.findByText("Demo states"));
+    await user.click(screen.getByRole("button", { name: "Working, but Try it fails" }));
+    await user.click(await screen.findByRole("button", { name: "Try it" }));
+    expect(await screen.findByText(/credit balance is too low/)).toBeInTheDocument();
+    expect(screen.getByText(/Add credit to the account/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+  });
+
+  it("says plainly when the program is not signed in, with the fix", async () => {
+    renderApp("/plugins/cursor", muse);
+    expect(await screen.findByText("Cursor is installed but not signed in.")).toBeInTheDocument();
+    expect(screen.getAllByText("cursor-agent login").length).toBeGreaterThan(0);
+    expect(screen.getByRole("heading", { level: 1 }).parentElement).toHaveTextContent(
+      /Needs attention/,
+    );
+  });
+
+  it("reaches 'not installed' by hand and checks again", async () => {
+    const user = userEvent.setup();
+    renderApp("/plugins/claude", polvera);
+    await screen.findByText(/is installed and signed in/);
+    await user.click(screen.getByText("Demo states"));
+    await user.click(screen.getByRole("button", { name: "Not installed" }));
+    expect(
+      await screen.findByText("Claude Code is not installed on this machine."),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Check again" }));
+    expect(await screen.findByText(/Checked just now/)).toBeInTheDocument();
+  });
+
+  it("an unknown plugin id gets a plain page", async () => {
+    renderApp("/plugins/nope", polvera);
+    expect(await screen.findByText("That plugin is not part of polvo")).toBeInTheDocument();
+  });
+});
+
+describe("settings", () => {
+  it("a missing key is named on the field, and a server problem sits next to it", async () => {
+    const user = userEvent.setup();
+    const { server } = renderApp("/plugins/research", polvera);
+    expect(await screen.findByText(/cannot search the web yet/)).toBeInTheDocument();
+    expect(await screen.findByText("Not saved yet. polvo needs this one.")).toBeInTheDocument();
+
+    const box = screen.getByLabelText(/Web search key/, { selector: "input" });
+    expect(box).toHaveAttribute("type", "password");
+    await user.type(box, "not-a-key");
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    expect(
+      await screen.findByText("A web search key starts with pplx-. Copy the whole key."),
+    ).toBeInTheDocument();
+    // What was typed stays; nothing was saved.
+    expect(box).toHaveValue("not-a-key");
+    const before = await plugins(server, SPACE.polvera);
+    expect(before.find((p) => p.id === "research")?.state.secretsSet).toEqual([]);
+
+    await user.clear(box);
+    await user.type(box, "pplx-abc123");
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    expect(
+      await screen.findByRole("button", { name: "Replace web search key" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByDisplayValue("pplx-abc123")).toBeNull();
+    expect(
+      (await screen.findAllByText(/Working\. Web search, feeds and GitHub all answer/)).length,
+    ).toBeGreaterThan(0);
+    // The value is never sent back.
+    const after = await plugins(server, SPACE.polvera);
+    expect(after.find((p) => p.id === "research")?.state.secretsSet).toEqual(["sonarKey"]);
+    expect(JSON.stringify(after)).not.toContain("pplx-abc123");
+  });
+
+  it("checks a number and keeps optional fields marked", async () => {
+    const user = userEvent.setup();
+    renderApp("/plugins/research", polvera);
+    await user.click(await screen.findByRole("button", { name: "Advanced" }));
+    const field = () =>
+      screen.getByLabelText(/Most stories to read each time/, { selector: "input" });
+    await screen.findByLabelText(/Most stories to read each time/, { selector: "input" });
+    fireEvent.change(field(), { target: { value: "lots" } });
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    expect(await screen.findByText("Enter a number, like 20.")).toBeInTheDocument();
+    fireEvent.change(field(), { target: { value: "99" } });
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    expect(await screen.findByText("Choose a whole number from 1 to 50.")).toBeInTheDocument();
+    expect(screen.getAllByText("optional").length).toBeGreaterThan(2);
+  });
+
+  it("asks before leaving with unsaved settings", async () => {
+    const user = userEvent.setup();
+    const { router } = renderApp("/plugins/slack", polvera);
+    const id = await screen.findByLabelText(/Your Slack member ID/, { selector: "input" });
+    await user.type(id, "U01ABCDE23");
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    expect(
+      await screen.findByRole("dialog", { name: "Leave without saving?" }),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Keep editing" }));
+    expect(router.state.location.pathname).toBe("/plugins/slack");
+  });
+});
+
+describe("switching", () => {
+  it("switching on without the keys is allowed and says what is missing", async () => {
+    const user = userEvent.setup();
+    renderApp("/plugins/slack", polvera);
+    await user.click(await screen.findByRole("switch", { name: "Slack" }));
+    expect(
+      (
+        await screen.findAllByText(
+          /Slack is not set up yet\. It needs the bot token, app token and member ID\./,
+        )
+      ).length,
+    ).toBeGreaterThan(0);
+    expect(screen.getByRole("switch", { name: "Slack" })).toBeChecked();
+  });
+
+  it("switching off Research names the automation that goes with it", async () => {
+    const user = userEvent.setup();
+    const { server } = renderApp("/plugins/research", polvera);
+    await user.click(await screen.findByRole("switch", { name: "Research" }));
+    const dialog = await screen.findByRole("dialog", { name: "Switch off Research?" });
+    expect(dialog).toHaveTextContent("Morning research digest");
+    expect(dialog).toHaveTextContent(/stay off when you switch Research back on/);
+    await user.click(within(dialog).getByRole("button", { name: "Switch off" }));
+    await waitFor(() => expect(screen.getByRole("switch", { name: "Research" })).not.toBeChecked());
+    const digest = (await automations(server, SPACE.polvera)).find(
+      (a) => a.name === "Morning research digest",
+    );
+    expect(digest?.enabled).toBe(false);
+  });
+
+  it("switching off the only program says no agent can answer", async () => {
+    const user = userEvent.setup();
+    renderApp("/plugins/claude", polvera);
+    await user.click(await screen.findByRole("switch", { name: "Claude Code" }));
+    const dialog = await screen.findByRole("dialog", { name: "Switch off Claude Code?" });
+    expect(dialog).toHaveTextContent("Lesson Writer");
+    expect(dialog).toHaveTextContent(/only program switched on/);
+    await user.click(within(dialog).getByRole("button", { name: "Keep it on" }));
+    expect(screen.getByRole("switch", { name: "Claude Code" })).toBeChecked();
+  });
+
+  it("switching off something nobody relies on is instant, with Undo", async () => {
+    const user = userEvent.setup();
+    renderApp("/plugins/slack", caci);
+    await user.click(await screen.findByRole("switch", { name: "Slack" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() => expect(screen.getByRole("switch", { name: "Slack" })).not.toBeChecked());
+    await user.click(await screen.findByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(screen.getByRole("switch", { name: "Slack" })).toBeChecked());
+  });
+});

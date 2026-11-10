@@ -32,12 +32,23 @@ export const coreNodeTypes: AutomationNodeType[] = [
 export const pluginManifests: PluginManifest[] = [
   {
     id: "claude",
-    name: "Claude",
+    name: "Claude Code",
     version: "1.0.0",
-    summary: "Run agents on Claude Code.",
+    summary: "A program your agents can think with.",
     description:
-      "Adds the Claude harness. Sessions run through Claude Code with the agent's instructions, skills and allowed tools.",
-    provides: ["harness"],
+      "Claude Code does the thinking when an agent chats, edits files or runs commands. polvo hands it the agent's instructions, skills and tools, and reads back what it says and what it costs.",
+    provides: ["harness", "ui"],
+    abilities: [
+      "Think, write and answer in their own voice using Claude.",
+      "Read and change the files in the folders you give them.",
+      "Run a short list of safe build commands, and ask you before anything else.",
+      "Use the skills and tools you give them.",
+    ],
+    needs: [
+      "Claude Code installed on this machine.",
+      "A Claude sign-in: either signed in on this machine, or a token pasted below.",
+    ],
+    requires: [],
     contributes: {
       harnesses: [
         {
@@ -53,7 +64,49 @@ export const pluginManifests: PluginManifest[] = [
       ],
       channels: [],
       automationNodes: [],
+      tools: [],
       bundles: [],
+    },
+    settings: {
+      fields: [
+        {
+          key: "token",
+          kind: "secret",
+          label: "Claude sign-in token",
+          help: "Not needed on your own computer: polvo uses the Claude Code you are signed in with. On a server, run `claude setup-token` in a terminal and paste the result. An Anthropic API key (starts with sk-ant-) works too.",
+          credentialType: "api_key",
+        },
+        {
+          key: "binaryPath",
+          kind: "text",
+          label: "Where Claude Code is installed",
+          help: "Leave it as claude if typing claude in a terminal works. Otherwise paste the full path, found with `which claude`.",
+          default: "claude",
+          advanced: true,
+        },
+        {
+          key: "extraAllowedTools",
+          kind: "text",
+          label: "Extra commands agents may run without asking",
+          help: "Separate them with commas, for example `Bash(make:*)`. Everything else is refused or asked about.",
+          advanced: true,
+        },
+        {
+          key: "permissionTool",
+          kind: "toggle",
+          label: "Ask polvo about other commands",
+          help: "Instead of refusing a command that is not allowed, Claude Code asks you in the chat. Always on when you run polvo on your own computer.",
+          default: false,
+          advanced: true,
+        },
+      ],
+      actions: [
+        {
+          id: "testPrompt",
+          label: "Try it",
+          help: "Sends one tiny prompt and shows the answer. It costs next to nothing.",
+        },
+      ],
     },
     needsCredentials: [],
   },
@@ -61,9 +114,20 @@ export const pluginManifests: PluginManifest[] = [
     id: "cursor",
     name: "Cursor",
     version: "1.0.0",
-    summary: "Run agents on the Cursor agent CLI.",
-    description: "Adds the Cursor harness. Cost is not reported, so budgets are estimates.",
+    summary: "Another program your agents can think with.",
+    description:
+      "Cursor's agent program can do the same work as Claude Code. It does not report what a run costs, so budgets for agents that use it are estimates.",
     provides: ["harness"],
+    abilities: [
+      "Think, write and answer using the models Cursor offers.",
+      "Read and change the files in the folders you give them.",
+      "Use the skills and tools you give them.",
+    ],
+    needs: [
+      "The Cursor agent program installed on this machine.",
+      "A Cursor sign-in: either signed in on this machine, or an API key pasted below.",
+    ],
+    requires: [],
     contributes: {
       harnesses: [
         {
@@ -78,7 +142,34 @@ export const pluginManifests: PluginManifest[] = [
       ],
       channels: [],
       automationNodes: [],
+      tools: [],
       bundles: [],
+    },
+    settings: {
+      fields: [
+        {
+          key: "apiKey",
+          kind: "secret",
+          label: "Cursor API key",
+          help: "Not needed if you are signed in on this machine (run `cursor-agent login` once). Otherwise create a key in Cursor, under Settings, then Integrations.",
+          credentialType: "api_key",
+        },
+        {
+          key: "binaryPath",
+          kind: "text",
+          label: "Where the Cursor agent is installed",
+          help: "Leave it as cursor-agent if typing cursor-agent in a terminal works. Otherwise paste the full path, found with `which cursor-agent`.",
+          default: "cursor-agent",
+          advanced: true,
+        },
+      ],
+      actions: [
+        {
+          id: "testPrompt",
+          label: "Try it",
+          help: "Sends one tiny prompt and shows the answer.",
+        },
+      ],
     },
     needsCredentials: [],
   },
@@ -86,10 +177,20 @@ export const pluginManifests: PluginManifest[] = [
     id: "slack",
     name: "Slack",
     version: "1.0.0",
-    summary: "Talk to agents from Slack and post results there.",
+    summary: "Talk to your agents from Slack, and let Slack messages start automations.",
     description:
-      "Adds a Slack channel, a trigger for incoming messages and an action that posts to a channel.",
+      "Connects one Slack app to this space. You message the bot from your phone and it is the same conversation as in polvo. A message in a channel you choose can start an automation, and an automation can post its result to Slack after you approve it.",
     provides: ["channel", "automation_node"],
+    abilities: [
+      "Be messaged from Slack, in the same conversation you have here.",
+      "Start an automation when you write in a Slack channel.",
+      "Post an automation's result to Slack, once you have approved it.",
+    ],
+    needs: [
+      "A Slack app for this space, with its two tokens.",
+      "Your Slack member ID, so only you can give orders.",
+    ],
+    requires: [],
     contributes: {
       harnesses: [],
       channels: [{ id: "slack", name: "Slack" }],
@@ -109,18 +210,75 @@ export const pluginManifests: PluginManifest[] = [
           pluginId: "slack",
         },
       ],
+      tools: [],
       bundles: ["agent.support-triage"],
     },
-    needsCredentials: ["bearer"],
+    settings: {
+      fields: [
+        {
+          key: "botToken",
+          kind: "secret",
+          label: "Bot token",
+          help: "In your Slack app: OAuth & Permissions, then Bot User OAuth Token. It starts with xoxb-.",
+          required: true,
+          credentialType: "bearer",
+        },
+        {
+          key: "appToken",
+          kind: "secret",
+          label: "App token",
+          help: "In your Slack app: Basic Information, then App-Level Tokens. Create one with the connections:write scope. It starts with xapp-.",
+          required: true,
+          credentialType: "bearer",
+        },
+        {
+          key: "ownerUserId",
+          kind: "text",
+          label: "Your Slack member ID",
+          help: "In Slack, open your profile, choose the three dots, then Copy member ID. It looks like U01ABCDE23. Messages from anyone else are ignored.",
+          required: true,
+        },
+        {
+          key: "defaultAgent",
+          kind: "select",
+          label: "Who answers a direct message",
+          help: "The agent you talk to when you message the bot without naming one.",
+          options: { from: "agents" },
+        },
+        {
+          key: "mirrorReplies",
+          kind: "toggle",
+          label: "Show replies from polvo in the Slack thread too",
+          help: "When you answer a Slack conversation here, the answer also appears in Slack.",
+          default: true,
+          advanced: true,
+        },
+      ],
+      actions: [
+        {
+          id: "test",
+          label: "Try it",
+          help: "Asks Slack who the bot is, to show the connection works.",
+        },
+      ],
+    },
+    needsCredentials: [],
   },
   {
     id: "research",
     name: "Research",
     version: "1.0.0",
-    summary: "Gather news and sources into a daily digest.",
+    summary: "Research tools, and a ready-made morning digest.",
     description:
-      "Adds research nodes, the Researcher agent, the research-digest skill and a morning digest routine. Data only: no code runs.",
-    provides: ["automation_node", "bundled_content"],
+      "Gives agents tools to search the web, news and feeds. Comes with a Researcher agent, a skill for writing digests and a morning digest routine. The routine is added switched off, so nothing runs until you say so.",
+    provides: ["tool_provider", "automation_node", "bundled_content"],
+    abilities: [
+      "Search the web and read recent news.",
+      "Follow feeds, GitHub and YouTube channels for new stories.",
+      "Write a short digest of what is new, and send it to your chats every morning.",
+    ],
+    needs: ["A web search key. Some of the other sources have an optional key too."],
+    requires: [],
     contributes: {
       harnesses: [],
       channels: [],
@@ -140,24 +298,150 @@ export const pluginManifests: PluginManifest[] = [
           pluginId: "research",
         },
       ],
+      tools: [
+        {
+          name: "research_web",
+          label: "Search the web",
+          description: "Looks something up and returns the best sources.",
+        },
+        {
+          name: "research_news",
+          label: "Read recent news",
+          description: "Finds stories from the last few days on a topic.",
+        },
+        {
+          name: "research_feeds",
+          label: "Check feeds",
+          description: "Reads the feeds, GitHub projects and YouTube channels you follow.",
+        },
+      ],
       bundles: ["agent.researcher", "skill.research-digest", "automation.morning-digest"],
     },
-    needsCredentials: ["api_key"],
+    settings: {
+      fields: [
+        {
+          key: "sonarKey",
+          kind: "secret",
+          label: "Web search key",
+          help: "Create one at perplexity.ai, in the API settings. It starts with pplx-.",
+          required: true,
+          credentialType: "api_key",
+        },
+        {
+          key: "githubToken",
+          kind: "secret",
+          label: "GitHub token",
+          help: "Lets Research look through GitHub without hitting its limits. Create a read-only one in GitHub, under Settings, Developer settings, Personal access tokens.",
+          credentialType: "bearer",
+        },
+        {
+          key: "depth",
+          kind: "select",
+          label: "How thorough",
+          help: "Quick reads fewer sources and is cheaper. Thorough checks more of them.",
+          options: [
+            { value: "quick", label: "Quick" },
+            { value: "standard", label: "Standard" },
+            { value: "thorough", label: "Thorough" },
+          ],
+          default: "standard",
+        },
+        {
+          key: "maxStories",
+          kind: "number",
+          label: "Most stories to read each time",
+          help: "A number from 1 to 50. More stories cost more.",
+          default: 20,
+          advanced: true,
+        },
+        {
+          key: "skipSeen",
+          kind: "toggle",
+          label: "Skip stories you have already seen",
+          help: "Leaves out anything that was in an earlier digest.",
+          default: true,
+          advanced: true,
+        },
+      ],
+      actions: [
+        {
+          id: "testSearch",
+          label: "Try a search",
+          help: "Runs one small search and shows the first result.",
+        },
+      ],
+    },
+    needsCredentials: [],
   },
 ];
 
-const state = (spaceId: string, pluginId: string, enabled: boolean): PluginStateRow => ({
+/**
+ * Pretend machine state per space and plugin. The owner can switch it from the plugin's page
+ * while the mock is on ("Demo states"), so every health state is reachable by hand.
+ */
+export type PluginScenario =
+  "ok" | "not_installed" | "not_signed_in" | "try_fails" | "connection_lost" | "source_down";
+
+export interface PluginRuntimeRow {
+  id: string;
+  spaceId: string;
+  pluginId: string;
+  scenario: PluginScenario;
+  /** Keys of secret fields that hold a value. The values themselves are never kept. */
+  secretsSet: string[];
+  checkedAt: string;
+}
+
+export const SCENARIOS: Record<string, { id: PluginScenario; label: string }[]> = {
+  claude: [
+    { id: "ok", label: "Working" },
+    { id: "not_installed", label: "Not installed" },
+    { id: "not_signed_in", label: "Installed, not signed in" },
+    { id: "try_fails", label: "Working, but Try it fails" },
+  ],
+  cursor: [
+    { id: "ok", label: "Working" },
+    { id: "not_installed", label: "Not installed" },
+    { id: "not_signed_in", label: "Installed, not signed in" },
+    { id: "try_fails", label: "Working, but Try it fails" },
+  ],
+  slack: [
+    { id: "ok", label: "Connected" },
+    { id: "connection_lost", label: "Connection lost" },
+  ],
+  research: [
+    { id: "ok", label: "Working" },
+    { id: "source_down", label: "A source is down" },
+  ],
+};
+
+/** What a space starts with. The demo space (polvera) shows a working plugin and one that needs a key. */
+export function defaultRuntime(spaceId: string, pluginId: string): PluginRuntimeRow {
+  const base = { id: `${spaceId}:${pluginId}`, spaceId, pluginId, checkedAt: ago(0, 0, 6) };
+  if (spaceId === SPACE.caci && pluginId === "slack")
+    return { ...base, scenario: "connection_lost", secretsSet: ["botToken", "appToken"] };
+  if (spaceId === SPACE.muse && pluginId === "cursor")
+    return { ...base, scenario: "not_signed_in", secretsSet: [] };
+  return { ...base, scenario: "ok", secretsSet: [] };
+}
+
+const state = (
+  spaceId: string,
+  pluginId: string,
+  enabled: boolean,
+  config: Record<string, unknown> = {},
+): PluginStateRow => ({
   id: `${spaceId}:${pluginId}`,
   spaceId,
   pluginId,
   enabled,
   enabledAt: enabled ? ago(20) : null,
-  config: {},
+  config,
 });
 
 export const pluginStates = (): PluginStateRow[] => [
   state(SPACE.caci, "claude", true),
-  state(SPACE.caci, "slack", true),
+  state(SPACE.caci, "slack", true, { ownerUserId: "U02K8R4TQ1Z", mirrorReplies: true }),
   state(SPACE.polvera, "claude", true),
   state(SPACE.polvera, "research", true),
   state(SPACE.muse, "claude", true),

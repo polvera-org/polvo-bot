@@ -43,21 +43,82 @@ export const automationNodeTypeSchema = z.object({
 });
 export type AutomationNodeType = z.infer<typeof automationNodeTypeSchema>;
 
+/**
+ * Settings form as data (mirrors `SettingsSchema` in `@polvo/kernel`, `points/ui.ts`). A secret
+ * field is stored as a credential, never in `config`, and is write-only: the API says only
+ * whether one is saved (`state.secretsSet`).
+ *
+ * Provisional additions the kernel does not have yet: `advanced` (tucked under "Advanced") and
+ * `help` on an action. The adapter that serves `GET /plugins` fills them from the manifest.
+ */
+const fieldBase = {
+  key: z.string().regex(/^[a-z][a-zA-Z0-9_]{0,47}$/),
+  label: z.string().min(1),
+  /** One line on what it is and where to find the value. */
+  help: z.string().optional(),
+  required: z.boolean().optional(),
+  advanced: z.boolean().optional(),
+};
+export const settingsFieldSchema = z.discriminatedUnion("kind", [
+  z.object({ ...fieldBase, kind: z.literal("text"), default: z.string().optional() }),
+  z.object({ ...fieldBase, kind: z.literal("number"), default: z.number().optional() }),
+  z.object({ ...fieldBase, kind: z.literal("toggle"), default: z.boolean().optional() }),
+  z.object({
+    ...fieldBase,
+    kind: z.literal("select"),
+    /** A fixed list, or ids the web app loads from the space. */
+    options: z.union([
+      z.array(z.object({ value: z.string(), label: z.string() })).min(1),
+      z.object({ from: z.enum(["agents", "workspaces"]) }),
+    ]),
+    default: z.string().optional(),
+  }),
+  z.object({ ...fieldBase, kind: z.literal("secret"), credentialType: z.string() }),
+]);
+export type SettingsField = z.infer<typeof settingsFieldSchema>;
+
+export const settingsActionSchema = z.object({
+  id: z.string(),
+  /** The button's words, in the owner's voice: "Try it". */
+  label: z.string(),
+  /** One line under the button: what pressing it does. */
+  help: z.string().optional(),
+});
+export type SettingsAction = z.infer<typeof settingsActionSchema>;
+
+export const settingsSchema = z.object({
+  fields: z.array(settingsFieldSchema).default([]),
+  actions: z.array(settingsActionSchema).default([]),
+});
+export type SettingsSchema = z.infer<typeof settingsSchema>;
+
 export const pluginManifestSchema = z.object({
   id: z.string(),
   name: z.string(),
   version: z.string(),
+  /** One line for the list, in the owner's words: what it adds. */
   summary: z.string(),
   description: z.string(),
   provides: z.array(extensionPoint),
+  /** "Your agents can…": what it makes possible, in plain words. */
+  abilities: z.array(z.string()).default([]),
+  /** What the owner must have or do before it works, in plain words. */
+  needs: z.array(z.string()).default([]),
+  /** Plugin ids that must be switched on in the same space. */
+  requires: z.array(z.string()).default([]),
   contributes: z.object({
     harnesses: z.array(harnessContribution).default([]),
     channels: z.array(z.object({ id: z.string(), name: z.string() })).default([]),
     automationNodes: z.array(automationNodeTypeSchema).default([]),
+    /** Tools agents may be given, `name` is the tool's id (`research_web`). */
+    tools: z
+      .array(z.object({ name: z.string(), label: z.string(), description: z.string() }))
+      .default([]),
     /** Market entry ids this plugin installs when enabled. */
     bundles: z.array(z.string()).default([]),
   }),
-  /** Credential types the plugin needs before it can be enabled. */
+  settings: settingsSchema.default({ fields: [], actions: [] }),
+  /** @deprecated Keys now live in `settings` (secret fields). Always empty. */
   needsCredentials: z.array(z.string()).default([]),
 });
 export type PluginManifest = z.infer<typeof pluginManifestSchema>;
@@ -71,14 +132,75 @@ export const pluginStateSchema = z.object({
 });
 export type PluginState = z.infer<typeof pluginStateSchema>;
 
-/** `GET /plugins`: manifest joined with this space's state. */
-export type PluginDto = PluginManifest & { state: PluginState };
+/** What `GET /plugins` sends as `state`: the stored state plus which secrets are saved (never values). */
+export type PluginStateDto = PluginState & { secretsSet: string[] };
+
+/**
+ * One line of health: installed, version, signed in. `PluginHealth` in the kernel has `status`,
+ * `message` and `detail`; `fix` and `checks` are provisional additions so a failure says what to do.
+ */
+export const pluginHealthSchema = z.object({
+  status: z.enum(["ok", "degraded", "unavailable"]),
+  /** One honest sentence with the reason: "Claude Code is installed but not signed in." */
+  message: z.string(),
+  /** What to do about it, when there is something to do. May hold `code` spans in backticks. */
+  fix: z.string().optional(),
+  detail: z.record(z.string(), z.string()).optional(),
+  checks: z
+    .array(
+      z.object({
+        id: z.string(),
+        label: z.string(),
+        state: z.enum(["ok", "problem", "unknown"]),
+        note: z.string().optional(),
+      }),
+    )
+    .default([]),
+  checkedAt: isoDate,
+});
+export type PluginHealth = z.infer<typeof pluginHealthSchema>;
+
+/** Kernel `PluginStatus`; `requiredBy` lists the ids of automations that use the plugin. */
+export const pluginStatusSchema = z.object({
+  enabled: z.boolean(),
+  error: z.string().optional(),
+  health: pluginHealthSchema.nullable(),
+  requiredBy: z.array(z.string()),
+});
+export type PluginStatus = z.infer<typeof pluginStatusSchema>;
+
+/** `GET /plugins`: manifest joined with this space's state and last health result. */
+export type PluginDto = PluginManifest & { state: PluginStateDto; status: PluginStatus };
 
 export const pluginPatchInput = z.object({
   enabled: z.boolean().optional(),
+  /** The plugin's non-secret settings (replaces the stored set). */
   config: z.record(z.string(), z.unknown()).optional(),
+  /** Secret fields by key. Write-only: stored as credentials and never sent back. */
+  secrets: z.record(z.string(), z.string()).optional(),
 });
 export type PluginPatchInput = z.input<typeof pluginPatchInput>;
+
+/**
+ * `validation_error` details for a settings save: one entry per field that needs another look
+ * (the kernel's `PluginConfigError.issues`).
+ */
+export const pluginConfigIssues = z.object({
+  issues: z.array(z.object({ key: z.string(), message: z.string() })),
+});
+export type PluginConfigIssues = z.infer<typeof pluginConfigIssues>;
+
+/** `POST /plugins/:id/actions/:actionId`: what a settings button did. */
+export const pluginActionResultSchema = z.object({
+  ok: z.boolean(),
+  message: z.string(),
+  /** On failure: what to do next. */
+  fix: z.string().optional(),
+  /** On success: what came back (the model's answer to a test prompt). */
+  reply: z.string().optional(),
+  tookMs: z.number().optional(),
+});
+export type PluginActionResult = z.infer<typeof pluginActionResultSchema>;
 
 /** `GET /harnesses`: what a session can run on in this space (enabled harness plugins). */
 export type HarnessDto = HarnessContribution & { pluginId: string };
