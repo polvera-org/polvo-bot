@@ -107,7 +107,7 @@ sudo tailscale up
 
 # Claude Code, installed system-wide so every pool user can run the same binary.
 # npm's global prefix with NodeSource is /usr, so this gives /usr/bin/claude.
-# Prefer the version packages/plugin-claude/README.md was checked against.
+# Prefer the version packages/plugins/claude/README.md was checked against.
 sudo npm install -g @anthropic-ai/claude-code
 /usr/bin/claude --version
 

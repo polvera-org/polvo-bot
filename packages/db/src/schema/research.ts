@@ -28,7 +28,7 @@ import {
  * dropped. Ids stay `bigserial` as in the source.
  *
  * Applied with the tenant migrations (one folder, `drizzle-tenant.config.ts`). Plugin
- * queries live in `packages/plugin-research`, written against these table objects through
+ * queries live in `packages/plugins/research`, written against these table objects through
  * `@polvo/db/research`. The `vector` type comes from the pgvector extension the landlord
  * baseline creates in `public`, which is on every tenant `search_path`.
  */

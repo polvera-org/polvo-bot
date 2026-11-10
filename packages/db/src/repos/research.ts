@@ -26,7 +26,7 @@ import {
 import { one } from "./util.js";
 
 /**
- * Base repositories for the research tables. `packages/plugin-research` owns the pipeline's
+ * Base repositories for the research tables. `packages/plugins/research` owns the pipeline's
  * own queries (`src/store/`); these cover the writes and reads every stage needs, with the
  * idempotency the stages rely on (a repeated stage writes nothing new).
  */
