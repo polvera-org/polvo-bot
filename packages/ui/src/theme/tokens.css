@@ -44,7 +44,7 @@
        meaning */
     --polvo-text: #252422;
     --polvo-text-muted: #4f524c;
-    --polvo-text-subtle: #676b64;
+    --polvo-text-subtle: #5b5e58;
 
     /* solid ink: the consent colour. The button that lets something happen is solid ink.
        Hover and pressed are fills of their own: an ink tint over an ink button would not show. */
@@ -70,7 +70,7 @@
     --polvo-flame-hover: #f07443;
     --polvo-flame-active: #f38b62;
     --polvo-on-flame: #252422;
-    --polvo-danger: #b93a15;
+    --polvo-danger: #a83513;
     --polvo-danger-subtle: #fbe3d8;
     --polvo-danger-contrast: #f1faee;
 
@@ -333,8 +333,8 @@
       --polvo-border: #44423e;
       --polvo-border-strong: #7a7872;
       --polvo-text: #f1faee;
-      --polvo-text-muted: #c0c9bd;
-      --polvo-text-subtle: #969e93;
+      --polvo-text-muted: #c9d1c6;
+      --polvo-text-subtle: #b0b6ae;
       --polvo-solid: #f1faee;
       --polvo-solid-hover: #ffffff;
       --polvo-solid-active: #dbe6d8;
@@ -380,8 +380,8 @@
     --polvo-border: #44423e;
     --polvo-border-strong: #7a7872;
     --polvo-text: #f1faee;
-    --polvo-text-muted: #c0c9bd;
-    --polvo-text-subtle: #969e93;
+    --polvo-text-muted: #c9d1c6;
+    --polvo-text-subtle: #b0b6ae;
     --polvo-solid: #f1faee;
     --polvo-solid-hover: #ffffff;
     --polvo-solid-active: #dbe6d8;

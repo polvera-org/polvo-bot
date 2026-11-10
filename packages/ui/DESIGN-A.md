@@ -75,4 +75,4 @@ import { PaperPlaneRightIcon } from "@phosphor-icons/react/dist/csr/PaperPlaneRi
 
 ## Known limits
 
-- Contrast is asserted in `test/contrast.test.ts`. Every ink is AA at rest on every paper tone. While a row is hovered or pressed, `text-muted`, `text-subtle` and `danger` dip under 4.5:1 (floors 4.1, 3.4 and 3.9). Do not put the only copy of something important in subtle ink on a pressable row.
+- Contrast is asserted in `test/contrast.test.ts`. Every ink is AA (4.5:1) on every paper tone, at rest and while a row is hovered or pressed. `text-muted`, `text-subtle` and light `danger` were darkened to hold that, so in light muted and subtle sit closer than before (about 7.5 and 6.3:1 on the page): keep subtle for times, labels and placeholders, not for a second level of reading text.
