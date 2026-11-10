@@ -43,3 +43,6 @@ apps/web/test/screenshots/
 .data/
 infra/dev/sandboxd.env
 e2e/screenshots/
+
+# development stack (scripts/dev-stack.mjs): logs and pid files
+.dev/

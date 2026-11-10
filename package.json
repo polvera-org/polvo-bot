@@ -9,6 +9,10 @@
   },
   "scripts": {
     "dev": "turbo run dev",
+    "dev:stack": "node scripts/dev-stack.mjs",
+    "dev:stack:stop": "node scripts/dev-stack.mjs stop",
+    "dev:stack:status": "node scripts/dev-stack.mjs status",
+    "dev:api": "node --env-file=apps/api/.env apps/api/dist/main.js",
     "build": "turbo run build",
     "typecheck": "turbo run typecheck",
     "test": "turbo run test --continue",
