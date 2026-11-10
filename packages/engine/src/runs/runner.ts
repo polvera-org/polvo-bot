@@ -8,7 +8,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { chown, mkdir, rm } from "node:fs/promises";
 
-import { harnessEventSchema, isTerminalRunState, summaryRequest } from "@polvo/kernel";
+import { agentToolGrants, harnessEventSchema, isTerminalRunState, summaryRequest } from "@polvo/kernel";
 import { buildHarnessEnv, createRunWatchdog } from "@polvo/kernel/harness";
 import type { RunWatchdog } from "@polvo/kernel/harness";
 import type {
@@ -470,10 +470,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     const grants: Grants =
       internal.grants ??
       (await inSpace(space, async (db) => ({
-        tools: agent.allowedTools.filter((name) => {
-          const tool = registry.tool(name)?.value;
-          return !!tool && (!tool.surface || tool.surface.includes("agent"));
-        }),
+        tools: agentToolGrants(agent.allowedTools, registry),
         credentials: await listAgentCredentialIds(db, agent.id),
       })));
 
@@ -795,6 +792,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
         now: now(),
         hasTools: x.mcp !== null,
         memoryDir: x.workdir.memoryDir,
+        tools: x.mcp?.tools ?? [],
         carrySummary: conversationId === null,
       }),
       skills: skills.map((s) => ({

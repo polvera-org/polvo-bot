@@ -91,7 +91,9 @@ const doesOf = (title: string) => title.charAt(0).toLowerCase() + title.slice(1)
 
 function toolsOf(ctx: RouteContext, space: SpaceRef, ids: string[]): AgentProfileDto["access"]["tools"] {
   const known = new Map(ctx.deps.kernel.registry(space.id).tools().map(({ value: t }) => [t.name, t]));
-  return ids.map((id) => {
+  // Every agent has the `everyAgent` tools (web search) without listing them.
+  const all = [...ids, ...[...known.values()].filter((t) => t.everyAgent && !ids.includes(t.name)).map((t) => t.name)];
+  return all.map((id) => {
     const t = known.get(id);
     if (!t) {
       // Its plugin is off: still shown, in plain words, and treated as asking first.

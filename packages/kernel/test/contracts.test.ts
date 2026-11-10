@@ -14,6 +14,7 @@ import {
   checkBundle,
   contentHash,
   defineNode,
+  agentToolGrants,
   defineTool,
   harnessEventSchema,
   isRunEvent,
@@ -389,6 +390,33 @@ describe("tools and nodes", () => {
     expect(() => defineTool({ ...tool, name: "Sum" })).toThrow(/invalid tool name/);
     expect(() => defineTool({ ...tool, name: "sample.sum" })).toThrow(/invalid tool name/);
     expect(() => defineTool({ ...tool, effect: "outward" })).toThrow(/confirm/);
+    expect(() => defineTool({ ...tool, everyAgent: true, effect: "write" })).toThrow(/every agent/);
+    expect(() => defineTool({ ...tool, everyAgent: true, credentialSlots: ["apiKey"] })).toThrow(/every agent/);
+    expect(defineTool({ ...tool, everyAgent: true }).everyAgent).toBe(true);
+  });
+
+  it("grants an agent its listed tools, then every everyAgent tool", () => {
+    const def = (name: string, extra: Partial<ToolDef> = {}): ToolDef => ({ ...tool, name, ...extra }) as ToolDef;
+    const tools = [
+      def("page_list"),
+      def("search_web", { everyAgent: true }),
+      def("ask_web", { everyAgent: true }),
+      def("auto_only", { surface: ["automation"] }),
+      def("auto_every", { everyAgent: true, surface: ["automation"] }),
+    ];
+    const registry = {
+      tools: () => tools.map((value) => ({ value })),
+      tool: (name: string) => {
+        const value = tools.find((t) => t.name === name);
+        return value ? { value } : undefined;
+      },
+    };
+    expect(agentToolGrants([], registry)).toEqual(["search_web", "ask_web"]);
+    expect(agentToolGrants(["ask_web", "page_list", "gone", "auto_only"], registry)).toEqual([
+      "ask_web",
+      "page_list",
+      "search_web",
+    ]);
   });
 
   it("validates node types and kinds eagerly, and a specific node fits the general type", () => {

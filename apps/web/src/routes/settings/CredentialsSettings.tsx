@@ -15,7 +15,7 @@ import {
   useToast,
 } from "@polvo/ui";
 import { CREDENTIAL_TYPES, type CredentialType } from "@polvo/shared";
-import { KeyRound, Lock, MoreHorizontal, Route, Trash2, Users } from "lucide-react";
+import { Globe, KeyRound, Lock, MoreHorizontal, Route, Trash2, Users } from "lucide-react";
 import { useState, type FormEvent } from "react";
 
 import {
@@ -37,7 +37,11 @@ import "./settings.css";
 /** The one key an owner is likely to want first. */
 export const ROUTER_HOST = "openrouter.ai";
 const ROUTER_UNLOCKS =
-  "Lets polvo pick the best program for each job and helps write instructions.";
+  "Lets polvo pick the best program for each job, helps write instructions, and lets every agent ask the web.";
+
+/** The key behind every agent's "Search the web". */
+export const SEARCH_HOST = "api.tavily.com";
+const SEARCH_UNLOCKS = "Lets every agent search the web and cite what it finds.";
 
 const TYPE_LABEL: Record<CredentialType, string> = {
   api_key: "A key (API key)",
@@ -53,7 +57,7 @@ const PLUGIN_LABEL: Record<string, string> = {
   cursor: "Cursor",
 };
 
-type Kind = "router" | "slack" | "other";
+type Kind = "router" | "search" | "slack" | "other";
 const KINDS: Record<Kind, { label: string; name: string; host: string; type: CredentialType }> = {
   router: {
     label: "Model routing (OpenRouter)",
@@ -61,6 +65,7 @@ const KINDS: Record<Kind, { label: string; name: string; host: string; type: Cre
     host: ROUTER_HOST,
     type: "api_key",
   },
+  search: { label: "Web search (Tavily)", name: "Tavily", host: SEARCH_HOST, type: "api_key" },
   slack: { label: "Slack", name: "Slack", host: "slack.com", type: "bearer" },
   other: { label: "Another website or service", name: "", host: "", type: "api_key" },
 };
@@ -68,10 +73,14 @@ const KINDS: Record<Kind, { label: string; name: string; host: string; type: Cre
 const credsOf = (a: Agent): string[] => a.credentialIds ?? [];
 
 export const isRouterKey = (c: Credential) => c.allowedHosts.includes(ROUTER_HOST);
+/** A Tavily key not tied to a plugin: the one the web search tool uses. */
+export const isSearchKey = (c: Credential) =>
+  !c.pluginId && !isRouterKey(c) && c.allowedHosts.some((h) => /(^|\.)tavily\.com$/.test(h));
 
 /** What a key is for, in plain words. */
 export function purposeOf(c: Credential): string {
   if (isRouterKey(c)) return "Model routing. " + ROUTER_UNLOCKS;
+  if (isSearchKey(c)) return "Web search. " + SEARCH_UNLOCKS;
   const plugin = c.pluginId ? (PLUGIN_LABEL[c.pluginId] ?? c.pluginId) : null;
   const where = c.allowedHosts.join(", ");
   return plugin ? `For the ${plugin} plugin, on ${where}` : `${TYPE_LABEL[c.type]} for ${where}`;
@@ -96,6 +105,7 @@ export function whoMayUse(c: Credential, agents: Agent[]): string {
   const parts: string[] = [];
   if (c.pluginId) parts.push(`the ${PLUGIN_LABEL[c.pluginId] ?? c.pluginId} plugin`);
   if (isRouterKey(c)) parts.push("polvo itself");
+  if (isSearchKey(c)) parts.push("every agent's web search");
   if (names.length > 0) parts.push(names.join(", "));
   return parts.length > 0 ? `Who may use it: ${parts.join(" and ")}` : "No agent may use it yet";
 }
@@ -131,13 +141,20 @@ export function CredentialsSettings() {
       <QueryView query={credentials} label="keys" isEmpty={() => false} empty={{ title: "" }}>
         {(list) => {
           const router = list.filter(isRouterKey);
+          const search = list.filter(isSearchKey);
           const plugins = list.filter((c) => !isRouterKey(c) && c.pluginId);
-          const tools = list.filter((c) => !isRouterKey(c) && !c.pluginId);
+          const tools = list.filter((c) => !isRouterKey(c) && !isSearchKey(c) && !c.pluginId);
           const row = (c: Credential) => (
             <div className="set-row" key={c.id}>
               <span className="set-row__lead">
                 <span className="set-tile">
-                  {isRouterKey(c) ? <Route aria-hidden /> : <KeyRound aria-hidden />}
+                  {isRouterKey(c) ? (
+                    <Route aria-hidden />
+                  ) : isSearchKey(c) ? (
+                    <Globe aria-hidden />
+                  ) : (
+                    <KeyRound aria-hidden />
+                  )}
                 </span>
               </span>
               <div className="set-row__text">
@@ -201,6 +218,36 @@ export function CredentialsSettings() {
                   </div>
                 )}
               </RowGroup>
+              <RowGroup title="Web search">
+                {search.length > 0 ? (
+                  search.map(row)
+                ) : (
+                  <div className="set-row">
+                    <span className="set-row__lead">
+                      <span className="set-tile set-tile--accent">
+                        <Globe aria-hidden />
+                      </span>
+                    </span>
+                    <div className="set-row__text">
+                      <span className="set-row__label">Web search (Tavily)</span>
+                      <span className="set-row__line">{SEARCH_UNLOCKS}</span>
+                      <span className="set-row__line">
+                        Not set up yet. Without it, agents can't look things up online.
+                      </span>
+                    </div>
+                    <div className="set-row__end">
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        aria-label="Add a web search key"
+                        onClick={() => setAdding("search")}
+                      >
+                        Add key
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </RowGroup>
               {plugins.length > 0 ? (
                 <RowGroup title="For plugins">{plugins.map(row)}</RowGroup>
               ) : null}
@@ -238,8 +285,10 @@ export function CredentialsSettings() {
           removing
             ? `${
                 isRouterKey(removing)
-                  ? "polvo will stop picking a program for each job and can't help write instructions. "
-                  : removing.pluginId
+                  ? "polvo will stop picking a program for each job, can't help write instructions, and agents can't ask the web. "
+                  : isSearchKey(removing)
+                    ? "Agents can no longer search the web. "
+                    : removing.pluginId
                     ? `The ${PLUGIN_LABEL[removing.pluginId] ?? removing.pluginId} plugin stops working until you add a new key. `
                     : allAgents.some((a) => credsOf(a).includes(removing.id))
                       ? `${allAgents

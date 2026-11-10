@@ -33,6 +33,11 @@ export interface ToolDef<I extends z.ZodType = z.ZodType, O extends z.ZodType = 
   effect: ToolEffect;
   /** Where it is offered. Default: both. */
   surface?: ("agent" | "automation")[];
+  /**
+   * Granted to every agent without being listed in its tools (web search, web questions). Only a
+   * `read` tool with no credential slots may be: nothing it does needs the owner's say.
+   */
+  everyAgent?: boolean;
   /** Plugin secret fields it reads; checked against the caller's grants. */
   credentialSlots?: string[];
   /** The output is wrapped as untrusted content before a model sees it (SAFE-12). */
@@ -61,7 +66,36 @@ export function defineTool<I extends z.ZodType, O extends z.ZodType>(
   if (!TOOL_NAME_RE.test(t.name)) throw new Error(`invalid tool name: ${JSON.stringify(t.name)}`);
   if (t.effect === "outward" && !t.confirm)
     throw new Error(`tool ${t.name}: an outward tool must define confirm()`);
+  if (t.everyAgent && (t.effect !== "read" || (t.credentialSlots?.length ?? 0) > 0))
+    throw new Error(
+      `tool ${t.name}: only a read tool with no credential slots may be granted to every agent`,
+    );
   return t;
+}
+
+const onAgentSurface = (t: Pick<ToolDef, "surface">): boolean =>
+  !t.surface || t.surface.includes("agent");
+
+/**
+ * The tool names an agent's run is granted: the ones it lists that are registered and offered to
+ * agents, then every registered `everyAgent` tool it does not list. One rule for a run of its own,
+ * a delegated helper and an automation's "ask an agent" step.
+ */
+export function agentToolGrants(
+  allowed: readonly string[],
+  registry: { tool(name: string): { value: ToolDef } | undefined; tools(): { value: ToolDef }[] },
+): string[] {
+  const out = allowed.filter((name) => {
+    const tool = registry.tool(name)?.value;
+    return !!tool && onAgentSurface(tool);
+  });
+  const seen = new Set(out);
+  for (const { value: t } of registry.tools())
+    if (t.everyAgent && onAgentSurface(t) && !seen.has(t.name)) {
+      out.push(t.name);
+      seen.add(t.name);
+    }
+  return out;
 }
 
 export interface ConfirmRequest {

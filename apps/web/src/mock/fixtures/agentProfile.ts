@@ -21,6 +21,8 @@ export const TOOL_FACTS: Record<string, ToolFact> = {
   bash: { label: "Run commands", does: "run commands on this computer", asksFirst: true },
   run_commands: { label: "Run commands", does: "run commands on this computer", asksFirst: true },
   web_fetch: { label: "Read web pages", does: "read web pages", asksFirst: false },
+  search_web: { label: "Search the web", does: "search the web", asksFirst: false },
+  ask_web: { label: "Ask the web", does: "ask the web", asksFirst: false },
   send_email: { label: "Send email", does: "send email", asksFirst: true },
   post_slack: { label: "Post to Slack", does: "post in Slack", asksFirst: true },
   publish_page: { label: "Publish pages", does: "publish pages", asksFirst: true },

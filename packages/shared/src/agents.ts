@@ -146,6 +146,8 @@ export const agentToolOption = z.object({
   description: z.string(),
   /** Needs a saved login to be useful ("Send email"). */
   needsLogin: z.boolean().default(false),
+  /** Every agent has it ("Search the web"): shown switched on, and it cannot be switched off. */
+  alwaysOn: z.boolean().default(false),
 });
 export type AgentToolOption = z.infer<typeof agentToolOption>;
 

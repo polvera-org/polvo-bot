@@ -5,6 +5,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 
 import type { PluginSecrets } from "@polvo/kernel";
+import { openRouterCitations, readCapped } from "@polvo/web-tools";
 
 import { SLOTS, type ResearchConfig } from "../config.js";
 import { decodeEntities, stripHtml } from "../text/html.js";
@@ -30,29 +31,6 @@ const OPENROUTER = "https://openrouter.ai/api/v1/chat/completions";
 const DEEPAPI = "https://deepapi.co";
 
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
-
-/** Reads a body as text with a hard byte cap; aborts the stream as soon as it is crossed. */
-async function readCapped(res: Response, maxBytes: number): Promise<string> {
-  const declared = Number(res.headers.get("content-length"));
-  if (Number.isFinite(declared) && declared > maxBytes)
-    throw new Error(`response too large: ${declared} > ${maxBytes} bytes`);
-  if (!res.body) return "";
-  const reader = (res.body as ReadableStream<Uint8Array>).getReader();
-  const decoder = new TextDecoder();
-  let received = 0;
-  let text = "";
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    received += value.byteLength;
-    if (received > maxBytes) {
-      await reader.cancel().catch(() => undefined);
-      throw new Error(`response too large: > ${maxBytes} bytes`);
-    }
-    text += decoder.decode(value, { stream: true });
-  }
-  return text + decoder.decode();
-}
 
 /** GET with redirects followed by hand, each hop checked against private addresses. */
 export function createWebClient(o: { fetch?: FetchImpl; lookup?: Lookup } = {}): WebClient {
@@ -132,16 +110,7 @@ export function createChatClient(o: { secrets: PluginSecrets; fetch?: FetchImpl 
       }
       const usage = body.usage as { cost?: unknown } | undefined;
       const choice = (body.choices as { message?: Record<string, unknown> }[] | undefined)?.[0];
-      const citations: string[] = [];
-      for (const c of (body.citations as unknown[] | undefined) ?? [])
-        if (typeof c === "string") citations.push(c);
-        else if (c && typeof (c as { url?: unknown }).url === "string")
-          citations.push((c as { url: string }).url);
-      for (const a of (choice?.message?.annotations as Record<string, unknown>[] | undefined) ??
-        []) {
-        const u = (a.url_citation as { url?: unknown } | undefined)?.url ?? a.url;
-        if (typeof u === "string") citations.push(u);
-      }
+      const citations = openRouterCitations(body).map((c) => c.url);
       return {
         content: typeof choice?.message?.content === "string" ? choice.message.content : "",
         citations,

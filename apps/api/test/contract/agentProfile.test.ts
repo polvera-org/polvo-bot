@@ -59,11 +59,14 @@ describe.skipIf(!reachable)("agent profile contract (web client against the comp
     });
     // A tool of a plugin that is on, by its own title; one whose plugin is gone, in plain words.
     const options = agentEditorOptions.parse((await m.c.get("/api/agent-editor/options")).json);
-    const tool = options.tools[0]!;
+    const tool = options.tools.find((t) => !t.alwaysOn)!;
     await agents.updateAgent(ada, { allowedTools: [tool.id, "gone_tool"] });
+    // Then the tools every agent has, unlisted: web search and web questions, which never ask first.
     expect((await profile(ada)).access.tools).toEqual([
       { id: tool.id, label: tool.label, does: tool.label.charAt(0).toLowerCase() + tool.label.slice(1), asksFirst: expect.any(Boolean) },
       { id: "gone_tool", label: "gone tool", does: "use gone tool", asksFirst: true },
+      { id: "search_web", label: "Search the web", does: "search the web", asksFirst: false },
+      { id: "ask_web", label: "Ask the web", does: "ask the web", asksFirst: false },
     ]);
     expect(p.canAsk).toEqual([{ id: bea, name: "Bea", job: "Looks things up", avatarSeed: "bea-1" }]);
     expect((await profile(bea)).askedBy.map((x) => x.id)).toEqual([ada]);

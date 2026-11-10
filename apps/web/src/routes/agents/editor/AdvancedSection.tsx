@@ -152,15 +152,20 @@ export function AdvancedSection({
           title="What it may use"
           note="Anything not switched on is not offered to it at all."
         >
-          {tools.map((t) => (
-            <Switch
-              key={t.id}
-              label={t.label}
-              description={t.description}
-              checked={form.tools.includes(t.id)}
-              onCheckedChange={(on) => onChange({ tools: toggle(form.tools, t.id, on) })}
-            />
-          ))}
+          {tools.map((t) =>
+            t.alwaysOn ? (
+              // Every agent has it: shown on, and not something to switch off per agent.
+              <Switch key={t.id} label={t.label} description={t.description} checked disabled />
+            ) : (
+              <Switch
+                key={t.id}
+                label={t.label}
+                description={t.description}
+                checked={form.tools.includes(t.id)}
+                onCheckedChange={(on) => onChange({ tools: toggle(form.tools, t.id, on) })}
+              />
+            ),
+          )}
         </RowGroup>
 
         <RowGroup

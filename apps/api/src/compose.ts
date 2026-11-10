@@ -68,6 +68,7 @@ import { slackPlugin } from "@polvo/plugin-slack";
 import { createAssist, createRouter, routerConfigFromEnv } from "@polvo/router";
 import type { Candidate } from "@polvo/router";
 import type { HarnessCheck } from "@polvo/shared";
+import { webToolsHost, type FetchLike } from "@polvo/web-tools";
 import { createWorkspaces } from "@polvo/workspaces";
 import { and, eq, isNull } from "drizzle-orm";
 import type { DestinationStream, Logger } from "pino";
@@ -81,6 +82,7 @@ import type { ApiDeps } from "./deps.js";
 import { createApiLogger } from "./logger.js";
 import { createMarket } from "./market/service.js";
 import { spaceRefOf } from "./routes/instance.js";
+import { webKeys } from "./web-keys.js";
 
 type Env = Readonly<Record<string, string | undefined>>;
 
@@ -93,6 +95,8 @@ export interface ComposeOptions {
   slackPlugin?: Plugin;
   /** Replaces the research plugin (tests: one over the plugin's fake clients). */
   researchPlugin?: Plugin;
+  /** The fetch behind `search_web` and `ask_web` (tests: a fake; never the real APIs). */
+  webFetch?: FetchLike;
   /** Loaded after the others. */
   extraPlugins?: Plugin[];
   /** Overrides of the engine's configuration (tests: short timeouts). */
@@ -552,7 +556,12 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
     store: dbPluginStore,
     log: log.child({ area: "kernel" }),
     secrets: (space, pluginId) => credentials.pluginSecrets(space, pluginId),
-    host: [automations.host, pagesHost(pages)],
+    host: [
+      automations.host,
+      pagesHost(pages),
+      // `search_web` and `ask_web`: every agent has them (a sandboxed run cannot reach the web).
+      webToolsHost({ keys: webKeys(config, credentials, log), ...(opts.webFetch ? { fetch: opts.webFetch } : {}) }),
+    ],
     env: kernelEnv(env, config, buildPath),
   });
 
