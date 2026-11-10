@@ -1,3 +1,5 @@
+import { agentAvatarSpec } from "@polvo/ui";
+
 import type { StarterAgent } from "../../api";
 
 /**
@@ -85,25 +87,86 @@ export function nextName(current: string, taken: string[] = []): string {
   return ideas[(at + 1) % ideas.length] ?? current;
 }
 
-export const FACE_COUNT = 6;
+/*
+ * Looks. An agent's look is what the character engine draws for its avatar seed: one crayon, one
+ * head, at most one accessory (`agentAvatarSpec`). Setup saves the seed, so the look picked here
+ * is the same drawing on every screen.
+ */
 
-/** The faces offered first: the template's own, then a few fixed ones (stable across reloads). */
-export function initialFaces(templateSeed: string, chosen: string | null): string[] {
-  const fixed = ["lead-sky", "lead-moss", "lead-plum", "lead-sun", "lead-reef", "lead-ink"];
-  return unique([chosen, templateSeed, ...fixed]).slice(0, FACE_COUNT);
+export const LOOK_COUNT = 6;
+
+/**
+ * The looks offered first, after the template's own (Polvo: sky, no accessory). Fixed seeds, so
+ * a reload offers the same ones; each draws a different crayon with a different accessory, and
+ * none is a crayon the ready-made team wears:
+ * coral + sprout, moss + beret, sand + pencil, stone + glasses, lilac + cap.
+ */
+export const FIRST_LOOKS = [
+  "lead-coral-3",
+  "lead-moss-2",
+  "lead-sand-4",
+  "lead-stone-14",
+  "lead-lilac",
+];
+
+/** The looks offered first: the chosen one, the template's own, then the fixed ones. */
+export function initialLooks(templateSeed: string, chosen: string | null): string[] {
+  return distinct([chosen, templateSeed, ...FIRST_LOOKS]);
 }
 
-/** Shuffle: keep the chosen face first, and offer new ones next to it. */
-export function shuffledFaces(chosen: string, random: () => number = Math.random): string[] {
+/**
+ * Shuffle: the chosen look stays first, the ones in `keep` stay on offer (the template's own, so
+ * Polvo's look is never lost), and new ones are dealt beside them.
+ */
+export function shuffledLooks(
+  chosen: string,
+  random: () => number = Math.random,
+  keep: string[] = [],
+): string[] {
   const fresh = Array.from(
-    { length: FACE_COUNT * 2 },
-    () => `face-${Math.floor(random() * 36 ** 6).toString(36)}`,
+    { length: LOOK_COUNT * 6 },
+    () => `look-${Math.floor(random() * 36 ** 6).toString(36)}`,
   );
-  return unique([chosen, ...fresh]).slice(0, FACE_COUNT);
+  return distinct([chosen, ...keep, ...fresh]);
 }
 
-const unique = (xs: (string | null)[]) =>
-  xs.filter((x, i): x is string => !!x && xs.indexOf(x) === i);
+/**
+ * The first `LOOK_COUNT` seeds, one per crayon while there are enough to choose from: two
+ * octopuses in the same colour read as the same one.
+ */
+function distinct(seeds: (string | null)[]): string[] {
+  const all = seeds.filter((s, i): s is string => !!s && seeds.indexOf(s) === i);
+  const colors = new Set<string>();
+  const out = all.filter((seed) => {
+    const { color } = agentAvatarSpec(seed);
+    if (colors.has(color) || colors.size >= LOOK_COUNT) return false;
+    colors.add(color);
+    return true;
+  });
+  for (const seed of all) if (out.length < LOOK_COUNT && !out.includes(seed)) out.push(seed);
+  return out;
+}
+
+const ACCESSORY_WORDS: Record<string, string> = {
+  glasses: "glasses",
+  cap: "a cap",
+  beret: "a beret",
+  visor: "a visor",
+  headset: "a headset",
+  pencil: "a pencil",
+  sprout: "a sprout",
+};
+
+/** A look in words, for a screen reader: "Polvo's own", "moss with a beret", "sand". */
+export function lookName(seed: string): string {
+  const { color, accessory } = agentAvatarSpec(seed);
+  const wears = ACCESSORY_WORDS[accessory];
+  if (color === "sky" && !wears) return "Polvo's own";
+  return wears ? `${color} with ${wears}` : color;
+}
+
+/** True when the seed draws Polvo itself: sky, no accessory. */
+export const isPolvoLook = (seed: string): boolean => lookName(seed) === "Polvo's own";
 
 /** The template's first message, addressed to the name the owner chose ("Hi." -> "Hi Mara."). */
 export const leadMessage = (template: string, name: string): string =>

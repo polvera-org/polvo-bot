@@ -1,11 +1,11 @@
 import { SESSION_DAYS } from "@polvo/shared";
-import { Banner, Button, FormStack, Input } from "@polvo/ui";
+import { Banner, Button, FormStack, Input, usePolvoMotion } from "@polvo/ui";
 import { useRef, useState, type FormEvent } from "react";
 
 import { ApiError, errorMessage, useSignIn } from "../../api";
 import { CopyLine } from "../../components/CopyLine";
 import { Disclosure } from "../../components/Disclosure";
-import { AuthFrame, Host } from "./AuthFrame";
+import { AuthFrame, Host, type HostCue, type HostLine } from "./AuthFrame";
 import { PasswordField } from "./PasswordField";
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -13,12 +13,17 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 /** Exactly what the owner types on the computer polvo runs on. */
 export const RESET_COMMAND = "pnpm polvo reset-password --email you@example.com";
 
+const WELCOME_BACK: HostLine[] = [{ text: "Welcome back." }];
+/** Played once, when the page opens: a wave, mouthing the greeting. */
+const HELLO: HostCue = { key: "hello", say: "Welcome back.", wave: true };
+
 /**
  * Route `/sign-in`: two fields and a button. There is one owner, so there is nothing to sign up
  * for; a forgotten password is reset on the machine itself (AUTH, out of v1: email reset).
  */
 export function SignIn() {
   const signIn = useSignIn();
+  const motion = usePolvoMotion();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [tried, setTried] = useState(false);
@@ -53,15 +58,20 @@ export function SignIn() {
   return (
     <AuthFrame tabTitle="Sign in">
       <div className="auth-step">
+        {/* Polvo waves you in, thinks while the server answers, and says so when it didn't work. */}
         <Host
-          title="Welcome back."
+          title={WELCOME_BACK}
           lead={<p>Sign in to see your agents.</p>}
-          cue={
+          cue={HELLO}
+          expression={
             signIn.isPending
-              ? { key: "think", reaction: "think" }
+              ? "thinking"
               : signIn.isError
-                ? { key: "shrug", reaction: "shrug" }
-                : { key: "hello", reaction: "wave", say: "Welcome back." }
+                ? "failed"
+                : // with motion off there is no wave to play, so the still pose is the wave
+                  motion
+                  ? "idle"
+                  : "hello"
           }
         />
         <FormStack ref={formRef} className="auth-form" onSubmit={submit} aria-label="Sign in">
@@ -108,7 +118,8 @@ export function SignIn() {
           <div className="auth-actions auth-actions--single">
             <Button
               type="submit"
-              variant="primary"
+              variant="sky"
+              size="lg"
               className="auth-actions__wide"
               loading={signIn.isPending}
             >

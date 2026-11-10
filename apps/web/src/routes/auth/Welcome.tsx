@@ -4,17 +4,24 @@ import {
   Banner,
   Button,
   FormStack,
+  Icon,
   Input,
   NavRow,
   RowGroup,
   SkeletonList,
   SuggestionChip,
   Textarea,
+  agentAvatarSpec,
+  usePolvoMotion,
   useToast,
-  type PolveraCue,
-  type PolveraReaction,
+  type PolvoExpression,
 } from "@polvo/ui";
-import { Building2, Cpu, Shuffle, UserRound, UsersRound } from "lucide-react";
+import { BuildingsIcon } from "@phosphor-icons/react/dist/csr/Buildings";
+import { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
+import { CpuIcon } from "@phosphor-icons/react/dist/csr/Cpu";
+import { ShuffleIcon } from "@phosphor-icons/react/dist/csr/Shuffle";
+import { UserIcon } from "@phosphor-icons/react/dist/csr/User";
+import { UsersIcon } from "@phosphor-icons/react/dist/csr/Users";
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 
@@ -28,17 +35,19 @@ import {
   type HarnessCheck,
   type SetupStatus,
 } from "../../api";
-import { AuthFrame, Host } from "./AuthFrame";
-import { CheckList, ChoiceList, FacePicker } from "./ChoiceList";
+import { AuthFrame, Host, type HostCue, type HostLine, type HostWho } from "./AuthFrame";
+import { CheckList, ChoiceList, LookPicker } from "./ChoiceList";
 import {
   PERSONALITIES,
   chosenTeam,
-  initialFaces,
+  initialLooks,
+  isPolvoLook,
   leadMessage,
   listNames,
+  lookName,
   nextName,
   personalityById,
-  shuffledFaces,
+  shuffledLooks,
 } from "./lead";
 import { PasswordField } from "./PasswordField";
 import {
@@ -58,12 +67,22 @@ import {
   type StepId,
 } from "./steps";
 
-/** A face for the main agent before the template gives one. */
-const FALLBACK_SEED = "polvo-welcome";
+/** The main agent's look before the template gives one: Polvo's own. */
+const FALLBACK_SEED = "polvo";
+
+/**
+ * What polvo holds itself to, said before anything is asked. Printed on the page under the hello,
+ * in plain third person, with no character beside it. Every line is something the app does today.
+ */
+const DEAL = [
+  "Your chats and your account live on this computer.",
+  "Publishing and sending wait for your OK.",
+  "You see what each job cost, and agents stop at the limits you set.",
+];
 
 /**
  * Route `/welcome`: the first run on a fresh install. One question per step, from nothing to the
- * first agent's chat, hosted by polvera. The step is in the address (`?step=space`), so Back, the
+ * first agent's chat, hosted by Polvo. The step is in the address (`?step=space`), so Back, the
  * browser's back and a reload all land on a step; answers live in this tab (never the password).
  * See DESIGN.md.
  */
@@ -203,9 +222,10 @@ function WelcomeFlow({ status }: { status: SetupStatus }) {
   const leadSeed = answers.leadSeed ?? lead?.avatarSeed ?? FALLBACK_SEED;
   const personality = personalityById(answers.personality);
   const team = chosenTeam(status.starters, answers.team);
-  const [faces, setFaces] = useState(() =>
-    initialFaces(lead?.avatarSeed ?? FALLBACK_SEED, answers.leadSeed),
-  );
+  const templateSeed = lead?.avatarSeed ?? FALLBACK_SEED;
+  const [looks, setLooks] = useState(() => initialLooks(templateSeed, answers.leadSeed));
+  const leadSpec = useMemo(() => agentAvatarSpec(leadSeed), [leadSeed]);
+  const motion = usePolvoMotion();
   // Who the app opens on, and who the first message goes to: the main agent, or (on a catalog
   // without one) the first agent picked.
   const target = lead
@@ -279,22 +299,22 @@ function WelcomeFlow({ status }: { status: SetupStatus }) {
   /* ---- what each step shows ---- */
 
   const visible = steps.filter((s) => s !== "hello");
-  // A short track that fills as you go; on the hello step it is empty and says how long.
-  const progress = (
-    <p className="auth-progress">
-      <span className="auth-progress__track" aria-hidden="true">
-        <span
-          className="auth-progress__fill"
-          style={{ width: `${(index / visible.length) * 100}%` }}
-        />
-      </span>
-      <span>{step === "hello" ? "About a minute" : `Step ${index} of ${visible.length}`}</span>
-    </p>
-  );
+  // One dash per step, inked as you go. The hello has none: it says how long under its button.
+  const progress =
+    step === "hello" ? null : (
+      <p className="auth-progress">
+        <span className="auth-progress__dashes" aria-hidden="true">
+          {visible.map((s, i) => (
+            <i key={s} data-on={i < index || undefined} />
+          ))}
+        </span>
+        <span>{`Step ${index} of ${visible.length}`}</span>
+      </p>
+    );
 
   const first_ = firstName(answers.name);
-  // The question, one or two lines (the second in the accent), and at most one line of help.
-  let title: string[];
+  // The question, one or two lines (one of them quieter), and at most one line of help.
+  let title: HostLine[];
   let lead_: ReactNode = null;
   let body: ReactNode = null;
   let primary = "Continue";
@@ -302,13 +322,16 @@ function WelcomeFlow({ status }: { status: SetupStatus }) {
 
   switch (step) {
     case "hello":
-      title = ["Hi, I'm Polvo!", "Let's get you set up."];
+      title = [
+        { text: "Hi, I'm Polvo!", mark: "Polvo!" },
+        { text: "Let's get you set up.", quiet: true },
+      ];
       lead_ = <p>Your own team of AI agents, running on this computer.</p>;
       primary = "Let's start";
       break;
 
     case "you":
-      title = ["First, who are you?"];
+      title = [{ text: "First, who are you?" }];
       lead_ = <p>Your account stays on this computer.</p>;
       body = (
         <>
@@ -350,15 +373,16 @@ function WelcomeFlow({ status }: { status: SetupStatus }) {
       break;
 
     case "lead":
-      title = ["Meet your main agent."];
+      title = [{ text: "Meet your main agent." }];
       lead_ = <p>The one you'll talk to. Change it any time.</p>;
       body = (
         <>
-          <div className="auth-lead-preview" role="group" aria-label="How it will look">
-            <AgentAvatar seed={leadSeed} size={56} mood="happy" animated />
-            <div className="auth-lead-preview__who">
-              <span className="auth-lead-preview__name">{leadName || "Your main agent"}</span>
-              <p key={personality.id} className="auth-lead-preview__line">
+          {/* How it will show up in a chat: its face, its name, one line in its voice. */}
+          <div className="auth-says" role="group" aria-label="How it will look">
+            <AgentAvatar seed={leadSeed} size={36} />
+            <div className="auth-says__text">
+              <span className="auth-says__name">{leadName || "Your main agent"}</span>
+              <p key={personality.id} className="auth-says__line">
                 {personality.sample}
               </p>
             </div>
@@ -373,7 +397,7 @@ function WelcomeFlow({ status }: { status: SetupStatus }) {
             />
             <div className="auth-suggestions">
               <SuggestionChip
-                icon={<Shuffle />}
+                icon={<Icon icon={ShuffleIcon} size={16} />}
                 onClick={() => set("leadName", nextName(answers.leadName, taken))}
               >
                 Another name
@@ -382,25 +406,26 @@ function WelcomeFlow({ status }: { status: SetupStatus }) {
           </div>
           <div className="auth-section">
             <div className="auth-section__head">
-              <h2 className="auth-section__title">Face</h2>
+              <h2 className="auth-section__title polvo-label">Look</h2>
               <Button
                 size="sm"
                 variant="ghost"
-                leadingIcon={<Shuffle />}
-                onClick={() => setFaces(shuffledFaces(leadSeed))}
+                leadingIcon={<Icon icon={ShuffleIcon} size={16} />}
+                onClick={() => setLooks(shuffledLooks(leadSeed, Math.random, [templateSeed]))}
               >
-                More faces
+                More looks
               </Button>
             </div>
-            <FacePicker
-              label="Face"
-              seeds={faces}
+            <LookPicker
+              label="Look"
+              seeds={looks}
               value={leadSeed}
               onChange={(s) => set("leadSeed", s)}
+              labelFor={(seed, i) => `Look ${i + 1}: ${lookName(seed)}`}
             />
           </div>
           <div className="auth-section">
-            <h2 className="auth-section__title">How it talks</h2>
+            <h2 className="auth-section__title polvo-label">How it talks</h2>
             <ChoiceList
               label="How it talks"
               value={personality.id}
@@ -417,7 +442,7 @@ function WelcomeFlow({ status }: { status: SetupStatus }) {
       break;
 
     case "team":
-      title = lead ? [`Who's on ${leadName}'s team?`] : ["Pick your first agents."];
+      title = [{ text: lead ? `Who's on ${leadName}'s team?` : "Pick your first agents." }];
       lead_ = (
         <p>{lead ? `${leadName} hands them the work. Pick any.` : "Change them any time."}</p>
       );
@@ -431,7 +456,14 @@ function WelcomeFlow({ status }: { status: SetupStatus }) {
               value: s.id,
               label: s.name,
               description: s.job,
-              leading: <AgentAvatar seed={s.avatarSeed} size={44} />,
+              // The ones picked smile: the drawing agrees with the check.
+              leading: (
+                <AgentAvatar
+                  seed={s.avatarSeed}
+                  size={44}
+                  {...(team.includes(s) ? { mood: "happy" as const } : {})}
+                />
+              ),
             }))}
           />
           {team.length === 0 ? (
@@ -447,8 +479,11 @@ function WelcomeFlow({ status }: { status: SetupStatus }) {
 
     case "space":
       title = first_
-        ? [`Nice to meet you, ${first_}.`, "Name your first space."]
-        : ["Name your first space."];
+        ? [
+            { text: `Nice to meet you, ${first_}.`, quiet: true },
+            { text: "Name your first space." },
+          ]
+        : [{ text: "Name your first space." }];
       lead_ = <p>One project, with its own agents and chats.</p>;
       body = (
         <>
@@ -472,7 +507,7 @@ function WelcomeFlow({ status }: { status: SetupStatus }) {
       break;
 
     case "code":
-      title = ["Your setup code, please."];
+      title = [{ text: "Your setup code, please." }];
       lead_ = <p>It proves this copy of polvo is yours.</p>;
       body = (
         <PasswordField
@@ -492,9 +527,11 @@ function WelcomeFlow({ status }: { status: SetupStatus }) {
       break;
 
     case "check":
-      title = canThink
-        ? ["This computer is ready."]
-        : ["Your agents need a program to think with."];
+      title = [
+        {
+          text: canThink ? "This computer is ready." : "Your agents need a program to think with.",
+        },
+      ];
       lead_ = <p>Like Claude Code or Cursor. polvo only looks; it never installs one.</p>;
       body = (
         <>
@@ -536,14 +573,14 @@ function WelcomeFlow({ status }: { status: SetupStatus }) {
       break;
 
     case "ready": {
-      title = target ? [`${target.name} is ready to meet you.`] : ["That's everything."];
+      title = [{ text: target ? `${target.name} is ready to meet you.` : "That's everything." }];
       lead_ = <p>Tap a row to change it.</p>;
       const thinks = readyHarnesses(status).map((h) => h.name);
       body = (
         <>
           <RowGroup title="Your setup">
             <NavRow
-              icon={<UserRound />}
+              icon={<Icon icon={UserIcon} size={20} />}
               label="You"
               description={`${answers.name.trim()} · ${answers.email.trim()}`}
               onClick={() => go("you")}
@@ -558,7 +595,7 @@ function WelcomeFlow({ status }: { status: SetupStatus }) {
             ) : null}
             {status.starters.length > 0 ? (
               <NavRow
-                icon={<UsersRound />}
+                icon={<Icon icon={UsersIcon} size={20} />}
                 label={lead ? "Its team" : "First agents"}
                 description={
                   team.length > 0
@@ -571,13 +608,13 @@ function WelcomeFlow({ status }: { status: SetupStatus }) {
               />
             ) : null}
             <NavRow
-              icon={<Building2 />}
+              icon={<Icon icon={BuildingsIcon} size={20} />}
               label="First space"
               description={answers.spaceName.trim()}
               onClick={() => go("space")}
             />
             <NavRow
-              icon={<Cpu />}
+              icon={<Icon icon={CpuIcon} size={20} />}
               label="Thinks with"
               description={thinks.length > 0 ? thinks.join(", ") : "Nothing yet: set it up later"}
               onClick={() => go("check")}
@@ -624,38 +661,44 @@ function WelcomeFlow({ status }: { status: SetupStatus }) {
     }
   }
 
-  /* ---- polvera: what it does on this step ---- */
+  /* ---- the host: who it is, and what it does on this step ---- */
 
-  // The main agent joins polvera once it has a face (from its team onwards); polvera still hosts.
-  const leadMade = lead !== null && index > steps.indexOf("lead");
-  const guest = leadMade ? (
-    <AgentAvatar
-      seed={leadSeed}
-      size={step === "ready" ? 56 : 44}
-      mood={step === "ready" ? "happy" : "calm"}
-      state={complete.isPending ? "working" : "idle"}
-      animated
-    />
-  ) : null;
+  // Polvo greets. From the main-agent step on, the host is that agent, under the name and in the
+  // look the owner gives it: one character all the way, never a mascot with a stand-in beside it.
+  const made = lead !== null && index >= steps.indexOf("lead");
+  const hostName = made ? leadName || "Your main agent" : "Polvo";
+  const who: HostWho =
+    made && !isPolvoLook(leadSeed)
+      ? { name: hostName, spec: leadSpec, look: leadSeed }
+      : { name: hostName };
 
-  const reaction: PolveraReaction =
-    complete.isPending || recheck.isPending
-      ? "think"
-      : failure || (step === "check" && !canThink)
-        ? "shrug"
-        : step === "hello"
-          ? "wave"
+  // What it is doing, as a state of the character: a face, a pose and a glyph, and in its name.
+  const busy = complete.isPending || recheck.isPending;
+  const expression: PolvoExpression = complete.isSuccess
+    ? "done"
+    : busy
+      ? "thinking"
+      : (step === "ready" && failure) || (step === "check" && recheck.isError)
+        ? "failed"
+        : step === "check" && !canThink
+          ? "needs"
           : step === "ready"
-            ? "celebrate"
-            : dir === "forward"
-              ? "nod"
-              : "rest";
-  const said = title.join(" ");
-  // polvera plays a cue when its key changes, so typing on a step never replays it.
-  const cue: PolveraCue = {
-    key: `${step}|${reaction}`,
-    reaction,
-    ...(reaction === "think" ? {} : { say: said }),
+            ? "happy"
+            : // with motion off there is no greeting to play, so the still pose is the wave itself
+              step === "hello" && !motion
+              ? "hello"
+              : "idle";
+
+  const said = title.map((line) => line.text).join(" ");
+  // The host plays a cue when its key changes, so typing on a step never replays it. It mouths
+  // each question; it waves through the hello, and hops when there is something to be glad about.
+  const cue: HostCue = {
+    key: `${step}|${said}`,
+    say: said,
+    ...(step === "hello" ? { wave: true, spell: true } : {}),
+    ...(step === "ready" || (step === "check" && canThink && recheck.isSuccess)
+      ? { hop: true }
+      : {}),
   };
 
   const tabTitle =
@@ -668,21 +711,18 @@ function WelcomeFlow({ status }: { status: SetupStatus }) {
           ref={titleRef}
           size={step === "hello" ? "hero" : "companion"}
           cue={cue}
-          guest={guest}
+          expression={expression}
+          who={who}
+          {...(step === "hello" ? { label: "Polvo, saying hello" } : {})}
           wordsKey={step}
-          title={title.map((line, i) => (
-            <span key={i} className="auth-title__line">
-              {i > 0 ? " " : null}
-              {line}
-            </span>
-          ))}
+          title={title}
           lead={lead_}
         />
         <FormStack key={step} className="auth-form" onSubmit={submit} aria-label={said}>
           <div ref={bodyRef} className="auth-form__body">
             {body}
           </div>
-          <div className={step === "hello" ? "auth-actions auth-actions--hero" : "auth-actions"}>
+          <div className="auth-actions" data-hello={step === "hello" || undefined}>
             {index > 0 ? (
               <Button variant="ghost" className="auth-actions__back" onClick={back}>
                 Back
@@ -692,7 +732,7 @@ function WelcomeFlow({ status }: { status: SetupStatus }) {
               {secondary}
               <Button
                 type="submit"
-                variant="primary"
+                variant="sky"
                 size={step === "hello" ? "lg" : undefined}
                 loading={
                   (step === "ready" && complete.isPending) ||
@@ -703,7 +743,23 @@ function WelcomeFlow({ status }: { status: SetupStatus }) {
               </Button>
             </div>
           </div>
+          {step === "hello" ? <p className="auth-time">About a minute</p> : null}
         </FormStack>
+        {step === "hello" ? (
+          <section className="auth-deal" aria-labelledby="auth-deal-title">
+            <h2 id="auth-deal-title" className="auth-deal__title polvo-label">
+              The deal
+            </h2>
+            <ul className="auth-deal__list">
+              {DEAL.map((line) => (
+                <li key={line}>
+                  <Icon icon={CheckIcon} size={16} />
+                  <span>{line}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
       </div>
     </AuthFrame>
   );

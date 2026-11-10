@@ -17,12 +17,14 @@ import {
   type Answers,
 } from "../src/routes/auth/steps";
 import {
+  FIRST_LOOKS,
   NAME_IDEAS,
   PERSONALITIES,
-  initialFaces,
+  initialLooks,
   leadMessage,
+  lookName,
   nextName,
-  shuffledFaces,
+  shuffledLooks,
 } from "../src/routes/auth/lead";
 import { MOCK_SETUP_CODE } from "../src/mock/domains/auth";
 import { mountApp, startMockServer, stubViewport } from "./helpers";
@@ -91,33 +93,51 @@ describe("first run", () => {
   it("goes from nothing to a main agent with a team, and a first message in its chat", async () => {
     const user = userEvent.setup();
     const { router, server } = await fresh({ at: "/automations" });
-    // polvera hosts, big and short: who it is, what this is, how long.
+    // Polvo hosts, big and short: who it is, what this is, how long.
     expect(await h1()).toHaveTextContent("Hi, I'm Polvo! Let's get you set up.");
+    expect(await h1()).toHaveAccessibleName("Hi, I'm Polvo! Let's get you set up.");
     expect(
       screen.getByText("Your own team of AI agents, running on this computer."),
     ).toBeInTheDocument();
     expect(screen.getByText("About a minute")).toBeInTheDocument();
-    expect(screen.getByRole("img", { name: /polvera, a teacher octopus/ })).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Polvo, saying hello" })).toBeInTheDocument();
     expect(screen.queryByRole("navigation", { name: "Main" })).toBeNull();
+    // The deal, before anything is asked: a plain list on the page, with no character in it.
+    const deal = screen.getByRole("region", { name: "The deal" });
+    expect(within(deal).getAllByRole("listitem")).toHaveLength(3);
+    expect(deal).toHaveTextContent("Publishing and sending wait for your OK.");
+    expect(within(deal).queryByRole("img")).toBeNull();
 
     await youStep(user);
     // Right after the account: the main agent, never a worker agent.
     expect(await h1()).toHaveTextContent("Meet your main agent.");
     expect(screen.getByText("Step 2 of 6")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "The deal" })).toBeNull();
     const name = screen.getByLabelText("Name");
     expect(name).toHaveValue("Polvo");
     expect(name).toHaveFocus();
+    // The host is the main agent from here on: Polvo, until the owner makes it someone else.
+    expect(screen.getByRole("img", { name: "Polvo, idle" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Another name" }));
     expect(name).toHaveValue("Mara");
-    // A face from the grid, and a personality; the preview follows both.
-    const faces = screen.getByRole("radiogroup", { name: "Face" });
-    expect(within(faces).getAllByRole("radio")).toHaveLength(6);
-    expect(within(faces).getAllByRole("radio")[0]).toBeChecked();
-    await user.click(within(faces).getByRole("radio", { name: "Face 3" }));
-    expect(within(faces).getByRole("radio", { name: "Face 3" })).toBeChecked();
-    await user.click(screen.getByRole("button", { name: "More faces" }));
-    // The chosen face stays, first; the others are new.
-    expect(within(faces).getAllByRole("radio")[0]).toBeChecked();
+    // A look from the grid, and a personality; the preview follows both.
+    const looks = screen.getByRole("radiogroup", { name: "Look" });
+    expect(within(looks).getAllByRole("radio")).toHaveLength(6);
+    expect(within(looks).getAllByRole("radio")[0]).toBeChecked();
+    expect(within(looks).getAllByRole("radio")[0]).toHaveAccessibleName("Look 1: Polvo's own");
+    await user.click(within(looks).getByRole("radio", { name: "Look 3: moss with a beret" }));
+    expect(within(looks).getByRole("radio", { name: /^Look 3:/ })).toBeChecked();
+    // The host takes the name and the look as they are picked.
+    expect(screen.getByRole("img", { name: "Mara, idle" })).toBeInTheDocument();
+    expect(screen.queryByRole("img", { name: /^Polvo,/ })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "More looks" }));
+    // The chosen look stays, first; Polvo's own stays on offer; the others are new.
+    expect(within(looks).getAllByRole("radio")).toHaveLength(6);
+    expect(within(looks).getAllByRole("radio")[0]).toBeChecked();
+    expect(within(looks).getAllByRole("radio")[0]).toHaveAccessibleName(
+      "Look 1: moss with a beret",
+    );
+    expect(within(looks).getByRole("radio", { name: "Look 2: Polvo's own" })).toBeInTheDocument();
     const talks = screen.getByRole("radiogroup", { name: "How it talks" });
     expect(within(talks).getAllByRole("radio")).toHaveLength(5);
     expect(within(talks).getByRole("radio", { name: /Warm & encouraging/ })).toBeChecked();
@@ -127,10 +147,9 @@ describe("first run", () => {
     expect(preview).toHaveTextContent(/Let me check a couple of things first/);
     await user.click(screen.getByRole("button", { name: "Continue" }));
 
-    // The main agent's team: every starter, picked by default, any can go. polvera still hosts,
-    // and the main agent's face has joined it.
+    // The main agent's team: every starter, picked by default, any can go. Mara hosts now.
     expect(await h1()).toHaveTextContent("Who's on Mara's team?");
-    expect(screen.getByRole("img", { name: /polvera/ })).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Mara, idle" })).toBeInTheDocument();
     const team = screen.getByRole("group", { name: "Mara's team" });
     const boxes = within(team).getAllByRole("checkbox");
     expect(boxes).toHaveLength(4);
@@ -150,6 +169,8 @@ describe("first run", () => {
     await user.click(screen.getByRole("button", { name: "Continue" }));
 
     expect(await h1()).toHaveTextContent("Mara is ready to meet you.");
+    // Glad about it, and it says so in words too.
+    expect(screen.getByRole("img", { name: "Mara, happy" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /You.*Ana Souza/ })).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: /Main agent.*Mara · Calm & thorough/ }),
@@ -190,7 +211,7 @@ describe("first run", () => {
     ).items;
     expect(agents.map((a) => a.name).sort()).toEqual(["Mara", "Pixel", "Scout"]);
     const mara = agents.find((a) => a.name === "Mara")!;
-    expect(mara.avatarSeed).toBe("lead-moss");
+    expect(mara.avatarSeed).toBe(FIRST_LOOKS[1]);
     expect(mara.instructions).toMatch(/^You are the owner's main agent\./);
     expect(mara.instructions).not.toContain("Polvo");
     expect(mara.traits).toEqual(["plain", "thorough", "asks-first"]);
@@ -398,6 +419,8 @@ describe("first run: the harness check", () => {
     expect(await h1()).toHaveTextContent("Your agents need a program to think with.");
     expect(screen.getByText("Claude Code is not installed.")).toBeInTheDocument();
     expect(screen.getByText("None is ready yet.")).toBeInTheDocument();
+    // The host's state says it is the owner's turn.
+    expect(screen.getByRole("img", { name: "Polvo, needs you" })).toBeInTheDocument();
 
     // The pretend host plays the owner fixing it: installed, then signed in.
     await user.click(screen.getByRole("button", { name: "Check again" }));
@@ -410,6 +433,7 @@ describe("first run: the harness check", () => {
     expect(await screen.findByText("Claude Code is installed and signed in.")).toBeInTheDocument();
     expect(screen.getByText("Checked again: Claude Code is ready.")).toBeInTheDocument();
     expect(await h1()).toHaveTextContent("This computer is ready.");
+    expect(screen.getByRole("img", { name: "Polvo, idle" })).toBeInTheDocument();
   });
 
   it("carrying on without one still sets up, and the agent's chat waits", async () => {
@@ -498,6 +522,7 @@ describe("sign in", () => {
     const { router } = mountApp("/");
     await waitFor(() => expect(path(router)).toBe("/sign-in"), { timeout: 3000 });
     expect(await h1()).toHaveTextContent("Welcome back");
+    expect(screen.getByRole("img", { name: "Polvo, idle" })).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /sign up|create/i })).toBeNull();
     expect(screen.getByText(/stay signed in on this device for 30 days/)).toBeInTheDocument();
 
@@ -508,6 +533,7 @@ describe("sign in", () => {
     await user.type(screen.getByLabelText("Email"), "ana@example.com");
     await user.type(screen.getByLabelText("Password"), "wrong horse{Enter}");
     expect(await screen.findByText("That email and password don't match.")).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Polvo, failed" })).toBeInTheDocument();
     expect(path(router)).toBe("/sign-in");
 
     await user.click(screen.getByRole("button", { name: "Forgot your password?" }));
@@ -686,14 +712,34 @@ describe("first run: the main agent", () => {
     }
   });
 
-  it("offers six faces and keeps the chosen one first on a shuffle", () => {
-    expect(initialFaces("otto-lead", null)).toHaveLength(6);
-    expect(initialFaces("otto-lead", "face-x")[0]).toBe("face-x");
+  it("offers six looks and keeps the chosen one first on a shuffle", () => {
+    expect(initialLooks("otto-lead", null)).toHaveLength(6);
+    expect(initialLooks("otto-lead", "look-x")[0]).toBe("look-x");
+    expect(initialLooks("otto-lead", "look-x")).toHaveLength(6);
     let n = 0;
-    const faces = shuffledFaces("lead-sky", () => (n++ % 97) / 97);
-    expect(faces).toHaveLength(6);
-    expect(faces[0]).toBe("lead-sky");
-    expect(new Set(faces).size).toBe(6);
+    const looks = shuffledLooks("lead-sky", () => (n++ % 97) / 97, ["otto-lead"]);
+    expect(looks).toHaveLength(6);
+    expect(looks[0]).toBe("lead-sky");
+    // Polvo's own look is never dealt away.
+    expect(looks[1]).toBe("otto-lead");
+    expect(new Set(looks).size).toBe(6);
+  });
+
+  it("the six looks are six different characters: Polvo first, then one crayon each", () => {
+    const first = initialLooks("otto-lead", null);
+    expect(first).toEqual(["otto-lead", ...FIRST_LOOKS]);
+    expect(first.map(lookName)).toEqual([
+      "Polvo's own",
+      "coral with a sprout",
+      "moss with a beret",
+      "sand with a pencil",
+      "stone with glasses",
+      "lilac with a cap",
+    ]);
+    // A shuffle deals one crayon each too.
+    let n = 0;
+    const dealt = shuffledLooks("otto-lead", () => (n++ % 89) / 89);
+    expect(new Set(dealt.map((seed) => lookName(seed).split(" ")[0])).size).toBe(6);
   });
 
   it("addresses the first message to the chosen name", () => {

@@ -4,7 +4,7 @@
 
 **First run.** The owner, on a fresh install, usually straight from the landing page's "Open the app".
 They came to try polvo, so the job is to get them talking to their main agent within a minute, not
-to configure anything. Primary action on every step: _Continue_ (the last one: _Say hi to Otto_, or
+to configure anything. Primary action on every step: _Continue_ (the last one: _Say hi to Polvo_, or
 whatever they named it).
 
 **The main agent first.** Nicolas, after testing setup live: "on our onboarding we're forced to pick
@@ -17,27 +17,42 @@ one owner, so there is no sign-up anywhere.
 
 ## What they see first
 
-polvera, the teacher octopus in a wizard hat and round glasses, hosts the whole flow (`Host`, with
-the kit's `Polvera`: the brand's own character engine on a transparent canvas). Nicolas, on the
-first version: "the copy and sizes here is weak. Let's make it way more concise, and replace this
-octopus with our polvera mascot … bigger and more concise text, the recognizable mascot and nice
-animations." So:
+Direction A, the look of the landing page (`packages/ui/DESIGN-A.md`): paper, ink, sky for Polvo
+and the conversation, nothing boxed. The first screen is the landing's onboarding mock made real.
 
-- **Big and short.** Each step's question is printed big on the page in the display face (no
-  bubble, no box), with at most one short line of help under it. Two-line questions put the second
-  line in the accent. The question is the screen's `h1`.
-- **polvera hosts.** Hero size on the hello step (about 300 px, centred), then a companion beside
-  the question (160 px; 104 px on a phone). It stays mounted across steps and only changes size.
-  Only polvera wears the hat and glasses: the main agent and its team are plain octopuses
-  (`AgentAvatar`). Once the main agent has a face (from the team step on), it stands beside
-  polvera, and it smiles at the end.
-- **polvera reacts** (cues on `Polvera`): a wave on hello and on sign in, a tip of the hat when a
-  step is done, thinking while it checks or finishes, a shrug when nothing is ready or something
-  failed, a celebration on the last step. Its mouth moves over each question, silently. Under
-  reduced motion it is one still frame whose face still changes.
+Polvo hosts the whole flow (`Host`, with the kit's `PolvoCharacter` and `alive`: the same idle
+play, gaze and reach as the landing's hero). Nicolas, on the first version: "the copy and sizes
+here is weak. Let's make it way more concise … bigger and more concise text, the recognizable
+mascot and nice animations." On the landing: "Approved, this is perfect. Now apply this design
+reframe to the rest of the app". So:
+
+- **Big and short.** Each step's question is printed big on the page (Figtree 800, no bubble, no
+  box), with at most one short line of help under it. A two-line question says one line at about
+  half the size: size ranks them, not colour. The question is the screen's `h1`.
+- **Polvo hosts, standing over the question** on the column's left edge, as in the mock. Hero size
+  on the hello (up to 168 px), then smaller (104 px; 88 px on a phone). It stays mounted across
+  steps and only changes size. It follows the pointer, plays when left alone and hops when tapped.
+- **The host is the main agent.** "Hi, I'm Polvo!" is true by default: the main agent is Polvo
+  unless the owner makes it someone else. So from the main-agent step on, the host takes the name
+  and the look picked there, live, and keeps them to the end ("Mara, idle"). One character all
+  the way: there is never a mascot with a stand-in beside it. Going back before that step shows
+  Polvo again.
+- **It reacts.** In the hello it waves and says the greeting; each word lights as it is spoken and
+  the name is underlined in sky, as in the landing's hero. On every other step it mouths the
+  question, silently. Its state is an expression of the engine, and is in its accessible name:
+  _thinking_ while it checks or saves, _needs you_ when no program is ready, _failed_ when
+  something broke, _happy_ (with a hop) on the last step, _done_ once setup is saved. Under reduced
+  motion every state is one still pose, the hello is the wave itself, and nothing is spelled out.
 - **Motion** (CSS, the kit's tokens, all off under reduced motion): the words slide in from the
   side you are moving to (260 ms); the answers rise in one after another (30 ms apart, 180 ms
-  each, done by 300 ms); a chosen face lifts a little; a check pops in; the progress track fills.
+  each, done by 300 ms); a new look pops in; a check pops in; the progress dashes ink in.
+- **Nothing boxed.** Lists are rows ruled by hairlines that bleed to the gutter (the kit's
+  `RowGroup`, and `ChoiceList` / `CheckList` here). A chosen row is the sky fill plus an ink check;
+  hover and press are overlays on top, so a hovered row still reads as chosen in both themes.
+- **Sky moves you on.** _Let's start_, _Continue_, _Say hi to …_ and _Sign in_ are sky buttons
+  (`variant="sky"`): conversation, not consent. Nothing here grants an agent access, so the
+  character may be on every step; the deal under the hello keeps clear of it.
+- **Bigger words to type into.** Fields are 48 px tall with 16 px text (a phone doesn't zoom in).
 - **Focus without a ring on the question.** When a step has nothing to type, focus goes to its
   question so a screen reader starts there. That heading is focusable from script only
   (`tabIndex={-1}`) and never draws a ring: it isn't a control. Every control keeps its ring.
@@ -45,28 +60,39 @@ animations." So:
 ## The steps (one question each)
 
 1. **Hello**: "Hi, I'm Polvo! / Let's get you set up." and "Your own team of AI agents, running on
-   this computer." The bar says _About a minute_ over an empty progress track. _Let's start_, wide.
+   this computer." _Let's start_ (sky, large), and under it _About a minute_ in mono. Then, past
+   one hairline, **the deal**: three lines printed on the page with a check each, in plain third
+   person, no box and no character in it. Each is something the app does today, in the landing's
+   words: "Your chats and your account live on this computer." / "Publishing and sending wait for
+   your OK." / "You see what each job cost, and agents stop at the limits you set."
 2. **You** ("First, who are you?" / "Your account stays on this computer."): name, email ("You'll
    sign in with it."), password (with _Show password_; "8 characters or more.", counting down while
    short, then "Long enough.").
 3. **Main agent** ("Meet your main agent." / "The one you'll talk to. Change it any time."), only
-   when `GET /setup` carries `lead`: a live preview on top (its octopus, its name, one line in its
-   voice, arriving like a new message), then
+   when `GET /setup` carries `lead`. The host itself is the live preview of the look. Under the
+   question, how it shows up in a chat, printed as the chat prints a message (small avatar, name,
+   one line in its voice, arriving like a new message), then
    - _Name_, prefilled with the template's (`Polvo`), and _Another name_ cycling through friendly
      names (Mara, Theo, Iris…). A ready-made agent's name is refused, because a hand-off finds
      teammates by name.
-   - _Face_: six octopuses by avatar seed in a radio grid (three a row on a phone), and _More
-     faces_, which keeps the chosen one first and deals new ones beside it.
+   - _Look_: six characters drawn by the engine from avatar seeds, in a radio grid (three a row
+     under 560 px), each on the page with no tile; the chosen one gets the sky fill and an ink
+     edge, smiles, and is the only one that moves. First Polvo's own (the template's seed), then
+     five fixed seeds, one crayon and one accessory each, none a crayon the ready-made team wears:
+     coral with a sprout, moss with a beret, sand with a pencil, stone with glasses, lilac with a
+     cap. _More looks_ keeps the chosen one first and Polvo's own on offer, and deals new ones,
+     one crayon each. Each radio is named for a screen reader ("Look 3: moss with a beret"). What
+     is saved is the seed (`lead.avatarSeed`), so the look is the same drawing on every screen.
    - _How it talks_: five personalities as rows (label + a few words), each a set of the agent
      editor's traits, one per group, so Settings shows and edits them as usual. Warm & encouraging
      (warm, steady, keeps posted; the default), Calm & thorough (plain, thorough, asks first),
      Quick & direct (plain, quick, gets on with it), Playful (playful, steady, keeps posted),
      Polished & precise (formal, thorough, keeps posted).
 4. **Its team** ("Who's on Mara's team?" / "Mara hands them the work. Pick any."): the four starters
-   (Pixel, Juno, Scout, Quill) as a pick-any list with their octopus and job, **all picked by
-   default**: the main agent is only as useful as the team it can hand work to, an agent costs
+   (Pixel, Juno, Scout, Quill) as a pick-any list with their engine avatar and job, **all picked
+   by default**: the main agent is only as useful as the team it can hand work to, an agent costs
    nothing until it is asked something, and each one is a tap to drop here or in Settings later.
-   Picking none is allowed ("Mara works alone for now.").
+   The ones picked smile. Picking none is allowed ("Mara works alone for now.").
 5. **Space** ("Nice to meet you, Ana. / Name your first space." / "One project, with its own agents
    and chats."): three name ideas made from the owner's name (`Ana's company`, `Side project`,
    `Home`).
@@ -88,7 +114,7 @@ animations." So:
    "Mara's chat will be waiting".
 
 What finishing makes (`POST /setup` with `lead` and `team`): the team from the catalog, each with
-its chat; the main agent from `core/lead`, renamed, with the chosen face and the personality's
+its chat; the main agent from `core/lead`, renamed, with the chosen look and the personality's
 traits written into its instructions' style block; a line "Mara can ask X" to each team member; its
 chat opened last so it is on top. On a catalog without a main agent the main-agent step is skipped
 and the app opens on the first agent picked.
@@ -110,31 +136,47 @@ to sign in_; anything else → _Try again_ with every answer kept.
 - **A conversation in speech bubbles**, a plain agent octopus asking (the first version). Rejected
   after review: the bubble read like an input field, the copy ran long and small, and the host
   wasn't recognisably ours.
-- **Chosen: polvera hosting, one step per screen**, the question printed big beside it and the
-  owner answering. Keeps one column at every width and makes each step's one question the heading.
+- **polvera (the wizard octopus) hosting, with the main agent standing beside it** (the second
+  version). Its flow stays; the look and the cast went with direction A. With Polvo as host and
+  Polvo as the default main agent, a guest beside the host would be its twin.
+- **The host centred, as in the landing's hero.** Rejected for the form steps: fields and lists
+  are left-aligned, and a centred head over them makes two axes. The landing's onboarding mock is
+  left-aligned for the same reason.
+- **Chosen: Polvo hosting, one step per screen**, standing over the question printed big, the
+  owner answering under it. Keeps one column and one left edge at every width and makes each
+  step's one question the heading.
 
 ## States
 
 - Loading the setup status: skeleton rows (the guard has usually fetched it already).
 - Can't reach the server: banner with _Try again_.
-- Progress: a short track in the top bar that fills as you go, with _Step 2 of 6_; on the hello step
-  it is empty and says _About a minute_.
+- Progress: one dash per step in the top bar, inked as you go, with _Step 2 of 6_ in mono. The
+  hello has none: it says _About a minute_ under its button.
 - Back: always on the left; the browser's back and the phone's back gesture do the same (the step is
   in the address, `?step=space`). Going back never loses an answer.
 - Reload mid-way: answers come back from this tab's `sessionStorage` (`polvo.welcome.v2`: the main
-  agent's name, face, personality and team too) except the password and the setup code, which are
+  agent's name, look, personality and team too) except the password and the setup code, which are
   never stored. If the password is needed, the you step opens
   with "Picking up where you left off" and _Continue_ jumps back to the furthest step reached.
 - A deep link past an unanswered step opens that step instead.
-- Phone (under 480 px): polvera stays beside the question at 104 px; actions stack full width,
-  primary on top.
+- Phone (under 480 px): the host is 88 px over the question; lists run edge to edge; actions
+  stack full width, primary on top. At 360 px nothing scrolls sideways.
 - Wide desktop: the column stays 560 px, centred on the paper.
-- No 2D canvas (or the engine fails to load): polvera's still mark (hat and glasses) stands in.
+- Light and dark: tokens only. The chosen row and look are `--polvo-selected-bg` with an ink
+  check or edge; hover is an overlay over it.
+- Reduced motion: the character is one still pose per state; no entrance animation runs.
+
+## Sign in
+
+The same frame and host: Polvo over "Welcome back.", waving and mouthing it once; _thinking_ while
+the server answers, _failed_ when it says no. Two fields, _Sign in_ (sky, wide), how long the
+session lasts, and _Forgot your password?_ with the exact command to run. Sign-in can't know the
+main agent's name or look yet, so it is always Polvo here.
 
 ## Keyboard
 
 Fields get focus when a step opens; a step without fields focuses its question. Enter continues from
-any field. The faces and the personalities are real radio groups (arrows choose); the team is a
+any field. The looks and the personalities are real radio groups (arrows choose); the team is a
 list of real checkboxes (Space ticks). The order is question, fields, Back, the secondary action,
 the primary. Nothing needs a pointer.
 
@@ -152,8 +194,11 @@ Nothing. Everything that can wait (workspaces, keys & logins, budgets, more agen
 
 - `PasswordField`: `Input` with a show/hide button inside the field (the kit's `Input` has no trailing
   slot yet).
-- `ChoiceList`: a radio group drawn as roomy rows with a check (the kit has no radio). `CheckList`:
-  the same rows over checkboxes, with a rounded-square check. `FacePicker`: a radio grid of avatar
-  seeds. All three keep native inputs underneath, visually hidden.
-- `AuthFrame` + `Host`: the outside-the-frame page and polvera asking. polvera itself is the kit's
-  `Polvera` (shared with the landing page).
+- `ChoiceList`: a radio group printed as hairline-ruled rows with a check (the kit has no radio).
+  `CheckList`: the same rows over checkboxes, with a rounded-square check. `LookPicker`: a radio
+  grid of avatar seeds drawn by the engine. All three keep native inputs underneath, visually
+  hidden.
+- `AuthFrame` + `Host`: the outside-the-frame page and the host asking. The character is the kit's
+  `PolvoCharacter` (shared with the landing page); `Host` adds the cue (say, wave, hop, spell out
+  the greeting) and the question. The spoken-words headline is the same idea as the landing's
+  `SpokenLine`, and a candidate for the kit.
