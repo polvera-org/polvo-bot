@@ -14,6 +14,7 @@
 @import "./components/Avatar/Avatar.css";
 @import "./components/AgentAvatar/AgentAvatar.css";
 @import "./components/Polvera/Polvera.css";
+@import "./components/PolvoCharacter/PolvoCharacter.css";
 @import "./components/Popover/Popover.css";
 @import "./components/Dialog/Dialog.css";
 @import "./components/Toast/Toast.css";

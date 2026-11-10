@@ -1,0 +1,12 @@
+@layer polvo.components {
+  /* The character is printed on the page: no box, and a glyph or a raised arm may reach the edge. */
+  .polvo-character,
+  .polvo-icon,
+  .polvo-wordmark {
+    display: block;
+    flex: none;
+  }
+  .polvo-character {
+    overflow: visible;
+  }
+}

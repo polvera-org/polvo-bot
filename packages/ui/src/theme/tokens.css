@@ -148,6 +148,29 @@
     --polvo-avatar-8-mark: #b39277;
     --polvo-avatar-8-face: #f5ebd3;
 
+    /* Polvo character engine (PolvoCharacter, PolvoIcon): flat solid ink, the same in both
+       themes. sky is Polvo's own body colour and no agent wears it; the eight crayons are the
+       team's bodies, each carrying an ink face at 6:1 or better. lime = the "needs you" badge
+       (lime-rim keeps it visible on a light page), flame = the "failed" badge. fg / bg are what
+       accessories and state glyphs off the body are drawn in: the page's text and background,
+       so a cap or a check mark stays visible in dark. test/polvoEngine.test.ts checks the
+       face contrast from this file. */
+    --polvo-char-ink: #252422;
+    --polvo-char-sky: #48cae4;
+    --polvo-char-coral: #ff8a5c;
+    --polvo-char-sun: #ffc247;
+    --polvo-char-moss: #b5d44c;
+    --polvo-char-leaf: #6fcf7f;
+    --polvo-char-lilac: #a99cf5;
+    --polvo-char-rose: #ff8fb0;
+    --polvo-char-sand: #cdbb9f;
+    --polvo-char-stone: #b3bcb0;
+    --polvo-char-lime: #d9ed92;
+    --polvo-char-lime-rim: #a9c24a;
+    --polvo-char-flame: #eb5e28;
+    --polvo-char-fg: var(--polvo-text);
+    --polvo-char-bg: var(--polvo-bg);
+
     /* map (MapView): tile filter pulls OSM's colors toward the paper;
        pin, controls and attribution read the shared tokens so they follow the theme */
     --polvo-map-bg: var(--polvo-surface-2);
