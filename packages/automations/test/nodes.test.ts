@@ -1,0 +1,407 @@
+// The core node types: the kernel's node conformance suite for each, then what each one does.
+import { randomUUID } from "node:crypto";
+
+import type { NodeType, WaitRef } from "@polvo/kernel";
+import {
+  createFakeServices,
+  createMemoryLogger,
+  createNodeRunContext,
+  nodeConformance,
+  registerConformance,
+  testSpace,
+} from "@polvo/kernel/testing";
+import { describe, expect, it } from "vitest";
+
+import {
+  CORE_NODE_TYPES,
+  createCoreNodes,
+  createScheduleHub,
+  evaluateBranch,
+  extrasOf,
+} from "../src/index.js";
+import { lookupOf, lookupTool, publishTool } from "./support/env.js";
+import { createClock } from "./support/world.js";
+
+const clock = createClock("2031-03-03T07:59:00.000Z");
+const hub = createScheduleHub({ now: clock.now, log: createMemoryLogger() });
+const nodes = new Map(createCoreNodes({ hub }).map((n) => [n.type, n as NodeType]));
+const get = (type: string): NodeType => nodes.get(type)!;
+const by = { userId: "owner", via: "app" as const };
+
+describe("conformance", () => {
+  it("there are exactly the seven core node types", () => {
+    expect([...nodes.keys()].sort()).toEqual([...CORE_NODE_TYPES].sort());
+    expect([...nodes.keys()].sort()).toEqual([
+      "core.branch",
+      "core.call_tool",
+      "core.manual",
+      "core.prompt_agent",
+      "core.schedule",
+      "core.send_message",
+      "core.wait_approval",
+    ]);
+  });
+
+  const fakes = () => {
+    const f = createFakeServices();
+    f.tools.add(lookupTool);
+    f.tools.add(publishTool);
+    return f;
+  };
+  const approving = (f: ReturnType<typeof fakes>) => async (wait: WaitRef) => {
+    if (wait.kind === "approval") await f.approvals.decide(testSpace(), wait.ref, "approve", by);
+    if (wait.kind === "run") f.runs.finish(wait.ref, { summary: "done" });
+  };
+
+  registerConformance(
+    nodeConformance(get("core.schedule"), {
+      pluginId: "core",
+      config: { at: "daily 08:00" },
+      invalidConfig: { at: "whenever" },
+      stimulate: async () => {
+        clock.advance(24 * 3600_000);
+        await hub.tick();
+      },
+    }),
+    it,
+  );
+  registerConformance(
+    nodeConformance(get("core.manual"), {
+      pluginId: "core",
+      config: {},
+      invalidConfig: { at: "x" },
+    }),
+    it,
+  );
+  {
+    const f = fakes();
+    f.runs.respond(() => null);
+    registerConformance(
+      nodeConformance(get("core.prompt_agent"), {
+        pluginId: "core",
+        config: { agentId: randomUUID(), prompt: "Write the digest." },
+        invalidConfig: { agentId: "", prompt: "x" },
+        services: f.services,
+        settle: approving(f),
+      }),
+      it,
+    );
+  }
+  {
+    const f = fakes();
+    registerConformance(
+      nodeConformance(get("core.call_tool"), {
+        pluginId: "core",
+        config: { tool: "sample_lookup", input: { q: "octopus" } },
+        invalidConfig: { input: {} },
+        services: f.services,
+      }),
+      it,
+    );
+  }
+  {
+    const f = fakes();
+    registerConformance(
+      nodeConformance(get("core.call_tool"), {
+        pluginId: "core",
+        config: { tool: "sample_publish", input: { text: "hello" } },
+        services: f.services,
+        settle: approving(f),
+      }).map((c) => ({ ...c, name: `${c.name} (outward tool)` })),
+      it,
+    );
+  }
+  registerConformance(
+    nodeConformance(get("core.branch"), {
+      pluginId: "core",
+      config: { left: "3", op: "gt", right: "2" },
+      invalidConfig: { left: "3", op: "about" },
+    }),
+    it,
+  );
+  {
+    const f = fakes();
+    registerConformance(
+      nodeConformance(get("core.wait_approval"), {
+        pluginId: "core",
+        config: { summary: "Send it?" },
+        invalidConfig: { summary: "" },
+        services: f.services,
+        settle: approving(f),
+      }),
+      it,
+    );
+  }
+  registerConformance(
+    nodeConformance(get("core.send_message"), {
+      pluginId: "core",
+      config: { text: "Good morning" },
+      invalidConfig: { text: "" },
+    }),
+    it,
+  );
+});
+
+describe("core.branch", () => {
+  it.each([
+    ["a", "eq", "a", true],
+    [" a ", "eq", "a", true],
+    ["a", "ne", "a", false],
+    ["Hello World", "contains", "world", true],
+    ["10", "gt", "9", true],
+    ["10", "lt", "9", false],
+    ["2.5", "gt", "2", true],
+    ["", "empty", undefined, true],
+    ["[]", "empty", undefined, true],
+    ["null", "empty", undefined, true],
+    ["{}", "not_empty", undefined, false],
+    ["x", "not_empty", undefined, true],
+  ] as const)("%j %s %j is %s", (left, op, right, result) => {
+    expect(evaluateBranch(left, op, right)).toEqual({ result });
+  });
+
+  it("explains what it cannot compare", () => {
+    expect(evaluateBranch("many", "gt", "3")).toEqual({
+      error: '"many" is not a number, so it cannot be compared with gt.',
+    });
+    expect(evaluateBranch("3", "lt", "")).toMatchObject({
+      error: expect.stringMatching(/not a number/) as string,
+    });
+  });
+
+  it("answers on the port of its result", async () => {
+    const run = (config: unknown) => get("core.branch").run!(createNodeRunContext(config));
+    expect(await run({ left: "1", op: "eq", right: "1" })).toMatchObject({
+      status: "succeeded",
+      port: "true",
+      output: { result: true },
+    });
+    expect(await run({ left: "1", op: "eq", right: "2" })).toMatchObject({
+      status: "succeeded",
+      port: "false",
+      output: { result: false },
+    });
+    expect(await run({ left: "x", op: "gt", right: "2" })).toMatchObject({
+      status: "failed",
+      reason: "error",
+    });
+  });
+});
+
+describe("core.call_tool", () => {
+  const tool = get("core.call_tool");
+  const env = lookupOf({ tools: [lookupTool, publishTool] });
+
+  it("grants exactly the chosen tool and passes the node's idempotency key", async () => {
+    const f = createFakeServices();
+    f.tools.add(lookupTool);
+    const ctx = createNodeRunContext(
+      { tool: "sample_lookup", input: { q: "x" } },
+      { services: f.services },
+    );
+    expect(await tool.run!(ctx)).toMatchObject({
+      status: "succeeded",
+      output: { items: ["about x"], count: 1 },
+    });
+    expect(f.tools.calls[0]!.call).toMatchObject({
+      tool: "sample_lookup",
+      grants: { tools: ["sample_lookup"], credentials: "plugin_slots" },
+      idempotencyKey: ctx.idempotencyKey,
+      origin: { kind: "automation", automationRunId: ctx.automationRunId, nodeId: ctx.nodeId },
+    });
+  });
+
+  it("an outward tool waits for its own approval, runs once, and a denial fails with the reason", async () => {
+    const f = createFakeServices();
+    f.tools.add(publishTool);
+    const ctx = createNodeRunContext(
+      { tool: "sample_publish", input: { text: "hello" } },
+      { services: f.services },
+    );
+    const first = await tool.run!(ctx);
+    expect(first.status).toBe("waiting");
+    const wait = (first as { wait: WaitRef }).wait;
+    expect(await tool.resume!(ctx, wait)).toMatchObject({ status: "waiting", wait });
+    await f.approvals.decide(ctx.space, wait.ref, "approve", by);
+    expect(await tool.resume!(ctx, wait)).toMatchObject({
+      status: "succeeded",
+      output: { url: "https://example.invalid/5" },
+    });
+    // Looked at again after a crash: the same key answers with the first result.
+    expect(await tool.resume!(ctx, wait)).toMatchObject({ status: "succeeded" });
+    expect(f.approvals.all()).toHaveLength(1);
+
+    const other = createNodeRunContext(
+      { tool: "sample_publish", input: { text: "no" } },
+      { services: f.services },
+    );
+    const asked = (await tool.run!(other)) as { wait: WaitRef };
+    await f.approvals.decide(other.space, asked.wait.ref, "deny", by);
+    expect(await tool.resume!(other, asked.wait)).toMatchObject({
+      status: "failed",
+      reason: "denied",
+    });
+  });
+
+  it("a tool that is gone fails in words", async () => {
+    const f = createFakeServices();
+    const gone = await tool.run!(
+      createNodeRunContext({ tool: "sample_lookup", input: { q: "x" } }, { services: f.services }),
+    );
+    expect(gone).toMatchObject({ status: "failed" });
+    expect((gone as { error: string }).error).toMatch(/sample_lookup/);
+  });
+
+  it("knows its plugin, its retries, whether it costs and what it answers, from the chosen tool", () => {
+    const extras = extrasOf(tool);
+    expect(extras.requires?.({ tool: "sample_lookup" }, env)).toEqual(["sample"]);
+    expect(extras.policyFor?.({ tool: "sample_lookup" }, env)).toEqual({ retries: 2 });
+    expect(extras.policyFor?.({ tool: "sample_publish" }, env)).toEqual({ retries: 0 });
+    expect(extras.repeatable?.({ tool: "sample_lookup" }, env)).toBe(true);
+    expect(extras.repeatable?.({ tool: "sample_publish" }, env)).toBe(false);
+    expect(extras.paid?.({ tool: "sample_lookup" }, env)).toBe(false);
+    expect(extras.outputFor?.({ tool: "sample_lookup" }, env)).toBe(lookupTool.output);
+    expect(extras.check?.({ tool: "nope_tool" }, env)?.[0]?.message).toMatch(/nope_tool/);
+  });
+});
+
+describe("core.prompt_agent", () => {
+  const agent = get("core.prompt_agent");
+  const config = { agentId: randomUUID(), prompt: "Write." };
+
+  it("starts the run once per key and reports what it cost", async () => {
+    const f = createFakeServices();
+    f.runs.respond(() => null);
+    const ctx = createNodeRunContext(config, { services: f.services });
+    const first = (await agent.run!(ctx)) as {
+      status: string;
+      wait: WaitRef;
+      sessionId: string;
+      runId: string;
+    };
+    expect(first).toMatchObject({ status: "waiting", wait: { kind: "run" } });
+    expect(first.runId).toBe(first.wait.ref);
+    await agent.run!(ctx); // the same attempt again, as after a crash
+    expect(f.runs.started).toHaveLength(1);
+    expect(f.runs.started[0]!.input).toMatchObject({
+      title: "Test automation",
+      origin: { kind: "automation" },
+    });
+    expect(f.runs.started[0]!.input.threadId).toBeUndefined();
+
+    expect(await agent.resume!(ctx, first.wait)).toMatchObject({ status: "waiting" });
+    f.runs.finish(first.wait.ref, { summary: "The digest.", costMicrousd: 4200 });
+    expect(await agent.resume!(ctx, first.wait)).toMatchObject({
+      status: "succeeded",
+      costMicrousd: 4200,
+      output: {
+        text: "The digest.",
+        state: "succeeded",
+        runId: first.runId,
+        sessionId: first.sessionId,
+        costMicrousd: 4200,
+      },
+    });
+  });
+
+  it("with thread: agent, the run goes to the owner's thread with that agent", async () => {
+    const f = createFakeServices();
+    const ctx = createNodeRunContext({ ...config, thread: "agent" }, { services: f.services });
+    await agent.run!(ctx);
+    const thread = await f.sessions.agentThread(ctx.space, config.agentId);
+    expect(f.runs.started[0]!.input.threadId).toBe(thread.threadId);
+  });
+
+  it.each([
+    [
+      { state: "failed", endReason: "error", summary: "No repo access." },
+      "error",
+      /failed.*No repo access/s,
+    ],
+    [{ state: "capped", endReason: "cap" }, "budget", /limit|budget/i],
+    [{ state: "timed_out", endReason: "timeout" }, "timeout", /out of time/],
+    [{ state: "failed", endReason: "restart" }, "error", /app restarted.*Retry the run/],
+  ] as const)(
+    "an agent run that ends %j fails the step (%s) and still reports its cost",
+    async (outcome, reason, text) => {
+      const f = createFakeServices();
+      f.runs.respond(() => ({ ...outcome, costMicrousd: 900 }));
+      const ctx = createNodeRunContext(config, { services: f.services });
+      const started = (await agent.run!(ctx)) as { wait: WaitRef };
+      const result = (await agent.resume!(ctx, started.wait)) as {
+        status: string;
+        error: string;
+        reason: string;
+        costMicrousd?: number;
+      };
+      expect(result).toMatchObject({ status: "failed", reason, costMicrousd: 900 });
+      expect(result.error).toMatch(text);
+    },
+  );
+
+  it("over budget it starts nothing", async () => {
+    const f = createFakeServices();
+    f.budget.refuse("agent_week");
+    const result = await agent.run!(createNodeRunContext(config, { services: f.services }));
+    expect(result).toMatchObject({ status: "failed", reason: "budget" });
+    expect(f.runs.started).toHaveLength(0);
+  });
+
+  it("checks that the agent and the workspace exist", () => {
+    const env = lookupOf({ agents: [config.agentId], workspaces: [] });
+    const check = (c: Record<string, unknown>, e: typeof env) => extrasOf(agent).check!(c, e);
+    expect(check(config, env)).toEqual([]);
+    expect(check({ ...config, agentId: randomUUID() }, env)[0]).toMatchObject({ field: "agentId" });
+    expect(check({ ...config, workspaceId: randomUUID() }, env)[0]).toMatchObject({
+      field: "workspaceId",
+    });
+    expect(check({ ...config, agentId: "{{trigger.agent}}" }, env)).toEqual([]);
+  });
+});
+
+describe("core.wait_approval and core.send_message", () => {
+  it("the approval is bound to the run, the step and the attempt, and expires on time", async () => {
+    const f = createFakeServices();
+    const ctx = createNodeRunContext(
+      { summary: "Send it?", timeoutHours: 2 },
+      { services: f.services },
+    );
+    const asked = (await get("core.wait_approval").run!(ctx)) as { wait: WaitRef };
+    const approval = f.approvals.all()[0]!;
+    expect(approval).toMatchObject({
+      summary: "Send it?",
+      binding: { automationRunId: ctx.automationRunId, nodeId: ctx.nodeId, attempt: 1 },
+      origin: { kind: "automation" },
+    });
+    const ttl = new Date(approval.expiresAt).getTime() - new Date(approval.createdAt).getTime();
+    expect(Math.abs(ttl - 2 * 3600_000)).toBeLessThan(5000);
+    f.approvals.settle(asked.wait.ref, "cancelled");
+    expect(await get("core.wait_approval").resume!(ctx, asked.wait)).toMatchObject({
+      status: "failed",
+    });
+  });
+
+  it("a message goes to the routine's thread by default, once per run and step", async () => {
+    const f = createFakeServices();
+    const send = get("core.send_message");
+    const ctx = createNodeRunContext({ text: "hello" }, { services: f.services });
+    const first = await send.run!(ctx);
+    const second = await send.run!({
+      ...ctx,
+      attempt: 2,
+      idempotencyKey: `${ctx.automationRunId}:${ctx.nodeId}:2`,
+    });
+    expect(second).toEqual(first);
+    expect(f.sessions.messages).toHaveLength(1);
+    const thread = await f.sessions.routineThread(ctx.space, ctx.automation.id);
+    expect(f.sessions.messages[0]).toMatchObject({
+      sessionId: thread.sessionId,
+      msg: { text: "hello", author: { kind: "automation", automationId: ctx.automation.id } },
+    });
+    const elsewhere = randomUUID();
+    await send.run!(
+      createNodeRunContext({ text: "there", sessionId: elsewhere }, { services: f.services }),
+    );
+    expect(f.sessions.messages[1]!.sessionId).toBe(elsewhere);
+  });
+});
