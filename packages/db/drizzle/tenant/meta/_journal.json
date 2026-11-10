@@ -15,6 +15,13 @@
       "when": 1794295410249,
       "tag": "0001_audit_append_only",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1794305288632,
+      "tag": "0002_engine_gaps",
+      "breakpoints": true
     }
   ]
 }

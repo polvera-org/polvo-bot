@@ -15,7 +15,14 @@ export type SpendRow = typeof spend.$inferSelect;
 
 export async function recordSpend(
   db: TenantDb,
-  entry: { kind: SpendKind; microusd: number; estimated?: boolean; ref?: string | null },
+  entry: {
+    kind: SpendKind;
+    microusd: number;
+    estimated?: boolean;
+    ref?: string | null;
+    /** The agent it was spent for (a router pick, a summary), when there is one. */
+    agentId?: string | null;
+  },
 ): Promise<SpendRow> {
   return one(
     await db
@@ -69,13 +76,26 @@ export async function spaceSpendSince(db: TenantDb, since: Date): Promise<number
   return Number(r?.total ?? 0) + Number(s?.total ?? 0);
 }
 
-/** One agent's run spend since `since`. */
-export async function agentSpendSince(db: TenantDb, agentId: string, since: Date): Promise<number> {
+/**
+ * One agent's run spend since `since`. With `includeSpend`, also the `spend` rows recorded for
+ * that agent (its router picks and summaries); without it, runs only, as before.
+ */
+export async function agentSpendSince(
+  db: TenantDb,
+  agentId: string,
+  since: Date,
+  opts: { includeSpend?: boolean } = {},
+): Promise<number> {
   const [r] = await db
     .select({
       total: sql<string>`coalesce(sum(${runs.costMicrousd} + ${runs.toolCostMicrousd}), 0)`,
     })
     .from(runs)
     .where(and(eq(runs.agentId, agentId), gte(runs.createdAt, since)));
-  return Number(r?.total ?? 0);
+  if (!opts.includeSpend) return Number(r?.total ?? 0);
+  const [s] = await db
+    .select({ total: sql<string>`coalesce(sum(${spend.microusd}), 0)` })
+    .from(spend)
+    .where(and(eq(spend.agentId, agentId), gte(spend.createdAt, since)));
+  return Number(r?.total ?? 0) + Number(s?.total ?? 0);
 }
