@@ -735,6 +735,10 @@
   margin: 0;
   overflow-wrap: anywhere;
 }
+/* Text shown as written (an approval's summary): no markdown, line breaks kept. */
+.chat-card__body .chat-card__literal {
+  white-space: pre-wrap;
+}
 .chat-card__note {
   margin: 0;
   color: var(--polvo-text-muted);

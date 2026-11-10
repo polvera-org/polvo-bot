@@ -216,6 +216,7 @@ describe("claude plugin", () => {
       expect(fs.allowRead).toContain(dirs.memoryDir);
       expect(fs.allowWrite).toEqual([dirs.workdir, dirs.memoryDir, sandboxCacheRoot(dirs)]);
       expect(fs.denyWrite).toContain(join(dirs.memoryDir, ".claude"));
+      expect(fs.denyWrite).toContain(join(dirs.memoryDir, ".git"));
       // Never the memory root (its .git) or another agent's folder.
       for (const list of [fs.allowRead!, fs.allowWrite!])
         expect(list.filter((x) => x === memoryRoot || x.startsWith(memoryRoot + sep))).toEqual([

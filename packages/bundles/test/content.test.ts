@@ -51,7 +51,11 @@ describe("agents", () => {
       expect(a.instructions, a.key).toMatch(/When unsure:/);
       expect(a.instructions, a.key).toMatch(/\bask the owner\b/i);
       expect(words(a.instructions), a.key).toBeLessThan(330);
-      expect(a.instructions, a.key).toMatch(/^You are [A-Z]/);
+      // The main agent is renamed in setup: its instructions never name it (the run header does).
+      if (a.key === "core/lead") {
+        expect(a.instructions).toMatch(/^You are the owner's main agent\./);
+        expect(a.instructions).not.toContain(a.name);
+      } else expect(a.instructions, a.key).toMatch(/^You are [A-Z]/);
     }
   });
 

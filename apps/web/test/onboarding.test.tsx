@@ -169,12 +169,14 @@ describe("first run", () => {
     // The main agent as made, its team, a line to each, and its chat at the top of the list.
     const agents = (
       await inSpace<{
-        items: { id: string; name: string; avatarSeed: string | null; traits?: string[] }[];
+        items: { id: string; name: string; avatarSeed: string | null; traits?: string[]; instructions: string }[];
       }>(server, "/agents")
     ).items;
     expect(agents.map((a) => a.name).sort()).toEqual(["Mara", "Pixel", "Scout"]);
     const mara = agents.find((a) => a.name === "Mara")!;
     expect(mara.avatarSeed).toBe("lead-moss");
+    expect(mara.instructions).toMatch(/^You are the owner's main agent\./);
+    expect(mara.instructions).not.toContain("Otto");
     expect(mara.traits).toEqual(["plain", "thorough", "asks-first"]);
     const edges = (
       await inSpace<{ items: { fromAgentId: string; toAgentId: string }[] }>(server, "/team/edges")

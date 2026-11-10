@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import { AGENT, SPACE, threadOf } from "../src/mock/fixtures/ids";
 import { APPROVALS } from "../src/mock/player";
+import { T } from "../src/mock/types";
 import { box, composer, idle, lastTurn, say, sendButton, user } from "./chat-helpers";
 import { renderApp } from "./helpers";
 
@@ -183,6 +184,20 @@ describe("cards in the conversation", () => {
     const decided = within(lastTurn()).getByTestId("approval-card");
     expect(decided).toHaveTextContent("You said no");
     expect(within(decided).queryByRole("button")).toBeNull();
+  });
+
+  it("approval: shows the summary exactly as written, never as markdown", async () => {
+    const u = user();
+    const { server } = shop();
+    // The summary carries the agent's name: make it look like markdown.
+    const name = "**Shop** [bot](https://evil.example)";
+    server.db.table<{ id: string; name: string }>(T.agents).update(AGENT.caciShop, { name });
+    await say(u, "Install the dependencies");
+    const card = await screen.findByTestId("approval-card");
+    const summary = card.querySelector(".chat-card__literal")!;
+    expect(summary.textContent).toBe(`${name} wants to run a command that reaches outside its folder.`);
+    expect(summary.querySelector("strong, a")).toBeNull();
+    expect(within(card).queryByRole("link")).toBeNull();
   });
 
   it("approval: one that nobody answers expires, and says so", async () => {

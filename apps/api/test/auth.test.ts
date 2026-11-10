@@ -2,8 +2,9 @@
 // `x-space-id` rule, CSRF), and space isolation.
 import { randomUUID } from "node:crypto";
 
+import { addDelegationEdge, withSpaceTx } from "@polvo/db";
 import { setupResult, setupStatusSchema, spaceSchema } from "@polvo/shared";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { ConfigError, loadConfig } from "../src/config.js";
 import { SKIP_MESSAGE, cookieOf, dbReachable, startWorld } from "./support/world.js";
@@ -250,6 +251,8 @@ describe.skipIf(!reachable)("setup with a main agent and its team", () => {
     expect(lead.traits).toEqual(["warm", "steady", "keeps-posted"]);
     expect(lead.instructions).toContain("Keep a warm, encouraging tone.");
     expect(lead.instructions).toMatch(/`delegate`/);
+    // Renamed: the template's own name is nowhere in what the agent is told.
+    expect(lead.instructions).not.toContain("Otto");
 
     const edges = (await w.call("GET", "/api/team/edges", { cookie, space })).json<{
       items: { fromAgentId: string; toAgentId: string }[];
@@ -266,6 +269,70 @@ describe.skipIf(!reachable)("setup with a main agent and its team", () => {
     }>().items;
     expect(threads.map((t) => t.agentId).sort()).toEqual(agents.map((a) => a.id).sort());
     expect(threads[0]!.agentId).toBe(lead.id);
+  });
+});
+
+describe.skipIf(!reachable)("setup when a step fails", () => {
+  let w: World;
+  beforeAll(async () => {
+    w = await startWorld();
+  });
+  afterAll(async () => {
+    vi.restoreAllMocks();
+    await w?.close();
+  });
+
+  it("keeps going past a failed install, and leaves out a lead line that would make a loop", async () => {
+    const market = w.app.polvoMarket;
+    const real = market.install.bind(market);
+    vi.spyOn(market, "install").mockImplementation(async (space, key, o) => {
+      if (key === "core/pixel") throw new Error("disk full");
+      if (key === "core/scout") {
+        // Before the main agent is shaped: it exists already, and Scout can ask it for help.
+        const scout = await real(space, key, o);
+        const lead = await real(space, "core/lead", { allowExisting: true });
+        await withSpaceTx({ spaceId: space.id, schemaName: space.schemaName }, (db) => addDelegationEdge(db, scout.id, lead.id));
+        return scout;
+      }
+      return real(space, key, o);
+    });
+
+    const res = await w.call("POST", "/api/setup", {
+      body: {
+        name: "Nic",
+        email: "nic@test.invalid",
+        password: "correct horse battery",
+        spaceName: "Home",
+        lead: { name: "Max", avatarSeed: "max-1", traits: [] },
+        team: ["core/pixel", "core/scout", "core/quill"],
+      },
+    });
+    expect(res.statusCode).toBe(201);
+    const result = setupResult.parse(res.json());
+    const cookie = cookieOf(res);
+    const space = result.spaceId;
+
+    const agents = (await w.call("GET", "/api/agents", { cookie, space })).json<{
+      items: { id: string; name: string; instructions: string }[];
+    }>().items;
+    // Pixel failed; the rest was made, and the app opens the main agent.
+    expect(agents.map((a) => a.name).sort()).toEqual(["Max", "Quill", "Scout"]);
+    const max = agents.find((a) => a.name === "Max")!;
+    expect(result.agentId).toBe(max.id);
+    expect(max.instructions).not.toContain("Otto");
+
+    // Max > Scout would close the loop Scout > Max: left out, as the team page would.
+    const edges = (await w.call("GET", "/api/team/edges", { cookie, space })).json<{
+      items: { fromAgentId: string; toAgentId: string }[];
+    }>().items;
+    const byName = new Map(agents.map((a) => [a.id, a.name]));
+    expect(edges.map((e) => `${byName.get(e.fromAgentId)}>${byName.get(e.toAgentId)}`).sort()).toEqual([
+      "Max>Quill",
+      "Scout>Max",
+    ]);
+
+    // Setup is closed: the owner signs in to what was made.
+    expect(setupStatusSchema.parse((await w.call("GET", "/api/setup")).json()).needed).toBe(false);
   });
 });
 

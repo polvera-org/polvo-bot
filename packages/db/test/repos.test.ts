@@ -63,6 +63,7 @@ import {
   runWithTenant,
   savePluginState,
   setAgentCredentials,
+  listGrantedCredentialIds,
   setAgentSkills,
   setAutomationEnabled,
   setPageLive,
@@ -178,6 +179,10 @@ describe.skipIf(!reachable)("repositories", () => {
       ).toBeNull();
       const g = await withSpaceDb(S, (db) => getAgentWithGrants(db, agent.id));
       expect(g).toMatchObject({ skillIds: [s2.id, s1.id], credentialIds: [cred.id] });
+      // Granted to two agents, listed once.
+      await withSpaceTx(S, (db) => setAgentCredentials(db, child.id, [cred.id]));
+      expect(await withSpaceDb(S, (db) => listGrantedCredentialIds(db))).toEqual([cred.id]);
+      await withSpaceTx(S, (db) => setAgentCredentials(db, child.id, []));
 
       await withSpaceDb(S, (db) => addDelegationEdge(db, agent.id, child.id));
       await withSpaceDb(S, (db) => addDelegationEdge(db, agent.id, child.id));

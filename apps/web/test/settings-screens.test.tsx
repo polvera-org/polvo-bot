@@ -70,6 +70,12 @@ describe("settings: plain helpers", () => {
     };
     expect(purposeOf(key)).toMatch(/pick the best program/);
     expect(whoMayUse(key, [])).toMatch(/polvo itself/);
+    // A web key is every agent's while no agent holds it; granted, it is theirs alone.
+    const search = { ...key, id: "s", name: "Tavily", allowedHosts: ["api.tavily.com"] };
+    expect(whoMayUse(search, [])).toBe("Who may use it: every agent's web search");
+    const juno = { id: "a", name: "Juno", credentialIds: ["s"] } as unknown as Parameters<typeof whoMayUse>[1][number];
+    expect(whoMayUse(search, [juno])).toBe("Who may use it: Juno");
+    expect(whoMayUse(key, [])).toMatch(/every agent's web questions/);
     expect(lastUsed(null)).toBe("Never used");
     expect(lastUsed(new Date(Date.now() - 3 * 3_600_000).toISOString())).toMatch(/3 hours ago/);
   });
