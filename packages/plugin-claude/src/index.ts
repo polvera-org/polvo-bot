@@ -6,6 +6,7 @@ export {
   parseLoggedIn,
   promptWithAttachments,
   resolveBin,
+  runPath,
   CLAUDE_ADAPTER_ENV,
   CLAUDE_CAPABILITIES,
   CLAUDE_HARNESS_ID,
@@ -17,6 +18,8 @@ export {
 export {
   buildClaudeArgs,
   DEFAULT_BASH_ALLOW,
+  outsideDenies,
+  SENSITIVE_HOME,
   PERMISSION_TOOL,
   type ClaudeArgsInput,
 } from "./args.js";
@@ -35,3 +38,4 @@ export {
   toolSummary,
   type ClaudeStreamState,
 } from "./stream.js";
+export { claudeSettings, DEFAULT_SANDBOX_DOMAINS, type DevSandbox } from "./settings.js";

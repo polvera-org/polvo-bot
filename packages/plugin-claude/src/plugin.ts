@@ -2,35 +2,65 @@
 //
 // What the host passes in `HostContext.env` (the composition root fills it; the plugin reads no
 // process.env):
-//   POLVO_ISOLATION  "none" in development: runs use the current user's own Claude Code login
-//   HOME, USER       that user's home and name; read only when POLVO_ISOLATION is "none"
-//   PATH             where to find `claude` when the setting is a bare name; never given to runs
-//   POLVO_CLAUDE_BIN default binary path, overridden by the plugin setting
+//   POLVO_ISOLATION        "none" in development: runs are the current user, with their own
+//                          Claude Code login, their real HOME, the CLI's sandbox around every
+//                          shell command, and prompts sent to polvo's permission tool
+//   HOME, USER             that user's home and name; read only when POLVO_ISOLATION is "none"
+//   POLVO_PERMISSION_TOOL  "unavailable" when the host cannot serve `permission`: prompts are then
+//                          refused, also in development
+//   POLVO_BUILD_PATH       directories of node, npm/pnpm and git (PATH syntax), put first on each
+//                          run's PATH and readable inside the sandbox
+//   POLVO_SANDBOX_DOMAINS  comma-separated hosts shell commands may reach when a run has network
+//   PATH                   where to find `claude` when the setting is a bare name; never given to runs
+//   POLVO_CLAUDE_BIN       default binary path, overridden by the plugin setting
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 
 import { definePlugin, type Plugin, type SpaceContext } from "@polvo/kernel";
 import { buildHarnessEnv } from "@polvo/kernel/harness";
 
 import { authEnv, NOT_SIGNED_IN, type ClaudeAuth } from "./auth.js";
 import { createClaudeHarness, deepCheck, resolveBin } from "./harness.js";
+import type { DevSandbox } from "./settings.js";
 
 export const CLAUDE_PLUGIN_ID = "claude";
 const TOKEN_SLOT = "token";
 
 interface HostSettings {
   devLogin: { home: string; user: string } | null;
+  /** Development (isolation `none`), with HOME known: shell commands run in the CLI's sandbox. */
+  sandbox: DevSandbox | null;
+  /** Prompts go to `mcp__polvo__permission` unless the setting says so: on in development. */
+  permissionToolDefault: boolean;
+  buildPath: string[];
   searchPath: string | undefined;
   defaultBin: string;
 }
 
-function hostSettings(env: Readonly<Record<string, string | undefined>>): HostSettings {
-  const devLogin =
-    env.POLVO_ISOLATION === "none" && env.HOME && env.USER
-      ? { home: env.HOME, user: env.USER }
+const splitList = (v: string | undefined, sep: string | RegExp): string[] =>
+  (v ?? "")
+    .split(sep)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+export function hostSettings(env: Readonly<Record<string, string | undefined>>): HostSettings {
+  const dev = env.POLVO_ISOLATION === "none";
+  const devLogin = dev && env.HOME && env.USER ? { home: env.HOME, user: env.USER } : null;
+  const buildPath = [...new Set(splitList(env.POLVO_BUILD_PATH, delimiter))];
+  const domains = splitList(env.POLVO_SANDBOX_DOMAINS, ",");
+  const sandbox =
+    dev && env.HOME
+      ? { home: env.HOME, buildPath, ...(domains.length ? { allowedDomains: domains } : {}) }
       : null;
-  return { devLogin, searchPath: env.PATH, defaultBin: env.POLVO_CLAUDE_BIN || "claude" };
+  return {
+    devLogin,
+    sandbox,
+    permissionToolDefault: dev && env.POLVO_PERMISSION_TOOL !== "unavailable",
+    buildPath,
+    searchPath: env.PATH,
+    defaultBin: env.POLVO_CLAUDE_BIN || "claude",
+  };
 }
 
 const splitRules = (v: unknown): string[] =>
@@ -66,8 +96,11 @@ export function createClaudePlugin(): Plugin {
           : host.defaultBin,
       searchPath: host.searchPath,
       auth: authResolver(ctx, host),
-      permissionTool: ctx.config.permissionTool === true,
+      // The setting can turn it on; the host's default turns it on in development.
+      permissionTool: ctx.config.permissionTool === true || host.permissionToolDefault,
       extraAllowedTools: splitRules(ctx.config.extraAllowedTools),
+      buildPath: host.buildPath,
+      sandbox: host.sandbox,
     });
 
   /** A probe env like a run's: built from nothing, HOME a throwaway directory unless logging in. */
@@ -116,7 +149,7 @@ export function createClaudePlugin(): Plugin {
             key: "permissionTool",
             kind: "toggle",
             label: "Ask polvo about other commands",
-            help: "Instead of refusing a command that is not allowed, Claude Code asks polvo's `permission` tool.",
+            help: "Instead of refusing a command that is not allowed, Claude Code asks polvo's `permission` tool. Always on in development.",
             default: false,
           },
         ],

@@ -18,6 +18,7 @@ import { execCapture, failedHandle, runHarnessProcess } from "@polvo/kernel/harn
 import { buildClaudeArgs } from "./args.js";
 import { authEnv, hasTokenEnv, NOT_SIGNED_IN, type ClaudeAuth } from "./auth.js";
 import { removeRunFiles, writeRunFiles } from "./files.js";
+import { claudeSettings, type DevSandbox } from "./settings.js";
 import { CLAUDE_MODELS } from "./models.js";
 import { closeOpenTools, createStreamState, mapClaudeMessage } from "./stream.js";
 
@@ -45,9 +46,11 @@ export const CLAUDE_MODEL_HOSTS = ["api.anthropic.com"];
 /** Adapter variables. `req.env` wins over these; auth wins over both. */
 export const CLAUDE_ADAPTER_ENV: Readonly<Record<string, string>> = {
   MCP_TOOL_TIMEOUT: String(CLAUDE_TOOL_CALL_HOLD_MS + 60_000),
-  // Telemetry and error reporting went to a third-party host through the proxy; these keep the
-  // child to its model host. Documented variables, not observed separately.
+  // With nonessential traffic on, the CLI also reached a telemetry host through the proxy; with
+  // this set only api.anthropic.com was seen (2.1.322, through a logging CONNECT proxy).
   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+  // Belt and braces with `autoMemoryEnabled: false` in the settings file.
+  CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
   DISABLE_AUTOUPDATER: "1",
 };
 
@@ -62,6 +65,10 @@ export interface ClaudeHarnessOptions {
   permissionTool?: boolean;
   /** Extra permission rules for edit runs, e.g. `Bash(make:*)`. */
   extraAllowedTools?: string[];
+  /** Directories of node, npm/pnpm and git, from the host: put first on the run's PATH. */
+  buildPath?: string[];
+  /** Development on the owner's machine: confine shell commands with the CLI's sandbox. */
+  sandbox?: DevSandbox | null;
   uuid?: () => string;
 }
 
@@ -84,6 +91,13 @@ export function resolveBin(bin: string, paths: (string | undefined)[]): string {
   return bin;
 }
 
+/** `buildPath` first, then the run's own PATH; duplicates and empty entries dropped. */
+export function runPath(buildPath: string[], runPathValue: string | undefined): string | undefined {
+  if (buildPath.length === 0) return runPathValue;
+  const dirs = [...buildPath, ...(runPathValue ? runPathValue.split(delimiter) : [])];
+  return [...new Set(dirs.filter(Boolean))].join(delimiter);
+}
+
 /** The prompt, plus the attachments as paths the Read tool opens (images included). */
 export function promptWithAttachments(req: RunRequest): string {
   if (req.attachments.length === 0) return req.prompt;
@@ -95,6 +109,11 @@ export function createClaudeHarness(o: ClaudeHarnessOptions = {}): Harness {
   const binName = o.bin ?? "claude";
   const uuid = o.uuid ?? randomUUID;
 
+  const withPath = (env: Record<string, string>): Record<string, string> => {
+    const path = runPath(o.buildPath ?? [], env.PATH);
+    return path === undefined ? env : { ...env, PATH: path };
+  };
+
   async function authFor(env: Record<string, string>): Promise<ClaudeAuth> {
     if (hasTokenEnv(env) || !o.auth) return { kind: "none" };
     return o.auth();
@@ -105,11 +124,16 @@ export function createClaudeHarness(o: ClaudeHarnessOptions = {}): Harness {
     const mode = req.conversationId ? "resume" : "start";
     const auth = await authFor(req.env);
     const bin = resolveBin(binName, [req.env.PATH, o.searchPath]);
-    const files = await writeRunFiles(req, { withSkills: !summary, withMcp: !summary });
+    const files = await writeRunFiles(req, {
+      withSkills: !summary,
+      withMcp: !summary,
+      settings: claudeSettings(req, o.sandbox ?? null),
+    });
     const args = buildClaudeArgs({
       req,
       mode,
       conversationId,
+      settingsFile: files.settingsFile,
       mcpConfigFile: files.mcpConfigFile,
       instructionsFile: files.instructionsFile,
       pluginDir: files.pluginDir,
@@ -119,7 +143,7 @@ export function createClaudeHarness(o: ClaudeHarnessOptions = {}): Harness {
     return {
       argv: [bin, ...args],
       stdin: promptWithAttachments(req),
-      env: { ...CLAUDE_ADAPTER_ENV, ...req.env, ...authEnv(auth) },
+      env: withPath({ ...CLAUDE_ADAPTER_ENV, ...req.env, ...authEnv(auth) }),
       cleanup: () => removeRunFiles(files),
     };
   }

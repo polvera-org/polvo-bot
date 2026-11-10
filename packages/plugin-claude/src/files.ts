@@ -1,4 +1,4 @@
-// Per-run files the CLI reads: the MCP config (holds the bearer token), the agent's instructions
+// Per-run files the CLI reads: the settings, the MCP config (holds the bearer token), the agent's instructions
 // and the skills plugin. All of them live in `req.runDir`, never in the checkout (SKL-6).
 import { chmod, chown, mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
@@ -12,6 +12,7 @@ const DIR_MODE = 0o750;
 export const SKILLS_PLUGIN_NAME = "polvo";
 
 export interface RunFiles {
+  settingsFile: string;
   mcpConfigFile: string | null;
   instructionsFile: string | null;
   pluginDir: string | null;
@@ -102,15 +103,18 @@ async function writeSkillsPlugin(dir: string, skills: RunSkill[], req: RunReques
 /** Writes what the run needs into `req.runDir`. Throws on a bad skill file path. */
 export async function writeRunFiles(
   req: RunRequest,
-  o: { withSkills: boolean; withMcp: boolean },
+  o: { withSkills: boolean; withMcp: boolean; settings: object },
 ): Promise<RunFiles> {
   const files: RunFiles = {
+    settingsFile: join(req.runDir, "claude-settings.json"),
     mcpConfigFile: null,
     instructionsFile: null,
     pluginDir: null,
     written: [],
   };
   try {
+    files.written.push(files.settingsFile);
+    await writePrivate(files.settingsFile, JSON.stringify(o.settings), req);
     if (o.withMcp && req.mcp) {
       files.mcpConfigFile = join(req.runDir, "claude-mcp.json");
       files.written.push(files.mcpConfigFile);

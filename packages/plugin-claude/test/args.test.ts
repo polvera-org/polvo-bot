@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import { removeRunDirs, tempRunRequest } from "@polvo/kernel/testing";
 
-import { buildClaudeArgs, DEFAULT_BASH_ALLOW, outsideReadDenies } from "../src/args.js";
+import { resolve } from "node:path";
+
+import { buildClaudeArgs, DEFAULT_BASH_ALLOW, outsideDenies } from "../src/args.js";
 
 const req = (over: Parameters<typeof tempRunRequest>[0] = {}) => {
   const r = tempRunRequest(over);
@@ -26,6 +28,7 @@ const value = (args: string[], flag: string) => args[args.indexOf(flag) + 1];
 const base = {
   mode: "start" as const,
   conversationId: "0c0e5f7e-0000-4000-8000-000000000001",
+  settingsFile: "/run/claude-settings.json",
   mcpConfigFile: "/run/claude-mcp.json",
   instructionsFile: "/run/claude-instructions.md",
   pluginDir: null,
@@ -54,14 +57,14 @@ describe("claude argv", () => {
     expect(value(args, "--permission-mode")).toBe("acceptEdits");
     expect(value(args, "--permission-prompts")).toBe("none");
     expect(value(args, "--setting-sources")).toBe("");
+    expect(value(args, "--settings")).toBe(base.settingsFile);
     expect(args).toContain("--strict-mcp-config");
     expect(values(args, "--tools")).toEqual(["Read", "Write", "Edit", "Glob", "Grep", "Bash"]);
+    const wd = resolve(r.workdir);
+    // reads and edits are scoped to the checkout, never allowed bare
     expect(values(args, "--allowedTools")).toEqual([
-      "Read",
-      "Write",
-      "Edit",
-      "Glob",
-      "Grep",
+      `Read(/${wd}/**)`,
+      `Edit(/${wd}/**)`,
       ...DEFAULT_BASH_ALLOW,
       "mcp__polvo__page_publish",
       "mcp__polvo__wait",
@@ -74,6 +77,10 @@ describe("claude argv", () => {
         "Bash(git push:*)",
         "Bash(curl:*)",
         "Read(**/.env*)",
+        "Read(~/.ssh/**)",
+        "Edit(~/.aws/**)",
+        "Write(~/.claude/**)",
+        "Read(~/Library/Keychains/**)",
       ]),
     );
     expect(deny.some((d) => d.includes(r.runDir))).toBe(true);
@@ -104,10 +111,11 @@ describe("claude argv", () => {
   });
 
   it("read: dontAsk with read-only tools and no shell", () => {
-    const args = buildClaudeArgs({ ...base, req: req({ permission: "read" }) });
+    const r = req({ permission: "read" });
+    const args = buildClaudeArgs({ ...base, req: r });
     expect(value(args, "--permission-mode")).toBe("dontAsk");
     expect(values(args, "--tools")).toEqual(["Read", "Glob", "Grep"]);
-    expect(values(args, "--allowedTools")).toEqual(["Read", "Glob", "Grep"]);
+    expect(values(args, "--allowedTools")).toEqual([`Read(/${resolve(r.workdir)}/**)`]);
   });
 
   it("summary purpose is read-only, without app tools or the permission tool", () => {
@@ -117,7 +125,7 @@ describe("claude argv", () => {
     });
     const args = buildClaudeArgs({ ...base, req: r, mcpConfigFile: null, permissionTool: true });
     expect(value(args, "--permission-mode")).toBe("dontAsk");
-    expect(values(args, "--allowedTools")).toEqual(["Read", "Glob", "Grep"]);
+    expect(values(args, "--allowedTools")).toEqual([`Read(/${resolve(r.workdir)}/**)`]);
     expect(args).not.toContain("--permission-prompt-tool");
   });
 
@@ -155,8 +163,19 @@ describe("claude argv", () => {
   });
 
   it("outside roots are denied unless they hold the workdir", () => {
-    const denies = outsideReadDenies("/Users/someone/work/repo");
-    expect(denies).toContain("Read(//etc/**)");
+    const denies = outsideDenies("/Users/someone/work/repo");
+    expect(denies).toEqual(
+      expect.arrayContaining(["Read(//etc/**)", "Edit(//etc/**)", "Write(//tmp/**)"]),
+    );
     expect(denies).not.toContain("Read(//Users/**)");
+  });
+
+  it("macOS /private links: a /private/tmp checkout denies neither /tmp nor /private", () => {
+    const denies = outsideDenies("/private/tmp/run/work");
+    expect(denies).not.toContain("Read(//tmp/**)");
+    expect(denies).not.toContain("Read(//private/**)");
+    expect(denies).toContain("Read(//Users/**)");
+    const viaLink = outsideDenies("/tmp/run/work");
+    expect(viaLink).not.toContain("Read(//private/**)");
   });
 });

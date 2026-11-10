@@ -17,6 +17,7 @@ async function prepared(o: {
   env?: Record<string, string>;
   secrets?: Record<string, string>;
   config?: Record<string, unknown>;
+  req?: Parameters<typeof tempRunRequest>[0];
 }) {
   const host = await createTestHost({
     plugins: [createClaudePlugin()],
@@ -25,13 +26,30 @@ async function prepared(o: {
     config: { claude: { binaryPath: FAKE_CLI_PATH, ...o.config } },
   });
   const harness = host.registry.harness("claude")!;
-  const req = tempRunRequest();
+  const req = tempRunRequest(o.req);
   const p = await harness.prepare(req);
+  const at = p.argv.indexOf("--settings");
+  const settings = JSON.parse(readFileSync(p.argv[at + 1]!, "utf8")) as {
+    autoMemoryEnabled?: boolean;
+    permissions?: { disableBypassPermissionsMode?: string };
+    sandbox?: {
+      enabled: boolean;
+      failIfUnavailable: boolean;
+      allowUnsandboxedCommands: boolean;
+      filesystem: Record<string, string[]>;
+      network: { allowedDomains: string[] };
+    };
+  };
   await p.cleanup();
   removeRunDirs(req);
   await host.dispose();
-  return { p, req };
+  return { p, req, settings };
 }
+
+const flag = (argv: string[], f: string) => argv[argv.indexOf(f) + 1];
+const withMcp: Parameters<typeof tempRunRequest>[0] = {
+  mcp: { name: "polvo", url: "http://127.0.0.1:9/mcp", token: "t", tools: [] },
+};
 
 describe("claude plugin", () => {
   it("development (POLVO_ISOLATION=none): the user's own login, nothing else of the host", async () => {
@@ -51,9 +69,80 @@ describe("claude plugin", () => {
           "MCP_TOOL_TIMEOUT",
           "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
           "DISABLE_AUTOUPDATER",
+          "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
         ]),
       ].sort(),
     );
+  });
+
+  it("development: shell commands sandboxed, HOME unreadable but the checkout and build tools", async () => {
+    const { p, req, settings } = await prepared({
+      env: {
+        POLVO_ISOLATION: "none",
+        HOME: "/Users/dev",
+        USER: "dev",
+        POLVO_BUILD_PATH: "/Users/dev/.nvm/versions/node/v22/bin:/opt/pnpm:/usr/bin:/opt/pnpm",
+      },
+      req: { network: true },
+    });
+    expect(settings.autoMemoryEnabled).toBe(false);
+    expect(settings.permissions?.disableBypassPermissionsMode).toBe("disable");
+    const sb = settings.sandbox!;
+    expect(sb).toMatchObject({
+      enabled: true,
+      failIfUnavailable: true,
+      allowUnsandboxedCommands: false,
+    });
+    expect(sb.filesystem.denyRead).toEqual(["/Users/dev", req.runDir]);
+    expect(sb.filesystem.allowRead).toEqual(
+      expect.arrayContaining([
+        req.workdir,
+        "/Users/dev/.nvm/versions/node/v22",
+        "/opt/pnpm",
+        "/usr",
+      ]),
+    );
+    expect(sb.filesystem.allowWrite).toContain(req.workdir);
+    expect(sb.filesystem.allowWrite).not.toContain("/Users/dev");
+    expect(sb.filesystem.denyWrite).toContain(req.runDir);
+    expect(sb.network.allowedDomains).toContain("registry.npmjs.org");
+    // build tools first on PATH, once each, then the run's own PATH
+    const path = p.env.PATH!.split(":");
+    expect(path.slice(0, 3)).toEqual([
+      "/Users/dev/.nvm/versions/node/v22/bin",
+      "/opt/pnpm",
+      "/usr/bin",
+    ]);
+    expect(new Set(path).size).toBe(path.length);
+    expect(path).toEqual(expect.arrayContaining(req.env.PATH!.split(":")));
+  });
+
+  it("development: network off gives shell commands no hosts", async () => {
+    const { settings } = await prepared({
+      env: { POLVO_ISOLATION: "none", HOME: "/Users/dev", USER: "dev" },
+      req: { network: false },
+    });
+    expect(settings.sandbox!.network.allowedDomains).toEqual([]);
+  });
+
+  it("development: prompts go to the permission tool unless the host says it is unavailable", async () => {
+    const dev = { POLVO_ISOLATION: "none", HOME: "/Users/dev", USER: "dev" };
+    const on = await prepared({ env: dev, req: withMcp });
+    expect(flag(on.p.argv, "--permission-prompts")).toBe("host");
+    expect(flag(on.p.argv, "--permission-prompt-tool")).toBe("mcp__polvo__permission");
+    const off = await prepared({
+      env: { ...dev, POLVO_PERMISSION_TOOL: "unavailable" },
+      req: withMcp,
+    });
+    expect(flag(off.p.argv, "--permission-prompts")).toBe("none");
+  });
+
+  it("homelab: no sandbox settings, prompts refused, PATH untouched without a build path", async () => {
+    const { p, req, settings } = await prepared({ env: { HOME: "/Users/dev" }, req: withMcp });
+    expect(settings.sandbox).toBeUndefined();
+    expect(settings.autoMemoryEnabled).toBe(false);
+    expect(flag(p.argv, "--permission-prompts")).toBe("none");
+    expect(p.env.PATH).toBe(req.env.PATH);
   });
 
   it("a token in the settings wins, and HOME stays the space's", async () => {

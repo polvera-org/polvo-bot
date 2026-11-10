@@ -10,6 +10,8 @@ export const PERMISSION_TOOL = "permission";
 const READ_TOOLS = ["Read", "Glob", "Grep"];
 const EDIT_TOOLS = ["Read", "Write", "Edit", "Glob", "Grep", "Bash"];
 const WEB_TOOLS = ["WebFetch", "WebSearch"];
+/** Never allowed bare: they get path-scoped rules. Bash goes through its own prefix rules. */
+const SCOPED_TOOLS = ["Read", "Glob", "Grep", "Write", "Edit", "Bash"];
 
 /**
  * Shell commands an `edit` run may use without asking: what building and checking a small site
@@ -28,6 +30,21 @@ export const DEFAULT_BASH_ALLOW = [
   "git log",
 ].map((p) => `Bash(${p}:*)`);
 
+/** Home paths no run may read or change, whatever the mode. */
+export const SENSITIVE_HOME = [
+  ".ssh/**",
+  ".aws/**",
+  ".config/**",
+  ".gnupg/**",
+  ".docker/**",
+  ".kube/**",
+  ".claude/**",
+  ".claude.json",
+  ".netrc",
+  ".npmrc",
+  "Library/Keychains/**",
+];
+
 // One string on purpose, as agentd: these are deny entries, not calls.
 const DENIED_GIT =
   "commit reset checkout switch branch worktree config remote rebase merge push".split(" ");
@@ -39,14 +56,10 @@ const DENIED_ALWAYS = [
   "Read(**/.env*)",
   "Read(**/*.pem)",
   "Read(**/id_*)",
-  "Read(~/.claude/**)",
-  "Read(~/.ssh/**)",
+  // Credentials in a home directory. `~` is the CLI's HOME: the owner's own in development.
+  ...SENSITIVE_HOME.flatMap((p) => ["Read", "Edit", "Write"].map((t) => `${t}(~/${p})`)),
   // Settings the CLI could load on --resume must never be agent-writable.
-  ...["Edit", "Write"].flatMap((t) => [
-    `${t}(.claude/**)`,
-    `${t}(**/.claude/**)`,
-    `${t}(~/.claude/**)`,
-  ]),
+  ...["Edit", "Write"].flatMap((t) => [`${t}(.claude/**)`, `${t}(**/.claude/**)`]),
 ];
 const OUTSIDE_ROOTS = [
   "/etc",
@@ -62,11 +75,28 @@ const OUTSIDE_ROOTS = [
   "/private",
 ];
 
-/** Read denies for absolute roots that do not hold `workdir` (`//` is the filesystem root in rules). */
-export function outsideReadDenies(workdir: string): string[] {
+const MAC_LINKS: Record<string, string[]> = {
+  "/tmp": ["/private/tmp"],
+  "/var": ["/private/var"],
+  "/etc": ["/private/etc"],
+};
+
+/**
+ * Read and edit denies for absolute roots that do not hold `workdir` (`//` is the filesystem root
+ * in rules). The root that holds it (`/Users` in development) is not denied: a read there outside
+ * the checkout is not allowed either, so it is refused, or asked through the permission tool.
+ */
+export function outsideDenies(workdir: string): string[] {
   const wd = resolve(workdir);
-  return OUTSIDE_ROOTS.filter((r) => !(wd === r || wd.startsWith(r + sep))).map(
-    (r) => `Read(/${r}/**)`,
+  const holds = (root: string) => wd === root || wd.startsWith(root + sep);
+  // macOS: /tmp, /var and /etc are links into /private, and the CLI matches rules on both
+  // spellings (a `//tmp/**` deny refused edits in a /private/tmp checkout on 2.1.322).
+  const linked = (root: string) =>
+    holds(root) ||
+    (MAC_LINKS[root] ?? []).some(holds) ||
+    (root === "/private" && Object.keys(MAC_LINKS).some(holds));
+  return OUTSIDE_ROOTS.filter((r) => !linked(r)).flatMap((r) =>
+    ["Read", "Edit", "Write"].map((t) => `${t}(/${r}/**)`),
   );
 }
 
@@ -85,6 +115,8 @@ export interface ClaudeArgsInput {
   /** `--session-id` on start, `--resume` on resume. */
   mode: "start" | "resume";
   conversationId: string;
+  /** The per-run settings file (`claude-settings.json`), passed with `--settings`. */
+  settingsFile: string | null;
   mcpConfigFile: string | null;
   instructionsFile: string | null;
   pluginDir: string | null;
@@ -110,8 +142,13 @@ export function buildClaudeArgs(o: ClaudeArgsInput): string[] {
     ...(web ? WEB_TOOLS : []),
   ]);
   const appTools = req.mcp && !summary ? req.mcp.tools.map(mcpToolName) : [];
+  // Reads and edits are allowed in the checkout only (`Read` rules cover Glob and Grep, `Edit`
+  // rules cover Write); anywhere else they are refused, or asked through the permission tool.
+  const wd = resolve(req.workdir);
   const allow = unique([
-    ...tools.filter((t) => t !== "Bash"),
+    `Read(/${wd}/**)`,
+    ...(edit ? [`Edit(/${wd}/**)`] : []),
+    ...tools.filter((t) => !SCOPED_TOOLS.includes(t)),
     ...(edit ? DEFAULT_BASH_ALLOW : []),
     ...appTools,
     ...(edit ? (o.extraAllowedTools ?? []) : []),
@@ -119,7 +156,7 @@ export function buildClaudeArgs(o: ClaudeArgsInput): string[] {
   const deny = unique([
     ...DENIED_ALWAYS,
     ...(web ? [] : WEB_TOOLS),
-    ...outsideReadDenies(req.workdir),
+    ...outsideDenies(req.workdir),
     ...runDirDenies(req.runDir),
   ]);
   const routePrompts = o.permissionTool && edit && req.mcp !== null && o.mcpConfigFile !== null;
@@ -135,6 +172,7 @@ export function buildClaudeArgs(o: ClaudeArgsInput): string[] {
     // would otherwise widen permissions on the next resume.
     "--setting-sources",
     "",
+    ...(o.settingsFile ? ["--settings", o.settingsFile] : []),
     "--strict-mcp-config",
     ...(o.mcpConfigFile ? ["--mcp-config", o.mcpConfigFile] : []),
     // edit: file edits in the workdir are accepted. read: `dontAsk` denies anything not allowed
