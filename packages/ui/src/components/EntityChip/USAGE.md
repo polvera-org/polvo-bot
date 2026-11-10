@@ -25,10 +25,11 @@ Styles come from `import "@polvo/ui/styles.css"` once per app.
 ## Examples
 
 ```tsx
-import { CheckSquare } from "lucide-react";
+import { Icon } from "@polvo/ui";
+import { CheckSquareIcon } from "@phosphor-icons/react/dist/csr/CheckSquare";
 
 <EntityChip
-  icon={<CheckSquare />}
+  icon={<Icon icon={CheckSquareIcon} />}
   action="Created task"
   title={task.title}
   meta={task.dueAt ? `Due ${formatDue(task.dueAt)}` : undefined}

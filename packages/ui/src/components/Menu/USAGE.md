@@ -39,12 +39,15 @@ Styles come from `import "@polvo/ui/styles.css"` once per app.
 ## Examples
 
 ```tsx
-import { MoreHorizontal, Pencil, Trash2 } from "lucide-react";
+import { Icon } from "@polvo/ui";
+import { DotsThreeIcon } from "@phosphor-icons/react/dist/csr/DotsThree";
+import { PencilSimpleIcon } from "@phosphor-icons/react/dist/csr/PencilSimple";
+import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
 
-<Menu aria-label="Task actions" trigger={(p) => <IconButton {...p} icon={<MoreHorizontal />} aria-label="More actions" />}>
-  <MenuItem icon={<Pencil />} onSelect={rename}>Rename</MenuItem>
+<Menu aria-label="Task actions" trigger={(p) => <IconButton {...p} icon={<Icon icon={DotsThreeIcon} />} aria-label="More actions" />}>
+  <MenuItem icon={<Icon icon={PencilSimpleIcon} />} onSelect={rename}>Rename</MenuItem>
   <MenuSeparator />
-  <MenuItem icon={<Trash2 />} danger onSelect={() => setConfirming(true)}>Delete task…</MenuItem>
+  <MenuItem icon={<Icon icon={TrashIcon} />} danger onSelect={() => setConfirming(true)}>Delete task…</MenuItem>
 </Menu>
 <ConfirmDialog open={confirming} … />
 ```

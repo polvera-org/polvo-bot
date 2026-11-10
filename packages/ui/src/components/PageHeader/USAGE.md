@@ -24,12 +24,13 @@ Styles come from `import "@polvo/ui/styles.css"` once per app.
 ## Examples
 
 ```tsx
-import { Plus } from "lucide-react";
+import { Icon } from "@polvo/ui";
+import { PlusIcon } from "@phosphor-icons/react/dist/csr/Plus";
 
 <PageHeader
   title="Customers"
   description="Everyone you sell to or buy from."
-  primaryAction={<Button variant="primary" leadingIcon={<Plus />}>New customer</Button>}
+  primaryAction={<Button variant="primary" leadingIcon={<Icon icon={PlusIcon} />}>New customer</Button>}
 />
 ```
 

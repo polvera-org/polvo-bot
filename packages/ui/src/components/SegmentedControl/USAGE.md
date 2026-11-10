@@ -40,7 +40,9 @@ Styles come from `import "@polvo/ui/styles.css"` once per app.
 ```
 
 ```tsx
-import { CalendarDays, List } from "lucide-react";
+import { Icon } from "@polvo/ui";
+import { CalendarBlankIcon } from "@phosphor-icons/react/dist/csr/CalendarBlank";
+import { ListIcon } from "@phosphor-icons/react/dist/csr/List";
 
 <SegmentedControl
   aria-label="View"
@@ -48,8 +50,8 @@ import { CalendarDays, List } from "lucide-react";
   value={view}
   onValueChange={setView}
   options={[
-    { value: "list", label: "List", icon: <List /> },
-    { value: "week", label: "Week", icon: <CalendarDays /> },
+    { value: "list", label: "List", icon: <Icon icon={ListIcon} /> },
+    { value: "week", label: "Week", icon: <Icon icon={CalendarBlankIcon} /> },
   ]}
 />
 ```

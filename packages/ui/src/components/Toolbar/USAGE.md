@@ -25,10 +25,11 @@ Flexible, `aria-hidden` gap: everything after it aligns right.
 ## Examples
 
 ```tsx
-import { Search } from "lucide-react";
+import { Icon } from "@polvo/ui";
+import { MagnifyingGlassIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGlass";
 
 <Toolbar>
-  <Input aria-label="Search tasks" placeholder="Search…" leadingIcon={<Search />} />
+  <Input aria-label="Search tasks" placeholder="Search…" leadingIcon={<Icon icon={MagnifyingGlassIcon} />} />
   <SegmentedControl aria-label="Status" options={scopes} value={scope} onValueChange={setScope} />
   <ToolbarSpacer />
   <SegmentedControl aria-label="View" iconOnly options={views} value={view} onValueChange={setView} />

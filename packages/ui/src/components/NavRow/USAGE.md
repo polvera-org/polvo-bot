@@ -16,7 +16,7 @@ Styles come from `import "@polvo/ui/styles.css"` once per app.
 | ----------------- | ----------------------- | ----------- | ---------------------------------------------------- |
 | `label`           | `ReactNode`             | required    |                                                      |
 | `description`     | `ReactNode`             | -           | one muted line, plain words                          |
-| `icon`            | `ReactNode`             | -           | lucide icon in a small rounded tile, or an avatar    |
+| `icon`            | `ReactNode`             | -           | Phosphor icon printed on the row (no tile), or an avatar |
 | `value`           | `ReactNode`             | -           | short current value before the chevron               |
 | `trailing`        | `ReactNode`             | -           | replaces the chevron: a `Switch`, a `Badge`          |
 | `href`            | `string`                | -           | renders `<a>`; add `onClick` for client-side routing |
@@ -29,9 +29,9 @@ Styles come from `import "@polvo/ui/styles.css"` once per app.
 ## Examples
 
 ```tsx
-<NavRow icon={<KeyRound />} label="Keys & logins" description="What your agents sign in with" value="3" href="/settings/credentials" />
+<NavRow icon={<Icon icon={KeyIcon} />} label="Keys & logins" description="What your agents sign in with" value="3" href="/settings/credentials" />
 <NavRow label="Sign out" onClick={signOut} />
-<NavRow tone="danger" icon={<Trash2 />} label="Delete agent" onClick={askDelete} />
+<NavRow tone="danger" icon={<Icon icon={TrashIcon} />} label="Delete agent" onClick={askDelete} />
 ```
 
 ## Do / Don't

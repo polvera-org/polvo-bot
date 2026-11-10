@@ -43,7 +43,7 @@ It is at least as wide as the trigger; its height is capped to the room availabl
 
 Per-option `icon` (e.g. an avatar) renders before the label in each row and, for the selected
 option, in the trigger. It is `aria-hidden`: the label stays the accessible name and drives typeahead.
-Direct `<svg>` children (lucide icons) are sized to 16px; components keep their own size.
+Direct `<svg>` children (Phosphor icons through `Icon`) are sized to 16px; components keep their own size.
 
 ```tsx
 <Select

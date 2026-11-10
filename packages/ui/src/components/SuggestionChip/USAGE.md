@@ -21,9 +21,10 @@ Styles come from `import "@polvo/ui/styles.css"` once per app.
 ## Examples
 
 ```tsx
-import { Wallet } from "lucide-react";
+import { Icon } from "@polvo/ui";
+import { WalletIcon } from "@phosphor-icons/react/dist/csr/Wallet";
 
-<SuggestionChip icon={<Wallet />} onClick={() => setDraft("Who still owes me money?")}>
+<SuggestionChip icon={<Icon icon={WalletIcon} />} onClick={() => setDraft("Who still owes me money?")}>
   Who still owes me money?
 </SuggestionChip>
 ```
