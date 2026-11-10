@@ -1,0 +1,69 @@
+{
+  "key": "core/plan-my-day",
+  "version": 1,
+  "name": "Plan my day now",
+  "summary": "A button that asks Juno to plan the rest of your day.",
+  "pitch": "Run it by hand whenever you are stuck: Juno answers with a short plan in its thread.",
+  "whenOn": "Nothing runs by itself. When you press Run now, Juno reads its memory and the workspace and posts a short plan for the rest of your day to this routine's thread.",
+  "tags": [
+    "routine"
+  ],
+  "needs": [],
+  "agents": [
+    "core/juno"
+  ],
+  "skills": [
+    "core/break-down-a-request"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "when",
+        "type": "core.manual",
+        "label": "Run now",
+        "config": {},
+        "position": {
+          "x": 0,
+          "y": 0
+        }
+      },
+      {
+        "id": "ask",
+        "type": "core.prompt_agent",
+        "label": "Ask Juno",
+        "config": {
+          "agentId": "core/juno",
+          "prompt": "It is {{now}}. I pressed the button because I want to know what to do next. Give me a plan for the rest of today in at most 6 lines, starting with the one thing to do first. Use your memory and the workspace; if you lack context, ask me one question instead."
+        },
+        "position": {
+          "x": 240,
+          "y": 0
+        }
+      },
+      {
+        "id": "post",
+        "type": "core.send_message",
+        "label": "Post the plan",
+        "config": {
+          "text": "{{nodes.ask.output.text}}"
+        },
+        "position": {
+          "x": 480,
+          "y": 0
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e1",
+        "source": "when",
+        "target": "ask"
+      },
+      {
+        "id": "e2",
+        "source": "ask",
+        "target": "post"
+      }
+    ]
+  }
+}

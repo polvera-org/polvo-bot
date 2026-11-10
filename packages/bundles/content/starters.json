@@ -1,0 +1,24 @@
+{
+  "picks": [
+    {
+      "agent": "core/pixel",
+      "blurb": "Makes a small website and shows you a private preview.",
+      "firstMessage": "Hi Pixel. I need a one-page site for my business. Ask me what you need to know, then build a first version I can look at."
+    },
+    {
+      "agent": "core/juno",
+      "blurb": "Turns what you want to get done into a short plan.",
+      "firstMessage": "Hi Juno. Here is what I want to get done this week: ... Help me turn it into a short plan and tell me what to do first."
+    },
+    {
+      "agent": "core/scout",
+      "blurb": "Looks something up and answers in one page, with sources.",
+      "firstMessage": "Hi Scout. I need to understand ... before I decide. Give me a one-page brief with the answer first and where it came from."
+    },
+    {
+      "agent": "core/quill",
+      "blurb": "Drafts posts and emails in your voice.",
+      "firstMessage": "Hi Quill. I need to write ... Ask me for a couple of examples of how I sound, then write a first draft."
+    }
+  ]
+}

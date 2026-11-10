@@ -1,0 +1,94 @@
+{
+  "core/bram": {
+    "version": 1,
+    "hash": "5ae84bd4fbac3bb623579bb03bec0b800241aacc523ec12d36819454db01db89"
+  },
+  "core/break-down-a-request": {
+    "version": 1,
+    "hash": "2957febfe076ba91daa084925f4516eadc7a109815a08c9cff6368b0aec4e143"
+  },
+  "core/build-a-page": {
+    "version": 1,
+    "hash": "17a53244b0efffafef23bcb6632c9ff81f2241aa9cf3d56d5d0502c3e5dce5e8"
+  },
+  "core/define-done": {
+    "version": 1,
+    "hash": "17a03b7ea7e1f032cce1724d4a308eebe3d5ac485d37bc9bbc1000d63ba2c455"
+  },
+  "core/friday-changelog": {
+    "version": 1,
+    "hash": "6bf122be3046cfa31b8d4ed122e5be9ce51d981f9edfe9c373a8a39b8f06c875"
+  },
+  "core/house-voice": {
+    "version": 1,
+    "hash": "31f00c3a63f734381ed1efb117b3a0e0d7d9755a38a7400000b7945e27652131"
+  },
+  "core/juno": {
+    "version": 1,
+    "hash": "a05183d5caf27f6cb94365ef1e768f083af94ae2cb470c277705480f53eb94d5"
+  },
+  "core/keep-memory-tidy": {
+    "version": 1,
+    "hash": "93cb161e9235052070be1032eb51d884040f5eeb05dc327d87f160b9b63165d0"
+  },
+  "core/make-a-code-change": {
+    "version": 1,
+    "hash": "a4945a92349c51f0acab9be406bf51d900e9b655ecb43cee937461c7b093fb07"
+  },
+  "core/morning-summary": {
+    "version": 1,
+    "hash": "4cb78419ddd6206d6239410eb94ef6873409dc8fc763da15351820cbd981303f"
+  },
+  "core/noor": {
+    "version": 1,
+    "hash": "354e463d588b18d9521c6403d926bf6e1c0b276a6425fbdb6ecefec2fb9eb808"
+  },
+  "core/pixel": {
+    "version": 1,
+    "hash": "a78f2bd725d34df43870300b68ead98a08941642d848179d12532d623ff8e361"
+  },
+  "core/plan-my-day": {
+    "version": 1,
+    "hash": "a34d8307e54d036cad4b858fc70bd8d8e14e8d2f5ea5025f1c67fa45b3942942"
+  },
+  "core/quill": {
+    "version": 1,
+    "hash": "c9b3f4adf49ee06deef64f71eeff3f3352af3308206fd53799d6b62903c15a2b"
+  },
+  "core/research-brief": {
+    "version": 1,
+    "hash": "b8b3828b86701a4bd321813abb1eba2061348c64c47f1f8b49f98daa01751c78"
+  },
+  "core/review-a-change": {
+    "version": 1,
+    "hash": "169360aab4da3fb53ebe787f7081b6c264cf487f688bbf482eda946cee290904"
+  },
+  "core/scout": {
+    "version": 1,
+    "hash": "4cf1ac4958b548c87311157e83dec4c0592c0f22007272fe4bff6e5be577b089"
+  },
+  "core/sweep": {
+    "version": 1,
+    "hash": "3c09abaebe274cd728bcd42e75002b432c2c110bbc78e29c6161865dd2b5ae90"
+  },
+  "core/tidy-a-workspace": {
+    "version": 1,
+    "hash": "221a9c1580dda5b21b23360be0029fe2a8cdea52aaf447f1239cb4de7ab31a0c"
+  },
+  "core/update-the-docs": {
+    "version": 1,
+    "hash": "1d6e96dc371bd4409657e14f20b954dea9f7d9ea60c4e132bcad63fc6d29702d"
+  },
+  "core/weekly-memory-tidy": {
+    "version": 1,
+    "hash": "0cf086095dffe9ffebbe94b328ec2c2f081084dbba6f74d9486ead30867b7b44"
+  },
+  "core/wren": {
+    "version": 1,
+    "hash": "8c848c73159fb726159ce010186ad77139a7a834e01f5d8d9855dd38c18a1dd1"
+  },
+  "core/write-a-changelog": {
+    "version": 1,
+    "hash": "8f726c936298b4a968b4b9fcc0cd067ec3d56e2afb5a483f7de12dd8dd6ddbdc"
+  }
+}
