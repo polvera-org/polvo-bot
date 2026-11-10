@@ -221,7 +221,7 @@ steps:
     title: "Settings home, spaces, workspaces, credentials, budgets, about (sonnet)"
     depends_on: [ux-nav, theme-fix]
     artifacts: [apps/web/src/routes/settings]
-    status: todo
+    status: doing
     notes: "One designer per screen, as Nicolas asked."
 
   - id: ux-polish
