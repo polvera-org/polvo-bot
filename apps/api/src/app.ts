@@ -22,6 +22,7 @@ import type { ApiDeps } from "./deps.js";
 import { userOf, spaceOf } from "./http/context.js";
 import { ApiError, errorBody, handleError } from "./http/errors.js";
 import { API_ROUTER_OPTIONS, createGuard, isPublicPath } from "./http/guard.js";
+import { pageMakers } from "./pages-makers.js";
 import { createMarket } from "./market/service.js";
 import type { Market } from "./market/service.js";
 import { agentRoutes } from "./routes/agents.js";
@@ -153,6 +154,7 @@ export async function createApp(deps: ApiDeps, opts: CreateAppOptions = {}): Pro
       return Promise.resolve({ space: spaceOf(req), userId: userOf(req).id });
     },
     tools: () => deps.engine.tools,
+    makers: pageMakers,
     approvalBinding:
       deps.pages.approvalBinding ??
       (async (space, approvalId) => (await deps.engine.approvals.view(space, approvalId)).binding),
