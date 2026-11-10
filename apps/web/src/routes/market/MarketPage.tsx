@@ -1,75 +1,190 @@
-import { Badge, Button, ListGroup, ListRow, useToast } from "@polvo/ui";
-import { Store } from "lucide-react";
+import { EmptyState, Input, RowGroup, SegmentedControl } from "@polvo/ui";
+import { Check, Package, Puzzle, Search, Store } from "lucide-react";
+import { useMemo, useState } from "react";
+import { useSearchParams } from "react-router";
 
-import { ApiError, useInstallMarketEntry, useMarket, type MarketEntry } from "../../api";
-import { QueryView } from "../../components/QueryView";
+import { useMarket, useMarketExtras, type MarketEntry, type MarketKind } from "../../api";
+import { LinkRow } from "../../components/LinkRow";
 import { PageScaffold } from "../../components/PageScaffold";
+import { QueryView } from "../../components/QueryView";
+import { useActiveSpace } from "../../state/useActiveSpace";
+import { AddedMoment } from "./AddedMoment";
+import { DemoStates } from "./DemoStates";
+import { EntryMark } from "./EntryMark";
+import { EntryRow } from "./EntryRow";
+import { blockedBy, KIND_ONE, KIND_PLURAL, KINDS, listingPath, matches, SEARCH_FROM } from "./lib";
+import { Starters } from "./Starters";
+import { momentFor, useAddEntry, type Moment } from "./useAdd";
+import "./market.css";
 
-const KIND_TITLE: Record<MarketEntry["kind"], string> = {
-  agent: "Agents",
-  skill: "Skills",
-  automation: "Automations",
+const SHOW: Record<string, MarketKind> = {
+  agents: "agent",
+  skills: "skill",
+  routines: "automation",
+};
+const SHOW_OF: Record<MarketKind, string> = {
+  agent: "agents",
+  skill: "skills",
+  automation: "routines",
 };
 
-/** Route `/market`: ready-made agents, skills and automations to install into this space. */
+/** Route `/market`: a small, curated shelf of ready-made agents, skills and routines. */
 export function MarketPage() {
   const market = useMarket();
-  const install = useInstallMarketEntry();
-  const toast = useToast();
+  const extras = useMarketExtras();
+  const { space } = useActiveSpace();
+  const [moment, setMoment] = useState<Moment | null>(null);
+  const { add, pending } = useAddEntry((res) => setMoment(momentFor([res])));
+  const spaceName = space?.name ?? "this space";
+
   return (
     <PageScaffold
       title="Marketplace"
       back="/settings"
-      description="Ready-made agents, skills and routines. Adding one copies it into this space; you can change it afterwards."
+      description={`A small shelf of ready-made teammates, skills and routines. Everything here is free and ships with polvo. Adding one puts your own copy in ${spaceName}, and you can change it however you like.`}
     >
       <QueryView
         query={market}
-        label="the market"
-        empty={{ icon: <Store />, title: "Nothing listed yet" }}
-      >
-        {(list) => {
-          const kinds = [...new Set(list.map((e) => e.kind))];
-          return kinds.map((kind) => (
-            <ListGroup key={kind} title={KIND_TITLE[kind]} sticky={false}>
-              {list
-                .filter((e) => e.kind === kind)
-                .map((e) => (
-                  <ListRow
-                    key={e.id}
-                    title={e.name}
-                    subtitle={e.summary}
-                    signals={[<Badge key="v">v{e.version}</Badge>]}
-                    trailing={
-                      e.installed ? (
-                        <Badge variant="success">Installed</Badge>
-                      ) : (
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          loading={install.isPending && install.variables === e.id}
-                          onClick={() =>
-                            install.mutate(e.id, {
-                              onSuccess: () =>
-                                toast.toast({ title: `Installed ${e.name}`, variant: "success" }),
-                              onError: (err) =>
-                                toast.toast({
-                                  title:
-                                    err instanceof ApiError ? err.message : "Couldn't install it.",
-                                  variant: "danger",
-                                }),
-                            })
-                          }
-                        >
-                          Install
-                        </Button>
-                      )
-                    }
-                  />
-                ))}
-            </ListGroup>
-          ));
+        label="the marketplace"
+        empty={{
+          icon: <Store />,
+          title: "The shelf is empty",
+          description: "Nothing is listed right now.",
         }}
+      >
+        {(list) => (
+          <div className="mk-page">
+            {moment ? (
+              <AddedMoment key={moment.key} moment={moment} onDone={() => setMoment(null)} />
+            ) : null}
+            <Updates list={list} />
+            {extras.data ? (
+              <Starters
+                entries={list}
+                extras={extras.data}
+                spaceName={spaceName}
+                onMoment={setMoment}
+              />
+            ) : null}
+            <Shelf list={list} pending={pending} onAdd={(e) => void add(e)} />
+            <RowGroup>
+              <LinkRow
+                to="/plugins"
+                icon={<Puzzle size={20} aria-hidden />}
+                label="Some come with add-ons"
+                description="Plugins can bring their own ready-made agents and routines. Switch one on and they are added."
+              />
+            </RowGroup>
+            <DemoStates />
+          </div>
+        )}
       </QueryView>
     </PageScaffold>
+  );
+}
+
+/** Things you have that now have a newer version. Only when there are any. */
+function Updates({ list }: { list: MarketEntry[] }) {
+  const newer = list.filter((e) => e.installed && e.updateAvailable);
+  if (newer.length === 0) return null;
+  return (
+    <RowGroup
+      title="A newer version is available"
+      note="Nothing changes until you take it. You can keep yours."
+    >
+      {newer.map((e) => (
+        <LinkRow
+          key={e.id}
+          to={listingPath(e.id)}
+          icon={<EntryMark entry={e} />}
+          label={e.name}
+          description={e.whatChanged ?? e.summary}
+          value={e.edited ? "You changed it" : `Version ${e.version}`}
+        />
+      ))}
+    </RowGroup>
+  );
+}
+
+/** The three groups, one at a time, and a search when a group is long enough to need one. */
+function Shelf({
+  list,
+  pending,
+  onAdd,
+}: {
+  list: MarketEntry[];
+  pending: string | null;
+  onAdd: (e: MarketEntry) => void;
+}) {
+  const [params, setParams] = useSearchParams();
+  const kind = SHOW[params.get("show") ?? ""] ?? "agent";
+  const [query, setQuery] = useState("");
+
+  const inKind = useMemo(() => list.filter((e) => e.kind === kind), [list, kind]);
+  // What you can still add comes first; what you have follows, quietly.
+  const shown = useMemo(() => {
+    const found = inKind.filter((e) => matches(e, query));
+    const rank = (e: MarketEntry) => (e.installed ? 2 : blockedBy(e) ? 1 : 0);
+    return [...found].sort((a, b) => rank(a) - rank(b));
+  }, [inKind, query]);
+  const canAdd = inKind.filter((e) => !e.installed && !blockedBy(e)).length;
+  const everything = list.every((e) => e.installed || blockedBy(e));
+
+  return (
+    <section className="mk-shelf" aria-label="The shelf">
+      {everything ? (
+        <p className="mk-done">
+          <Check size={18} aria-hidden /> You have everything on this shelf that works right now.
+        </p>
+      ) : null}
+      <SegmentedControl
+        aria-label="What to look at"
+        value={kind}
+        onValueChange={(v) => {
+          setQuery("");
+          setParams(
+            (p) => {
+              const next = new URLSearchParams(p);
+              next.set("show", SHOW_OF[v as MarketKind]);
+              return next;
+            },
+            { replace: true },
+          );
+        }}
+        options={KINDS.map((k) => ({
+          value: k,
+          label: KIND_PLURAL[k],
+          count: list.filter((e) => e.kind === k).length,
+        }))}
+      />
+      {inKind.length >= SEARCH_FROM ? (
+        <Input
+          type="search"
+          label={`Search ${KIND_PLURAL[kind].toLowerCase()}`}
+          placeholder="A name or a word"
+          leadingIcon={<Search />}
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+      ) : null}
+      {shown.length === 0 ? (
+        <EmptyState
+          icon={<Package />}
+          title={`No ${KIND_ONE[kind]} matches that`}
+          description="Try another word."
+        />
+      ) : (
+        <RowGroup
+          aria-label={`Ready-made ${KIND_PLURAL[kind].toLowerCase()}`}
+          note={
+            canAdd === 0 && !query ? `You have every ${KIND_ONE[kind]} on the shelf.` : undefined
+          }
+        >
+          {shown.map((e) => (
+            <EntryRow key={e.id} entry={e} adding={pending === e.id} onAdd={onAdd} />
+          ))}
+        </RowGroup>
+      )}
+    </section>
   );
 }

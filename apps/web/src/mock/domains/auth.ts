@@ -9,7 +9,7 @@ import {
 } from "@polvo/shared";
 
 import { OWNER } from "../fixtures";
-import { marketCatalog } from "../fixtures/market";
+import { marketCatalog, marketStarters } from "../fixtures/market";
 import { conflict, HttpError, parse, route, type MockContext } from "../http";
 import { T, type InstallRow, type PluginStateRow, type SpaceRow } from "../types";
 import { installEntry } from "./market";
@@ -128,30 +128,22 @@ const AFTER_RECHECK: Record<Machine, Machine> = {
 
 /* ---- the first teammate ---- */
 
-const FIRST_MESSAGES: Record<string, string> = {
-  "agent.researcher":
-    "Hi. Find me three good sources on how small teams use AI agents, and say how sure you are about each.",
-  "agent.code-reviewer":
-    "Hi. What do you look for when you review a change, and what do you need from me to start?",
-  "agent.support-triage":
-    "Hi. Here is a question a customer might send: 'Can I change my plan mid-month?' How would you sort it and what would you reply?",
-};
-
+/** The catalog's starter picks (Pixel, Juno, Scout, Quill): a blurb and a first message each. */
 function starters(): StarterAgent[] {
-  return marketCatalog.flatMap((e) =>
-    e.template.kind === "agent"
+  return marketStarters.flatMap((s) => {
+    const e = marketCatalog.find((x) => x.id === s.entryId);
+    return e && e.template.kind === "agent"
       ? [
           {
             id: e.id,
             name: e.name,
-            job: e.template.agent.job ?? e.summary,
-            avatarSeed: e.template.agent.slug,
-            firstMessage:
-              FIRST_MESSAGES[e.id] ?? `Hi ${e.name}. What can you do for me, and what do you need?`,
+            job: s.blurb,
+            avatarSeed: e.avatarSeed ?? e.template.agent.slug,
+            firstMessage: s.firstMessage,
           },
         ]
-      : [],
-  );
+      : [];
+  });
 }
 
 function status(ctx: MockContext): SetupStatus {

@@ -1,0 +1,133 @@
+import { Badge, Markdown } from "@polvo/ui";
+import { Clock, Hand, MessageSquare, Sparkles, Zap } from "lucide-react";
+
+import type { MarketContent, MarketEntry } from "../../api";
+import { Disclosure } from "../../components/Disclosure";
+import { docBody, limitsLine, orderedSteps, traitChips } from "./lib";
+
+type Of<K extends MarketContent["kind"]> = Extract<MarketContent, { kind: K }>;
+
+/** What the listing says about the thing itself, by kind. */
+export function Facts({ entry, content }: { entry: MarketEntry; content: MarketContent }) {
+  if (content.kind === "agent") return <AgentFacts entry={entry} content={content} />;
+  if (content.kind === "skill") return <SkillFacts content={content} />;
+  return <RoutineFacts entry={entry} content={content} />;
+}
+
+function AgentFacts({ entry, content }: { entry: MarketEntry; content: Of<"agent"> }) {
+  const chips = [...traitChips(entry.traits), ...(entry.traits?.expertise ?? [])];
+  const limits = limitsLine(entry);
+  return (
+    <>
+      <section className="mk-section" aria-labelledby="mk-like">
+        <h2 id="mk-like" className="mk-h2">
+          What {entry.name} is like
+        </h2>
+        <ul className="mk-chips">
+          {chips.map((c) => (
+            <li key={c}>
+              <Badge>{c}</Badge>
+            </li>
+          ))}
+        </ul>
+        {limits ? <p className="mk-muted">{limits}</p> : null}
+      </section>
+      {content.firstMessage ? (
+        <section className="mk-section" aria-labelledby="mk-first">
+          <h2 id="mk-first" className="mk-h2">
+            A good first thing to say
+          </h2>
+          <blockquote className="mk-quote">{content.firstMessage}</blockquote>
+        </section>
+      ) : null}
+      <Disclosure summary={`Read ${entry.name}'s instructions`}>
+        <div className="mk-doc mk-doc--box">
+          <Markdown compact>{docBody(content.instructions)}</Markdown>
+        </div>
+      </Disclosure>
+    </>
+  );
+}
+
+function SkillFacts({ content }: { content: Of<"skill"> }) {
+  return (
+    <>
+      <div className="mk-glance">
+        <p className="mk-glance__label">An agent sees this line first</p>
+        <p className="mk-glance__line">{content.description}</p>
+      </div>
+      <section className="mk-section" aria-label="The skill">
+        <div className="mk-doc">
+          <Markdown>{docBody(content.body)}</Markdown>
+        </div>
+      </section>
+    </>
+  );
+}
+
+const STEP_ICON = { schedule: Clock, manual: Hand, event: Zap } as const;
+
+/** What a step does, in a few words, from its type (and who it asks). */
+function stepWords(type: string, agentName: string | null): string | null {
+  if (type === "core.prompt_agent") return agentName ? `Asks ${agentName}` : "Asks an agent";
+  if (type === "core.send_message") return "Posts it in this routine's thread";
+  if (type === "core.manual") return "Starts when you press Run";
+  if (type === "core.schedule") return "Starts on a schedule";
+  return null;
+}
+
+function RoutineFacts({ entry, content }: { entry: MarketEntry; content: Of<"automation"> }) {
+  const steps = orderedSteps(content.nodes, content.edges);
+  return (
+    <>
+      {entry.whenOn ? (
+        <section className="mk-section" aria-labelledby="mk-when">
+          <h2 id="mk-when" className="mk-h2">
+            When it is on
+          </h2>
+          <p className="mk-when">{entry.whenOn}</p>
+        </section>
+      ) : null}
+      <section className="mk-section" aria-labelledby="mk-steps">
+        <h2 id="mk-steps" className="mk-h2">
+          Its steps
+        </h2>
+        <ol className="mk-steps" aria-label="Steps in order">
+          {steps.map((n, i) => {
+            const Icon =
+              n.kind === "trigger"
+                ? STEP_ICON[
+                    n.type === "core.schedule"
+                      ? "schedule"
+                      : n.type === "core.manual"
+                        ? "manual"
+                        : "event"
+                  ]
+                : i === steps.length - 1 && n.type === "core.send_message"
+                  ? MessageSquare
+                  : Sparkles;
+            const key = typeof n.config.agentId === "string" ? n.config.agentId : null;
+            const agent = key
+              ? (content.agents.find((a) => a.entryId === key)?.name ?? null)
+              : null;
+            const words = stepWords(n.type, agent);
+            return (
+              <li key={n.id} className="mk-step" data-kind={n.kind}>
+                <span className="mk-step__mark" aria-hidden>
+                  <Icon size={18} />
+                </span>
+                <span className="mk-step__text">
+                  <span className="mk-step__label">{n.label}</span>
+                  {words ? <span className="mk-step__words">{words}</span> : null}
+                </span>
+              </li>
+            );
+          })}
+        </ol>
+        <p className="mk-muted">
+          This is only a picture. You can change the steps after you add it.
+        </p>
+      </section>
+    </>
+  );
+}
