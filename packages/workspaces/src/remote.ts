@@ -1,0 +1,295 @@
+// Remote URLs, git credentials and the GitHub PR call. Credentials arrive as arguments for the
+// duration of one call (the engine decrypts them); they go to git through a temporary askpass helper
+// or ssh key file in a private temp directory, never into a URL, argv, or any repository's config.
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+import { WorkspaceError } from "./errors.js";
+import { AGENT_BRANCH_RE } from "./paths.js";
+import type { Protocol } from "./proc.js";
+
+export type GitAuth =
+  | {
+      kind: "ssh_key";
+      privateKey: string;
+      /** known_hosts lines for the remote host. Without them, `knownHostsFile` (TOFU) must be set. */
+      knownHosts?: string;
+    }
+  | { kind: "token"; username: string; token: string };
+
+export type RemoteKind = "file" | "https" | "ssh";
+
+const SCP_RE = /^([A-Za-z0-9._-]+@)?([A-Za-z0-9.-]+):(?!\/\/)(.+)$/;
+
+/** Classify a remote URL. Refuses option-like URLs, credentials in URLs and unknown transports. */
+export function classifyRemoteUrl(url: string, o: { allowLocal: boolean }): RemoteKind {
+  if (
+    typeof url !== "string" ||
+    !url ||
+    url.length > 2048 ||
+    /[\0\s]/.test(url) ||
+    url.startsWith("-")
+  ) {
+    throw new WorkspaceError("config", "unsupported remote URL");
+  }
+  if (url.startsWith("/") || url.startsWith("file://")) {
+    if (!o.allowLocal)
+      throw new WorkspaceError("config", "local paths are not allowed as a remote here");
+    return "file";
+  }
+  if (/^https:\/\//i.test(url)) {
+    let u: URL;
+    try {
+      u = new URL(url);
+    } catch {
+      throw new WorkspaceError("config", "unsupported remote URL");
+    }
+    if (u.username || u.password) {
+      throw new WorkspaceError(
+        "config",
+        "credentials must not be part of the URL; store a credential instead",
+      );
+    }
+    return "https";
+  }
+  if (/^ssh:\/\//i.test(url)) {
+    let u: URL;
+    try {
+      u = new URL(url);
+    } catch {
+      throw new WorkspaceError("config", "unsupported remote URL");
+    }
+    if (u.password) throw new WorkspaceError("config", "credentials must not be part of the URL");
+    return "ssh";
+  }
+  if (SCP_RE.test(url) && !url.includes("::")) return "ssh";
+  throw new WorkspaceError(
+    "config",
+    "unsupported remote URL (use https://, ssh:// or user@host:path)",
+  );
+}
+
+/** Remove user-info (`user:token@`) from an https URL. ssh logins (`git@`) are kept. */
+export function stripUserInfo(url: string): string {
+  if (/^https?:\/\//i.test(url)) {
+    try {
+      const u = new URL(url);
+      u.username = "";
+      u.password = "";
+      return u.toString();
+    } catch {
+      return url;
+    }
+  }
+  if (/^ssh:\/\//i.test(url)) {
+    try {
+      const u = new URL(url);
+      u.password = "";
+      return u.toString();
+    } catch {
+      return url;
+    }
+  }
+  return url;
+}
+
+const shQuote = (s: string): string => `'${s.replaceAll("'", `'\\''`)}'`;
+
+/**
+ * Run `fn` with the env and protocols one remote operation needs. Secrets live in a 0700 temp
+ * directory removed afterwards, and in the child's env (never its argv).
+ */
+export async function withRemoteEnv<T>(
+  url: string,
+  auth: GitAuth | undefined,
+  o: { allowLocal: boolean; knownHostsFile?: string; tmpRoot?: string },
+  fn: (extraEnv: Record<string, string>, protocols: Protocol[]) => Promise<T>,
+): Promise<T> {
+  const kind = classifyRemoteUrl(url, { allowLocal: o.allowLocal });
+  if (kind === "file") return fn({}, ["file"]);
+  if (!auth) return fn({}, [kind]);
+  const dir = await mkdtemp(path.join(o.tmpRoot ?? tmpdir(), "polvo-git-auth-"));
+  try {
+    if (auth.kind === "token") {
+      if (kind !== "https")
+        throw new WorkspaceError("config", "a token credential needs an https URL");
+      const askpass = path.join(dir, "askpass.sh");
+      await writeFile(
+        askpass,
+        '#!/bin/sh\ncase "$1" in\n  [Uu]sername*) printf \'%s\\n\' "$POLVO_GIT_USERNAME" ;;\n  *) printf \'%s\\n\' "$POLVO_GIT_TOKEN" ;;\nesac\n',
+        { mode: 0o700 },
+      );
+      return await fn(
+        {
+          GIT_ASKPASS: askpass,
+          POLVO_GIT_USERNAME: auth.username,
+          POLVO_GIT_TOKEN: auth.token,
+        },
+        ["https"],
+      );
+    }
+    if (kind !== "ssh")
+      throw new WorkspaceError("config", "an ssh key credential needs an ssh URL");
+    const keyFile = path.join(dir, "id");
+    const key = auth.privateKey.endsWith("\n") ? auth.privateKey : `${auth.privateKey}\n`;
+    await writeFile(keyFile, key, { mode: 0o600 });
+    let hostsOpts: string[];
+    if (auth.knownHosts) {
+      const kh = path.join(dir, "known_hosts");
+      await writeFile(kh, auth.knownHosts, { mode: 0o600 });
+      hostsOpts = ["-o", "StrictHostKeyChecking=yes", "-o", `UserKnownHostsFile=${shQuote(kh)}`];
+    } else if (o.knownHostsFile) {
+      hostsOpts = [
+        "-o",
+        "StrictHostKeyChecking=accept-new",
+        "-o",
+        `UserKnownHostsFile=${shQuote(o.knownHostsFile)}`,
+      ];
+    } else {
+      throw new WorkspaceError("config", "ssh needs known_hosts for the remote host");
+    }
+    const ssh = [
+      "ssh",
+      "-F",
+      "/dev/null",
+      "-i",
+      shQuote(keyFile),
+      "-o",
+      "IdentitiesOnly=yes",
+      "-o",
+      "BatchMode=yes",
+      ...hostsOpts,
+    ].join(" ");
+    return await fn({ GIT_SSH_COMMAND: ssh }, ["ssh"]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+// ---- push guards -----------------------------------------------------------------------------------
+
+/** The guard behind every push: only an agent/* branch, never the base branch. */
+export function assertPushable(branch: string, baseBranch?: string): void {
+  if (!AGENT_BRANCH_RE.test(branch) || branch === baseBranch) {
+    throw new WorkspaceError(
+      "refused",
+      `refusing to push "${branch}": only agent/* branches can be pushed`,
+    );
+  }
+}
+
+/** Refspec for one push: the same name on both sides, no `+`, so never a force push. */
+export function pushRefspec(branch: string, baseBranch?: string): string {
+  assertPushable(branch, baseBranch);
+  return `refs/heads/${branch}:refs/heads/${branch}`;
+}
+
+// ---- GitHub ----------------------------------------------------------------------------------------
+
+/** `owner/repo` for a github.com remote, or null for any other host. */
+export function parseGithubRemote(url: string): { owner: string; repo: string } | null {
+  const m =
+    /^https:\/\/(?:[^@/]+@)?github\.com\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+?)(?:\.git)?\/?$/i.exec(
+      url,
+    ) ??
+    /^ssh:\/\/(?:[^@/]+@)?github\.com(?::\d+)?\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+?)(?:\.git)?\/?$/i.exec(
+      url,
+    ) ??
+    /^(?:[A-Za-z0-9._-]+@)?github\.com:([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+?)(?:\.git)?$/i.exec(url);
+  if (!m) return null;
+  return { owner: m[1]!, repo: m[2]! };
+}
+
+export function compareUrl(owner: string, repo: string, base: string, branch: string): string {
+  const enc = (ref: string) => ref.split("/").map(encodeURIComponent).join("/");
+  return `https://github.com/${owner}/${repo}/compare/${enc(base)}...${enc(branch)}?expand=1`;
+}
+
+export type FetchLike = (
+  url: string,
+  init?: { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal },
+) => Promise<{ ok: boolean; status: number; json: () => Promise<unknown> }>;
+
+export interface OpenPrInput {
+  remoteUrl: string;
+  base: string;
+  branch: string;
+  title: string;
+  body: string;
+  /** GitHub token with pull-request write access. Null returns the compare URL only. */
+  token: string | null;
+}
+
+export interface OpenPrResult {
+  url: string | null;
+  /** Null when the remote is not on github.com. */
+  compareUrl: string | null;
+  number: number | null;
+}
+
+/**
+ * Open a PR through the GitHub REST API (ported from agentd remote.ts). A PR that already exists for
+ * the branch is returned. Any failure falls back to the compare URL; the token never appears in the
+ * result or in an error.
+ */
+export async function openPr(
+  i: OpenPrInput,
+  o: { apiBase: string; fetch: FetchLike; timeoutMs?: number },
+): Promise<OpenPrResult> {
+  assertPushable(i.branch, i.base);
+  const gh = parseGithubRemote(i.remoteUrl);
+  if (!gh) return { url: null, compareUrl: null, number: null };
+  const fallback: OpenPrResult = {
+    url: null,
+    compareUrl: compareUrl(gh.owner, gh.repo, i.base, i.branch),
+    number: null,
+  };
+  if (!i.token) return fallback;
+  const headers = {
+    Authorization: `Bearer ${i.token}`,
+    Accept: "application/vnd.github+json",
+    "X-GitHub-Api-Version": "2022-11-28",
+    "User-Agent": "polvo",
+    "Content-Type": "application/json",
+  };
+  const repoPath = `/repos/${encodeURIComponent(gh.owner)}/${encodeURIComponent(gh.repo)}`;
+  const signal = AbortSignal.timeout(o.timeoutMs ?? 20_000);
+  const asPr = (v: unknown): { url: string; number: number | null } | null => {
+    const r = v as { html_url?: unknown; number?: unknown } | null;
+    if (!r || typeof r.html_url !== "string") return null;
+    return { url: r.html_url, number: typeof r.number === "number" ? r.number : null };
+  };
+  try {
+    const res = await o.fetch(`${o.apiBase}${repoPath}/pulls`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        title: i.title.slice(0, 256),
+        head: i.branch,
+        base: i.base,
+        body: i.body.slice(0, 60_000),
+      }),
+      signal,
+    });
+    if (res.status === 201) {
+      const pr = asPr(await res.json());
+      if (pr) return { ...fallback, ...pr };
+    }
+    if (res.status === 422) {
+      const head = encodeURIComponent(`${gh.owner}:${i.branch}`);
+      const list = await o.fetch(`${o.apiBase}${repoPath}/pulls?state=open&head=${head}`, {
+        headers,
+        signal,
+      });
+      if (list.ok) {
+        const body = await list.json();
+        const pr = Array.isArray(body) ? asPr(body[0]) : null;
+        if (pr) return { ...fallback, ...pr };
+      }
+    }
+  } catch {
+    // network or parse failure: the compare URL still lets the owner open the PR by hand
+  }
+  return fallback;
+}

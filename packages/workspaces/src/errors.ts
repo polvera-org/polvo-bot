@@ -1,0 +1,40 @@
+export type WorkspaceErrorCode =
+  /** A path or ref escapes where it must stay, or is a symlink where a real directory is required. */
+  | "confinement"
+  /** A sensitive file was asked for by name. */
+  | "sensitive"
+  /** A file, attachment or diff is over its size cap, or a message has too many attachments. */
+  | "toolarge"
+  /** A directory, repository, ref or file does not exist. */
+  | "notfound"
+  /** Nothing to push. */
+  | "empty"
+  /** A git command failed. */
+  | "git"
+  /** The base branch cannot be resolved. */
+  | "base"
+  /** A run holds the checkout. Session actions refuse instead of waiting (CHAT-28). */
+  | "busy"
+  /** A push guard refused: not an agent/* branch, the base branch, or a force push. */
+  | "refused"
+  /** The branch changes CI configuration, which is never pushed. */
+  | "ci"
+  /** Bad input: unsupported URL, credentials in a URL, invalid slug, missing known_hosts. */
+  | "config"
+  /** The branch, checkout or mirror already exists. */
+  | "conflict"
+  /** Not a supported image. */
+  | "unsupported";
+
+export class WorkspaceError extends Error {
+  readonly code: WorkspaceErrorCode;
+
+  constructor(code: WorkspaceErrorCode, message: string) {
+    super(message);
+    this.name = "WorkspaceError";
+    this.code = code;
+  }
+}
+
+export const isWorkspaceError = (e: unknown, code?: WorkspaceErrorCode): e is WorkspaceError =>
+  e instanceof WorkspaceError && (code === undefined || e.code === code);

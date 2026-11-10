@@ -1,0 +1,1415 @@
+// @polvo/workspaces: host-owned mirrors, session checkouts, session actions, agent memory and
+// attachments (architecture section 6). Pure git and filesystem: no database, no kernel, no secrets
+// store. Credentials arrive as arguments for one call.
+//
+// The rule this module is built around: a checkout's `.git` belongs to the agent. The host never runs
+// git there as itself. To read a checkout it points git at the host-owned mirror
+// (`--git-dir=<mirror> --work-tree=<checkout>`) with an index the host keeps; to change the
+// checkout's `.git` it runs plumbing as the harness user. Every git call also carries command-scope
+// config that switches off hooks, fsmonitor, pagers, editors and helpers (proc.ts).
+import { constants as fsc } from "node:fs";
+import {
+  chmod,
+  chown,
+  copyFile,
+  lstat,
+  mkdir,
+  open,
+  readdir,
+  realpath,
+  rm,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
+import path from "node:path";
+
+import { WorkspaceError } from "./errors.js";
+import { CheckoutLocks, KeyedMutex, type Release } from "./locks.js";
+import {
+  AGENT_BRANCH_RE,
+  POLVO_EXCLUDES,
+  POLVO_EXCLUDE_PATHSPECS,
+  assertBranchName,
+  assertSlug,
+  ciConfigPaths,
+  excludeLiteral,
+  isInside,
+  isSensitivePath as baseIsSensitive,
+  literal,
+  newPath,
+  realDir,
+  safeRepoRel,
+} from "./paths.js";
+import { git, util, type GitCall, type RunAs } from "./proc.js";
+import {
+  classifyRemoteUrl,
+  openPr as openPrRequest,
+  pushRefspec,
+  stripUserInfo,
+  withRemoteEnv,
+  type FetchLike,
+  type GitAuth,
+  type OpenPrInput,
+  type OpenPrResult,
+} from "./remote.js";
+import { sniffImage, type ImageType } from "./attachments.js";
+
+// ---- public types ----------------------------------------------------------------------------------
+
+export interface CheckoutRef {
+  mirrorPath: string;
+  checkoutPath: string;
+  /** `agent/<slug>` */
+  branch: string;
+  baseSha: string;
+  runAs: RunAs | null;
+}
+
+export interface FileStat {
+  path: string;
+  /** A added, M modified, D deleted, T type changed (file <-> symlink). */
+  status: "A" | "M" | "D" | "T";
+  ins: number;
+  del: number;
+  binary: boolean;
+  /** Sensitive file: listed, content never shown, never committed. */
+  hidden: boolean;
+}
+
+export interface DiffStat {
+  files: FileStat[];
+  ins: number;
+  del: number;
+}
+
+/** Changed files the snapshot left out, with why. */
+export interface SkippedFile {
+  path: string;
+  reason: "too_large" | "foreign_owner" | "nested_repo";
+}
+
+export interface CheckoutStatus {
+  /** The working tree (minus `.polvo/`) equals the branch tip, and nothing was skipped. */
+  clean: boolean;
+  /** Branch tip in the mirror: the last app commit, or the base commit. */
+  tipSha: string;
+  baseSha: string;
+  /** App commits on the branch beyond the base. */
+  appCommits: number;
+  stat: DiffStat;
+  skipped: SkippedFile[];
+}
+
+export interface FilePatch {
+  path: string;
+  /** Unified diff, or null for a sensitive file or one over the size caps. */
+  patch: string | null;
+  hidden: boolean;
+  truncated: boolean;
+}
+
+export interface WorkspacesOptions {
+  /** Every mirror, checkout, scratch and memory path must sit inside this directory. */
+  dataDir?: string | null;
+  /** Allow `file://` and absolute-path remotes for clone URLs and push (tests, local setups). */
+  allowLocalRemotes?: boolean;
+  /** Extra sensitive-path rule, e.g. the redactor's `isSensitivePath`. */
+  isSensitivePath?: (p: string) => boolean;
+  /** Changed files larger than this are not snapshotted (diff, commit, memory). Default 25 MB. */
+  maxFileBytes?: number;
+  /** Per-file patch cap. Default 256 KB. */
+  maxPatchBytes?: number;
+  /** All patches of one diff. Default 2 MB. */
+  maxDiffBytes?: number;
+  /** Files that get a patch in one diff. Default 300. */
+  maxPatchFiles?: number;
+  /** Default https://api.github.com. */
+  githubApiBase?: string;
+  fetch?: FetchLike;
+  /** Trust-on-first-use known_hosts file for ssh credentials stored without host keys. */
+  knownHostsFile?: string;
+  setprivBin?: string;
+  /** Where temporary credential files go. Default os.tmpdir(). Must not be agent-readable. */
+  tmpDir?: string;
+  /** Clone, fetch and push timeout. Default 10 minutes. */
+  networkTimeoutMs?: number;
+}
+
+const MB = 1024 * 1024;
+const MAX_ATTACHMENT_BYTES = 10 * MB;
+const MAX_ATTACHMENTS_PER_MESSAGE = 4;
+const SHA_RE = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
+const MESSAGE_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+const ARG_CHUNK = 200;
+const DAY_MS = 86_400_000;
+
+const exists = (p: string) =>
+  lstat(p).then(
+    () => true,
+    () => false,
+  );
+
+function chunks<T>(xs: T[], n = ARG_CHUNK): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < xs.length; i += n) out.push(xs.slice(i, i + n));
+  return out;
+}
+
+function cleanIdent(v: string, what: string): string {
+  const s = String(v ?? "").trim();
+  if (!s || s.length > 200 || /[\0\n\r<>]/.test(s))
+    throw new WorkspaceError("config", `invalid ${what}`);
+  return s;
+}
+
+/** Parse `diff --numstat -z` and `--name-status -z` (both with --no-renames) into FileStats. */
+function parseStat(
+  numstat: string,
+  nameStatus: string,
+  hidden: (p: string) => boolean,
+): FileStat[] {
+  const statusOf = new Map<string, FileStat["status"]>();
+  const parts = nameStatus.split("\0").filter(Boolean);
+  for (let i = 0; i + 1 < parts.length; i += 2) {
+    const c = parts[i]![0];
+    statusOf.set(parts[i + 1]!, c === "A" || c === "D" || c === "T" ? c : "M");
+  }
+  const files: FileStat[] = [];
+  for (const entry of numstat.split("\0").filter(Boolean)) {
+    const [ins, del, ...rest] = entry.split("\t");
+    const file = rest.join("\t");
+    const isHidden = hidden(file);
+    const binary = ins === "-";
+    files.push({
+      path: file,
+      status: statusOf.get(file) ?? "M",
+      ins: isHidden || binary ? 0 : Number(ins),
+      del: isHidden || binary ? 0 : Number(del),
+      binary,
+      hidden: isHidden,
+    });
+  }
+  return files;
+}
+
+const statOf = (files: FileStat[]): DiffStat => ({
+  files,
+  ins: files.reduce((n, f) => n + f.ins, 0),
+  del: files.reduce((n, f) => n + f.del, 0),
+});
+
+// ---- the factory -------------------------------------------------------------------------------------
+
+export function createWorkspaces(opts: WorkspacesOptions = {}) {
+  const dataDirInput = opts.dataDir ?? null;
+  let dataDirReal: string | null | undefined;
+  const maxFileBytes = opts.maxFileBytes ?? 25 * MB;
+  const maxPatchBytes = opts.maxPatchBytes ?? 256 * 1024;
+  const maxDiffBytes = opts.maxDiffBytes ?? 2 * MB;
+  const maxPatchFiles = opts.maxPatchFiles ?? 300;
+  const netTimeout = opts.networkTimeoutMs ?? 600_000;
+  const allowLocal = Boolean(opts.allowLocalRemotes);
+  const setprivBin = opts.setprivBin;
+  const fetchImpl = opts.fetch ?? globalThis.fetch;
+  const apiBase = opts.githubApiBase ?? "https://api.github.com";
+  const isHidden = (p: string) => baseIsSensitive(p) || Boolean(opts.isSensitivePath?.(p));
+
+  const mirrorLocks = new KeyedMutex();
+  const indexLocks = new KeyedMutex();
+  const memoryLocks = new KeyedMutex();
+  const checkoutLocks = new CheckoutLocks();
+
+  async function dataDir(): Promise<string | null> {
+    if (dataDirReal !== undefined) return dataDirReal;
+    dataDirReal = dataDirInput === null ? null : await realpath(dataDirInput);
+    return dataDirReal;
+  }
+
+  const lockKey = (checkoutPath: string) => path.resolve(checkoutPath);
+
+  /** git against a repository the host owns (mirror, memory). */
+  const hostGit = (gitDir: string, args: string[], c: Omit<GitCall, "gitDir"> = {}) =>
+    git(args, { setprivBin, ...c, gitDir });
+
+  async function mirrorOf(mirrorPath: string): Promise<string> {
+    return realDir(mirrorPath, await dataDir(), "mirror");
+  }
+
+  function checkRef(c: CheckoutRef): void {
+    if (!AGENT_BRANCH_RE.test(c.branch))
+      throw new WorkspaceError("confinement", "not an agent/* branch");
+    if (!SHA_RE.test(c.baseSha)) throw new WorkspaceError("config", "invalid base sha");
+  }
+
+  const slugOf = (branch: string) => branch.slice("agent/".length);
+  const indexFile = (mirror: string, branch: string) =>
+    path.join(mirror, "polvo", "index", slugOf(branch));
+
+  /** Fix group ownership and modes of a host-owned tree the harness group may read but not write. */
+  async function shareReadOnly(
+    root: string,
+    gid: number | null,
+    skip: string[] = [],
+  ): Promise<void> {
+    if (gid === null) return;
+    const uid = process.getuid?.() ?? -1;
+    const walk = async (p: string): Promise<void> => {
+      if (skip.includes(p)) return;
+      const st = await lstat(p);
+      if (st.isSymbolicLink()) return;
+      await chown(p, uid, gid);
+      if (st.isDirectory()) {
+        await chmod(p, 0o2750);
+        for (const e of await readdir(p)) await walk(path.join(p, e));
+      } else {
+        await chmod(p, st.mode & 0o100 ? 0o750 : 0o640);
+      }
+    };
+    await walk(root);
+  }
+
+  async function ensureParent(p: string, gid: number | null): Promise<void> {
+    const parent = path.dirname(p);
+    if (await exists(parent)) return;
+    const root = await dataDir();
+    const resolved = path.resolve(parent);
+    if (root !== null && !isInside(resolved, root)) {
+      throw new WorkspaceError("confinement", "path is outside the data directory");
+    }
+    await mkdir(parent, { recursive: true, mode: 0o2770 });
+    if (gid !== null) {
+      await chown(parent, process.getuid?.() ?? -1, gid);
+      await chmod(parent, 0o2770);
+    }
+  }
+
+  /** Remove a directory an agent could write into. Contents go as the harness user. */
+  async function removeTree(p: string, runAs: RunAs | null): Promise<void> {
+    const st = await lstat(p).catch(() => null);
+    if (!st) return;
+    if (st.isSymbolicLink() || !st.isDirectory()) {
+      await unlink(p);
+      return;
+    }
+    const real = await realDir(p, await dataDir(), "directory");
+    await util("/bin/chmod", ["-R", "u+rwX", "--", real], { runAs, setprivBin, ok: [0, 1] });
+    await util("/bin/rm", ["-rf", "--", real], { runAs, setprivBin, ok: [0, 1] });
+    await rm(real, { recursive: true, force: true });
+  }
+
+  /** mkdir inside an agent-writable directory, as the harness user. */
+  async function mkdirsAs(dirs: string[], runAs: RunAs | null, gid: number | null): Promise<void> {
+    const mode = gid === null ? [] : ["-m", "2770"];
+    await util("/bin/mkdir", ["-p", ...mode, "--", ...dirs], { runAs, setprivBin });
+  }
+
+  async function linkMemoryAs(
+    root: string,
+    agentSlug: string,
+    memoryDir: string,
+    runAs: RunAs | null,
+  ) {
+    assertSlug(agentSlug, "agent slug");
+    if (!path.isAbsolute(memoryDir))
+      throw new WorkspaceError("config", "memory dir must be absolute");
+    const link = path.join(root, ".polvo", "memory", agentSlug);
+    await util("/bin/ln", ["-sfn", "--", memoryDir, link], { runAs, setprivBin });
+  }
+
+  // ---- snapshots: reading a checkout through the mirror ------------------------------------------
+
+  interface Snap {
+    mirror: string;
+    checkout: string;
+    tip: string;
+    tipTree: string;
+    tree: string;
+    files: FileStat[];
+    skipped: SkippedFile[];
+    index: string;
+  }
+
+  async function tipOf(mirror: string, c: CheckoutRef): Promise<string> {
+    const r = await hostGit(
+      mirror,
+      ["rev-parse", "--verify", "-q", `refs/heads/${c.branch}^{commit}`],
+      {
+        ok: [0, 1],
+      },
+    );
+    if (r.code === 0) return r.stdout.trim();
+    const b = await hostGit(mirror, ["rev-parse", "--verify", "-q", `${c.baseSha}^{commit}`], {
+      ok: [0, 1],
+    });
+    if (b.code !== 0)
+      throw new WorkspaceError("notfound", "neither the branch nor its base exists in the mirror");
+    return b.stdout.trim();
+  }
+
+  /**
+   * Point index entries for `paths` back at `tip` (or drop them when `tip` lacks them). Used for
+   * files a snapshot must not take from the working tree: sensitive, too large, foreign-owned.
+   */
+  async function restoreToTip(
+    G: (a: string[], c?: Partial<GitCall>) => Promise<{ stdout: string }>,
+    tip: string | null,
+    paths: string[],
+    scratchIndex: string,
+  ) {
+    if (!paths.length) return;
+    const found = new Map<string, string>();
+    if (tip) {
+      await G(["read-tree", tip], { extraEnv: { GIT_INDEX_FILE: scratchIndex } });
+      try {
+        for (const part of chunks(paths)) {
+          const out = (
+            await G(["ls-files", "-s", "-z", "--", ...part.map(literal)], {
+              extraEnv: { GIT_INDEX_FILE: scratchIndex },
+            })
+          ).stdout;
+          for (const rec of out.split("\0").filter(Boolean)) {
+            const tab = rec.indexOf("\t");
+            const [mode, sha] = rec.slice(0, tab).split(" ");
+            found.set(rec.slice(tab + 1), `${mode} ${sha}`);
+          }
+        }
+      } finally {
+        await rm(scratchIndex, { force: true });
+      }
+    }
+    const zero = "0".repeat(tip?.length ?? 40);
+    const lines = paths.map((p) => `${found.get(p) ?? `0 ${zero}`}\t${p}\0`).join("");
+    await G(["update-index", "-z", "--index-info"], { input: lines });
+  }
+
+  /**
+   * Stage the working tree into an index the host keeps, without trusting the checkout's `.git`.
+   * Large and foreign-owned files are left at their tip version and reported.
+   */
+  async function snapshotWith(
+    gitDir: string,
+    workTree: string,
+    index: string,
+    tip: string | null,
+    runAs: RunAs | null,
+    excludes: string[],
+  ) {
+    const G = (args: string[], c: Partial<GitCall> = {}) =>
+      git(args, {
+        setprivBin,
+        timeoutMs: 300_000,
+        ...c,
+        gitDir,
+        workTree,
+        extraEnv: { GIT_INDEX_FILE: index, ...c.extraEnv },
+      });
+    if (!(await exists(index))) {
+      if (tip) await G(["read-tree", tip]);
+    }
+    const listed = (
+      await G(["ls-files", "-z", "-m", "-o", "--exclude-standard", "--", ".", ...excludes])
+    ).stdout;
+    const skipped: SkippedFile[] = [];
+    const uid = runAs?.uid;
+    for (const rel of new Set(listed.split("\0").filter(Boolean))) {
+      // `dir/` is an untracked nested repository (an agent's `git init`). Adding it would record a
+      // gitlink, or fail outright when it has no commit, so it is left out and reported.
+      if (rel.endsWith("/")) {
+        skipped.push({ path: rel.slice(0, -1), reason: "nested_repo" });
+        continue;
+      }
+      const st = await lstat(path.join(workTree, rel)).catch(() => null);
+      if (!st || !st.isFile()) continue;
+      if (st.size > maxFileBytes) skipped.push({ path: rel, reason: "too_large" });
+      // A file in an agent's tree owned by someone else is a hard link to a file the agent could not
+      // read itself. The host must not read it on the agent's behalf.
+      else if (uid !== undefined && st.uid !== uid)
+        skipped.push({ path: rel, reason: "foreign_owner" });
+    }
+    // `git add` fails when an exclude pathspec names an ignored path, so `.polvo/` is kept out by
+    // the mirror's info/exclude, and skipped files are excluded only when they are not ignored.
+    let addExcludes = skipped.map((s) => s.path);
+    if (addExcludes.length) {
+      const r = await G(["check-ignore", "-z", "--stdin"], {
+        input: addExcludes.join("\0") + "\0",
+        ok: [0, 1],
+      });
+      const ignored = new Set(r.stdout.split("\0").filter(Boolean));
+      addExcludes = addExcludes.filter((p) => !ignored.has(p));
+    }
+    const specs = [".", ...addExcludes.map(excludeLiteral)];
+    await G(["add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"], {
+      input: specs.join("\0"),
+    });
+    await restoreToTip(
+      G,
+      tip,
+      skipped.map((s) => s.path),
+      `${index}.tip`,
+    );
+    return { G, skipped };
+  }
+
+  async function snapshot(c: CheckoutRef): Promise<Snap> {
+    checkRef(c);
+    const mirror = await mirrorOf(c.mirrorPath);
+    const checkout = await realDir(c.checkoutPath, await dataDir(), "checkout");
+    const index = indexFile(mirror, c.branch);
+    return indexLocks.run(index, async () => {
+      await mkdir(path.dirname(index), { recursive: true, mode: 0o700 });
+      const tip = await tipOf(mirror, c);
+      const { G, skipped } = await snapshotWith(
+        mirror,
+        checkout,
+        index,
+        tip,
+        c.runAs,
+        POLVO_EXCLUDE_PATHSPECS,
+      );
+      const tree = (await G(["write-tree"])).stdout.trim();
+      const tipTree = (await G(["rev-parse", `${tip}^{tree}`])).stdout.trim();
+      const base = [
+        "diff",
+        "--cached",
+        "--no-renames",
+        "--no-ext-diff",
+        "--no-textconv",
+        "-z",
+        tip,
+      ];
+      const num = (await G([...base, "--numstat"])).stdout;
+      const names = (await G([...base, "--name-status"])).stdout;
+      return {
+        mirror,
+        checkout,
+        tip,
+        tipTree,
+        tree,
+        files: parseStat(num, names, isHidden),
+        skipped,
+        index,
+      };
+    });
+  }
+
+  async function appCommits(mirror: string, base: string, tip: string): Promise<number> {
+    if (base === tip) return 0;
+    const r = await hostGit(mirror, ["rev-list", "--count", `${base}..${tip}`], { ok: [0, 128] });
+    return r.code === 0 ? Number(r.stdout.trim()) || 0 : 0;
+  }
+
+  async function status(c: CheckoutRef): Promise<CheckoutStatus> {
+    const s = await snapshot(c);
+    return {
+      clean: s.tree === s.tipTree && s.skipped.length === 0,
+      tipSha: s.tip,
+      baseSha: c.baseSha,
+      appCommits: await appCommits(s.mirror, c.baseSha, s.tip),
+      stat: statOf(s.files),
+      skipped: s.skipped,
+    };
+  }
+
+  // ---- inside the checkout, as the harness user --------------------------------------------------
+
+  async function checkoutGitDir(c: CheckoutRef): Promise<{ checkout: string; gitDir: string }> {
+    const checkout = await realDir(c.checkoutPath, await dataDir(), "checkout");
+    const gitDir = path.join(checkout, ".git");
+    const st = await lstat(gitDir).catch(() => null);
+    // A `.git` file or symlink could point the harness-user commands at another repository.
+    if (!st || st.isSymbolicLink() || !st.isDirectory()) {
+      throw new WorkspaceError("confinement", "the checkout's .git is not a directory");
+    }
+    return { checkout, gitDir };
+  }
+
+  function agentGit(c: CheckoutRef, gitDir: string, mirror: string) {
+    return (args: string[], extra: Partial<GitCall> = {}) =>
+      git(args, {
+        setprivBin,
+        ...extra,
+        gitDir,
+        runAs: c.runAs,
+        safeDirs: [path.dirname(gitDir), mirror],
+      });
+  }
+
+  async function syncCheckout(c: CheckoutRef, mirror: string, sha: string): Promise<void> {
+    const { gitDir } = await checkoutGitDir(c);
+    const G = agentGit(c, gitDir, mirror);
+    // Plumbing only: no hooks (also off by config), no filters, no fsmonitor.
+    await G(["symbolic-ref", "HEAD", `refs/heads/${c.branch}`]);
+    await G(["update-ref", `refs/heads/${c.branch}`, sha]);
+    await G(["read-tree", sha]);
+  }
+
+  async function foldAgentCommits(c: CheckoutRef): Promise<{ folded: boolean; commits: number }> {
+    checkRef(c);
+    const mirror = await mirrorOf(c.mirrorPath);
+    const { gitDir } = await checkoutGitDir(c);
+    const G = agentGit(c, gitDir, mirror);
+    const tip = await tipOf(mirror, c);
+    const head = (
+      await G(["rev-parse", "--verify", "-q", "HEAD^{commit}"], { ok: [0, 1, 128] })
+    ).stdout.trim();
+    const sym = (await G(["symbolic-ref", "-q", "HEAD"], { ok: [0, 1, 128] })).stdout.trim();
+    if (head === tip && sym === `refs/heads/${c.branch}`) return { folded: false, commits: 0 };
+    let commits = 0;
+    if (head && head !== tip) {
+      const r = await G(["rev-list", "--count", `${tip}..${head}`], { ok: [0, 128] });
+      commits = r.code === 0 ? Number(r.stdout.trim()) || 0 : 0;
+    }
+    // A soft reset: HEAD back on the app's branch at the app's tip; index and files untouched, so the
+    // agent's commits become uncommitted changes (CHAT-25).
+    await G(["symbolic-ref", "HEAD", `refs/heads/${c.branch}`]);
+    await G(["update-ref", `refs/heads/${c.branch}`, tip]);
+    return { folded: head !== tip, commits };
+  }
+
+  // ---- the API -------------------------------------------------------------------------------------
+
+  return {
+    // -- mirrors (6.1) --
+
+    /** Clone a workspace into a host-owned bare mirror. A local path is only read. */
+    async createMirror(o: {
+      source: { kind: "path"; path: string } | { kind: "clone"; url: string };
+      mirrorPath: string;
+      gid: number | null;
+      auth?: GitAuth;
+      onProgress?: (line: string) => void;
+    }): Promise<{ defaultBranch: string; remoteUrl: string | null }> {
+      const target = await newPath(o.mirrorPath, await dataDir(), "mirror");
+      return mirrorLocks.run(target, async () => {
+        let remoteUrl: string | null;
+        try {
+          if (o.source.kind === "path") {
+            const src = await realDir(o.source.path, null, "repository").catch(() => {
+              throw new WorkspaceError(
+                "notfound",
+                "the path does not exist or is not a readable directory",
+              );
+            });
+            const probe = await git(["rev-parse", "--absolute-git-dir"], {
+              cwd: src,
+              safeDirs: [src],
+              ok: [0, 128],
+            });
+            if (probe.code !== 0) {
+              throw new WorkspaceError(
+                "notfound",
+                /dubious ownership|safe\.directory/.test(probe.stderr)
+                  ? "the repository is not readable by the service"
+                  : "the path is not a git repository",
+              );
+            }
+            const srcGitDir = probe.stdout.trim();
+            const origin = await git(["config", "--get", "remote.origin.url"], {
+              cwd: src,
+              safeDirs: [src],
+              ok: [0, 1],
+            });
+            remoteUrl =
+              origin.code === 0 && origin.stdout.trim()
+                ? stripUserInfo(origin.stdout.trim())
+                : null;
+            // --no-local: objects are packed and copied, never hard-linked to the owner's repository.
+            await git(
+              ["clone", "--bare", "--no-local", "--template=", "--progress", "--", src, target],
+              {
+                protocols: ["file"],
+                safeDirs: [src, srcGitDir],
+                timeoutMs: netTimeout,
+                onStderrLine: o.onProgress,
+              },
+            );
+            await hostGit(target, ["config", "polvo.source", "path"]);
+          } else {
+            const url = o.source.url;
+            classifyRemoteUrl(url, { allowLocal });
+            await withRemoteEnv(
+              url,
+              o.auth,
+              { allowLocal, knownHostsFile: opts.knownHostsFile, tmpRoot: opts.tmpDir },
+              (extraEnv, protocols) =>
+                git(["clone", "--bare", "--template=", "--progress", "--", url, target], {
+                  protocols,
+                  extraEnv,
+                  timeoutMs: netTimeout,
+                  onStderrLine: o.onProgress,
+                }),
+            );
+            remoteUrl = stripUserInfo(url);
+            await hostGit(target, ["config", "polvo.source", "clone"]);
+          }
+          await hostGit(target, ["config", "gc.auto", "0"]);
+          await hostGit(target, ["config", "core.logAllRefUpdates", "always"]);
+          if (o.gid !== null) await hostGit(target, ["config", "core.sharedRepository", "0640"]);
+          await mkdir(path.join(target, "info"), { recursive: true });
+          await writeFile(path.join(target, "info", "exclude"), `${POLVO_EXCLUDES.join("\n")}\n`);
+          // Clone template for checkouts: no hooks, the app's excludes.
+          await mkdir(path.join(target, "polvo", "template", "info"), { recursive: true });
+          await writeFile(
+            path.join(target, "polvo", "template", "info", "exclude"),
+            `${POLVO_EXCLUDES.join("\n")}\n`,
+          );
+          await mkdir(path.join(target, "polvo", "index"), { recursive: true, mode: 0o700 });
+          await shareReadOnly(target, o.gid, [path.join(target, "polvo", "index")]);
+          await chmod(path.join(target, "polvo", "index"), 0o700);
+
+          const head = await hostGit(target, ["symbolic-ref", "--short", "-q", "HEAD"], {
+            ok: [0, 1, 128],
+          });
+          const candidates = [head.stdout.trim(), "main", "master"].filter(Boolean);
+          for (const b of candidates) {
+            const r = await hostGit(
+              target,
+              ["rev-parse", "--verify", "-q", `refs/heads/${b}^{commit}`],
+              {
+                ok: [0, 1],
+              },
+            );
+            if (r.code === 0) return { defaultBranch: b, remoteUrl };
+          }
+          const first = await hostGit(target, [
+            "for-each-ref",
+            "--count=1",
+            "--format=%(refname:short)",
+            "refs/heads/",
+          ]);
+          if (!first.stdout.trim())
+            throw new WorkspaceError("base", "the repository has no branches");
+          return { defaultBranch: first.stdout.trim(), remoteUrl };
+        } catch (e) {
+          await rm(target, { recursive: true, force: true });
+          throw e;
+        }
+      });
+    },
+
+    /** "Update base": fetch every branch except agent/* from the mirror's origin. */
+    async updateBase(o: { mirrorPath: string; auth?: GitAuth }): Promise<void> {
+      const mirror = await mirrorOf(o.mirrorPath);
+      await mirrorLocks.run(mirror, async () => {
+        const url = (await hostGit(mirror, ["config", "--get", "remote.origin.url"])).stdout.trim();
+        const source = (
+          await hostGit(mirror, ["config", "--get", "polvo.source"], { ok: [0, 1] })
+        ).stdout.trim();
+        const local = allowLocal || source === "path";
+        const remote = url;
+        await withRemoteEnv(
+          remote,
+          o.auth,
+          { allowLocal: local, knownHostsFile: opts.knownHostsFile, tmpRoot: opts.tmpDir },
+          (extraEnv, protocols) =>
+            hostGit(
+              mirror,
+              [
+                "fetch",
+                "--quiet",
+                "--no-write-fetch-head",
+                "--",
+                remote,
+                "+refs/heads/*:refs/heads/*",
+                "^refs/heads/agent/*",
+              ],
+              { protocols, extraEnv, timeoutMs: netTimeout, safeDirs: local ? [remote] : [] },
+            ),
+        );
+      });
+    },
+
+    async removeMirror(mirrorPath: string): Promise<void> {
+      const mirror = await mirrorOf(mirrorPath);
+      await mirrorLocks.run(mirror, async () => {
+        const bare = await hostGit(mirror, ["rev-parse", "--is-bare-repository"], { ok: [0, 128] });
+        if (bare.stdout.trim() !== "true")
+          throw new WorkspaceError("confinement", "not a bare mirror");
+        await rm(mirror, { recursive: true, force: true });
+      });
+    },
+
+    // -- checkouts (6.2) --
+
+    /**
+     * A session checkout on a new `agent/<slug>` branch, objects borrowed from the mirror. Created as
+     * the harness user, so its `.git` is the agent's from the start.
+     */
+    async createCheckout(o: {
+      mirrorPath: string;
+      checkoutPath: string;
+      baseBranch: string;
+      slug: string;
+      runAs: RunAs | null;
+      gid?: number | null;
+      memory?: { agentSlug: string; dir: string };
+    }): Promise<{ branch: string; baseSha: string; checkoutPath: string }> {
+      assertSlug(o.slug);
+      assertBranchName(o.baseBranch);
+      const gid = o.gid ?? null;
+      const branch = `agent/${o.slug}`;
+      const mirror = await mirrorOf(o.mirrorPath);
+      await ensureParent(o.checkoutPath, gid);
+      const target = await newPath(o.checkoutPath, await dataDir(), "checkout");
+      const baseSha = await mirrorLocks.run(mirror, async () => {
+        const r = await hostGit(
+          mirror,
+          ["rev-parse", "--verify", "-q", `refs/heads/${o.baseBranch}^{commit}`],
+          {
+            ok: [0, 1],
+          },
+        );
+        if (r.code !== 0)
+          throw new WorkspaceError("base", `base branch "${o.baseBranch}" not found`);
+        const sha = r.stdout.trim();
+        const created = await hostGit(mirror, ["update-ref", "--stdin"], {
+          input: `create refs/heads/${branch} ${sha}\n`,
+          ok: [0, 1, 128],
+        });
+        if (created.code !== 0)
+          throw new WorkspaceError("conflict", `branch ${branch} already exists`);
+        return sha;
+      });
+      try {
+        await git(
+          [
+            "clone",
+            "--shared",
+            "--no-checkout",
+            "--quiet",
+            `--template=${path.join(mirror, "polvo", "template")}`,
+            "--",
+            mirror,
+            target,
+          ],
+          {
+            runAs: o.runAs,
+            protocols: ["file"],
+            safeDirs: [mirror],
+            cwd: path.dirname(target),
+            setprivBin,
+            timeoutMs: 300_000,
+          },
+        );
+        const ref: CheckoutRef = {
+          mirrorPath: mirror,
+          checkoutPath: target,
+          branch,
+          baseSha,
+          runAs: o.runAs,
+        };
+        const { gitDir } = await checkoutGitDir(ref);
+        await git(["checkout", "-q", "-b", branch, baseSha], {
+          gitDir,
+          workTree: target,
+          runAs: o.runAs,
+          safeDirs: [mirror],
+          setprivBin,
+          timeoutMs: 300_000,
+        });
+        const p = (x: string) => path.join(target, ".polvo", x);
+        await mkdirsAs(
+          [path.join(target, ".polvo"), p("attachments"), p("scratch"), p("memory")],
+          o.runAs,
+          gid,
+        );
+        if (o.memory) await linkMemoryAs(target, o.memory.agentSlug, o.memory.dir, o.runAs);
+        return { branch, baseSha, checkoutPath: target };
+      } catch (e) {
+        await removeTree(target, o.runAs).catch(() => {});
+        await mirrorLocks.run(mirror, () =>
+          hostGit(mirror, ["update-ref", "-d", `refs/heads/${branch}`], { ok: [0, 1, 128] }),
+        );
+        throw e;
+      }
+    },
+
+    /** Working folder for a chat with no workspace (WS-6): the checkout layout without `.git`. */
+    async createScratch(o: {
+      path: string;
+      gid: number | null;
+      runAs?: RunAs | null;
+      memory?: { agentSlug: string; dir: string };
+    }): Promise<{ path: string }> {
+      const runAs = o.runAs ?? null;
+      await ensureParent(o.path, o.gid);
+      const target = await newPath(o.path, await dataDir(), "scratch directory");
+      const p = (x: string) => path.join(target, ".polvo", x);
+      await mkdirsAs(
+        [target, path.join(target, ".polvo"), p("attachments"), p("scratch"), p("memory")],
+        runAs,
+        o.gid,
+      );
+      if (o.memory) await linkMemoryAs(target, o.memory.agentSlug, o.memory.dir, runAs);
+      return { path: target };
+    },
+
+    /** (Re)link an agent's memory into a checkout or scratch folder at `.polvo/memory/<agent>`. */
+    async linkMemory(o: {
+      path: string;
+      agentSlug: string;
+      memoryDir: string;
+      runAs: RunAs | null;
+    }) {
+      const root = await realDir(o.path, await dataDir(), "checkout");
+      await mkdirsAs([path.join(root, ".polvo", "memory")], o.runAs, null);
+      await linkMemoryAs(root, o.agentSlug, o.memoryDir, o.runAs);
+    },
+
+    /** Remove a scratch folder or an orphaned checkout directory. Does not touch any branch. */
+    async removeDirectory(o: { path: string; runAs: RunAs | null }): Promise<void> {
+      await removeTree(path.resolve(o.path), o.runAs);
+    },
+
+    /**
+     * Checkout and scratch folders under `roots` with no activity for `days` (WS-8). Report only.
+     * Activity is the newest mtime in a bounded walk, plus the checkout's index and HEAD.
+     */
+    async listStale(o: { roots: string[]; days?: number; now?: number }) {
+      const days = o.days ?? 14;
+      const now = o.now ?? Date.now();
+      const out: {
+        path: string;
+        kind: "checkout" | "scratch";
+        lastActivityMs: number;
+        idleDays: number;
+      }[] = [];
+      const root = await dataDir();
+      for (const r of o.roots) {
+        const dir = await realDir(r, root, "root").catch(() => null);
+        if (!dir) continue;
+        for (const e of await readdir(dir, { withFileTypes: true })) {
+          if (!e.isDirectory()) continue;
+          const p = path.join(dir, e.name);
+          const last = await lastActivity(p);
+          if (now - last < days * DAY_MS) continue;
+          out.push({
+            path: p,
+            kind: (await exists(path.join(p, ".git"))) ? "checkout" : "scratch",
+            lastActivityMs: last,
+            idleDays: Math.floor((now - last) / DAY_MS),
+          });
+        }
+      }
+      return out.sort((a, b) => a.lastActivityMs - b.lastActivityMs);
+    },
+
+    // -- session actions (6.3) --
+
+    status,
+
+    /** Nothing in the working tree differs from the branch tip. */
+    async isClean(c: CheckoutRef): Promise<boolean> {
+      return (await status(c)).clean;
+    },
+
+    /** Uncommitted changes, or app commits on the branch. Discard needs confirmation when true. */
+    async hasUnsavedWork(c: CheckoutRef): Promise<boolean> {
+      const s = await status(c);
+      return !s.clean || s.appCommits > 0;
+    },
+
+    /** Summary and per-file patches against the branch tip, size-capped. Allowed during a run. */
+    async diff(
+      c: CheckoutRef,
+    ): Promise<{
+      stat: DiffStat;
+      patches: FilePatch[];
+      skipped: SkippedFile[];
+      truncated: boolean;
+    }> {
+      const s = await snapshot(c);
+      const visible = s.files.filter((f) => !f.hidden && !f.binary);
+      const wanted = visible.slice(0, maxPatchFiles);
+      const patchOf = new Map<string, string>();
+      const flags = [
+        "diff",
+        "--cached",
+        "--no-renames",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-color",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+        s.tip,
+        "--",
+      ];
+      await indexLocks.run(s.index, async () => {
+        const G = (args: string[]) =>
+          git(args, {
+            setprivBin,
+            gitDir: s.mirror,
+            workTree: s.checkout,
+            extraEnv: { GIT_INDEX_FILE: s.index },
+          });
+        if (!wanted.length) return;
+        const out = (await G([...flags, ...wanted.map((f) => literal(f.path))])).stdout;
+        const parts = out.split(/^(?=diff --git )/m).filter((x) => x.startsWith("diff --git "));
+        if (parts.length === wanted.length)
+          wanted.forEach((f, i) => patchOf.set(f.path, parts[i]!));
+        else
+          for (const f of wanted)
+            patchOf.set(f.path, (await G([...flags, literal(f.path)])).stdout);
+      });
+      let total = 0;
+      let truncated = visible.length > wanted.length;
+      const patches: FilePatch[] = s.files.map((f) => {
+        const p = patchOf.get(f.path);
+        if (f.hidden || p === undefined)
+          return { path: f.path, patch: null, hidden: f.hidden, truncated: !f.hidden && !f.binary };
+        const bytes = Buffer.byteLength(p);
+        if (bytes > maxPatchBytes || total + bytes > maxDiffBytes) {
+          truncated = true;
+          return { path: f.path, patch: null, hidden: false, truncated: true };
+        }
+        total += bytes;
+        return { path: f.path, patch: p, hidden: false, truncated: false };
+      });
+      return { stat: statOf(s.files), patches, skipped: s.skipped, truncated };
+    },
+
+    /** One file's patch, for the diff view. Sensitive files are refused. */
+    async diffFile(c: CheckoutRef, rel: string, o: { maxBytes?: number } = {}): Promise<FilePatch> {
+      const clean = safeRepoRel(rel);
+      if (isHidden(clean)) throw new WorkspaceError("sensitive", "file is sensitive");
+      const s = await snapshot(c);
+      const out = await indexLocks.run(
+        s.index,
+        async () =>
+          (
+            await git(
+              [
+                "diff",
+                "--cached",
+                "--no-renames",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--no-color",
+                "--src-prefix=a/",
+                "--dst-prefix=b/",
+                s.tip,
+                "--",
+                literal(clean),
+              ],
+              {
+                setprivBin,
+                gitDir: s.mirror,
+                workTree: s.checkout,
+                extraEnv: { GIT_INDEX_FILE: s.index },
+              },
+            )
+          ).stdout,
+      );
+      const cap = o.maxBytes ?? maxDiffBytes;
+      if (Buffer.byteLength(out) > cap)
+        return { path: clean, patch: null, hidden: false, truncated: true };
+      return { path: clean, patch: out, hidden: false, truncated: false };
+    },
+
+    /**
+     * Commit the working tree (minus sensitive, too-large and foreign files) onto the branch in the
+     * mirror, as the owner. The checkout is then moved to the new commit as the harness user, so the
+     * agent's next run sees a clean tree. `sha: null` means nothing to commit.
+     */
+    async commit(
+      c: CheckoutRef,
+      o: {
+        message: string;
+        author: { name: string; email: string };
+        committer?: { name: string; email: string };
+      },
+    ): Promise<{
+      sha: string | null;
+      stat: DiffStat;
+      skipped: string[];
+      skippedFiles: SkippedFile[];
+      checkoutSynced: boolean;
+    }> {
+      const author = {
+        name: cleanIdent(o.author.name, "author name"),
+        email: cleanIdent(o.author.email, "author email"),
+      };
+      const committer = o.committer
+        ? {
+            name: cleanIdent(o.committer.name, "committer name"),
+            email: cleanIdent(o.committer.email, "committer email"),
+          }
+        : author;
+      return checkoutLocks.action(lockKey(c.checkoutPath), async () => {
+        const s = await snapshot(c);
+        const hidden = s.files.filter((f) => f.hidden).map((f) => f.path);
+        const committed = s.files.filter((f) => !f.hidden);
+        const tree = await indexLocks.run(s.index, async () => {
+          const tmpIndex = `${s.index}.commit`;
+          await copyFile(s.index, tmpIndex);
+          try {
+            const G = (args: string[], x: Partial<GitCall> = {}) =>
+              git(args, {
+                setprivBin,
+                ...x,
+                gitDir: s.mirror,
+                workTree: s.checkout,
+                extraEnv: { GIT_INDEX_FILE: tmpIndex, ...x.extraEnv },
+              });
+            await restoreToTip(G, s.tip, hidden, `${s.index}.tip`);
+            return (await G(["write-tree"])).stdout.trim();
+          } finally {
+            await rm(tmpIndex, { force: true });
+          }
+        });
+        const base = { stat: statOf(committed), skipped: hidden, skippedFiles: s.skipped };
+        if (tree === s.tipTree) return { ...base, sha: null, checkoutSynced: true };
+        const text = String(o.message ?? "")
+          .replaceAll("\0", "")
+          .trim()
+          .slice(0, 10_000);
+        const message = text || `agent: ${slugOf(c.branch).replaceAll("-", " ")}`;
+        const sha = (
+          await hostGit(s.mirror, ["commit-tree", tree, "-p", s.tip, "-F", "-"], {
+            input: `${message}\n`,
+            extraEnv: {
+              GIT_AUTHOR_NAME: author.name,
+              GIT_AUTHOR_EMAIL: author.email,
+              GIT_COMMITTER_NAME: committer.name,
+              GIT_COMMITTER_EMAIL: committer.email,
+            },
+          })
+        ).stdout.trim();
+        await mirrorLocks.run(s.mirror, async () => {
+          const r = await hostGit(
+            s.mirror,
+            ["update-ref", "-m", "polvo: commit", `refs/heads/${c.branch}`, sha, s.tip],
+            { ok: [0, 1, 128] },
+          );
+          if (r.code !== 0)
+            throw new WorkspaceError("conflict", "the branch moved while committing; try again");
+        });
+        let checkoutSynced = true;
+        try {
+          await syncCheckout(c, s.mirror, sha);
+        } catch {
+          checkoutSynced = false;
+        }
+        return { ...base, sha, checkoutSynced };
+      });
+    },
+
+    /**
+     * At the end of every run: if the agent committed, put HEAD back on the app's tip and keep its
+     * changes uncommitted (CHAT-25). Call it while holding the run lease.
+     */
+    foldAgentCommits,
+
+    /**
+     * Remove the checkout and delete its branch in the mirror. Without `force`, returns
+     * `needsConfirm: true` instead when there is unsaved work (CHAT-26).
+     */
+    async discard(c: CheckoutRef, o: { force?: boolean } = {}): Promise<{ needsConfirm: boolean }> {
+      checkRef(c);
+      return checkoutLocks.action(lockKey(c.checkoutPath), async () => {
+        const mirror = await mirrorOf(c.mirrorPath);
+        if (!o.force && (await exists(c.checkoutPath))) {
+          const s = await status(c).catch(() => null);
+          if (!s || !s.clean || s.appCommits > 0) return { needsConfirm: true };
+        }
+        await removeTree(path.resolve(c.checkoutPath), c.runAs);
+        await mirrorLocks.run(mirror, async () => {
+          await hostGit(mirror, ["update-ref", "-d", `refs/heads/${c.branch}`], {
+            ok: [0, 1, 128],
+          });
+        });
+        await rm(indexFile(mirror, c.branch), { force: true });
+        return { needsConfirm: false };
+      });
+    },
+
+    /**
+     * Threads: let the next segment continue in this checkout. Folds agent commits and reports
+     * whether the tree is clean; the engine decides whether to carry it or start fresh.
+     */
+    async carryCheckout(
+      c: CheckoutRef,
+    ): Promise<{ checkout: CheckoutRef; clean: boolean; folded: boolean }> {
+      checkRef(c);
+      return checkoutLocks.action(lockKey(c.checkoutPath), async () => {
+        await checkoutGitDir(c);
+        const { folded } = await foldAgentCommits(c);
+        const s = await status(c);
+        return { checkout: { ...c }, clean: s.clean, folded };
+      });
+    },
+
+    /**
+     * Push the branch from the mirror (CHAT-27). Only agent/*, never the base, never forced, never
+     * with CI configuration changes. Credentials are used for this call only.
+     */
+    async push(
+      c: CheckoutRef,
+      o: { remoteUrl: string; auth?: GitAuth; baseBranch?: string },
+    ): Promise<{ sha: string }> {
+      checkRef(c);
+      const refspec = pushRefspec(c.branch, o.baseBranch);
+      classifyRemoteUrl(o.remoteUrl, { allowLocal });
+      return checkoutLocks.action(lockKey(c.checkoutPath), async () => {
+        const mirror = await mirrorOf(c.mirrorPath);
+        return mirrorLocks.run(mirror, async () => {
+          const r = await hostGit(
+            mirror,
+            ["rev-parse", "--verify", "-q", `refs/heads/${c.branch}^{commit}`],
+            { ok: [0, 1] },
+          );
+          if (r.code !== 0) throw new WorkspaceError("notfound", "the branch does not exist");
+          const sha = r.stdout.trim();
+          if ((await appCommits(mirror, c.baseSha, sha)) === 0) {
+            throw new WorkspaceError("empty", "nothing to push: commit first");
+          }
+          const changed = (
+            await hostGit(mirror, [
+              "diff",
+              "--name-only",
+              "-z",
+              "--no-renames",
+              "--no-ext-diff",
+              c.baseSha,
+              sha,
+            ])
+          ).stdout
+            .split("\0")
+            .filter(Boolean);
+          const ci = ciConfigPaths(changed);
+          if (ci.length)
+            throw new WorkspaceError(
+              "ci",
+              `refusing to push CI configuration changes: ${ci.slice(0, 5).join(", ")}`,
+            );
+          await withRemoteEnv(
+            o.remoteUrl,
+            o.auth,
+            { allowLocal, knownHostsFile: opts.knownHostsFile, tmpRoot: opts.tmpDir },
+            (extraEnv, protocols) =>
+              hostGit(mirror, ["push", "--porcelain", "--no-verify", "--", o.remoteUrl, refspec], {
+                protocols,
+                extraEnv,
+                timeoutMs: netTimeout,
+                safeDirs: protocols.includes("file") ? [o.remoteUrl] : [],
+              }),
+          );
+          return { sha };
+        });
+      });
+    },
+
+    /** Open the PR on GitHub, or return the compare URL when there is no token. */
+    async openPr(i: OpenPrInput): Promise<OpenPrResult> {
+      return openPrRequest(i, { apiBase, fetch: fetchImpl });
+    },
+
+    // -- concurrency (6.6) --
+
+    /** Hold a checkout for one harness process. Session actions refuse with `busy` meanwhile. */
+    acquireRun(checkoutPath: string): Promise<Release> {
+      return checkoutLocks.acquireRun(lockKey(checkoutPath));
+    },
+
+    isRunning(checkoutPath: string): boolean {
+      return checkoutLocks.isRunning(lockKey(checkoutPath));
+    },
+
+    // -- agent memory (6.4) --
+
+    /**
+     * The memory repository of a space (`root`, whose `.git` only the host can read) and one agent's
+     * directory in it, which the harness group can write.
+     */
+    async ensureMemory(o: {
+      root: string;
+      agentSlug: string;
+      gid: number | null;
+    }): Promise<{ dir: string }> {
+      assertSlug(o.agentSlug, "agent slug");
+      const root = await dataDir();
+      const abs = path.resolve(o.root);
+      if (root !== null && (!isInside(abs, root) || abs === root)) {
+        throw new WorkspaceError("confinement", "memory root is outside the data directory");
+      }
+      return memoryLocks.run(abs, async () => {
+        if (!(await exists(abs))) await mkdir(abs, { recursive: true });
+        const real = await realDir(abs, root, "memory root");
+        if (o.gid !== null) await chown(real, process.getuid?.() ?? -1, o.gid);
+        await chmod(real, 0o750);
+        const gitDir = path.join(real, ".git");
+        if (!(await exists(gitDir))) {
+          await git(["init", "-q", "-b", "main", "--template=", real], { safeDirs: [real] });
+        }
+        await chmod(gitDir, 0o700);
+        const dir = path.join(real, o.agentSlug);
+        const st = await lstat(dir).catch(() => null);
+        if (st && (st.isSymbolicLink() || !st.isDirectory())) {
+          throw new WorkspaceError("confinement", "agent memory path is not a directory");
+        }
+        if (!st) await mkdir(dir);
+        if (o.gid !== null) {
+          await chown(dir, process.getuid?.() ?? -1, o.gid);
+          await chmod(dir, 0o2770);
+        }
+        return { dir };
+      });
+    },
+
+    /**
+     * Commit whatever changed in a space's memory (after a run). The host runs git here as itself:
+     * the repository's `.git` is host-only, so nothing an agent wrote can configure it.
+     */
+    async commitMemory(o: {
+      root: string;
+      message?: string;
+      runAs?: RunAs | null;
+    }): Promise<{ sha: string | null; files: string[]; skipped: SkippedFile[] }> {
+      const real = await realDir(o.root, await dataDir(), "memory root");
+      return memoryLocks.run(real, async () => {
+        const gitDir = path.join(real, ".git");
+        const st = await lstat(gitDir).catch(() => null);
+        if (
+          !st ||
+          st.isSymbolicLink() ||
+          !st.isDirectory() ||
+          st.uid !== (process.getuid?.() ?? st.uid)
+        ) {
+          throw new WorkspaceError("confinement", "memory .git is not the host's directory");
+        }
+        const head = await hostGit(gitDir, ["rev-parse", "--verify", "-q", "HEAD^{commit}"], {
+          ok: [0, 1, 128],
+        });
+        const parent = head.code === 0 ? head.stdout.trim() : null;
+        const index = path.join(gitDir, "index");
+        const { G, skipped } = await snapshotWith(gitDir, real, index, parent, o.runAs ?? null, []);
+        const tree = (await G(["write-tree"])).stdout.trim();
+        const files = parent
+          ? (
+              await G([
+                "diff",
+                "--cached",
+                "--name-only",
+                "-z",
+                "--no-renames",
+                "--no-ext-diff",
+                parent,
+              ])
+            ).stdout
+              .split("\0")
+              .filter(Boolean)
+          : (await G(["ls-files", "-z"])).stdout.split("\0").filter(Boolean);
+        if (!files.length) return { sha: null, files, skipped };
+        const ident = {
+          GIT_AUTHOR_NAME: "polvo",
+          GIT_AUTHOR_EMAIL: "polvo@localhost",
+          GIT_COMMITTER_NAME: "polvo",
+          GIT_COMMITTER_EMAIL: "polvo@localhost",
+        };
+        const message =
+          (o.message ?? "memory: update").replaceAll("\0", "").trim().slice(0, 2000) ||
+          "memory: update";
+        const sha = (
+          await hostGit(
+            gitDir,
+            ["commit-tree", tree, ...(parent ? ["-p", parent] : []), "-F", "-"],
+            {
+              input: `${message}\n`,
+              extraEnv: ident,
+            },
+          )
+        ).stdout.trim();
+        await hostGit(gitDir, ["update-ref", "HEAD", sha, ...(parent ? [parent] : [])]);
+        return { sha, files, skipped };
+      });
+    },
+
+    // -- attachments (6.7) --
+
+    /**
+     * Store one image under `.polvo/attachments/<messageId>/` of a checkout or scratch folder. PNG,
+     * JPEG, WebP or GIF by magic bytes, at most 10 MB, at most four per message.
+     */
+    async saveAttachment(o: {
+      path: string;
+      messageId: string;
+      data: Buffer;
+      runAs: RunAs | null;
+    }): Promise<{ relPath: string; type: ImageType; bytes: number }> {
+      if (!MESSAGE_ID_RE.test(o.messageId))
+        throw new WorkspaceError("config", "invalid message id");
+      if (o.data.length > MAX_ATTACHMENT_BYTES)
+        throw new WorkspaceError("toolarge", "images are limited to 10 MB");
+      const type = sniffImage(o.data);
+      if (!type)
+        throw new WorkspaceError(
+          "unsupported",
+          "only PNG, JPEG, WebP and GIF images are supported",
+        );
+      const root = await realDir(o.path, await dataDir(), "working directory");
+      const relDir = path.posix.join(".polvo", "attachments", o.messageId);
+      const dir = path.join(root, relDir);
+      if (o.runAs) {
+        await mkdirsAs([dir], o.runAs, null);
+      } else {
+        // Same user as the agent: create each level ourselves and refuse symlinks on the way.
+        let cur = root;
+        for (const part of relDir.split("/")) {
+          cur = path.join(cur, part);
+          const st = await lstat(cur).catch(() => null);
+          if (!st) await mkdir(cur);
+          else if (st.isSymbolicLink() || !st.isDirectory()) {
+            throw new WorkspaceError("confinement", "attachment folder is not a plain directory");
+          }
+        }
+      }
+      const real = await realpath(dir);
+      if (!isInside(real, root))
+        throw new WorkspaceError("confinement", "attachment folder escapes the working directory");
+      const count = (await readdir(real)).length;
+      if (count >= MAX_ATTACHMENTS_PER_MESSAGE)
+        throw new WorkspaceError("toolarge", "at most four images per message");
+      const name = `${count + 1}.${type.ext}`;
+      const file = path.join(real, name);
+      if (o.runAs) {
+        await util("/usr/bin/tee", ["--", file], { runAs: o.runAs, input: o.data, setprivBin });
+      } else {
+        const fh = await open(
+          file,
+          fsc.O_CREAT | fsc.O_EXCL | fsc.O_WRONLY | fsc.O_NOFOLLOW,
+          0o640,
+        );
+        try {
+          await fh.writeFile(o.data);
+        } finally {
+          await fh.close();
+        }
+      }
+      return { relPath: path.posix.join(relDir, name), type, bytes: o.data.length };
+    },
+  };
+}
+
+export type Workspaces = ReturnType<typeof createWorkspaces>;
+
+/** Newest mtime under `dir`, bounded. The checkout's `.git` contributes its index and HEAD only. */
+async function lastActivity(dir: string, budget = 20_000): Promise<number> {
+  let latest = 0;
+  let seen = 0;
+  const queue = [dir];
+  for (const f of [".git/index", ".git/HEAD", ".git/logs/HEAD"]) {
+    const st = await lstat(path.join(dir, f)).catch(() => null);
+    if (st) latest = Math.max(latest, st.mtimeMs);
+  }
+  while (queue.length && seen < budget) {
+    const cur = queue.shift()!;
+    const st = await lstat(cur).catch(() => null);
+    if (!st) continue;
+    seen++;
+    latest = Math.max(latest, st.mtimeMs);
+    if (!st.isDirectory() || st.isSymbolicLink()) continue;
+    const entries = await readdir(cur).catch(() => [] as string[]);
+    for (const e of entries) if (!(cur === dir && e === ".git")) queue.push(path.join(cur, e));
+  }
+  return latest;
+}

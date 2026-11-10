@@ -1,0 +1,168 @@
+# @polvo/workspaces
+
+Git and filesystem for workspaces, session checkouts, agent memory and attachments (architecture
+section 6). No database, no kernel, no secrets store: the engine passes paths, the harness user and,
+for one call at a time, a decrypted credential.
+
+```ts
+import { createWorkspaces, makeSlug } from "@polvo/workspaces";
+
+const ws = createWorkspaces({ dataDir: "/var/lib/polvo", knownHostsFile: "/var/lib/polvo/known_hosts" });
+```
+
+## Functions
+
+`createWorkspaces(options)` returns the object below. Every path must sit inside `dataDir` when it is
+set. Errors are `WorkspaceError` with a `code` (`confinement`, `notfound`, `busy`, `refused`, `ci`,
+`config`, `conflict`, `base`, `empty`, `toolarge`, `sensitive`, `unsupported`, `git`).
+
+### Mirrors (6.1)
+
+| Function | What it does |
+| --- | --- |
+| `createMirror({ source, mirrorPath, gid, auth?, onProgress? })` | Bare mirror of a local path (`git clone --bare --no-local`, read-only on the owner's repo) or a clone URL. Returns `{ defaultBranch, remoteUrl }`; `remoteUrl` is the path repo's `origin` with user-info stripped. |
+| `updateBase({ mirrorPath, auth? })` | "Update base": fetch `+refs/heads/*` from origin, except `agent/*`. |
+| `removeMirror(mirrorPath)` | Delete a bare mirror. |
+
+### Checkouts (6.2) and threads
+
+| Function | What it does |
+| --- | --- |
+| `createCheckout({ mirrorPath, checkoutPath, baseBranch, slug, runAs, gid?, memory? })` | Creates `agent/<slug>` in the mirror at the base tip, then, as the harness user, `git clone --shared --no-checkout` + `checkout -b`. Lays out `.polvo/{attachments,scratch,memory}` and links memory. Returns `{ branch, baseSha, checkoutPath }`. |
+| `createScratch({ path, gid, runAs?, memory? })` | Scratch folder for a chat with no workspace: same layout, no `.git` (WS-6). |
+| `linkMemory({ path, agentSlug, memoryDir, runAs })` | (Re)create `.polvo/memory/<agent>` in a checkout or scratch folder. |
+| `isClean(ref)` | The working tree equals the branch tip (ignoring `.polvo/`) and nothing was skipped. |
+| `carryCheckout(ref)` | For the next segment of a thread: folds agent commits, returns `{ checkout, clean, folded }`. The engine decides whether to continue in it or start fresh. |
+| `listStale({ roots, days?, now? })` | Folders with no activity for N days (default 14). Report only (WS-8). |
+| `removeDirectory({ path, runAs })` | Remove a scratch folder or an orphaned checkout directory. Touches no branch. |
+
+`makeSlug(title)` builds a slug (`<slugified-title>-<6 hex>`). A `CheckoutRef` is
+`{ mirrorPath, checkoutPath, branch, baseSha, runAs }`.
+
+### Session actions (6.3)
+
+| Function | What it does |
+| --- | --- |
+| `status(ref)` | `{ clean, tipSha, baseSha, appCommits, stat, skipped }`. |
+| `hasUnsavedWork(ref)` | Uncommitted changes or app commits on the branch. |
+| `diff(ref)` | `{ stat, patches, skipped, truncated }` against the branch tip. Sensitive files listed with `hidden: true`, no patch. Patches capped per file (`maxPatchBytes`), per diff (`maxDiffBytes`) and by count (`maxPatchFiles`). |
+| `diffFile(ref, path)` | One file's patch. Sensitive paths are refused. |
+| `commit(ref, { message, author, committer? })` | Commits the tree minus sensitive files onto the branch in the mirror, as the owner, then moves the checkout to the new commit as the harness user. `{ sha \| null, stat, skipped, skippedFiles, checkoutSynced }`. |
+| `foldAgentCommits(ref)` | At run end: HEAD back on the app's tip, the agent's commits become uncommitted changes (CHAT-25). `{ folded, commits }`. |
+| `discard(ref, { force? })` | Without `force`, `{ needsConfirm: true }` when there is unsaved work. Otherwise removes the checkout and the mirror branch. |
+| `push(ref, { remoteUrl, auth?, baseBranch? })` | Push `agent/<slug>` from the mirror: no `+`, never the base, nothing when there are no app commits, never CI configuration. |
+| `openPr({ remoteUrl, base, branch, title, body, token })` | GitHub REST PR, or the existing one on 422, or the compare URL. `compareUrl` is null for non-GitHub remotes. |
+
+### Concurrency (6.6)
+
+| Function | What it does |
+| --- | --- |
+| `acquireRun(checkoutPath)` | Hold a checkout for one harness process; returns `release()`. Waits for an action in progress. |
+| `isRunning(checkoutPath)` | A run holds or waits for the checkout. |
+
+`commit`, `discard`, `carryCheckout` and `push` throw `busy` while a run holds the checkout and are
+serialized with each other. `status`, `diff` and `diffFile` only read and are allowed during a run.
+Mirror operations take one mutex per mirror; memory commits one per memory repository.
+`KeyedMutex` and `CheckoutLocks` are exported.
+
+### Memory (6.4) and attachments (6.7)
+
+| Function | What it does |
+| --- | --- |
+| `ensureMemory({ root, agentSlug, gid })` | `root` (`$DATA/memory/<spaceHex>`) is a git repo whose `.git` is host-only (0700); `root/<agent>` is the agent's folder (group-writable). Returns `{ dir }`. |
+| `commitMemory({ root, message?, runAs? })` | Commit what changed after a run. `{ sha \| null, files, skipped }`. |
+| `saveAttachment({ path, messageId, data, runAs })` | PNG, JPEG, WebP or GIF by magic bytes, at most 10 MB, at most four per message, under `.polvo/attachments/<messageId>/<n>.<ext>`. |
+| `attachmentPromptLine(relPaths)` | The prompt's last line listing them. |
+
+Pure helpers: `slugify`, `isSensitivePath`, `ciConfigPaths`, `assertPushable`, `pushRefspec`,
+`classifyRemoteUrl`, `stripUserInfo`, `parseGithubRemote`, `compareUrl`, `sniffImage`,
+`privilegedCommand`, `buildGitEnv`.
+
+## Security notes
+
+**A checkout's `.git` belongs to the agent.** The host never runs git there as itself.
+
+- To read a checkout, the host runs git against the **mirror** with the checkout as work tree
+  (`--git-dir=<mirror> --work-tree=<checkout>`) and an index the host keeps in
+  `<mirror>/polvo/index/<slug>` (0700). Config, hooks and attributes drivers come from the mirror,
+  which the host owns. Commits are built with `write-tree` + `commit-tree` + `update-ref` in the
+  mirror.
+- To change the checkout's `.git` (move HEAD after a commit, fold agent commits), the host runs
+  **plumbing only** (`symbolic-ref`, `update-ref`, `read-tree`, `rev-parse`, `rev-list`) **as the
+  harness user**. Plumbing runs no filters; hooks and fsmonitor are off by config. A `.git` that is a
+  file or symlink is refused.
+- Writes inside an agent-writable folder (`.polvo/` dirs, the memory link, attachments) run as the
+  harness user. With `runAs: null` the attachment writer refuses symlinks on the way and opens the
+  file with `O_EXCL | O_NOFOLLOW`.
+- Every git child gets an env built from scratch (never `process.env`): `GIT_CONFIG_GLOBAL=/dev/null`,
+  `GIT_CONFIG_NOSYSTEM`, `GIT_ATTR_NOSYSTEM`, no prompts, `GIT_ASKPASS`/`GIT_SSH_COMMAND` set to
+  `false` unless a credential is in use, `GIT_PAGER=cat`, `GIT_EDITOR=false`,
+  `GIT_NO_REPLACE_OBJECTS`, `GIT_NO_LAZY_FETCH`. Command-scope config (it beats repository config)
+  sets `core.hooksPath=/dev/null`, `core.fsmonitor=false`, `core.pager`, `core.editor`,
+  `core.sshCommand`, `core.askPass`, `credential.helper=` (empty: clears helpers),
+  `core.alternateRefsCommand`, `gpg.program`, no signing, `gc.auto=0`, no submodule recursion,
+  `protocol.allow=never` with only the protocols the call needs, and `safe.directory` for exactly the
+  paths involved. Diffs use `--no-ext-diff --no-textconv`; paths go to git as `:(literal)` pathspecs
+  or NUL-separated stdin, never as options.
+- Snapshots skip, and report in `skipped`: files over `maxFileBytes`, untracked nested repositories
+  (an agent's `git init`; adding one fails or records a gitlink), and, when `runAs` is set, files not
+  owned by the harness uid (a hard link to a file the agent could not read itself; the host must not
+  read it for the agent). Symlinks are recorded as links; targets are never read.
+- Sensitive files (`.env*`, `*.pem`, `*.key`, `id_*`, `.netrc`, `credentials*`, plus the
+  redactor's rule) are listed but never shown and never committed. Their content does reach the
+  mirror's object store as an unreachable blob during a diff; it is never pushed.
+- Credentials: a token goes through a temporary askpass script in a 0700 temp dir, with the token in
+  the child's env (not argv, not the script). An ssh key goes to a 0600 temp file, `ssh -F /dev/null
+  -o IdentitiesOnly=yes -o BatchMode=yes`, host keys from the credential (`StrictHostKeyChecking=yes`)
+  or a TOFU `knownHostsFile`. Both are removed after the call. URLs with user-info are refused;
+  stored remote URLs have it stripped. Nothing in a checkout can push: it holds no credential, and
+  the mirror is not writable by the harness user.
+- Push: only `agent/<slug>`, refspec without `+`, never the base branch, refused when the branch
+  changes CI configuration (`.github/`, `.gitlab-ci.yml`, ...).
+- Tests in `test/attacks.test.ts` plant hooks (default dir and `core.hooksPath`), `core.fsmonitor`,
+  pagers, editors, `credential.helper`, `core.sshCommand`, `core.alternateRefsCommand`, filter and
+  diff drivers via `.gitattributes` and `.git/info/attributes`, `diff.external`, aliases over
+  plumbing names, signing, `include.path`, a hostile host env (`GIT_DIR`, `GIT_CONFIG_PARAMETERS`,
+  `GIT_CONFIG_GLOBAL`), nested repos with hostile config, a `.git` file or symlink pointing at the
+  mirror, a checkout replaced by a symlink, symlinks to host files, hard links, option-like and
+  pathspec-magic file names, and symlinked attachment folders. A control test shows the planted
+  config does run under plain git.
+
+## Verified on this machine (macOS, git 2.50.1)
+
+- `git clone --shared` writes `objects/info/alternates` with the mirror's absolute objects path; the
+  checkout's own object store starts empty. A 30k-file repository: checkout `.git` 3.2 MB (index
+  only), clone 26 ms, checkout 2.8 s. Host-side diff with a cold index 1.0 s, with the kept index
+  66 ms, which is why the host index is cached per branch.
+- Local clones and fetches need `protocol.file.allow=always`; with `protocol.allow=never` alone they
+  fail with "transport 'file' not allowed". The package allows `file` only for those calls.
+- Submodules: not initialized; the gitlink shows as an empty directory. LFS: with
+  `GIT_CONFIG_GLOBAL=/dev/null` (and git-lfs not installed here) LFS files stay pointer text in the
+  checkout, and committing them commits the pointers unchanged.
+- A hard-linking local clone (`clone --bare <path>`) of a repository with ~30k loose objects failed
+  once with "failed to copy file" and then succeeded on retry. `--no-local` (pack and copy) was used
+  instead; it also never hard-links into the owner's repository.
+
+Not verifiable here (one OS user, no `setpriv`), to check on the homelab:
+
+- `setpriv` exists only on Linux; on macOS `runAs` must be null. The flags follow architecture 14.2.
+- The harness user must pass git's ownership check: `safe.directory` for the mirror (owned by
+  `polvo`) is set on every harness-user command (git 2.45.1 refuses local clones of repos owned by
+  another user, CVE-2024-32004). The checkout is created by the clone as the harness user, so it owns
+  its directory. The agent's own git in the checkout needs no `safe.directory`.
+- The mirror must be group-readable for alternates: `core.sharedRepository=0640` and setgid dirs
+  when `gid` is set (tested with the current user's group).
+- The foreign-owner skip relies on `fs.protected_hardlinks=1` (default on Debian and Ubuntu): with it
+  the harness user cannot hard-link files it cannot read, and the snapshot refuses any it did not
+  create.
+
+## What the engine must know
+
+- Never `git gc --prune=now` a mirror with live checkouts. Objects checkouts borrow are reachable
+  from mirror refs (`agent/<slug>` is created at the base tip), so default gc is safe; `gc.auto` is 0.
+- Call `foldAgentCommits` at the end of every run, while holding the run lease.
+- `commit` may return `checkoutSynced: false` (the agent broke its `.git`): the commit is in the
+  mirror; tell the owner the checkout is out of step.
+- `discard` defaults to asking: pass `force: true` after the owner confirms.
+- The owner pulls an agent branch from a path workspace with `git remote add polvo <mirror>` once,
+  then `git fetch polvo`.

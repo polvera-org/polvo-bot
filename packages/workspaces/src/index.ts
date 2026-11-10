@@ -1,0 +1,46 @@
+// @polvo/workspaces: git and filesystem for workspaces, session checkouts, agent memory and
+// attachments (architecture section 6). No database, no kernel, no secrets store.
+
+export { createWorkspaces } from "./workspaces.js";
+export type {
+  CheckoutRef,
+  CheckoutStatus,
+  DiffStat,
+  FilePatch,
+  FileStat,
+  SkippedFile,
+  Workspaces,
+  WorkspacesOptions,
+} from "./workspaces.js";
+
+export { WorkspaceError, isWorkspaceError } from "./errors.js";
+export type { WorkspaceErrorCode } from "./errors.js";
+
+export { buildGitEnv, hardenedConfig, privilegedCommand, SETPRIV_BIN } from "./proc.js";
+export type { RunAs } from "./proc.js";
+
+export {
+  AGENT_BRANCH_RE,
+  POLVO_EXCLUDES,
+  assertSlug,
+  ciConfigPaths,
+  isSensitivePath,
+  makeSlug,
+  slugify,
+} from "./paths.js";
+
+export {
+  assertPushable,
+  classifyRemoteUrl,
+  compareUrl,
+  parseGithubRemote,
+  pushRefspec,
+  stripUserInfo,
+} from "./remote.js";
+export type { FetchLike, GitAuth, OpenPrInput, OpenPrResult } from "./remote.js";
+
+export { attachmentPromptLine, sniffImage } from "./attachments.js";
+export type { ImageType } from "./attachments.js";
+
+export { CheckoutLocks, KeyedMutex } from "./locks.js";
+export type { Release } from "./locks.js";

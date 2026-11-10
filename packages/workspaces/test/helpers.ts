@@ -1,0 +1,118 @@
+// Test fixtures: every repository lives under a fresh temp directory, removed after the suite.
+// No remote ever leaves this machine: "remotes" are local bare repositories.
+import { spawnSync } from "node:child_process";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+import { createWorkspaces, type CheckoutRef, type Workspaces } from "../src/index.js";
+
+const IDENT = {
+  GIT_AUTHOR_NAME: "t",
+  GIT_AUTHOR_EMAIL: "t@t",
+  GIT_COMMITTER_NAME: "t",
+  GIT_COMMITTER_EMAIL: "t@t",
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_CONFIG_NOSYSTEM: "1",
+};
+
+/** Plain git for fixtures and assertions (the test's own trusted calls). */
+export function sh(cwd: string, ...args: string[]): string {
+  const r = spawnSync("git", ["-c", "protocol.file.allow=always", ...args], {
+    cwd,
+    env: { PATH: process.env.PATH ?? "/usr/bin:/bin", ...IDENT },
+    encoding: "utf8",
+  });
+  if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
+  return r.stdout.trim();
+}
+
+export interface Fixture {
+  tmp: string;
+  data: string;
+  /** The owner's repository (a local path workspace). */
+  owner: string;
+  /** A bare repository standing in for GitHub. */
+  remote: string;
+  ws: Workspaces;
+  cleanup(): void;
+}
+
+export function makeFixture(o: { ws?: Parameters<typeof createWorkspaces>[0] } = {}): Fixture {
+  const tmp = realpathSync(mkdtempSync(path.join(tmpdir(), "polvo-ws-test-")));
+  const data = path.join(tmp, "data");
+  mkdirSync(data);
+  const owner = path.join(tmp, "owner");
+  mkdirSync(owner);
+  sh(owner, "init", "-q", "-b", "main");
+  writeFileSync(path.join(owner, "README.md"), "hello\n");
+  mkdirSync(path.join(owner, "src"));
+  writeFileSync(path.join(owner, "src", "app.ts"), "export const a = 1;\n");
+  writeFileSync(path.join(owner, ".gitignore"), "node_modules/\n");
+  sh(owner, "add", "-A");
+  sh(owner, "commit", "-q", "-m", "init");
+  const remote = path.join(tmp, "remote.git");
+  sh(tmp, "clone", "-q", "--bare", owner, remote);
+  sh(owner, "remote", "add", "origin", "https://user:secret-token@github.com/acme/app.git");
+  const ws = createWorkspaces({ dataDir: data, allowLocalRemotes: true, ...o.ws });
+  return {
+    tmp,
+    data,
+    owner,
+    remote,
+    ws,
+    cleanup: () => rmSync(tmp, { recursive: true, force: true }),
+  };
+}
+
+let n = 0;
+
+/** Mirror the owner's repository once per fixture. */
+export async function mirrorOf(f: Fixture): Promise<string> {
+  const mirrorPath = path.join(f.data, "repos", "space1", "ws1.git");
+  mkdirSync(path.dirname(mirrorPath), { recursive: true });
+  if (!existsSync(mirrorPath)) {
+    await f.ws.createMirror({ source: { kind: "path", path: f.owner }, mirrorPath, gid: null });
+  }
+  return mirrorPath;
+}
+
+export async function newCheckout(
+  f: Fixture,
+  extra: { memory?: { agentSlug: string; dir: string } } = {},
+): Promise<CheckoutRef> {
+  const mirrorPath = await mirrorOf(f);
+  const slug = `task-${++n}`;
+  const checkoutPath = path.join(f.data, "checkouts", "space1", `s${n}`);
+  const r = await f.ws.createCheckout({
+    mirrorPath,
+    checkoutPath,
+    baseBranch: "main",
+    slug,
+    runAs: null,
+    ...extra,
+  });
+  return {
+    mirrorPath,
+    checkoutPath: r.checkoutPath,
+    branch: r.branch,
+    baseSha: r.baseSha,
+    runAs: null,
+  };
+}
+
+/** An executable script that records it ran by creating `marker`. */
+export function evilScript(file: string, marker: string): void {
+  writeFileSync(file, `#!/bin/sh\necho ran >> '${marker}'\ncat\n`);
+  chmodSync(file, 0o755);
+}
+
+export const OWNER = { name: "Owner", email: "owner@example.com" };

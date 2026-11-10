@@ -1,0 +1,166 @@
+// Path confinement, sensitive-path and CI-path rules, slugs.
+import { randomBytes } from "node:crypto";
+import { lstat, realpath } from "node:fs/promises";
+import path from "node:path";
+
+import { WorkspaceError } from "./errors.js";
+
+export const isInside = (child: string, parent: string): boolean =>
+  child === parent || child.startsWith(parent.endsWith(path.sep) ? parent : parent + path.sep);
+
+/**
+ * Real path of an existing directory that must not itself be a symlink and, when `root` is given,
+ * must sit strictly inside it. Agents can write next to their own checkout, so a checkout path
+ * replaced by a symlink is refused rather than followed.
+ */
+export async function realDir(p: string, root: string | null, what = "directory"): Promise<string> {
+  if (!path.isAbsolute(p)) throw new WorkspaceError("confinement", `${what} path must be absolute`);
+  let st;
+  try {
+    st = await lstat(p);
+  } catch {
+    throw new WorkspaceError("notfound", `${what} does not exist`);
+  }
+  if (st.isSymbolicLink()) throw new WorkspaceError("confinement", `${what} is a symlink`);
+  if (!st.isDirectory()) throw new WorkspaceError("notfound", `${what} is not a directory`);
+  const real = await realpath(p);
+  if (root !== null && (!isInside(real, root) || real === root)) {
+    throw new WorkspaceError("confinement", `${what} is outside the data directory`);
+  }
+  return real;
+}
+
+/** A path that does not exist yet: its parent must be a real directory inside `root`. */
+export async function newPath(p: string, root: string | null, what: string): Promise<string> {
+  if (!path.isAbsolute(p)) throw new WorkspaceError("confinement", `${what} path must be absolute`);
+  const parent = await realDir(path.dirname(p), null, `parent of ${what}`);
+  const full = path.join(parent, path.basename(p));
+  if (root !== null && (!isInside(full, root) || full === root)) {
+    throw new WorkspaceError("confinement", `${what} is outside the data directory`);
+  }
+  const exists = await lstat(full).then(
+    () => true,
+    () => false,
+  );
+  if (exists) throw new WorkspaceError("conflict", `${what} already exists`);
+  return full;
+}
+
+/** Repo-relative path for git: no absolute paths, no `..`, no option-looking names. */
+export function safeRepoRel(rel: string): string {
+  const clean = String(rel ?? "")
+    .replaceAll("\\", "/")
+    .replace(/\/+$/, "");
+  if (
+    !clean ||
+    clean.includes("\0") ||
+    clean.startsWith("/") ||
+    clean.startsWith("-") ||
+    clean.split("/").includes("..")
+  ) {
+    throw new WorkspaceError("confinement", "invalid repository path");
+  }
+  return clean;
+}
+
+/** Literal pathspec for one path, immune to glob and magic interpretation. */
+export const literal = (p: string): string => `:(literal)${p}`;
+export const excludeLiteral = (p: string): string => `:(exclude,literal)${p}`;
+
+// ---- sensitive files (SAFE-5): listed in diffs, never shown, never committed --------------------
+
+const SENSITIVE_NAME_RES = [
+  /^\.env/i,
+  /\.(pem|key|p12|pfx)$/i,
+  /^id_(rsa|dsa|ecdsa|ed25519)/i,
+  /^\.netrc$/i,
+  /^\.npmrc$/i,
+  /^\.pypirc$/i,
+  /^credentials/i,
+];
+
+/** True for a path whose name marks it as a secret (`.env*`, keys, `.netrc`, `credentials*`). */
+export function isSensitivePath(p: string): boolean {
+  const name = path.posix.basename(String(p).replaceAll("\\", "/"));
+  return SENSITIVE_NAME_RES.some((re) => re.test(name));
+}
+
+// ---- CI configuration: runs with repository secrets once pushed, so never pushed -----------------
+
+const CI_PATH_RES = [
+  /^\.github\//i,
+  /^\.gitlab-ci\.ya?ml$/i,
+  /^\.gitlab\//i,
+  /^\.circleci\//i,
+  /^\.buildkite\//i,
+  /^\.travis\.ya?ml$/i,
+  /^azure-pipelines\.ya?ml$/i,
+  /^Jenkinsfile$/i,
+  /^\.drone\.ya?ml$/i,
+  /^bitbucket-pipelines\.ya?ml$/i,
+  /^\.woodpecker(\.ya?ml|\/)/i,
+  /^\.forgejo\//i,
+  /^\.gitea\//i,
+];
+
+export function ciConfigPaths(paths: string[]): string[] {
+  return paths.filter((p) => CI_PATH_RES.some((re) => re.test(p.replaceAll("\\", "/"))));
+}
+
+// ---- what the app keeps out of git ---------------------------------------------------------------
+
+/** Lines for `info/exclude`: the app's own files in a checkout. */
+export const POLVO_EXCLUDES = [".polvo/", ".cursor/rules/polvo-*.mdc"];
+/** The same as pathspecs, for host-side snapshots (holds even if the repo tracks `.polvo/`). */
+export const POLVO_EXCLUDE_PATHSPECS = [
+  ":(exclude,glob).polvo/**",
+  ":(exclude,glob).cursor/rules/polvo-*.mdc",
+];
+
+// ---- slugs and branches ----------------------------------------------------------------------------
+
+export const SLUG_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+export const AGENT_BRANCH_RE = /^agent\/[a-z0-9]+(-[a-z0-9]+)*$/;
+const MAX_SLUG_LENGTH = 40;
+
+/** Lowercase ascii [a-z0-9-] from free text. Never empty, never a leading or trailing '-'. */
+export function slugify(text: string, max = MAX_SLUG_LENGTH): string {
+  const slug = String(text ?? "")
+    .normalize("NFKD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+/, "")
+    .slice(0, max)
+    .replace(/-+$/, "");
+  return slug || "task";
+}
+
+/** Session slug (architecture 6.2): the slugified title plus a 6-character id. */
+export function makeSlug(title: string): string {
+  return `${slugify(title)}-${randomBytes(3).toString("hex")}`;
+}
+
+export function assertSlug(slug: string, what = "slug"): void {
+  if (typeof slug !== "string" || slug.length > 60 || !SLUG_RE.test(slug)) {
+    throw new WorkspaceError("config", `invalid ${what}`);
+  }
+}
+
+/** Branch names the app reads from config or the owner: a plain ref name, never option-like. */
+export function assertBranchName(name: string): void {
+  if (
+    typeof name !== "string" ||
+    !name ||
+    name.length > 200 ||
+    name.startsWith("-") ||
+    name.startsWith("/") ||
+    name.endsWith("/") ||
+    name.endsWith(".lock") ||
+    name.includes("..") ||
+    name.includes("@{") ||
+    /[\0-\x20\x7f~^:?*[\\]/.test(name)
+  ) {
+    throw new WorkspaceError("config", "invalid branch name");
+  }
+}
