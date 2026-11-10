@@ -32,6 +32,7 @@ export function runInstructions(p: {
   lines.push(
     `Your memory is the folder .polvo/memory/${p.agent.slug}/ in your current directory. It persists across conversations: read it when a task may depend on earlier work, and write down what will matter later.`,
     "Use .polvo/scratch/ for temporary files.",
+    "Create and change files with your file tools, never with shell commands (no `cat > file`, heredocs, `sed -i`, `tee` or redirection): a shell command that writes files stops and waits for the owner's approval every time. Keep each shell command short and to one job, so the owner can read what they are approving.",
   );
   if (p.hasTools) {
     lines.push(
