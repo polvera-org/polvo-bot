@@ -91,6 +91,10 @@ export const NOTICE_CODES = [
   "restart",
   "budget_warning",
   "harness_note",
+  /** Delegation: a helper was refused, stopped with its caller, or its end was written after a restart. */
+  "delegation_refused",
+  "delegation_stopped",
+  "delegation_interrupted",
 ] as const;
 export const noticeCodeSchema = z.enum(NOTICE_CODES);
 export type NoticeCode = (typeof NOTICE_CODES)[number];

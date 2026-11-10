@@ -425,6 +425,19 @@ describe("a process adapter built on runHarnessProcess", () => {
     ]);
   });
 
+  it("exposes the process group leader and its binary on the handle", async () => {
+    const req = request("hang");
+    const handle = await harness.start(req);
+    expect(handle.pid).toEqual(expect.any(Number));
+    expect(handle.command).toBe(FAKE_CLI_PATH);
+    // The handle's pid leads its own group: signalling the group reaches the process.
+    expect(() => process.kill(-handle.pid!, 0)).not.toThrow();
+    await handle.cancel(500);
+    expect(alive(handle.pid!)).toBe(false);
+    // A run that never started a process has no pid.
+    expect(failedHandle("nope").pid).toBeUndefined();
+  });
+
   it("survives junk on stdout", async () => {
     const req = request("reply");
     req.env.FAKE_CLI_SCENARIO = "junk";

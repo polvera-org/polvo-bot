@@ -16,7 +16,9 @@ export type Author =
   | { kind: "owner"; userId: string }
   | { kind: "automation"; automationId: string }
   | { kind: "channel"; channelId: string; name?: string }
-  | { kind: "system" };
+  | { kind: "system" }
+  /** An agent speaking on its own (a routine's digest, a helper's report), not a run's output. */
+  | { kind: "agent"; agentId: string };
 
 export const CREDENTIAL_TYPES = ["api_key", "bearer", "basic", "token", "ssh_key"] as const;
 export type CredentialType = (typeof CREDENTIAL_TYPES)[number];
