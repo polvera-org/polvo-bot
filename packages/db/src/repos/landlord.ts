@@ -6,8 +6,17 @@ import { createSpaceSchema, dropSpaceSchema } from "../migrate.js";
 import type { TenantSeed } from "../migrate.js";
 import { withLandlordDb, withLandlordDbTx } from "../pool.js";
 import type { LandlordDb } from "../pool.js";
-import { bootstrap, invitations, spaceMembers, spaces, user } from "../schema/landlord.js";
-import { schemaNameForSpace } from "../tenant.js";
+import {
+  account,
+  bootstrap,
+  invitations,
+  session,
+  spaceMembers,
+  spaces,
+  user,
+  verification,
+} from "../schema/landlord.js";
+import { SCHEMA_NAME_RE, schemaNameForSpace } from "../tenant.js";
 import { defined, one } from "./util.js";
 
 /**
@@ -176,6 +185,56 @@ export async function destroySpace(id: string): Promise<void> {
   const schemaName = schemaNameForSpace(id);
   await dropSpaceSchema(schemaName);
   await withLandlordDb((db) => db.delete(spaces).where(eq(spaces.id, id)));
+}
+
+/** `DROP SCHEMA … CASCADE` inside the caller's transaction, for a name that is a space's. */
+async function dropSchemaIn(db: LandlordDb, schemaName: string): Promise<void> {
+  if (!SCHEMA_NAME_RE.test(schemaName)) throw new Error(`invalid tenant schema name: ${schemaName}`);
+  await db.execute(sql.raw(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`));
+}
+
+/**
+ * Hard-deletes one space in a single transaction: its schema (every table in it: chats, agents,
+ * automations, pages, keys, research), its invitations, membership and registry row. Nothing is
+ * kept. Returns the row that was deleted, or null when there was no such space. Files on disk are
+ * the caller's to remove.
+ */
+export async function purgeSpace(id: string): Promise<Space | null> {
+  return withLandlordDbTx(async (db) => {
+    const [row] = await db.select().from(spaces).where(eq(spaces.id, id)).for("update");
+    if (!row) return null;
+    await dropSchemaIn(db, row.schemaName);
+    await db.delete(invitations).where(eq(invitations.spaceId, id));
+    await db.delete(spaceMembers).where(eq(spaceMembers.spaceId, id));
+    await db.delete(spaces).where(eq(spaces.id, id));
+    return row;
+  });
+}
+
+/**
+ * Hard-deletes the whole install in a single transaction: every space's schema (archived ones and
+ * any schema left without a row too), the registry, membership, invitations, every account,
+ * sign-in and session, and the bootstrap claim, so the next visit runs first-run setup. Returns
+ * the spaces that were deleted. Files on disk are the caller's to remove.
+ */
+export async function purgeInstance(): Promise<Space[]> {
+  return withLandlordDbTx(async (db) => {
+    const rows = await db.select().from(spaces).for("update");
+    const orphans = await db.execute<{ schema_name: string }>(
+      sql`select schema_name from information_schema.schemata where schema_name ~ '^space_[0-9a-f]{32}$'`,
+    );
+    const names = new Set([...rows.map((r) => r.schemaName), ...orphans.rows.map((r) => r.schema_name)]);
+    for (const name of names) await dropSchemaIn(db, name);
+    await db.delete(invitations).where(sql`true`);
+    await db.delete(spaceMembers).where(sql`true`);
+    await db.delete(spaces).where(sql`true`);
+    await db.delete(bootstrap).where(sql`true`);
+    await db.delete(verification).where(sql`true`);
+    await db.delete(session).where(sql`true`);
+    await db.delete(account).where(sql`true`);
+    await db.delete(user).where(sql`true`);
+    return rows;
+  });
 }
 
 export async function getSpace(db: LandlordDb, id: string): Promise<Space | null> {
