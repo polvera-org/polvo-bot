@@ -160,7 +160,7 @@ steps:
     title: "Skill creation and editing with the optional wizard (sonnet)"
     depends_on: [ux-nav, theme-fix]
     artifacts: [apps/web/src/routes/skills/editor]
-    status: doing
+    status: done
     notes: "One designer per screen, as Nicolas asked."
 
   - id: ui-plugins
