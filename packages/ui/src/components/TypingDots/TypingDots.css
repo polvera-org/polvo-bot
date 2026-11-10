@@ -1,0 +1,40 @@
+@layer polvo.components {
+  .polvo-typing {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 3px;
+    height: 1em;
+    vertical-align: middle;
+    color: currentColor;
+  }
+  .polvo-typing__dot {
+    width: 5px;
+    height: 5px;
+    background-color: currentColor;
+    border-radius: var(--polvo-radius-full);
+    animation: polvo-typing 1.2s var(--polvo-ease-standard) infinite;
+  }
+  .polvo-typing__dot:nth-child(2) {
+    animation-delay: 0.16s;
+  }
+  .polvo-typing__dot:nth-child(3) {
+    animation-delay: 0.32s;
+  }
+  /* Flat ink: the dots move, they never fade (no partial opacity in the brand's art). */
+  @keyframes polvo-typing {
+    0%,
+    60%,
+    100% {
+      transform: translateY(0) scale(0.8);
+    }
+    30% {
+      transform: translateY(-3px) scale(1);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .polvo-typing__dot {
+      animation: none;
+    }
+  }
+}

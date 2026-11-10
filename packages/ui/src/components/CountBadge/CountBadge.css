@@ -1,0 +1,51 @@
+@layer polvo.components {
+  .polvo-count-badge {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    min-width: 20px;
+    height: 20px;
+    padding: 0 6px;
+    font-family: var(--polvo-font-sans);
+    font-size: var(--polvo-text-xs);
+    font-weight: var(--polvo-weight-bold);
+    font-variant-numeric: var(--polvo-numeric);
+    line-height: 1;
+    border-radius: var(--polvo-radius-full);
+    animation: polvo-count-badge-in var(--polvo-duration-base) var(--polvo-ease-emphasized);
+  }
+  .polvo-count-badge--dot {
+    min-width: 10px;
+    width: 10px;
+    height: 10px;
+    padding: 0;
+  }
+  .polvo-count-badge--accent {
+    color: var(--polvo-accent-contrast);
+    background-color: var(--polvo-accent);
+  }
+  .polvo-count-badge--warning {
+    color: var(--polvo-bg);
+    background-color: var(--polvo-warning);
+  }
+  .polvo-count-badge--danger {
+    color: var(--polvo-danger-contrast);
+    background-color: var(--polvo-danger);
+  }
+  .polvo-count-badge--neutral {
+    color: var(--polvo-text);
+    background-color: var(--polvo-surface-2);
+  }
+  @keyframes polvo-count-badge-in {
+    from {
+      transform: scale(0.6);
+      opacity: 0;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .polvo-count-badge {
+      animation: none;
+    }
+  }
+}

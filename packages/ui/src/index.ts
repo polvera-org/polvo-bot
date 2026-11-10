@@ -178,3 +178,31 @@ export { PanelSection, type PanelSectionProps } from "./components/PanelSection/
 export { MapView, type MapViewProps, type MapPosition } from "./components/MapView/index.js";
 export * from "./blocks/index.js";
 export { FilePicker, type FilePickerProps } from "./components/FilePicker/index.js";
+
+// App grammar (docs/design/ux.md): the pieces every screen of the chat app is built from.
+export { Screen, type ScreenProps, type ScreenWidth } from "./components/Screen/index.js";
+export { Sheet, type SheetProps, type SheetSize } from "./components/Sheet/index.js";
+export { Fab, type FabProps } from "./components/Fab/index.js";
+export { RowGroup, type RowGroupProps } from "./components/RowGroup/index.js";
+export { NavRow, type NavRowProps, type NavRowTone } from "./components/NavRow/index.js";
+export {
+  FormField,
+  FormStack,
+  type FormFieldProps,
+  type FormFieldLayout,
+  type FormStackProps,
+} from "./components/FormField/index.js";
+export {
+  ChatRow,
+  ChatList,
+  type ChatRowProps,
+  type ChatRowTone,
+  type ChatListProps,
+} from "./components/ChatRow/index.js";
+export { Dock, DockItem, type DockProps, type DockItemProps } from "./components/Dock/index.js";
+export {
+  CountBadge,
+  type CountBadgeProps,
+  type CountBadgeTone,
+} from "./components/CountBadge/index.js";
+export { TypingDots, type TypingDotsProps } from "./components/TypingDots/index.js";

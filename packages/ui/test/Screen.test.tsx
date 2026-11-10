@@ -1,0 +1,70 @@
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+
+import { Fab, Screen } from "../src/index.js";
+
+describe("Screen", () => {
+  it("renders the title as the h1, with bar slots, description, footer and fab", () => {
+    const { container } = render(
+      <Screen
+        title="Skills"
+        subtitle="4 skills"
+        leading={<button type="button">Back</button>}
+        actions={<button type="button">New skill</button>}
+        description="What your agents know how to do."
+        footer={<button type="button">Save</button>}
+        fab={<Fab icon={<svg />} label="Add" />}
+      >
+        <p>body</p>
+      </Screen>,
+    );
+    expect(screen.getByRole("heading", { level: 1, name: "Skills" })).toBeInTheDocument();
+    expect(screen.getByText("4 skills")).toHaveClass("polvo-screen__subtitle");
+    expect(screen.getByText("What your agents know how to do.")).toHaveClass(
+      "polvo-screen__description",
+    );
+    expect(container.querySelector(".polvo-screen__footer")).toContainElement(
+      screen.getByRole("button", { name: "Save" }),
+    );
+    expect(container.querySelector(".polvo-screen__fab")).toContainElement(
+      screen.getByRole("button", { name: "Add" }),
+    );
+    // focus order follows the bar: back, actions, then the body
+    const buttons = screen.getAllByRole("button").map((b) => b.textContent || b.ariaLabel);
+    expect(buttons.slice(0, 2)).toEqual(["Back", "New skill"]);
+  });
+
+  it("the body is the scrolling region and takes the width variant", () => {
+    const { container, rerender } = render(<Screen title="A">x</Screen>);
+    expect(container.firstElementChild).toHaveClass("polvo-screen", "polvo-screen--reading");
+    expect(container.querySelector(".polvo-screen__body")).toHaveClass("polvo-scroll");
+    rerender(
+      <Screen title="A" width="full" padded={false}>
+        x
+      </Screen>,
+    );
+    expect(container.firstElementChild).toHaveClass("polvo-screen--full", "polvo-screen--flush");
+  });
+
+  it("titleAction turns the heading into one named button", async () => {
+    const onClick = vi.fn();
+    render(
+      <Screen
+        title="Researcher"
+        subtitle="Working"
+        titleAction={{ label: "Researcher, open profile", onClick }}
+      />,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Researcher, open profile" }));
+    expect(onClick).toHaveBeenCalledOnce();
+    expect(screen.getByRole("heading", { level: 1, name: "Researcher" })).toBeInTheDocument();
+  });
+
+  it("omits empty slots", () => {
+    const { container } = render(<Screen title="Bare" />);
+    for (const part of ["leading", "actions", "footer", "fab", "description", "media"]) {
+      expect(container.querySelector(`.polvo-screen__${part}`)).toBeNull();
+    }
+  });
+});
