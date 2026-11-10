@@ -1,0 +1,165 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  COMMANDS,
+  commandState,
+  matchCommands,
+  parseCommand,
+  type CommandContext,
+} from "../src/routes/chat/commands";
+import { clearDraft, readDraft, writeDraft } from "../src/routes/chat/drafts";
+import { startersFor } from "../src/routes/chat/starters";
+import { changesHeadline, dividerWords, thinksWith } from "../src/routes/chat/words";
+
+const quiet: CommandContext = {
+  running: false,
+  hasChanges: false,
+  hasKept: false,
+  canOpenPr: false,
+  hasConversation: true,
+  hasHistory: true,
+};
+const names = (input: string) => matchCommands(input).map((c) => c.name);
+
+describe("slash commands", () => {
+  it("has the eight commands, each with one line that says what happens", () => {
+    expect(COMMANDS.map((c) => c.name)).toEqual([
+      "/new",
+      "/clear",
+      "/diff",
+      "/commit",
+      "/discard",
+      "/pr",
+      "/stop",
+      "/model",
+    ]);
+    for (const c of COMMANDS) {
+      expect(c.description.length).toBeGreaterThan(10);
+      expect(c.description).not.toMatch(/!|session|segment|harness/i);
+    }
+  });
+
+  it("offers commands only while the box holds one word starting with a slash", () => {
+    expect(names("/")).toHaveLength(8);
+    expect(names("/c")).toEqual(["/clear", "/commit"]);
+    expect(names("/ch")).toEqual(["/clear", "/diff", "/commit", "/discard"]);
+    expect(names("/DI")).toEqual(["/diff", "/discard"]);
+    expect(names("/pull")).toEqual(["/pr"]);
+    expect(names("/zzz")).toEqual([]);
+    expect(names("")).toEqual([]);
+    expect(names("hello /new")).toEqual([]);
+    expect(names("/new ")).toEqual([]);
+    expect(names("/commit a note")).toEqual([]);
+  });
+
+  it("tells a command from a message that merely starts with a slash", () => {
+    expect(parseCommand("/new")?.command.id).toBe("new");
+    expect(parseCommand("  /CLEAR  ")?.command.id).toBe("clear");
+    expect(parseCommand("/commit fixed the dates")).toMatchObject({
+      command: { id: "commit" },
+      note: "fixed the dates",
+    });
+    // Only /commit takes words after it; anything else with words is a message.
+    expect(parseCommand("/new idea for the cover")).toBeNull();
+    expect(parseCommand("/unknown")).toBeNull();
+    expect(parseCommand("/usr/bin/env node")).toBeNull();
+    expect(parseCommand("see /new")).toBeNull();
+  });
+
+  it("says why a command cannot run right now", () => {
+    expect(commandState("new", quiet).enabled).toBe(true);
+    expect(commandState("new", { ...quiet, running: true })).toMatchObject({ enabled: false });
+    expect(commandState("new", { ...quiet, hasConversation: false }).why).toMatch(/already new/);
+    expect(commandState("clear", { ...quiet, hasHistory: false }).enabled).toBe(false);
+    expect(commandState("stop", quiet).why).toBe("Nothing is running.");
+    expect(commandState("stop", { ...quiet, running: true }).enabled).toBe(true);
+    for (const id of ["diff", "commit", "discard"] as const) {
+      expect(commandState(id, quiet).why).toBe("No changes waiting.");
+      expect(commandState(id, { ...quiet, hasChanges: true }).enabled).toBe(true);
+    }
+    // You can look at changes while the agent works, but not keep or discard them.
+    const busy = { ...quiet, hasChanges: true, running: true };
+    expect(commandState("diff", busy).enabled).toBe(true);
+    expect(commandState("commit", busy).enabled).toBe(false);
+    expect(commandState("pr", { ...quiet, hasChanges: true }).why).toMatch(/nowhere to send/);
+    expect(commandState("pr", { ...quiet, canOpenPr: true }).why).toBe("No changes to send.");
+    expect(commandState("pr", { ...quiet, canOpenPr: true, hasKept: true }).enabled).toBe(true);
+    expect(commandState("model", { ...quiet, running: true }).enabled).toBe(true);
+  });
+});
+
+describe("drafts", () => {
+  it("are kept per thread and removed when emptied", () => {
+    writeDraft("t1", "half a thought");
+    writeDraft("t2", "another");
+    expect(readDraft("t1")).toBe("half a thought");
+    expect(readDraft("t2")).toBe("another");
+    expect(readDraft("t3")).toBe("");
+    writeDraft("t1", "   ");
+    expect(readDraft("t1")).toBe("");
+    expect(localStorage.getItem("polvo.draft.t1")).toBeNull();
+    clearDraft("t2");
+    expect(readDraft("t2")).toBe("");
+  });
+});
+
+describe("first messages", () => {
+  it("come from what the agent is for, two or three of them", () => {
+    const full = startersFor({
+      name: "Zine Editor",
+      job: "Edits the weekly zine.",
+      skills: ["Line editing"],
+      workspace: "book",
+      canAsk: true,
+    });
+    expect(full).toHaveLength(3);
+    expect(full[0]).toContain("book");
+    expect(full[1]).toContain("line editing");
+    const bare = startersFor({ name: "Helper", job: "", skills: [], workspace: null, canAsk: false });
+    expect(bare).toEqual(["What can you help me with?"]);
+    const asks = startersFor({ name: "Lead", job: "Leads.", skills: [], workspace: null, canAsk: true });
+    expect(asks).toHaveLength(3);
+    for (const text of [...full, ...bare, ...asks]) expect(text).not.toContain("!");
+  });
+});
+
+describe("words", () => {
+  it("names what a conversation thinks with the way the owner knows it", () => {
+    const harnesses = [
+      {
+        id: "claude",
+        pluginId: "claude",
+        name: "Claude",
+        reportsCost: true,
+        models: [{ id: "sonnet", name: "Claude Sonnet" }],
+      },
+      {
+        id: "cursor",
+        pluginId: "cursor",
+        name: "Cursor",
+        reportsCost: false,
+        models: [{ id: "auto", name: "Auto" }],
+      },
+    ];
+    expect(thinksWith(harnesses, "claude", "sonnet")).toBe("Claude Sonnet");
+    expect(thinksWith(harnesses, "cursor", "auto")).toBe("Cursor · Auto");
+    expect(thinksWith(undefined, "x", "y")).toBe("x · y");
+  });
+
+  it("explains every divider in one sentence, without our own words", () => {
+    for (const kind of ["new", "compact", "compact-self", "workspace-changed", "hidden"] as const) {
+      const w = dividerWords(kind, "Zine Editor");
+      expect(w.label.length).toBeGreaterThan(5);
+      expect(w.why).not.toMatch(/session|segment|harness|compact|!/i);
+    }
+    expect(dividerWords("compact", "A").label).toBe("Context tidied up");
+    expect(dividerWords("hidden", "A").label).toBe("Earlier messages hidden");
+  });
+
+  it("counts changed files without the private ones", () => {
+    const f = (hidden: boolean) => ({ path: "a", status: "modified" as const, additions: 1, deletions: 0, hidden });
+    expect(changesHeadline([f(false), f(false), f(true)])).toBe("Changed 2 files");
+    expect(changesHeadline([f(false)])).toBe("Changed 1 file");
+    expect(changesHeadline([f(true)])).toBe("Changed a private file");
+  });
+});
