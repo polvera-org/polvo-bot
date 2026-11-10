@@ -1,0 +1,71 @@
+{
+  "key": "core/weekly-memory-tidy",
+  "version": 1,
+  "name": "Weekly memory tidy-up",
+  "summary": "Once a week Juno merges and trims its memory notes.",
+  "pitch": "Keeps one agent's memory short and true: duplicates merged, old notes archived, a short report to you.",
+  "whenOn": "Every Sunday at 18:00, Juno goes through its own memory folder, merges duplicates, archives notes that are no longer true and rebuilds the index. It never deletes a note, and posts a short report to this routine's thread. Duplicate this routine and change the agent to tidy a teammate's memory.",
+  "tags": [
+    "routine"
+  ],
+  "needs": [],
+  "agents": [
+    "core/juno"
+  ],
+  "skills": [
+    "core/keep-memory-tidy"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "when",
+        "type": "core.schedule",
+        "label": "Sundays at 18:00",
+        "config": {
+          "at": "sun 18:00"
+        },
+        "position": {
+          "x": 0,
+          "y": 0
+        }
+      },
+      {
+        "id": "tidy",
+        "type": "core.prompt_agent",
+        "label": "Tidy memory",
+        "config": {
+          "agentId": "core/juno",
+          "prompt": "It is {{now}}. Do your weekly memory tidy-up with the Keep memory tidy skill. Report in 5 lines or fewer. If your memory folder is empty, say so and stop."
+        },
+        "position": {
+          "x": 240,
+          "y": 0
+        }
+      },
+      {
+        "id": "post",
+        "type": "core.send_message",
+        "label": "Post the report",
+        "config": {
+          "text": "{{nodes.tidy.output.text}}"
+        },
+        "position": {
+          "x": 480,
+          "y": 0
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e1",
+        "source": "when",
+        "target": "tidy"
+      },
+      {
+        "id": "e2",
+        "source": "tidy",
+        "target": "post"
+      }
+    ]
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "edges": [
+    { "from": "core/juno", "to": "core/noor", "why": "Juno asks Noor to pin down a vague request." },
+    { "from": "core/juno", "to": "core/scout", "why": "Juno asks Scout to find facts before planning." },
+    { "from": "core/juno", "to": "core/bram", "why": "Juno hands code work to Bram." },
+    { "from": "core/juno", "to": "core/pixel", "why": "Juno hands page work to Pixel." },
+    { "from": "core/juno", "to": "core/quill", "why": "Juno hands writing to Quill." },
+    { "from": "core/juno", "to": "core/sweep", "why": "Juno asks Sweep for housekeeping." },
+    { "from": "core/noor", "to": "core/scout", "why": "Noor asks Scout for facts that settle a question." },
+    { "from": "core/bram", "to": "core/wren", "why": "Bram asks Wren to review a finished change." },
+    { "from": "core/pixel", "to": "core/quill", "why": "Pixel asks Quill for page copy." },
+    { "from": "core/quill", "to": "core/scout", "why": "Quill asks Scout to check a fact." }
+  ]
+}
