@@ -180,6 +180,7 @@ export function createToolPipeline(deps: ToolPipelineDeps): EngineTools {
           `This call is estimated at ${formatMicrousd(estimate)}, more than is left of this run's budget.`,
         );
 
+      let execInput: unknown = input;
       // 5. Approval: always for an outward tool, and for any call estimated above the per-call cap.
       const overCap = estimate > 0 && (await budget.needsCallApproval(space, estimate));
       if (tool.effect === "outward" || overCap) {
@@ -247,14 +248,23 @@ export function createToolPipeline(deps: ToolPipelineDeps): EngineTools {
         });
         if (!used) return refused("denied", "That approval was already used.");
         ctx.approved = { approvalId: approval.id, binding: approval.binding };
+        // A tool without its own `confirm` was approved on its input as it was then (the
+        // binding): execute exactly that, never an input changed after the approval.
+        if (!tool.confirm) {
+          const bound = tool.input.safeParse(approval.binding);
+          if (!bound.success)
+            return refused("denied", "That approval does not match this tool's input.");
+          execInput = bound.data;
+        }
       }
 
-      // 6. Execute, with a timeout. After an approval the tool acts on `ctx.approved.binding`.
+      // 6. Execute, with a timeout. After an approval the tool acts on `ctx.approved.binding`
+      // (a tool with `confirm` reads it itself; one without gets it as its input).
       let outcome: ToolOutcome;
       let timer: NodeJS.Timeout | null = null;
       try {
         const result = await Promise.race([
-          tool.execute(input, ctx),
+          tool.execute(execInput, ctx),
           new Promise<never>((_, reject) => {
             timer = setTimeout(() => {
               abort.abort();

@@ -84,6 +84,16 @@ const tools = [
     execute: () => Promise.resolve({ output: { ok: true }, costMicrousd: 550_000 }),
   }),
   defineTool({
+    name: "test_pricey_echo",
+    title: "Pricey echo",
+    description: "Costs a lot, has no confirm of its own, and echoes its text.",
+    input: z.object({ text: z.string() }),
+    output: z.object({ text: z.string() }),
+    effect: "read",
+    estimateCost: () => 600_000,
+    execute: (i) => Promise.resolve({ output: { text: i.text } }),
+  }),
+  defineTool({
     name: "test_auto",
     title: "Automation only",
     description: "Not for agents.",
@@ -324,6 +334,22 @@ describe.skipIf(!reachable)("the tool pipeline", () => {
       status: "ok",
       costMicrousd: 550_000,
     });
+  });
+
+  it("a tool without confirm executes the input that was approved, not one changed after", async () => {
+    const asked = await invoke("test_pricey_echo", { text: "approved" });
+    if (asked.status !== "needs_approval")
+      throw new Error("expected needs_approval, got " + JSON.stringify(asked));
+    await t.engine.approvals.decide(t.space, asked.approvalId, "approve", {
+      userId: t.ownerId,
+      via: "app",
+    });
+    const done = await invoke(
+      "test_pricey_echo",
+      { text: "changed after approval" },
+      { approvalId: asked.approvalId },
+    );
+    expect(done).toMatchObject({ status: "ok", output: { text: "approved" } });
   });
 
   // --- through the proxy, as a harness sees it ---------------------------------------------
