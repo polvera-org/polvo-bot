@@ -1,346 +1,699 @@
+import type { ApprovalDetail, ApprovalStatus, AutomationRunDto, ReportFile } from "@polvo/shared";
 import {
   AgentAvatar,
   Badge,
   Button,
+  Card,
   ConfirmDialog,
-  Property,
-  PropertyList,
+  Dialog,
+  IconButton,
+  Markdown,
+  Menu,
+  MenuItem,
+  Sheet,
   useToast,
 } from "@polvo/ui";
 import {
-  ArrowRight,
+  ArrowUpRight,
   Check,
   CircleAlert,
-  CircleCheck,
-  CircleX,
-  FileDiff,
-  GitBranch,
-  LoaderCircle,
-  ShieldQuestion,
+  Clock,
+  Ellipsis,
+  FileText,
+  GitPullRequest,
+  Globe,
+  Hand,
+  Trash2,
+  X,
+  Zap,
 } from "lucide-react";
-import { useState } from "react";
-import { Link, useParams } from "react-router";
+import { useState, type ReactNode } from "react";
+import { Link, useNavigate } from "react-router";
 
 import {
-  decideApproval,
+  ApiError,
   useCommitSession,
+  useDecideApproval,
   useDiscardSession,
-  useOpenPullRequest,
-  type Session,
+  usePage,
+  usePublishPage,
 } from "../../api";
-import { Disclosure } from "../../components/Disclosure";
-import { useAgentLook } from "../../lib/agents";
-import type { Block } from "./liveRun";
+import { formatStamp } from "../../lib/dates";
+import { useChatEnv } from "./env";
+import { formatDuration, type ApprovalPart, type CardPart, type DelegationPart, type RunView } from "./run";
+import { changesHeadline, clock, fileVerb, plural, splitPath } from "./words";
 
-type BlockOf<K extends Block["kind"]> = Extract<Block, { kind: K }>;
-
-function pretty(value: unknown): string {
-  if (value === undefined || value === null) return "";
-  if (typeof value === "string") return value;
-  try {
-    return JSON.stringify(value, null, 2) ?? "";
-  } catch {
-    return "(can't show this value)";
-  }
-}
-
-/** One quiet line per tool call; input and output behind "details". */
-export function ToolLine({ block }: { block: BlockOf<"tool"> }) {
-  const { result } = block;
-  const state = !result ? "running" : result.ok ? "ok" : "failed";
-  const icon =
-    state === "running" ? (
-      <LoaderCircle className="tool-line__icon tool-line__spin" aria-hidden />
-    ) : state === "ok" ? (
-      <CircleCheck className="tool-line__icon" aria-hidden />
-    ) : (
-      <CircleX className="tool-line__icon" aria-hidden />
-    );
-  const label = (
-    <>
-      {icon}
-      <span className="tool-line__text">
-        {state === "running" ? "Using" : state === "ok" ? "Used" : "Failed"} {block.name}
-      </span>
-    </>
-  );
-  const input = pretty(block.input);
-  const output = pretty(result?.output ?? result?.errorMessage);
-  const cls = `tool-line tool-line--${state === "running" ? "ok" : state}`;
-
-  return (
-    <div className={cls} data-testid="tool-line">
-      {input || output ? (
-        <Disclosure summary={label}>
-          <div className="tool-details">
-            {input ? (
-              <section className="tool-details__section">
-                <h4 className="tool-details__heading">Input</h4>
-                <pre className="tool-details__command polvo-scroll">{input}</pre>
-              </section>
-            ) : null}
-            {output ? (
-              <section className="tool-details__section">
-                <h4 className="tool-details__heading">
-                  {result?.ok === false ? "Error" : "Output"}
-                </h4>
-                <pre className="tool-details__command polvo-scroll">{output}</pre>
-              </section>
-            ) : null}
-          </div>
-        </Disclosure>
-      ) : (
-        <span className="tool-line--plain">{label}</span>
-      )}
-      {state === "running" && block.progress ? (
-        <span className="tool-line__progress">{block.progress}</span>
-      ) : null}
-    </div>
-  );
-}
-
-const OUTCOME: Record<"approve" | "deny" | "expired", string> = {
-  approve: "Approved",
-  deny: "Denied",
-  expired: "Expired",
-};
-
-/** The run is paused on this: approve or deny. Answered (or stale) cards show the outcome. */
-export function ApprovalCard({
-  block,
-  runId,
-  runEnded,
+/** A card in the conversation: one thing that happened, and what you can do about it. */
+function ChatCard({
+  tone,
+  icon,
+  title,
+  children,
+  actions,
+  testId,
 }: {
-  block: BlockOf<"approval">;
-  /** Live run id; absent for history (answering is no longer possible). */
-  runId?: string;
-  runEnded: boolean;
+  tone?: "warning" | "danger" | "success";
+  icon?: ReactNode;
+  title: ReactNode;
+  children?: ReactNode;
+  actions?: ReactNode;
+  testId?: string;
 }) {
-  const toast = useToast();
-  const [pending, setPending] = useState<"approve" | "deny" | null>(null);
-  const decision = block.decision ?? (runEnded ? "expired" : undefined);
-
-  async function decide(d: "approve" | "deny") {
-    if (!runId) return;
-    setPending(d);
-    try {
-      await decideApproval(runId, block.approvalId, d);
-    } catch {
-      toast.toast({ title: "Couldn't send your answer. Try again.", variant: "danger" });
-    } finally {
-      setPending(null);
-    }
-  }
-
   return (
-    <div className="chat-card chat-card--confirm" data-testid="approval-card">
-      <div className="chat-card__row">
-        <ShieldQuestion size={16} aria-hidden />
-        <span className="chat-card__title">{block.action}</span>
-      </div>
-      <p className="chat-card__desc">{block.summary}</p>
-      {block.details.length > 0 ? (
-        <PropertyList className="chat-card__props">
-          {block.details.map((d) => (
-            <Property key={d.label} label={d.label}>
-              {d.value}
-            </Property>
-          ))}
-        </PropertyList>
-      ) : null}
-      {decision ? (
-        <span className={`chat-card__row chat-card__outcome chat-card__outcome--${decision}`}>
-          {decision === "approve" ? (
-            <Check size={14} aria-hidden />
-          ) : (
-            <CircleX size={14} aria-hidden />
-          )}
-          {OUTCOME[decision]}
-        </span>
-      ) : (
-        <div className="chat-card__row">
-          <Button
-            size="sm"
-            variant="primary"
-            loading={pending === "approve"}
-            disabled={pending !== null || !runId}
-            onClick={() => void decide("approve")}
-          >
-            Approve
-          </Button>
-          <Button
-            size="sm"
-            variant="secondary"
-            loading={pending === "deny"}
-            disabled={pending !== null || !runId}
-            onClick={() => void decide("deny")}
-          >
-            Deny
-          </Button>
-        </div>
-      )}
-    </div>
-  );
-}
-
-/** Work handed to another agent; links to the session the delegate works in. */
-export function DelegationCard({ block }: { block: BlockOf<"delegation"> }) {
-  const agent = useAgentLook()(block.toAgentId);
-  const { threadId = "" } = useParams();
-  return (
-    <div className="chat-card chat-card--handoff" data-testid="delegation-card">
-      <div className="chat-card__row">
-        <ArrowRight size={16} aria-hidden />
-        <AgentAvatar seed={agent.seed} size="xs" />
-        <span className="chat-card__title">Asked {agent.name}</span>
-        {block.result ? (
-          <Badge variant={block.result.ok ? "success" : "danger"}>
-            {block.result.ok ? "Done" : "Failed"}
-          </Badge>
-        ) : (
-          <Badge variant="neutral" dot>
-            Working
-          </Badge>
-        )}
-      </div>
-      <p className="chat-card__desc chat-card__prompt">{block.prompt}</p>
-      {block.result ? <p className="chat-card__desc">{block.result.summary}</p> : null}
-      {block.childSessionId ? (
-        <Link className="link" to={`/chat/${threadId}/work/${block.childSessionId}`}>
-          See {agent.name}'s work <ArrowRight size={14} aria-hidden />
-        </Link>
-      ) : null}
-    </div>
-  );
-}
-
-const CHANGES_NOTE: Partial<Record<Session["changes"], string>> = {
-  committed: "Committed",
-  discarded: "Discarded",
-  pr_open: "Pull request open",
-};
-
-/**
- * What the run changed in the worktree. Actions show only while the session still has
- * uncommitted changes, and only on the latest diff (older ones are history).
- */
-export function DiffCard({
-  block,
-  session,
-  actionable,
-}: {
-  block: BlockOf<"diff">;
-  /** Null when the thread has no session to act on (history above a "new conversation" line). */
-  session: Session | null;
-  actionable: boolean;
-}) {
-  const toast = useToast();
-  const commit = useCommitSession();
-  const discard = useDiscardSession();
-  const pr = useOpenPullRequest();
-  const [confirmDiscard, setConfirmDiscard] = useState(false);
-  const open = session !== null && actionable && session.changes === "uncommitted";
-  const busy = commit.isPending || discard.isPending || pr.isPending;
-  const title = session?.title || "Agent changes";
-  const sessionId = session?.id ?? "";
-
-  const fail = (what: string) => () =>
-    toast.toast({ title: `Couldn't ${what}. Try again.`, variant: "danger" });
-
-  return (
-    <div className="chat-card chat-card--preview" data-testid="diff-card">
-      <div className="chat-card__row">
-        <FileDiff size={16} aria-hidden />
-        <span className="chat-card__title">
-          {block.files.length} {block.files.length === 1 ? "file" : "files"} changed
-        </span>
-        <span className="chat-card__meta">
-          +{block.additions} −{block.deletions}
-        </span>
-        {session?.branch ? (
-          <span className="chat-card__meta">
-            <GitBranch size={12} aria-hidden /> {session.branch}
+    <Card className={`chat-card${tone ? ` chat-card--${tone}` : ""}`} data-testid={testId}>
+      <div className="chat-card__head">
+        {icon ? (
+          <span className="chat-card__icon" aria-hidden>
+            {icon}
           </span>
         ) : null}
+        <h3 className="chat-card__title">{title}</h3>
       </div>
-      <ul className="tool-details__list">
-        {block.files.map((f) => (
-          <li key={f.path} className="tool-details__item">
-            <span>{f.path}</span>
-            <span className="tool-details__meta">
-              {f.status} +{f.additions} −{f.deletions}
-            </span>
-          </li>
-        ))}
-      </ul>
-      {open ? (
-        <div className="chat-card__row">
-          <Button
-            size="sm"
-            variant="primary"
-            loading={commit.isPending}
-            disabled={busy}
-            onClick={() =>
-              commit.mutate(
-                { id: sessionId, message: title },
-                {
-                  onSuccess: (r) =>
-                    toast.toast({
-                      title: `Committed ${r.commit.sha.slice(0, 7)}`,
-                      variant: "success",
-                    }),
-                  onError: fail("commit"),
-                },
-              )
-            }
-          >
-            Commit
-          </Button>
-          <Button
-            size="sm"
-            variant="secondary"
-            loading={pr.isPending}
-            disabled={busy}
-            onClick={() =>
-              pr.mutate({ id: sessionId, title }, { onError: fail("open the pull request") })
-            }
-          >
-            Open PR
-          </Button>
-          <Button size="sm" variant="ghost" disabled={busy} onClick={() => setConfirmDiscard(true)}>
-            Discard
-          </Button>
+      {children ? <div className="chat-card__body">{children}</div> : null}
+      {actions ? <div className="chat-card__actions">{actions}</div> : null}
+    </Card>
+  );
+}
+
+function Details({ details }: { details: readonly ApprovalDetail[] }) {
+  if (details.length === 0) return null;
+  return (
+    <dl className="chat-facts">
+      {details.map((d) => (
+        <div key={d.label}>
+          <dt>{d.label}</dt>
+          <dd>{d.value}</dd>
         </div>
-      ) : session && actionable && CHANGES_NOTE[session.changes] ? (
-        <span className="chat-card__row chat-card__outcome">
-          {session.changes === "discarded" ? (
-            <CircleAlert size={14} aria-hidden />
-          ) : (
-            <Check size={14} aria-hidden />
-          )}
-          {CHANGES_NOTE[session.changes]}
-          {session.prUrl ? (
-            <a className="link" href={session.prUrl} target="_blank" rel="noreferrer">
-              View pull request
-            </a>
-          ) : null}
-        </span>
+      ))}
+    </dl>
+  );
+}
+
+/* ---- approval ---- */
+
+const APPROVAL_OUTCOME: Record<Exclude<ApprovalStatus, "pending">, { title: string; note: string }> = {
+  approved: { title: "You said yes", note: "Done as asked." },
+  denied: { title: "You said no", note: "It was not done." },
+  expired: {
+    title: "Nobody answered in time",
+    note: "It was not done. Ask again if you still want it.",
+  },
+  cancelled: { title: "Stopped before you answered", note: "It was not done." },
+};
+
+export interface ApprovalView {
+  id: string;
+  action: string;
+  summary: string;
+  details: readonly ApprovalDetail[];
+  expiresAt: string;
+  status: ApprovalStatus;
+}
+
+/** Approve and Deny for one approval, with the failure every answer can meet: someone was faster. */
+export function useAnswerApproval(id: string, onAnswered?: (decision: "approve" | "deny") => void) {
+  const decide = useDecideApproval();
+  const { toast } = useToast();
+  const answer = (decision: "approve" | "deny") =>
+    decide.mutate(
+      { id, decision },
+      {
+        onSuccess: () => onAnswered?.(decision),
+        onError: (err) =>
+          toast({
+            title:
+              err instanceof ApiError && err.status === 409
+                ? "This was already answered."
+                : "Couldn't send your answer. Try again.",
+            variant: "danger",
+          }),
+      },
+    );
+  return { answer, pending: decide.isPending ? decide.variables?.decision : undefined };
+}
+
+/**
+ * The agent wants to do something that needs your OK. Says exactly what will happen; Approve does
+ * precisely that. Once answered (by you, by the clock, or by stopping the run) it stays in the
+ * conversation as a record of what was decided.
+ */
+export function ApprovalCard({ approval }: { approval: ApprovalView | ApprovalPart }) {
+  const env = useChatEnv();
+  const { answer, pending } = useAnswerApproval(approval.id);
+  if (approval.status !== "pending") {
+    const words = APPROVAL_OUTCOME[approval.status];
+    return (
+      <ChatCard
+        testId="approval-card"
+        icon={approval.status === "approved" ? <Check /> : <X />}
+        title={words.title}
+      >
+        <p>{approval.summary}</p>
+        <p className="chat-card__note">{words.note}</p>
+      </ChatCard>
+    );
+  }
+  return (
+    <ChatCard
+      testId="approval-card"
+      tone="warning"
+      icon={<Hand />}
+      title={`Needs your OK: ${approval.action}`}
+      actions={
+        env.readOnly ? null : (
+          <>
+            <Button
+              variant="primary"
+              loading={pending === "approve"}
+              disabled={pending !== undefined}
+              onClick={() => answer("approve")}
+            >
+              Approve
+            </Button>
+            <Button
+              loading={pending === "deny"}
+              disabled={pending !== undefined}
+              onClick={() => answer("deny")}
+            >
+              Deny
+            </Button>
+          </>
+        )
+      }
+    >
+      <p>{approval.summary}</p>
+      <Details details={approval.details} />
+      <p className="chat-card__note">
+        {env.readOnly
+          ? "Answer this in the chat with the agent you asked."
+          : `Waits for you until ${clock(approval.expiresAt)}. After that the answer is no.`}
+      </p>
+    </ChatCard>
+  );
+}
+
+/* ---- changes ready ---- */
+
+function FileList({ files }: { files: readonly ReportFile[] }) {
+  const shown = files.filter((f) => !f.hidden);
+  const hidden = files.length - shown.length;
+  const first = shown.slice(0, 5);
+  return (
+    <>
+      <ul className="chat-files" role="list">
+        {first.map((f) => {
+          const { folder, name } = splitPath(f.path);
+          return (
+            <li key={f.path}>
+              <span className="chat-files__verb">{fileVerb(f.status)}</span>
+              <span className="chat-files__path">
+                <span className="chat-files__folder">{folder}</span>
+                {name}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+      {shown.length > first.length ? (
+        <p className="chat-card__note">and {plural(shown.length - first.length, "more file")}</p>
       ) : null}
-      <ConfirmDialog
-        open={confirmDiscard}
-        onClose={() => setConfirmDiscard(false)}
-        onConfirm={() =>
-          discard.mutate(sessionId, {
-            onSuccess: () => setConfirmDiscard(false),
-            onError: fail("discard the changes"),
-          })
+      {hidden > 0 ? (
+        <p className="chat-card__note">
+          {hidden === 1 ? "A private file was" : `${hidden} private files were`} also touched. Private
+          files are never shown or kept.
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+/**
+ * The agent changed files and nothing is saved yet. Keep saves them in the project's history,
+ * Discard throws them away. Only the newest set of changes of the current conversation can be
+ * acted on; older ones stay as a record.
+ */
+export function ChangesCard({ run, actionable }: { run: RunView; actionable: boolean }) {
+  const env = useChatEnv();
+  const { toast } = useToast();
+  const commit = useCommitSession();
+  const discard = useDiscardSession();
+  const [confirming, setConfirming] = useState(false);
+  const files = run.report?.files ?? [];
+  if (files.length === 0) return null;
+  const session = env.session;
+  const state = actionable && session ? session.changes : "none";
+
+  const keep = () => {
+    if (!session) return;
+    commit.mutate(
+      { id: session.id, message: run.report?.summary || "Changes from chat" },
+      {
+        onSuccess: (res) =>
+          toast({
+            title: "Changes kept",
+            description:
+              res.skipped.length > 0
+                ? `${plural(res.skipped.length, "private file")} left out.`
+                : undefined,
+            variant: "success",
+          }),
+        onError: (err) =>
+          toast({
+            title: err instanceof ApiError ? err.message : "Couldn't keep the changes. Try again.",
+            variant: "danger",
+          }),
+      },
+    );
+  };
+
+  const head = changesHeadline(files);
+  if (state === "none") {
+    return (
+      <ChatCard testId="changes-card" icon={<FileText />} title={head}>
+        <FileList files={files} />
+      </ChatCard>
+    );
+  }
+  if (state !== "uncommitted") {
+    const outcome =
+      state === "committed"
+        ? "Kept. They are saved in the project's history."
+        : state === "discarded"
+          ? "Discarded. The files are back to how they were."
+          : "Sent for review as a pull request.";
+    return (
+      <ChatCard
+        testId="changes-card"
+        icon={state === "discarded" ? <Trash2 /> : state === "pr_open" ? <GitPullRequest /> : <Check />}
+        title={head}
+        actions={
+          state === "committed" && session?.canOpenPr && env.requestPr ? (
+            <Button leadingIcon={<GitPullRequest />} onClick={env.requestPr}>
+              Open a pull request
+            </Button>
+          ) : state === "pr_open" && session?.prUrl ? (
+            <a className="chat-link" href={session.prUrl} target="_blank" rel="noreferrer">
+              See it on GitHub <ArrowUpRight aria-hidden />
+            </a>
+          ) : null
         }
-        title="Discard these changes?"
-        description="The worktree goes back to the last commit. This can't be undone."
-        confirmLabel="Discard"
-        tone="danger"
+      >
+        <p className="chat-card__note">{outcome}</p>
+      </ChatCard>
+    );
+  }
+  return (
+    <ChatCard
+      testId="changes-card"
+      icon={<FileText />}
+      title={`${head}. Keep them?`}
+      actions={
+        <>
+          <Button variant="primary" loading={commit.isPending} onClick={keep}>
+            Keep changes
+          </Button>
+          <Button onClick={() => env.openChanges?.()}>View changes</Button>
+          <Menu
+            aria-label="More about these changes"
+            trigger={(p) => <IconButton {...p} icon={<Ellipsis />} aria-label="More about these changes" />}
+          >
+            {session?.canOpenPr && env.requestPr ? (
+              <MenuItem icon={<GitPullRequest />} onSelect={env.requestPr}>
+                Open a pull request…
+              </MenuItem>
+            ) : null}
+            <MenuItem icon={<Trash2 />} danger onSelect={() => setConfirming(true)}>
+              Discard changes…
+            </MenuItem>
+          </Menu>
+        </>
+      }
+    >
+      <FileList files={files} />
+      <p className="chat-card__note">
+        Nothing is saved yet. Keeping saves them in {env.workspaceName ?? "the project"}'s history;
+        discarding puts the files back.
+      </p>
+      <DiscardDialog
+        open={confirming}
+        onClose={() => setConfirming(false)}
         loading={discard.isPending}
+        onConfirm={() => {
+          if (!session) return;
+          discard.mutate(session.id, {
+            onSuccess: () => toast({ title: "Changes discarded", variant: "success" }),
+            onError: () => toast({ title: "Couldn't discard. Try again.", variant: "danger" }),
+            onSettled: () => setConfirming(false),
+          });
+        }}
       />
-    </div>
+    </ChatCard>
+  );
+}
+
+export function DiscardDialog(props: {
+  open: boolean;
+  onClose: () => void;
+  onConfirm: () => void;
+  loading: boolean;
+}) {
+  return (
+    <ConfirmDialog
+      {...props}
+      title="Discard these changes?"
+      description="The files go back to how they were before the agent touched them. This can't be undone."
+      confirmLabel="Discard changes"
+      tone="danger"
+    />
+  );
+}
+
+/* ---- page built ---- */
+
+/**
+ * The agent built a page. Preview is safe and private; publishing makes it reachable, so it asks
+ * first and says where it will be.
+ */
+export function PageCard({ card }: { card: Extract<CardPart["card"], { kind: "page" }> }) {
+  const env = useChatEnv();
+  const { toast } = useToast();
+  const page = usePage(card.pageName);
+  const publish = usePublishPage();
+  const navigate = useNavigate();
+  const [asking, setAsking] = useState(false);
+  const data = page.data;
+  const title = data?.title ?? card.pageName;
+  const gone = page.isError;
+  const live = data?.status === "live" && data.liveVersion === card.version;
+  const newerLive = data?.status === "live" && (data.liveVersion ?? 0) > card.version;
+  const where = data?.target.url ?? "";
+  // The page's own screen holds the preview, its versions and its address.
+  const to = `/pages/${encodeURIComponent(card.pageName)}`;
+
+  return (
+    <Card className="chat-card chat-card--page" data-testid="page-card">
+      <Link className="page-thumb" to={to} tabIndex={-1} aria-hidden>
+        <Globe aria-hidden />
+        <span className="page-thumb__title">{title}</span>
+      </Link>
+      <div className="chat-card__head">
+        <h3 className="chat-card__title">{title}</h3>
+        {live ? <Badge variant="success">Live</Badge> : <Badge>Draft {card.version}</Badge>}
+      </div>
+      <div className="chat-card__body">
+        <p className="chat-card__note">
+          {gone
+            ? "This page was removed since."
+            : live
+              ? `Anyone with the address can open it: ${data.liveUrl ?? where}`
+              : newerLive
+                ? "A newer version of this page is live."
+                : "Only you can see it until you publish it."}
+        </p>
+      </div>
+      {gone ? null : (
+        <div className="chat-card__actions">
+          <Button
+            variant={live ? "secondary" : "primary"}
+            onClick={() => void navigate(to)}
+          >
+            Open preview
+          </Button>
+          {!live && !env.readOnly ? <Button onClick={() => setAsking(true)}>Publish…</Button> : null}
+        </div>
+      )}
+      <Sheet
+        open={asking}
+        onClose={() => setAsking(false)}
+        size="sm"
+        title={`Publish "${title}"?`}
+        description="Publishing needs your OK, because it makes the page reachable by other people."
+        footer={
+          <>
+            <Button
+              variant="primary"
+              loading={publish.isPending}
+              onClick={() =>
+                publish.mutate(
+                  { name: card.pageName, version: card.version },
+                  {
+                    onSuccess: () => {
+                      setAsking(false);
+                      toast({ title: "Page published", variant: "success" });
+                    },
+                    onError: () =>
+                      toast({ title: "Couldn't publish. Try again.", variant: "danger" }),
+                  },
+                )
+              }
+            >
+              Publish
+            </Button>
+            <Button onClick={() => setAsking(false)}>Not now</Button>
+          </>
+        }
+      >
+        <Details
+          details={[
+            { label: "Page", value: title },
+            { label: "Version", value: String(card.version) },
+            ...(where ? [{ label: "Address", value: where }] : []),
+            {
+              label: "Who can open it",
+              value: data?.target.private
+                ? "Only devices on your own network"
+                : "Anyone with the address",
+            },
+          ]}
+        />
+      </Sheet>
+    </Card>
+  );
+}
+
+/* ---- handed-off work ---- */
+
+/** The agent asked another agent for help. One line of status; the helper's work opens read-only. */
+export function HandoffCard({ part }: { part: DelegationPart }) {
+  const env = useChatEnv();
+  const helper = env.lookOf(part.toAgentId);
+  const working = part.state === null;
+  const failed = part.state !== null && part.state !== "succeeded";
+  const status = working
+    ? "Working on it…"
+    : failed
+      ? "Couldn't finish. Open to see why."
+      : part.summary || "Done.";
+  return (
+    <Link
+      className="chat-card handoff"
+      to={`/chat/${env.threadId}/work/${part.childSessionId}`}
+      aria-label={`See ${helper.name}'s work`}
+      data-testid="handoff-card"
+    >
+      <AgentAvatar seed={helper.seed} size={36} state={working ? "working" : failed ? "error" : "idle"} />
+      <span className="handoff__text">
+        <span className="handoff__title">
+          {env.agent.name} asked {helper.name}
+        </span>
+        <span className="handoff__task">{part.task}</span>
+        <span className={`handoff__status${failed ? " is-failed" : ""}`}>{status}</span>
+      </span>
+      <ArrowUpRight className="handoff__go" aria-hidden />
+    </Link>
+  );
+}
+
+/* ---- pictures ---- */
+
+/** A picture in the conversation. Tap to see it large. */
+export function Picture({
+  url,
+  alt,
+  width,
+  height,
+}: {
+  url: string;
+  alt: string;
+  width?: number | null | undefined;
+  height?: number | null | undefined;
+}) {
+  const [open, setOpen] = useState(false);
+  const label = alt || "Picture";
+  return (
+    <>
+      <button
+        type="button"
+        className="chat-picture"
+        aria-label={`Open picture: ${label}`}
+        onClick={() => setOpen(true)}
+      >
+        <img
+          src={url}
+          alt={label}
+          loading="lazy"
+          {...(width && height ? { width, height } : {})}
+        />
+      </button>
+      <Dialog open={open} onClose={() => setOpen(false)} title={label} size="lg">
+        <img className="chat-picture__full" src={url} alt={label} />
+      </Dialog>
+    </>
+  );
+}
+
+/* ---- other cards an agent can post ---- */
+
+export function OtherCard({ part }: { part: CardPart }) {
+  const { card } = part;
+  switch (card.kind) {
+    case "page":
+      return <PageCard card={card} />;
+    case "image":
+      return <Picture url={card.url} alt={card.alt} width={card.width} height={card.height} />;
+    case "link":
+      return (
+        <a className="chat-card chat-linkcard" href={card.url} target="_blank" rel="noreferrer">
+          <span className="chat-linkcard__title">{card.title}</span>
+          <ArrowUpRight aria-hidden />
+        </a>
+      );
+    case "automation_run":
+      return (
+        <Link
+          className="chat-card chat-linkcard"
+          to={`/automations/${card.automationId}/runs/${card.automationRunId}`}
+        >
+          <Zap aria-hidden />
+          <span className="chat-linkcard__title">See the automation run</span>
+          <ArrowUpRight aria-hidden />
+        </Link>
+      );
+    case "document":
+      return (
+        <ChatCard icon={<FileText />} title={card.title} testId="document-card">
+          <Markdown compact>{card.body}</Markdown>
+          <Details details={card.fields ?? []} />
+          {card.links?.map((l) => (
+            <a key={l.url} className="chat-link" href={l.url} target="_blank" rel="noreferrer">
+              {l.label} <ArrowUpRight aria-hidden />
+            </a>
+          ))}
+        </ChatCard>
+      );
+  }
+}
+
+/* ---- how a run ended, when it did not simply finish ---- */
+
+/**
+ * A run that stopped short says why and what to do next. Shown under the last turn only for the
+ * newest run (`canAct`); older ones keep the explanation and lose the buttons.
+ */
+export function EndCard({ run, prompt, canAct }: { run: RunView; prompt: string; canAct: boolean }) {
+  const env = useChatEnv();
+  const act = canAct && !env.readOnly && env.say ? env.say : null;
+  if (run.status === "capped") {
+    return (
+      <ChatCard
+        testId="end-card"
+        tone="warning"
+        icon={<Clock />}
+        title="Paused at the spending limit"
+        actions={
+          act ? (
+            <>
+              <Button variant="primary" onClick={() => act("Continue")}>
+                Continue
+              </Button>
+              <Link className="chat-link" to="/settings/budgets">
+                Change the limit
+              </Link>
+            </>
+          ) : null
+        }
+      >
+        <p>
+          {run.report?.summary ||
+            "This task reached the most you allow one task to spend, so it stopped."}
+        </p>
+        <p className="chat-card__note">
+          Nothing is lost. Continue picks up where it stopped, with a fresh allowance.
+        </p>
+      </ChatCard>
+    );
+  }
+  if (run.status === "failed" || run.status === "timed_out") {
+    return (
+      <ChatCard
+        testId="end-card"
+        tone="danger"
+        icon={<CircleAlert />}
+        title={run.status === "timed_out" ? "Stopped: it took too long" : "Couldn't finish"}
+        actions={
+          act && prompt !== "" ? (
+            <Button variant="primary" onClick={() => act(prompt)}>
+              Try again
+            </Button>
+          ) : null
+        }
+      >
+        <p>{run.error ?? "Something went wrong on the way."}</p>
+        <p className="chat-card__note">
+          What was done before it stopped is kept. Try again, or say it another way.
+        </p>
+      </ChatCard>
+    );
+  }
+  return null;
+}
+
+/* ---- a routine's run, in its thread ---- */
+
+const RUN_WORDS: Record<AutomationRunDto["status"], { label: string; variant: "neutral" | "accent" | "success" | "danger" }> = {
+  queued: { label: "Waiting to start", variant: "neutral" },
+  running: { label: "Running…", variant: "accent" },
+  succeeded: { label: "Done", variant: "success" },
+  failed: { label: "Couldn't finish", variant: "danger" },
+  canceled: { label: "Stopped", variant: "neutral" },
+};
+
+const TRIGGER_WORDS: Record<string, string> = {
+  schedule: "On schedule",
+  manual: "Started by you",
+};
+
+/** One run of a routine: how it went, how long it took, what came of it, and the way in. */
+export function RoutineRunCard({ run, summary }: { run: AutomationRunDto; summary: string | null }) {
+  const words = RUN_WORDS[run.status];
+  const took =
+    run.finishedAt !== null
+      ? formatDuration(Date.parse(run.finishedAt) - Date.parse(run.startedAt))
+      : null;
+  return (
+    <Card className="chat-card routine-run" data-testid="routine-run">
+      <div className="chat-card__head">
+        <span className="chat-card__icon" aria-hidden>
+          <Zap />
+        </span>
+        <h3 className="chat-card__title">{formatStamp(run.startedAt)}</h3>
+        <Badge variant={words.variant} dot>
+          {words.label}
+        </Badge>
+      </div>
+      <div className="chat-card__body">
+        <p>{summary ?? (run.status === "running" ? "Still at it." : "No summary for this run.")}</p>
+        <p className="chat-card__note">
+          {[TRIGGER_WORDS[run.trigger] ?? `Started by ${run.trigger}`, took ? `took ${took}` : null]
+            .filter(Boolean)
+            .join(" · ")}
+        </p>
+      </div>
+      <div className="chat-card__actions">
+        <Link className="chat-link" to={`/automations/${run.automationId}/runs/${run.id}`}>
+          See what it did <ArrowUpRight aria-hidden />
+        </Link>
+      </div>
+    </Card>
   );
 }

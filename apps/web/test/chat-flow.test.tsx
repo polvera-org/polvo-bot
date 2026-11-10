@@ -1,115 +1,257 @@
 import { screen, waitFor, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
 import { AGENT, AUTOMATION, routineThread, SPACE, threadOf } from "../src/mock/fixtures/ids";
+import { box, composer, idle, lastTurn, say, sendButton, stopButton, user } from "./chat-helpers";
 import { mountApp, renderApp } from "./helpers";
 
 const polvera = { spaceId: SPACE.polvera };
-const roster = () => screen.findByRole("complementary", { name: "Chats" }, { timeout: 3000 });
+const caci = { spaceId: SPACE.caci };
+/** A short thread (one earlier exchange, no folder): quick to draw, so quick to test. */
+const copywriter = `/chat/${threadOf(AGENT.caciCopy)}`;
+const main = () => screen.getByRole("main");
+/** The thread's own bar: back, the agent, the "…" menu. */
+const bar = () => within(main().querySelector<HTMLElement>(".polvo-screen__bar")!);
 
 /**
- * Chat end to end on the mock: open an agent's thread from the chat list, send, watch the
- * streamed reply with tool steps and an approval, then "reload" (fresh query cache, same mock
- * data) and see the same scroll replayed.
+ * A thread end to end on the mock: open it from the chat list, send, watch the reply arrive with
+ * its work folded into one line, approve, then "reload" (fresh query cache, same mock data) and
+ * see the same scroll replayed.
  */
 describe("a thread on the mock", () => {
-  it("opens from the list, sends, streams, approves, and replays after reload", async () => {
-    const user = userEvent.setup();
-    const { router, unmount } = renderApp("/", polvera);
-
-    await user.click(await within(await roster()).findByRole("link", { name: /^Zine Editor/ }));
+  it("opens from the chat list, at the newest message, and reading it clears the count", async () => {
+    const u = user();
+    const { router } = renderApp("/", polvera);
+    const list = await screen.findByRole("complementary", { name: "Chats" });
+    await u.click(await within(list).findByRole("link", { name: /^Zine Editor/ }));
     expect(router.state.location.pathname).toBe(`/chat/${threadOf(AGENT.polZine)}`);
-    const box = await screen.findByRole("textbox", { name: "Message" }, { timeout: 3000 });
-    await waitFor(() => expect(box).toBeEnabled());
-    expect(box).toHaveAttribute("placeholder", "Message Zine Editor");
+    expect(await box()).toHaveAttribute("placeholder", "Message Zine Editor");
     // Opening the thread read it: the row no longer counts anything new.
-    const list = await roster();
     await waitFor(() =>
       expect(within(list).getByRole("link", { name: "Zine Editor" })).toBeInTheDocument(),
     );
-
-    await user.type(box, "Install the dependencies and run the test suite");
-    await user.click(screen.getByRole("button", { name: "Send" }));
-    expect(
-      await screen.findByText("Install the dependencies and run the test suite"),
-    ).toBeInTheDocument();
-
-    const card = await screen.findByTestId("approval-card", {}, { timeout: 5000 });
-    expect(screen.getAllByTestId("tool-line").length).toBeGreaterThan(0);
-    await user.click(within(card).getByRole("button", { name: "Approve" }));
-
-    await screen.findAllByText(/finished cleanly/, {}, { timeout: 5000 });
-    // Run over: the live turn folds into history.
-    await waitFor(() => expect(screen.queryByTestId("live-run")).toBeNull(), { timeout: 5000 });
-    const path = router.state.location.pathname;
-    unmount();
-
-    mountApp(path);
-    expect(
-      (await screen.findAllByText(/finished cleanly/, {}, { timeout: 3000 })).length,
-    ).toBeGreaterThan(0);
-    expect(screen.getAllByTestId("tool-line").length).toBeGreaterThanOrEqual(2);
   });
 
-  it("the header shows what the agent is doing; the scroll keeps earlier conversations", async () => {
+  it("sends, shows the work as one line, waits for an OK, and replays the same after reload", async () => {
+    const u = user();
+    const { unmount } = renderApp(copywriter, caci);
+    await say(u, "Install the dependencies and run the test suite");
+    expect(await box()).toHaveValue("");
+
+    // The run stops at an approval. What it did so far is one line, not a list of tool calls.
+    const card = await screen.findByTestId("approval-card");
+    const live = screen.getByTestId("live-turn");
+    expect(within(live).getByTestId("activity")).toHaveTextContent("Needs your OK");
+    expect(within(live).queryAllByTestId("work-step")).toHaveLength(0);
+    expect(await stopButton()).toBeInTheDocument();
+    // One tap away: every step.
+    await u.click(within(live).getByTestId("activity"));
+    expect(within(live).getAllByTestId("work-step").length).toBeGreaterThan(0);
+
+    await u.click(within(card).getByRole("button", { name: "Approve" }));
+    // Run over: the live turn folds into history, and its steps fold away again.
+    await idle();
+    expect(await stopButton()).toBeNull();
+    const done = lastTurn();
+    expect(done).toHaveTextContent(/finished cleanly/);
+    expect(within(done).queryAllByTestId("work-step")).toHaveLength(0);
+    expect(within(done).getByTestId("work-line")).toHaveTextContent(/^Worked .* · \d+ steps/);
+    expect(within(done).getByTestId("approval-card")).toHaveTextContent("You said yes");
+    unmount();
+
+    mountApp(copywriter);
+    await waitFor(() => expect(screen.getAllByTestId("turn").length).toBeGreaterThan(1));
+    const again = lastTurn();
+    expect(again).toHaveTextContent(/finished cleanly/);
+    await u.click(within(again).getByTestId("work-line"));
+    const steps = within(again).getAllByTestId("work-step");
+    expect(steps.length).toBeGreaterThanOrEqual(2);
+    // A step opens to what was asked and what came back.
+    await u.click(steps[0]!.querySelector("button")!);
+    expect(within(again).getByText("Tool")).toBeInTheDocument();
+  });
+
+  it("the header says what the agent is doing and where; dividers explain themselves", async () => {
+    const u = user();
     renderApp(`/chat/${threadOf(AGENT.polLesson)}`, { ...polvera, resume: false });
     await screen.findByRole("heading", { level: 1, name: "Lesson Writer" });
-    const main = screen.getByRole("main");
-    expect(await within(main).findByText("Needs your OK")).toHaveClass("polvo-screen__subtitle");
-    // Two segments in one scroll, with a quiet line between them.
-    expect(await within(main).findByRole("separator")).toHaveTextContent("New conversation");
-    expect(await within(main).findByTestId("approval-card")).toBeInTheDocument();
+    const sub = main().querySelector(".polvo-screen__subtitle")!;
+    await waitFor(() => expect(sub).toHaveTextContent("Needs your OK · in book"));
+    expect(await screen.findByTestId("approval-card")).toHaveTextContent(/Needs your OK:/);
+
+    // Two conversations in one scroll, with a quiet line between them that explains itself.
+    const divider = within(screen.getByTestId("divider")).getByRole("button");
+    expect(divider).toHaveTextContent("New conversation");
+    expect(divider).toHaveAttribute("aria-expanded", "false");
+    await u.click(divider);
+    expect(screen.getByTestId("divider")).toHaveTextContent(
+      /does not remember what is above this line/,
+    );
+    // The quiet line about what it thinks with names a model, not our internals.
+    expect(screen.getAllByTestId("pick-line")[0]).toHaveTextContent(/^Using Claude /);
   });
 
   it("/new typed in the box starts a new conversation without sending a message", async () => {
-    const user = userEvent.setup();
-    renderApp(`/chat/${threadOf(AGENT.polZine)}`, polvera);
-    const box = await screen.findByRole("textbox", { name: "Message" }, { timeout: 3000 });
-    await waitFor(() => expect(box).toBeEnabled());
-    const before = screen.queryAllByRole("separator").length;
-    await user.type(box, "/new{Enter}");
-    await waitFor(() => expect(screen.getAllByRole("separator").length).toBe(before + 1));
-    expect(screen.queryByText("/new")).toBeNull();
-    await waitFor(() => expect(box).toHaveValue(""));
+    const u = user();
+    renderApp(copywriter, caci);
+    const input = await box();
+    const before = screen.queryAllByTestId("divider").length;
+    const messages = screen.getAllByTestId("message").length;
+    await u.type(input, "/new ");
+    await u.keyboard("{Backspace}{Enter}");
+    await waitFor(() => expect(screen.getAllByTestId("divider").length).toBe(before + 1));
+    expect(screen.getAllByTestId("divider").at(-1)).toHaveTextContent("New conversation");
+    expect(screen.getAllByTestId("message")).toHaveLength(messages);
+    expect(input).toHaveValue("");
+    // Asking again right away changes nothing: the conversation is already new.
+    await u.type(input, "/");
+    const option = within((await composer()).getByRole("listbox")).getAllByRole("option")[0]!;
+    expect(option).toHaveAttribute("aria-disabled", "true");
+    expect(option).toHaveTextContent("This conversation is already new.");
   });
 
-  it("Clear history asks first, then empties the scroll", async () => {
-    const user = userEvent.setup();
+  it("clearing asks first and says what happens, then leaves a marker where the messages were", async () => {
+    const u = user();
+    renderApp(copywriter, caci);
+    await box();
+    await u.click(bar().getByRole("button", { name: "Chat options" }));
+    await u.click(await screen.findByRole("menuitem", { name: "Clear this chat…" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("Clear this chat with Copywriter?");
+    expect(dialog).toHaveTextContent(/messages in this chat are hidden/);
+    expect(dialog).toHaveTextContent(/What it made \(files, pages\) stays/);
+    await u.click(within(dialog).getByRole("button", { name: "Clear this chat" }));
+    expect(await screen.findByText("Say hello to Copywriter")).toBeInTheDocument();
+    expect(screen.queryAllByTestId("message")).toHaveLength(0);
+    const marker = within(screen.getByTestId("divider")).getByRole("button");
+    expect(marker).toHaveTextContent("Earlier messages hidden");
+    await u.click(marker);
+    expect(screen.getByTestId("divider")).toHaveTextContent(/You cleared this chat/);
+  });
+
+  it("an endless thread opens at the newest page and reads earlier ones on demand", async () => {
+    const u = user();
     renderApp(`/chat/${threadOf(AGENT.polZine)}`, polvera);
-    await screen.findByRole("textbox", { name: "Message" }, { timeout: 3000 });
-    await user.click(screen.getByRole("button", { name: "Chat options" }));
-    await user.click(await screen.findByRole("menuitem", { name: "Clear history" }));
-    const dialog = await screen.findByRole("dialog", {
-      name: /Clear your history with Zine Editor/,
-    });
-    await user.click(within(dialog).getByRole("button", { name: "Clear history" }));
-    expect(await screen.findByText("Say hello to Zine Editor")).toBeInTheDocument();
+    await box();
+    const count = () => screen.getAllByTestId("message").length;
+    const first = count();
+    expect(first).toBeGreaterThan(10);
+    expect(first).toBeLessThanOrEqual(40);
+    const newest = screen.getAllByTestId("message").at(-1)!.textContent;
+
+    const older = within(main()).getByRole("button", { name: "Show earlier messages" });
+    await u.click(older);
+    await waitFor(() => expect(count()).toBeGreaterThan(first));
+    // Earlier messages went above; the newest one is still the last.
+    expect(screen.getAllByTestId("message").at(-1)!.textContent).toBe(newest);
+    // Days are named, and conversations that ended are marked along the way.
+    expect(main().querySelector(".chat-day")).toHaveTextContent(/\w/);
+    expect(screen.getAllByTestId("divider").length).toBeGreaterThan(0);
+  });
+
+  it("a thread nobody wrote in yet offers a few first messages from the agent's job", async () => {
+    const u = user();
+    renderApp(`/chat/${threadOf(AGENT.museReviewer)}`, { spaceId: SPACE.muse });
+    expect(await screen.findByText("Say hello to Code Reviewer")).toBeInTheDocument();
+    const starters = within(screen.getByRole("list", { name: "Ways to start" })).getAllByRole(
+      "button",
+    );
+    expect(starters.length).toBeGreaterThanOrEqual(2);
+    expect(starters.length).toBeLessThanOrEqual(3);
+    const input = await box();
+    await u.click(starters[0]!);
+    // It lands in the box, ready to send or change; nothing is sent for you.
+    await waitFor(() => expect(input).toHaveValue(starters[0]!.textContent));
+    expect(screen.queryAllByTestId("message")).toHaveLength(0);
+    await u.click(await sendButton());
+    await waitFor(() => expect(screen.queryAllByTestId("message")).toHaveLength(1));
+    expect(screen.queryByText("Say hello to Code Reviewer")).toBeNull();
+  });
+
+  it("what you were typing stays with its thread", async () => {
+    const u = user();
+    const { unmount } = renderApp(copywriter, caci);
+    await u.type(await box(), "half a thought");
+    unmount();
+
+    const { router } = mountApp(`/chat/${threadOf(AGENT.caciShop)}`);
+    expect(await box()).toHaveValue("");
+    await router.navigate(copywriter);
+    await waitFor(async () => expect(await box()).toHaveValue("half a thought"));
+    // Sending it uses it up.
+    await u.click(await sendButton());
+    await waitFor(async () => expect(await box()).toHaveValue(""));
+    expect(localStorage.getItem(`polvo.draft.${threadOf(AGENT.caciCopy)}`)).toBeNull();
+  });
+
+  it("while the agent works, what you send waits its turn and can be taken back", async () => {
+    const u = user();
+    renderApp(`/chat/${threadOf(AGENT.polResearch)}`, { ...polvera, resume: false });
+    const input = await box();
+    await waitFor(async () => expect(await stopButton()).toBeInTheDocument());
+    expect(screen.getByTestId("composer")).toHaveTextContent(/What you send now waits its turn/);
+
+    await u.type(input, "And the dates{Enter}");
+    await waitFor(() =>
+      expect(screen.getAllByTestId("message").at(-1)).toHaveTextContent("And the dates"),
+    );
+    const bubble = screen.getAllByTestId("message").at(-1)!;
+    expect(bubble).toHaveTextContent("Waiting its turn");
+    // Still working on the first thing: the queued message started nothing.
+    expect(screen.getAllByTestId("live-turn")).toHaveLength(1);
+
+    await u.click(within(bubble).getByRole("button", { name: "Remove" }));
+    await waitFor(() =>
+      expect(screen.getAllByTestId("message").at(-1)).not.toHaveTextContent("And the dates"),
+    );
+
+    await u.click((await stopButton())!);
+    await idle();
+    expect(lastTurn()).toHaveTextContent(/Stopped after|You stopped this/);
   });
 
   it("a routine's thread shows its runs and offers Run now instead of a message box", async () => {
-    const user = userEvent.setup();
+    const u = user();
     const { router } = renderApp(`/chat/${routineThread(AUTOMATION.digest)}`, polvera);
-    await screen.findByRole("heading", { level: 1, name: "Morning research digest" });
-    const runs = await screen.findAllByTestId("routine-run", {}, { timeout: 3000 });
-    expect(runs.length).toBeGreaterThan(0);
-    expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Run now" })).toBeInTheDocument();
-    await user.click(
-      screen.getByRole("button", { name: "Morning research digest: open the automation" }),
+    const runs = await screen.findAllByTestId("routine-run");
+    expect(runs).toHaveLength(4);
+    expect(bar().getByRole("heading", { level: 1 })).toHaveTextContent(
+      "Morning research digest",
     );
+    expect(screen.queryByTestId("composer")).toBeNull();
+    // Each card: how it went, what came of it, how long it took, and the way in.
+    expect(runs.some((r) => /Couldn't finish/.test(r.textContent))).toBe(true);
+    const done = runs.find((r) => /5 kept, 13 dropped/.test(r.textContent))!;
+    expect(done).toHaveTextContent("Done");
+    expect(done).toHaveTextContent(/took /);
+    expect(within(done).getByRole("link", { name: /See what it did/ })).toHaveAttribute(
+      "href",
+      expect.stringMatching(new RegExp(`^/automations/${AUTOMATION.digest}/runs/`)),
+    );
+
+    await u.click(within(main()).getByRole("button", { name: "Run now" }));
+    await waitFor(() => expect(screen.getAllByTestId("routine-run")).toHaveLength(5));
+    await u.click(within(main()).getByRole("button", { name: "Open the automation" }));
     expect(router.state.location.pathname).toBe(`/automations/${AUTOMATION.digest}`);
   });
 
-  it("a handed-off task opens as read-only work, with Back to the thread", async () => {
-    const user = userEvent.setup();
+  it("a handed-off task opens as read-only work, with the way back", async () => {
+    const u = user();
     const { router } = renderApp(`/chat/${threadOf(AGENT.polLesson)}`, polvera);
-    const link = await screen.findByRole("link", { name: /See .*'s work/ }, { timeout: 3000 });
-    await user.click(link);
+    const link = await screen.findByTestId("handoff-card");
+    expect(link).toHaveTextContent(/Lesson Writer asked Researcher/);
+    expect(link).toHaveAccessibleName("See Researcher's work");
+    await u.click(link);
     expect(router.state.location.pathname).toMatch(/\/work\//);
-    await screen.findByRole("heading", { level: 1 });
-    expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Back" }));
+    await waitFor(() => expect(screen.getAllByTestId("turn").length).toBeGreaterThan(0));
+    expect(bar().getByRole("heading", { level: 1 })).toHaveTextContent(
+      "Researcher",
+    );
+    expect(screen.queryByTestId("composer")).toBeNull();
+    // The task is shown as coming from the agent that asked; nothing here can be answered.
+    expect(screen.getAllByTestId("message")[0]).toHaveTextContent("Lesson Writer asked");
+    expect(main().textContent).not.toMatch(/Approve/);
+    await u.click(within(main()).getByRole("button", { name: "Back to Lesson Writer" }));
     expect(router.state.location.pathname).toBe(`/chat/${threadOf(AGENT.polLesson)}`);
   });
 });

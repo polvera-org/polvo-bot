@@ -1,4 +1,5 @@
 import { fid } from "../ids";
+import type { SessionRowX } from "../domains/chat";
 import type { AgentRow, AutomationRow, SessionRow, ThreadRow } from "../types";
 import { AGENT, ago, AUTOMATION, K, routineThread, threadOf } from "./ids";
 
@@ -15,15 +16,9 @@ const READ_AT: Record<string, string> = {
   [threadOf(AGENT.caciCopy)]: ago(0, 5),
 };
 
-/** Extra dividers. "New conversation" dividers come from the segments themselves. */
-const COMPACTED: Record<string, { at: string; segmentIndex: number }> = {
-  // the Researcher's context was compacted between yesterday's answers and today's run
-  [threadOf(AGENT.polResearch)]: { at: ago(0, 20), segmentIndex: 0 },
-};
-
 /**
  * One thread per agent and per routine that is switched on. Segments are the agent's fixture
- * sessions in order; the last one is current.
+ * sessions in order; the last one is current. Dividers come from the segments themselves.
  */
 export function threads(
   agents: AgentRow[],
@@ -39,16 +34,13 @@ export function threads(
     const current = segments[segments.length - 1];
     const marks: ThreadRow["marks"] = segments
       .filter((s) => s.segmentIndex > 0)
-      .map((s) => ({
+      .map((s: SessionRowX) => ({
         id: fid(K.misc, 900_000 + rows.length * 10 + s.segmentIndex),
         at: s.createdAt,
         segmentIndex: s.segmentIndex,
-        reason: "new" as const,
+        // The engine summarised a full conversation and carried on in a new one.
+        reason: s.segmentReason === "compact" ? ("compact" as const) : ("new" as const),
       }));
-    const compacted = COMPACTED[id];
-    if (compacted) {
-      marks.push({ id: fid(K.misc, 950_000 + rows.length), reason: "compacted", ...compacted });
-    }
     rows.push({
       id,
       spaceId: agent.spaceId,

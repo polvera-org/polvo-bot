@@ -1,44 +1,89 @@
-import type {
-  MessageCreateResult,
-  ThreadDto,
-  ThreadItem,
-  ThreadResetInput,
-  ThreadTranscript,
+import {
+  ATTACHMENT_MEDIA_TYPES,
+  MAX_ATTACHMENT_BYTES,
+  type AttachmentDto,
+  type MessageCreateResult,
+  type ThreadDto,
+  type ThreadItem,
+  type ThreadResetInput,
+  type ThreadSettingsInput,
+  type ThreadTranscript,
 } from "@polvo/shared";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect } from "react";
 
 import { useActiveSpaceId } from "../state/activeSpace";
-import { request } from "./client";
+import { browserTimezone } from "./chat";
+import { ApiError, request } from "./client";
 import { useInvalidateSpace, useSpaceQuery } from "./hooks";
 import { spaceKey } from "./queryClient";
 
 /**
  * Threads: the one conversation with each agent, and the place each routine posts its runs. The
- * chat list reads `GET /threads`; a thread screen reads `GET /threads/:id/messages` and follows
- * the active run over SSE (`subscribeRun` in `sse.ts`).
+ * chat list reads `GET /threads`; a thread screen reads `GET /threads/:id/messages` a page at a
+ * time, newest first, and follows the active run over SSE (`subscribeRun` in `sse.ts`).
  */
 export type Thread = ThreadDto;
 export type { ThreadItem, ThreadTranscript };
 
 const t = (id: string) => `/threads/${encodeURIComponent(id)}`;
 
-function browserTimezone(): string | undefined {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 export const listThreads = async () => (await request<{ items: Thread[] }>("/threads")).items;
 export const getThread = (id: string) => request<Thread>(t(id));
-export const getThreadTranscript = (id: string) => request<ThreadTranscript>(`${t(id)}/messages`);
-export const sendThreadMessage = (id: string, text: string) =>
+/**
+ * One page of the scroll. Without `before`: the newest page (with the run in flight, the current
+ * conversation's session and the approvals still waiting). With `before` (the `prevCursor` of the
+ * page after it): the page before that one.
+ */
+export const getThreadTranscript = (id: string, page: { before?: string; limit?: number } = {}) =>
+  request<ThreadTranscript>(`${t(id)}/messages`, {
+    query: { before: page.before, limit: page.limit },
+  });
+/**
+ * Say something. While the agent is busy the message waits its turn: it comes back `queued`, with
+ * no run, and starts one when the current run ends.
+ */
+export const sendThreadMessage = (id: string, text: string, attachmentIds: string[] = []) =>
   request<MessageCreateResult>(`${t(id)}/messages`, {
     method: "POST",
-    body: { text, timezone: browserTimezone() },
+    body: { text, attachmentIds, timezone: browserTimezone() },
   });
+/** Take back a message that is still waiting its turn. 409 once it was sent. */
+export const removeQueuedMessage = (id: string, messageId: string) =>
+  request<void>(`${t(id)}/messages/${encodeURIComponent(messageId)}`, { method: "DELETE" });
+/** What the conversation thinks with and where it works. See `ThreadSettingsInput`. */
+export const updateThreadSettings = (id: string, body: ThreadSettingsInput) =>
+  request<Thread>(t(id), { method: "PATCH", body });
+
+const isImageType = (type: string): type is AttachmentDto["mediaType"] =>
+  (ATTACHMENT_MEDIA_TYPES as readonly string[]).includes(type);
+
+function readAsDataUrl(file: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    const unreadable = () => reject(new ApiError(0, "unreadable", "That file could not be read"));
+    reader.onload = () =>
+      typeof reader.result === "string" ? resolve(reader.result) : unreadable();
+    reader.onerror = unreadable;
+    reader.readAsDataURL(file);
+  });
+}
+
+/**
+ * Upload a picture for the next message; its id goes in `attachmentIds`. The one place that knows
+ * how a file travels (JSON with a data URL for now, multipart on the real API).
+ */
+export async function uploadAttachment(id: string, file: File): Promise<AttachmentDto> {
+  if (!isImageType(file.type))
+    throw new ApiError(400, "invalid", "Only pictures can be attached: PNG, JPEG, WebP or GIF");
+  if (file.size > MAX_ATTACHMENT_BYTES)
+    throw new ApiError(400, "invalid", "That picture is larger than 10 MB");
+  const dataUrl = await readAsDataUrl(file);
+  return request<AttachmentDto>(`${t(id)}/attachments`, {
+    method: "POST",
+    body: { name: file.name || "picture", mediaType: file.type, dataUrl },
+  });
+}
 /** `/new` (keep the earlier messages above a divider) or `/clear` (hide them too). */
 export const resetThread = (id: string, mode: ThreadResetInput["mode"]) =>
   request<Thread>(`${t(id)}/reset`, { method: "POST", body: { mode } });
@@ -67,10 +112,11 @@ export function useKeepThreadsFresh(): void {
 
 export const useThread = (id: string) =>
   useSpaceQuery(["threads", id], () => getThread(id), id !== "");
+/** The newest page of a thread. Earlier pages are fetched on demand with `getThreadTranscript`. */
 export const useThreadTranscript = (id: string) =>
   useSpaceQuery(["threads", id, "messages"], () => getThreadTranscript(id), id !== "");
 
-/** Refetch a thread's scroll (after a run ends, to fold the live view into history). */
+/** Refetch a thread's newest page (after a run ends, to fold the live view into history). */
 export function useRefreshThread(id: string): () => Promise<void> {
   const qc = useQueryClient();
   const spaceId = useActiveSpaceId();
@@ -86,7 +132,24 @@ export function useRefreshThread(id: string): () => Promise<void> {
 export function useSendThreadMessage(id: string) {
   const invalidate = useInvalidateSpace();
   return useMutation({
-    mutationFn: (text: string) => sendThreadMessage(id, text),
+    mutationFn: ({ text, attachmentIds }: { text: string; attachmentIds?: string[] }) =>
+      sendThreadMessage(id, text, attachmentIds),
+    onSuccess: () => invalidate("threads"),
+  });
+}
+
+export function useRemoveQueuedMessage(id: string) {
+  const invalidate = useInvalidateSpace();
+  return useMutation({
+    mutationFn: (messageId: string) => removeQueuedMessage(id, messageId),
+    onSettled: () => invalidate("threads"),
+  });
+}
+
+export function useUpdateThreadSettings(id: string) {
+  const invalidate = useInvalidateSpace();
+  return useMutation({
+    mutationFn: (body: ThreadSettingsInput) => updateThreadSettings(id, body),
     onSuccess: () => invalidate("threads"),
   });
 }

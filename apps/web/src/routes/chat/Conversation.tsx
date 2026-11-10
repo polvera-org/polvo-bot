@@ -1,0 +1,315 @@
+import type { AgentAvatarState } from "@polvo/ui";
+import { AgentAvatar, Button, Markdown } from "@polvo/ui";
+import { Clock } from "lucide-react";
+import { memo, useState } from "react";
+
+import { relativeDay } from "../../lib/dates";
+import { TurnFoot } from "./Activity";
+import {
+  ApprovalCard,
+  ChangesCard,
+  EndCard,
+  HandoffCard,
+  OtherCard,
+  Picture,
+  RoutineRunCard,
+} from "./cards";
+import { useChatEnv } from "./env";
+import type { Row } from "./history";
+import { isRunning, pendingApproval, type RunPart, type RunView } from "./run";
+import { clock, dividerWords, type DividerKind } from "./words";
+
+/** A line across the conversation. Tap it for the one sentence that explains it. */
+export function Divider({ kind }: { kind: DividerKind }) {
+  const env = useChatEnv();
+  const [open, setOpen] = useState(false);
+  const words = dividerWords(kind, env.agent.name);
+  return (
+    <div className="chat-divider" data-testid="divider" data-kind={kind}>
+      <button
+        type="button"
+        className="chat-divider__label"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+      >
+        {words.label}
+      </button>
+      {open ? <p className="chat-divider__why">{words.why}</p> : null}
+    </div>
+  );
+}
+
+const LONG_CHARS = 900;
+const LONG_LINES = 14;
+const isLong = (text: string) => text.length > LONG_CHARS || text.split("\n").length > LONG_LINES;
+
+const FROM: Record<string, string> = {
+  automation: "From an automation",
+  channel: "From a channel",
+  system: "A note from polvo",
+};
+
+type MessageRowData = Extract<Row, { kind: "message" }>;
+
+/** Something said to the agent: by you (right), or by whoever handed it the task (left). */
+function MessageBubble({
+  row,
+  onRemove,
+}: {
+  row: MessageRowData;
+  onRemove: ((messageId: string) => void) | null;
+}) {
+  const env = useChatEnv();
+  const { message } = row;
+  const own = message.author === "owner";
+  const queued = message.status === "queued";
+  const long = isLong(message.text);
+  const [all, setAll] = useState(false);
+  const from = own
+    ? null
+    : message.author === "agent"
+      ? `${env.asker?.name ?? "Another agent"} asked`
+      : (FROM[message.author] ?? null);
+  const classes = [
+    "bubble-row",
+    own ? "bubble-row--own" : "bubble-row--other",
+    row.first ? "is-first" : "",
+    row.last ? "is-last" : "",
+  ];
+  return (
+    <div className={classes.filter(Boolean).join(" ")} data-testid="message">
+      <div
+        className={`bubble ${own ? "bubble--own" : "bubble--agent"}${queued ? " bubble--queued" : ""}`}
+      >
+        {from ? <p className="bubble__from">{from}</p> : null}
+        {message.attachments.length > 0 ? (
+          <div className="bubble__pictures" data-count={message.attachments.length}>
+            {message.attachments.map((a) => (
+              <Picture key={a.id} url={a.url} alt={a.name} width={a.width} height={a.height} />
+            ))}
+          </div>
+        ) : null}
+        {message.text !== "" ? (
+          <p className={`bubble__text${long && !all ? " bubble__text--clamped" : ""}`}>
+            {message.text}
+          </p>
+        ) : null}
+        {long ? (
+          <button type="button" className="bubble__more" onClick={() => setAll((v) => !v)}>
+            {all ? "Show less" : "Show all"}
+          </button>
+        ) : null}
+        <p className="bubble__meta">
+          {queued ? (
+            <>
+              <Clock aria-hidden />
+              <span>Waiting its turn</span>
+              {onRemove ? (
+                <button
+                  type="button"
+                  className="bubble__remove"
+                  onClick={() => onRemove(message.id)}
+                >
+                  Remove
+                </button>
+              ) : null}
+            </>
+          ) : (
+            <time dateTime={message.createdAt}>{clock(message.createdAt)}</time>
+          )}
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function Part({ part, first, last }: { part: RunPart; first: boolean; last: boolean }) {
+  switch (part.kind) {
+    case "text":
+      return (
+        <div
+          className={`bubble bubble--agent${first ? " is-first" : ""}${last ? " is-last" : ""}`}
+          data-testid="reply"
+        >
+          <Markdown>{part.text}</Markdown>
+        </div>
+      );
+    case "approval":
+      return <ApprovalCard approval={part} />;
+    case "delegation":
+      return <HandoffCard part={part} />;
+    case "card":
+      return <OtherCard part={part} />;
+    case "notice":
+      return (
+        <p className={`chat-notice${part.code === "budget_warning" ? " chat-notice--warning" : ""}`}>
+          {part.message}
+        </p>
+      );
+    case "compacted":
+      return <Divider kind="compact-self" />;
+  }
+}
+
+function avatarState(run: RunView): AgentAvatarState {
+  if (isRunning(run)) return pendingApproval(run) ? "waiting" : "working";
+  return run.status === "failed" || run.status === "timed_out" ? "error" : "idle";
+}
+
+type TurnRowData = Extract<Row, { kind: "turn" }>;
+
+/**
+ * One turn of the agent: what it said and showed, in order, then how the run ended, then the one
+ * line that stands for all the work behind it. Its face sits beside the newest thing it said and
+ * moves only while the run is going.
+ */
+interface TurnProps {
+  row: TurnRowData;
+  /** The last turn of the scroll: its "Try again" and "Continue" still make sense. */
+  newest: boolean;
+  /** Its changes are the ones waiting in the current conversation. */
+  actionable: boolean;
+}
+
+/** Rows are rebuilt on every change; a turn only redraws when its own run did. */
+const sameTurn = (a: TurnProps, b: TurnProps) =>
+  a.row.run === b.row.run &&
+  a.row.live === b.row.live &&
+  a.row.prompt === b.row.prompt &&
+  a.newest === b.newest &&
+  a.actionable === b.actionable;
+
+const Turn = memo(function Turn({ row, newest, actionable }: TurnProps) {
+  const env = useChatEnv();
+  const { run } = row;
+  const running = isRunning(run);
+  const pick = run.pick ? env.thinksWith(run.pick.harness, run.pick.model) : null;
+  const pickLine = pick
+    ? `Using ${pick}${env.workspaceName ? ` · in ${env.workspaceName}` : ""}`
+    : null;
+  return (
+    <article
+      className={`turn${running ? " turn--live" : ""}`}
+      aria-label={`${env.agent.name}${running ? ", working" : ""}`}
+      data-testid={row.live ? "live-turn" : "turn"}
+    >
+      <div className="turn__face">
+        <AgentAvatar seed={env.agent.seed} size={28} state={avatarState(run)} animated={running} />
+      </div>
+      <div className="turn__body">
+        {pickLine ? (
+          env.openModel && newest ? (
+            <button
+              type="button"
+              className="chat-quiet chat-quiet--button"
+              title={run.pick?.reason}
+              onClick={env.openModel}
+              data-testid="pick-line"
+            >
+              {pickLine}
+              <span className="chat-sr">. Change what it thinks with</span>
+            </button>
+          ) : (
+            <p className="chat-quiet" data-testid="pick-line">
+              {pickLine}
+            </p>
+          )
+        ) : null}
+        {run.parts.map((part, i) => (
+          <Part
+            key={`${part.kind}:${part.id}`}
+            part={part}
+            first={run.parts[i - 1]?.kind !== "text"}
+            last={run.parts[i + 1]?.kind !== "text"}
+          />
+        ))}
+        {run.report && run.report.files.length > 0 ? (
+          <ChangesCard run={run} actionable={actionable} />
+        ) : null}
+        <EndCard run={run} prompt={row.prompt.text} canAct={newest} />
+        {run.status === "cancelled" && run.steps.length === 0 ? (
+          <p className="chat-quiet">You stopped this.</p>
+        ) : null}
+        <TurnFoot run={run} />
+      </div>
+    </article>
+  );
+}, sameTurn);
+
+export interface ConversationProps {
+  rows: readonly Row[];
+  hasOlder: boolean;
+  loadingOlder: boolean;
+  olderFailed: boolean;
+  onLoadOlder: () => void;
+  /** Take back a message that is waiting its turn. */
+  onRemoveQueued: ((messageId: string) => void) | null;
+}
+
+/**
+ * The scroll of a thread, oldest first: day lines, dividers, your bubbles, the agent's turns, a
+ * routine's run cards. Earlier messages are one button (or one scroll) above.
+ */
+export function Conversation({
+  rows,
+  hasOlder,
+  loadingOlder,
+  olderFailed,
+  onLoadOlder,
+  onRemoveQueued,
+}: ConversationProps) {
+  const env = useChatEnv();
+  const lastTurn = [...rows].reverse().find((r) => r.kind === "turn");
+  // The changes that can be kept or discarded are the newest ones of the current conversation.
+  const changes = [...rows]
+    .reverse()
+    .find(
+      (r) =>
+        r.kind === "turn" &&
+        r.prompt.sessionId === env.session?.id &&
+        (r.run.report?.files.length ?? 0) > 0,
+    );
+  return (
+    <div className="chat" role="log" aria-label={`Conversation with ${env.agent.name}`}>
+      {hasOlder ? (
+        <div className="chat-older">
+          {olderFailed ? (
+            <p className="chat-quiet" role="alert">
+              Couldn't load earlier messages.
+            </p>
+          ) : null}
+          <Button variant="ghost" size="sm" loading={loadingOlder} onClick={onLoadOlder}>
+            {olderFailed ? "Try again" : "Show earlier messages"}
+          </Button>
+        </div>
+      ) : null}
+      {rows.map((row) => {
+        switch (row.kind) {
+          case "day":
+            return (
+              <div key={row.id} className="chat-day">
+                <span>{relativeDay(row.at)}</span>
+              </div>
+            );
+          case "hidden":
+            return <Divider key={row.id} kind="hidden" />;
+          case "divider":
+            return <Divider key={row.id} kind={row.reason} />;
+          case "message":
+            return <MessageBubble key={row.id} row={row} onRemove={onRemoveQueued} />;
+          case "routine":
+            return <RoutineRunCard key={row.id} run={row.run} summary={row.summary} />;
+          case "turn":
+            return (
+              <Turn
+                key={row.id}
+                row={row}
+                newest={row === lastTurn}
+                actionable={row === changes}
+              />
+            );
+        }
+      })}
+    </div>
+  );
+}

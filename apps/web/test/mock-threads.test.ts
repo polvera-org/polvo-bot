@@ -100,8 +100,16 @@ describe("mock threads", () => {
     const kinds = lesson.items.map((i) => (i.kind === "divider" ? `divider:${i.reason}` : i.kind));
     expect(kinds).toEqual(["message", "message", "divider:new", "message", "message"]);
     expect(lesson.items.map((i) => i.at)).toEqual([...lesson.items.map((i) => i.at)].sort());
-    expect(lesson.activeRun?.status).toBe("awaiting_approval");
+    // A run waiting for an OK is still running; the approval is a thing of its own.
+    expect(lesson.activeRun?.status).toBe("running");
+    expect(lesson.approvals).toHaveLength(1);
+    expect(lesson.approvals[0]).toMatchObject({
+      kind: "tool",
+      status: "pending",
+      runId: lesson.activeRun?.id,
+    });
     expect(lesson.session?.segmentIndex).toBe(1);
+    expect(lesson.prevCursor).toBeNull();
     // Finished runs come with their events; the active one streams instead.
     expect(lesson.events.some((e) => e.runId === lesson.activeRun?.id)).toBe(false);
     expect(lesson.events.length).toBeGreaterThan(0);
@@ -113,8 +121,9 @@ describe("mock threads", () => {
         SPACE.polvera,
       )
     ).body;
-    expect(research.items.some((i) => i.kind === "divider" && i.reason === "compacted")).toBe(true);
     expect(research.activeRun?.status).toBe("running");
+    // The program tidied its own context mid-run: an event of that run, not a new segment.
+    expect(research.events.some((e) => e.type === "context.compacted")).toBe(true);
 
     const routine = (
       await call<ThreadTranscript>(
@@ -143,7 +152,7 @@ describe("mock threads", () => {
     expect(sent.body.message.text).toBe("Say hello");
 
     const after = await settled(SPACE.muse, id);
-    expect(after.segment.sessionId).toBe(sent.body.run.sessionId);
+    expect(after.segment.sessionId).toBe(sent.body.run?.sessionId);
     expect(after.lastMessage?.from).toBe("agent");
     expect(after.unreadCount).toBe(1);
 
@@ -151,17 +160,153 @@ describe("mock threads", () => {
     expect(read.unreadCount).toBe(0);
   });
 
-  it("refuses a second message while the agent is working", async () => {
+  it("a message sent while the agent is working waits its turn, and can be taken back", async () => {
     start();
-    const res = await call(
-      "POST",
-      `/threads/${threadOf(AGENT.polResearch)}/messages`,
-      SPACE.polvera,
-      {
-        text: "Are you done?",
-      },
-    );
-    expect(res.status).toBe(409);
+    const id = threadOf(AGENT.polResearch);
+    const sent = await call<MessageCreateResult>("POST", `/threads/${id}/messages`, SPACE.polvera, {
+      text: "Are you done?",
+    });
+    expect(sent.status).toBe(201);
+    expect(sent.body.run).toBeNull();
+    expect(sent.body.message).toMatchObject({ status: "queued", runId: null });
+
+    const scroll = async () =>
+      (await call<ThreadTranscript>("GET", `/threads/${id}/messages`, SPACE.polvera)).body;
+    const last = (await scroll()).items.at(-1);
+    expect(last).toMatchObject({ kind: "message", message: { status: "queued" } });
+    // The preview is still what was last really said.
+    const thread = (await call<ThreadDto>("GET", `/threads/${id}`, SPACE.polvera)).body;
+    expect(thread.lastMessage?.text).not.toBe("Are you done?");
+
+    const gone = await call("DELETE", `/threads/${id}/messages/${sent.body.message.id}`, SPACE.polvera);
+    expect(gone.status).toBe(204);
+    expect((await scroll()).items.some((i) => i.id === sent.body.message.id)).toBe(false);
+  });
+
+  it("a queued message starts its run when the one before it ends", async () => {
+    start(true);
+    const id = threadOf(AGENT.museReviewer);
+    const scroll = async () =>
+      (await call<ThreadTranscript>("GET", `/threads/${id}/messages`, SPACE.muse)).body;
+    // The first run stops at an approval, so it is certainly still going when the second arrives.
+    const first = await call<MessageCreateResult>("POST", `/threads/${id}/messages`, SPACE.muse, {
+      text: "Install the dependencies",
+    });
+    expect(first.body.run).not.toBeNull();
+    let page = await scroll();
+    for (let i = 0; i < 400 && page.approvals.length === 0; i++) {
+      await new Promise((r) => setTimeout(r, 5));
+      page = await scroll();
+    }
+    const second = await call<MessageCreateResult>("POST", `/threads/${id}/messages`, SPACE.muse, {
+      text: "And then say goodbye",
+    });
+    expect(second.body.run).toBeNull();
+    expect(second.body.message.status).toBe("queued");
+
+    const answered = await call("POST", `/approvals/${page.approvals[0]!.id}/decision`, SPACE.muse, {
+      decision: "approve",
+    });
+    expect(answered.status).toBe(200);
+    await settled(SPACE.muse, id);
+    page = await scroll();
+    const messages = page.items.flatMap((i) => (i.kind === "message" ? [i.message] : []));
+    expect(messages.map((m) => m.status)).toEqual(["sent", "sent"]);
+    expect(messages[1]?.runId).not.toBeNull();
+    expect(page.runs.map((r) => r.status)).toEqual(["succeeded", "succeeded"]);
+    // A message that was sent can no longer be taken back.
+    const late = await call("DELETE", `/threads/${id}/messages/${messages[1]!.id}`, SPACE.muse);
+    expect(late.status).toBe(409);
+  });
+
+  it("reads an endless thread in pages, newest first, without gaps or repeats", async () => {
+    start();
+    const id = threadOf(AGENT.polZine);
+    const page = async (before?: string, limit?: number) =>
+      (
+        await call<ThreadTranscript>(
+          "GET",
+          `/threads/${id}/messages?${new URLSearchParams({
+            ...(before ? { before } : {}),
+            ...(limit ? { limit: String(limit) } : {}),
+          }).toString()}`,
+          SPACE.polvera,
+        )
+      ).body;
+
+    const newest = await page();
+    expect(newest.items).toHaveLength(40);
+    expect(newest.prevCursor).not.toBeNull();
+    expect(newest.session).not.toBeNull();
+
+    const seen: string[] = [];
+    const reasons = new Set<string>();
+    let cursor: string | null = null;
+    let pages = 0;
+    do {
+      const p: ThreadTranscript = await page(cursor ?? undefined, 100);
+      // Oldest first inside a page; each page ends where the one after it begins.
+      expect(p.items.map((i) => i.at)).toEqual([...p.items.map((i) => i.at)].sort());
+      seen.unshift(...p.items.map((i) => i.id));
+      for (const i of p.items) if (i.kind === "divider") reasons.add(i.reason);
+      // Every prompt on the page comes with its run, and finished runs with their events.
+      for (const i of p.items) {
+        if (i.kind !== "message" || !i.message.runId) continue;
+        expect(p.runs.some((r) => r.id === i.message.runId)).toBe(true);
+        expect(p.events.some((e) => e.runId === i.message.runId)).toBe(true);
+      }
+      if (cursor !== null) {
+        expect(p.activeRun).toBeNull();
+        expect(p.session).toBeNull();
+      }
+      cursor = p.prevCursor;
+      pages += 1;
+    } while (cursor !== null && pages < 20);
+
+    expect(cursor).toBeNull();
+    expect(new Set(seen).size).toBe(seen.length);
+    // Several hundred messages, across conversations that ended by hand and by tidying up.
+    expect(seen.length).toBeGreaterThan(250);
+    expect(reasons).toEqual(new Set(["new", "compact"]));
+    expect(seen.slice(-40)).toEqual(newest.items.map((i) => i.id));
+  });
+
+  it("thinks with another model from the next message; another program starts a new conversation", async () => {
+    start(true);
+    const id = threadOf(AGENT.museReviewer);
+    // Before anything is said, the choice is remembered for the first message.
+    const planned = await call<ThreadDto>("PATCH", `/threads/${id}`, SPACE.muse, {
+      harness: "claude",
+      model: "haiku",
+    });
+    expect(planned.body.segment).toMatchObject({ sessionId: null, harness: "claude", model: "haiku" });
+    await call("POST", `/threads/${id}/messages`, SPACE.muse, { text: "Say hello" });
+    const before = await settled(SPACE.muse, id);
+    expect(before.segment).toMatchObject({ harness: "claude", model: "haiku" });
+    expect(before.segment.sessionId).not.toBeNull();
+
+    const same = await call<ThreadDto>("PATCH", `/threads/${id}`, SPACE.muse, { model: "opus" });
+    expect(same.body.segment).toMatchObject({ index: before.segment.index, model: "opus" });
+    expect(same.body.segment.sessionId).toBe(before.segment.sessionId);
+
+    const other = await call<ThreadDto>("PATCH", `/threads/${id}`, SPACE.muse, {
+      harness: "cursor",
+      model: "auto",
+    });
+    expect(other.body.segment).toMatchObject({
+      index: before.segment.index + 1,
+      sessionId: null,
+      harness: "cursor",
+      model: "auto",
+    });
+    const items = (await call<ThreadTranscript>("GET", `/threads/${id}/messages`, SPACE.muse)).body
+      .items;
+    expect(items.at(-1)).toMatchObject({ kind: "divider", reason: "new" });
+    // A program that is not switched on in this space is refused.
+    expect(
+      (await call("PATCH", `/threads/${threadOf(AGENT.caciCopy)}`, SPACE.caci, { harness: "cursor" }))
+        .status,
+    ).toBe(400);
   });
 
   it("/new keeps the earlier messages above a divider; /clear hides them", async () => {
@@ -188,6 +333,7 @@ describe("mock threads", () => {
       mode: "clear",
     });
     expect(cleared.body).toMatchObject({ lastMessage: null, unreadCount: 0 });
+    expect(cleared.body.clearedAt).not.toBeNull();
     expect((await scroll()).items).toEqual([]);
     // Resetting an empty segment again changes nothing.
     const again = await call<ThreadDto>("POST", `/threads/${id}/reset`, SPACE.caci, {
@@ -215,7 +361,7 @@ describe("mock threads", () => {
       { mode: "clear" },
     );
     expect(dirty.status).toBe(409);
-    expect(dirty.body.error.message).toMatch(/commit or discard/i);
+    expect(dirty.body.error.message).toMatch(/keep or discard/i);
     expect(
       (await call("POST", `/threads/${threadOf(AGENT.museBuilder)}/reset`, SPACE.muse, {})).status,
     ).toBe(400);
