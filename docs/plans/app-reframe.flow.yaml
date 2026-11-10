@@ -1,0 +1,112 @@
+# ministack execution flow: apply the approved landing design (direction A) to the whole app.
+# Validate with: node scripts/validate-flow.mjs docs/plans/app-reframe.flow.yaml
+
+slug: app-reframe
+name: App reframe, direction A
+summary: >-
+  Nicolas approved the new landing ("Approved, this is perfect. Now apply this design reframe to the
+  rest of the app") and asked for it done through completion while he is away. The kit takes
+  direction A's tokens (light default), Phosphor icons and the PolvoCharacter engine for every
+  avatar; the main agent becomes Polvo; then five designers restyle the screens in parallel, with
+  navigation and status reporting through Polvo's expressions. Nebula reviews, Nova checks it, and
+  Nicolas reviews locally.
+phases: [plan, implement, verify, document]
+
+steps:
+  - id: plan
+    phase: plan
+    agent: nova
+    title: "Scope the app reframe (Nova)"
+    depends_on: []
+    artifacts: [docs/plans/app-reframe.plan.mdx]
+    status: done
+
+  # Foundation and the rename touch different files and run in parallel.
+  - id: foundation
+    phase: implement
+    agent: ada
+    title: "Kit foundation: direction A tokens, Phosphor, engine-backed avatars, app icon (Fable)"
+    depends_on: [plan]
+    artifacts: [packages/ui/src, apps/web/public, apps/web/index.html]
+    status: todo
+
+  - id: rename
+    phase: implement
+    agent: ada
+    title: "The main agent is Polvo: bundle, setup defaults, fixtures, tests (Sonnet)"
+    depends_on: [plan]
+    artifacts: [packages/bundles/content, apps/web/src/routes/auth/lead.ts, apps/web/src/mock]
+    status: todo
+
+  # Five screen groups, one designer each, in parallel once the kit is in.
+  - id: shell-chat
+    phase: implement
+    agent: ada
+    title: "Shell, navigation, chat and status through expressions (Fable)"
+    depends_on: [foundation, rename]
+    artifacts: [apps/web/src/layout, apps/web/src/routes/chat, apps/web/src/components]
+    status: todo
+
+  - id: onboarding
+    phase: implement
+    agent: ada
+    title: "Sign-in and onboarding with the living Polvo (Fable)"
+    depends_on: [foundation, rename]
+    artifacts: [apps/web/src/routes/auth]
+    status: todo
+
+  - id: automations-pages
+    phase: implement
+    agent: ada
+    title: "Automations and pages (Fable)"
+    depends_on: [foundation, rename]
+    artifacts: [apps/web/src/routes/automations, apps/web/src/routes/pages]
+    status: todo
+
+  - id: team-settings
+    phase: implement
+    agent: ada
+    title: "Team org diagram, agents, skills and settings (Fable)"
+    depends_on: [foundation, rename]
+    artifacts: [apps/web/src/routes/team, apps/web/src/routes/agents, apps/web/src/routes/skills, apps/web/src/routes/settings]
+    status: todo
+
+  - id: market-plugins
+    phase: implement
+    agent: ada
+    title: "Market and plugins (Fable)"
+    depends_on: [foundation, rename]
+    artifacts: [apps/web/src/routes/market, apps/web/src/routes/plugins]
+    status: todo
+
+  - id: review
+    phase: verify
+    agent: nebula
+    title: "QA, accessibility and consistency review of the reframed app (Opus)"
+    depends_on: [shell-chat, onboarding, automations-pages, team-settings, market-plugins]
+    artifacts: []
+    status: todo
+
+  - id: live-check
+    phase: verify
+    agent: nova
+    title: "Build, every suite, restart the stack, smoke the API (Nova)"
+    depends_on: [review]
+    artifacts: []
+    status: todo
+
+  - id: acceptance
+    phase: verify
+    agent: nova
+    title: "Nicolas reviews the app locally (human)"
+    depends_on: [live-check]
+    artifacts: []
+    status: todo
+
+  - id: docs
+    phase: document
+    agent: rosetta
+    title: "Docs for the new look, the character engine and Polvo (Sonnet)"
+    depends_on: [acceptance]
+    artifacts: [docs]
+    status: todo

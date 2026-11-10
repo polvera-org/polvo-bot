@@ -1,0 +1,47 @@
+---
+slug: app-reframe
+name: App reframe, direction A
+---
+
+import { ExecutionFlowchart, TodoList, PhaseTimeline } from "ministack/components";
+
+# App reframe, direction A
+
+Nicolas approved the new landing page and asked to carry the same design through the app, done to completion while he is away for a couple of hours.
+
+<PhaseTimeline src="./app-reframe.flow.yaml" />
+
+## What he asked for, in his words
+
+- "Approved, this is perfect. Now apply this design reframe to the rest of the app"
+- Earlier: "when approved, you can go ahead and restyle the app and apply any updates in navigation and status reporting through the expressions if you want."
+- "do it through completion. I'll leave the desk for a couple hours and review the finished changes locally."
+
+## Decisions taken while he is away
+
+- **The kit carries the new look.** Direction A's tokens become the kit's theme, with light as the default and dark as the second theme. Phosphor is the icon set. The landing's scoped `.polvo-a` theme is folded into the kit, so the app and the landing share one source.
+- **One character engine for everyone.** `AgentAvatar` keeps its props but draws with `PolvoCharacter`. Existing agents keep a stable look, derived from their saved avatar seed. A new `state` prop shows the expression and its glyph. `Polvera` leaves the app; the landing never used it.
+- **The main agent is Polvo.** The bundled lead's default name changes from Otto to Polvo. Existing installs keep the name the owner chose.
+- **Status through expressions.**
+  - The roster, thread header and inbox show each agent's state: working, needs you, done, failed, sleeping.
+  - The mascot stays off approval cards and other consent surfaces.
+- **Rules from Nicolas.**
+  - No nested cards.
+  - Light and dark both correct, hover against active contrast included.
+  - 360px with no horizontal scroll.
+  - Raw colours only in the token file.
+  - The kit's own components, never raw controls.
+
+## Flow
+
+<ExecutionFlowchart src="./app-reframe.flow.yaml" />
+
+## Which model runs what
+
+- Fable: foundation and the five screen groups (design work; Nicolas: "Sonnet will mess this up" for design).
+- Sonnet: the Otto to Polvo rename (narrow and mechanical), and docs.
+- Opus: Nebula's review.
+
+## Work
+
+<TodoList src="./app-reframe.flow.yaml" />
