@@ -132,6 +132,24 @@ describe.skipIf(!reachable)("market contract (web client against the composed se
     expect((await refusal(web.updateMarketEntry(e.id, {}))).status).toBe(409);
   });
 
+  it("updateMarketEntry: the main agent keeps the name and look the owner chose", async () => {
+    const e = (await list()).find((x) => x.id === "core/lead")!;
+    expect(e).toBeDefined();
+    const r = marketInstallResult.parse(await web.installMarketEntry(e.id));
+    // Named and dressed at setup, then an older copy, as an install from an earlier catalog.
+    await agents.updateAgent(r.id, { name: "Juniper", avatarSeed: "juniper-look" });
+    await m.composed.deps.pool.query(`update ${schema()}.agents set source_version = '0' where id = $1`, [r.id]);
+    expect((await list()).find((x) => x.id === e.id)).toMatchObject({ updateAvailable: true });
+
+    const u = marketUpdateResult.parse(await web.updateMarketEntry(e.id, { keepCopy: false }));
+    expect(u.entry).toMatchObject({ updateAvailable: false, edited: false, installedVersion: e.version });
+    expect(agentSchema.parse(await agents.getAgent(r.id))).toMatchObject({
+      name: "Juniper",
+      avatarSeed: "juniper-look",
+      editedSinceInstall: false,
+    });
+  });
+
   it("removeMarketEntry: says what goes and what stays", async () => {
     const e = (await list()).find((x) => x.kind === "agent" && x.installed)!;
     const d = marketEntryDetail.parse(await web.getMarketEntry(e.id));
