@@ -12,6 +12,7 @@ export * from "./spaces.js";
 export * from "./auth.js";
 export * from "./agents.js";
 export * from "./agentStyle.js";
+export * from "./agentProfile.js";
 export * from "./skills.js";
 export * from "./credentials.js";
 export * from "./workspaces.js";

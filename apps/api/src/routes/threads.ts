@@ -4,8 +4,9 @@ import { createReadStream } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import path from "node:path";
 
+import { isEngineError } from "@polvo/engine";
 import type { CommandResult } from "@polvo/engine";
-import { getCurrentSegment, getMessage, getRun, getThread, listThreadSegments } from "@polvo/db";
+import { getAgent, getCurrentSegment, getMessage, getRun, getThread, listThreadSegments } from "@polvo/db";
 import type { Thread } from "@polvo/db";
 import {
   ATTACHMENT_MEDIA_TYPES,
@@ -15,7 +16,9 @@ import {
   messageCreateInput,
   messageCreateResult,
   threadPageQuery,
+  threadResetInput,
   threadSchema,
+  threadSettingsInput,
 } from "@polvo/shared";
 import type { AttachmentDto } from "@polvo/shared";
 import type { FastifyRequest } from "fastify";
@@ -24,17 +27,49 @@ import { z } from "zod";
 import type { RouteContext, ZApp } from "../app.js";
 import { attachmentUrlFor, loadThread, loadThreads, loadTranscript } from "../dto/load.js";
 import { messageDto, runDto } from "../dto/map.js";
-import { threadResetInputExt, threadSettingsInputExt } from "../dto/pending.js";
 import { inSpace, spaceOf, userOf } from "../http/context.js";
 import { ApiError, conflict, invalid, notFound } from "../http/errors.js";
 
 const idParam = z.object({ id: z.uuid() });
 const EXT_MIME: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif" };
 
+/** A thread to read. A deleted agent's thread is archived with it and stays readable. */
 async function mustThread(req: FastifyRequest, id: string): Promise<Thread> {
-  const t = await inSpace(req, (db) => getThread(db, id));
-  if (!t || t.archivedAt) throw notFound("That chat");
+  const t = await inSpace(req, async (db) => {
+    const row = await getThread(db, id);
+    if (!row?.archivedAt) return row;
+    const agent = row.agentId ? await getAgent(db, row.agentId) : null;
+    return agent?.deletedAt ? row : null;
+  });
+  if (!t) throw notFound("That chat");
   return t;
+}
+
+/** A thread to act in: not the read-only thread of a deleted agent. */
+async function mustLiveThread(req: FastifyRequest, id: string): Promise<Thread> {
+  const t = await mustThread(req, id);
+  if (t.archivedAt)
+    throw conflict("This agent was deleted. Its chat stays here to read, but takes no new messages.", {
+      reason: "agent_deleted",
+    });
+  return t;
+}
+
+/**
+ * Engine refusals the owner reads as they are, except the ones worded for developers ("harness"):
+ * those get plain words and a `reason` the screen can act on.
+ */
+async function plainWords<T>(work: Promise<T>): Promise<T> {
+  try {
+    return await work;
+  } catch (err) {
+    if (isEngineError(err, "harness_unavailable"))
+      throw conflict(
+        "The program this agent thinks with is not switched on or not ready here. Check Settings › Plugins, or pick another one under Thinks with.",
+        { reason: "program_unavailable" },
+      );
+    throw err;
+  }
 }
 
 /** The engine's answer to `/new`, `/clear` or a settings change, as a reply or a 409. */
@@ -122,10 +157,10 @@ export function threadRoutes(app: ZApp, ctx: RouteContext): void {
     return inSpace(req, (db) => loadThread(db, t));
   });
 
-  app.patch("/api/threads/:id", { schema: { params: idParam, body: threadSettingsInputExt, response: { 200: threadSchema } } }, async (req) => {
+  app.patch("/api/threads/:id", { schema: { params: idParam, body: threadSettingsInput, response: { 200: threadSchema } } }, async (req) => {
     const space = spaceOf(req);
     const user = userOf(req);
-    const t = await mustThread(req, req.params.id);
+    const t = await mustLiveThread(req, req.params.id);
     if (t.kind !== "agent") throw conflict("A routine's thread has no settings to change.");
     const body = req.body;
     const o = {
@@ -133,12 +168,12 @@ export function threadRoutes(app: ZApp, ctx: RouteContext): void {
       ...(body.decision ? { decision: body.decision } : {}),
       ...(body.commitMessage ? { commitMessage: body.commitMessage } : {}),
     };
-    if (body.workspaceId !== undefined) commandOutcome(await engine.threads.changeWorkspace(space, t.id, body.workspaceId, o));
+    if (body.workspaceId !== undefined) commandOutcome(await plainWords(engine.threads.changeWorkspace(space, t.id, body.workspaceId, o)));
     if (body.harness !== undefined || body.model !== undefined) {
       const current = await inSpace(req, (db) => getCurrentSegment(db, t.id));
       const harness = body.harness ?? current?.harness ?? null;
       if (!harness) throw invalid("Pick a program first, then a model.");
-      commandOutcome(await engine.threads.setModel(space, t.id, { harness, model: body.model ?? null }, o));
+      commandOutcome(await plainWords(engine.threads.setModel(space, t.id, { harness, model: body.model ?? null }, o)));
     }
     const fresh = await mustThread(req, t.id);
     return inSpace(req, (db) => loadThread(db, fresh));
@@ -161,7 +196,7 @@ export function threadRoutes(app: ZApp, ctx: RouteContext): void {
     async (req, reply) => {
       const space = spaceOf(req);
       const user = userOf(req);
-      const t = await mustThread(req, req.params.id);
+      const t = await mustLiveThread(req, req.params.id);
       if (t.kind !== "agent") throw conflict("A routine's thread takes no messages.");
       const attachments: { path: string; mime: string }[] = [];
       if (req.body.attachmentIds.length) {
@@ -174,12 +209,12 @@ export function threadRoutes(app: ZApp, ctx: RouteContext): void {
         }
       }
       const key = req.headers["idempotency-key"];
-      const sent = await engine.threads.send(space, t.id, {
+      const sent = await plainWords(engine.threads.send(space, t.id, {
         text: req.body.text,
         origin: { kind: "owner", userId: user.id },
         ...(attachments.length ? { attachments } : {}),
         ...(typeof key === "string" && key.length <= 200 ? { idempotencyKey: `thread:${t.id}:${key}` } : {}),
-      });
+      }));
       const { message, run } = await inSpace(req, async (db) => ({
         message: await getMessage(db, sent.messageId),
         run: sent.kind === "started" ? await getRun(db, sent.runId) : null,
@@ -197,7 +232,7 @@ export function threadRoutes(app: ZApp, ctx: RouteContext): void {
     { schema: { params: z.object({ id: z.uuid(), messageId: z.uuid() }) } },
     async (req, reply) => {
       const space = spaceOf(req);
-      const t = await mustThread(req, req.params.id);
+      const t = await mustLiveThread(req, req.params.id);
       const m = await inSpace(req, (db) => getMessage(db, req.params.messageId));
       if (!m || m.threadId !== t.id) throw notFound("That message");
       const removed = await engine.threads.removeQueued(space, t.id, m.id);
@@ -211,7 +246,7 @@ export function threadRoutes(app: ZApp, ctx: RouteContext): void {
     { bodyLimit: Math.ceil((MAX_ATTACHMENT_BYTES * 4) / 3) + 64 * 1024, schema: { params: idParam, response: { 201: attachmentSchema } } },
     async (req, reply) => {
       const space = spaceOf(req);
-      const t = await mustThread(req, req.params.id);
+      const t = await mustLiveThread(req, req.params.id);
       if (t.kind !== "agent" || !t.agentId) throw conflict("A routine's thread takes no pictures.");
       const upload = await readUpload(req);
       if (!(ATTACHMENT_MEDIA_TYPES as readonly string[]).includes(upload.mediaType))
@@ -252,10 +287,10 @@ export function threadRoutes(app: ZApp, ctx: RouteContext): void {
     },
   );
 
-  app.post("/api/threads/:id/reset", { schema: { params: idParam, body: threadResetInputExt, response: { 200: threadSchema } } }, async (req) => {
+  app.post("/api/threads/:id/reset", { schema: { params: idParam, body: threadResetInput, response: { 200: threadSchema } } }, async (req) => {
     const space = spaceOf(req);
     const user = userOf(req);
-    const t = await mustThread(req, req.params.id);
+    const t = await mustLiveThread(req, req.params.id);
     if (t.kind !== "agent") throw conflict("A routine's thread cannot be reset.");
     commandOutcome(
       await engine.threads.command(space, t.id, {

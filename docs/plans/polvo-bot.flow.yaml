@@ -133,7 +133,7 @@ steps:
     title: "Agents in settings: list and agent profile (sonnet)"
     depends_on: [ux-nav, theme-fix]
     artifacts: [apps/web/src/routes/agents]
-    status: doing
+    status: done
     notes: "One designer per screen, as Nicolas asked."
 
   - id: ui-agent-editor
@@ -392,7 +392,7 @@ steps:
     title: "Wire threads and chat to the real API: runs, SSE replay, router, harnesses; owns the web API client (opus)"
     depends_on: [contract-freeze]
     artifacts: [apps/web/src/api, apps/web/src/routes/chat]
-    status: doing
+    status: done
 
   - id: integrate-manage
     phase: implement
@@ -408,7 +408,7 @@ steps:
     title: "Wire pages to the real API (sonnet)"
     depends_on: [contract-freeze]
     artifacts: [apps/web/src/routes/pages]
-    status: doing
+    status: done
 
   - id: integrate-automations
     phase: implement

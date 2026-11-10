@@ -13,6 +13,8 @@ export interface RunEventSource {
   addEventListener(type: string, listener: (ev: MessageEvent<unknown>) => void): void;
   close(): void;
   onerror: ((ev: Event) => void) | null;
+  /** The stream is connected (the real one; the mock may never call it). */
+  onopen?: ((ev: Event) => void) | null;
 }
 
 /** True when requests go to the in-browser mock server. */

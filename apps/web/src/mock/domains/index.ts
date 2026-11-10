@@ -1,5 +1,6 @@
 import { route, type MockRoute } from "../http";
 import { routes as agents } from "./agents";
+import { routes as agentProfile } from "./agentProfile";
 import { freshInstall, routes as auth } from "./auth";
 import { routes as automations } from "./automations";
 import { routes as chat } from "./chat";
@@ -22,6 +23,7 @@ export const allRoutes: MockRoute[] = [
   ...threads,
   ...chat,
   ...agents,
+  ...agentProfile,
   ...skills,
   ...team,
   ...automations,

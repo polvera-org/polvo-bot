@@ -1,14 +1,18 @@
 import type { SpaceDto } from "@polvo/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { request } from "./client";
+import { browserTimeZone, request } from "./client";
 
 export type Space = SpaceDto;
 
 export const listSpaces = async () =>
   (await request<{ items: Space[] }>("/spaces", { space: false })).items;
 export const createSpace = (name: string) =>
-  request<Space>("/spaces", { method: "POST", body: { name }, space: false });
+  request<Space>("/spaces", {
+    method: "POST",
+    body: { name, ...browserTimeZone() },
+    space: false,
+  });
 export const renameSpace = (id: string, name: string) =>
   request<Space>(`/spaces/${encodeURIComponent(id)}`, {
     method: "PATCH",

@@ -8,6 +8,9 @@ import {
   type ThreadResetInput,
   type ThreadSettingsInput,
   type ThreadTranscript,
+  type UnsavedWorkDetails,
+  type WorkDecision,
+  unsavedWorkDetails,
 } from "@polvo/shared";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect } from "react";
@@ -24,7 +27,7 @@ import { spaceKey } from "./queryClient";
  * time, newest first, and follows the active run over SSE (`subscribeRun` in `sse.ts`).
  */
 export type Thread = ThreadDto;
-export type { ThreadItem, ThreadTranscript };
+export type { ThreadItem, ThreadTranscript, UnsavedWorkDetails, WorkDecision };
 
 const t = (id: string) => `/threads/${encodeURIComponent(id)}`;
 
@@ -71,7 +74,9 @@ function readAsDataUrl(file: Blob): Promise<string> {
 
 /**
  * Upload a picture for the next message; its id goes in `attachmentIds`. The one place that knows
- * how a file travels (JSON with a data URL for now, multipart on the real API).
+ * how a file travels: JSON with a data URL, which both the mock and the real API take (the real
+ * one also takes multipart). The server keeps the file in the conversation's folder and serves it
+ * back from `attachment.url` (with `?space=`, because an `<img>` sends no headers).
  */
 export async function uploadAttachment(id: string, file: File): Promise<AttachmentDto> {
   if (!isImageType(file.type))
@@ -84,9 +89,30 @@ export async function uploadAttachment(id: string, file: File): Promise<Attachme
     body: { name: file.name || "picture", mediaType: file.type, dataUrl },
   });
 }
-/** `/new` (keep the earlier messages above a divider) or `/clear` (hide them too). */
-export const resetThread = (id: string, mode: ThreadResetInput["mode"]) =>
-  request<Thread>(`${t(id)}/reset`, { method: "POST", body: { mode } });
+/** The owner's answer to "there is unsaved work", sent again with the call that was refused. */
+export interface WorkAnswer {
+  decision: WorkDecision;
+  /** With `commit`. Omitted: a message the app writes. */
+  commitMessage?: string;
+}
+
+/**
+ * `/new` (keep the earlier messages above a divider) or `/clear` (hide them too). With unsaved
+ * work and no `answer` it fails with 409: read it with `unsavedWorkOf`, ask, and call again with
+ * the answer.
+ */
+export const resetThread = (id: string, mode: ThreadResetInput["mode"], answer?: WorkAnswer) =>
+  request<Thread>(`${t(id)}/reset`, { method: "POST", body: { mode, ...answer } });
+
+/**
+ * The 409 that asks "what about the unsaved work?" (from `/new`, `/clear`, or changing what the
+ * conversation thinks with or where it works). Null for any other failure.
+ */
+export function unsavedWorkOf(err: unknown): UnsavedWorkDetails | null {
+  if (!(err instanceof ApiError) || err.status !== 409) return null;
+  const parsed = unsavedWorkDetails.safeParse(err.details);
+  return parsed.success ? parsed.data : null;
+}
 export const markThreadRead = (id: string) => request<Thread>(`${t(id)}/read`, { method: "POST" });
 
 /** How often the chat list asks again, so "working" and unread badges stay live without a socket. */
@@ -157,7 +183,8 @@ export function useUpdateThreadSettings(id: string) {
 export function useResetThread(id: string) {
   const invalidate = useInvalidateSpace();
   return useMutation({
-    mutationFn: (mode: ThreadResetInput["mode"]) => resetThread(id, mode),
+    mutationFn: (mode: ThreadResetInput["mode"] | { mode: ThreadResetInput["mode"]; answer?: WorkAnswer }) =>
+      typeof mode === "string" ? resetThread(id, mode) : resetThread(id, mode.mode, mode.answer),
     onSuccess: () => invalidate("threads"),
   });
 }

@@ -34,6 +34,8 @@ export interface LiveRunState {
   running: boolean;
   /** The stream dropped and did not come back; what is on screen may be behind. */
   lost: boolean;
+  /** The stream dropped and is being reconnected (server restarting, network gone for a bit). */
+  reconnecting: boolean;
   /** Start following a run that was just started from here. */
   follow: (run: Pick<RunDto, "id" | "status">) => void;
 }
@@ -49,6 +51,8 @@ export function useLiveRun(
 ): LiveRunState {
   const [live, dispatch] = useReducer(reducer, null);
   const [lost, setLost] = useState(false);
+  /** The run whose stream is reconnecting, so a new run starts out connected. */
+  const [reconnectingRun, setReconnectingRun] = useState<string | null>(null);
   const refreshRef = useRef(refresh);
   useEffect(() => {
     refreshRef.current = refresh;
@@ -64,11 +68,16 @@ export function useLiveRun(
   useEffect(() => {
     if (!runId) return;
     return subscribeRun(runId, {
+      onConnection: (state) => {
+        setReconnectingRun(state === "reconnecting" ? runId : null);
+        if (state === "live") setLost(false);
+      },
       onEvent: (event) => {
         dispatch({ type: "event", event });
         if (TOUCHES_THREAD.has(event.type)) void refreshRef.current().catch(() => undefined);
       },
       onEnd: (reason) => {
+        setReconnectingRun(null);
         if (reason === "lost") setLost(true);
         void refreshRef
           .current()
@@ -83,5 +92,6 @@ export function useLiveRun(
     dispatch({ type: "attach", runId: run.id, status: run.status });
   }, []);
 
-  return { live, running: live !== null && isRunning(live), lost, follow };
+  const reconnecting = runId !== null && reconnectingRun === runId;
+  return { live, running: live !== null && isRunning(live), lost, reconnecting, follow };
 }

@@ -80,15 +80,22 @@ export async function answerPublish(
     await completePublish(name, approvalId, version);
   } catch (err) {
     // The host finishes an approved publish by itself; if it got there first, this is refused
-    // harmlessly. Then the page already shows the version live, and that is what was asked.
+    // harmlessly and the page is (or in a moment will be) live with the version asked for.
     if (err instanceof ApiError && (err.status === 409 || err.status === 403)) {
-      const now = await getPage(name);
-      if (now.page.status === "live" && (version === undefined || now.page.liveVersion === version))
-        return;
+      for (let tries = 0; tries < PUBLISH_SETTLE_TRIES; tries++) {
+        const now = await getPage(name);
+        if (now.page.status === "live" && (version === undefined || now.page.liveVersion === version))
+          return;
+        await new Promise((r) => setTimeout(r, PUBLISH_SETTLE_MS));
+      }
     }
     throw err;
   }
 }
+
+/** How long to wait for the host to finish an approved publish that the route was refused. */
+const PUBLISH_SETTLE_TRIES = 8;
+const PUBLISH_SETTLE_MS = 400;
 
 /**
  * Ask, approve and finish in one go: for a screen whose own confirm sheet already said exactly

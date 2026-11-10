@@ -6,7 +6,7 @@ import type { RunEvent } from "./run-events.js";
 import type { ApprovalDto, MessageDto, RunDto, SessionDto } from "./sessions.js";
 
 /**
- * PROVISIONAL (frozen at `contract-freeze`). The product's unit of conversation.
+ * The product's unit of conversation (frozen at `contract-freeze`, settled by `integrate-chat`).
  *
  * A thread is the one conversation the owner has with an agent in a space, or the place a routine
  * posts its runs. It never ends. Underneath it is an ordered list of *segments*; each segment is
@@ -75,6 +75,11 @@ export const threadSchema = z.object({
   /** Answers and run cards that arrived since the owner last opened the thread. */
   unreadCount: z.number().int().nonnegative(),
   state: threadState,
+  /**
+   * The thread's agent was deleted. Its thread stays readable (the history is the owner's), but
+   * takes no new messages. Omitted means false.
+   */
+  agentDeleted: z.boolean().optional(),
   segment: threadSegmentSchema,
   /** When `/clear` last hid the earlier messages. Null if nothing is hidden. */
   clearedAt: isoDate.nullable(),
@@ -139,9 +144,47 @@ export interface ThreadTranscript {
   approvals: ApprovalDto[];
 }
 
-/** `POST /threads/:id/reset`: `/new` keeps the earlier messages above a divider, `/clear` hides them. */
-export const threadResetInput = z.object({ mode: z.enum(["new", "clear"]) });
+/**
+ * What happens to work nobody kept or discarded when a conversation ends (`/new`, `/clear`, or a
+ * program or workspace change): keep it in the project's history, throw it away, or take it along
+ * into the next conversation. The engine's `WorkDecision`.
+ */
+export const WORK_DECISIONS = ["commit", "discard", "carry"] as const;
+export const workDecision = z.enum(WORK_DECISIONS);
+export type WorkDecision = z.infer<typeof workDecision>;
+
+/** The owner's answer to "unsaved work", sent again with the call that was refused. */
+const workAnswer = {
+  decision: workDecision.optional(),
+  /** With `decision: "commit"`. Omitted: a message the app writes. */
+  commitMessage: z.string().trim().min(1).max(2000).optional(),
+};
+
+/**
+ * `POST /threads/:id/reset`: `/new` keeps the earlier messages above a divider, `/clear` hides them.
+ * With unsaved work and no `decision` it answers 409 `conflict` with `UnsavedWorkDetails`; the
+ * screen asks, then sends the same call again with the answer.
+ */
+export const threadResetInput = z.object({ mode: z.enum(["new", "clear"]), ...workAnswer });
 export type ThreadResetInput = z.infer<typeof threadResetInput>;
+
+/** 409 `conflict` details for `/new`, `/clear` and settings changes: what the unsaved work is. */
+export const unsavedWorkDetails = z.object({
+  reason: z.literal("unsaved_work"),
+  /** Changed files nobody kept or discarded. */
+  files: z.number().int().nonnegative(),
+  additions: z.number().int().nonnegative(),
+  deletions: z.number().int().nonnegative(),
+  /** Commits made in the app that are not in the workspace's base yet. */
+  appCommits: z.number().int().nonnegative(),
+  /** The answers this case allows. */
+  options: z.array(workDecision),
+});
+export type UnsavedWorkDetails = z.infer<typeof unsavedWorkDetails>;
+
+/** 409 `conflict` details while a run is going: stop it or wait. */
+export const busyDetails = z.object({ reason: z.literal("busy"), runId: z.string().optional() });
+export type BusyDetails = z.infer<typeof busyDetails>;
 
 /**
  * `PATCH /threads/:id`: what the conversation thinks with, and where it works. A model of the same
@@ -155,7 +198,8 @@ export const threadSettingsInput = z
     /** Null = no folder, just chat. */
     workspaceId: z.uuid().nullable(),
   })
-  .partial();
+  .partial()
+  .extend(workAnswer);
 export type ThreadSettingsInput = z.infer<typeof threadSettingsInput>;
 
 /** States in which the agent is busy: the avatar moves and the composer offers Stop. */
