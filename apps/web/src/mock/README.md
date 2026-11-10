@@ -224,10 +224,13 @@ GET    /skills/:id                   PATCH /skills/:id         DELETE /skills/:i
 GET    /team/edges                   POST /team/edges          DELETE /team/edges/:id
 
 GET    /automations                  POST /automations
-GET    /automations/node-types
+GET    /automations/node-types       GET /automations/catalog  POST /automations/validate
+GET    /automations/bundled          POST /automations/bundled/install
 GET    /automations/:id              PATCH /automations/:id    DELETE /automations/:id
-POST   /automations/:id/run          GET /automations/:id/runs
-GET    /automation-runs/:id
+POST   /automations/:id/duplicate    GET /automations/:id/update-preview
+POST   /automations/:id/update       POST /automations/:id/run GET /automations/:id/runs
+GET    /automation-runs/:id          POST /automation-runs/:id/cancel
+POST   /automation-runs/:id/retry    POST /automation-runs/:id/steps/:nodeId/decision
 
 GET    /pages
 GET    /pages/:name                  DELETE /pages/:name

@@ -89,7 +89,9 @@ export function StartSentence({
           options={triggers.map((t) => ({ value: t.type, label: t.label }))}
           hint={triggers.find((t) => t.type === type)?.hint}
         />
-        {type === "core.schedule" ? <ScheduleField value={at} onChange={setAt} /> : null}
+        {type === "core.schedule" ? (
+          <ScheduleField value={at} onChange={setAt} timeZone={catalog.timeZone} />
+        ) : null}
         {type === "slack.message" ? (
           <Input
             label="In which channel (optional)"
@@ -161,14 +163,14 @@ function ReadyMade() {
   const items = bundled.data ?? [];
   if (items.length === 0) return null;
 
-  const open = async (key: string, installedId: string | null, name: string) => {
+  const open = async (key: string, pluginId: string, installedId: string | null, name: string) => {
     if (installedId) {
       void navigate(`/automations/${installedId}/edit`);
       return;
     }
     setBusy(key);
     try {
-      const made = await install.mutateAsync(key);
+      const made = await install.mutateAsync({ key, pluginId });
       void navigate(`/automations/${made.id}/edit`, { replace: true });
     } catch {
       toast({
@@ -201,7 +203,7 @@ function ReadyMade() {
             ) : undefined
           }
           disabled={busy !== null}
-          onClick={() => void open(b.key, b.installedId, b.name)}
+          onClick={() => void open(b.key, b.pluginId, b.installedId, b.name)}
         />
       ))}
     </RowGroup>

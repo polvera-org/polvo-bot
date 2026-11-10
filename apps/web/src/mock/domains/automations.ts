@@ -1,4 +1,5 @@
 import {
+  applyUpdateInput,
   automationInput,
   automationPatch,
   automationGraphSchema,
@@ -10,6 +11,7 @@ import {
   type AutomationDto,
   type AutomationEdge,
   type AutomationNode,
+  type AutomationNodeInput,
   type AutomationNodeType,
   type AutomationSource,
   type AutomationUpdatePreview,
@@ -30,6 +32,7 @@ import {
   type AgentRow,
   type AutomationRow,
   type AutomationRunRow,
+  type ThreadRow,
   type WorkspaceRow,
 } from "../types";
 import { cancelRun, decide, settleOrphans, startRun } from "./automations-run";
@@ -39,6 +42,15 @@ import { byNewest, getInSpace, inSpace } from "./util";
 
 // ---------- the catalog this space sees ----------
 
+/** The time zone schedules run in: the space's on the server, the browser's in the mock. */
+export const mockTimeZone = (): string => {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  } catch {
+    return "UTC";
+  }
+};
+
 /** The editor catalog with only the step types and tools of plugins switched on in this space. */
 export function catalogFor(ctx: MockContext): EditorCatalog {
   const on = enabledPlugins(ctx);
@@ -47,6 +59,14 @@ export function catalogFor(ctx: MockContext): EditorCatalog {
   const tools = fullEditorCatalog.tools.filter((t) => has(t.pluginId));
   return {
     ...fullEditorCatalog,
+    timeZone: mockTimeZone(),
+    unavailable: pluginManifests
+      .filter((m) => m.provides.includes("automation_node") && !on.has(m.id))
+      .map((m) => ({
+        pluginId: m.id,
+        pluginName: m.name,
+        reason: `Switch ${m.name} on in Settings, under Plugins, to use its steps.`,
+      })),
     nodeTypes: fullEditorCatalog.nodeTypes.filter((n) => has(n.pluginId)),
     tools,
     presets: fullEditorCatalog.presets.filter(
@@ -176,7 +196,8 @@ function runSummary(run: AutomationRunRow): string | null {
   if (run.missedReason) return run.missedReason;
   const failed = run.nodes.find((n) => n.status === "failed" && n.error);
   if (failed?.error) return cutLine(failed.error);
-  if (run.nodes.some((n) => n.waitingFor === "approval")) return "Waiting for your OK";
+  if (run.nodes.some((n) => n.status === "waiting" && n.waitingFor === "approval"))
+    return "Waiting for your OK";
   if (run.status === "running") return "Working on it";
   const done = [...run.nodes].reverse().filter((n) => n.status === "succeeded");
   const withSummary = done.find((n) => n.summary);
@@ -223,8 +244,11 @@ function view(ctx: MockContext, row: AutomationRow): AutomationDto {
     .where((r) => r.automationId === row.id)
     .sort((x, y) => y.startedAt.localeCompare(x.startedAt));
   const waiting = mine.find(
-    (r) => r.status === "running" && r.nodes.some((n) => n.waitingFor === "approval"),
+    (r) =>
+      r.status === "running" &&
+      r.nodes.some((n) => n.status === "waiting" && n.waitingFor === "approval"),
   );
+  const thread = ctx.db.table<ThreadRow>(T.threads).where((t) => t.automationId === row.id)[0];
   const catalog = catalogFor(ctx);
   const schedule = row.nodes.find((n) => n.type === "core.schedule");
   const next =
@@ -239,8 +263,11 @@ function view(ctx: MockContext, row: AutomationRow): AutomationDto {
     runnable: isRunnable(issues),
     triggerSummary: triggerSummary(row, catalog),
     nextRunAt: next ? next.toISOString() : null,
+    timeZone: mockTimeZone(),
     source: sourceOf(ctx, row),
     disabledReason: disabledReason(ctx, row, issues, catalog),
+    offReason: null,
+    threadId: thread?.id ?? null,
     lastRunId: mine[0]?.id ?? null,
     lastRunSummary: mine[0] ? runSummary(mine[0]) : null,
     waitingRunId: waiting?.id ?? null,
@@ -249,19 +276,23 @@ function view(ctx: MockContext, row: AutomationRow): AutomationDto {
 
 /** Refuses a graph with errors where the save rule says so. */
 function refuse(issues: GraphIssue[], message: string): never {
-  throw invalid(message, { code: "invalid_graph", issues });
+  throw invalid(message, { reason: "invalid_graph", issues });
 }
 
 const SWITCH_ON_REFUSED =
   "It cannot be switched on while it has problems. Fix what is marked, or save it switched off for now.";
 
-/** Fills `kind` from the catalog, so a node always says whether it starts the automation. */
-function withKinds(ctx: MockContext, nodes: AutomationNode[]): AutomationNode[] {
+/** Fills `kind` from the catalog (whatever was sent), as the API does on the way out. */
+function withKinds(
+  ctx: MockContext,
+  nodes: (AutomationNode | AutomationNodeInput)[],
+): AutomationNode[] {
   const catalog = catalogFor(ctx);
-  return nodes.map((n) => {
-    const kind = catalog.nodeTypes.find((t) => t.type === n.type)?.kind;
-    return kind && kind !== n.kind ? { ...n, kind } : n;
-  });
+  return nodes.map((n) => ({
+    ...n,
+    label: n.label ?? "",
+    kind: catalog.nodeTypes.find((t) => t.type === n.type)?.kind ?? n.kind ?? "action",
+  }));
 }
 
 // ---------- ready-made automations ----------
@@ -425,7 +456,14 @@ export const routes = [
     "POST",
     "/automations/bundled/install",
     (ctx) => {
-      const { key } = parse(installBundledInput, ctx.body);
+      const { key, pluginId } = parse(installBundledInput, ctx.body);
+      const entry = bundledList(ctx).find(
+        (b) => b.key === key && (pluginId === undefined || b.pluginId === pluginId),
+      );
+      if (entry?.installedId) {
+        const row = ctx.db.table<AutomationRow>(T.automations).get(entry.installedId);
+        if (row) return view(ctx, row);
+      }
       return view(ctx, install(ctx, key));
     },
     201,
@@ -492,11 +530,11 @@ export const routes = [
 
   route("PATCH", "/automations/:id", (ctx) => {
     const a = get(ctx);
-    const v = parse(automationPatch, ctx.body);
-    const next = {
+    const { nodes: sent, ...v } = parse(automationPatch, ctx.body);
+    const next: AutomationRow = {
       ...a,
       ...v,
-      ...(v.nodes ? { nodes: withKinds(ctx, v.nodes) } : {}),
+      ...(sent ? { nodes: withKinds(ctx, sent) } : {}),
     };
     // Save rule: errors may be saved while off (a draft); never switched on, never while on.
     if (next.enabled) {
@@ -512,7 +550,7 @@ export const routes = [
     const changedGraph = !sameGraph(a, next);
     const row = ctx.db.table<AutomationRow>(T.automations).update(a.id, {
       ...v,
-      ...(v.nodes ? { nodes: next.nodes } : {}),
+      ...(sent ? { nodes: next.nodes } : {}),
       ...(changedGraph ? { version: (a.version ?? 1) + 1 } : {}),
       updatedAt: ctx.now(),
     });
@@ -529,6 +567,56 @@ export const routes = [
     ctx.db.table<AutomationRunRow>(T.automationRuns).removeWhere((r) => r.automationId === a.id);
     ctx.db.table<SourceRow>(SOURCES).remove(a.id);
     return undefined;
+  }),
+
+  /** A copy, switched off, made by hand. */
+  route(
+    "POST",
+    "/automations/:id/duplicate",
+    (ctx) => {
+      const a = get(ctx);
+      const now = ctx.now();
+      const row = ctx.db.table<AutomationRow>(T.automations).insert({
+        ...a,
+        id: ctx.uuid(),
+        name: `${a.name} (copy)`.slice(0, 120),
+        enabled: false,
+        installedBy: null,
+        marketEntryId: null,
+        lastRunAt: null,
+        lastRunStatus: null,
+        createdAt: now,
+        updatedAt: now,
+        version: 1,
+      });
+      return view(ctx, row);
+    },
+    201,
+  ),
+
+  /** Takes the plugin's version (the mock keeps one version: the original). */
+  route("POST", "/automations/:id/update", (ctx) => {
+    const a = get(ctx);
+    const { force } = parse(applyUpdateInput, ctx.body ?? {});
+    const src = sourceRow(ctx, a);
+    const source = sourceOf(ctx, a);
+    if (!src || !source) throw notFound("Original");
+    if (source.edited && !force)
+      throw new HttpError(
+        "conflict",
+        `"${a.name}" was changed after it was installed. Updating replaces those changes with the plugin's version. Look at the difference first, then update on purpose.`,
+        { reason: "edited" },
+      );
+    const row = ctx.db.table<AutomationRow>(T.automations).update(a.id, {
+      name: src.name,
+      nodes: src.nodes,
+      edges: src.edges,
+      version: (a.version ?? 1) + 1,
+      updatedAt: ctx.now(),
+    });
+    if (source.latestVersion !== null)
+      ctx.db.table<SourceRow>(SOURCES).update(a.id, { installedVersion: source.latestVersion });
+    return view(ctx, row ?? a);
   }),
 
   route(
@@ -596,6 +684,34 @@ export const routes = [
       throw new HttpError("conflict", "That step is not waiting for you any more.");
     return strip(ctx.db.table<AutomationRunRow>(T.automationRuns).get(run.id) ?? run);
   }),
+
+  /** A new run of the automation as it is now (the mock does not keep earlier results). */
+  route(
+    "POST",
+    "/automation-runs/:id/retry",
+    (ctx) => {
+      const old = getInSpace<AutomationRunRow>(
+        ctx,
+        T.automationRuns,
+        ctx.params.id ?? "",
+        "Automation run",
+      );
+      if (old.status === "running" || old.status === "queued" || old.status === "succeeded")
+        throw new HttpError(
+          "conflict",
+          "Only a run that failed or was stopped can be retried. Use Run it now for a fresh run.",
+        );
+      const a = ctx.db.table<AutomationRow>(T.automations).get(old.automationId);
+      if (!a) throw notFound("Automation");
+      const issues = issuesOf(ctx, a);
+      if (!isRunnable(issues))
+        refuse(issues, `"${a.name}" cannot run as it is now. Fix what is marked, then try again.`);
+      const fresh = startRun(ctx, a, catalogFor(ctx), { name: OWNER.name });
+      ctx.db.table<AutomationRunRow>(T.automationRuns).update(fresh.id, { retryOf: old.id });
+      return strip(ctx.db.table<AutomationRunRow>(T.automationRuns).get(fresh.id) ?? fresh);
+    },
+    201,
+  ),
 
   route("POST", "/automation-runs/:id/cancel", (ctx) => {
     const run = getInSpace<AutomationRunRow>(

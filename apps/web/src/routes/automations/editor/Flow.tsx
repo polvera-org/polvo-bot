@@ -196,7 +196,9 @@ function Canvas() {
         data: {
           ...(PORT_WORDS[portOf(e)] ? { label: PORT_WORDS[portOf(e)] } : {}),
           ...(problem ? { problem } : {}),
-          live: sr?.status === "succeeded" && tr?.status === "running",
+          live:
+            sr?.status === "succeeded" &&
+            (tr?.status === "running" || (tr?.status === "waiting" && tr.waitingFor === "agent")),
           between: `${s?.label ?? e.source} and ${t?.label ?? e.target}`,
         },
       };

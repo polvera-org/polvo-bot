@@ -392,7 +392,7 @@ steps:
     title: "Wire threads and chat to the real API: runs, SSE replay, router, harnesses; owns the web API client (opus)"
     depends_on: [contract-freeze]
     artifacts: [apps/web/src/api, apps/web/src/routes/chat]
-    status: todo
+    status: doing
 
   - id: integrate-manage
     phase: implement
@@ -400,7 +400,7 @@ steps:
     title: "Wire setup, agents, skills, hierarchy, plugins, marketplace and settings to the real API (opus)"
     depends_on: [contract-freeze, ui-agent-profile, ui-settings]
     artifacts: [apps/web/src/routes]
-    status: todo
+    status: doing
 
   - id: integrate-pages
     phase: implement
@@ -408,7 +408,7 @@ steps:
     title: "Wire pages to the real API (sonnet)"
     depends_on: [contract-freeze]
     artifacts: [apps/web/src/routes/pages]
-    status: todo
+    status: doing
 
   - id: integrate-automations
     phase: implement
@@ -416,7 +416,7 @@ steps:
     title: "Wire the automation editor, routines and run history to the real API and runner (opus)"
     depends_on: [contract-freeze]
     artifacts: [apps/web/src/routes/automations]
-    status: todo
+    status: done
 
   - id: review
     phase: verify

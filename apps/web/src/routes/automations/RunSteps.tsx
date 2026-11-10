@@ -2,12 +2,21 @@
 // long it took and what it cost; open it shows what it made, in words first.
 import type { AutomationNode, NodeRunDto } from "@polvo/shared";
 import { Button, Markdown } from "@polvo/ui";
-import { ChevronDown } from "lucide-react";
+import { ArrowUpRight, ChevronDown } from "lucide-react";
 import { useId, useState } from "react";
+import { Link } from "react-router";
 
 import { StepGlyph, useAutomationContext } from "./parts";
 import { stepSummary, referenceNamer } from "./editor/model/words";
-import { costWords, durationWords, isChoice, readOutput, stepStateWords, troubleOf } from "./words";
+import {
+  asksOwner,
+  costWords,
+  durationWords,
+  isChoice,
+  readOutput,
+  stepStateWords,
+  troubleOf,
+} from "./words";
 
 const tone = (n: NodeRunDto) =>
   n.status === "failed"
@@ -16,19 +25,27 @@ const tone = (n: NodeRunDto) =>
       : "danger"
     : n.status === "succeeded"
       ? "success"
-      : n.status === "running"
-        ? n.waitingFor === "approval"
-          ? "warning"
-          : "accent"
-        : "neutral";
+      : asksOwner(n)
+        ? "warning"
+        : n.status === "running" || n.status === "waiting"
+          ? "accent"
+          : "neutral";
 
-function Result({ step, node }: { step: NodeRunDto; node: AutomationNode | undefined }) {
+function Result({
+  step,
+  node,
+  chatTo,
+}: {
+  step: NodeRunDto;
+  node: AutomationNode | undefined;
+  chatTo: string | null;
+}) {
   const [raw, setRaw] = useState(false);
   const out = readOutput(step.output);
   const trouble = step.status === "failed" ? troubleOf(step, node) : null;
-  const question =
-    step.status === "running" && step.waitingFor === "approval" ? step.summary : null;
+  const question = asksOwner(step) ? step.summary : null;
   const nothing = !out.text && out.facts.length === 0 && !trouble && !question;
+  const agentStep = (node?.type ?? step.type) === "core.prompt_agent";
 
   return (
     <div className="auto-result">
@@ -79,6 +96,12 @@ function Result({ step, node }: { step: NodeRunDto; node: AutomationNode | undef
               : "It made nothing to show."}
         </p>
       ) : null}
+      {agentStep && chatTo && (step.sessionId || step.status === "succeeded") ? (
+        <Link className="auto-result__chat" to={chatTo}>
+          {step.sessionId ? "Read the whole conversation" : "Open its chat"}
+          <ArrowUpRight aria-hidden />
+        </Link>
+      ) : null}
       {out.raw ? (
         <>
           <Button variant="ghost" size="sm" onClick={() => setRaw((v) => !v)}>
@@ -96,10 +119,13 @@ export function StepItem({
   step,
   node,
   startOpen,
+  threadId = null,
 }: {
   step: NodeRunDto;
   node: AutomationNode | undefined;
   startOpen: boolean;
+  /** The routine's thread in Chats, where an agent step's answer is posted. */
+  threadId?: string | null;
 }) {
   const cx = useAutomationContext();
   const [open, setOpen] = useState(startOpen);
@@ -110,11 +136,10 @@ export function StepItem({
   const fallback = { type: "", config: {} };
   const look = cx.stepLookOf(node ?? fallback);
   const agent = node ? cx.agentOf(node) : undefined;
-  const glyphState =
-    step.status === "running"
-      ? step.waitingFor === "approval"
-        ? "waiting"
-        : "working"
+  const glyphState = asksOwner(step)
+    ? "waiting"
+    : step.status === "running" || step.status === "waiting"
+      ? "working"
       : step.status === "failed" && !isChoice(step)
         ? "error"
         : "idle";
@@ -129,7 +154,14 @@ export function StepItem({
             referenceNamer({ nodes: [node], edges: [] }, cx.catalog, cx.names),
           )
         : null;
-  const label = node?.label ?? "A step that has since been removed";
+  const label =
+    node?.label || step.label || (node ? "A step" : "A step that has since been removed");
+  // The agent's own conversation when there is one, else the routine's thread.
+  const chatTo = threadId
+    ? step.sessionId
+      ? `/chat/${threadId}/work/${step.sessionId}`
+      : `/chat/${threadId}`
+    : null;
 
   return (
     <div className="auto-step" data-status={step.status} data-open={open || undefined}>
@@ -154,7 +186,7 @@ export function StepItem({
       </button>
       {open ? (
         <div id={panel} className="auto-step__panel">
-          <Result step={step} node={node} />
+          <Result step={step} node={node} chatTo={chatTo} />
         </div>
       ) : null}
     </div>

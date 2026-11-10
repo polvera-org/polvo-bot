@@ -187,7 +187,7 @@ function RunResult({ nodeId }: { nodeId: string }) {
           <pre className="aed-result__out polvo-scroll">{JSON.stringify(r.output, null, 2)}</pre>
         </Disclosure>
       ) : null}
-      {r.waitingFor === "approval" ? (
+      {r.status === "waiting" && r.waitingFor === "approval" ? (
         <div className="aed-row">
           <Button variant="primary" onClick={() => api.decide(nodeId, "approve")}>
             Yes, go on
@@ -337,7 +337,14 @@ function renderField(
         />
       );
     case "schedule":
-      return <ScheduleField value={str} onChange={(v) => setField(key, v)} error={error} />;
+      return (
+        <ScheduleField
+          value={str}
+          onChange={(v) => setField(key, v)}
+          error={error}
+          timeZone={api.catalog.timeZone}
+        />
+      );
     case "tool":
       return (
         <Select

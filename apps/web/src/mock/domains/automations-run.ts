@@ -1,7 +1,8 @@
 // A run of an automation, played at a believable pace: the steps light up in the order the real
 // runner (`planStep` in @polvo/automations) would start them. A step is ready when every
 // connection into it is decided; it runs when at least one was taken, else it is skipped. A branch
-// takes one port. "Wait for my OK" and outward steps wait for a decision. A failed step stops the
+// takes one port. "Wait for my OK" and outward steps wait for a decision (state `waiting`, as the
+// real runner); an agent step is `waiting` for its agent while it works. A failed step stops the
 // run unless its policy says `continue`.
 import {
   findTemplates,
@@ -177,6 +178,7 @@ export function startRun(
 ): AutomationRunDto & { spaceId: string } {
   const now = ctx.now();
   const triggerNode = automation.nodes.find((n) => n.kind === "trigger");
+  const labelOf = new Map(automation.nodes.map((n) => [n.id, { type: n.type, label: n.label }]));
   const trigger = {
     by: by.name,
     ...(by.note ? { note: by.note } : {}),
@@ -193,7 +195,12 @@ export function startRun(
     trigger: "manual",
     startedAt: now,
     finishedAt: null,
+    note: by.note ?? null,
+    partial: false,
+    retryOf: null,
+    costMicrousd: 0,
     nodes: automation.nodes.map((n) => ({
+      ...labelOf.get(n.id),
       nodeId: n.id,
       status: "pending",
       startedAt: null,
@@ -254,10 +261,15 @@ function advance(ctx: MockContext, runId: string, graph: Snapshot, catalog: Edit
   }
 
   const all = [...status.values()];
-  if (all.some((s) => s === "pending" || s === "running")) return;
+  if (all.some((s) => s === "pending" || s === "running" || s === "waiting")) return;
   const failed = all.includes("failed");
   const end = ctx.now();
-  runs(ctx).update(runId, { status: failed ? "failed" : "succeeded", finishedAt: end });
+  const fresh = runs(ctx).get(runId);
+  runs(ctx).update(runId, {
+    status: failed ? "failed" : "succeeded",
+    finishedAt: end,
+    costMicrousd: (fresh?.nodes ?? []).reduce((sum, n) => sum + (n.costMicrousd ?? 0), 0),
+  });
   ctx.db
     .table<AutomationRow>(T.automations)
     .update(run.automationId, { lastRunAt: end, lastRunStatus: failed ? "failed" : "succeeded" });
@@ -327,6 +339,7 @@ function begin(
   if (node.type === "core.wait_approval" || asksFirst(node, catalog)) {
     // Waits for the owner. `decide()` carries on; an outward step then does its work.
     patchNode(ctx, runId, node.id, {
+      status: "waiting",
       waitingFor: "approval",
       summary:
         node.type === "core.wait_approval"
@@ -354,6 +367,7 @@ function perform(
     case "core.prompt_agent": {
       const agent = ctx.db.table<AgentRow>(T.agents).get(String(c.agentId));
       patchNode(ctx, runId, node.id, {
+        status: "waiting",
         waitingFor: "agent",
         summary: `${agent?.name ?? "The agent"} is working…`,
       });
@@ -435,7 +449,7 @@ export function decide(
   const run = runs(ctx).get(runId);
   const state = live.get(runId);
   const step = run?.nodes.find((n) => n.nodeId === nodeId);
-  if (!run || !state || step?.status !== "running" || step.waitingFor !== "approval") return false;
+  if (!run || !state || step?.status !== "waiting" || step.waitingFor !== "approval") return false;
   const graph = state.graph;
   const node = graph.nodes.find((n) => n.id === nodeId);
   if (!node) return false;
@@ -453,7 +467,11 @@ export function decide(
     });
     return true;
   }
-  patchNode(ctx, runId, nodeId, { waitingFor: null, summary: "Approved. Sending…" });
+  patchNode(ctx, runId, nodeId, {
+    status: "running",
+    waitingFor: null,
+    summary: "Approved. Sending…",
+  });
   perform(ctx, runId, node, graph, catalog);
   return true;
 }
@@ -469,7 +487,7 @@ export function cancelRun(ctx: MockContext, runId: string): void {
     nodes: run.nodes.map((n) =>
       n.status === "pending"
         ? { ...n, status: "skipped" }
-        : n.status === "running"
+        : n.status === "running" || n.status === "waiting"
           ? {
               ...n,
               status: "failed",

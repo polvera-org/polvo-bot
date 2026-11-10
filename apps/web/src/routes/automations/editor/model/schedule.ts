@@ -86,13 +86,19 @@ export function humanSchedule(at: string): string {
   return s ? humanFromState(s) : at || "No time picked";
 }
 
-/** The time zone schedules run in. The space's zone is the browser's until the API says. */
-export function timeZoneName(): string {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || "your time zone";
-  } catch {
-    return "your time zone";
-  }
+/** The time zone schedules run in: the space's (from the catalog), else the browser's. */
+export function timeZoneName(timeZone?: string): string {
+  let zone = timeZone;
+  if (!zone)
+    try {
+      zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    } catch {
+      zone = undefined;
+    }
+  if (!zone) return "your time zone";
+  // "America/Sao_Paulo" reads "São Paulo".
+  const city = (zone.split("/").pop() ?? zone).replace(/_/g, " ");
+  return city === "Sao Paulo" ? "São Paulo" : city;
 }
 
 /** For "every N hours": the counts the grammar allows that divide a day evenly, plus `n`. */
