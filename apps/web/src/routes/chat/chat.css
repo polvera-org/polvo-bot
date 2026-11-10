@@ -308,7 +308,22 @@
 }
 .bubble__text {
   margin: 0;
-  white-space: pre-wrap;
+}
+/* rich text in a bubble: the bubble's own font and colours, not the reading serif */
+.bubble__text .polvo-md {
+  font-family: inherit;
+  font-size: inherit;
+  color: inherit;
+}
+.bubble__text .polvo-md :is(h1, h2, h3, h4, h5, h6, th, del, blockquote) {
+  color: inherit;
+}
+.bubble__text .polvo-md code,
+.bubble__text .polvo-md pre {
+  background-color: color-mix(in srgb, currentColor 14%, transparent);
+}
+.bubble__text .polvo-md :is(th, td, hr) {
+  border-color: color-mix(in srgb, currentColor 30%, transparent);
 }
 .bubble__text--clamped {
   display: -webkit-box;

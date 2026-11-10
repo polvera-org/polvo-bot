@@ -2,6 +2,7 @@
 // the detail and the run page all say the same thing because they all call these.
 import type { AutomationDto, AutomationNode, AutomationRunDto, NodeRunDto } from "@polvo/shared";
 
+import { markdownToPlain } from "../../lib/plainText";
 import { humanSchedule } from "./editor/model/schedule";
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -395,11 +396,11 @@ export function runLine(
   }
   const done = [...run.nodes].reverse().filter((n) => n.status === "succeeded");
   const summary = done.find((n) => n.summary)?.summary;
-  if (summary) return cut(summary);
+  if (summary) return cut(markdownToPlain(summary));
   const text = done
     .map((n) => readOutput(n.output).text)
     .find((t): t is string => typeof t === "string" && t !== "");
-  return text ? cut(text.split("\n")[0] ?? text) : null;
+  return text ? cut(markdownToPlain(text.split("\n")[0] ?? text)) : null;
 }
 
 /** What a whole run cost: the sum of its steps. Null when nothing was spent. */

@@ -6,6 +6,7 @@ import { ArrowUpRight, ChevronDown } from "lucide-react";
 import { useId, useState } from "react";
 import { Link } from "react-router";
 
+import { markdownToPlain } from "../../lib/plainText";
 import { StepGlyph, useAutomationContext } from "./parts";
 import { stepSummary, referenceNamer } from "./editor/model/words";
 import {
@@ -149,7 +150,7 @@ export function StepItem({
         : "idle";
   const summary =
     step.status === "succeeded" && step.summary
-      ? step.summary
+      ? markdownToPlain(step.summary)
       : node && cx.catalog && step.status === "pending"
         ? stepSummary(
             node,

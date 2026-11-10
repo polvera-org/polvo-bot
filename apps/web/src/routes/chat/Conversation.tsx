@@ -4,6 +4,7 @@ import { Clock } from "lucide-react";
 import { memo, useState } from "react";
 
 import { relativeDay } from "../../lib/dates";
+import { chatBreaks } from "../../lib/plainText";
 import { TurnFoot } from "./Activity";
 import {
   ApprovalCard,
@@ -90,9 +91,11 @@ function MessageBubble({
           </div>
         ) : null}
         {message.text !== "" ? (
-          <p className={`bubble__text${long && !all ? " bubble__text--clamped" : ""}`}>
-            {message.text}
-          </p>
+          <div className={`bubble__text${long && !all ? " bubble__text--clamped" : ""}`}>
+            <Markdown compact topHeading={2}>
+              {chatBreaks(message.text)}
+            </Markdown>
+          </div>
         ) : null}
         {long ? (
           <button type="button" className="bubble__more" onClick={() => setAll((v) => !v)}>

@@ -4,6 +4,7 @@ import {
   Banner,
   Button,
   ConfirmDialog,
+  Markdown,
   NavRow,
   RowGroup,
   Skeleton,
@@ -64,7 +65,9 @@ function Approval({ runId, step, label }: { runId: string; step: NodeRunDto; lab
   return (
     <section className="auto-ask" aria-label="Waiting for your OK">
       <p className="auto-ask__eyebrow">{label} is waiting for you</p>
-      <p className="auto-ask__question">{step.summary || "Shall it go on?"}</p>
+      <div className="auto-ask__question">
+        <Markdown compact>{step.summary || "Shall it go on?"}</Markdown>
+      </div>
       <div className="auto-ask__buttons">
         <Button
           variant="primary"
