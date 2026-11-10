@@ -27,7 +27,7 @@ steps:
     title: "Rich markdown in every message and plain-text previews (Sonnet)"
     depends_on: [plan]
     artifacts: [apps/web/src/routes/chat/Conversation.tsx]
-    status: todo
+    status: doing
 
   - id: web-tools
     phase: implement
@@ -35,7 +35,7 @@ steps:
     title: "search_web and ask_web for every agent (Opus)"
     depends_on: [plan]
     artifacts: [apps/api/src, packages/bundles/content]
-    status: todo
+    status: doing
 
   - id: memory-sandbox
     phase: implement
@@ -43,7 +43,7 @@ steps:
     title: "Agents can read and write their memory folder from the sandbox (Opus)"
     depends_on: [plan]
     artifacts: [packages/engine/src]
-    status: todo
+    status: doing
 
   - id: lead-onboarding
     phase: implement
@@ -51,7 +51,7 @@ steps:
     title: "Onboarding sets up your orchestrator, then its team (Opus)"
     depends_on: [plan]
     artifacts: [apps/web/src/routes/auth, packages/bundles/content, apps/api/src/routes]
-    status: todo
+    status: doing
 
   - id: review
     phase: verify
