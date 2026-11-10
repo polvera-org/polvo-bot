@@ -44,11 +44,10 @@
     flex: none;
     align-items: center;
     justify-content: center;
-    width: 36px;
-    height: 36px;
-    color: var(--polvo-accent);
-    background-color: var(--polvo-bg);
-    border-radius: var(--polvo-radius-lg);
+    /* printed on the row: no tile behind it */
+    min-width: 24px;
+    min-height: 24px;
+    color: var(--polvo-text);
   }
   .polvo-nav-row__icon > svg {
     width: 20px;
@@ -61,7 +60,7 @@
     min-width: 0;
   }
   .polvo-nav-row__label {
-    font-weight: var(--polvo-weight-medium);
+    font-weight: var(--polvo-weight-semibold);
     line-height: var(--polvo-leading-tight);
     overflow-wrap: anywhere;
   }

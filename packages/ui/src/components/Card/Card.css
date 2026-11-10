@@ -9,8 +9,14 @@
     border: 1px solid var(--polvo-border);
     border-radius: var(--polvo-radius-card);
   }
+  /* printed on the page: the spacing of a card without its box */
   .polvo-card--plain {
+    background-color: transparent;
     border-color: transparent;
+  }
+  /* the one thing waiting on a yes or a no: an ink edge, nothing else on the screen has one */
+  .polvo-card--consent {
+    border: var(--polvo-control-border) solid var(--polvo-text);
   }
 
   .polvo-card__header,
@@ -33,9 +39,10 @@
   }
   .polvo-card__title {
     margin: 0;
-    font-size: var(--polvo-text-md);
-    font-weight: var(--polvo-weight-bold);
+    font-size: var(--polvo-text-lg);
+    font-weight: var(--polvo-weight-heavy);
     line-height: var(--polvo-leading-tight);
+    letter-spacing: var(--polvo-tracking-tight);
   }
   .polvo-card__footer {
     border-top: 1px solid var(--polvo-border);

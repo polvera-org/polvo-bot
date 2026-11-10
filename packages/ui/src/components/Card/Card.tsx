@@ -2,8 +2,13 @@ import { forwardRef, type HTMLAttributes } from "react";
 
 import { cx } from "../../internal/cx.js";
 
-/** `outlined` = surface + hairline border; `plain` = surface only, for grouped settings. */
-export type CardVariant = "outlined" | "plain";
+/**
+ * A card has to earn its place: most content prints straight on the page (see DESIGN-A.md).
+ * `outlined` = surface + hairline, for an object you can pick up (a file, a preview).
+ * `plain` = no fill and no edge, only the card's spacing, printed on the page.
+ * `consent` = surface inside an ink edge, for the one thing waiting on a yes or a no.
+ */
+export type CardVariant = "outlined" | "plain" | "consent";
 
 export interface CardProps extends HTMLAttributes<HTMLDivElement> {
   variant?: CardVariant;
@@ -32,7 +37,7 @@ export const Card = forwardRef<HTMLDivElement, CardProps>(function Card(
       ref={ref}
       className={cx(
         "polvo-card",
-        variant === "plain" && "polvo-card--plain",
+        variant !== "outlined" && `polvo-card--${variant}`,
         interactive && "polvo-card--interactive",
         className,
       )}

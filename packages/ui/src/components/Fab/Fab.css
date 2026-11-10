@@ -10,14 +10,17 @@
     padding: 0;
     font-family: var(--polvo-font-sans);
     font-size: var(--polvo-text-md);
-    font-weight: var(--polvo-weight-semibold);
-    color: var(--polvo-accent-contrast);
-    background-color: var(--polvo-accent);
+    font-weight: var(--polvo-weight-bold);
+    color: var(--polvo-on-solid);
+    background-color: var(--polvo-solid);
     border: none;
     border-radius: var(--polvo-radius-full);
-    box-shadow: var(--polvo-shadow-md);
+    /* flat: a ring of paper lifts it off whatever scrolls under it, no shadow */
+    box-shadow: 0 0 0 3px var(--polvo-bg);
     cursor: pointer;
-    transition: transform var(--polvo-duration-fast) var(--polvo-ease-out);
+    transition:
+      transform var(--polvo-duration-fast) var(--polvo-ease-out),
+      background-color var(--polvo-duration-fast) var(--polvo-ease-out);
     animation: polvo-fab-in var(--polvo-duration-slow) var(--polvo-ease-emphasized);
   }
   .polvo-fab--extended {
@@ -30,12 +33,12 @@
     width: 24px;
     height: 24px;
   }
-  /* hover/active = overlay on top of the accent fill */
-  .polvo-fab:hover {
-    background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
+  /* hover and pressed are fills of their own: an ink tint on an ink button would not show */
+  .polvo-fab:hover:not(:disabled) {
+    background-color: var(--polvo-solid-hover);
   }
-  .polvo-fab:active {
-    background-image: linear-gradient(var(--polvo-active-overlay), var(--polvo-active-overlay));
+  .polvo-fab:active:not(:disabled) {
+    background-color: var(--polvo-solid-active);
     transform: scale(0.96);
   }
   .polvo-fab:focus-visible {

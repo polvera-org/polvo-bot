@@ -69,6 +69,14 @@
     background-color: var(--polvo-accent);
     border-color: var(--polvo-accent);
   }
+  /* a ticked box is an ink fill, and an ink tint over ink would not show: hover is its own fill */
+  .polvo-checkbox:not(.polvo-checkbox--invalid)
+    .polvo-checkbox__input:is(:checked, :indeterminate):hover:not(:disabled)
+    + .polvo-checkbox__box {
+    background-image: none;
+    background-color: var(--polvo-solid-hover);
+    border-color: var(--polvo-solid-hover);
+  }
   .polvo-checkbox__input:checked + .polvo-checkbox__box::after {
     width: 5px;
     height: 10px;

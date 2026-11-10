@@ -14,23 +14,24 @@
   }
   .polvo-row-group__title {
     margin: 0;
-    font-size: var(--polvo-text-sm);
-    font-weight: var(--polvo-weight-semibold);
-    color: var(--polvo-text-muted);
+    font-family: var(--polvo-font-mono);
+    font-size: var(--polvo-text-xs);
+    font-weight: var(--polvo-weight-regular);
+    letter-spacing: var(--polvo-tracking-label);
+    text-transform: uppercase;
+    color: var(--polvo-text-subtle);
   }
   .polvo-row-group__aside {
     font-size: var(--polvo-text-sm);
     color: var(--polvo-text-muted);
   }
+  /* The rows print straight on the page: no fill, no box. A hairline above each row rules the
+     list, the way the facts of an approval are ruled. */
   .polvo-row-group__surface {
     display: flex;
     flex-direction: column;
-    overflow: hidden;
-    background-color: var(--polvo-surface-2);
-    border-radius: var(--polvo-radius-xl);
   }
-  /* hairline between rows, inset to the text so it never touches the rounded edge */
-  .polvo-row-group__surface > * + * {
+  .polvo-row-group__surface > * {
     box-shadow: inset 0 1px 0 var(--polvo-border);
   }
   .polvo-row-group__note {

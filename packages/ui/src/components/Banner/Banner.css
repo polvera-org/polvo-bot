@@ -42,7 +42,7 @@
   }
   .polvo-banner__title {
     margin: 0;
-    font-weight: var(--polvo-weight-medium);
+    font-weight: var(--polvo-weight-bold);
   }
   .polvo-banner__text {
     color: var(--polvo-text-muted);

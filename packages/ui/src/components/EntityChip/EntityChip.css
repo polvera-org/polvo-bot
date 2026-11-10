@@ -21,15 +21,14 @@
     flex: none;
     align-items: center;
     justify-content: center;
-    width: 28px;
-    height: 28px;
-    color: var(--polvo-text-muted);
-    background: var(--polvo-surface-2);
-    border-radius: var(--polvo-radius-item);
+    /* printed on the chip: no tile inside a card */
+    width: 24px;
+    height: 24px;
+    color: var(--polvo-text);
   }
   .polvo-entity-chip__icon > svg {
-    width: 16px;
-    height: 16px;
+    width: 20px;
+    height: 20px;
   }
   .polvo-entity-chip__text {
     display: flex;
@@ -46,7 +45,7 @@
   .polvo-entity-chip__title {
     min-width: 0;
     overflow: hidden;
-    font-weight: var(--polvo-weight-semibold);
+    font-weight: var(--polvo-weight-bold);
     text-overflow: ellipsis;
     white-space: nowrap;
   }
@@ -75,7 +74,7 @@
     background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
   }
   .polvo-entity-chip--interactive:hover .polvo-entity-chip__open {
-    color: var(--polvo-accent);
+    color: var(--polvo-text);
   }
   .polvo-entity-chip--interactive:active {
     background-image: linear-gradient(var(--polvo-active-overlay), var(--polvo-active-overlay));

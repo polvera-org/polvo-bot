@@ -1,10 +1,10 @@
 @layer polvo.components {
-  /* reading text: serif. Newsreader runs small, so it is set a step up from the UI sans. */
+  /* reading text: the same Figtree the rest of the product speaks in, at the size it is given */
   .polvo-md {
     display: grid;
     gap: var(--polvo-space-3);
-    font-family: var(--polvo-font-serif);
-    font-size: 1.0625em;
+    font-family: var(--polvo-font-sans);
+    line-height: var(--polvo-leading-normal);
     max-width: 100%;
     min-width: 0;
     overflow-wrap: anywhere;
@@ -85,7 +85,8 @@
   }
 
   .polvo-md a {
-    color: var(--polvo-accent);
+    color: var(--polvo-sky-text);
+    font-weight: var(--polvo-weight-semibold);
     text-decoration: underline;
     text-underline-offset: 2px;
   }
@@ -158,8 +159,8 @@
 
   /* GitHub-style alerts: quiet tinted block, colored title. Separates by tone, no stripe. */
   .polvo-md__alert {
-    --polvo-md-alert: var(--polvo-accent);
-    --polvo-md-alert-bg: var(--polvo-accent-subtle);
+    --polvo-md-alert: var(--polvo-sky-text);
+    --polvo-md-alert-bg: var(--polvo-sky-tint);
     display: grid;
     gap: var(--polvo-space-1);
     padding: var(--polvo-space-3) var(--polvo-space-4);

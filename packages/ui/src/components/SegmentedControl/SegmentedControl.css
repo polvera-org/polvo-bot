@@ -24,7 +24,7 @@
     padding: 0 var(--polvo-space-3);
     font: inherit;
     font-size: var(--polvo-text-sm);
-    font-weight: var(--polvo-weight-medium);
+    font-weight: var(--polvo-weight-semibold);
     line-height: 1;
     white-space: nowrap;
     color: var(--polvo-text-muted);
@@ -48,7 +48,6 @@
   .polvo-segmented__option[aria-checked="true"]:hover:not(:disabled) {
     color: var(--polvo-accent-contrast);
     background-color: var(--polvo-accent);
-    box-shadow: var(--polvo-elevation-1);
   }
   .polvo-segmented__option[aria-checked="true"] .polvo-segmented__count {
     color: inherit;

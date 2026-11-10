@@ -17,9 +17,10 @@
   }
   .polvo-list-group__title {
     margin: 0;
+    font-family: var(--polvo-font-mono);
     font-size: var(--polvo-text-xs);
-    font-weight: var(--polvo-weight-bold);
-    letter-spacing: 0.04em;
+    font-weight: var(--polvo-weight-regular);
+    letter-spacing: var(--polvo-tracking-label);
     text-transform: uppercase;
     color: var(--polvo-text-muted);
   }

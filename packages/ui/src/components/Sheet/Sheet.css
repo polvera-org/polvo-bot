@@ -23,9 +23,10 @@
     font-family: var(--polvo-font-sans);
     color: var(--polvo-text);
     background: var(--polvo-raised);
-    border: 1px solid var(--polvo-border);
-    border-radius: var(--polvo-radius-xl);
-    box-shadow: var(--polvo-shadow-lg);
+    /* flat: one hairline ring is the whole edge, no border under it and no shadow */
+    border: none;
+    border-radius: var(--polvo-radius-sheet);
+    box-shadow: var(--polvo-elevation-3);
     animation: polvo-sheet-in var(--polvo-duration-base) var(--polvo-ease-emphasized);
   }
   .polvo-sheet__panel:focus-visible {
@@ -149,8 +150,7 @@
       max-width: none;
       max-height: 88dvh;
       padding-bottom: env(safe-area-inset-bottom);
-      border-bottom: none;
-      border-radius: var(--polvo-radius-xl) var(--polvo-radius-xl) 0 0;
+      border-radius: var(--polvo-radius-sheet) var(--polvo-radius-sheet) 0 0;
       animation-name: polvo-sheet-up;
       animation-duration: var(--polvo-duration-slow);
     }
