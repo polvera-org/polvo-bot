@@ -53,7 +53,7 @@ steps:
     title: "Sign-in and onboarding with the living Polvo (Fable)"
     depends_on: [foundation, rename]
     artifacts: [apps/web/src/routes/auth]
-    status: doing
+    status: done
 
   - id: automations-pages
     phase: implement
