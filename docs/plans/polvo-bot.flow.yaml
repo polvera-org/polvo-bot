@@ -383,7 +383,7 @@ steps:
     title: "Contract rules between web and API: who wins, who owns which files, known differences (fable)"
     depends_on: [assemble]
     artifacts: [docs/design/contract.md]
-    status: todo
+    status: done
     notes: "Nicolas waived the second prototype review; steering now happens at acceptance."
 
   - id: integrate-chat
