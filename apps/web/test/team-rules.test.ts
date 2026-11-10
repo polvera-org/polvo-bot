@@ -15,10 +15,13 @@ import {
   askedBySentence,
   buildTeam,
   canAskSentence,
+  memberNow,
   names,
   refusalWords,
+  summary,
   whyNot,
 } from "../src/routes/team/model";
+import { placeTeam } from "../src/routes/team/TeamPicture";
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const line = (a: number, b: number): DelegationLine => ({ fromAgentId: id(a), toAgentId: id(b) });
@@ -143,5 +146,68 @@ describe("the team model", () => {
     expect(t.workingFor(id(6))?.name).toBe("Juno");
     expect(t.inUse(id(1), id(6))).toBe(true);
     expect(t.byId.get(id(6))!.helperOnly).toBe(true);
+  });
+
+  it("says what an agent is doing in one word, a hand-off first", () => {
+    const t = buildTeam([agent(1), agent(6, false)], [edge(1, 6, true)]);
+    const scout = t.byId.get(id(6))!;
+    const juno = t.byId.get(id(1))!;
+    expect(memberNow(t, scout, { state: "needs-you", line: "Needs your OK" })).toMatchObject({
+      state: "working",
+      word: "for Juno",
+      tone: "working",
+    });
+    expect(memberNow(t, juno, { state: "needs-you", line: "Needs your OK" })).toMatchObject({
+      state: "needs-you",
+      word: "Needs you",
+      tone: "needs-you",
+    });
+    expect(memberNow(t, juno, { state: "failed", line: "Can't start" }).word).toBe("Can't start");
+    expect(memberNow(t, juno, { state: "sleeping", line: "Paused" }).word).toBe("Paused");
+    expect(memberNow(t, juno)).toMatchObject({ state: "idle", word: null });
+    const calm = buildTeam([agent(1), agent(6, false)], [edge(1, 6)]);
+    expect(memberNow(calm, calm.byId.get(id(6))!).word).toBe("helper only");
+    expect(summary(t, juno, { state: "needs-you", line: "Needs your OK" })).toMatch(
+      /Needs your OK\.$/,
+    );
+  });
+});
+
+describe("the team picture's layout", () => {
+  const agents = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => agent(n));
+  const team = buildTeam(
+    agents,
+    suggested.map(([a, b]) => edge(a, b)),
+  );
+
+  it("puts one agent alone on top as the lead, large and in the middle, with its helpers below", () => {
+    const l = placeTeam(team.tiers, 720);
+    const juno = l.spots.get(id(1))!;
+    expect(juno.lead).toBe(true);
+    expect(juno.x).toBe(l.cx);
+    const noor = l.spots.get(id(2))!;
+    expect(noor.lead).toBe(false);
+    expect(juno.size).toBeGreaterThan(noor.size);
+    // A line leaves from under the name and arrives above the helper's octopus.
+    expect(noor.y).toBeGreaterThan(juno.out);
+    expect(l.spots.get(id(4))!.y).toBeGreaterThan(l.spots.get(id(3))!.out);
+  });
+
+  it("fits a phone: nothing is placed outside 328 px, and a full row wraps", () => {
+    for (const width of [280, 328, 400]) {
+      const l = placeTeam(team.tiers, width);
+      expect(l.narrow).toBe(true);
+      for (const s of l.spots.values()) {
+        expect(s.x - s.width / 2).toBeGreaterThanOrEqual(-0.5);
+        expect(s.x + s.width / 2).toBeLessThanOrEqual(width + 0.5);
+        expect(s.width).toBeGreaterThanOrEqual(s.size);
+        expect(s.out).toBeLessThanOrEqual(l.height);
+      }
+    }
+    // Eight agents with no lines: one tier, wrapped onto rows of four, nobody drawn as the lead.
+    const flat = placeTeam(buildTeam(agents, []).tiers, 328);
+    const rows = new Set([...flat.spots.values()].map((s) => s.y));
+    expect(rows.size).toBe(2);
+    expect([...flat.spots.values()].some((s) => s.lead)).toBe(false);
   });
 });

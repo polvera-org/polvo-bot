@@ -1,9 +1,19 @@
+import { ChatsCircleIcon } from "@phosphor-icons/react/dist/csr/ChatsCircle";
+import { DotsThreeIcon } from "@phosphor-icons/react/dist/csr/DotsThree";
+import { EraserIcon } from "@phosphor-icons/react/dist/csr/Eraser";
+import { FlowArrowIcon } from "@phosphor-icons/react/dist/csr/FlowArrow";
+import { ListBulletsIcon } from "@phosphor-icons/react/dist/csr/ListBullets";
+import { ShieldCheckIcon } from "@phosphor-icons/react/dist/csr/ShieldCheck";
+import { SparkleIcon } from "@phosphor-icons/react/dist/csr/Sparkle";
+import { TreeStructureIcon } from "@phosphor-icons/react/dist/csr/TreeStructure";
+import { UsersIcon } from "@phosphor-icons/react/dist/csr/Users";
 import {
   AgentAvatar,
   Banner,
   Button,
   ConfirmDialog,
   EmptyState,
+  Icon,
   IconButton,
   Menu,
   MenuItem,
@@ -12,18 +22,7 @@ import {
   SegmentedControl,
   SkeletonList,
 } from "@polvo/ui";
-import {
-  Ellipsis,
-  Eraser,
-  LayoutList,
-  MessagesSquare,
-  Network,
-  ShieldCheck,
-  Sparkles,
-  Users,
-  Waypoints,
-} from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 
 import {
@@ -31,14 +30,16 @@ import {
   useAgents,
   useEdges,
   useInvalidateSpace,
-  useMe,
   useTeamSuggestion,
+  useThreads,
 } from "../../api";
+import { useAgentStatus } from "../../api/agentProfile";
 import { PageScaffold } from "../../components/PageScaffold";
 import { QueryView } from "../../components/QueryView";
 import { useIsPhone } from "../../lib/viewport";
+import { presenceOf } from "../agents/profileText";
 import { DemoStates } from "./DemoStates";
-import { buildTeam, type Team } from "./model";
+import { buildTeam, type LiveOf, type Team } from "./model";
 import { missingLines, SuggestedSheet } from "./SuggestedSheet";
 import { TeamList, TeamSentences } from "./TeamList";
 import { TeamPicture } from "./TeamPicture";
@@ -67,7 +68,8 @@ export function TeamPage() {
   const agents = useAgents();
   const edges = useEdges();
   const suggestion = useTeamSuggestion();
-  const me = useMe().data;
+  const threads = useThreads().data;
+  const statuses = useAgentStatus().data;
   const phone = useIsPhone();
   const navigate = useNavigate();
   const invalidate = useInvalidateSpace();
@@ -86,6 +88,18 @@ export function TeamPage() {
     [agents.data, edges.data],
   );
   const edit = useTeamEdit(team);
+  // What each agent is doing right now, from its chat and whether it can work. The picture and
+  // the list draw it on the octopus and say it in a word.
+  const liveOf = useCallback<LiveOf>(
+    (id) => {
+      const thread = threads?.find((t) => t.kind === "agent" && t.agentId === id);
+      const readiness = statuses?.find((s) => s.agentId === id)?.readiness;
+      if (!thread && !readiness) return undefined;
+      const { avatar, line } = presenceOf(thread, readiness);
+      return { state: avatar, line };
+    },
+    [threads, statuses],
+  );
   const missing = team ? missingLines(team, suggestion.data) : [];
   const anyBusy = team?.lines.some((l) => l.inUse) ?? false;
 
@@ -121,7 +135,7 @@ export function TeamPage() {
   }
 
   const several = (team?.members.length ?? 0) > 1;
-  const showList = phone || look === "list";
+  const showList = look === "list";
 
   return (
     <PageScaffold
@@ -137,16 +151,24 @@ export function TeamPage() {
           <Menu
             aria-label="More for the team"
             trigger={(p) => (
-              <IconButton {...p} icon={<Ellipsis />} aria-label="More for the team" />
+              <IconButton
+                {...p}
+                icon={<Icon icon={DotsThreeIcon} />}
+                aria-label="More for the team"
+              />
             )}
           >
             {missing.length > 0 ? (
-              <MenuItem icon={<Sparkles />} onSelect={() => setSuggestOpen(true)}>
+              <MenuItem icon={<Icon icon={SparkleIcon} />} onSelect={() => setSuggestOpen(true)}>
                 Use the suggested team…
               </MenuItem>
             ) : null}
             {team.lines.length > 0 ? (
-              <MenuItem icon={<Eraser />} danger onSelect={() => setClearOpen(true)}>
+              <MenuItem
+                icon={<Icon icon={EraserIcon} />}
+                danger
+                onSelect={() => setClearOpen(true)}
+              >
                 Clear all…
               </MenuItem>
             ) : null}
@@ -159,7 +181,7 @@ export function TeamPage() {
           query={agents}
           label="your team"
           empty={{
-            icon: <Users />,
+            icon: <Icon icon={UsersIcon} />,
             title: "No agents yet",
             description:
               "This is where agents get permission to hand work to each other. Add your first agent to start.",
@@ -194,7 +216,7 @@ export function TeamPage() {
                   />
                 ) : null}
 
-                {several && !phone ? (
+                {several ? (
                   <div className="team-page__bar">
                     <SegmentedControl
                       aria-label="Show the team as"
@@ -202,31 +224,41 @@ export function TeamPage() {
                       value={look}
                       onValueChange={chooseLook}
                       options={[
-                        { value: "picture", label: "Picture", icon: <Network /> },
-                        { value: "list", label: "List", icon: <LayoutList /> },
+                        {
+                          value: "picture",
+                          label: "Picture",
+                          icon: <Icon icon={TreeStructureIcon} />,
+                        },
+                        { value: "list", label: "List", icon: <Icon icon={ListBulletsIcon} /> },
                       ]}
                     />
                     {look === "picture" ? (
                       <span className="team-page__tip">
-                        Tap an agent to change who it can ask. Or drag from one agent onto another.
+                        {phone
+                          ? "Tap an agent to change who it can ask."
+                          : "Tap an agent to change who it can ask. Or drag from one agent onto another."}
                       </span>
                     ) : null}
                   </div>
                 ) : null}
 
                 {!several ? null : showList ? (
-                  <TeamList team={team} onOpen={(id) => setSheet({ kind: "agent", id })} />
+                  <TeamList
+                    team={team}
+                    liveOf={liveOf}
+                    onOpen={(id) => setSheet({ kind: "agent", id })}
+                  />
                 ) : (
                   <section aria-label="Team picture" className="team-page__picture">
                     <TeamPicture
                       team={team}
-                      ownerName={me?.name ?? "You"}
+                      liveOf={liveOf}
                       focusId={sheet && sheet.kind !== "choose" ? sheet.id : null}
                       joined={edit.joined}
                       onOpen={(id) => setSheet({ kind: "agent", id })}
                       onConnect={(from, to) => void edit.add(from, to)}
                     />
-                    <TeamSentences team={team} />
+                    <TeamSentences team={team} liveOf={liveOf} />
                   </section>
                 )}
 
@@ -291,7 +323,7 @@ function Hints({
     return (
       <Banner
         tone="info"
-        icon={<Sparkles />}
+        icon={<Icon icon={SparkleIcon} />}
         title="Your ready-made agents come with a suggested team"
         action={
           <Button size="sm" onClick={onSuggested}>
@@ -306,7 +338,7 @@ function Hints({
     return (
       <Banner
         tone="info"
-        icon={<Waypoints />}
+        icon={<Icon icon={FlowArrowIcon} />}
         title="Nobody hands work to anyone yet"
         action={
           <Button size="sm" onClick={onAdd}>
@@ -330,14 +362,18 @@ function HowItWorks({ team }: { team: Team }) {
     : `If ${a.name} could ask ${b.name}, it would hand over a task and get a report back. You'd see it in ${a.name}'s chat.`;
   return (
     <RowGroup title="How handing work over works" className="team-how">
-      <NavRow icon={<MessagesSquare />} label="You see every hand-off" description={example} />
       <NavRow
-        icon={<ShieldCheck />}
+        icon={<Icon icon={ChatsCircleIcon} />}
+        label="You see every hand-off"
+        description={example}
+      />
+      <NavRow
+        icon={<Icon icon={ShieldCheckIcon} />}
         label="A helper never gets more access than the agent that asked"
         description="It can only use the tools and keys both of them have."
       />
       <NavRow
-        icon={<Waypoints />}
+        icon={<Icon icon={FlowArrowIcon} />}
         label="One helper at a time, and no circles"
         description="Work can be handed on at most three times in a row, and never back to someone already on it."
       />

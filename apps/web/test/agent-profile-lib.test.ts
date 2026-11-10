@@ -76,11 +76,19 @@ describe("profile wording", () => {
   it("reads presence from the thread, and readiness wins", () => {
     const ready = { status: "ready", reason: null, fixLabel: null, fixTo: null } as const;
     expect(presenceOf({ state: "working" }, ready)).toEqual({ avatar: "working", line: "Working…" });
-    expect(presenceOf({ state: "waiting_approval" }, ready).line).toBe("Needs your OK");
-    expect(presenceOf(undefined, ready).line).toBe("Ready");
-    expect(presenceOf({ state: "working" }, { ...ready, status: "paused" }).line).toBe("Paused");
+    // The avatar's state is the kit's: needs-you (lime), failed (flame), sleeping (paused).
+    expect(presenceOf({ state: "waiting_approval" }, ready)).toEqual({
+      avatar: "needs-you",
+      line: "Needs your OK",
+    });
+    expect(presenceOf({ state: "error" }, ready).avatar).toBe("failed");
+    expect(presenceOf(undefined, ready)).toEqual({ avatar: "idle", line: "Ready" });
+    expect(presenceOf({ state: "working" }, { ...ready, status: "paused" })).toEqual({
+      avatar: "sleeping",
+      line: "Paused",
+    });
     expect(presenceOf({ state: "working" }, { ...ready, status: "blocked" })).toEqual({
-      avatar: "error",
+      avatar: "failed",
       line: "Can't start",
     });
   });

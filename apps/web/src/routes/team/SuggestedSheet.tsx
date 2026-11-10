@@ -1,6 +1,6 @@
 import { checkDelegationSet, type TeamSuggestion } from "@polvo/shared";
-import { AgentAvatar, Banner, Button, RowGroup, Sheet } from "@polvo/ui";
-import { Check } from "lucide-react";
+import { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
+import { AgentAvatar, Banner, Button, Icon, RowGroup, Sheet } from "@polvo/ui";
 
 import { asLines, names, refusalWords, type Team } from "./model";
 
@@ -84,7 +84,7 @@ export function SuggestedSheet({
                     </span>
                     {there ? (
                       <span className="team-suggest-row__there">
-                        <Check aria-hidden="true" /> Already set
+                        <Icon icon={CheckIcon} size={14} /> Already set
                       </span>
                     ) : null}
                   </div>

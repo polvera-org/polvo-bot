@@ -162,12 +162,73 @@ export function askedBySentence(team: Team, m: Member): string {
     : `No other agent asks ${m.name}. You talk to it in your chats.`;
 }
 
-/** One line per agent: what the picture shows, for screen readers and the list. */
-export function summary(team: Team, m: Member): string {
+/**
+ * What an agent is doing right now, when the app knows: from its chat and from whether it can
+ * work at all. `state` is what its avatar draws (a face, a pose and a glyph).
+ */
+export interface Live {
+  state: "idle" | "working" | "needs-you" | "failed" | "sleeping";
+  /** The same in words, as the agent's profile says it: "Needs your OK". */
+  line: string;
+}
+/** Looks an agent's live state up by id; undefined while nothing is known about it. */
+export type LiveOf = (id: string) => Live | undefined;
+
+/** The one quiet word under an agent's name, and the state its avatar shows. */
+export interface MemberNow {
+  state: Live["state"];
+  /** Short enough to sit under a name: "for Juno", "Needs you", "helper only". */
+  word: string | null;
+  /** How the word is printed: sky for work in motion, lime for your turn, flame for a failure. */
+  tone: "working" | "needs-you" | "failed" | "quiet";
+  /** A full sentence for screen readers, or null when there is nothing to add. */
+  sentence: string | null;
+}
+
+/**
+ * What to show for one agent. A hand-off in progress comes first (the picture is about who asks
+ * whom), then the agent's own state, then "helper only".
+ */
+export function memberNow(team: Team, m: Member, live?: Live): MemberNow {
+  const quiet = m.helperOnly ? "helper only" : null;
   const busy = team.workingFor(m.id);
+  if (busy)
+    return {
+      state: "working",
+      word: `for ${busy.name}`,
+      tone: "working",
+      sentence: `Working for ${busy.name} right now.`,
+    };
+  switch (live?.state) {
+    case "working":
+      return { state: "working", word: "Working", tone: "working", sentence: "Working right now." };
+    case "needs-you":
+      return {
+        state: "needs-you",
+        word: "Needs you",
+        tone: "needs-you",
+        sentence: `${live.line}.`,
+      };
+    case "failed":
+      return {
+        state: "failed",
+        word: live.line.length <= 14 ? live.line : "Didn't finish",
+        tone: "failed",
+        sentence: `${live.line}.`,
+      };
+    case "sleeping":
+      return { state: "sleeping", word: "Paused", tone: "quiet", sentence: "Paused." };
+    default:
+      return { state: "idle", word: quiet, tone: "quiet", sentence: null };
+  }
+}
+
+/** One line per agent: what the picture shows, for screen readers and the list. */
+export function summary(team: Team, m: Member, live?: Live): string {
+  const now = memberNow(team, m, live);
   const parts = [canAskSentence(team, m), askedBySentence(team, m)];
   if (m.helperOnly) parts.push("Not in your chats.");
-  if (busy) parts.push(`Working for ${busy.name} right now.`);
+  if (now.sentence) parts.push(now.sentence);
   return parts.join(" ");
 }
 

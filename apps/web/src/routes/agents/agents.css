@@ -85,12 +85,12 @@
   color: var(--polvo-text-muted);
 }
 .agent-tile__state--working {
-  color: var(--polvo-accent);
+  color: var(--polvo-sky-text);
 }
-.agent-tile__state--waiting {
-  color: var(--polvo-warning);
+.agent-tile__state--needs-you {
+  color: var(--polvo-lime-text);
 }
-.agent-tile__state--error {
+.agent-tile__state--failed {
   color: var(--polvo-danger);
 }
 

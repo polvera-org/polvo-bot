@@ -1,5 +1,10 @@
-import { AgentAvatar, Button, IconButton, NavRow, RowGroup, Sheet } from "@polvo/ui";
-import { ArrowLeft, Check, Plus, UserRoundPen, Users, X } from "lucide-react";
+import { ArrowLeftIcon } from "@phosphor-icons/react/dist/csr/ArrowLeft";
+import { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
+import { IdentificationCardIcon } from "@phosphor-icons/react/dist/csr/IdentificationCard";
+import { PlusIcon } from "@phosphor-icons/react/dist/csr/Plus";
+import { UsersIcon } from "@phosphor-icons/react/dist/csr/Users";
+import { XIcon } from "@phosphor-icons/react/dist/csr/X";
+import { AgentAvatar, Button, Icon, IconButton, NavRow, RowGroup, Sheet } from "@polvo/ui";
 import { useNavigate } from "react-router";
 
 import { askedBySentence, canAskSentence, whyNot, type Member, type Team } from "./model";
@@ -63,7 +68,7 @@ export function TeamSheet({
       <>
         <Button
           variant="ghost"
-          leadingIcon={<UserRoundPen />}
+          leadingIcon={<Icon icon={IdentificationCardIcon} />}
           onClick={() => {
             onClose();
             void navigate(`/agents/${member.id}`);
@@ -161,7 +166,7 @@ function AgentView({
               }
               trailing={
                 <IconButton
-                  icon={<X />}
+                  icon={<Icon icon={XIcon} />}
                   size="sm"
                   aria-label={`Stop ${member.name} asking ${h.name}`}
                   onClick={() => edit.remove(member.id, h.id)}
@@ -172,14 +177,14 @@ function AgentView({
         })}
         {others > 0 ? (
           <NavRow
-            icon={<Plus />}
+            icon={<Icon icon={PlusIcon} />}
             label={helpers.length ? "Add another helper" : "Add a helper"}
             description={`Pick who ${member.name} may hand work to`}
             onClick={() => onView({ kind: "pick", id: member.id })}
           />
         ) : (
           <NavRow
-            icon={<Users />}
+            icon={<Icon icon={UsersIcon} />}
             label="Nobody else to ask yet"
             description="Add another agent first, then come back here."
           />
@@ -208,7 +213,7 @@ function AgentView({
                 }
                 trailing={
                   <IconButton
-                    icon={<X />}
+                    icon={<Icon icon={XIcon} />}
                     size="sm"
                     aria-label={`Stop ${a.name} asking ${member.name}`}
                     onClick={() => edit.remove(a.id, member.id)}
@@ -245,7 +250,11 @@ function Picker({
   return (
     <>
       <div className="team-sheet__back">
-        <IconButton icon={<ArrowLeft />} aria-label={`Back to ${member.name}`} onClick={onBack} />
+        <IconButton
+          icon={<Icon icon={ArrowLeftIcon} />}
+          aria-label={`Back to ${member.name}`}
+          onClick={onBack}
+        />
         <AgentAvatar seed={member.seed} size="sm" />
         <span>{canAskSentence(team, member)}</span>
       </div>
@@ -285,7 +294,11 @@ function Picker({
                   </span>
                 </span>
                 <span className="team-choice__mark" aria-hidden="true">
-                  {on ? <Check /> : no ? null : <Plus />}
+                  {on ? (
+                    <Icon icon={CheckIcon} size={20} />
+                  ) : no ? null : (
+                    <Icon icon={PlusIcon} size={20} />
+                  )}
                 </span>
               </button>
             </li>
