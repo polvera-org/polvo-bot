@@ -1,0 +1,72 @@
+// "Add a step": what can come next, in the owner's words, with the step that asks first marked.
+import { AgentAvatar, Badge, Banner, NavRow, RowGroup, Sheet } from "@polvo/ui";
+import { Globe, Hand, Hash, MessageSquare, Search, Split, Wrench } from "lucide-react";
+import type { ReactNode } from "react";
+
+import { useEditor } from "./context";
+import { addOptions, type AddOption } from "./model/steps";
+
+const ICON: Record<string, ReactNode> = {
+  "core.wait_approval": <Hand />,
+  "core.send_message": <MessageSquare />,
+  "core.branch": <Split />,
+  "core.call_tool": <Wrench />,
+  "preset.publish_page": <Globe />,
+};
+const iconFor = (o: AddOption): ReactNode => {
+  if (o.type === "core.prompt_agent") return <AgentAvatar seed="ask" size="sm" />;
+  if (ICON[o.key]) return ICON[o.key];
+  if (o.type.startsWith("slack.")) return <Hash />;
+  if (o.type.startsWith("research.")) return <Search />;
+  return <Wrench />;
+};
+
+export function AddStepSheet({
+  open,
+  onClose,
+  onPick,
+}: {
+  open: boolean;
+  onClose: () => void;
+  onPick: (o: AddOption) => void;
+}) {
+  const api = useEditor();
+  const options = addOptions(api.catalog);
+  const groups = [...new Set(options.map((o) => o.group))];
+  return (
+    <Sheet
+      open={open}
+      onClose={onClose}
+      title="Add a step"
+      description="It goes where you pressed add. You can move it after."
+    >
+      {api.full ? (
+        <Banner tone="warning" title="This automation is as big as one can be">
+          It has {api.catalog.limits.nodes} steps already. Remove one, or start a second automation
+          for the rest.
+        </Banner>
+      ) : (
+        <div className="aed-add">
+          {groups.map((g) => (
+            <RowGroup key={g} title={g === "Steps" ? undefined : g} headingLevel={3}>
+              {options
+                .filter((o) => o.group === g)
+                .map((o) => (
+                  <NavRow
+                    key={o.key}
+                    icon={iconFor(o)}
+                    label={o.label}
+                    description={o.hint}
+                    trailing={
+                      o.asksFirst ? <Badge variant="warning">Asks you first</Badge> : undefined
+                    }
+                    onClick={() => onPick(o)}
+                  />
+                ))}
+            </RowGroup>
+          ))}
+        </div>
+      )}
+    </Sheet>
+  );
+}

@@ -1,0 +1,436 @@
+// The pieces a step's settings are made of: text that can hold earlier results (as readable
+// chips), the schedule builder, and pickers for agents, workspaces and tools.
+import {
+  AgentAvatar,
+  Badge,
+  Button,
+  Input,
+  Popover,
+  SegmentedControl,
+  Select,
+  Textarea,
+  type SelectOption,
+} from "@polvo/ui";
+import { Plus } from "lucide-react";
+import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+
+import type { Agent } from "../../../api";
+import { Disclosure } from "../../../components/Disclosure";
+import { agentSeed } from "../../../lib/agents";
+import { insertToken, segments, toDisplay, toStored, tokenAt } from "./model/refs";
+import {
+  DEFAULT_SCHEDULE,
+  EVERY_DAY,
+  SHORT_NAMES,
+  WEEKDAYS,
+  WEEK_ORDER,
+  fromGrammar,
+  hourChoices,
+  humanFromState,
+  timeZoneName,
+  toGrammar,
+  type ScheduleState,
+} from "./model/schedule";
+import type { RefOption } from "./model/words";
+
+/** Names for references both ways, unique within the automation. */
+export interface RefNames {
+  nameOf: (raw: string) => string | undefined;
+  rawOf: (name: string) => string | undefined;
+}
+
+// ---------- text that can hold earlier results ----------
+
+export interface RefTextProps {
+  label: string;
+  hint?: ReactNode;
+  error?: ReactNode;
+  value: string;
+  onChange: (stored: string) => void;
+  multiline?: boolean;
+  placeholder?: string;
+  /** What can be inserted here (results of steps that lead in). */
+  options: { main: RefOption[]; more: RefOption[] };
+  names: RefNames;
+}
+
+/**
+ * A field whose text may include results of earlier steps. They show as `⟨Scout's answer⟩` and
+ * are stored as the real reference (`{{nodes.ask.output.text}}`); one Backspace removes a whole
+ * one. "Insert" lists what earlier steps answer, in plain words.
+ */
+export function RefText({
+  label,
+  hint,
+  error,
+  value,
+  onChange,
+  multiline = false,
+  placeholder,
+  options,
+  names,
+}: RefTextProps) {
+  const ref = useRef<HTMLTextAreaElement & HTMLInputElement>(null);
+  const caret = useRef<number | null>(null);
+  const display = toDisplay(value, names.nameOf);
+  const known = (name: string) => names.rawOf(name) !== undefined;
+  const chips = [
+    ...new Set(
+      segments(display, known)
+        .filter((s) => s.chip)
+        .map((s) => s.text.slice(1, -1)),
+    ),
+  ];
+
+  useLayoutEffect(() => {
+    if (caret.current === null || !ref.current) return;
+    ref.current.setSelectionRange(caret.current, caret.current);
+    caret.current = null;
+  });
+
+  const commit = (text: string, at?: number) => {
+    if (at !== undefined) caret.current = at;
+    onChange(toStored(text, names.rawOf));
+  };
+
+  const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement | HTMLInputElement>) => {
+    if (e.key !== "Backspace" && e.key !== "Delete") return;
+    const el = e.currentTarget;
+    if (el.selectionStart === null || el.selectionStart !== el.selectionEnd) return;
+    const hit = tokenAt(display, el.selectionStart, e.key === "Backspace" ? "before" : "after");
+    if (!hit || !known(display.slice(hit.start + 1, hit.end - 1))) return;
+    e.preventDefault();
+    commit(display.slice(0, hit.start) + display.slice(hit.end), hit.start);
+  };
+
+  const insert = (o: RefOption) => {
+    const el = ref.current;
+    const name = names.nameOf(o.raw) ?? o.label;
+    const start = el?.selectionStart ?? display.length;
+    const end = el?.selectionEnd ?? display.length;
+    const next = insertToken(display, start, end, name);
+    commit(next.text, next.caret);
+    el?.focus();
+  };
+
+  const common = {
+    ref,
+    label,
+    hint,
+    error,
+    value: display,
+    placeholder,
+    onKeyDown,
+    onChange: (e: React.ChangeEvent<HTMLTextAreaElement | HTMLInputElement>) =>
+      commit(e.target.value),
+  };
+
+  return (
+    <div className="aed-ref">
+      {multiline ? <Textarea {...common} autosize rows={3} /> : <Input {...common} />}
+      <div className="aed-ref__bar">
+        {chips.length > 0 ? (
+          <span className="aed-ref__uses">
+            <span className="aed-muted">Uses</span>
+            {chips.map((c) => (
+              <Badge key={c} variant="accent">
+                {c}
+              </Badge>
+            ))}
+          </span>
+        ) : null}
+        <InsertMenu label={label} options={options} names={names} onPick={insert} />
+      </div>
+    </div>
+  );
+}
+
+function InsertMenu({
+  label,
+  options,
+  names,
+  onPick,
+}: {
+  label: string;
+  options: { main: RefOption[]; more: RefOption[] };
+  names: RefNames;
+  onPick: (o: RefOption) => void;
+}) {
+  const groups = (list: RefOption[]) => {
+    const out = new Map<string, RefOption[]>();
+    for (const o of list) out.set(o.group, [...(out.get(o.group) ?? []), o]);
+    return [...out];
+  };
+  const row = (o: RefOption, close: () => void) => (
+    <li key={o.raw}>
+      <Button
+        variant="ghost"
+        className="aed-insert__item"
+        onClick={() => {
+          onPick(o);
+          close();
+        }}
+      >
+        {names.nameOf(o.raw) ?? o.label}
+      </Button>
+    </li>
+  );
+  return (
+    <Popover
+      aria-label={`Insert into ${label}`}
+      placement="bottom-end"
+      className="aed-insert"
+      trigger={({ ref, ...props }) => (
+        <Button
+          ref={ref}
+          {...props}
+          variant="ghost"
+          size="sm"
+          leadingIcon={<Plus />}
+          aria-label={`Insert a result into ${label}`}
+        >
+          Insert
+        </Button>
+      )}
+    >
+      {({ close }) => (
+        <div className="aed-insert__body polvo-scroll">
+          <p className="aed-muted">Results of earlier steps. They fill in when it runs.</p>
+          {groups(options.main).map(([group, list]) => (
+            <section key={group} className="aed-insert__group">
+              <h4>{group}</h4>
+              <ul>{list.map((o) => row(o, close))}</ul>
+            </section>
+          ))}
+          {options.more.length > 0 ? (
+            <Disclosure summary="More results">
+              {groups(options.more).map(([group, list]) => (
+                <section key={group} className="aed-insert__group">
+                  <h4>{group}</h4>
+                  <ul>{list.map((o) => row(o, close))}</ul>
+                </section>
+              ))}
+            </Disclosure>
+          ) : null}
+        </div>
+      )}
+    </Popover>
+  );
+}
+
+// ---------- schedule ----------
+
+const MINUTES = Array.from({ length: 12 }, (_, i) => i * 5);
+
+/** "Every weekday at 8:00", built by picking; it writes the real schedule grammar. */
+export function ScheduleField({
+  value,
+  onChange,
+  error,
+}: {
+  value: string;
+  onChange: (at: string) => void;
+  error?: ReactNode;
+}) {
+  const [state, setState] = useState<ScheduleState>(() => fromGrammar(value) ?? DEFAULT_SCHEDULE);
+  const [seen, setSeen] = useState(value);
+  const id = useId();
+
+  // Follow changes from outside (undo, a draft) unless they are what we just wrote.
+  if (seen !== value) {
+    setSeen(value);
+    const parsed = fromGrammar(value);
+    if (parsed && toGrammar(state) !== value) setState(parsed);
+  }
+
+  const set = (next: ScheduleState) => {
+    setState(next);
+    onChange(toGrammar(next));
+  };
+  const toggleDay = (d: number) =>
+    set({
+      ...state,
+      days: state.days.includes(d) ? state.days.filter((x) => x !== d) : [...state.days, d],
+    });
+  const minutes = MINUTES.includes(state.minute)
+    ? MINUTES
+    : [...MINUTES, state.minute].sort((a, b) => a - b);
+  const same = (a: number[]) =>
+    a.length === state.days.length && a.every((d) => state.days.includes(d));
+
+  return (
+    <fieldset className="aed-schedule" aria-describedby={`${id}-sum`}>
+      <legend className="aed-label">When</legend>
+      <SegmentedControl
+        aria-label="How often"
+        value={state.mode}
+        onValueChange={(m) => set({ ...state, mode: m as ScheduleState["mode"] })}
+        options={[
+          { value: "days", label: "On certain days" },
+          { value: "hours", label: "Every few hours" },
+        ]}
+      />
+      {state.mode === "days" ? (
+        <>
+          <div className="aed-schedule__quick" role="group" aria-label="Quick picks">
+            <Button
+              size="sm"
+              variant={same(WEEKDAYS) ? "secondary" : "ghost"}
+              aria-pressed={same(WEEKDAYS)}
+              onClick={() => set({ ...state, days: WEEKDAYS })}
+            >
+              Weekdays
+            </Button>
+            <Button
+              size="sm"
+              variant={same(EVERY_DAY) ? "secondary" : "ghost"}
+              aria-pressed={same(EVERY_DAY)}
+              onClick={() => set({ ...state, days: EVERY_DAY })}
+            >
+              Every day
+            </Button>
+            <Button
+              size="sm"
+              variant={same([0, 6]) ? "secondary" : "ghost"}
+              aria-pressed={same([0, 6])}
+              onClick={() => set({ ...state, days: [6, 0] })}
+            >
+              Weekends
+            </Button>
+          </div>
+          <div className="aed-schedule__days" role="group" aria-label="Days">
+            {WEEK_ORDER.map((d) => (
+              <Button
+                key={d}
+                size="sm"
+                variant={state.days.includes(d) ? "primary" : "secondary"}
+                className="aed-day"
+                aria-pressed={state.days.includes(d)}
+                onClick={() => toggleDay(d)}
+              >
+                {SHORT_NAMES[d]}
+              </Button>
+            ))}
+          </div>
+          <div className="aed-schedule__time">
+            <Select
+              label="Hour"
+              value={String(state.hour)}
+              onChange={(v) => set({ ...state, hour: Number(v) })}
+              options={Array.from({ length: 24 }, (_, h) => ({
+                value: String(h),
+                label: String(h).padStart(2, "0"),
+              }))}
+            />
+            <Select
+              label="Minute"
+              value={String(state.minute)}
+              onChange={(v) => set({ ...state, minute: Number(v) })}
+              options={minutes.map((m) => ({
+                value: String(m),
+                label: String(m).padStart(2, "0"),
+              }))}
+            />
+          </div>
+        </>
+      ) : (
+        <Select
+          label="Every"
+          value={String(state.everyHours)}
+          onChange={(v) => set({ ...state, everyHours: Number(v) })}
+          options={hourChoices(state.everyHours).map((h) => ({
+            value: String(h),
+            label: h === 1 ? "hour" : `${h} hours`,
+          }))}
+          hint="Counted from midnight."
+        />
+      )}
+      <p id={`${id}-sum`} className="aed-schedule__sum" aria-live="polite">
+        <strong>{humanFromState(state)}</strong>
+        <span className="aed-muted"> · {timeZoneName()} time</span>
+      </p>
+      {state.mode === "days" && state.days.length === 0 ? (
+        <p className="aed-error" role="alert">
+          Pick at least one day.
+        </p>
+      ) : error ? (
+        <p className="aed-error" role="alert">
+          {error}
+        </p>
+      ) : null}
+    </fieldset>
+  );
+}
+
+// ---------- pickers ----------
+
+export function AgentPicker({
+  label,
+  agents,
+  value,
+  onChange,
+  error,
+  hint,
+}: {
+  label: string;
+  agents: Agent[];
+  value: string;
+  onChange: (id: string) => void;
+  error?: ReactNode;
+  hint?: ReactNode;
+}) {
+  const options: SelectOption[] = useMemo(
+    () =>
+      agents.map((a) => ({
+        value: a.id,
+        label: a.name,
+        icon: <AgentAvatar seed={agentSeed(a)} name={a.name} size="xs" />,
+      })),
+    [agents],
+  );
+  const missing = value !== "" && !agents.some((a) => a.id === value);
+  return (
+    <Select
+      label={label}
+      value={missing ? "" : value}
+      onChange={onChange}
+      options={options}
+      placeholder={agents.length ? "Pick an agent" : "No agents yet"}
+      error={error ?? (missing ? "That agent is gone. Pick another." : undefined)}
+      hint={hint}
+      disabled={agents.length === 0}
+    />
+  );
+}
+
+export const NONE = "__none__";
+
+/** A Select where "nothing picked" is a real choice (the agent's default workspace). */
+export function OptionalPicker({
+  label,
+  value,
+  onChange,
+  options,
+  noneLabel,
+  hint,
+  error,
+}: {
+  label: string;
+  value: string | null | undefined;
+  onChange: (v: string | null) => void;
+  options: SelectOption[];
+  noneLabel: string;
+  hint?: ReactNode;
+  error?: ReactNode;
+}) {
+  return (
+    <Select
+      label={label}
+      hint={hint}
+      error={error}
+      value={value ? value : NONE}
+      onChange={(v) => onChange(v === NONE ? null : v)}
+      options={[{ value: NONE, label: noneLabel }, ...options]}
+    />
+  );
+}

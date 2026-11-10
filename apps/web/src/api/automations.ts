@@ -1,20 +1,28 @@
 import type {
   AutomationDto,
+  AutomationGraph,
   AutomationInput,
   AutomationNodeType,
   AutomationPatch,
   AutomationRunDto,
+  AutomationUpdatePreview,
+  BundledAutomationDto,
+  EditorCatalog,
+  GraphIssue,
+  InvalidGraphDetails,
 } from "@polvo/shared";
 import { useMutation } from "@tanstack/react-query";
 
-import { request } from "./client";
+import { ApiError, request } from "./client";
 import { useInvalidateSpace, useSpaceQuery } from "./hooks";
 
 export type Automation = AutomationDto;
 export type AutomationRun = AutomationRunDto;
-export type { AutomationNodeType };
+export type BundledAutomation = BundledAutomationDto;
+export type { AutomationNodeType, EditorCatalog, GraphIssue };
 
 const path = (id: string) => `/automations/${encodeURIComponent(id)}`;
+const runPath = (runId: string) => `/automation-runs/${encodeURIComponent(runId)}`;
 
 export const listAutomations = async () =>
   (await request<{ items: Automation[] }>("/automations")).items;
@@ -26,12 +34,51 @@ export const createAutomation = (body: AutomationInput) =>
 export const updateAutomation = (id: string, body: AutomationPatch) =>
   request<Automation>(path(id), { method: "PATCH", body });
 export const deleteAutomation = (id: string) => request<void>(path(id), { method: "DELETE" });
-export const runAutomation = (id: string) =>
-  request<AutomationRun>(`${path(id)}/run`, { method: "POST" });
+/** Run now ("Run it now"), whatever the trigger, on or off. Refused while it has errors. */
+export const runAutomation = (id: string, note?: string) =>
+  request<AutomationRun>(`${path(id)}/run`, {
+    method: "POST",
+    body: note ? { note } : {},
+  });
 export const listAutomationRuns = async (id: string) =>
   (await request<{ items: AutomationRun[] }>(`${path(id)}/runs`)).items;
-export const getAutomationRun = (runId: string) =>
-  request<AutomationRun>(`/automation-runs/${encodeURIComponent(runId)}`);
+export const getAutomationRun = (runId: string) => request<AutomationRun>(runPath(runId));
+
+/** What the editor draws steps, forms and the "insert" list from (`EditorCatalog`). */
+export const getEditorCatalog = () => request<EditorCatalog>("/automations/catalog");
+/** Checks a graph without saving it. */
+export const validateAutomationGraph = async (graph: AutomationGraph, signal?: AbortSignal) =>
+  (
+    await request<{ issues: GraphIssue[] }>("/automations/validate", {
+      method: "POST",
+      body: graph,
+      ...(signal ? { signal } : {}),
+    })
+  ).issues;
+/** Ready-made automations the plugins in this space offer. */
+export const listBundledAutomations = async () =>
+  (await request<{ items: BundledAutomation[] }>("/automations/bundled")).items;
+/** Adds a copy of a ready-made automation, switched off. */
+export const installBundledAutomation = (key: string) =>
+  request<Automation>("/automations/bundled/install", { method: "POST", body: { key } });
+/** What changed since the ready-made original. */
+export const getAutomationUpdatePreview = (id: string) =>
+  request<AutomationUpdatePreview>(`${path(id)}/update-preview`);
+/** Yes or no to a step of a run that waits for the owner. */
+export const decideAutomationStep = (runId: string, nodeId: string, decision: "approve" | "deny") =>
+  request<AutomationRun>(`${runPath(runId)}/steps/${encodeURIComponent(nodeId)}/decision`, {
+    method: "POST",
+    body: { decision },
+  });
+export const cancelAutomationRun = (runId: string) =>
+  request<AutomationRun>(`${runPath(runId)}/cancel`, { method: "POST" });
+
+/** The issues a save or run was refused for, when that is why it was refused. */
+export function refusedIssues(err: unknown): GraphIssue[] | null {
+  if (!(err instanceof ApiError)) return null;
+  const d = err.details as Partial<InvalidGraphDetails> | undefined;
+  return d && d.code === "invalid_graph" && Array.isArray(d.issues) ? d.issues : null;
+}
 
 export const useAutomations = () => useSpaceQuery(["automations"], listAutomations);
 export const useNodeTypes = () => useSpaceQuery(["automations", "node-types"], listNodeTypes);
@@ -39,6 +86,23 @@ export const useAutomation = (id: string) =>
   useSpaceQuery(["automations", id], () => getAutomation(id), id !== "");
 export const useAutomationRuns = (id: string) =>
   useSpaceQuery(["automations", id, "runs"], () => listAutomationRuns(id), id !== "");
+export const useEditorCatalog = () => useSpaceQuery(["automations", "catalog"], getEditorCatalog);
+export const useBundledAutomations = () =>
+  useSpaceQuery(["automations", "bundled"], listBundledAutomations);
+export const useAutomationUpdatePreview = (id: string, enabled = true) =>
+  useSpaceQuery(
+    ["automations", id, "update-preview"],
+    () => getAutomationUpdatePreview(id),
+    id !== "" && enabled,
+  );
+/** One run (null: none yet). The editor refreshes it while it is going. */
+export function useAutomationRun(runId: string | null) {
+  return useSpaceQuery(
+    ["automation-runs", runId ?? ""],
+    () => getAutomationRun(runId ?? ""),
+    runId !== null,
+  );
+}
 
 export function useCreateAutomation() {
   const invalidate = useInvalidateSpace();
@@ -61,5 +125,19 @@ export function useDeleteAutomation() {
 
 export function useRunAutomation() {
   const invalidate = useInvalidateSpace();
-  return useMutation({ mutationFn: runAutomation, onSuccess: () => invalidate("automations") });
+  return useMutation({
+    mutationFn: (id: string) => runAutomation(id),
+    onSuccess: () => invalidate("automations"),
+  });
+}
+
+export function useInstallBundledAutomation() {
+  const invalidate = useInvalidateSpace();
+  return useMutation({
+    mutationFn: installBundledAutomation,
+    onSuccess: async () => {
+      await invalidate("automations");
+      await invalidate("agents");
+    },
+  });
 }
