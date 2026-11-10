@@ -39,6 +39,12 @@ export const DEFAULT_SHELL_ALLOW = [
   "git:log*",
 ];
 
+/**
+ * Dropped from the defaults in development (`POLVO_ISOLATION=none`): Cursor has no shell sandbox,
+ * so these would run any code as the owner. Extra commands the owner adds in settings still apply.
+ */
+export const DEV_SHELL_DROPPED = ["node", "npm", "npx", "pnpm"];
+
 /** Home paths no run may read, whatever the mode. Cursor's own sign-in lives in the first two. */
 export const SENSITIVE_HOME = [
   ".cursor",
@@ -123,6 +129,8 @@ export interface CursorConfigInput {
   home: string | null;
   /** Extra Shell(...) bodies from the plugin settings, e.g. `make`. */
   extraShellAllow?: string[];
+  /** Development (`POLVO_ISOLATION=none`): no OS boundary, so no `DEV_SHELL_DROPPED` by default. */
+  development?: boolean;
 }
 
 const unique = <T>(list: T[]): T[] => [...new Set(list)];
@@ -133,8 +141,11 @@ export function cursorPermissions(o: CursorConfigInput): { allow: string[]; deny
   const summary = req.purpose === "summary";
   const edit = req.permission === "edit" && !summary;
   const homes = unique([req.home, req.env.HOME, o.home].filter((h): h is string => Boolean(h)));
+  const defaults = o.development
+    ? DEFAULT_SHELL_ALLOW.filter((c) => !DEV_SHELL_DROPPED.includes(c))
+    : DEFAULT_SHELL_ALLOW;
   const allow = edit
-    ? unique([...DEFAULT_SHELL_ALLOW, ...(o.extraShellAllow ?? [])].map((c) => `Shell(${c})`))
+    ? unique([...defaults, ...(o.extraShellAllow ?? [])].map((c) => `Shell(${c})`))
     : [];
   const deny = unique([
     ...DENIED_SHELL.map((c) => `Shell(${c})`),

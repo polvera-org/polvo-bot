@@ -75,6 +75,13 @@ export function cursorCapabilities(f: CursorFeatures): HarnessCapabilities {
 export const CURSOR_LIMITS =
   "Cursor can't ask before it acts: it edits files only inside the conversation's folder, runs only a short list of build commands, can't use polvo's tools, and starts each message as a fresh chat.";
 
+/** The same in development (`POLVO_ISOLATION=none`), where Cursor has no shell sandbox. */
+export const CURSOR_DEV_LIMITS =
+  "On this computer Cursor runs as you with no sandbox around its commands: polvo can't stop an allowed command from reading or changing anything your account can, and Cursor can read files anywhere except a few credential folders. So it may not run node, npm, npx or pnpm here; polvo-site still runs and builds the page's own code. It can't ask before it acts, can't use polvo's tools, and starts each message as a fresh chat.";
+
+export const cursorLimits = (development: boolean): string =>
+  development ? CURSOR_DEV_LIMITS : CURSOR_LIMITS;
+
 /**
  * Hosts the CLI talks to, from the 2025.09.12 bundle: the agent backend and the repository
  * indexing backend. Not yet observed through a logging proxy.
@@ -89,6 +96,8 @@ export interface CursorHarnessOptions {
   auth?: () => Promise<CursorAuth>;
   /** Extra commands edit runs may use, as Shell(...) bodies such as `make` or `cargo:build*`. */
   extraShellAllow?: string[];
+  /** Development (`POLVO_ISOLATION=none`): no shell sandbox, so a shorter command list. */
+  development?: boolean;
   /** Directories of node, npm/pnpm and git, from the host: put first on the run's PATH. */
   buildPath?: string[];
   /** The plugin's "Default model" setting; without it the CLI uses the account's own pick. */
@@ -174,6 +183,7 @@ export function createCursorHarness(o: CursorHarnessOptions = {}): Harness {
           skillsDir,
           home: childEnv.HOME ?? null,
           extraShellAllow: o.extraShellAllow ?? [],
+          development: o.development ?? false,
         }),
     });
     return {
