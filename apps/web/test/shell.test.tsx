@@ -156,12 +156,23 @@ describe("shell: the chat list", () => {
     const asking = within(agents).getByRole("link", {
       name: "Lesson Writer, needs your OK",
     }).parentElement!;
-    expect(asking.querySelector('[data-state="waiting"]')).not.toBeNull();
+    expect(asking.querySelector('[data-state="needs-you"]')).not.toBeNull();
 
     const routines = within(await roster()).getByRole("region", { name: "Routines" });
     expect(
       within(routines).getByRole("link", { name: /Morning research digest/ }),
     ).toBeInTheDocument();
+  });
+
+  it("says who needs you at the top of the list, and takes you there", async () => {
+    const user = userEvent.setup();
+    const { router } = renderApp("/", { ...polvera, resume: false });
+    const pill = await within(await roster()).findByTestId("needs-you");
+    expect(pill).toHaveTextContent("Lesson Writer needs you");
+    await user.click(pill);
+    expect(path(router)).toBe(`/chat/${threadOf(AGENT.polLesson)}`);
+    // Now that its chat is open, nothing else waits on a yes or a no: the pill goes.
+    await waitFor(() => expect(screen.queryByTestId("needs-you")).toBeNull());
   });
 
   it("opens a thread and keeps its row lit, also on the agent's profile", async () => {
