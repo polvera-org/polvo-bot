@@ -416,7 +416,7 @@ steps:
     title: "Wire the automation editor, routines and run history to the real API and runner (opus)"
     depends_on: [contract-freeze]
     artifacts: [apps/web/src/routes/automations]
-    status: doing
+    status: done
 
   - id: review
     phase: verify
