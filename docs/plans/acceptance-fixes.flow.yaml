@@ -43,7 +43,7 @@ steps:
     title: "Agents can read and write their memory folder from the sandbox (Opus)"
     depends_on: [plan]
     artifacts: [packages/engine/src]
-    status: doing
+    status: done
 
   - id: lead-onboarding
     phase: implement
