@@ -1,0 +1,47 @@
+# Postgres 17 with pgvector for polvo-bot. Only the database runs in a container; the app is a
+# host service (systemd/polvo-api.service) because it spawns harness processes as other OS users.
+#
+# Installed by `deploy.sh install` as /opt/polvo/stack/compose.yaml and started by
+# polvo-db.service (`docker compose up -d --wait db`). README.md section "Postgres" explains it.
+#
+# - Listens on 127.0.0.1:5432 only. Nothing on the LAN or the tailnet can reach it, and the
+#   nftables table in polvo.nft stops the harness users from reaching it over loopback.
+# - The password comes from /etc/polvo/postgres.env (root-only, never committed; see
+#   postgres.env.example). POSTGRES_USER and POSTGRES_DB are not secret.
+# - The data lives in the Docker volume `polvo_pgdata`, declared `external` so that no compose
+#   command (not even `docker compose down -v`) can delete it. `deploy.sh install` creates it once.
+# - Logs go to journald: `journalctl CONTAINER_NAME=polvo-db -f`.
+name: polvo
+
+services:
+  db:
+    # Pulled, never built. Pin a digest here if you want upgrades to be a deliberate edit.
+    image: pgvector/pgvector:0.8.0-pg17
+    container_name: polvo-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: polvo
+      POSTGRES_DB: polvo
+    env_file:
+      - /etc/polvo/postgres.env # POSTGRES_PASSWORD=<generated>; root:root 0600
+    ports:
+      - "127.0.0.1:5432:5432" # loopback only; change the host side here and in DATABASE_URL together
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    shm_size: 256mb
+    stop_grace_period: 60s
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U polvo -d polvo"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    logging:
+      driver: journald
+      options:
+        tag: polvo-db
+
+volumes:
+  pgdata:
+    external: true
+    name: polvo_pgdata
