@@ -20,6 +20,7 @@ import type {
   ToolInvoker,
   ToolOutcome,
 } from "@polvo/kernel";
+import { spentOf } from "@polvo/kernel";
 import { addRunToolCost, getSpaceSettings } from "@polvo/db";
 
 import type { EngineApprovals } from "../approvals/index.js";
@@ -180,6 +181,7 @@ export function createToolPipeline(deps: ToolPipelineDeps): EngineTools {
           `This call is estimated at ${formatMicrousd(estimate)}, more than is left of this run's budget.`,
         );
 
+      let execInput: unknown = input;
       // 5. Approval: always for an outward tool, and for any call estimated above the per-call cap.
       const overCap = estimate > 0 && (await budget.needsCallApproval(space, estimate));
       if (tool.effect === "outward" || overCap) {
@@ -247,14 +249,23 @@ export function createToolPipeline(deps: ToolPipelineDeps): EngineTools {
         });
         if (!used) return refused("denied", "That approval was already used.");
         ctx.approved = { approvalId: approval.id, binding: approval.binding };
+        // A tool without its own `confirm` was approved on its input as it was then (the
+        // binding): execute exactly that, never an input changed after the approval.
+        if (!tool.confirm) {
+          const bound = tool.input.safeParse(approval.binding);
+          if (!bound.success)
+            return refused("denied", "That approval does not match this tool's input.");
+          execInput = bound.data;
+        }
       }
 
-      // 6. Execute, with a timeout. After an approval the tool acts on `ctx.approved.binding`.
+      // 6. Execute, with a timeout. After an approval the tool acts on `ctx.approved.binding`
+      // (a tool with `confirm` reads it itself; one without gets it as its input).
       let outcome: ToolOutcome;
       let timer: NodeJS.Timeout | null = null;
       try {
         const result = await Promise.race([
-          tool.execute(input, ctx),
+          tool.execute(execInput, ctx),
           new Promise<never>((_, reject) => {
             timer = setTimeout(() => {
               abort.abort();
@@ -285,14 +296,23 @@ export function createToolPipeline(deps: ToolPipelineDeps): EngineTools {
           };
         }
       } catch (err) {
-        outcome = { status: "error", message: redactor.redactError(err) };
+        // Paid calls made before the failure still cost money: the tool marks them (`withSpend`).
+        const spent = spentOf(err);
+        outcome = {
+          status: "error",
+          message: redactor.redactError(err),
+          ...(spent > 0 ? { costMicrousd: spent } : {}),
+        };
       } finally {
         if (timer) clearTimeout(timer);
       }
 
-      // 8. Record: the cost against the run, and an audit row for an outward tool (SAFE-11).
-      if (outcome.status === "ok" && outcome.costMicrousd > 0 && scope) {
-        const cost = outcome.costMicrousd;
+      // 8. Record: the cost against the run (also of a call that failed after spending, once),
+      // and an audit row for an outward tool (SAFE-11).
+      const spentNow =
+        outcome.status === "ok" || outcome.status === "error" ? (outcome.costMicrousd ?? 0) : 0;
+      if (spentNow > 0 && scope) {
+        const cost = spentNow;
         scope.meter.addTool(cost);
         await inSpace(space, (db) => addRunToolCost(db, scope.runId, cost)).catch((err: unknown) =>
           deps.log.error({ err: redactor.redactError(err) }, "could not record a tool's cost"),

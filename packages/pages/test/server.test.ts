@@ -97,7 +97,7 @@ describe("pages listener", () => {
 
   it("switches versions atomically: every response is one whole version", async () => {
     const prefix = await enter();
-    const bodies: string[] = [];
+    const seen: { status: number; body: string }[] = [];
     let flips = 0;
     const flipping = (async () => {
       for (let i = 0; i < 20; i++) {
@@ -107,11 +107,14 @@ describe("pages listener", () => {
     })();
     while (flips < 20) {
       const r = await get(prefix);
-      bodies.push(await r.text());
+      seen.push({ status: r.status, body: await r.text() });
     }
     await flipping;
-    expect(bodies.length).toBeGreaterThan(0);
-    for (const b of bodies) expect(b === siteFiles("v1")["index.html"] || b === siteFiles("v2")["index.html"]).toBe(true);
+    expect(seen.length).toBeGreaterThan(0);
+    const whole = [siteFiles("v1")["index.html"], siteFiles("v2")["index.html"]];
+    // On failure, say what was answered: the status and the start of the body.
+    const odd = seen.filter((x) => x.status !== 200 || !whole.includes(x.body)).map((x) => ({ status: x.status, body: x.body.slice(0, 300) }));
+    expect(odd).toEqual([]);
   });
 
   it("refuses a forged or foreign token and sends the browser back to the entry", async () => {

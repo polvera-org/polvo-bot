@@ -574,6 +574,7 @@ function createFakeTools(deps: {
         message: `The ${budget.cap} budget is used up.`,
       };
 
+    let execInput: unknown = input;
     if (tool.effect === "outward" || estimate > self.perCallCapMicrousd) {
       if (!call.approvalId) {
         const asked = (await tool.confirm?.(input, ctx)) ?? {
@@ -614,11 +615,22 @@ function createFakeTools(deps: {
       if (!deps.approvals.consume(approval.id))
         return { status: "refused", reason: "denied", message: "That approval was already used." };
       ctx.approved = { approvalId: approval.id, binding: approval.binding };
+      // Without a confirm of its own, the tool runs on the input that was approved (the binding).
+      if (!tool.confirm) {
+        const bound = tool.input.safeParse(approval.binding);
+        if (!bound.success)
+          return {
+            status: "refused",
+            reason: "denied",
+            message: "That approval does not match this tool's input.",
+          };
+        execInput = bound.data;
+      }
     }
 
     let outcome: ToolOutcome;
     try {
-      const result = await tool.execute(input, ctx);
+      const result = await tool.execute(execInput, ctx);
       const output = tool.output.safeParse(result.output);
       if (!output.success) {
         outcome = {

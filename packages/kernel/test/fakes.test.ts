@@ -574,9 +574,17 @@ describe("fake services", () => {
     ).toMatchObject({ output: { text: "[redacted]" } });
 
     fakes.tools.perCallCapMicrousd = 50; // echo estimates 100: over the per-call cap, so it asks
-    expect(await invoke({ tool: "sample_echo", input: { text: "x" } })).toMatchObject({
-      status: "needs_approval",
-    });
+    const pricey = await invoke({ tool: "sample_echo", input: { text: "x" } });
+    if (pricey.status !== "needs_approval") throw new Error("expected needs_approval");
+    await fakes.approvals.decide(space, pricey.approvalId, "approve", by);
+    // Without a confirm of its own, the tool runs on the approved input, not on a changed one.
+    expect(
+      await invoke({
+        tool: "sample_echo",
+        input: { text: "changed" },
+        approvalId: pricey.approvalId,
+      }),
+    ).toMatchObject({ status: "ok", output: { text: "X" } });
     fakes.tools.perCallCapMicrousd = Number.POSITIVE_INFINITY;
 
     expect(
@@ -612,7 +620,7 @@ describe("fake services", () => {
       reason: "denied",
       message: "That approval was already used.",
     });
-    expect(fakes.tools.calls.length).toBe(11);
+    expect(fakes.tools.calls.length).toBe(12);
   });
 
   it("sessions, budget, audit, redaction and intake record what they were given", async () => {
@@ -703,7 +711,7 @@ describe("fake services", () => {
 });
 
 describe("tool, channel and plugin conformance", () => {
-  const { tool: postTool } = createPostTool();
+  const { tool: postTool, posted } = createPostTool();
   registerConformance(
     toolConformance(echoTool, {
       input: { text: "hi" },
@@ -717,6 +725,8 @@ describe("tool, channel and plugin conformance", () => {
       input: { place: "#a", text: "hi" },
       invalidInput: {},
       pluginId: "sample",
+      changedInput: { place: "#elsewhere", text: "changed after approval" },
+      effects: () => posted,
     }),
     it,
   );
@@ -799,6 +809,34 @@ describe("tool, channel and plugin conformance", () => {
     expect(await errors(toolConformance(echoTool, { input: { text: 1 } }))).toMatch(
       /the fixture input was rejected/,
     );
+  });
+
+  it("catches an outward tool that acts on input changed after approval", async () => {
+    const { tool, posted: sent } = createPostTool();
+    const onInput = {
+      ...tool,
+      execute: (input: { place: string; text: string }) => {
+        sent.push(input);
+        return Promise.resolve({ output: { id: "post-x" } });
+      },
+    };
+    const run = (t: typeof tool) =>
+      runConformance(
+        toolConformance(t, {
+          input: { place: "#a", text: "hi" },
+          changedInput: { place: "#a", text: "changed after approval" },
+          effects: () => sent,
+        }),
+      );
+    await expect(run(onInput as typeof tool)).rejects.toThrow(
+      /acted on input changed after approval/,
+    );
+    const unbound = {
+      ...tool,
+      confirm: () => Promise.resolve({ action: "Post", summary: "Post", binding: {} }),
+    };
+    await expect(run(unbound as typeof tool)).rejects.toThrow(/binding does not capture the input/);
+    await expect(run(tool)).resolves.toBeDefined();
   });
 
   it("catches a channel whose capabilities and methods disagree, and a plugin that under-declares", async () => {

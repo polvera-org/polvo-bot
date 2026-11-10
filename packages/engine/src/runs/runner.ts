@@ -92,6 +92,16 @@ export interface RunEnd {
 }
 
 /** Options the kernel's `StartRunInput` does not carry. For the threads service and for delegation. */
+/** The callers' agents for a run's scope: known only when the calling run's scope is at hand. */
+function callerAgentIdsOf(
+  parentRunId: string | null,
+  parent: RunScope | undefined,
+): { callerAgentIds?: string[] } {
+  if (parentRunId === null) return { callerAgentIds: [] };
+  if (!parent || parent.runId !== parentRunId || !parent.callerAgentIds) return {};
+  return { callerAgentIds: [...parent.callerAgentIds, parent.agentId] };
+}
+
 export interface InternalStart {
   /** Delegation: the calling run. The child takes its root, depth + 1 and `parent_run_id` from it. */
   parent?: RunScope;
@@ -893,6 +903,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       agentName: a.agent.name,
       rootRunId: run.rootRunId ?? run.id,
       parentRunId: run.parentRunId,
+      ...callerAgentIdsOf(run.parentRunId, a.internal.parent),
       depth: run.depth,
       origin: a.origin,
       grants: a.internal.grants ?? grants,

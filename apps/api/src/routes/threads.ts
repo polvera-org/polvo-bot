@@ -1,11 +1,12 @@
 // Threads: the chat list, the scroll, sending, attachments, `/new` and `/clear`, settings, read.
 import { randomUUID } from "node:crypto";
-import { createReadStream } from "node:fs";
-import { readdir, stat } from "node:fs/promises";
+import { readdir } from "node:fs/promises";
+import type { FileHandle } from "node:fs/promises";
 import path from "node:path";
 
 import { isEngineError } from "@polvo/engine";
 import type { CommandResult } from "@polvo/engine";
+import { openReadSafe } from "@polvo/pages";
 import { getAgent, getCurrentSegment, getMessage, getRun, getThread, listThreadSegments } from "@polvo/db";
 import type { Thread } from "@polvo/db";
 import {
@@ -87,11 +88,16 @@ function commandOutcome(r: CommandResult): void {
   });
 }
 
-/** Where an attachment uploaded to this thread lives: `.polvo/attachments/<id>/<file>` in a segment's checkout. */
+/**
+ * Where an attachment uploaded to this thread lives: `.polvo/attachments/<id>/<file>` in a
+ * segment's checkout, opened read-only. The checkout is agent-writable, so a symbolic link
+ * anywhere on the way (or the file itself) is refused, as `@polvo/pages` opens deploys. The caller
+ * closes `fh`.
+ */
 async function findAttachment(
   checkouts: (string | null)[],
   id: string,
-): Promise<{ abs: string; rel: string; mime: string; size: number } | null> {
+): Promise<{ fh: FileHandle; rel: string; mime: string; size: number } | null> {
   if (!/^[0-9a-f-]{36}$/.test(id)) return null;
   for (const root of checkouts) {
     if (!root) continue;
@@ -106,9 +112,19 @@ async function findAttachment(
     if (!file) continue;
     const mime = EXT_MIME[path.extname(file).slice(1).toLowerCase()];
     if (!mime) continue;
-    const abs = path.join(dir, file);
-    const s = await stat(abs);
-    return { abs, rel: `.polvo/attachments/${id}/${file}`, mime, size: s.size };
+    const rel = `.polvo/attachments/${id}/${file}`;
+    let fh: FileHandle;
+    try {
+      fh = await openReadSafe(root, rel);
+    } catch {
+      continue; // a link, or gone
+    }
+    const s = await fh.stat();
+    if (!s.isFile()) {
+      await fh.close();
+      continue;
+    }
+    return { fh, rel, mime, size: s.size };
   }
   return null;
 }
@@ -205,6 +221,7 @@ export function threadRoutes(app: ZApp, ctx: RouteContext): void {
         for (const id of req.body.attachmentIds) {
           const found = await findAttachment(roots, id);
           if (!found) throw invalid("A picture is gone. Attach it again.");
+          await found.fh.close();
           attachments.push({ path: found.rel, mime: found.mime });
         }
       }
@@ -283,7 +300,7 @@ export function threadRoutes(app: ZApp, ctx: RouteContext): void {
         .header("content-length", String(found.size))
         .header("cache-control", "private, max-age=86400")
         .header("x-content-type-options", "nosniff")
-        .send(createReadStream(found.abs));
+        .send(found.fh.createReadStream());
     },
   );
 

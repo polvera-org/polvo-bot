@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { Tools, defineTool } from "@polvo/kernel";
+import { Tools, defineTool, withSpend } from "@polvo/kernel";
 import type { Grants, Origin, ToolOutcome } from "@polvo/kernel";
 import { assertRunLog, createFakeHarness, fakeScripts } from "@polvo/kernel/testing";
 import type { FakeHarness } from "@polvo/kernel/testing";
@@ -82,6 +82,25 @@ const tools = [
     effect: "read",
     estimateCost: () => 600_000,
     execute: () => Promise.resolve({ output: { ok: true }, costMicrousd: 550_000 }),
+  }),
+  defineTool({
+    name: "test_pricey_echo",
+    title: "Pricey echo",
+    description: "Costs a lot, has no confirm of its own, and echoes its text.",
+    input: z.object({ text: z.string() }),
+    output: z.object({ text: z.string() }),
+    effect: "read",
+    estimateCost: () => 600_000,
+    execute: (i) => Promise.resolve({ output: { text: i.text } }),
+  }),
+  defineTool({
+    name: "test_spent_fail",
+    title: "Spends, then fails",
+    description: "Makes a paid call, then fails.",
+    input: z.object({}),
+    output: z.object({}),
+    effect: "read",
+    execute: () => Promise.reject(withSpend(new Error("the second step broke"), 700)),
   }),
   defineTool({
     name: "test_auto",
@@ -326,6 +345,22 @@ describe.skipIf(!reachable)("the tool pipeline", () => {
     });
   });
 
+  it("a tool without confirm executes the input that was approved, not one changed after", async () => {
+    const asked = await invoke("test_pricey_echo", { text: "approved" });
+    if (asked.status !== "needs_approval")
+      throw new Error("expected needs_approval, got " + JSON.stringify(asked));
+    await t.engine.approvals.decide(t.space, asked.approvalId, "approve", {
+      userId: t.ownerId,
+      via: "app",
+    });
+    const done = await invoke(
+      "test_pricey_echo",
+      { text: "changed after approval" },
+      { approvalId: asked.approvalId },
+    );
+    expect(done).toMatchObject({ status: "ok", output: { text: "approved" } });
+  });
+
   // --- through the proxy, as a harness sees it ---------------------------------------------
 
   async function begin(script: Parameters<FakeHarness["script"]>[0], allowed = ALL) {
@@ -472,6 +507,23 @@ describe.skipIf(!reachable)("the tool pipeline", () => {
     // The tool's cost went to the run.
     expect(await t.db((d) => getRun(d, sent.runId))).toMatchObject({ toolCostMicrousd: 500 });
   }
+
+  it("a tool that fails after spending: the cost still goes to the run, once", async () => {
+    const sent = await begin(fakeScripts.hang(), ["test_spent_fail"]);
+    try {
+      const req = await until(
+        () => fake.runs.find((r) => r.runId === sent.runId),
+        "the run request",
+      );
+      const { url, token } = req.mcp!;
+      const failed = await callThrough(url, token, 1, "test_spent_fail", {});
+      expect(failed.body?.result?.isError).toBe(true);
+    } finally {
+      await t.engine.runs.stop(t.space, sent.runId, { userId: t.ownerId });
+      await t.done(sent.runId);
+    }
+    expect(await t.db((d) => getRun(d, sent.runId))).toMatchObject({ toolCostMicrousd: 700 });
+  });
 
   it("holds an approval past the hold limit and completes it through wait", async () => {
     posted.length = 0;

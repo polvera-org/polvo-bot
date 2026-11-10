@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import { and, asc, eq, isNull } from "drizzle-orm";
+import { and, asc, eq, isNull, lt, sql } from "drizzle-orm";
 
 import { createSpaceSchema, dropSpaceSchema } from "../migrate.js";
 import type { TenantSeed } from "../migrate.js";
@@ -51,13 +51,70 @@ export async function getBootstrap(db: LandlordDb): Promise<Bootstrap | null> {
   return row ?? null;
 }
 
-/** Releases a claim whose sign-up failed, so setup can be retried. Only an unowned claim. */
-export async function releaseBootstrap(db: LandlordDb): Promise<void> {
-  await db.delete(bootstrap).where(and(eq(bootstrap.id, 1), isNull(bootstrap.ownerUserId)));
+/**
+ * Takes over an unfinished claim older than `olderThanMs` (its sign-up crashed), in one statement,
+ * so two callers can never both take it over. True for the one caller that did.
+ */
+export async function takeOverStaleBootstrap(
+  db: LandlordDb,
+  userEmail: string,
+  olderThanMs: number,
+): Promise<boolean> {
+  const cutoff = new Date(Date.now() - olderThanMs);
+  const rows = await db
+    .update(bootstrap)
+    .set({ userEmail, claimedAt: new Date() })
+    .where(and(eq(bootstrap.id, 1), isNull(bootstrap.ownerUserId), lt(bootstrap.claimedAt, cutoff)))
+    .returning({ id: bootstrap.id });
+  return rows.length > 0;
 }
 
-export async function setBootstrapOwner(db: LandlordDb, ownerUserId: string): Promise<void> {
-  await db.update(bootstrap).set({ ownerUserId }).where(eq(bootstrap.id, 1));
+/**
+ * Releases a claim whose sign-up failed, so setup can be retried. Only an unowned claim, and
+ * with `userEmail`, only one made for that email (never a claim someone else holds now).
+ */
+export async function releaseBootstrap(db: LandlordDb, userEmail?: string): Promise<void> {
+  await db
+    .delete(bootstrap)
+    .where(
+      and(
+        eq(bootstrap.id, 1),
+        isNull(bootstrap.ownerUserId),
+        ...(userEmail ? [eq(bootstrap.userEmail, userEmail)] : []),
+      ),
+    );
+}
+
+/**
+ * Records the owner. An upsert: if the claim row is gone (released by a racing attempt), it is
+ * written again, so a missing row can never leave setup open after an owner exists.
+ */
+export async function setBootstrapOwner(
+  db: LandlordDb,
+  ownerUserId: string,
+  userEmail?: string,
+): Promise<void> {
+  const email =
+    userEmail ??
+    (await db.select({ email: user.email }).from(user).where(eq(user.id, ownerUserId)))[0]?.email;
+  if (!email) throw new Error(`setBootstrapOwner: no user ${ownerUserId}`);
+  await db
+    .insert(bootstrap)
+    .values({ id: 1, userEmail: email, ownerUserId })
+    .onConflictDoUpdate({
+      target: bootstrap.id,
+      set: { ownerUserId, userEmail: email },
+      where: isNull(bootstrap.ownerUserId),
+    });
+}
+
+/** True once any account exists. Sign-up is closed except through setup, so that is an owner. */
+export async function hasAnyUser(db: LandlordDb): Promise<boolean> {
+  const rows = await db
+    .select({ one: sql<number>`1` })
+    .from(user)
+    .limit(1);
+  return rows.length > 0;
 }
 
 // ── Spaces ─────────────────────────────────────────────────────────────────

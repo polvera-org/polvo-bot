@@ -1,6 +1,7 @@
 // The plugin as the kernel hosts it: which sign-in a run gets, from what the host passes.
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { join, sep } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -11,6 +12,7 @@ import {
 } from "@polvo/kernel/testing";
 
 import { createClaudePlugin } from "../src/plugin.js";
+import { sandboxCacheEnv, sandboxCacheRoot } from "../src/settings.js";
 import { FIXTURES } from "./support.js";
 
 async function prepared(o: {
@@ -70,6 +72,7 @@ describe("claude plugin", () => {
           "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
           "DISABLE_AUTOUPDATER",
           "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
+          ...Object.keys(sandboxCacheEnv(req, { home: "/Users/dev", buildPath: [] })),
         ]),
       ].sort(),
     );
@@ -115,6 +118,85 @@ describe("claude plugin", () => {
     ]);
     expect(new Set(path).size).toBe(path.length);
     expect(path).toEqual(expect.arrayContaining(req.env.PATH!.split(":")));
+  });
+
+  it("development: nothing under HOME is writable but the checkout and the space's own caches", async () => {
+    // The data directory lives in HOME, as `~/.polvo-dev` does on the owner's Mac.
+    const home = mkdtempSync(join(tmpdir(), "polvo-fake-home-"));
+    const data = join(home, ".polvo-dev");
+    const dirs = {
+      workdir: join(data, "scratch", "abcd", "s1"),
+      home: join(data, "agent-home", "abcd"),
+      runDir: join(data, "runs", "r1"),
+    };
+    for (const d of Object.values(dirs)) mkdirSync(d, { recursive: true });
+    try {
+      const { p, settings } = await prepared({
+        env: {
+          POLVO_ISOLATION: "none",
+          HOME: home,
+          USER: "dev",
+          POLVO_BUILD_PATH: [join(home, "Library", "pnpm"), "/usr/bin"].join(":"),
+        },
+        req: { ...dirs, network: true },
+      });
+      const fs = settings.sandbox!.filesystem;
+      const caches = sandboxCacheRoot(dirs);
+      expect(caches.startsWith(dirs.home + sep)).toBe(true);
+      expect(fs.allowWrite).toEqual([dirs.workdir, caches]);
+      const inside = (p: string, root: string) => p === root || p.startsWith(root + sep);
+      for (const w of fs.allowWrite!.filter((w) => inside(w, home)))
+        expect(inside(w, dirs.workdir) || inside(w, caches), w).toBe(true);
+      // None of the owner's own caches, readable or writable.
+      const touches = (list: string[], owner: string) =>
+        list.some((x) => inside(join(home, owner), x) || inside(x, join(home, owner)));
+      for (const owner of [".npm", ".cache", "Library/Caches/pnpm"])
+        expect(touches(fs.allowWrite!, owner), owner).toBe(false);
+      for (const owner of [".npm", "Library/Caches/pnpm"])
+        expect(touches(fs.allowRead!, owner), owner).toBe(false);
+      // Of ~/.cache (other tools keep tokens there) only corepack's folder is readable.
+      expect(fs.allowRead!.filter((x) => inside(x, join(home, ".cache")))).toEqual([
+        join(home, ".cache", "node", "corepack"),
+      ]);
+      // pnpm's own folder (it holds the `pnpm` program) is on the build path: read, never written.
+      expect(touches(fs.allowWrite!, "Library/pnpm"), "Library/pnpm").toBe(false);
+      expect(fs.allowRead).toContain(join(home, "Library", "pnpm"));
+      // corepack's own folder (it holds the pnpm node's shim runs): read, never written.
+      const corepack = join(home, ".cache", "node", "corepack");
+      expect(fs.allowRead).toContain(corepack);
+      expect(touches(fs.allowWrite!, ".cache/node/corepack")).toBe(false);
+      expect(p.env.COREPACK_HOME).toBe(corepack);
+      expect(p.env.COREPACK_DEFAULT_TO_LATEST).toBe("0");
+      // Every other cache variable points into the space's caches, and the folders exist.
+      const env = sandboxCacheEnv(dirs, { home, buildPath: [] });
+      for (const [k, v] of Object.entries(env)) {
+        expect(p.env[k], k).toBe(v);
+        if (/^(npm_config_cache|npm_config_.*_dir|XDG_)/.test(k)) {
+          expect(inside(v, caches), k).toBe(true);
+          expect(existsSync(v), k).toBe(true);
+        }
+      }
+      expect(Object.keys(env)).toEqual(
+        expect.arrayContaining([
+          "npm_config_cache",
+          "npm_config_store_dir",
+          "npm_config_cache_dir",
+          "XDG_CACHE_HOME",
+          "COREPACK_HOME",
+        ]),
+      );
+      expect(
+        sandboxCacheEnv(dirs, { home, buildPath: [], corepackHome: "/opt/corepack" }).COREPACK_HOME,
+      ).toBe("/opt/corepack");
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("homelab: the run's cache variables are left alone", async () => {
+    const { p } = await prepared({ env: { HOME: "/Users/dev" } });
+    expect(p.env.npm_config_cache).toBeUndefined();
+    expect(p.env.XDG_CACHE_HOME).toBeUndefined();
   });
 
   it("development: network off gives shell commands no hosts", async () => {

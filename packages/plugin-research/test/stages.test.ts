@@ -3,7 +3,7 @@
 import { randomUUID } from "node:crypto";
 
 import { withSpaceDb } from "@polvo/db";
-import type { SpaceRef } from "@polvo/kernel";
+import { spentOf, type SpaceRef } from "@polvo/kernel";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import {
@@ -242,6 +242,36 @@ describe.skipIf(!available)("stages against the database", () => {
     expect(r.output.costMicrousd).toBe(r.costMicrousd);
     expect(b.fakes.budget.recorded).toHaveLength(0);
     expect(b.fakes.budget.checks.every((c) => c.agentId === "agent-1")).toBe(true);
+  });
+
+  it("a stage that fails for an agent's run still reports what it spent, and only there", async () => {
+    const fx = fixture({ model: () => new Error("the provider is down") });
+    const run = {
+      run: { runId: "run-1", sessionId: "s-1", agentId: "agent-1", checkoutPath: null },
+    };
+    const b = bench(await db.space(), { fx });
+    const collected = await b.call("research_collect", {});
+    const researchRunId = collected.output.researchRunId as number;
+    const err: unknown = await b.call("research_enrich", { researchRunId }, run).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(Error);
+    // The failed calls may have been served: their estimate goes back with the error.
+    expect(spentOf(err)).toBeGreaterThan(0);
+    expect(b.fakes.budget.recorded).toHaveLength(0);
+
+    // With no run behind it, the meter records each call itself and the error carries nothing.
+    const c = bench(await db.space(), { fx });
+    const again = await c.call("research_collect", {});
+    const noRun: unknown = await c
+      .call("research_enrich", { researchRunId: again.output.researchRunId as number })
+      .then(
+        () => null,
+        (e: unknown) => e,
+      );
+    expect(spentOf(noRun)).toBe(0);
+    expect(c.fakes.budget.recorded.length).toBeGreaterThan(0);
   });
 
   it("a budget refusal mid-pipeline stops the spending, keeps the free work, and leaves the stage to finish later", async () => {

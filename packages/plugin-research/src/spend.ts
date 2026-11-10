@@ -3,7 +3,8 @@
 // adapter (`@cib/budget`), which this replaces with the kernel's `Budget` service.
 //
 // Recording. A call made for an agent's run (`ctx.run` set) is not recorded here: the tool returns
-// its total as `costMicrousd` and the engine adds it to the run's tool cost. A call with no run
+// its total as `costMicrousd` and the engine adds it to the run's tool cost; when the stage fails
+// after paid calls, the error carries the total instead (`withSpend`). A call with no run
 // behind it (an automation step) has nowhere else to land, so each call is recorded with
 // `Budget.record({ kind: "node" })` and the total is also returned for the automation run.
 import { Budget, type ToolCallContext } from "@polvo/kernel";

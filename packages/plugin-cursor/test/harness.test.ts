@@ -35,6 +35,7 @@ const harness = (
     features?: Partial<CursorFeatures>;
     extraShellAllow?: string[];
     defaultModel?: string;
+    development?: boolean;
   } = {},
 ) => createCursorHarness({ bin: FAKE_CLI_PATH, auth: () => Promise.resolve(auth), ...extra });
 
@@ -136,6 +137,27 @@ describe("what a run gets", () => {
 });
 
 describe("permissions", () => {
+  it("development: no shell sandbox, so node, npm, npx and pnpm are not allowed by default", async () => {
+    const dev = await echoRun(
+      harness(undefined, { development: true, extraShellAllow: ["make"] }),
+      req(),
+    );
+    const allow = dev.config.permissions.allow;
+    for (const c of ["node", "npm", "npx", "pnpm"]) expect(allow).not.toContain(`Shell(${c})`);
+    expect(allow).toEqual(
+      expect.arrayContaining([
+        "Shell(ls)",
+        "Shell(polvo-site)",
+        "Shell(git:status*)",
+        "Shell(make)",
+      ]),
+    );
+    const homelab = await echoRun(harness(), req());
+    expect(homelab.config.permissions.allow).toEqual(
+      expect.arrayContaining(["Shell(node)", "Shell(npm)", "Shell(npx)", "Shell(pnpm)"]),
+    );
+  });
+
   it("edit: a short shell allowlist, no Write allow (Cursor's own default is narrower), updates off", async () => {
     const r = req();
     const { config } = await echoRun(harness(undefined, { extraShellAllow: ["make"] }), r);

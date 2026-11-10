@@ -129,14 +129,28 @@ export async function symlinkSwap(root: string, linkRel: string, target: string)
   }
 }
 
+/**
+ * On macOS (APFS), `readlink` racing a `rename()` over the link now and then answers EINVAL ("not
+ * a link") although a link is there before and after: about 1 read in 100 in a tight swap loop
+ * on this machine. A real non-link answers EINVAL every time, so a few retries tell them apart.
+ */
+const EINVAL_RETRIES = 5;
+
 /** Target of the link at `rel`, or null when absent or not a link. */
 export async function readLinkSafe(root: string, rel: string): Promise<string | null> {
   await assertNoSymlinks(root, rel);
-  try {
-    return await readlink(resolveUnder(root, rel));
-  } catch (err) {
-    if (errno(err) === "ENOENT" || errno(err) === "EINVAL") return null;
-    throw err;
+  const abs = resolveUnder(root, rel);
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await readlink(abs);
+    } catch (err) {
+      if (errno(err) === "ENOENT") return null;
+      if (errno(err) === "EINVAL") {
+        if (attempt < EINVAL_RETRIES) continue;
+        return null;
+      }
+      throw err;
+    }
   }
 }
 

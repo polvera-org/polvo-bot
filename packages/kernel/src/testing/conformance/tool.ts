@@ -60,6 +60,21 @@ export interface ToolFixtures {
   execute?: boolean;
   /** Secret values that must not appear in the output, a card or a progress line. */
   secrets?: string[];
+  /**
+   * Outward tools: another valid input with at least one different text value, as if the caller
+   * changed its input after the owner approved `input`. The tool must act on what was approved.
+   */
+  changedInput?: unknown;
+  /** What the tool did in its fake outside world (the messages it posted, the files it wrote). */
+  effects?: () => unknown;
+}
+
+/** Every string anywhere in a JSON value. */
+function strings(v: unknown, out: Set<string> = new Set()): Set<string> {
+  if (typeof v === "string") out.add(v);
+  else if (Array.isArray(v)) for (const x of v) strings(x, out);
+  else if (v && typeof v === "object") for (const x of Object.values(v)) strings(x, out);
+  return out;
 }
 
 const isConfirm = (v: ConfirmRequest | { blocked: string }): v is ConfirmRequest =>
@@ -189,6 +204,58 @@ export function toolConformance(tool: ToolDef, fixtures: ToolFixtures): Conforma
             "a secret appears in the output or in an emitted event",
           );
       }),
+    );
+  }
+  if (tool.effect === "outward" && tool.confirm && fixtures.changedInput !== undefined) {
+    cases.push(
+      check(
+        `${label}: acts on what was approved, not on input changed after approval`,
+        async () => {
+          const approvedInput = parsedInput();
+          const changed = tool.input.safeParse(fixtures.changedInput);
+          assert.ok(
+            changed.success,
+            `the changed fixture input was rejected: ${changed.error?.message}`,
+          );
+          const original = strings(approvedInput);
+          const markers = [...strings(changed.data)].filter(
+            (s) => s.length >= 3 && !original.has(s),
+          );
+          assert.ok(
+            markers.length > 0,
+            "changedInput must differ from input in at least one text value of 3 characters or more",
+          );
+          const asked = await tool.confirm!(approvedInput, context().ctx);
+          if (!isConfirm(asked)) return; // blocked with this fixture: nothing is ever approved
+          const askedChanged = await tool.confirm!(changed.data, context().ctx);
+          if (isConfirm(askedChanged))
+            assert.notEqual(
+              canonicalJson(askedChanged.binding),
+              canonicalJson(asked.binding),
+              "the binding does not capture the input: a change after approval would go unnoticed",
+            );
+          const { ctx, emitted } = context();
+          ctx.approved = { approvalId: randomUUID(), binding: structuredClone(asked.binding) };
+          const snapshot = (): unknown => structuredClone(fixtures.effects?.() ?? null);
+          const before = snapshot();
+          let output: unknown = null;
+          try {
+            output = (await tool.execute(changed.data, ctx)).output;
+          } catch {
+            // Refusing the mismatch is fine too; acting on it is not.
+          }
+          const after = snapshot();
+          // A list of effects (posted messages): only what this execution added.
+          const added =
+            Array.isArray(before) && Array.isArray(after) ? after.slice(before.length) : after;
+          const seen = JSON.stringify([output, emitted, added]);
+          for (const m of markers)
+            assert.ok(
+              !seen.includes(m),
+              `the tool acted on input changed after approval ("${m}" reached its output or effects)`,
+            );
+        },
+      ),
     );
   }
   return cases;

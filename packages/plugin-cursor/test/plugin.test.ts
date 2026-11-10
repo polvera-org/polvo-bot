@@ -11,7 +11,7 @@ import {
 } from "@polvo/kernel/testing";
 
 import { NOT_SIGNED_IN } from "../src/auth.js";
-import { CURSOR_LIMITS } from "../src/harness.js";
+import { CURSOR_DEV_LIMITS, CURSOR_LIMITS, cursorLimits } from "../src/harness.js";
 import { createCursorPlugin, hostSettings, splitCommands } from "../src/plugin.js";
 
 async function hosted(o: {
@@ -153,5 +153,14 @@ describe("cursor plugin", () => {
     expect(hostSettings({}).defaultBin).toBe("cursor-agent");
     expect(splitCommands("a, b\nc")).toEqual(["a", "b", "c"]);
     expect(splitCommands(3)).toEqual([]);
+    expect(hostSettings({ POLVO_ISOLATION: "none" }).development).toBe(true);
+    expect(hostSettings({ POLVO_ISOLATION: "users" }).development).toBe(false);
+  });
+
+  it("the limits sentence says plainly what development cannot guarantee", () => {
+    expect(cursorLimits(false)).toBe(CURSOR_LIMITS);
+    expect(cursorLimits(true)).toBe(CURSOR_DEV_LIMITS);
+    expect(CURSOR_DEV_LIMITS).toMatch(/no sandbox/);
+    expect(CURSOR_DEV_LIMITS).toMatch(/node, npm, npx or pnpm/);
   });
 });

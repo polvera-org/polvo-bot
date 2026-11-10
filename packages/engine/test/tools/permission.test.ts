@@ -7,10 +7,14 @@ import type { Agent } from "@polvo/db";
 import {
   assertRulePattern,
   createMemoryRuleStore,
+  createPermissionTool,
   describePermission,
   patternMatches,
+  ruleChain,
   ruleMatches,
+  rulesAllow,
 } from "../../src/index.js";
+import type { PermissionRule } from "../../src/index.js";
 import { owner, startEngine, until } from "../support/engine.js";
 import type { TestEngine } from "../support/engine.js";
 import { SKIP_MESSAGE, openTestDb, postgresReachable } from "../support/safety-db.js";
@@ -81,6 +85,56 @@ describe("allow rules", () => {
     await expect(store.add(space, { ...forAgent, pattern: "*" })).rejects.toThrow();
     expect(await store.remove(space, forAgent.id)).toBe(true);
     expect((await store.list(space)).map((x) => x.id)).toEqual([forWs.id]);
+  });
+
+  it("a helper's own rules apply for another agent only if every agent in the chain has them", async () => {
+    const rule = (agentId: string | null, workspaceId: string | null = null): PermissionRule => ({
+      id: `${agentId ?? workspaceId}`,
+      scope: agentId ? "agent" : "workspace",
+      agentId,
+      workspaceId,
+      toolName: "Bash",
+      pattern: "npm test",
+      createdBy: "u",
+      createdAt: "",
+    });
+    const q = { workspaceId: "w1", toolName: "Bash", subject: "npm test" };
+    // A run of its own: its own rule.
+    expect(
+      rulesAllow([rule("helper")], q, ruleChain({ agentId: "helper", parentRunId: null })),
+    ).toBe(true);
+    // Delegated by "caller": the helper's rule alone is not enough.
+    const delegated = { agentId: "helper", parentRunId: "p1", callerAgentIds: ["caller"] };
+    expect(ruleChain(delegated)).toEqual(["caller", "helper"]);
+    expect(rulesAllow([rule("helper")], q, ruleChain(delegated))).toBe(false);
+    expect(rulesAllow([rule("caller")], q, ruleChain(delegated))).toBe(false);
+    expect(rulesAllow([rule("helper"), rule("caller")], q, ruleChain(delegated))).toBe(true);
+    // Two levels down: every caller must agree.
+    const deeper = { agentId: "helper", parentRunId: "p2", callerAgentIds: ["root", "caller"] };
+    expect(rulesAllow([rule("helper"), rule("caller")], q, ruleChain(deeper))).toBe(false);
+    // A workspace-wide rule holds for any agent; with the callers unknown, only those apply.
+    const unknown = { agentId: "helper", parentRunId: "p1" };
+    expect(ruleChain(unknown)).toBeNull();
+    expect(rulesAllow([rule("helper")], q, ruleChain(unknown))).toBe(false);
+    expect(rulesAllow([rule(null, "w1")], q, ruleChain(unknown))).toBe(true);
+
+    // And the permission tool itself asks rather than use the helper's own rule.
+    const store = createMemoryRuleStore();
+    const space = { id: "s", schemaName: "space_x", name: "S" } as never;
+    await store.add(space, { ...rule("helper"), createdBy: "u" });
+    const tool = createPermissionTool({ approvals: {} as never, rules: store });
+    const ended = new AbortController();
+    ended.abort();
+    const call = { tool_name: "Bash", input: { command: "npm test" }, tool_use_id: "t1" };
+    const ask = (scope: object) =>
+      tool.ask({ space, workspaceId: "w1", signal: ended.signal, ...scope } as never, call, {});
+    const own = JSON.parse((await ask({ agentId: "helper", parentRunId: null })).text) as {
+      behavior: string;
+    };
+    expect(own.behavior).toBe("allow");
+    // Not allowed by a rule: it would ask the owner (here the run is ending, so it is refused).
+    const forCaller = JSON.parse((await ask(delegated)).text) as { behavior: string };
+    expect(forCaller.behavior).toBe("deny");
   });
 
   it("the card says what and where in plain words", () => {

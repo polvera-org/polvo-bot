@@ -16,13 +16,21 @@ import { definePlugin, type Plugin, type SpaceContext } from "@polvo/kernel";
 import { buildHarnessEnv } from "@polvo/kernel/harness";
 
 import { authEnv, type CursorAuth } from "./auth.js";
-import { createCursorHarness, CURSOR_LIMITS, deepCheck, resolveBin } from "./harness.js";
+import {
+  createCursorHarness,
+  CURSOR_LIMITS,
+  cursorLimits,
+  deepCheck,
+  resolveBin,
+} from "./harness.js";
 import { CURSOR_DEFAULT_MODEL, CURSOR_MODELS } from "./models.js";
 
 export const CURSOR_PLUGIN_ID = "cursor";
 const API_KEY_SLOT = "apiKey";
 
 interface HostSettings {
+  /** POLVO_ISOLATION=none: no OS boundary around runs. */
+  development: boolean;
   devLogin: { home: string; user: string } | null;
   buildPath: string[];
   searchPath: string | undefined;
@@ -38,6 +46,7 @@ const splitList = (v: string | undefined, sep: string | RegExp): string[] =>
 export function hostSettings(env: Readonly<Record<string, string | undefined>>): HostSettings {
   const dev = env.POLVO_ISOLATION === "none";
   return {
+    development: dev,
     devLogin: dev && env.HOME && env.USER ? { home: env.HOME, user: env.USER } : null,
     buildPath: [...new Set(splitList(env.POLVO_BUILD_PATH, delimiter))],
     searchPath: env.PATH,
@@ -83,6 +92,7 @@ export function createCursorPlugin(): Plugin {
       searchPath: host.searchPath,
       auth: authResolver(ctx, host),
       extraShellAllow: splitCommands(ctx.config.extraAllowedCommands),
+      development: host.development,
       defaultModel:
         typeof ctx.config.defaultModel === "string" && ctx.config.defaultModel
           ? ctx.config.defaultModel
@@ -106,7 +116,7 @@ export function createCursorPlugin(): Plugin {
       name: "Cursor",
       version: "1.0.0",
       summary: "Runs agents on Cursor's agent CLI.",
-      description: `Agents chat, edit files and run commands through the \`cursor-agent\` CLI on this machine. polvo hands each run its instructions and skills and reads back its text and tool calls. Runs never use \`--force\`: file edits inside the agent's folder are allowed, a short list of build commands is allowed, and anything else is refused. ${CURSOR_LIMITS} Cursor reports no cost, so polvo estimates it at API list prices; that is not what a Cursor subscription bills.`,
+      description: `Agents chat, edit files and run commands through the \`cursor-agent\` CLI on this machine. polvo hands each run its instructions and skills and reads back its text and tool calls. Runs never use \`--force\`: file edits inside the agent's folder are allowed, a short list of build commands is allowed, and anything else is refused. ${CURSOR_LIMITS} In development (no isolation) Cursor has no shell sandbox, so node, npm, npx and pnpm are not allowed there. Cursor reports no cost, so polvo estimates it at API list prices; that is not what a Cursor subscription bills.`,
       provides: ["harness", "ui"],
       // Off until the owner switches it on: the CLI is unverified against a signed-in run, and in
       // development it has no shell sandbox (see README, "Limits").
@@ -163,7 +173,10 @@ export function createCursorPlugin(): Plugin {
       return {
         status: health.status,
         message: health.message,
-        detail: { ...(health.version ? { version: health.version } : {}), limits: CURSOR_LIMITS },
+        detail: {
+          ...(health.version ? { version: health.version } : {}),
+          limits: cursorLimits(host.development),
+        },
       };
     },
     async action(ctx, id) {

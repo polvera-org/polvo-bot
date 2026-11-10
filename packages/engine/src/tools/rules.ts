@@ -90,6 +90,26 @@ export function ruleMatches(rule: PermissionRule, q: PermissionQuery): boolean {
   return patternMatches(rule.pattern, q.subject);
 }
 
+/**
+ * Whether the known rules allow a call. `chain` is every agent the run works for: its own alone
+ * for a run of its own; for a delegated run, the callers from the root down and then the helper
+ * (DEL-4: a helper may do what its own agent and its callers may do, nothing more). An agent's
+ * rule applies only if every agent in the chain has a matching one; a workspace rule applies to
+ * any agent. `null`: the chain is unknown, so only workspace rules apply.
+ */
+export function rulesAllow(
+  rules: PermissionRule[],
+  q: Omit<PermissionQuery, "agentId">,
+  chain: string[] | null,
+): boolean {
+  if (rules.some((r) => r.scope === "workspace" && ruleMatches(r, { ...q, agentId: "" })))
+    return true;
+  if (!chain || chain.length === 0) return false;
+  return chain.every((agentId) =>
+    rules.some((r) => r.scope === "agent" && ruleMatches(r, { ...q, agentId })),
+  );
+}
+
 function parseRules(text: string): PermissionRule[] {
   let raw: unknown;
   try {

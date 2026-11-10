@@ -16,6 +16,8 @@ export {
   runPath,
   CURSOR_HARNESS_ID,
   CURSOR_LIMITS,
+  CURSOR_DEV_LIMITS,
+  cursorLimits,
   CURSOR_MODEL_HOSTS,
   CURSOR_TOOL_CALL_HOLD_MS,
   CURSOR_VERIFIED_FEATURES,
@@ -29,6 +31,7 @@ export {
   cursorPermissions,
   outsideDenies,
   DEFAULT_SHELL_ALLOW,
+  DEV_SHELL_DROPPED,
   SENSITIVE_HOME,
   type CursorConfigInput,
 } from "./permissions.js";
