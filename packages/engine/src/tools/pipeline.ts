@@ -144,6 +144,7 @@ export function createToolPipeline(deps: ToolPipelineDeps): EngineTools {
               sessionId: scope.sessionId,
               agentId: scope.agentId,
               checkoutPath: scope.checkoutPath,
+              workdir: scope.workdir,
             },
           }
         : {}),
