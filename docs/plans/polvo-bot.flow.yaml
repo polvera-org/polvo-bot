@@ -438,7 +438,7 @@ steps:
     agent: nicolas
     title: "Local live testing in the browser, starting from the landing page"
     depends_on: [review, live-check]
-    status: doing
+    status: done
 
   - id: docs
     phase: document
