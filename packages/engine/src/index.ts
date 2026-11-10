@@ -5,6 +5,7 @@
 // Add a line for a new folder; do not export from inside another area's folder.
 
 // Safety (step engine-safety): secrets, redaction, budget, egress.
+export * from "./secrets/index.js";
 export * from "./redact/index.js";
 
 // Core (step engine-core) and delegation: add `export * from "./<area>/index.js";` below.
