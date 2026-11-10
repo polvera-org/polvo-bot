@@ -28,7 +28,7 @@ steps:
     title: "Kit foundation: direction A tokens, Phosphor, engine-backed avatars, app icon (Fable)"
     depends_on: [plan]
     artifacts: [packages/ui/src, apps/web/public, apps/web/index.html]
-    status: doing
+    status: done
 
   - id: rename
     phase: implement
