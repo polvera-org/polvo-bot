@@ -227,6 +227,15 @@ describe("starter picks", () => {
     }
     expect(catalog.starters[0]!.agent).toBe("core/pixel");
   });
+
+  it("have a first message that can be sent as it is: no blank left to fill in", () => {
+    for (const s of catalog.starters) {
+      expect(s.firstMessage).not.toMatch(/\.\.\.|…|\[[^\]]*\]|<[^>]*>/);
+      // It opens the conversation: what the agent can do, then questions back to the owner.
+      expect(s.firstMessage).toMatch(/what you can/);
+      expect(s.firstMessage).toMatch(/ask me/i);
+    }
+  });
 });
 
 describe("listings", () => {

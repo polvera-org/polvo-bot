@@ -87,7 +87,7 @@ describe("first run", () => {
     expect(screen.getByRole("button", { name: /You.*Ana Souza/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /First space.*Padaria Souza/ })).toBeInTheDocument();
     const box = screen.getByLabelText("Your first message to Pixel");
-    expect((box as HTMLTextAreaElement).value).toMatch(/one-page site/);
+    expect((box as HTMLTextAreaElement).value).toMatch(/what you can build for me/);
     await user.clear(box);
     await user.type(box, "Hi. What should we look into first?");
     await user.click(screen.getByRole("button", { name: "Say hi to Pixel" }));

@@ -189,7 +189,7 @@ describe("a listing", () => {
     expect(
       screen.getByText(/Suggested limits: .*2[.,]50.* for one task and .*15[.,]00.* a week/),
     ).toBeInTheDocument();
-    expect(screen.getByText(/Hi Pixel\. I need a one-page site/)).toBeInTheDocument();
+    expect(screen.getByText(/Hi Pixel\. Tell me in a few lines what you can build/)).toBeInTheDocument();
     expect(screen.queryByText(/You are Pixel, the page maker/)).toBeNull();
     await user.click(screen.getByRole("button", { name: "Read Pixel's instructions" }));
     expect(await screen.findByText(/You are Pixel, the page maker/)).toBeInTheDocument();
