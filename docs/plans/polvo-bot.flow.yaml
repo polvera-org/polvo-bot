@@ -178,7 +178,7 @@ steps:
     title: "Marketplace: catalog, entry detail, install and update (sonnet)"
     depends_on: [ux-nav, theme-fix]
     artifacts: [apps/web/src/routes/market]
-    status: todo
+    status: doing
     notes: "One designer per screen, as Nicolas asked."
 
   - id: ui-team
@@ -212,7 +212,7 @@ steps:
     title: "Pages: list, page detail with preview, deploys, publish and rollback (sonnet)"
     depends_on: [ux-nav, theme-fix]
     artifacts: [apps/web/src/routes/pages]
-    status: todo
+    status: doing
     notes: "One designer per screen, as Nicolas asked."
 
   - id: ui-settings
