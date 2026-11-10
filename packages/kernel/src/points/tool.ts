@@ -1,0 +1,94 @@
+// Tool provider contract (architecture 3.2). A plugin defines tools with `defineTool` and
+// registers them in `enable`. Tools reach every harness through the MCP proxy and every
+// automation through `Tools.invoke`; nothing else runs a tool.
+import type { z } from "zod";
+
+import type { Services, SpaceRef } from "../kernel.js";
+import type { Origin } from "../services.js";
+import type { Logger } from "../types.js";
+import type { Card } from "./run-events.js";
+import type { PluginSecrets } from "./secrets.js";
+
+/** Underscores only: the name surfaces to a harness as `mcp__polvo__<name>`. */
+export const TOOL_NAME_RE = /^[a-z][a-z0-9_]{1,47}$/;
+export const MCP_SERVER_NAME = "polvo";
+/** The name a harness sees for an app tool. */
+export const mcpToolName = (tool: string): string => `mcp__${MCP_SERVER_NAME}__${tool}`;
+
+export const TOOL_EFFECTS = ["read", "write", "outward"] as const;
+/**
+ * `read`: no change anywhere. `write`: changes the space's own data. `outward`: something leaves
+ * the app (a post, a publish, a push). Outward always needs approval (G-3).
+ */
+export type ToolEffect = (typeof TOOL_EFFECTS)[number];
+
+export interface ToolDef<I extends z.ZodType = z.ZodType, O extends z.ZodType = z.ZodType> {
+  /** `<plugin>_<verb>`: `research_web`, `slack_post`, `page_publish`. */
+  name: string;
+  title: string;
+  /** Shown to the model. */
+  description: string;
+  input: I;
+  output: O;
+  effect: ToolEffect;
+  /** Where it is offered. Default: both. */
+  surface?: ("agent" | "automation")[];
+  /** Plugin secret fields it reads; checked against the caller's grants. */
+  credentialSlots?: string[];
+  /** The output is wrapped as untrusted content before a model sees it (SAFE-12). */
+  untrusted?: boolean;
+  /** Integer micro-USD, for the per-call cap and the budget check. */
+  estimateCost?(input: z.output<I>, ctx: ToolCallContext): number;
+  /**
+   * Describes the approval card, or says why the action is blocked, before anything runs.
+   * Required when `effect` is `outward`.
+   */
+  confirm?(input: z.output<I>, ctx: ToolCallContext): Promise<ConfirmRequest | { blocked: string }>;
+  /**
+   * Does the work. After an approval, `ctx.approved.binding` is the thing that was approved:
+   * act on it and on nothing else, not on `input`.
+   */
+  execute(
+    input: z.output<I>,
+    ctx: ToolCallContext,
+  ): Promise<{ output: z.input<O>; costMicrousd?: number }>;
+}
+
+/** Identity helper that infers the schema types. Validates the name and the outward rule eagerly. */
+export function defineTool<I extends z.ZodType, O extends z.ZodType>(
+  t: ToolDef<I, O>,
+): ToolDef<I, O> {
+  if (!TOOL_NAME_RE.test(t.name)) throw new Error(`invalid tool name: ${JSON.stringify(t.name)}`);
+  if (t.effect === "outward" && !t.confirm)
+    throw new Error(`tool ${t.name}: an outward tool must define confirm()`);
+  return t;
+}
+
+export interface ConfirmRequest {
+  /** "Publish page", "Post to #launch". */
+  action: string;
+  summary: string;
+  details?: { label: string; value: string }[];
+  /** The exact thing approved, JSON-serialisable. `execute` acts on this and nothing else. */
+  binding: unknown;
+}
+
+export type ToolEmit = { type: "card"; card: Card } | { type: "progress"; message: string };
+
+export interface ToolCallContext {
+  callId: string;
+  space: SpaceRef;
+  origin: Origin;
+  /** Set when an agent called the tool. */
+  run?: { runId: string; sessionId: string; agentId: string; checkoutPath: string | null };
+  signal: AbortSignal;
+  idempotencyKey: string;
+  /** Set only after the owner approved this call. */
+  approved?: { approvalId: string; binding: unknown };
+  /** Scoped to the tool's own plugin. */
+  secrets: PluginSecrets;
+  services: Services;
+  /** Cards and progress lines for the transcript. Never carries secrets. */
+  emit(e: ToolEmit): void;
+  log: Logger;
+}

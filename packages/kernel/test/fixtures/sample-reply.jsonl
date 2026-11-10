@@ -1,0 +1,6 @@
+{"t":"init","conversation":"FIXTURE-CONVERSATION"}
+{"t":"delta","id":"m1","text":"Hel"}
+{"t":"delta","id":"m1","text":"lo."}
+{"t":"message","id":"m1","text":"Hello."}
+{"t":"turn","tokens":{"in":1200,"out":40},"context":{"used":1240,"limit":200000}}
+{"t":"result","ok":true,"text":"Hello.","usd":0.0125,"stop":"end_turn"}

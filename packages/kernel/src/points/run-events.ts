@@ -1,0 +1,262 @@
+// The run-event vocabulary (architecture 5.2) with zod schemas, plus the thread dividers from the
+// direction file. A run's transcript is an append-only log keyed (runId, seq); the same events are
+// stored, streamed over SSE and replayed.
+//
+// Types are inferred from the schemas, so the two cannot drift.
+import { z } from "zod";
+
+import { END_REASONS, RUN_STATES } from "./harness.js";
+
+export const runStateSchema = z.enum(RUN_STATES);
+export const endReasonSchema = z.enum(END_REASONS);
+
+const count = z.number().int().nonnegative();
+const detailSchema = z.strictObject({ label: z.string(), value: z.string() });
+
+// --- cards -----------------------------------------------------------------------------------
+
+/** The closed card set (architecture 2.4). Adding a kind is a change to `shared` and `apps/web`. */
+export const cardSchema = z.discriminatedUnion("kind", [
+  /** The general-purpose card: title, markdown body, labelled fields, links. */
+  z.strictObject({
+    kind: z.literal("document"),
+    title: z.string(),
+    body: z.string(),
+    fields: z.array(detailSchema).optional(),
+    links: z.array(z.strictObject({ label: z.string(), url: z.string() })).optional(),
+  }),
+  z.strictObject({ kind: z.literal("link"), title: z.string(), url: z.string() }),
+  z.strictObject({
+    kind: z.literal("page"),
+    pageName: z.string(),
+    version: z.number().int().positive(),
+    previewUrl: z.string(),
+    liveUrl: z.string().optional(),
+  }),
+  /** For approvals with no run (routine threads). */
+  z.strictObject({ kind: z.literal("approval"), approvalId: z.string() }),
+  z.strictObject({
+    kind: z.literal("automation_run"),
+    automationId: z.string(),
+    automationRunId: z.string(),
+  }),
+]);
+export type Card = z.infer<typeof cardSchema>;
+export const CARD_KINDS = ["document", "link", "page", "approval", "automation_run"] as const;
+export type CardKind = Card["kind"];
+
+// --- final report ----------------------------------------------------------------------------
+
+/** CHAT-15. */
+export const finalReportSchema = z.strictObject({
+  state: runStateSchema,
+  endReason: endReasonSchema.nullable(),
+  summary: z.string(),
+  files: z.array(
+    z.strictObject({
+      path: z.string(),
+      status: z.enum(["added", "modified", "deleted", "renamed"]),
+      additions: count,
+      deletions: count,
+      /** A sensitive file: counted, never shown (SAFE-5). */
+      hidden: z.boolean(),
+    }),
+  ),
+  additions: count,
+  deletions: count,
+  costMicrousd: count,
+  estimated: z.boolean(),
+  turns: count,
+  durationMs: z.number().nonnegative(),
+});
+export type FinalReport = z.infer<typeof finalReportSchema>;
+
+// --- threads ---------------------------------------------------------------------------------
+
+/**
+ * Why a thread segment began. `new`: `/new` (earlier messages stay above the divider). `clear`:
+ * `/clear` (earlier messages are hidden). `compact`: the engine summarised a full segment and
+ * carried the summary over. `workspace-changed`: the owner picked another workspace.
+ */
+export const SEGMENT_REASONS = ["new", "clear", "compact", "workspace-changed"] as const;
+export const segmentReasonSchema = z.enum(SEGMENT_REASONS);
+export type SegmentReason = (typeof SEGMENT_REASONS)[number];
+
+// --- notices ---------------------------------------------------------------------------------
+
+export const NOTICE_CODES = [
+  "workspace",
+  "router_skipped",
+  "commits_folded",
+  "restart",
+  "budget_warning",
+  "harness_note",
+] as const;
+export const noticeCodeSchema = z.enum(NOTICE_CODES);
+export type NoticeCode = (typeof NOTICE_CODES)[number];
+
+// --- events ----------------------------------------------------------------------------------
+
+export const runEventBodySchema = z.discriminatedUnion("type", [
+  /** Lifecycle. The first event is `queued`; the last is a terminal status and nothing follows it. */
+  z.strictObject({
+    type: z.literal("run.status"),
+    status: runStateSchema,
+    endReason: endReasonSchema.optional(),
+    error: z.string().optional(),
+  }),
+  /**
+   * A divider: this run is the first of a new segment of its thread. Second event of that run,
+   * right after `queued`. Not emitted for a thread's first segment (index 0).
+   */
+  z.strictObject({
+    type: z.literal("segment.started"),
+    threadId: z.string(),
+    segmentIndex: z.number().int().positive(),
+    reason: segmentReasonSchema,
+    /** The session of the segment this one follows. */
+    previousSessionId: z.string().nullable(),
+    /** `compact` only: the summary carried into this segment. */
+    summary: z.string().optional(),
+  }),
+  /** The pick for a segment, in its first run (CHAT-3, CHAT-4). A quiet line in the thread. */
+  z.strictObject({
+    type: z.literal("router.picked"),
+    harness: z.string(),
+    model: z.string(),
+    source: z.enum(["owner", "router", "fallback", "agent_default"]),
+    reason: z.string(),
+  }),
+  /** Streamed assistant text; `messageId` groups the deltas of one message. */
+  z.strictObject({ type: z.literal("text.delta"), messageId: z.string(), text: z.string() }),
+  z.strictObject({ type: z.literal("text.done"), messageId: z.string() }),
+  z.strictObject({
+    type: z.literal("tool.started"),
+    toolCallId: z.string(),
+    name: z.string(),
+    origin: z.enum(["harness", "app"]),
+    summary: z.string(),
+    input: z.unknown().optional(),
+  }),
+  z.strictObject({
+    type: z.literal("tool.progress"),
+    toolCallId: z.string(),
+    message: z.string(),
+  }),
+  z.strictObject({
+    type: z.literal("tool.finished"),
+    toolCallId: z.string(),
+    name: z.string(),
+    ok: z.boolean(),
+    summary: z.string().optional(),
+    error: z.string().optional(),
+    durationMs: z.number().nonnegative().optional(),
+  }),
+  z.strictObject({
+    type: z.literal("approval.requested"),
+    approvalId: z.string(),
+    toolCallId: z.string().optional(),
+    action: z.string(),
+    summary: z.string(),
+    details: z.array(detailSchema).optional(),
+    expiresAt: z.string(),
+  }),
+  z.strictObject({
+    type: z.literal("approval.resolved"),
+    approvalId: z.string(),
+    status: z.enum(["approved", "denied", "expired", "cancelled"]),
+    via: z.enum(["app", "channel"]).optional(),
+  }),
+  /** In the parent's log. The child is its own session and run with its own log. */
+  z.strictObject({
+    type: z.literal("delegation.started"),
+    delegationId: z.string(),
+    toAgentId: z.string(),
+    childSessionId: z.string(),
+    childRunId: z.string(),
+    task: z.string(),
+  }),
+  z.strictObject({
+    type: z.literal("delegation.finished"),
+    delegationId: z.string(),
+    state: runStateSchema,
+    summary: z.string(),
+    costMicrousd: count,
+  }),
+  z.strictObject({
+    type: z.literal("card"),
+    toolCallId: z.string().optional(),
+    card: cardSchema,
+  }),
+  /** Cumulative for the run. At most once a second and once at the end. */
+  z.strictObject({
+    type: z.literal("usage"),
+    turns: count,
+    costMicrousd: count,
+    estimated: z.boolean(),
+    inputTokens: count.optional(),
+    outputTokens: count.optional(),
+    /** Tokens the conversation holds now, when the harness reports context usage. */
+    contextTokens: count.optional(),
+    contextLimitTokens: z.number().int().positive().optional(),
+  }),
+  /** A divider: the harness compacted its own context and the segment continues. */
+  z.strictObject({
+    type: z.literal("context.compacted"),
+    trigger: z.enum(["auto", "manual"]),
+    preTokens: count.optional(),
+  }),
+  z.strictObject({ type: z.literal("notice"), code: noticeCodeSchema, message: z.string() }),
+  /** Immediately before the terminal `run.status`. */
+  z.strictObject({ type: z.literal("report"), report: finalReportSchema }),
+  z.strictObject({ type: z.literal("error"), message: z.string() }),
+]);
+export type RunEventBody = z.infer<typeof runEventBodySchema>;
+
+const envelopeShape = {
+  runId: z.string().min(1),
+  /** Starts at 1, no gaps. */
+  seq: z.number().int().positive(),
+  /** ISO time the event was numbered. */
+  at: z.string().min(1),
+};
+
+export type RunEvent = { runId: string; seq: number; at: string } & RunEventBody;
+
+/** One stored event. Wire form over SSE: `id: <seq>`, `event: <type>`, `data: <this as JSON>`. */
+export const runEventSchema = z.discriminatedUnion(
+  "type",
+  runEventBodySchema.options.map((o) => (o as z.ZodObject).extend(envelopeShape)) as unknown as [
+    z.ZodObject,
+    ...z.ZodObject[],
+  ],
+) as unknown as z.ZodType<RunEvent>;
+
+/** Every event type, in the order a client should register SSE listeners. */
+export const RUN_EVENT_TYPES = [
+  "run.status",
+  "segment.started",
+  "router.picked",
+  "text.delta",
+  "text.done",
+  "tool.started",
+  "tool.progress",
+  "tool.finished",
+  "approval.requested",
+  "approval.resolved",
+  "delegation.started",
+  "delegation.finished",
+  "card",
+  "usage",
+  "context.compacted",
+  "notice",
+  "report",
+  "error",
+] as const satisfies readonly RunEventBody["type"][];
+export type RunEventType = RunEventBody["type"];
+
+/** The body of one event type: `RunEventOf<'tool.started'>`. */
+export type RunEventOf<T extends RunEventType> = Extract<RunEventBody, { type: T }>;
+
+/** Structural guard for events arriving over the wire. */
+export const isRunEvent = (v: unknown): v is RunEvent => runEventSchema.safeParse(v).success;

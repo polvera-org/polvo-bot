@@ -1,0 +1,123 @@
+// From a prepared command line to a RunHandle: spawn, parse stdout as JSON lines, map each
+// message to normalised events, and close the stream correctly however the process ends.
+// The generic half of cib:apps/agentd/src/harness/claude.ts `run`.
+import { errorMessage } from "../errors.js";
+import type {
+  HarnessEvent,
+  HarnessExit,
+  PreparedRun,
+  RunHandle,
+  RunRequest,
+} from "../points/harness.js";
+import { parseJsonLine } from "./jsonl.js";
+import { eventQueue, spawnHarness, type ProcExit, type SpawnFn } from "./proc.js";
+
+export interface ProcessRunOptions {
+  req: RunRequest;
+  prepared: PreparedRun;
+  /** For messages: "could not start claude". */
+  name: string;
+  /** Events known before the first byte, such as a conversation id that was passed on argv. */
+  initial?: HarnessEvent[];
+  /** One stdout JSON object to events. A throw becomes a non-fatal `error` event. */
+  map(message: Record<string, unknown>): HarnessEvent[];
+  /** After stdout is drained and before the stream closes: trailing events (a held text message). */
+  flush?(exit: ProcExit): HarnessEvent[];
+  spawnFn?: SpawnFn;
+}
+
+/**
+ * Runs `prepared` as the harness child for `req`. The returned handle never throws: a binary
+ * that cannot start, a crash and a missing result all arrive as a fatal `error` event, and
+ * `prepared.cleanup()` has run by the time `exit` resolves.
+ */
+export function runHarnessProcess(o: ProcessRunOptions): RunHandle {
+  const { req, prepared } = o;
+  const q = eventQueue<HarnessEvent>();
+  let gotResult = false;
+  const emit = (events: HarnessEvent[]) => {
+    for (const ev of events) {
+      if (ev.kind === "result") gotResult = true;
+      q.put(ev);
+    }
+  };
+  const [bin, ...args] = prepared.argv;
+  if (!bin) return failedHandle(`${o.name}: prepare returned an empty command line`, prepared);
+
+  emit(o.initial ?? []);
+  const proc = spawnHarness({
+    bin,
+    args,
+    cwd: req.workdir,
+    env: prepared.env,
+    runAs: req.runAs,
+    ...(prepared.stdin !== undefined ? { stdin: prepared.stdin } : {}),
+    ...(o.spawnFn ? { spawnFn: o.spawnFn } : {}),
+    onLine(line) {
+      const message = parseJsonLine(line);
+      if (!message) return;
+      try {
+        emit(o.map(message));
+      } catch (err) {
+        q.put({
+          kind: "error",
+          message: `${o.name}: unreadable output (${errorMessage(err)})`,
+          fatal: false,
+        });
+      }
+    },
+  });
+
+  const exit = proc.exit.then(async (r): Promise<HarnessExit> => {
+    try {
+      if (o.flush) emit(o.flush(r));
+    } catch (err) {
+      q.put({
+        kind: "error",
+        message: `${o.name}: unreadable output (${errorMessage(err)})`,
+        fatal: false,
+      });
+    }
+    try {
+      await prepared.cleanup();
+    } catch (err) {
+      q.put({
+        kind: "error",
+        message: `${o.name}: cleanup failed (${errorMessage(err)})`,
+        fatal: false,
+      });
+    }
+    if (r.spawnError) {
+      q.put({ kind: "error", message: `could not start ${o.name}: ${r.spawnError}`, fatal: true });
+    } else if (!gotResult && !proc.wasCancelled()) {
+      q.put({
+        kind: "error",
+        message: `${o.name} exited without a result (code ${r.code ?? "none"}, signal ${r.signal ?? "none"})`,
+        fatal: true,
+      });
+    }
+    q.close();
+    return { code: r.code, signal: r.signal, stderrTail: r.stderrTail };
+  });
+
+  return {
+    events: q.iterable,
+    async cancel(graceMs = req.limits.killGraceMs) {
+      await proc.cancel(graceMs);
+      await exit;
+    },
+    exit,
+  };
+}
+
+/** A handle for a run that could not be started: one fatal `error` event, then the end. */
+export function failedHandle(message: string, prepared?: PreparedRun): RunHandle {
+  const q = eventQueue<HarnessEvent>();
+  q.put({ kind: "error", message, fatal: true });
+  q.close();
+  const exit = (async (): Promise<HarnessExit> => {
+    await prepared?.cleanup().catch(() => undefined);
+    return { code: null, signal: null, stderrTail: "" };
+  })();
+  return { events: q.iterable, cancel: () => exit.then(() => undefined), exit };
+}

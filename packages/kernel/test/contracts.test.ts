@@ -1,0 +1,508 @@
+import { describe, expect, expectTypeOf, it } from "vitest";
+import { z } from "zod";
+
+import {
+  CARD_KINDS,
+  END_REASONS,
+  RUN_EVENT_TYPES,
+  RUN_STATES,
+  SEGMENT_REASONS,
+  TERMINAL_RUN_STATES,
+  automationGraphSchema,
+  canonicalJson,
+  cardSchema,
+  checkBundle,
+  contentHash,
+  defineNode,
+  defineTool,
+  harnessEventSchema,
+  isRunEvent,
+  isTerminalRunState,
+  mcpToolName,
+  resolvePluginConfig,
+  runEventBodySchema,
+  runEventSchema,
+  validatePluginConfig,
+  type Bundle,
+  type HarnessEvent,
+  type KernelEvents,
+  type NodeType,
+  type RunEvent,
+  type RunEventBody,
+  type RunEventOf,
+  type SettingsSchema,
+  type ToolDef,
+} from "../src/index.js";
+import { assertRunLog, checkRunLog } from "../src/testing/index.js";
+
+// Plugins add their own events by declaration merging. Other packages write
+// `declare module "@polvo/kernel"`; inside this package the public index stands in for it.
+declare module "../src/index.js" {
+  interface KernelEvents {
+    "sample.pinged": { spaceId: string; n: number };
+  }
+}
+
+describe("run states", () => {
+  it("has the architecture's states and end reasons", () => {
+    expect(RUN_STATES).toEqual([
+      "queued",
+      "running",
+      "succeeded",
+      "failed",
+      "cancelled",
+      "capped",
+      "timed_out",
+    ]);
+    expect(END_REASONS).toContain("idle");
+    expect(TERMINAL_RUN_STATES.every((s) => isTerminalRunState(s))).toBe(true);
+    expect(isTerminalRunState("running")).toBe(false);
+    expect(isTerminalRunState("queued")).toBe(false);
+  });
+});
+
+describe("run events", () => {
+  const at = "2026-11-10T04:00:00.000Z";
+  const report = {
+    state: "succeeded",
+    endReason: null,
+    summary: "Done.",
+    files: [{ path: "a.ts", status: "modified", additions: 2, deletions: 1, hidden: false }],
+    additions: 2,
+    deletions: 1,
+    costMicrousd: 12_000,
+    estimated: false,
+    turns: 1,
+    durationMs: 900,
+  } as const;
+  const bodies: RunEventBody[] = [
+    { type: "run.status", status: "queued" },
+    {
+      type: "segment.started",
+      threadId: "t1",
+      segmentIndex: 1,
+      reason: "compact",
+      previousSessionId: "s0",
+      summary: "So far: the hero is done.",
+    },
+    {
+      type: "router.picked",
+      harness: "claude",
+      model: "sonnet",
+      source: "router",
+      reason: "A small edit.",
+    },
+    { type: "run.status", status: "running" },
+    { type: "text.delta", messageId: "m1", text: "Hi" },
+    { type: "text.done", messageId: "m1" },
+    {
+      type: "tool.started",
+      toolCallId: "c1",
+      name: "page_publish",
+      origin: "app",
+      summary: "Publish page",
+      input: { page: "launch" },
+    },
+    {
+      type: "approval.requested",
+      approvalId: "a1",
+      toolCallId: "c1",
+      action: "Publish page",
+      summary: "launch v3",
+      expiresAt: at,
+    },
+    { type: "approval.resolved", approvalId: "a1", status: "approved", via: "app" },
+    { type: "tool.progress", toolCallId: "c1", message: "Uploading" },
+    {
+      type: "card",
+      toolCallId: "c1",
+      card: { kind: "page", pageName: "launch", version: 3, previewUrl: "http://x/p" },
+    },
+    { type: "tool.finished", toolCallId: "c1", name: "page_publish", ok: true, durationMs: 12 },
+    {
+      type: "delegation.started",
+      delegationId: "d1",
+      toAgentId: "ag2",
+      childSessionId: "s9",
+      childRunId: "r9",
+      task: "Check links",
+    },
+    {
+      type: "delegation.finished",
+      delegationId: "d1",
+      state: "succeeded",
+      summary: "All fine.",
+      costMicrousd: 400,
+    },
+    { type: "context.compacted", trigger: "auto", preTokens: 190_000 },
+    {
+      type: "usage",
+      turns: 1,
+      costMicrousd: 12_000,
+      estimated: false,
+      inputTokens: 1200,
+      outputTokens: 80,
+      contextTokens: 40_000,
+      contextLimitTokens: 200_000,
+    },
+    { type: "notice", code: "commits_folded", message: "2 commits were folded into your changes." },
+    { type: "error", message: "A tool failed." },
+    { type: "report", report: { ...report, files: [...report.files] } },
+    { type: "run.status", status: "succeeded" },
+  ];
+  const log: RunEvent[] = bodies.map((b, i) => ({ runId: "r1", seq: i + 1, at, ...b }));
+
+  it("has a schema for every event type, and the type list matches the union", () => {
+    expect(new Set(bodies.map((b) => b.type))).toEqual(new Set(RUN_EVENT_TYPES));
+    expect(runEventBodySchema.options.map((o) => o.shape.type.value).sort()).toEqual(
+      [...RUN_EVENT_TYPES].sort(),
+    );
+    for (const b of bodies) expect(runEventBodySchema.parse(b)).toEqual(b);
+    for (const e of log) expect(runEventSchema.parse(e)).toEqual(e);
+    expect(isRunEvent(log[0])).toBe(true);
+  });
+
+  it("rejects unknown types, unknown fields, missing envelope fields and bad values", () => {
+    expect(isRunEvent({ runId: "r", seq: 1, at, type: "diff.summary" })).toBe(false);
+    expect(
+      isRunEvent({ runId: "r", seq: 1, at, type: "text.done", messageId: "m", extra: 1 }),
+    ).toBe(false);
+    expect(isRunEvent({ runId: "r", seq: 0, at, type: "text.done", messageId: "m" })).toBe(false);
+    expect(isRunEvent({ seq: 1, at, type: "text.done", messageId: "m" })).toBe(false);
+    expect(isRunEvent({ runId: "r", seq: 1, at, type: "run.status", status: "canceled" })).toBe(
+      false,
+    );
+    expect(
+      isRunEvent({
+        runId: "r",
+        seq: 1,
+        at,
+        type: "usage",
+        turns: 1,
+        costMicrousd: 0.5,
+        estimated: false,
+      }),
+    ).toBe(false);
+    expect(
+      isRunEvent({
+        runId: "r",
+        seq: 1,
+        at,
+        type: "segment.started",
+        threadId: "t",
+        segmentIndex: 0,
+        reason: "new",
+        previousSessionId: null,
+      }),
+    ).toBe(false);
+    expect(
+      isRunEvent({
+        runId: "r",
+        seq: 1,
+        at,
+        type: "segment.started",
+        threadId: "t",
+        segmentIndex: 1,
+        reason: "restart",
+        previousSessionId: null,
+      }),
+    ).toBe(false);
+  });
+
+  it("names the four reasons a segment starts", () => {
+    expect(SEGMENT_REASONS).toEqual(["new", "clear", "compact", "workspace-changed"]);
+  });
+
+  it("narrows by type", () => {
+    expectTypeOf<RunEventOf<"segment.started">["reason"]>().toEqualTypeOf<
+      "new" | "clear" | "compact" | "workspace-changed"
+    >();
+    expectTypeOf<RunEventOf<"usage">["costMicrousd"]>().toEqualTypeOf<number>();
+  });
+
+  it("keeps the card set closed", () => {
+    expect(cardSchema.options.map((o) => o.shape.kind.value)).toEqual([...CARD_KINDS]);
+    expect(cardSchema.safeParse({ kind: "html", body: "<b>x</b>" }).success).toBe(false);
+    expect(
+      cardSchema.safeParse({ kind: "document", title: "T", body: "md", script: "x" }).success,
+    ).toBe(false);
+  });
+
+  it("checkRunLog accepts a well-formed log and names each broken invariant", () => {
+    expect(checkRunLog(log)).toEqual([]);
+    expect(() => assertRunLog(log)).not.toThrow();
+    expect(checkRunLog(log.slice(0, 5), { complete: false })).toEqual([]);
+
+    const renumber = (events: RunEventBody[]) =>
+      events.map((b, i) => ({ runId: "r1", seq: i + 1, at, ...b }));
+    const without = (type: string) => renumber(bodies.filter((b) => b.type !== type));
+    expect(checkRunLog(log.slice(0, 5))).toEqual([
+      "the log does not end with a terminal run.status",
+    ]);
+    expect(checkRunLog(log.slice(1))[0]).toMatch(/seq is 2, expected 1/);
+    expect(checkRunLog(renumber(bodies.slice(1)))).toContain(
+      "the first event must be run.status queued",
+    );
+    expect(checkRunLog(without("report"))).toContain(
+      "report must come immediately before the terminal run.status",
+    );
+    expect(checkRunLog(without("tool.finished")).join("\n")).toMatch(
+      /tool call c1 \(page_publish\) has no tool.finished/,
+    );
+    expect(checkRunLog(renumber([...bodies, { type: "error", message: "late" }]))).toContain(
+      "nothing may follow the terminal run.status",
+    );
+    expect(
+      checkRunLog(renumber([bodies[0]!, bodies[3]!, bodies[1]!, ...bodies.slice(4)])).join("\n"),
+    ).toMatch(/segment.started must be the second event/);
+    expect(() => assertRunLog([])).toThrow(/empty/);
+  });
+});
+
+describe("harness events", () => {
+  it("accepts every kind, including context usage and the compaction signal", () => {
+    const events: HarnessEvent[] = [
+      { kind: "conversation", id: "c1" },
+      { kind: "text", messageId: "m1", text: "x", delta: true },
+      {
+        kind: "tool",
+        callId: "t1",
+        name: "Edit",
+        phase: "start",
+        origin: "harness",
+        summary: "Edit a.ts",
+        input: {},
+      },
+      {
+        kind: "tool",
+        callId: "t1",
+        name: "Edit",
+        phase: "end",
+        origin: "harness",
+        summary: "Edit a.ts",
+        ok: true,
+      },
+      { kind: "turn", n: 1 },
+      { kind: "usage", inputTokens: 1, outputTokens: 1, mode: "delta" },
+      { kind: "cost", microusd: 10, mode: "total", estimated: false },
+      { kind: "context", usedTokens: 190_000, limitTokens: null },
+      { kind: "compacted", trigger: "auto", preTokens: 190_000 },
+      { kind: "result", ok: true, text: "done", stopReason: "end_turn" },
+      { kind: "error", message: "m", fatal: false },
+    ];
+    for (const e of events) expect(harnessEventSchema.parse(e)).toEqual(e);
+    expect(
+      harnessEventSchema.safeParse({ kind: "cost", microusd: 0.5, mode: "total", estimated: false })
+        .success,
+    ).toBe(false);
+    expect(
+      harnessEventSchema.safeParse({ kind: "text", text: "no id", delta: false }).success,
+    ).toBe(false);
+  });
+});
+
+describe("kernel events", () => {
+  it("carries threadId on session and run events, and takes plugin events by declaration merging", () => {
+    expectTypeOf<KernelEvents["run.finished"]["threadId"]>().toEqualTypeOf<string | null>();
+    expectTypeOf<KernelEvents["thread.changed"]>().toEqualTypeOf<{
+      spaceId: string;
+      threadId: string;
+    }>();
+    expectTypeOf<KernelEvents["sample.pinged"]>().toEqualTypeOf<{ spaceId: string; n: number }>();
+  });
+});
+
+describe("plugin settings", () => {
+  const schema: SettingsSchema = {
+    fields: [
+      { key: "name", kind: "text", label: "Name", required: true },
+      { key: "retries", kind: "number", label: "Retries", default: 2 },
+      { key: "on", kind: "toggle", label: "On", default: false },
+      { key: "agent", kind: "select", label: "Agent", options: { from: "agents" } },
+      {
+        key: "size",
+        kind: "select",
+        label: "Size",
+        options: [
+          { value: "s", label: "S" },
+          { value: "l", label: "L" },
+        ],
+      },
+      { key: "apiKey", kind: "secret", label: "Key", credentialType: "api_key", required: true },
+    ],
+  };
+
+  it("applies defaults and returns only declared, non-secret values", () => {
+    expect(validatePluginConfig(schema, { name: "x", agent: "ag1", size: "l" })).toEqual({
+      ok: true,
+      config: { name: "x", retries: 2, on: false, agent: "ag1", size: "l" },
+    });
+    expect(validatePluginConfig(undefined, {})).toEqual({ ok: true, config: {} });
+  });
+
+  it("reports every problem by field", () => {
+    const r = validatePluginConfig(schema, {
+      retries: "3",
+      on: "yes",
+      size: "xl",
+      apiKey: "sk",
+      stray: 1,
+    });
+    expect(r.ok).toBe(false);
+    if (!r.ok)
+      expect(Object.fromEntries(r.issues.map((i) => [i.key, i.message]))).toEqual({
+        name: "required",
+        retries: "must be a number",
+        on: "must be on or off",
+        size: "must be one of the options",
+        apiKey: "secret settings are saved as credentials, not in the config",
+        stray: "unknown setting",
+      });
+  });
+
+  it("resolves stored state leniently for enable", () => {
+    expect(
+      resolvePluginConfig(schema, { retries: "bad", on: true, stray: 1, apiKey: "sk" }),
+    ).toEqual({ retries: 2, on: true });
+  });
+});
+
+describe("tools and nodes", () => {
+  const tool = defineTool({
+    name: "sample_sum",
+    title: "Sum",
+    description: "Adds two numbers.",
+    input: z.strictObject({ a: z.number(), b: z.number().default(1) }),
+    output: z.strictObject({ sum: z.number() }),
+    effect: "read",
+    execute: (input) => Promise.resolve({ output: { sum: input.a + input.b } }),
+  });
+
+  it("infers input and output types, and a specific tool fits the general registry type", () => {
+    expectTypeOf<Parameters<typeof tool.execute>[0]>().toEqualTypeOf<{ a: number; b: number }>();
+    const general: ToolDef = tool;
+    expect(general.name).toBe("sample_sum");
+    expect(mcpToolName(tool.name)).toBe("mcp__polvo__sample_sum");
+  });
+
+  it("validates names and the outward rule eagerly", () => {
+    expect(() => defineTool({ ...tool, name: "Sum" })).toThrow(/invalid tool name/);
+    expect(() => defineTool({ ...tool, name: "sample.sum" })).toThrow(/invalid tool name/);
+    expect(() => defineTool({ ...tool, effect: "outward" })).toThrow(/confirm/);
+  });
+
+  it("validates node types and kinds eagerly, and a specific node fits the general type", () => {
+    const node = defineNode({
+      type: "sample.wait",
+      kind: "action",
+      label: "Wait",
+      description: "Waits.",
+      config: z.strictObject({ minutes: z.number() }),
+      output: z.strictObject({ until: z.string() }),
+      run: (ctx) =>
+        Promise.resolve({
+          status: "waiting",
+          wait: {
+            kind: "until",
+            ref: new Date(Date.now() + ctx.config.minutes * 60_000).toISOString(),
+          },
+        }),
+      resume: (_ctx, wait) => Promise.resolve({ status: "succeeded", output: { until: wait.ref } }),
+    });
+    const general: NodeType = node;
+    expect(general.type).toBe("sample.wait");
+    expect(() => defineNode({ ...node, type: "wait" })).toThrow(/invalid node type/);
+    expect(() => defineNode({ ...node, kind: "trigger" })).toThrow(/arm/);
+  });
+});
+
+describe("graphs and bundles", () => {
+  const graph = {
+    nodes: [
+      {
+        id: "start",
+        type: "core.schedule",
+        config: { at: "daily 09:00" },
+        position: { x: 0, y: 0 },
+      },
+      {
+        id: "ask",
+        type: "core.prompt_agent",
+        config: { agentId: "a", prompt: "{{trigger.firedAt}}" },
+        position: { x: 200, y: 0 },
+        policy: { retries: 1 },
+      },
+    ],
+    edges: [{ id: "e1", source: "start", target: "ask" }],
+  };
+
+  it("checks the graph's shape and limits", () => {
+    expect(automationGraphSchema.parse(graph)).toEqual(graph);
+    expect(
+      automationGraphSchema.safeParse({ ...graph, nodes: [{ ...graph.nodes[0], id: "Start" }] })
+        .success,
+    ).toBe(false);
+    const many = Array.from({ length: 101 }, (_, i) => ({ ...graph.nodes[0]!, id: `n${i}` }));
+    expect(automationGraphSchema.safeParse({ nodes: many, edges: [] }).success).toBe(false);
+  });
+
+  it("checks a bundle and names its problems", () => {
+    const bundle: Bundle = {
+      skills: [
+        {
+          key: "research/digest",
+          version: 1,
+          name: "Digest",
+          summary: "s",
+          description: "d",
+          body: "# b",
+          files: [{ path: "refs/a.md", content: "a" }],
+        },
+      ],
+      agents: [
+        {
+          key: "research/editor",
+          version: 2,
+          name: "Editor",
+          summary: "s",
+          description: "d",
+          instructions: "i",
+          avatarSeed: "ed",
+          tools: ["research_web"],
+          skills: ["research/digest"],
+          directChat: true,
+        },
+      ],
+      automations: [
+        {
+          key: "research/routine",
+          version: 1,
+          name: "Routine",
+          summary: "s",
+          graph,
+          agents: ["research/editor"],
+          installOnEnable: true,
+        },
+      ],
+    };
+    expect(checkBundle(bundle)).toEqual([]);
+    expect(checkBundle({ skills: [bundle.skills![0]!, bundle.skills![0]!] })).toEqual([
+      'skills: duplicate key "research/digest"',
+    ]);
+    expect(
+      checkBundle({
+        skills: [{ ...bundle.skills![0]!, files: [{ path: "../x", content: "" }] }],
+      })[0],
+    ).toMatch(/must stay inside the skill/);
+    expect(checkBundle({ agents: [{ ...bundle.agents![0]!, version: 0 }] })[0]).toMatch(/version/);
+  });
+
+  it("hashes content the same whatever the key order", () => {
+    expect(canonicalJson({ b: 1, a: [2, { d: undefined, c: null }], e: undefined })).toBe(
+      '{"a":[2,{"c":null}],"b":1}',
+    );
+    expect(contentHash({ name: "x", body: "y" })).toBe(contentHash({ body: "y", name: "x" }));
+    expect(contentHash({ name: "x", body: "y" })).not.toBe(contentHash({ name: "x", body: "z" }));
+    expect(contentHash("x")).toMatch(/^[0-9a-f]{64}$/);
+  });
+});

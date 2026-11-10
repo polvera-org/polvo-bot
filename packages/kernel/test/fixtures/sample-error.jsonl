@@ -1,0 +1,3 @@
+{"t":"init","conversation":"FIXTURE-CONVERSATION"}
+{"t":"message","id":"m1","text":"I cannot."}
+{"t":"result","ok":false,"text":"budget exhausted","usd":0.02,"stop":"error_max_budget"}

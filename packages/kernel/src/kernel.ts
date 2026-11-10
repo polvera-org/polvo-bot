@@ -1,0 +1,158 @@
+// Core kernel types (architecture 2.1, 2.2). The implementation is in runtime/.
+import type { Bundle } from "./points/bundle.js";
+import type { Channel } from "./points/channel.js";
+import type { EndReason, Harness, RunState } from "./points/harness.js";
+import type { NodeType } from "./points/node.js";
+import type { PluginSecrets } from "./points/secrets.js";
+import type { ToolDef } from "./points/tool.js";
+import type { HostContribution, Plugin, PluginHealth, PluginManifest } from "./plugin.js";
+import type { ApprovalStatus, Logger, PluginStatus } from "./types.js";
+
+export interface Disposable {
+  dispose(): void | Promise<void>;
+}
+
+/** A typed handle for one service. `_t` only carries the type; it is never set. */
+export interface ServiceKey<T> {
+  readonly id: string;
+  readonly _t?: T;
+}
+export const serviceKey = <T>(id: string): ServiceKey<T> => ({ id });
+
+export interface Services {
+  /** Throws `ServiceTaken` if the key already has an implementation. Dispose to withdraw it. */
+  provide<T>(key: ServiceKey<T>, impl: T): Disposable;
+  /** Throws `ServiceMissing`. */
+  get<T>(key: ServiceKey<T>): T;
+  maybe<T>(key: ServiceKey<T>): T | undefined;
+}
+
+export interface SpaceRef {
+  id: string;
+  /** The space's Postgres schema, `space_<hex>`. */
+  schemaName: string;
+  slug: string;
+  /** IANA zone. */
+  timezone: string;
+}
+
+export interface EventBus {
+  on<K extends keyof KernelEvents>(
+    type: K,
+    fn: (e: KernelEvents[K]) => void | Promise<void>,
+  ): Disposable;
+  /** Returns at once. Handlers run on the next microtask, each isolated from the others. */
+  emit<K extends keyof KernelEvents>(type: K, e: KernelEvents[K]): void;
+}
+
+/**
+ * Kernel events are notifications, never the source of truth: write the row first, then emit.
+ * Plugins may add keys by declaration merging (`declare module "@polvo/kernel"`). Every payload
+ * carries `spaceId`.
+ */
+export interface KernelEvents {
+  "plugin.enabled": { spaceId: string; pluginId: string };
+  "plugin.disabled": { spaceId: string; pluginId: string };
+  /** Settings were saved. If the plugin is enabled its scope was disposed and rebuilt. */
+  "plugin.reconfigured": { spaceId: string; pluginId: string };
+  /** A thread gained a segment, was cleared, or its list entry changed. */
+  "thread.changed": { spaceId: string; threadId: string };
+  /** `threadId` is null for a session outside any thread (a delegated child, a node's session). */
+  "session.changed": { spaceId: string; sessionId: string; threadId: string | null };
+  "run.started": {
+    spaceId: string;
+    sessionId: string;
+    threadId: string | null;
+    runId: string;
+    agentId: string;
+  };
+  "run.finished": {
+    spaceId: string;
+    sessionId: string;
+    threadId: string | null;
+    runId: string;
+    state: RunState;
+    endReason: EndReason | null;
+  };
+  "approval.requested": { spaceId: string; approvalId: string };
+  "approval.resolved": { spaceId: string; approvalId: string; status: ApprovalStatus };
+  "automation.changed": { spaceId: string; automationId: string };
+  "automation.run.changed": { spaceId: string; automationId: string; automationRunId: string };
+  "page.changed": { spaceId: string; pageId: string };
+}
+
+export interface Kernel {
+  /** Once per process. Rejects duplicate ids, the reserved id `core`, unknown `requires` and cycles. */
+  load(plugins: Plugin[]): Promise<void>;
+  manifests(): PluginManifest[];
+  /** Reads the space's plugin state and enables what is enabled. New plugins get `defaultEnabled`. */
+  openSpace(space: SpaceRef): Promise<void>;
+  /** Disposes every scope of the space. Stored state is untouched. */
+  closeSpace(spaceId: string): Promise<void>;
+  /** Persists `enabled`, then runs the plugin's `enable`. A throwing `enable` is recorded in `status`, not thrown. */
+  enable(spaceId: string, pluginId: string): Promise<void>;
+  /** Disposes the scope and persists. Enabled plugins that `require` this one are disabled first. */
+  disable(spaceId: string, pluginId: string): Promise<void>;
+  /** Validates against the manifest's settings (throws `PluginConfigError`), persists, then restarts the scope. */
+  reconfigure(spaceId: string, pluginId: string, config: Record<string, unknown>): Promise<void>;
+  status(spaceId: string): PluginStatus[];
+  /** Runs the plugin's `health` in this space and caches the result for `status`. Never throws for a plugin failure. */
+  health(spaceId: string, pluginId: string): Promise<PluginHealth>;
+  /** Runs a settings-panel button (`manifest.settings.actions`). */
+  action(
+    spaceId: string,
+    pluginId: string,
+    actionId: string,
+  ): Promise<{ ok: boolean; message: string }>;
+  registry(spaceId: string): Registry;
+  services: Services;
+  events: EventBus;
+  dispose(): Promise<void>;
+}
+
+export interface Registered<T> {
+  /** `core` for a host contribution. */
+  pluginId: string;
+  value: T;
+}
+
+/** What is registered in one space right now. A disabled plugin's contributions are not found. */
+export interface Registry {
+  harnesses(): Registered<Harness>[];
+  harness(id: string): Harness | undefined;
+  tools(): Registered<ToolDef>[];
+  tool(name: string): Registered<ToolDef> | undefined;
+  channels(): Registered<Channel>[];
+  channel(id: string): Channel | undefined;
+  nodeTypes(): Registered<NodeType>[];
+  nodeType(type: string): Registered<NodeType> | undefined;
+  bundles(): Registered<Bundle>[];
+}
+
+export interface StoredPluginState {
+  pluginId: string;
+  enabled: boolean;
+  /** Non-secret settings only. Secret fields are credential rows. */
+  config: Record<string, unknown>;
+}
+
+/** Persistence is injected, so the kernel never imports the database. */
+export interface PluginStateStore {
+  list(space: SpaceRef): Promise<StoredPluginState[]>;
+  save(space: SpaceRef, s: StoredPluginState): Promise<void>;
+}
+
+export interface KernelDeps {
+  store: PluginStateStore;
+  log: Logger;
+  /** Secret access scoped to one (space, plugin). */
+  secrets: (space: SpaceRef, pluginId: string) => PluginSecrets;
+  /**
+   * Host contributions, registered under the reserved plugin id `core` in every open space
+   * (architecture 3.6: `delegate`, `wait`, `page_*`, the `core.*` nodes). Enabled before any
+   * plugin, disposed after all of them, never disabled.
+   */
+  host?: HostContribution[];
+  /** What plugins see as `HostContext.env`. Default: empty. The composition root decides what to pass. */
+  env?: Readonly<Record<string, string | undefined>>;
+}

@@ -1,0 +1,507 @@
+import { EventEmitter } from "node:events";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { PassThrough } from "node:stream";
+import { fileURLToPath } from "node:url";
+
+import { afterAll, describe, expect, it } from "vitest";
+
+import {
+  SETPRIV_BIN,
+  buildHarnessEnv,
+  createJsonLineParser,
+  createRunWatchdog,
+  dropPrivileges,
+  execCapture,
+  failedHandle,
+  parseJsonLine,
+  spawnHarness,
+  type SpawnFn,
+} from "../src/harness/index.js";
+import { summaryRequest, type RunRequest } from "../src/index.js";
+import {
+  FAKE_CLI_PATH,
+  collectRun,
+  harnessConformance,
+  listFiles,
+  registerConformance,
+  removeRunDirs,
+  tempRunRequest,
+  type HarnessScenario,
+} from "../src/testing/index.js";
+import { createSampleHarness } from "./support/sample-harness.js";
+
+const fixture = (name: string) => fileURLToPath(new URL(`./fixtures/${name}`, import.meta.url));
+const WORK = mkdtempSync(join(tmpdir(), "polvo-kernel-harness-"));
+const made: RunRequest[] = [];
+afterAll(() => made.forEach(removeRunDirs));
+
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+const waitDead = async (pid: number, ms = 3000) => {
+  const end = Date.now() + ms;
+  while (alive(pid) && Date.now() < end) await new Promise((r) => setTimeout(r, 20));
+  return !alive(pid);
+};
+const waitFile = async (path: string) => {
+  for (let i = 0; i < 200 && !existsSync(path); i += 1) await new Promise((r) => setTimeout(r, 20));
+  return readFileSync(path, "utf8").trim().split("\n").map(Number);
+};
+const cliEnv = (extra: Record<string, string> = {}) => ({
+  ...buildHarnessEnv({ home: WORK }),
+  ...extra,
+});
+
+describe("buildHarnessEnv", () => {
+  it("is built from nothing: an allowlist, git hardening, and explicit additions only", () => {
+    process.env.POLVO_TEST_SECRET = "never-inherited";
+    const env = buildHarnessEnv({
+      home: "/h",
+      user: "agent",
+      extra: { ANTHROPIC_API_KEY: "sk-x" },
+    });
+    delete process.env.POLVO_TEST_SECRET;
+
+    expect(env.HOME).toBe("/h");
+    expect(env.USER).toBe("agent");
+    expect(env.LOGNAME).toBe("agent");
+    expect(env.ANTHROPIC_API_KEY).toBe("sk-x");
+    expect(env.POLVO_TEST_SECRET).toBeUndefined();
+    expect(Object.keys(env).some((k) => /SSH_AUTH|DATABASE|MASTER_KEY|SLACK/.test(k))).toBe(false);
+
+    expect(env).toMatchObject({
+      GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_TERMINAL_PROMPT: "0",
+      GIT_ASKPASS: "/bin/false",
+      GIT_SSH_COMMAND: "/bin/false",
+    });
+    const n = Number(env.GIT_CONFIG_COUNT);
+    const git: Record<string, string | undefined> = Object.fromEntries(
+      Array.from({ length: n }, (_, i) => [
+        env[`GIT_CONFIG_KEY_${i}`]!,
+        env[`GIT_CONFIG_VALUE_${i}`],
+      ]),
+    );
+    expect(git["protocol.allow"]).toBe("never");
+    for (const p of ["file", "http", "https", "ssh", "git", "ext"])
+      expect(git[`protocol.${p}.allow`]).toBe("never");
+    expect(git["core.hooksPath"]).toBe("/dev/null");
+  });
+
+  it("sets the egress proxy in both cases and keeps loopback direct", () => {
+    const env = buildHarnessEnv({ home: "/h", proxyUrl: "http://run:tok@127.0.0.1:4422" });
+    expect(env.HTTPS_PROXY).toBe("http://run:tok@127.0.0.1:4422");
+    expect(env.https_proxy).toBe(env.HTTPS_PROXY);
+    expect(env.NO_PROXY).toContain("127.0.0.1");
+    expect(buildHarnessEnv({ home: "/h" }).HTTPS_PROXY).toBeUndefined();
+  });
+
+  it("refuses bad names and overrides of what it sets itself", () => {
+    expect(() => buildHarnessEnv({ home: "" })).toThrow(/home/);
+    expect(() => buildHarnessEnv({ home: "/h", extra: { "BAD-NAME": "x" } })).toThrow(
+      /invalid name/,
+    );
+    expect(() => buildHarnessEnv({ home: "/h", extra: { GIT_ASKPASS: "/bin/true" } })).toThrow(
+      /cannot be overridden/,
+    );
+    expect(() => buildHarnessEnv({ home: "/h", extra: { GIT_CONFIG_KEY_99: "x" } })).toThrow(
+      /cannot be overridden/,
+    );
+    expect(() => buildHarnessEnv({ home: "/h", extra: { HOME: "/other" } })).toThrow(
+      /cannot be overridden/,
+    );
+  });
+});
+
+describe("JSON lines", () => {
+  it("keeps objects and ignores everything else", () => {
+    expect(parseJsonLine('{"a":1}')).toEqual({ a: 1 });
+    expect(parseJsonLine('  {"a":1}  ')).toEqual({ a: 1 });
+    for (const junk of ["", "not json", "42", "null", "[1,2]", '{"truncated":', '"text"'])
+      expect(parseJsonLine(junk)).toBeUndefined();
+  });
+
+  it("reassembles messages split across chunks, multi-byte characters included", () => {
+    const parser = createJsonLineParser();
+    const bytes = new TextEncoder().encode('{"a":"é"}\njunk\n{"b":2}\n{"c":3}');
+    const out = [
+      ...parser.push(bytes.slice(0, 7)),
+      ...parser.push(bytes.slice(7, 20)),
+      ...parser.push(bytes.slice(20)),
+    ];
+    expect(out).toEqual([{ a: "é" }, { b: 2 }]);
+    expect(parser.end()).toEqual([{ c: 3 }]);
+  });
+});
+
+describe("spawnHarness", () => {
+  it("gives the child exactly the env it was handed and the prompt on stdin", async () => {
+    process.env.POLVO_TEST_SECRET = "never-inherited";
+    const echo = join(WORK, "echo.json");
+    const proc = spawnHarness({
+      bin: FAKE_CLI_PATH,
+      args: ["--flag", "v"],
+      cwd: WORK,
+      stdin: "the prompt",
+      env: cliEnv({ FAKE_CLI_SCENARIO: "echo", FAKE_CLI_ECHO_FILE: echo }),
+    });
+    const exit = await proc.exit;
+    delete process.env.POLVO_TEST_SECRET;
+    expect(exit).toMatchObject({ code: 0, signal: null, spawnError: null });
+    const seen = JSON.parse(readFileSync(echo, "utf8")) as {
+      argv: string[];
+      stdin: string;
+      env: Record<string, string>;
+      cwd: string;
+    };
+    expect(seen.argv).toEqual(["--flag", "v"]);
+    expect(seen.stdin).toBe("the prompt");
+    expect(seen.env.POLVO_TEST_SECRET).toBeUndefined();
+    expect(seen.env.HOME).toBe(WORK);
+    // Node adds nothing of its own beyond what the OS sets for any process.
+    expect(
+      Object.keys(seen.env).filter(
+        (k) =>
+          !(k in cliEnv({ FAKE_CLI_SCENARIO: "", FAKE_CLI_ECHO_FILE: "" })) &&
+          k !== "__CF_USER_TEXT_ENCODING",
+      ),
+    ).toEqual([]);
+  });
+
+  it("reads every line, keeps the stderr tail and the exit code of a crash", async () => {
+    const lines: string[] = [];
+    const proc = spawnHarness({
+      bin: FAKE_CLI_PATH,
+      args: [],
+      cwd: WORK,
+      onLine: (l) => lines.push(l),
+      env: cliEnv({
+        FAKE_CLI_SCENARIO: "crash",
+        FAKE_CLI_FIXTURE: fixture("sample-reply.jsonl"),
+        FAKE_CLI_LINES: "2",
+        FAKE_CLI_STDERR: "kaboom",
+      }),
+    });
+    const exit = await proc.exit;
+    expect(lines).toHaveLength(2);
+    expect(exit.code).toBe(3);
+    expect(exit.stderrTail).toContain("kaboom");
+    expect(proc.wasCancelled()).toBe(false);
+  });
+
+  it("reports a missing binary without throwing", async () => {
+    const exit = await spawnHarness({ bin: "/nonexistent/polvo-nope", args: [], env: cliEnv() })
+      .exit;
+    expect(exit).toMatchObject({ code: null, spawnError: "ENOENT" });
+  });
+
+  it("cancel kills the whole process tree, well under ten seconds (CHAT-14)", async () => {
+    const pidfile = join(WORK, "hang.pids");
+    const proc = spawnHarness({
+      bin: FAKE_CLI_PATH,
+      args: [],
+      cwd: WORK,
+      env: cliEnv({
+        FAKE_CLI_SCENARIO: "hang",
+        FAKE_CLI_FIXTURE: fixture("sample-reply.jsonl"),
+        FAKE_CLI_PIDFILE: pidfile,
+      }),
+    });
+    const [parent, child] = await waitFile(pidfile);
+    const started = Date.now();
+    await proc.cancel(2000);
+    expect(Date.now() - started).toBeLessThan(2000);
+    expect(await waitDead(parent!)).toBe(true);
+    expect(await waitDead(child!)).toBe(true);
+    expect((await proc.exit).signal).toBe("SIGTERM");
+    expect(proc.wasCancelled()).toBe(true);
+    await proc.cancel(); // idempotent, also after the end
+  });
+
+  it("escalates to SIGKILL after the grace period when the tree ignores SIGTERM", async () => {
+    const pidfile = join(WORK, "stubborn.pids");
+    const proc = spawnHarness({
+      bin: FAKE_CLI_PATH,
+      args: [],
+      cwd: WORK,
+      env: cliEnv({
+        FAKE_CLI_SCENARIO: "stubborn",
+        FAKE_CLI_FIXTURE: fixture("sample-reply.jsonl"),
+        FAKE_CLI_PIDFILE: pidfile,
+      }),
+    });
+    const [parent, child] = await waitFile(pidfile);
+    await new Promise((r) => setTimeout(r, 100)); // let both install their SIGTERM handlers
+    await proc.cancel(200);
+    expect(await waitDead(parent!)).toBe(true);
+    expect(await waitDead(child!)).toBe(true);
+    expect((await proc.exit).signal).toBe("SIGKILL");
+  });
+
+  it("drops privileges through setpriv with every capability set cleared, never node's uid/gid", () => {
+    expect(dropPrivileges("claude", ["-p"], null)).toEqual({ bin: "claude", args: ["-p"] });
+    expect(dropPrivileges("claude", ["-p"], { uid: 2001, gid: 2001 })).toEqual({
+      bin: SETPRIV_BIN,
+      args: [
+        "--reuid=2001",
+        "--regid=2001",
+        "--init-groups",
+        "--inh-caps=-all",
+        "--ambient-caps=-all",
+        "--bounding-set=-all",
+        "--",
+        "claude",
+        "-p",
+      ],
+    });
+
+    const spawned: { bin: string; args: string[]; opts: Record<string, unknown> }[] = [];
+    const spawnFn: SpawnFn = (bin, args, opts) => {
+      spawned.push({ bin, args, opts });
+      const child = Object.assign(new EventEmitter(), {
+        stdout: new PassThrough(),
+        stderr: new PassThrough(),
+        stdin: new PassThrough(),
+        pid: undefined,
+      });
+      queueMicrotask(() => {
+        child.stdout.end();
+        child.emit("close", 0, null);
+      });
+      return child as never;
+    };
+    spawnHarness({
+      bin: "claude",
+      args: ["-p"],
+      env: {},
+      runAs: { uid: 2001, gid: 2002 },
+      spawnFn,
+    });
+    expect(spawned[0]!.bin).toBe(SETPRIV_BIN);
+    expect(spawned[0]!.opts).toMatchObject({ detached: true, env: {} });
+    expect(spawned[0]!.opts).not.toHaveProperty("uid");
+    expect(spawned[0]!.opts).not.toHaveProperty("gid");
+  });
+});
+
+describe("execCapture", () => {
+  it("captures a clean run, a failure, a missing binary and a timeout without rejecting", async () => {
+    const node = process.execPath;
+    expect(
+      await execCapture(node, ["-e", "console.log('v1.2.3')"], { env: cliEnv() }),
+    ).toMatchObject({ ok: true, stdout: "v1.2.3", error: null });
+    expect(
+      await execCapture(node, ["-e", "console.error('bad');process.exit(2)"], { env: cliEnv() }),
+    ).toMatchObject({ ok: false, code: 2, error: "exit 2" });
+    expect(await execCapture("/nonexistent/polvo-nope", [], { env: cliEnv() })).toMatchObject({
+      ok: false,
+      error: "ENOENT",
+    });
+    expect(
+      await execCapture(node, ["-e", "setInterval(()=>{},1000)"], {
+        env: cliEnv(),
+        timeoutMs: 150,
+      }),
+    ).toMatchObject({ ok: false, error: "timeout" });
+  });
+});
+
+describe("createRunWatchdog", () => {
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+  it("fires idle once when no event arrives, and not while events keep coming", async () => {
+    const fired: string[] = [];
+    const w = createRunWatchdog({ timeoutMs: 10_000, idleTimeoutMs: 60 }, (r) => fired.push(r));
+    for (let i = 0; i < 5; i += 1) {
+      await wait(25);
+      w.touch();
+    }
+    expect(fired).toEqual([]);
+    await wait(120);
+    expect(fired).toEqual(["idle"]);
+    expect(w.expired).toBe("idle");
+    w.touch();
+    await wait(100);
+    expect(fired).toEqual(["idle"]);
+  });
+
+  it("fires timeout at the wall clock however busy the run is", async () => {
+    const fired: string[] = [];
+    const w = createRunWatchdog({ timeoutMs: 80, idleTimeoutMs: 1000 }, (r) => fired.push(r));
+    const t = setInterval(() => w.touch(), 10);
+    await wait(160);
+    clearInterval(t);
+    expect(fired).toEqual(["timeout"]);
+  });
+
+  it("does not count idle time while a tool call is held, and never fires after stop", async () => {
+    const fired: string[] = [];
+    const w = createRunWatchdog({ timeoutMs: 10_000, idleTimeoutMs: 50 }, (r) => fired.push(r));
+    w.pause();
+    w.pause();
+    await wait(120);
+    w.resume();
+    await wait(80);
+    expect(fired).toEqual([]); // still one hold open
+    w.resume();
+    await wait(30);
+    w.stop();
+    await wait(100);
+    expect(fired).toEqual([]);
+    expect(w.expired).toBeNull();
+  });
+});
+
+describe("a process adapter built on runHarnessProcess", () => {
+  const harness = createSampleHarness({ bin: FAKE_CLI_PATH });
+  const scenarioEnv: Record<HarnessScenario, Record<string, string>> = {
+    reply: { FAKE_CLI_FIXTURE: fixture("sample-reply.jsonl") },
+    resume: { FAKE_CLI_FIXTURE: fixture("sample-reply.jsonl") },
+    tool: { FAKE_CLI_FIXTURE: fixture("sample-tool.jsonl") },
+    error: { FAKE_CLI_FIXTURE: fixture("sample-error.jsonl") },
+    crash: {
+      FAKE_CLI_FIXTURE: fixture("sample-reply.jsonl"),
+      FAKE_CLI_SCENARIO: "crash",
+      FAKE_CLI_LINES: "2",
+    },
+    hang: {
+      FAKE_CLI_FIXTURE: fixture("sample-reply.jsonl"),
+      FAKE_CLI_SCENARIO: "hang",
+      FAKE_CLI_LINES: "2",
+    },
+  };
+  const request = (scenario: HarnessScenario, over: Partial<RunRequest> = {}) => {
+    const req = tempRunRequest({
+      mcp: {
+        name: "polvo",
+        url: "http://127.0.0.1:1/mcp",
+        token: "f".repeat(64),
+        tools: ["sample_echo"],
+      },
+      ...over,
+    });
+    made.push(req);
+    req.env = {
+      ...req.env,
+      ...scenarioEnv[scenario],
+      // The fixture's conversation id becomes whichever id the adapter put on argv.
+      FAKE_CLI_REPLACE: JSON.stringify({ "FIXTURE-CONVERSATION": "@flag:--resume|--session-id" }),
+    };
+    if (scenario === "resume") req.conversationId = "conv-earlier";
+    return req;
+  };
+
+  registerConformance(
+    harnessConformance(() => harness, {
+      request,
+      probe: { env: cliEnv() },
+      secrets: ["f".repeat(64)],
+    }),
+    it,
+  );
+
+  it("maps a recorded stream to normalised events", async () => {
+    const req = request("reply", { priorCostMicrousd: 2_500 });
+    const { events, exit } = await collectRun(await harness.start(req));
+    expect(exit.code).toBe(0);
+    expect(events).toEqual([
+      { kind: "conversation", id: `conv-${req.runId}` },
+      { kind: "text", messageId: "m1", text: "Hel", delta: true },
+      { kind: "text", messageId: "m1", text: "lo.", delta: true },
+      { kind: "text", messageId: "m1", text: "Hello.", delta: false },
+      { kind: "turn", n: 1 },
+      { kind: "usage", inputTokens: 1200, outputTokens: 40, mode: "delta" },
+      { kind: "context", usedTokens: 1240, limitTokens: 200000 },
+      { kind: "cost", microusd: 10_000, mode: "total", estimated: false }, // 12 500 total minus 2 500 prior
+      { kind: "result", ok: true, text: "Hello.", stopReason: "end_turn" },
+    ]);
+  });
+
+  it("survives junk on stdout", async () => {
+    const req = request("reply");
+    req.env.FAKE_CLI_SCENARIO = "junk";
+    const { events } = await collectRun(await harness.start(req));
+    expect(events.at(-1)).toMatchObject({ kind: "result", ok: true });
+    expect(events.filter((e) => e.kind === "error")).toEqual([]);
+  });
+
+  it("writes the MCP token to a private file, not to argv, and removes it when the run ends", async () => {
+    const req = request("reply");
+    const echo = join(req.home, "echo.json");
+    req.env.FAKE_CLI_ECHO_FILE = echo;
+    await collectRun(await harness.start(req));
+    const seen = JSON.parse(readFileSync(echo, "utf8")) as { argv: string[]; stdin: string };
+    expect(seen.stdin).toBe(req.prompt);
+    expect(seen.argv.join(" ")).not.toContain(req.mcp!.token);
+    expect(seen.argv).toContain(join(req.runDir, "mcp.json"));
+    expect(listFiles(req.runDir)).toEqual([]);
+  });
+
+  it("reports a binary that cannot start as a fatal error event", async () => {
+    const broken = createSampleHarness({ bin: "/nonexistent/polvo-nope" });
+    const { events, exit } = await collectRun(await broken.start(request("reply")));
+    expect(events.at(-1)).toEqual({
+      kind: "error",
+      message: "could not start sample: ENOENT",
+      fatal: true,
+    });
+    expect(exit.code).toBeNull();
+  });
+
+  it("turns a throwing mapper into a non-fatal error and still ends properly", async () => {
+    const { runHarnessProcess } = await import("../src/harness/index.js");
+    const req = request("reply");
+    const prepared = await harness.prepare(req);
+    const handle = runHarnessProcess({
+      req,
+      prepared,
+      name: "sample",
+      map: () => {
+        throw new Error("unexpected shape");
+      },
+    });
+    const { events } = await collectRun(handle);
+    expect(events.filter((e) => e.kind === "error" && !e.fatal).length).toBeGreaterThan(0);
+    expect(events.at(-1)).toMatchObject({ kind: "error", fatal: true }); // no result was ever mapped
+    expect(listFiles(req.runDir)).toEqual([]);
+  });
+
+  it("failedHandle is one fatal error and a finished exit", async () => {
+    const { events, exit } = await collectRun(failedHandle("nope"));
+    expect(events).toEqual([{ kind: "error", message: "nope", fatal: true }]);
+    expect(exit).toEqual({ code: null, signal: null, stderrTail: "" });
+  });
+});
+
+describe("summaryRequest", () => {
+  it("asks for a hand-over note on the same conversation, read-only and without tools", () => {
+    const req = tempRunRequest({
+      conversationId: "conv-1",
+      mcp: { name: "polvo", url: "u", token: "t", tools: ["a"] },
+      network: true,
+    });
+    made.push(req);
+    const s = summaryRequest(req);
+    expect(s).toMatchObject({
+      purpose: "summary",
+      conversationId: "conv-1",
+      permission: "read",
+      mcp: null,
+      network: false,
+      skills: [],
+      attachments: [],
+    });
+    expect(s.prompt).toMatch(/hand-over note/);
+    expect(s.limits.maxTurns).toBeLessThanOrEqual(4);
+    expect(s.limits.timeoutMs).toBeLessThanOrEqual(5 * 60_000);
+    expect(s.env).toBe(req.env);
+  });
+});
