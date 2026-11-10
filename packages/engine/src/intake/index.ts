@@ -13,6 +13,7 @@ import {
   getSpaceSettings,
   getThread,
   listAgents,
+  setChannelPlace,
 } from "@polvo/db";
 
 import type { EngineAudit } from "../audit/index.js";
@@ -52,7 +53,7 @@ export function createIntake(d: {
   const log = deps.log.child({ area: "intake" });
   const listeners = new Map<string, Set<Listener>>();
   const recent = new Map<string, number[]>();
-  /** Where to answer a conversation. In memory: `channel_bindings` has no column for the place. */
+  /** Where to answer a conversation: kept on the binding (`place_id`), cached here. */
   const places = new Map<string, string>();
   const lkey = (spaceId: string, channelId: string) => `${spaceId}:${channelId}`;
   const ckey = (spaceId: string, channelId: string, conversationKey: string) =>
@@ -64,7 +65,15 @@ export function createIntake(d: {
     text: string,
   ) {
     const channel = deps.registry(space.id).channel(msg.channelId);
-    const placeId = places.get(ckey(space.id, msg.channelId, msg.conversationKey));
+    const k = ckey(space.id, msg.channelId, msg.conversationKey);
+    let placeId = places.get(k);
+    if (!placeId) {
+      // After a restart the cache is empty; the binding remembers.
+      const stored = await inSpace(space, (db) =>
+        getChannelBinding(db, msg.channelId, msg.conversationKey),
+      ).catch(() => null);
+      if (stored?.placeId) places.set(k, (placeId = stored.placeId));
+    }
     if (!channel || !placeId) return;
     try {
       await channel.send({
@@ -97,6 +106,8 @@ export function createIntake(d: {
   async function threadFor(space: SpaceRef, msg: InboundMessage): Promise<string | null> {
     const bound = await inSpace(space, async (db) => {
       const binding = await getChannelBinding(db, msg.channelId, msg.conversationKey);
+      if (binding && binding.placeId !== msg.place.id)
+        await setChannelPlace(db, msg.channelId, msg.conversationKey, msg.place.id);
       const session = binding ? await getSession(db, binding.sessionId) : null;
       return session?.threadId ?? null;
     });
@@ -113,6 +124,7 @@ export function createIntake(d: {
         channelId: msg.channelId,
         conversationKey: msg.conversationKey,
         sessionId: ref.sessionId,
+        placeId: msg.place.id,
       }),
     );
     return ref.threadId;

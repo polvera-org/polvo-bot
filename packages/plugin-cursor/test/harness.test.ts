@@ -348,3 +348,15 @@ describe("probe", () => {
     expect(parseVersion("nothing")).toBeNull();
   });
 });
+
+describe("the process for recovery", () => {
+  it("the handle carries the process group leader's pid and the binary started", async () => {
+    const r = req();
+    r.env.FAKE_CLI_SCENARIO = "echo";
+    r.env.FAKE_CLI_ECHO_FILE = join(temp(), "echo.json");
+    const handle = await harness().start(r);
+    expect(handle.pid).toEqual(expect.any(Number));
+    expect(handle.command).toBe(FAKE_CLI_PATH);
+    await collectRun(handle);
+  });
+});

@@ -3,6 +3,7 @@ export { ScopeRegistry } from "./scope.js";
 export type { IssuedToken, RunScope } from "./scope.js";
 export {
   assertRulePattern,
+  createDbRuleStore,
   createFileRuleStore,
   createMemoryRuleStore,
   patternMatches,

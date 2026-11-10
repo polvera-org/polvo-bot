@@ -1,15 +1,19 @@
 // Allow rules for the `permission` tool: what the owner chose to "always allow" from an approval
 // card. A rule is narrow by construction: one tool, one subject (a command, a path, a URL), for
-// one agent or for one workspace. The default store is a file per space under the data directory;
-// `@polvo/db` has no table for it yet (see README, "Missing in other packages").
+// one agent or for one workspace. The default store is the space's `permission_rules` table;
+// rules an earlier version kept in a file per space are imported from it once.
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+
+import { addPermissionRule, listPermissionRules, removePermissionRule } from "@polvo/db";
+import type { PermissionRuleRow } from "@polvo/db";
 import path from "node:path";
 
 import type { SpaceRef } from "@polvo/kernel";
 import { KeyedMutex } from "@polvo/workspaces";
 
 import { canonicalJson } from "../core/canonical.js";
+import { inSpace } from "../core/context.js";
 
 export interface PermissionRule {
   id: string;
@@ -189,3 +193,102 @@ export function createMemoryRuleStore(): PermissionRuleStore {
     },
   };
 }
+
+const fromRow = (r: PermissionRuleRow): PermissionRule => ({
+  id: r.id,
+  scope: r.scope as PermissionRule["scope"],
+  agentId: r.agentId,
+  workspaceId: r.workspaceId,
+  toolName: r.toolName,
+  pattern: r.pattern,
+  createdBy: r.createdBy,
+  createdAt: r.createdAt.toISOString(),
+});
+
+/**
+ * Rules in the space's `permission_rules` table (the default). With `legacyFile`, the rules an
+ * earlier version kept in a JSON file are imported the first time a space is read in this
+ * process, and the file is then renamed `<file>.imported` so it is imported once. A rule whose
+ * agent or workspace no longer exists is skipped.
+ */
+export function createDbRuleStore(
+  o: { legacyFile?: (space: SpaceRef) => string; log?: { warn(o: object, m: string): void } } = {},
+): PermissionRuleStore {
+  const imported = new Map<string, Promise<void>>();
+  const locks = new KeyedMutex();
+
+  async function importFile(space: SpaceRef): Promise<void> {
+    if (!o.legacyFile) return;
+    const file = o.legacyFile(space);
+    let text: string;
+    try {
+      text = await readFile(file, "utf8");
+    } catch {
+      return; // no file: nothing to import
+    }
+    for (const r of parseRules(text)) {
+      const scope = r.scope;
+      const agentId = scope === "agent" ? (r.agentId ?? null) : null;
+      const workspaceId = scope === "workspace" ? (r.workspaceId ?? null) : null;
+      if ((scope === "agent" && !agentId) || (scope === "workspace" && !workspaceId)) continue;
+      const at = r.createdAt ? new Date(r.createdAt) : null;
+      try {
+        await inSpace(space, (db) =>
+          addPermissionRule(db, {
+            ...(UUID.test(r.id) ? { id: r.id } : {}),
+            scope,
+            agentId,
+            workspaceId,
+            toolName: r.toolName,
+            pattern: r.pattern,
+            createdBy: typeof r.createdBy === "string" ? r.createdBy : "",
+            ...(at && !Number.isNaN(at.getTime()) ? { createdAt: at } : {}),
+          }),
+        );
+      } catch (err) {
+        o.log?.warn({ ruleId: r.id, err: String(err) }, "an allow rule could not be imported");
+      }
+    }
+    await rename(file, `${file}.imported`).catch(() => undefined);
+  }
+
+  const ready = (space: SpaceRef): Promise<void> => {
+    let p = imported.get(space.id);
+    if (!p) {
+      p = locks.run(space.id, () => importFile(space));
+      imported.set(space.id, p);
+      // A failed import is tried again on the next read.
+      p.catch(() => imported.delete(space.id));
+    }
+    return p;
+  };
+
+  return {
+    async list(space) {
+      await ready(space);
+      return (await inSpace(space, (db) => listPermissionRules(db))).map(fromRow);
+    },
+    async add(space, rule) {
+      assertRulePattern(rule.pattern);
+      await ready(space);
+      const { rule: row } = await inSpace(space, (db) =>
+        addPermissionRule(db, {
+          scope: rule.scope,
+          agentId: rule.scope === "agent" ? rule.agentId : null,
+          workspaceId: rule.scope === "workspace" ? rule.workspaceId : null,
+          toolName: rule.toolName,
+          pattern: rule.pattern,
+          createdBy: rule.createdBy,
+        }),
+      );
+      return fromRow(row);
+    },
+    async remove(space, id) {
+      if (!UUID.test(id)) return false;
+      await ready(space);
+      return inSpace(space, (db) => removePermissionRule(db, id));
+    },
+  };
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

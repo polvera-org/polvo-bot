@@ -74,3 +74,4 @@ export * from "./repos/spend.js";
 export * from "./repos/channels.js";
 export * from "./repos/pages.js";
 export * from "./repos/audit.js";
+export * from "./repos/permission-rules.js";

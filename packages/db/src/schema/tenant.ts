@@ -14,6 +14,7 @@ import {
   smallint,
   text,
   timestamp,
+  unique,
   uniqueIndex,
   uuid,
   type AnyPgColumn,
@@ -61,7 +62,8 @@ export const END_REASONS = [
 ] as const;
 export type EndReason = (typeof END_REASONS)[number];
 
-export const AUTHOR_KINDS = ["owner", "automation", "system", "channel"] as const;
+/** `agent`: an agent posting on its own (a routine's digest, a helper's report), not a run's output. */
+export const AUTHOR_KINDS = ["owner", "automation", "system", "channel", "agent"] as const;
 export type AuthorKind = (typeof AUTHOR_KINDS)[number];
 
 export const MESSAGE_STATUSES = ["sent", "queued", "cancelled"] as const;
@@ -660,7 +662,12 @@ export const runs = pgTable(
     outputTokens: bigint("output_tokens", { mode: "number" }).notNull().default(0),
     lastSeq: integer("last_seq").notNull().default(0),
     report: jsonb("report"),
+    // The harness process group leader while the run is active (recovery signals it after a crash).
     pid: integer("pid"),
+    // The binary that was started as `pid`. Recovery signals the group only if it still runs this.
+    harnessCommand: text("harness_command"),
+    // Where the run came from (`ORIGIN_KINDS`), so a list needs no join. Null on rows from before.
+    origin: text("origin"),
     idempotencyKey: text("idempotency_key").unique("runs_idempotency_uq"),
     startedAt: timestamp("started_at", { withTimezone: true }),
     finishedAt: timestamp("finished_at", { withTimezone: true }),
@@ -668,6 +675,7 @@ export const runs = pgTable(
   },
   (t) => [
     check("runs_status_check", oneOf(t.status, RUN_STATES)),
+    check("runs_origin_check", sql`${t.origin} is null or ${oneOf(t.origin, ORIGIN_KINDS)}`),
     check(
       "runs_end_reason_check",
       sql`${t.endReason} is null or ${oneOf(t.endReason, END_REASONS)}`,
@@ -739,11 +747,15 @@ export const approvals = pgTable(
     decidedAt: timestamp("decided_at", { withTimezone: true }),
     consumedAt: timestamp("consumed_at", { withTimezone: true }),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    // Where what asked came from (`ORIGIN_KINDS`): the run's origin, or `owner` for a session
+    // action. Null on rows from before the column existed.
+    origin: text("origin"),
     ...timestamps(),
   },
   (t) => [
     check("approvals_origin_kind_check", oneOf(t.originKind, APPROVAL_ORIGINS)),
     check("approvals_status_check", oneOf(t.status, APPROVAL_STATUSES)),
+    check("approvals_origin_check", sql`${t.origin} is null or ${oneOf(t.origin, ORIGIN_KINDS)}`),
     check(
       "approvals_decided_via_check",
       sql`${t.decidedVia} is null or ${oneOf(t.decidedVia, DECIDED_VIA)}`,
@@ -889,6 +901,8 @@ export const spend = pgTable(
     id: uuid("id").primaryKey().defaultRandom(),
     kind: text("kind").notNull(),
     ref: text("ref"),
+    // The agent the cost was for (a router pick, a summary), when there is one.
+    agentId: uuid("agent_id").references(() => agents.id, { onDelete: "set null" }),
     microusd: microusd("microusd").notNull(),
     estimated: boolean("estimated").notNull().default(false),
     createdAt: createdAt(),
@@ -898,6 +912,7 @@ export const spend = pgTable(
     check("spend_microusd_check", sql`${t.microusd} >= 0`),
     index("spend_created_idx").on(t.createdAt),
     index("spend_ref_idx").on(t.ref, t.createdAt),
+    index("spend_agent_created_idx").on(t.agentId, t.createdAt),
   ],
 );
 
@@ -910,9 +925,45 @@ export const channelBindings = pgTable(
     sessionId: uuid("session_id")
       .notNull()
       .references(() => sessions.id, { onDelete: "cascade" }),
+    // Where replies go (a Slack channel id), next to the conversation key. Null until known.
+    placeId: text("place_id"),
     ...timestamps(),
   },
   (t) => [primaryKey({ columns: [t.channelId, t.conversationKey] })],
+);
+
+// ── Permission rules ───────────────────────────────────────────────────────
+
+export const PERMISSION_RULE_SCOPES = ["agent", "workspace"] as const;
+export type PermissionRuleScope = (typeof PERMISSION_RULE_SCOPES)[number];
+
+/**
+ * "Always allow" rules for the engine's `permission` tool: one harness tool and one subject (an
+ * exact command, path or URL, or a prefix ending in `*`), for one agent or for one workspace.
+ * Written only by the host from an approval card; an agent cannot grant itself one.
+ */
+export const permissionRules = pgTable(
+  "permission_rules",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    scope: text("scope").notNull(),
+    agentId: uuid("agent_id").references(() => agents.id, { onDelete: "cascade" }),
+    workspaceId: uuid("workspace_id").references(() => workspaces.id, { onDelete: "cascade" }),
+    toolName: text("tool_name").notNull(),
+    pattern: text("pattern").notNull(),
+    createdBy: text("created_by").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    check("permission_rules_scope_check", oneOf(t.scope, PERMISSION_RULE_SCOPES)),
+    check(
+      "permission_rules_target_check",
+      sql`(${t.scope} = 'agent' and ${t.agentId} is not null) or (${t.scope} = 'workspace' and ${t.workspaceId} is not null)`,
+    ),
+    unique("permission_rules_uq")
+      .on(t.scope, t.agentId, t.workspaceId, t.toolName, t.pattern)
+      .nullsNotDistinct(),
+  ],
 );
 
 /** Dedup of delivered inbound messages (SLK-5). */

@@ -68,6 +68,12 @@ export interface HarnessCapabilities {
    * new conversation seeded with it, and records a new segment.
    */
   compaction: "self" | "engine";
+  /**
+   * Sends the prompts it would show a person for its own tools (shell, file, fetch) to the host's
+   * `permission` tool (Claude: `--permission-prompt-tool`). Absent: unknown, and the engine
+   * infers it from its own configuration.
+   */
+  permissionPrompt?: boolean;
 }
 
 export interface HarnessModel {
@@ -215,6 +221,14 @@ export interface RunHandle {
   /** SIGTERM to the process group, SIGKILL after grace. Resolves when the tree is dead. Idempotent. */
   cancel(graceMs?: number): Promise<void>;
   exit: Promise<HarnessExit>;
+  /**
+   * The harness process, when one was started. It leads its own process group (pgid = pid), so
+   * `kill(-pid)` reaches the whole tree. The engine records it so recovery can stop a harness
+   * that outlived a crash of the host.
+   */
+  pid?: number;
+  /** The binary started as `pid` (argv[0]). Recovery signals the group only if it still runs this. */
+  command?: string;
 }
 
 export interface Harness {
@@ -343,6 +357,7 @@ export const harnessCapabilitiesSchema = z.strictObject({
   toolCallHoldMs: z.number().int().positive(),
   contextUsage: z.boolean(),
   compaction: z.enum(["self", "engine"]),
+  permissionPrompt: z.boolean().optional(),
 });
 
 export const harnessModelSchema = z.strictObject({

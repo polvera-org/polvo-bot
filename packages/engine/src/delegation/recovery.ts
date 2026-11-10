@@ -13,6 +13,7 @@ import {
   getAgent,
   getApproval,
   getRun,
+  getSession,
   listActiveRuns,
   listRunEvents,
   updateSession,
@@ -70,10 +71,18 @@ export async function recoverDelegations(
   }
   for (const sessionId of close) {
     try {
-      await inSpace(space, (db) =>
-        updateSession(db, sessionId, { endedAt: new Date(), checkoutPath: null, changes: "none" }),
-      );
-      out.sessions.push(sessionId);
+      const closed = await inSpace(space, async (db) => {
+        const s = await getSession(db, sessionId);
+        // Already closed (a second call for the same restart): leave it as it is.
+        if (!s || (s.endedAt && !s.checkoutPath)) return false;
+        await updateSession(db, sessionId, {
+          endedAt: new Date(),
+          checkoutPath: null,
+          changes: "none",
+        });
+        return true;
+      });
+      if (closed) out.sessions.push(sessionId);
     } catch (err) {
       d.log.error(
         { sessionId, err: d.redactor.redactError(err) },
@@ -134,6 +143,12 @@ export async function recoverDelegations(
       const name = helper?.name ?? "The helper";
       const ended = !!child && isTerminalRunState(child.status as RunState);
       const report: { summary?: unknown } | null = child?.report ?? null;
+      if (!ended)
+        log.append({
+          type: "notice",
+          code: "delegation_interrupted",
+          message: `The app restarted while ${name} was working on this.`,
+        });
       log.append({
         type: "delegation.finished",
         delegationId: o.delegationId,

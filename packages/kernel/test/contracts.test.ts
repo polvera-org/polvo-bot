@@ -506,3 +506,38 @@ describe("graphs and bundles", () => {
     expect(contentHash("x")).toMatch(/^[0-9a-f]{64}$/);
   });
 });
+
+describe("engine-gaps additions", () => {
+  it("capabilities may say whether the harness asks the permission tool; absent stays valid", async () => {
+    const { harnessCapabilitiesSchema } = await import("../src/index.js");
+    const base = {
+      resume: true,
+      tools: true,
+      cost: "none",
+      usage: false,
+      textDeltas: false,
+      images: false,
+      hardBudget: false,
+      toolCallHoldMs: 1000,
+      contextUsage: false,
+      compaction: "engine",
+    };
+    expect(harnessCapabilitiesSchema.safeParse(base).success).toBe(true);
+    expect(harnessCapabilitiesSchema.safeParse({ ...base, permissionPrompt: true }).success).toBe(
+      true,
+    );
+    expect(harnessCapabilitiesSchema.safeParse({ ...base, permissionPrompt: "yes" }).success).toBe(
+      false,
+    );
+  });
+
+  it("an agent can be an author, and delegation has notice codes", async () => {
+    const { runEventBodySchema } = await import("../src/index.js");
+    const author: import("../src/index.js").Author = { kind: "agent", agentId: "a1" };
+    expect(author.kind).toBe("agent");
+    for (const code of ["delegation_refused", "delegation_stopped", "delegation_interrupted"])
+      expect(runEventBodySchema.safeParse({ type: "notice", code, message: "m" }).success).toBe(
+        true,
+      );
+  });
+});

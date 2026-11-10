@@ -77,6 +77,22 @@ export function asEngineError(err: unknown, redactor: SecretRedactor): unknown {
   return new EngineError("refused", redactor.redact(err.message), { code: err.code });
 }
 
+/**
+ * `EngineError.detail.reason` of a session action refused on a helper's session. Commit, discard
+ * and pull requests exist only on the root session (architecture 8): a helper works in its
+ * caller's folder, and only the caller's thread may act on it.
+ */
+export const HELPER_SESSION_REFUSAL = "helper_session";
+
+function refuseOnHelper(session: Session): void {
+  if (session.parentSessionId)
+    throw new EngineError(
+      "refused",
+      "This is a helper's part of the work. Commit, discard or open a pull request from the chat that asked for it.",
+      { reason: HELPER_SESSION_REFUSAL, rootSessionId: session.rootSessionId },
+    );
+}
+
 export function createSessionActions(d: SessionActionsDeps) {
   const { spaces, workspaces, approvals, audit, redactor } = d;
 
@@ -174,6 +190,7 @@ export function createSessionActions(d: SessionActionsDeps) {
     o: { message: string; by: { userId: string } },
   ) {
     const { rt, session, ref } = await load(space, sessionId);
+    refuseOnHelper(session);
     return commitRef(space, rt, session, need(ref), o);
   }
 
@@ -211,6 +228,7 @@ export function createSessionActions(d: SessionActionsDeps) {
     o: { confirm?: boolean; by: { userId: string } },
   ): Promise<{ needsConfirm: boolean }> {
     const { rt, session, ref } = await load(space, sessionId);
+    refuseOnHelper(session);
     if (ref) return discardRef(space, session, ref, o);
     if (!session.checkoutPath) return { needsConfirm: false };
     // A scratch folder: nothing in git to lose track of, but the files go.
@@ -238,6 +256,7 @@ export function createSessionActions(d: SessionActionsDeps) {
     o: { title?: string; body?: string; pushOnly?: boolean; by: { userId: string } },
   ): Promise<{ approvalId: string }> {
     const { session, ref: maybe } = await load(space, sessionId);
+    refuseOnHelper(session);
     const ref = need(maybe);
     const workspace = await inSpace(space, (db) => getWorkspace(db, session.workspaceId!));
     if (!workspace?.remoteUrl)

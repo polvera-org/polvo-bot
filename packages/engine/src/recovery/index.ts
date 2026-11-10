@@ -5,6 +5,10 @@
 //   notice(restart) -> approval.resolved(cancelled) for what it was waiting on -> tool.finished
 //   for calls left open -> report (stored cost, fresh diff stat) -> run.status failed / restart
 //
+// A harness process the engine recorded for the run and that is still alive (the host crashed
+// without its supervisor killing the tree) is stopped first, after checking it is that process
+// (./processes.ts).
+//
 // Nothing else is touched: checkouts, conversation ids and HOMEs stay, so the owner's next
 // message resumes the same conversation in the same folder. Queued messages stay queued; they do
 // not start by themselves. Approvals of automations stay pending and answerable.
@@ -27,6 +31,7 @@ import type { Spaces } from "../core/context.js";
 import { RunLog } from "../events/index.js";
 import type { SecretRedactor } from "../redact/index.js";
 import { checkoutRefOf } from "../sessions/workdir.js";
+import { stopOrphanProcess } from "./processes.js";
 import type { Presence } from "../threads/presence.js";
 
 export interface RecoveryReport {
@@ -36,6 +41,8 @@ export interface RecoveryReport {
   approvals: string[];
   /** Approvals that expired while the app was down. */
   expired: string[];
+  /** Runs whose harness process group was still alive and was stopped. Absent when none. */
+  processes?: string[];
 }
 
 export interface RecoveryDeps {
@@ -48,6 +55,8 @@ export interface RecoveryDeps {
   log: Logger;
   /** Runs this process is executing: never orphans. */
   isLive(runId: string): boolean;
+  /** How long a leftover harness gets between SIGTERM and SIGKILL. Default 5 s. */
+  killGraceMs?: number;
 }
 
 export async function recoverSpace(d: RecoveryDeps, space: SpaceRef): Promise<RecoveryReport> {
@@ -75,7 +84,27 @@ export async function recoverSpace(d: RecoveryDeps, space: SpaceRef): Promise<Re
   }
   return out;
 
+  /** A harness that outlived the crash is still spending: stop it, if it is certainly that one. */
+  async function stopLeftover(run: Run): Promise<void> {
+    if (!run.pid || !run.harnessCommand) return;
+    const result = await stopOrphanProcess({
+      pid: run.pid,
+      command: run.harnessCommand,
+      since: run.createdAt,
+      graceMs: d.killGraceMs ?? 5000,
+    });
+    if (result === "stopped") (out.processes ??= []).push(run.id);
+    if (result === "stopped" || result === "mismatch" || result === "unknown")
+      d.log.warn({ runId: run.id, pid: run.pid, result }, "leftover harness process");
+  }
+
   async function endOrphan(run: Run): Promise<string[]> {
+    await stopLeftover(run).catch((err: unknown) =>
+      d.log.error(
+        { runId: run.id, err: d.redactor.redactError(err) },
+        "could not stop a leftover harness",
+      ),
+    );
     const { session, stored } = await inSpace(space, async (db) => ({
       session: await getSession(db, run.sessionId),
       stored: await listRunEvents(db, run.id),
@@ -173,3 +202,6 @@ export async function recoverSpace(d: RecoveryDeps, space: SpaceRef): Promise<Re
     return cancelled.map((a) => a.id);
   }
 }
+
+export { inspectProcess, parseElapsed, stopOrphanProcess } from "./processes.js";
+export type { OrphanProcessResult, ProcessInfo } from "./processes.js";
