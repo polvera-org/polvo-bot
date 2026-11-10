@@ -59,3 +59,42 @@ export type SpaceCreateInput = z.infer<typeof spaceCreateInput>;
 
 export const spacePatchInput = spaceCreateInput.pick({ name: true });
 export type SpacePatchInput = z.infer<typeof spacePatchInput>;
+
+// ── Hard delete (a space, or the whole account) ─────────────────────────────
+
+/**
+ * What the owner types to confirm a hard delete: `sudo delete <space name>`, the name of the
+ * space being deleted (for the account: the space open when they asked). Exact and
+ * case-sensitive; only the ends of what was typed are trimmed.
+ */
+export const deletePhrase = (spaceName: string): string => `sudo delete ${spaceName.trim()}`;
+
+/** True when `typed` is exactly the phrase for `spaceName`. The server checks it again. */
+export const matchesDeletePhrase = (typed: string, spaceName: string): boolean =>
+  typed.trim() === deletePhrase(spaceName);
+
+const deleteConfirm = z.string().max(400);
+const deletePassword = z.string().min(1).max(200);
+
+/**
+ * `DELETE /api/spaces/:id`. A phrase that does not match: 400 `validation_error`. A wrong
+ * password: 403 `forbidden`. Too many tries: 429 `rate_limited`.
+ */
+export const spaceDeleteInput = z.object({ confirm: deleteConfirm, password: deletePassword });
+export type SpaceDeleteInput = z.infer<typeof spaceDeleteInput>;
+
+/** `DELETE /api/account`: the phrase names `spaceId`'s space; errors as for a space. */
+export const accountDeleteInput = z.object({
+  confirm: deleteConfirm,
+  password: deletePassword,
+  spaceId: z.uuid(),
+});
+export type AccountDeleteInput = z.infer<typeof accountDeleteInput>;
+
+/**
+ * The answer to a hard delete. The data is gone from the database either way; `leftovers` names
+ * the folders (relative to the server's data folder) that could not be removed from disk, so the
+ * owner can be told. Empty when everything went.
+ */
+export const deleteResult = z.object({ leftovers: z.array(z.string()) });
+export type DeleteResult = z.infer<typeof deleteResult>;

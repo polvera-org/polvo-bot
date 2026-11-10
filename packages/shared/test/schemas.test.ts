@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  accountDeleteInput,
+  deletePhrase,
+  matchesDeletePhrase,
+  spaceDeleteInput,
   agentInputSchema,
   agentPatchSchema,
   credentialCreateInput,
@@ -149,5 +153,28 @@ describe("setup and settings", () => {
   it("a budget limit can be lifted with null", () => {
     expect(budgetPatch.parse({ monthlyLimitUsd: null })).toEqual({ monthlyLimitUsd: null });
     expect(() => budgetPatch.parse({ monthlyLimitUsd: -1 })).toThrow();
+  });
+});
+
+describe("hard delete", () => {
+  it("the phrase is `sudo delete <space name>`, exact and case-sensitive, ends trimmed", () => {
+    expect(deletePhrase("Acme")).toBe("sudo delete Acme");
+    expect(matchesDeletePhrase("sudo delete Acme", "Acme")).toBe(true);
+    expect(matchesDeletePhrase("  sudo delete Acme \n", "Acme")).toBe(true);
+    expect(matchesDeletePhrase("sudo delete acme", "Acme")).toBe(false);
+    expect(matchesDeletePhrase("Sudo delete Acme", "Acme")).toBe(false);
+    expect(matchesDeletePhrase("sudo  delete Acme", "Acme")).toBe(false);
+    expect(matchesDeletePhrase("delete Acme", "Acme")).toBe(false);
+    expect(matchesDeletePhrase("sudo delete Acme Inc", "Acme")).toBe(false);
+    expect(matchesDeletePhrase("", "Acme")).toBe(false);
+    expect(matchesDeletePhrase("sudo delete My Shop", "My Shop")).toBe(true);
+  });
+
+  it("a delete needs the phrase and a password; the account one names a space", () => {
+    expect(spaceDeleteInput.safeParse({ confirm: "sudo delete A", password: "x" }).success).toBe(true);
+    expect(spaceDeleteInput.safeParse({ confirm: "sudo delete A", password: "" }).success).toBe(false);
+    expect(spaceDeleteInput.safeParse({ confirm: "sudo delete A" }).success).toBe(false);
+    expect(accountDeleteInput.safeParse({ confirm: "sudo delete A", password: "x" }).success).toBe(false);
+    expect(accountDeleteInput.safeParse({ confirm: "sudo delete A", password: "x", spaceId: A }).success).toBe(true);
   });
 });
