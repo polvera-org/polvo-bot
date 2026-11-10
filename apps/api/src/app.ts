@@ -25,6 +25,7 @@ import { API_ROUTER_OPTIONS, createGuard, isPublicPath } from "./http/guard.js";
 import { pageMakers } from "./pages-makers.js";
 import { createMarket } from "./market/service.js";
 import type { Market } from "./market/service.js";
+import { agentProfileRoutes } from "./routes/agentProfile.js";
 import { agentRoutes } from "./routes/agents.js";
 import { automationRoutes } from "./routes/automations.js";
 import { instanceRoutes } from "./routes/instance.js";
@@ -138,6 +139,7 @@ export async function createApp(deps: ApiDeps, opts: CreateAppOptions = {}): Pro
   sessionRoutes(z, ctx);
   runRoutes(z, ctx);
   agentRoutes(z, ctx);
+  agentProfileRoutes(z, ctx);
   skillRoutes(z, ctx);
   teamRoutes(z, ctx);
   settingsRoutes(z, ctx);
