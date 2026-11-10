@@ -54,6 +54,8 @@ export interface DeploymentView {
   publishedAt: string | null;
   /** When the current preview link stops working; null when there is none. */
   previewExpiresAt: string | null;
+  /** The run that deployed it, so a caller can say which agent made it. Null: not known. */
+  runId: string | null;
 }
 
 export interface DeployResult {
@@ -186,6 +188,7 @@ export function createPagesService(deps: PagesServiceDeps): PagesService {
       createdAt: d.createdAt.toISOString(),
       publishedAt: iso(d.publishedAt),
       previewExpiresAt: previewLive ? iso(d.previewExpiresAt) : null,
+      runId: d.createdByRunId,
     };
   }
 

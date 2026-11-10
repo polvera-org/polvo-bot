@@ -23,7 +23,7 @@ import { z } from "zod";
 
 import { DeployRejected, PagesError } from "./errors.js";
 import { completeOwnerPublish, requestOwnerPublish } from "./host.js";
-import { PAGE_NAME_RE, type PagesService } from "./service.js";
+import { PAGE_NAME_RE, type DeploymentView, type PagesService } from "./service.js";
 
 export interface PagesRoutesOptions {
   service: PagesService;
@@ -33,6 +33,17 @@ export interface PagesRoutesOptions {
   tools(): ToolInvoker;
   /** The space's approvals, to read the binding on completion (the kernel's `Approvals` key). */
   approvalBinding?(space: SpaceRef, approvalId: string): Promise<unknown>;
+  /**
+   * Which agent (and which chat of theirs) each run belongs to, so a version can say who made it.
+   * Runs that are unknown are left out. Without this, `madeBy` is simply absent.
+   */
+  makers?(space: SpaceRef, runIds: string[]): Promise<Map<string, PageMaker>>;
+}
+
+/** Who made a version, as sent to the screens. */
+export interface PageMaker {
+  agentId: string;
+  threadId: string | null;
 }
 
 const nameParam = z.strictObject({ name: z.string().regex(PAGE_NAME_RE) });
@@ -84,15 +95,40 @@ export const pagesRoutes: FastifyPluginAsync<PagesRoutesOptions> = (app, opts) =
     return reply.code(500).send({ error: { code: "internal", message: "Something went wrong." } });
   });
 
+  /** Adds `madeBy` (from the run that deployed each version) and drops the internal run id. */
+  async function withMakers(space: SpaceRef, deployments: DeploymentView[]) {
+    const ids = [...new Set(deployments.map((d) => d.runId).filter((id): id is string => id !== null))];
+    const makers = ids.length > 0 && opts.makers ? await opts.makers(space, ids) : new Map<string, PageMaker>();
+    return deployments.map(({ runId, ...d }) => {
+      const madeBy = runId ? makers.get(runId) : undefined;
+      return { ...d, ...(madeBy ? { madeBy } : {}) };
+    });
+  }
+
   app.get("/", async (req) => {
     const { space } = await opts.resolve(req);
-    return { pages: await service.list(space) };
+    const pages = await service.list(space);
+    // The newest version's maker, per page, in one lookup.
+    const newest = await Promise.all(
+      pages.map(async (p) => (p.latestVersion === null ? null : (await service.get(space, p.name)).deployments[0] ?? null)),
+    );
+    const made = await withMakers(space, newest.filter((d): d is DeploymentView => d !== null));
+    const byVersion = new Map(made.map((d) => [d.id, d.madeBy]));
+    return {
+      pages: pages.map((p, i) => {
+        const madeBy = newest[i] ? byVersion.get(newest[i].id) : undefined;
+        return { ...p, ...(madeBy ? { madeBy } : {}) };
+      }),
+    };
   });
 
   app.get("/:name", async (req) => {
     const { space } = await opts.resolve(req);
     const { name } = parse(nameParam, req.params, "page name");
-    return service.get(space, name);
+    const { page, deployments } = await service.get(space, name);
+    const out = await withMakers(space, deployments);
+    const madeBy = out[0]?.madeBy;
+    return { page: { ...page, ...(madeBy ? { madeBy } : {}) }, deployments: out };
   });
 
   app.post("/:name/deployments", { bodyLimit: 60 * 1024 * 1024 }, async (req, reply) => {
