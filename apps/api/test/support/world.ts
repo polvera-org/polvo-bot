@@ -1,0 +1,394 @@
+// One call builds the whole API over real packages and a real Postgres, with only the harness
+// faked: a throwaway database per test file (from TEST_DATABASE_URL, never DATABASE_URL), the
+// real kernel, engine, automations, pages and bundles, and `app.inject` (no port is opened).
+import { execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+import { createAutomations } from "@polvo/automations";
+import type { Automations } from "@polvo/automations";
+import { bundles, catalog } from "@polvo/bundles";
+import { closePool, createPool, listPluginStates, migrateAll, savePluginState, withSpaceDb } from "@polvo/db";
+import {
+  DEFAULT_ENGINE_CONFIG,
+  createBudgetService,
+  createCredentialStore,
+  createEngine,
+  createSecretRedactor,
+  isSensitivePath,
+} from "@polvo/engine";
+import type { CredentialStore, Engine } from "@polvo/engine";
+import { Budget, DEFAULT_RUN_LIMITS, createKernel, defineTool, definePlugin } from "@polvo/kernel";
+import type { Kernel, PluginStateStore, SpaceRef } from "@polvo/kernel";
+import { createFakeHarness, createMemoryLogger } from "@polvo/kernel/testing";
+import type { FakeHarness } from "@polvo/kernel/testing";
+import { pagesHost } from "@polvo/pages";
+import { createTestPages } from "@polvo/pages/testing";
+import type { TestPages } from "@polvo/pages/testing";
+import { createAssist } from "@polvo/router";
+import { createWorkspaces } from "@polvo/workspaces";
+import type { LightMyRequestResponse } from "fastify";
+import pg from "pg";
+import { z } from "zod";
+
+import { createApp } from "../../src/app.js";
+import type { App } from "../../src/app.js";
+import { loadConfig } from "../../src/config.js";
+import type { ApiDeps } from "../../src/deps.js";
+import { createApiLogger } from "../../src/logger.js";
+import { createMarket } from "../../src/market/service.js";
+
+export const TEST_URL = process.env.TEST_DATABASE_URL;
+export const SKIP_MESSAGE =
+  "Postgres not reachable: set TEST_DATABASE_URL (e.g. postgres://polvo:polvo@127.0.0.1:5440/polvo_api). API tests skipped.";
+
+/** True when TEST_DATABASE_URL is set and reachable. Refuses the `polvo` database. */
+export async function dbReachable(): Promise<boolean> {
+  if (!TEST_URL) return false;
+  if (new URL(TEST_URL).pathname.slice(1) === "polvo")
+    throw new Error('TEST_DATABASE_URL points at "polvo", which tests must never use');
+  const c = new pg.Client({ connectionString: TEST_URL, connectionTimeoutMillis: 2000 });
+  try {
+    await c.connect();
+    await c.query("select 1");
+    return true;
+  } catch {
+    return false;
+  } finally {
+    await c.end().catch(() => undefined);
+  }
+}
+
+/** A database of its own for one test file, migrated; dropped by the returned function. */
+async function throwawayDb(): Promise<{ url: string; drop(): Promise<void> }> {
+  const name = `polvo_api_t_${randomBytes(6).toString("hex")}`;
+  const admin = new pg.Client({ connectionString: TEST_URL });
+  await admin.connect();
+  await admin.query(`create database ${name}`);
+  await admin.end();
+  const url = new URL(TEST_URL!);
+  url.pathname = `/${name}`;
+  return {
+    url: url.toString(),
+    async drop() {
+      const c = new pg.Client({ connectionString: TEST_URL });
+      await c.connect();
+      await c.query(`drop database if exists ${name} with (force)`);
+      await c.end();
+    },
+  };
+}
+
+export const PUBLIC_URL = "http://127.0.0.1:4420";
+export const ORIGIN = new URL(PUBLIC_URL).origin;
+
+/** Logins posted by the outward test tool, so a test can tell an approved call ran. */
+export const posted: string[] = [];
+
+const testPost = defineTool({
+  name: "test_post",
+  title: "Post",
+  description: "Posts text somewhere outside.",
+  input: z.object({ text: z.string() }),
+  output: z.object({ posted: z.string() }),
+  effect: "outward",
+  confirm: (i) => Promise.resolve({ action: "Post", summary: `Post "${i.text}"`, details: [{ label: "Text", value: i.text }], binding: i }),
+  execute(i) {
+    posted.push(i.text);
+    return Promise.resolve({ output: { posted: i.text } });
+  },
+});
+
+/** A plugin with a settings form: for validation issues, secret slots, health and actions. */
+const echoPlugin = definePlugin({
+  manifest: {
+    id: "echo",
+    name: "Echo",
+    version: "1.0.0",
+    summary: "Says things back.",
+    description: "A plugin with settings, for the API tests.",
+    provides: ["tool_provider"],
+    settings: {
+      fields: [
+        { key: "channel", kind: "text", label: "Channel", required: true },
+        { key: "limit", kind: "number", label: "Limit" },
+        { key: "token", kind: "secret", label: "Token", credentialType: "api_key" },
+      ],
+      actions: [{ id: "ping", label: "Try it" }],
+    },
+  },
+  health: () => Promise.resolve({ status: "ok", message: "Echo is fine." }),
+  action: (_ctx, id) => Promise.resolve({ ok: true, message: `did ${id}` }),
+});
+
+/** The kernel's plugin state in the space's `plugin_state` table (what `assemble` wires too). */
+const dbPluginStore: PluginStateStore = {
+  async list(space) {
+    const rows = await withSpaceDb({ spaceId: space.id, schemaName: space.schemaName }, (db) => listPluginStates(db));
+    return rows.map((r) => ({ pluginId: r.pluginId, enabled: r.enabled, config: (r.config as Record<string, unknown>) ?? {} }));
+  },
+  async save(space, s) {
+    await withSpaceDb({ spaceId: space.id, schemaName: space.schemaName }, (db) => savePluginState(db, s));
+  },
+};
+
+export interface WorldOptions {
+  env?: Record<string, string>;
+}
+
+export interface World {
+  app: App;
+  deps: ApiDeps;
+  kernel: Kernel;
+  engine: Engine;
+  automations: Automations;
+  credentials: CredentialStore;
+  pages: TestPages;
+  harness: FakeHarness;
+  dataDir: string;
+  /** `app.inject` with the app's origin (CSRF) and, when given, a cookie and a space. */
+  call(
+    method: "GET" | "POST" | "PATCH" | "DELETE" | "PUT",
+    url: string,
+    o?: { body?: unknown; cookie?: string; space?: string; headers?: Record<string, string> },
+  ): Promise<LightMyRequestResponse>;
+  /** Runs setup and answers the owner's cookie and first space. */
+  setup(o?: { firstAgent?: string; email?: string }): Promise<{ cookie: string; spaceId: string; agentId: string | null; userId: string }>;
+  spaceRef(spaceId: string): Promise<SpaceRef>;
+  /** A git repository with one commit, under the data dir. */
+  gitRepo(name?: string): string;
+  close(): Promise<void>;
+}
+
+/** `name=value` pairs of every Set-Cookie, joined for a Cookie header. */
+export function cookieOf(res: LightMyRequestResponse): string {
+  const raw = res.headers["set-cookie"];
+  const list = Array.isArray(raw) ? raw : raw ? [raw] : [];
+  return list.map((c) => c.split(";")[0]!).filter((c) => !c.endsWith("=")).join("; ");
+}
+
+const git = (cwd: string, ...args: string[]) =>
+  execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@test.invalid", "-c", "commit.gpgsign=false", ...args], {
+    cwd,
+    stdio: "pipe",
+  });
+
+export async function startWorld(o: WorldOptions = {}): Promise<World> {
+  const db = await throwawayDb();
+  await migrateAll(db.url);
+  await closePool();
+  const pool = createPool(db.url, { max: 8 });
+  const dataDir = realpathSync(mkdtempSync(path.join(tmpdir(), "polvo-api-")));
+
+  const config = loadConfig({
+    DATABASE_URL: db.url,
+    POLVO_DATA_DIR: dataDir,
+    POLVO_PUBLIC_URL: PUBLIC_URL,
+    BETTER_AUTH_SECRET: "test-secret-test-secret-test-secret-0123",
+    POLVO_ISOLATION: "none",
+    POLVO_HOST: "127.0.0.1",
+    ...o.env,
+  });
+  const redactor = createSecretRedactor({});
+  const log = createApiLogger({ level: process.env.TEST_LOG_LEVEL ?? "silent", redactor });
+  const credentials = createCredentialStore({ masterKey: randomBytes(32).toString("hex"), redactor });
+  const pages = await createTestPages({ baseUrl: "http://127.0.0.1:4430" });
+  const harness = createFakeHarness();
+  const klog = createMemoryLogger();
+
+  // The kernel is built with `automations.host` in it; automations reads the kernel lazily.
+  // eslint-disable-next-line prefer-const -- read lazily by closures made before it is assigned
+  let kernel!: Kernel;
+  // eslint-disable-next-line prefer-const -- same
+  let market!: ReturnType<typeof createMarket>;
+  const automations = createAutomations({
+    kernel: () => kernel,
+    log: klog,
+    bundleDeps: (space, req) => market.bundleDeps(space, req),
+  });
+  kernel = createKernel({
+    store: dbPluginStore,
+    log: klog,
+    secrets: (s, pluginId) => credentials.pluginSecrets(s, pluginId),
+    host: [automations.host, pagesHost(pages.service)],
+  });
+  await kernel.load([
+    definePlugin({
+      manifest: {
+        id: "testkit",
+        name: "Test kit",
+        version: "1.0.0",
+        summary: "The fake harness and an outward tool.",
+        description: "Registers what the API tests need.",
+        provides: ["harness", "tool_provider"],
+        defaultEnabled: true,
+      },
+      enable(ctx) {
+        ctx.register.harness(harness);
+        ctx.register.tool(testPost);
+      },
+    }),
+    echoPlugin,
+    bundles,
+  ]);
+
+  const budget = createBudgetService();
+  const engine = createEngine({
+    config: {
+      ...DEFAULT_ENGINE_CONFIG,
+      dataDir,
+      isolation: "none",
+      mcpPort: 0,
+      coalesceMs: 5,
+      checkpointEveryMs: 100,
+      shutdownWaitMs: 3000,
+      approvalSweepMs: 60_000,
+      limits: { ...DEFAULT_RUN_LIMITS, killGraceMs: 300 },
+      permissionHarnesses: ["fake"],
+    },
+    log: klog,
+    registry: (id) => kernel.registry(id),
+    events: kernel.events,
+    services: kernel.services,
+    redactor,
+    credentials,
+    budget,
+    workspaces: createWorkspaces({ dataDir, allowLocalRemotes: true, isSensitivePath }),
+  });
+  engine.provide();
+  // The engine takes the budget but does not provide it; automations look it up as a service.
+  kernel.services.provide(Budget, budget);
+  await engine.start();
+
+  const opened: string[] = [];
+  const deps: ApiDeps = {
+    config,
+    log,
+    pool,
+    kernel,
+    engine,
+    credentials,
+    automations,
+    pages: { service: pages.service },
+    catalog,
+    assist: createAssist({ apiKey: null }),
+    redactor,
+    spaces: {
+      async open(space) {
+        await kernel.openSpace(space);
+        await engine.openSpace(space);
+        await automations.openSpace(space);
+        pages.spaces.add(space);
+        opened.push(space.id);
+      },
+      async close(spaceId) {
+        await automations.closeSpace(spaceId);
+        await engine.closeSpace(spaceId);
+        await kernel.closeSpace(spaceId);
+      },
+    },
+    harnessProbe: () =>
+      Promise.resolve([{ id: "fake", name: "Fake", installed: true, version: "1.0.0", ready: true, hint: null }]),
+    version: "0.0.0-test",
+    hostLabel: "The test runner",
+  };
+  market = createMarket(deps);
+  const app = await createApp(deps, { sseHeartbeatMs: 50 });
+  await app.ready();
+
+  const world: World = {
+    app,
+    deps,
+    kernel,
+    engine,
+    automations,
+    credentials,
+    pages,
+    harness,
+    dataDir,
+    call(method, url, c = {}) {
+      return app.inject({
+        method,
+        url,
+        headers: {
+          origin: ORIGIN,
+          ...(c.cookie ? { cookie: c.cookie } : {}),
+          ...(c.space ? { "x-space-id": c.space } : {}),
+          ...(c.body !== undefined ? { "content-type": "application/json" } : {}),
+          ...c.headers,
+        },
+        ...(c.body !== undefined ? { payload: JSON.stringify(c.body) } : {}),
+      });
+    },
+    async setup(s = {}) {
+      const res = await world.call("POST", "/api/setup", {
+        body: {
+          name: "Owner",
+          email: s.email ?? "owner@test.invalid",
+          password: "correct horse battery",
+          spaceName: "Home",
+          ...(s.firstAgent ? { firstAgent: s.firstAgent } : {}),
+        },
+      });
+      if (res.statusCode !== 201) throw new Error(`setup failed: ${res.statusCode} ${res.body}`);
+      const body = res.json<{ user: { id: string }; spaceId: string; agentId: string | null }>();
+      return { cookie: cookieOf(res), spaceId: body.spaceId, agentId: body.agentId, userId: body.user.id };
+    },
+    async spaceRef(spaceId) {
+      const { rows } = await pool.query<{ schema_name: string; slug: string; timezone: string }>(
+        "select schema_name, slug, timezone from spaces where id = $1",
+        [spaceId],
+      );
+      const r = rows[0]!;
+      return { id: spaceId, schemaName: r.schema_name, slug: r.slug, timezone: r.timezone };
+    },
+    gitRepo(name = `repo-${randomBytes(3).toString("hex")}`) {
+      const repo = path.join(dataDir, "sources", name);
+      mkdirSync(repo, { recursive: true });
+      git(repo, "init", "-q", "-b", "main");
+      writeFileSync(path.join(repo, "README.md"), "# test\n");
+      git(repo, "add", "-A");
+      git(repo, "commit", "-q", "-m", "init");
+      return repo;
+    },
+    async close() {
+      await app.close();
+      await engine.shutdown();
+      await automations.stop();
+      await kernel.dispose();
+      await pages.cleanup();
+      await closePool();
+      await db.drop();
+      rmSync(dataDir, { recursive: true, force: true });
+    },
+  };
+  return world;
+}
+
+/** Polls until `fn` answers something truthy. */
+export async function until<T>(fn: () => T | Promise<T>, what = "condition", ms = 10_000): Promise<NonNullable<T>> {
+  const deadline = Date.now() + ms;
+  for (;;) {
+    const v = await fn();
+    if (v) return v;
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((r) => setTimeout(r, 20));
+  }
+}
+
+/** The SSE frames of a body: `{ id, event, data }` each. */
+export function frames(body: string): { id: number; event: string; data: unknown }[] {
+  return body
+    .split("\n\n")
+    .map((block) => {
+      const lines = block.split("\n").filter((l) => !l.startsWith(":") && l.length);
+      if (!lines.length) return null;
+      const get = (k: string) => lines.find((l) => l.startsWith(`${k}: `))?.slice(k.length + 2);
+      const id = get("id");
+      const data = get("data");
+      return id === undefined ? null : { id: Number(id), event: get("event") ?? "message", data: data ? (JSON.parse(data) as unknown) : null };
+    })
+    .filter((f): f is { id: number; event: string; data: unknown } => f !== null);
+}
