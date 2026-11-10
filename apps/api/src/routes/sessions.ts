@@ -6,6 +6,7 @@ import {
   approvalSchema,
   commitInput,
   commitResult,
+  discardInput,
   messageCreateInput,
   messageCreateResult,
   pullRequestInput,
@@ -21,7 +22,6 @@ import { z } from "zod";
 import type { RouteContext, ZApp } from "../app.js";
 import { attachmentUrlFor, loadSessionDetail, loadSessionDto, pendingSessions } from "../dto/load.js";
 import { approvalDto, messageDto, runDto } from "../dto/map.js";
-import { discardInput } from "../dto/pending.js";
 import { inSpace, spaceOf, userOf } from "../http/context.js";
 import { ApiError, conflict, invalid, notFound } from "../http/errors.js";
 

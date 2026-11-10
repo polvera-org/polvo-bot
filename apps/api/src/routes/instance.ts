@@ -17,6 +17,7 @@ import type { Space } from "@polvo/db";
 import type { SpaceRef } from "@polvo/kernel";
 import {
   aboutSchema,
+  healthSchema,
   meResult,
   setupInput,
   setupResult,
@@ -105,15 +106,16 @@ export function instanceRoutes(app: ZApp, ctx: RouteContext): void {
   const { deps, auth } = ctx;
   const none = { space: "none" } as const;
 
-  app.get("/health", { config: none }, async (_req, reply) => {
-    let database = "ok";
+  app.get("/health", { config: none, schema: { response: { 200: healthSchema, 503: healthSchema } } }, async (_req, reply) => {
+    let ok = true;
     try {
       await landlordQ("select 1");
     } catch {
-      database = "unavailable";
+      ok = false;
     }
-    const ok = database === "ok";
-    return reply.code(ok ? 200 : 503).send({ status: ok ? "ok" : "degraded", version: deps.version, database });
+    return reply
+      .code(ok ? 200 : 503)
+      .send({ status: ok ? ("ok" as const) : ("degraded" as const), version: deps.version, database: ok ? ("ok" as const) : ("unavailable" as const) });
   });
 
   app.get("/api/about", { config: none, schema: { response: { 200: aboutSchema } } }, (): AboutDto => ({

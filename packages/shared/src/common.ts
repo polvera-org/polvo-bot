@@ -21,3 +21,11 @@ export interface Page<T> {
   items: T[];
   nextCursor: string | null;
 }
+
+/** `GET /health`: the process and its database. 503 when the database is unavailable. */
+export const healthSchema = z.object({
+  status: z.enum(["ok", "degraded"]),
+  version: z.string(),
+  database: z.enum(["ok", "unavailable"]),
+});
+export type HealthDto = z.infer<typeof healthSchema>;

@@ -222,9 +222,27 @@ export const approvalSchema = z.object({
 });
 export type ApprovalDto = z.infer<typeof approvalSchema>;
 
-/** `POST /approvals/:id/decision`. The first decision wins; a second one answers 409. */
-export const approvalDecisionInput = z.object({ decision: z.enum(["approve", "deny"]) });
+/**
+ * "Always allow": approving also lets this agent (or anything in this workspace) do the same
+ * thing again without asking. Only with `decision: "approve"`; the engine's `RememberChoice`.
+ */
+export const APPROVAL_REMEMBER_SCOPES = ["agent", "workspace"] as const;
+export const approvalRemember = z.object({ scope: z.enum(APPROVAL_REMEMBER_SCOPES) });
+export type ApprovalRemember = z.infer<typeof approvalRemember>;
+
+/**
+ * `POST /approvals/:id/decision`. The first decision wins; a second one answers 409 `conflict`
+ * with `details: { status }`, the answer that was stored (an expired approval says `expired`).
+ */
+export const approvalDecisionInput = z.object({
+  decision: z.enum(["approve", "deny"]),
+  remember: approvalRemember.optional(),
+});
 export type ApprovalDecisionInput = z.infer<typeof approvalDecisionInput>;
+
+/** 409 details of a second answer to the same approval. */
+export const approvalDecidedDetails = z.object({ status: z.enum(APPROVAL_STATUSES) });
+export type ApprovalDecidedDetails = z.infer<typeof approvalDecidedDetails>;
 
 /* ---- session actions: diff, commit, discard, open PR ---- */
 
@@ -251,6 +269,13 @@ export const sessionDiffSchema = z.object({
 export type SessionDiff = z.infer<typeof sessionDiffSchema>;
 
 export const commitInput = z.object({ message: z.string().trim().min(1).max(2000) });
+
+/**
+ * `POST /sessions/:id/discard`. Discarding also drops commits made in the app; then the first call
+ * answers 409 with `details.reason = "needs_confirm"` and the screen repeats it with `confirm`.
+ */
+export const discardInput = z.object({ confirm: z.boolean().optional() }).optional();
+export type DiscardInput = z.input<typeof discardInput>;
 export type CommitInput = z.infer<typeof commitInput>;
 
 export const commitResult = z.object({

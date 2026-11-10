@@ -276,6 +276,8 @@ const THREAD_STATE: Record<string, ThreadDto["state"]> = {
 
 export interface ThreadFacts {
   thread: Thread;
+  /** The thread's agent was deleted: readable, takes no messages. */
+  agentDeleted?: boolean;
   /** The agent's or automation's name. */
   title: string;
   /** The open segment, or null before the first message. */
@@ -317,7 +319,8 @@ export function threadDto(f: ThreadFacts): ThreadDto {
         ? { text: t.lastMessagePreview, at: iso(t.lastMessageAt), from }
         : null,
     unreadCount: t.unreadCount,
-    state: THREAD_STATE[t.state] ?? "idle",
+    state: f.agentDeleted ? "idle" : (THREAD_STATE[t.state] ?? "idle"),
+    ...(f.agentDeleted ? { agentDeleted: true } : {}),
     segment,
     clearedAt: t.clearedBefore !== null ? iso(t.updatedAt) : null,
     createdAt: iso(t.createdAt),

@@ -12,20 +12,17 @@ import type { FastifyError, FastifyReply, FastifyRequest } from "fastify";
 import { hasZodFastifySchemaValidationErrors } from "fastify-type-provider-zod";
 import { ZodError } from "zod";
 
-/** Codes the API sends beyond shared's list. Statuses are fixed here. */
-const EXTRA_STATUS = { csrf_forbidden: 403 } as const;
-export type ErrorCode = ApiErrorCode | keyof typeof EXTRA_STATUS;
+/** Every code the API sends is in shared's list (`csrf_forbidden` moved there at integration). */
+export type ErrorCode = ApiErrorCode;
 
 export function statusOf(code: ErrorCode): number {
-  return code in API_ERROR_STATUS
-    ? API_ERROR_STATUS[code as ApiErrorCode]
-    : EXTRA_STATUS[code as keyof typeof EXTRA_STATUS];
+  return API_ERROR_STATUS[code];
 }
 
-export function errorBody(code: ErrorCode, message: string, details?: unknown) {
+export function errorBody(code: ErrorCode, message: string, details?: unknown): ApiErrorBody {
   return {
     error: { code, message, ...(details === undefined ? {} : { details }) },
-  } as ApiErrorBody;
+  };
 }
 
 /** Thrown by routes; the error handler answers it as is. */

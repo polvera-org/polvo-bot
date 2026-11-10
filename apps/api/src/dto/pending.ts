@@ -10,34 +10,8 @@ import {
   credentialSchema,
   isoDate,
   pluginActionResultSchema,
-  threadResetInput,
-  threadSettingsInput,
 } from "@polvo/shared";
 import { z } from "zod";
-
-const workDecision = z.enum(["commit", "discard", "carry"]);
-
-/** `POST /threads/:id/reset` also takes the owner's answer to "unsaved work" (the engine's `WorkDecision`). */
-export const threadResetInputExt = threadResetInput.extend({
-  decision: workDecision.optional(),
-  commitMessage: z.string().trim().min(1).max(2000).optional(),
-});
-
-/** `PATCH /threads/:id` takes the same answer: a program or workspace change starts a new segment. */
-export const threadSettingsInputExt = threadSettingsInput.extend({
-  decision: workDecision.optional(),
-  commitMessage: z.string().trim().min(1).max(2000).optional(),
-});
-
-/** 409 `conflict` details for `/new`, `/clear` and settings changes: what the unsaved work is. */
-export const unsavedWorkDetails = z.object({
-  reason: z.literal("unsaved_work"),
-  files: z.number().int(),
-  additions: z.number().int(),
-  deletions: z.number().int(),
-  appCommits: z.number().int(),
-  options: z.array(workDecision),
-});
 
 /** Edges carry the branch port (`sourcePort`, default `out`); without it a branch is lost on save. */
 export const automationEdgeExt = automationEdgeSchema.extend({ sourcePort: z.string().min(1).max(64).optional() });
@@ -83,33 +57,8 @@ export const credentialSchemaExt = credentialSchema;
 /** `PluginActionResult` as the kernel answers it (`ok`, `message`); `fix`, `reply`, `tookMs` stay unset for now. */
 export const pluginActionResultExt = pluginActionResultSchema;
 
-/** `GET /health` (architecture 12.2 `HealthDto`). */
-export const healthSchema = z.object({
-  status: z.enum(["ok", "degraded"]),
-  version: z.string(),
-  database: z.enum(["ok", "unavailable"]),
-});
-
-/** `POST /approvals/:id/decision` may also say "always allow" (the engine's `RememberChoice`). */
-export const approvalDecisionInputExt = z.object({
-  decision: z.enum(["approve", "deny"]),
-  remember: z.object({ scope: z.enum(["agent", "workspace"]) }).optional(),
-});
-
-/** `POST /sessions/:id/discard`: discarding app commits needs `confirm` (the engine answers `needsConfirm`). */
-export const discardInput = z.object({ confirm: z.boolean().optional() }).optional();
-
 /** Agent `traits` have no column yet: accepted and answered back as `[]`. */
 export const agentTraitsPending = z.array(z.string()).max(20);
-
-/**
- * Attachments: the stored record is `{ path, mime }`, so a message's attachment answers its file
- * name as `name`, `sizeBytes: 0` and no dimensions. Shared should carry what the upload answered.
- */
-export const storedAttachmentPending = z.object({ path: z.string(), mime: z.string() });
-
-/** Thread `clearedAt`: the thread keeps the cleared sequence number, not a time; the API answers the thread's `updatedAt`. */
-export const threadClearedPending = z.object({ clearedBefore: z.number().int().nullable() });
 
 /** `DELETE /team/edges/:id`: edges have a composite key; the API derives a stable uuid from the pair. */
 export const delegationEdgeIdPending = z.object({ fromAgentId: z.uuid(), toAgentId: z.uuid() });
@@ -127,9 +76,3 @@ export const pluginContributesWhenDisabledNote = z.object({ contributes: z.objec
 
 /** Plugin health `checkedAt` is kept in memory per process; it resets on restart. */
 export const pluginHealthCheckedAtNote = z.object({ checkedAt: isoDate.nullable() });
-
-/** Thread `lastMessage.from` is inferred from the message role ("you" for user, the agent's name otherwise). */
-export const lastMessageFromNote = z.object({ from: z.string() });
-
-/** Typed slash commands (`parseCommand`) have no engine entry point yet; `/new` maps to `POST /threads/:id/reset`. */
-export const typedCommandNote = z.object({ command: z.string() });
