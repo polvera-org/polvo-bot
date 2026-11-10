@@ -223,6 +223,13 @@ export function createApprovals(deps: {
     };
   }
 
+  /** One client runs one query at a time, so the rows are viewed one after another. */
+  async function viewsOf(space: SpaceRef, db: TenantDb, rows: ApprovalRow[]): Promise<ApprovalView[]> {
+    const out: ApprovalView[] = [];
+    for (const row of rows) out.push(await toView(space, db, row));
+    return out;
+  }
+
   // An approval leaves `pending` once, so it is announced once, whichever path saw it first (a
   // decision, the sweeper, a late decision that found it past its time).
   const announced = new Set<string>();
@@ -319,7 +326,7 @@ export function createApprovals(deps: {
   async function sweep(space: SpaceRef): Promise<ApprovalView[]> {
     const views = await inSpace(space, async (db) => {
       const rows = await expireDueApprovals(db);
-      return Promise.all(rows.map((r) => toView(space, db, r)));
+      return viewsOf(space, db, rows);
     });
     settled(space, views);
     return views;
@@ -410,7 +417,7 @@ export function createApprovals(deps: {
           ...(filter.automationRunId ? { automationRunId: filter.automationRunId } : {}),
           ...(filter.limit ? { limit: filter.limit } : {}),
         });
-        const views = await Promise.all(rows.map((r) => toView(space, db, r)));
+        const views = await viewsOf(space, db, rows);
         return filter.threadId ? views.filter((v) => v.threadId === filter.threadId) : views;
       });
     },
@@ -425,7 +432,7 @@ export function createApprovals(deps: {
     async cancelForRuns(space, runIds) {
       const views = await inSpace(space, async (db) => {
         const rows = await cancelApprovals(db, { runIds });
-        return Promise.all(rows.map((r) => toView(space, db, r)));
+        return viewsOf(space, db, rows);
       });
       settled(space, views);
       return views;
@@ -434,7 +441,7 @@ export function createApprovals(deps: {
     async cancel(space, approvalIds) {
       const views = await inSpace(space, async (db) => {
         const rows = await cancelApprovals(db, { ids: approvalIds });
-        return Promise.all(rows.map((r) => toView(space, db, r)));
+        return viewsOf(space, db, rows);
       });
       settled(space, views);
       return views;
