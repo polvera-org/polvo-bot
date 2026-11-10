@@ -1,9 +1,10 @@
-import { Button, Fab, IconButton, Screen, type ScreenProps } from "@polvo/ui";
-import { ArrowLeft, Plus } from "lucide-react";
+import { Button, Fab, Screen, type ScreenProps } from "@polvo/ui";
+import { Plus } from "lucide-react";
 import { useEffect, type ReactNode } from "react";
 import { useNavigate } from "react-router";
 
 import { useGoBack } from "../lib/back";
+import { BackButton } from "./BackButton";
 import { useIsPhone } from "../lib/viewport";
 
 /** The one thing you can add or start on this screen. */
@@ -76,9 +77,7 @@ export function PageScaffold({
     <Screen
       {...screen}
       title={title}
-      leading={
-        showBack ? <IconButton icon={<ArrowLeft />} aria-label="Back" onClick={goBack} /> : null
-      }
+      leading={showBack ? <BackButton onClick={goBack} /> : null}
       actions={
         actions != null || (primaryAction && !phone) ? (
           <>

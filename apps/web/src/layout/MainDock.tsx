@@ -1,7 +1,7 @@
 import { Dock, DockItem } from "@polvo/ui";
 import { useHref, useLinkClickHandler, useLocation } from "react-router";
 
-import { useThreads } from "../api";
+import { useWaitingElsewhere } from "../lib/waiting";
 import { placeOf, PLACES, type Place } from "./places";
 
 function PlaceLink({ place, current, badge }: { place: Place; current: boolean; badge: number }) {
@@ -25,9 +25,8 @@ function PlaceLink({ place, current, badge }: { place: Place; current: boolean; 
 export function MainDock({ className }: { className?: string }) {
   const { pathname } = useLocation();
   const here = placeOf(pathname);
-  const threads = useThreads().data ?? [];
   // Chats counts conversations with something new, not messages: "3 agents want you".
-  const waiting = threads.filter((t) => t.unreadCount > 0 || t.state === "waiting_approval").length;
+  const waiting = useWaitingElsewhere().count;
   return (
     <Dock className={className}>
       {PLACES.map((place) => (

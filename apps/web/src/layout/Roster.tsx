@@ -6,12 +6,14 @@ import {
   ChatRow,
   EmptyState,
   SkeletonList,
+  type AgentAvatarState,
   type ChatRowProps,
 } from "@polvo/ui";
 import { Bot, Zap } from "lucide-react";
 import { useHref, useLinkClickHandler, useLocation, useNavigate } from "react-router";
 
 import { useAgents, useThreads, type Agent, type Thread } from "../api";
+import { useAgentStatus } from "../api/agentProfile";
 import { agentSeed } from "../lib/agents";
 import { chatTime } from "../lib/dates";
 import { subjectOf } from "./places";
@@ -20,6 +22,7 @@ import { subjectOf } from "./places";
 export function rowStatus(
   thread: Thread,
   agent: Agent | undefined,
+  paused = false,
 ): Pick<ChatRowProps, "preview" | "previewPrefix" | "tone" | "typing" | "attention"> & {
   /** The state in words, for the row's accessible name. */
   spoken: string | null;
@@ -51,32 +54,47 @@ export function rowStatus(
     case "idle":
       break;
   }
+  // Paused by the owner: still one line, with the reason nothing new will come in front of it.
+  const pausedWords = paused ? { previewPrefix: "Paused · ", spoken: "paused" } : null;
   if (thread.lastMessage) {
     return {
       preview: thread.lastMessage.text,
-      ...(thread.lastMessage.from === "owner" ? { previewPrefix: "You: " } : {}),
       spoken: null,
+      ...(thread.lastMessage.from === "owner" ? { previewPrefix: "You: " } : {}),
+      ...pausedWords,
     };
   }
   return {
     preview: thread.kind === "routine" ? "No runs yet" : agent?.job || "Say hello",
     spoken: null,
+    ...pausedWords,
   };
 }
+
+const ROW_FACE: Record<Thread["state"], AgentAvatarState> = {
+  idle: "idle",
+  working: "working",
+  waiting_approval: "waiting",
+  error: "error",
+};
 
 function ThreadRow({
   thread,
   agent,
   selected,
+  paused = false,
 }: {
   thread: Thread;
   agent: Agent | undefined;
   selected: boolean;
+  /** The owner paused this agent. */
+  paused?: boolean;
 }) {
   const to = `/chat/${thread.id}`;
   const href = useHref(to);
   const onClick = useLinkClickHandler<HTMLElement>(to);
-  const { spoken, ...status } = rowStatus(thread, agent);
+  const { spoken, ...status } = rowStatus(thread, agent, paused);
+  const resting = paused && thread.state === "idle" && !thread.agentDeleted;
   const unread = thread.unreadCount;
   const label = [thread.title, spoken, unread > 0 ? `${unread} new` : null]
     .filter(Boolean)
@@ -90,7 +108,10 @@ function ThreadRow({
           <AgentAvatar
             seed={agentSeed(agent ?? { name: thread.title, avatarSeed: null })}
             size={44}
-            state={thread.state === "working" ? "working" : "idle"}
+            // The face says the state too: waiting looks up with a raised arm, an error leans.
+            state={thread.agentDeleted ? "idle" : ROW_FACE[thread.state]}
+            // A paused agent rests: half-closed eyes, until it is resumed.
+            {...(resting ? { mood: "sleepy" as const } : {})}
           />
         ) : (
           <span className="routine-tile" aria-hidden>
@@ -116,6 +137,7 @@ function ThreadRow({
 export function Roster() {
   const threads = useThreads();
   const agents = useAgents();
+  const statuses = useAgentStatus();
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const subject = subjectOf(pathname);
@@ -136,6 +158,7 @@ export function Roster() {
   }
 
   const byId = new Map((agents.data ?? []).map((a) => [a.id, a]));
+  const paused = new Set((statuses.data ?? []).filter((s) => s.paused).map((s) => s.agentId));
   // Agents that only take work from other agents have no row; you reach them through their boss.
   const people = threads.data.filter(
     (t) => t.kind === "agent" && (t.agentId ? byId.get(t.agentId)?.directChat !== false : true),
@@ -171,6 +194,7 @@ export function Roster() {
               thread={t}
               agent={t.agentId ? byId.get(t.agentId) : undefined}
               selected={isSelected(t)}
+              paused={t.agentId !== null && paused.has(t.agentId)}
             />
           ))}
         </ChatList>
