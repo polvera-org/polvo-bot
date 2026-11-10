@@ -39,6 +39,7 @@ import {
   useRefreshThread,
 } from "../../api";
 import { formatStamp } from "../../lib/dates";
+import { safeHref } from "../../lib/links";
 import { useChatEnv } from "./env";
 import { PageCard } from "./PageCard";
 import {
@@ -346,7 +347,12 @@ export function ChangesCard({ run, actionable }: { run: RunView; actionable: boo
               Open a pull request
             </Button>
           ) : state === "pr_open" && session?.prUrl ? (
-            <a className="chat-link" href={session.prUrl} target="_blank" rel="noreferrer">
+            <a
+              className="chat-link"
+              href={safeHref(session.prUrl)}
+              target="_blank"
+              rel="noreferrer"
+            >
               See it on GitHub <ArrowUpRight aria-hidden />
             </a>
           ) : null
@@ -564,7 +570,12 @@ export function OtherCard({ part }: { part: CardPart }) {
       return <Picture url={card.url} alt={card.alt} width={card.width} height={card.height} />;
     case "link":
       return (
-        <a className="chat-card chat-linkcard" href={card.url} target="_blank" rel="noreferrer">
+        <a
+          className="chat-card chat-linkcard"
+          href={safeHref(card.url)}
+          target="_blank"
+          rel="noreferrer"
+        >
           <span className="chat-linkcard__title">{card.title}</span>
           <ArrowUpRight aria-hidden />
         </a>
@@ -588,7 +599,13 @@ export function OtherCard({ part }: { part: CardPart }) {
           </Markdown>
           <Details details={card.fields ?? []} />
           {card.links?.map((l) => (
-            <a key={l.url} className="chat-link" href={l.url} target="_blank" rel="noreferrer">
+            <a
+              key={l.url}
+              className="chat-link"
+              href={safeHref(l.url)}
+              target="_blank"
+              rel="noreferrer"
+            >
               {l.label} <ArrowUpRight aria-hidden />
             </a>
           ))}

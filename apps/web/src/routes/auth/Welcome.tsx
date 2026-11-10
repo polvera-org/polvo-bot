@@ -18,6 +18,7 @@ import { useNavigate, useSearchParams } from "react-router";
 
 import {
   ApiError,
+  errorMessage,
   useCompleteSetup,
   useEnterApp,
   useRecheckHarnesses,
@@ -79,7 +80,11 @@ export function Welcome() {
   );
 }
 
-type Failure = { kind: "taken" } | { kind: "rejected"; message: string } | { kind: "offline" };
+type Failure =
+  | { kind: "taken" }
+  | { kind: "rejected"; message: string }
+  | { kind: "refused"; message: string }
+  | { kind: "offline" };
 
 function WelcomeFlow({ status }: { status: SetupStatus }) {
   const navigate = useNavigate();
@@ -202,13 +207,22 @@ function WelcomeFlow({ status }: { status: SetupStatus }) {
             });
         },
         onError: (err) => {
-          if (err instanceof ApiError && err.status === 403) {
+          // A 403 means "wrong setup code" only when this install asks for one. Otherwise it is
+          // the server refusing the request (opened at another address, say): show its reason.
+          if (
+            err instanceof ApiError &&
+            err.status === 403 &&
+            err.code === "forbidden" &&
+            status.tokenRequired
+          ) {
             setCodeError("That setup code doesn't match. Copy it again from the .env file.");
             setShownErrors((s) => new Set(s).add("code"));
             go("code");
           } else if (err instanceof ApiError && err.status === 409) setFailure({ kind: "taken" });
           else if (err instanceof ApiError && err.status === 400)
             setFailure({ kind: "rejected", message: err.message });
+          else if (err instanceof ApiError && err.code !== "network_error")
+            setFailure({ kind: "refused", message: errorMessage(err, "Try again in a moment.") });
           else setFailure({ kind: "offline" });
         },
       },
@@ -658,6 +672,20 @@ function FailureBanner({
     return (
       <Banner tone="danger" title="polvo didn't accept one of the answers.">
         {failure.message} Check the steps above and try again.
+      </Banner>
+    );
+  if (failure.kind === "refused")
+    return (
+      <Banner
+        tone="danger"
+        title="polvo didn't finish setup."
+        action={
+          <Button size="sm" onClick={onRetry}>
+            Try again
+          </Button>
+        }
+      >
+        {failure.message}
       </Banner>
     );
   return (

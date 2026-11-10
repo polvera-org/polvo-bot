@@ -2,7 +2,7 @@ import { SESSION_DAYS } from "@polvo/shared";
 import { Banner, Button, FormStack, Input } from "@polvo/ui";
 import { useRef, useState, type FormEvent } from "react";
 
-import { ApiError, useSignIn } from "../../api";
+import { ApiError, errorMessage, useSignIn } from "../../api";
 import { CopyLine } from "../../components/CopyLine";
 import { Disclosure } from "../../components/Disclosure";
 import { AuthFrame, Guide } from "./AuthFrame";
@@ -46,6 +46,9 @@ export function SignIn() {
   }
 
   const wrong = signIn.error instanceof ApiError && signIn.error.status === 401;
+  // The server answered with something other than "wrong password" (too many tries, a refused
+  // request): say what it said rather than claiming it is down.
+  const answered = signIn.error instanceof ApiError && signIn.error.code !== "network_error";
 
   return (
     <AuthFrame tabTitle="Sign in">
@@ -58,11 +61,20 @@ export function SignIn() {
             {signIn.isError ? (
               <Banner
                 tone="danger"
-                title={wrong ? "That email and password don't match." : "Couldn't reach polvo."}
+                title={
+                  wrong
+                    ? "That email and password don't match."
+                    : answered
+                      ? "Couldn't sign you in."
+                      : "Couldn't reach polvo."
+                }
               >
                 {wrong
                   ? "Check both and try again. Capital letters count."
-                  : "The server didn't answer. Check that it is running, then try again."}
+                  : errorMessage(
+                      signIn.error,
+                      "The server didn't answer. Check that it is running, then try again.",
+                    )}
               </Banner>
             ) : null}
             <Input
