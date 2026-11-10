@@ -69,7 +69,7 @@ steps:
     title: "Team org diagram, agents, skills and settings (Fable)"
     depends_on: [foundation, rename]
     artifacts: [apps/web/src/routes/team, apps/web/src/routes/agents, apps/web/src/routes/skills, apps/web/src/routes/settings]
-    status: doing
+    status: done
 
   - id: market-plugins
     phase: implement
