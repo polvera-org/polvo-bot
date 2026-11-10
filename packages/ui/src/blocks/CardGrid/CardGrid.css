@@ -19,6 +19,9 @@
     gap: var(--polvo-space-2);
     padding: var(--polvo-space-4) 0 0;
   }
+  .polvo-site-card__title {
+    color: var(--polvo-site-heading);
+  }
   .polvo-site-card__text {
     color: var(--polvo-site-text-muted);
   }

@@ -381,7 +381,11 @@
     --polvo-site-label-size: 0.75rem;
     --polvo-site-h1-size: clamp(3.75rem, 10.5vw, 9rem);
     --polvo-site-h2-size: clamp(3rem, 7.4vw, 7rem);
+    /* an h2 that shares its row with content (Section layout="spread") */
+    --polvo-site-h2-spread-size: clamp(2.75rem, 5.2vw, 5rem);
     --polvo-site-h3-size: clamp(1.75rem, 2.6vw, 2.25rem);
+    /* handwriting is crayon, which only passes contrast as large text: never under 1.5rem */
+    --polvo-site-note-size: clamp(1.5rem, 2vw, 1.75rem);
     --polvo-site-leading: 1.5;
 
     /* shape + rhythm */

@@ -70,7 +70,7 @@
   /* a previous owner's note in a second-hand book. One per page at most. */
   .polvo-site-note {
     font-family: var(--polvo-site-font-hand);
-    font-size: clamp(1.375rem, 2vw, 1.75rem);
+    font-size: var(--polvo-site-note-size);
     line-height: 1.15;
     color: var(--polvo-site-note);
     transform: rotate(-1.4deg);

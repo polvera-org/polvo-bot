@@ -60,6 +60,10 @@
     .polvo-site-section[data-layout="spread"] .polvo-site-section__head {
       margin-bottom: 0;
     }
+    /* the heading has five twelfths of the row, not all of it */
+    .polvo-site-section[data-layout="spread"] .polvo-site-section__heading {
+      font-size: var(--polvo-site-h2-spread-size);
+    }
   }
   /* hash targets clear a sticky header */
   .polvo-site-section[id] {
