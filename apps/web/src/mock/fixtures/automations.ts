@@ -116,7 +116,7 @@ export const automations = (): AutomationRow[] => [
       "Reviewer reads the week's lesson drafts; with your OK, Lesson Writer applies the notes.",
     enabled: false,
     nodes: [
-      node("when", "core.schedule", "Fridays at 15:00", { at: "fri 15:00" }, 0),
+      node("when", "core.schedule", "Every Friday at 15:00", { at: "fri 15:00" }, 0),
       node(
         "review",
         "core.prompt_agent",
