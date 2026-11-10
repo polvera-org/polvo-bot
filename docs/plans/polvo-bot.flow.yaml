@@ -408,7 +408,7 @@ steps:
     title: "Wire pages to the real API (sonnet)"
     depends_on: [contract-freeze]
     artifacts: [apps/web/src/routes/pages]
-    status: doing
+    status: done
 
   - id: integrate-automations
     phase: implement
