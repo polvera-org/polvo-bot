@@ -27,6 +27,7 @@ import { PolveraHost } from "./art/PolveraHost";
 import { PolveraMark } from "./art/PolveraMark";
 import {
   AGENTS,
+  APP_URL,
   CHAT,
   DELEGATION,
   FAQ_ITEMS,
@@ -35,6 +36,7 @@ import {
   LIMITS,
   MACHINE,
   NAV_LINKS,
+  OPEN_APP,
   PAGES,
   PLUGINS,
   QUESTIONS,
@@ -68,8 +70,8 @@ export function App() {
             heading={HERO.heading}
             subheading={HERO.subheading}
             actions={[
-              { label: "See how it works", href: "#machine" },
-              { label: "What it is not", href: "#limits", variant: "secondary" },
+              { label: OPEN_APP.label, href: APP_URL },
+              { label: "See how it works", href: "#machine", variant: "secondary" },
             ]}
             media={<PolveraHost theme={resolved} caption={HERO.hostCaption} />}
           />
@@ -222,7 +224,7 @@ export function App() {
             heading={STATUS.heading}
             text={STATUS.text}
             actions={[
-              { label: "How it works", href: "#machine" },
+              { label: OPEN_APP.label, href: APP_URL },
               { label: "Where it breaks", href: "#limits", variant: "secondary" },
             ]}
           />
