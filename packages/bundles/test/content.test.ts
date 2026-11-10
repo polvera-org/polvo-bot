@@ -1,0 +1,258 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+
+import { checkBundle, type AutomationGraph } from "@polvo/kernel";
+
+import { bundles, catalog } from "../src/index.js";
+
+const { bundle } = catalog;
+const agentKeys = new Set(bundle.agents.map((a) => a.key));
+const skillKeys = new Set(bundle.skills.map((s) => s.key));
+const words = (s: string) => s.trim().split(/\s+/).length;
+
+describe("bundle", () => {
+  it("passes the kernel's checkBundle", () => {
+    expect(checkBundle(bundle)).toEqual([]);
+  });
+
+  it("has the planned shape", () => {
+    expect(bundle.agents.length).toBe(8);
+    expect(bundle.skills.length).toBe(11);
+    expect(bundle.automations.length).toBe(4);
+  });
+
+  it("is the bundle of the data-only plugin, which has no enable", () => {
+    expect(bundles.bundle).toBe(bundle);
+    expect("enable" in bundles).toBe(false);
+    expect(bundles.manifest.provides).toEqual(["bundled_content"]);
+  });
+
+  it("keeps every key under core/ and unique across kinds", () => {
+    const keys = [...bundle.agents, ...bundle.skills, ...bundle.automations].map((e) => e.key);
+    expect(new Set(keys).size).toBe(keys.length);
+    for (const k of keys) expect(k).toMatch(/^core\/[a-z][a-z0-9-]*$/);
+  });
+});
+
+describe("agents", () => {
+  it("only attach skills that exist", () => {
+    for (const a of bundle.agents) for (const s of a.skills) expect(skillKeys.has(s), `${a.key} -> ${s}`).toBe(true);
+  });
+
+  it("have distinct names and avatar seeds, and are friendly (not the orchestration personas)", () => {
+    expect(new Set(bundle.agents.map((a) => a.name)).size).toBe(bundle.agents.length);
+    expect(new Set(bundle.agents.map((a) => a.avatarSeed)).size).toBe(bundle.agents.length);
+    for (const a of bundle.agents) expect(["Nova", "Kepler", "Turing", "Ada", "Nebula", "Rosetta"]).not.toContain(a.name);
+  });
+
+  it("say what to do when unsure and when to ask the owner, and stay short", () => {
+    for (const a of bundle.agents) {
+      expect(a.instructions, a.key).toMatch(/When unsure:/);
+      expect(a.instructions, a.key).toMatch(/\bask the owner\b/i);
+      expect(words(a.instructions), a.key).toBeLessThan(330);
+      expect(a.instructions, a.key).toMatch(/^You are [A-Z]/);
+    }
+  });
+
+  it("grant only the page tools, and only to the page maker", () => {
+    for (const a of bundle.agents)
+      expect(a.tools).toEqual(a.key === "core/pixel" ? ["page_deploy", "page_publish", "page_list"] : []);
+  });
+
+  it("are all offered in chat", () => {
+    expect(bundle.agents.every((a) => a.directChat)).toBe(true);
+  });
+
+  it("carry trait choices and caps in whole micro-USD", () => {
+    for (const l of catalog.listings.filter((x) => x.kind === "agent")) {
+      expect(l.traits, l.key).toBeDefined();
+      expect(Number.isInteger(l.suggested!.runCapMicrousd)).toBe(true);
+      expect(l.suggested!.runCapMicrousd).toBeLessThanOrEqual(l.suggested!.weeklyCapMicrousd);
+    }
+  });
+
+  it("name no real company, person or orchestration tool", () => {
+    const text = JSON.stringify(bundle).toLowerCase();
+    for (const bad of ["harpia", "muse", "polvera", "nicolas", "dex", "ministack", "claude code", "playwright"]) {
+      expect(new RegExp(`\\b${bad}\\b`).test(text), bad).toBe(false);
+    }
+  });
+});
+
+describe("skills", () => {
+  it("have a precise 'use this when' line and a body", () => {
+    for (const s of bundle.skills) {
+      expect(s.description, s.key).toMatch(/^Use this when /);
+      expect(s.description.length, s.key).toBeLessThan(260);
+      expect(s.body, s.key).toMatch(/^# /);
+      expect(s.body, s.key).toMatch(/When unsure/);
+    }
+  });
+
+  it("are all attached to at least one agent", () => {
+    const used = new Set(bundle.agents.flatMap((a) => a.skills));
+    for (const s of bundle.skills) expect(used.has(s.key), s.key).toBe(true);
+  });
+
+  it("build-a-page agrees with the site-kit agent guide", () => {
+    const guide = readFileSync(fileURLToPath(new URL("../../site-kit/AGENT_GUIDE.md", import.meta.url)), "utf8");
+    const skill = bundle.skills.find((s) => s.key === "core/build-a-page")!.body;
+    const commands = (t: string) => new Set([...t.matchAll(/polvo-site (new|blocks|build|package)\b[^\n`]*/g)].map((m) => m[0].trim()));
+    for (const c of commands(skill)) {
+      // Every command line in the skill appears in the guide, character for character.
+      expect(guide.includes(c), c).toBe(true);
+    }
+    for (const must of ["polvo-site new", "polvo-site blocks", "polvo-site build"]) expect(skill).toContain(must);
+    const tool = (t: string) => new Set([...t.matchAll(/`(page_[a-z]+)`/g)].map((m) => m[1]!));
+    for (const t of tool(skill)) expect([...tool(guide), "page_list"]).toContain(t);
+    const codes = (t: string) => [...t.matchAll(/^\| `([a-z_]+)`/gm)].map((m) => m[1]);
+    expect(codes(skill)).toEqual(codes(guide));
+    for (const rule of ["`react`, `react-dom` and `@polvo/ui` only", ".polvo/out/site/", "`liveUrl`", "Never build a page URL yourself"])
+      expect(skill).toContain(rule);
+    expect(guide).toContain(".polvo/out/site/");
+  });
+});
+
+// ---- automations --------------------------------------------------------------------------------
+
+const CORE_NODES = new Set(["core.schedule", "core.manual", "core.prompt_agent", "core.call_tool", "core.branch", "core.wait_approval", "core.send_message"]);
+const TRIGGERS = new Set(["core.schedule", "core.manual"]);
+const SCHEDULE = /^(?:daily \d{2}:\d{2}|every (?:[1-9]|1\d|2[0-4])h|(?:(?:mon|tue|wed|thu|fri|sat|sun)(?:,(?:mon|tue|wed|thu|fri|sat|sun))*) \d{2}:\d{2})$/;
+
+function ancestors(g: AutomationGraph, id: string): Set<string> {
+  const out = new Set<string>();
+  const walk = (n: string) => {
+    for (const e of g.edges) if (e.target === n && !out.has(e.source)) { out.add(e.source); walk(e.source); }
+  };
+  walk(id);
+  return out;
+}
+
+describe("automations", () => {
+  for (const a of bundle.automations) {
+    describe(a.key, () => {
+      const g = a.graph;
+      const ids = new Set(g.nodes.map((n) => n.id));
+
+      it("uses only core node types, with exactly one trigger and nothing feeding it", () => {
+        expect(g.nodes.every((n) => CORE_NODES.has(n.type))).toBe(true);
+        const triggers = g.nodes.filter((n) => TRIGGERS.has(n.type));
+        expect(triggers.length).toBe(1);
+        expect(g.edges.some((e) => e.target === triggers[0]!.id)).toBe(false);
+      });
+
+      it("has edges between real nodes, no cycle, and every node reachable from the trigger", () => {
+        for (const e of g.edges) { expect(ids.has(e.source)).toBe(true); expect(ids.has(e.target)).toBe(true); }
+        const trigger = g.nodes.find((n) => TRIGGERS.has(n.type))!.id;
+        const seen = new Set([trigger]);
+        for (let i = 0; i < g.nodes.length; i++) for (const e of g.edges) if (seen.has(e.source)) seen.add(e.target);
+        expect(seen.size).toBe(g.nodes.length);
+        for (const n of g.nodes) expect(ancestors(g, n.id).has(n.id), `cycle at ${n.id}`).toBe(false);
+      });
+
+      it("only references upstream nodes in templates and only known template roots", () => {
+        for (const n of g.nodes) {
+          for (const m of JSON.stringify(n.config).matchAll(/\{\{\s*([^}]+?)\s*\}\}/g)) {
+            const path = m[1]!;
+            if (path.startsWith("nodes.")) expect(ancestors(g, n.id).has(path.split(".")[1]!), `${n.id}: ${path}`).toBe(true);
+            else expect(path).toMatch(/^(trigger\.|automation\.name$|run\.id$|now$)/);
+          }
+        }
+      });
+
+      it("has valid schedules, existing agents and complete node configs", () => {
+        for (const n of g.nodes) {
+          if (n.type === "core.schedule") expect(n.config.at, n.id).toMatch(SCHEDULE);
+          if (n.type === "core.prompt_agent") {
+            expect(a.agents, n.id).toContain(n.config.agentId);
+            expect(agentKeys.has(n.config.agentId as string)).toBe(true);
+            expect(String(n.config.prompt).length).toBeGreaterThan(20);
+          }
+          if (n.type === "core.send_message") expect(String(n.config.text).length).toBeGreaterThan(0);
+        }
+        for (const s of a.skills ?? []) expect(skillKeys.has(s)).toBe(true);
+      });
+
+      it("is not installed on enable (the owner switches it on)", () => {
+        expect(a.installOnEnable).toBeUndefined();
+      });
+    });
+  }
+});
+
+// ---- catalog data -------------------------------------------------------------------------------
+
+describe("team shape", () => {
+  it("connects only bundled agents, with no self edge, duplicate or cycle", () => {
+    const seen = new Set<string>();
+    for (const e of catalog.team) {
+      expect(agentKeys.has(e.from) && agentKeys.has(e.to), `${e.from}->${e.to}`).toBe(true);
+      expect(e.from).not.toBe(e.to);
+      expect(seen.has(`${e.from}>${e.to}`)).toBe(false);
+      seen.add(`${e.from}>${e.to}`);
+      expect(e.why.length).toBeGreaterThan(0);
+    }
+    // Kahn's algorithm
+    const indeg = new Map([...agentKeys].map((k) => [k, 0]));
+    for (const e of catalog.team) indeg.set(e.to, indeg.get(e.to)! + 1);
+    const queue = [...indeg].filter(([, d]) => d === 0).map(([k]) => k);
+    let done = 0;
+    while (queue.length) {
+      const k = queue.pop()!;
+      done++;
+      for (const e of catalog.team.filter((x) => x.from === k)) {
+        indeg.set(e.to, indeg.get(e.to)! - 1);
+        if (indeg.get(e.to) === 0) queue.push(e.to);
+      }
+    }
+    expect(done).toBe(agentKeys.size);
+  });
+
+  it("teamFor keeps only edges between installed agents", () => {
+    expect(catalog.teamFor(["core/juno"])).toEqual([]);
+    expect(catalog.teamFor(["core/juno", "core/bram"]).map((e) => `${e.from}>${e.to}`)).toEqual(["core/juno>core/bram"]);
+    expect(catalog.teamFor(agentKeys)).toEqual(catalog.team);
+  });
+});
+
+describe("starter picks", () => {
+  it("are three or four existing agents with a first message", () => {
+    expect(catalog.starters.length).toBeGreaterThanOrEqual(3);
+    expect(catalog.starters.length).toBeLessThanOrEqual(4);
+    for (const s of catalog.starters) {
+      expect(agentKeys.has(s.agent)).toBe(true);
+      expect(s.firstMessage.length).toBeGreaterThan(20);
+      expect(s.blurb.length).toBeGreaterThan(0);
+    }
+    expect(catalog.starters[0]!.agent).toBe("core/pixel");
+  });
+});
+
+describe("listings", () => {
+  it("exist for every entry with a pitch, an adds list and plugin needs", () => {
+    const all = [...bundle.agents, ...bundle.skills, ...bundle.automations];
+    expect(catalog.listings.length).toBe(all.length);
+    for (const e of all) {
+      const l = catalog.listing(e.key)!;
+      expect(l.title).toBe(e.name);
+      expect(l.version).toBe(e.version);
+      expect(l.pitch.length).toBeGreaterThan(20);
+      expect(l.pitch.length).toBeLessThan(220);
+      expect(l.adds[0]!.key).toBe(e.key);
+      expect(l.addsText).toMatch(/^Adds /);
+      expect(l.needsPlugins).toEqual([]);
+    }
+  });
+
+  it("say exactly what adding an agent or an automation brings with it", () => {
+    expect(catalog.listing("core/pixel")!.adds.map((i) => i.key)).toEqual([
+      "core/pixel", "core/build-a-page", "core/house-voice", "core/keep-memory-tidy",
+    ]);
+    expect(catalog.installSet("core/morning-summary")).toEqual({
+      agents: ["core/juno"], skills: ["core/break-down-a-request", "core/keep-memory-tidy"], automations: ["core/morning-summary"],
+    });
+    expect(catalog.listing("core/morning-summary")!.addsText).toContain("switched off");
+    expect(catalog.installSet("core/build-a-page")).toEqual({ agents: [], skills: ["core/build-a-page"], automations: [] });
+  });
+});

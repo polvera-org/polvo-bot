@@ -1,0 +1,83 @@
+import type { Bundle, BundledAgent, BundledAutomation, BundledSkill } from "@polvo/kernel";
+
+export type EntryKind = "agent" | "skill" | "automation";
+
+/** The four trait groups of the trait composer (requirements UX-4), one choice each. */
+export interface AgentTraits {
+  role: "builder" | "researcher" | "writer" | "reviewer" | "operator";
+  tone: "plain" | "warm" | "terse";
+  autonomy: "ask-first" | "act-and-report";
+  detail: "short" | "thorough";
+  /** Free expertise tags. */
+  expertise: string[];
+}
+
+/** What an installer would apply as the agent's budget; the space's defaults apply when the owner declines. */
+export interface SuggestedCaps {
+  runCapMicrousd: number;
+  weeklyCapMicrousd: number;
+}
+
+export interface AddedItem {
+  kind: EntryKind;
+  key: string;
+  name: string;
+}
+
+/** Marketplace listing for one entry. Not part of the entry's content: changing it never makes a copy "edited". */
+export interface Listing {
+  key: string;
+  kind: EntryKind;
+  version: number;
+  title: string;
+  /** One line: why you would want it. */
+  pitch: string;
+  /** Exactly what adding it puts in the space, the entry itself first. */
+  adds: AddedItem[];
+  /** The same, as one plain sentence. */
+  addsText: string;
+  /** Plugin ids that must be enabled for it to work. Empty: nothing beyond the core app. */
+  needsPlugins: string[];
+  tags: string[];
+  /** Agents only. */
+  traits?: AgentTraits;
+  /** Agents only. */
+  suggested?: SuggestedCaps;
+  /** Automations only: what happens when it is on, in plain words. */
+  whenOn?: string;
+}
+
+export interface TeamEdge {
+  /** Agent key that may hand work over. */
+  from: string;
+  /** Agent key that receives it. */
+  to: string;
+  why: string;
+}
+
+export interface StarterPick {
+  agent: string;
+  blurb: string;
+  /** Prefilled in the composer on the first-run screen. */
+  firstMessage: string;
+}
+
+export interface InstallSet {
+  agents: string[];
+  skills: string[];
+  automations: string[];
+}
+
+export interface Catalog {
+  bundle: Required<Bundle>;
+  listings: Listing[];
+  listing(key: string): Listing | undefined;
+  /** Everything that must be installed with an entry, the entry included. Agent and skill keys only list what exists. */
+  installSet(key: string): InstallSet;
+  team: TeamEdge[];
+  /** The edges whose two agents are both in `installedAgentKeys`. */
+  teamFor(installedAgentKeys: Iterable<string>): TeamEdge[];
+  starters: StarterPick[];
+}
+
+export type { BundledAgent, BundledAutomation, BundledSkill };

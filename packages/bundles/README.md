@@ -1,0 +1,83 @@
+# @polvo/bundles
+
+The core catalog: ready-made agents, skills and automations, as data. It is the one data-only kernel plugin (id `bundles`): a manifest and a bundle, no `enable`, nothing registered. Depends on `@polvo/kernel` only.
+
+```ts
+import { bundles, catalog, sourceHash } from "@polvo/bundles";
+
+await kernel.load([claude, cursor, slack, research, bundles]);
+
+catalog.listings;                    // marketplace data, one per entry
+catalog.installSet("core/pixel");    // { agents, skills, automations } to install with it
+catalog.team;                        // suggested delegation lines between the bundled agents
+catalog.teamFor(installedKeys);      // only the lines whose two agents are installed
+catalog.starters;                    // first-run picks, each with a first message
+```
+
+## The catalog
+
+Agents (8). All are offered in chat. Names are friendly on purpose; they are teammates in a messenger.
+
+| Key | Name | Job | Skills |
+| --- | --- | --- | --- |
+| `core/juno` | Juno | Breaks a goal into small steps and says what to do first | break-down-a-request, keep-memory-tidy |
+| `core/noor` | Noor | Pins down what you mean, so everyone knows when it is done | define-done, keep-memory-tidy |
+| `core/bram` | Bram | Writes and fixes code in your workspace | make-a-code-change, keep-memory-tidy |
+| `core/wren` | Wren | Checks a change and says plainly what is wrong | review-a-change, keep-memory-tidy |
+| `core/quill` | Quill | Writes posts, emails, docs and changelogs in your voice | house-voice, write-a-changelog, update-the-docs, keep-memory-tidy |
+| `core/scout` | Scout | Looks things up and answers in one page, with sources | research-brief, keep-memory-tidy |
+| `core/pixel` | Pixel | Builds a small website and asks you before it goes live (tools `page_deploy`, `page_publish`, `page_list`) | build-a-page, house-voice, keep-memory-tidy |
+| `core/sweep` | Sweep | Tidies up notes, memory and loose ends, and asks before deleting | tidy-a-workspace, keep-memory-tidy |
+
+Skills (11): `core/build-a-page`, `core/house-voice`, `core/review-a-change`, `core/break-down-a-request`, `core/define-done`, `core/research-brief`, `core/write-a-changelog`, `core/keep-memory-tidy`, `core/make-a-code-change`, `core/update-the-docs`, `core/tidy-a-workspace`. `build-a-page` is the page skill from `packages/site-kit/AGENT_GUIDE.md` plus a short craft section; a test checks its commands, tool names and error codes against the guide.
+
+Automations (4), all core node types only, all installed switched off:
+
+| Key | Trigger | What it does when on |
+| --- | --- | --- |
+| `core/morning-summary` | weekdays 08:00 | Juno posts what matters today to the routine's thread |
+| `core/weekly-memory-tidy` | Sundays 18:00 | Juno tidies its own memory and posts a short report |
+| `core/friday-changelog` | Fridays 16:00 | Quill drafts the week's changelog (draft only) |
+| `core/plan-my-day` | manual | Juno plans the rest of your day on request |
+
+There is no keyword-message automation: the only message trigger is `slack.message`, which belongs to the Slack plugin.
+
+Team shape (`content/team.json`): Juno may hand work to Noor, Scout, Bram, Pixel, Quill and Sweep; Noor to Scout; Bram to Wren; Pixel to Quill; Quill to Scout. It is acyclic (tested).
+
+Starter picks (`content/starters.json`): Pixel, Juno, Scout, Quill, each with a one-line blurb and a suggested first message.
+
+## What lives where
+
+```
+content/agents/<name>.md          front matter + the agent's instructions as the body
+content/skills/<slug>/SKILL.md    front matter + the skill body
+content/automations/<slug>.json   one automation: metadata and graph
+content/team.json                 delegation lines
+content/starters.json             first-run picks
+src/                              loader, catalog, plugin (no content)
+test/versions.lock.json           version and hash of every entry
+```
+
+The loader reads `content/` once when the package loads. Nothing is generated at run time.
+
+Front matter fields. Every file: `key`, `version`, `name`, `summary` (one line for cards), `pitch` (one line, why you would want it), `tags`, `needs` (plugin ids; `[]` for none). Skills add `description` (must start "Use this when"). Agents add `description` (the router sees it), `avatarSeed`, `tools`, `skills`, `directChat`, the four traits (`role`, `tone`, `autonomy`, `detail`, plus `expertise` tags) and the suggested caps `runCapMicrousd` and `weeklyCapMicrousd` (whole micro-USD). Automations add `whenOn` (plain-language account of what happens when it is on), `agents`, `skills`, `graph`.
+
+## Installing, editing, updating
+
+- `sourceHash(kind, entry)` is the sha-256 of `contentOf(kind, entry)`: the editable part only (agent: name, description, instructions, avatarSeed, tools, skills, directChat; skill: name, description, body, files; automation: name, graph). Store it as `source_hash` and compute `content_hash` the same way on every save. Edited means `content_hash <> source_hash`. Key, version, summary, tags and listing data are not content.
+- Update available means the bundle `version` is higher than the stored `source_version`.
+- A test compares each entry's hash with `test/versions.lock.json`. Change an entry's content without raising `version` and the test fails.
+
+## Adding or changing an entry
+
+1. Add the file under `content/` (copy a neighbour). Keys are `core/<slug>`, forever.
+2. Agents list only skill keys that exist; automations list the agent and skill keys they use, and every `core.prompt_agent` `agentId` must be one of the automation's `agents`.
+3. To change an existing entry, edit it and raise its `version` by one.
+4. Run `pnpm --filter @polvo/bundles lock` to refresh `test/versions.lock.json`, then `pnpm --filter @polvo/bundles test`. The tests check the bundle with `checkBundle`, automation graphs (core nodes only, one trigger, no cycle, templates point upstream, valid schedules), the team shape, starter picks, listings and the kernel's plugin conformance suite.
+5. Keep text plain: short instructions, a "When unsure:" paragraph for agents, a "Use this when" line for skills, no real company or person names, no secrets.
+
+## Things the installer must do (decisions)
+
+- **Agent references in graphs.** `core.prompt_agent` nodes hold a bundled agent **key** in `config.agentId` (for example `core/juno`). On install, replace each such key with the id of the installed agent. Install the automation's `agents` and `skills` first.
+- **Skill names.** `BundledSkill.name` is a display name ("Build a page"). Derive the `SKILL.md` frontmatter name (a slug such as `build-a-page`) from the key's last segment.
+- **Memory.** Instructions say the memory folder is named in the notes after them (architecture 6.4); the skills never hard-code a path.
