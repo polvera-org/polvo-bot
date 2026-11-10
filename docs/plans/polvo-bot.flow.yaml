@@ -359,7 +359,7 @@ steps:
     title: "apps/api: Fastify, single-owner auth and setup, routes for every domain incl. threads, SSE replay, DTO mapping (opus)"
     depends_on: [db, engine-core, automations]
     artifacts: [apps/api]
-    status: doing
+    status: done
 
   - id: assemble
     phase: implement
