@@ -80,7 +80,8 @@ export interface ToolCallContext {
   space: SpaceRef;
   origin: Origin;
   /** Set when an agent called the tool. */
-  run?: { runId: string; sessionId: string; agentId: string; checkoutPath: string | null };
+  /** `workdir` is the run's cwd: the checkout, or the scratch folder when `checkoutPath` is null. */
+  run?: { runId: string; sessionId: string; agentId: string; checkoutPath: string | null; workdir?: string };
   signal: AbortSignal;
   idempotencyKey: string;
   /** Set only after the owner approved this call. */

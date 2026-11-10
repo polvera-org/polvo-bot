@@ -37,6 +37,8 @@ export function marketRoutes(app: ZApp, ctx: RouteContext): void {
 
   app.post("/api/market/:id/install", { schema: { params: keyParam, response: { 201: marketInstallResult } } }, async (req, reply) => {
     const r = await market.install(spaceOf(req), req.params.id);
+    // Added chat agents get their thread now, so they show in the chat list.
+    for (const a of r.added) if (a.kind === "agent" && !a.alreadyHad) await ctx.deps.engine.threads.open(spaceOf(req), a.id);
     return reply.code(201).send({ entry: r.entry, kind: r.entry.kind, id: r.id, added: r.added });
   });
 

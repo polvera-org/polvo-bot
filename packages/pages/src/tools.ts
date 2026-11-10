@@ -76,8 +76,9 @@ export function pageTools(service: PagesService): ToolDef[] {
     effect: "write",
     surface: ["agent"],
     async execute(input, ctx) {
-      const checkout = ctx.run?.checkoutPath;
-      if (!checkout) throw new PagesError("unavailable", "page_deploy needs a checkout: call it from an agent run that has a workspace.");
+      // A scratch session (an agent with no workspace, like Pixel) builds in its own folder.
+      const checkout = ctx.run?.checkoutPath ?? ctx.run?.workdir;
+      if (!checkout) throw new PagesError("unavailable", "page_deploy needs a checkout or a scratch folder: call it from an agent run.");
       const redactor = secretCheck(ctx);
       ctx.emit({ type: "progress", message: `Checking and storing ${input.name}` });
       try {

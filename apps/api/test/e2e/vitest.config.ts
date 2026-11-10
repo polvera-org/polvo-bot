@@ -1,0 +1,13 @@
+import { defineConfig } from "vitest/config";
+
+// The end-to-end suite (step `assemble`): the composed process over real HTTP. Files run one at
+// a time: each boots a whole server, and the database pool of `@polvo/db` is process-wide.
+export default defineConfig({
+  test: {
+    root: new URL("../..", import.meta.url).pathname,
+    include: ["test/e2e/**/*.test.ts"],
+    fileParallelism: false,
+    testTimeout: 60_000,
+    hookTimeout: 120_000,
+  },
+});

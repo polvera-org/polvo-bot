@@ -110,6 +110,8 @@ export function agentRoutes(app: ZApp, ctx: RouteContext): void {
         return created.id;
       }),
     );
+    // A chat agent's thread exists from the start, so it shows in the chat list at once.
+    if (b.directChat) await deps.engine.threads.open(spaceOf(req), id);
     const dto = await inSpace(req, (db) => loadAgentDto(db, id, market));
     return reply.code(201).send({ ...dto!, traits: b.traits });
   });
