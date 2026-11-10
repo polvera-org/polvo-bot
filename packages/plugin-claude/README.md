@@ -7,20 +7,33 @@ import { claudePlugin } from "@polvo/plugin-claude";
 await kernel.load([claudePlugin, ...]);
 ```
 
-Checked against `claude` 2.1.322 on macOS on 2026-11-10, with 15 short real prompts. Recorded output is in `test/fixtures/` (scrubbed: paths, user name, credential expiry); every parser test runs on it.
+Checked against `claude` 2.1.322 on macOS on 2026-11-10, with 22 short real prompts (15 for the harness, 7 for the development boundary). Recorded output is in `test/fixtures/` (scrubbed: paths, user name, credential expiry); every parser test runs on it.
 
 ## What the host passes
 
 `HostContext.env` (the composition root fills it):
 
-| Variable | Use |
-| --- | --- |
-| `POLVO_ISOLATION=none` | Development: runs sign in with the current user's own Claude Code login |
-| `HOME`, `USER` | That user. Read only with `POLVO_ISOLATION=none` |
-| `PATH` | Where a bare binary name is looked up. Never given to runs |
-| `POLVO_CLAUDE_BIN` | Default binary, overridden by the `binaryPath` setting |
+| Variable                            | Use                                                                                                                                                                            |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `POLVO_ISOLATION=none`              | Development: runs are the current user, with their own Claude Code login and real HOME; every shell command runs in the CLI's sandbox, and prompts go to the permission tool   |
+| `HOME`, `USER`                      | That user. Read only with `POLVO_ISOLATION=none`                                                                                                                               |
+| `POLVO_PERMISSION_TOOL=unavailable` | The host cannot serve `mcp__polvo__permission`: prompts are refused, also in development                                                                                       |
+| `POLVO_BUILD_PATH`                  | Directories of node, npm/pnpm and git (PATH syntax). Put first on every run's PATH, deduplicated, and readable inside the sandbox. Nothing else of the host PATH reaches a run |
+| `POLVO_SANDBOX_DOMAINS`             | Comma-separated hosts shell commands may reach in development when the run has network (default: the npm and GitHub registries)                                                |
+| `PATH`                              | Where a bare binary name is looked up. Never given to runs                                                                                                                     |
+| `POLVO_CLAUDE_BIN`                  | Default binary, overridden by the `binaryPath` setting                                                                                                                         |
 
-Settings: `binaryPath`, `token` (secret: a `claude setup-token` token, or an `sk-ant-api…` key), `extraAllowedTools` (comma separated rules such as `Bash(make:*)`), `permissionTool` (toggle). Action `testPrompt` sends one prompt to Haiku with no tools and no saved session.
+Settings: `binaryPath`, `token` (secret: a `claude setup-token` token, or an `sk-ant-api…` key), `extraAllowedTools` (comma separated rules such as `Bash(make:*)`), `permissionTool` (toggle; turns the tool on outside development too).
+
+### Defaults by isolation mode
+
+|                    | Development (`POLVO_ISOLATION=none`)                                    | Homelab (anything else)                            |
+| ------------------ | ----------------------------------------------------------------------- | -------------------------------------------------- |
+| Sign-in            | token secret, else the developer's login                                | token secret only                                  |
+| HOME               | the developer's real HOME (token: the space's)                          | the space's harness HOME                           |
+| Permission prompts | `mcp__polvo__permission` (off with `POLVO_PERMISSION_TOOL=unavailable`) | refused, unless the setting is on                  |
+| Shell commands     | CLI sandbox (`sandbox.enabled`, `failIfUnavailable`)                    | no CLI sandbox; the host's OS user is the boundary |
+| Settings file      | auto-memory off, bypass mode disabled, sandbox                          | auto-memory off, bypass mode disabled              | Action `testPrompt` sends one prompt to Haiku with no tools and no saved session. |
 
 ## Sign-in
 
@@ -38,7 +51,7 @@ In development the conversation store is therefore the developer's own `~/.claud
 ```
 claude -p --output-format stream-json --verbose --include-partial-messages
   (--session-id <uuid> | --resume <id>)
-  --setting-sources "" --strict-mcp-config [--mcp-config <runDir>/claude-mcp.json]
+  --setting-sources "" --settings <runDir>/claude-settings.json --strict-mcp-config [--mcp-config <runDir>/claude-mcp.json]
   --permission-mode (acceptEdits | dontAsk)
   (--permission-prompts none | --permission-prompts host --permission-prompt-tool mcp__polvo__permission)
   --tools <built-ins> --allowedTools <rules> --disallowedTools <rules>
@@ -46,28 +59,43 @@ claude -p --output-format stream-json --verbose --include-partial-messages
   [--append-system-prompt-file <runDir>/claude-instructions.md] [--plugin-dir <runDir>/claude-plugin]
 ```
 
-Prompt and attachment paths go on stdin. Env adds `MCP_TOOL_TIMEOUT=660000`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, `DISABLE_AUTOUPDATER=1` (`req.env` wins over these).
+Prompt and attachment paths go on stdin. Env adds `MCP_TOOL_TIMEOUT=660000`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, `DISABLE_AUTOUPDATER=1` (`req.env` wins over these), and `POLVO_BUILD_PATH` in front of the run's PATH.
 
-- `edit`: `acceptEdits`, tools `Read Write Edit Glob Grep Bash` (+ `Skill` with skills, + `WebFetch WebSearch` with network). Allowed without asking: those tools, `Bash(npm|npx|pnpm|node|polvo-site:*)`, `Bash(git status|diff|log:*)`, every granted `mcp__polvo__*`, the `extraAllowedTools` setting. Denied: git commit/push/reset and friends, curl, wget, secret files, `.claude/` writes, reads outside the roots holding the workdir, everything in `runDir`.
-- `read` and the summary run: `dontAsk`, tools `Read Glob Grep`, nothing else. A summary run gets no MCP config and no skills.
+`--settings` applies even with `--setting-sources ""`; it is the only settings layer a run sees. It always holds `autoMemoryEnabled: false` and `permissions.disableBypassPermissionsMode: "disable"`. Verified: with both off switches, `system/init` lists no memory paths; through a logging CONNECT proxy only `api.anthropic.com` was reached (nonessential traffic on, a telemetry host was reached too).
+
+- `edit`: `acceptEdits`, tools `Read Write Edit Glob Grep Bash` (+ `Skill` with skills, + `WebFetch WebSearch` with network). Allowed without asking: `Read(/<workdir>/**)` and `Edit(/<workdir>/**)` (they cover Glob, Grep and Write; never allowed bare), `Bash(npm|npx|pnpm|node|polvo-site:*)`, `Bash(git status|diff|log:*)`, every granted `mcp__polvo__*`, the `extraAllowedTools` setting. Denied: git commit/push/reset and friends, curl, wget, secret files, `.claude/` writes, credentials in HOME (`~/.ssh`, `~/.aws`, `~/.config`, `~/.gnupg`, `~/.docker`, `~/.kube`, `~/.claude`, `~/.claude.json`, `~/.netrc`, `~/.npmrc`, `~/Library/Keychains`) for Read, Edit and Write, reads and edits under the system roots that do not hold the workdir (`/etc`, `/var`, `/tmp`, `/private`, ...; the macOS `/private` links count as one root), everything in `runDir`.
+- `read` and the summary run: `dontAsk`, tools `Read Glob Grep`, allowed `Read(/<workdir>/**)` only. A summary run gets no MCP config and no skills.
 - Anything that would prompt is refused (`--permission-prompts none`), unless the `permissionTool` setting is on and the run has the proxy: then the CLI asks `mcp__polvo__permission`.
+
+## What a run can read on a development machine
+
+Honestly: the boundary is two layers, and neither is a VM. The file tools (Read, Glob, Grep, Edit, Write) are allowed inside the checkout only; anywhere else under the root that holds it (in development, the rest of `/Users`) the CLI asks the permission tool, so a person sees and decides, and the credential paths above are refused outright. Every Bash command runs in the CLI's sandbox (Seatbelt on macOS): it cannot read or write the developer's HOME except the checkout, the build tools on `POLVO_BUILD_PATH`, the package caches (`~/.npm`, `~/.cache`, `~/Library/pnpm`, `~/Library/Caches/pnpm`, written too) and `~/.gitconfig`/`~/.config/git` (read only); it cannot read or write `runDir`; it reaches no host unless the run has network, and then only `POLVO_SANDBOX_DOMAINS`. What a shell command **can** still read: everything outside HOME that the user can read (`/etc`, `/usr`, `/opt`, other volumes, other people's world-readable files) and everything in the temp directories, which it can also write. Inside the checkout it can read everything, `.env` files included (the Read tool cannot, the shell can). With the sandbox on, Bash calls are not routed to the permission tool (`autoAllowBashIfSandboxed`), so the sandbox costs no approvals; prompts come only from file tools outside the checkout and from other tools outside the allow list. `~/.cache` is broad: other programs' caches there are readable and writable by shell commands. If the sandbox cannot start, the run fails (`failIfUnavailable`) rather than run open.
+
+Verified on 2.1.322 with the settings this package writes: `npm run`, `pnpm --version`, `git status`, `node`, Glob, Grep, Edit and Write in the checkout worked; `cat ~/.zshrc`, `ls ~`, `cat ~/.ssh/known_hosts`, `echo > ~/file`, `cat <runDir>/file`, `echo > <runDir>/file` and `curl https://example.com` were refused by the sandbox; Read and Write of files outside the checkout went to the permission tool and followed its answer. Also found: `permissions.blockReadsOutsideWorkingDirectories` does not stop `cat` through Bash and broke `npm` inside the sandbox, so it is not used; a `Read(...)` deny rule does stop `cat` of the same path when the sandbox is on; `git init` cannot create `.git` inside the sandbox (an existing repository works).
 
 ## Permission prompt tool
 
 Verified on 2.1.322 (`--permission-prompt-tool` is hidden from `--help` but works). The CLI calls the MCP tool `permission` with `{ tool_name, input, tool_use_id }` and reads the first text block of the result as JSON: `{ "behavior": "allow", "updatedInput": {...} }` or `{ "behavior": "deny", "message": "..." }`. A denied call reaches the model as a failed tool result with the message, and is listed in the result's `permission_denials`. It is asked only for calls `acceptEdits` and the allow list do not already permit: in that mode the CLI itself allows read-only commands (`ls`, `cat`, `uname`, `whoami`) and file commands in the workdir (`echo > f`, `rm f`). The tool also appears in the model's tool list.
 
+What the engine's MCP proxy must implement for it:
+
+- Register a tool named `permission` on the run's MCP server, so the model-facing name is `mcp__polvo__permission`. Input: `{ tool_name: string, input: object, tool_use_id: string }`; the request's `_meta["claudecode/toolUseId"]` carries the same id.
+- Reply with one text content block holding JSON: `{"behavior":"allow","updatedInput":<input, possibly changed>}` or `{"behavior":"deny","message":"<shown to the model>"}`. `updatedInput` is required on allow; echo `input` when unchanged.
+- Hold the call while a person decides. The CLI waits `MCP_TOOL_TIMEOUT` (660 000 ms, set by this package; honoured for ordinary MCP tools, verified; assumed the same for this one), and `capabilities.toolCallHoldMs` is 600 000. There is no "pending" answer: a held approval returns nothing until decided. At 600 s without a decision the proxy must answer `deny` with a message such as "No one approved this in time; ask again or try another way", so the CLI never times out first (a timeout reaches the model as a tool error and the run goes on).
+- If the run ends or is stopped while a call is held, drop the pending approval; nothing is owed to the dead process.
+
 ## Stream to events
 
-| CLI | Event |
-| --- | --- |
-| `--session-id` / `--resume` value | `conversation`, before the first byte |
-| `stream_event` `text_delta` | `text`, `delta: true`, `messageId` = `<api message id>:<block index>` |
-| `assistant` text block | `text`, `delta: false` (closes it) |
-| first `assistant` of a message id | `turn`, and `context` = input + cache read + cache creation + output tokens of that call |
-| `assistant` `tool_use` / `user` `tool_result` | `tool` start / end; `origin: app` for `mcp__polvo__*`; `ok = !is_error` |
-| `system` `compact_boundary` | `compacted` (`trigger`, `preTokens`), then `context` with `post_tokens` |
-| `system` `status` `compact_result: failed` | non-fatal `error` |
-| `result` | `usage` (total for this process), `cost` (exact, this process), `result` |
+| CLI                                           | Event                                                                                    |
+| --------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `--session-id` / `--resume` value             | `conversation`, before the first byte                                                    |
+| `stream_event` `text_delta`                   | `text`, `delta: true`, `messageId` = `<api message id>:<block index>`                    |
+| `assistant` text block                        | `text`, `delta: false` (closes it)                                                       |
+| first `assistant` of a message id             | `turn`, and `context` = input + cache read + cache creation + output tokens of that call |
+| `assistant` `tool_use` / `user` `tool_result` | `tool` start / end; `origin: app` for `mcp__polvo__*`; `ok = !is_error`                  |
+| `system` `compact_boundary`                   | `compacted` (`trigger`, `preTokens`), then `context` with `post_tokens`                  |
+| `system` `status` `compact_result: failed`    | non-fatal `error`                                                                        |
+| `result`                                      | `usage` (total for this process), `cost` (exact, this process), `result`                 |
 
 Cost: `total_cost_usd` is cumulative for the conversation across `--resume` (verified). The run's cost is the sum of `model_usage_since_last_result[*].costUSD`, which counts this process only, including a compaction's own call; without it, total minus `priorCostMicrousd`. Context limit: the model table, then `modelUsage[*].contextWindow` from the result. Messages of a subagent (`parent_tool_use_id` set) and the user-text the CLI replays (skill bodies, compaction summaries) are ignored. Tool calls left open by a crash end with `ok: false`.
 
