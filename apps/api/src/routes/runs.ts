@@ -1,0 +1,99 @@
+// Runs and approvals. Approvals are a resource of their own: not every approval has a run (a pull
+// request, a page publish). The first decision wins; a second one answers 409.
+import { getRun } from "@polvo/db";
+import { APPROVAL_STATUSES, approvalSchema, runSchema } from "@polvo/shared";
+import type { FastifyRequest } from "fastify";
+import { z } from "zod";
+
+import type { RouteContext, ZApp } from "../app.js";
+import { approvalDto, runDto } from "../dto/map.js";
+import { approvalDecisionInputExt } from "../dto/pending.js";
+import { inSpace, spaceOf, userOf } from "../http/context.js";
+import { conflict, notFound } from "../http/errors.js";
+import { cursorOf, streamRun } from "../http/sse.js";
+
+const idParam = z.object({ id: z.uuid() });
+
+export function runRoutes(app: ZApp, ctx: RouteContext): void {
+  const { engine } = ctx.deps;
+
+  const mustRun = async (req: FastifyRequest, id: string) => {
+    const r = await inSpace(req, (db) => getRun(db, id));
+    if (!r) throw notFound("That run");
+    return r;
+  };
+
+  app.get("/api/runs/:id", { schema: { params: idParam, response: { 200: runSchema } } }, async (req) =>
+    runDto(await mustRun(req, req.params.id)),
+  );
+
+  app.post("/api/runs/:id/cancel", { schema: { params: idParam, response: { 200: runSchema } } }, async (req) => {
+    const run = await mustRun(req, req.params.id);
+    await engine.runs.stop(spaceOf(req), run.id, { userId: userOf(req).id });
+    return runDto(await mustRun(req, run.id));
+  });
+
+  app.get(
+    "/api/runs/:id/events",
+    {
+      config: { sse: true },
+      schema: {
+        params: idParam,
+        querystring: z.object({ after: z.coerce.number().int().nonnegative().optional(), space: z.string().optional() }),
+      },
+    },
+    async (req, reply) => {
+      const run = await mustRun(req, req.params.id);
+      await streamRun(req, reply, engine.hub, spaceOf(req), run.id, cursorOf(req, req.query.after), ctx.sseHeartbeatMs);
+    },
+  );
+
+  const decide = async (req: FastifyRequest, approvalId: string, body: z.infer<typeof approvalDecisionInputExt>, runId?: string) => {
+    const space = spaceOf(req);
+    const current = await engine.approvals.view(space, approvalId);
+    if (runId !== undefined && current.runId !== runId) throw notFound("That approval");
+    if (current.status !== "pending") throw conflict("That was answered already.", { status: current.status });
+    await engine.approvals.decide(
+      space,
+      approvalId,
+      body.decision,
+      { userId: userOf(req).id, via: "app" },
+      body.remember ? { remember: body.remember } : {},
+    );
+    return approvalDto(await engine.approvals.view(space, approvalId));
+  };
+
+  app.get(
+    "/api/approvals",
+    {
+      schema: {
+        querystring: z.object({ status: z.enum(APPROVAL_STATUSES).optional(), threadId: z.uuid().optional() }),
+        response: { 200: z.object({ items: z.array(approvalSchema) }) },
+      },
+    },
+    async (req) => {
+      const list = await engine.approvals.list(spaceOf(req), {
+        ...(req.query.status ? { status: req.query.status } : {}),
+        ...(req.query.threadId ? { threadId: req.query.threadId } : {}),
+        limit: 200,
+      });
+      return { items: list.map(approvalDto) };
+    },
+  );
+
+  app.get("/api/approvals/:id", { schema: { params: idParam, response: { 200: approvalSchema } } }, async (req) =>
+    approvalDto(await engine.approvals.view(spaceOf(req), req.params.id)),
+  );
+
+  app.post(
+    "/api/approvals/:id/decision",
+    { schema: { params: idParam, body: approvalDecisionInputExt, response: { 200: approvalSchema } } },
+    (req) => decide(req, req.params.id, req.body),
+  );
+
+  app.post(
+    "/api/runs/:id/approvals/:approvalId",
+    { schema: { params: z.object({ id: z.uuid(), approvalId: z.uuid() }), body: approvalDecisionInputExt, response: { 200: approvalSchema } } },
+    (req) => decide(req, req.params.approvalId, req.body, req.params.id),
+  );
+}

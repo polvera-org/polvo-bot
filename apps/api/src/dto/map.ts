@@ -1,0 +1,400 @@
+// Row -> DTO mappers. Pure functions over what the packages return; the contract tests parse every
+// result with shared's zod schemas, so a drift here fails a test instead of reaching the web app.
+import { createHash } from "node:crypto";
+
+import type { ApprovalView } from "@polvo/engine";
+import type {
+  Agent,
+  AutomationNodeRun,
+  AutomationRun,
+  CredentialMeta,
+  Message,
+  Run,
+  Session,
+  Skill,
+  Space,
+  Thread,
+  Workspace,
+} from "@polvo/db";
+import type {
+  AgentDto,
+  ApprovalDto,
+  AttachmentDto,
+  AutomationRunDto,
+  CredentialDto,
+  MessageDto,
+  NodeRunDto,
+  RunDto,
+  SessionDto,
+  SkillDto,
+  SpaceDto,
+  ThreadDto,
+  ThreadSegment,
+  WorkspaceDto,
+} from "@polvo/shared";
+
+export const iso = (d: Date): string => d.toISOString();
+export const isoOrNull = (d: Date | null | undefined): string | null => (d ? d.toISOString() : null);
+export const usd = (microusd: number): number => microusd / 1_000_000;
+export const usdOrNull = (microusd: number | null | undefined): number | null =>
+  microusd === null || microusd === undefined ? null : usd(microusd);
+export const microusd = (dollars: number): number => Math.round(dollars * 1_000_000);
+export const microusdOrNull = (dollars: number | null | undefined): number | null =>
+  dollars === null || dollars === undefined ? null : microusd(dollars);
+
+/** A short, stable id for a space, shown in the switcher. */
+export const shortIdOf = (id: string): string => id.replace(/-/g, "").slice(0, 8);
+
+export function spaceDto(s: Space, role: "owner" | "member" = "owner"): SpaceDto {
+  return {
+    id: s.id,
+    name: s.name,
+    slug: s.slug,
+    shortId: shortIdOf(s.id),
+    role,
+    createdAt: iso(s.createdAt),
+  };
+}
+
+export function workspaceDto(w: Workspace): WorkspaceDto {
+  return {
+    id: w.id,
+    name: w.name,
+    source:
+      w.sourceKind === "clone"
+        ? { kind: "clone", url: w.cloneUrl ?? "" }
+        : { kind: "path", path: w.sourcePath ?? "" },
+    defaultBranch: w.baseBranch ?? "main",
+    status: w.status === "ready" || w.status === "cloning" || w.status === "error" ? w.status : "error",
+    createdAt: iso(w.createdAt),
+    updatedAt: iso(w.updatedAt),
+  };
+}
+
+/** Shared's credential types are a subset of the store's; `token` is shown as `oauth`. */
+export function credentialDto(c: CredentialMeta): CredentialDto {
+  const type =
+    c.type === "api_key" || c.type === "bearer" || c.type === "basic"
+      ? c.type
+      : c.type === "token"
+        ? "oauth"
+        : "api_key";
+  return {
+    id: c.id,
+    name: c.label,
+    type,
+    allowedHosts: c.allowedHosts ?? [],
+    pluginId: c.pluginId,
+    lastUsedAt: isoOrNull(c.lastUsedAt),
+    createdAt: iso(c.createdAt),
+    updatedAt: iso(c.updatedAt),
+  };
+}
+
+/** Where an installed copy stands against its catalog entry. */
+export interface SourceFacts {
+  /** The catalog has a newer version. */
+  updateAvailable: boolean;
+}
+
+const edited = (row: { sourceHash: string | null; contentHash: string | null }): boolean =>
+  row.sourceHash !== null && row.contentHash !== null && row.sourceHash !== row.contentHash;
+
+export function agentDto(
+  a: Agent,
+  grants: { skillIds: string[]; credentialIds: string[]; traits?: string[] },
+  source: SourceFacts = { updateAvailable: false },
+): AgentDto {
+  const bundled = a.sourcePlugin !== null;
+  const isEdited = bundled && edited(a);
+  return {
+    id: a.id,
+    name: a.name,
+    slug: a.slug,
+    job: a.description,
+    instructions: a.instructions,
+    harness: a.harness,
+    model: a.model,
+    defaultWorkspaceId: a.defaultWorkspaceId,
+    allowedTools: a.allowedTools,
+    skills: grants.skillIds,
+    avatarSeed: a.avatarSeed,
+    directChat: a.directChat,
+    traits: grants.traits ?? [],
+    credentialIds: grants.credentialIds,
+    perRunLimitUsd: usdOrNull(a.runCapMicrousd),
+    weeklyLimitUsd: usdOrNull(a.weekCapMicrousd),
+    isBundled: bundled,
+    bundledVersion: a.sourceVersion,
+    updateAvailable: bundled && !isEdited && source.updateAvailable,
+    editedSinceInstall: isEdited,
+    createdByKind: "user",
+    createdById: "owner",
+    createdAt: iso(a.createdAt),
+    updatedAt: iso(a.updatedAt),
+  };
+}
+
+export function skillDto(s: Skill): SkillDto {
+  const bundled = s.sourcePlugin !== null;
+  return {
+    id: s.id,
+    name: s.name,
+    description: s.description,
+    body: s.body,
+    isBundled: bundled,
+    bundledVersion: s.sourceVersion,
+    editedSinceInstall: bundled && edited(s),
+    createdByKind: "user",
+    createdById: "owner",
+    createdAt: iso(s.createdAt),
+    updatedAt: iso(s.updatedAt),
+  };
+}
+
+/** `sha-256` of a JSON value with sorted keys: the same shape `contentHash` in the kernel uses. */
+export function stableHash(value: unknown): string {
+  const sort = (v: unknown): unknown =>
+    Array.isArray(v)
+      ? v.map(sort)
+      : v && typeof v === "object"
+        ? Object.fromEntries(
+            Object.keys(v as Record<string, unknown>)
+              .sort()
+              .map((k) => [k, sort((v as Record<string, unknown>)[k])]),
+          )
+        : v;
+  return createHash("sha256").update(JSON.stringify(sort(value))).digest("hex");
+}
+
+// ── Runs, messages, sessions, threads ──────────────────────────────────────
+
+export function runDto(r: Run): RunDto {
+  return {
+    id: r.id,
+    sessionId: r.sessionId,
+    agentId: r.agentId,
+    status: r.status as RunDto["status"],
+    endReason: (r.endReason as RunDto["endReason"]) ?? null,
+    error: r.errorMessage,
+    lastSeq: r.lastSeq,
+    costUsd: usd(r.costMicrousd + r.toolCostMicrousd + r.delegatedCostMicrousd),
+    startedAt: isoOrNull(r.startedAt),
+    finishedAt: isoOrNull(r.finishedAt),
+    createdAt: iso(r.createdAt),
+  };
+}
+
+const ATTACHMENT_DIR_RE = /^\.polvo\/attachments\/([0-9a-f-]{36})\/([^/]+)$/;
+
+/** Builds the URL the web app shows an attachment from (served by the threads routes). */
+export type AttachmentUrl = (attachmentId: string) => string;
+
+/**
+ * A stored attachment (`{ path, mime }`, path relative to the checkout) as the DTO. The name is
+ * the stored file name and the size and dimensions are unknown: see `dto/pending.ts`.
+ */
+export function attachmentDto(stored: unknown, url: AttachmentUrl): AttachmentDto | null {
+  if (!stored || typeof stored !== "object") return null;
+  const { path, mime } = stored as { path?: unknown; mime?: unknown };
+  if (typeof path !== "string" || typeof mime !== "string") return null;
+  const m = ATTACHMENT_DIR_RE.exec(path);
+  if (!m) return null;
+  const mediaType = mime as AttachmentDto["mediaType"];
+  return {
+    id: m[1]!,
+    name: m[2]!,
+    mediaType,
+    sizeBytes: 0,
+    url: url(m[1]!),
+    width: null,
+    height: null,
+  };
+}
+
+export function messageDto(m: Message, url: AttachmentUrl): MessageDto {
+  const attachments = (Array.isArray(m.attachments) ? m.attachments : [])
+    .map((a) => attachmentDto(a, url))
+    .filter((a): a is AttachmentDto => a !== null);
+  return {
+    id: m.id,
+    sessionId: m.sessionId,
+    author: m.authorKind as MessageDto["author"],
+    status: m.status === "queued" ? "queued" : "sent",
+    runId: m.runId,
+    text: m.text,
+    attachments,
+    createdAt: iso(m.createdAt),
+  };
+}
+
+const pickedByDto = (p: string | null): "owner" | "router" | "agent" | null =>
+  p === null ? null : p === "owner" ? "owner" : p === "agent_default" ? "agent" : "router";
+
+export function sessionDto(
+  s: Session,
+  o: {
+    workspace: Workspace | null;
+    activeRun: Run | null;
+    waiting: boolean;
+  },
+): SessionDto {
+  const status: SessionDto["status"] = s.archivedAt
+    ? "archived"
+    : o.waiting
+      ? "awaiting_approval"
+      : o.activeRun
+        ? "running"
+        : "idle";
+  return {
+    id: s.id,
+    title: s.title,
+    agentId: s.agentId ?? "00000000-0000-0000-0000-000000000000",
+    workspaceId: s.workspaceId,
+    harness: s.harness ?? "",
+    model: s.model ?? "",
+    pickedBy: pickedByDto(s.pickedBy) ?? "router",
+    branch: s.branch,
+    status,
+    changes: s.changes as SessionDto["changes"],
+    prUrl: s.prUrl,
+    canOpenPr: Boolean(o.workspace?.remoteUrl ?? o.workspace?.cloneUrl),
+    parentSessionId: s.parentSessionId,
+    threadId: s.threadId,
+    segmentIndex: s.segmentIndex ?? 0,
+    createdAt: iso(s.createdAt),
+    updatedAt: iso(s.updatedAt),
+  };
+}
+
+const THREAD_STATE: Record<string, ThreadDto["state"]> = {
+  idle: "idle",
+  working: "working",
+  waiting: "waiting_approval",
+  error: "error",
+};
+
+export interface ThreadFacts {
+  thread: Thread;
+  /** The agent's or automation's name. */
+  title: string;
+  /** The open segment, or null before the first message. */
+  segment: Session | null;
+  /** Where a new segment would start when there is none (the agent's default). */
+  defaultWorkspaceId: string | null;
+  workspaces: Map<string, Workspace>;
+  /** Time of the newest owner message, to tell who wrote the preview line. */
+  lastOwnerMessageAt: Date | null;
+}
+
+export function threadDto(f: ThreadFacts): ThreadDto {
+  const { thread: t, segment: s } = f;
+  const workspaceId = s ? s.workspaceId : f.defaultWorkspaceId;
+  const segment: ThreadSegment = {
+    index: s?.segmentIndex ?? Math.max(0, t.segmentCount - 1),
+    sessionId: s?.id ?? null,
+    harness: s?.harness ?? null,
+    model: s?.model ?? null,
+    pickedBy: pickedByDto(s?.pickedBy ?? null),
+    workspaceId,
+    workspaceName: workspaceId ? (f.workspaces.get(workspaceId)?.name ?? null) : null,
+    branch: s?.branch ?? null,
+  };
+  const from: "owner" | "agent" | "routine" =
+    t.kind === "routine"
+      ? "routine"
+      : f.lastOwnerMessageAt && t.lastMessageAt && f.lastOwnerMessageAt.getTime() >= t.lastMessageAt.getTime()
+        ? "owner"
+        : "agent";
+  return {
+    id: t.id,
+    kind: t.kind === "routine" ? "routine" : "agent",
+    agentId: t.agentId,
+    automationId: t.automationId,
+    title: f.title || t.title,
+    lastMessage:
+      t.lastMessageAt && t.lastMessagePreview
+        ? { text: t.lastMessagePreview, at: iso(t.lastMessageAt), from }
+        : null,
+    unreadCount: t.unreadCount,
+    state: THREAD_STATE[t.state] ?? "idle",
+    segment,
+    clearedAt: t.clearedBefore !== null ? iso(t.updatedAt) : null,
+    createdAt: iso(t.createdAt),
+    updatedAt: iso(t.lastActivityAt),
+  };
+}
+
+// ── Approvals ──────────────────────────────────────────────────────────────
+
+export function approvalDto(a: ApprovalView): ApprovalDto {
+  const kind: ApprovalDto["kind"] =
+    a.origin.kind === "session_action" && a.origin.action === "pr"
+      ? "pull_request"
+      : a.tool === "page_publish"
+        ? "page_publish"
+        : "tool";
+  return {
+    id: a.id,
+    kind,
+    status: a.status,
+    action: a.action,
+    summary: a.summary,
+    details: a.details ?? [],
+    runId: a.runId,
+    sessionId: a.sessionId ?? null,
+    threadId: a.threadId,
+    requestedAt: new Date(a.createdAt).toISOString(),
+    expiresAt: new Date(a.expiresAt).toISOString(),
+    decidedAt: a.decidedAt ? new Date(a.decidedAt).toISOString() : null,
+  };
+}
+
+// ── Automation runs ────────────────────────────────────────────────────────
+
+const RUN_STATUS: Record<string, AutomationRunDto["status"]> = {
+  queued: "queued",
+  running: "running",
+  succeeded: "succeeded",
+  partial: "succeeded",
+  failed: "failed",
+  cancelled: "canceled",
+  skipped: "canceled",
+};
+
+const NODE_STATUS: Record<string, NodeRunDto["status"]> = {
+  pending: "pending",
+  running: "running",
+  waiting: "running",
+  succeeded: "succeeded",
+  failed: "failed",
+  skipped: "skipped",
+};
+
+export const automationRunStatus = (s: string): AutomationRunDto["status"] => RUN_STATUS[s] ?? "failed";
+
+function nodeSummary(n: AutomationNodeRun): string | null {
+  const out = n.output as { summary?: unknown } | null;
+  return out && typeof out.summary === "string" ? out.summary : null;
+}
+
+export function automationRunDto(r: AutomationRun, nodes: AutomationNodeRun[]): AutomationRunDto {
+  const trigger = r.triggerType.startsWith("core.") ? r.triggerType.slice(5) : r.triggerType;
+  return {
+    id: r.id,
+    automationId: r.automationId,
+    status: automationRunStatus(r.status),
+    trigger,
+    nodes: nodes.map((n) => ({
+      nodeId: n.nodeId,
+      status: NODE_STATUS[n.status] ?? "pending",
+      startedAt: isoOrNull(n.startedAt),
+      finishedAt: isoOrNull(n.finishedAt),
+      summary: nodeSummary(n),
+      error: n.error,
+      sessionId: n.sessionId,
+    })),
+    startedAt: iso(r.startedAt ?? r.createdAt),
+    finishedAt: isoOrNull(r.finishedAt),
+  };
+}
