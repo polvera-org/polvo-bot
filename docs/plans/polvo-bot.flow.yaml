@@ -287,7 +287,7 @@ steps:
     title: "Host-mediated delegation: delegate tool, hierarchy edges enforced, child grants limited to the parent's (fable)"
     depends_on: [engine-core]
     artifacts: [packages/engine/src/delegation]
-    status: todo
+    status: doing
 
   - id: automations
     phase: implement
@@ -351,7 +351,7 @@ steps:
     title: "apps/api: Fastify, single-owner auth and setup, routes for every domain incl. threads, SSE replay, DTO mapping (opus)"
     depends_on: [db, engine-core, automations]
     artifacts: [apps/api]
-    status: todo
+    status: doing
 
   - id: assemble
     phase: implement
