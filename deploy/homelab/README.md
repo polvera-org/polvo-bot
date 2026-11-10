@@ -1,0 +1,568 @@
+# polvo-bot on a home machine
+
+How to run polvo-bot v1 on one Linux PC at home, reachable from your phone and laptop over
+Tailscale with HTTPS. Nothing here uses a cloud.
+
+**Status: written, never run.** Every file in this folder was written and checked by reading,
+with `bash -n` and `shellcheck` on the scripts and `docker compose config` on the compose file.
+None of it has run on a Linux machine yet: the systemd units, the nftables table, the user
+setup and the privilege drop are unproven until you do it. Section 17 lists what to watch on the
+first run; `sudo ./deploy.sh verify` checks the isolation once it is up.
+
+Placeholders used below. Replace them with your own values, never commit them:
+
+| Placeholder | Meaning |
+| --- | --- |
+| `<admin>` | Your own login user on the machine, a member of `sudo` |
+| `<machine>` | The machine's name in your tailnet |
+| `<tailnet>` | Your tailnet's DNS name, so the app is at `https://<machine>.<tailnet>.ts.net` |
+| `<git-ref>` | The tag, branch or commit to deploy |
+| `<repo-url>` | Where you clone polvo-bot from |
+
+## 1. What runs where
+
+```
+phone / laptop ── HTTPS on the tailnet ──▶ tailscale serve
+                                            :443  → 127.0.0.1:4420   app and API
+                                            :8443 → 127.0.0.1:4430   published pages
+polvo-api.service   one Node 22 process, user `polvo`
+  127.0.0.1:4420 app + API     127.0.0.1:4430 pages
+  127.0.0.1:4421 MCP tool proxy   127.0.0.1:4422 egress proxy
+  └─ harness children (claude, cursor-agent), one per run,
+     as the space's pool user polvo-agent-NN, through /usr/bin/setpriv
+polvo-db.service    Postgres 17 + pgvector in Docker, 127.0.0.1:5432
+polvo-firewall.service   nftables: pool users may only reach 4421 and 4422 on loopback
+polvo-backup.timer  nightly dump + data archive into /var/backups/polvo
+```
+
+Nothing listens on the LAN or the tailnet except `tailscaled` (and your SSH server).
+
+**What goes where**
+
+| Path | Owner, mode | What |
+| --- | --- | --- |
+| `/opt/polvo/releases/<sha12>/` | `<admin>`, read-only to others | Built code, one folder per release |
+| `/opt/polvo/current` | root | Symlink to the active release; the units run from here |
+| `/opt/polvo/stack/compose.yaml` | root | Postgres |
+| `/etc/polvo/polvo.env` | root:polvo 0640 | App configuration and secrets (`env.example`) |
+| `/etc/polvo/postgres.env` | root:root 0600 | Postgres password (`postgres.env.example`) |
+| `/etc/polvo/polvo.nft` | root 0644 | Egress filter, rendered from `polvo.nft` |
+| `/var/lib/polvo/` | polvo:polvo 0711 | Data directory (`POLVO_DATA_DIR`) |
+| `/var/backups/polvo/` | root:root 0700 | Backups |
+| Docker volume `polvo_pgdata` | Docker | The database files |
+
+Inside the data directory (architecture 14.3). The install creates the top-level folders; the
+app creates everything per space:
+
+```
+/var/lib/polvo/                          polvo:polvo 0711
+  repos/<space>/<workspace>.git          polvo:<space group> 0750   mirrors
+  checkouts/<space>/<session>/           polvo:<space group> 2770   agent working folders
+  scratch/<space>/<session>/             polvo:<space group> 2770
+  memory/<space>/<agent>/                polvo:<space group> 2770   agent memory (its .git is polvo-only)
+  agent-home/<space>/                    <pool user> 0700           harness HOME, conversation stores
+  runs/<run>/                            polvo:<space group> 0750   per-run files, removed at run end
+  pages/                                 polvo 0700                 published pages
+  policy/                                polvo 0700                 permission rules
+```
+
+**Users.** `polvo` runs the app and owns the data. `polvo-agent-01` to `-08` are the pool of
+harness users: one per space, each with its own group of the same number, no password, no login
+shell. `polvo` is a member of all their groups (to read what agents write), they are members of
+nothing. A space takes a free pool user when it is created; a ninth space is refused until the
+pool grows. Why per space and not one for all: so a run in one space cannot read another space's
+checkouts or conversations (architecture 14.2, decision 4).
+
+## 2. Prerequisites
+
+A fresh Ubuntu 24.04 or Debian 12 machine with systemd, on your tailnet, with your `<admin>`
+user able to `sudo`. Other systemd distributions should work with their own package commands;
+only these two were considered.
+
+```sh
+# Base tools. util-linux gives /usr/bin/setpriv (the privilege drop); nftables the egress filter.
+sudo apt-get update
+sudo apt-get install -y ca-certificates curl git openssl rsync nftables util-linux
+
+# Node 22 from NodeSource, so it lands in /usr/bin/node where the unit expects it.
+# (A per-user Node from nvm is invisible to the service.) Read the script before piping it.
+curl -fsSL https://deb.nodesource.com/setup_22.x -o /tmp/nodesource_setup.sh
+sudo bash /tmp/nodesource_setup.sh
+sudo apt-get install -y nodejs
+node --version                       # v22.x
+
+# pnpm through corepack (ships with Node 22); the repo pins the exact pnpm version.
+sudo corepack enable
+pnpm --version
+
+# Docker Engine with the compose plugin, for Postgres only. Docker's own apt repository:
+# https://docs.docker.com/engine/install/ (Ubuntu or Debian page). Then:
+docker compose version               # v2.x
+# Do not add <admin> or polvo to the docker group: it is root-equivalent. The scripts use sudo.
+
+# Tailscale, joined to your tailnet.
+curl -fsSL https://tailscale.com/install.sh -o /tmp/tailscale-install.sh
+sudo sh /tmp/tailscale-install.sh
+sudo tailscale up
+
+# Claude Code, installed system-wide so every pool user can run the same binary.
+# npm's global prefix with NodeSource is /usr, so this gives /usr/bin/claude.
+# Prefer the version packages/plugin-claude/README.md was checked against.
+sudo npm install -g @anthropic-ai/claude-code
+/usr/bin/claude --version
+
+# The kernel setting packages/workspaces relies on (default 1 on Ubuntu and Debian; check it).
+sysctl fs.protected_hardlinks        # must print 1
+```
+
+**Signing Claude Code in: there is no login on the server.** No service or pool user ever runs
+`claude login`, and no credential file sits in any HOME. You create a long-lived token once, on
+any machine where you can open a browser (your laptop is fine), and paste it into the app in
+step 9:
+
+```sh
+claude setup-token                   # prints a token; treat it like a password
+```
+
+The app stores it encrypted (`CREDENTIALS_MASTER_KEY`) and hands it to each run as
+`CLAUDE_CODE_OAUTH_TOKEN`. One token serves every space (architecture 14.4, decision 5).
+
+**Cursor CLI (optional, off by default).** The Cursor plugin is off until you enable it in the
+app, and it signs in with an API key pasted the same way. Its installer puts the binary in the
+installing user's HOME, which pool users cannot reach; a system-wide install path is not worked
+out here. Skip Cursor on the first deploy.
+
+## 3. Get the code
+
+```sh
+# As <admin>, anywhere in your home:
+git clone <repo-url> ~/src/polvo-bot
+cd ~/src/polvo-bot
+```
+
+The scripts run from this clone. Releases are exported from it with `git archive` into
+`/opt/polvo/releases/`, so your clone's uncommitted changes never reach the server.
+
+## 4. Configuration and secrets
+
+```sh
+sudo install -d -o root -g root -m 0755 /etc/polvo
+
+# Postgres password. Generate it, then put it in both files below.
+openssl rand -hex 24
+sudo install -o root -g root -m 0600 deploy/homelab/postgres.env.example /etc/polvo/postgres.env
+sudoedit /etc/polvo/postgres.env     # POSTGRES_PASSWORD=<the value>
+
+# App configuration. Group polvo does not exist yet; install fixes the group in step 5.
+sudo install -o root -g root -m 0640 deploy/homelab/env.example /etc/polvo/polvo.env
+sudoedit /etc/polvo/polvo.env
+```
+
+In `polvo.env`, fill in (each line in `env.example` says what it is):
+
+- `DATABASE_URL`: the Postgres password in place of `<POSTGRES_PASSWORD>`.
+- `POLVO_PUBLIC_URL` and `POLVO_PAGES_URL`: your `<machine>.<tailnet>.ts.net` name
+  (`tailscale status --self` or the admin console shows it).
+- `BETTER_AUTH_SECRET`: `openssl rand -hex 32`.
+- `CREDENTIALS_MASTER_KEY`: `openssl rand -hex 32`.
+- `POLVO_SETUP_TOKEN`: `openssl rand -hex 16`.
+- Leave `POLVO_ISOLATION=users`, `POLVO_AGENT_POOL=61001-61008` and `POLVO_DATA_DIR=/var/lib/polvo`
+  unless you have a reason.
+
+**Copy `/etc/polvo/polvo.env` somewhere safe off the machine now** (a password manager). Without
+`CREDENTIALS_MASTER_KEY`, a backup restores everything except the saved secrets, and you would
+paste every token again. Without `BETTER_AUTH_SECRET`, everyone is signed out.
+
+## 5. System setup
+
+```sh
+cd ~/src/polvo-bot
+sudo deploy/homelab/deploy.sh install
+```
+
+It prints what it will make sure of and asks once. Then, creating only what is missing:
+
+- the `polvo` user and group, and the pool users `polvo-agent-01..08` (uids and gids 61001 to
+  61008), with `polvo` added to each pool group;
+- the directories in section 1 with their owners and modes (top level only, never recursive);
+- `/etc/polvo/polvo.nft` for that uid range, checked with `nft -c` before it is written;
+- the units in `/etc/systemd/system/`, `/usr/local/sbin/polvo-backup` and `polvo-restore`,
+  `/opt/polvo/stack/compose.yaml`;
+- the Docker volume `polvo_pgdata`;
+- then it enables and starts `polvo-firewall`, `polvo-db` (pulls the Postgres image and waits
+  until it is healthy) and `polvo-backup.timer`, and enables `polvo-api` without starting it.
+
+A file that already exists but differs is shown as a diff and replaced only if you say yes.
+Rerunning `install` is safe and is how unit or firewall changes from a new release are applied.
+
+The same, by hand, if you want to see each command (what `install` runs for one pool user):
+
+```sh
+sudo useradd --system --user-group --home-dir /var/lib/polvo --no-create-home \
+  --shell /usr/sbin/nologin --comment "polvo-bot service" polvo
+sudo groupadd --gid 61001 polvo-agent-01
+sudo useradd --uid 61001 --gid 61001 --no-create-home --home-dir /nonexistent \
+  --shell /usr/sbin/nologin --comment "polvo harness user" polvo-agent-01
+sudo usermod -aG polvo-agent-01 polvo
+sudo install -d -o polvo -g polvo -m 0711 /var/lib/polvo /var/lib/polvo/{repos,checkouts,scratch,memory,agent-home,runs}
+sudo install -d -o polvo -g polvo -m 0700 /var/lib/polvo/{pages,policy}
+sudo install -d -o root -g root -m 0700 /var/backups/polvo
+sudo chown root:polvo /etc/polvo/polvo.env && sudo chmod 0640 /etc/polvo/polvo.env
+```
+
+**How agents are kept apart (architecture 7.4).** Three walls, all set up by `install`:
+
+1. *No credentials.* Each harness starts with an environment built from nothing: no git
+   credential, no database URL, no master key. This is in the app, not in these files.
+2. *A separate OS user per space.* `polvo-api.service` holds `CAP_SETUID`, `CAP_SETGID`,
+   `CAP_SETPCAP`, `CAP_KILL` and `CAP_CHOWN` and nothing else, and starts every harness with
+   `setpriv --reuid=<uid> --regid=<gid> --init-groups --inh-caps=-all --ambient-caps=-all
+   --bounding-set=-all`, so the child holds no capability and, with `NoNewPrivileges`, can never
+   gain one. The unit file explains each capability.
+3. *Filtered egress.* `polvo.nft` rejects every packet from the pool uids except TCP to
+   127.0.0.1 ports 4421 (tool proxy) and 4422 (egress proxy). The egress proxy then allows only
+   the model's hosts, plus `POLVO_EGRESS_ALLOW`, or any public host when a workspace has network
+   on. `polvo-api` refuses to start if the table is not loaded.
+
+**There is no sudoers file, on purpose.** The engine drops privileges with `setpriv` and the
+capabilities above (`packages/kernel/src/harness/proc.ts`, `packages/workspaces/src/proc.ts`).
+Nothing runs `sudo`, and `NoNewPrivileges=yes` would make sudo fail inside the service anyway.
+Architecture risk 3 describes a sudo-based launcher as the alternative if `CAP_SETUID` in the
+app process ever becomes unacceptable; it is not built.
+
+## 6. Build and first start
+
+```sh
+cd ~/src/polvo-bot
+deploy/homelab/deploy.sh release <git-ref>
+```
+
+As `<admin>`, not root: it refuses to run as root, because building runs package scripts. It:
+
+1. exports `<git-ref>` to `/opt/polvo/releases/<sha12>/`, runs `pnpm install --frozen-lockfile`
+   and `pnpm build` (needs internet; takes a few minutes);
+2. dumps the database (`polvo-backup --db-only --label pre-<sha12>`);
+3. points `/opt/polvo/current` at the new folder (sudo);
+4. restarts `polvo-api` (sudo). The unit runs `polvo migrate` first, then
+   `node apps/api/dist/main.js`. A failed migration leaves the unit stopped with the error in
+   the journal; nothing half-migrated serves requests;
+5. waits up to five minutes for `http://127.0.0.1:4420/health` to answer 200.
+
+```sh
+deploy/homelab/deploy.sh status
+curl -s http://127.0.0.1:4420/health  # {"status":"ok",...}
+```
+
+## 7. Check the isolation
+
+```sh
+sudo deploy/homelab/deploy.sh verify
+```
+
+Read-only. It checks that the firewall table is loaded; that `polvo` can start a child as
+`polvo-agent-01` the way the app does and the child ends with uid 61001 and every capability
+set at 0 (the check architecture 14.2 asks for); that the pool user cannot reach the internet,
+the API port or Postgres, but can reach ports 4421 and 4422; that it cannot read
+`/etc/polvo/polvo.env` or list the data directory; and that every polvo port listens on
+127.0.0.1 only. Every line should say PASS. Do not go on with a FAIL.
+
+## 8. HTTPS over Tailscale
+
+In the Tailscale admin console, under DNS, turn on MagicDNS and HTTPS certificates (once per
+tailnet). Then on the machine:
+
+```sh
+sudo tailscale serve --bg --https=443  http://127.0.0.1:4420
+sudo tailscale serve --bg --https=8443 http://127.0.0.1:4430
+tailscale serve status
+```
+
+`--bg` makes the mapping persistent: `tailscaled` restores it after a reboot, so no unit is
+needed for it. Tailscale gets and renews the certificate. Only devices on your tailnet can open
+these addresses; use `tailscale serve`, never `tailscale funnel` (funnel publishes to the
+internet). To remove a mapping: `sudo tailscale serve --https=443 off`.
+
+Why HTTPS matters: the web app installs as an app on your phone (PWA) only over HTTPS.
+
+**Without Tailscale** (architecture 14.1): keep `POLVO_HOST=127.0.0.1`, put your own TLS reverse
+proxy (Caddy, nginx) in front of ports 4420 and 4430 on two origins, and set `POLVO_PUBLIC_URL`
+and `POLVO_PAGES_URL` to the addresses it serves. Not covered further here.
+
+## 9. First-run setup
+
+1. Open `https://<machine>.<tailnet>.ts.net` on a tailnet device.
+2. The setup screen asks for the setup token: the `POLVO_SETUP_TOKEN` value from
+   `/etc/polvo/polvo.env` (`sudo grep POLVO_SETUP_TOKEN /etc/polvo/polvo.env`).
+3. Create the owner account and the first space; pick a starter agent if you like.
+4. Settings › Plugins › Claude Code: paste the `claude setup-token` token into **token**, save,
+   and run the plugin's health check or test prompt.
+5. Send the agent a message.
+
+Setup works once; after that it answers "already set up". You may empty `POLVO_SETUP_TOKEN` and
+`sudo systemctl restart polvo-api`.
+
+If you forget the owner password, this reads a new one from stdin (it shows as you type) and
+signs out every device. It runs as `polvo` with the service's env file, so no secret lands on a
+command line:
+
+```sh
+sudo systemd-run --quiet --wait --pipe --uid=polvo --gid=polvo \
+  -p EnvironmentFile=/etc/polvo/polvo.env \
+  /usr/bin/node /opt/polvo/current/apps/api/bin/polvo.mjs reset-password --email <email>
+```
+
+## 10. Firewall: nothing beyond loopback and the tailnet
+
+All polvo ports bind 127.0.0.1, so the LAN cannot reach them even without a firewall. To also
+close everything else to the LAN (optional, recommended), with ufw:
+
+```sh
+sudo apt-get install -y ufw
+sudo ufw default deny incoming
+sudo ufw default allow outgoing
+sudo ufw allow in on tailscale0               # everything over the tailnet (SSH included)
+# Only if you SSH from the LAN rather than over Tailscale, BEFORE enabling:
+#   sudo ufw allow from <your LAN range> to any port 22 proto tcp
+sudo ufw enable
+```
+
+**Careful:** `ufw enable` over an SSH session that does not come through `tailscale0` (or an
+allowed LAN rule) cuts you off. Do it from the machine's own keyboard or over Tailscale SSH.
+
+ufw and Docker: Docker's published ports bypass ufw, which is why `compose.yaml` publishes
+Postgres on 127.0.0.1 only. ufw and the polvo table are separate nftables tables and do not
+interfere.
+
+**Verify:**
+
+```sh
+sudo ss -tlnp                                # 4420 4421 4422 4430 5432 only on 127.0.0.1
+sudo deploy/homelab/deploy.sh verify         # the same, plus the isolation checks
+# From another LAN device (not on the tailnet), these must fail:
+#   curl -m 3 http://<machine LAN IP>:4420/health
+#   nc -zv -w 3 <machine LAN IP> 5432
+```
+
+`tailscaled` answers on the tailnet address for ports 443 and 8443; depending on its mode it may
+not show in `ss`. `tailscale serve status` is the truth for those.
+
+## 11. Backups
+
+**What is backed up** (`polvo-backup`, nightly at about 03:30 by `polvo-backup.timer`):
+
+| File | Kept | Holds |
+| --- | --- | --- |
+| `/var/backups/polvo/db/scheduled/polvo-db-<time>.dump` | 7 | `pg_dump -Fc` of the whole database |
+| `/var/backups/polvo/db/manual/polvo-db-<time>-<label>.dump` | 10 | Dumps before each release and restore |
+| `/var/backups/polvo/data/polvo-data-<time>.tar.gz` | 3 | The data directory without `runs/` |
+
+The data archive holds `repos/` (the workspace mirrors with agent branches), `memory/`, `pages/`,
+`agent-home/` (conversation stores; resume needs them), `checkouts/` and `scratch/` (uncommitted
+agent work) and `policy/`. Change how many are kept with the `Environment=` lines in
+`polvo-backup.service`.
+
+**Not backed up, keep it yourself:** `/etc/polvo/polvo.env` (secrets: copy it off the machine
+once, step 4) and `/etc/polvo/postgres.env`. The code is not backed up; it is in git.
+
+```sh
+sudo systemctl start polvo-backup            # run one now
+journalctl -u polvo-backup -n 50             # what the last run did
+systemctl list-timers polvo-backup           # when the next one runs
+sudo ls -lh /var/backups/polvo/*/ /var/backups/polvo/db/*/
+```
+
+A backup on the same disk does not survive the disk. **Copy `/var/backups/polvo` to another
+machine.** A root cron example that pushes it over the tailnet each morning (needs an SSH key
+for root that only this target accepts):
+
+```sh
+# sudo crontab -e
+30 5 * * *  rsync -a --delete /var/backups/polvo/ <backup-user>@<backup-machine>:polvo-backups/
+```
+
+The archives contain your repositories and agent conversations: store them as you would the
+repositories themselves. The database dump contains saved secrets encrypted with
+`CREDENTIALS_MASTER_KEY`, not in clear.
+
+The data archive is taken while the app runs. A file an agent is writing at that moment may be
+partial in it (the log says so); everything else is consistent. The database dump is always
+consistent.
+
+### Restore
+
+```sh
+sudo ls /var/backups/polvo/db/scheduled/ /var/backups/polvo/data/
+sudo polvo-restore --db /var/backups/polvo/db/scheduled/polvo-db-<time>.dump \
+                   --data /var/backups/polvo/data/polvo-data-<time>.tar.gz
+```
+
+It prints its plan and waits for you to type `restore`. It stops the app, dumps the current
+database once more, renames it to `polvo_before_restore_<time>`, loads the dump into a fresh
+`polvo` (on failure it puts the old one back), moves `/var/lib/polvo` aside to
+`/var/lib/polvo.before-restore-<time>`, unpacks the archive, and starts the app. **Nothing old is
+deleted**: it prints the two commands to remove the kept copies once you are satisfied. You
+need free disk for a second copy of both. `--db` and `--data` also work alone.
+
+**Restore onto a new machine:** steps 2 to 6 with the same `polvo.env` (same
+`CREDENTIALS_MASTER_KEY`, same `POLVO_AGENT_POOL`: the archive stores numeric uids), copy the
+backup files to the new machine, then `sudo polvo-restore --db ... --data ...`, then step 8.
+
+## 12. Updating to a new version
+
+```sh
+cd ~/src/polvo-bot
+git fetch --tags
+deploy/homelab/deploy.sh release <git-ref>
+```
+
+Same steps as the first start. Before restarting it checks for running agent processes and asks,
+because **a restart ends active runs** (their checkouts and conversations are kept; the next
+message resumes). It warns when the release's units, scripts or compose file differ from the
+installed ones; then apply them with `sudo deploy/homelab/deploy.sh install` (shows each diff).
+After a successful update it offers to delete release folders beyond the newest three (code
+only; the current and previous ones are always kept).
+
+Running `release` again with the same ref is safe: it reuses the build and restarts.
+
+## 13. Rolling back
+
+```sh
+deploy/homelab/deploy.sh rollback
+```
+
+Points `/opt/polvo/current` back at the previous release and restarts. **Migrations are not
+undone.** If the release you are leaving changed the database, the old code may not start
+against the newer schema. Then restore the dump taken just before that release:
+
+```sh
+sudo ls /var/backups/polvo/db/manual/       # polvo-db-<time>-pre-<sha12>.dump
+sudo polvo-restore --db /var/backups/polvo/db/manual/polvo-db-<time>-pre-<sha12>.dump
+```
+
+That loses whatever happened in the app between the release and the restore.
+
+## 14. Logs
+
+Everything goes to journald.
+
+```sh
+journalctl -u polvo-api -f                   # the app, live
+journalctl -u polvo-api -b -p warning        # warnings and errors since boot
+journalctl -u polvo-api --since "1 hour ago"
+journalctl CONTAINER_NAME=polvo-db -n 100    # Postgres
+journalctl -u polvo-backup -n 50
+journalctl -u polvo-firewall
+sudo nft list table inet polvo               # the counter shows rejected harness packets
+```
+
+Configuration problems at boot appear as one "Configuration problems:" block listing all of them.
+Set `POLVO_LOG_LEVEL=debug` in `polvo.env` and restart for more detail.
+
+## 15. What can go wrong
+
+| Symptom | Likely cause | What to do |
+| --- | --- | --- |
+| `polvo-api` fails at once, "Configuration problems" | A missing or malformed variable | Fix `/etc/polvo/polvo.env`, `sudo systemctl restart polvo-api` |
+| `polvo-api` fails in `ExecStartPre` with `nft` | The firewall table is not loaded (e.g. `nftables.service` flushed it) | `sudo systemctl restart polvo-firewall polvo-api` |
+| `polvo-api` fails in `ExecStartPre` with `migrate` | A migration failed, or Postgres is down | Journal shows the SQL error. Fix, or roll back and restore the pre-release dump |
+| `status=203/EXEC` | `/usr/bin/node` missing, or `/opt/polvo/current` points nowhere | Reinstall Node 22 from NodeSource; `deploy.sh status` |
+| Runs fail with "Operation not permitted" at start | `SystemCallFilter` or a capability missing for `setpriv` | `sudo deploy.sh verify`; comment out `SystemCallFilter=` in the unit, `daemon-reload`, restart, and report it |
+| Runs fail "not logged in" | No Claude token saved, or it expired | Settings › Plugins › Claude Code: paste a new `claude setup-token` token |
+| Runs cannot reach the model | The CLI ignored `HTTPS_PROXY`, or the model host is not on the egress allowlist | Journal shows the egress proxy's refusals; the nft counter rising means the CLI tried to go direct (architecture risk 6) |
+| A space cannot be opened: "no harness user" | The space has no pool user, or all are taken | Grow `POLVO_AGENT_POOL`, `sudo deploy.sh install`, restart `polvo-api` |
+| Agent cannot use its HOME | `CAP_CHOWN` removed from the unit, or `agent-home/<space>` owned by polvo | `sudo ls -l /var/lib/polvo/agent-home`; it must belong to the pool user |
+| Phone says certificate error or no HTTPS | HTTPS certificates not enabled in the tailnet | Admin console › DNS › HTTPS; `tailscale serve status` |
+| Sign-in loops or "csrf_forbidden" | `POLVO_PUBLIC_URL` does not match the address in the browser | Use exactly `https://<machine>.<tailnet>.ts.net`, no port, no trailing path |
+| `polvo-db` fails to start | Docker down, port 5432 taken by another Postgres | `systemctl status docker`; change the host port in `compose.yaml` and `DATABASE_URL` |
+| Disk fills | Backups, release folders, checkouts | `sudo du -sh /var/backups/polvo /opt/polvo/releases /var/lib/polvo/*`; lower the keep counts |
+| OOM kills inside the unit | More runs than memory | Lower `POLVO_MAX_RUNS`, or raise `MemoryMax` in the unit |
+| New pool users have no effect | `polvo` joined the groups but the process predates it | `sudo systemctl restart polvo-api` |
+| Backup timer fails with `pg_dump` | `polvo-db` stopped | `sudo systemctl start polvo-db`, then `sudo systemctl start polvo-backup` |
+
+## 16. Irreversible or risky steps
+
+- **Changing `CREDENTIALS_MASTER_KEY`** makes every saved secret unreadable. There is no
+  re-encryption command. Keep the original.
+- **Changing `POSTGRES_PASSWORD`** in `postgres.env` after the first start does nothing to the
+  database; the database keeps the old one. To change it:
+  `sudo docker compose -f /opt/polvo/stack/compose.yaml exec db psql -U polvo -d postgres -c "alter role polvo password '<new>'"`,
+  then update both env files and restart `polvo-api`.
+- **`docker volume rm polvo_pgdata`** deletes the database. No script here ever runs it, and the
+  volume is `external` so `docker compose down -v` does not remove it either.
+- **`sudo rm -rf /var/lib/polvo...`** deletes agent work, memory, conversations and pages.
+- **Migrations** are one-way (section 13).
+- **Removing a pool user** whose space still exists leaves files owned by a bare uid and the space
+  unable to run. Do not shrink `POLVO_AGENT_POOL` below spaces in use.
+- **`ufw enable`** can lock you out of SSH (section 10).
+- **`polvo-restore`** replaces what the app shows with the backup; it keeps the old copies, but
+  anything done after the backup is no longer in the running app.
+
+## 17. Differences from the architecture, and what the wiring step must honour
+
+Written against `docs/plans/polvo-bot.architecture.md` sections 7.4 and 14, and the package
+READMEs as they are. Where they differ, these files follow the code.
+
+**Differences from the architecture**
+
+1. **No sudoers drop-in.** The engine drops privileges with `setpriv` and ambient capabilities,
+   not sudo (14.2). Nothing to allow.
+2. **Two more capabilities than 14.2 lists:** `CAP_SETPCAP` (required by
+   `setpriv --bounding-set=-all`; agentd's unit had it too), `CAP_KILL` (stopping a run signals a
+   process of another uid) and `CAP_CHOWN` (the engine chowns `agent-home/<space>` to the pool
+   user). 14.2 named only `CAP_SETUID` and `CAP_SETGID`.
+3. **Backups run as root and live in `/var/backups/polvo`,** not as `polvo` in
+   `/var/lib/polvo/backups` (14.1, 14.3): `polvo` cannot read the pool users' 0700 HOMEs, and
+   backups the app cannot touch are worth more.
+4. **Migrations run in the unit's `ExecStartPre`** (`polvo migrate`), not only inside the app at
+   boot (14.5). Same effect; if `main.ts` also migrates, the second run does nothing.
+5. **`POLVO_AGENT_POOL` is a uid range** (`61001-61008`), as `apps/api/src/config.ts` parses it,
+   not a count.
+6. **File names:** `compose.yaml` and `env.example`, as the flow step asked, where 14.1 and 14.4
+   say `compose.yml` and `.env.example`.
+7. **The setpriv flags differ between packages.** The kernel (harness spawn) uses
+   `--init-groups` and no `--no-new-privs`; `packages/workspaces` (git as the harness user) uses
+   `--clear-groups --no-new-privs`; 14.2 says `--clear-groups --no-new-privs`. Both work here:
+   pool users have no supplementary groups, and the unit's `NoNewPrivileges=yes` applies to every
+   child anyway. `--init-groups` does need the uid to exist in `/etc/passwd`, which `install`
+   ensures. `verify` uses the kernel's flags.
+8. **`RestrictSUIDSGID` is off** because the data layout uses setgid directories.
+
+**Assumptions the `assemble` step (main.ts, compose.ts) must make true**
+
+1. The entry is `apps/api/dist/main.js`, produced by `pnpm build` at the repo root; it listens
+   on `POLVO_HOST:POLVO_PORT` (4420), the pages listener on 127.0.0.1:4430, the MCP proxy on
+   127.0.0.1:4421 and the egress proxy on 127.0.0.1:4422, never on another interface.
+2. `apps/api/bin/polvo.mjs migrate` keeps working from the built output (`dist/ops/cli.js`).
+3. On SIGTERM it ends runs and exits within 30 s (`TimeoutStopSec`); on a fatal boot error it
+   exits non-zero.
+4. It serves `POLVO_WEB_DIST` (`/opt/polvo/current/apps/web/dist`) and `GET /health` returns 200
+   when healthy (the scripts wait on it).
+5. It passes `POLVO_BUILD_PATH`, `POLVO_CLAUDE_BIN`, `POLVO_CURSOR_BIN`, `HOME`, `USER`, `PATH`
+   and `POLVO_ISOLATION` into the kernel's `env` (engine README, "What the API must call").
+   `HOME` of `polvo` is `/var/lib/polvo`.
+6. **Pool assignment is not implemented anywhere yet.** With `POLVO_ISOLATION=users`, a space
+   without `harness_uid`/`harness_gid` cannot be opened. Setup and space creation must give each
+   new space the lowest free uid in `POLVO_AGENT_POOL`, with gid equal to uid (that is how
+   `install` creates them), and refuse a space when the pool is full.
+7. With isolation `users` it creates the per-space directories with the space's group (`chgrp`
+   works because `polvo` is in every pool group) and the modes in section 1; `install` creates
+   only the top level, owned by `polvo`, mode 0711 (pages and policy 0700).
+8. Anything a harness must write inside `runs/<run>/` (Cursor's `cursor-config` directory, for
+   example) must be created as, or chowned to, the pool user: the run folder is
+   `polvo:<group> 0750` and not writable by the harness.
+9. `createLocalTarget(store, { baseUrl })` for pages uses `POLVO_PAGES_URL`, and the pages
+   listener's `appUrl` uses `POLVO_PUBLIC_URL`; the hardcoded `http://127.0.0.1:4430` in the
+   pages README is development only.
+10. `/usr/bin/setpriv` (the kernel's `SETPRIV_BIN`) exists on Debian and Ubuntu in util-linux.
+
+**Not verified, to watch on the first real run**
+
+- systemd unit syntax (`systemd-analyze verify /etc/systemd/system/polvo-*.service` on the
+  machine; it does not exist on macOS, where these files were written).
+- The nftables table (`install` runs `nft -c` before loading it).
+- That `SystemCallFilter=@system-service` allows everything `setpriv`, Node and the harness CLIs
+  call. `verify` exercises `setpriv` under the same capabilities, but not under the filter.
+- That Claude Code works with proxy-only egress and no DNS (architecture 7.4, verified by
+  `plugin-claude` on macOS through a proxy, not behind this firewall).
+- `ProtectProc=invisible` and `PrivateTmp=yes` with the harness CLIs.
+- Shared clones across OS users (`packages/workspaces`, "to check on the homelab").
