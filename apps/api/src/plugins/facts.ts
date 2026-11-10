@@ -7,7 +7,7 @@ import type { NodeType, ToolDef } from "@polvo/kernel";
 import { CLAUDE_MODELS } from "@polvo/plugin-claude";
 import { CURSOR_MODELS } from "@polvo/plugin-cursor";
 import { bundle as researchBundle, buildContributions, parseConfig } from "@polvo/plugin-research";
-import type { ClientFactory, Store } from "@polvo/plugin-research";
+import type { Store } from "@polvo/plugin-research";
 import { createSlackPostTool, slackAppManifest, slackSetupGuide } from "@polvo/plugin-slack";
 import type { PluginManifest, PluginSetupGuide } from "@polvo/shared";
 
@@ -40,7 +40,7 @@ const inert = (): never => {
 function researchContributes(): Contributes {
   const c = buildContributions({
     config: parseConfig({}),
-    clients: inert as unknown as ClientFactory,
+    clients: inert,
     store: inert as unknown as Store,
     now: () => new Date(),
   });
@@ -61,7 +61,7 @@ function slackContributes(): Contributes {
   return {
     ...empty(),
     channels: [{ id: "slack", name: "Slack" }],
-    tools: toolsOf([tool as unknown as ToolDef]),
+    tools: toolsOf([tool]),
     automationNodes: nodesOf("slack", [
       {
         type: "slack.message",
