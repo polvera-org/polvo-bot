@@ -79,18 +79,18 @@ describe("first run", () => {
     expect(await h1()).toHaveTextContent("Pick your first teammate.");
     const group = screen.getByRole("radiogroup", { name: "Your first teammate" });
     // The first ready-made agent is picked already: the shortest path is Continue.
-    expect(within(group).getByRole("radio", { name: /Researcher/ })).toBeChecked();
-    expect(within(group).getAllByRole("radio")).toHaveLength(4);
+    expect(within(group).getByRole("radio", { name: /Pixel/ })).toBeChecked();
+    expect(within(group).getAllByRole("radio")).toHaveLength(5);
     await user.click(screen.getByRole("button", { name: "Continue" }));
 
-    expect(await h1()).toHaveTextContent("Researcher is ready to meet you.");
+    expect(await h1()).toHaveTextContent("Pixel is ready to meet you.");
     expect(screen.getByRole("button", { name: /You.*Ana Souza/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /First space.*Padaria Souza/ })).toBeInTheDocument();
-    const box = screen.getByLabelText("Your first message to Researcher");
-    expect((box as HTMLTextAreaElement).value).toMatch(/three good sources/);
+    const box = screen.getByLabelText("Your first message to Pixel");
+    expect((box as HTMLTextAreaElement).value).toMatch(/one-page site/);
     await user.clear(box);
     await user.type(box, "Hi. What should we look into first?");
-    await user.click(screen.getByRole("button", { name: "Say hi to Researcher" }));
+    await user.click(screen.getByRole("button", { name: "Say hi to Pixel" }));
 
     await waitFor(() => expect(path(router)).toMatch(/^\/chat\//), { timeout: 3000 });
     expect(
@@ -206,19 +206,19 @@ describe("first run", () => {
     expect(await h1()).toHaveTextContent("Pick your first teammate.");
     // Tab into the group, arrows choose.
     await user.tab();
-    expect(screen.getByRole("radio", { name: /Researcher/ })).toHaveFocus();
+    expect(screen.getByRole("radio", { name: /Pixel/ })).toHaveFocus();
     await user.keyboard("{ArrowDown}");
-    expect(screen.getByRole("radio", { name: /Support Triage/ })).toBeChecked();
+    expect(screen.getByRole("radio", { name: /Juno/ })).toBeChecked();
     await user.tab();
     await user.tab();
     expect(screen.getByRole("button", { name: "Continue" })).toHaveFocus();
     await user.keyboard("{Enter}");
-    expect(await h1()).toHaveTextContent("Support Triage is ready to meet you.");
+    expect(await h1()).toHaveTextContent("Juno is ready to meet you.");
     expect(await h1()).toHaveFocus();
     for (let i = 0; i < 5; i++) await user.tab(); // four summary rows, then the message
-    expect(screen.getByLabelText("Your first message to Support Triage")).toHaveFocus();
+    expect(screen.getByLabelText("Your first message to Juno")).toHaveFocus();
     await user.keyboard("{Tab}{Tab}{Tab}");
-    expect(screen.getByRole("button", { name: "Say hi to Support Triage" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Say hi to Juno" })).toHaveFocus();
     await user.keyboard("{Enter}");
     await waitFor(() => expect(path(router)).toMatch(/^\/chat\//), { timeout: 3000 });
   });
@@ -255,10 +255,10 @@ describe("first run: the harness check", () => {
     expect(await h1()).toHaveTextContent("Your agents need a program to think with.");
     await user.click(screen.getByRole("button", { name: "Continue without one" }));
     await user.click(await button("Continue"));
-    expect(await h1()).toHaveTextContent("Researcher is ready to meet you.");
+    expect(await h1()).toHaveTextContent("Pixel is ready to meet you.");
     expect(screen.queryByLabelText(/Your first message/)).toBeNull();
-    expect(screen.getByText("Researcher's chat will be waiting.")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Open Researcher's chat" }));
+    expect(screen.getByText("Pixel's chat will be waiting.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Open Pixel's chat" }));
     await waitFor(() => expect(path(router)).toMatch(/^\/chat\//), { timeout: 3000 });
   });
 });
@@ -354,14 +354,10 @@ describe("demo switches (mock only)", () => {
     expect((await server.fetch("/api/me")).status).toBe(200);
   });
 
-  it("offers three ready-made agents with a first message each", async () => {
+  it("offers the catalog's four starter agents with a first message each", async () => {
     const server = startMockServer();
     const status = (await (await server.fetch("/api/setup")).json()) as SetupStatus;
-    expect(status.starters.map((s) => s.name)).toEqual([
-      "Researcher",
-      "Support Triage",
-      "Code Reviewer",
-    ]);
+    expect(status.starters.map((s) => s.name)).toEqual(["Pixel", "Juno", "Scout", "Quill"]);
     for (const s of status.starters) expect(s.firstMessage.length).toBeGreaterThan(10);
   });
 });
