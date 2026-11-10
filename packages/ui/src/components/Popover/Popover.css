@@ -13,9 +13,9 @@
     font-size: var(--polvo-text-sm);
     color: var(--polvo-text);
     background: var(--polvo-raised);
-    border: 1px solid var(--polvo-border);
-    border-radius: var(--polvo-radius-lg);
-    box-shadow: var(--polvo-shadow-md);
+    border: none;
+    border-radius: var(--polvo-radius-floating);
+    box-shadow: var(--polvo-elevation-2);
     scrollbar-width: thin;
     scrollbar-color: var(--polvo-border-strong) transparent;
     animation: polvo-popover-in var(--polvo-duration-base) var(--polvo-ease-out);

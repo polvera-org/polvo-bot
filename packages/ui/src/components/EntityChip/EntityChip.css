@@ -13,7 +13,8 @@
     color: var(--polvo-text);
     background: var(--polvo-surface);
     border: 1px solid var(--polvo-border);
-    border-radius: var(--polvo-radius-md);
+    border-radius: var(--polvo-radius-control);
+    transition: background-image var(--polvo-duration-fast) var(--polvo-ease-standard);
   }
   .polvo-entity-chip__icon {
     display: inline-flex;
@@ -24,7 +25,7 @@
     height: 28px;
     color: var(--polvo-text-muted);
     background: var(--polvo-surface-2);
-    border-radius: var(--polvo-radius-sm);
+    border-radius: var(--polvo-radius-item);
   }
   .polvo-entity-chip__icon > svg {
     width: 16px;

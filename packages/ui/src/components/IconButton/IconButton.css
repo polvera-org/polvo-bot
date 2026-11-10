@@ -1,7 +1,9 @@
 @layer polvo.components {
+  /* icon buttons are round: a friendly target that never reads as a text field */
   .polvo-icon-button {
     flex: none;
     padding: 0;
+    border-radius: var(--polvo-radius-pill);
     color: var(--polvo-text-muted);
   }
   .polvo-icon-button.polvo-button--primary,

@@ -16,7 +16,14 @@ const LABEL = "polvera, a teacher octopus in a wizard hat and round glasses";
 const SETTLE_SECONDS = 1.5;
 const GREET_AFTER_MS = 700;
 
-/** On paper the body is cream with cobalt line; on night it is solid cobalt with cream line. */
+/**
+ * On paper the body is cream with cobalt line. On the near-black dark page it is the engine's
+ * `cobalt` theme: a cobalt body (the "blue layer" on a dark page) traced in cream line, with a
+ * cream hat and cream glasses. The canvas is transparent, so there is no box behind it; the
+ * cream line is what carries the silhouette. `paper` was the other candidate and loses there:
+ * its hat and outline are cobalt, which nearly vanish on near-black, and a large cream body
+ * glares. `solid` knocks the face out to the page, so the features would go black.
+ */
 const engineTheme = (theme: "light" | "dark"): PolveraTheme =>
   theme === "dark" ? "cobalt" : "paper";
 

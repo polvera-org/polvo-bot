@@ -18,14 +18,15 @@
     display: flex;
     align-items: flex-start;
     gap: var(--polvo-space-3);
-    padding: var(--polvo-space-3) var(--polvo-space-2) var(--polvo-space-3) var(--polvo-space-4);
+    padding: calc(var(--polvo-space-3) + 2px) var(--polvo-space-2) calc(var(--polvo-space-3) + 2px)
+      var(--polvo-space-4);
     font-family: var(--polvo-font-sans);
     font-size: var(--polvo-text-sm);
     color: var(--polvo-text);
     background: var(--polvo-raised);
-    border: 1px solid var(--polvo-border);
-    border-radius: var(--polvo-radius-lg);
-    box-shadow: var(--polvo-shadow-md);
+    border: none;
+    border-radius: var(--polvo-radius-floating);
+    box-shadow: var(--polvo-elevation-2);
     pointer-events: auto;
     animation: polvo-toast-in var(--polvo-duration-slow) var(--polvo-ease-emphasized);
   }
@@ -80,8 +81,11 @@
     line-height: 1;
     background: transparent;
     border: 1px solid transparent;
-    border-radius: var(--polvo-radius-md);
+    border-radius: var(--polvo-radius-control);
     cursor: pointer;
+    transition:
+      color var(--polvo-duration-fast) var(--polvo-ease-standard),
+      background-image var(--polvo-duration-fast) var(--polvo-ease-standard);
   }
   .polvo-toast__action {
     padding: 0 var(--polvo-space-3);
@@ -92,6 +96,7 @@
   .polvo-toast__dismiss {
     width: var(--polvo-control-h-sm);
     padding: 0;
+    border-radius: var(--polvo-radius-pill);
     color: var(--polvo-text-muted);
   }
   .polvo-toast__dismiss > svg {

@@ -28,7 +28,7 @@ export function ChatMock() {
           <span>{m.routing}</span>
         </p>
 
-        <div className="www-chat__turn">
+        <div className="www-chat__turn www-chat__turn--you">
           <p className="www-chat__who polvo-site-label">you</p>
           <p className="www-chat__prompt">{m.prompt}</p>
         </div>

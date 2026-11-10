@@ -3,14 +3,14 @@
   .polvo-textarea {
     width: 100%;
     min-height: var(--polvo-control-h-md);
-    padding: var(--polvo-space-2) var(--polvo-space-3);
+    padding: calc(var(--polvo-space-2) + 1px) calc(var(--polvo-space-3) + 2px);
     font: inherit;
     font-size: var(--polvo-text-sm);
     line-height: var(--polvo-leading-normal);
     color: var(--polvo-text);
-    background: var(--polvo-surface);
+    background: var(--polvo-field-bg);
     border: 1px solid var(--polvo-border-strong);
-    border-radius: var(--polvo-radius-md);
+    border-radius: var(--polvo-radius-control);
     outline: 2px solid transparent;
     resize: vertical;
     transition:
@@ -44,7 +44,7 @@
   }
   .polvo-textarea--ghost:focus,
   .polvo-textarea--ghost:focus:hover {
-    background-color: var(--polvo-surface);
+    background-color: var(--polvo-field-bg);
     border-color: var(--polvo-accent);
   }
 

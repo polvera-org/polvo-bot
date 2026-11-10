@@ -16,9 +16,9 @@
     font-size: var(--polvo-text-sm);
     text-align: left;
     color: var(--polvo-text);
-    background: var(--polvo-surface);
+    background: var(--polvo-field-bg);
     border: 1px solid var(--polvo-border-strong);
-    border-radius: var(--polvo-radius-md);
+    border-radius: var(--polvo-radius-control);
     outline: 2px solid transparent;
     cursor: pointer;
     transition:
@@ -117,9 +117,9 @@
     list-style: none;
     font-family: var(--polvo-font-sans);
     background: var(--polvo-raised);
-    border: 1px solid var(--polvo-border);
-    border-radius: var(--polvo-radius-lg);
-    box-shadow: var(--polvo-shadow-md);
+    border: none;
+    border-radius: var(--polvo-radius-floating);
+    box-shadow: var(--polvo-elevation-2);
     animation: polvo-pop-in var(--polvo-duration-base) var(--polvo-ease-out);
   }
 
@@ -132,12 +132,13 @@
     align-items: center;
     justify-content: space-between;
     gap: var(--polvo-space-2);
-    min-height: 36px;
+    min-height: var(--polvo-item-h);
     padding: 0 var(--polvo-space-2) 0 var(--polvo-space-3);
     font-size: var(--polvo-text-sm);
     color: var(--polvo-text);
-    border-radius: var(--polvo-radius-sm);
+    border-radius: var(--polvo-radius-item);
     cursor: pointer;
+    transition: background-image var(--polvo-duration-fast) var(--polvo-ease-standard);
   }
   .polvo-select__option-label {
     overflow: hidden;

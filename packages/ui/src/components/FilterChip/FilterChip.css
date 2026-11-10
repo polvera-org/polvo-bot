@@ -4,18 +4,20 @@
     align-items: center;
     gap: 6px;
     height: var(--polvo-control-h-sm);
-    padding: 0 var(--polvo-space-3);
+    padding: 0 calc(var(--polvo-space-3) + 2px);
     font: inherit;
     font-size: var(--polvo-text-sm);
     white-space: nowrap;
     color: var(--polvo-text-muted);
-    background-color: transparent;
-    border: 1px solid var(--polvo-border-strong);
-    border-radius: var(--polvo-radius-sm);
+    /* tonal at rest (a soft tint of ink over any surface), accent tint when pressed */
+    background-color: var(--polvo-active-overlay);
+    border: 1px solid transparent;
+    border-radius: var(--polvo-radius-pill);
     cursor: pointer;
     transition:
       color var(--polvo-duration-fast) var(--polvo-ease-standard),
-      background-color var(--polvo-duration-fast) var(--polvo-ease-standard);
+      background-color var(--polvo-duration-fast) var(--polvo-ease-standard),
+      background-image var(--polvo-duration-fast) var(--polvo-ease-standard);
   }
   /* Channels: pressed = accent-subtle fill + accent text; hover = overlay image on top. */
   .polvo-filter-chip:hover:not(:disabled) {

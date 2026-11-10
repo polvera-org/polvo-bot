@@ -32,7 +32,7 @@
   .polvo-checkbox__box {
     position: absolute;
     inset: 0;
-    background-color: var(--polvo-surface);
+    background-color: var(--polvo-field-bg);
     border: 1.5px solid var(--polvo-border-strong);
     border-radius: var(--polvo-radius-sm);
     pointer-events: none;

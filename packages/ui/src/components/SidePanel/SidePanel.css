@@ -34,7 +34,7 @@
     color: var(--polvo-text);
     background: var(--polvo-surface);
     border: 1px solid var(--polvo-border);
-    border-radius: var(--polvo-radius-xl);
+    border-radius: var(--polvo-radius-sheet);
     animation: polvo-panel-in var(--polvo-duration-slow) var(--polvo-ease-emphasized);
   }
   @media (min-width: 1200px) {
@@ -102,8 +102,11 @@
     color: var(--polvo-text-muted);
     background: transparent;
     border: 1px solid transparent;
-    border-radius: var(--polvo-radius-md);
+    border-radius: var(--polvo-radius-pill);
     cursor: pointer;
+    transition:
+      color var(--polvo-duration-fast) var(--polvo-ease-standard),
+      background-image var(--polvo-duration-fast) var(--polvo-ease-standard);
   }
   .polvo-side-panel__close {
     width: var(--polvo-control-h-sm);
@@ -158,7 +161,8 @@
       width: min(var(--polvo-panel-w), calc(100vw - 2 * var(--polvo-space-3)));
       max-height: none;
       background: var(--polvo-raised);
-      box-shadow: var(--polvo-shadow-lg);
+      border-color: transparent;
+      box-shadow: var(--polvo-elevation-3);
     }
   }
 

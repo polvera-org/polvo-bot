@@ -59,13 +59,14 @@
   .polvo-map .leaflet-bar {
     overflow: hidden;
     border: 1px solid var(--polvo-map-control-border);
-    border-radius: var(--polvo-radius-sm);
-    box-shadow: var(--polvo-shadow-sm);
+    border-radius: var(--polvo-radius-control);
+    box-shadow: var(--polvo-elevation-1);
   }
   .polvo-map .leaflet-bar a {
     width: var(--polvo-control-h-sm);
     height: var(--polvo-control-h-sm);
-    font: var(--polvo-weight-medium) var(--polvo-text-lg) / var(--polvo-control-h-sm) var(--polvo-font-sans);
+    font: var(--polvo-weight-medium) var(--polvo-text-lg) / var(--polvo-control-h-sm)
+      var(--polvo-font-sans);
     color: var(--polvo-map-control-fg);
     background-color: var(--polvo-map-control-bg);
     border-bottom: 1px solid var(--polvo-map-control-border);
@@ -97,7 +98,7 @@
     line-height: 1.6;
     color: var(--polvo-map-attribution-fg);
     background: var(--polvo-map-attribution-bg);
-    border-top-left-radius: var(--polvo-radius-sm);
+    border-top-left-radius: var(--polvo-radius-item);
   }
   .polvo-map .leaflet-control-attribution a {
     color: var(--polvo-map-attribution-link);
@@ -105,7 +106,7 @@
   .polvo-map .leaflet-control-attribution a:focus-visible {
     outline: 2px solid var(--polvo-focus-ring);
     outline-offset: 1px;
-    border-radius: 2px;
+    border-radius: var(--polvo-radius-sm);
   }
 
   /* zoom/fade animations are also switched off in JS; this covers CSS transitions */

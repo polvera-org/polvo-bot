@@ -46,6 +46,10 @@ function ApprovalMark({ x, y, r }: { x: number; y: number; r: number }) {
   );
 }
 
+/** Rounded like the app's cards (16px at the drawing's own scale), friendly but still boxes. */
+const NODE_RADIUS = 14;
+const LEGEND_RADIUS = 5;
+
 function LegendItem({ item, size }: { item: DiagramLegendItem; size: number }) {
   return (
     <g>
@@ -62,7 +66,7 @@ function LegendItem({ item, size }: { item: DiagramLegendItem; size: number }) {
           y={item.y - 8}
           width={24}
           height={16}
-          rx={2}
+          rx={LEGEND_RADIUS}
         />
       )}
       <text
@@ -123,7 +127,7 @@ function Diagram({ layout, variant }: { layout: DiagramLayout; variant: "wide" |
             y={node.y}
             width={node.w}
             height={node.h}
-            rx={2}
+            rx={NODE_RADIUS}
           />
           <text
             className="www-diagram__title"

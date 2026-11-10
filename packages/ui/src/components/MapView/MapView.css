@@ -7,7 +7,7 @@
     overflow: hidden;
     background: var(--polvo-map-bg);
     border: 1px solid var(--polvo-border);
-    border-radius: var(--polvo-radius-lg);
+    border-radius: var(--polvo-radius-card);
   }
   .polvo-map__canvas {
     width: 100%;

@@ -25,9 +25,9 @@
     font-family: var(--polvo-font-sans);
     color: var(--polvo-text);
     background: var(--polvo-raised);
-    border: 1px solid var(--polvo-border);
-    border-radius: var(--polvo-radius-xl);
-    box-shadow: var(--polvo-shadow-lg);
+    border: none;
+    border-radius: var(--polvo-radius-sheet);
+    box-shadow: var(--polvo-elevation-3);
     animation: polvo-dialog-in var(--polvo-duration-base) var(--polvo-ease-emphasized);
   }
   .polvo-dialog__panel:focus-visible {
@@ -72,8 +72,11 @@
     color: var(--polvo-text-muted);
     background: transparent;
     border: 1px solid transparent;
-    border-radius: var(--polvo-radius-md);
+    border-radius: var(--polvo-radius-pill);
     cursor: pointer;
+    transition:
+      color var(--polvo-duration-fast) var(--polvo-ease-standard),
+      background-image var(--polvo-duration-fast) var(--polvo-ease-standard);
   }
   /* touch: invisible 44px hit area around the 32px button */
   @media (max-width: 767px) {
@@ -134,8 +137,7 @@
       max-width: none;
       max-height: 92dvh;
       padding-bottom: env(safe-area-inset-bottom);
-      border-bottom: none;
-      border-radius: var(--polvo-radius-xl) var(--polvo-radius-xl) 0 0;
+      border-radius: var(--polvo-radius-sheet) var(--polvo-radius-sheet) 0 0;
       animation-name: polvo-dialog-sheet-in;
       animation-duration: var(--polvo-duration-slow);
     }
