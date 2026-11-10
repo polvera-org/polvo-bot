@@ -133,7 +133,7 @@ steps:
     title: "Agents in settings: list and agent profile (sonnet)"
     depends_on: [ux-nav, theme-fix]
     artifacts: [apps/web/src/routes/agents]
-    status: doing
+    status: done
     notes: "One designer per screen, as Nicolas asked."
 
   - id: ui-agent-editor
