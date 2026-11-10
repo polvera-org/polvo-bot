@@ -92,7 +92,7 @@ steps:
     title: "Dark theme on near-black grey with blue layers, rounder and friendlier shapes across the kit and landing (opus)"
     depends_on: [direction]
     artifacts: [packages/ui/src/theme, apps/www]
-    status: doing
+    status: done
 
   - id: avatar-fix
     phase: implement
