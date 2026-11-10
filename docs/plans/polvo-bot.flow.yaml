@@ -169,7 +169,7 @@ steps:
     title: "Plugins: list, plugin detail and its settings form (sonnet)"
     depends_on: [ux-nav, theme-fix]
     artifacts: [apps/web/src/routes/plugins]
-    status: todo
+    status: doing
     notes: "One designer per screen, as Nicolas asked."
 
   - id: ui-market
