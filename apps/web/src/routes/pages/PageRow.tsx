@@ -1,5 +1,7 @@
-import { AgentAvatar, Badge } from "@polvo/ui";
-import { ChevronRight, Globe } from "lucide-react";
+import { CaretRightIcon } from "@phosphor-icons/react/dist/csr/CaretRight";
+import { GlobeIcon } from "@phosphor-icons/react/dist/csr/Globe";
+import { HandPalmIcon } from "@phosphor-icons/react/dist/csr/HandPalm";
+import { AgentAvatar, Badge, Icon } from "@polvo/ui";
 import { Link } from "react-router";
 
 import type { Agent, Page } from "../../api";
@@ -8,8 +10,9 @@ import { relativeDay } from "../../lib/dates";
 import { shortAddress, stateOf } from "./lib";
 
 /**
- * One page in the list. Live pages are told from the rest three ways, none of them colour alone:
- * the word "Live", their address under the name, and a filled tile.
+ * One page in the list, printed on the page: the agent that made it, the page's name, and whether
+ * it is live. Live pages are told from the rest by words, never colour alone: the word "Live" and
+ * their address under the name. When a publish waits for the owner, the agent says so too.
  */
 export function PageRow({
   page,
@@ -35,13 +38,17 @@ export function PageRow({
       data-state={state}
       data-testid="page-row"
     >
-      <span className={`pg-glyph${live ? " pg-glyph--live" : ""}`} aria-hidden="true">
-        <Globe />
+      <span className="pg-row__who" aria-hidden="true">
+        {maker ? (
+          <AgentAvatar seed={agentSeed(maker)} size={44} state={waiting ? "needs-you" : "idle"} />
+        ) : (
+          <Icon icon={GlobeIcon} size={24} />
+        )}
       </span>
       <span className="pg-row__text">
         <span className="pg-row__name">{page.title}</span>
         <span className="pg-row__state">
-          {state === "live" || state === "live-newer" ? (
+          {live ? (
             <Badge variant="success" dot>
               Live
             </Badge>
@@ -51,7 +58,10 @@ export function PageRow({
             <Badge dot>Not published yet</Badge>
           )}
           {note ? (
-            <span className={`pg-row__note${waiting ? " pg-row__note--ask" : ""}`}>{note}</span>
+            <span className={waiting ? "pg-needs" : "pg-row__note"}>
+              {waiting ? <Icon icon={HandPalmIcon} size={14} /> : null}
+              {note}
+            </span>
           ) : null}
         </span>
         {live && page.liveUrl ? (
@@ -60,7 +70,6 @@ export function PageRow({
         <span className="pg-row__meta">
           {maker ? (
             <>
-              <AgentAvatar seed={agentSeed(maker)} size="xs" />
               <span>{maker.name}</span>
               <span aria-hidden="true">·</span>
             </>
@@ -68,7 +77,7 @@ export function PageRow({
           <span>Changed {relativeDay(page.updatedAt).toLowerCase()}</span>
         </span>
       </span>
-      <ChevronRight className="pg-row__chev" aria-hidden="true" />
+      <Icon icon={CaretRightIcon} className="pg-row__chev" />
     </Link>
   );
 }
