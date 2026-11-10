@@ -1,0 +1,410 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it } from "vitest";
+
+import type { MockServer } from "../src/mock";
+import { AGENT, SPACE } from "../src/mock/fixtures/ids";
+import { lastUsed, purposeOf, whoMayUse } from "../src/routes/settings/CredentialsSettings";
+import { monthlyOf, standing, weeklyOf } from "../src/routes/settings/BudgetSettings";
+import { safetyText } from "../src/routes/settings/AboutSettings";
+import { money } from "../src/routes/settings/shared";
+import { suggestName, usedBy, whereFrom } from "../src/routes/settings/WorkspacesSettings";
+import { renderApp } from "./helpers";
+
+const polvera = { spaceId: SPACE.polvera };
+const title = (name: string) => screen.findByRole("heading", { level: 1, name });
+
+const api = (server: MockServer, path: string, init: RequestInit = {}, space = SPACE.polvera) =>
+  server.fetch(`/api${path}`, {
+    ...init,
+    headers: { "x-space-id": space, "content-type": "application/json" },
+  });
+
+describe("settings: plain helpers", () => {
+  it("writes money for people", () => {
+    expect(money(60, "en-US")).toBe("$60");
+    expect(money(57.4, "en-US")).toBe("$57.40");
+    expect(money(1234.56, "en-US")).toBe("$1,235");
+  });
+
+  it("converts weekly limits to monthly and back without drifting", () => {
+    expect(monthlyOf(null)).toBeNull();
+    expect(weeklyOf(null)).toBeNull();
+    const weekly = weeklyOf(25)!;
+    expect(Math.round(monthlyOf(weekly)!)).toBe(25);
+  });
+
+  it("says how close the month is to a limit", () => {
+    expect(standing(10, null)).toBe("free");
+    expect(standing(10, 60)).toBe("ok");
+    expect(standing(50, 60)).toBe("near");
+    expect(standing(60, 60)).toBe("over");
+  });
+
+  it("describes a workspace without git words", () => {
+    const ws = {
+      id: "w",
+      name: "site",
+      source: { kind: "clone" as const, url: "https://git.example.com/caci/shop-site.git" },
+      defaultBranch: "main",
+      status: "ready" as const,
+      createdAt: "",
+      updatedAt: "",
+    };
+    expect(whereFrom(ws)).toBe("Copied from git.example.com/caci/shop-site");
+    expect(usedBy(ws, [])).toBe("No agent starts here yet");
+    expect(suggestName("https://git.example.com/caci/shop-site.git")).toBe("shop-site");
+    expect(suggestName("~/work/My Project/")).toBe("my-project");
+  });
+
+  it("explains what a key is for, who may use it and when it was last used", () => {
+    const key = {
+      id: "k",
+      name: "OpenRouter",
+      type: "api_key" as const,
+      allowedHosts: ["openrouter.ai"],
+      pluginId: null,
+      lastUsedAt: null,
+      createdAt: "",
+      updatedAt: "",
+    };
+    expect(purposeOf(key)).toMatch(/pick the best program/);
+    expect(whoMayUse(key, [])).toMatch(/polvo itself/);
+    expect(lastUsed(null)).toBe("Never used");
+    expect(lastUsed(new Date(Date.now() - 3 * 3_600_000).toISOString())).toMatch(/3 hours ago/);
+  });
+
+  it("says in plain words where it runs and what that means", () => {
+    expect(safetyText({ version: "1", isolation: "none", host: "This Mac", demo: false })).toMatch(
+      /run on this Mac as you/,
+    );
+    expect(safetyText({ version: "1", isolation: "none", host: "x", demo: true })).toMatch(/demo/i);
+  });
+});
+
+describe("settings: the mock speaks the settings contract", () => {
+  it("splits the month's spend by agent and keeps limits", async () => {
+    const { server } = renderApp("/", polvera);
+    const res = await api(server, "/budget");
+    const b = await res.json();
+    expect(b.byAgent.length).toBeGreaterThan(1);
+    const sum = b.byAgent.reduce((s: number, a: { spentUsd: number }) => s + a.spentUsd, 0);
+    expect(Math.abs(sum - b.spentThisMonthUsd)).toBeLessThan(0.02);
+    expect(b.byAgent[0].spentUsd).toBeGreaterThanOrEqual(b.byAgent[1].spentUsd);
+    const patched = await (
+      await api(server, "/budget", { method: "PATCH", body: JSON.stringify({ monthlyLimitUsd: null }) })
+    ).json();
+    expect(patched.monthlyLimitUsd).toBeNull();
+  });
+
+  it("reads and changes the space's time zone, refusing an unknown one", async () => {
+    const { server } = renderApp("/", polvera);
+    expect(await (await api(server, "/space/settings")).json()).toEqual({
+      timezone: "America/Sao_Paulo",
+    });
+    const ok = await api(server, "/space/settings", {
+      method: "PATCH",
+      body: JSON.stringify({ timezone: "Europe/Lisbon" }),
+    });
+    expect((await ok.json()).timezone).toBe("Europe/Lisbon");
+    const bad = await api(server, "/space/settings", {
+      method: "PATCH",
+      body: JSON.stringify({ timezone: "Mars/Olympus" }),
+    });
+    expect(bad.status).toBe(400);
+  });
+
+  it("checks a workspace, and archives a space but never the last", async () => {
+    const { server } = renderApp("/", polvera);
+    const list = (await (await api(server, "/workspaces")).json()).items as { id: string; name: string }[];
+    const missing = list.find((w) => w.name === "zine-notes")!;
+    const good = list.find((w) => w.name === "book")!;
+    expect((await (await api(server, `/workspaces/${good.id}/check`, { method: "POST" })).json()).ok).toBe(true);
+    const bad = await (await api(server, `/workspaces/${missing.id}/check`, { method: "POST" })).json();
+    expect(bad.ok).toBe(false);
+    expect(bad.message).toMatch(/no folder/i);
+
+    expect((await api(server, `/spaces/${SPACE.caci}/archive`, { method: "POST" })).status).toBe(204);
+    expect((await api(server, `/spaces/${SPACE.muse}/archive`, { method: "POST" })).status).toBe(204);
+    expect((await api(server, `/spaces/${SPACE.polvera}/archive`, { method: "POST" })).status).toBe(409);
+  });
+
+  it("never sends a secret back", async () => {
+    const { server } = renderApp("/", polvera);
+    const res = await api(server, "/credentials", {
+      method: "POST",
+      body: JSON.stringify({
+        name: "Test",
+        type: "api_key",
+        allowedHosts: ["api.example.com"],
+        secret: "sk-very-secret",
+      }),
+    });
+    expect(JSON.stringify(await res.json())).not.toContain("sk-very-secret");
+    expect(JSON.stringify(await (await api(server, "/credentials")).json())).not.toContain(
+      "sk-very-secret",
+    );
+  });
+});
+
+describe("settings home", () => {
+  it("leads to everything, with the owner and the space on top", async () => {
+    renderApp("/settings", polvera);
+    expect(await title("Settings")).toBeInTheDocument();
+    const space = await screen.findByRole("link", { name: /polvera/i });
+    expect(space).toHaveAttribute("href", "/settings/spaces");
+    for (const label of ["Workspaces", "Keys & logins", "Budget", "General", "About"])
+      expect(screen.getByRole("link", { name: new RegExp(label) })).toBeInTheDocument();
+    // the budget row shows this month's spend
+    await waitFor(() => expect(screen.getByRole("link", { name: /Budget/ })).toHaveTextContent("$"));
+  });
+});
+
+describe("general", () => {
+  it("switches the theme at once and renames the space with a guard", async () => {
+    const user = userEvent.setup();
+    renderApp("/settings/general", polvera);
+    expect(await title("General")).toBeInTheDocument();
+    await user.click(await screen.findByRole("radio", { name: /dark/i }));
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    await user.click(screen.getByRole("radio", { name: /light/i }));
+    expect(document.documentElement.dataset.theme).toBe("light");
+
+    const name = await screen.findByLabelText("Name");
+    expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
+    await user.clear(name);
+    await user.type(name, "polvera studio");
+    await user.click(await screen.findByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull());
+    expect(await screen.findByDisplayValue("polvera studio")).toBeInTheDocument();
+  });
+
+  it("will not save an empty name", async () => {
+    const user = userEvent.setup();
+    renderApp("/settings/general", polvera);
+    const name = await screen.findByLabelText("Name");
+    await user.clear(name);
+    expect(await screen.findByText("Give the space a name.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
+  });
+});
+
+describe("spaces", () => {
+  it("marks the current space, says what a space is, and adds another", async () => {
+    const user = userEvent.setup();
+    renderApp("/settings/spaces", polvera);
+    expect(await title("Spaces")).toBeInTheDocument();
+    expect(
+      screen.getByText("A space is one company: its own agents, chats, keys and budget."),
+    ).toBeInTheDocument();
+    expect(await screen.findByText("You are here")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Add a space" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.type(within(dialog).getByLabelText("Name"), "Atlas");
+    await user.click(within(dialog).getByRole("button", { name: "Add space" }));
+    expect(await screen.findByText("Atlas")).toBeInTheDocument();
+  });
+
+  it("archives only after asking, and says what happens", async () => {
+    const user = userEvent.setup();
+    renderApp("/settings/spaces", polvera);
+    await user.click(await screen.findByRole("button", { name: "More for CACI" }));
+    await user.click(await screen.findByRole("menuitem", { name: /Archive/ }));
+    const dialog = await screen.findByRole("alertdialog").catch(() => screen.findByRole("dialog"));
+    expect(dialog).toHaveTextContent("Archive CACI?");
+    expect(dialog).toHaveTextContent(/agents stop working/i);
+    expect(dialog).toHaveTextContent(/Nothing is deleted/i);
+    await user.click(within(dialog).getByRole("button", { name: "Archive" }));
+    await waitFor(() => expect(screen.queryByText("CACI")).toBeNull());
+  });
+});
+
+describe("workspaces", () => {
+  it("says what a workspace is, lists where each comes from and who uses it", async () => {
+    renderApp("/settings/workspaces", polvera);
+    expect(await title("Workspaces")).toBeInTheDocument();
+    expect(screen.getByText(/A folder of work an agent can open/)).toBeInTheDocument();
+    const book = (await screen.findByText("book")).closest(".set-row") as HTMLElement;
+    expect(book).toHaveTextContent("A folder on this computer: ~/work/polvera-book");
+    expect(book).toHaveTextContent("Used by Lesson Writer and Zine Editor");
+  });
+
+  it("checks one: reachable, and not reachable with what to do", async () => {
+    const user = userEvent.setup();
+    renderApp("/settings/workspaces", polvera);
+    await user.click(await screen.findByRole("button", { name: "Check book" }));
+    expect(await screen.findByText("polvo can reach it")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Check zine-notes" }));
+    const msg = await screen.findByText(/polvo can't reach it: There is no folder/);
+    expect(msg).toHaveTextContent(/remove this workspace/);
+  });
+
+  it("adds an empty folder from a name alone", async () => {
+    const user = userEvent.setup();
+    renderApp("/settings/workspaces", polvera);
+    await user.click(await screen.findByRole("button", { name: "Add a workspace" }));
+    const dialog = await screen.findByRole("dialog");
+    // git words stay behind the disclosure
+    expect(within(dialog).queryByText(/git address/i)).toBeNull();
+    await user.type(within(dialog).getByLabelText("Name"), "Notes");
+    await user.click(within(dialog).getByRole("button", { name: "Add workspace" }));
+    expect(await screen.findByText("Notes")).toBeInTheDocument();
+  });
+
+  it("asks before removing and says what happens to the agents", async () => {
+    const user = userEvent.setup();
+    renderApp("/settings/workspaces", polvera);
+    await user.click(await screen.findByRole("button", { name: "More for book" }));
+    await user.click(await screen.findByRole("menuitem", { name: /Remove/ }));
+    const dialog = await screen.findByRole("alertdialog").catch(() => screen.findByRole("dialog"));
+    expect(dialog).toHaveTextContent("Remove book?");
+    expect(dialog).toHaveTextContent(/Lesson Writer, Zine Editor will start in a blank scratch folder/);
+    await user.click(within(dialog).getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(screen.queryByText("A folder on this computer: ~/work/polvera-book")).toBeNull());
+  });
+});
+
+describe("keys & logins", () => {
+  it("reassures first and offers the model-routing key as a ready-made row", async () => {
+    renderApp("/settings/credentials", polvera);
+    expect(await title("Keys & logins")).toBeInTheDocument();
+    expect(screen.getByText(/never shown again/i)).toBeInTheDocument();
+    expect(await screen.findByText("Model routing (OpenRouter)")).toBeInTheDocument();
+    expect(screen.getByText(/pick the best program for each job/)).toBeInTheDocument();
+    const row = (await screen.findByText("News search API")).closest(".set-row") as HTMLElement;
+    expect(row).toHaveTextContent(/Last used/);
+    expect(row).toHaveTextContent("Who may use it: the Research plugin");
+  });
+
+  it("saves a key and the secret is gone from the screen", async () => {
+    const user = userEvent.setup();
+    renderApp("/settings/credentials", polvera);
+    await user.click(await screen.findByRole("button", { name: "Add key" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByLabelText("Name")).toHaveValue("OpenRouter");
+    const secret = within(dialog).getByLabelText("The secret");
+    expect(secret).toHaveAttribute("type", "password");
+    await user.type(secret, "sk-or-v1-abc123");
+    await user.click(within(dialog).getByRole("button", { name: "Save key" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(document.body.textContent).not.toContain("sk-or-v1-abc123");
+    expect(document.body.innerHTML).not.toContain("sk-or-v1-abc123");
+    // the ready-made row has become a real one
+    const row = (await screen.findByText("OpenRouter")).closest(".set-row") as HTMLElement;
+    expect(row).toHaveTextContent("Never used");
+    expect(screen.queryByRole("button", { name: "Add key" })).toBeNull();
+  });
+
+  it("will not save without the secret", async () => {
+    const user = userEvent.setup();
+    renderApp("/settings/credentials", polvera);
+    await user.click(await screen.findByRole("button", { name: "Add key" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Save key" }));
+    expect(await within(dialog).findByText("Paste the key or token.")).toBeInTheDocument();
+  });
+
+  it("replaces a secret and removes a key after saying what stops", async () => {
+    const user = userEvent.setup();
+    renderApp("/settings/credentials", polvera);
+    await user.click(await screen.findByRole("button", { name: /Replace the secret of News search API/ }));
+    const sheet = await screen.findByRole("dialog");
+    await user.type(within(sheet).getByLabelText("The new secret"), "new-secret");
+    await user.click(within(sheet).getByRole("button", { name: "Replace" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(document.body.innerHTML).not.toContain("new-secret");
+
+    await user.click(screen.getByRole("button", { name: "More for News search API" }));
+    await user.click(await screen.findByRole("menuitem", { name: /Remove/ }));
+    const dialog = await screen.findByRole("alertdialog").catch(() => screen.findByRole("dialog"));
+    expect(dialog).toHaveTextContent(/Research plugin stops working/);
+    await user.click(within(dialog).getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(screen.queryByText("News search API")).toBeNull());
+  });
+
+  it("lets the owner choose which agents may use a key", async () => {
+    const user = userEvent.setup();
+    const { server } = renderApp("/settings/credentials", polvera);
+    await user.click(await screen.findByRole("button", { name: "More for News search API" }));
+    await user.click(await screen.findByRole("menuitem", { name: /Who may use it/ }));
+    const sheet = await screen.findByRole("dialog");
+    await user.click(await within(sheet).findByRole("checkbox", { name: /Researcher/ }));
+    await user.click(within(sheet).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const agent = await (await api(server, `/agents/${AGENT.polResearch}`)).json();
+    expect(agent.credentialIds).toHaveLength(1);
+    expect(await screen.findByText(/Who may use it: .*Researcher/)).toBeInTheDocument();
+  });
+});
+
+describe("budget", () => {
+  it("shows the month as one picture and who spent it, with no token counts", async () => {
+    renderApp("/settings/budgets", polvera);
+    expect(await title("Budget")).toBeInTheDocument();
+    expect(await screen.findByRole("progressbar")).toBeInTheDocument();
+    expect(await screen.findByText("Who spent it")).toBeInTheDocument();
+    expect(screen.getByText("Researcher", { selector: ".set-who__name" })).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/tokens?\b/i);
+    expect(screen.getByText(/At a limit an agent pauses and asks/)).toBeInTheDocument();
+  });
+
+  it("sets the space limit to none, a real choice", async () => {
+    const user = userEvent.setup();
+    renderApp("/settings/budgets", polvera);
+    await user.click(await screen.findByRole("button", { name: /Whole space, per month/ }));
+    const sheet = await screen.findByRole("dialog");
+    await user.click(within(sheet).getByRole("combobox"));
+    await user.click(await screen.findByRole("option", { name: "No limit" }));
+    await user.click(within(sheet).getByRole("button", { name: "Save limit" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /Whole space, per month/ })).toHaveTextContent("No limit"),
+    );
+    expect(screen.queryByRole("progressbar")).toBeNull();
+  });
+
+  it("sets an agent's limit from a custom amount", async () => {
+    const user = userEvent.setup();
+    const { server } = renderApp("/settings/budgets", polvera);
+    await user.click(await screen.findByRole("button", { name: /^Researcher/ }));
+    const sheet = await screen.findByRole("dialog");
+    await user.click(within(sheet).getByRole("combobox"));
+    await user.click(await screen.findByRole("option", { name: "Another amount…" }));
+    await user.type(within(sheet).getByLabelText("Amount in dollars"), "40");
+    await user.click(within(sheet).getByRole("button", { name: "Save limit" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const agent = await (await api(server, `/agents/${AGENT.polResearch}`)).json();
+    expect(Math.round(monthlyOf(agent.weeklyLimitUsd)!)).toBe(40);
+  });
+
+  it("refuses an amount that is not a number", async () => {
+    const user = userEvent.setup();
+    renderApp("/settings/budgets", polvera);
+    await user.click(await screen.findByRole("button", { name: /A single job/ }));
+    const sheet = await screen.findByRole("dialog");
+    await user.click(within(sheet).getByRole("combobox"));
+    await user.click(await screen.findByRole("option", { name: "Another amount…" }));
+    await user.type(within(sheet).getByLabelText("Amount in dollars"), "lots");
+    await user.click(within(sheet).getByRole("button", { name: "Save limit" }));
+    expect(await within(sheet).findByText(/Write an amount in dollars/)).toBeInTheDocument();
+  });
+});
+
+describe("about", () => {
+  it("says who is signed in, where it runs and which programs are ready", async () => {
+    renderApp("/settings/about", polvera);
+    expect(await title("About")).toBeInTheDocument();
+    expect(await screen.findByText(/Signed in as/)).toBeInTheDocument();
+    expect(await screen.findByText(/demo data in your browser/i)).toBeInTheDocument();
+    expect(await screen.findByText("Claude Code")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Check again" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Start over as a fresh install/ })).toBeInTheDocument();
+  });
+
+  it("signs out", async () => {
+    const user = userEvent.setup();
+    const { router } = renderApp("/settings/about", polvera);
+    await user.click(await screen.findByRole("button", { name: /Sign out/ }));
+    await waitFor(() => expect(router.state.location.pathname).toMatch(/sign-in|welcome/));
+  });
+});
