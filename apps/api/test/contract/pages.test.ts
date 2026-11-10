@@ -11,11 +11,17 @@ import {
   pageUnpublishResponseSchema,
 } from "@polvo/shared";
 import { fakeScripts } from "@polvo/kernel/testing";
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 
 import {
   Client,
+  ORIGIN,
   SKIP_MESSAGE,
   dbReachable,
   finished,
@@ -29,6 +35,8 @@ import {
   until,
 } from "../e2e/support/stack.js";
 import type { Stack } from "../e2e/support/stack.js";
+
+const SITE_BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../packages/site-kit/bin/polvo-site.mjs");
 
 const reachable = await dbReachable();
 if (!reachable) console.warn(SKIP_MESSAGE);
@@ -170,6 +178,9 @@ describe.skipIf(!reachable)("contract: pages", () => {
     const mine = pending.find((a) => a.id === body.approvalId)!;
     expect(mine.details.find((d) => d.label === "Page")?.value).toBe("Hello (hello)");
     expect(mine.details.find((d) => d.label === "Version")?.value).toMatch(/^1/);
+    // The address the owner is asked to approve is the real one (the redactor must not mask it).
+    expect(mine.details.find((d) => d.label === "Address")?.value).toMatch(new RegExp(`^http://127\\.0\\.0\\.1:${stack.pagesPort}/`));
+    expect(mine.summary).not.toContain("[redacted]");
     expect((await getPage("hello")).page.status).toBe("draft");
 
     // Asking again while one is open is the owner's second tap: it must not break anything.
@@ -266,6 +277,23 @@ describe.skipIf(!reachable)("contract: pages", () => {
     expect((await getPage("hello")).page.liveVersion).toBe(1);
   });
 
+  it("an agent's request approved on the page screen (answerPublish): live, whichever side finishes it", async () => {
+    stack.fake.script([
+      { callTool: { name: "page_publish", input: { name: "hello", version: 2 } } },
+      ...fakeScripts.reply("Asked."),
+    ]);
+    const { runId } = await send(c, thread, "Publish version 2 please");
+    const mine = await until(
+      async () => (await listApprovals("pending")).find((a) => a.kind === "page_publish" && a.runId === runId),
+      "the agent's publish approval",
+    );
+    expect((await decide(mine.id, "approve")).status).toBe(200);
+    const done = await completePublish("hello", mine.id, 2);
+    expect([200, 403, 409], done.text).toContain(done.status);
+    await until(async () => (await getPage("hello")).page.liveVersion === 2, "version 2 live");
+    expect((await finished(c, runId)).status).toBe("succeeded");
+  });
+
   it("unpublishPage: the address stops working, every version stays", async () => {
     const before = (await getPage("hello")).page.liveUrl!;
     const r = await c.post("/api/pages/hello/unpublish");
@@ -280,6 +308,31 @@ describe.skipIf(!reachable)("contract: pages", () => {
     // And it can go live again.
     await publish("hello", 2);
     expect((await getPage("hello")).page.liveVersion).toBe(2);
+  });
+
+  it("what an agent builds with polvo-site (new, build, package) is accepted by the upload route and opens", async () => {
+    const dir = tempDir("polvo-contract-site-");
+    try {
+      const run = (...args: string[]) => execFileSync(process.execPath, [SITE_BIN, ...args], { cwd: dir, stdio: "pipe", encoding: "utf8" });
+      run("new", "--name", "kit-site", "--title", "Kit Site");
+      run("build");
+      const packed = JSON.parse(run("package").trim().split("\n").pop()!) as { file: string; files: number };
+      const res = await fetch(new URL("/api/pages/kit-site/deployments?title=Kit%20Site", c.base), {
+        method: "POST",
+        headers: { origin: ORIGIN, cookie: c.cookie, "x-space-id": c.space!, "content-type": "application/gzip" },
+        body: readFileSync(packed.file),
+      });
+      expect(res.status, await res.clone().text()).toBe(201);
+      const got = await getPage("kit-site");
+      expect(got.deployments[0]).toMatchObject({ version: 1, fileCount: packed.files });
+      const preview = pagePreviewResponseSchema.parse((await c.post("/api/pages/kit-site/deployments/1/preview")).json);
+      const html = await fetch(preview.previewUrl);
+      expect(html.status).toBe(200);
+      expect(await html.text()).toContain("Kit Site");
+      expect((await c.call("DELETE", "/api/pages/kit-site")).status).toBe(204);
+    } finally {
+      removeDir(dir);
+    }
   });
 
   it("deletePage: 204, then gone from the list and the detail", async () => {
