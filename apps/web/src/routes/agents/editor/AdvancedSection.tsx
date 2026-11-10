@@ -1,0 +1,193 @@
+import { Button, Input, RowGroup, Select, Switch, FormField } from "@polvo/ui";
+import { DollarSign, Users } from "lucide-react";
+
+import {
+  useAgentEditorOptions,
+  useBudget,
+  useCredentials,
+  useHarnesses,
+  useWorkspaces,
+} from "../../../api";
+import { Disclosure } from "../../../components/Disclosure";
+import { LinkRow } from "../../../components/LinkRow";
+import type { EditorForm, FormErrors } from "./form";
+
+const AUTO = "Let polvo choose";
+
+/**
+ * Advanced, closed unless asked for. Every row has a default that works and one line of help.
+ * Anything about the program the agent thinks with, models, tools or logins lives only here.
+ */
+export function AdvancedSection({
+  form,
+  errors,
+  defaultOpen,
+  onChange,
+  onLeaveTo,
+}: {
+  form: EditorForm;
+  errors: FormErrors;
+  defaultOpen: boolean;
+  onChange: (patch: Partial<EditorForm>) => void;
+  /** Go somewhere else (add a workspace or a key) without losing this draft. */
+  onLeaveTo: (path: string) => void;
+}) {
+  const workspaces = useWorkspaces().data ?? [];
+  const harnesses = useHarnesses().data ?? [];
+  const credentials = useCredentials().data ?? [];
+  const budget = useBudget().data;
+  const options = useAgentEditorOptions().data;
+  const tools = options?.tools ?? [];
+  const harness = harnesses.find((h) => h.id === form.harness);
+  const toggle = (list: string[], id: string, on: boolean) =>
+    on ? [...list, id] : list.filter((x) => x !== id);
+  const spaceLimit = (n: number | null | undefined) =>
+    n == null ? "Leave empty for no limit." : `Leave empty to use the space's limit ($${n}).`;
+
+  return (
+    <Disclosure summary="Advanced" defaultOpen={defaultOpen}>
+      <div className="agent-editor__advanced">
+        <RowGroup title="Where it works">
+          <FormField
+            layout="stack"
+            label="Folder"
+            description="A folder or code project the agent may work in. Without one it uses a scratch space."
+          >
+            {(ids) => (
+              <Select
+                aria-label="Folder"
+                aria-describedby={ids.describedBy}
+                value={form.workspaceId}
+                onChange={(v) => onChange({ workspaceId: v })}
+                options={[
+                  { value: "", label: "No folder (scratch space)" },
+                  ...workspaces.map((w) => ({ value: w.id, label: w.name })),
+                ]}
+              />
+            )}
+          </FormField>
+          <div className="agent-editor__aside">
+            <Button variant="ghost" size="sm" onClick={() => onLeaveTo("/settings/workspaces")}>
+              Add a folder
+            </Button>
+          </div>
+        </RowGroup>
+
+        <RowGroup title="What it thinks with">
+          <FormField
+            label="Program"
+            description="The program the agent thinks with (Claude Code, Cursor). Leave it and polvo picks the right one for each job."
+          >
+            {(ids) => (
+              <Select
+                aria-label="Program"
+                aria-describedby={ids.describedBy}
+                value={form.harness}
+                onChange={(v) => onChange({ harness: v, model: "" })}
+                options={[
+                  { value: "", label: AUTO },
+                  ...harnesses.map((h) => ({ value: h.id, label: h.name })),
+                ]}
+              />
+            )}
+          </FormField>
+          {harness ? (
+            <FormField label="Model" description="Leave it and polvo picks one that fits the job.">
+              {(ids) => (
+                <Select
+                  aria-label="Model"
+                  aria-describedby={ids.describedBy}
+                  value={form.model}
+                  onChange={(v) => onChange({ model: v })}
+                  options={[
+                    { value: "", label: AUTO },
+                    ...harness.models.map((m) => ({ value: m.id, label: m.name })),
+                  ]}
+                />
+              )}
+            </FormField>
+          ) : null}
+        </RowGroup>
+
+        <RowGroup title="Spending" note="When a limit is reached the agent stops and asks you.">
+          <div className="agent-editor__money">
+            <Input
+              label="Most for one run"
+              hint={spaceLimit(budget?.perRunLimitUsd)}
+              inputMode="decimal"
+              leadingIcon={<DollarSign />}
+              value={form.perRunLimit}
+              error={errors.perRunLimit}
+              onChange={(e) => onChange({ perRunLimit: e.target.value })}
+            />
+            <Input
+              label="Most per week"
+              hint="Leave empty to use the space's limit."
+              inputMode="decimal"
+              leadingIcon={<DollarSign />}
+              value={form.weeklyLimit}
+              error={errors.weeklyLimit}
+              onChange={(e) => onChange({ weeklyLimit: e.target.value })}
+            />
+          </div>
+        </RowGroup>
+
+        <RowGroup
+          title="What it may use"
+          note="Anything not switched on is not offered to it at all."
+        >
+          {tools.map((t) => (
+            <Switch
+              key={t.id}
+              label={t.label}
+              description={t.description}
+              checked={form.tools.includes(t.id)}
+              onCheckedChange={(on) => onChange({ tools: toggle(form.tools, t.id, on) })}
+            />
+          ))}
+        </RowGroup>
+
+        <RowGroup
+          title="Keys & logins it may use"
+          note="It can ask for these to be used on its behalf. It never sees the secret itself."
+        >
+          {credentials.length === 0 ? (
+            <p className="agent-editor__muted agent-editor__pad">No keys or logins saved yet.</p>
+          ) : (
+            credentials.map((c) => (
+              <Switch
+                key={c.id}
+                label={c.name}
+                description={`Only for ${c.allowedHosts.join(", ")}`}
+                checked={form.credentialIds.includes(c.id)}
+                onCheckedChange={(on) =>
+                  onChange({ credentialIds: toggle(form.credentialIds, c.id, on) })
+                }
+              />
+            ))
+          )}
+          <div className="agent-editor__aside">
+            <Button variant="ghost" size="sm" onClick={() => onLeaveTo("/settings/credentials")}>
+              Add a key
+            </Button>
+          </div>
+        </RowGroup>
+
+        <RowGroup title="Who it works with">
+          <Switch
+            label="Show it in my chats"
+            description="Off: only other agents can ask it for help."
+            checked={form.directChat}
+            onCheckedChange={(on) => onChange({ directChat: on })}
+          />
+          <LinkRow
+            to="/team"
+            icon={<Users />}
+            label="Who it can hand work to"
+            description="Set on the team screen, where you see everyone at once."
+          />
+        </RowGroup>
+      </div>
+    </Disclosure>
+  );
+}

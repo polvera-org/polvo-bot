@@ -1,0 +1,300 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it } from "vitest";
+
+import { setHelperAvailable } from "../src/mock/domains/agentHelp";
+import { AGENT, SPACE } from "../src/mock/fixtures/ids";
+import { mountApp, renderApp } from "./helpers";
+
+const polvera = { spaceId: SPACE.polvera };
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+afterEach(() => setHelperAvailable(true));
+
+async function fillBasics(user: ReturnType<typeof userEvent.setup>, name: string, job: string) {
+  await user.type(await screen.findByRole("textbox", { name: "Name" }), name);
+  await user.type(screen.getByRole("textbox", { name: "What is it for?" }), job);
+}
+
+const instructions = () =>
+  screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Instructions" });
+
+describe("agent editor: new agent", () => {
+  it("a name and a sentence make a good agent, then you are in its chat", async () => {
+    const user = userEvent.setup();
+    const { router, server } = renderApp("/agents/new", polvera);
+    await fillBasics(user, "Scribe", "Keeps the meeting notes tidy");
+    expect(screen.getByTestId("agent-caption")).toHaveTextContent(
+      "I'm Scribe. Keeps the meeting notes tidy.",
+    );
+    expect(instructions().value).toBe("");
+
+    await user.click(screen.getByRole("button", { name: "Create Scribe" }));
+    await user.click(await screen.findByRole("button", { name: "Say hello" }, { timeout: 3000 }));
+
+    await waitFor(() => expect(router.state.location.pathname).toMatch(/^\/chat\//));
+    const res = await server.fetch("/api/agents", { headers: { "x-space-id": SPACE.polvera } });
+    const made = (
+      (await res.json()) as {
+        items: { name: string; instructions: string; job: string; avatarSeed: string | null }[];
+      }
+    ).items.find((a) => a.name === "Scribe");
+    expect(made?.job).toBe("Keeps the meeting notes tidy");
+    expect(made?.instructions).toMatch(/You are Scribe/);
+    expect(made?.avatarSeed).toBeTruthy();
+  });
+
+  it("asks for what is missing, next to the field", async () => {
+    const user = userEvent.setup();
+    renderApp("/agents/new", polvera);
+    await user.click(await screen.findByRole("button", { name: "Create agent" }));
+    expect(await screen.findByText(/Give it a name/)).toBeInTheDocument();
+    expect(screen.getByText(/Say in one sentence/)).toBeInTheDocument();
+  });
+
+  it("refuses a name that is taken", async () => {
+    const user = userEvent.setup();
+    renderApp("/agents/new", polvera);
+    await fillBasics(user, "researcher", "Does research");
+    await user.click(screen.getByRole("button", { name: "Create researcher" }));
+    expect(await screen.findByText(/already have an agent with that name/)).toBeInTheDocument();
+  });
+
+  it("keeps Advanced closed, and shows the program and tools only inside it", async () => {
+    const user = userEvent.setup();
+    renderApp("/agents/new", polvera);
+    await screen.findByRole("textbox", { name: "Name" });
+    expect(screen.queryByText("What it thinks with")).toBeNull();
+    expect(screen.queryByText("Read files")).toBeNull();
+    await user.click(screen.getByRole("button", { name: /Advanced/ }));
+    expect(await screen.findByText("What it thinks with")).toBeInTheDocument();
+    expect(screen.getAllByText("Let polvo choose").length).toBeGreaterThan(0);
+    expect(await screen.findByText("Read files")).toBeInTheDocument();
+  });
+
+  it("the shuffle and the looks change the saved look", async () => {
+    const user = userEvent.setup();
+    renderApp("/agents/new", polvera);
+    await screen.findByRole("textbox", { name: "Name" });
+    const looks = screen.getByRole("group", { name: "Pick a look" });
+    const chosen = () => within(looks).getAllByRole("button", { pressed: true });
+    expect(chosen()).toHaveLength(1);
+    const second = within(looks).getByRole("button", { name: /^Look 2/ });
+    await user.click(second);
+    expect(within(looks).getByRole("button", { name: /^Look 2, chosen/ })).toBeInTheDocument();
+  });
+
+  it("traits write a line into the instructions and take it out again", async () => {
+    const user = userEvent.setup();
+    renderApp("/agents/new", polvera);
+    await screen.findByRole("textbox", { name: "Name" });
+    await user.click(screen.getByRole("button", { name: "Warm" }));
+    expect(instructions().value).toContain("Keep a warm, encouraging tone.");
+    expect(
+      screen.getByText("Friendly and encouraging, like a good colleague."),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Warm" }));
+    expect(instructions().value).toBe("");
+  });
+});
+
+describe("agent editor: writing help", () => {
+  it("drafts as a suggestion and never overwrites until accepted", async () => {
+    const user = userEvent.setup();
+    renderApp("/agents/new", polvera);
+    await fillBasics(user, "Scribe", "Keeps the notes tidy");
+    await user.type(instructions(), "My own words.");
+    await user.click(screen.getByRole("button", { name: "Write it for me" }));
+    const card = await screen.findByRole("group", { name: "Suggestion" }, { timeout: 3000 });
+    expect(instructions().value).toBe("My own words.");
+
+    await user.click(within(card).getByRole("button", { name: "Not this" }));
+    expect(instructions().value).toBe("My own words.");
+
+    await user.click(screen.getByRole("button", { name: "Write it for me" }));
+    const again = await screen.findByRole("group", { name: "Suggestion" }, { timeout: 3000 });
+    await user.click(within(again).getByRole("button", { name: "Use this instead" }));
+    expect(instructions().value).toMatch(/You are Scribe/);
+
+    // Undo is offered.
+    await user.click(await screen.findByRole("button", { name: "Undo" }));
+    expect(instructions().value).toBe("My own words.");
+  });
+
+  it("revises on a short request", async () => {
+    const user = userEvent.setup();
+    renderApp(`/agents/${AGENT.polZine}/edit`, polvera);
+    await screen.findByRole("textbox", { name: "Instructions" });
+    await user.click(screen.getByRole("button", { name: "Change it" }));
+    await user.type(
+      screen.getByRole("textbox", { name: "What should change?" }),
+      "add a rule about tone",
+    );
+    await user.click(screen.getByRole("button", { name: "Suggest a change" }));
+    const card = await screen.findByRole("group", { name: "Suggestion" }, { timeout: 3000 });
+    expect(within(card).getByText(/Tone/)).toBeInTheDocument();
+    await user.click(within(card).getByRole("button", { name: "Use this instead" }));
+    expect(instructions().value).toMatch(/## Tone/);
+  });
+
+  it("copes when the writing help is off: nothing lost, a hand-written way on", async () => {
+    setHelperAvailable(false);
+    const user = userEvent.setup();
+    renderApp("/agents/new", polvera);
+    await fillBasics(user, "Scribe", "Keeps the notes tidy");
+    await user.type(instructions(), "Mine.");
+    await user.click(screen.getByRole("button", { name: "Write it for me" }));
+    expect(
+      await screen.findByText("Writing help isn't switched on here", {}, { timeout: 3000 }),
+    ).toBeInTheDocument();
+    expect(instructions().value).toBe("Mine.");
+    await user.click(screen.getByRole("button", { name: "Use an outline" }));
+    const card = await screen.findByRole("group", { name: "Suggestion" });
+    await user.click(within(card).getByRole("button", { name: "Use this instead" }));
+    expect(instructions().value).toMatch(/You are Scribe/);
+  });
+
+  it("still creates a good agent when the help is off and the instructions were left empty", async () => {
+    setHelperAvailable(false);
+    const user = userEvent.setup();
+    const { server } = renderApp("/agents/new", polvera);
+    await fillBasics(user, "Scribe", "Keeps the notes tidy");
+    await user.click(screen.getByRole("button", { name: "Create Scribe" }));
+    await screen.findByRole("button", { name: "Say hello" }, { timeout: 3000 });
+    const res = await server.fetch("/api/agents", { headers: { "x-space-id": SPACE.polvera } });
+    const items = ((await res.json()) as { items: { name: string; instructions: string }[] }).items;
+    expect(items.find((a) => a.name === "Scribe")?.instructions).toMatch(/You are Scribe/);
+  });
+});
+
+describe("agent editor: drafts and leaving", () => {
+  it("restores a half-made agent after leaving the screen", async () => {
+    const user = userEvent.setup();
+    const { unmount } = renderApp("/agents/new", polvera);
+    await fillBasics(user, "Scribe", "Keeps the notes tidy");
+    await wait(450);
+    unmount();
+
+    mountApp("/agents/new");
+    expect(await screen.findByText("Picked up where you left off")).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Scribe");
+    await user.click(screen.getByRole("button", { name: "Start over" }));
+    expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("");
+  });
+
+  it("asks before leaving unsaved work, and can keep the draft or throw it away", async () => {
+    const user = userEvent.setup();
+    const { router } = renderApp("/agents/new", polvera);
+    await fillBasics(user, "Scribe", "Keeps the notes tidy");
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    const dialog = await screen.findByRole("dialog", { name: "Leave this agent half-made?" });
+    expect(router.state.location.pathname).toBe("/agents/new");
+
+    await user.click(within(dialog).getByRole("button", { name: "Keep editing" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Scribe");
+
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    await user.click(await screen.findByRole("button", { name: "Throw the draft away" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/agents"));
+  });
+
+  it("goes to write a skill and attaches it when you come back", async () => {
+    const user = userEvent.setup();
+    const { router, server, queryClient } = renderApp("/agents/new", polvera);
+    await fillBasics(user, "Scribe", "Keeps the notes tidy");
+    await user.click(screen.getByRole("button", { name: "Add a skill" }));
+    await user.click(await screen.findByRole("button", { name: "Write a new skill" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/skills/new"));
+
+    // The skill is written elsewhere…
+    const created = await server.fetch("/api/skills", {
+      method: "POST",
+      headers: { "x-space-id": SPACE.polvera, "content-type": "application/json" },
+      body: JSON.stringify({ name: "meeting-notes", description: "Tidy notes", body: "x" }),
+    });
+    expect(created.status).toBe(201);
+    await queryClient.invalidateQueries(); // what the skill editor's save does
+
+    // …and the half-made agent is still there on return, with the skill attached.
+    await router.navigate("/agents/new");
+    expect(await screen.findByRole("textbox", { name: "Name" })).toHaveValue("Scribe");
+    expect(await screen.findByText("meeting-notes")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Remove meeting-notes" })).toBeInTheDocument();
+  });
+});
+
+describe("agent editor: editing", () => {
+  it("opens on the instructions, shows what changed, saves", async () => {
+    const user = userEvent.setup();
+    const { router, server } = renderApp(`/agents/${AGENT.polZine}/edit`, polvera);
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Edit Zine Editor" }),
+    ).toBeInTheDocument();
+    expect(await screen.findByText("No changes yet.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
+
+    await user.type(instructions(), " Always end with a title.");
+    await user.click(await screen.findByRole("button", { name: /1 change/ }));
+    const sheet = await screen.findByRole("dialog", { name: "What you changed" });
+    expect(within(sheet).getByText("Instructions")).toBeInTheDocument();
+    expect(within(sheet).getByText(/Always end with a title/)).toBeInTheDocument();
+    await user.click(within(sheet).getByRole("button", { name: "Back to editing" }));
+
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/agents/${AGENT.polZine}`));
+    const res = await server.fetch(`/api/agents/${AGENT.polZine}`, {
+      headers: { "x-space-id": SPACE.polvera },
+    });
+    expect(((await res.json()) as { instructions: string }).instructions).toMatch(
+      /Always end with a title/,
+    );
+  });
+
+  it("says when an agent came from the marketplace and whether it was edited", async () => {
+    const user = userEvent.setup();
+    renderApp(`/agents/${AGENT.polResearch}/edit`, polvera);
+    expect(await screen.findByText("From the marketplace")).toBeInTheDocument();
+    expect(screen.getByText(/You haven't changed it yet/)).toBeInTheDocument();
+    await user.type(instructions(), " Cite twice.");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(screen.queryByText("Save changes")).toBeNull());
+    mountApp(`/agents/${AGENT.polResearch}/edit`);
+    expect(await screen.findByText(/You have changed it since/)).toBeInTheDocument();
+  });
+
+  it("deletes after asking, and says what is lost", async () => {
+    const user = userEvent.setup();
+    const { router } = renderApp(`/agents/${AGENT.polZine}/edit`, polvera);
+    await user.click(await screen.findByRole("button", { name: /Delete Zine Editor/ }));
+    const dialog = await screen
+      .findByRole("alertdialog", { name: "Delete Zine Editor?" })
+      .catch(() => screen.findByRole("dialog", { name: "Delete Zine Editor?" }));
+    expect(within(dialog).getByText(/chat leaves your list/)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Delete Zine Editor" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/agents"));
+  });
+
+  it("refuses to delete an agent that is working, and says why", async () => {
+    const user = userEvent.setup();
+    const { router } = renderApp(`/agents/${AGENT.polResearch}/edit`, {
+      ...polvera,
+      resume: false,
+    });
+    await user.click(await screen.findByRole("button", { name: /Delete Researcher/ }));
+    const dialog = await screen
+      .findByRole("alertdialog", { name: "Delete Researcher?" })
+      .catch(() => screen.findByRole("dialog", { name: "Delete Researcher?" }));
+    await user.click(within(dialog).getByRole("button", { name: "Delete Researcher" }));
+    expect(await screen.findByText("Couldn't delete Researcher")).toBeInTheDocument();
+    expect(screen.getByText(/is working right now/)).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe(`/agents/${AGENT.polResearch}/edit`);
+  });
+
+  it("works at phone width", async () => {
+    const { stubViewport } = await import("./helpers");
+    stubViewport("phone");
+    renderApp(`/agents/${AGENT.polZine}/edit`, polvera);
+    expect(await screen.findByRole("button", { name: "Save changes" })).toBeInTheDocument();
+  });
+});

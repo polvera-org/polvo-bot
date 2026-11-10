@@ -1,0 +1,266 @@
+import type { AgentCreateInput, AgentPatch } from "@polvo/shared";
+
+import type { Agent } from "../../../api";
+import { lineDiff, hasChanges } from "./diff";
+import { TRAITS, traitById, traitLines } from "./traits";
+
+/** Everything the editor edits, as the form holds it (text fields stay text until saved). */
+export interface EditorForm {
+  name: string;
+  job: string;
+  /** Null = the look follows the name while the owner types. Set once they shuffle or pick. */
+  seed: string | null;
+  traits: string[];
+  instructions: string;
+  skills: string[];
+  /** Workspace id; "" = none (a scratch folder). */
+  workspaceId: string;
+  /** Harness id; "" = let polvo choose. */
+  harness: string;
+  /** Model id; "" = let polvo choose. */
+  model: string;
+  /** USD as typed; "" = the space's limit applies. */
+  perRunLimit: string;
+  weeklyLimit: string;
+  tools: string[];
+  credentialIds: string[];
+  directChat: boolean;
+}
+
+/** What a new agent may use unless the owner says otherwise: look and search, nothing that writes. */
+export const DEFAULT_TOOLS = ["read_file", "search"];
+
+export const blankForm = (): EditorForm => ({
+  name: "",
+  job: "",
+  seed: null,
+  traits: [],
+  instructions: "",
+  skills: [],
+  workspaceId: "",
+  harness: "",
+  model: "",
+  perRunLimit: "",
+  weeklyLimit: "",
+  tools: [...DEFAULT_TOOLS],
+  credentialIds: [],
+  directChat: true,
+});
+
+const usd = (n: number | null | undefined) => (n == null ? "" : String(n));
+
+export const formFromAgent = (a: Agent): EditorForm => ({
+  name: a.name,
+  job: a.job,
+  seed: a.avatarSeed?.trim() || a.slug,
+  traits: a.traits ?? [],
+  instructions: a.instructions,
+  skills: a.skills,
+  workspaceId: a.defaultWorkspaceId ?? "",
+  harness: a.harness ?? "",
+  model: a.model ?? "",
+  perRunLimit: usd(a.perRunLimitUsd),
+  weeklyLimit: usd(a.weeklyLimitUsd),
+  tools: a.allowedTools,
+  credentialIds: a.credentialIds ?? [],
+  directChat: a.directChat,
+});
+
+/** The seed the avatar is drawn from, and the one saved. */
+export const seedOf = (f: Pick<EditorForm, "seed" | "name">): string =>
+  f.seed ?? (f.name.trim() || "new-agent");
+
+const sameList = (a: string[], b: string[]) =>
+  a.length === b.length && [...a].sort().join("\n") === [...b].sort().join("\n");
+
+export function sameForm(a: EditorForm, b: EditorForm): boolean {
+  return (
+    a.name.trim() === b.name.trim() &&
+    a.job.trim() === b.job.trim() &&
+    seedOf(a) === seedOf(b) &&
+    sameList(a.traits, b.traits) &&
+    a.instructions === b.instructions &&
+    sameList(a.skills, b.skills) &&
+    a.workspaceId === b.workspaceId &&
+    a.harness === b.harness &&
+    (a.harness === "" || a.model === b.model) &&
+    a.perRunLimit.trim() === b.perRunLimit.trim() &&
+    a.weeklyLimit.trim() === b.weeklyLimit.trim() &&
+    sameList(a.tools, b.tools) &&
+    sameList(a.credentialIds, b.credentialIds) &&
+    a.directChat === b.directChat
+  );
+}
+
+/** "12", "12.5", "$12" → number; "" → null; anything else → undefined (not a number we accept). */
+export function parseUsd(text: string): number | null | undefined {
+  const t = text.trim().replace(/^\$/, "");
+  if (t === "") return null;
+  if (!/^\d+(\.\d{1,2})?$/.test(t)) return undefined;
+  return Number(t);
+}
+
+export interface FormErrors {
+  name?: string;
+  job?: string;
+  perRunLimit?: string;
+  weeklyLimit?: string;
+  instructions?: string;
+}
+
+export function validate(f: EditorForm, takenNames: string[]): FormErrors {
+  const e: FormErrors = {};
+  const name = f.name.trim();
+  if (!name) e.name = "Give it a name. It is how you will find it in your chats.";
+  else if (name.length > 80) e.name = "Make the name a little shorter (80 letters at most).";
+  else if (takenNames.some((n) => n.trim().toLowerCase() === name.toLowerCase()))
+    e.name = "You already have an agent with that name. Try another.";
+  const job = f.job.trim();
+  if (!job) e.job = "Say in one sentence what it is for. polvo starts its instructions from this.";
+  else if (job.length > 200) e.job = "Shorten it to one sentence (200 letters at most).";
+  if (parseUsd(f.perRunLimit) === undefined)
+    e.perRunLimit = "Use a number of dollars, like 5 or 2.50.";
+  if (parseUsd(f.weeklyLimit) === undefined)
+    e.weeklyLimit = "Use a number of dollars, like 20 or 12.50.";
+  if (f.instructions.length > 50_000)
+    e.instructions = "That is too long. Trim it below 50,000 letters.";
+  return e;
+}
+
+/** The API fields of a form: one place that turns text into the shapes the contract wants. */
+function fields(f: EditorForm) {
+  return {
+    name: f.name.trim(),
+    job: f.job.trim(),
+    instructions: f.instructions,
+    harness: f.harness || null,
+    model: f.harness ? f.model || null : null,
+    defaultWorkspaceId: f.workspaceId || null,
+    allowedTools: f.tools,
+    skills: f.skills,
+    avatarSeed: seedOf(f),
+    directChat: f.directChat,
+    traits: f.traits,
+    credentialIds: f.credentialIds,
+    perRunLimitUsd: parseUsd(f.perRunLimit) ?? null,
+    weeklyLimitUsd: parseUsd(f.weeklyLimit) ?? null,
+  };
+}
+
+export const toCreateInput = (f: EditorForm): AgentCreateInput => fields(f);
+
+/** Only what differs from the saved agent, so a save never resets what the owner did not touch. */
+export function toPatch(base: EditorForm, f: EditorForm): AgentPatch {
+  const a = fields(base) as Record<string, unknown>;
+  const b = fields(f) as Record<string, unknown>;
+  const patch: Record<string, unknown> = {};
+  for (const k of Object.keys(b))
+    if (JSON.stringify(a[k]) !== JSON.stringify(b[k])) patch[k] = b[k];
+  return patch;
+}
+
+/** A starting outline, written here from the name, the job and the style. Used when the writing help is off. */
+export function starterInstructions(name: string, job: string, traitIds: string[]): string {
+  const j = job.trim().replace(/[.\s]+$/, "");
+  const lower = j ? j[0]!.toLowerCase() + j.slice(1) : "help out where asked";
+  return [
+    `You are ${name.trim() || "an agent"}, who ${lower}.`,
+    "",
+    "## How you work",
+    "- Make sure you understand what is being asked. If it is unclear, ask one short question first.",
+    "- Work in small steps and say what you did, in plain words.",
+    "- When you are unsure, say so and say why. Never present a guess as a fact.",
+    ...traitLines(traitIds).map((l) => `- ${l}`),
+    "",
+    "## Ground rules",
+    "- Stay inside your job. If a request belongs to someone else on the team, say who.",
+    "- Ask before you do anything that cannot be undone.",
+    "- End with what you finished and what is left.",
+  ].join("\n");
+}
+
+export interface Lookups {
+  skill: (id: string) => string;
+  workspace: (id: string) => string;
+  harness: (id: string) => string;
+  tool: (id: string) => string;
+  login: (id: string) => string;
+}
+
+export interface Change {
+  key: string;
+  label: string;
+  before: string;
+  after: string;
+  /** Instructions: shown as a line diff instead of two strings. */
+  lines?: ReturnType<typeof lineDiff>;
+}
+
+const list = (ids: string[], name: (id: string) => string) =>
+  ids.length === 0 ? "none" : ids.map(name).join(", ");
+
+const money = (t: string) =>
+  t.trim() === "" ? "the space's limit" : `$${t.trim().replace(/^\$/, "")}`;
+
+/** What differs between the saved agent and the form, in words, for the "What changed" sheet. */
+export function changeList(base: EditorForm, f: EditorForm, l: Lookups): Change[] {
+  const out: Change[] = [];
+  const add = (key: string, label: string, before: string, after: string) => {
+    if (before !== after) out.push({ key, label, before, after });
+  };
+  add("name", "Name", base.name.trim(), f.name.trim());
+  add("job", "What it is for", base.job.trim(), f.job.trim());
+  if (seedOf(base) !== seedOf(f))
+    out.push({ key: "look", label: "Look", before: "Old look", after: "New look" });
+  add(
+    "traits",
+    "Style",
+    list(base.traits, (id) => traitById(id)?.label ?? id),
+    list(f.traits, (id) => traitById(id)?.label ?? id),
+  );
+  if (base.instructions !== f.instructions) {
+    const lines = lineDiff(base.instructions, f.instructions);
+    if (hasChanges(lines))
+      out.push({ key: "instructions", label: "Instructions", before: "", after: "", lines });
+  }
+  if (!sameList(base.skills, f.skills))
+    add("skills", "Skills", list(base.skills, l.skill), list(f.skills, l.skill));
+  add(
+    "workspace",
+    "Works in",
+    base.workspaceId ? l.workspace(base.workspaceId) : "No folder",
+    f.workspaceId ? l.workspace(f.workspaceId) : "No folder",
+  );
+  add(
+    "harness",
+    "Thinks with",
+    base.harness ? l.harness(base.harness) : "Let polvo choose",
+    f.harness ? l.harness(f.harness) : "Let polvo choose",
+  );
+  if (base.harness === f.harness)
+    add("model", "Model", base.model || "Let polvo choose", f.model || "Let polvo choose");
+  add("perRun", "Most per run", money(base.perRunLimit), money(f.perRunLimit));
+  add("weekly", "Most per week", money(base.weeklyLimit), money(f.weeklyLimit));
+  if (!sameList(base.tools, f.tools))
+    add("tools", "May use", list(base.tools, l.tool), list(f.tools, l.tool));
+  if (!sameList(base.credentialIds, f.credentialIds))
+    add(
+      "logins",
+      "Saved logins",
+      list(base.credentialIds, l.login),
+      list(f.credentialIds, l.login),
+    );
+  add(
+    "directChat",
+    "In your chats",
+    base.directChat ? "Yes" : "No, only other agents ask it",
+    f.directChat ? "Yes" : "No, only other agents ask it",
+  );
+  return out;
+}
+
+/** Every trait id that exists, so a stored draft with a retired id is cleaned. */
+export const knownTraits = (ids: unknown): string[] =>
+  Array.isArray(ids)
+    ? ids.filter((x): x is string => typeof x === "string" && TRAITS.some((t) => t.id === x))
+    : [];

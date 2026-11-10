@@ -1,0 +1,328 @@
+/* Agent editor. Tokens only: no raw colour, radius or shadow. */
+
+.agent-editor {
+  display: grid;
+  gap: var(--polvo-space-6);
+  padding-bottom: var(--polvo-space-6);
+}
+
+/* ---- the hero: the agent, its looks, name and job ---- */
+
+.agent-editor__hero {
+  display: grid;
+  justify-items: center;
+  gap: var(--polvo-space-4);
+}
+.agent-editor__stage {
+  display: grid;
+  justify-items: center;
+  gap: var(--polvo-space-3);
+  padding-top: var(--polvo-space-2);
+}
+.agent-editor__caption {
+  margin: 0;
+  max-width: 28rem;
+  padding: var(--polvo-space-2) var(--polvo-space-4);
+  border-radius: var(--polvo-radius-bubble);
+  background: var(--polvo-bubble-agent-bg);
+  color: var(--polvo-bubble-agent-fg);
+  text-align: center;
+  font-size: var(--polvo-text-md);
+  overflow-wrap: anywhere;
+}
+.agent-editor__looks {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: var(--polvo-space-2);
+}
+.agent-editor__look {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: var(--polvo-radius-lg);
+  background: transparent;
+  cursor: pointer;
+  /* Selected is a fill; hover is an overlay on top of it, so a hovered chosen look still reads as chosen. */
+  background-image: linear-gradient(transparent, transparent);
+}
+.agent-editor__look:hover {
+  background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
+}
+.agent-editor__look[aria-pressed="true"] {
+  background-color: var(--polvo-selected-bg);
+  border-color: var(--polvo-accent);
+}
+.agent-editor__look:focus-visible {
+  outline: 2px solid var(--polvo-focus-ring);
+  outline-offset: 2px;
+}
+.agent-editor__basics {
+  display: grid;
+  gap: var(--polvo-space-4);
+  width: 100%;
+}
+
+/* ---- sections ---- */
+
+.agent-editor__section {
+  display: grid;
+  gap: var(--polvo-space-3);
+  scroll-margin-top: var(--polvo-space-4);
+}
+.agent-editor__section-head {
+  display: grid;
+  gap: var(--polvo-space-1);
+}
+.agent-editor__section-title {
+  margin: 0;
+  font-size: var(--polvo-text-lg);
+  font-weight: var(--polvo-weight-semibold);
+  color: var(--polvo-text);
+}
+.agent-editor__section-note,
+.agent-editor__muted {
+  margin: 0;
+  color: var(--polvo-text-muted);
+  font-size: var(--polvo-text-sm);
+}
+.agent-editor__pad {
+  padding: var(--polvo-space-3) var(--polvo-space-4);
+}
+.agent-editor__aside {
+  padding: var(--polvo-space-1) var(--polvo-space-3);
+}
+.agent-editor__origin {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--polvo-space-2);
+}
+.agent-editor__sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ---- traits ---- */
+
+.agent-editor__traits {
+  display: grid;
+  gap: var(--polvo-space-4);
+}
+.agent-editor__trait-group {
+  display: grid;
+  gap: var(--polvo-space-2);
+}
+.agent-editor__trait-label {
+  margin: 0;
+  font-size: var(--polvo-text-sm);
+  font-weight: var(--polvo-weight-medium);
+  color: var(--polvo-text);
+}
+.agent-editor__trait-meaning {
+  margin: 0;
+  min-height: 1.4em;
+  font-size: var(--polvo-text-sm);
+  color: var(--polvo-text-muted);
+}
+.agent-editor__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--polvo-space-2);
+}
+
+/* ---- instructions and the writing help ---- */
+
+.agent-editor__helpers {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--polvo-space-2);
+}
+.agent-editor__ask {
+  display: grid;
+  gap: var(--polvo-space-3);
+  justify-items: start;
+}
+.agent-editor__ask > .polvo-input-field,
+.agent-editor__ask > div:first-child {
+  width: 100%;
+}
+.agent-editor__proposal {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--polvo-space-3);
+  padding: var(--polvo-space-3) var(--polvo-space-4);
+  border-radius: var(--polvo-radius-lg);
+  background: var(--polvo-surface-2);
+  color: var(--polvo-text-muted);
+  font-size: var(--polvo-text-sm);
+}
+.agent-editor__proposal--ready {
+  display: grid;
+  gap: var(--polvo-space-3);
+  background: var(--polvo-accent-subtle);
+  color: var(--polvo-text);
+}
+.agent-editor__proposal-title {
+  margin: 0;
+  font-weight: var(--polvo-weight-semibold);
+}
+.agent-editor__draft,
+.agent-editor__diff {
+  max-height: 22rem;
+  overflow: auto;
+  padding: var(--polvo-space-3);
+  border-radius: var(--polvo-radius-md);
+  background: var(--polvo-raised);
+  color: var(--polvo-text);
+  font-size: var(--polvo-text-sm);
+  line-height: var(--polvo-leading-normal);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.agent-editor__diff-line {
+  margin: 0;
+  padding-left: var(--polvo-space-2);
+  border-left: 3px solid transparent;
+  white-space: pre-wrap;
+}
+.agent-editor__diff-line--added {
+  border-left-color: var(--polvo-success);
+  background: var(--polvo-success-subtle);
+}
+.agent-editor__diff-line--removed {
+  border-left-color: var(--polvo-danger);
+  background: var(--polvo-danger-subtle);
+  text-decoration: line-through;
+}
+
+/* ---- advanced ---- */
+
+.agent-editor__advanced {
+  display: grid;
+  gap: var(--polvo-space-5);
+}
+.agent-editor__money {
+  display: grid;
+  gap: var(--polvo-space-4);
+  padding: var(--polvo-space-3) var(--polvo-space-4);
+}
+@media (min-width: 768px) {
+  .agent-editor__money {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+/* ---- what changed ---- */
+
+.agent-editor__changes {
+  display: grid;
+  gap: var(--polvo-space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.agent-editor__change-title {
+  margin: 0 0 var(--polvo-space-1);
+  font-size: var(--polvo-text-sm);
+  font-weight: var(--polvo-weight-semibold);
+}
+.agent-editor__change-body {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.agent-editor__was {
+  color: var(--polvo-text-muted);
+  text-decoration: line-through;
+}
+
+/* ---- footer: Cancel and Save, stacked on a phone with the primary on top ---- */
+
+.agent-editor__footer {
+  display: flex;
+  align-items: center;
+  gap: var(--polvo-space-2);
+  width: 100%;
+}
+.agent-editor__status {
+  flex: 1;
+  min-width: 0;
+}
+@media (max-width: 767px) {
+  .agent-editor__footer {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+  .agent-editor__status {
+    text-align: center;
+  }
+}
+
+/* ---- the moment after Create ---- */
+
+.agent-editor__meet {
+  position: fixed;
+  inset: 0;
+  z-index: var(--polvo-z-modal);
+  display: grid;
+  place-items: center;
+  padding: var(--polvo-space-5);
+  background: var(--polvo-bg);
+  animation: agent-editor-fade var(--polvo-duration-base) var(--polvo-ease-out);
+}
+.agent-editor__meet-body {
+  display: grid;
+  justify-items: center;
+  gap: var(--polvo-space-3);
+  max-width: 24rem;
+  text-align: center;
+}
+.agent-editor__meet-avatar {
+  animation: agent-editor-pop var(--polvo-duration-slow) var(--polvo-ease-emphasized);
+}
+.agent-editor__meet-title {
+  margin: 0;
+  font-family: var(--polvo-font-display);
+  font-size: var(--polvo-text-2xl);
+  color: var(--polvo-text);
+  overflow-wrap: anywhere;
+}
+.agent-editor__meet-line {
+  margin: 0 0 var(--polvo-space-3);
+  color: var(--polvo-text-muted);
+  overflow-wrap: anywhere;
+}
+@keyframes agent-editor-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes agent-editor-pop {
+  from {
+    transform: scale(0.7);
+    opacity: 0;
+  }
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .agent-editor__meet,
+  .agent-editor__meet-avatar {
+    animation: none;
+  }
+}

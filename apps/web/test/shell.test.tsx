@@ -202,6 +202,8 @@ describe("shell: back", () => {
   it("opened from a link, Back goes to the screen's parent", async () => {
     const user = userEvent.setup();
     const { router } = renderApp(`/agents/${AGENT.polZine}/edit`, polvera);
+    // The editor loads the agent first; wait for it, or the click lands on the loading frame.
+    await screen.findByRole("heading", { name: "Edit Zine Editor" });
     await user.click(await screen.findByRole("button", { name: "Back" }));
     expect(path(router)).toBe(`/agents/${AGENT.polZine}`);
     await user.click(await screen.findByRole("button", { name: "Back" }));

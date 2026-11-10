@@ -1,10 +1,19 @@
-import type { AgentCreateInput, AgentDto, AgentPatch } from "@polvo/shared";
+import type {
+  AgentCreateInput,
+  AgentDraftInput,
+  AgentDto,
+  AgentHelpResult,
+  AgentPatch,
+  AgentReviseInput,
+  AgentToolOption,
+} from "@polvo/shared";
 import { useMutation } from "@tanstack/react-query";
 
 import { request } from "./client";
 import { useInvalidateSpace, useSpaceQuery } from "./hooks";
 
 export type Agent = AgentDto;
+export type { AgentHelpResult, AgentToolOption };
 
 const path = (id: string) => `/agents/${encodeURIComponent(id)}`;
 
@@ -37,3 +46,14 @@ export function useDeleteAgent() {
   const invalidate = useInvalidateSpace();
   return useMutation({ mutationFn: deleteAgent, onSuccess: () => invalidate("agents") });
 }
+
+/** Writing help for the editor. Answers 503 `not_configured` when no key is set. */
+export const draftAgentInstructions = (body: AgentDraftInput) =>
+  request<AgentHelpResult>("/agent-editor/draft", { method: "POST", body });
+export const reviseAgentInstructions = (body: AgentReviseInput) =>
+  request<AgentHelpResult>("/agent-editor/revise", { method: "POST", body });
+
+export const getAgentEditorOptions = () =>
+  request<{ tools: AgentToolOption[] }>("/agent-editor/options");
+export const useAgentEditorOptions = () =>
+  useSpaceQuery(["agent-editor", "options"], getAgentEditorOptions);

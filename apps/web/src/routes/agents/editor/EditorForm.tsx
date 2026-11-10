@@ -1,0 +1,499 @@
+import {
+  Badge,
+  Banner,
+  Button,
+  FormStack,
+  NavRow,
+  ConfirmDialog,
+  RowGroup,
+  useToast,
+} from "@polvo/ui";
+import { Trash2 } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useBlocker, useNavigate, useSearchParams } from "react-router";
+
+import {
+  ApiError,
+  draftAgentInstructions,
+  listThreads,
+  useAgentEditorOptions,
+  useAgents,
+  useCreateAgent,
+  useCredentials,
+  useDeleteAgent,
+  useHarnesses,
+  useSkills,
+  useUpdateAgent,
+  useWorkspaces,
+  type Agent,
+} from "../../../api";
+import { PageScaffold } from "../../../components/PageScaffold";
+import { useGoBack } from "../../../lib/back";
+import { useIsPhone } from "../../../lib/viewport";
+import { useActiveSpaceId } from "../../../state/activeSpace";
+import { AdvancedSection } from "./AdvancedSection";
+import { ChangesSheet, LeaveDialog, MeetMoment } from "./Dialogs";
+import { clearDraft, draftKey, readDraft, writeDraft } from "./draftStore";
+import {
+  blankForm,
+  changeList,
+  formFromAgent,
+  sameForm,
+  starterInstructions,
+  toCreateInput,
+  toPatch,
+  validate,
+  type EditorForm,
+  type FormErrors,
+} from "./form";
+import { Hero } from "./Hero";
+import { InstructionsSection } from "./InstructionsSection";
+import { SkillsSection } from "./SkillsSection";
+import { ensureTraits, syncTraits, traitLines } from "./traits";
+import { TraitsSection } from "./TraitsSection";
+
+import "./editor.css";
+
+type Focus = "name" | "instructions" | "skills" | "advanced";
+
+/**
+ * The agent editor, for both `/agents/new` and `/agents/:id/edit`. One column: meet the agent
+ * (look, name, job), its style, its instructions with writing help, its skills, and Advanced.
+ * The form is kept as a draft on this device as the owner works.
+ */
+export function EditorForm({ agent }: { agent?: Agent }) {
+  const editing = agent !== undefined;
+  const navigate = useNavigate();
+  const goBack = useGoBack(editing ? `/agents/${agent.id}` : "/agents");
+  const { toast } = useToast();
+  const phone = useIsPhone();
+  const spaceId = useActiveSpaceId();
+  const [params] = useSearchParams();
+  const focus = params.get("focus") as Focus | null;
+
+  const agents = useAgents();
+  const skills = useSkills();
+  const workspaces = useWorkspaces();
+  const harnesses = useHarnesses();
+  const credentials = useCredentials();
+  const options = useAgentEditorOptions();
+  const createAgent = useCreateAgent();
+  const updateAgent = useUpdateAgent();
+  const deleteAgent = useDeleteAgent();
+
+  const key = draftKey(spaceId, agent?.id ?? null);
+  const base = useMemo(() => (agent ? formFromAgent(agent) : blankForm()), [agent]);
+
+  // The draft, if there is one for this same agent as it is now.
+  const [start] = useState(() => {
+    const d = readDraft(key);
+    const usable = d && (!agent || d.baseUpdatedAt === agent.updatedAt) && !sameForm(d.form, base);
+    return usable
+      ? { form: d.form, restored: true, skillsSeen: d.skillsSeen }
+      : { form: base, restored: false, skillsSeen: null };
+  });
+  const [form, setForm] = useState<EditorForm>(start.form);
+  const [restored, setRestored] = useState(start.restored);
+  const [tried, setTried] = useState(false);
+  const [serverName, setServerName] = useState<string | null>(null);
+  const [helperBusy, setHelperBusy] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [created, setCreated] = useState<{ threadId: string | null; agentId: string } | null>(null);
+  const [changesOpen, setChangesOpen] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [advancedKey, setAdvancedKey] = useState(0);
+
+  const nameRef = useRef<HTMLInputElement>(null);
+  const jobRef = useRef<HTMLInputElement>(null);
+  const textRef = useRef<HTMLTextAreaElement>(null);
+  const allowLeave = useRef(false);
+  const skillsSeen = useRef<string[] | null>(start.skillsSeen);
+
+  const patch = useCallback((p: Partial<EditorForm>) => {
+    setForm((f) => ({ ...f, ...p }));
+    if (p.name !== undefined) setServerName(null);
+  }, []);
+  const setTraits = (next: string[]) =>
+    setForm((f) => ({
+      ...f,
+      traits: next,
+      instructions: syncTraits(f.instructions, f.traits, next),
+    }));
+
+  const dirty = !sameForm(form, base);
+
+  // Keep the draft as the owner works; drop it when there is nothing left to keep.
+  useEffect(() => {
+    if (created) return;
+    const t = setTimeout(() => {
+      if (dirty)
+        writeDraft(key, {
+          form,
+          baseUpdatedAt: agent?.updatedAt ?? null,
+          skillsSeen: skillsSeen.current,
+        });
+      else clearDraft(key);
+    }, 350);
+    return () => clearTimeout(t);
+  }, [form, dirty, key, agent?.updatedAt, created]);
+
+  // Closing the tab inside the debounce must not lose the last words typed.
+  const latest = useRef({ form, dirty, created: false });
+  useEffect(() => {
+    latest.current = { form, dirty, created: created !== null };
+  });
+  useEffect(() => {
+    const onHide = () => {
+      const l = latest.current;
+      if (l.dirty && !l.created && !allowLeave.current)
+        writeDraft(key, {
+          form: l.form,
+          baseUpdatedAt: agent?.updatedAt ?? null,
+          skillsSeen: skillsSeen.current,
+        });
+    };
+    window.addEventListener("pagehide", onHide);
+    return () => window.removeEventListener("pagehide", onHide);
+  }, [key, agent?.updatedAt]);
+
+  // Back from writing a new skill: attach what was made while away.
+  useEffect(() => {
+    const seen = skillsSeen.current;
+    if (!seen || !skills.data || skills.isFetching) return;
+    skillsSeen.current = null;
+    const fresh = skills.data.filter((s) => !seen.includes(s.id));
+    if (fresh.length === 0) return;
+    setForm((f) => ({ ...f, skills: [...new Set([...f.skills, ...fresh.map((s) => s.id)])] }));
+    toast({
+      title: `Added ${fresh.map((s) => s.name).join(", ")}`,
+      description: "Your new skill is attached to this agent.",
+      variant: "success",
+    });
+  }, [skills.data, skills.isFetching, toast]);
+
+  // Where to start: a new agent at its name; an existing one where people most often change it.
+  useEffect(() => {
+    const where: Focus = focus ?? (editing ? "instructions" : "name");
+    if (where === "name") {
+      if (!phone) nameRef.current?.focus();
+      return;
+    }
+    const id = {
+      instructions: "agent-instructions",
+      skills: "agent-skills",
+      advanced: "agent-advanced",
+    }[where];
+    document.getElementById(id)?.scrollIntoView?.({ block: "start" });
+    if (where === "instructions" && !phone) textRef.current?.focus({ preventScroll: true });
+    // Once, on arrival.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const taken = (agents.data ?? []).filter((a) => a.id !== agent?.id).map((a) => a.name);
+  const found = validate(form, taken);
+  const errors: FormErrors = tried
+    ? { ...found, ...(serverName ? { name: serverName } : {}) }
+    : serverName
+      ? { name: serverName }
+      : {};
+
+  const blocker = useBlocker(
+    ({ currentLocation, nextLocation }) =>
+      dirty && !allowLeave.current && currentLocation.pathname !== nextLocation.pathname,
+  );
+
+  const flush = () => {
+    if (dirty)
+      writeDraft(key, {
+        form,
+        baseUpdatedAt: agent?.updatedAt ?? null,
+        skillsSeen: skillsSeen.current,
+      });
+  };
+
+  /** Leave on purpose (to write a skill, add a folder) with the draft kept. */
+  const leaveTo = (path: string) => {
+    if (path.startsWith("/skills")) skillsSeen.current = (skills.data ?? []).map((s) => s.id);
+    flush();
+    allowLeave.current = true;
+    void navigate(path);
+  };
+
+  const finish = (agentId: string, threadId: string | null) => {
+    clearDraft(key);
+    allowLeave.current = true;
+    void navigate(threadId ? `/chat/${threadId}` : `/agents/${agentId}`, { replace: true });
+  };
+
+  const save = async () => {
+    setTried(true);
+    if (Object.keys(found).length > 0) {
+      if (found.name) nameRef.current?.focus();
+      else if (found.job) jobRef.current?.focus();
+      else if (found.instructions) textRef.current?.focus();
+      else setAdvancedKey((k) => k + 1);
+      return;
+    }
+    setSaving(true);
+    try {
+      if (editing) {
+        const changes = toPatch(base, form);
+        if (Object.keys(changes).length > 0)
+          await updateAgent.mutateAsync({ id: agent.id, patch: changes });
+        clearDraft(key);
+        allowLeave.current = true;
+        toast({ title: `Saved ${form.name.trim()}`, variant: "success" });
+        void navigate(`/agents/${agent.id}`, { replace: true });
+        return;
+      }
+      // A new agent with no instructions gets a good first version from its job.
+      let instructions = form.instructions;
+      if (!instructions.trim()) {
+        try {
+          const r = await draftAgentInstructions({
+            name: form.name.trim(),
+            job: form.job.trim(),
+            traitLines: traitLines(form.traits),
+          });
+          instructions = r.instructions;
+        } catch {
+          instructions = starterInstructions(form.name, form.job, form.traits);
+        }
+        instructions = ensureTraits(instructions, form.traits);
+      }
+      const made = await createAgent.mutateAsync(toCreateInput({ ...form, instructions }));
+      const threadId = made.directChat
+        ? ((await listThreads().catch(() => [])).find(
+            (t) => t.kind === "agent" && t.agentId === made.id,
+          )?.id ?? null)
+        : null;
+      clearDraft(key);
+      allowLeave.current = true;
+      setCreated({ threadId, agentId: made.id });
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        setServerName("You already have an agent with that name. Try another.");
+        nameRef.current?.focus();
+      } else {
+        toast({
+          title: editing ? "Couldn't save your changes" : `Couldn't create ${form.name.trim()}`,
+          description: "What you typed is still here.",
+          variant: "danger",
+          action: { label: "Try again", onClick: () => void save() },
+        });
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // The hello after Create ends on its own; a tap or Enter gets there sooner.
+  useEffect(() => {
+    if (!created) return;
+    const t = setTimeout(() => finish(created.agentId, created.threadId), 3200);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [created]);
+
+  const remove = () => {
+    if (!agent) return;
+    deleteAgent.mutate(agent.id, {
+      onSuccess: () => {
+        setConfirmDelete(false);
+        clearDraft(key);
+        allowLeave.current = true;
+        toast({ title: `Deleted ${agent.name}` });
+        void navigate("/agents", { replace: true });
+      },
+      onError: (err) => {
+        setConfirmDelete(false);
+        toast({
+          title: `Couldn't delete ${agent.name}`,
+          description: err instanceof Error ? err.message : "Try again in a moment.",
+          variant: "danger",
+        });
+      },
+    });
+  };
+
+  const lookups = {
+    skill: (id: string) => skills.data?.find((s) => s.id === id)?.name ?? "a skill",
+    workspace: (id: string) => workspaces.data?.find((w) => w.id === id)?.name ?? "a folder",
+    harness: (id: string) => harnesses.data?.find((h) => h.id === id)?.name ?? id,
+    tool: (id: string) => options.data?.tools.find((t) => t.id === id)?.label ?? id,
+    login: (id: string) => credentials.data?.find((c) => c.id === id)?.name ?? "a login",
+  };
+  const changes = editing ? changeList(base, form, lookups) : [];
+
+  const footer = (
+    <div className="agent-editor__footer">
+      <div className="agent-editor__status">
+        {editing ? (
+          changes.length > 0 ? (
+            <Button variant="ghost" size="sm" onClick={() => setChangesOpen(true)}>
+              {changes.length === 1 ? "Review 1 change" : `Review ${changes.length} changes`}
+            </Button>
+          ) : (
+            <span className="agent-editor__muted">No changes yet.</span>
+          )
+        ) : (
+          <span className="agent-editor__muted">A name and one sentence is enough.</span>
+        )}
+      </div>
+      <Button variant="ghost" onClick={goBack}>
+        Cancel
+      </Button>
+      <Button
+        variant="primary"
+        type="submit"
+        form="agent-editor-form"
+        loading={saving}
+        disabled={editing && !dirty}
+      >
+        {editing
+          ? "Save changes"
+          : form.name.trim()
+            ? `Create ${form.name.trim()}`
+            : "Create agent"}
+      </Button>
+    </div>
+  );
+
+  return (
+    <PageScaffold
+      title={editing ? `Edit ${agent.name}` : "New agent"}
+      back={editing ? `/agents/${agent.id}` : "/agents"}
+      description={
+        editing
+          ? undefined
+          : "Name it and say what it is for. polvo handles the rest, and you can change anything later."
+      }
+      footer={footer}
+    >
+      <FormStack
+        id="agent-editor-form"
+        className="agent-editor"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void save();
+        }}
+      >
+        {restored ? (
+          <Banner
+            tone="info"
+            title="Picked up where you left off"
+            action={
+              <Button
+                size="sm"
+                onClick={() => {
+                  clearDraft(key);
+                  setForm(base);
+                  setRestored(false);
+                }}
+              >
+                Start over
+              </Button>
+            }
+            onDismiss={() => setRestored(false)}
+          >
+            {editing ? "Your unsaved changes were kept." : "Your draft was kept."}
+          </Banner>
+        ) : null}
+
+        {agent?.isBundled ? (
+          <div className="agent-editor__origin">
+            <Badge variant="accent">From the marketplace</Badge>
+            <span className="agent-editor__muted">
+              Added as version {agent.bundledVersion ?? "1"}.{" "}
+              {agent.editedSinceInstall
+                ? "You have changed it since."
+                : "You haven't changed it yet."}
+              {agent.updateAvailable ? " A newer version is available." : ""}
+            </span>
+          </div>
+        ) : null}
+
+        <Hero
+          form={form}
+          errors={errors}
+          editing={editing}
+          busy={helperBusy || saving}
+          onChange={patch}
+          nameRef={nameRef}
+          jobRef={jobRef}
+        />
+
+        <TraitsSection traits={form.traits} onChange={setTraits} />
+
+        <InstructionsSection
+          form={form}
+          error={errors.instructions}
+          onChange={(instructions) => patch({ instructions })}
+          onBusy={setHelperBusy}
+          textRef={textRef}
+        />
+
+        <SkillsSection
+          skills={skills}
+          attached={form.skills}
+          onChange={(ids) => patch({ skills: ids })}
+          onNewSkill={() => leaveTo("/skills/new")}
+        />
+
+        <div id="agent-advanced">
+          <AdvancedSection
+            key={advancedKey}
+            form={form}
+            errors={errors}
+            defaultOpen={focus === "advanced" || advancedKey > 0}
+            onChange={patch}
+            onLeaveTo={leaveTo}
+          />
+        </div>
+
+        {editing ? (
+          <RowGroup title="Remove">
+            <NavRow
+              tone="danger"
+              icon={<Trash2 />}
+              label={`Delete ${agent.name}`}
+              description="Removes the agent and its chat."
+              onClick={() => setConfirmDelete(true)}
+            />
+          </RowGroup>
+        ) : null}
+      </FormStack>
+
+      <LeaveDialog
+        open={blocker.state === "blocked"}
+        editing={editing}
+        name={editing ? agent.name : form.name.trim()}
+        onStay={() => blocker.reset?.()}
+        onLeave={() => {
+          flush();
+          blocker.proceed?.();
+        }}
+        onDiscard={() => {
+          clearDraft(key);
+          allowLeave.current = true;
+          blocker.proceed?.();
+        }}
+      />
+      <ChangesSheet open={changesOpen} changes={changes} onClose={() => setChangesOpen(false)} />
+      {agent ? (
+        <ConfirmDialog
+          open={confirmDelete}
+          onClose={() => setConfirmDelete(false)}
+          onConfirm={remove}
+          loading={deleteAgent.isPending}
+          title={`Delete ${agent.name}?`}
+          description="Its chat leaves your list and you can't message it again. Skills, folders and keys it used stay where they are. This can't be undone."
+          confirmLabel={`Delete ${agent.name}`}
+        />
+      ) : null}
+      {created ? (
+        <MeetMoment form={form} onGo={() => finish(created.agentId, created.threadId)} />
+      ) : null}
+    </PageScaffold>
+  );
+}

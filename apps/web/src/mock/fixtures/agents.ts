@@ -1,3 +1,5 @@
+import type { AgentToolOption } from "@polvo/shared";
+
 import type { AgentRow } from "../types";
 import { AGENT, ago, OWNER, SKILL, SPACE, WORKSPACE } from "./ids";
 
@@ -12,6 +14,10 @@ const agent = (a: AgentFixture): AgentRow => ({
   skills: [],
   avatarSeed: a.slug,
   directChat: true,
+  traits: [],
+  credentialIds: [],
+  perRunLimitUsd: null,
+  weeklyLimitUsd: null,
   isBundled: false,
   bundledVersion: null,
   createdByKind: "user",
@@ -132,4 +138,50 @@ export const agents = (): AgentRow[] => [
     skills: [SKILL.museNotes],
     defaultWorkspaceId: WORKSPACE.museDocs,
   }),
+];
+
+/** What the editor's Advanced section can offer under "What it may use". */
+export const agentTools = (): AgentToolOption[] => [
+  {
+    id: "read_file",
+    label: "Read files",
+    description: "Look at files in its workspace.",
+    needsLogin: false,
+  },
+  {
+    id: "search",
+    label: "Search",
+    description: "Find text across its workspace.",
+    needsLogin: false,
+  },
+  {
+    id: "edit_file",
+    label: "Change files",
+    description: "Write and edit files. Changes wait for you to commit.",
+    needsLogin: false,
+  },
+  {
+    id: "run_commands",
+    label: "Run commands",
+    description: "Run tests and scripts on your machine. It asks first.",
+    needsLogin: false,
+  },
+  {
+    id: "web_fetch",
+    label: "Read web pages",
+    description: "Open a link and read what is there.",
+    needsLogin: false,
+  },
+  {
+    id: "send_email",
+    label: "Send email",
+    description: "Send mail from a saved login.",
+    needsLogin: true,
+  },
+  {
+    id: "post_slack",
+    label: "Post to Slack",
+    description: "Post in a channel from a saved login.",
+    needsLogin: true,
+  },
 ];
