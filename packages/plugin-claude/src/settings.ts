@@ -144,7 +144,12 @@ export function claudeSettings(req: RunRequest, sandbox: DevSandbox | null): obj
       ]),
       // The checkout, the agent's memory and the space's own caches; nothing else of the owner's HOME.
       allowWrite: unique([workdir, ...memory, caches]),
-      denyWrite: [runDir, join(workdir, ".claude"), ...memory.map((m) => join(m, ".claude"))],
+      // A memory folder's git history is polvo's record of it: the agent writes notes, never `.git`.
+      denyWrite: [
+        runDir,
+        join(workdir, ".claude"),
+        ...memory.flatMap((m) => [join(m, ".claude"), join(m, ".git")]),
+      ],
     },
     network: {
       allowedDomains: req.network ? (sandbox.allowedDomains ?? DEFAULT_SANDBOX_DOMAINS) : [],
