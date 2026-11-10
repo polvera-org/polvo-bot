@@ -60,14 +60,21 @@ secrets are redacted before anything is written.
 
 ## Reset to a fresh install
 
-Stop first, then drop the database, remove the data folder, and start again:
+One command stops the stack, empties the database and removes the data folder; then start again:
+
+```sh
+pnpm dev:stack:reset --yes
+pnpm dev:stack
+```
+
+Without `--yes` it only says what it would delete. By hand it is the same four steps (published
+page versions are stored read-only, hence the `chmod`):
 
 ```sh
 pnpm dev:stack:stop
 docker exec polvo-pg dropdb -U polvo --force polvo
 docker exec polvo-pg createdb -U polvo polvo
-rm -rf ~/.polvo-dev
-pnpm dev:stack
+chmod -R u+w ~/.polvo-dev && rm -rf ~/.polvo-dev
 ```
 
 This deletes the owner account, every agent, chat, page and file the agents made. Keep

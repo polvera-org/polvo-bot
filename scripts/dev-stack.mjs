@@ -255,8 +255,33 @@ function status() {
   }
 }
 
+/**
+ * Back to a fresh install: stops the stack, empties the database and removes the data folder.
+ * Deletes the owner account and everything the agents made, so it only runs with `--yes`.
+ */
+async function reset() {
+  if (!process.argv.includes("--yes")) {
+    say(`this deletes the owner account, every agent, chat, automation and page, and the folder ${DATA_DIR}.`);
+    say("nothing was changed. To go ahead: pnpm dev:stack:reset --yes");
+    return;
+  }
+  await stop();
+  ensurePostgres();
+  docker("exec", CONTAINER, "dropdb", "-U", "polvo", "--force", "--if-exists", DB);
+  docker("exec", CONTAINER, "createdb", "-U", "polvo", DB);
+  say(`emptied the database ${DB}`);
+  if (existsSync(DATA_DIR)) {
+    // Published page versions are stored read-only, so make the folder writable before removing it.
+    execFileSync("chmod", ["-R", "u+w", DATA_DIR]);
+    rmSync(DATA_DIR, { recursive: true, force: true });
+    say(`removed ${DATA_DIR}`);
+  }
+  say("fresh install ready. Start it with: pnpm dev:stack");
+}
+
 const cmd = process.argv[2] ?? "start";
 if (cmd === "start") await start();
 else if (cmd === "stop") await stop();
 else if (cmd === "status") status();
-else fail(`unknown command "${cmd}" (start, stop, status)`);
+else if (cmd === "reset") await reset();
+else fail(`unknown command "${cmd}" (start, stop, status, reset)`);
