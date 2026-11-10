@@ -10,6 +10,7 @@ import {
 } from "@polvo/ui";
 import { forwardRef, Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 
+import { tabTitle as titleOf } from "../../lib/title";
 import "./auth.css";
 
 /**
@@ -26,7 +27,7 @@ export function AuthFrame({
   children: ReactNode;
 }) {
   useEffect(() => {
-    document.title = `${tabTitle} · Polvo`;
+    document.title = titleOf(tabTitle);
   }, [tabTitle]);
   return (
     <main className="auth-frame polvo-scroll">

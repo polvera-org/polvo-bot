@@ -81,7 +81,11 @@ describe("agent editor: new agent", () => {
     expect(chosen()).toHaveLength(1);
     const second = within(looks).getByRole("button", { name: /^Look 2/ });
     await user.click(second);
-    expect(within(looks).getByRole("button", { name: /^Look 2, chosen/ })).toBeInTheDocument();
+    // "Chosen" is said once, by aria-pressed; the name says what the look is.
+    expect(within(looks).getByRole("button", { name: /^Look 2: / })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
   });
 
   it("traits write a line into the instructions and take it out again", async () => {

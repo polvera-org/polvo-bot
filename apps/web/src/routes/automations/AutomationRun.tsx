@@ -9,7 +9,6 @@ import {
   Card,
   ConfirmDialog,
   Icon,
-  Markdown,
   NavRow,
   RowGroup,
   Skeleton,
@@ -74,9 +73,8 @@ function Approval({ runId, step, label }: { runId: string; step: NodeRunDto; lab
   return (
     <Card variant="consent" role="region" className="auto-ask" aria-label="Waiting for your OK">
       <StatusPill tone="needs">{label} is waiting for you</StatusPill>
-      <div className="auto-ask__question">
-        <Markdown compact>{step.summary || "Shall it go on?"}</Markdown>
-      </div>
+      {/* Printed literally, as the chat's approval card does: Markdown could hide a link's address. */}
+      <p className="auto-ask__question">{step.summary || "Shall it go on?"}</p>
       <div className="auto-ask__buttons">
         <Button
           variant="primary"

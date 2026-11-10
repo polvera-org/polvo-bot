@@ -373,10 +373,6 @@
   line-height: var(--polvo-leading-normal);
   overflow-wrap: anywhere;
 }
-.auto-ask__question .polvo-md {
-  font-family: inherit;
-  font-size: inherit;
-}
 .auto-ask__buttons {
   display: flex;
   flex-wrap: wrap;

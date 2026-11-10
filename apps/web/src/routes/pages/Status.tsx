@@ -61,7 +61,9 @@ export function Status(p: StatusProps) {
             seed={agentSeed(maker)}
             name={`Made by ${maker.name}`}
             size={72}
-            state={p.waiting ? "needs-you" : p.fresh ? "done" : "idle"}
+            // While a publish waits, the consent card below says so: the face stays at rest
+            // beside it, so no expression leans on the yes or the no.
+            state={!p.waiting && p.fresh ? "done" : "idle"}
           />
         ) : null}
         <div className="pg-status__say">

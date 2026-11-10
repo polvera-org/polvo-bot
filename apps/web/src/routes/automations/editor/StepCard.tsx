@@ -109,6 +109,8 @@ export function StepCard({ node, actions }: { node: AutomationNode; actions?: Re
       {asksYou(r) ? (
         /* The yes and the no, in the one consent card of the screen. No character inside it. */
         <Card variant="consent" className="aed-step__decide">
+          {/* The question with its answers, printed literally (Markdown could hide a link). */}
+          <p className="aed-step__question">{r?.summary || "Shall it go on?"}</p>
           <Button size="sm" variant="primary" onClick={() => api.decide(node.id, "approve")}>
             Yes, go on
           </Button>

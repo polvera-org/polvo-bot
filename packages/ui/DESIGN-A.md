@@ -66,7 +66,8 @@ import { PaperPlaneRightIcon } from "@phosphor-icons/react/dist/csr/PaperPlaneRi
 
 `AgentAvatar` draws with the Polvo character engine. Props are unchanged; `state`, `look` and the auto `animated` are new. See `src/components/AgentAvatar/USAGE.md`.
 
-- The main agent is Polvo: sky, no accessory (`look="polvo"`, or the seeds `otto-lead` and empty). Every other agent is one of eight crayons with one accessory. `POLVO_PRESETS` holds the bundled team's looks.
+- "Polvo" is two things. The product's mascot (loading, sign-in, an empty roster, a new space) is always Polvo's own look. The space's main agent is drawn from the seed the owner chose at setup wherever the screen means *your* main agent (in the app, `LeadAvatar`); Polvo's look is only its default.
+- The main agent is Polvo by default: sky, no accessory (`look="polvo"`, or the seeds `otto-lead` and empty). Every other agent is one of eight crayons with one accessory. `POLVO_PRESETS` holds the bundled team's looks.
 - `state`: `idle`, `thinking`, `working`, `needs-you`, `done`, `failed`, `sleeping`, `talking`. Each is a face, a pose and a glyph. At 28px and under there is no glyph; up to 44px only needs-you (lime), done and failed (flame) keep one.
 - Avatars up to 44px are still by default, so a list does not move. Larger ones breathe and blink. "Reduce motion" stops all of it and the state still shows.
 - One shared frame loop draws every moving character, and only what is on screen in a visible tab. A character that is only breathing is drawn at `POLVO_IDLE_FPS` (15), and after `POLVO_SLEEP_AFTER` (8s) of that it holds still and the loop sleeps; a new state, an emote, a glance, a pointer or a line wakes it at full rate. A working state moves every frame.
@@ -76,4 +77,5 @@ import { PaperPlaneRightIcon } from "@phosphor-icons/react/dist/csr/PaperPlaneRi
 
 ## Known limits
 
+- The budget bar in Settings turns lime near the limit. That is lime's job stretched on purpose: the owner decides whether to raise the limit.
 - Contrast is asserted in `test/contrast.test.ts`. Every ink is AA (4.5:1) on every paper tone, at rest and while a row is hovered or pressed. `text-muted`, `text-subtle` and light `danger` were darkened to hold that, so in light muted and subtle sit closer than before (about 7.5 and 6.3:1 on the page): keep subtle for times, labels and placeholders, not for a second level of reading text.
