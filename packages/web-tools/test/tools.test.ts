@@ -256,9 +256,9 @@ describe("ask_web", () => {
 
   it("never follows a redirect with the key", async () => {
     const seen: RequestInit[] = [];
-    const fetch: FetchLike = async (_url, init) => {
+    const fetch: FetchLike = (_url, init) => {
       seen.push(init ?? {});
-      return json({ results: [], choices: [{ message: { content: "ok" } }] });
+      return Promise.resolve(json({ results: [], choices: [{ message: { content: "ok" } }] }));
     };
     await run(tools(fetch).search_web, { query: "anything" });
     await run(tools(fetch).ask_web, { question: "Anything?" });
