@@ -26,7 +26,7 @@ export function AuthFrame({
   children: ReactNode;
 }) {
   useEffect(() => {
-    document.title = `${tabTitle} · polvo`;
+    document.title = `${tabTitle} · Polvo`;
   }, [tabTitle]);
   return (
     <main className="auth-frame polvo-scroll">
