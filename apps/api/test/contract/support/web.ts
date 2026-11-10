@@ -109,6 +109,8 @@ export class Browser {
   rawFetch: typeof fetch = globalThis.fetch;
   /** Every request the client made to the server, in order (method and path). */
   log: string[] = [];
+  /** JSON bodies the client sent, by path. */
+  bodies: { path: string; body: unknown }[] = [];
   /** Sent as `Origin` on every request. Change it to play a page on another site. */
   origin = ORIGIN;
   /** Open event streams, so a test can cut them (a network drop or a server restart). */
@@ -158,6 +160,7 @@ export async function loadWebClient(base: string): Promise<{
     headers.set("origin", browser.origin);
     if (browser.cookies.size) headers.set("cookie", browser.cookieHeader);
     browser.log.push(`${init.method ?? "GET"} ${url.pathname}`);
+    if (typeof init.body === "string") browser.bodies.push({ path: url.pathname, body: JSON.parse(init.body) as unknown });
     const res = await realFetch(url, { ...init, headers, redirect: "manual" });
     browser.absorb(res);
     return res;

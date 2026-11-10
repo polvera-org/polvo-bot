@@ -45,6 +45,15 @@ describe.skipIf(!reachable)("contract: spaces", () => {
   it("createSpace and renameSpace: a second space, then a new name; slugs stay unique", async () => {
     const made = spaceSchema.parse(await web.createSpace("Side project"));
     expect(made).toMatchObject({ name: "Side project", slug: "side-project", role: "owner" });
+    // Spaces made later take the browser's time zone too.
+    expect(made.timeZone).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
+    // A name that is not a time zone is refused rather than stored.
+    const odd = await browser.rawFetch(`${browser.base}/api/spaces`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: browser.origin, cookie: browser.cookieHeader },
+      body: JSON.stringify({ name: "Odd", timeZone: "Mars/Olympus" }),
+    });
+    expect(odd.status).toBe(400);
     const twin = spaceSchema.parse(await web.createSpace("Side project"));
     expect(twin.slug).toBe("side-project-2");
     const renamed = spaceSchema.parse(await web.renameSpace(made.id, "Shop"));

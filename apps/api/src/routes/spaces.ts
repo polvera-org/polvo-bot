@@ -22,7 +22,7 @@ export function spaceRoutes(app: ZApp, ctx: RouteContext): void {
 
   app.post("/api/spaces", { config: none, schema: { body: spaceCreateInput, response: { 201: spaceSchema } } }, async (req, reply) => {
     const user = userOf(req);
-    const space = await createSpace(ctx, { name: req.body.name, ownerUserId: user.id });
+    const space = await createSpace(ctx, { name: req.body.name, ownerUserId: user.id, timeZone: req.body.timeZone });
     return reply.code(201).send(spaceDto(space, "owner"));
   });
 

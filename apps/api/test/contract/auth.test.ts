@@ -58,6 +58,10 @@ describe.skipIf(!reachable)("contract: first run and sign-in", () => {
     const starter = status.starters[0]!;
     const res = setupResult.parse(await web.runSetup({ ...OWNER, spaceName: "Ana's company", firstAgent: starter.id }));
     expect(res.user.email).toBe(OWNER.email);
+    // The browser's time zone went along and is the first space's.
+    const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    expect(browser.bodies.find((b) => b.path === "/api/setup")?.body).toMatchObject({ timeZone: browserZone });
+    expect((await web.listSpaces())[0]).toMatchObject({ id: res.spaceId, timeZone: browserZone });
     expect(res.agentId).not.toBeNull();
     // Signed in by the same answer: the cookie works at once.
     expect(meResult.shape.user.parse(await web.getMe())).toMatchObject({ email: OWNER.email });

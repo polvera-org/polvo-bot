@@ -71,13 +71,18 @@ export const spaceRefOf = (s: Space): SpaceRef => ({
 /** Creates a space with a free slug (`name`, `name-2`, …) and opens it in every package. */
 export async function createSpace(
   ctx: RouteContext,
-  input: { name: string; ownerUserId: string },
+  input: { name: string; ownerUserId: string; timeZone?: string | undefined },
 ): Promise<Space> {
   const base = slugify(input.name);
   for (let n = 1; n < 50; n++) {
     const slug = n === 1 ? base : `${base}-${n}`;
     try {
-      const space = await provisionSpace({ name: input.name, slug, ownerUserId: input.ownerUserId });
+      const space = await provisionSpace({
+        name: input.name,
+        slug,
+        ownerUserId: input.ownerUserId,
+        ...(input.timeZone ? { timezone: input.timeZone } : {}),
+      });
       await ctx.deps.spaces.open(spaceRefOf(space));
       return space;
     } catch (err) {
@@ -195,7 +200,7 @@ export function instanceRoutes(app: ZApp, ctx: RouteContext): void {
       if (!owner) throw new ApiError("internal", "The owner account was not saved.");
       await withLandlordDb((db) => setBootstrapOwner(db, owner.id));
 
-      const space = await createSpace(ctx, { name: input.spaceName, ownerUserId: owner.id });
+      const space = await createSpace(ctx, { name: input.spaceName, ownerUserId: owner.id, timeZone: input.timeZone });
       let agentId: string | null = null;
       if (input.firstAgent) {
         const ref = spaceRefOf(space);

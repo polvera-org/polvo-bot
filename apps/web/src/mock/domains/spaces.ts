@@ -17,7 +17,7 @@ export const routes = [
     "POST",
     "/spaces",
     (ctx) => {
-      const { name } = parse(spaceCreateInput, ctx.body);
+      const { name, timeZone } = parse(spaceCreateInput, ctx.body);
       const id = ctx.uuid();
       const space: SpaceRow = {
         id,
@@ -25,6 +25,7 @@ export const routes = [
         slug: slugify(name),
         shortId: id.slice(0, 4),
         role: "owner",
+        ...(timeZone ? { timeZone } : {}),
         createdAt: ctx.now(),
       };
       ctx.db.table<SpaceRow>(T.spaces).insert(space);

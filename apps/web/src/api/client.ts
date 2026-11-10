@@ -88,6 +88,16 @@ export function errorMessage(err: unknown, fallback: string): string {
   return PLAIN[err.code] ?? (err.message && err.code !== "unknown" ? err.message : fallback);
 }
 
+/** `{ timeZone }` from the browser, or nothing when it cannot say (sent with setup and new spaces). */
+export function browserTimeZone(): { timeZone?: string } {
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    return tz ? { timeZone: tz } : {};
+  } catch {
+    return {};
+  }
+}
+
 export interface RequestOptions {
   method?: "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
   body?: unknown;

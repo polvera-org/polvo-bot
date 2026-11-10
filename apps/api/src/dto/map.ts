@@ -48,6 +48,7 @@ export function spaceDto(s: Space, role: "owner" | "member" = "owner"): SpaceDto
     slug: s.slug,
     shortId: shortIdOf(s.id),
     role,
+    timeZone: s.timezone,
     createdAt: iso(s.createdAt),
   };
 }
