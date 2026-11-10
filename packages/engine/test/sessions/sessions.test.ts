@@ -1,0 +1,348 @@
+import { execFileSync } from "node:child_process";
+import { existsSync, lstatSync, mkdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { Sessions } from "@polvo/kernel";
+import { createFakeHarness, fakeScripts } from "@polvo/kernel/testing";
+import type { FakeHarness, FakeStep } from "@polvo/kernel/testing";
+import {
+  getSession,
+  getUser,
+  listAudit,
+  listSessionMessages,
+  updateWorkspace,
+  withLandlordDb,
+} from "@polvo/db";
+
+import { owner, startEngine, until } from "../support/engine.js";
+import type { TestEngine } from "../support/engine.js";
+import { SKIP_MESSAGE, openTestDb, postgresReachable } from "../support/safety-db.js";
+import type { TestDb } from "../support/safety-db.js";
+
+const reachable = await postgresReachable();
+if (!reachable) console.warn(SKIP_MESSAGE);
+
+const PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+  "base64",
+);
+const gitOut = (cwd: string, ...args: string[]) =>
+  execFileSync("git", args, { cwd, stdio: "pipe" }).toString().trim();
+
+describe.skipIf(!reachable)("sessions", () => {
+  let db: TestDb;
+  let t: TestEngine;
+  let fake: FakeHarness;
+
+  beforeAll(async () => {
+    db = await openTestDb();
+    fake = createFakeHarness();
+    t = await startEngine({ space: await db.space(), harnesses: [fake] });
+  });
+  afterAll(async () => {
+    await t?.dispose();
+    await db?.cleanup();
+  });
+
+  const by = () => ({ userId: t.ownerId });
+  async function say(threadId: string, text: string, script: FakeStep[]) {
+    fake.script(script);
+    const sent = await t.engine.threads.send(t.space, threadId, { text, origin: owner(t.ownerId) });
+    if (sent.kind !== "started") throw new Error("not started");
+    await t.done(sent.runId);
+    return { ...sent, req: fake.runs.find((r) => r.runId === sent.runId)! };
+  }
+  /** A workspace whose remote is a bare repository on disk. */
+  async function withRemote() {
+    const ws = await t.workspace();
+    const remote = path.join(t.dataDir, "remotes", `${ws.id}.git`);
+    mkdirSync(remote, { recursive: true });
+    execFileSync("git", ["init", "-q", "--bare", "-b", "main", remote]);
+    await t.db((d) => updateWorkspace(d, ws.id, { remoteUrl: remote }));
+    return { ws, remote };
+  }
+  const remoteBranches = (remote: string) =>
+    gitOut(remote, "for-each-ref", "--format=%(refname:short) %(objectname)", "refs/heads");
+
+  it("gives a chat its own checkout on its own branch, with the agent's memory linked in", async () => {
+    const ws = await t.workspace();
+    const agent = await t.agent({ name: "Builder", defaultWorkspaceId: ws.id });
+    const ref = await t.engine.threads.open(t.space, agent.id);
+    expect(await t.engine.sessions.status(t.space, ref.sessionId)).toMatchObject({
+      kind: "none",
+      running: false,
+    });
+    await expect(t.engine.sessions.diff(t.space, ref.sessionId)).rejects.toMatchObject({
+      code: "no_checkout",
+    });
+
+    // The agent writes one file and commits another by itself.
+    fake.script([
+      { writeFile: { path: "committed.md", content: "by the agent\n" } },
+      { gitCommit: "agent commit" },
+      { writeFile: { path: "loose.md", content: "left behind\n" } },
+      { sleepMs: 150 },
+      ...fakeScripts.reply("made two files"),
+    ]);
+    const sent = await t.engine.threads.send(t.space, ref.threadId, {
+      text: "build",
+      origin: owner(t.ownerId),
+    });
+    if (sent.kind !== "started") throw new Error("not started");
+    const req = await until(() => fake.runs.find((r) => r.runId === sent.runId), "the run");
+    const dir = req.workdir;
+    expect(dir.startsWith(path.join(t.dataDir, "checkouts"))).toBe(true);
+    // While the run holds the folder the owner can look but not touch.
+    await until(() => existsSync(path.join(dir, "loose.md")), "the file");
+    expect(await t.engine.sessions.status(t.space, ref.sessionId)).toMatchObject({
+      kind: "checkout",
+      running: true,
+    });
+    await expect(
+      t.engine.sessions.commit(t.space, ref.sessionId, { message: "too early", by: by() }),
+    ).rejects.toMatchObject({ code: "busy" });
+    await expect(
+      t.engine.sessions.discard(t.space, ref.sessionId, { confirm: true, by: by() }),
+    ).rejects.toMatchObject({ code: "busy" });
+    await t.done(sent.runId);
+
+    const session = (await t.db((d) => getSession(d, ref.sessionId)))!;
+    expect(session.branch).toMatch(/^agent\/builder-[0-9a-f]+$/);
+    expect(gitOut(dir, "rev-parse", "--abbrev-ref", "HEAD")).toBe(session.branch);
+    // Memory: a link to the agent's own directory, outside the checkout.
+    const memory = path.join(dir, ".polvo", "memory", agent.slug);
+    expect(lstatSync(memory).isSymbolicLink()).toBe(true);
+    expect(req.instructions).toContain(`.polvo/memory/${agent.slug}`);
+
+    // The agent's commit was folded: everything it did is the owner's to commit.
+    expect(gitOut(dir, "log", "--format=%s")).toBe("init");
+    const status = await t.engine.sessions.status(t.space, ref.sessionId);
+    expect(status).toMatchObject({ kind: "checkout", running: false, branch: session.branch });
+    expect(status.status).toMatchObject({ clean: false, appCommits: 0 });
+    expect(status.status!.stat.files.map((f) => f.path).sort()).toEqual([
+      "committed.md",
+      "loose.md",
+    ]);
+    const diff = await t.engine.sessions.diff(t.space, ref.sessionId);
+    expect(JSON.stringify(diff)).toContain("by the agent");
+    const patch = await t.engine.sessions.diffFile(t.space, ref.sessionId, "loose.md");
+    expect(JSON.stringify(patch)).toContain("left behind");
+    // The run's report carries the same file list.
+    const report = (await t.events(sent.runId)).find((e) => e.type === "report");
+    expect(report?.type === "report" && report.report.files.map((f) => f.path).sort()).toEqual([
+      "committed.md",
+      "loose.md",
+    ]);
+
+    const committed = await t.engine.sessions.commit(t.space, ref.sessionId, {
+      message: "Add two files",
+      by: by(),
+    });
+    expect(committed.sha).toMatch(/^[0-9a-f]{40}$/);
+    // Committed as the owner, not as the agent.
+    const user = await withLandlordDb((d) => getUser(d, t.ownerId));
+    expect(gitOut(dir, "log", "-1", "--format=%s|%an|%ae")).toBe(
+      `Add two files|${user!.name}|${user!.email}`,
+    );
+    expect((await t.engine.sessions.status(t.space, ref.sessionId)).status).toMatchObject({
+      clean: true,
+      appCommits: 1,
+    });
+    expect(await t.db((d) => getSession(d, ref.sessionId))).toMatchObject({
+      tipSha: committed.sha,
+      changes: "committed",
+    });
+    const audit = await t.db((d) => listAudit(d, { target: ref.sessionId }));
+    expect(audit.map((a) => a.action)).toContain("session.commit");
+  });
+
+  it("pushes only what the owner approved, exactly as it was when they approved it", async () => {
+    const { ws, remote } = await withRemote();
+    const agent = await t.agent({ name: "Pusher", defaultWorkspaceId: ws.id });
+    const ref = await t.engine.threads.open(t.space, agent.id);
+    const first = await say(ref.threadId, "write", [
+      { writeFile: { path: "feature.md", content: "v1\n" } },
+      ...fakeScripts.reply("written"),
+    ]);
+    const dir = first.req.workdir;
+    const branch = (await t.db((d) => getSession(d, ref.sessionId)))!.branch!;
+
+    // Nothing leaves with uncommitted changes, or with nothing to push.
+    await expect(
+      t.engine.sessions.requestPr(t.space, ref.sessionId, { by: by() }),
+    ).rejects.toMatchObject({
+      code: "unsaved_work",
+    });
+    const c1 = await t.engine.sessions.commit(t.space, ref.sessionId, { message: "v1", by: by() });
+
+    const asked = await t.engine.sessions.requestPr(t.space, ref.sessionId, {
+      pushOnly: true,
+      by: by(),
+    });
+    const card = await t.engine.approvals.get(t.space, asked.approvalId);
+    expect(card).toMatchObject({
+      status: "pending",
+      action: "Push branch",
+      origin: { kind: "session_action", sessionId: ref.sessionId, action: "pr" },
+      binding: { kind: "push", branch, tipSha: c1.sha, remoteUrl: remote, base: "main" },
+    });
+    expect(card.summary).toContain(branch);
+    expect(
+      (await t.engine.approvals.list(t.space, { status: "pending", threadId: ref.threadId })).map(
+        (a) => a.id,
+      ),
+    ).toEqual([asked.approvalId]);
+    // Asking is not pushing.
+    expect(remoteBranches(remote)).toBe("");
+
+    // The branch moves on after the card was shown: approving the old card pushes nothing.
+    await say(ref.threadId, "more", [
+      { writeFile: { path: "feature.md", content: "v2\n" } },
+      ...fakeScripts.reply("more"),
+    ]);
+    const c2 = await t.engine.sessions.commit(t.space, ref.sessionId, { message: "v2", by: by() });
+    await t.engine.approvals.decide(t.space, asked.approvalId, "approve", {
+      userId: t.ownerId,
+      via: "app",
+    });
+    const messages = () => t.db((d) => listSessionMessages(d, ref.sessionId));
+    await until(
+      async () => (await messages()).some((m) => m.text.startsWith("Nothing was pushed")),
+      "the refusal",
+    );
+    expect(remoteBranches(remote)).toBe("");
+
+    // Denied: nothing either.
+    const second = await t.engine.sessions.requestPr(t.space, ref.sessionId, {
+      pushOnly: true,
+      by: by(),
+    });
+    await t.engine.approvals.decide(t.space, second.approvalId, "deny", {
+      userId: t.ownerId,
+      via: "app",
+    });
+    await new Promise((r) => setTimeout(r, 100));
+    expect(remoteBranches(remote)).toBe("");
+
+    // Approved as shown: the branch arrives at that commit.
+    const third = await t.engine.sessions.requestPr(t.space, ref.sessionId, {
+      title: "Add the feature",
+      by: by(),
+    });
+    expect(await t.engine.approvals.get(t.space, third.approvalId)).toMatchObject({
+      action: "Open pull request",
+      binding: { kind: "pr", tipSha: c2.sha, title: "Add the feature" },
+    });
+    await t.engine.approvals.decide(t.space, third.approvalId, "approve", {
+      userId: t.ownerId,
+      via: "app",
+    });
+    await until(
+      async () => (await messages()).some((m) => m.text.startsWith(`Pushed ${branch}`)),
+      "the push",
+    );
+    expect(remoteBranches(remote)).toBe(`${branch} ${c2.sha}`);
+    expect((await t.engine.approvals.get(t.space, third.approvalId)).consumedAt).toBeTruthy();
+    const audit = await t.db((d) => listAudit(d, { target: ref.sessionId }));
+    expect(audit.filter((a) => a.action === "session.pr")).toHaveLength(1);
+    expect(audit.find((a) => a.action === "session.pr")).toMatchObject({
+      actorKind: "owner",
+      actorRef: t.ownerId,
+    });
+    expect(readFileSync(path.join(dir, "feature.md"), "utf8")).toBe("v2\n");
+  });
+
+  it("refuses to push without a remote, and discards only when the owner confirms", async () => {
+    const ws = await t.workspace();
+    const agent = await t.agent({ name: "Local", defaultWorkspaceId: ws.id });
+    const ref = await t.engine.threads.open(t.space, agent.id);
+    const first = await say(ref.threadId, "write", [
+      { writeFile: { path: "x.md", content: "x\n" } },
+      ...fakeScripts.reply("x"),
+    ]);
+    await t.engine.sessions.commit(t.space, ref.sessionId, { message: "x", by: by() });
+    await expect(
+      t.engine.sessions.requestPr(t.space, ref.sessionId, { by: by() }),
+    ).rejects.toMatchObject({
+      code: "refused",
+    });
+
+    expect(await t.engine.sessions.discard(t.space, ref.sessionId, { by: by() })).toEqual({
+      needsConfirm: true,
+    });
+    expect(existsSync(first.req.workdir)).toBe(true);
+    expect(
+      await t.engine.sessions.discard(t.space, ref.sessionId, { confirm: true, by: by() }),
+    ).toEqual({
+      needsConfirm: false,
+    });
+    expect(existsSync(first.req.workdir)).toBe(false);
+    expect(await t.db((d) => getSession(d, ref.sessionId))).toMatchObject({
+      checkoutPath: null,
+      changes: "discarded",
+    });
+    expect(await t.engine.sessions.status(t.space, ref.sessionId)).toMatchObject({ kind: "none" });
+    // The chat goes on in a new folder from the base branch.
+    const next = await say(ref.threadId, "again", fakeScripts.reply("again"));
+    expect(existsSync(path.join(next.req.workdir, "README.md"))).toBe(true);
+    expect(existsSync(path.join(next.req.workdir, "x.md"))).toBe(false);
+  });
+
+  it("gives a chat without a workspace a scratch folder, and stores an image for the run to read", async () => {
+    const agent = await t.agent({ name: "Scratch" });
+    const ref = await t.kernel.services.get(Sessions).agentThread(t.space, agent.id);
+    const saved = await t.engine.sessions.saveAttachment(t.space, ref.sessionId, {
+      messageId: "11111111-1111-4111-8111-111111111111",
+      data: PNG,
+    });
+    expect(saved).toMatchObject({ mime: "image/png" });
+    expect(saved.path).toMatch(/^\.polvo\/attachments\/.+\.png$/);
+    await expect(
+      t.engine.sessions.saveAttachment(t.space, ref.sessionId, {
+        messageId: "11111111-1111-4111-8111-111111111112",
+        data: Buffer.from("#!/bin/sh\necho not an image\n"),
+      }),
+    ).rejects.toMatchObject({ code: "refused" });
+
+    fake.script(fakeScripts.reply("seen"));
+    const sent = await t.engine.threads.send(t.space, ref.threadId, {
+      text: "look at this",
+      origin: owner(t.ownerId),
+      attachments: [saved],
+    });
+    if (sent.kind !== "started") throw new Error("not started");
+    await t.done(sent.runId);
+    const req = fake.runs.find((r) => r.runId === sent.runId)!;
+    expect(req.workdir.startsWith(path.join(t.dataDir, "scratch"))).toBe(true);
+    expect(req.attachments).toEqual([saved]);
+    expect(readFileSync(path.join(req.workdir, saved.path))).toEqual(PNG);
+    // No repository of its own, no network by default, memory still linked.
+    expect(existsSync(path.join(req.workdir, ".git"))).toBe(false);
+    expect(req.network).toBe(false);
+    expect(lstatSync(path.join(req.workdir, ".polvo", "memory", agent.slug)).isSymbolicLink()).toBe(
+      true,
+    );
+    expect(await t.engine.sessions.status(t.space, ref.sessionId)).toMatchObject({
+      kind: "scratch",
+    });
+    await expect(
+      t.engine.sessions.requestPr(t.space, ref.sessionId, { by: by() }),
+    ).rejects.toMatchObject({
+      code: "no_checkout",
+    });
+
+    // The kernel's `post`: a system line in the thread, with secrets masked by the engine.
+    const posted = await t.kernel.services.get(Sessions).post(t.space, ref.sessionId, {
+      author: { kind: "system" },
+      text: "Routine finished.",
+      idempotencyKey: "post-1",
+    });
+    const again = await t.kernel.services.get(Sessions).post(t.space, ref.sessionId, {
+      author: { kind: "system" },
+      text: "Routine finished.",
+      idempotencyKey: "post-1",
+    });
+    expect(again).toEqual(posted);
+  });
+});
