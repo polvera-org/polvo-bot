@@ -1,0 +1,43 @@
+// The node types this package registers as the host (`core.*`, architecture 3.6).
+import type { ScheduleHub } from "../triggers/schedule-hub.js";
+import {
+  branchNode,
+  callToolNode,
+  promptAgentNode,
+  sendMessageNode,
+  waitApprovalNode,
+} from "./actions.js";
+import type { NodeWithExtras } from "./extras.js";
+import { manualNode, scheduleNode } from "./triggers.js";
+
+export const CORE_NODE_TYPES = [
+  "core.schedule",
+  "core.manual",
+  "core.prompt_agent",
+  "core.call_tool",
+  "core.branch",
+  "core.wait_approval",
+  "core.send_message",
+] as const;
+
+/** The seven core node types. `hub` is the schedule hub `core.schedule` arms on. */
+export function createCoreNodes(deps: { hub: ScheduleHub }): NodeWithExtras[] {
+  return [
+    scheduleNode(deps.hub),
+    manualNode(),
+    promptAgentNode(),
+    callToolNode(),
+    branchNode(),
+    waitApprovalNode(),
+    sendMessageNode(),
+  ];
+}
+
+export { BRANCH_OPS, budgetMessage, evaluateBranch, type BranchOp } from "./actions.js";
+export {
+  extrasOf,
+  type FieldProblem,
+  type NodeExtras,
+  type NodeWithExtras,
+  type SpaceLookup,
+} from "./extras.js";

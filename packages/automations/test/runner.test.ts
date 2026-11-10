@@ -1,0 +1,673 @@
+// The runner against a real database, the kernel's fake services and an injected clock.
+import { defineNode, defineTool } from "@polvo/kernel";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { z } from "zod";
+
+import { AutomationError, OUTPUT_LIMIT_BYTES } from "../src/index.js";
+import { databaseAvailable, openTestDb, SKIP_MESSAGE, type TestDb } from "./support/db.js";
+import { lookupTool, publishTool } from "./support/env.js";
+import { chain, edge, graph, manual, node } from "./support/graphs.js";
+import { detailOf, nodeOf, runNow, statuses } from "./support/run.js";
+import { createWorld, type World } from "./support/world.js";
+
+const available = databaseAvailable();
+if (!available) console.warn(SKIP_MESSAGE);
+
+const lookup = (id: string, q = "octopus") =>
+  node(id, "core.call_tool", { tool: "sample_lookup", input: { q } });
+const say = (id: string, text: string) => node(id, "core.send_message", { text });
+
+/** A paid tool: every call costs 0.40 USD. */
+const paidTool = defineTool({
+  name: "sample_paid",
+  title: "Paid search",
+  description: "A search that costs money.",
+  input: z.strictObject({ q: z.string() }),
+  output: z.strictObject({ ok: z.boolean() }),
+  effect: "read",
+  estimateCost: () => 400_000,
+  execute: () => Promise.resolve({ output: { ok: true }, costMicrousd: 400_000 }),
+});
+
+/** A step that answers whatever its config says, for limits no real step should hit. */
+const oddNode = defineNode({
+  type: "sample.odd",
+  kind: "action",
+  label: "Odd",
+  description: "Answers in odd ways.",
+  config: z.strictObject({ mode: z.enum(["big", "port", "slow", "throw", "secret"]) }),
+  output: z.unknown(),
+  policy: { retries: 0, backoffMs: 0, timeoutMs: 60, onFailure: "stop" },
+  async run(ctx) {
+    switch (ctx.config.mode) {
+      case "big":
+        return { status: "succeeded", output: { blob: "x".repeat(OUTPUT_LIMIT_BYTES + 10) } };
+      case "port":
+        return { status: "succeeded", output: {}, port: "sideways" };
+      case "slow":
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        return { status: "succeeded", output: {} };
+      case "secret":
+        return {
+          status: "succeeded",
+          output: { token: "hunter2-secret", note: "the key is hunter2-secret" },
+        };
+      default:
+        throw new Error("boom: hunter2-secret leaked");
+    }
+  },
+});
+
+describe.skipIf(!available)("runner", () => {
+  let db: TestDb;
+  let w: World;
+  beforeAll(async () => {
+    db = await openTestDb();
+  });
+  afterAll(async () => {
+    await db.cleanup();
+  });
+  afterEach(async (ctx) => {
+    if (ctx.task.result?.state === "fail") console.warn(w.log.text());
+    await w.dispose();
+  });
+  const world = async () =>
+    (w = await createWorld(db, { tools: [lookupTool, publishTool, paidTool], nodes: [oddNode] }));
+  const create = async (name: string, g: unknown, extra: Record<string, unknown> = {}) =>
+    (await w.automations.create(w.space, { name, graph: g, ...extra })).automation.id;
+
+  it("runs a line: results flow into later steps, one run card, links stored", async () => {
+    await world();
+    w.fakes.runs.respond(() => ({ summary: "Octopuses have three hearts.", costMicrousd: 1200 }));
+    const id = await create(
+      "Line",
+      chain([
+        manual(),
+        node("find", "core.call_tool", { tool: "sample_lookup", input: { q: "{{trigger.text}}" } }),
+        node("ask", "core.prompt_agent", {
+          agentId: w.agentId,
+          prompt: "Summarise {{find.output.items}} ({{nodes.find.output.count}})",
+        }),
+        say("tell", "{{ask.output.text}} / {{automation.name}}"),
+      ]),
+    );
+    const d = await runNow(w.automations, w.space, id, "octopus");
+
+    expect(d.run.status).toBe("succeeded");
+    expect(statuses(d)).toEqual({
+      trigger: "succeeded",
+      find: "succeeded",
+      ask: "succeeded",
+      tell: "succeeded",
+    });
+    expect(nodeOf(d, "find").output).toEqual({ items: ["about octopus"], count: 1 });
+    expect(nodeOf(d, "find").input).toEqual({ tool: "sample_lookup", input: { q: "octopus" } });
+
+    // The agent got the filled-in prompt, started with this node's idempotency key.
+    const started = w.fakes.runs.started[0]!;
+    expect(started.input.prompt).toBe('Summarise ["about octopus"] (1)');
+    expect(started.input.idempotencyKey).toBe(`${d.run.id}:ask:1`);
+    expect(started.input.origin).toMatchObject({ kind: "automation", automationId: id });
+    expect(nodeOf(d, "ask").sessionId).toBe(started.run.sessionId);
+    expect(nodeOf(d, "ask").agentRunId).toBe(started.run.runId);
+    expect(d.run.costMicrousd).toBe(1200);
+
+    // One card for the run and the message of the last step, both in the routine's own thread.
+    const thread = await w.fakes.sessions.routineThread(w.space, id);
+    const posts = w.fakes.sessions.messages;
+    expect(posts.map((m) => m.sessionId)).toEqual([thread.sessionId, thread.sessionId]);
+    expect(posts[0]!.msg.card).toEqual({
+      kind: "automation_run",
+      automationId: id,
+      automationRunId: d.run.id,
+    });
+    expect(posts[1]!.msg.text).toBe("Octopuses have three hearts. / Line");
+    expect(d.run.cardMessageId).toBe(posts[0]!.messageId);
+    expect(d.result).toEqual({ nodeId: "tell", output: { messageId: posts[1]!.messageId } });
+
+    // Transitions, in order.
+    const kinds = w.transitions
+      .filter((t) => t.kind !== "node.executed")
+      .map((t) => ("nodeId" in t ? `${t.kind}:${t.nodeId}` : t.kind));
+    expect(kinds).toEqual([
+      "run.started",
+      "node.started:find",
+      "node.settled:find",
+      "node.started:ask",
+      "node.settled:ask", // waiting on the agent
+      "node.settled:ask",
+      "node.started:tell",
+      "node.settled:tell",
+      "run.closed",
+    ]);
+  });
+
+  it("parallel branches run together and a join waits for all of them", async () => {
+    await world();
+    w.fakes.runs.respond(() => null); // agents keep working until the test ends them
+    const ask = (id: string) => node(id, "core.prompt_agent", { agentId: w.agentId, prompt: id });
+    const id = await create(
+      "Fan",
+      graph(
+        [
+          manual(),
+          ask("left"),
+          ask("right"),
+          say("join", "{{left.output.text}} + {{right.output.text}}"),
+        ],
+        [
+          edge("trigger", "left"),
+          edge("trigger", "right"),
+          edge("left", "join"),
+          edge("right", "join"),
+        ],
+      ),
+    );
+    const run = await w.automations.runNow(w.space, id, { userId: "owner" });
+    await w.automations.idle();
+    let d = await detailOf(w.automations, w.space, run.id);
+    expect(statuses(d)).toMatchObject({ left: "waiting", right: "waiting", join: "pending" });
+    expect(d.waitingOn.map((x) => x.nodeId).sort()).toEqual(["left", "right"]);
+
+    // Both agents were started before either finished; which one first is not defined.
+    expect(w.fakes.runs.started).toHaveLength(2);
+    const agentRun = (prompt: string) =>
+      w.fakes.runs.started.find((s) => s.input.prompt === prompt)!.run.runId;
+    w.fakes.runs.finish(agentRun("left"), { summary: "L" });
+    await w.automations.idle();
+    d = await detailOf(w.automations, w.space, run.id);
+    expect(statuses(d)).toMatchObject({ left: "succeeded", right: "waiting", join: "pending" });
+
+    w.fakes.runs.finish(agentRun("right"), { summary: "R" });
+    await w.automations.idle();
+    d = await detailOf(w.automations, w.space, run.id);
+    expect(d.run.status).toBe("succeeded");
+    expect(w.fakes.sessions.messages.at(-1)!.msg.text).toBe("L + R");
+  });
+
+  it("a branch takes one path, skips the other, and a join after it still runs", async () => {
+    await world();
+    const id = await create(
+      "Branch",
+      graph(
+        [
+          manual(),
+          lookup("find"),
+          node("check", "core.branch", { left: "{{find.output.count}}", op: "gt", right: "0" }),
+          say("yes", "found"),
+          say("no", "nothing"),
+          say("no_more", "still nothing"),
+          say("after", "done"),
+        ],
+        [
+          edge("trigger", "find"),
+          edge("find", "check"),
+          edge("check:true", "yes"),
+          edge("check:false", "no"),
+          edge("no", "no_more"),
+          edge("yes", "after"),
+          edge("no_more", "after"),
+        ],
+      ),
+    );
+    const d = await runNow(w.automations, w.space, id);
+    expect(d.run.status).toBe("succeeded");
+    expect(statuses(d)).toMatchObject({
+      check: "succeeded",
+      yes: "succeeded",
+      no: "skipped",
+      no_more: "skipped",
+      after: "succeeded",
+    });
+    expect(nodeOf(d, "check").port).toBe("true");
+    expect(nodeOf(d, "check").output).toEqual({ result: true });
+  });
+
+  it("retries a failed step after its backoff, on the injected clock", async () => {
+    await world();
+    let calls = 0;
+    w.fakes.tools.handle("sample_lookup", () =>
+      ++calls < 3
+        ? { status: "error", message: `upstream said no (${calls})` }
+        : { status: "ok", output: { items: ["third time"], count: 1 }, text: "", costMicrousd: 0 },
+    );
+    // A read tool gets two retries by default; the backoff is 5 s.
+    const id = await create(
+      "Retry",
+      chain([manual(), lookup("find"), say("tell", "{{find.output.items.0}}")]),
+    );
+    const run = await w.automations.runNow(w.space, id, { userId: "owner" });
+    await w.automations.idle();
+    let d = await detailOf(w.automations, w.space, run.id);
+    expect(nodeOf(d, "find")).toMatchObject({
+      status: "pending",
+      attempt: 1,
+      errorReason: "error",
+    });
+    expect(nodeOf(d, "find").error).toMatch(/upstream said no \(1\)/);
+    expect(nodeOf(d, "find").nextAttemptAt?.toISOString()).toBe("2026-11-09T12:00:05.000Z");
+
+    await w.automations.tick(); // not due yet
+    await w.automations.idle();
+    expect(calls).toBe(1);
+
+    w.clock.advance(5000);
+    await w.automations.tick();
+    await w.automations.idle();
+    expect(calls).toBe(2);
+    w.clock.advance(4999);
+    await w.automations.tick();
+    await w.automations.idle();
+    expect(calls).toBe(2);
+    w.clock.advance(1);
+    await w.automations.tick();
+    await w.automations.idle();
+
+    d = await detailOf(w.automations, w.space, run.id);
+    expect(d.run.status).toBe("succeeded");
+    expect(nodeOf(d, "find")).toMatchObject({ status: "succeeded", attempt: 3, error: null });
+    // Each attempt had its own idempotency key.
+    expect(w.fakes.tools.calls.map((c) => c.call.idempotencyKey)).toEqual(
+      [1, 2, 3].map((n) => `${run.id}:find:${n}`),
+    );
+    expect(w.fakes.sessions.messages.at(-1)!.msg.text).toBe("third time");
+  });
+
+  it("stop ends the run and skips what has not started; the error is readable", async () => {
+    await world();
+    w.fakes.tools.handle("sample_lookup", () => ({
+      status: "error",
+      message: "The search service is down.",
+    }));
+    const id = await create(
+      "Stop",
+      chain([
+        manual(),
+        node(
+          "find",
+          "core.call_tool",
+          { tool: "sample_lookup", input: { q: "x" } },
+          { policy: { retries: 0 } },
+        ),
+        say("tell", "never"),
+      ]),
+    );
+    const d = await runNow(w.automations, w.space, id);
+    expect(d.run.status).toBe("failed");
+    expect(statuses(d)).toMatchObject({ find: "failed", tell: "skipped" });
+    expect(nodeOf(d, "find").error).toBe("The search service is down.");
+    expect(d.result).toBeNull();
+  });
+
+  it("continue lets the rest proceed and the run ends partial", async () => {
+    await world();
+    w.fakes.tools.handle("sample_lookup", (call) =>
+      (call.input as { q: string }).q === "bad"
+        ? { status: "error", message: "No." }
+        : { status: "ok", output: { items: ["fine"], count: 1 }, text: "", costMicrousd: 0 },
+    );
+    const soft = { policy: { retries: 0, onFailure: "continue" as const } };
+    const id = await create(
+      "Continue",
+      graph(
+        [
+          manual(),
+          node("bad", "core.call_tool", { tool: "sample_lookup", input: { q: "bad" } }, soft),
+          lookup("good", "good"),
+          say("after_bad", "x"),
+          say("join", "{{good.output.items.0}}"),
+        ],
+        [
+          edge("trigger", "bad"),
+          edge("trigger", "good"),
+          edge("bad", "after_bad"),
+          edge("bad", "join"),
+          edge("good", "join"),
+        ],
+      ),
+    );
+    const d = await runNow(w.automations, w.space, id);
+    expect(d.run.status).toBe("partial");
+    expect(statuses(d)).toMatchObject({
+      bad: "failed",
+      good: "succeeded",
+      after_bad: "skipped",
+      join: "succeeded",
+    });
+  });
+
+  it("wait for approval: approved continues, denied fails with the reason", async () => {
+    await world();
+    const g = chain([
+      manual(),
+      node("ok", "core.wait_approval", { summary: "Send the {{trigger.text}} digest?" }),
+      say("tell", "sent"),
+    ]);
+    const id = await create("Wait", g);
+
+    const first = await w.automations.runNow(w.space, id, { userId: "owner", note: "weekly" });
+    await w.automations.idle();
+    let d = await detailOf(w.automations, w.space, first.id);
+    expect(statuses(d)).toMatchObject({ ok: "waiting", tell: "pending" });
+    const approval = w.fakes.approvals.pending()[0]!;
+    expect(approval.summary).toBe("Send the weekly digest?");
+    expect(d.waitingOn).toEqual([{ nodeId: "ok", kind: "approval", ref: approval.id }]);
+    // Ticks while nothing is decided change nothing and ask nothing twice.
+    await w.automations.tick();
+    await w.automations.idle();
+    expect(w.fakes.approvals.all()).toHaveLength(1);
+
+    await w.fakes.approvals.decide(w.space, approval.id, "approve", {
+      userId: "owner",
+      via: "app",
+    });
+    await w.automations.idle();
+    d = await detailOf(w.automations, w.space, first.id);
+    expect(d.run.status).toBe("succeeded");
+    expect(nodeOf(d, "ok").output).toMatchObject({ decidedBy: "owner" });
+
+    const second = await w.automations.runNow(w.space, id, { userId: "owner" });
+    await w.automations.idle();
+    await w.fakes.approvals.decide(w.space, w.fakes.approvals.pending()[0]!.id, "deny", {
+      userId: "owner",
+      via: "app",
+    });
+    await w.automations.idle();
+    d = await detailOf(w.automations, w.space, second.id);
+    expect(d.run.status).toBe("failed");
+    expect(nodeOf(d, "ok")).toMatchObject({ status: "failed", errorReason: "denied" });
+    expect(statuses(d).tell).toBe("skipped");
+
+    const third = await w.automations.runNow(w.space, id, { userId: "owner" });
+    await w.automations.idle();
+    w.fakes.approvals.settle(w.fakes.approvals.pending()[0]!.id, "expired");
+    await w.automations.idle();
+    d = await detailOf(w.automations, w.space, third.id);
+    expect(nodeOf(d, "ok")).toMatchObject({ status: "failed", errorReason: "expired" });
+  });
+
+  it("an outward step asks for its own approval even after a wait-for-approval step", async () => {
+    await world();
+    const id = await create(
+      "Outward",
+      chain([
+        manual(),
+        node("ok", "core.wait_approval", { summary: "Go on?" }),
+        node("publish", "core.call_tool", {
+          tool: "sample_publish",
+          input: { text: "Hello {{trigger.text}}" },
+        }),
+      ]),
+    );
+    const run = await w.automations.runNow(w.space, id, { userId: "owner", note: "world" });
+    await w.automations.idle();
+    const general = w.fakes.approvals.pending()[0]!;
+    await w.fakes.approvals.decide(w.space, general.id, "approve", { userId: "owner", via: "app" });
+    await w.automations.idle();
+
+    let d = await detailOf(w.automations, w.space, run.id);
+    expect(statuses(d)).toMatchObject({ ok: "succeeded", publish: "waiting" });
+    const own = w.fakes.approvals.pending()[0]!;
+    expect(own.id).not.toBe(general.id);
+    expect(own.binding).toEqual({ text: "Hello world" });
+    expect(w.fakes.tools.calls.filter((c) => c.outcome.status === "ok")).toHaveLength(0);
+
+    await w.fakes.approvals.decide(w.space, own.id, "approve", { userId: "owner", via: "app" });
+    await w.automations.idle();
+    await w.automations.tick(); // a second look must not publish a second time
+    await w.automations.idle();
+    d = await detailOf(w.automations, w.space, run.id);
+    expect(d.run.status).toBe("succeeded");
+    expect(nodeOf(d, "publish").output).toEqual({ url: "https://example.invalid/11" });
+    expect(w.fakes.tools.calls.filter((c) => c.outcome.status === "ok")).toHaveLength(1);
+  });
+
+  it("already running: a second run by hand is refused in words", async () => {
+    await world();
+    const id = await create(
+      "Busy",
+      chain([manual(), node("ok", "core.wait_approval", { summary: "Go?" })]),
+    );
+    await w.automations.runNow(w.space, id, { userId: "owner" });
+    await w.automations.idle();
+    const refused = await w.automations
+      .runNow(w.space, id, { userId: "owner" })
+      .catch((e: unknown) => e);
+    expect(refused).toMatchObject({ code: "already_running" });
+    expect((refused as Error).message).toMatch(/still running/i);
+    expect(await w.automations.listRuns(w.space, id)).toHaveLength(1);
+  });
+
+  it("budget: an empty week refuses a run by hand and fails a step that would spend", async () => {
+    await world();
+    const id = await create(
+      "Budget",
+      chain([
+        manual(),
+        node("ok", "core.wait_approval", { summary: "Go?" }),
+        node("ask", "core.prompt_agent", { agentId: w.agentId, prompt: "x" }),
+      ]),
+    );
+    const run = await w.automations.runNow(w.space, id, { userId: "owner" });
+    await w.automations.idle();
+
+    w.fakes.budget.refuse("space_week", "2026-11-16T00:00:00.000Z");
+    await w.fakes.approvals.decide(w.space, w.fakes.approvals.pending()[0]!.id, "approve", {
+      userId: "owner",
+      via: "app",
+    });
+    await w.automations.idle();
+    const d = await detailOf(w.automations, w.space, run.id);
+    expect(d.run.status).toBe("failed");
+    expect(nodeOf(d, "ask")).toMatchObject({ status: "failed", errorReason: "budget" });
+    expect(nodeOf(d, "ask").error).toMatch(
+      /used its budget for the week.*2026-11-16.*Raise the limit/,
+    );
+    expect(w.fakes.runs.started).toHaveLength(0);
+
+    const refused = await w.automations
+      .runNow(w.space, id, { userId: "owner" })
+      .catch((e: unknown) => e);
+    expect(refused).toBeInstanceOf(AutomationError);
+    expect(refused).toMatchObject({ code: "over_budget" });
+  });
+
+  it("the automation's own daily cap stops a paid step and the next firing", async () => {
+    await world();
+    const paid = (id: string) =>
+      node(id, "core.call_tool", { tool: "sample_paid", input: { q: id } });
+    // 0.50 USD a day; each call costs 0.40.
+    const id = await create("Cap", chain([manual(), paid("one"), paid("two"), paid("three")]), {
+      dailyCapMicrousd: 500_000,
+    });
+    const d = await runNow(w.automations, w.space, id);
+    expect(statuses(d)).toMatchObject({ one: "succeeded", two: "succeeded", three: "failed" });
+    expect(nodeOf(d, "three")).toMatchObject({ errorReason: "budget" });
+    expect(nodeOf(d, "three").error).toMatch(/used its budget for today/);
+    expect(d.run.costMicrousd).toBe(800_000);
+    await expect(w.automations.runNow(w.space, id, { userId: "owner" })).rejects.toMatchObject({
+      code: "over_budget",
+    });
+
+    await expect(w.automations.runNow(w.space, id, { userId: "owner" })).rejects.toThrow(
+      /used its budget for today/,
+    );
+    // A later local day starts from zero. (Spending is dated by the database's own clock, so
+    // the test's clock jumps past it.)
+    w.clock.set("2031-01-01T12:00:00.000Z");
+    const next = await runNow(w.automations, w.space, id);
+    expect(next.run.status).toBe("succeeded");
+  });
+
+  it("cancel stops the run, the agent and what was waiting; a late result changes nothing", async () => {
+    await world();
+    w.fakes.runs.respond(() => null);
+    const id = await create(
+      "Cancel",
+      graph(
+        [
+          manual(),
+          node("ask", "core.prompt_agent", { agentId: w.agentId, prompt: "x" }),
+          node("ok", "core.wait_approval", { summary: "?" }),
+          say("tell", "{{ask.output.text}}"),
+        ],
+        [edge("trigger", "ask"), edge("trigger", "ok"), edge("ask", "tell"), edge("ok", "tell")],
+      ),
+    );
+    const run = await w.automations.runNow(w.space, id, { userId: "owner" });
+    await w.automations.idle();
+    const cancelled = await w.automations.cancelRun(w.space, run.id, { userId: "owner" });
+    await w.automations.idle();
+    expect(cancelled.status).toBe("cancelled");
+    const agentRun = w.fakes.runs.started[0]!.run.runId;
+    expect(w.fakes.runs.cancelled).toEqual([{ runId: agentRun, reason: "user" }]);
+    expect(w.fakes.approvals.pending()).toEqual([]);
+
+    await w.automations.tick();
+    await w.automations.idle();
+    const d = await detailOf(w.automations, w.space, run.id);
+    expect(d.run.status).toBe("cancelled");
+    expect(statuses(d)).toMatchObject({ ask: "failed", ok: "failed", tell: "skipped" });
+    expect(nodeOf(d, "ask")).toMatchObject({ errorReason: "cancelled" });
+    await expect(
+      w.automations.cancelRun(w.space, run.id, { userId: "owner" }),
+    ).rejects.toMatchObject({ code: "wrong_state" });
+    // It is free to run again.
+    w.fakes.runs.respond(() => ({}));
+    await expect(w.automations.runNow(w.space, id, { userId: "owner" })).resolves.toMatchObject({
+      status: "queued",
+    });
+    await w.automations.idle();
+  });
+
+  it("retry from the failed step reuses what succeeded", async () => {
+    await world();
+    let down = true;
+    const seen: string[] = [];
+    w.fakes.tools.handle("sample_lookup", (call) => {
+      const q = (call.input as { q: string }).q;
+      seen.push(q);
+      return q === "second" && down
+        ? { status: "error", message: "Down for maintenance." }
+        : { status: "ok", output: { items: [q], count: 1 }, text: "", costMicrousd: 0 };
+    });
+    const once = { policy: { retries: 0 } };
+    const id = await create(
+      "Again",
+      chain([
+        manual(),
+        lookup("first", "first"),
+        node("second", "core.call_tool", { tool: "sample_lookup", input: { q: "second" } }, once),
+        say("tell", "{{first.output.items.0}} {{second.output.items.0}}"),
+      ]),
+    );
+    const failed = await runNow(w.automations, w.space, id, "note");
+    expect(failed.run.status).toBe("failed");
+    await expect(
+      w.automations.retryRun(w.space, failed.run.id, { userId: "owner" }),
+    ).resolves.toBeDefined();
+    await w.automations.idle();
+    down = false;
+    const again = await w.automations.retryRun(w.space, failed.run.id, { userId: "owner" });
+    await w.automations.idle();
+    const d = await detailOf(w.automations, w.space, again.id);
+    expect(d.run).toMatchObject({ status: "succeeded", retryOf: failed.run.id });
+    expect(d.run.triggerPayload).toMatchObject({ text: "note" });
+    expect(seen).toEqual(["first", "second", "second", "second"]); // "first" ran once
+    expect(nodeOf(d, "first").output).toEqual({ items: ["first"], count: 1 });
+    expect(w.fakes.sessions.messages.at(-1)!.msg.text).toBe("first second");
+    await expect(
+      w.automations.retryRun(w.space, again.id, { userId: "owner" }),
+    ).rejects.toMatchObject({ code: "wrong_state" });
+  });
+
+  it("limits: 64 KB results, unknown ports, timeouts, thrown errors and secrets", async () => {
+    await world();
+    w.fakes.redact.addSecret("hunter2-secret");
+    const odd = async (mode: string) => {
+      const id = await create(
+        `Odd ${mode}`,
+        chain([manual(), node("odd", "sample.odd", { mode }), say("tell", "after")]),
+      );
+      return runNow(w.automations, w.space, id);
+    };
+    const big = await odd("big");
+    expect(nodeOf(big, "odd").error).toMatch(/returned 6[45] KB; a result holds at most 64 KB/);
+    expect(nodeOf(big, "odd").output).toBeNull();
+    expect(big.run.status).toBe("failed");
+
+    expect(nodeOf(await odd("port"), "odd").error).toMatch(
+      /path "sideways", which it does not have/,
+    );
+
+    const slow = await odd("slow");
+    expect(nodeOf(slow, "odd")).toMatchObject({ status: "failed", errorReason: "timeout" });
+    expect(nodeOf(slow, "odd").error).toMatch(/did not finish within 60 ms/);
+
+    const thrown = await odd("throw");
+    expect(nodeOf(thrown, "odd").error).toBe("boom: [redacted] leaked");
+
+    const secret = await odd("secret");
+    expect(nodeOf(secret, "odd").output).toEqual({
+      token: "[redacted]",
+      note: "the key is [redacted]",
+    });
+    expect(JSON.stringify(secret)).not.toContain("hunter2");
+  });
+
+  it("a reference with no value at run time fails that step in words", async () => {
+    await world();
+    const id = await create(
+      "Missing",
+      graph(
+        [
+          manual(),
+          node("check", "core.branch", { left: "a", op: "eq", right: "b" }),
+          lookup("find"),
+          say("tell", "{{find.output.items.0}}"),
+        ],
+        [
+          edge("trigger", "check"),
+          edge("check:true", "find"),
+          edge("check:false", "tell"),
+          edge("find", "tell"),
+        ],
+      ),
+    );
+    const d = await runNow(w.automations, w.space, id);
+    expect(statuses(d)).toMatchObject({ find: "skipped", tell: "failed" });
+    expect(nodeOf(d, "tell").error).toMatch(/could not start/);
+    expect(nodeOf(d, "tell").error).toMatch(/find.*was skipped in this run/);
+    expect(d.run.status).toBe("failed");
+  });
+
+  it("an edit while a run is in flight does not change that run", async () => {
+    await world();
+    const id = await create(
+      "Snapshot",
+      chain([
+        manual(),
+        node("ok", "core.wait_approval", { summary: "?" }),
+        say("tell", "old text"),
+      ]),
+    );
+    const run = await w.automations.runNow(w.space, id, { userId: "owner" });
+    await w.automations.idle();
+    const edited = await w.automations.update(w.space, id, {
+      graph: chain([
+        manual(),
+        node("ok", "core.wait_approval", { summary: "?" }),
+        say("tell", "new text"),
+      ]),
+    });
+    expect(edited.automation.version).toBe(2);
+    await w.fakes.approvals.decide(w.space, w.fakes.approvals.pending()[0]!.id, "approve", {
+      userId: "owner",
+      via: "app",
+    });
+    await w.automations.idle();
+    const d = await detailOf(w.automations, w.space, run.id);
+    expect(d.run).toMatchObject({ status: "succeeded", automationVersion: 1 });
+    expect(w.fakes.sessions.messages.at(-1)!.msg.text).toBe("old text");
+  });
+});

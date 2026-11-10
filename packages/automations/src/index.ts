@@ -1,0 +1,146 @@
+// @polvo/automations: graph validation, templates, the DAG runner, the trigger manager and
+// scheduler, and the core node types (architecture section 9). See README.md.
+//
+// Imports `@polvo/kernel`, `@polvo/db`, `zod` and node builtins. Everything it needs from the
+// engine goes through kernel service keys.
+
+export {
+  createAutomations,
+  type AutomationInput,
+  type AutomationPatch,
+  type AutomationView,
+  type Automations,
+  type AutomationsDeps,
+  type BundleDepsRequest,
+  type BundledView,
+  type KernelLike,
+  type RunDetail,
+  type UpdatePreview,
+} from "./automations.js";
+export { AutomationError, type AutomationErrorCode } from "./errors.js";
+
+// Graph: validation and what a graph says about its automation.
+export {
+  graphFacts,
+  isRunnable,
+  issuesText,
+  nodeName,
+  readGraph,
+  validateGraph,
+  type GraphFacts,
+  type GraphIssue,
+  type GraphIssueCode,
+  type ValidationEnv,
+} from "./graph/validate.js";
+export { ancestorsOf, descendantsOf, findCycle, topoOrder, topology } from "./graph/topology.js";
+export {
+  TemplateError,
+  collectTemplates,
+  findTemplates,
+  isWholeTemplate,
+  parseRef,
+  resolveConfig,
+  resolveString,
+  stringifyValue,
+  type ConfigTemplate,
+  type TemplatePart,
+  type TemplateRef,
+  type TemplateScope,
+} from "./graph/templates.js";
+
+// Node types.
+export {
+  BRANCH_OPS,
+  CORE_NODE_TYPES,
+  budgetMessage,
+  createCoreNodes,
+  evaluateBranch,
+  extrasOf,
+  type BranchOp,
+  type FieldProblem,
+  type NodeExtras,
+  type NodeWithExtras,
+  type SpaceLookup,
+} from "./nodes/index.js";
+
+// The editor's catalog.
+export {
+  TEMPLATE_REFERENCES,
+  editorCatalog,
+  nodeTypeInfo,
+  outputFields,
+  toolInfo,
+  type EditorCatalog,
+  type JsonSchema,
+  type NodePreset,
+  type NodeTypeInfo,
+  type OutputField,
+  type ToolInfo,
+} from "./catalog.js";
+
+// Runner.
+export {
+  MAX_PARALLEL,
+  edgeState,
+  planStep,
+  type EdgeState,
+  type NodeSnapshot,
+  type NodeStatus,
+  type Plan,
+  type PlanOptions,
+  type RunCloseState,
+} from "./runner/plan.js";
+export {
+  OUTPUT_LIMIT_BYTES,
+  createRunner,
+  realTimers,
+  type NodeErrorReason,
+  type Runner,
+  type RunnerDeps,
+  type Timers,
+  type Transition,
+} from "./runner/runner.js";
+
+// Triggers and schedules.
+export {
+  createTriggerManager,
+  skipNote,
+  type FireInput,
+  type FireResult,
+  type SkipReason,
+  type TriggerManager,
+  type TriggerManagerDeps,
+} from "./triggers/manager.js";
+export {
+  DEFAULT_GRACE_MS,
+  DEFAULT_MAX_MISSED,
+  createScheduleHub,
+  type FireEvent,
+  type FireFn,
+  type ScheduleArm,
+  type ScheduleHub,
+  type ScheduleHubOptions,
+} from "./triggers/schedule-hub.js";
+export {
+  SCHEDULE_HELP,
+  dayStart,
+  describeSchedule,
+  isSchedule,
+  isTimeZone,
+  nextSlot,
+  parseAt,
+  slotsBetween,
+  type ParsedAt,
+} from "./schedule/slots.js";
+
+// Bundled automations.
+export {
+  automationHash,
+  bundledAutomations,
+  graphDiff,
+  hashProjection,
+  sourceStatus,
+  withAgentIds,
+  type BundledEntry,
+  type SourceStatus,
+} from "./bundles.js";
