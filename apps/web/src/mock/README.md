@@ -32,7 +32,8 @@ import. With the flag off, no mock code ships. This was checked by grepping `dis
 Views never import this folder. An ESLint `no-restricted-imports` rule enforces it for
 `src/routes`, `src/components` and `src/layout`. They go through `src/api`, which does not know
 which transport is live. The one mock-aware call is `canResetDemoData()` (= `isMockTransport()`),
-which shows the Reset button in Settings → General. That button hits `POST /__mock/reset`.
+which shows the Reset button in Settings → General. That button hits `POST /__mock/reset`, which
+puts the demo back to a fresh install (see "Sign-in and first run").
 
 `createMockServer` (and `configureMockServer`) take `resume: false` to leave a fixture run that is
 in flight exactly where the fixture left it. Tests use it to assert on a "working" agent; the
@@ -54,7 +55,7 @@ browser resumes such runs on load, as it does after any reload.
 | `domains/*.ts`    | Route handlers, one file per domain. `domains/index.ts` collects them                            |
 
 Persistence is localStorage key `polvo.mock.v1`, so edits survive a reload. "Reset demo data" in
-Settings → General reseeds everything. The default latency is 80 to 220 ms per request. Runs play
+Settings → General starts over as a fresh install; `?demo=1` reseeds the samples. The default latency is 80 to 220 ms per request. Runs play
 at realistic pace: text arrives in 30 to 60 ms chunks and a tool call takes 0.4 to 1.2 s.
 
 ## Scripted runs
@@ -108,11 +109,29 @@ Other spaces add an unread thread (CACI), a segment with uncommitted changes tha
 
 ## Sign-in and first run
 
-The demo starts set up and signed in. `GET /me` answers 401 otherwise, and the app's guard then
-asks `GET /setup`: a fresh install goes to `/welcome`, everyone else to `/sign-in`.
-`POST /__mock/fresh-install` empties the store and puts the install back to day one, so the setup
-flow can be walked through (`POST /setup` creates the first space). "Reset demo data" brings the
-sample data back.
+The demo starts set up and signed in as the fixture owner (any password works for them). `GET /me`
+answers 401 otherwise, and the app's guard then asks `GET /setup`: a fresh install goes to
+`/welcome`, everyone else to `/sign-in`. `POST /setup` creates the owner (name, email and a hashed
+password, kept in the `authOwner` table), the first space and, when picked, the first agent from the
+catalog; that owner then signs in with their own password only.
+
+To walk the first run by hand (mock builds only; a real API build ignores all of these):
+
+| Do this | And you get |
+| --- | --- |
+| Open `http://localhost:4410/?fresh=1` | A fresh install, Claude Code ready, Cursor not installed |
+| `?fresh=1&machine=login` | Claude Code installed but not signed in |
+| `?fresh=1&machine=none` | Nothing installed. _Check again_ plays the owner fixing it: none → needs sign-in → ready |
+| add `&code=1` | Setup asks for a setup code. The mock's code is `polvo-demo` |
+| Settings → General → **Reset demo data** | A fresh install (default machine) |
+| `?demo=1` | The sample spaces, agents and chats back, signed in |
+
+The switches are read once per page load, before the first `GET /me`, and then removed from the
+address bar (`applyReviewSwitches` in `src/api/auth.ts`). Under them sit `POST /__mock/fresh-install`
+(`{ machine?, code? }`) and `POST /__mock/sample-data`.
+
+`GET /setup?recheck=1` looks for the programs again; `GET /setup` also lists the ready-made agents
+offered as a first teammate (`starters`, from the bundled catalog's agents).
 
 ## Endpoints
 
@@ -169,8 +188,9 @@ PATCH  /credentials/:id              DELETE /credentials/:id
 GET    /budget                       PATCH /budget
 GET    /about
 
-POST   /__mock/reset                 (mock only)
-POST   /__mock/fresh-install         (mock only)
+POST   /__mock/reset                 (mock only: back to a fresh install)
+POST   /__mock/fresh-install         (mock only: { machine?, code? })
+POST   /__mock/sample-data           (mock only: the sample data, signed in)
 ```
 
 The test `test/mock-router.test.ts` checks the core of this list against `RouteTable.list()`.

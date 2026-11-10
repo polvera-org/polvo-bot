@@ -1,54 +1,107 @@
-import { Button, Card, CardBody, Input } from "@polvo/ui";
-import { useState, type FormEvent } from "react";
+import { SESSION_DAYS } from "@polvo/shared";
+import { Banner, Button, FormStack, Input } from "@polvo/ui";
+import { useRef, useState, type FormEvent } from "react";
 
-import { useSignIn } from "../../api";
+import { ApiError, useSignIn } from "../../api";
+import { Disclosure } from "../../components/Disclosure";
+import { AuthFrame, Guide } from "./AuthFrame";
+import { PasswordField } from "./PasswordField";
 
-/** Route `/sign-in`. Works, plainly; `ui-onboarding` designs it. */
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/**
+ * Route `/sign-in`: two fields and a button. There is one owner, so there is nothing to sign up
+ * for; a forgotten password is reset on the machine itself (AUTH, out of v1: email reset).
+ */
 export function SignIn() {
   const signIn = useSignIn();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [tried, setTried] = useState(false);
+  const formRef = useRef<HTMLFormElement>(null);
+
+  const emailError = !tried
+    ? undefined
+    : email.trim() === ""
+      ? "Type the email you set polvo up with."
+      : !EMAIL.test(email.trim())
+        ? "That doesn't look like an email. Try one like sam@example.com."
+        : undefined;
+  const passwordError = tried && password === "" ? "Type your password." : undefined;
 
   function submit(e: FormEvent) {
     e.preventDefault();
-    signIn.mutate({ email, password });
+    setTried(true);
+    if (email.trim() === "" || !EMAIL.test(email.trim()) || password === "") {
+      requestAnimationFrame(() =>
+        formRef.current?.querySelector<HTMLElement>("[aria-invalid=true]")?.focus(),
+      );
+      return;
+    }
+    signIn.mutate({ email: email.trim(), password });
   }
 
+  const wrong = signIn.error instanceof ApiError && signIn.error.status === 401;
+
   return (
-    <main className="auth">
-      <div className="auth__head">
-        <h1 className="auth__title">Welcome back</h1>
-        <p className="auth__subtitle">Sign in to see your agents.</p>
-      </div>
-      <Card className="auth-card">
-        <CardBody>
-          <form className="stack" onSubmit={submit} noValidate>
+    <AuthFrame tabTitle="Sign in">
+      <div className="auth-step">
+        <Guide seed="polvo-welcome" title="Welcome back" avatar={{ mood: "happy" }}>
+          <p>Sign in to see your agents.</p>
+        </Guide>
+        <FormStack ref={formRef} className="auth-form" onSubmit={submit} aria-label="Sign in">
+          <div className="auth-form__body">
+            {signIn.isError ? (
+              <Banner
+                tone="danger"
+                title={wrong ? "That email and password don't match." : "Couldn't reach polvo."}
+              >
+                {wrong
+                  ? "Check both and try again. Capital letters count."
+                  : "The server didn't answer. Check that it is running, then try again."}
+              </Banner>
+            ) : null}
             <Input
               label="Email"
               type="email"
+              inputMode="email"
               autoComplete="username"
+              autoFocus
               value={email}
               onChange={(e) => setEmail(e.target.value)}
+              maxLength={200}
+              error={emailError}
             />
-            <Input
+            <PasswordField
               label="Password"
-              type="password"
               autoComplete="current-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              error={signIn.isError ? "That didn't work. Check both and try again." : undefined}
+              maxLength={200}
+              error={passwordError}
             />
+          </div>
+          <div className="auth-actions auth-actions--single">
             <Button
               type="submit"
               variant="primary"
-              className="auth__submit"
+              className="auth-actions__wide"
               loading={signIn.isPending}
             >
               Sign in
             </Button>
-          </form>
-        </CardBody>
-      </Card>
-    </main>
+          </div>
+          <p className="auth-note">
+            You'll stay signed in on this device for {SESSION_DAYS} days, or until you sign out.
+          </p>
+        </FormStack>
+        <Disclosure summary="Forgot your password?" className="auth-forgot">
+          <p className="auth-note auth-note--start">
+            polvo has no email reset: your account lives on the computer polvo runs on. Open a
+            terminal there and run <code>polvo reset-password</code>, then sign in with the new one.
+          </p>
+        </Disclosure>
+      </div>
+    </AuthFrame>
   );
 }
