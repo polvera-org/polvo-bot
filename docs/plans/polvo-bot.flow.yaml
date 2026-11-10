@@ -31,7 +31,7 @@ steps:
     title: Requirements and acceptance criteria for the scope items including automations, plus the chat-only UX questions (opus)
     depends_on: [brief]
     artifacts: [docs/plans/polvo-bot.requirements.md]
-    status: todo
+    status: done
 
   - id: architecture
     phase: plan
@@ -39,7 +39,7 @@ steps:
     title: Plugin kernel and seams, harness contract v2, run-event model, automation DAG model (triggers, actions, runs), session and workspace model, schema, router, homelab topology (fable)
     depends_on: [requirements]
     artifacts: [docs/plans/polvo-bot.architecture.md]
-    status: todo
+    status: doing
     notes: May reshape the engine steps below. Lists every decision that needs Nicolas.
 
   # ── prototype track ─────────────────────────────────────────────────────
@@ -57,7 +57,7 @@ steps:
     title: polvera theme (paper and night, cobalt ink, brand type) and the landing page in apps/www (fable)
     depends_on: [bootstrap]
     artifacts: [packages/ui/src/theme, apps/www]
-    status: todo
+    status: doing
 
   - id: avatar
     phase: implement
@@ -65,7 +65,7 @@ steps:
     title: Seeded octopus AgentAvatar with variations and subtle animation, replacing the dex face renderer (opus)
     depends_on: [bootstrap]
     artifacts: [packages/ui/src/components/AgentAvatar]
-    status: todo
+    status: doing
 
   - id: landing-review
     phase: verify
@@ -80,7 +80,7 @@ steps:
     title: apps/web shell ported from dex (layout, router, spaces, theme, PWA) on a mock transport behind request() and SSE, with fixtures and route placeholders (opus)
     depends_on: [bootstrap]
     artifacts: [apps/web, packages/shared]
-    status: todo
+    status: doing
     notes: The mock sits below the API client, so screens are real components and porting is a transport switch.
 
   - id: proto-chat
