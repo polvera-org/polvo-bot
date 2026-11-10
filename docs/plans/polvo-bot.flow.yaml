@@ -65,7 +65,7 @@ steps:
     title: Seeded octopus AgentAvatar with variations and subtle animation, replacing the dex face renderer (opus)
     depends_on: [bootstrap]
     artifacts: [packages/ui/src/components/AgentAvatar]
-    status: doing
+    status: done
 
   - id: landing-review
     phase: verify
