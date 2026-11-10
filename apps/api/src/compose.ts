@@ -623,8 +623,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
         if (opened.has(space.id)) return;
         await ensureHarnessUser(config, space);
         await kernel.openSpace(space);
-        // Delegation's recovery must run before the engine closes interrupted logs.
-        await delegation.recoverSpace(space);
+        // `engine.openSpace` runs each extension's recovery (delegation) before its own.
         await engine.openSpace(space);
         await automations.openSpace(space);
         opened.add(space.id);
