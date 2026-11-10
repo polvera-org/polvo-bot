@@ -53,10 +53,19 @@ describe.skipIf(!reachable)("contract: first run and sign-in", () => {
     expect(browser.log).toContain("GET /api/setup");
   });
 
-  it("runSetup: creates the owner, the first space and the first agent with its thread, and signs in", async () => {
-    const status = await web.getSetupStatus();
-    const starter = status.starters[0]!;
-    const res = setupResult.parse(await web.runSetup({ ...OWNER, spaceName: "Ana's company", firstAgent: starter.id }));
+  it("runSetup: creates the owner, the first space, the main agent and its team with their threads, and signs in", async () => {
+    const status = setupStatusSchema.parse(await web.getSetupStatus());
+    const lead = status.lead!;
+    expect(lead.firstMessage).toMatch(/^Hi\b/);
+    const team = status.starters.slice(0, 2).map((s) => s.id);
+    const res = setupResult.parse(
+      await web.runSetup({
+        ...OWNER,
+        spaceName: "Ana's company",
+        lead: { name: "Mara", avatarSeed: "mara-1", traits: ["plain", "quick", "gets-on"] },
+        team,
+      }),
+    );
     expect(res.user.email).toBe(OWNER.email);
     // The browser's time zone went along and is the first space's.
     const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -65,11 +74,14 @@ describe.skipIf(!reachable)("contract: first run and sign-in", () => {
     expect(res.agentId).not.toBeNull();
     // Signed in by the same answer: the cookie works at once.
     expect(meResult.shape.user.parse(await web.getMe())).toMatchObject({ email: OWNER.email });
-    // What `useCompleteSetup` does next: pin the space, find the first agent's thread, say hi.
+    // What `useCompleteSetup` does next: pin the space, find the main agent's thread, say hi.
     state.setActiveSpaceId(res.spaceId);
-    const thread = (await web.listThreads()).find((t) => t.agentId === res.agentId);
+    const threads = await web.listThreads();
+    expect(threads).toHaveLength(3);
+    expect(threads[0]!.agentId).toBe(res.agentId);
+    const thread = threads.find((t) => t.agentId === res.agentId);
     expect(thread).toBeDefined();
-    const sent = await web.sendThreadMessage(thread!.id, starter.firstMessage);
+    const sent = await web.sendThreadMessage(thread!.id, lead.firstMessage.replace(/^Hi\b/, "Hi Mara"));
     expect(sent.run).not.toBeNull();
   });
 
