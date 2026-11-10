@@ -1,4 +1,4 @@
-import { forwardRef, useId, type CSSProperties, type HTMLAttributes, type ReactNode } from "react";
+import { forwardRef, useId, type CSSProperties, type HTMLAttributes } from "react";
 
 import { cx } from "../../internal/cx.js";
 import {
@@ -7,13 +7,18 @@ import {
   type AgentAvatarDetail,
   type ArmShape,
   type EyeShape,
-  type MouthShape,
+  type FacePart,
 } from "./geometry.js";
-import { agentAvatarTraits } from "./traits.js";
+import {
+  agentAvatarFace,
+  agentAvatarTraits,
+  type AgentAvatarMood,
+  type AgentAvatarState,
+} from "./traits.js";
+
+export type { AgentAvatarMood, AgentAvatarState } from "./traits.js";
 
 export type AgentAvatarSize = "xs" | "sm" | "md" | "lg" | "xl" | "2xl";
-/** `working` runs a small busy loop (faster sway, a bob) for an agent that is running. */
-export type AgentAvatarState = "idle" | "working";
 
 export interface AgentAvatarProps extends Omit<HTMLAttributes<HTMLSpanElement>, "children"> {
   /** Drives every trait. Pass `avatarSeed ?? name`; empty falls back to a fixed seed. */
@@ -24,9 +29,16 @@ export interface AgentAvatarProps extends Omit<HTMLAttributes<HTMLSpanElement>, 
   size?: AgentAvatarSize | number;
   /** Idle life: an occasional blink and a slow arm sway. Off by default (dense lists). */
   animated?: boolean;
-  /** `working` animates even when `animated` is off. Motion always stops under reduced motion. */
+  /**
+   * What the agent is doing; each state has its own face and pose. `working`: eyes narrowed on
+   * the task, busy arms. `waiting` (for your approval): looking up with a hand raised. `error`:
+   * crossed eyes, a frown and a lean. State motion runs even with `animated` off and always stops
+   * under reduced motion; the face and pose stay.
+   */
   state?: AgentAvatarState;
-  /** Level of detail. Default: picked from `size` (≤26px tiny, ≤52px small, else full). */
+  /** Resting-face override while `idle` (the other states take precedence). */
+  mood?: AgentAvatarMood;
+  /** Level of detail. Default: picked from `size` (≤28px tiny, ≤52px small, else full). */
   detail?: AgentAvatarDetail;
 }
 
@@ -53,6 +65,7 @@ function Arm({ arm, index, back }: { arm: ArmShape; index: number; back?: boolea
         "polvo-agent-avatar__arm",
         back ? "polvo-agent-avatar__back" : "polvo-agent-avatar__body",
         index % 2 === 1 && "polvo-agent-avatar__arm--alt",
+        arm.raised && "polvo-agent-avatar__arm--raised",
       )}
       style={style}
       d={arm.d}
@@ -60,68 +73,55 @@ function Arm({ arm, index, back }: { arm: ArmShape; index: number; back?: boolea
   );
 }
 
-function Eye({ eye }: { eye: EyeShape }) {
-  const origin = { transformOrigin: `${eye.cx}px ${eye.cy}px` };
-  switch (eye.kind) {
+function Part({ part, className }: { part: FacePart; className?: string }) {
+  switch (part.kind) {
     case "ellipse":
       return (
-        <g className="polvo-agent-avatar__eye" style={origin}>
-          <ellipse
-            className="polvo-agent-avatar__face"
-            cx={eye.cx}
-            cy={eye.cy}
-            rx={eye.rx}
-            ry={eye.ry}
-          />
-          {eye.glint && (
-            <circle
-              className="polvo-agent-avatar__glint"
-              cx={eye.glint.cx}
-              cy={eye.glint.cy}
-              r={eye.glint.r}
-            />
-          )}
-        </g>
+        <ellipse
+          className={cx("polvo-agent-avatar__face", className)}
+          cx={part.cx}
+          cy={part.cy}
+          rx={part.rx}
+          ry={part.ry}
+        />
       );
     case "fill":
-      return (
-        <g className="polvo-agent-avatar__eye" style={origin}>
-          <path className="polvo-agent-avatar__face" d={eye.d} />
-        </g>
-      );
+      return <path className={cx("polvo-agent-avatar__face", className)} d={part.d} />;
     case "stroke":
-      // closed (happy) eyes don't blink
       return (
-        <g className="polvo-agent-avatar__eye polvo-agent-avatar__eye--closed">
-          <path className="polvo-agent-avatar__line" d={eye.d} strokeWidth={eye.width} />
-        </g>
+        <path
+          className={cx("polvo-agent-avatar__line", className)}
+          d={part.d}
+          strokeWidth={part.width}
+        />
       );
   }
 }
 
-function Mouth({ mouth }: { mouth: MouthShape }): ReactNode {
-  switch (mouth.kind) {
-    case "stroke":
-      return (
-        <path
-          className="polvo-agent-avatar__line polvo-agent-avatar__mouth"
-          d={mouth.d}
-          strokeWidth={mouth.width}
+function Eye({ eye }: { eye: EyeShape }) {
+  return (
+    <g
+      className={cx(
+        "polvo-agent-avatar__eye",
+        // only open eyes blink
+        eye.open ? "polvo-agent-avatar__eye--open" : "polvo-agent-avatar__eye--closed",
+      )}
+      style={{ transformOrigin: `${eye.cx}px ${eye.cy}px` }}
+      data-eye={eye.shape}
+    >
+      {eye.parts.map((part, i) => (
+        <Part key={i} part={part} />
+      ))}
+      {eye.glint && (
+        <circle
+          className="polvo-agent-avatar__glint"
+          cx={eye.glint.cx}
+          cy={eye.glint.cy}
+          r={eye.glint.r}
         />
-      );
-    case "fill":
-      return <path className="polvo-agent-avatar__face polvo-agent-avatar__mouth" d={mouth.d} />;
-    case "ellipse":
-      return (
-        <ellipse
-          className="polvo-agent-avatar__face polvo-agent-avatar__mouth"
-          cx={mouth.cx}
-          cy={mouth.cy}
-          rx={mouth.rx}
-          ry={mouth.ry}
-        />
-      );
-  }
+      )}
+    </g>
+  );
 }
 
 /**
@@ -129,14 +129,26 @@ function Mouth({ mouth }: { mouth: MouthShape }): ReactNode {
  * glasses). Same seed → same octopus, on every render.
  */
 export const AgentAvatar = forwardRef<HTMLSpanElement, AgentAvatarProps>(function AgentAvatar(
-  { seed, name, size = "md", animated = false, state = "idle", detail, className, style, ...rest },
+  {
+    seed,
+    name,
+    size = "md",
+    animated = false,
+    state = "idle",
+    mood,
+    detail,
+    className,
+    style,
+    ...rest
+  },
   ref,
 ) {
   // useId output contains characters (":", "«") that are awkward inside url(#…)
   const clipId = `polvo-agent-avatar-${useId().replace(/[^\w-]/g, "")}`;
   const traits = agentAvatarTraits(seed);
   const px = typeof size === "number" ? size : SIZE_PX[size];
-  const geo = octopusGeometry(traits, detail ?? agentAvatarDetail(px));
+  const face = agentAvatarFace(traits, state, mood);
+  const geo = octopusGeometry(traits, detail ?? agentAvatarDetail(px), face);
   const { x, y, size: vb } = geo.viewBox;
   const p = traits.palette;
 
@@ -157,7 +169,7 @@ export const AgentAvatar = forwardRef<HTMLSpanElement, AgentAvatarProps>(functio
         "polvo-agent-avatar",
         typeof size === "string" && `polvo-agent-avatar--${size}`,
         animated && "polvo-agent-avatar--animated",
-        state === "working" && "polvo-agent-avatar--working",
+        state !== "idle" && `polvo-agent-avatar--${state}`,
         className,
       )}
       style={{ ...vars, ...style }}
@@ -167,6 +179,7 @@ export const AgentAvatar = forwardRef<HTMLSpanElement, AgentAvatarProps>(functio
       data-palette={p}
       data-detail={geo.detail}
       data-state={state}
+      data-mood={mood}
     >
       <svg viewBox={`${x} ${y} ${vb} ${vb}`} aria-hidden="true" focusable="false">
         {geo.marking && (
@@ -176,34 +189,39 @@ export const AgentAvatar = forwardRef<HTMLSpanElement, AgentAvatarProps>(functio
             </clipPath>
           </defs>
         )}
-        <g className="polvo-agent-avatar__figure">
-          {geo.backArms.map((arm, i) => (
-            <Arm key={`b${i}`} arm={arm} index={i} back />
-          ))}
-          <path className="polvo-agent-avatar__body polvo-agent-avatar__mantle" d={geo.mantle} />
-          {geo.marking && (
-            <g className="polvo-agent-avatar__marking" clipPath={`url(#${clipId})`}>
-              {geo.marking.kind === "circle" ? (
-                <circle
-                  className="polvo-agent-avatar__mark"
-                  cx={geo.marking.cx}
-                  cy={geo.marking.cy}
-                  r={geo.marking.r}
-                />
-              ) : (
-                <path className="polvo-agent-avatar__mark" d={geo.marking.d} />
-              )}
-            </g>
-          )}
-          {geo.frontArms.map((arm, i) => (
-            <Arm key={`f${i}`} arm={arm} index={i} />
-          ))}
-          <g className="polvo-agent-avatar__eyes">
-            {geo.eyes.map((eye, i) => (
-              <Eye key={i} eye={eye} />
+        <g
+          className="polvo-agent-avatar__pose"
+          transform={geo.tilt ? `rotate(${geo.tilt} ${geo.pivot[0]} ${geo.pivot[1]})` : undefined}
+        >
+          <g className="polvo-agent-avatar__figure">
+            {geo.backArms.map((arm, i) => (
+              <Arm key={`b${i}`} arm={arm} index={i} back />
             ))}
+            <path className="polvo-agent-avatar__body polvo-agent-avatar__mantle" d={geo.mantle} />
+            {geo.marking && (
+              <g className="polvo-agent-avatar__marking" clipPath={`url(#${clipId})`}>
+                {geo.marking.kind === "circle" ? (
+                  <circle
+                    className="polvo-agent-avatar__mark"
+                    cx={geo.marking.cx}
+                    cy={geo.marking.cy}
+                    r={geo.marking.r}
+                  />
+                ) : (
+                  <path className="polvo-agent-avatar__mark" d={geo.marking.d} />
+                )}
+              </g>
+            )}
+            {geo.frontArms.map((arm, i) => (
+              <Arm key={`f${i}`} arm={arm} index={i} />
+            ))}
+            <g className="polvo-agent-avatar__eyes">
+              {geo.eyes.map((eye, i) => (
+                <Eye key={i} eye={eye} />
+              ))}
+            </g>
+            <Part part={geo.mouth.part} className="polvo-agent-avatar__mouth" />
           </g>
-          {geo.mouth && <Mouth mouth={geo.mouth} />}
         </g>
       </svg>
     </span>

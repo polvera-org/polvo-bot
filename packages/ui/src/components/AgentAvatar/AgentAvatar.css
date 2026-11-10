@@ -65,17 +65,18 @@
     stroke-linejoin: round;
   }
 
-  /* ---- motion. CSS only, off unless --animated or --working; never under reduced motion ---- */
+  /* ---- motion. CSS only. Idle life needs --animated; a state's motion runs on its own. All of
+     it stops under reduced motion, leaving the state's face and pose, which carry the meaning. ---- */
   .polvo-agent-avatar__arm,
-  .polvo-agent-avatar__figure {
-    transform-box: view-box;
-  }
+  .polvo-agent-avatar__figure,
   .polvo-agent-avatar__eye {
     transform-box: view-box;
   }
 
-  .polvo-agent-avatar--animated .polvo-agent-avatar__eye:not(.polvo-agent-avatar__eye--closed),
-  .polvo-agent-avatar--working .polvo-agent-avatar__eye:not(.polvo-agent-avatar__eye--closed) {
+  /* blink: open eyes only (closed arcs, half-lids, dashes and crosses don't) */
+  .polvo-agent-avatar--animated .polvo-agent-avatar__eye--open,
+  .polvo-agent-avatar--working .polvo-agent-avatar__eye--open,
+  .polvo-agent-avatar--waiting .polvo-agent-avatar__eye--open {
     animation: polvo-agent-avatar-blink 6s ease-in-out infinite;
     animation-delay: var(--polvo-agent-avatar-delay, 0s);
   }
@@ -93,6 +94,7 @@
     animation-name: polvo-agent-avatar-sway-back;
   }
 
+  /* working: busy arms and a small bob */
   .polvo-agent-avatar--working .polvo-agent-avatar__arm {
     animation: polvo-agent-avatar-sway-busy 0.8s ease-in-out infinite alternate;
     animation-delay: var(--polvo-agent-avatar-arm-delay, 0s);
@@ -107,10 +109,23 @@
     animation: polvo-agent-avatar-bob 0.8s ease-in-out infinite alternate;
   }
 
+  /* waiting: the raised hand waves slowly; the other arms hold still */
+  .polvo-agent-avatar--waiting .polvo-agent-avatar__arm--raised {
+    animation: polvo-agent-avatar-wave 1.2s ease-in-out infinite alternate;
+    animation-delay: var(--polvo-agent-avatar-delay, 0s);
+  }
+
+  /* error: one short shudder when the state arrives, then still (the lean and face stay) */
+  .polvo-agent-avatar--error .polvo-agent-avatar__figure {
+    animation: polvo-agent-avatar-shudder 0.18s ease-in-out 4 alternate;
+  }
+
   @media (prefers-reduced-motion: reduce) {
     .polvo-agent-avatar *,
     .polvo-agent-avatar--animated *,
-    .polvo-agent-avatar--working * {
+    .polvo-agent-avatar--working *,
+    .polvo-agent-avatar--waiting *,
+    .polvo-agent-avatar--error * {
       animation: none !important;
     }
   }
@@ -155,6 +170,22 @@
     }
     to {
       transform: translateY(-2.5px);
+    }
+  }
+  @keyframes polvo-agent-avatar-wave {
+    from {
+      transform: rotate(-12deg);
+    }
+    to {
+      transform: rotate(10deg);
+    }
+  }
+  @keyframes polvo-agent-avatar-shudder {
+    from {
+      transform: translateX(-1.5px);
+    }
+    to {
+      transform: translateX(1.5px);
     }
   }
 }
