@@ -14,12 +14,12 @@ Styles come from `import "@polvo/ui/styles.css"` once per app. Colors come from 
 
 ## Props
 
-| Prop        | Type      | Default  | Notes                                        |
-| ----------- | --------- | -------- | -------------------------------------------- |
-| `children`  | `string`  | required | markdown source                              |
-| `className` | `string`  | -        | merged onto the root `.polvo-md`               |
-| `compact`   | `boolean` | `false`  | tighter vertical rhythm (chat, small panels) |
-| `topHeading` | `1 \| 2 \| 3` | `1` | the level a `#` renders at. A screen has one `h1` (its title): pass `2` for a document shown as the body of a screen, `3` inside a titled section, card or sheet. Sizes stay those of the written level |
+| Prop         | Type          | Default  | Notes                                                                                                                                                                                                   |
+| ------------ | ------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `children`   | `string`      | required | markdown source                                                                                                                                                                                         |
+| `className`  | `string`      | -        | merged onto the root `.polvo-md`                                                                                                                                                                        |
+| `compact`    | `boolean`     | `false`  | tighter vertical rhythm (chat, small panels)                                                                                                                                                            |
+| `topHeading` | `1 \| 2 \| 3` | `1`      | the level a `#` renders at. A screen has one `h1` (its title): pass `2` for a document shown as the body of a screen, `3` inside a titled section, card or sheet. Sizes stay those of the written level |
 
 ## Safety
 
@@ -30,18 +30,18 @@ Styles come from `import "@polvo/ui/styles.css"` once per app. Colors come from 
 
 ## What the model can use
 
-| Feature       | Syntax                                                | Notes                                                                                                                                     |
-| ------------- | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| Tables        | `\| a \| b \|` + `\|---\|---\|`                       | scrollable; header sentence-case muted; numeric cells right-aligned (`R$ 1.250,50`, `-12%`); a header row with only empty cells is hidden |
-| Task lists    | `- [x] done` / `- [ ] todo`                           | read-only checkboxes                                                                                                                      |
-| Strikethrough | `~~text~~`                                            |                                                                                                                                           |
-| Footnotes     | `text[^1]` + `[^1]: source`                           | rendered as a small list under a rule, with back-links                                                                                    |
-| Code          | fenced, with a language: ` ```ts `                    | highlighted (highlight.js "common" languages), language label, Copy button. Unlabeled fences are not highlighted                          |
-| Alerts        | `> [!NOTE]`, `TIP`, `IMPORTANT`, `WARNING`, `CAUTION` | tinted callout with icon; body is the rest of the quote                                                                                   |
-| Math          | `$$ ... $$` (inline or block)                         | KaTeX, lazy-loaded. Single `$` is deliberately NOT math: `$5` and `R$ 10` are money                                                       |
-| Diagrams      | ` ```mermaid ` fence                                  | lazy-loaded; drawn once the closing fence arrives; themed from tokens, follows light/dark; parse errors keep the code visible             |
-| Emoji         | `:rocket:`                                            | shortcodes only                                                                                                                           |
-| Headings      | `#` ... `######`                                      | scaled down for chat; no ids                                                                                                              |
+| Feature       | Syntax                                                | Notes                                                                                                                                                          |
+| ------------- | ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Tables        | `\| a \| b \|` + `\|---\|---\|`                       | scrollable; header sentence-case muted; numeric cells right-aligned (`R$ 1.250,50`, `-12%`); a header row with only empty cells is hidden                      |
+| Task lists    | `- [x] done` / `- [ ] todo`                           | read-only checkboxes                                                                                                                                           |
+| Strikethrough | `~~text~~`                                            |                                                                                                                                                                |
+| Footnotes     | `text[^1]` + `[^1]: source`                           | rendered as a small list under a rule, with back-links                                                                                                         |
+| Code          | fenced, with a language: ` ```ts `                    | highlighted (highlight.js "common" languages), language label, Copy button. Unlabeled fences are not highlighted                                               |
+| Alerts        | `> [!NOTE]`, `TIP`, `IMPORTANT`, `WARNING`, `CAUTION` | tinted callout with icon; body is the rest of the quote                                                                                                        |
+| Math          | `$$ ... $$` (inline or block), `$x^2$` inline         | KaTeX, lazy-loaded. A single-`$` pair is math only the pandoc way (no space inside the `$`s, no digit right after either): `$5 and $10` and `R$ 10` stay money |
+| Diagrams      | ` ```mermaid ` fence                                  | lazy-loaded; drawn once the closing fence arrives; themed from tokens, follows light/dark; parse errors keep the code visible                                  |
+| Emoji         | `:rocket:`                                            | shortcodes only                                                                                                                                                |
+| Headings      | `#` ... `######`                                      | scaled down for chat; no ids                                                                                                                                   |
 
 ## Bundle
 
