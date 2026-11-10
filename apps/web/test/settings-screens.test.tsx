@@ -92,7 +92,10 @@ describe("settings: the mock speaks the settings contract", () => {
     expect(Math.abs(sum - b.spentThisMonthUsd)).toBeLessThan(0.02);
     expect(b.byAgent[0].spentUsd).toBeGreaterThanOrEqual(b.byAgent[1].spentUsd);
     const patched = await (
-      await api(server, "/budget", { method: "PATCH", body: JSON.stringify({ monthlyLimitUsd: null }) })
+      await api(server, "/budget", {
+        method: "PATCH",
+        body: JSON.stringify({ monthlyLimitUsd: null }),
+      })
     ).json();
     expect(patched.monthlyLimitUsd).toBeNull();
   });
@@ -116,17 +119,30 @@ describe("settings: the mock speaks the settings contract", () => {
 
   it("checks a workspace, and archives a space but never the last", async () => {
     const { server } = renderApp("/", polvera);
-    const list = (await (await api(server, "/workspaces")).json()).items as { id: string; name: string }[];
+    const list = (await (await api(server, "/workspaces")).json()).items as {
+      id: string;
+      name: string;
+    }[];
     const missing = list.find((w) => w.name === "zine-notes")!;
     const good = list.find((w) => w.name === "book")!;
-    expect((await (await api(server, `/workspaces/${good.id}/check`, { method: "POST" })).json()).ok).toBe(true);
-    const bad = await (await api(server, `/workspaces/${missing.id}/check`, { method: "POST" })).json();
+    expect(
+      (await (await api(server, `/workspaces/${good.id}/check`, { method: "POST" })).json()).ok,
+    ).toBe(true);
+    const bad = await (
+      await api(server, `/workspaces/${missing.id}/check`, { method: "POST" })
+    ).json();
     expect(bad.ok).toBe(false);
     expect(bad.message).toMatch(/no folder/i);
 
-    expect((await api(server, `/spaces/${SPACE.caci}/archive`, { method: "POST" })).status).toBe(204);
-    expect((await api(server, `/spaces/${SPACE.muse}/archive`, { method: "POST" })).status).toBe(204);
-    expect((await api(server, `/spaces/${SPACE.polvera}/archive`, { method: "POST" })).status).toBe(409);
+    expect((await api(server, `/spaces/${SPACE.caci}/archive`, { method: "POST" })).status).toBe(
+      204,
+    );
+    expect((await api(server, `/spaces/${SPACE.muse}/archive`, { method: "POST" })).status).toBe(
+      204,
+    );
+    expect((await api(server, `/spaces/${SPACE.polvera}/archive`, { method: "POST" })).status).toBe(
+      409,
+    );
   });
 
   it("never sends a secret back", async () => {
@@ -153,10 +169,12 @@ describe("settings home", () => {
     expect(await title("Settings")).toBeInTheDocument();
     const space = await screen.findByRole("link", { name: /polvera/i });
     expect(space).toHaveAttribute("href", "/settings/spaces");
-    for (const label of ["Workspaces", "Keys & logins", "Budget", "General", "About"])
+    for (const label of ["Folders", "Keys & logins", "Budget", "General", "About"])
       expect(screen.getByRole("link", { name: new RegExp(label) })).toBeInTheDocument();
     // the budget row shows this month's spend
-    await waitFor(() => expect(screen.getByRole("link", { name: /Budget/ })).toHaveTextContent("$"));
+    await waitFor(() =>
+      expect(screen.getByRole("link", { name: /Budget/ })).toHaveTextContent("$"),
+    );
   });
 });
 
@@ -219,11 +237,12 @@ describe("spaces", () => {
   });
 });
 
-describe("workspaces", () => {
-  it("says what a workspace is, lists where each comes from and who uses it", async () => {
+describe("folders (the engineers' workspaces)", () => {
+  it("calls them folders, says what one is, lists where each comes from and who uses it", async () => {
     renderApp("/settings/workspaces", polvera);
-    expect(await title("Workspaces")).toBeInTheDocument();
-    expect(screen.getByText(/A folder of work an agent can open/)).toBeInTheDocument();
+    expect(await title("Folders")).toBeInTheDocument();
+    expect(screen.getByText(/A folder or code project an agent may work in/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /workspace/i })).toBeNull();
     const book = (await screen.findByText("book")).closest(".set-row") as HTMLElement;
     expect(book).toHaveTextContent("A folder on this computer: ~/work/polvera-book");
     expect(book).toHaveTextContent("Used by Lesson Writer and Zine Editor");
@@ -242,12 +261,12 @@ describe("workspaces", () => {
   it("adds an empty folder from a name alone", async () => {
     const user = userEvent.setup();
     renderApp("/settings/workspaces", polvera);
-    await user.click(await screen.findByRole("button", { name: "Add a workspace" }));
+    await user.click(await screen.findByRole("button", { name: "Add a folder" }));
     const dialog = await screen.findByRole("dialog");
     // git words stay behind the disclosure
     expect(within(dialog).queryByText(/git address/i)).toBeNull();
     await user.type(within(dialog).getByLabelText("Name"), "Notes");
-    await user.click(within(dialog).getByRole("button", { name: "Add workspace" }));
+    await user.click(within(dialog).getByRole("button", { name: "Add folder" }));
     expect(await screen.findByText("Notes")).toBeInTheDocument();
   });
 
@@ -258,9 +277,13 @@ describe("workspaces", () => {
     await user.click(await screen.findByRole("menuitem", { name: /Remove/ }));
     const dialog = await screen.findByRole("alertdialog").catch(() => screen.findByRole("dialog"));
     expect(dialog).toHaveTextContent("Remove book?");
-    expect(dialog).toHaveTextContent(/Lesson Writer, Zine Editor will start in a blank scratch folder/);
+    expect(dialog).toHaveTextContent(
+      /Lesson Writer, Zine Editor will start in an empty folder of their own/,
+    );
     await user.click(within(dialog).getByRole("button", { name: "Remove" }));
-    await waitFor(() => expect(screen.queryByText("A folder on this computer: ~/work/polvera-book")).toBeNull());
+    await waitFor(() =>
+      expect(screen.queryByText("A folder on this computer: ~/work/polvera-book")).toBeNull(),
+    );
   });
 });
 
@@ -307,7 +330,9 @@ describe("keys & logins", () => {
   it("replaces a secret and removes a key after saying what stops", async () => {
     const user = userEvent.setup();
     renderApp("/settings/credentials", polvera);
-    await user.click(await screen.findByRole("button", { name: /Replace the secret of News search API/ }));
+    await user.click(
+      await screen.findByRole("button", { name: /Replace the secret of News search API/ }),
+    );
     const sheet = await screen.findByRole("dialog");
     await user.type(within(sheet).getByLabelText("The new secret"), "new-secret");
     await user.click(within(sheet).getByRole("button", { name: "Replace" }));
@@ -358,7 +383,9 @@ describe("budget", () => {
     await user.click(within(sheet).getByRole("button", { name: "Save limit" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: /Whole space, per month/ })).toHaveTextContent("No limit"),
+      expect(screen.getByRole("button", { name: /Whole space, per month/ })).toHaveTextContent(
+        "No limit",
+      ),
     );
     expect(screen.queryByRole("progressbar")).toBeNull();
   });
@@ -398,7 +425,9 @@ describe("about", () => {
     expect(await screen.findByText(/demo data in your browser/i)).toBeInTheDocument();
     expect(await screen.findByText("Claude Code")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Check again" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Start over as a fresh install/ })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /Start over as a fresh install/ }),
+    ).toBeInTheDocument();
   });
 
   it("signs out", async () => {

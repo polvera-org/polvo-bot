@@ -19,7 +19,7 @@ const FIELD_WORDS: Record<string, Record<string, { label: string; hint?: string 
     agentId: { label: "Who to ask" },
     prompt: { label: "What to ask", hint: "Insert results of earlier steps where they belong." },
     workspaceId: {
-      label: "Workspace",
+      label: "Folder",
       hint: "A folder or code project the agent may work in.",
     },
     thread: { label: "Where the conversation goes" },

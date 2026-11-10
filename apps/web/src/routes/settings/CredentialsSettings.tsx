@@ -4,6 +4,7 @@ import {
   Checkbox,
   ConfirmDialog,
   FormField,
+  FormStack,
   IconButton,
   Input,
   Menu,
@@ -54,7 +55,12 @@ const PLUGIN_LABEL: Record<string, string> = {
 
 type Kind = "router" | "slack" | "other";
 const KINDS: Record<Kind, { label: string; name: string; host: string; type: CredentialType }> = {
-  router: { label: "Model routing (OpenRouter)", name: "OpenRouter", host: ROUTER_HOST, type: "api_key" },
+  router: {
+    label: "Model routing (OpenRouter)",
+    name: "OpenRouter",
+    host: ROUTER_HOST,
+    type: "api_key",
+  },
   slack: { label: "Slack", name: "Slack", host: "slack.com", type: "bearer" },
   other: { label: "Another website or service", name: "", host: "", type: "api_key" },
 };
@@ -75,10 +81,13 @@ export function purposeOf(c: Credential): string {
 export function lastUsed(iso: string | null, now: number = Date.now()): string {
   if (!iso) return "Never used";
   const mins = Math.max(0, Math.round((now - new Date(iso).getTime()) / 60_000));
-  const rtf = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
-  if (mins < 60) return `Last used ${mins < 2 ? "just now" : rtf.format(-mins, "minute")}`;
-  if (mins < 60 * 24) return `Last used ${rtf.format(-Math.round(mins / 60), "hour")}`;
-  return `Last used ${rtf.format(-Math.round(mins / 60 / 24), "day")}`;
+  // The sentence around it is English, so the count is too: "3 hours ago", never "hace 3 horas".
+  const ago = (n: number, unit: string) => `${n} ${unit}${n === 1 ? "" : "s"} ago`;
+  if (mins < 2) return "Last used just now";
+  if (mins < 60) return `Last used ${ago(mins, "minute")}`;
+  if (mins < 60 * 24) return `Last used ${ago(Math.round(mins / 60), "hour")}`;
+  const days = Math.round(mins / 60 / 24);
+  return days === 1 ? "Last used yesterday" : `Last used ${ago(days, "day")}`;
 }
 
 /** Who may use it: the agents that hold it, or the plugin that owns it. */
@@ -119,12 +128,7 @@ export function CredentialsSettings() {
         Kept encrypted on this machine and never shown again once you save them. Agents only use the
         ones you allow.
       </p>
-      <QueryView
-        query={credentials}
-        label="keys"
-        isEmpty={() => false}
-        empty={{ title: "" }}
-      >
+      <QueryView query={credentials} label="keys" isEmpty={() => false} empty={{ title: "" }}>
         {(list) => {
           const router = list.filter(isRouterKey);
           const plugins = list.filter((c) => !isRouterKey(c) && c.pluginId);
@@ -132,7 +136,9 @@ export function CredentialsSettings() {
           const row = (c: Credential) => (
             <div className="set-row" key={c.id}>
               <span className="set-row__lead">
-                <span className="set-tile">{isRouterKey(c) ? <Route aria-hidden /> : <KeyRound aria-hidden />}</span>
+                <span className="set-tile">
+                  {isRouterKey(c) ? <Route aria-hidden /> : <KeyRound aria-hidden />}
+                </span>
               </span>
               <div className="set-row__text">
                 <span className="set-row__label">{c.name}</span>
@@ -141,13 +147,23 @@ export function CredentialsSettings() {
                 <span className="set-row__line">{lastUsed(c.lastUsedAt)}</span>
               </div>
               <div className="set-row__end">
-                <Button size="sm" variant="secondary" onClick={() => setReplacing(c)} aria-label={`Replace the secret of ${c.name}`}>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => setReplacing(c)}
+                  aria-label={`Replace the secret of ${c.name}`}
+                >
                   Replace
                 </Button>
                 <Menu
                   aria-label={`Actions for ${c.name}`}
                   trigger={(p) => (
-                    <IconButton {...p} variant="ghost" icon={<MoreHorizontal />} aria-label={`More for ${c.name}`} />
+                    <IconButton
+                      {...p}
+                      variant="ghost"
+                      icon={<MoreHorizontal />}
+                      aria-label={`More for ${c.name}`}
+                    />
                   )}
                 >
                   <MenuItem icon={<Users />} onSelect={() => setSharing(c)}>
@@ -185,7 +201,9 @@ export function CredentialsSettings() {
                   </div>
                 )}
               </RowGroup>
-              {plugins.length > 0 ? <RowGroup title="For plugins">{plugins.map(row)}</RowGroup> : null}
+              {plugins.length > 0 ? (
+                <RowGroup title="For plugins">{plugins.map(row)}</RowGroup>
+              ) : null}
               <RowGroup title="For agents' tools">
                 {tools.length > 0 ? (
                   tools.map(row)
@@ -227,7 +245,9 @@ export function CredentialsSettings() {
                       ? `${allAgents
                           .filter((a) => credsOf(a).includes(removing.id))
                           .map((a) => a.name)
-                          .join(", ")} can no longer sign in to ${removing.allowedHosts.join(", ")}. `
+                          .join(
+                            ", ",
+                          )} can no longer sign in to ${removing.allowedHosts.join(", ")}. `
                       : "No agent uses it right now. "
               }The secret is deleted and can't be shown again.`
             : undefined
@@ -262,7 +282,8 @@ function AgentChecks({
   chosen: Set<string>;
   onChange: (next: Set<string>) => void;
 }) {
-  if (agents.length === 0) return <p className="set-lede">No agents yet. You can allow some later.</p>;
+  if (agents.length === 0)
+    return <p className="set-lede">No agents yet. You can allow some later.</p>;
   return (
     <div className="set-checks">
       {agents.map((a) => (
@@ -355,7 +376,10 @@ function AddKeySheet({
       close();
     } catch (err) {
       toast({
-        title: err instanceof ApiError ? err.message : "Couldn't save the key. Nothing was lost; try again.",
+        title:
+          err instanceof ApiError
+            ? err.message
+            : "Couldn't save the key. Nothing was lost; try again.",
         variant: "danger",
       });
     } finally {
@@ -380,7 +404,7 @@ function AddKeySheet({
         </>
       }
     >
-      <form className="stack" onSubmit={(e) => void submit(e)}>
+      <FormStack onSubmit={(e) => void submit(e)}>
         <Select
           label="What is it for?"
           options={(Object.keys(KINDS) as Kind[]).map((v) => ({ value: v, label: KINDS[v].label }))}
@@ -419,7 +443,11 @@ function AddKeySheet({
           error={tried && problems.secret ? "Paste the key or token." : undefined}
           onChange={(e) => setSecret(e.target.value)}
         />
-        <FormField label="Who may use it?" optional description="Agents you tick can sign in with it.">
+        <FormField
+          label="Who may use it?"
+          optional
+          description="Agents you tick can sign in with it."
+        >
           <AgentChecks agents={agents} chosen={who} onChange={setWho} />
         </FormField>
         <Disclosure summary="Advanced">
@@ -428,7 +456,9 @@ function AddKeySheet({
               <Input
                 label="Only on this website or service"
                 value={hostV}
-                error={tried && problems.host ? "Write an address like api.example.com." : undefined}
+                error={
+                  tried && problems.host ? "Write an address like api.example.com." : undefined
+                }
                 onChange={(e) => setHost(e.target.value)}
               />
             )}
@@ -440,7 +470,7 @@ function AddKeySheet({
             />
           </div>
         </Disclosure>
-      </form>
+      </FormStack>
     </Sheet>
   );
 }
@@ -469,7 +499,11 @@ function ReplaceSheet({
       { id: credential.id, patch: { secret } },
       {
         onSuccess: () => {
-          toast({ title: `${credential.name} replaced`, description: "The old secret is gone.", variant: "success" });
+          toast({
+            title: `${credential.name} replaced`,
+            description: "The old secret is gone.",
+            variant: "success",
+          });
           close();
         },
         onError: (err) =>
@@ -498,7 +532,7 @@ function ReplaceSheet({
         </>
       }
     >
-      <form onSubmit={submit}>
+      <FormStack onSubmit={submit}>
         <Input
           label="The new secret"
           type="password"
@@ -507,7 +541,7 @@ function ReplaceSheet({
           error={tried && secret === "" ? "Paste the new key or token." : undefined}
           onChange={(e) => setSecret(e.target.value)}
         />
-      </form>
+      </FormStack>
     </Sheet>
   );
 }
@@ -563,7 +597,11 @@ function ShareSheet({
       open={credential !== null}
       onClose={close}
       title="Who may use it"
-      description={credential ? `Agents you tick can sign in to ${credential.allowedHosts.join(", ")} with ${credential.name}.` : undefined}
+      description={
+        credential
+          ? `Agents you tick can sign in to ${credential.allowedHosts.join(", ")} with ${credential.name}.`
+          : undefined
+      }
       size="sm"
       footer={
         <>

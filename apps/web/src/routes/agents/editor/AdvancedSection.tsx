@@ -57,7 +57,7 @@ export function AdvancedSection({
           <FormField
             layout="stack"
             label="Folder"
-            description="A folder or code project the agent may work in. Without one it uses a scratch space."
+            description="A folder or code project the agent may work in. Without one it starts each chat in an empty folder of its own."
           >
             {(ids) => (
               <Select
@@ -66,7 +66,7 @@ export function AdvancedSection({
                 value={form.workspaceId}
                 onChange={(v) => onChange({ workspaceId: v })}
                 options={[
-                  { value: "", label: "No folder (scratch space)" },
+                  { value: "", label: "No folder" },
                   ...workspaces.map((w) => ({ value: w.id, label: w.name })),
                 ]}
               />

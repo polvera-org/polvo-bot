@@ -400,7 +400,7 @@ export function WorkspaceSheet({
       <p className="sheet-note">
         {started
           ? "Changing the folder starts a new conversation. Earlier messages stay above a line."
-          : "Add folders under Settings › Workspaces."}
+          : "Add folders under Settings › Folders."}
       </p>
       {question}
     </Sheet>

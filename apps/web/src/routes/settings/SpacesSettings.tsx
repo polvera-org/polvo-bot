@@ -3,6 +3,7 @@ import {
   Badge,
   Button,
   ConfirmDialog,
+  FormStack,
   IconButton,
   Input,
   Menu,
@@ -83,7 +84,9 @@ export function SpacesSettings() {
                       {isCurrent ? <Badge variant="accent">You are here</Badge> : null}
                     </span>
                     <span className="set-row__line">
-                      {isCurrent ? "The one you are working in now" : "Its own agents, chats and keys"}
+                      {isCurrent
+                        ? "The one you are working in now"
+                        : "Its own agents, chats and keys"}
                     </span>
                   </div>
                   <div className="set-row__end">
@@ -236,7 +239,7 @@ function NameSheet({
         </>
       }
     >
-      <form onSubmit={submit}>
+      <FormStack onSubmit={submit}>
         <Input
           label="Name"
           value={value}
@@ -245,7 +248,7 @@ function NameSheet({
           error={tried && empty ? "Give the space a name." : undefined}
           onChange={(e) => setTyped(e.target.value)}
         />
-      </form>
+      </FormStack>
     </Sheet>
   );
 }
