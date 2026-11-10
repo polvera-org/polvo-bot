@@ -1,0 +1,25 @@
+# polvo: load the egress filter for the harness user pool (/etc/polvo/polvo.nft, from polvo.nft).
+# Installed by `deploy.sh install` to /etc/systemd/system/. polvo-api.service Requires= this unit,
+# so stopping it also stops the app: no harness ever runs without the filter.
+[Unit]
+Description=polvo: nftables egress filter for harness users
+Documentation=file:/opt/polvo/current/deploy/homelab/README.md
+# Before any network is up, and before the app.
+DefaultDependencies=no
+Wants=network-pre.target
+Before=network-pre.target polvo-api.service shutdown.target
+After=nftables.service
+# Restarting nftables.service flushes the whole ruleset; reload this table right after.
+PartOf=nftables.service
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/polvo/polvo.nft
+ExecReload=/usr/sbin/nft -f /etc/polvo/polvo.nft
+ExecStop=/usr/sbin/nft delete table inet polvo
+
+[Install]
+WantedBy=multi-user.target
+WantedBy=nftables.service

@@ -1,0 +1,23 @@
+# polvo: Postgres 17 + pgvector in Docker (/opt/polvo/stack/compose.yaml, from compose.yaml).
+# Installed by `deploy.sh install`. A oneshot that is "active" once the container is healthy, so
+# polvo-api.service can order itself after a database that answers.
+# Stopping this unit stops the container (`compose stop`): the container and the volume stay.
+# Nothing here ever runs `down` or touches the volume.
+[Unit]
+Description=polvo: Postgres (docker compose)
+Documentation=file:/opt/polvo/current/deploy/homelab/README.md
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/docker compose -f /opt/polvo/stack/compose.yaml up -d --wait db
+ExecStop=/usr/bin/docker compose -f /opt/polvo/stack/compose.yaml stop db
+# First start pulls the image.
+TimeoutStartSec=600
+TimeoutStopSec=90
+
+[Install]
+WantedBy=multi-user.target

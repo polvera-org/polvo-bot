@@ -1,0 +1,26 @@
+# polvo: nightly database dump and data archive into /var/backups/polvo (backup.sh).
+# Started by polvo-backup.timer; run by hand with `sudo systemctl start polvo-backup`.
+#
+# Runs as root, not as `polvo` (architecture 14.1 said polvo): the data directory holds each
+# space's harness HOME, owned by that space's pool user with mode 0700, which polvo cannot read;
+# and the dump goes through `docker compose exec`, which needs the Docker socket (root).
+# Backups land outside the data directory, where polvo-api cannot write or delete them.
+[Unit]
+Description=polvo: nightly backup (database dump + data archive)
+Documentation=file:/opt/polvo/current/deploy/homelab/README.md
+Requires=polvo-db.service
+After=polvo-db.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/polvo-backup
+# How many of each to keep in /var/backups/polvo.
+Environment=POLVO_BACKUP_KEEP_DB=7
+Environment=POLVO_BACKUP_KEEP_DATA=3
+Nice=10
+IOSchedulingClass=idle
+# Light hardening that leaves the Docker CLI working.
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+ReadWritePaths=/var/backups/polvo
