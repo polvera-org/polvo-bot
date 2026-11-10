@@ -19,7 +19,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json && node scripts/copy-css.mjs",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "preview:avatars": "vite --config preview/vite.config.ts"
   },
   "peerDependencies": {
     "react": "^19.0.0",
@@ -38,6 +39,7 @@
     "jsdom": "26.1.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
+    "vite": "7.3.8",
     "vitest": "^3.2.0"
   },
   "dependencies": {

@@ -1,0 +1,80 @@
+/* Preview layout only. Colours come from the theme tokens (scoped per pane in main.tsx). */
+body {
+  margin: 0;
+}
+main {
+  padding: 16px;
+}
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px 24px;
+  margin-bottom: 16px;
+}
+.bar h1 {
+  margin: 0;
+  font-size: 20px;
+}
+.note {
+  margin: 0;
+  color: var(--polvo-text-muted);
+  font-size: 13px;
+}
+.panes {
+  display: grid;
+  gap: 16px;
+}
+.panes--both {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 560px), 1fr));
+}
+.pane {
+  background: var(--polvo-bg);
+  color: var(--polvo-text);
+  padding: 16px;
+  border-radius: var(--polvo-radius-lg, 12px);
+  min-width: 0;
+}
+.pane h2 {
+  margin: 0 0 8px;
+  font-size: 16px;
+  text-transform: capitalize;
+}
+.wall-block h3 {
+  margin: 16px 0 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--polvo-text-muted);
+}
+.wall {
+  display: flex;
+  flex-wrap: wrap;
+}
+.wall--baseline {
+  align-items: flex-end;
+  gap: 12px;
+}
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+.list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.list-name {
+  font-size: 14px;
+  min-width: 110px;
+}
+.list-traits {
+  font-size: 12px;
+  color: var(--polvo-text-subtle);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
