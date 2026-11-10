@@ -37,6 +37,7 @@
     "@polvo/router": "workspace:*",
     "@polvo/shared": "workspace:*",
     "@polvo/site-kit": "workspace:*",
+    "@polvo/web-tools": "workspace:*",
     "@polvo/workspaces": "workspace:*",
     "better-auth": "1.6.23",
     "drizzle-orm": "0.38.4",

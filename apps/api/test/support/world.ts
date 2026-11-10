@@ -28,6 +28,7 @@ import { pagesHost } from "@polvo/pages";
 import { createTestPages } from "@polvo/pages/testing";
 import type { TestPages } from "@polvo/pages/testing";
 import { createAssist } from "@polvo/router";
+import { webToolsHost, type FetchLike } from "@polvo/web-tools";
 import { createWorkspaces } from "@polvo/workspaces";
 import type { LightMyRequestResponse } from "fastify";
 import pg from "pg";
@@ -39,6 +40,22 @@ import { loadConfig } from "../../src/config.js";
 import type { ApiDeps } from "../../src/deps.js";
 import { createApiLogger } from "../../src/logger.js";
 import { createMarket } from "../../src/market/service.js";
+import { webKeys } from "../../src/web-keys.js";
+
+/** What `search_web` and `ask_web` sent out (a fake fetch: never the real APIs). */
+export const webCalls: { url: string; authorization: string | null; body: unknown }[] = [];
+
+const webFetch: FetchLike = (url, init) => {
+  webCalls.push({
+    url: String(url),
+    authorization: new Headers(init?.headers).get("authorization"),
+    body: JSON.parse(typeof init?.body === "string" ? init.body : "null") as unknown,
+  });
+  const reply = String(url).includes("tavily")
+    ? { results: [{ title: "A result", url: "https://example.com/a", content: "Snippet.", published_date: "2026-11-01" }], usage: { credits: 1 } }
+    : { choices: [{ message: { content: "An answer." } }], citations: ["https://example.com/a"], usage: { cost: 0.01 } };
+  return Promise.resolve(new Response(JSON.stringify(reply), { status: 200 }));
+};
 
 export const TEST_URL = process.env.TEST_DATABASE_URL;
 export const SKIP_MESSAGE =
@@ -212,7 +229,7 @@ export async function startWorld(o: WorldOptions = {}): Promise<World> {
     store: dbPluginStore,
     log: klog,
     secrets: (s, pluginId) => credentials.pluginSecrets(s, pluginId),
-    host: [automations.host, pagesHost(pages.service)],
+    host: [automations.host, pagesHost(pages.service), webToolsHost({ keys: webKeys(config, credentials), fetch: webFetch })],
   });
   await kernel.load([
     definePlugin({

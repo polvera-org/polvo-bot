@@ -27,6 +27,11 @@ export interface ApiConfig {
   setupToken: string | null;
   /** `POLVO_OPENROUTER_API_KEY`. Null: the router and the drafting helpers are off. */
   openrouterApiKey: string | null;
+  /**
+   * `POLVO_TAVILY_API_KEY`: the `search_web` tool. Null: search works only in a space with a
+   * Tavily key saved under Keys & logins. (`ask_web` uses the OpenRouter key the same way.)
+   */
+  tavilyApiKey: string | null;
   /** `POLVO_ROUTER_MODEL` / `POLVO_ROUTER_FALLBACK`. */
   routerModel: string | null;
   routerFallback: string | null;
@@ -160,6 +165,7 @@ export function loadConfig(env: Env): ApiConfig {
     credentialsMasterKey,
     setupToken: str("POLVO_SETUP_TOKEN"),
     openrouterApiKey: str("POLVO_OPENROUTER_API_KEY"),
+    tavilyApiKey: str("POLVO_TAVILY_API_KEY"),
     routerModel: str("POLVO_ROUTER_MODEL"),
     routerFallback: str("POLVO_ROUTER_FALLBACK"),
     maxRuns: int("POLVO_MAX_RUNS", 4, 1, 64),

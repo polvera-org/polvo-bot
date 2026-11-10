@@ -258,6 +258,7 @@ export function agentRoutes(app: ZApp, ctx: RouteContext): void {
         label: t.title,
         description: t.description,
         needsLogin: (t.credentialSlots?.length ?? 0) > 0,
+        alwaysOn: t.everyAgent === true,
       }))
       .sort((a, b) => a.label.localeCompare(b.label));
     return { tools, programs: await programOptions(deps, space) };

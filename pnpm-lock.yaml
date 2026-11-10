@@ -83,6 +83,9 @@ importers:
       '@polvo/site-kit':
         specifier: workspace:*
         version: link:../../packages/site-kit
+      '@polvo/web-tools':
+        specifier: workspace:*
+        version: link:../../packages/web-tools
       '@polvo/workspaces':
         specifier: workspace:*
         version: link:../../packages/workspaces
