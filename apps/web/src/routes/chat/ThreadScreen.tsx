@@ -1,29 +1,27 @@
+import { ArrowDownIcon } from "@phosphor-icons/react/dist/csr/ArrowDown";
+import { BrainIcon } from "@phosphor-icons/react/dist/csr/Brain";
+import { DotsThreeIcon } from "@phosphor-icons/react/dist/csr/DotsThree";
+import { EraserIcon } from "@phosphor-icons/react/dist/csr/Eraser";
+import { FolderIcon } from "@phosphor-icons/react/dist/csr/Folder";
+import { NotePencilIcon } from "@phosphor-icons/react/dist/csr/NotePencil";
+import { PencilSimpleIcon } from "@phosphor-icons/react/dist/csr/PencilSimple";
+import { PlayIcon } from "@phosphor-icons/react/dist/csr/Play";
+import { UserIcon } from "@phosphor-icons/react/dist/csr/User";
 import {
   AgentAvatar,
   Banner,
   Button,
+  Icon,
   IconButton,
   Menu,
   MenuItem,
   MenuSeparator,
   SkeletonList,
   SuggestionChip,
+  TypingDots,
   useToast,
-  type AgentAvatarMood,
   type AgentAvatarState,
 } from "@polvo/ui";
-import {
-  ArrowDown,
-  Brain,
-  Ellipsis,
-  Eraser,
-  Folder,
-  Pencil,
-  Play,
-  SquarePen,
-  UserRound,
-  Zap,
-} from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 
@@ -51,6 +49,7 @@ import {
 } from "../../api";
 import { isPausedRefusal, useAgentStatus, usePauseAgent } from "../../api/agentProfile";
 import { PageScaffold } from "../../components/PageScaffold";
+import { RoutineMark } from "../../components/RoutineMark";
 import { lookOf, UNKNOWN_AGENT, useAgentLook } from "../../lib/agents";
 import { skillTitle } from "../../lib/skills";
 import { usePageVisible } from "../../lib/visible";
@@ -93,38 +92,64 @@ export function statusLine(thread: Thread, agent: Agent | undefined): string {
   }
 }
 
+/** How the status line under the name reads: sky while it works, lime when it is your turn. */
+export type StatusTone = "plain" | "working" | "needs" | "failed";
+
+/** The colour of the header's status line, from the run being watched, else the thread. */
+export function statusTone(a: {
+  thread: Thread["state"];
+  live: RunView | null;
+  /** Deleted, reconnecting or paused: the line says so in plain ink. */
+  quiet: boolean;
+}): StatusTone {
+  if (a.quiet) return "plain";
+  if (a.live && isRunning(a.live)) return pendingApproval(a.live) ? "needs" : "working";
+  switch (a.thread) {
+    case "working":
+      return "working";
+    case "waiting_approval":
+      return "needs";
+    case "error":
+      return "failed";
+    case "idle":
+      return "plain";
+  }
+}
+
 const AVATAR_STATE: Record<Thread["state"], AgentAvatarState> = {
   idle: "idle",
   working: "working",
-  waiting_approval: "waiting",
-  error: "error",
+  waiting_approval: "needs-you",
+  error: "failed",
 };
 
 /** How long the agent looks pleased after finishing something while you watched. */
 const CHEER_MS = 2600;
 
 /**
- * The face in the header. It follows the run you are watching, so it reacts the moment something
- * happens rather than when the thread is next read: it looks up when your message lands, gets
- * busy, raises an arm when it needs your OK, and looks pleased for a moment when it is done.
- * Faces are swapped, not animated, so this holds under reduced motion too.
+ * The face in the header: the agent's expression right now. It follows the run you are watching,
+ * so it reacts the moment something happens rather than when the thread is next read: it thinks
+ * when your message lands, gets busy, talks while it writes to you, raises an arm when it needs
+ * your OK, and wears "done" for a moment when it finishes. Paused, it sleeps. Faces are swapped,
+ * not animated, so this holds under reduced motion too.
  */
 export function faceOf(a: {
   thread: Thread["state"];
   live: RunView | null;
   cheering: boolean;
   paused: boolean;
-}): { state: AgentAvatarState; mood?: AgentAvatarMood } {
-  if (a.live && isRunning(a.live)) {
-    if (pendingApproval(a.live)) return { state: "waiting" };
-    // Your message landed and it has not started yet: it noticed.
-    if (a.live.status === "queued") return { state: "idle", mood: "surprised" };
-    return { state: "working" };
+}): AgentAvatarState {
+  const doing = a.live ? activityOf(a.live) : null;
+  if (a.live && doing) {
+    if (pendingApproval(a.live)) return "needs-you";
+    // Your message landed and it has not started yet: it is reading it.
+    if (doing.tone === "starting") return "thinking";
+    return doing.tone === "writing" ? "talking" : "working";
   }
   const state = AVATAR_STATE[a.thread];
-  if (state !== "idle") return { state };
-  if (a.cheering) return { state, mood: "happy" };
-  return a.paused ? { state, mood: "sleepy" } : { state };
+  if (state !== "idle") return state;
+  if (a.cheering) return "done";
+  return a.paused ? "sleeping" : "idle";
 }
 
 /** Route `/chat/:threadId`. Keyed by id so all live state resets when switching threads. */
@@ -467,11 +492,20 @@ function ThreadFrame({ threadId }: { threadId: string }) {
     ? `/automations/${thread.automationId ?? ""}`
     : `/agents/${thread.agentId ?? ""}`;
   const doing = live ? activityOf(live, (id) => agentLook(id).name) : null;
-  const face = faceOf({
+  // The expression and the words under the name say the same thing, always.
+  const face: AgentAvatarState = gone
+    ? "idle"
+    : faceOf({ thread: thread.state, live, cheering, paused: pausedNow });
+  const status = gone
+    ? "Deleted"
+    : reconnecting
+      ? "Reconnecting…"
+      : (doing?.label ??
+        (face === "sleeping" ? "Paused" : face === "done" ? "Done" : statusLine(thread, agent)));
+  const tone = statusTone({
     thread: thread.state,
     live,
-    cheering,
-    paused: pausedNow,
+    quiet: gone || reconnecting || (doing === null && face === "sleeping"),
   });
   const starters =
     !routine && !gone && agent
@@ -492,15 +526,9 @@ function ThreadFrame({ threadId }: { threadId: string }) {
       className="thread-screen"
       title={thread.title}
       subtitle={
-        <span className="thread-sub">
-          <span className="thread-sub__status">
-            {gone
-              ? "Deleted"
-              : reconnecting
-                ? "Reconnecting…"
-                : (doing?.label ??
-                  (pausedNow && thread.state === "idle" ? "Paused" : statusLine(thread, agent)))}
-          </span>
+        <span className={`thread-sub thread-sub--${tone}`} data-tone={tone}>
+          {tone === "working" ? <TypingDots label="" /> : null}
+          <span className="thread-sub__status">{status}</span>
           {!routine && workspaceName ? (
             <span className="thread-sub__where"> · in {workspaceName}</span>
           ) : null}
@@ -510,16 +538,14 @@ function ThreadFrame({ threadId }: { threadId: string }) {
       backOn="phone"
       media={
         routine ? (
-          <span className="routine-tile routine-tile--sm" aria-hidden>
-            <Zap />
-          </span>
+          <RoutineMark size="sm" />
         ) : (
           <AgentAvatar
             seed={look.seed}
-            size={36}
-            state={face.state}
-            animated={face.state === "working"}
-            {...(face.mood ? { mood: face.mood } : {})}
+            size={40}
+            state={face}
+            // It moves only while something is happening; at rest the header is still.
+            animated={face === "working" || face === "thinking" || face === "talking"}
             data-testid="thread-face"
           />
         )
@@ -533,10 +559,12 @@ function ThreadFrame({ threadId }: { threadId: string }) {
           <Menu
             aria-label="Chat options"
             placement="bottom-end"
-            trigger={(p) => <IconButton {...p} icon={<Ellipsis />} aria-label="Chat options" />}
+            trigger={(p) => (
+              <IconButton {...p} icon={<Icon icon={DotsThreeIcon} />} aria-label="Chat options" />
+            )}
           >
             <MenuItem
-              icon={<SquarePen />}
+              icon={<Icon icon={NotePencilIcon} />}
               onSelect={() =>
                 fromMenu(
                   "new",
@@ -548,7 +576,7 @@ function ThreadFrame({ threadId }: { threadId: string }) {
               New conversation
             </MenuItem>
             <MenuItem
-              icon={<Eraser />}
+              icon={<Icon icon={EraserIcon} />}
               onSelect={() =>
                 fromMenu("clear", blocked ?? (empty ? "Nothing to clear yet." : undefined))
               }
@@ -556,17 +584,20 @@ function ThreadFrame({ threadId }: { threadId: string }) {
               Clear this chat…
             </MenuItem>
             <MenuSeparator />
-            <MenuItem icon={<Brain />} onSelect={() => setModelOpen(true)}>
+            <MenuItem icon={<Icon icon={BrainIcon} />} onSelect={() => setModelOpen(true)}>
               Thinks with…
             </MenuItem>
-            <MenuItem icon={<Folder />} onSelect={() => setWorkspaceOpen(true)}>
+            <MenuItem icon={<Icon icon={FolderIcon} />} onSelect={() => setWorkspaceOpen(true)}>
               Works in…
             </MenuItem>
             <MenuSeparator />
-            <MenuItem icon={<UserRound />} onSelect={() => void navigate(profile)}>
+            <MenuItem icon={<Icon icon={UserIcon} />} onSelect={() => void navigate(profile)}>
               View profile
             </MenuItem>
-            <MenuItem icon={<Pencil />} onSelect={() => void navigate(`${profile}/edit`)}>
+            <MenuItem
+              icon={<Icon icon={PencilSimpleIcon} />}
+              onSelect={() => void navigate(`${profile}/edit`)}
+            >
               Edit {thread.title}
             </MenuItem>
           </Menu>
@@ -581,7 +612,7 @@ function ThreadFrame({ threadId }: { threadId: string }) {
             <Button
               className="thread-jump"
               size="sm"
-              leadingIcon={<ArrowDown />}
+              leadingIcon={<Icon icon={ArrowDownIcon} />}
               onClick={scroll.jumpToLatest}
             >
               {scroll.unseen ? "New messages" : "Jump to latest"}
@@ -598,9 +629,10 @@ function ThreadFrame({ threadId }: { threadId: string }) {
               <p className="thread-actions__note">
                 A routine reports here after every run. It doesn't read messages.
               </p>
+              {/* Starting work is sky; ink is kept for what needs the owner's OK. */}
               <Button
-                variant="primary"
-                leadingIcon={<Play />}
+                variant="sky"
+                leadingIcon={<Icon icon={PlayIcon} weight="fill" />}
                 loading={runNow.isPending}
                 onClick={() =>
                   runNow.mutate(thread.automationId ?? "", {
@@ -622,23 +654,15 @@ function ThreadFrame({ threadId }: { threadId: string }) {
           ) : (
             <>
               {pausedNow ? (
-                <div className="thread-paused" data-testid="thread-paused">
-                  <Banner
-                    tone="info"
-                    title={`${look.name} is paused`}
-                    action={
-                      <Button
-                        size="sm"
-                        variant="primary"
-                        loading={pause.isPending}
-                        onClick={resume}
-                      >
-                        Resume
-                      </Button>
-                    }
-                  >
-                    It takes no new work until you resume it. What you wrote is still in the box.
-                  </Banner>
+                // Printed above the box, not boxed: who is paused, what that means, the way back.
+                <div className="thread-paused" data-testid="thread-paused" role="status">
+                  <p className="thread-paused__text">
+                    <b>{look.name} is paused.</b> It takes no new work until you resume it. What
+                    you wrote is still in the box.
+                  </p>
+                  <Button size="sm" variant="sky" loading={pause.isPending} onClick={resume}>
+                    Resume
+                  </Button>
                 </div>
               ) : null}
               <Composer
@@ -664,11 +688,9 @@ function ThreadFrame({ threadId }: { threadId: string }) {
           {empty ? (
             <div className="thread-hello">
               {routine ? (
-                <span className="routine-tile routine-tile--lg" aria-hidden>
-                  <Zap />
-                </span>
+                <RoutineMark size="lg" />
               ) : (
-                <AgentAvatar seed={look.seed} size="xl" animated />
+                <AgentAvatar seed={look.seed} size="xl" animated mood="happy" />
               )}
               <p className="thread-hello__title">
                 {routine ? "No runs yet" : `Say hello to ${look.name}`}

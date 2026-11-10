@@ -1,5 +1,9 @@
-import { TypingDots } from "@polvo/ui";
-import { Check, ChevronDown, LoaderCircle, X } from "lucide-react";
+import { CaretDownIcon } from "@phosphor-icons/react/dist/csr/CaretDown";
+import { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
+import { CircleNotchIcon } from "@phosphor-icons/react/dist/csr/CircleNotch";
+import { HandPalmIcon } from "@phosphor-icons/react/dist/csr/HandPalm";
+import { XIcon } from "@phosphor-icons/react/dist/csr/X";
+import { Button, Icon, TypingDots } from "@polvo/ui";
 import { useEffect, useId, useState } from "react";
 
 import { useChatEnv } from "./env";
@@ -8,6 +12,7 @@ import {
   formatCost,
   formatDuration,
   isRunning,
+  pendingApproval,
   runDurationMs,
   workLine,
   type RunView,
@@ -41,15 +46,19 @@ function StepRow({ step }: { step: WorkStep }) {
   const stateWord = state === "running" ? "Running" : state === "done" ? "Done" : "Did not work";
   return (
     <li className={`work-step work-step--${state}`} data-testid="work-step">
-      <button
-        type="button"
-        className="work-step__head"
+      <Button
+        variant="ghost"
+        size="sm"
+        className="work-step__head chat-plain"
         aria-expanded={open}
         aria-controls={id}
         onClick={() => setOpen((v) => !v)}
       >
         <span className="work-step__mark" aria-hidden>
-          {state === "running" ? <LoaderCircle /> : state === "done" ? <Check /> : <X />}
+          <Icon
+            icon={state === "running" ? CircleNotchIcon : state === "done" ? CheckIcon : XIcon}
+            size={14}
+          />
         </span>
         <span className="work-step__label">
           {step.summary}
@@ -58,7 +67,7 @@ function StepRow({ step }: { step: WorkStep }) {
         {step.durationMs !== null ? (
           <span className="work-step__time">{formatDuration(step.durationMs)}</span>
         ) : null}
-      </button>
+      </Button>
       {open ? (
         <dl className="work-step__detail" id={id}>
           <div>
@@ -143,39 +152,47 @@ export function TurnFoot({ run }: { run: RunView }) {
   const activity = activityOf(run, (agentId) => env.lookOf(agentId).name);
   const done = workLine(run);
   const at = run.finishedAt ?? run.startedAt;
+  /** Stopped at a question for the owner (not "waiting for a helper", which is still work). */
+  const asking = activity !== null && Boolean(pendingApproval(run));
 
   return (
     <div className="turn-foot">
       <div className="turn-foot__line">
         {activity ? (
-          <button
-            type="button"
-            className={`activity activity--${activity.tone}`}
+          <Button
+            variant="ghost"
+            size="sm"
+            className={`activity activity--${activity.tone}${asking ? " activity--needs" : ""} chat-plain`}
             aria-expanded={open}
             aria-controls={id}
             data-testid="activity"
             onClick={() => setOpen((v) => !v)}
           >
-            <TypingDots label="" />
+            {/* Work in motion is sky with moving dots; a question for the owner is a still lime
+                pill. Waiting for a helper is still work in motion. */}
+            {asking ? <Icon icon={HandPalmIcon} size={14} /> : <TypingDots label="" />}
             <span className="activity__label" role="status" aria-live="polite">
               {activity.label}
             </span>
-            <ChevronDown className="activity__chevron" aria-hidden />
+            <Icon icon={CaretDownIcon} size={14} className="activity__chevron" />
             <span className="chat-sr">{open ? "Hide the steps" : "Show the steps"}</span>
-          </button>
+          </Button>
         ) : done ? (
-          <button
-            type="button"
-            className="activity activity--done"
+          <Button
+            variant="ghost"
+            size="sm"
+            className="activity activity--done chat-plain"
             aria-expanded={open}
             aria-controls={id}
             data-testid="work-line"
             onClick={() => setOpen((v) => !v)}
           >
+            {/* The receipt of a finished run: a check, how long, how many steps. */}
+            {run.status === "succeeded" ? <Icon icon={CheckIcon} size={14} /> : null}
             <span className="activity__label">{done}</span>
-            <ChevronDown className="activity__chevron" aria-hidden />
+            <Icon icon={CaretDownIcon} size={14} className="activity__chevron" />
             <span className="chat-sr">{open ? "Hide the steps" : "Show the steps"}</span>
-          </button>
+          </Button>
         ) : null}
         {!running && at ? (
           <time className="turn-foot__time" dateTime={at}>

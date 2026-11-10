@@ -1,5 +1,5 @@
-import { AgentAvatar, Banner, Button, SkeletonList } from "@polvo/ui";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeftIcon } from "@phosphor-icons/react/dist/csr/ArrowLeft";
+import { AgentAvatar, Banner, Button, Icon, SkeletonList } from "@polvo/ui";
 import { useCallback, useMemo } from "react";
 import { useNavigate, useParams } from "react-router";
 
@@ -107,7 +107,7 @@ function Work({ threadId, sessionId }: { threadId: string; sessionId: string }) 
       media={
         <AgentAvatar
           seed={helper.seed}
-          size={36}
+          size={40}
           state={running ? "working" : "idle"}
           animated={running}
         />
@@ -123,7 +123,10 @@ function Work({ threadId, sessionId }: { threadId: string; sessionId: string }) 
               ? `You are reading what ${helper.name} did in this run of ${routineName}. To change it, edit the routine.`
               : `You are reading ${helper.name}'s work. To change anything, tell ${asker.name}.`}
           </p>
-          <Button leadingIcon={<ArrowLeft />} onClick={() => void navigate(parent)}>
+          <Button
+            leadingIcon={<Icon icon={ArrowLeftIcon} />}
+            onClick={() => void navigate(parent)}
+          >
             Back to {routine ? routineName : asker.name}
           </Button>
         </div>

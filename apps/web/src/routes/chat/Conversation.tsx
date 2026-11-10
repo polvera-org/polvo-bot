@@ -1,6 +1,6 @@
+import { ClockIcon } from "@phosphor-icons/react/dist/csr/Clock";
 import type { AgentAvatarState } from "@polvo/ui";
-import { AgentAvatar, Button, Markdown } from "@polvo/ui";
-import { Clock } from "lucide-react";
+import { AgentAvatar, Button, Icon, Markdown } from "@polvo/ui";
 import { memo, useState } from "react";
 
 import { relativeDay } from "../../lib/dates";
@@ -27,14 +27,17 @@ export function Divider({ kind }: { kind: DividerKind }) {
   const words = dividerWords(kind, env.agent.name);
   return (
     <div className="chat-divider" data-testid="divider" data-kind={kind}>
-      <button
-        type="button"
-        className="chat-divider__label"
-        aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
-      >
-        {words.label}
-      </button>
+      <div className="chat-divider__line">
+        <Button
+          variant="ghost"
+          size="sm"
+          className="chat-divider__label chat-plain"
+          aria-expanded={open}
+          onClick={() => setOpen((v) => !v)}
+        >
+          {words.label}
+        </Button>
+      </div>
       {open ? <p className="chat-divider__why">{words.why}</p> : null}
     </div>
   );
@@ -47,7 +50,8 @@ const isLong = (text: string) => text.length > LONG_CHARS || text.split("\n").le
 const FROM: Record<string, string> = {
   automation: "From an automation",
   channel: "From a channel",
-  system: "A note from polvo",
+  // Not "from Polvo": Polvo is the main agent's name, and this is the app speaking.
+  system: "A note from the app",
 };
 
 type MessageRowData = Extract<Row, { kind: "message" }>;
@@ -98,31 +102,38 @@ function MessageBubble({
           </div>
         ) : null}
         {long ? (
-          <button type="button" className="bubble__more" onClick={() => setAll((v) => !v)}>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="bubble__more chat-plain"
+            aria-expanded={all}
+            onClick={() => setAll((v) => !v)}
+          >
             {all ? "Show less" : "Show all"}
-          </button>
+          </Button>
         ) : null}
-        <p className="bubble__meta">
+        <div className="bubble__meta">
           {queued ? (
             <>
-              <Clock aria-hidden />
+              <Icon icon={ClockIcon} size={13} />
               <span>
                 {env.paused ? `Waiting: ${env.agent.name} is paused` : "Waiting its turn"}
               </span>
               {onRemove ? (
-                <button
-                  type="button"
-                  className="bubble__remove"
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="bubble__remove chat-plain"
                   onClick={() => onRemove(message.id)}
                 >
                   Remove
-                </button>
+                </Button>
               ) : null}
             </>
           ) : (
             <time dateTime={message.createdAt}>{clock(message.createdAt)}</time>
           )}
-        </p>
+        </div>
       </div>
     </div>
   );
@@ -166,17 +177,19 @@ function Part({ part, first, last }: { part: RunPart; first: boolean; last: bool
   }
 }
 
+/** The face beside a turn: busy or asking while the run goes, flame if it broke, else at rest. */
 function avatarState(run: RunView): AgentAvatarState {
-  if (isRunning(run)) return pendingApproval(run) ? "waiting" : "working";
-  return run.status === "failed" || run.status === "timed_out" ? "error" : "idle";
+  if (isRunning(run)) return pendingApproval(run) ? "needs-you" : "working";
+  return run.status === "failed" || run.status === "timed_out" ? "failed" : "idle";
 }
 
 type TurnRowData = Extract<Row, { kind: "turn" }>;
 
 /**
  * One turn of the agent: what it said and showed, in order, then how the run ended, then the one
- * line that stands for all the work behind it. Its face sits beside the newest thing it said and
- * moves only while the run is going.
+ * line that stands for all the work behind it. What it says is printed on the page, not in a
+ * bubble; its face sits at the head of the turn, follows a long answer down the screen, and moves
+ * only while the run is going.
  */
 interface TurnProps {
   row: TurnRowData;
@@ -209,21 +222,22 @@ const Turn = memo(function Turn({ row, newest, actionable }: TurnProps) {
       data-testid={row.live ? "live-turn" : "turn"}
     >
       <div className="turn__face">
-        <AgentAvatar seed={env.agent.seed} size={28} state={avatarState(run)} animated={running} />
+        <AgentAvatar seed={env.agent.seed} size={32} state={avatarState(run)} animated={running} />
       </div>
       <div className="turn__body">
         {pickLine ? (
           env.openModel && newest ? (
-            <button
-              type="button"
-              className="chat-quiet chat-quiet--button"
+            <Button
+              variant="ghost"
+              size="sm"
+              className="chat-quiet chat-quiet--button chat-plain"
               title={run.pick?.reason}
               onClick={env.openModel}
               data-testid="pick-line"
             >
               {pickLine}
               <span className="chat-sr">. Change what it thinks with</span>
-            </button>
+            </Button>
           ) : (
             <p className="chat-quiet" data-testid="pick-line">
               {pickLine}
