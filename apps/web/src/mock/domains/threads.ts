@@ -13,9 +13,11 @@ import {
   type ThreadPreview,
   type ThreadState,
   type ThreadTranscript,
+  type UnsavedWorkDetails,
+  type WorkDecision,
 } from "@polvo/shared";
 
-import { conflict, invalid, notFound, parse, route, type MockContext } from "../http";
+import { conflict, HttpError, invalid, notFound, parse, route, type MockContext } from "../http";
 import { APPROVALS, type ApprovalRow } from "../player";
 import {
   strip,
@@ -440,12 +442,55 @@ function currentSession(ctx: MockContext, row: ThreadRowX): SessionRow | undefin
     : undefined;
 }
 
-/** Refuse to end a segment that is busy or holds work nobody decided about. */
-function requireRest(ctx: MockContext, current: SessionRow | undefined) {
+/** What the newest report of a segment says it changed: the numbers the unsaved-work 409 carries. */
+function unsavedOf(ctx: MockContext, session: SessionRow): UnsavedWorkDetails {
+  const runs = new Set(
+    ctx.db
+      .table<RunRow>(T.runs)
+      .where((r) => r.sessionId === session.id)
+      .map((r) => r.id),
+  );
+  const report = ctx.db
+    .table<EventRow>(T.events)
+    .where((e) => runs.has(e.event.runId) && e.event.type === "report")
+    .map((e) => e.event)
+    .sort((a, b) => a.at.localeCompare(b.at))
+    .at(-1);
+  const r = report?.type === "report" ? report.report : null;
+  return {
+    reason: "unsaved_work",
+    files: r?.files.length ?? 0,
+    additions: r?.additions ?? 0,
+    deletions: r?.deletions ?? 0,
+    appCommits: 0,
+    options: ["commit", "discard"],
+  };
+}
+
+/**
+ * Refuse to end a segment that is busy, or that holds work nobody decided about unless the owner
+ * answered (`decision`): the same 409s as the real API, with the same `details`.
+ */
+function requireRest(ctx: MockContext, current: SessionRow | undefined, decision?: WorkDecision) {
   if (current && activeRun(ctx, current.id))
-    throw conflict("The agent is still working. Stop it or wait, then try again.");
-  if (current?.changes === "uncommitted")
-    throw conflict("There are changes that are not kept yet. Keep or discard them first.");
+    throw new HttpError("conflict", "The agent is still working. Stop it or wait, then try again.", {
+      reason: "busy",
+      runId: activeRun(ctx, current.id)?.id,
+    });
+  if (current?.changes !== "uncommitted") return;
+  if (decision === "commit" || decision === "discard") {
+    ctx.db.table<SessionRow>(T.sessions).update(current.id, {
+      changes: decision === "commit" ? "committed" : "discarded",
+      updatedAt: ctx.now(),
+    });
+    return;
+  }
+  if (decision === "carry") return;
+  throw new HttpError(
+    "conflict",
+    "This folder has unsaved work. Commit it, discard it, or carry it over.",
+    unsavedOf(ctx, current),
+  );
 }
 
 /** End the current segment. The next one opens with the owner's next message. */
@@ -619,8 +664,8 @@ export const routes = [
   route("POST", "/threads/:id/reset", (ctx) => {
     const row = threadOf(ctx);
     if (row.kind !== "agent") throw conflict("A routine thread can't be reset");
-    const { mode } = parse(threadResetInput, ctx.body);
-    requireRest(ctx, currentSession(ctx, row));
+    const { mode, decision } = parse(threadResetInput, ctx.body);
+    requireRest(ctx, currentSession(ctx, row), decision);
     return dtoOf(ctx, endSegment(ctx, row, mode));
   }),
 
@@ -643,13 +688,14 @@ export const routes = [
     const table = ctx.db.table<ThreadRowX>(T.threads);
     if (!current) {
       // Nothing said yet in this segment: remember the choice for its first prompt.
-      const next = { ...(row.next ?? {}), ...v };
+      const { decision: _decision, commitMessage: _message, ...choice } = v;
+      const next = { ...(row.next ?? {}), ...choice };
       return dtoOf(ctx, table.update(row.id, { next }) ?? row);
     }
     const moved = v.workspaceId !== undefined && v.workspaceId !== current.workspaceId;
     const switched = v.harness !== undefined && v.harness !== current.harness;
     if (moved || switched) {
-      requireRest(ctx, current);
+      requireRest(ctx, current, v.decision);
       return dtoOf(
         ctx,
         endSegment(ctx, row, moved ? "workspace-changed" : "new", {

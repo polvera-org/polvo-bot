@@ -1,4 +1,10 @@
-import type { MessageCreateResult, SetupStatus, ThreadDto, ThreadTranscript } from "@polvo/shared";
+import {
+  unsavedWorkDetails,
+  type MessageCreateResult,
+  type SetupStatus,
+  type ThreadDto,
+  type ThreadTranscript,
+} from "@polvo/shared";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { createMockServer, type MockServer } from "../src/mock";
@@ -354,17 +360,30 @@ describe("mock threads", () => {
     );
     expect(busy.status).toBe(409);
     // The Builder's last run left an uncommitted diff.
-    const dirty = await call<{ error: { message: string } }>(
+    const dirty = await call<{ error: { message: string; details: unknown } }>(
       "POST",
       `/threads/${threadOf(AGENT.museBuilder)}/reset`,
       SPACE.muse,
       { mode: "clear" },
     );
     expect(dirty.status).toBe(409);
-    expect(dirty.body.error.message).toMatch(/keep or discard/i);
+    expect(dirty.body.error.message).toMatch(/unsaved work/i);
+    // The same details as the real API, so the screen asks the same question on both.
+    expect(unsavedWorkDetails.parse(dirty.body.error.details)).toMatchObject({
+      reason: "unsaved_work",
+      options: ["commit", "discard"],
+    });
     expect(
       (await call("POST", `/threads/${threadOf(AGENT.museBuilder)}/reset`, SPACE.muse, {})).status,
     ).toBe(400);
+    // Asked and answered: the same call with the decision goes through.
+    const kept = await call<{ segment: { index: number } }>(
+      "POST",
+      `/threads/${threadOf(AGENT.museBuilder)}/reset`,
+      SPACE.muse,
+      { mode: "clear", decision: "commit", commitMessage: "Keep it" },
+    );
+    expect(kept.status).toBe(200);
   });
 
   it("a new agent gets a thread; a deleted one takes its thread with it", async () => {

@@ -1,4 +1,4 @@
-import type { DiffFile } from "@polvo/shared";
+import type { DiffFile, ThreadSettingsInput } from "@polvo/shared";
 import {
   Banner,
   Button,
@@ -13,7 +13,8 @@ import { Check, ChevronDown, Folder, MessageCircle } from "lucide-react";
 import { useState } from "react";
 
 import {
-  ApiError,
+  errorMessage,
+  unsavedWorkOf,
   useHarnesses,
   useSessionDiff,
   useUpdateThreadSettings,
@@ -21,6 +22,8 @@ import {
   type Approval,
   type Session,
   type Thread,
+  type UnsavedWorkDetails,
+  type WorkDecision,
 } from "../../api";
 import { useAnswerApproval } from "./cards";
 import { fileVerb, plural, splitPath } from "./words";
@@ -171,7 +174,7 @@ export function ApprovalSheet({
     onClose();
     toast(
       decision === "approve"
-        ? { title: "Pull request opened", variant: "success" }
+        ? { title: "Approved. The pull request opens in a moment.", variant: "success" }
         : { title: "Nothing was sent", variant: "info" },
     );
   });
@@ -219,22 +222,55 @@ export function ApprovalSheet({
 
 /* ---- what the conversation thinks with ---- */
 
+/**
+ * Applies a settings change. A change that ends the conversation while changes are waiting comes
+ * back 409 `unsaved_work`; then `unsaved` holds the question and `answer` repeats the same change
+ * with the owner's decision.
+ */
 function useSettings(thread: Thread, onDone: () => void) {
   const update = useUpdateThreadSettings(thread.id);
   const { toast } = useToast();
-  const apply = (body: Parameters<typeof update.mutate>[0], done: string) =>
+  const [asking, setAsking] = useState<{
+    body: ThreadSettingsInput;
+    done: string;
+    unsaved: UnsavedWorkDetails;
+  } | null>(null);
+  const apply = (body: ThreadSettingsInput, done: string) =>
     update.mutate(body, {
       onSuccess: () => {
+        setAsking(null);
         toast({ title: done, variant: "success" });
         onDone();
       },
-      onError: (err) =>
-        toast({
-          title: err instanceof ApiError ? err.message : "Couldn't change that. Try again.",
-          variant: "danger",
-        }),
+      onError: (err) => {
+        const unsaved = unsavedWorkOf(err);
+        if (unsaved && !body.decision) {
+          setAsking({ body, done, unsaved });
+          return;
+        }
+        setAsking(null);
+        toast({ title: errorMessage(err, "Couldn't change that. Try again."), variant: "danger" });
+      },
     });
-  return { apply, busy: update.isPending };
+  const question = (
+    <UnsavedWorkDialog
+      unsaved={asking?.unsaved ?? null}
+      busy={update.isPending && update.variables?.decision ? update.variables.decision : null}
+      onClose={() => setAsking(null)}
+      onAnswer={(decision) =>
+        asking &&
+        apply(
+          {
+            ...asking.body,
+            decision,
+            ...(decision === "commit" ? { commitMessage: KEEP_MESSAGE } : {}),
+          },
+          asking.done,
+        )
+      }
+    />
+  );
+  return { apply, busy: update.isPending, question };
 }
 
 /**
@@ -251,7 +287,7 @@ export function ModelSheet({
   thread: Thread;
 }) {
   const harnesses = useHarnesses();
-  const { apply, busy } = useSettings(thread, onClose);
+  const { apply, busy, question } = useSettings(thread, onClose);
   const { harness, model } = thread.segment;
   return (
     <Sheet
@@ -308,6 +344,7 @@ export function ModelSheet({
         Another model of the same program applies from your next message. Another program starts a
         new conversation, because it cannot read what the first one remembers.
       </p>
+      {question}
     </Sheet>
   );
 }
@@ -323,7 +360,7 @@ export function WorkspaceSheet({
   thread: Thread;
 }) {
   const workspaces = useWorkspaces();
-  const { apply, busy } = useSettings(thread, onClose);
+  const { apply, busy, question } = useSettings(thread, onClose);
   const current = thread.segment.workspaceId;
   const started = thread.segment.sessionId !== null;
   const pick = (id: string | null, name: string) =>
@@ -367,7 +404,127 @@ export function WorkspaceSheet({
           ? "Changing the folder starts a new conversation. Earlier messages stay above a line."
           : "Add folders under Settings › Workspaces."}
       </p>
+      {question}
     </Sheet>
+  );
+}
+
+/* ---- unsaved work: asked before a conversation ends ---- */
+
+/** How the owner answered "what about the unsaved work?"; `plain` = there was nothing to ask. */
+export type ResetAnswer = WorkDecision | "plain";
+
+/** The commit message used when the owner keeps changes on the way to something else. */
+export const KEEP_MESSAGE = "Changes from chat";
+
+/** "3 files changed (+12 −4)", and the steps kept in the app that discarding would drop. */
+function unsavedFacts(u: UnsavedWorkDetails): string {
+  const files = u.files > 0 ? `${plural(u.files, "file")} changed (+${u.additions} −${u.deletions})` : null;
+  const kept =
+    u.appCommits > 0
+      ? `${plural(u.appCommits, "set")} of kept changes not sent anywhere yet. Discarding drops ${u.appCommits === 1 ? "it" : "them"} too.`
+      : null;
+  return [files ? `${files}.` : null, kept].filter(Boolean).join(" ");
+}
+
+function UnsavedButtons({
+  unsaved,
+  verb,
+  busy,
+  onAnswer,
+  onClose,
+}: {
+  unsaved: UnsavedWorkDetails;
+  verb: string;
+  busy: ResetAnswer | null;
+  onAnswer: (answer: ResetAnswer) => void;
+  onClose: () => void;
+}) {
+  const offers = (d: WorkDecision) => unsaved.options.includes(d);
+  return (
+    <>
+      {offers("commit") ? (
+        <Button
+          variant="primary"
+          loading={busy === "commit"}
+          disabled={busy !== null}
+          onClick={() => onAnswer("commit")}
+        >
+          Keep changes and {verb}
+        </Button>
+      ) : null}
+      {offers("discard") ? (
+        <Button
+          variant="danger"
+          loading={busy === "discard"}
+          disabled={busy !== null}
+          onClick={() => onAnswer("discard")}
+        >
+          Discard changes and {verb}
+        </Button>
+      ) : null}
+      {offers("carry") ? (
+        <Button
+          loading={busy === "carry"}
+          disabled={busy !== null}
+          onClick={() => onAnswer("carry")}
+        >
+          Take the changes along
+        </Button>
+      ) : null}
+      <Button variant="ghost" onClick={onClose}>
+        Cancel
+      </Button>
+    </>
+  );
+}
+
+function UnsavedNote({ unsaved }: { unsaved: UnsavedWorkDetails }) {
+  const facts = unsavedFacts(unsaved);
+  return (
+    <Banner tone="warning" title="There are changes nobody kept or discarded.">
+      They belong to this conversation, so decide what happens to them first.
+      {facts ? ` ${facts}` : ""}
+    </Banner>
+  );
+}
+
+/**
+ * Changing what the conversation thinks with or where it works ends the conversation; with
+ * unsaved changes the server asks first (409), and this is the question.
+ */
+export function UnsavedWorkDialog({
+  unsaved,
+  busy,
+  onAnswer,
+  onClose,
+}: {
+  unsaved: UnsavedWorkDetails | null;
+  busy: ResetAnswer | null;
+  onAnswer: (answer: WorkDecision) => void;
+  onClose: () => void;
+}) {
+  return (
+    <Dialog
+      open={unsaved !== null}
+      onClose={onClose}
+      size="sm"
+      title="First, the changes"
+      description="This starts a new conversation, and the changes from this one are not kept yet."
+      footer={
+        unsaved ? (
+          <UnsavedButtons
+            unsaved={unsaved}
+            verb="switch"
+            busy={busy}
+            onAnswer={(a) => a !== "plain" && onAnswer(a)}
+            onClose={onClose}
+          />
+        ) : undefined
+      }
+    >
+      {unsaved ? <UnsavedNote unsaved={unsaved} /> : null}
+    </Dialog>
   );
 }
 
@@ -377,24 +534,25 @@ export type ResetMode = "new" | "clear";
 
 /**
  * Asked before a conversation is reset when that would leave something behind: `/clear` always
- * (it hides messages), and either one while changes are waiting (they must be kept or discarded
- * first, and this says so instead of failing).
+ * (it hides messages), and either one when the server says changes are waiting (409
+ * `unsaved_work`: they must be kept or discarded first, and this asks instead of failing).
  */
 export function ResetDialog({
   mode,
   agentName,
-  hasChanges,
+  unsaved,
   busy,
   onClose,
   onReset,
 }: {
   mode: ResetMode | null;
   agentName: string;
-  hasChanges: boolean;
-  busy: "keep" | "discard" | "plain" | null;
+  /** What the server said is unsaved; null when nothing is (or nothing is known yet). */
+  unsaved: UnsavedWorkDetails | null;
+  busy: ResetAnswer | null;
   onClose: () => void;
-  /** `keep` / `discard` settle the waiting changes first, then reset. */
-  onReset: (changes: "keep" | "discard" | "plain") => void;
+  /** A decision settles the waiting changes on the way; `plain` resets with nothing to settle. */
+  onReset: (answer: ResetAnswer) => void;
 }) {
   const clear = mode === "clear";
   const what = clear
@@ -409,28 +567,14 @@ export function ResetDialog({
       title={clear ? `Clear this chat with ${agentName}?` : "Start a new conversation?"}
       description={what}
       footer={
-        hasChanges ? (
-          <>
-            <Button
-              variant="primary"
-              loading={busy === "keep"}
-              disabled={busy !== null}
-              onClick={() => onReset("keep")}
-            >
-              Keep changes and {verb}
-            </Button>
-            <Button
-              variant="danger"
-              loading={busy === "discard"}
-              disabled={busy !== null}
-              onClick={() => onReset("discard")}
-            >
-              Discard changes and {verb}
-            </Button>
-            <Button variant="ghost" onClick={onClose}>
-              Cancel
-            </Button>
-          </>
+        unsaved ? (
+          <UnsavedButtons
+            unsaved={unsaved}
+            verb={verb}
+            busy={busy}
+            onAnswer={onReset}
+            onClose={onClose}
+          />
         ) : (
           <>
             <Button
@@ -448,11 +592,7 @@ export function ResetDialog({
         )
       }
     >
-      {hasChanges ? (
-        <Banner tone="warning" title="There are changes nobody kept or discarded.">
-          They belong to this conversation, so decide what happens to them first.
-        </Banner>
-      ) : null}
+      {unsaved ? <UnsavedNote unsaved={unsaved} /> : null}
     </Dialog>
   );
 }

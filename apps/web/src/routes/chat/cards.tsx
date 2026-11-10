@@ -27,16 +27,20 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router";
 
 import {
-  ApiError,
+  approvalAnsweredOf,
+  errorMessage,
+  needsDiscardConfirm,
   useCommitSession,
   useDecideApproval,
   useDiscardSession,
+  useLiveAutomationRun,
   usePage,
   usePublishPage,
+  useRefreshThread,
 } from "../../api";
 import { formatStamp } from "../../lib/dates";
 import { useChatEnv } from "./env";
@@ -103,6 +107,7 @@ const APPROVAL_OUTCOME: Record<Exclude<ApprovalStatus, "pending">, { title: stri
 
 export interface ApprovalView {
   id: string;
+  kind?: "tool" | "pull_request" | "page_publish";
   action: string;
   summary: string;
   details: readonly ApprovalDetail[];
@@ -110,26 +115,42 @@ export interface ApprovalView {
   status: ApprovalStatus;
 }
 
-/** Approve and Deny for one approval, with the failure every answer can meet: someone was faster. */
+type Answer = "approve" | "deny" | "always";
+
+/**
+ * Approve, Deny and Always allow for one approval, with the failures every answer can meet:
+ * someone (or the clock) was faster. Then the card shows the answer that was stored, not an error.
+ */
 export function useAnswerApproval(id: string, onAnswered?: (decision: "approve" | "deny") => void) {
   const decide = useDecideApproval();
   const { toast } = useToast();
-  const answer = (decision: "approve" | "deny") =>
+  const [stored, setStored] = useState<ApprovalStatus | null>(null);
+  const [asked, setAsked] = useState<Answer | null>(null);
+  const answer = (choice: Answer) => {
+    setAsked(choice);
+    const decision = choice === "deny" ? "deny" : "approve";
     decide.mutate(
-      { id, decision },
+      { id, decision, ...(choice === "always" ? { remember: { scope: "agent" as const } } : {}) },
       {
-        onSuccess: () => onAnswered?.(decision),
-        onError: (err) =>
-          toast({
-            title:
-              err instanceof ApiError && err.status === 409
-                ? "This was already answered."
-                : "Couldn't send your answer. Try again.",
-            variant: "danger",
-          }),
+        onSuccess: (res) => {
+          setStored(res.status);
+          if (res.status === "expired")
+            toast({ title: "Too late: nobody answered in time, so it was not done.", variant: "info" });
+          else onAnswered?.(decision);
+        },
+        onError: (err) => {
+          const already = approvalAnsweredOf(err);
+          if (already) {
+            setStored(already);
+            toast({ title: "This was already answered.", variant: "info" });
+            return;
+          }
+          toast({ title: errorMessage(err, "Couldn't send your answer. Try again."), variant: "danger" });
+        },
       },
     );
-  return { answer, pending: decide.isPending ? decide.variables?.decision : undefined };
+  };
+  return { answer, pending: decide.isPending ? (asked ?? undefined) : undefined, stored };
 }
 
 /**
@@ -139,13 +160,17 @@ export function useAnswerApproval(id: string, onAnswered?: (decision: "approve" 
  */
 export function ApprovalCard({ approval }: { approval: ApprovalView | ApprovalPart }) {
   const env = useChatEnv();
-  const { answer, pending } = useAnswerApproval(approval.id);
-  if (approval.status !== "pending") {
-    const words = APPROVAL_OUTCOME[approval.status];
+  const { answer, pending, stored } = useAnswerApproval(approval.id);
+  // The stream says how it ended; until it does, what the server answered us is the truth.
+  const status = approval.status !== "pending" ? approval.status : (stored ?? "pending");
+  // "Always allow" is for what an agent does (a tool), never for publishing or a pull request.
+  const canRemember = !("kind" in approval) || approval.kind === "tool";
+  if (status !== "pending") {
+    const words = APPROVAL_OUTCOME[status];
     return (
       <ChatCard
         testId="approval-card"
-        icon={approval.status === "approved" ? <Check /> : <X />}
+        icon={status === "approved" ? <Check /> : <X />}
         title={words.title}
       >
         <p>{approval.summary}</p>
@@ -177,6 +202,17 @@ export function ApprovalCard({ approval }: { approval: ApprovalView | ApprovalPa
             >
               Deny
             </Button>
+            {canRemember ? (
+              <Button
+                variant="ghost"
+                loading={pending === "always"}
+                disabled={pending !== undefined}
+                title={`Approve, and let ${env.agent.name} do this again without asking`}
+                onClick={() => answer("always")}
+              >
+                Always allow
+              </Button>
+            ) : null}
           </>
         )
       }
@@ -236,7 +272,6 @@ export function ChangesCard({ run, actionable }: { run: RunView; actionable: boo
   const env = useChatEnv();
   const { toast } = useToast();
   const commit = useCommitSession();
-  const discard = useDiscardSession();
   const [confirming, setConfirming] = useState(false);
   const files = run.report?.files ?? [];
   if (files.length === 0) return null;
@@ -258,10 +293,7 @@ export function ChangesCard({ run, actionable }: { run: RunView; actionable: boo
             variant: "success",
           }),
         onError: (err) =>
-          toast({
-            title: err instanceof ApiError ? err.message : "Couldn't keep the changes. Try again.",
-            variant: "danger",
-          }),
+          toast({ title: errorMessage(err, "Couldn't keep the changes. Try again."), variant: "danger" }),
       },
     );
   };
@@ -334,18 +366,10 @@ export function ChangesCard({ run, actionable }: { run: RunView; actionable: boo
         Nothing is saved yet. Keeping saves them in {env.workspaceName ?? "the project"}'s history;
         discarding puts the files back.
       </p>
-      <DiscardDialog
+      <DiscardChanges
         open={confirming}
+        sessionId={session?.id ?? null}
         onClose={() => setConfirming(false)}
-        loading={discard.isPending}
-        onConfirm={() => {
-          if (!session) return;
-          discard.mutate(session.id, {
-            onSuccess: () => toast({ title: "Changes discarded", variant: "success" }),
-            onError: () => toast({ title: "Couldn't discard. Try again.", variant: "danger" }),
-            onSettled: () => setConfirming(false),
-          });
-        }}
       />
     </ChatCard>
   );
@@ -356,14 +380,74 @@ export function DiscardDialog(props: {
   onClose: () => void;
   onConfirm: () => void;
   loading: boolean;
+  /** The server said discarding also drops changes kept in the app: say so, ask once more. */
+  deep?: boolean;
 }) {
+  const { deep, ...rest } = props;
   return (
     <ConfirmDialog
-      {...props}
-      title="Discard these changes?"
-      description="The files go back to how they were before the agent touched them. This can't be undone."
-      confirmLabel="Discard changes"
+      {...rest}
+      title={deep ? "Also drop the kept changes?" : "Discard these changes?"}
+      description={
+        deep
+          ? "Some of these changes were already kept in the app. Discarding throws those away too, and the files go back to how they were. This can't be undone."
+          : "The files go back to how they were before the agent touched them. This can't be undone."
+      }
+      confirmLabel={deep ? "Discard everything" : "Discard changes"}
       tone="danger"
+    />
+  );
+}
+
+/**
+ * Discard, with the server's own second question: when discarding would also drop changes kept
+ * in the app it answers 409 `needs_confirm`, the dialog says so, and the second tap confirms.
+ */
+export function DiscardChanges({
+  open,
+  sessionId,
+  onClose,
+  onDiscarded,
+}: {
+  open: boolean;
+  sessionId: string | null;
+  onClose: () => void;
+  onDiscarded?: () => void;
+}) {
+  const discard = useDiscardSession();
+  const { toast } = useToast();
+  const [deep, setDeep] = useState(false);
+  const close = () => {
+    setDeep(false);
+    onClose();
+  };
+  return (
+    <DiscardDialog
+      open={open}
+      deep={deep}
+      onClose={close}
+      loading={discard.isPending}
+      onConfirm={() => {
+        if (!sessionId) return;
+        discard.mutate(
+          { id: sessionId, confirm: deep },
+          {
+            onSuccess: () => {
+              toast({ title: "Changes discarded", variant: "success" });
+              onDiscarded?.();
+              close();
+            },
+            onError: (err) => {
+              if (!deep && needsDiscardConfirm(err)) {
+                setDeep(true);
+                return;
+              }
+              toast({ title: errorMessage(err, "Couldn't discard. Try again."), variant: "danger" });
+              close();
+            },
+          },
+        );
+      }}
     />
   );
 }
@@ -586,6 +670,10 @@ export function OtherCard({ part }: { part: CardPart }) {
 
 /* ---- how a run ended, when it did not simply finish ---- */
 
+/** The harness refused to start because nobody signed it in (its own words vary a little). */
+const notSignedIn = (error: string | null): boolean =>
+  error !== null && /not (signed|logged) in|log ?in required|please (log|sign) in/i.test(error);
+
 /**
  * A run that stopped short says why and what to do next. Shown under the last turn only for the
  * newest run (`canAct`); older ones keep the explanation and lose the buttons.
@@ -619,6 +707,29 @@ export function EndCard({ run, prompt, canAct }: { run: RunView; prompt: string;
         </p>
         <p className="chat-card__note">
           Nothing is lost. Continue picks up where it stopped, with a fresh allowance.
+        </p>
+      </ChatCard>
+    );
+  }
+  if (run.status === "failed" && notSignedIn(run.error)) {
+    return (
+      <ChatCard
+        testId="end-card"
+        tone="warning"
+        icon={<CircleAlert />}
+        title="The program isn't signed in on this computer"
+        actions={
+          act && prompt !== "" ? (
+            <Button variant="primary" onClick={() => act(prompt)}>
+              Try again
+            </Button>
+          ) : null
+        }
+      >
+        <p>{run.error}</p>
+        <p className="chat-card__note">
+          Sign in once in a terminal on this computer (for Claude Code: run <code>claude</code> and
+          follow the steps), then try again. Settings › Plugins says when it is ready.
         </p>
       </ChatCard>
     );
@@ -663,13 +774,54 @@ const TRIGGER_WORDS: Record<string, string> = {
   manual: "Started by you",
 };
 
-/** One run of a routine: how it went, how long it took, what came of it, and the way in. */
-export function RoutineRunCard({ run, summary }: { run: AutomationRunDto; summary: string | null }) {
-  const words = RUN_WORDS[run.status];
+const going = (r: AutomationRunDto) => r.status === "queued" || r.status === "running";
+/** Where a run stands, as a key: the status and which steps wait for someone. */
+const standing = (r: AutomationRunDto) =>
+  `${r.status}|${r.nodes
+    .filter((n) => n.status === "waiting")
+    .map((n) => n.nodeId)
+    .join(",")}`;
+/** The placeholder the runner posts with the card; the run itself says more. */
+const STARTED = /: run started$/;
+
+/** What a run did or is doing, in one sentence, from the run itself. */
+function runSentence(run: AutomationRunDto): string {
+  const asks = run.nodes.find((n) => n.status === "waiting" && n.waitingFor === "approval");
+  if (asks) return `Waiting for your OK${asks.label ? ` on "${asks.label}"` : ""}.`;
+  if (going(run)) {
+    const step = run.nodes.find((n) => n.status === "running" || n.status === "waiting");
+    return step?.label ? `Working on "${step.label}".` : "Still at it.";
+  }
+  if (run.status === "failed")
+    return run.nodes.find((n) => n.status === "failed")?.error ?? "A step couldn't finish.";
+  if (run.status === "canceled") return run.missedReason ?? "Stopped before the end.";
+  const last = [...run.nodes].reverse().find((n) => n.status === "succeeded" && n.summary);
+  return last?.summary ?? "No summary for this run.";
+}
+
+/**
+ * One run of a routine: how it went, how long it took, what came of it, and the way in. While
+ * the run goes, the card follows it (`GET /automation-runs/:id`), and when it starts waiting for
+ * the owner or ends, the thread refetches so the question (an approval) and the end show.
+ */
+export function RoutineRunCard({ run: posted, summary }: { run: AutomationRunDto; summary: string | null }) {
+  const env = useChatEnv();
+  const live = useLiveAutomationRun(going(posted) ? posted.id : "").data;
+  const run = live ?? posted;
+  const refresh = useRefreshThread(env.threadId);
+  const now = standing(run);
+  const before = standing(posted);
+  useEffect(() => {
+    if (now !== before) void refresh().catch(() => undefined);
+  }, [now, before, refresh]);
+
+  const waits = run.nodes.some((n) => n.status === "waiting" && n.waitingFor === "approval");
+  const words = waits ? { label: "Waiting for you", variant: "accent" as const } : RUN_WORDS[run.status];
   const took =
     run.finishedAt !== null
       ? formatDuration(Date.parse(run.finishedAt) - Date.parse(run.startedAt))
       : null;
+  const said = summary && !STARTED.test(summary) && !going(run) ? summary : runSentence(run);
   return (
     <Card className="chat-card routine-run" data-testid="routine-run">
       <div className="chat-card__head">
@@ -682,7 +834,7 @@ export function RoutineRunCard({ run, summary }: { run: AutomationRunDto; summar
         </Badge>
       </div>
       <div className="chat-card__body">
-        <p>{summary ?? (run.status === "running" ? "Still at it." : "No summary for this run.")}</p>
+        <p>{said}</p>
         <p className="chat-card__note">
           {[TRIGGER_WORDS[run.trigger] ?? `Started by ${run.trigger}`, took ? `took ${took}` : null]
             .filter(Boolean)

@@ -48,6 +48,7 @@ export function spaceDto(s: Space, role: "owner" | "member" = "owner"): SpaceDto
     slug: s.slug,
     shortId: shortIdOf(s.id),
     role,
+    timeZone: s.timezone,
     createdAt: iso(s.createdAt),
   };
 }
@@ -215,7 +216,9 @@ export function messageDto(m: Message, url: AttachmentUrl): MessageDto {
   return {
     id: m.id,
     sessionId: m.sessionId,
-    author: m.authorKind as MessageDto["author"],
+    // The engine authors a handed-off task as "system" with the parent run as its ref; the
+    // screens read it as the asking agent's words ("Lead asked").
+    author: (m.authorKind === "system" && m.authorRef ? "agent" : m.authorKind) as MessageDto["author"],
     status: m.status === "queued" ? "queued" : "sent",
     runId: m.runId,
     text: m.text,
@@ -272,6 +275,8 @@ const THREAD_STATE: Record<string, ThreadDto["state"]> = {
 
 export interface ThreadFacts {
   thread: Thread;
+  /** The thread's agent was deleted: readable, takes no messages. */
+  agentDeleted?: boolean;
   /** The agent's or automation's name. */
   title: string;
   /** The open segment, or null before the first message. */
@@ -313,7 +318,8 @@ export function threadDto(f: ThreadFacts): ThreadDto {
         ? { text: t.lastMessagePreview, at: iso(t.lastMessageAt), from }
         : null,
     unreadCount: t.unreadCount,
-    state: THREAD_STATE[t.state] ?? "idle",
+    state: f.agentDeleted ? "idle" : (THREAD_STATE[t.state] ?? "idle"),
+    ...(f.agentDeleted ? { agentDeleted: true } : {}),
     segment,
     clearedAt: t.clearedBefore !== null ? iso(t.updatedAt) : null,
     createdAt: iso(t.createdAt),

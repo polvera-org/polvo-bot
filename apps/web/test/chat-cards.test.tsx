@@ -226,7 +226,7 @@ describe("cards in the conversation", () => {
     expect(ask).toHaveTextContent(/Nothing is merged/);
     expect(ask).toHaveTextContent("Into");
     await u.click(within(ask).getByRole("button", { name: "Approve" }));
-    expect(await screen.findByText("Pull request opened")).toBeInTheDocument();
+    expect(await screen.findByText("Approved. The pull request opens in a moment.")).toBeInTheDocument();
     await waitFor(() =>
       expect(within(lastTurn()).getByTestId("changes-card")).toHaveTextContent(
         "Sent for review as a pull request.",

@@ -27,15 +27,13 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 
 import {
-  ApiError,
   cancelRun,
-  commitSession,
-  discardSession,
+  errorMessage,
   resetThread,
+  unsavedWorkOf,
   uploadAttachment,
   useAgents,
   useCommitSession,
-  useDiscardSession,
   useEdges,
   useHarnesses,
   useMarkThreadRead,
@@ -48,22 +46,25 @@ import {
   type Agent,
   type Approval,
   type Thread,
+  type UnsavedWorkDetails,
 } from "../../api";
 import { PageScaffold } from "../../components/PageScaffold";
 import { lookOf, UNKNOWN_AGENT, useAgentLook } from "../../lib/agents";
-import { ApprovalCard, DiscardDialog } from "./cards";
+import { ApprovalCard, DiscardChanges } from "./cards";
 import type { CommandContext, CommandId } from "./commands";
 import { Composer } from "./Composer";
 import { Conversation } from "./Conversation";
 import { ChatEnvContext, type ChatEnv } from "./env";
-import { buildTimeline } from "./history";
+import { buildTimeline, type Row } from "./history";
 import { activityOf } from "./run";
 import {
   ApprovalSheet,
   ChangesSheet,
+  KEEP_MESSAGE,
   ModelSheet,
   ResetDialog,
   WorkspaceSheet,
+  type ResetAnswer,
   type ResetMode,
 } from "./sheets";
 import { startersFor } from "./starters";
@@ -118,16 +119,17 @@ function ThreadFrame({ threadId }: { threadId: string }) {
   const send = useSendThreadMessage(threadId);
   const removeQueued = useRemoveQueuedMessage(threadId);
   const commit = useCommitSession();
-  const discard = useDiscardSession();
   const requestPr = useRequestPullRequest();
   const runNow = useRunAutomation();
   const { mutate: markRead, isPending: marking } = useMarkThreadRead();
   const navigate = useNavigate();
   const { toast } = useToast();
-  const { live, running, lost, follow } = useLiveRun(tail.data?.activeRun, refresh);
+  const { live, running, lost, reconnecting, follow } = useLiveRun(tail.data?.activeRun, refresh);
 
   const [resetMode, setResetMode] = useState<ResetMode | null>(null);
-  const [resetBusy, setResetBusy] = useState<"keep" | "discard" | "plain" | null>(null);
+  const [resetBusy, setResetBusy] = useState<ResetAnswer | null>(null);
+  /** What the server said is unsaved when it refused `/new` or `/clear` (409). */
+  const [unsaved, setUnsaved] = useState<UnsavedWorkDetails | null>(null);
   const [changesOpen, setChangesOpen] = useState(false);
   const [discarding, setDiscarding] = useState(false);
   const [modelOpen, setModelOpen] = useState(false);
@@ -161,8 +163,7 @@ function ThreadFrame({ threadId }: { threadId: string }) {
   }, [unread, threadId]);
 
   const fail = useCallback(
-    (err: unknown, fallback: string) =>
-      toast({ title: err instanceof ApiError ? err.message : fallback, variant: "danger" }),
+    (err: unknown, fallback: string) => toast({ title: errorMessage(err, fallback), variant: "danger" }),
     [toast],
   );
 
@@ -199,7 +200,7 @@ function ThreadFrame({ threadId }: { threadId: string }) {
       lookOf: agentLook,
       session,
       workspaceName,
-      readOnly: false,
+      readOnly: thread?.agentDeleted === true,
       thinksWith: (h, m) => thinksWith(harnesses, h, m),
       openModel: () => setModelOpen(true),
       openChanges: () => setChangesOpen(true),
@@ -207,7 +208,7 @@ function ThreadFrame({ threadId }: { threadId: string }) {
       requestPr: askPr,
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [threadId, look, session, workspaceName, harnesses, sendMessage, askPr, agents],
+    [threadId, look, session, workspaceName, harnesses, sendMessage, askPr, agents, thread?.agentDeleted],
   );
 
   if (tail.isPending) {
@@ -236,6 +237,8 @@ function ThreadFrame({ threadId }: { threadId: string }) {
   }
 
   const routine = thread.kind === "routine";
+  /** The agent was deleted: its thread stays to read, and takes nothing new. */
+  const gone = thread.agentDeleted === true;
   const empty = !rows.some((r) => r.kind === "message" || r.kind === "turn" || r.kind === "routine");
   const hasChanges = session?.changes === "uncommitted";
   const commands: CommandContext = {
@@ -243,7 +246,9 @@ function ThreadFrame({ threadId }: { threadId: string }) {
     hasChanges,
     hasKept: session?.changes === "committed",
     canOpenPr: session?.canOpenPr ?? false,
-    hasConversation: thread.segment.sessionId !== null,
+    // The server opens a session as soon as the agent exists, so "already new" means nothing
+    // has been said since the last fresh start (a compacted conversation still counts).
+    hasConversation: running || saidSinceFreshStart(rows),
     hasHistory: !empty,
   };
 
@@ -257,7 +262,7 @@ function ThreadFrame({ threadId }: { threadId: string }) {
   const keep = (note = "") => {
     if (!session) return;
     commit.mutate(
-      { id: session.id, message: note || "Changes from chat" },
+      { id: session.id, message: note || KEEP_MESSAGE },
       {
         onSuccess: (res) => {
           setChangesOpen(false);
@@ -275,19 +280,33 @@ function ThreadFrame({ threadId }: { threadId: string }) {
     );
   };
 
-  /** `/new` and `/clear`. Waiting changes are settled first, as the owner chose. */
-  const reset = async (mode: ResetMode, changes: "keep" | "discard" | "plain") => {
-    setResetBusy(changes);
+  /**
+   * `/new` and `/clear`. The server settles waiting changes itself: without an answer it refuses
+   * with 409 `unsaved_work`, the dialog asks, and the same call goes again with the decision.
+   */
+  const reset = async (mode: ResetMode, answer: ResetAnswer) => {
+    setResetBusy(answer);
     try {
-      if (session && changes === "keep") await commitSession(session.id, "Changes from chat");
-      if (session && changes === "discard") await discardSession(session.id);
-      await resetThread(threadId, mode);
+      await resetThread(
+        threadId,
+        mode,
+        answer === "plain"
+          ? undefined
+          : { decision: answer, ...(answer === "commit" ? { commitMessage: KEEP_MESSAGE } : {}) },
+      );
       await refresh().catch(() => undefined);
       scroll.stick();
       setResetMode(null);
+      setUnsaved(null);
       if (mode === "clear") toast({ title: "Chat cleared", variant: "success" });
+      else if (answer === "commit") toast({ title: "Changes kept. New conversation.", variant: "success" });
     } catch (err) {
-      fail(err, "Couldn't do that. Try again.");
+      const question = unsavedWorkOf(err);
+      if (question && answer === "plain") {
+        // Ask, then repeat with the answer (the dialog's buttons call `reset` again).
+        setUnsaved(question);
+        setResetMode(mode);
+      } else fail(err, "Couldn't do that. Try again.");
     } finally {
       setResetBusy(null);
     }
@@ -296,11 +315,12 @@ function ThreadFrame({ threadId }: { threadId: string }) {
   const command = (id: CommandId, note: string) => {
     switch (id) {
       case "new":
-        // Nothing is lost by a new conversation, so it only asks when changes are waiting.
-        if (hasChanges) setResetMode("new");
-        else void reset("new", "plain");
+        // Nothing is lost by a new conversation, so it only asks when the server says changes
+        // are waiting (and then the dialog opens with the question).
+        void reset("new", "plain");
         return;
       case "clear":
+        setUnsaved(null);
         setResetMode("clear");
         return;
       case "diff":
@@ -336,7 +356,7 @@ function ThreadFrame({ threadId }: { threadId: string }) {
     : `/agents/${thread.agentId ?? ""}`;
   const doing = live ? activityOf(live, (id) => agentLook(id).name) : null;
   const starters =
-    !routine && agent
+    !routine && !gone && agent
       ? startersFor({
           name: agent.name,
           job: agent.job,
@@ -353,7 +373,13 @@ function ThreadFrame({ threadId }: { threadId: string }) {
       title={thread.title}
       subtitle={
         <span className="thread-sub">
-          <span className="thread-sub__status">{doing?.label ?? statusLine(thread, agent)}</span>
+          <span className="thread-sub__status">
+            {gone
+              ? "Deleted"
+              : reconnecting
+                ? "Reconnecting…"
+                : (doing?.label ?? statusLine(thread, agent))}
+          </span>
           {!routine && workspaceName ? (
             <span className="thread-sub__where"> · in {workspaceName}</span>
           ) : null}
@@ -380,7 +406,7 @@ function ThreadFrame({ threadId }: { threadId: string }) {
         onClick: () => void navigate(profile),
       }}
       actions={
-        routine ? null : (
+        routine || gone ? null : (
           <Menu
             aria-label="Chat options"
             placement="bottom-end"
@@ -437,7 +463,14 @@ function ThreadFrame({ threadId }: { threadId: string }) {
               {scroll.unseen ? "New messages" : "Jump to latest"}
             </Button>
           ) : null}
-          {routine ? (
+          {gone ? (
+            <div className="thread-actions">
+              <p className="thread-actions__note">
+                {thread.title} was deleted. This chat stays here to read, but takes no new
+                messages.
+              </p>
+            </div>
+          ) : routine ? (
             <div className="thread-actions">
               <p className="thread-actions__note">
                 A routine reports here after every run. It doesn't read messages.
@@ -556,10 +589,13 @@ function ThreadFrame({ threadId }: { threadId: string }) {
       <ResetDialog
         mode={resetMode}
         agentName={look.name}
-        hasChanges={hasChanges}
+        unsaved={unsaved}
         busy={resetBusy}
-        onClose={() => setResetMode(null)}
-        onReset={(changes) => resetMode && void reset(resetMode, changes)}
+        onClose={() => {
+          setResetMode(null);
+          setUnsaved(null);
+        }}
+        onReset={(answer) => resetMode && void reset(resetMode, answer)}
       />
       <ChangesSheet
         open={changesOpen}
@@ -570,21 +606,11 @@ function ThreadFrame({ threadId }: { threadId: string }) {
         onKeep={() => keep()}
         onDiscard={() => setDiscarding(true)}
       />
-      <DiscardDialog
+      <DiscardChanges
         open={discarding}
+        sessionId={session?.id ?? null}
         onClose={() => setDiscarding(false)}
-        loading={discard.isPending}
-        onConfirm={() => {
-          if (!session) return;
-          discard.mutate(session.id, {
-            onSuccess: () => {
-              setChangesOpen(false);
-              toast({ title: "Changes discarded", variant: "success" });
-            },
-            onError: (err) => fail(err, "Couldn't discard. Try again."),
-            onSettled: () => setDiscarding(false),
-          });
-        }}
+        onDiscarded={() => setChangesOpen(false)}
       />
       <ApprovalSheet approval={prApproval} onClose={() => setPrApproval(null)} />
       <ModelSheet open={modelOpen} onClose={() => setModelOpen(false)} thread={thread} />
@@ -595,4 +621,13 @@ function ThreadFrame({ threadId }: { threadId: string }) {
       />
     </PageScaffold>
   );
+}
+
+function saidSinceFreshStart(rows: readonly Row[]): boolean {
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const r = rows[i]!;
+    if (r.kind === "divider" && (r.reason === "new" || r.reason === "workspace-changed")) return false;
+    if (r.kind === "message" || r.kind === "turn" || r.kind === "routine") return true;
+  }
+  return false;
 }

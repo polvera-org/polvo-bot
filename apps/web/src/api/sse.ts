@@ -10,27 +10,45 @@ export interface RunStreamHandlers {
   onEvent: (e: RunEvent) => void;
   /** Stream finished (terminal status seen) or gave up reconnecting. */
   onEnd: (reason: "terminal" | "lost") => void;
+  /**
+   * The connection dropped and is being retried (`reconnecting`), or is back (`live`). The server
+   * restarting or the network going away look the same from here; the run's log is kept, so
+   * reconnecting resumes after the last event seen and nothing is lost or shown twice.
+   */
+  onConnection?: (state: "live" | "reconnecting") => void;
 }
 
 export interface RunStreamOptions {
   /** Resume point; events with seq <= after are skipped. */
   after?: number;
+  /** Attempts in a row before giving up ("lost"). Default: about five minutes' worth. */
   maxRetries?: number;
+  /** First retry delay; each further one waits longer, up to `maxRetryDelayMs`. */
   retryDelayMs?: number;
+  maxRetryDelayMs?: number;
 }
 
 /**
  * Subscribes to a run's SSE feed (`GET /runs/:id/events?after=<seq>&space=<id>`). Reconnects with
- * the last seq seen when the connection drops. The only place in the app that opens an event
- * stream (through the transport switch). Returns an unsubscribe fn.
+ * the last seq seen when the connection drops: `after` is the same cursor as `Last-Event-ID`, and
+ * the server prefers it, so a reconnect resumes exactly after the last event drawn whether the
+ * browser or this code retries. The only place in the app that opens an event stream (through the
+ * transport switch). Returns an unsubscribe fn.
  */
 export function subscribeRun(
   runId: string,
   handlers: RunStreamHandlers,
   opts: RunStreamOptions = {},
 ): () => void {
-  const maxRetries = opts.maxRetries ?? 8;
+  const maxRetries = opts.maxRetries ?? 70;
   const retryDelay = opts.retryDelayMs ?? 500;
+  const maxRetryDelay = opts.maxRetryDelayMs ?? 5000;
+  let dropped = false;
+  const connection = (state: "live" | "reconnecting") => {
+    if (state === "reconnecting" ? dropped : !dropped) return;
+    dropped = state === "reconnecting";
+    handlers.onConnection?.(state);
+  };
   let last = opts.after ?? 0;
   let es: RunEventSource | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -61,6 +79,7 @@ export function subscribeRun(
       if (!isRunEvent(parsed) || parsed.seq <= last) return;
       last = parsed.seq;
       retries = 0;
+      connection("live");
       handlers.onEvent(parsed);
       if (parsed.type === "run.status" && isTerminal(parsed.status)) {
         stopped = true;
@@ -69,6 +88,11 @@ export function subscribeRun(
       }
     };
     for (const t of RUN_EVENT_TYPES) source.addEventListener(t, onMessage);
+    source.onopen = () => {
+      if (stopped || es !== source) return;
+      retries = 0;
+      connection("live");
+    };
 
     source.onerror = () => {
       if (stopped || es !== source) return;
@@ -86,7 +110,8 @@ export function subscribeRun(
       return;
     }
     retries += 1;
-    timer = setTimeout(connect, Math.min(retryDelay * retries, 5000));
+    connection("reconnecting");
+    timer = setTimeout(connect, Math.min(retryDelay * retries, maxRetryDelay));
   };
 
   const connect = () => {

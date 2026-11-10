@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { userSchema } from "./spaces.js";
+import { timeZoneName, userSchema } from "./spaces.js";
 
 /**
  * PROVISIONAL (frozen at `contract-freeze`). First-run setup and sign-in for the single owner.
@@ -68,6 +68,8 @@ export const setupInput = z.object({
   firstAgent: z.string().max(100).optional(),
   /** `POLVO_SETUP_TOKEN`. Wrong or missing when required: 403 `forbidden`. */
   setupToken: z.string().max(200).optional(),
+  /** The browser's time zone, stored on the first space. Omitted: the server's default. */
+  timeZone: timeZoneName.optional(),
 });
 export type SetupInput = z.input<typeof setupInput>;
 

@@ -6,6 +6,8 @@ export const API_ERROR_STATUS = {
   unauthenticated: 401,
   forbidden: 403,
   space_forbidden: 403,
+  /** A state-changing request from another origin than the app's own (CSRF). */
+  csrf_forbidden: 403,
   not_found: 404,
   conflict: 409,
   rate_limited: 429,

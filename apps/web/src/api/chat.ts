@@ -1,3 +1,7 @@
+import {
+  approvalDecidedDetails,
+  type ApprovalRemember,
+} from "@polvo/shared";
 import type {
   ApprovalDto,
   AttachmentDto,
@@ -13,7 +17,7 @@ import type {
 } from "@polvo/shared";
 import { useMutation } from "@tanstack/react-query";
 
-import { request } from "./client";
+import { ApiError, request } from "./client";
 import { useInvalidateSpace, useSpaceQuery } from "./hooks";
 
 /**
@@ -56,8 +60,15 @@ export const getSessionDiff = (id: string) => request<SessionDiff>(`${s(id)}/dif
 /** Keep the changes. Private files are left out; `skipped` names them. */
 export const commitSession = (id: string, message: string) =>
   request<CommitResult>(`${s(id)}/commit`, { method: "POST", body: { message } });
-export const discardSession = (id: string) =>
-  request<Session>(`${s(id)}/discard`, { method: "POST" });
+/**
+ * Throw the changes away. When that would also drop commits made in the app, the server asks
+ * first (409, `details.reason = "needs_confirm"`); call again with `confirm`.
+ */
+export const discardSession = (id: string, opts: { confirm?: boolean } = {}) =>
+  request<Session>(`${s(id)}/discard`, {
+    method: "POST",
+    ...(opts.confirm ? { body: { confirm: true } } : {}),
+  });
 /**
  * Ask to open a pull request. Nothing leaves the machine yet: the answer is an approval that
  * says exactly what would be pushed, and it happens when that approval is approved.
@@ -69,9 +80,27 @@ export const requestPullRequest = (id: string, title: string, body?: string) =>
 export const listApprovals = async (status?: Approval["status"]) =>
   (await request<{ items: Approval[] }>("/approvals", { query: { status } })).items;
 export const getApproval = (id: string) => request<Approval>(a(id));
-/** Answer an approval. The first answer wins; a second one fails with 409. */
-export const decideApproval = (id: string, decision: "approve" | "deny") =>
-  request<Approval>(`${a(id)}/decision`, { method: "POST", body: { decision } });
+/**
+ * Answer an approval. The first answer wins; a second one fails with 409 and `details.status`, the
+ * answer that was stored (`approvalAnsweredOf`). `remember` ("always allow") goes with approve only.
+ * An approval that ran out while the owner was deciding comes back `expired`.
+ */
+export const decideApproval = (
+  id: string,
+  decision: "approve" | "deny",
+  remember?: ApprovalRemember,
+) =>
+  request<Approval>(`${a(id)}/decision`, {
+    method: "POST",
+    body: { decision, ...(remember && decision === "approve" ? { remember } : {}) },
+  });
+
+/** The stored answer, when deciding failed because the approval was answered already. */
+export function approvalAnsweredOf(err: unknown): Approval["status"] | null {
+  if (!(err instanceof ApiError) || err.status !== 409) return null;
+  const parsed = approvalDecidedDetails.safeParse(err.details);
+  return parsed.success ? parsed.data.status : null;
+}
 
 export const useSessions = () => useSpaceQuery(["sessions"], listSessions);
 export const useSession = (id: string) =>
@@ -94,7 +123,18 @@ export const useCommitSession = () =>
   useSessionAction(({ id, message }: { id: string; message: string }) =>
     commitSession(id, message),
   );
-export const useDiscardSession = () => useSessionAction(discardSession);
+export const useDiscardSession = () =>
+  useSessionAction((id: string | { id: string; confirm?: boolean }) =>
+    typeof id === "string" ? discardSession(id) : discardSession(id.id, { confirm: id.confirm }),
+  );
+
+/** The 409 that says discarding would also drop commits made in the app. */
+export const needsDiscardConfirm = (err: unknown): boolean =>
+  err instanceof ApiError &&
+  err.status === 409 &&
+  typeof err.details === "object" &&
+  err.details !== null &&
+  (err.details as { reason?: unknown }).reason === "needs_confirm";
 export const useRequestPullRequest = () =>
   useSessionAction(({ id, title }: { id: string; title: string }) =>
     requestPullRequest(id, title),
@@ -107,11 +147,24 @@ export const useUpdateSession = () =>
 export function useDecideApproval() {
   const invalidate = useInvalidateSpace();
   return useMutation({
-    mutationFn: ({ id, decision }: { id: string; decision: "approve" | "deny" }) =>
-      decideApproval(id, decision),
-    // Also on failure: a 409 means someone (or the clock) answered first, so read it again.
+    mutationFn: ({
+      id,
+      decision,
+      remember,
+    }: {
+      id: string;
+      decision: "approve" | "deny";
+      remember?: ApprovalRemember;
+    }) => decideApproval(id, decision, remember),
+    // Also on failure: a 409 means someone (or the clock) answered first, so read it again. An
+    // approved publish puts a page live, so pages are read again too.
     onSettled: () =>
-      Promise.all([invalidate("approvals"), invalidate("threads"), invalidate("sessions")]),
+      Promise.all([
+        invalidate("approvals"),
+        invalidate("threads"),
+        invalidate("sessions"),
+        invalidate("pages"),
+      ]),
   });
 }
 

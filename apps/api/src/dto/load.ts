@@ -21,7 +21,7 @@ import {
 } from "@polvo/db";
 import type { Session, TenantDb, Thread, Workspace } from "@polvo/db";
 import type { SpaceRef } from "@polvo/kernel";
-import { isTerminalRunState } from "@polvo/shared";
+import { INTERNAL_NOTICE_CODES, isTerminalRunState } from "@polvo/shared";
 import type {
   ApprovalDto,
   RunDto,
@@ -57,7 +57,10 @@ async function lastOwnerMessages(db: TenantDb, threadIds: string[]): Promise<Map
 
 /** Every thread of the space, newest activity first. */
 export async function loadThreads(db: TenantDb): Promise<ThreadDto[]> {
-  const items = await listThreads(db, { limit: 500 });
+  // A deleted agent's thread is archived with it, but stays readable: it is listed, marked.
+  const items = (await listThreads(db, { limit: 500, includeArchived: true })).filter(
+    (i) => !i.thread.archivedAt || Boolean(i.agent?.deletedAt),
+  );
   const workspaces = new Map((await listWorkspaces(db, { includeArchived: true })).map((w) => [w.id, w]));
   const agents = new Map((await listAgents(db, { includeDeleted: true })).map((a) => [a.id, a]));
   const sessionIds = items.map((i) => i.thread.currentSessionId).filter((v): v is string => v !== null);
@@ -66,10 +69,11 @@ export async function loadThreads(db: TenantDb): Promise<ThreadDto[]> {
     : new Map<string, Session>();
   const owners = await lastOwnerMessages(db, items.map((i) => i.thread.id));
   return items
-    .filter((i) => !i.agent?.deletedAt && !i.automation?.deletedAt)
+    .filter((i) => !i.automation?.deletedAt)
     .map((i) =>
       threadDto({
         thread: i.thread,
+        agentDeleted: Boolean(i.agent?.deletedAt),
         title: i.agent?.name ?? i.automation?.name ?? i.thread.title,
         segment: i.thread.currentSessionId ? (segments.get(i.thread.currentSessionId) ?? null) : null,
         defaultWorkspaceId: i.thread.agentId ? (agents.get(i.thread.agentId)?.defaultWorkspaceId ?? null) : null,
@@ -96,6 +100,7 @@ export async function loadThread(db: TenantDb, thread: Thread): Promise<ThreadDt
   const owners = await lastOwnerMessages(db, [thread.id]);
   return threadDto({
     thread,
+    agentDeleted: Boolean(agent?.deletedAt),
     title,
     segment,
     defaultWorkspaceId: agent?.defaultWorkspaceId ?? null,
@@ -120,12 +125,17 @@ export async function pendingSessions(engine: Engine, space: SpaceRef): Promise<
   return new Set(pending.map((a) => a.sessionId).filter((v): v is string => typeof v === "string"));
 }
 
+/** False for events the engine keeps for itself (`INTERNAL_NOTICE_CODES`): never sent to the screen. */
+export function isVisibleEvent(e: { type: string; code?: unknown }): boolean {
+  return !(e.type === "notice" && (INTERNAL_NOTICE_CODES as readonly unknown[]).includes(e.code));
+}
+
 /** Every event of the given finished runs, in run order. The active run streams instead. */
 async function finishedEvents(engine: Engine, space: SpaceRef, runs: RunDto[]): Promise<RunEvent[]> {
   const out: RunEvent[] = [];
   for (const r of runs) {
     if (!isTerminalRunState(r.status)) continue;
-    out.push(...((await engine.hub.read(space, r.id)) as unknown as RunEvent[]));
+    out.push(...((await engine.hub.read(space, r.id)) as unknown as RunEvent[]).filter(isVisibleEvent));
   }
   return out;
 }

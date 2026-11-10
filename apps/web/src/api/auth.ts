@@ -11,7 +11,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback } from "react";
 
 import { setActiveSpaceId } from "../state/activeSpace";
-import { ApiError, request } from "./client";
+import { ApiError, browserTimeZone, request } from "./client";
 import { listThreads, sendThreadMessage } from "./threads";
 import { isMockTransport } from "./transport";
 
@@ -75,11 +75,29 @@ export const getSetupStatus = (opts: { recheck?: boolean } = {}) =>
     space: false,
     query: { recheck: opts.recheck ? "1" : undefined },
   });
+/** The browser's time zone goes along, so the first space's schedules and budgets run in it. */
 export const runSetup = (body: SetupInput) =>
-  request<SetupResult>("/setup", { method: "POST", body, space: false });
+  request<SetupResult>("/setup", {
+    method: "POST",
+    body: { ...browserTimeZone(), ...body },
+    space: false,
+  });
 export const signIn = (body: SignInInput) =>
   request<MeResult>("/auth/sign-in", { method: "POST", body, space: false });
-export const signOut = () => request<void>("/auth/sign-out", { method: "POST", space: false });
+/**
+ * Set by a deliberate sign-out, so the guard does not offer to bring the owner back to the screen
+ * they signed out from (a sign-in that ran out does). Read once with `wasSignedOutOnPurpose()`.
+ */
+let deliberateSignOut = false;
+export const wasSignedOutOnPurpose = (): boolean => {
+  const was = deliberateSignOut;
+  deliberateSignOut = false;
+  return was;
+};
+export const signOut = async () => {
+  await request<void>("/auth/sign-out", { method: "POST", space: false });
+  deliberateSignOut = true;
+};
 
 export function useSetupStatus(enabled = true) {
   return useQuery({ queryKey: ["setup"], queryFn: () => getSetupStatus(), enabled });

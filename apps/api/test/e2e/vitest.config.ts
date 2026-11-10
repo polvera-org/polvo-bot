@@ -5,7 +5,8 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   test: {
     root: new URL("../..", import.meta.url).pathname,
-    include: ["test/e2e/**/*.test.ts"],
+    // The contract tests (step `integrate-*`) boot the same composed process.
+    include: ["test/e2e/**/*.test.ts", "test/contract/**/*.test.ts"],
     fileParallelism: false,
     testTimeout: 60_000,
     hookTimeout: 120_000,

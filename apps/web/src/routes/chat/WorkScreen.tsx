@@ -18,7 +18,8 @@ import "./chat.css";
 
 /**
  * Route `/chat/:threadId/work/:sessionId`: what a helper did when the agent you talk to handed it
- * a task. Read-only: you talk to the agent you asked, not to its helper.
+ * a task, or what an agent step of a routine's run did (`threadId` is then the routine's thread).
+ * Read-only: you talk to the agent you asked, not to its helper.
  */
 export function WorkScreen() {
   const { threadId = "", sessionId = "" } = useParams();
@@ -36,6 +37,10 @@ function Work({ threadId, sessionId }: { threadId: string; sessionId: string }) 
   const refresh = useCallback(async () => void (await refetch()), [refetch]);
   const { live, running, lost } = useLiveRun(detail.data?.activeRun, refresh);
   const parent = `/chat/${threadId}`;
+  // An agent step of a routine's run: no agent asked, the routine did.
+  const routine = thread.data?.kind === "routine" && !detail.data?.session.parentSessionId;
+  const routineName = thread.data?.title ?? "The routine";
+  const pageTitle = routine ? `${routineName} run` : "Handed-off work";
 
   const rows = useMemo(
     () => (detail.data ? buildTimeline({ history: historyOfSession(detail.data), live }) : []),
@@ -69,14 +74,14 @@ function Work({ threadId, sessionId }: { threadId: string; sessionId: string }) 
 
   if (detail.isPending) {
     return (
-      <PageScaffold title="Handed-off work" back={parent}>
+      <PageScaffold title={pageTitle} back={parent}>
         <SkeletonList label="Loading" />
       </PageScaffold>
     );
   }
   if (detail.isError || !session) {
     return (
-      <PageScaffold title="Handed-off work" back={parent}>
+      <PageScaffold title={pageTitle} back={parent}>
         <Banner
           tone="danger"
           title="Couldn't open this work."
@@ -97,8 +102,8 @@ function Work({ threadId, sessionId }: { threadId: string; sessionId: string }) 
     <PageScaffold
       className="thread-screen"
       title={helper.name}
-      documentTitle={`${helper.name}'s work`}
-      subtitle={doing?.label ?? `Helping ${asker.name}`}
+      documentTitle={routine ? `${helper.name} in ${pageTitle}` : `${helper.name}'s work`}
+      subtitle={doing?.label ?? (routine ? `A step of ${pageTitle}` : `Helping ${asker.name}`)}
       media={
         <AgentAvatar
           seed={helper.seed}
@@ -114,10 +119,12 @@ function Work({ threadId, sessionId }: { threadId: string; sessionId: string }) 
       footer={
         <div className="thread-actions">
           <p className="thread-actions__note">
-            You are reading {helper.name}'s work. To change anything, tell {asker.name}.
+            {routine
+              ? `You are reading what ${helper.name} did in this run of ${routineName}. To change it, edit the routine.`
+              : `You are reading ${helper.name}'s work. To change anything, tell ${asker.name}.`}
           </p>
           <Button leadingIcon={<ArrowLeft />} onClick={() => void navigate(parent)}>
-            Back to {asker.name}
+            Back to {routine ? routineName : asker.name}
           </Button>
         </div>
       }

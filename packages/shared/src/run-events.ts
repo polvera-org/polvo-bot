@@ -71,8 +71,19 @@ export const NOTICE_CODES = [
   "restart",
   "budget_warning",
   "harness_note",
+  /** Delegation: a helper was refused, stopped with its caller, or its end was written after a restart. */
+  "delegation_refused",
+  "delegation_stopped",
+  "delegation_interrupted",
 ] as const;
 export type NoticeCode = (typeof NOTICE_CODES)[number];
+
+/**
+ * Notices the engine records for itself and the API leaves out of what it sends to the screen.
+ * `router_skipped` is written on every new segment while no router key is set; the pick line
+ * ("Using Claude Code · Sonnet") already says what was chosen.
+ */
+export const INTERNAL_NOTICE_CODES: readonly NoticeCode[] = ["router_skipped"];
 
 /** A changed file, as the final report lists it. `hidden`: a sensitive file, counted, never shown. */
 export interface ReportFile {

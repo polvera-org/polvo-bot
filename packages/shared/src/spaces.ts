@@ -27,12 +27,35 @@ export const spaceSchema = z.object({
   slug: z.string(),
   shortId: z.string(),
   role: spaceRole.optional(),
+  /** IANA name; schedules, budgets and "today" run in it. */
+  timeZone: z.string().optional(),
   createdAt: isoDate,
 });
 export type SpaceDto = z.infer<typeof spaceSchema>;
 
-export const spaceCreateInput = z.object({ name: z.string().trim().min(1).max(80) });
+/**
+ * An IANA time zone name ("Europe/Lisbon"), as the browser reports it
+ * (`Intl.DateTimeFormat().resolvedOptions().timeZone`). Schedules, budgets and "today" run in it.
+ */
+export const timeZoneName = z
+  .string()
+  .min(1)
+  .max(64)
+  .refine((tz) => {
+    try {
+      new Intl.DateTimeFormat("en", { timeZone: tz });
+      return true;
+    } catch {
+      return false;
+    }
+  }, "Not a time zone the server knows.");
+
+export const spaceCreateInput = z.object({
+  name: z.string().trim().min(1).max(80),
+  /** The owner's time zone. Omitted: the server's default. */
+  timeZone: timeZoneName.optional(),
+});
 export type SpaceCreateInput = z.infer<typeof spaceCreateInput>;
 
-export const spacePatchInput = spaceCreateInput;
+export const spacePatchInput = spaceCreateInput.pick({ name: true });
 export type SpacePatchInput = z.infer<typeof spacePatchInput>;

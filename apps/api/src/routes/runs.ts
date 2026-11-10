@@ -1,21 +1,36 @@
 // Runs and approvals. Approvals are a resource of their own: not every approval has a run (a pull
 // request, a page publish). The first decision wins; a second one answers 409.
+import type { Engine } from "@polvo/engine";
 import { getRun } from "@polvo/db";
-import { APPROVAL_STATUSES, approvalSchema, runSchema } from "@polvo/shared";
+import { APPROVAL_STATUSES, approvalDecisionInput, approvalSchema, runSchema } from "@polvo/shared";
 import type { FastifyRequest } from "fastify";
 import { z } from "zod";
 
 import type { RouteContext, ZApp } from "../app.js";
+import { isVisibleEvent } from "../dto/load.js";
 import { approvalDto, runDto } from "../dto/map.js";
-import { approvalDecisionInputExt } from "../dto/pending.js";
 import { inSpace, spaceOf, userOf } from "../http/context.js";
 import { conflict, notFound } from "../http/errors.js";
 import { cursorOf, streamRun } from "../http/sse.js";
 
 const idParam = z.object({ id: z.uuid() });
 
+/** The hub as the screen sees it: internal notices (`INTERNAL_NOTICE_CODES`) are left out. */
+function visibleHub(hub: Engine["hub"]): Engine["hub"] {
+  const view = Object.create(hub) as Engine["hub"];
+  view.subscribe = (space, runId, after, sink) =>
+    hub.subscribe(space, runId, after, {
+      ...sink,
+      send: (e) => {
+        if (isVisibleEvent(e)) sink.send(e);
+      },
+    });
+  return view;
+}
+
 export function runRoutes(app: ZApp, ctx: RouteContext): void {
   const { engine } = ctx.deps;
+  const hub = visibleHub(engine.hub);
 
   const mustRun = async (req: FastifyRequest, id: string) => {
     const r = await inSpace(req, (db) => getRun(db, id));
@@ -44,11 +59,11 @@ export function runRoutes(app: ZApp, ctx: RouteContext): void {
     },
     async (req, reply) => {
       const run = await mustRun(req, req.params.id);
-      await streamRun(req, reply, engine.hub, spaceOf(req), run.id, cursorOf(req, req.query.after), ctx.sseHeartbeatMs);
+      await streamRun(req, reply, hub, spaceOf(req), run.id, cursorOf(req, req.query.after), ctx.sseHeartbeatMs);
     },
   );
 
-  const decide = async (req: FastifyRequest, approvalId: string, body: z.infer<typeof approvalDecisionInputExt>, runId?: string) => {
+  const decide = async (req: FastifyRequest, approvalId: string, body: z.infer<typeof approvalDecisionInput>, runId?: string) => {
     const space = spaceOf(req);
     const current = await engine.approvals.view(space, approvalId);
     if (runId !== undefined && current.runId !== runId) throw notFound("That approval");
@@ -87,13 +102,13 @@ export function runRoutes(app: ZApp, ctx: RouteContext): void {
 
   app.post(
     "/api/approvals/:id/decision",
-    { schema: { params: idParam, body: approvalDecisionInputExt, response: { 200: approvalSchema } } },
+    { schema: { params: idParam, body: approvalDecisionInput, response: { 200: approvalSchema } } },
     (req) => decide(req, req.params.id, req.body),
   );
 
   app.post(
     "/api/runs/:id/approvals/:approvalId",
-    { schema: { params: z.object({ id: z.uuid(), approvalId: z.uuid() }), body: approvalDecisionInputExt, response: { 200: approvalSchema } } },
+    { schema: { params: z.object({ id: z.uuid(), approvalId: z.uuid() }), body: approvalDecisionInput, response: { 200: approvalSchema } } },
     (req) => decide(req, req.params.approvalId, req.body, req.params.id),
   );
 }

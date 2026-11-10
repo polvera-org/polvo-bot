@@ -198,6 +198,7 @@ export const routes = [
         slug: slugify(v.spaceName),
         shortId: id.slice(0, 4),
         role: "owner",
+        ...(v.timeZone ? { timeZone: v.timeZone } : {}),
         createdAt: ctx.now(),
       };
       ctx.db.table<SpaceRow>(T.spaces).insert(space);

@@ -1,8 +1,8 @@
 import { Banner, Button } from "@polvo/ui";
 import { useEffect } from "react";
-import { Navigate, Outlet } from "react-router";
+import { Navigate, Outlet, useLocation } from "react-router";
 
-import { useMe, useSetupStatus, useSpaces } from "../api";
+import { useMe, useSetupStatus, useSpaces, wasSignedOutOnPurpose } from "../api";
 import { setActiveSpaceId, useActiveSpaceId } from "../state/activeSpace";
 import { resolveActiveSpace } from "../state/useActiveSpace";
 import { CreateFirstSpace } from "./CreateSpace";
@@ -42,22 +42,47 @@ function useAuthDoor(): { door: "app" | "welcome" | "sign-in" | undefined; retry
   return { door: setup.data.needed ? "welcome" : "sign-in" };
 }
 
-/** The app proper: only for the signed-in owner. Everyone else is sent to the right door. */
+/** Where to go back to after signing in: carried in the router state of `/sign-in`. */
+interface SignInState {
+  from?: string;
+}
+
+const backTo = (state: unknown): string => {
+  const from = (state as SignInState | null)?.from;
+  // Only a path inside the app: never another origin, never the doors themselves.
+  return typeof from === "string" && from.startsWith("/") && !from.startsWith("//") &&
+    !/^\/(sign-in|welcome)\b/.test(from)
+    ? from
+    : "/";
+};
+
+/**
+ * The app proper: only for the signed-in owner. Everyone else is sent to the right door. A 401
+ * anywhere (the sign-in ran out) lands here too (`createQueryClient`), and sign-in brings the
+ * owner back to where they were.
+ */
 export function RequireAuth() {
   const { door, retry } = useAuthDoor();
+  const { pathname, search, hash } = useLocation();
   if (retry) return <Unreachable retry={retry} />;
   if (door === undefined) return <Loading />;
   if (door === "welcome") return <Navigate to="/welcome" replace />;
-  if (door === "sign-in") return <Navigate to="/sign-in" replace />;
+  if (door === "sign-in") {
+    const state: SignInState | null = wasSignedOutOnPurpose()
+      ? null
+      : { from: `${pathname}${search}${hash}` };
+    return <Navigate to="/sign-in" replace state={state} />;
+  }
   return <Outlet />;
 }
 
 /** Wraps `/welcome` and `/sign-in`: each shows only to the visitor it is for. */
 export function AuthDoor({ only }: { only: "welcome" | "sign-in" }) {
   const { door, retry } = useAuthDoor();
+  const location = useLocation();
   if (retry) return <Unreachable retry={retry} />;
   if (door === undefined) return <Loading />;
-  if (door === "app") return <Navigate to="/" replace />;
+  if (door === "app") return <Navigate to={backTo(location.state)} replace />;
   if (door !== only) return <Navigate to={`/${door}`} replace />;
   return <Outlet />;
 }
