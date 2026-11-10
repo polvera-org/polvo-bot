@@ -47,7 +47,7 @@ export const CORE_SOURCE: CoreSource[] = [
   {
     key: "core/lead",
     kind: "agent",
-    version: "4",
+    version: "5",
     name: "Polvo",
     summary: "Your main agent. Talk to it, and it gets the team on the job.",
     pitch:
@@ -155,7 +155,7 @@ export const CORE_SOURCE: CoreSource[] = [
   {
     key: "core/pixel",
     kind: "agent",
-    version: "2",
+    version: "3",
     name: "Pixel",
     summary: "Builds a small website and asks you before it goes live.",
     pitch:
@@ -309,7 +309,7 @@ export const CORE_SOURCE: CoreSource[] = [
   {
     key: "core/build-a-page",
     kind: "skill",
-    version: "3",
+    version: "4",
     name: "Build a page",
     summary: "Builds a small website and asks you before it goes live.",
     pitch:
