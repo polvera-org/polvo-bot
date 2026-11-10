@@ -27,6 +27,7 @@ import { readingOrder } from "./editor/model/graph";
 import { RunMark, useAutomationContext } from "./parts";
 import { StepItem } from "./RunSteps";
 import {
+  asksOwner,
   costWords,
   durationWords,
   isChoice,
@@ -100,7 +101,7 @@ function Hero({
   const steps = run.nodes.filter((n) => n.status !== "skipped");
   const doneCount = steps.filter((n) => n.status === "succeeded").length;
   const took = durationWords(run.startedAt, run.finishedAt);
-  const cost = costWords(runCost(run));
+  const cost = costWords(run.costMicrousd || runCost(run));
   const failedNode = firstFailed && nodes.find((n) => n.id === firstFailed.nodeId);
 
   let title: string;
@@ -115,11 +116,15 @@ function Hero({
       detail = "Nothing goes further until you answer.";
       break;
     case "done":
-      title = "Done";
-      detail = took ? `It took ${took}.` : null;
+      title = run.partial ? "Done, but not every step worked" : "Done";
+      detail = run.partial
+        ? "The steps that were allowed to fail are marked below."
+        : took
+          ? `It took ${took}.`
+          : null;
       break;
     case "failed":
-      title = `Stopped at ${failedNode?.label ?? "a step"}`;
+      title = `Stopped at ${failedNode?.label || firstFailed?.label || "a step"}`;
       detail = firstFailed ? troubleOf(firstFailed, failedNode).what : null;
       break;
     case "declined":
@@ -165,6 +170,7 @@ function Hero({
           {STARTED_BY[run.trigger] ?? `by ${run.trigger}`}
           {cost ? ` · ${cost}` : ""}
         </p>
+        {run.note ? <p className="auto-hero__meta">Your note: “{run.note}”</p> : null}
       </div>
       {isGoing(run) ? (
         <Button
@@ -234,14 +240,15 @@ export function AutomationRun() {
       },
     });
 
-  const waiting = r
-    ? r.nodes.filter((n) => n.waitingFor === "approval" && n.status === "running")
-    : [];
+  const waiting = r ? r.nodes.filter(asksOwner) : [];
   const firstFailed = r?.nodes.find((n) => n.status === "failed");
   const broke = r && r.status === "failed" && firstFailed && !isChoice(firstFailed);
   const agentNode = a?.nodes.find((n) => n.type === "core.prompt_agent");
   const agent = agentNode ? cx.agentOf(agentNode) : undefined;
-  const labelOf = (id: string) => a?.nodes.find((n) => n.id === id)?.label ?? "A step";
+  const labelOf = (id: string) =>
+    a?.nodes.find((n) => n.id === id)?.label ||
+    r?.nodes.find((n) => n.nodeId === id)?.label ||
+    "A step";
 
   return (
     <PageScaffold
@@ -319,7 +326,8 @@ export function AutomationRun() {
                   key={step.nodeId}
                   step={step}
                   node={a.nodes.find((n) => n.id === step.nodeId)}
-                  startOpen={step.status === "failed" || step.waitingFor === "approval"}
+                  startOpen={step.status === "failed" || asksOwner(step)}
+                  threadId={a.threadId ?? null}
                 />
               ))
             )}

@@ -34,12 +34,23 @@ const ICONS: Record<Exclude<StepLook, "agent">, ReactNode> = {
 };
 
 export function runWords(r: NodeRunDto): string {
-  if (r.status === "running")
+  if (r.status === "waiting")
     return r.waitingFor === "approval" ? "Waiting for your OK" : "Working…";
-  return { pending: "Not yet", succeeded: "Done", failed: "Didn't work", skipped: "Skipped" }[
-    r.status
-  ];
+  if (r.status === "running") return "Working…";
+  if (r.status === "failed")
+    return r.reason === "denied"
+      ? "You said no"
+      : r.reason === "stopped"
+        ? "Stopped"
+        : r.reason === "expired"
+          ? "Nobody answered"
+          : "Didn't work";
+  return { pending: "Not yet", succeeded: "Done", skipped: "Skipped" }[r.status];
 }
+
+/** The step waits for the owner's yes or no. */
+const asksYou = (r: NodeRunDto | undefined) =>
+  r?.status === "waiting" && r.waitingFor === "approval";
 
 export function StepIcon({ node }: { node: AutomationNode }) {
   const api = useEditor();
@@ -47,12 +58,11 @@ export function StepIcon({ node }: { node: AutomationNode }) {
   if (look === "agent") {
     const agent = api.agents.find((a) => a.id === node.config.agentId);
     const r = api.stepRun(node.id);
-    const state =
-      r?.status === "running"
-        ? r.waitingFor
-          ? "waiting"
-          : "working"
-        : r?.status === "failed"
+    const state = asksYou(r)
+      ? "waiting"
+      : r?.status === "running" || r?.status === "waiting"
+        ? "working"
+        : r?.status === "failed" && r.reason !== "denied" && r.reason !== "stopped"
           ? "error"
           : "idle";
     return (
@@ -98,7 +108,9 @@ export function StepCard({
       data-trigger={trigger || undefined}
       data-selected={api.selected === node.id || undefined}
       data-problem={errors > 0 ? "error" : warnings > 0 ? "warning" : undefined}
-      data-run={r ? (r.waitingFor ? "waiting" : r.status) : undefined}
+      data-run={
+        r ? (asksYou(r) ? "waiting" : r.status === "waiting" ? "running" : r.status) : undefined
+      }
       data-compact={compact || undefined}
     >
       {/* The card's whole face opens its settings (a plain button: the Card draws it). */}
@@ -143,7 +155,7 @@ export function StepCard({
           </span>
         </span>
       </button>
-      {r?.waitingFor === "approval" ? (
+      {asksYou(r) ? (
         <div className="aed-card__decide">
           <Button size="sm" variant="primary" onClick={() => api.decide(node.id, "approve")}>
             Yes, go on

@@ -3,6 +3,7 @@ import { AgentAvatar, Badge, Banner, NavRow, RowGroup, Sheet } from "@polvo/ui";
 import { Globe, Hand, Hash, MessageSquare, Search, Split, Wrench } from "lucide-react";
 import type { ReactNode } from "react";
 
+import { LinkRow } from "../../../components/LinkRow";
 import { useEditor } from "./context";
 import { addOptions, type AddOption } from "./model/steps";
 
@@ -65,6 +66,19 @@ export function AddStepSheet({
                 ))}
             </RowGroup>
           ))}
+          {(api.catalog.unavailable ?? []).length > 0 ? (
+            <RowGroup title="More steps come with plugins" headingLevel={3}>
+              {(api.catalog.unavailable ?? []).map((u) => (
+                <LinkRow
+                  key={u.pluginId}
+                  icon={iconFor({ type: `${u.pluginId}.`, key: u.pluginId } as AddOption)}
+                  label={u.pluginName}
+                  description={u.reason}
+                  to={`/plugins/${u.pluginId}`}
+                />
+              ))}
+            </RowGroup>
+          ) : null}
         </div>
       )}
     </Sheet>

@@ -5,28 +5,73 @@ import type { AutomationDto, AutomationNode, AutomationRunDto, NodeRunDto } from
 import { humanSchedule } from "./editor/model/schedule";
 
 const pad = (n: number) => String(n).padStart(2, "0");
-const clock = (d: Date) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
-const midnight = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
 const DAY = 24 * 60 * 60 * 1000;
 
-const weekday = (d: Date) => new Intl.DateTimeFormat(undefined, { weekday: "long" }).format(d);
-const dayMonth = (d: Date, now: Date) =>
-  new Intl.DateTimeFormat(undefined, {
-    month: "short",
-    day: "numeric",
-    ...(d.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}),
-  }).format(d);
+/** The wall clock of an instant: in `timeZone` when given (a schedule's zone), else the browser's. */
+function wall(d: Date, timeZone?: string) {
+  if (timeZone) {
+    try {
+      const parts = new Intl.DateTimeFormat("en-US", {
+        timeZone,
+        year: "numeric",
+        month: "numeric",
+        day: "numeric",
+        hour: "numeric",
+        minute: "numeric",
+        hourCycle: "h23",
+      }).formatToParts(d);
+      const n = (t: string) => Number(parts.find((p) => p.type === t)?.value ?? 0);
+      return { y: n("year"), m: n("month") - 1, day: n("day"), h: n("hour"), min: n("minute") };
+    } catch {
+      /* an unknown zone: the browser's below */
+    }
+  }
+  return {
+    y: d.getFullYear(),
+    m: d.getMonth(),
+    day: d.getDate(),
+    h: d.getHours(),
+    min: d.getMinutes(),
+  };
+}
 
 /** "Today at 07:04", "Yesterday at 07:04", "Monday at 07:04", "Oct 25 at 07:04". Past or future. */
-export function whenWords(iso: string, now: Date = new Date()): string {
-  const d = new Date(iso);
-  const days = Math.round((midnight(d) - midnight(now)) / DAY);
-  const at = clock(d);
+export function whenWords(iso: string, now: Date = new Date(), timeZone?: string): string {
+  const w = wall(new Date(iso), timeZone);
+  const t = wall(now, timeZone);
+  // Calendar days between the two wall dates (UTC arithmetic: no daylight-saving drift).
+  const days = Math.round((Date.UTC(w.y, w.m, w.day) - Date.UTC(t.y, t.m, t.day)) / DAY);
+  const at = `${pad(w.h)}:${pad(w.min)}`;
   if (days === 0) return `Today at ${at}`;
   if (days === 1) return `Tomorrow at ${at}`;
   if (days === -1) return `Yesterday at ${at}`;
-  if (Math.abs(days) < 7) return `${weekday(d)} at ${at}`;
-  return `${dayMonth(d, now)} at ${at}`;
+  const date = new Date(Date.UTC(w.y, w.m, w.day, 12));
+  if (Math.abs(days) < 7)
+    return `${new Intl.DateTimeFormat(undefined, { weekday: "long", timeZone: "UTC" }).format(date)} at ${at}`;
+  const dm = new Intl.DateTimeFormat(undefined, {
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+    ...(w.y !== t.y ? { year: "numeric" } : {}),
+  }).format(date);
+  return `${dm} at ${at}`;
+}
+
+/** "São Paulo" from "America/Sao_Paulo": how a schedule's time zone is named on screen. */
+export function zoneWords(timeZone: string | undefined): string {
+  if (!timeZone) return "your";
+  const city = timeZone.split("/").pop() ?? timeZone;
+  return city.replace(/_/g, " ").replace(/^Sao Paulo$/, "São Paulo");
+}
+
+/** The browser is somewhere else than the schedule's time zone. */
+export function zoneDiffers(timeZone: string | undefined): boolean {
+  if (!timeZone) return false;
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone !== timeZone;
+  } catch {
+    return false;
+  }
 }
 
 /** The same, lower-case in the middle of a sentence: "ran today at 07:04". */
@@ -83,7 +128,7 @@ export function triggerWords(a: Pick<AutomationDto, "nodes" | "triggerSummary">)
 export const isScheduled = (a: Pick<AutomationDto, "nodes">) =>
   a.nodes.some((n) => n.type === "core.schedule");
 
-/** The line about the next time it runs, or why there is none. */
+/** The line about the next time it runs, or why there is none. In the schedule's own time zone. */
 export function nextWords(a: AutomationDto, now?: Date): string {
   if (!isScheduled(a)) {
     return a.nodes.some((n) => n.type === "core.manual")
@@ -91,7 +136,9 @@ export function nextWords(a: AutomationDto, now?: Date): string {
       : "When it is triggered";
   }
   if (!a.enabled) return "Not while it is off";
-  return a.nextRunAt ? whenWords(a.nextRunAt, now) : "Not scheduled yet";
+  if (!a.nextRunAt) return "Not scheduled yet";
+  const when = whenWords(a.nextRunAt, now, a.timeZone);
+  return zoneDiffers(a.timeZone) ? `${when}, ${zoneWords(a.timeZone)} time` : when;
 }
 
 // ---------- how a run went ----------
@@ -106,8 +153,11 @@ export interface RunLook {
   kind: "waiting" | "going" | "done" | "failed" | "stopped" | "missed" | "declined";
 }
 
+/** A step that waits for the owner's yes or no right now. */
+export const asksOwner = (n: NodeRunDto) => n.status === "waiting" && n.waitingFor === "approval";
+
 export const isWaiting = (run: Pick<AutomationRunDto, "status" | "nodes">) =>
-  run.status === "running" && run.nodes.some((n) => n.waitingFor === "approval");
+  run.status === "running" && run.nodes.some(asksOwner);
 
 export const isGoing = (run: Pick<AutomationRunDto, "status">) =>
   run.status === "running" || run.status === "queued";
@@ -116,8 +166,15 @@ export const isGoing = (run: Pick<AutomationRunDto, "status">) =>
 export const wasDeclined = (run: Pick<AutomationRunDto, "status" | "nodes">) =>
   run.status === "failed" && run.nodes.some((n) => n.reason === "denied");
 
-export function runLook(run: Pick<AutomationRunDto, "status" | "nodes" | "missedReason">): RunLook {
-  if (run.missedReason) return { label: "Missed", tone: "warning", kind: "missed" };
+export function runLook(
+  run: Pick<AutomationRunDto, "status" | "nodes" | "missedReason" | "skipReason" | "partial">,
+): RunLook {
+  if (run.missedReason)
+    return {
+      label: run.skipReason && run.skipReason !== "missed" ? "Skipped" : "Missed",
+      tone: "warning",
+      kind: "missed",
+    };
   if (isWaiting(run)) return { label: "Needs your OK", tone: "warning", kind: "waiting" };
   switch (run.status) {
     case "queued":
@@ -125,7 +182,9 @@ export function runLook(run: Pick<AutomationRunDto, "status" | "nodes" | "missed
     case "running":
       return { label: "Running", tone: "accent", kind: "going" };
     case "succeeded":
-      return { label: "Done", tone: "success", kind: "done" };
+      return run.partial
+        ? { label: "Done, partly", tone: "warning", kind: "done" }
+        : { label: "Done", tone: "success", kind: "done" };
     case "canceled":
       return { label: "Stopped", tone: "neutral", kind: "stopped" };
     case "failed":
@@ -162,11 +221,9 @@ export function stepStateWords(n: NodeRunDto): string {
     case "pending":
       return "Not yet";
     case "running":
-      return n.waitingFor === "approval"
-        ? "Waiting for your OK"
-        : n.waitingFor === "agent"
-          ? "Working"
-          : "Running";
+      return "Running";
+    case "waiting":
+      return n.waitingFor === "approval" ? "Waiting for your OK" : "Working";
     case "succeeded":
       return "Done";
     case "skipped":
@@ -174,9 +231,11 @@ export function stepStateWords(n: NodeRunDto): string {
     case "failed":
       return n.reason === "denied"
         ? "You said no"
-        : n.reason === "stopped"
-          ? "Stopped"
-          : "Didn't work";
+        : n.reason === "expired"
+          ? "Nobody answered"
+          : n.reason === "stopped"
+            ? "Stopped"
+            : "Didn't work";
   }
 }
 
@@ -198,7 +257,7 @@ export function troubleOf(
   step: NodeRunDto,
   node: Pick<AutomationNode, "type" | "label"> | undefined,
 ): Trouble {
-  const label = node?.label ?? "A step";
+  const label = node?.label || "A step";
   const said = step.error?.trim();
   switch (step.reason) {
     case "budget":
@@ -220,6 +279,11 @@ export function troubleOf(
       return {
         what: said || "You said no, so the run ended there.",
         next: "Nothing was done. Run it again whenever you like.",
+      };
+    case "expired":
+      return {
+        what: said || `${label} waited for your OK, but nobody answered in time.`,
+        next: "Nothing was done after that. Run it again when you can answer.",
       };
     case "stopped":
       return { what: said || "You stopped this run.", next: "Run it again whenever you like." };

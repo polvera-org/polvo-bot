@@ -60,12 +60,21 @@ export const validateAutomationGraph = async (graph: AutomationGraph, signal?: A
 /** Ready-made automations the plugins in this space offer. */
 export const listBundledAutomations = async () =>
   (await request<{ items: BundledAutomation[] }>("/automations/bundled")).items;
-/** Adds a copy of a ready-made automation, switched off. */
-export const installBundledAutomation = (key: string) =>
-  request<Automation>("/automations/bundled/install", { method: "POST", body: { key } });
-/** What changed since the ready-made original. */
+/** Adds a copy of a ready-made automation, switched off (and the agents it needs). */
+export const installBundledAutomation = (key: string, pluginId?: string) =>
+  request<Automation>("/automations/bundled/install", {
+    method: "POST",
+    body: pluginId ? { key, pluginId } : { key },
+  });
+/** What taking the plugin's version would change (the copy as it is, and the plugin's version). */
 export const getAutomationUpdatePreview = (id: string) =>
   request<AutomationUpdatePreview>(`${path(id)}/update-preview`);
+/** Takes the plugin's version. A copy the owner changed needs `force` (409 `edited` otherwise). */
+export const applyAutomationUpdate = (id: string, force = false) =>
+  request<Automation>(`${path(id)}/update`, { method: "POST", body: force ? { force } : {} });
+/** A copy, switched off, named "<name> (copy)": same steps, same connections. */
+export const duplicateAutomation = (id: string) =>
+  request<Automation>(`${path(id)}/duplicate`, { method: "POST" });
 /** Yes or no to a step of a run that waits for the owner. */
 export const decideAutomationStep = (runId: string, nodeId: string, decision: "approve" | "deny") =>
   request<AutomationRun>(`${runPath(runId)}/steps/${encodeURIComponent(nodeId)}/decision`, {
@@ -74,12 +83,15 @@ export const decideAutomationStep = (runId: string, nodeId: string, decision: "a
   });
 export const cancelAutomationRun = (runId: string) =>
   request<AutomationRun>(`${runPath(runId)}/cancel`, { method: "POST" });
+/** A new run that keeps what succeeded and does the rest again (a failed or stopped run). */
+export const retryAutomationRun = (runId: string) =>
+  request<AutomationRun>(`${runPath(runId)}/retry`, { method: "POST" });
 
 /** The issues a save or run was refused for, when that is why it was refused. */
 export function refusedIssues(err: unknown): GraphIssue[] | null {
   if (!(err instanceof ApiError)) return null;
   const d = err.details as Partial<InvalidGraphDetails> | undefined;
-  return d && d.code === "invalid_graph" && Array.isArray(d.issues) ? d.issues : null;
+  return d && d.reason === "invalid_graph" && Array.isArray(d.issues) ? d.issues : null;
 }
 
 export const useAutomations = () => useSpaceQuery(["automations"], listAutomations);
@@ -190,23 +202,38 @@ export function useCancelAutomationRun(runId: string) {
 export function useDuplicateAutomation() {
   const invalidate = useInvalidateSpace();
   return useMutation({
-    mutationFn: (a: Automation) =>
-      createAutomation({
-        name: `${a.name} (copy)`.slice(0, 120),
-        description: a.description,
-        enabled: false,
-        nodes: a.nodes,
-        edges: a.edges,
-        dailyCapMicrousd: a.dailyCapMicrousd ?? null,
-      }),
+    mutationFn: (a: Pick<Automation, "id">) => duplicateAutomation(a.id),
     onSuccess: () => invalidate("automations"),
+  });
+}
+
+/** Takes the plugin's newer version of a ready-made automation. */
+export function useApplyAutomationUpdate() {
+  const invalidate = useInvalidateSpace();
+  return useMutation({
+    mutationFn: ({ id, force }: { id: string; force?: boolean }) =>
+      applyAutomationUpdate(id, force),
+    onSuccess: () => invalidate("automations"),
+  });
+}
+
+export function useRetryAutomationRun() {
+  const invalidate = useInvalidateSpace();
+  return useMutation({
+    mutationFn: retryAutomationRun,
+    onSuccess: async () => {
+      await invalidate("automation-runs");
+      await invalidate("automations");
+      await invalidate("threads");
+    },
   });
 }
 
 export function useInstallBundledAutomation() {
   const invalidate = useInvalidateSpace();
   return useMutation({
-    mutationFn: installBundledAutomation,
+    mutationFn: ({ key, pluginId }: { key: string; pluginId?: string }) =>
+      installBundledAutomation(key, pluginId),
     onSuccess: async () => {
       await invalidate("automations");
       await invalidate("agents");

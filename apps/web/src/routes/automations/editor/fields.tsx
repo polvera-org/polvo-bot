@@ -227,10 +227,13 @@ export function ScheduleField({
   value,
   onChange,
   error,
+  timeZone,
 }: {
   value: string;
   onChange: (at: string) => void;
   error?: ReactNode;
+  /** The space's time zone, where the schedule runs (the catalog says). */
+  timeZone?: string | undefined;
 }) {
   const [state, setState] = useState<ScheduleState>(() => fromGrammar(value) ?? DEFAULT_SCHEDULE);
   const [seen, setSeen] = useState(value);
@@ -347,7 +350,7 @@ export function ScheduleField({
       )}
       <p id={`${id}-sum`} className="aed-schedule__sum" aria-live="polite">
         <strong>{humanFromState(state)}</strong>
-        <span className="aed-muted"> · {timeZoneName()} time</span>
+        <span className="aed-muted"> · {timeZoneName(timeZone)} time</span>
       </p>
       {state.mode === "days" && state.days.length === 0 ? (
         <p className="aed-error" role="alert">

@@ -135,7 +135,9 @@ export function AutomationDetail() {
   }, [going, refetchRuns, refetchAutomation]);
 
   const a = automation.data;
-  const thread = (threads.data ?? []).find((t) => t.automationId === automationId);
+  const thread =
+    (threads.data ?? []).find((t) => t.automationId === automationId) ??
+    (automation.data?.threadId ? { id: automation.data.threadId } : undefined);
   const nodeOf = (id: string) => a?.nodes.find((n) => n.id === id);
 
   const start = (withNote?: string) =>
@@ -341,7 +343,7 @@ export function AutomationDetail() {
                     ? "It runs by itself and reports in your chats."
                     : reason
                       ? `${reason.text}, so it can't be switched on yet.`
-                      : "Off. It only runs when you press Run it now."
+                      : (auto.offReason ?? "Off. It only runs when you press Run it now.")
                 }
               >
                 {({ labelId }) => (
