@@ -1,0 +1,225 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { Approvals } from "@polvo/kernel";
+import type { ApprovalDraft, Origin } from "@polvo/kernel";
+import { createFakeHarness } from "@polvo/kernel/testing";
+import { createAutomation, fireAutomation } from "@polvo/db";
+
+import type { ApprovalView } from "../../src/index.js";
+import { startEngine } from "../support/engine.js";
+import type { TestEngine } from "../support/engine.js";
+import { SKIP_MESSAGE, openTestDb, postgresReachable } from "../support/safety-db.js";
+import type { TestDb } from "../support/safety-db.js";
+
+const reachable = await postgresReachable();
+if (!reachable) console.warn(SKIP_MESSAGE);
+
+const SECRET = "sk-live-9f8e7d6c5b4a39281706f5e4d3c2b1a0";
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+describe.skipIf(!reachable)("approvals", () => {
+  let db: TestDb;
+  let t: TestEngine;
+  let origin: Origin & { kind: "automation" };
+  let resolved: ApprovalView[] = [];
+
+  const draft = (over: Partial<ApprovalDraft> = {}): ApprovalDraft => ({
+    origin,
+    tool: "post",
+    action: "Post",
+    summary: "Post a thing",
+    binding: { text: "a thing" },
+    expiresInMs: 60_000,
+    ...over,
+  });
+  const by = (via: "app" | "channel" = "app") => ({ userId: t.ownerId, via });
+
+  beforeAll(async () => {
+    db = await openTestDb();
+    t = await startEngine({
+      space: await db.space(),
+      harnesses: [createFakeHarness()],
+      secrets: [SECRET],
+    });
+    const automation = await t.db((d) => createAutomation(d, { name: "Auto" }));
+    const fired = await t.db((d) =>
+      fireAutomation(d, { automationId: automation.id, triggerType: "manual", triggerKey: "k" }),
+    );
+    origin = {
+      kind: "automation",
+      automationId: automation.id,
+      automationRunId: fired!.run.id,
+      nodeId: "n1",
+    };
+    t.engine.approvals.onResolved((_s, a) => void resolved.push(a));
+  });
+  afterAll(async () => {
+    await t?.dispose();
+    await db?.cleanup();
+  });
+
+  it("is what the kernel's Approvals key provides", () => {
+    expect(t.kernel.services.get(Approvals)).toBe(t.engine.approvals);
+  });
+
+  it("stores exactly what will be done, with secrets masked in what is shown", async () => {
+    const { approvalId } = await t.engine.approvals.request(
+      t.space,
+      draft({
+        summary: `Post with ${SECRET}`,
+        details: [{ label: "Header", value: `Bearer ${SECRET}` }],
+        binding: { text: "hello", to: "#launch" },
+      }),
+    );
+    const a = await t.engine.approvals.get(t.space, approvalId);
+    expect(a).toMatchObject({
+      status: "pending",
+      tool: "post",
+      action: "Post",
+      binding: { text: "hello", to: "#launch" },
+      origin,
+    });
+    expect(JSON.stringify(a)).not.toContain(SECRET);
+    expect(new Date(a.expiresAt).getTime()).toBeGreaterThan(Date.now() + 50_000);
+    const listed = await t.engine.approvals.list(t.space, {
+      status: "pending",
+      automationRunId: origin.automationRunId,
+    });
+    expect(listed.map((x) => x.id)).toContain(approvalId);
+    await t.engine.approvals.cancel(t.space, [approvalId]);
+    expect((await t.engine.approvals.get(t.space, approvalId)).status).toBe("cancelled");
+  });
+
+  it("the first decision wins when many arrive at once", async () => {
+    for (let round = 0; round < 5; round += 1) {
+      resolved = [];
+      const { approvalId } = await t.engine.approvals.request(t.space, draft());
+      const waiters = [0, 1, 2].map(() =>
+        t.engine.approvals.wait(t.space, approvalId, { timeoutMs: 5000 }),
+      );
+      const decisions = await Promise.all(
+        Array.from({ length: 16 }, (_, i) =>
+          t.engine.approvals.decide(
+            t.space,
+            approvalId,
+            i % 2 === 0 ? "approve" : "deny",
+            by(i % 3 === 0 ? "channel" : "app"),
+          ),
+        ),
+      );
+      const statuses = new Set(decisions.map((d) => d.status));
+      expect(statuses.size).toBe(1);
+      const [winner] = statuses;
+      expect(["approved", "denied"]).toContain(winner);
+      // Every caller is told the same thing, down to who and how.
+      expect(new Set(decisions.map((d) => `${d.decidedVia}/${d.decidedAt}`)).size).toBe(1);
+      expect((await Promise.all(waiters)).map((w) => w?.status)).toEqual([winner, winner, winner]);
+      await sleep(20);
+      // One change, so one notification.
+      expect(resolved.filter((r) => r.id === approvalId)).toHaveLength(1);
+      // A later decision changes nothing.
+      const late = await t.engine.approvals.decide(
+        t.space,
+        approvalId,
+        winner === "approved" ? "deny" : "approve",
+        by(),
+      );
+      expect(late.status).toBe(winner);
+      expect(resolved.filter((r) => r.id === approvalId)).toHaveLength(1);
+    }
+  });
+
+  it("is used at most once, and only for the action it was given for", async () => {
+    const { approvalId } = await t.engine.approvals.request(t.space, draft());
+    const match = { tool: "post", automationRunId: origin.automationRunId, nodeId: "n1" };
+    // Not approved yet.
+    expect(await t.engine.approvals.consume(t.space, approvalId, match)).toBeNull();
+    await t.engine.approvals.decide(t.space, approvalId, "approve", by());
+    // For another tool, another node, another run.
+    expect(
+      await t.engine.approvals.consume(t.space, approvalId, { ...match, tool: "other" }),
+    ).toBeNull();
+    expect(
+      await t.engine.approvals.consume(t.space, approvalId, { ...match, nodeId: "n2" }),
+    ).toBeNull();
+    expect(
+      await t.engine.approvals.consume(t.space, approvalId, {
+        tool: "post",
+        runId: "00000000-0000-4000-8000-000000000000",
+      }),
+    ).toBeNull();
+    const used = await Promise.all(
+      Array.from({ length: 12 }, () => t.engine.approvals.consume(t.space, approvalId, match)),
+    );
+    expect(used.filter(Boolean)).toHaveLength(1);
+    expect((await t.engine.approvals.get(t.space, approvalId)).consumedAt).toBeTruthy();
+
+    const denied = await t.engine.approvals.request(t.space, draft());
+    await t.engine.approvals.decide(t.space, denied.approvalId, "deny", by());
+    expect(await t.engine.approvals.consume(t.space, denied.approvalId, match)).toBeNull();
+  });
+
+  it("expires by itself, wakes whoever waits, and cannot be decided afterwards", async () => {
+    resolved = [];
+    const { approvalId } = await t.engine.approvals.request(t.space, draft({ expiresInMs: 120 }));
+    const started = Date.now();
+    const waited = await t.engine.approvals.wait(t.space, approvalId, { timeoutMs: 5000 });
+    expect(waited?.status).toBe("expired");
+    expect(Date.now() - started).toBeLessThan(1500);
+    const late = await t.engine.approvals.decide(t.space, approvalId, "approve", by());
+    expect(late.status).toBe("expired");
+    expect(await t.engine.approvals.consume(t.space, approvalId, { tool: "post" })).toBeNull();
+    await sleep(20);
+    expect(resolved.filter((r) => r.id === approvalId)).toHaveLength(1);
+
+    // Decided a moment after its time, before any sweep ran: still expired, never approved.
+    const second = await t.engine.approvals.request(t.space, draft({ expiresInMs: 30 }));
+    await sleep(60);
+    const decided = await t.engine.approvals.decide(t.space, second.approvalId, "approve", by());
+    expect(decided.status).toBe("expired");
+
+    // The sweeper's own pass.
+    const third = await t.engine.approvals.request(t.space, draft({ expiresInMs: 30 }));
+    const keep = await t.engine.approvals.request(t.space, draft());
+    await sleep(60);
+    const swept = await t.engine.approvals.sweep(t.space);
+    expect(swept.map((s) => s.id)).toContain(third.approvalId);
+    expect(swept.map((s) => s.id)).not.toContain(keep.approvalId);
+    expect((await t.engine.approvals.get(t.space, keep.approvalId)).status).toBe("pending");
+    await t.engine.approvals.cancel(t.space, [keep.approvalId]);
+  });
+
+  it("wait gives up without touching the approval", async () => {
+    const { approvalId } = await t.engine.approvals.request(t.space, draft());
+    expect(await t.engine.approvals.wait(t.space, approvalId, { timeoutMs: 60 })).toBeNull();
+    const ac = new AbortController();
+    const waiting = t.engine.approvals.wait(t.space, approvalId, {
+      timeoutMs: 5000,
+      signal: ac.signal,
+    });
+    setTimeout(() => ac.abort(), 30);
+    expect(await waiting).toBeNull();
+    expect((await t.engine.approvals.get(t.space, approvalId)).status).toBe("pending");
+    await expect(
+      t.engine.approvals.get(t.space, "00000000-0000-4000-8000-000000000000"),
+    ).rejects.toMatchObject({ code: "not_found" });
+    await expect(
+      t.engine.approvals.decide(t.space, "00000000-0000-4000-8000-000000000000", "approve", by()),
+    ).rejects.toMatchObject({ code: "not_found" });
+
+    // It is a row: another engine over the same database sees it and can decide it.
+    const again = await startEngine({
+      space: t.space,
+      harnesses: [createFakeHarness()],
+      dataDir: t.dataDir,
+    });
+    try {
+      const pending = await again.engine.approvals.list(t.space, { status: "pending" });
+      expect(pending.map((p) => p.id)).toContain(approvalId);
+      const d = await again.engine.approvals.decide(t.space, approvalId, "approve", by("channel"));
+      expect(d).toMatchObject({ status: "approved", decidedVia: "channel" });
+    } finally {
+      await again.dispose();
+    }
+    expect((await t.engine.approvals.get(t.space, approvalId)).status).toBe("approved");
+  });
+});

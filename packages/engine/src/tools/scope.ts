@@ -1,0 +1,78 @@
+// What the proxy knows about a run: who is calling, what it may use, where its events go. One
+// scope per run, reachable only through the run's bearer token (architecture 7.1).
+import { randomBytes } from "node:crypto";
+
+import type { Grants, Origin, SpaceRef } from "@polvo/kernel";
+
+import type { RunMeter } from "../budget/index.js";
+import type { SpaceRuntime } from "../core/context.js";
+import type { RunLog } from "../events/index.js";
+
+export interface RunScope {
+  space: SpaceRef;
+  rt: SpaceRuntime;
+  runId: string;
+  sessionId: string;
+  /** Null for a session outside any thread (a delegated child, a node's session). */
+  threadId: string | null;
+  agentId: string;
+  agentName: string;
+  rootRunId: string;
+  parentRunId: string | null;
+  depth: number;
+  origin: Origin;
+  /** Snapshot taken when the run was created. A grant change applies to the next run. */
+  grants: Grants;
+  /** The child's cwd: the session checkout or its scratch folder. */
+  workdir: string;
+  /** Null in a scratch session. */
+  checkoutPath: string | null;
+  workspaceId: string | null;
+  harnessId: string;
+  /** How long one tool call may be held before it is answered with a handle. */
+  holdMs: number;
+  /** The harness sends its permission prompts to the `permission` tool. */
+  permissionTool: boolean;
+  log: RunLog;
+  meter: RunMeter;
+  /** The run's idle timer. Paused while the proxy holds a call for the run. */
+  watchdog: { pause(): void; resume(): void };
+  /** Aborted when the run begins to end. Held calls and tools stop waiting. */
+  signal: AbortSignal;
+}
+
+export interface IssuedToken {
+  /** 64 hex characters. Goes to the harness in a private file and to the egress proxy; never on argv, never in a log. */
+  token: string;
+  revoke(): void;
+}
+
+export class ScopeRegistry {
+  private readonly byTokens = new Map<string, RunScope>();
+  private readonly byRuns = new Map<string, RunScope>();
+
+  issue(scope: RunScope): IssuedToken {
+    const token = randomBytes(32).toString("hex");
+    this.byTokens.set(token, scope);
+    this.byRuns.set(scope.runId, scope);
+    return {
+      token,
+      revoke: () => {
+        this.byTokens.delete(token);
+        if (this.byRuns.get(scope.runId) === scope) this.byRuns.delete(scope.runId);
+      },
+    };
+  }
+
+  byToken(token: string): RunScope | undefined {
+    return this.byTokens.get(token);
+  }
+
+  byRun(runId: string): RunScope | undefined {
+    return this.byRuns.get(runId);
+  }
+
+  get size(): number {
+    return this.byTokens.size;
+  }
+}

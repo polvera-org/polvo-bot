@@ -1,0 +1,494 @@
+// Session actions (architecture 6.3): what the owner does with an agent's work. Status and diff
+// are always allowed; commit and discard refuse while a run holds the checkout (CHAT-28); pushing
+// and opening a pull request are outward, so they go through an approval bound to the exact
+// branch, commit and remote (CHAT-27).
+import { chown, mkdir } from "node:fs/promises";
+import path from "node:path";
+
+import type { Approval, EventBus, Logger, SpaceRef } from "@polvo/kernel";
+import {
+  appendMessage,
+  getAgent,
+  getSession,
+  getSpaceSettings,
+  getWorkspace,
+  listStaleSessions,
+  setWorkspaceStatus,
+  updateSession,
+  updateWorkspace,
+} from "@polvo/db";
+import type { Session, Workspace } from "@polvo/db";
+import { isWorkspaceError, stripUserInfo } from "@polvo/workspaces";
+import type { CheckoutRef, CheckoutStatus, FilePatch, Workspaces } from "@polvo/workspaces";
+
+import type { ApprovalView, EngineApprovals } from "../approvals/index.js";
+import type { EngineAudit } from "../audit/index.js";
+import { inSpace } from "../core/context.js";
+import type { SpaceRuntime, Spaces } from "../core/context.js";
+import { EngineError } from "../core/errors.js";
+import type { SecretRedactor } from "../redact/index.js";
+import type { CredentialStore } from "../secrets/index.js";
+import { checkoutRefOf } from "./workdir.js";
+import type { Workdirs } from "./workdir.js";
+
+export interface SessionStatus {
+  /** `none`: no run has happened yet, so there is no folder. */
+  kind: "checkout" | "scratch" | "none";
+  running: boolean;
+  branch: string | null;
+  /** Absent for scratch and none. */
+  status: CheckoutStatus | null;
+  prUrl: string | null;
+}
+
+export interface PrBinding {
+  kind: "pr" | "push";
+  sessionId: string;
+  workspaceId: string;
+  branch: string;
+  tipSha: string;
+  remoteUrl: string;
+  base: string;
+  title: string;
+  body: string;
+}
+
+export interface SessionActionsDeps {
+  spaces: Spaces;
+  workspaces: Workspaces;
+  workdirs: Workdirs;
+  credentials: CredentialStore;
+  approvals: EngineApprovals;
+  audit: EngineAudit;
+  redactor: SecretRedactor;
+  events: EventBus;
+  log: Logger;
+}
+
+/** Turns a `@polvo/workspaces` refusal into the engine's typed error. Other errors pass through. */
+export function asEngineError(err: unknown, redactor: SecretRedactor): unknown {
+  if (!isWorkspaceError(err)) return err;
+  if (err.code === "busy")
+    return new EngineError(
+      "busy",
+      "A run is active in this chat. Stop it or wait for it to finish.",
+    );
+  if (err.code === "notfound") return new EngineError("no_checkout", redactor.redact(err.message));
+  return new EngineError("refused", redactor.redact(err.message), { code: err.code });
+}
+
+export function createSessionActions(d: SessionActionsDeps) {
+  const { spaces, workspaces, approvals, audit, redactor } = d;
+
+  async function load(space: SpaceRef, sessionId: string) {
+    const rt = await spaces.resolve(space);
+    const session = await inSpace(space, (db) => getSession(db, sessionId));
+    if (!session) throw new EngineError("not_found", "That chat does not exist.");
+    return { rt, session, ref: checkoutRefOf(spaces, rt, session) };
+  }
+
+  function need(ref: CheckoutRef | null): CheckoutRef {
+    if (!ref) throw new EngineError("no_checkout", "This chat has no workspace folder.");
+    return ref;
+  }
+
+  const changed = (space: SpaceRef, session: Pick<Session, "id" | "threadId">) => {
+    d.events.emit("session.changed", {
+      spaceId: space.id,
+      sessionId: session.id,
+      threadId: session.threadId,
+    });
+  };
+
+  async function status(space: SpaceRef, sessionId: string): Promise<SessionStatus> {
+    const { session, ref } = await load(space, sessionId);
+    const base = { branch: session.branch, prUrl: session.prUrl };
+    if (!session.checkoutPath) return { kind: "none", running: false, status: null, ...base };
+    const running = workspaces.isRunning(session.checkoutPath);
+    if (!ref) return { kind: "scratch", running, status: null, ...base };
+    try {
+      return { kind: "checkout", running, status: await workspaces.status(ref), ...base };
+    } catch (err) {
+      throw asEngineError(err, redactor);
+    }
+  }
+
+  async function diff(space: SpaceRef, sessionId: string) {
+    const { ref } = await load(space, sessionId);
+    try {
+      return await workspaces.diff(need(ref));
+    } catch (err) {
+      throw asEngineError(err, redactor);
+    }
+  }
+
+  async function diffFile(space: SpaceRef, sessionId: string, file: string): Promise<FilePatch> {
+    const { ref } = await load(space, sessionId);
+    try {
+      return await workspaces.diffFile(need(ref), file);
+    } catch (err) {
+      throw asEngineError(err, redactor);
+    }
+  }
+
+  /** Commits the working tree as the owner. `sha: null`: there was nothing to commit. */
+  async function commitRef(
+    space: SpaceRef,
+    rt: SpaceRuntime,
+    session: Session,
+    ref: CheckoutRef,
+    o: { message: string; by: { userId: string } },
+  ) {
+    const message = o.message.trim() || `Changes from ${session.title || "a chat"}`;
+    let result: Awaited<ReturnType<Workspaces["commit"]>>;
+    try {
+      result = await workspaces.commit(ref, {
+        message,
+        author: { name: rt.owner.name, email: rt.owner.email },
+      });
+    } catch (err) {
+      throw asEngineError(err, redactor);
+    }
+    if (result.sha) {
+      const sha = result.sha;
+      await inSpace(space, (db) =>
+        updateSession(db, session.id, {
+          tipSha: sha,
+          changes: result.skippedFiles.length > 0 ? "uncommitted" : "committed",
+        }),
+      );
+      await audit.record(space, {
+        actor: { kind: "owner", ref: o.by.userId },
+        action: "session.commit",
+        target: session.id,
+        detail: { sha, branch: ref.branch, files: result.stat.files.length },
+      });
+      changed(space, session);
+    }
+    return result;
+  }
+
+  async function commit(
+    space: SpaceRef,
+    sessionId: string,
+    o: { message: string; by: { userId: string } },
+  ) {
+    const { rt, session, ref } = await load(space, sessionId);
+    return commitRef(space, rt, session, need(ref), o);
+  }
+
+  /** Removes the checkout and its branch. Without `confirm`, unsaved work answers `needsConfirm` (CHAT-26). */
+  async function discardRef(
+    space: SpaceRef,
+    session: Session,
+    ref: CheckoutRef,
+    o: { confirm?: boolean; by: { userId: string } },
+  ): Promise<{ needsConfirm: boolean }> {
+    let result: { needsConfirm: boolean };
+    try {
+      result = await workspaces.discard(ref, { force: o.confirm === true });
+    } catch (err) {
+      throw asEngineError(err, redactor);
+    }
+    if (result.needsConfirm) return result;
+    await inSpace(space, (db) =>
+      updateSession(db, session.id, { checkoutPath: null, changes: "discarded" }),
+    );
+    redactor.forgetDotenv(ref.checkoutPath);
+    await audit.record(space, {
+      actor: { kind: "owner", ref: o.by.userId },
+      action: "session.discard",
+      target: session.id,
+      detail: { branch: ref.branch },
+    });
+    changed(space, session);
+    return result;
+  }
+
+  async function discard(
+    space: SpaceRef,
+    sessionId: string,
+    o: { confirm?: boolean; by: { userId: string } },
+  ): Promise<{ needsConfirm: boolean }> {
+    const { rt, session, ref } = await load(space, sessionId);
+    if (ref) return discardRef(space, session, ref, o);
+    if (!session.checkoutPath) return { needsConfirm: false };
+    // A scratch folder: nothing in git to lose track of, but the files go.
+    if (workspaces.isRunning(session.checkoutPath))
+      throw new EngineError(
+        "busy",
+        "A run is active in this chat. Stop it or wait for it to finish.",
+      );
+    if (!o.confirm) return { needsConfirm: true };
+    await workspaces.removeDirectory({ path: session.checkoutPath, runAs: rt.runAs });
+    await inSpace(space, (db) =>
+      updateSession(db, session.id, { checkoutPath: null, changes: "discarded" }),
+    );
+    changed(space, session);
+    return { needsConfirm: false };
+  }
+
+  /**
+   * Asks to push the branch and (unless `pushOnly`) open a pull request. Nothing leaves until the
+   * owner approves the card; the approval is bound to this branch at this commit on this remote.
+   */
+  async function requestPr(
+    space: SpaceRef,
+    sessionId: string,
+    o: { title?: string; body?: string; pushOnly?: boolean; by: { userId: string } },
+  ): Promise<{ approvalId: string }> {
+    const { session, ref: maybe } = await load(space, sessionId);
+    const ref = need(maybe);
+    const workspace = await inSpace(space, (db) => getWorkspace(db, session.workspaceId!));
+    if (!workspace?.remoteUrl)
+      throw new EngineError("refused", "This workspace has no remote to push to.");
+    if (!workspace.baseBranch)
+      throw new EngineError("refused", "This workspace has no base branch.");
+    let st: CheckoutStatus;
+    try {
+      st = await workspaces.status(ref);
+    } catch (err) {
+      throw asEngineError(err, redactor);
+    }
+    if (!st.clean)
+      throw new EngineError("unsaved_work", "Commit or discard the uncommitted changes first.", {
+        files: st.stat.files.length,
+      });
+    if (st.appCommits === 0) throw new EngineError("refused", "There is nothing to push yet.");
+    const settings = await inSpace(space, (db) => getSpaceSettings(db));
+    const remote = stripUserInfo(workspace.remoteUrl);
+    const binding: PrBinding = {
+      kind: o.pushOnly ? "push" : "pr",
+      sessionId: session.id,
+      workspaceId: workspace.id,
+      branch: ref.branch,
+      tipSha: st.tipSha,
+      remoteUrl: workspace.remoteUrl,
+      base: workspace.baseBranch,
+      title: (o.title ?? session.title ?? ref.branch).trim() || ref.branch,
+      body: o.body ?? "",
+    };
+    return approvals.request(space, {
+      origin: { kind: "session_action", sessionId: session.id, action: "pr" },
+      sessionId: session.id,
+      ...(session.agentId ? { agentId: session.agentId } : {}),
+      action: o.pushOnly ? "Push branch" : "Open pull request",
+      summary: o.pushOnly
+        ? `Push ${ref.branch} to ${remote}.`
+        : `Push ${ref.branch} to ${remote} and open a pull request into ${workspace.baseBranch}.`,
+      details: [
+        { label: "Branch", value: ref.branch },
+        { label: "Remote", value: remote },
+        { label: "Commit", value: st.tipSha.slice(0, 12) },
+        { label: "Commits", value: String(st.appCommits) },
+        ...(o.pushOnly ? [] : [{ label: "Title", value: binding.title }]),
+      ],
+      binding,
+      expiresInMs: settings.chatApprovalMinutes * 60_000,
+    });
+  }
+
+  /** Runs an approved push or pull request, on the binding and nothing else. Used once per approval. */
+  async function executeApproved(
+    space: SpaceRef,
+    approval: Approval | ApprovalView,
+  ): Promise<void> {
+    const b = approval.binding as PrBinding | null;
+    if (!b || (b.kind !== "pr" && b.kind !== "push")) return;
+    const used = await approvals.consume(space, approval.id, {
+      tool: "session:pr",
+      sessionId: b.sessionId,
+    });
+    if (!used) return;
+    const say = (text: string, card?: unknown) =>
+      inSpace(space, (db) =>
+        appendMessage(db, {
+          sessionId: b.sessionId,
+          author: { kind: "system" },
+          text,
+          ...(card ? { card } : {}),
+        }),
+      ).then(() => undefined);
+    const by = { kind: "owner" as const, ref: approval.decidedBy ?? null };
+    try {
+      const { session, ref: maybe } = await load(space, b.sessionId);
+      const ref = need(maybe);
+      const workspace = await inSpace(space, (db) => getWorkspace(db, b.workspaceId));
+      if (!workspace) throw new EngineError("refused", "The workspace no longer exists.");
+      // The card showed one commit on one branch going to one remote. Anything else is a new request.
+      const st = await workspaces.status(ref);
+      if (
+        ref.branch !== b.branch ||
+        st.tipSha !== b.tipSha ||
+        !st.clean ||
+        workspace.remoteUrl !== b.remoteUrl
+      ) {
+        await say(
+          "Nothing was pushed: the branch changed after you approved. Ask again to push the new state.",
+        );
+        return;
+      }
+      const push = (auth?: Parameters<Workspaces["push"]>[1]["auth"]) =>
+        workspaces.push(ref, {
+          remoteUrl: b.remoteUrl,
+          baseBranch: b.base,
+          ...(auth ? { auth } : {}),
+        });
+      let prUrl: string | null = null;
+      let compare: string | null = null;
+      const afterPush = async (token: string | null) => {
+        if (b.kind !== "pr") return;
+        const pr = await workspaces.openPr({
+          remoteUrl: b.remoteUrl,
+          base: b.base,
+          branch: b.branch,
+          title: b.title,
+          body: b.body,
+          token,
+        });
+        prUrl = pr.url;
+        compare = pr.compareUrl;
+      };
+      if (workspace.pushCredentialId) {
+        await d.credentials.withGitAuth(space, workspace.pushCredentialId, async (auth) => {
+          await push(auth);
+          await afterPush(auth.kind === "token" ? auth.token : null);
+        });
+      } else {
+        await push();
+        await afterPush(null);
+      }
+      const link: string | null = prUrl ?? compare;
+      await inSpace(space, (db) =>
+        updateSession(db, session.id, {
+          ...(prUrl ? { prUrl, changes: "pr_open" as const } : {}),
+          tipSha: b.tipSha,
+        }),
+      );
+      await say(
+        prUrl
+          ? `Opened a pull request for ${b.branch}.`
+          : b.kind === "pr"
+            ? `Pushed ${b.branch}. Open the pull request from the link.`
+            : `Pushed ${b.branch}.`,
+        link
+          ? { kind: "link", title: prUrl ? b.title : `Compare ${b.branch}`, url: link }
+          : undefined,
+      );
+      await audit.record(space, {
+        actor: by,
+        action: b.kind === "pr" ? "session.pr" : "session.push",
+        target: b.sessionId,
+        detail: { approvalId: approval.id, branch: b.branch, sha: b.tipSha, prUrl },
+      });
+      changed(space, session);
+    } catch (err) {
+      const shown = asEngineError(err, redactor);
+      const message = redactor.redactError(shown);
+      d.log.warn({ sessionId: b.sessionId, err: message }, "push failed");
+      await say(`The push did not go through: ${message}`).catch(() => undefined);
+      await audit.record(space, {
+        actor: by,
+        action: b.kind === "pr" ? "session.pr" : "session.push",
+        target: b.sessionId,
+        detail: { approvalId: approval.id, ok: false, error: message },
+      });
+    } finally {
+      const session = await inSpace(space, (db) => getSession(db, b.sessionId)).catch(() => null);
+      if (session?.threadId)
+        d.events.emit("thread.changed", { spaceId: space.id, threadId: session.threadId });
+    }
+  }
+
+  /** WS-8: chats whose folder has seen no activity for the space's stale period. Report only. */
+  async function listStale(space: SpaceRef): Promise<Session[]> {
+    return inSpace(space, async (db) => {
+      const settings = await getSpaceSettings(db);
+      return listStaleSessions(db, new Date(Date.now() - settings.staleAfterDays * 86_400_000));
+    });
+  }
+
+  /** Saves an uploaded image into the session's folder, creating the folder if this is its first use. */
+  async function saveAttachment(
+    space: SpaceRef,
+    sessionId: string,
+    o: { messageId: string; data: Buffer },
+  ): Promise<{ path: string; mime: string }> {
+    const { rt, session } = await load(space, sessionId);
+    const agent = session.agentId
+      ? await inSpace(space, (db) => getAgent(db, session.agentId!))
+      : null;
+    if (!agent) throw new EngineError("agent_unavailable", "This chat's agent no longer exists.");
+    try {
+      const workdir = await d.workdirs.ensure(space, rt, session, agent);
+      const saved = await workspaces.saveAttachment({
+        path: workdir.path,
+        messageId: o.messageId,
+        data: o.data,
+        runAs: rt.runAs,
+      });
+      return { path: saved.relPath, mime: saved.type.mime };
+    } catch (err) {
+      throw asEngineError(err, redactor);
+    }
+  }
+
+  /** Clones a workspace's mirror and records the outcome on its row. Never throws for a clone failure. */
+  async function prepareWorkspace(space: SpaceRef, workspaceId: string): Promise<Workspace | null> {
+    const rt = await spaces.resolve(space);
+    const workspace = await inSpace(space, (db) => getWorkspace(db, workspaceId));
+    if (!workspace) throw new EngineError("not_found", "That workspace does not exist.");
+    const mirrorPath = spaces.paths(rt).mirror(workspace.id);
+    const source =
+      workspace.sourceKind === "path"
+        ? ({ kind: "path", path: workspace.sourcePath! } as const)
+        : ({ kind: "clone", url: workspace.cloneUrl! } as const);
+    try {
+      // Mirrors are host-owned; the space's harness group may read them (architecture 6.1).
+      await mkdir(path.dirname(mirrorPath), { recursive: true, mode: 0o750 });
+      if (rt.gid !== null)
+        await chown(path.dirname(mirrorPath), process.getuid?.() ?? -1, rt.gid).catch(
+          () => undefined,
+        );
+      const clone = (auth?: Parameters<Workspaces["createMirror"]>[0]["auth"]) =>
+        workspaces.createMirror({ source, mirrorPath, gid: rt.gid, ...(auth ? { auth } : {}) });
+      let made: { defaultBranch: string; remoteUrl: string | null } | null = null;
+      if (workspace.cloneCredentialId)
+        await d.credentials.withGitAuth(space, workspace.cloneCredentialId, async (auth) => {
+          made = await clone(auth);
+        });
+      else made = await clone();
+      const result = made;
+      return await inSpace(space, async (db) => {
+        if (result)
+          await updateWorkspace(db, workspace.id, {
+            ...(workspace.baseBranch ? {} : { baseBranch: result.defaultBranch }),
+            ...(workspace.remoteUrl || !result.remoteUrl ? {} : { remoteUrl: result.remoteUrl }),
+          });
+        return setWorkspaceStatus(db, workspace.id, "ready");
+      });
+    } catch (err) {
+      const detail = redactor.redactError(asEngineError(err, redactor));
+      d.log.warn({ workspaceId, err: detail }, "workspace clone failed");
+      return inSpace(space, (db) => setWorkspaceStatus(db, workspace.id, "error", detail));
+    }
+  }
+
+  return {
+    load,
+    status,
+    diff,
+    diffFile,
+    commit,
+    commitRef,
+    discard,
+    discardRef,
+    requestPr,
+    executeApproved,
+    listStale,
+    saveAttachment,
+    prepareWorkspace,
+  };
+}
+
+export type SessionActions = ReturnType<typeof createSessionActions>;

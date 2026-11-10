@@ -1,0 +1,193 @@
+// Where a session's runs happen: a checkout of its workspace on branch `agent/<slug>`, or a
+// scratch folder when the session has no workspace (WS-6). Created on the session's first run
+// and kept until the owner discards it; a new thread segment may carry it over.
+import { access } from "node:fs/promises";
+
+import type { Logger, SpaceRef } from "@polvo/kernel";
+import { getWorkspace, updateSession } from "@polvo/db";
+import type { Agent, Session, Workspace } from "@polvo/db";
+import { isWorkspaceError, makeSlug } from "@polvo/workspaces";
+import type { CheckoutRef, Workspaces } from "@polvo/workspaces";
+
+import { inSpace } from "../core/context.js";
+import type { SpaceRuntime, Spaces } from "../core/context.js";
+import { EngineError } from "../core/errors.js";
+import type { SecretRedactor } from "../redact/index.js";
+import type { CredentialStore } from "../secrets/index.js";
+
+export interface Workdir {
+  /** The child's cwd. */
+  path: string;
+  /** Null in a scratch session. */
+  checkout: CheckoutRef | null;
+  workspace: Workspace | null;
+  session: Session;
+  /** True when this call created the folder. */
+  created: boolean;
+}
+
+export interface WorkdirDeps {
+  spaces: Spaces;
+  workspaces: Workspaces;
+  credentials: CredentialStore;
+  redactor: SecretRedactor;
+  log: Logger;
+}
+
+const exists = (p: string): Promise<boolean> =>
+  access(p).then(
+    () => true,
+    () => false,
+  );
+
+/** The session's checkout as `@polvo/workspaces` wants it. Null for scratch or before the first run. */
+export function checkoutRefOf(
+  spaces: Spaces,
+  rt: SpaceRuntime,
+  session: Pick<Session, "workspaceId" | "checkoutPath" | "branch" | "baseSha">,
+): CheckoutRef | null {
+  if (!session.workspaceId || !session.checkoutPath || !session.branch || !session.baseSha)
+    return null;
+  return {
+    mirrorPath: spaces.paths(rt).mirror(session.workspaceId),
+    checkoutPath: session.checkoutPath,
+    branch: session.branch,
+    baseSha: session.baseSha,
+    runAs: rt.runAs,
+  };
+}
+
+export function createWorkdirs(deps: WorkdirDeps) {
+  const { spaces, workspaces } = deps;
+
+  async function memoryOf(rt: SpaceRuntime, agent: Pick<Agent, "slug">) {
+    const { dir } = await workspaces.ensureMemory({
+      root: spaces.paths(rt).memoryRoot,
+      agentSlug: agent.slug,
+      gid: rt.gid,
+    });
+    return { agentSlug: agent.slug, dir };
+  }
+
+  /** The session's folder, created if this is its first run. */
+  async function ensure(
+    space: SpaceRef,
+    rt: SpaceRuntime,
+    session: Session,
+    agent: Agent,
+  ): Promise<Workdir> {
+    const paths = spaces.paths(rt);
+    const workspace = session.workspaceId
+      ? await inSpace(space, (db) => getWorkspace(db, session.workspaceId!))
+      : null;
+    const memory = await memoryOf(rt, agent);
+
+    if (session.checkoutPath && (await exists(session.checkoutPath))) {
+      // A carried checkout may belong to a thread whose agent memory link predates it; relinking is idempotent.
+      await workspaces
+        .linkMemory({
+          path: session.checkoutPath,
+          agentSlug: memory.agentSlug,
+          memoryDir: memory.dir,
+          runAs: rt.runAs,
+        })
+        .catch((err: unknown) =>
+          deps.log.warn({ err: deps.redactor.redactError(err) }, "could not link agent memory"),
+        );
+      return {
+        path: session.checkoutPath,
+        checkout: checkoutRefOf(spaces, rt, session),
+        workspace,
+        session,
+        created: false,
+      };
+    }
+
+    if (!session.workspaceId) {
+      const { path } = await workspaces.createScratch({
+        path: paths.scratch(session.id),
+        gid: rt.gid,
+        runAs: rt.runAs,
+        memory,
+      });
+      const updated = await inSpace(space, (db) =>
+        updateSession(db, session.id, { checkoutPath: path, changes: "none" }),
+      );
+      return { path, checkout: null, workspace: null, session: updated ?? session, created: true };
+    }
+
+    if (!workspace || workspace.archivedAt)
+      throw new EngineError("workspace_unavailable", "This chat's workspace no longer exists.");
+    if (workspace.status !== "ready")
+      throw new EngineError(
+        "workspace_unavailable",
+        workspace.status === "cloning"
+          ? `The workspace "${workspace.name}" is still being cloned.`
+          : `The workspace "${workspace.name}" could not be cloned: ${workspace.statusDetail ?? "unknown error"}`,
+      );
+    if (!workspace.baseBranch)
+      throw new EngineError(
+        "workspace_unavailable",
+        `The workspace "${workspace.name}" has no base branch.`,
+      );
+    const mirrorPath = paths.mirror(workspace.id);
+
+    // A fresh checkout starts from the newest base it can get. A failed fetch is not fatal: the
+    // mirror's last known base is used.
+    try {
+      if (workspace.cloneCredentialId)
+        await deps.credentials.withGitAuth(space, workspace.cloneCredentialId, (auth) =>
+          workspaces.updateBase({ mirrorPath, auth }),
+        );
+      else await workspaces.updateBase({ mirrorPath });
+    } catch (err) {
+      deps.log.warn(
+        { workspaceId: workspace.id, err: deps.redactor.redactError(err) },
+        "could not refresh the workspace's base",
+      );
+    }
+
+    let created: { branch: string; baseSha: string; checkoutPath: string };
+    const slug = makeSlug(session.title || agent.name);
+    try {
+      created = await workspaces.createCheckout({
+        mirrorPath,
+        checkoutPath: paths.checkout(session.id),
+        baseBranch: workspace.baseBranch,
+        slug,
+        runAs: rt.runAs,
+        gid: rt.gid,
+        memory,
+      });
+    } catch (err) {
+      if (isWorkspaceError(err))
+        throw new EngineError(
+          "workspace_unavailable",
+          `Could not prepare a folder in "${workspace.name}": ${deps.redactor.redact(err.message)}`,
+        );
+      throw err;
+    }
+    const updated = await inSpace(space, (db) =>
+      updateSession(db, session.id, {
+        slug,
+        branch: created.branch,
+        baseSha: created.baseSha,
+        tipSha: created.baseSha,
+        checkoutPath: created.checkoutPath,
+        changes: "none",
+      }),
+    );
+    const next = updated ?? session;
+    return {
+      path: created.checkoutPath,
+      checkout: checkoutRefOf(spaces, rt, next),
+      workspace,
+      session: next,
+      created: true,
+    };
+  }
+
+  return { ensure, memoryOf };
+}
+
+export type Workdirs = ReturnType<typeof createWorkdirs>;
