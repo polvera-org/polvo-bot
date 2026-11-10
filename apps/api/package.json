@@ -13,11 +13,13 @@
     "polvo": "./bin/polvo.mjs"
   },
   "scripts": {
-    "dev": "tsx watch src/main.ts",
+    "dev": "tsx watch --env-file-if-exists=.env src/main.ts",
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
-    "polvo": "tsx src/ops/cli.ts"
+    "polvo": "tsx src/ops/cli.ts",
+    "start": "node --env-file-if-exists=.env dist/main.js",
+    "test:e2e": "vitest run --config vitest.e2e.config.ts"
   },
   "dependencies": {
     "@fastify/multipart": "10.1.4",
@@ -28,8 +30,13 @@
     "@polvo/engine": "workspace:*",
     "@polvo/kernel": "workspace:*",
     "@polvo/pages": "workspace:*",
+    "@polvo/plugin-claude": "workspace:*",
+    "@polvo/plugin-cursor": "workspace:*",
+    "@polvo/plugin-research": "workspace:*",
+    "@polvo/plugin-slack": "workspace:*",
     "@polvo/router": "workspace:*",
     "@polvo/shared": "workspace:*",
+    "@polvo/site-kit": "workspace:*",
     "@polvo/workspaces": "workspace:*",
     "better-auth": "1.6.23",
     "drizzle-orm": "0.38.4",

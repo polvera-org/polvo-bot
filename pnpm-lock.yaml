@@ -62,12 +62,27 @@ importers:
       '@polvo/pages':
         specifier: workspace:*
         version: link:../../packages/pages
+      '@polvo/plugin-claude':
+        specifier: workspace:*
+        version: link:../../packages/plugin-claude
+      '@polvo/plugin-cursor':
+        specifier: workspace:*
+        version: link:../../packages/plugin-cursor
+      '@polvo/plugin-research':
+        specifier: workspace:*
+        version: link:../../packages/plugin-research
+      '@polvo/plugin-slack':
+        specifier: workspace:*
+        version: link:../../packages/plugin-slack
       '@polvo/router':
         specifier: workspace:*
         version: link:../../packages/router
       '@polvo/shared':
         specifier: workspace:*
         version: link:../../packages/shared
+      '@polvo/site-kit':
+        specifier: workspace:*
+        version: link:../../packages/site-kit
       '@polvo/workspaces':
         specifier: workspace:*
         version: link:../../packages/workspaces
