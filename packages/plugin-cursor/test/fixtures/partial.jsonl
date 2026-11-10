@@ -1,0 +1,11 @@
+{"type":"system","subtype":"init","apiKeySource":"login","cwd":"/work/project","session_id":"11111111-2222-4333-8444-555555555503","model":"Claude 4 Sonnet","permissionMode":"default"}
+{"type":"user","message":{"role":"user","content":[{"type":"text","text":"Read README.md"}]},"session_id":"11111111-2222-4333-8444-555555555503"}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"I'll read "}]},"session_id":"11111111-2222-4333-8444-555555555503","timestamp_ms":1762790400000}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"the README."}]},"session_id":"11111111-2222-4333-8444-555555555503","timestamp_ms":1762790400050}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"I'll read the README."}]},"session_id":"11111111-2222-4333-8444-555555555503","timestamp_ms":1762790400060,"model_call_id":"mc_0001"}
+{"type":"tool_call","subtype":"started","call_id":"toolu_vrtx_01CCCCCCCCCCCCCCCCCCCCCC","tool_call":{"readToolCall":{"args":{"path":"README.md"}}},"session_id":"11111111-2222-4333-8444-555555555503"}
+{"type":"tool_call","subtype":"completed","call_id":"toolu_vrtx_01CCCCCCCCCCCCCCCCCCCCCC","tool_call":{"readToolCall":{"args":{"path":"README.md"},"result":{"success":{"content":"# Project","isEmpty":false,"exceededLimit":false,"totalLines":1,"totalChars":9}}}},"session_id":"11111111-2222-4333-8444-555555555503"}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"It is "}]},"session_id":"11111111-2222-4333-8444-555555555503","timestamp_ms":1762790401000}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"a sample project."}]},"session_id":"11111111-2222-4333-8444-555555555503","timestamp_ms":1762790401050}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"It is a sample project."}]},"session_id":"11111111-2222-4333-8444-555555555503"}
+{"type":"result","subtype":"success","duration_ms":3100,"duration_api_ms":3100,"is_error":false,"result":"I'll read the README.It is a sample project.","session_id":"11111111-2222-4333-8444-555555555503"}

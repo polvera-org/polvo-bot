@@ -1,0 +1,350 @@
+// What the adapter hands the CLI (via the fake CLI's echo), the config it writes, sign-in, probe,
+// and process behaviour (stream, stop, crash, signed out, not installed).
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, describe, expect, it } from "vitest";
+
+import type { RunRequest } from "@polvo/kernel";
+import { buildHarnessEnv } from "@polvo/kernel/harness";
+import { collectRun, FAKE_CLI_PATH, removeRunDirs, tempRunRequest } from "@polvo/kernel/testing";
+
+import { NOT_SIGNED_IN, parseSignedIn, type CursorAuth } from "../src/auth.js";
+import { createCursorHarness, parseVersion, type CursorFeatures } from "../src/harness.js";
+import { fixture, sessionOf } from "./support.js";
+
+const made: RunRequest[] = [];
+const temps: string[] = [];
+afterAll(() => {
+  made.forEach(removeRunDirs);
+  temps.forEach((t) => rmSync(t, { recursive: true, force: true }));
+});
+const temp = () => {
+  const d = mkdtempSync(join(tmpdir(), "polvo-cursor-test-"));
+  temps.push(d);
+  return d;
+};
+function req(over: Partial<RunRequest> = {}): RunRequest {
+  const r = tempRunRequest(over);
+  made.push(r);
+  return r;
+}
+const harness = (
+  auth: CursorAuth = { kind: "apiKey", value: "key_test" },
+  extra: {
+    features?: Partial<CursorFeatures>;
+    extraShellAllow?: string[];
+    defaultModel?: string;
+  } = {},
+) => createCursorHarness({ bin: FAKE_CLI_PATH, auth: () => Promise.resolve(auth), ...extra });
+
+interface Echo {
+  argv: string[];
+  stdin: string;
+  env: Record<string, string>;
+  cwd: string;
+  config: { permissions: { allow: string[]; deny: string[] }; channel: string };
+}
+async function echoRun(
+  h: ReturnType<typeof createCursorHarness>,
+  r: RunRequest,
+  mode: "start" | "resume" = "start",
+): Promise<Echo> {
+  const file = join(temp(), "echo.json");
+  r.env.FAKE_CLI_SCENARIO = "echo";
+  r.env.FAKE_CLI_ECHO_FILE = file;
+  // Read the config while it exists: prepare, then run, as the harness does.
+  const prepared = await h.prepare(mode === "start" ? { ...r, conversationId: null } : r);
+  const config = JSON.parse(
+    readFileSync(join(prepared.env.CURSOR_CONFIG_DIR!, "cli-config.json"), "utf8"),
+  ) as Echo["config"];
+  await prepared.cleanup();
+  await collectRun(await (mode === "start" ? h.start(r) : h.resume(r)));
+  return { ...(JSON.parse(readFileSync(file, "utf8")) as Omit<Echo, "config">), config };
+}
+
+describe("what a run gets", () => {
+  it("print mode, stream-json, no --force; the prompt only on stdin", async () => {
+    const r = req({ model: "gpt-5" });
+    const echo = await echoRun(harness(), r);
+    expect(echo.argv).toEqual(["-p", "--output-format", "stream-json", "--model", "gpt-5"]);
+    expect(echo.argv.join(" ")).not.toMatch(/--force|--yolo|-f\b/);
+    expect(echo.stdin).toContain(r.prompt);
+    expect(echo.argv.join(" ")).not.toContain(r.prompt);
+    expect(echo.cwd).toBe(realpathSync(r.workdir));
+  });
+
+  it("the plugin's default model is used only when the request names none", async () => {
+    const h = harness(undefined, { defaultModel: "sonnet-4" });
+    expect((await echoRun(h, req())).argv).toContain("sonnet-4");
+    expect((await echoRun(h, req({ model: "gpt-5" }))).argv).not.toContain("sonnet-4");
+  });
+
+  it("exactly req.env, plus the key and config dirs inside the runDir", async () => {
+    const r = req();
+    const echo = await echoRun(harness(), r);
+    for (const [k, v] of Object.entries(r.env)) expect(echo.env[k]).toBe(v);
+    expect(echo.env.CURSOR_API_KEY).toBe("key_test");
+    expect(echo.env.CURSOR_CONFIG_DIR).toBe(join(r.runDir, "cursor-config"));
+    expect(echo.env.CURSOR_DATA_DIR).toBe(echo.env.CURSOR_CONFIG_DIR);
+    expect(echo.env.HOME).toBe(r.env.HOME);
+  });
+
+  it("the developer's login brings HOME, USER and LOGNAME and nothing else", async () => {
+    const r = req();
+    const echo = await echoRun(harness({ kind: "login", home: "/Users/dev", user: "dev" }), r);
+    expect([echo.env.HOME, echo.env.USER, echo.env.LOGNAME]).toEqual(["/Users/dev", "dev", "dev"]);
+    expect(echo.env.CURSOR_API_KEY).toBeUndefined();
+  });
+
+  it("a key already in req.env is used as is", async () => {
+    const r = req();
+    r.env.CURSOR_API_KEY = "key_from_env";
+    const echo = await echoRun(harness({ kind: "apiKey", value: "other" }), r);
+    expect(echo.env.CURSOR_API_KEY).toBe("key_from_env");
+  });
+
+  it("instructions and the skills index go ahead of the first message", async () => {
+    const r = req({
+      instructions: "Always answer in French.",
+      skills: [{ name: "Site builder", description: "Builds sites.", body: "# Steps" }],
+      attachments: [{ path: "uploads/a.png", mime: "image/png" }],
+    });
+    const echo = await echoRun(harness(), r);
+    expect(echo.stdin).toContain("<polvo-instructions>");
+    expect(echo.stdin).toContain("Always answer in French.");
+    expect(echo.stdin).toMatch(
+      /- Site builder: Builds sites\. \(.*cursor-skills\/site-builder\/SKILL\.md\)/,
+    );
+    expect(echo.stdin).toContain("- uploads/a.png (image/png)");
+    expect(echo.stdin.indexOf("<owner-message>")).toBeGreaterThan(
+      echo.stdin.indexOf("</polvo-skills>"),
+    );
+  });
+
+  it("a summary run gets the bare prompt, no skills, and no shell or writes", async () => {
+    const r = req({
+      purpose: "summary",
+      permission: "read",
+      skills: [{ name: "s", description: "d", body: "b" }],
+    });
+    const echo = await echoRun(harness(), r);
+    expect(echo.stdin).toBe(r.prompt);
+    expect(echo.config.permissions.allow).toEqual([]);
+    expect(echo.config.permissions.deny).toEqual(expect.arrayContaining(["Shell(*)", "Write(*)"]));
+  });
+});
+
+describe("permissions", () => {
+  it("edit: a short shell allowlist, no Write allow (Cursor's own default is narrower), updates off", async () => {
+    const r = req();
+    const { config } = await echoRun(harness(undefined, { extraShellAllow: ["make"] }), r);
+    const { allow, deny } = config.permissions;
+    expect(allow).toEqual(
+      expect.arrayContaining(["Shell(npm)", "Shell(git:status*)", "Shell(make)"]),
+    );
+    expect(allow.some((a) => a.startsWith("Write("))).toBe(false);
+    expect(allow.some((a) => a.startsWith("Mcp("))).toBe(false);
+    expect(deny).toEqual(
+      expect.arrayContaining([
+        "Shell(git:*push*)",
+        "Shell(curl)",
+        "Shell(security)",
+        "Read(*/.env*)",
+        "Write(*/.cursor/*)",
+        "Write(*/.claude/*)",
+        "WebFetch(*)",
+        `Read(${r.home}/.cursor/*)`,
+        `Read(${r.home}/.ssh/*)`,
+        `Write(${r.runDir}/*)`,
+        "Read(/etc/*)",
+      ]),
+    );
+    expect(deny).not.toContain("Shell(*)");
+    expect(config.channel).toBe("static");
+  });
+
+  it("network on lifts only the web fetch deny", async () => {
+    const { config } = await echoRun(harness(), req({ network: true }));
+    expect(config.permissions.deny).not.toContain("WebFetch(*)");
+  });
+
+  it("the system roots that hold the checkout are not denied (deny beats allow in Cursor)", async () => {
+    const r = req();
+    const { config } = await echoRun(harness(), r);
+    // macOS temp dirs live under /var/folders, a link into /private.
+    if (realpathSync(r.workdir).startsWith("/private/var")) {
+      expect(config.permissions.deny).not.toContain("Read(/var/*)");
+      expect(config.permissions.deny).not.toContain("Read(/private/*)");
+    }
+  });
+});
+
+describe("files", () => {
+  it("writes nothing in the workdir and removes its config and skills after the run", async () => {
+    const r = req({
+      skills: [
+        { name: "a", description: "b", body: "c", files: [{ path: "x/y.md", content: "z" }] },
+      ],
+    });
+    const h = harness();
+    const prepared = await h.prepare(r);
+    expect(existsSync(join(r.runDir, "cursor-skills", "a", "x", "y.md"))).toBe(true);
+    expect(existsSync(join(r.workdir, ".cursor"))).toBe(false);
+    await prepared.cleanup();
+    expect(existsSync(join(r.runDir, "cursor-config"))).toBe(false);
+    expect(existsSync(join(r.runDir, "cursor-skills"))).toBe(false);
+  });
+
+  it("a skill file that escapes its folder fails the run before anything starts", async () => {
+    const r = req({
+      skills: [
+        { name: "a", description: "b", body: "c", files: [{ path: "../../x", content: "z" }] },
+      ],
+    });
+    const { events } = await collectRun(await harness().start(r));
+    expect(events).toEqual([expect.objectContaining({ kind: "error", fatal: true })]);
+  });
+
+  it("with resume on, the config dir outlives the run, under the space's HOME, one per checkout", async () => {
+    const r = req();
+    const prepared = await harness(undefined, { features: { resume: true } }).prepare(r);
+    expect(prepared.env.CURSOR_CONFIG_DIR!.startsWith(join(r.home, ".polvo", "cursor"))).toBe(true);
+    await prepared.cleanup();
+    expect(existsSync(prepared.env.CURSOR_CONFIG_DIR!)).toBe(true);
+    expect(existsSync(join(prepared.env.CURSOR_CONFIG_DIR!, "cli-config.json"))).toBe(false);
+  });
+});
+
+describe("resume", () => {
+  it("is refused while not verified", async () => {
+    await expect(harness().resume(req({ conversationId: "abc" }))).rejects.toThrow(/not verified/);
+  });
+
+  it("with the feature on: --resume <id>, the id reported first, no instructions again", async () => {
+    const id = sessionOf("resume");
+    const h = harness(undefined, { features: { resume: true } });
+    const echo = await echoRun(h, req({ conversationId: id, instructions: "Be brief." }), "resume");
+    expect(echo.argv).toEqual(["-p", "--output-format", "stream-json", "--resume", id]);
+    expect(echo.stdin).not.toContain("Be brief.");
+
+    const r = req({ conversationId: id });
+    r.env.FAKE_CLI_FIXTURE = fixture("resume.jsonl");
+    const { events } = await collectRun(await h.resume(r));
+    expect(events[0]).toEqual({ kind: "conversation", id });
+    expect(events.at(-1)).toEqual(expect.objectContaining({ kind: "result", ok: true }));
+  });
+});
+
+describe("process behaviour", () => {
+  it("streams a run to its result", async () => {
+    const r = req();
+    r.env.FAKE_CLI_FIXTURE = fixture("tool.jsonl");
+    const { events, exit } = await collectRun(await harness().start(r));
+    expect(events[0]).toEqual({ kind: "conversation", id: sessionOf("tool") });
+    expect(events.at(-1)).toEqual(expect.objectContaining({ kind: "result", ok: true }));
+    expect(exit.code).toBe(0);
+  });
+
+  it("signed out: the CLI's stderr becomes the sign-in message, then a fatal error", async () => {
+    const r = req();
+    r.env.FAKE_CLI_FIXTURE = fixture("reply.jsonl");
+    r.env.FAKE_CLI_SCENARIO = "crash";
+    r.env.FAKE_CLI_LINES = "0";
+    r.env.FAKE_CLI_STDERR = readFileSync(fixture("signed-out-stderr.txt"), "utf8").trim();
+    r.env.FAKE_CLI_EXIT_CODE = "1";
+    const { events } = await collectRun(await harness().start(r));
+    expect(events).toEqual([
+      { kind: "error", message: NOT_SIGNED_IN, fatal: false },
+      expect.objectContaining({ kind: "error", fatal: true }),
+    ]);
+  });
+
+  it("a crash mid-tool closes the tool as failed and ends with a fatal error", async () => {
+    const r = req();
+    r.env.FAKE_CLI_FIXTURE = fixture("tool.jsonl");
+    r.env.FAKE_CLI_SCENARIO = "crash";
+    r.env.FAKE_CLI_LINES = "4";
+    const { events, exit } = await collectRun(await harness().start(r));
+    const tools = events.filter((e) => e.kind === "tool");
+    expect(tools.at(-1)).toEqual(expect.objectContaining({ phase: "end", ok: false }));
+    expect(events.at(-1)).toEqual(expect.objectContaining({ kind: "error", fatal: true }));
+    expect(exit.code).toBe(3);
+  });
+
+  it("stop kills a run that ignores SIGTERM, and cleans up", async () => {
+    const r = req();
+    r.env.FAKE_CLI_FIXTURE = fixture("reply.jsonl");
+    r.env.FAKE_CLI_SCENARIO = "stubborn";
+    const handle = await harness().start(r);
+    const reader = collectRun(handle);
+    await new Promise((res) => setTimeout(res, 300));
+    const started = Date.now();
+    await handle.cancel(200);
+    const { events, exit } = await reader;
+    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(exit.signal).toBe("SIGKILL");
+    expect(events.some((e) => e.kind === "result")).toBe(false);
+    expect(existsSync(join(r.runDir, "cursor-config"))).toBe(false);
+  });
+
+  it("not installed: one fatal error", async () => {
+    const r = req();
+    const h = createCursorHarness({
+      bin: "/nonexistent/cursor-agent",
+      auth: () => Promise.resolve({ kind: "none" }),
+    });
+    const { events } = await collectRun(await h.start(r));
+    expect(events).toEqual([expect.objectContaining({ kind: "error", fatal: true })]);
+  });
+});
+
+describe("probe", () => {
+  const env = (name: string) => ({
+    ...buildHarnessEnv({ home: temp() }),
+    FAKE_CLI_FIXTURE: fixture(name),
+  });
+
+  it("signed in", async () => {
+    const h = harness({ kind: "none" });
+    expect(await h.probe({ env: env("probe-signed-in.txt") })).toEqual({
+      status: "ok",
+      version: "2025.09.12-4852336",
+      message:
+        "Cursor Agent 2025.09.12-4852336, signed in with the account of the user running polvo.",
+    });
+  });
+
+  it("signed out (recorded from this machine)", async () => {
+    const health = await harness({ kind: "none" }).probe({ env: env("probe-signed-out.txt") });
+    expect(health).toEqual({
+      status: "unavailable",
+      version: "2025.09.12-4852336",
+      message: NOT_SIGNED_IN,
+    });
+  });
+
+  it("with a key: ok, checked on the first run", async () => {
+    const health = await harness().probe({ env: env("probe-signed-out.txt") });
+    expect(health.status).toBe("ok");
+    expect(health.message).toMatch(/API key/);
+  });
+
+  it("not installed", async () => {
+    const health = await harness().probe({
+      binary: "cursor-agent-missing",
+      env: { PATH: "/usr/bin:/bin" },
+    });
+    expect(health.status).toBe("unavailable");
+    expect(health.message).toMatch(/was not found/);
+  });
+
+  it("parses status and version text", () => {
+    expect(parseSignedIn(" Not logged in")).toBe(false);
+    expect(parseSignedIn("\u001b[32m Logged in\u001b[0m")).toBe(true);
+    expect(parseSignedIn("Partially authenticated (missing refresh token)")).toBe(false);
+    expect(parseSignedIn("")).toBeNull();
+    expect(parseVersion("2025.09.12-4852336\n")).toBe("2025.09.12-4852336");
+    expect(parseVersion("nothing")).toBeNull();
+  });
+});
