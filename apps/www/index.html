@@ -1,22 +1,21 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="polvo-a" data-theme="light">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
-    <title>polvo, by polvera</title>
+    <title>polvo: one chat, a small team of AI agents, on your own computer</title>
     <meta
       name="description"
-      content="polvo is a small chat app for running your companies with a team of agents. You plan, they do the work. In development, not released."
+      content="Polvo is your main agent. You tell it the job; it hands parts to a small team, asks before anything goes live, and stops at your spending limits. Runs on your own computer. In development, not released."
     />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <script>
-      // A saved Light/Dark choice is applied before first paint; otherwise the system decides.
-      // Same key as src/theme.tsx.
+      // Light is the default whatever the system says. A saved Dark choice is applied before
+      // first paint. Same key as src/theme.tsx.
       try {
-        var saved = localStorage.getItem("polvo-www-theme");
-        if (saved === "light" || saved === "dark") {
-          document.documentElement.setAttribute("data-theme", saved);
+        if (localStorage.getItem("polvo-www-theme") === "dark") {
+          document.documentElement.setAttribute("data-theme", "dark");
         }
       } catch (e) {}
     </script>

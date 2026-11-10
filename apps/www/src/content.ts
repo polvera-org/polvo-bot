@@ -1,8 +1,12 @@
 /*
- * Every word on the landing page that makes a claim about the product lives here, so it can be
- * reviewed in one place. Rules: describe polvo as designed, never as shipped. No testimonials,
- * logos, user counts, benchmarks or prices. Say what is not settled.
+ * Every word on the landing page lives here, so it can be reviewed in one place.
+ *
+ * Rules: say only what the app does today. No testimonials, logos, user counts, benchmarks or
+ * prices. Say what is not settled. The story headings are in Polvo's voice; everything a person
+ * has to rely on (approvals, limits, the "yours" and "limits" sections) is in plain third person.
+ * Words inside a mock are the app's own words wherever the app has them.
  */
+import type { PolvoExpression } from "@polvo/ui";
 
 /**
  * Where "Open the app" goes: the root of the polvo web app on this machine, which decides between
@@ -21,358 +25,417 @@ export function appUrl(configured: unknown): string {
 
 export const OPEN_APP = {
   label: "Open the app",
+  note: "Opens the copy of polvo running on this computer.",
 } as const;
 
 export const NAV_LINKS = [
-  { label: "Machine", href: "#machine" },
-  { label: "Team", href: "#team" },
-  { label: "Routines", href: "#routines" },
-  { label: "Pages", href: "#pages" },
+  { label: "How it works", href: "#story" },
   { label: "Yours", href: "#yours" },
+  { label: "Set up", href: "#start" },
   { label: "Limits", href: "#limits" },
+  { label: "Questions", href: "#faq" },
 ] as const;
 
 export const HERO = {
-  eyebrow: "polvo, by polvera. In development. Runs on your own machine.",
-  heading: "You plan. They do the work.",
-  subheading:
-    "polvo is a small chat app for running your companies with a team of agents. You define the work and make the calls. The agents carry it out and show you every step.",
-  hostCaption:
-    "polvera hosts this page. The agents further down are plain octopuses: no hat, no glasses.",
+  eyebrow: "In development · runs on your own computer",
+  greeting: "Hi, I'm Polvo!",
+  pitch: "One chat with me, a small team of AI agents behind it, all running on your own computer.",
+  promises: [
+    "You set the spending limits",
+    "I ask before I publish or send",
+    "It runs on your computer",
+  ],
+  secondary: { label: "See how it works", href: "#story" },
+  again: "Say hello again",
 } as const;
 
-export const CHAT = {
-  eyebrow: "01 The metaphor",
-  heading: "Message an agent like a teammate.",
-  intro:
-    "Pick an agent, write what you want, read the reply as it streams in. The work is shown, not summarised: steps, diffs, files and requests for your approval.",
-  caption: "fig. 1  A drawn session, not a screenshot. The app is still being built.",
-  points: [
-    {
-      title: "Its own worktree",
-      text: "Every chat session works in its own git worktree of a workspace, which is a repo. Nothing lands until you accept it.",
-    },
-    {
-      title: "Routed once, in the open",
-      text: "A cheap router model reads your first prompt and picks the harness and the model. The choice is pinned to the session and stays visible.",
-    },
-    {
-      title: "Work you can read",
-      text: "Steps, diffs and files arrive as they happen. When an agent needs your say, it stops and asks.",
-    },
-  ],
+export const STORY = {
+  eyebrow: "How it works",
+  heading: "One job, from hello to done.",
+  lede: "Watch Polvo's face. Each state it shows here is a state the work is really in: thinking, working, waiting on you, done, resting.",
+  stageLabel: "Polvo is",
 } as const;
 
-/** The drawn session in fig. 1. Illustrative: names, paths and wording are examples. */
-export const CHAT_MOCK = {
-  space: "polvera",
-  workspace: "brand-engine",
-  branch: "agent/zine-footer-links",
-  routing: "Claude Code, picked by the router, pinned",
-  agent: { name: "Ada", job: "implementer", seed: "ada" },
-  prompt: "The footer links on the zine page 404. Find out why and fix them.",
-  steps: [
-    { verb: "read", detail: "site/zine/footer.html" },
-    { verb: "ran", detail: "link check: 3 broken" },
-    { verb: "edit", detail: "site/zine/footer.html" },
-    { verb: "ran", detail: "link check: 0 broken" },
-  ],
-  diffFile: "site/zine/footer.html",
-  diff: [
-    { sign: "-", line: '<a href="/zine/issue-01">Issue 01</a>' },
-    { sign: "+", line: '<a href="/zine/01/">Issue 01</a>' },
-  ],
-  reply:
-    "Three links still pointed at the old issue paths. I changed them and the link check passes. Nothing is on your branch yet.",
-  approval: "Waiting for you: accept 1 changed file into main?",
-  approvalChoices: ["Accept", "Discard"],
-} as const;
-
-export const MACHINE = {
-  eyebrow: "02 The exact diagram",
-  heading: "No magic. Here's the machine.",
-  intro:
-    "polvo is not another agent. It never runs the model loop. It wraps the harnesses you already use, Claude Code and Cursor CLI in v1, and owns what surrounds the loop.",
-  caption: "fig. 2  One message, start to finish. Each A is a point where the app waits for you.",
-  steps: [
-    "You write to an agent in the chat.",
-    "On the first prompt, a cheap router model picks the harness and the model. The choice is pinned to the session.",
-    "The harness, Claude Code or Cursor CLI, runs the model loop inside the session's own worktree, on a branch named agent/<slug>.",
-    "Its events stream back into the chat: steps, diffs, files, approval requests.",
-    "When the harness calls a tool, the call goes through the app. That is where access is checked and where secrets are kept out of the model's context.",
-    "Two things wait for you: changes landing on your branch, and anything published or sent.",
-  ],
-  ownsTitle: "What the app owns",
-  owns: [
-    "who the agents are",
-    "what they may touch",
-    "how they hand work to each other",
-    "when they run",
-    "where their output is published",
-  ],
-  note: "tl;dr: it never runs the loop. it runs everything around it.",
-} as const;
-
-export interface TeamAgent {
-  name: string;
-  seed: string;
-  job: string;
-  text: string;
-  skills: readonly string[];
+export interface Chapter {
+  id: string;
+  /** The state Polvo shows while this chapter is on screen. */
+  state: PolvoExpression;
+  /** That state in one word, printed next to Polvo. */
+  stateLabel: string;
+  /** What Polvo says as the chapter arrives. */
+  says: string;
+  heading: string;
+  body: readonly string[];
 }
 
-/** An example team. Names, jobs and skills are placeholders drawn from our own working setup. */
-export const AGENTS: readonly TeamAgent[] = [
+export const CHAPTERS: readonly Chapter[] = [
   {
-    name: "Nova",
-    seed: "nova",
-    job: "planner",
-    text: "Turns a request into steps and decides who does which.",
-    skills: ["plan", "delegate"],
+    id: "job",
+    state: "thinking",
+    stateLabel: "Thinking",
+    says: "Let me work out who does what.",
+    heading: "You tell me the job.",
+    body: [
+      "One chat, plain words, the way you'd message a teammate. I'm your main agent: I answer simple things myself and work out who should do the rest.",
+    ],
   },
   {
-    name: "Kepler",
-    seed: "kepler",
-    job: "analyst",
-    text: "Pins down what is being asked and how you will know it is done.",
-    skills: ["requirements"],
+    id: "team",
+    state: "working",
+    stateLabel: "Working",
+    says: "Scout finds the prices. Pixel builds the page.",
+    heading: "I hand parts of it to my team.",
+    body: [
+      "Behind me is a small team, and each agent does one kind of work. Every hand-off is printed in the chat: who was asked, what for, and what came back.",
+      "Open a hand-off to read that agent's work, step by step.",
+    ],
   },
   {
-    name: "Turing",
-    seed: "turing",
-    job: "architect",
-    text: "Weighs the design options and names the trade-offs.",
-    skills: ["design review"],
+    id: "ok",
+    state: "needs",
+    stateLabel: "Needs you",
+    says: "This one is your call.",
+    heading: "I stop and ask before it goes live.",
+    body: [
+      "Publishing a page, opening a pull request, sending something through a plugin, running a command you haven't allowed yet: the work waits for you.",
+      "The card says exactly what will happen, with the facts under it. There is no mascot on it, on purpose. If you don't answer in time, the answer is no.",
+    ],
   },
   {
-    name: "Ada",
-    seed: "ada",
-    job: "implementer",
-    text: "Writes the code and the tests, inside the session's worktree.",
-    skills: ["tests first", "atomic commits"],
+    id: "done",
+    state: "done",
+    stateLabel: "Done",
+    says: "Done. Here's what it took.",
+    heading: "Done comes with a receipt.",
+    body: [
+      "Every answer, mine or a teammate's, ends with one line: how long the work took and how many steps. Open it to see each step and what the job cost. A cost that is an estimate says so.",
+      "If one of us couldn't finish, the chat says that too, and you can try again.",
+    ],
   },
   {
-    name: "Nebula",
-    seed: "nebula",
-    job: "reviewer",
-    text: "Checks the work against what was asked, before you read it.",
-    skills: ["qa", "security review"],
+    id: "routines",
+    state: "talking",
+    stateLabel: "Reporting",
+    says: "Every weekday at eight. No need to ask.",
+    heading: "Some work starts by itself.",
+    body: [
+      "An automation runs on a schedule, or when you press Run. It reports in your chats like any other work, and it can stop and wait for your OK.",
+      "A few come ready-made. Each one is a switch: on or off.",
+    ],
   },
   {
-    name: "Rosetta",
-    seed: "rosetta",
-    job: "writer",
-    text: "Writes the docs and the changelog once the work holds up.",
-    skills: ["docs"],
+    id: "budget",
+    state: "sleeping",
+    stateLabel: "Resting",
+    says: "Limit reached. I'll wait here.",
+    heading: "At your limit, I stop.",
+    body: [
+      "You set the limits: everything together per month, a single job, and one per agent if you want it. At a limit the agent pauses and asks in its chat. You let it carry on or leave it stopped. Nothing is lost.",
+      "Settings shows what was spent this month, and who spent it.",
+    ],
   },
 ];
 
+/** The agents named in the story. Names and jobs are the bundled team's own. */
 export const TEAM = {
-  eyebrow: "03 The team",
-  heading: "A team you write yourself.",
-  intro:
-    "An agent is a name, a job, instructions, a set of skills and an octopus avatar grown from a seed. A skill is a reusable set of instructions that any agent can carry.",
-  caption:
-    "fig. 3  An example team. polvo is planned to bundle agents and skills from the setup we work with ourselves. All of it is yours to rewrite.",
-} as const;
-
-export const DELEGATION = {
-  eyebrow: "04 Delegation",
-  heading: "Handoffs run along lines you draw.",
-  intro:
-    "You decide who may hand work to whom. A handoff goes through the app, so it works across harnesses and shows up in the transcript.",
-  handoffs: [
-    { from: "nova", to: "kepler" },
-    { from: "nova", to: "ada" },
-    { from: "ada", to: "nebula" },
-    { from: "nebula", to: "rosetta" },
-  ],
-  caption:
-    "fig. 4  Four lines someone drew. Nova may hand work to Kepler and Ada. Ada may not hand work back to Nova: nobody drew that line.",
-  crossHarness:
-    "Nova's session might run in Claude Code and Ada's in Cursor CLI. The handoff still works, because it goes through the app and not through either harness.",
-  accessOuter: "what the parent may touch",
-  accessInner: "what the child may touch",
-  accessCaption: "fig. 5  A child never gets more access than its parent.",
-} as const;
-
-export const ROUTINES = {
-  eyebrow: "05 Automations",
-  heading: "Routines: work that starts without you.",
-  intro:
-    "An automation is a simple node workflow of triggers and actions. A routine is an automation you have installed and switched on.",
-  flow: [
-    { kind: "trigger", text: "Every weekday, 07:00" },
-    { kind: "action", text: "Research: gather what changed overnight" },
-    { kind: "action", text: "Agent: write the digest" },
-    { kind: "approval", text: "Wait for your approval" },
-    { kind: "action", text: "Slack: post the digest" },
-  ],
-  caption:
-    "fig. 6  An example routine: a morning research digest. The node types shown are examples. The v1 set is not settled.",
-} as const;
-
-export const PAGES = {
-  eyebrow: "06 Pages",
-  heading: "Agents publish. Privately, by default.",
-  intro:
-    "An agent can build a small site or a report. It is published on your own network by default, and you can roll it back.",
-  deploys: [
-    { id: "deploy/3f9a1c", state: "older" },
-    { id: "deploy/8b20e4", state: "previous" },
-    { id: "deploy/c41d77", state: "live" },
-  ],
-  caption:
-    "fig. 7  Each publish is its own deploy and is never overwritten. Going live moves one pointer. Rolling back moves it again.",
-  points: [
-    {
-      title: "Private first",
-      text: "By default a page is served on your LAN or tailnet, not on the public internet.",
-    },
-    {
-      title: "Built in the worktree",
-      text: "The page is built inside the session's worktree, like any other work, and published only when you approve.",
-    },
+  note: "You choose who is on the team, and you can chat with any of them directly.",
+  agents: [
+    { id: "scout", name: "Scout", job: "Looks things up and answers in one page, with sources." },
+    { id: "pixel", name: "Pixel", job: "Builds a small website and asks you before it goes live." },
+    { id: "quill", name: "Quill", job: "Writes posts, emails, docs and changelogs in your voice." },
+    { id: "juno", name: "Juno", job: "Breaks a goal into small steps and says what to do first." },
   ],
 } as const;
 
-export const PLUGINS = {
-  eyebrow: "07 Plugins",
-  heading: "Four plugins. All first-party.",
-  intro:
-    "Claude, Cursor, Slack and Research in v1, switched on per space. A space is a company. There is no third-party code.",
-  items: [
-    { name: "Claude", kind: "harness", text: "Wraps Claude Code." },
-    { name: "Cursor", kind: "harness", text: "Wraps Cursor CLI." },
-    {
-      name: "Slack",
-      kind: "channel + trigger",
-      text: "Lets a Slack message reach an agent or start an automation.",
+/** What the mocks show. One made-up job, told in the app's own words. */
+export const MOCK = {
+  tag: "Drawn from the app's real screens, in the new look. Made-up job.",
+  thread: {
+    title: "Polvo",
+    you: "Find out what the three pottery studios near us charge for a beginner class. Make it a page I can keep open.",
+    thinking: "Thinking…",
+    plan: "On it. Scout looks up the prices and Pixel builds the page. I'll come back when it's ready, or if I need you.",
+    waiting: "Waiting for Pixel",
+    handoffs: [
+      {
+        helper: "scout",
+        title: "Polvo asked Scout",
+        task: "Look up the beginner class price at three studios",
+        status: "Three prices found, each with its source.",
+        state: "done",
+      },
+      {
+        helper: "pixel",
+        title: "Polvo asked Pixel",
+        task: "Build a one-page price comparison",
+        status: "Working on it…",
+        state: "working",
+      },
+    ],
+    composer: "Message Polvo",
+    captionJob:
+      "The chat with your main agent. Your messages sit in a bubble; Polvo's are printed on the page.",
+    captionTeam:
+      "A hand-off in the chat: who was asked, the task, and what came back. Scout is done, Pixel is still working.",
+  },
+  approval: {
+    status: "Needs your OK",
+    title: "Needs your OK: Publish page",
+    summary:
+      "Version 1 of class-prices goes live at 127.0.0.1:4430/studio/class-prices, visible only to you.",
+    facts: [
+      ["Page", "class-prices"],
+      ["Address", "127.0.0.1:4430/studio/class-prices"],
+      ["Version", "1"],
+      ["Size", "48 KB"],
+      ["Who can see it", "Only you, signed in to polvo, on your network."],
+    ],
+    allow: "Allow",
+    deny: "Not now",
+    note: "Waits for you until 14:30. After that the answer is no.",
+    caption:
+      "The approval card for publishing a page. Plain on purpose: what goes live, where, who can see it. The button that lets it happen is ink, not sky.",
+  },
+  inbox: {
+    title: "Chats",
+    rows: [
+      { who: "polvo", name: "Polvo", preview: "Needs your OK", time: "14:02", kind: "needs" },
+      { who: "pixel", name: "Pixel", preview: "Working…", time: "14:02", kind: "working" },
+      {
+        who: "scout",
+        name: "Scout",
+        preview: "Three prices found, each with its source.",
+        time: "13:58",
+        kind: "done",
+      },
+      {
+        who: "quill",
+        name: "Quill",
+        preview: "Couldn't finish. Open to see why.",
+        time: "Tue",
+        kind: "failed",
+      },
+    ],
+    caption:
+      "The chat list shows who needs you. Lime marks the one waiting for your OK. Everything else can wait.",
+  },
+  receipt: {
+    title: "Pixel",
+    sub: "Helping Polvo",
+    answer:
+      "The page is live: three studios, three prices, each with its source. The cheapest beginner class is $45.",
+    line: "Worked 3 min · 7 steps",
+    time: "14:06",
+    steps: [
+      "Using its skill: Build a page",
+      "Looking at what a page can be built from",
+      "Starting the site",
+      "Writing Home.tsx",
+      "Building the site",
+      "Deploying the page",
+      "Asking to put the page live",
+    ],
+    facts: "Took 3 min · 12 rounds · about $0.31",
+    caption:
+      "The foot of an answer, opened: each step in plain words, then time, rounds and cost. “About” marks an estimate.",
+  },
+  routine: {
+    title: "Automations",
+    on: "On",
+    off: "Off",
+    rows: [
+      {
+        name: "Morning summary",
+        when: "Every weekday at 08:00",
+        what: "Juno posts what to focus on today.",
+        enabled: true,
+      },
+      {
+        name: "Friday changelog",
+        when: "Every Friday at 16:00",
+        what: "Quill writes up what changed this week.",
+        enabled: false,
+      },
+      {
+        name: "Weekly memory tidy-up",
+        when: "Every Sunday at 18:00",
+        what: "Juno merges and trims its memory notes.",
+        enabled: false,
+      },
+    ],
+    run: {
+      who: "juno",
+      stamp: "Today, 08:00",
+      status: "Done",
+      said: "Three things for today: answer the kiln supplier, price the autumn classes, and one page is waiting for your OK.",
+      note: "On schedule · took 38s",
+      link: "See what it did",
     },
-    {
-      name: "Research",
-      kind: "actions + routine",
-      text: "Research actions for automations, with a bundled routine and skills.",
+    caption:
+      "Three ready-made automations, one switched on, and this morning's run as it appears in the chat.",
+  },
+  budget: {
+    title: "Budget",
+    spentIn: "Spent in",
+    amount: "$12.40",
+    of: "of $40.00 for the space",
+    barLabel: "Spent 12 dollars 40 of a 40 dollar limit",
+    whoTitle: "Who spent it",
+    who: [
+      { who: "polvo", name: "Polvo", amount: "$5.10" },
+      { who: "scout", name: "Scout", amount: "$3.85" },
+      { who: "pixel", name: "Pixel", amount: "$2.60" },
+      { who: "juno", name: "Juno", amount: "$0.85" },
+    ],
+    limitsTitle: "Where agents stop and ask",
+    limits: [
+      ["Whole space, per month", "$40.00"],
+      ["A single job", "$2.00"],
+      ["Scout, per month", "$10.00"],
+    ],
+    limitsNote:
+      "At a limit an agent pauses and asks in its chat. You can let it carry on or leave it stopped. Nothing is lost.",
+    paused: {
+      sub: "Paused",
+      title: "Paused at the spending limit",
+      body: "This task reached the most you allow one task to spend, so it stopped.",
+      note: "Nothing is lost. Continue picks up where it stopped, with a fresh allowance.",
+      go: "Continue",
+      change: "Change the limit",
+      caption: "A job that reached its limit, waiting in the chat. Nothing runs until you say so.",
     },
-  ],
-  caption: "fig. 8  The v1 list. Each one is switched on or off per space.",
+    caption:
+      "Settings, Budget: this month's spend against your limit, who spent it, and the three limits.",
+  },
+  onboard: {
+    hello: "Hi, I'm Polvo!",
+    line: "Your own team of AI agents, running on this computer.",
+    go: "Let's start",
+    time: "About a minute",
+    caption: "The first screen of setup.",
+  },
 } as const;
 
 export const YOURS = {
-  eyebrow: "08 The judgment",
-  heading: "Delegate the syntax. Keep the judgment.",
-  intro: "polvo runs on your own machine, and the decisions that matter stay with you.",
+  eyebrow: "Yours",
+  heading: "It runs on your computer, with the AI you already use.",
+  lede: "polvo is an app you run yourself. There is no hosted version, and no account on someone else's server.",
   points: [
     {
-      title: "Your machine",
-      text: "It runs on hardware you own. A homelab PC comes first.",
+      title: "Your computer",
+      text: "The app, your chats and your account live on the machine you run it on.",
     },
     {
-      title: "Secrets stay out",
-      text: "Secrets never enter the model's context.",
+      title: "Your own AI login",
+      text: "Agents work through a program you already have, like Claude Code or Cursor, signed in as you. polvo only looks for it; it never installs one.",
     },
     {
-      title: "A budget per agent",
-      text: "Each agent has a budget, so a run cannot quietly spend past what you set.",
+      title: "No surprises about where words go",
+      text: "What you ask an agent is sent to that program's AI service, the same as when you use the program yourself.",
     },
     {
-      title: "Nothing leaves unasked",
-      text: "Nothing is published or sent without your approval.",
+      title: "Yours to delete",
+      text: "Delete a space, or your whole account, from Settings.",
     },
+  ],
+} as const;
+
+export const START = {
+  eyebrow: "Set up",
+  heading: "About a minute to set up.",
+  lede: "Setup is a short conversation, not a form to study.",
+  steps: [
+    "Say who you are. Your account stays on this computer.",
+    "Meet your main agent: give it a name, a face, and a way of talking.",
+    "Pick who is on its team.",
+    "Name your first space.",
+    "polvo checks which AI programs are on this computer.",
   ],
 } as const;
 
 export const LIMITS = {
-  eyebrow: "09 Where the metaphor breaks",
-  heading: "Where “teammate” stops being true.",
-  intro: "Every metaphor leaks. Here is where this one does, and what polvo is not.",
+  eyebrow: "Limits",
+  heading: "What it can't do yet.",
+  lede: "Better you read it here than find out later.",
+  says: "Couldn't do these. Not yet.",
   items: [
     {
-      title: "Teammates own outcomes. Agents don't.",
-      text: "An agent can be wrong and sound sure. That is why each session gets its own worktree and why publishing waits for you. The outcome is still yours.",
+      title: "It isn't released.",
+      text: "polvo is in development. There is nothing to download or sign up for on this page. The button opens a copy you run yourself.",
     },
     {
-      title: "It is not an agent harness.",
-      text: "polvo never runs the model loop. If Claude Code or Cursor CLI cannot do a thing, polvo cannot make them.",
+      title: "One owner.",
+      text: "One person per install. There are no shared accounts for a team of people.",
     },
     {
-      title: "Control over the loop is coarse.",
-      text: "The app can only watch and steer a wrapped harness through its event stream, its tools and its launch flags. It cannot reach inside a turn.",
+      title: "Published pages are private.",
+      text: "A page an agent publishes is visible only to you, signed in, on your network.",
     },
     {
-      title: "One person, for now.",
-      text: "v1 is for solo use: one owner across spaces. No teammates, no roles.",
+      title: "Getting started takes a terminal.",
+      text: "The AI program the agents work through has to be installed and signed in on your computer first.",
     },
     {
-      title: "Budgets may be estimates.",
-      text: "We have not verified what Cursor CLI reports for cost. Where a harness reports nothing, a budget is our estimate.",
+      title: "Agents get things wrong.",
+      text: "That is why work shows its steps, and why publishing and sending wait for you.",
     },
-    {
-      title: "It is not released.",
-      text: "polvo is in development and the name is a placeholder. Nothing on this page is something you can install today.",
-    },
-  ],
-  openTitle: "Not settled yet",
-  open: [
-    "how the router behaves beyond the first prompt",
-    "how a handoff is carried between two harnesses",
-    "how plugins plug in",
-    "what the avatars finally look like",
-    "whether polvo could ever be offered hosted: it depends on what the harness licences allow, and we have not verified that",
   ],
 } as const;
 
-export const FAQ_ITEMS = [
-  {
-    question: "Is polvo another coding agent?",
-    answer:
-      "No. It does not run a model loop. It wraps Claude Code and Cursor CLI and manages what sits around them: agents, access, handoffs, schedules and publishing.",
-  },
-  {
-    question: "Do I need Claude Code or Cursor?",
-    answer:
-      "Yes, at least one of them. v1 is designed to drive a harness that is installed on your own machine.",
-  },
-  {
-    question: "Where does it run?",
-    answer:
-      "On your own machine. A homelab PC is the first target. Pages are published privately on your own network by default.",
-  },
-  {
-    question: "Can my team use it?",
-    answer:
-      "Not in v1. It is built for one person running several companies. Teammates may come later.",
-  },
-  {
-    question: "What stops an agent from doing damage?",
-    answer:
-      "Each session works in its own git worktree, so nothing lands until you accept it. Secrets never enter the model's context. Each agent has a budget. Nothing is published or sent without your approval.\n\nIt is still a wrapped harness, and control over it is coarse. Read the section on where it breaks.",
-  },
-  {
-    question: "When can I use it, and what will it cost?",
-    answer:
-      "It is in development and not released. The development build runs on your own machine, and you set it up yourself on the first visit. There is no hosted version, no date, no price and no waitlist.",
-  },
-  {
-    question: "Why is it called polvo?",
-    answer:
-      "It is a working name and may change. polvo is Portuguese for octopus. polvera is the teacher octopus who hosts this page.",
-  },
-] as const;
-
-export const QUESTIONS = {
-  eyebrow: "10 Questions",
-  heading: "Questions worth asking.",
+export const FAQ_SECTION = {
+  eyebrow: "Questions",
+  heading: "Short answers.",
+  items: [
+    {
+      question: "Is Polvo a chatbot?",
+      answer:
+        "It is one chat that leads a team. You talk to your main agent. It answers simple things itself and hands the rest to agents that each do one kind of work, then reports back in plain words.",
+    },
+    {
+      question: "What does it ask me about?",
+      answer:
+        "Publishing a page, opening a pull request, sending something through a plugin, and tools you haven't allowed yet, such as running a command or reading a file outside its folder.\n\nFor a tool you can answer Always allow. Publishing and pull requests ask every time.",
+    },
+    {
+      question: "What does it cost?",
+      answer:
+        "polvo has no price: it isn't released. The agents' work runs through your own AI program and its plan. polvo shows what each job cost and stops at the limits you set.",
+    },
+    {
+      question: "Where does my data go?",
+      answer:
+        "The app and its data stay on your computer. What you ask an agent goes to the AI program you chose, under your own login, the same as when you use that program directly.",
+    },
+    {
+      question: "Can I change the agents?",
+      answer:
+        "Yes. You name your main agent, pick its face and how it talks, and choose who is on its team.",
+    },
+    {
+      question: "Is Polvo always the name?",
+      answer:
+        "Polvo is who greets you here. Your main agent takes whatever name you give it during setup.",
+    },
+  ],
 } as const;
 
-export const STATUS = {
-  heading: "In development. Try it on your own machine.",
-  text: "There is no hosted sign-up and no waitlist. If polvo is running on this computer, open it: the first visit sets it up in about a minute, and your account stays on this machine.",
+export const CLOSING = {
+  says: "Ready when you are.",
+  heading: "Give Polvo a job.",
+  text: "The first time, it opens on setup. After that, on your chats.",
 } as const;
 
 export const FOOTER = {
-  name: "polvo",
-  tagline: "by polvera. A wizard who says there's no magic. Then shows you the machine.",
-  year: 2026,
-  legal: "polvo is a working name. In development, not released.",
+  line: "polvo, by polvera. In development, not released.",
+  privacy: "This page collects nothing and sends nothing.",
+} as const;
+
+export const CONTROLS = {
+  theme: "Theme",
+  light: "Light",
+  dark: "Dark",
+  pause: "Pause motion",
+  play: "Play motion",
+  skip: "Skip to content",
+  home: "polvo. Back to top.",
 } as const;
