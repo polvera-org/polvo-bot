@@ -16,7 +16,7 @@ const lower = (s: string) => (s ? s[0]!.toLowerCase() + s.slice(1) : s);
 export function draftInstructions(name: string, job: string, traitLines: string[]): string {
   const j = phrase(job);
   const lines = [
-    `You are ${name}. Your job: ${lower(j)}.`,
+    `You are ${name}, who ${lower(j)}.`,
     "",
     "## How you work",
     "- Start by making sure you understand what is being asked. If it is unclear, ask one short question before you begin.",
@@ -41,7 +41,10 @@ export function reviseInstructions(
   if (/short|tight|trim|cut|brief|less/.test(ask)) {
     const kept = instructions
       .split("\n")
-      .filter((l, i, all) => !l.startsWith("- ") || all.slice(0, i).filter((x) => x.startsWith("- ")).length < 4);
+      .filter(
+        (l, i, all) =>
+          !l.startsWith("- ") || all.slice(0, i).filter((x) => x.startsWith("- ")).length < 4,
+      );
     return { instructions: kept.join("\n").trim(), summary: "Cut it down to the main rules." };
   }
   if (/tone|voice|polite|friendly|formal/.test(ask)) {
@@ -50,7 +53,9 @@ export function reviseInstructions(
       summary: "Added a short rule about tone.",
     };
   }
-  const rule = request.trim().replace(/^(please\s+)?(add|include)\s+(a\s+)?(rule\s+)?(about|that|to)?\s*/i, "");
+  const rule = request
+    .trim()
+    .replace(/^(please\s+)?(add|include)\s+(a\s+)?(rule\s+)?(about|that|to)?\s*/i, "");
   return {
     instructions: `${instructions.trim()}\n\n## Also\n- ${rule.charAt(0).toUpperCase()}${rule.slice(1).replace(/[.\s]+$/, "")}. (${name})`,
     summary: "Added what you asked for at the end.",

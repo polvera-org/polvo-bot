@@ -152,7 +152,7 @@ function addLine(text: string, line: string): string {
     return `${text.slice(0, end).replace(/\n*$/, "\n")}${target}\n${text.slice(end)}`;
   }
   const block = `${BLOCK_START}\n${HEADING}\n${target}\n${BLOCK_END}`;
-  return text.trim() ? `${text.replace(/\s+$/, "")}\n\n${block}\n` : `${block}\n`;
+  return text.trim() ? `${text.replace(/\s+$/, "")}\n\n${block}` : block;
 }
 
 /**

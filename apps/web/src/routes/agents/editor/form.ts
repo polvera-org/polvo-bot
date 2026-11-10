@@ -118,9 +118,12 @@ export function validate(f: EditorForm, takenNames: string[]): FormErrors {
   const job = f.job.trim();
   if (!job) e.job = "Say in one sentence what it is for. polvo starts its instructions from this.";
   else if (job.length > 200) e.job = "Shorten it to one sentence (200 letters at most).";
-  if (parseUsd(f.perRunLimit) === undefined) e.perRunLimit = "Use a number of dollars, like 5 or 2.50.";
-  if (parseUsd(f.weeklyLimit) === undefined) e.weeklyLimit = "Use a number of dollars, like 20 or 12.50.";
-  if (f.instructions.length > 50_000) e.instructions = "That is too long. Trim it below 50,000 letters.";
+  if (parseUsd(f.perRunLimit) === undefined)
+    e.perRunLimit = "Use a number of dollars, like 5 or 2.50.";
+  if (parseUsd(f.weeklyLimit) === undefined)
+    e.weeklyLimit = "Use a number of dollars, like 20 or 12.50.";
+  if (f.instructions.length > 50_000)
+    e.instructions = "That is too long. Trim it below 50,000 letters.";
   return e;
 }
 
@@ -151,7 +154,8 @@ export function toPatch(base: EditorForm, f: EditorForm): AgentPatch {
   const a = fields(base) as Record<string, unknown>;
   const b = fields(f) as Record<string, unknown>;
   const patch: Record<string, unknown> = {};
-  for (const k of Object.keys(b)) if (JSON.stringify(a[k]) !== JSON.stringify(b[k])) patch[k] = b[k];
+  for (const k of Object.keys(b))
+    if (JSON.stringify(a[k]) !== JSON.stringify(b[k])) patch[k] = b[k];
   return patch;
 }
 
@@ -160,7 +164,7 @@ export function starterInstructions(name: string, job: string, traitIds: string[
   const j = job.trim().replace(/[.\s]+$/, "");
   const lower = j ? j[0]!.toLowerCase() + j.slice(1) : "help out where asked";
   return [
-    `You are ${name.trim() || "an agent"}. Your job: ${lower}.`,
+    `You are ${name.trim() || "an agent"}, who ${lower}.`,
     "",
     "## How you work",
     "- Make sure you understand what is being asked. If it is unclear, ask one short question first.",
@@ -195,7 +199,8 @@ export interface Change {
 const list = (ids: string[], name: (id: string) => string) =>
   ids.length === 0 ? "none" : ids.map(name).join(", ");
 
-const money = (t: string) => (t.trim() === "" ? "the space's limit" : `$${t.trim().replace(/^\$/, "")}`);
+const money = (t: string) =>
+  t.trim() === "" ? "the space's limit" : `$${t.trim().replace(/^\$/, "")}`;
 
 /** What differs between the saved agent and the form, in words, for the "What changed" sheet. */
 export function changeList(base: EditorForm, f: EditorForm, l: Lookups): Change[] {
@@ -205,7 +210,8 @@ export function changeList(base: EditorForm, f: EditorForm, l: Lookups): Change[
   };
   add("name", "Name", base.name.trim(), f.name.trim());
   add("job", "What it is for", base.job.trim(), f.job.trim());
-  if (seedOf(base) !== seedOf(f)) out.push({ key: "look", label: "Look", before: "Old look", after: "New look" });
+  if (seedOf(base) !== seedOf(f))
+    out.push({ key: "look", label: "Look", before: "Old look", after: "New look" });
   add(
     "traits",
     "Style",
@@ -219,19 +225,42 @@ export function changeList(base: EditorForm, f: EditorForm, l: Lookups): Change[
   }
   if (!sameList(base.skills, f.skills))
     add("skills", "Skills", list(base.skills, l.skill), list(f.skills, l.skill));
-  add("workspace", "Works in", base.workspaceId ? l.workspace(base.workspaceId) : "No folder", f.workspaceId ? l.workspace(f.workspaceId) : "No folder");
-  add("harness", "Thinks with", base.harness ? l.harness(base.harness) : "Let polvo choose", f.harness ? l.harness(f.harness) : "Let polvo choose");
-  if (base.harness === f.harness) add("model", "Model", base.model || "Let polvo choose", f.model || "Let polvo choose");
+  add(
+    "workspace",
+    "Works in",
+    base.workspaceId ? l.workspace(base.workspaceId) : "No folder",
+    f.workspaceId ? l.workspace(f.workspaceId) : "No folder",
+  );
+  add(
+    "harness",
+    "Thinks with",
+    base.harness ? l.harness(base.harness) : "Let polvo choose",
+    f.harness ? l.harness(f.harness) : "Let polvo choose",
+  );
+  if (base.harness === f.harness)
+    add("model", "Model", base.model || "Let polvo choose", f.model || "Let polvo choose");
   add("perRun", "Most per run", money(base.perRunLimit), money(f.perRunLimit));
   add("weekly", "Most per week", money(base.weeklyLimit), money(f.weeklyLimit));
   if (!sameList(base.tools, f.tools))
     add("tools", "May use", list(base.tools, l.tool), list(f.tools, l.tool));
   if (!sameList(base.credentialIds, f.credentialIds))
-    add("logins", "Saved logins", list(base.credentialIds, l.login), list(f.credentialIds, l.login));
-  add("directChat", "In your chats", base.directChat ? "Yes" : "No, only other agents ask it", f.directChat ? "Yes" : "No, only other agents ask it");
+    add(
+      "logins",
+      "Saved logins",
+      list(base.credentialIds, l.login),
+      list(f.credentialIds, l.login),
+    );
+  add(
+    "directChat",
+    "In your chats",
+    base.directChat ? "Yes" : "No, only other agents ask it",
+    f.directChat ? "Yes" : "No, only other agents ask it",
+  );
   return out;
 }
 
 /** Every trait id that exists, so a stored draft with a retired id is cleaned. */
 export const knownTraits = (ids: unknown): string[] =>
-  Array.isArray(ids) ? ids.filter((x): x is string => typeof x === "string" && TRAITS.some((t) => t.id === x)) : [];
+  Array.isArray(ids)
+    ? ids.filter((x): x is string => typeof x === "string" && TRAITS.some((t) => t.id === x))
+    : [];

@@ -1,4 +1,13 @@
-import { Badge, Banner, Button, FormStack, NavRow, ConfirmDialog, RowGroup, useToast } from "@polvo/ui";
+import {
+  Badge,
+  Banner,
+  Button,
+  FormStack,
+  NavRow,
+  ConfirmDialog,
+  RowGroup,
+  useToast,
+} from "@polvo/ui";
 import { Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useBlocker, useNavigate, useSearchParams } from "react-router";
@@ -78,9 +87,10 @@ export function EditorForm({ agent }: { agent?: Agent }) {
   // The draft, if there is one for this same agent as it is now.
   const [start] = useState(() => {
     const d = readDraft(key);
-    const usable =
-      d && (!agent || d.baseUpdatedAt === agent.updatedAt) && !sameForm(d.form, base);
-    return usable ? { form: d.form, restored: true, skillsSeen: d.skillsSeen } : { form: base, restored: false, skillsSeen: null };
+    const usable = d && (!agent || d.baseUpdatedAt === agent.updatedAt) && !sameForm(d.form, base);
+    return usable
+      ? { form: d.form, restored: true, skillsSeen: d.skillsSeen }
+      : { form: base, restored: false, skillsSeen: null };
   });
   const [form, setForm] = useState<EditorForm>(start.form);
   const [restored, setRestored] = useState(start.restored);
@@ -127,10 +137,29 @@ export function EditorForm({ agent }: { agent?: Agent }) {
     return () => clearTimeout(t);
   }, [form, dirty, key, agent?.updatedAt, created]);
 
+  // Closing the tab inside the debounce must not lose the last words typed.
+  const latest = useRef({ form, dirty, created: false });
+  useEffect(() => {
+    latest.current = { form, dirty, created: created !== null };
+  });
+  useEffect(() => {
+    const onHide = () => {
+      const l = latest.current;
+      if (l.dirty && !l.created && !allowLeave.current)
+        writeDraft(key, {
+          form: l.form,
+          baseUpdatedAt: agent?.updatedAt ?? null,
+          skillsSeen: skillsSeen.current,
+        });
+    };
+    window.addEventListener("pagehide", onHide);
+    return () => window.removeEventListener("pagehide", onHide);
+  }, [key, agent?.updatedAt]);
+
   // Back from writing a new skill: attach what was made while away.
   useEffect(() => {
     const seen = skillsSeen.current;
-    if (!seen || !skills.data) return;
+    if (!seen || !skills.data || skills.isFetching) return;
     skillsSeen.current = null;
     const fresh = skills.data.filter((s) => !seen.includes(s.id));
     if (fresh.length === 0) return;
@@ -140,7 +169,7 @@ export function EditorForm({ agent }: { agent?: Agent }) {
       description: "Your new skill is attached to this agent.",
       variant: "success",
     });
-  }, [skills.data, toast]);
+  }, [skills.data, skills.isFetching, toast]);
 
   // Where to start: a new agent at its name; an existing one where people most often change it.
   useEffect(() => {
@@ -149,7 +178,11 @@ export function EditorForm({ agent }: { agent?: Agent }) {
       if (!phone) nameRef.current?.focus();
       return;
     }
-    const id = { instructions: "agent-instructions", skills: "agent-skills", advanced: "agent-advanced" }[where];
+    const id = {
+      instructions: "agent-instructions",
+      skills: "agent-skills",
+      advanced: "agent-advanced",
+    }[where];
     document.getElementById(id)?.scrollIntoView?.({ block: "start" });
     if (where === "instructions" && !phone) textRef.current?.focus({ preventScroll: true });
     // Once, on arrival.
@@ -205,7 +238,8 @@ export function EditorForm({ agent }: { agent?: Agent }) {
     try {
       if (editing) {
         const changes = toPatch(base, form);
-        if (Object.keys(changes).length > 0) await updateAgent.mutateAsync({ id: agent.id, patch: changes });
+        if (Object.keys(changes).length > 0)
+          await updateAgent.mutateAsync({ id: agent.id, patch: changes });
         clearDraft(key);
         allowLeave.current = true;
         toast({ title: `Saved ${form.name.trim()}`, variant: "success" });
@@ -229,7 +263,9 @@ export function EditorForm({ agent }: { agent?: Agent }) {
       }
       const made = await createAgent.mutateAsync(toCreateInput({ ...form, instructions }));
       const threadId = made.directChat
-        ? ((await listThreads().catch(() => [])).find((t) => t.kind === "agent" && t.agentId === made.id)?.id ?? null)
+        ? ((await listThreads().catch(() => [])).find(
+            (t) => t.kind === "agent" && t.agentId === made.id,
+          )?.id ?? null)
         : null;
       clearDraft(key);
       allowLeave.current = true;
@@ -295,7 +331,7 @@ export function EditorForm({ agent }: { agent?: Agent }) {
         {editing ? (
           changes.length > 0 ? (
             <Button variant="ghost" size="sm" onClick={() => setChangesOpen(true)}>
-              {changes.length === 1 ? "1 change" : `${changes.length} changes`}: see what
+              {changes.length === 1 ? "Review 1 change" : `Review ${changes.length} changes`}
             </Button>
           ) : (
             <span className="agent-editor__muted">No changes yet.</span>
@@ -314,7 +350,11 @@ export function EditorForm({ agent }: { agent?: Agent }) {
         loading={saving}
         disabled={editing && !dirty}
       >
-        {editing ? "Save changes" : form.name.trim() ? `Create ${form.name.trim()}` : "Create agent"}
+        {editing
+          ? "Save changes"
+          : form.name.trim()
+            ? `Create ${form.name.trim()}`
+            : "Create agent"}
       </Button>
     </div>
   );
@@ -365,7 +405,9 @@ export function EditorForm({ agent }: { agent?: Agent }) {
             <Badge variant="accent">From the marketplace</Badge>
             <span className="agent-editor__muted">
               Added as version {agent.bundledVersion ?? "1"}.{" "}
-              {agent.editedSinceInstall ? "You have changed it since." : "You haven't changed it yet."}
+              {agent.editedSinceInstall
+                ? "You have changed it since."
+                : "You haven't changed it yet."}
               {agent.updateAvailable ? " A newer version is available." : ""}
             </span>
           </div>
@@ -449,7 +491,9 @@ export function EditorForm({ agent }: { agent?: Agent }) {
           confirmLabel={`Delete ${agent.name}`}
         />
       ) : null}
-      {created ? <MeetMoment form={form} onGo={() => finish(created.agentId, created.threadId)} /> : null}
+      {created ? (
+        <MeetMoment form={form} onGo={() => finish(created.agentId, created.threadId)} />
+      ) : null}
     </PageScaffold>
   );
 }

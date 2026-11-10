@@ -80,7 +80,10 @@ export function ChangesSheet({
                 {c.lines
                   .filter((l) => l.kind !== "same")
                   .map((l, i) => (
-                    <p key={i} className={`agent-editor__diff-line agent-editor__diff-line--${l.kind}`}>
+                    <p
+                      key={i}
+                      className={`agent-editor__diff-line agent-editor__diff-line--${l.kind}`}
+                    >
                       <span className="agent-editor__sr">
                         {l.kind === "added" ? "Added: " : "Removed: "}
                       </span>
@@ -104,18 +107,23 @@ export function ChangesSheet({
 }
 
 /** The moment after Create: the new teammate says hello, then you are in its chat. */
-export function MeetMoment({
-  form,
-  onGo,
-}: {
-  form: EditorForm;
-  onGo: () => void;
-}) {
+export function MeetMoment({ form, onGo }: { form: EditorForm; onGo: () => void }) {
   return (
-    <div className="agent-editor__meet" role="dialog" aria-modal="true" aria-label={`Meet ${form.name.trim()}`}>
+    <div
+      className="agent-editor__meet"
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Meet ${form.name.trim()}`}
+    >
       <div className="agent-editor__meet-body">
         <div className="agent-editor__meet-avatar">
-          <AgentAvatar seed={seedOf(form)} name={form.name.trim()} size="2xl" animated mood="playful" />
+          <AgentAvatar
+            seed={seedOf(form)}
+            name={form.name.trim()}
+            size="2xl"
+            animated
+            mood="playful"
+          />
         </div>
         <h2 className="agent-editor__meet-title">Meet {form.name.trim()}</h2>
         <p className="agent-editor__meet-line">{form.job.trim()}</p>

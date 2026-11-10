@@ -12,9 +12,8 @@ function caption(name: string, job: string, editing: boolean): string {
   const n = name.trim();
   if (!n) return "Hello. What should I be called?";
   const j = job.trim().replace(/[.\s]+$/, "");
-  if (!j) return `I'm ${n}. What am I for?`;
-  const lowered = j[0]!.toLowerCase() + j.slice(1);
-  return editing ? `I'm ${n}. ${j}.` : `I'm ${n}. I'll ${lowered}.`;
+  if (!j) return editing ? `I'm ${n}.` : `I'm ${n}. What am I for?`;
+  return `I'm ${n}. ${j[0]!.toUpperCase()}${j.slice(1)}.`;
 }
 
 /**
@@ -42,24 +41,25 @@ export function Hero({
 }) {
   const seed = seedOf(form);
   const [candidates, setCandidates] = useState(() => rollMany(5));
+  // The look the form opened with, kept in the strip so picking another never loses it. While the
+  // look still follows the name there is nothing to keep yet.
+  const [home, setHome] = useState<string | null>(form.seed);
   const [startled, setStartled] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
 
-  const looks = [seed, ...candidates.filter((c) => c !== seed)].slice(0, 6);
+  const looks = [home ?? seed, ...candidates];
+  const choose = (s: string) => {
+    setHome((h) => h ?? seed);
+    onChange({ seed: s });
+  };
   const named = form.name.trim() !== "";
-  const mood = startled
-    ? "surprised"
-    : !named
-      ? "sleepy"
-      : form.job.trim()
-        ? "happy"
-        : "calm";
+  const mood = startled ? "surprised" : !named ? "sleepy" : form.job.trim() ? "happy" : "calm";
 
   const shuffle = () => {
     const next = rollMany(5);
     setCandidates(next);
-    onChange({ seed: next[0]! });
+    choose(next[0]!);
     setStartled(true);
     clearTimeout(timer.current);
     timer.current = setTimeout(() => setStartled(false), 700);
@@ -84,12 +84,12 @@ export function Hero({
       <div className="agent-editor__looks" role="group" aria-label="Pick a look">
         {looks.map((s, i) => (
           <button
-            key={s}
+            key={i}
             type="button"
             className="agent-editor__look"
             aria-pressed={s === seed}
             aria-label={`Look ${i + 1}${s === seed ? ", chosen" : ""}`}
-            onClick={() => onChange({ seed: s })}
+            onClick={() => choose(s)}
           >
             <AgentAvatar seed={s} size={44} />
           </button>

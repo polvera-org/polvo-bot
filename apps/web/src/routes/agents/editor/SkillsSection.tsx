@@ -27,7 +27,12 @@ export function SkillsSection({
   onChange,
   onNewSkill,
 }: {
-  skills: { data: Skill[] | undefined; isPending: boolean; isError: boolean; refetch: () => unknown };
+  skills: {
+    data: Skill[] | undefined;
+    isPending: boolean;
+    isError: boolean;
+    refetch: () => unknown;
+  };
   attached: string[];
   onChange: (ids: string[]) => void;
   /** Keep the draft and open the skill editor. */

@@ -116,7 +116,8 @@ export function InstructionsSection({
       status: "ready",
       kind: "draft",
       text: starterInstructions(name, job, form.traits),
-      summary: "A plain outline filled in with your name, job and style. Nothing was written by a model.",
+      summary:
+        "A plain outline filled in with your name, job and style. Nothing was written by a model.",
       editing: false,
     });
 
@@ -208,7 +209,9 @@ export function InstructionsSection({
       {proposal?.status === "loading" ? (
         <div className="agent-editor__proposal" role="status">
           <AgentAvatar seed={seedOf(form)} size="sm" state="working" />
-          <span>{proposal.kind === "draft" ? "Writing a first version" : "Working on your change"}</span>
+          <span>
+            {proposal.kind === "draft" ? "Writing a first version" : "Working on your change"}
+          </span>
           <TypingDots />
           <Button variant="ghost" size="sm" onClick={stop}>
             Stop
@@ -230,7 +233,10 @@ export function InstructionsSection({
           onDismiss={() => setProposal(null)}
         >
           It needs a key that has not been added yet. Write the instructions yourself above
-          {proposal.kind === "draft" ? ", or start from a plain outline built from your name and job" : ""}.
+          {proposal.kind === "draft"
+            ? ", or start from a plain outline built from your name and job"
+            : ""}
+          .
         </Banner>
       ) : null}
 
@@ -241,7 +247,9 @@ export function InstructionsSection({
           action={
             <Button
               size="sm"
-              onClick={() => void run(proposal.kind, proposal.kind === "revise" ? request.trim() : undefined)}
+              onClick={() =>
+                void run(proposal.kind, proposal.kind === "revise" ? request.trim() : undefined)
+              }
             >
               Try again
             </Button>
@@ -290,7 +298,11 @@ function ProposalCard({
   const lines = replacing ? lineDiff(current, result) : [];
   const showDiff = replacing && !proposal.editing && hasChanges(lines);
   return (
-    <div className="agent-editor__proposal agent-editor__proposal--ready" role="group" aria-label="Suggestion">
+    <div
+      className="agent-editor__proposal agent-editor__proposal--ready"
+      role="group"
+      aria-label="Suggestion"
+    >
       <p className="agent-editor__proposal-title">A suggestion</p>
       <p className="agent-editor__muted">
         {proposal.summary} Yours stays as it is until you use this.
@@ -308,7 +320,9 @@ function ProposalCard({
           {lines.map((l, i) => (
             <p key={i} className={`agent-editor__diff-line agent-editor__diff-line--${l.kind}`}>
               {l.kind !== "same" ? (
-                <span className="agent-editor__sr">{l.kind === "added" ? "Added: " : "Removed: "}</span>
+                <span className="agent-editor__sr">
+                  {l.kind === "added" ? "Added: " : "Removed: "}
+                </span>
               ) : null}
               {l.text || " "}
             </p>

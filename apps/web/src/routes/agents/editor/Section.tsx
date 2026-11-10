@@ -13,7 +13,11 @@ export function Section({
   children: ReactNode;
 }) {
   return (
-    <section id={id} className="agent-editor__section" aria-labelledby={id ? `${id}-title` : undefined}>
+    <section
+      id={id}
+      className="agent-editor__section"
+      aria-labelledby={id ? `${id}-title` : undefined}
+    >
       <header className="agent-editor__section-head">
         <h2 id={id ? `${id}-title` : undefined} className="agent-editor__section-title">
           {title}

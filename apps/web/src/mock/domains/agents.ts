@@ -116,7 +116,9 @@ export const routes = [
     );
     const busy = ctx.db
       .table<RunRow>(T.runs)
-      .where((r) => mine.has(r.sessionId) && !["succeeded", "failed", "canceled"].includes(r.status));
+      .where(
+        (r) => mine.has(r.sessionId) && !["succeeded", "failed", "canceled"].includes(r.status),
+      );
     if (busy.length > 0)
       throw conflict(`${agent.name} is working right now. Stop its run first, then delete it.`);
     ctx.db.table<AgentRow>(T.agents).remove(agent.id);

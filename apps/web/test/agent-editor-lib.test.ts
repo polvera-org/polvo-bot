@@ -1,0 +1,124 @@
+import { describe, expect, it } from "vitest";
+
+import { lineDiff } from "../src/routes/agents/editor/diff";
+import {
+  blankForm,
+  changeList,
+  parseUsd,
+  sameForm,
+  starterInstructions,
+  toCreateInput,
+  toPatch,
+  validate,
+} from "../src/routes/agents/editor/form";
+import {
+  BLOCK_START,
+  ensureTraits,
+  syncTraits,
+  toggleTrait,
+  traitLines,
+  withoutStyleBlock,
+} from "../src/routes/agents/editor/traits";
+
+const warm = "- Keep a warm, encouraging tone.";
+const plain = "- Be direct and brief. Skip small talk and filler.";
+
+describe("traits", () => {
+  it("allows one choice per group and unchooses on a second tap", () => {
+    expect(toggleTrait([], "warm")).toEqual(["warm"]);
+    expect(toggleTrait(["warm"], "plain")).toEqual(["plain"]);
+    expect(toggleTrait(["warm"], "quick")).toEqual(["warm", "quick"]);
+    expect(toggleTrait(["warm"], "warm")).toEqual([]);
+  });
+
+  it("writes a delimited block and takes the line out again", () => {
+    const withLine = syncTraits("Be useful.", [], ["warm"]);
+    expect(withLine).toContain(BLOCK_START);
+    expect(withLine).toContain(warm);
+    expect(withLine.startsWith("Be useful.")).toBe(true);
+    const gone = syncTraits(withLine, ["warm"], []);
+    expect(gone).toBe("Be useful.");
+  });
+
+  it("swaps a line inside the same block and keeps the owner's own words", () => {
+    let t = syncTraits("My own rule.", [], ["warm"]);
+    t = syncTraits(t, ["warm"], ["plain"]);
+    expect(t).toContain(plain);
+    expect(t).not.toContain(warm);
+    expect(t).toContain("My own rule.");
+    expect(t.split(BLOCK_START)).toHaveLength(2);
+  });
+
+  it("does not add a line that is already there", () => {
+    const t = ensureTraits(`Intro\n${warm}`, ["warm"]);
+    expect(t.split("\n").filter((l) => l === warm)).toHaveLength(1);
+    expect(t).not.toContain(BLOCK_START);
+  });
+
+  it("cuts the block out for the writing help", () => {
+    expect(withoutStyleBlock(syncTraits("Hello", [], ["warm"]))).toBe("Hello");
+    expect(traitLines(["warm", "quick"])).toHaveLength(2);
+  });
+});
+
+describe("line diff", () => {
+  it("marks added and removed lines", () => {
+    const d = lineDiff("a\nb\nc", "a\nc\nd");
+    expect(d.filter((l) => l.kind === "removed").map((l) => l.text)).toEqual(["b"]);
+    expect(d.filter((l) => l.kind === "added").map((l) => l.text)).toEqual(["d"]);
+  });
+});
+
+describe("form", () => {
+  it("needs a name and a sentence, and says what to do", () => {
+    const e = validate(blankForm(), []);
+    expect(e.name).toMatch(/Give it a name/);
+    expect(e.job).toMatch(/one sentence/);
+    expect(validate({ ...blankForm(), name: "Ada", job: "Writes code" }, [])).toEqual({});
+    expect(validate({ ...blankForm(), name: " ada ", job: "x" }, ["Ada"]).name).toMatch(/already/);
+  });
+
+  it("reads dollars strictly", () => {
+    expect(parseUsd("")).toBeNull();
+    expect(parseUsd("$12.50")).toBe(12.5);
+    expect(parseUsd("12,5")).toBeUndefined();
+    expect(parseUsd("-3")).toBeUndefined();
+    expect(
+      validate({ ...blankForm(), name: "A", job: "b", perRunLimit: "lots" }, []).perRunLimit,
+    ).toBeTruthy();
+  });
+
+  it("saves a look for a new agent from its name unless one was chosen", () => {
+    const f = { ...blankForm(), name: "Ada Bot", job: "Helps" };
+    expect(toCreateInput(f).avatarSeed).toBe("Ada Bot");
+    expect(toCreateInput({ ...f, seed: "k3j9" }).avatarSeed).toBe("k3j9");
+  });
+
+  it("patches only what changed", () => {
+    const base = { ...blankForm(), name: "Ada", job: "Helps", seed: "s" };
+    expect(toPatch(base, { ...base, job: "Helps a lot" })).toEqual({ job: "Helps a lot" });
+    expect(toPatch(base, base)).toEqual({});
+    expect(sameForm(base, { ...base, tools: [...base.tools].reverse() })).toBe(true);
+  });
+
+  it("describes changes in words", () => {
+    const base = { ...blankForm(), name: "Ada", job: "Helps", seed: "s", instructions: "one\ntwo" };
+    const lookups = {
+      skill: () => "s",
+      workspace: () => "w",
+      harness: (id: string) => id,
+      tool: (id: string) => id,
+      login: () => "l",
+    };
+    const next = { ...base, instructions: "one\nthree", model: "", harness: "claude" };
+    const labels = changeList(base, next, lookups).map((c) => c.label);
+    expect(labels).toContain("Instructions");
+    expect(labels).toContain("Thinks with");
+  });
+
+  it("starts from an outline that names the agent and its job", () => {
+    const t = starterInstructions("Ada", "Writes lessons.", ["warm"]);
+    expect(t).toMatch(/You are Ada, who writes lessons\./);
+    expect(t).toContain(warm);
+  });
+});

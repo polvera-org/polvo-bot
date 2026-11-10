@@ -132,7 +132,10 @@ export function AdvancedSection({
           </div>
         </RowGroup>
 
-        <RowGroup title="What it may use" note="Anything not switched on is not offered to it at all.">
+        <RowGroup
+          title="What it may use"
+          note="Anything not switched on is not offered to it at all."
+        >
           {tools.map((t) => (
             <Switch
               key={t.id}
