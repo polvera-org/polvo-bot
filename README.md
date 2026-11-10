@@ -1,102 +1,208 @@
-# Polvo
+<p align="center"><img src="docs/assets/polvo.svg" width="440" alt="Polvo, a small blue octopus mascot, waving"></p>
 
-Polvo is a self-hosted chat app where you talk to one main agent, Polvo, and it leads a small team
-of agents for you. You ask Polvo; it answers simple things itself and hands the rest to its team
-(a page builder, a planner, a researcher, a writer and others you pick). Each agent has its own
-chat, its own memory and its own spending limit. Anything that publishes, sends or needs a
-permission waits for your OK.
+<h1 align="center">Polvo</h1>
 
-Polvo does not run the agent loop itself. It wraps a coding agent you already have, **Claude Code**
-or **Cursor**, signed in with your own login, so what agents spend comes out of your own plan.
+<p align="center">A chat app you run yourself, where one main agent leads a small team of agents for you.</p>
 
-It runs on your machine. The domain polvo.work belongs to the project, but nothing is hosted there:
-there is no hosted service and no account with us.
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--only-blue" alt="Licence: AGPL-3.0-only"></a>
+  <img src="https://img.shields.io/badge/node-%3E%3D22-brightgreen" alt="Node 22 or newer">
+</p>
 
-## Requirements
+## What it is
 
-- Node 22 or newer, and pnpm 10 (the repo pins `pnpm@10.30.3`).
-- Docker, for Postgres 17 with pgvector in a container named `polvo-pg` on port 5440.
-  [docs/dev.md](docs/dev.md) has the one-time `docker run` line.
-- Claude Code (`claude`) installed and signed in, or the Cursor CLI (`cursor-agent`). Cursor support
-  was checked against an older CLI build and is less tested than Claude Code.
-- Optional keys: Tavily for `search_web`, OpenRouter for `ask_web`, the model router and the writing
-  helpers. Without them those features are off and everything else works. See
-  [docs/web-tools.md](docs/web-tools.md).
+You talk to one agent, called Polvo. It answers simple things itself and hands the rest to its
+team: a page builder, a planner, a researcher, a writer, and others you pick. Each agent has its own
+chat, its own memory and its own spending limit.
+
+Anything that publishes, sends, or needs a permission waits for your OK.
+
+Polvo does not contain an AI model, and it does not run the agent loop itself. It wraps a coding
+agent you already have, **Claude Code** or **Cursor**, signed in with your own login. What the
+agents spend comes out of your own plan.
+
+It runs on your computer. There is no account with us, and your chats do not pass through a server
+of ours.
+
+A hosted version is coming. Join the waitlist at [polvo.work](https://polvo.work).
+
+## What it does
+
+- **One chat to start from.** Ask the main agent. It decides who on the team should do the work.
+- **A team you choose.** Add ready-made agents, skills and automations from the Market, or write
+  your own. You decide who may hand work to whom.
+- **Approvals.** Publishing, sending, pushing and anything that needs a permission stop and ask you
+  in the app.
+- **Work in your own code.** Agents work in separate git checkouts of your repositories. You
+  review, commit, discard, or turn the result into a pull request.
+- **Pages.** Agents build small websites. You get a private preview first. Publishing needs your OK.
+- **Automations.** Routines that run on a schedule or when you start them.
+- **Budgets.** A spending limit for each agent and for the space. Agents stop at the limit.
+- **Web tools.** `search_web` and `ask_web`, when you add the keys for them.
+- **Plugins.** Slack and a research pipeline are optional. You can write your own.
+
+## How it works
+
+```mermaid
+flowchart LR
+  you([You]) --> app[Polvo app<br/>in your browser]
+  app --> api[Polvo API<br/>on your computer]
+  api --> harness[Claude Code or Cursor<br/>your own login]
+  harness --> proxy[Tool proxy]
+  proxy --> gate{Needs your OK?}
+  gate -- no --> tools[Tools: pages, web,<br/>hand-offs, plugins]
+  gate -- yes --> you
+  api --> db[(Postgres<br/>on your computer)]
+```
+
+1. You send a message in the app.
+2. The API starts a run: it launches Claude Code or Cursor for that agent, in that agent's own
+   folder.
+3. When the agent wants to use one of Polvo's tools, the call goes through the tool proxy. The
+   proxy checks the agent's permissions and budget.
+4. If the call publishes, sends, or needs a permission, it waits. You approve or refuse in the app.
+5. Everything the agent does is saved as a stream of events, so the chat can replay it.
+
+[docs/architecture.md](docs/architecture.md) has the full picture.
 
 ## Quick start
 
-```sh
-pnpm install
-pnpm build            # the API runs from apps/api/dist
-pnpm dev:stack        # start Postgres if stopped, write apps/api/.env once, migrate, start everything
-```
+This is the development setup. It has been run on macOS. See [Status](#status) for what has not
+been run.
 
-Then open **http://localhost:4410**. The first visit runs setup: your account, your main agent and
-its team, your first space. Use `localhost`, not `127.0.0.1`, so the sign-in cookie reaches the
-pages on 4430.
+### You need
 
-| Port | What |
-| --- | --- |
-| 4400 | landing page |
-| 4410 | the app (open this one) |
-| 4420 | API |
-| 4421 | tool proxy for agents (MCP), loopback only |
-| 4430 | published pages and previews |
+- **Node 22 or newer** and **pnpm 10** (the repo pins `pnpm@10.30.3`).
+- **Docker**, to run Postgres.
+- **Claude Code** (`claude`), installed and signed in. Or the Cursor CLI (`cursor-agent`); see the
+  note on Cursor under [Status](#status).
+- **git**.
+
+### Steps
+
+1. Get the code and install it.
+
+   ```sh
+   git clone https://github.com/polvera-org/polvo-bot.git
+   cd polvo-bot
+   pnpm install
+   pnpm build
+   ```
+
+2. Create the database container. You do this once per machine. It is Postgres 17 with pgvector,
+   and it listens on your computer only.
+
+   ```sh
+   docker run -d --name polvo-pg -p 127.0.0.1:5440:5432 \
+     -e POSTGRES_USER=polvo -e POSTGRES_PASSWORD=polvo -e POSTGRES_DB=polvo \
+     pgvector/pgvector:0.8.0-pg17
+   ```
+
+3. Start everything.
+
+   ```sh
+   pnpm dev:stack
+   ```
+
+   The first time, this writes `apps/api/.env` with fresh random secrets, runs the database
+   migrations, and starts the API, the app and the landing page.
+
+4. Open **http://localhost:4410**. The first visit runs setup: your account, your main agent, its
+   team, and your first space.
+
+Use `localhost`, not `127.0.0.1`, in the browser. The sign-in cookie belongs to a host name.
+
+### Day to day
 
 | Command | What it does |
 | --- | --- |
 | `pnpm dev:stack` | Start everything. Safe to run again. |
 | `pnpm dev:stack:status` | Show what is running. |
-| `pnpm dev:stack:stop` | Stop what `dev:stack` started, and the agents those processes ran. Leaves the Postgres container up. |
+| `pnpm dev:stack:stop` | Stop what `dev:stack` started. The database container stays up. |
 | `pnpm dev:stack:reset --yes` | Stop, empty the database and remove the data folder (`~/.polvo-dev`). Without `--yes` it only says what it would delete. |
-| `pnpm polvo reset-password --email <email>` | Set a new owner password (read from stdin). |
+| `pnpm polvo reset-password --email <email>` | Set a new owner password (read from standard input). |
 
-On a developer machine agents run as you, with your own Claude Code login, inside Claude Code's
-sandbox. Read "What development mode means" in [docs/dev.md](docs/dev.md) before pointing agents at
-your own folders.
-
-## Repo map
-
-| Path | What is in it |
+| Port | What |
 | --- | --- |
-| `apps/web` | The app: React and Vite |
-| `apps/api` | The HTTP API (Fastify), setup, auth, the composition root ([README](apps/api/README.md)) |
-| `apps/www` | The landing page |
-| `packages/ui` | The design kit, direction A, and the Polvo character engine ([DESIGN-A.md](packages/ui/DESIGN-A.md)) |
-| `packages/engine` | Runs, sessions, approvals, the tool proxy, budgets, delegation |
-| `packages/kernel` | The plugin runtime and its contracts |
-| `packages/db` | Postgres schemas, migrations, repositories |
-| `packages/workspaces` | Git checkouts, agent memory, attachments |
-| `packages/plugin-claude`, `plugin-cursor` | The two harnesses |
-| `packages/plugin-slack`, `plugin-research` | Optional plugins |
-| `packages/bundles` | The catalog: ready-made agents, skills and automations |
-| `packages/automations` | Automation graphs and their runner |
-| `packages/pages`, `site-kit` | Pages agents build, preview and publish |
-| `packages/web-tools` | `search_web` and `ask_web` |
-| `packages/router` | First-prompt router and drafting helpers over OpenRouter |
-| `packages/shared` | Schemas shared by the app and the API |
-| `deploy/homelab` | A Linux home-server setup. Written, never run |
-| `docs/` | Guides, design notes and plans |
+| 4400 | Landing page |
+| 4410 | The app. Open this one. |
+| 4420 | API |
+| 4421 | Tool proxy for agents |
+| 4430 | Published pages and previews |
+
+[docs/dev.md](docs/dev.md) covers logs, resetting by hand, and what development mode means.
+
+## Configuration: bring your own keys
+
+Polvo ships with no keys and no model. You connect your own.
+
+| What | How | Needed? |
+| --- | --- | --- |
+| Claude Code | Sign in to `claude` on this computer, or save a token or an Anthropic API key in the Claude plugin's settings | One of Claude Code or Cursor |
+| Cursor | Sign in to `cursor-agent`, or save an API key in the Cursor plugin's settings. Off until you switch it on under Settings › Plugins | One of Claude Code or Cursor |
+| Tavily | A key for `search_web` | Optional |
+| OpenRouter | A key for `ask_web`, the model router and the writing helpers | Optional |
+
+Save the Tavily and OpenRouter keys in the app under **Settings › Keys & logins**, or set
+`POLVO_TAVILY_API_KEY` and `POLVO_OPENROUTER_API_KEY` in `apps/api/.env`. Without them those
+features are off and everything else works. Searches and questions cost money on your own accounts;
+[docs/web-tools.md](docs/web-tools.md) has the numbers.
+
+Server settings live in `apps/api/.env`. `pnpm dev:stack` writes that file for you, and
+`apps/api/.env.example` lists every setting with a comment. Never commit it.
+
+## Security and privacy
+
+- **It runs on your computer.** In the development setup every port listens on `127.0.0.1` only.
+  Nothing is reachable from your network.
+- **Your keys are stored encrypted.** Saved keys and logins are encrypted with AES-256-GCM, under a
+  key derived for each space. Agents never see a stored key.
+- **Secrets stay out of logs.** Known secrets are redacted before an event is stored or logged.
+- **Approval gates.** Publishing, sending, pushing and permission requests wait for you.
+- **Limits.** Each agent has a budget. Hand-offs between agents only follow the lines you drew.
+
+Read this before you point agents at your own folders. In development mode agents run as your own
+user, with your own Claude Code login. There is no separate system user and no network filter.
+Claude Code's own sandbox, edits limited to the agent's folder, and Polvo's approvals still apply.
+The stricter mode (`POLVO_ISOLATION=users`), which gives agents their own system users and a
+network filter, is written for Linux and has not been run. "What development mode means" in
+[docs/dev.md](docs/dev.md) says this in full.
+
+Found a security problem? Please report it privately. [SECURITY.md](SECURITY.md) says how.
 
 ## Docs
 
+- [Every doc, in one list](docs/README.md)
 - [Running it locally](docs/dev.md)
 - [First run: your main agent and its team](docs/onboarding.md)
-- [Web tools: search_web and ask_web](docs/web-tools.md)
-- [Agent memory and the sandbox](docs/memory-and-sandbox.md)
-- [Pages: build, preview, publish](docs/pages.md)
-- [The Market and bundle updates](docs/market.md)
-- [Deleting a space or the account](docs/deleting-data.md)
-- [Design system: direction A](docs/design-system.md)
-- [What changed](CHANGELOG.md)
+- [Architecture](docs/architecture.md)
+- [Coding standards](docs/coding-standards.md) and [patterns](docs/patterns.md)
+- [Licensing in plain words](docs/licensing.md)
 
-Every package has its own README with the detail.
+## Status
 
-## Checks
+This is the first version. Please read it as early software.
 
-```sh
-pnpm check            # build, lint, typecheck, test
-```
+- It has been run and accepted on one developer's Mac. Linux and Windows are untested.
+- **Claude Code** is the tested path.
+- **Cursor** support is written from the CLI's help text and public docs. No prompt has been run
+  through it. A Cursor agent also cannot ask for approval or use Polvo's tools.
+  [packages/plugins/cursor](packages/plugins/cursor/README.md) lists the limits.
+- The Linux home-server setup in [deploy/homelab](deploy/homelab/README.md) is written and has
+  never been run.
 
-The API's end-to-end tests need a scratch database; see "Tests" in [docs/dev.md](docs/dev.md). They
-use a fake harness and never call a model.
+There is no public roadmap yet. Open an issue to see or propose what comes next.
+[CHANGELOG.md](CHANGELOG.md) says what has changed.
+
+## Contributing
+
+Contributions are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers setup, tests and the pull
+request checklist. First-time contributors agree to the [contributor licence agreement](CLA.md).
+Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).
+
+## Licence
+
+Polvo is free software under the [GNU Affero General Public License, version 3](LICENSE)
+(`AGPL-3.0-only`). You can run it, change it and share it. If you let other people use a changed
+version over a network, you must offer them its source. [docs/licensing.md](docs/licensing.md)
+explains what that means in plain words.
