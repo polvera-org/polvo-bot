@@ -13,7 +13,17 @@ A chat app for directing a team of agents across companies: dex-assistant as the
 
 ## Where we are
 
-You reviewed the landing page, the avatars and the app mockup. Your feedback and the defaults taken on every open decision are in [direction](./polvo-bot.direction.md). The flow now runs without further gates to `acceptance`: your local test, starting from the landing page.
+**The flow is at `acceptance`: your local test.** Everything before it is done and merged into `dev`. Nothing is pushed or deployed. `docs` (Rosetta) runs after you accept.
+
+The product is running on this Mac as a fresh install with no owner account:
+
+- Landing page: http://localhost:4400 (start here; its button leads to the app).
+- App: http://localhost:4410 (the first visit runs setup and creates your account).
+- Start, stop, status: `pnpm dev:stack`, `pnpm dev:stack:stop`, `pnpm dev:stack:status`. Start again from zero: `pnpm dev:stack:reset --yes`. Forgotten password: `pnpm polvo reset-password --email <email>`.
+
+What was checked for real on this Mac, with Claude Code: setup, an agent building and publishing a site, an approval and its continuation, `/new`, a custom skill and a custom agent, an automation run, pause and resume. What nobody has looked at: every screen. No browser was used at any point, so all visual and interaction quality is yours to judge first.
+
+Your earlier feedback and the defaults taken on every open decision are in [direction](./polvo-bot.direction.md).
 
 ## How the tracks run
 
