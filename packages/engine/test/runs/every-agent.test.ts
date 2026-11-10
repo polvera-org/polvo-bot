@@ -93,4 +93,13 @@ describe("the web line in the host instructions", () => {
     expect(runInstructions({ ...base, tools: [] })).not.toContain("curl");
     expect(runInstructions({ ...base, tools: ["search_web"], hasTools: false })).not.toContain("curl");
   });
+
+  it("never sends the owner to a file path or a tool id, and a page maker always deploys a preview", () => {
+    const plain = runInstructions({ ...base, tools: [] });
+    expect(plain).toMatch(/Never tell them to open a file path or to edit settings by internal tool names/);
+    expect(plain).not.toContain("page_deploy");
+    const maker = runInstructions({ ...base, tools: ["page_deploy", "page_publish"] });
+    expect(maker).toMatch(/always finish with mcp__polvo__page_deploy/);
+    expect(maker).toMatch(/private preview, not publishing, and needs no approval, even if you were told not to publish/);
+  });
 });
