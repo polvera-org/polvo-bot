@@ -288,8 +288,8 @@ export async function send(c: Client, threadId: string, text: string): Promise<{
   return { runId: res.json.run.id, sessionId: res.json.message.sessionId };
 }
 
-export async function runOf(c: Client, runId: string): Promise<{ status: string; endReason: string | null; costMicrousd?: number }> {
-  return (await c.get<{ status: string; endReason: string | null; costMicrousd?: number }>(`/api/runs/${runId}`)).json;
+export async function runOf(c: Client, runId: string): Promise<{ status: string; endReason: string | null; costUsd: number | null }> {
+  return (await c.get<{ status: string; endReason: string | null; costUsd: number | null }>(`/api/runs/${runId}`)).json;
 }
 
 export const TERMINAL = new Set(["succeeded", "failed", "cancelled", "capped", "timed_out"]);
@@ -314,4 +314,12 @@ export function gitRepo(dir: string): string {
   return repo;
 }
 
-export const removeDir = (dir: string) => rmSync(dir, { recursive: true, force: true });
+/** Removes a temp dir, including the read-only folders the pages store seals. */
+export function removeDir(dir: string): void {
+  try {
+    rmSync(dir, { recursive: true, force: true });
+  } catch {
+    execFileSync("chmod", ["-R", "u+w", dir]);
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
