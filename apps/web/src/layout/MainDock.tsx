@@ -1,4 +1,4 @@
-import { Dock, DockItem } from "@polvo/ui";
+import { Dock, DockItem, Icon } from "@polvo/ui";
 import { useHref, useLinkClickHandler, useLocation } from "react-router";
 
 import { useWaitingElsewhere } from "../lib/waiting";
@@ -7,11 +7,11 @@ import { placeOf, PLACES, type Place } from "./places";
 function PlaceLink({ place, current, badge }: { place: Place; current: boolean; badge: number }) {
   const href = useHref(place.to);
   const onClick = useLinkClickHandler<HTMLAnchorElement>(place.to);
-  const Icon = place.icon;
   return (
     <DockItem
       label={place.label}
-      icon={<Icon />}
+      // The place you are in is the filled one; the others are drawn in line.
+      icon={<Icon icon={place.icon} size={22} weight={current ? "fill" : "bold"} />}
       href={href}
       onClick={onClick}
       current={current}

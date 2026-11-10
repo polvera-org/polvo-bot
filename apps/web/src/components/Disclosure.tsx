@@ -1,5 +1,5 @@
-import { Button } from "@polvo/ui";
-import { ChevronRight } from "lucide-react";
+import { CaretRightIcon } from "@phosphor-icons/react/dist/csr/CaretRight";
+import { Button, Icon } from "@polvo/ui";
 import { useId, useState, type ReactNode } from "react";
 
 import "./disclosure.css";
@@ -35,7 +35,7 @@ export function Disclosure({
         onClick={() => setOpen((o) => !o)}
       >
         {summary}
-        <ChevronRight className="disclosure__chevron" size={14} aria-hidden />
+        <Icon icon={CaretRightIcon} size={14} className="disclosure__chevron" />
       </Button>
       {open ? (
         <div id={id} className="disclosure__content">

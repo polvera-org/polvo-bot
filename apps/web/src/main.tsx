@@ -11,9 +11,10 @@ import { createQueryClient } from "./api";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { registerServiceWorker } from "./pwa";
 import { createAppRouter } from "./router";
-import { applyTheme, getStoredTheme } from "./state/theme";
+import { initTheme } from "./state/theme";
 
-applyTheme(getStoredTheme());
+// Light unless the owner picked another theme (Settings › General).
+initTheme();
 registerServiceWorker();
 
 const queryClient = createQueryClient();

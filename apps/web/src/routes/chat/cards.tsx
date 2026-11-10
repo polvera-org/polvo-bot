@@ -1,30 +1,28 @@
 import type { ApprovalDetail, ApprovalStatus, AutomationRunDto, ReportFile } from "@polvo/shared";
+import { ArrowUpRightIcon } from "@phosphor-icons/react/dist/csr/ArrowUpRight";
+import { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
+import { ClockIcon } from "@phosphor-icons/react/dist/csr/Clock";
+import { DotsThreeIcon } from "@phosphor-icons/react/dist/csr/DotsThree";
+import { FileTextIcon } from "@phosphor-icons/react/dist/csr/FileText";
+import { GitPullRequestIcon } from "@phosphor-icons/react/dist/csr/GitPullRequest";
+import { HandPalmIcon } from "@phosphor-icons/react/dist/csr/HandPalm";
+import { LightningIcon } from "@phosphor-icons/react/dist/csr/Lightning";
+import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
+import { WarningCircleIcon } from "@phosphor-icons/react/dist/csr/WarningCircle";
+import { XIcon } from "@phosphor-icons/react/dist/csr/X";
 import {
   AgentAvatar,
-  Badge,
   Button,
   Card,
   ConfirmDialog,
   Dialog,
+  Icon,
   IconButton,
   Markdown,
   Menu,
   MenuItem,
   useToast,
 } from "@polvo/ui";
-import {
-  ArrowUpRight,
-  Check,
-  CircleAlert,
-  Clock,
-  Ellipsis,
-  FileText,
-  GitPullRequest,
-  Hand,
-  Trash2,
-  X,
-  Zap,
-} from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 
@@ -50,37 +48,66 @@ import {
   type DelegationPart,
   type RunView,
 } from "./run";
+import { Status, type StatusTone } from "./Status";
 import { changesHeadline, clock, fileVerb, plural, splitPath } from "./words";
 
-/** A card in the conversation: one thing that happened, and what you can do about it. */
+/**
+ * One thing that happened in the conversation, and what you can do about it.
+ *
+ * Printed on the page by default: a line that names it, tied to its details by one rule on the
+ * left. No box. The box is kept for the one thing that waits on a yes or a no (`consent`): the
+ * kit's consent card, an ink edge, never with a character on it.
+ */
 function ChatCard({
+  consent = false,
   tone,
+  pill,
   icon,
   title,
   children,
   actions,
   testId,
 }: {
-  tone?: "warning" | "danger" | "success";
+  /** It waits on the owner's yes or no: drawn as the consent card. */
+  consent?: boolean;
+  /** `needs` = your turn (lime), `failed` = it broke (flame). */
+  tone?: "needs" | "failed";
+  /** The state in a pill before (or instead of) the title: "Needs your OK". Needs a `tone`. */
+  pill?: ReactNode;
   icon?: ReactNode;
-  title: ReactNode;
+  title?: ReactNode;
   children?: ReactNode;
   actions?: ReactNode;
   testId?: string;
 }) {
-  return (
-    <Card className={`chat-card${tone ? ` chat-card--${tone}` : ""}`} data-testid={testId}>
-      <div className="chat-card__head">
-        {icon ? (
+  const inside = (
+    <>
+      <h3 className="chat-card__title">
+        {pill && tone ? (
+          <Status tone={tone} icon={icon}>
+            {pill}
+            {title ? <span className="chat-sr">: </span> : null}
+          </Status>
+        ) : icon ? (
           <span className="chat-card__icon" aria-hidden>
             {icon}
           </span>
         ) : null}
-        <h3 className="chat-card__title">{title}</h3>
-      </div>
+        {title ? <span className="chat-card__name">{title}</span> : null}
+      </h3>
       {children ? <div className="chat-card__body">{children}</div> : null}
       {actions ? <div className="chat-card__actions">{actions}</div> : null}
+    </>
+  );
+  const tint = tone ? ` chat-card--${tone}` : "";
+  return consent ? (
+    <Card variant="consent" className={`chat-card chat-card--consent${tint}`} data-testid={testId}>
+      {inside}
     </Card>
+  ) : (
+    <div className={`chat-card chat-card--printed${tint}`} data-testid={testId}>
+      {inside}
+    </div>
   );
 }
 
@@ -187,9 +214,10 @@ export function ApprovalCard({ approval }: { approval: ApprovalView | ApprovalPa
   if (status !== "pending") {
     const words = APPROVAL_OUTCOME[status];
     return (
+      // Answered: it leaves its box and stays as a printed record of what was decided.
       <ChatCard
         testId="approval-card"
-        icon={status === "approved" ? <Check /> : <X />}
+        icon={<Icon icon={status === "approved" ? CheckIcon : XIcon} size={16} />}
         title={words.title}
       >
         <p className="chat-card__literal">{approval.summary}</p>
@@ -198,11 +226,14 @@ export function ApprovalCard({ approval }: { approval: ApprovalView | ApprovalPa
     );
   }
   return (
+    // The consent surface: an ink edge, the exact words, ink for Allow. No character here.
     <ChatCard
       testId="approval-card"
-      tone="warning"
-      icon={<Hand />}
-      title={`Needs your OK: ${approval.action}`}
+      consent
+      tone="needs"
+      pill="Needs your OK"
+      icon={<Icon icon={HandPalmIcon} size={14} />}
+      title={approval.action}
       actions={
         env.readOnly ? null : (
           <>
@@ -325,7 +356,7 @@ export function ChangesCard({ run, actionable }: { run: RunView; actionable: boo
   const head = changesHeadline(files);
   if (state === "none") {
     return (
-      <ChatCard testId="changes-card" icon={<FileText />} title={head}>
+      <ChatCard testId="changes-card" icon={<Icon icon={FileTextIcon} size={16} />} title={head}>
         <FileList files={files} />
       </ChatCard>
     );
@@ -341,12 +372,25 @@ export function ChangesCard({ run, actionable }: { run: RunView; actionable: boo
       <ChatCard
         testId="changes-card"
         icon={
-          state === "discarded" ? <Trash2 /> : state === "pr_open" ? <GitPullRequest /> : <Check />
+          <Icon
+            icon={
+              state === "discarded"
+                ? TrashIcon
+                : state === "pr_open"
+                  ? GitPullRequestIcon
+                  : CheckIcon
+            }
+            size={16}
+          />
         }
         title={head}
         actions={
           state === "committed" && session?.canOpenPr && env.requestPr ? (
-            <Button leadingIcon={<GitPullRequest />} onClick={env.requestPr}>
+            <Button
+              size="sm"
+              leadingIcon={<Icon icon={GitPullRequestIcon} />}
+              onClick={env.requestPr}
+            >
               Open a pull request
             </Button>
           ) : state === "pr_open" && session?.prUrl ? (
@@ -356,7 +400,7 @@ export function ChangesCard({ run, actionable }: { run: RunView; actionable: boo
               target="_blank"
               rel="noreferrer"
             >
-              See it on GitHub <ArrowUpRight aria-hidden />
+              See it on GitHub <Icon icon={ArrowUpRightIcon} size={14} />
             </a>
           ) : null
         }
@@ -366,9 +410,11 @@ export function ChangesCard({ run, actionable }: { run: RunView; actionable: boo
     );
   }
   return (
+    // Keep or discard is a yes or a no: the consent card, with ink for Keep.
     <ChatCard
       testId="changes-card"
-      icon={<FileText />}
+      consent
+      icon={<Icon icon={FileTextIcon} size={16} />}
       title={`${head}. Keep them?`}
       actions={
         <>
@@ -379,15 +425,23 @@ export function ChangesCard({ run, actionable }: { run: RunView; actionable: boo
           <Menu
             aria-label="More about these changes"
             trigger={(p) => (
-              <IconButton {...p} icon={<Ellipsis />} aria-label="More about these changes" />
+              <IconButton
+                {...p}
+                icon={<Icon icon={DotsThreeIcon} />}
+                aria-label="More about these changes"
+              />
             )}
           >
             {session?.canOpenPr && env.requestPr ? (
-              <MenuItem icon={<GitPullRequest />} onSelect={env.requestPr}>
+              <MenuItem icon={<Icon icon={GitPullRequestIcon} />} onSelect={env.requestPr}>
                 Open a pull request…
               </MenuItem>
             ) : null}
-            <MenuItem icon={<Trash2 />} danger onSelect={() => setConfirming(true)}>
+            <MenuItem
+              icon={<Icon icon={TrashIcon} />}
+              danger
+              onSelect={() => setConfirming(true)}
+            >
               Discard changes…
             </MenuItem>
           </Menu>
@@ -494,7 +548,11 @@ export function DiscardChanges({
 
 /* ---- handed-off work ---- */
 
-/** The agent asked another agent for help. One line of status; the helper's work opens read-only. */
+/**
+ * The agent asked another agent for help. Printed under the answer and tied to it by one rule on
+ * the left, no box: the helper's face wearing its state (working, done, failed), who asked whom,
+ * the task, and one line of status. The whole row opens the helper's work, read-only.
+ */
 export function HandoffCard({ part }: { part: DelegationPart }) {
   const env = useChatEnv();
   const helper = env.lookOf(part.toAgentId);
@@ -507,24 +565,25 @@ export function HandoffCard({ part }: { part: DelegationPart }) {
       : markdownToPlain(part.summary || "") || "Done.";
   return (
     <Link
-      className="chat-card handoff"
+      className="handoff"
       to={`/chat/${env.threadId}/work/${part.childSessionId}`}
       aria-label={`See ${helper.name}'s work`}
       data-testid="handoff-card"
+      data-state={working ? "working" : failed ? "failed" : "done"}
     >
       <AgentAvatar
         seed={helper.seed}
-        size={36}
-        state={working ? "working" : failed ? "error" : "idle"}
+        size={44}
+        state={working ? "working" : failed ? "failed" : "done"}
       />
       <span className="handoff__text">
-        <span className="handoff__title">
+        <span className="handoff__title polvo-label">
           {env.agent.name} asked {helper.name}
         </span>
         <span className="handoff__task">{part.task}</span>
-        <span className={`handoff__status${failed ? " is-failed" : ""}`}>{status}</span>
+        <Status tone={working ? "working" : failed ? "broke" : "done"}>{status}</Status>
       </span>
-      <ArrowUpRight className="handoff__go" aria-hidden />
+      <Icon icon={ArrowUpRightIcon} size={16} className="handoff__go" />
     </Link>
   );
 }
@@ -573,30 +632,30 @@ export function OtherCard({ part }: { part: CardPart }) {
       return <Picture url={card.url} alt={card.alt} width={card.width} height={card.height} />;
     case "link":
       return (
-        <a
-          className="chat-card chat-linkcard"
-          href={safeHref(card.url)}
-          target="_blank"
-          rel="noreferrer"
-        >
-          <span className="chat-linkcard__title">{card.title}</span>
-          <ArrowUpRight aria-hidden />
+        // A link the agent posted: a link printed on the page, not a card.
+        <a className="chat-link" href={safeHref(card.url)} target="_blank" rel="noreferrer">
+          <span className="chat-link__words">{card.title}</span>
+          <Icon icon={ArrowUpRightIcon} size={14} />
         </a>
       );
     case "automation_run":
       return (
         <Link
-          className="chat-card chat-linkcard"
+          className="chat-link"
           to={`/automations/${card.automationId}/runs/${card.automationRunId}`}
         >
-          <Zap aria-hidden />
-          <span className="chat-linkcard__title">See the automation run</span>
-          <ArrowUpRight aria-hidden />
+          <Icon icon={LightningIcon} size={14} />
+          <span className="chat-link__words">See the automation run</span>
+          <Icon icon={ArrowUpRightIcon} size={14} />
         </Link>
       );
     case "document":
       return (
-        <ChatCard icon={<FileText />} title={card.title} testId="document-card">
+        <ChatCard
+          icon={<Icon icon={FileTextIcon} size={16} />}
+          title={card.title}
+          testId="document-card"
+        >
           <Markdown compact topHeading={3}>
             {card.body}
           </Markdown>
@@ -609,7 +668,7 @@ export function OtherCard({ part }: { part: CardPart }) {
               target="_blank"
               rel="noreferrer"
             >
-              {l.label} <ArrowUpRight aria-hidden />
+              {l.label} <Icon icon={ArrowUpRightIcon} size={14} />
             </a>
           ))}
         </ChatCard>
@@ -640,11 +699,14 @@ export function EndCard({
   const act = canAct && !env.readOnly && env.say ? env.say : null;
   if (run.status === "capped") {
     return (
+      // While it can be continued it waits on the owner: lime, in the consent card, ink for
+      // Continue (it lets more be spent). Once it is history it is a printed record.
       <ChatCard
         testId="end-card"
-        tone="warning"
-        icon={<Clock />}
-        title="Paused at the spending limit"
+        icon={<Icon icon={ClockIcon} size={act ? 14 : 16} />}
+        {...(act
+          ? { consent: true, tone: "needs" as const, pill: "Paused at the spending limit" }
+          : { title: "Paused at the spending limit" })}
         actions={
           act ? (
             <>
@@ -672,12 +734,13 @@ export function EndCard({
     return (
       <ChatCard
         testId="end-card"
-        tone="warning"
-        icon={<CircleAlert />}
+        {...(act ? { tone: "needs" as const } : {})}
+        icon={<Icon icon={WarningCircleIcon} size={16} />}
         title="The program isn't signed in on this computer"
         actions={
           act && prompt !== "" ? (
-            <Button variant="primary" onClick={() => act(prompt)}>
+            // Sending the same words again is conversation: sky.
+            <Button variant="sky" onClick={() => act(prompt)}>
               Try again
             </Button>
           ) : null
@@ -693,14 +756,15 @@ export function EndCard({
   }
   if (run.status === "failed" || run.status === "timed_out") {
     return (
+      // Flame says it failed, in words; what went wrong is printed under it. No box.
       <ChatCard
         testId="end-card"
-        tone="danger"
-        icon={<CircleAlert />}
-        title={run.status === "timed_out" ? "Stopped: it took too long" : "Couldn't finish"}
+        tone="failed"
+        icon={<Icon icon={XIcon} size={14} />}
+        pill={run.status === "timed_out" ? "Stopped: it took too long" : "Couldn't finish"}
         actions={
           act && prompt !== "" ? (
-            <Button variant="primary" onClick={() => act(prompt)}>
+            <Button variant="sky" onClick={() => act(prompt)}>
               Try again
             </Button>
           ) : null
@@ -718,15 +782,12 @@ export function EndCard({
 
 /* ---- a routine's run, in its thread ---- */
 
-const RUN_WORDS: Record<
-  AutomationRunDto["status"],
-  { label: string; variant: "neutral" | "accent" | "success" | "danger" }
-> = {
-  queued: { label: "Waiting to start", variant: "neutral" },
-  running: { label: "Running…", variant: "accent" },
-  succeeded: { label: "Done", variant: "success" },
-  failed: { label: "Couldn't finish", variant: "danger" },
-  canceled: { label: "Stopped", variant: "neutral" },
+const RUN_WORDS: Record<AutomationRunDto["status"], { label: string; tone: StatusTone }> = {
+  queued: { label: "Waiting to start", tone: "quiet" },
+  running: { label: "Running…", tone: "working" },
+  succeeded: { label: "Done", tone: "done" },
+  failed: { label: "Couldn't finish", tone: "broke" },
+  canceled: { label: "Stopped", tone: "quiet" },
 };
 
 const TRIGGER_WORDS: Record<string, string> = {
@@ -782,8 +843,9 @@ export function RoutineRunCard({
   }, [now, before, refresh]);
 
   const waits = run.nodes.some((n) => n.status === "waiting" && n.waitingFor === "approval");
+  // A run that stopped at a question is the owner's turn: lime.
   const words = waits
-    ? { label: "Waiting for you", variant: "accent" as const }
+    ? { label: "Waiting for you", tone: "needs" as const }
     : RUN_WORDS[run.status];
   const took =
     run.finishedAt !== null
@@ -793,29 +855,24 @@ export function RoutineRunCard({
     summary && !STARTED.test(summary) && !going(run) ? summary : runSentence(run),
   );
   return (
-    <Card className="chat-card routine-run" data-testid="routine-run">
-      <div className="chat-card__head">
-        <span className="chat-card__icon" aria-hidden>
-          <Zap />
-        </span>
-        <h3 className="chat-card__title">{formatStamp(run.startedAt)}</h3>
-        <Badge variant={words.variant} dot>
-          {words.label}
-        </Badge>
+    // A run report is an entry in a log: printed, one under the other, ruled by hairlines.
+    <article className="routine-run" data-testid="routine-run" data-status={run.status}>
+      <div className="routine-run__head">
+        <h3 className="routine-run__stamp">
+          <Icon icon={LightningIcon} size={14} weight="fill" />
+          {formatStamp(run.startedAt)}
+        </h3>
+        <Status tone={words.tone}>{words.label}</Status>
       </div>
-      <div className="chat-card__body">
-        <p>{said}</p>
-        <p className="chat-card__note">
-          {[TRIGGER_WORDS[run.trigger] ?? `Started by ${run.trigger}`, took ? `took ${took}` : null]
-            .filter(Boolean)
-            .join(" · ")}
-        </p>
-      </div>
-      <div className="chat-card__actions">
-        <Link className="chat-link" to={`/automations/${run.automationId}/runs/${run.id}`}>
-          See what it did <ArrowUpRight aria-hidden />
-        </Link>
-      </div>
-    </Card>
+      <p className="routine-run__said">{said}</p>
+      <p className="chat-card__note">
+        {[TRIGGER_WORDS[run.trigger] ?? `Started by ${run.trigger}`, took ? `took ${took}` : null]
+          .filter(Boolean)
+          .join(" · ")}
+      </p>
+      <Link className="chat-link" to={`/automations/${run.automationId}/runs/${run.id}`}>
+        See what it did <Icon icon={ArrowUpRightIcon} size={14} />
+      </Link>
+    </article>
   );
 }

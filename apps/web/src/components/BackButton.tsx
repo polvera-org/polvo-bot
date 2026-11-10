@@ -1,5 +1,5 @@
-import { CountBadge, IconButton } from "@polvo/ui";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeftIcon } from "@phosphor-icons/react/dist/csr/ArrowLeft";
+import { CountBadge, Icon, IconButton } from "@polvo/ui";
 import { useMatches } from "react-router";
 
 import { useViewport } from "../lib/viewport";
@@ -13,7 +13,8 @@ const wantsFocus = (handle: unknown): boolean =>
 /**
  * The back arrow of a screen. Where the chat list is not on screen (a phone, or a tablet screen
  * that took the whole width) it also carries the number of chats that want the owner, the way a
- * messenger's back arrow does: an agent that needs an OK is never out of sight.
+ * messenger's back arrow does: an agent that needs an OK is never out of sight. Lime when one of
+ * them is a question, the quiet count when it is only something new to read.
  */
 export function BackButton({ onClick }: { onClick: () => void }) {
   const viewport = useViewport();
@@ -24,7 +25,7 @@ export function BackButton({ onClick }: { onClick: () => void }) {
   const what = `${shown} ${shown === 1 ? "chat" : "chats"} waiting for you`;
   return (
     <span className="back-button">
-      <IconButton icon={<ArrowLeft />} aria-label="Back" onClick={onClick} />
+      <IconButton icon={<Icon icon={ArrowLeftIcon} />} aria-label="Back" onClick={onClick} />
       {shown > 0 ? (
         <CountBadge
           className="back-button__count"

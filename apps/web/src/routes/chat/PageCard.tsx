@@ -1,5 +1,6 @@
-import { AgentAvatar, Badge, Button, Card, Sheet, useToast } from "@polvo/ui";
-import { ArrowUpRight, Globe } from "lucide-react";
+import { ArrowUpRightIcon } from "@phosphor-icons/react/dist/csr/ArrowUpRight";
+import { GlobeIcon } from "@phosphor-icons/react/dist/csr/Globe";
+import { AgentAvatar, Button, Card, Icon, Sheet, useToast } from "@polvo/ui";
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
 
@@ -7,6 +8,7 @@ import { useAnswerPublish, usePage, usePublishPage, usePublishRequests } from ".
 import { shortAddress, WHO_CAN_OPEN } from "../pages/lib";
 import { useChatEnv } from "./env";
 import type { CardPart } from "./run";
+import { Status } from "./Status";
 
 /** After an OK given somewhere else, the server needs a moment to put the page up. */
 const SETTLE_TRIES = 8;
@@ -102,24 +104,30 @@ export function PageCard({ card }: { card: Extract<CardPart["card"], { kind: "pa
   };
 
   const badge = live ? (
-    <Badge variant="success">Live</Badge>
+    <Status tone="done">Live</Status>
   ) : request ? (
-    <Badge variant="warning">Waiting for your OK</Badge>
+    <Status tone="needs">Waiting for your OK</Status>
   ) : (
-    <Badge>Draft {card.version}</Badge>
+    <Status tone="quiet">Draft {card.version}</Status>
   );
+  /** The agent's question is on the card: a consent surface, so the ink edge and no character. */
+  const asks = request !== null && !env.readOnly;
 
   return (
+    // A page is an object you can pick up, so it keeps its card: one box, the preview band flush
+    // inside it. It becomes the consent card only while a publish waits for the owner.
     <Card
+      {...(asks ? { variant: "consent" as const } : {})}
       className={`chat-card chat-card--page${fresh ? " chat-card--fresh" : ""}`}
       data-testid="page-card"
       data-state={gone ? "gone" : live ? "live" : request ? "waiting" : "draft"}
     >
       <Link className="page-thumb" to={to} tabIndex={-1} aria-hidden>
-        {fresh ? (
-          <AgentAvatar seed={env.agent.seed} size={40} mood="happy" />
+        {fresh && !asks ? (
+          // It went live while you watched: the agent that made it, done.
+          <AgentAvatar seed={env.agent.seed} size={44} state="done" />
         ) : (
-          <Globe aria-hidden />
+          <Icon icon={GlobeIcon} size={28} weight="regular" />
         )}
         <span className="page-thumb__title">{title}</span>
       </Link>
@@ -177,7 +185,8 @@ export function PageCard({ card }: { card: Extract<CardPart["card"], { kind: "pa
             </>
           ) : (
             <>
-              <Button variant={live ? "secondary" : "primary"} onClick={() => void navigate(to)}>
+              {/* Looking is not consent: sky for the draft's preview, plain once it is live. */}
+              <Button variant={live ? "secondary" : "sky"} onClick={() => void navigate(to)}>
                 {live ? "Open its screen" : "Open preview"}
               </Button>
               {!live && !env.readOnly ? (
@@ -245,7 +254,7 @@ function LiveLink({ url }: { url: string }) {
       data-testid="page-live-link"
     >
       <span className="page-live__address">{shortAddress(url)}</span>
-      <ArrowUpRight aria-hidden />
+      <Icon icon={ArrowUpRightIcon} size={14} />
       <span className="chat-sr"> (opens the page)</span>
     </a>
   );

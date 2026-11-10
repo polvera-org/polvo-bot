@@ -10,40 +10,98 @@ never seen a tool call and should not have to.
 lowest, always-reachable thing. When the agent is waiting for an answer, the primary action moves
 to the card that asks (Approve), and the box stays usable.
 
+## The look: direction A
+
+The rules are in `packages/ui/DESIGN-A.md`. What they mean here:
+
+- **Printed first.** What an agent says and shows is printed on the paper, beside its face. No
+  bubble around the agent's words, no box around a hand-off, a failure, a link or a run report.
+- **Two things earn a box.** What the owner wrote (a sunken bubble on the right, tail at the
+  corner nearest them) and what waits on a yes or a no (the kit's consent card: an ink edge).
+  The page card is the one object that keeps an outline, because a page is a thing you pick up.
+- **No card inside a card.** Facts are hairline rows with a small mono label, not a filled panel.
+  The page card's preview is a band of the card, flush inside it.
+- **Four colours, one job each.** Ink is consent (Approve, Keep, Publish). Sky is conversation and
+  work in motion (Send, Run now, Try again, Resume, "Working", links). Lime is your turn (the
+  "Needs your OK" pill, the header line, the live line when it stopped at a question). Flame is
+  "it broke" (the "Couldn't finish" pill, Stop). No lime on screen means nothing waits on you.
+- **Never colour alone.** Every status is words with a small glyph; links are underlined.
+
+## Status through expressions
+
+The agent's face is the status, and one mapping feeds every place it shows:
+
+| Face | When | Where the data comes from |
+| --- | --- | --- |
+| thinking | your message landed, the run has not started | the live run is queued |
+| working | a run is going | live run, else the thread's state |
+| talking | it is writing its answer to you | the live run's last part is unfinished text |
+| needs-you | it stopped at a question | a pending approval, else `waiting_approval` |
+| done | it just finished while you watched (header), or left something unread (lists) | run ended; `unreadCount` |
+| failed | the last task could not finish | the thread's `error` state |
+| sleeping | the owner paused it | agent status |
+| idle | nothing to report | everything else |
+
+- **Header:** the face (`faceOf`), and under the name one line in the matching colour
+  (`statusTone`): sky with moving dots while it works, lime "Needs your OK", flame "Couldn't
+  finish", plain ink otherwise.
+- **Beside a turn:** the face at the top of the turn, staying in view through a long answer.
+- **Chat list, Home, jump sheet:** `faceOfThread` in `layout/status.ts`, so they never disagree.
+- **Who needs me:** a lime pill at the top of the chat list names the chat that waits on a yes or
+  a no ("Lesson Writer needs you", or "2 chats need you") and opens it. It does not count the
+  chat on screen. Home says the same in one lime line. The dock badge and the back arrow's count
+  are unchanged.
+- **Not on consent surfaces.** The approval card, the "changes ready" card while it waits, the
+  page card while a publish waits, and every confirm sheet carry no character. The face stays
+  beside the turn; the card is plain so the owner reads the question, not the mascot.
+- The owner's pick of how an agent looks comes from its saved seed. Nothing here forces a look on
+  an agent.
+
 ## What they see first
 
 - **Thread:** the newest messages, already at the bottom, with the agent's face and what it is
   doing in the header ("Reading the brief · in shop-site"). No spinner in the middle: a skeleton,
   then the conversation.
-- **A thread never used:** the agent says hello in one line and offers two or three first
-  messages made from its job, its skills and where it works. A tap puts one in the box.
-- **Home** (wide screens only; on a phone the chat list is home): the team standing by, the ones
-  that need the owner first. No stats, no feed.
+- **A thread never used:** the agent, looking pleased, says hello in one line and offers two or
+  three first messages made from its job, its skills and where it works. A tap puts one in the box.
+- **Home** (wide screens only; on a phone the chat list is home): the space's name, one line, and
+  the team standing by, the ones that need the owner first. No stats, no feed.
 - **Handed-off work:** what the helper did, read-only, and one button back to the agent that asked.
 
 ## How work is shown
 
 One line at the foot of the agent's turn. While it runs: three dots and what it is doing right
-now, replaced in place, never a growing list. When it ends the same line becomes
-"Worked 42s · 6 steps" next to the time. Tapping either opens the steps; each step opens once more
-to the tool, what it was asked and what came back. The steps close by themselves when the run
-ends, so history stays calm. Stop sits in the composer for as long as anything runs.
+now in sky, replaced in place, never a growing list. Stopped at a question it becomes a still lime
+pill with a raised hand. When it ends the same line becomes "Worked 42s · 6 steps" with a check,
+next to the time. Tapping either opens the steps; each step opens once more to the tool, what it
+was asked and what came back. The steps close by themselves when the run ends, so history stays
+calm. Stop sits in the composer for as long as anything runs.
 
-**Sending while the agent works:** allowed. The message shows as "Waiting its turn" with Remove,
-and starts when the current run ends. Nothing is refused, nothing interrupts.
+**Sending while the agent works:** allowed. The message shows with a dashed edge as "Waiting its
+turn" with Remove, and starts when the current run ends. Nothing is refused, nothing interrupts.
 
-## Cards
+## What an agent shows
 
-Approval (waiting, approved, denied, expired, with the expiry said in words), changes ready (files
-in plain words, View changes, Keep, Discard, and "Open a pull request" only where the workspace
-allows it), page built (preview; Publish asks first), handed-off work (opens the helper's work),
-picture, a stop at the spending limit, a failure with what happened and Try again, and a run card
-in an automation's thread. Money is mentioned only when it stopped something.
+| Thing | How it is drawn |
+| --- | --- |
+| Approval, waiting | Consent card. Lime "Needs your OK" pill, the action as the title, facts as hairline rows, Approve in ink |
+| Approval, answered | Printed note with a left rule and a check or a cross |
+| Changes ready | Consent card while Keep or Discard waits; a printed note once decided |
+| Page built | Outlined card with a flush preview band; "Live", "Waiting for your OK" or "Draft 3" as status words. It becomes the consent card while a publish waits |
+| Handed-off work | One printed row that is a link: the helper's face (working, done, failed), who asked whom, the task, how it went |
+| A link, an automation's run | Sky underlined words |
+| Stopped at the spending limit | Consent card when the owner can act, else a printed note |
+| Not signed in | Printed note with a lime rule; Try again in sky |
+| Failure | Printed note with a flame rule and a flame pill; Try again in sky |
+| A routine's run | An entry in a log: mono stamp, status words, what it said, ruled by a hairline |
+
+Money is mentioned only when it stopped something.
 
 ## Dividers
 
 "New conversation", "Context tidied up", "Moved to another folder" and "Earlier messages hidden".
-Each is a quiet centred line; a tap opens one sentence that says what the agent still remembers.
+Each is a hairline with a small mono label in the middle; a tap opens one sentence that says what
+the agent still remembers.
 
 ## Under "more", and why
 
@@ -57,7 +115,7 @@ Nothing on this screen is labelled Advanced; the less common things are one tap 
   tap.
 - **A quiet line on the first answer of a conversation** says which model was picked and where it
   works. `ux.md` says no model names "unless asked"; the delegation asked for the pick as a quiet
-  one-liner. It is one line, once per conversation. Flagged in the report.
+  one-liner. It is one line, once per conversation.
 
 ## States
 
@@ -66,16 +124,25 @@ Nothing on this screen is labelled Advanced; the less common things are one tap 
 | First use | Hello, suggested first messages, the box focused on wide screens |
 | Loading | A skeleton; older pages load upward under "Show earlier messages" without moving what is read |
 | Error | A banner that says what happened and offers Try again; a lost live connection says so, keeps the history and offers Reload |
-| Normal | Grouped bubbles, day lines, turns with one work line |
+| Normal | Your bubbles on the right, the agent's words printed beside its face, day labels, one work line per turn |
 | A lot | Read in pages of 40, newest first; long messages fold with "Show all"; "Jump to latest" once scrolled away, "New messages" when something arrived |
-| Running | Live line, streamed answer, Stop; new messages wait their turn |
-| Waiting for the owner | Approval card in the turn; an approval the owner started (a pull request) waits at the end of the conversation |
-| Automation thread | Run cards, no message box: "Run now" and "Open the automation" |
+| Running | Sky live line, streamed answer, Stop; new messages wait their turn |
+| Waiting for the owner | Consent card in the turn, lime in the header and on the live line; an approval the owner started (a pull request) waits at the end of the conversation |
+| Paused | A printed line above the box says so, with Resume; the face sleeps |
+| Automation thread | Run entries, no message box: "Run now" (sky) and "Open the automation" |
 | Phone, 360 px | Bubbles up to the full width less a gutter; the Send button sends, Enter makes a line; targets 44 px |
 | Wide desktop | The conversation keeps a readable column in the stage; Enter sends, Shift+Enter makes a line |
 
 `/new` asks only when changes are waiting (keep them, discard them, or cancel). `/clear` always
 asks, because it hides messages. Drafts are kept per thread on this device.
+
+## Controls
+
+Every control is a kit component. The inline ones (the work line, a step, a divider's label,
+"Show all", "Remove", a changed file's row) are the kit's ghost `Button` with the `chat-plain`
+class, which gives up the pill so it can sit in running text or head a row. Open is a fill and
+hover is an overlay laid on top, so a hovered open row still reads as open, in both themes. Icons
+are Phosphor, drawn through the kit's `Icon`.
 
 ## Words
 
@@ -91,13 +158,12 @@ what to do next.
    Rejected: twenty rows of noise per answer, and the conversation jumps while they collapse.
 2. **A side panel for work and changes** on wide screens. Rejected: a second place to look, no
    room at 360 px, and it reads like an IDE rather than a chat.
-3. **Chosen: one conversation column, work as a single line under the turn, everything else in
-   cards and sheets.** The line sits in the same place while running and when done, so nothing
-   moves when a run ends; a sheet works the same on a phone and on a desk; it is what a messenger
-   would do.
+3. **Chosen: one conversation column, work as a single line under the turn, everything else
+   printed in the turn or in a sheet.** The line sits in the same place while running and when
+   done, so nothing moves when a run ends; a sheet works the same on a phone and on a desk; it is
+   what a messenger would do.
 
-## The small delight
+## Not checked
 
-The agent's face in the header and beside its turn changes with what it is doing (working,
-waiting for you, something went wrong), and the live line reads like someone telling you what
-they are up to rather than a log.
+Nobody has looked at this in a browser since the restyle. Light and dark, hover against open, and
+360 px are right by the rules above and by reading the CSS, not by eye.

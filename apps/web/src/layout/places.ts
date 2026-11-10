@@ -1,4 +1,10 @@
-import { FileText, MessageCircle, Settings, Zap, type LucideIcon } from "lucide-react";
+import { ChatCircleIcon } from "@phosphor-icons/react/dist/csr/ChatCircle";
+import { FileTextIcon } from "@phosphor-icons/react/dist/csr/FileText";
+import { GearSixIcon } from "@phosphor-icons/react/dist/csr/GearSix";
+import { LightningIcon } from "@phosphor-icons/react/dist/csr/Lightning";
+import type { IconGlyph } from "@polvo/ui";
+
+import { house } from "./glyph";
 
 /**
  * The four places of the app (docs/design/ux.md, "Information architecture"). Everything else
@@ -11,14 +17,15 @@ export interface Place {
   label: string;
   /** The place's root screen. On a phone, only these four show the dock. */
   to: string;
-  icon: LucideIcon;
+  /** A Phosphor glyph, bold unless asked otherwise (`weight="fill"` marks the current place). */
+  icon: IconGlyph;
 }
 
 export const PLACES: readonly Place[] = [
-  { id: "chats", label: "Chats", to: "/", icon: MessageCircle },
-  { id: "automations", label: "Automations", to: "/automations", icon: Zap },
-  { id: "pages", label: "Pages", to: "/pages", icon: FileText },
-  { id: "settings", label: "Settings", to: "/settings", icon: Settings },
+  { id: "chats", label: "Chats", to: "/", icon: house(ChatCircleIcon) },
+  { id: "automations", label: "Automations", to: "/automations", icon: house(LightningIcon) },
+  { id: "pages", label: "Pages", to: "/pages", icon: house(FileTextIcon) },
+  { id: "settings", label: "Settings", to: "/settings", icon: house(GearSixIcon) },
 ];
 
 /** First path segments that belong to each place. Agent setup and add-ons are tucked into Settings. */

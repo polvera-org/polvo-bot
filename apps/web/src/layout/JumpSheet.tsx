@@ -1,12 +1,16 @@
-import { AgentAvatar, EmptyState, Input, Sheet } from "@polvo/ui";
-import { FileText, Search, Settings, Zap } from "lucide-react";
+import { FileTextIcon } from "@phosphor-icons/react/dist/csr/FileText";
+import { LightningIcon } from "@phosphor-icons/react/dist/csr/Lightning";
+import { MagnifyingGlassIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGlass";
+import { AgentAvatar, EmptyState, Icon, Input, Sheet } from "@polvo/ui";
 import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { useAgents, useAutomations, usePages, useThreads } from "../api";
+import { useAgentStatus } from "../api/agentProfile";
 import { LinkRow } from "../components/LinkRow";
 import { agentSeed } from "../lib/agents";
 import { SETTINGS_GROUPS } from "./destinations";
 import { PLACES } from "./places";
+import { faceOfThread } from "./status";
 
 interface Jump {
   id: string;
@@ -27,6 +31,8 @@ function useJumps(): Jump[] {
   const agents = useAgents().data ?? [];
   const automations = useAutomations().data ?? [];
   const pages = usePages().data ?? [];
+  const statuses = useAgentStatus().data ?? [];
+  const paused = new Set(statuses.filter((s) => s.paused).map((s) => s.agentId));
   const agentOf = new Map(agents.map((a) => [a.id, a]));
   const routineIds = new Set(threads.map((t) => t.automationId).filter(Boolean));
 
@@ -42,9 +48,14 @@ function useJumps(): Jump[] {
       to: `/chat/${t.id}`,
       icon:
         t.kind === "agent" ? (
-          <AgentAvatar seed={agentSeed(agent ?? { name: t.title, avatarSeed: null })} size="sm" />
+          // The same face as in the chat list: who is busy, who needs you.
+          <AgentAvatar
+            seed={agentSeed(agent ?? { name: t.title, avatarSeed: null })}
+            size={32}
+            state={faceOfThread(t, t.agentId !== null && paused.has(t.agentId))}
+          />
         ) : (
-          <Zap />
+          <Icon icon={LightningIcon} />
         ),
       haystack: `${t.title} ${agent?.job ?? ""}`.toLowerCase(),
     });
@@ -57,7 +68,7 @@ function useJumps(): Jump[] {
       label: a.name,
       hint: "Switched off",
       to: `/automations/${a.id}`,
-      icon: <Zap />,
+      icon: <Icon icon={LightningIcon} />,
       haystack: a.name.toLowerCase(),
     });
   }
@@ -67,30 +78,28 @@ function useJumps(): Jump[] {
       group: "Pages",
       label: p.title || p.name,
       to: `/pages/${encodeURIComponent(p.name)}`,
-      icon: <FileText />,
+      icon: <Icon icon={FileTextIcon} />,
       haystack: `${p.title} ${p.name}`.toLowerCase(),
     });
   }
   for (const place of PLACES) {
-    const Icon = place.icon;
     jumps.push({
       id: `place-${place.id}`,
       group: "Go to",
       label: place.label,
       to: place.to,
-      icon: <Icon />,
+      icon: <Icon icon={place.icon} />,
       haystack: place.label.toLowerCase(),
     });
   }
   for (const d of SETTINGS_GROUPS.flatMap((g) => g.items)) {
-    const Icon = d.icon ?? Settings;
     jumps.push({
       id: `dest-${d.to}`,
       group: "Go to",
       label: d.label,
       hint: d.gloss,
       to: d.to,
-      icon: <Icon />,
+      icon: <Icon icon={d.icon} />,
       haystack: `${d.label} ${d.gloss} ${d.keywords ?? ""}`.toLowerCase(),
     });
   }
@@ -150,7 +159,7 @@ function Results({
         if (rows.length === 0) return null;
         return (
           <section key={group} className="jump__group" aria-label={group}>
-            <h3 className="jump__group-title">{group}</h3>
+            <h3 className="jump__group-title polvo-label">{group}</h3>
             {rows.map((j) => (
               <LinkRow key={j.id} to={j.to} icon={j.icon} label={j.label} description={j.hint} />
             ))}
@@ -203,7 +212,7 @@ export function JumpSheet({ open, onClose }: { open: boolean; onClose: () => voi
             ref={inputRef}
             aria-label="Jump to an agent, a page or a setting"
             placeholder="Jump to…"
-            leadingIcon={<Search />}
+            leadingIcon={<Icon icon={MagnifyingGlassIcon} />}
             value={query}
             autoComplete="off"
             onChange={(e) => setQuery(e.target.value)}

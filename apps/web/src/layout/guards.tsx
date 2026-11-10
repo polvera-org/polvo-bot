@@ -13,7 +13,7 @@ function Unreachable({ retry }: { retry: () => void }) {
     <div className="page-center">
       <Banner
         tone="danger"
-        title="Can't reach polvo."
+        title="Can't reach Polvo."
         action={
           <Button size="sm" onClick={retry}>
             Try again

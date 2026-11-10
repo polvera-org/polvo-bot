@@ -1,15 +1,19 @@
 import type { DiffFile, ThreadSettingsInput } from "@polvo/shared";
+import { CaretDownIcon } from "@phosphor-icons/react/dist/csr/CaretDown";
+import { ChatCircleIcon } from "@phosphor-icons/react/dist/csr/ChatCircle";
+import { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
+import { FolderIcon } from "@phosphor-icons/react/dist/csr/Folder";
 import {
   Banner,
   Button,
   Dialog,
+  Icon,
   ListGroup,
   ListRow,
   Sheet,
   SkeletonList,
   useToast,
 } from "@polvo/ui";
-import { Check, ChevronDown, Folder, MessageCircle } from "lucide-react";
 import { useState } from "react";
 
 import {
@@ -43,9 +47,9 @@ function DiffFileView({ file, startOpen }: { file: DiffFile; startOpen: boolean 
   const { folder, name } = splitPath(file.path);
   return (
     <li className="diff-file" data-testid="diff-file">
-      <button
-        type="button"
-        className="diff-file__head"
+      <Button
+        variant="ghost"
+        className="diff-file__head chat-plain"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
       >
@@ -63,8 +67,8 @@ function DiffFileView({ file, startOpen }: { file: DiffFile; startOpen: boolean 
             </span>
           </span>
         )}
-        <ChevronDown className="diff-file__chevron" aria-hidden />
-      </button>
+        <Icon icon={CaretDownIcon} size={16} className="diff-file__chevron" />
+      </Button>
       {open ? (
         file.hidden ? (
           <p className="diff-file__private">
@@ -320,7 +324,7 @@ export function ModelSheet({
                   key={m.id}
                   title={m.name}
                   selected={current}
-                  trailing={current ? <Check aria-label="In use" /> : undefined}
+                  trailing={current ? <Icon icon={CheckIcon} label="In use" /> : undefined}
                   actionLabel={`${m.name}${current ? ", in use" : ""}`}
                   onClick={
                     busy || current
@@ -379,20 +383,20 @@ export function WorkspaceSheet({
           {(workspaces.data ?? []).map((w) => (
             <ListRow
               key={w.id}
-              leading={<Folder aria-hidden />}
+              leading={<Icon icon={FolderIcon} />}
               title={w.name}
               selected={current === w.id}
-              trailing={current === w.id ? <Check aria-label="In use" /> : undefined}
+              trailing={current === w.id ? <Icon icon={CheckIcon} label="In use" /> : undefined}
               actionLabel={`${w.name}${current === w.id ? ", in use" : ""}`}
               onClick={busy || current === w.id ? undefined : () => pick(w.id, w.name)}
             />
           ))}
           <ListRow
-            leading={<MessageCircle aria-hidden />}
+            leading={<Icon icon={ChatCircleIcon} />}
             title="No folder"
             subtitle="Just chat. Nothing to keep or discard."
             selected={current === null}
-            trailing={current === null ? <Check aria-label="In use" /> : undefined}
+            trailing={current === null ? <Icon icon={CheckIcon} label="In use" /> : undefined}
             actionLabel={`No folder${current === null ? ", in use" : ""}`}
             onClick={busy || current === null ? undefined : () => pick(null, "")}
           />

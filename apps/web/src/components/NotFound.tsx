@@ -1,5 +1,5 @@
-import { Button, EmptyState } from "@polvo/ui";
-import { Compass } from "lucide-react";
+import { CompassIcon } from "@phosphor-icons/react/dist/csr/Compass";
+import { Button, EmptyState, Icon } from "@polvo/ui";
 import { useNavigate } from "react-router";
 
 import { PageScaffold } from "./PageScaffold";
@@ -10,11 +10,11 @@ export function NotFound() {
   return (
     <PageScaffold title="Not found" back="/">
       <EmptyState
-        icon={<Compass />}
+        icon={<Icon icon={CompassIcon} size={40} weight="regular" />}
         title="There is nothing at this address"
         description="It may have been moved or removed."
         action={
-          <Button variant="primary" onClick={() => void navigate("/")}>
+          <Button variant="sky" onClick={() => void navigate("/")}>
             Back to chats
           </Button>
         }

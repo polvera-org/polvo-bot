@@ -1,6 +1,10 @@
 import type { AttachmentDto } from "@polvo/shared";
-import { FilePicker, IconButton, Menu, MenuItem, MenuSeparator, Textarea } from "@polvo/ui";
-import { ArrowUp, ImagePlus, Plus, Square, X } from "lucide-react";
+import { ImageSquareIcon } from "@phosphor-icons/react/dist/csr/ImageSquare";
+import { PaperPlaneRightIcon } from "@phosphor-icons/react/dist/csr/PaperPlaneRight";
+import { PlusIcon } from "@phosphor-icons/react/dist/csr/Plus";
+import { StopIcon } from "@phosphor-icons/react/dist/csr/Stop";
+import { XIcon } from "@phosphor-icons/react/dist/csr/X";
+import { FilePicker, Icon, IconButton, Menu, MenuItem, MenuSeparator, Textarea } from "@polvo/ui";
 import {
   useEffect,
   useId,
@@ -255,14 +259,14 @@ export function Composer({
             <li key={p.key} className={`composer__picture is-${p.state}`}>
               {p.url ? <img src={p.url} alt={p.name} /> : <span>{p.name}</span>}
               {p.state === "uploading" ? <span className="chat-sr">Uploading {p.name}</span> : null}
-              <button
-                type="button"
+              <IconButton
+                size="sm"
+                variant="secondary"
                 className="composer__picture-remove"
+                icon={<Icon icon={XIcon} size={14} />}
                 aria-label={`Remove ${p.name}`}
                 onClick={() => setPictures((now) => now.filter((x) => x.key !== p.key))}
-              >
-                <X aria-hidden />
-              </button>
+              />
             </li>
           ))}
         </ul>
@@ -272,11 +276,16 @@ export function Composer({
           aria-label="Attach and commands"
           placement="top-start"
           trigger={(p) => (
-            <IconButton {...p} type="button" icon={<Plus />} aria-label="Attach and commands" />
+            <IconButton
+              {...p}
+              type="button"
+              icon={<Icon icon={PlusIcon} />}
+              aria-label="Attach and commands"
+            />
           )}
         >
           <MenuItem
-            icon={<ImagePlus />}
+            icon={<Icon icon={ImageSquareIcon} />}
             disabled={pictures.length >= MAX_PICTURES}
             onSelect={() => file.current?.click()}
           >
@@ -319,16 +328,17 @@ export function Composer({
           <IconButton
             type="button"
             className="composer__stop"
-            icon={<Square />}
+            icon={<Icon icon={StopIcon} weight="fill" />}
             aria-label="Stop"
             onClick={onStop}
           />
         ) : null}
+        {/* Send is sky: it starts a conversation, it does not give consent. */}
         <IconButton
           type="submit"
           className="composer__send"
-          variant="primary"
-          icon={<ArrowUp />}
+          variant="sky"
+          icon={<Icon icon={PaperPlaneRightIcon} weight="fill" />}
           aria-label="Send"
           disabled={!canSend && !parseCommand(text)}
         />

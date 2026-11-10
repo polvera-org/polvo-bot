@@ -1,5 +1,6 @@
-import { Fab, IconButton } from "@polvo/ui";
-import { Plus, Search } from "lucide-react";
+import { MagnifyingGlassIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGlass";
+import { PlusIcon } from "@phosphor-icons/react/dist/csr/Plus";
+import { Fab, Icon, IconButton } from "@polvo/ui";
 import { useEffect, useState } from "react";
 import { Outlet, useLocation, useMatches, useNavigate } from "react-router";
 
@@ -67,15 +68,21 @@ export function Shell() {
       <aside className="shell__roster" aria-label="Chats">
         <header className="roster__bar">
           <SpaceSwitcher />
-          <IconButton icon={<Search />} aria-label="Search" onClick={() => setJumpAt(pathname)} />
-          {phone ? null : <IconButton icon={<Plus />} aria-label="New agent" onClick={newAgent} />}
+          <IconButton
+            icon={<Icon icon={MagnifyingGlassIcon} />}
+            aria-label="Search"
+            onClick={() => setJumpAt(pathname)}
+          />
+          {phone ? null : (
+            <IconButton icon={<Icon icon={PlusIcon} />} aria-label="New agent" onClick={newAgent} />
+          )}
         </header>
         <div className="roster__scroll polvo-scroll">
           <Roster />
         </div>
         {phone ? (
           <div className="roster__fab">
-            <Fab icon={<Plus />} label="New agent" onClick={newAgent} />
+            <Fab icon={<Icon icon={PlusIcon} />} label="New agent" onClick={newAgent} />
           </div>
         ) : null}
       </aside>

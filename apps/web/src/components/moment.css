@@ -21,23 +21,22 @@
 .moment__mark {
   animation: moment-pop var(--polvo-duration-slow) var(--polvo-ease-emphasized);
 }
+/* done is ink with a check: one solid disc, flat */
 .moment__tick {
   display: grid;
   place-items: center;
   width: 4.5rem;
   height: 4.5rem;
   border-radius: var(--polvo-radius-pill);
-  background-color: var(--polvo-success-subtle);
-  color: var(--polvo-success);
-}
-.moment__tick svg {
-  width: 2.25rem;
-  height: 2.25rem;
+  background-color: var(--polvo-solid);
+  color: var(--polvo-on-solid);
 }
 .moment__title {
   margin: 0;
-  font-family: var(--polvo-font-display);
   font-size: var(--polvo-text-2xl);
+  font-weight: var(--polvo-display-weight);
+  line-height: var(--polvo-display-leading);
+  letter-spacing: var(--polvo-display-tracking);
   color: var(--polvo-text);
   overflow-wrap: anywhere;
 }

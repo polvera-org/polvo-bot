@@ -1,5 +1,6 @@
-import { Button, useToast } from "@polvo/ui";
-import { Check, Copy } from "lucide-react";
+import { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
+import { CopyIcon } from "@phosphor-icons/react/dist/csr/Copy";
+import { Button, Icon, useToast } from "@polvo/ui";
 import { useEffect, useState } from "react";
 
 import "./copy-line.css";
@@ -46,7 +47,11 @@ export function CopyLine({
   return (
     <div className="copy-line" role="group" aria-label={label}>
       <code className="copy-line__text polvo-scroll">{text}</code>
-      <Button size="sm" leadingIcon={copied ? <Check /> : <Copy />} onClick={copy}>
+      <Button
+        size="sm"
+        leadingIcon={<Icon icon={copied ? CheckIcon : CopyIcon} />}
+        onClick={copy}
+      >
         {copied ? "Copied" : copyLabel}
       </Button>
       <span className="polvo-sr-only" role="status">
