@@ -13,14 +13,26 @@ Each area is a folder under `src/` with its own `index.ts`. `src/index.ts` re-ex
 folder with one line. A new area adds a folder and a line; it never exports from inside another
 area's folder. Tests live in `test/<area>/`.
 
-| Folder           | Step            | What                                               |
-| ---------------- | --------------- | -------------------------------------------------- |
-| `src/secrets/`   | `engine-safety` | Credential storage, envelope encryption, slots     |
-| `src/redact/`    | `engine-safety` | The redactor, streaming redaction, log sinks       |
-| `src/budget/`    | `engine-safety` | Caps, the cost estimator, the run meter, `Budget`  |
-| `src/egress/`    | `engine-safety` | The CONNECT-only egress proxy and its policy       |
-| everything else  | `engine-core`   | Runs, sessions, event log, tool proxy, approvals … |
-| `src/delegation` | `delegation`    | The `delegate` host tool                           |
+| Folder           | Step            | What                                                          |
+| ---------------- | --------------- | ------------------------------------------------------------- |
+| `src/secrets/`   | `engine-safety` | Credential storage, envelope encryption, slots                |
+| `src/redact/`    | `engine-safety` | The redactor, streaming redaction, log sinks                  |
+| `src/budget/`    | `engine-safety` | Caps, the cost estimator, the run meter, `Budget`             |
+| `src/egress/`    | `engine-safety` | The CONNECT-only egress proxy and its policy                  |
+| `src/core/`      | `engine-core`   | Config, injected deps, data-dir layout, errors                |
+| `src/events/`    | `engine-core`   | The run event log and the live hub                            |
+| `src/runs/`      | `engine-core`   | `Runs`: start, resume, stop, limits, cost, folding            |
+| `src/threads/`   | `engine-core`   | Threads, segments, commands, compaction, presence             |
+| `src/sessions/`  | `engine-core`   | `Sessions`: working folders and session actions               |
+| `src/tools/`     | `engine-core`   | `Tools`: pipeline, MCP proxy, held calls, `permission`        |
+| `src/approvals/` | `engine-core`   | `Approvals`                                                   |
+| `src/routing/`   | `engine-core`   | The router hook (types only)                                  |
+| `src/intake/`    | `engine-core`   | `Intake`: channel messages                                    |
+| `src/audit/`     | `engine-core`   | `Audit`                                                       |
+| `src/recovery/`  | `engine-core`   | What a restart interrupted                                    |
+| `src/extension/` | `engine-core`   | EXTENSION POINT for host tools and run hooks                  |
+| `src/compose/`   | `engine-core`   | `createEngine`: wires all of the above                        |
+| `src/delegation` | `delegation`    | The `delegate` host tool (registers through `src/extension/`) |
 
 Tests that need Postgres read only `TEST_DATABASE_URL` and skip (saying so) without it:
 
@@ -252,3 +264,431 @@ snapshot.estimated)`; on `onCap` stop the harness and end with `BUDGET_END`. Pas
   and `buildHarnessEnv({ proxyUrl: egress.proxyUrl(token) })` unless isolation is `none`; at run
   end `revoke(token)`. The same 64-hex token as the MCP proxy is fine.
 - Session actions that push: `credentials.withGitAuth(space, workspace.pushCredentialId, (auth) => workspaces.push(c, { remoteUrl, auth }))`.
+
+---
+
+## Core
+
+Everything below is built by `createEngine` (`src/compose/`). Each part is a folder with a factory
+that takes its dependencies, so each is testable alone; nothing reads `process.env` except
+`engineConfigFromEnv`.
+
+```ts
+const engine = createEngine({
+  config: engineConfigFromEnv(process.env),
+  log,
+  redactor,
+  credentials,
+  budget,
+  workspaces,
+  egress, // the safety layer and @polvo/workspaces
+  registry: (spaceId) => kernel.registry(spaceId),
+  events: kernel.events,
+  services: kernel.services,
+  router, // optional, see "Router hook"
+});
+engine.provide(); // Runs, Sessions, Tools, Approvals, Intake, Audit on kernel.services
+await engine.start(); // MCP proxy on 127.0.0.1, approval sweeper
+await engine.openSpace(space); // secrets into the redactor, then recovery
+```
+
+Errors a caller can act on are `EngineError` with a `code`: `not_found`, `busy`, `invalid`,
+`shutting_down`, `agent_unavailable`, `harness_unavailable`, `workspace_unavailable`,
+`unsaved_work`, `not_a_chat`, `no_checkout`, `refused`.
+
+### Event log and hub (`src/events/`)
+
+One `RunLog` per run. `append(body)` does, in this order: redact (`redactJson`; text deltas of one
+message go through one stream redactor so a secret split across chunks is still masked), merge
+consecutive text deltas of the same message for `coalesceMs`, give the event its `seq`, store it
+(`appendRunEvents`, idempotent on `(run_id, seq)`, retried), and only then publish it to the hub.
+An event is never published before it is stored and never stored before it is redacted, so what
+streams live is exactly what replays.
+
+- Event types are the kernel's `runEventSchema`, nothing else. Malformed harness events are
+  dropped with a warning.
+- `finish(report, status)` closes any open tool call with `tool.finished ok:false`, writes
+  `report`, then the terminal `run.status`. Nothing can be appended after it.
+- `engine.hub.subscribe(space, runId, afterSeq, sink)` replays stored events after the cursor and
+  then follows live; the sink sees each event after the cursor exactly once, in order, whenever it
+  joins. It returns `null` for a run that is not in that space. `engine.hub.read` is the replay
+  alone. The hub is in memory and per process (one API process in v1).
+- Text deltas reach the log a little late: the stream redactor holds back as many characters as
+  the longest known secret until it can rule out a match. The held-back tail is flushed at
+  `text.done`.
+
+### Runs (`src/runs/`): the `Runs` key
+
+`start(space, input)` with a `threadId` goes through the thread (below); without one it creates a
+session outside any thread. Either way:
+
+1. Harness and model are chosen before the run row is written (`pickHarness`): a pick by hand,
+   else the segment's pinned pick, else the router hook, else the agent's default.
+2. `createRun` enforces one active run per session in the database (`busy`); an idempotency key
+   returns the first run.
+3. The log opens with `run.status queued`, then `segment.started` (the first run of a segment
+   after the first) and `router.picked` (the first run of a segment).
+4. At most `maxRuns` harness processes at once; the rest wait in `queued`, first in first out.
+5. `execute`: `budget.planRun` (a refusal ends the run `capped` / `budget` with the plain
+   sentence), working folder (below), the run lease on the folder, meter, estimator, watchdog, a
+   64-hex run token for the MCP proxy and the egress proxy, then `harness.start` or
+   `harness.resume` when the segment has a conversation id.
+6. Harness events are mapped to run events, cost is observed on every event, `usage` is emitted
+   at most every `usageEveryMs`, and the run row is checkpointed every `checkpointEveryMs`.
+
+Ending. The first caller of `end()` wins; every ending runs the same `finalize`:
+
+| Cause                                                                          | State / reason                             |
+| ------------------------------------------------------------------------------ | ------------------------------------------ |
+| The harness reported success                                                   | `succeeded`                                |
+| The harness reported failure, or died without a result                         | `failed` / `error`                         |
+| Owner pressed Stop (`stop`, audited)                                           | `cancelled` / `user`                       |
+| `shutdown()` or `closeSpace`                                                   | `cancelled` / `shutdown`                   |
+| Wall clock, or no event for `idleTimeoutMs` (paused while a tool call is held) | `timed_out` / `timeout`, `idle`            |
+| Turn limit                                                                     | `capped` / `turns`                         |
+| Run cap, agent week or space week crossed, at start or mid-run                 | `capped` / `budget`                        |
+| The app restarted                                                              | `failed` / `restart` (written by recovery) |
+
+`finalize`, in order: extensions' `onRunEnding`; kill the process group; revoke the run token;
+drop held calls; cancel the run's pending approvals (`approval.resolved cancelled`);
+**`foldAgentCommits` while still holding the lease** (`notice commits_folded`); read the diff stat
+for the report; commit agent memory; final `usage`; `report`; terminal `run.status`; `finishRun`
+(compare-and-set on an active row); release the lease; refresh presence; `run.finished`.
+
+Cost: own cost from the estimator, app tool cost from the pipeline, and a child run's cost added
+to every ancestor's `delegated_cost_microusd` at each checkpoint and to the ancestors' live meters,
+so a parent's cap counts what its children spend.
+
+`summarize(space, sessionId)` is the engine-compaction path: `harness.resume(summaryRequest(req))`
+(read-only, no tools) and its cost recorded with `budget.record({ kind: "assist" })`. If the
+harness cannot resume or answers nothing, the summary is built from the transcript instead.
+
+A harness is never started with permissions bypassed: every chat run is `permission: "edit"`, the
+summary run `"read"`.
+
+### Threads and segments (`src/threads/`)
+
+Direction 2 as built. `engine.threads` is what the API calls; the kernel's `Sessions.agentThread`,
+`routineThread`, `startSegment` and `Runs.start({ threadId })` go through the same code.
+
+- **One thread per agent**, never ending. `open(space, agentId)` creates the thread and its first
+  segment on first use. A segment is one session: one harness conversation, one folder, one
+  pinned harness and model.
+- **A message** (`send`) starts a run in the current segment, resuming the segment's conversation
+  when it has one. While a run is active the message is stored as `queued` and starts when the
+  run ends, oldest first.
+- **`/new` and `/clear`** (`command`) open a new segment. With unsaved work in the folder they
+  change nothing and answer `{ ok: false, reason: "unsaved_work", files, additions, deletions,
+appCommits, options: ["commit", "discard"] }`; call again with `decision`. A clean folder (or one
+  just committed) is carried into the new segment: same path, same branch. `discard` removes it and
+  the next run gets a fresh one. `/clear` also moves the thread's `cleared_before`, which hides
+  everything earlier from `pageThread` (the rows stay). `/new` on a segment in which nothing has
+  happened returns that segment.
+- **Workspace change** (`changeWorkspace`): a new segment in the other workspace, with the same
+  unsaved-work rule. A segment in which nothing has run simply moves.
+- **Model change** (`setModel`): edits the segment before its first run; after it, a new segment.
+- **Divider**: the first run of every segment after the first carries `segment.started` as its
+  second event, with the reason (`new`, `clear`, `compact`, `workspace-changed`), the previous
+  session and, for `compact`, the summary.
+- **Autocompact**, the owner does nothing in either case:
+  - `compaction: "self"`: the harness's `compacted` signal becomes a `context.compacted` event.
+    The segment continues.
+  - `compaction: "engine"`: when a run ends with `usedTokens / limitTokens >= compactAt` (default
+    0.8) the thread is flagged before the run's terminal event is written. After the run, under the
+    thread's mutex, the engine asks for the summary and opens a `compact` segment seeded with it:
+    same pinned harness and model, same folder whatever its state (a compaction never asks about
+    unsaved work and never loses it). The summary is added to the new conversation's instructions,
+    next to the pointer to agent memory. A message that arrives meanwhile is stored at once, in
+    order, and starts in the new segment; commands answer `busy`; the thread shows `working`.
+- **Thread state** is derived from rows by `presence.refresh`: `waiting` (a pending approval shows
+  in the thread), `working` (an active run, or a summary in flight), `error` (the last run failed,
+  timed out or was capped), else `idle`. Preview and unread count are updated at the end of each
+  run. Every change emits `thread.changed`.
+- **Serialised per thread**: everything that changes a thread runs under a per-thread mutex, in
+  arrival order, including creating the first segment.
+- After a restart, queued messages stay queued. `sendQueued` and `removeQueued` are for the owner.
+
+### Sessions (`src/sessions/`): the `Sessions` key
+
+Working folder of a segment, created at its first run (`workdir.ts`):
+
+| Session                           | Folder                                                                                             |
+| --------------------------------- | -------------------------------------------------------------------------------------------------- |
+| Has a workspace                   | `checkouts/<space>/<session>`: `updateBase` (best effort), `createCheckout` on its own branch      |
+| No workspace                      | `scratch/<space>/<session>`: plain directory, not a repository, no network unless `scratchNetwork` |
+| Carried from the previous segment | the same path as before                                                                            |
+
+Every folder gets `.polvo/memory/<agent-slug>` linked to the agent's memory directory, and the
+run's instructions say where it is. Attachments are saved by `saveAttachment` (image types by
+magic bytes) before the run that refers to them.
+
+Session actions (`engine.sessions`):
+
+| Action                       | Rule                                                                                                                                                                                                                                                                                            |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `status`, `diff`, `diffFile` | Always allowed, also during a run                                                                                                                                                                                                                                                               |
+| `commit`                     | As the owner. `busy` while a run holds the folder                                                                                                                                                                                                                                               |
+| `discard`                    | Removes checkout and branch. `needsConfirm` first when there is unsaved work. `busy` during a run                                                                                                                                                                                               |
+| `requestPr({ pushOnly? })`   | Refuses with uncommitted changes, with nothing to push, or with no remote. Otherwise creates an approval bound to branch, commit, remote, base, title                                                                                                                                           |
+| on approve                   | Consumes the approval, checks that branch, tip, cleanliness and remote still equal the binding, pushes with `credentials.withGitAuth`, opens the pull request, posts a system line with the link, audits. If anything changed since the card was shown nothing is pushed and the thread says so |
+
+`post` (the kernel's) redacts text and card before storing. `prepareWorkspace` clones a
+workspace's mirror and records `ready` or `error` on its row.
+
+### Tools (`src/tools/`): the `Tools` key, the MCP proxy, held calls
+
+**Pipeline** (`pipeline.ts`), the same for an agent's call and an automation's call. A step that
+fails answers and nothing after it runs:
+
+| #   | Step                                                                                                                                                   | Failure                                                                  |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------ |
+| 1   | The tool exists in the space and on this surface (`agent` or `automation`)                                                                             | `refused: unavailable`                                                   |
+| 2   | Its name is in the caller's grants, and `credentials.checkGrant` passes for its slots                                                                  | `refused: grant`                                                         |
+| 3   | Input validates against the tool's schema                                                                                                              | `error`                                                                  |
+| 4   | `budget.check` (space week, agent week) and the run's meter                                                                                            | `refused: budget`                                                        |
+| 5   | Outward tools and calls above the per-call cap need an approval: `confirm` may answer `blocked`; else an approval bound to the exact action is created | `refused: blocked`, or `needs_approval`                                  |
+| 5b  | Called again with `approvalId`: it must be for this tool and origin, approved, unexpired and unused. It is consumed in the statement that checks it    | `refused: denied`, `refused: expired`, or `needs_approval` while pending |
+| 6   | `execute`, with a timeout and the run's abort signal. An approved call gets `ctx.approved.binding` and acts on that, not on the second call's input    | `error` (message redacted)                                               |
+| 7   | Output validates; `redactJson`; text from an `untrusted` tool is wrapped in a delimited block with a random id; text is cut at 64 KB                   | `error`                                                                  |
+| 8   | Cost to the run meter and `runs.tool_cost_microusd`; an audit row for an outward tool                                                                  |                                                                          |
+
+**Proxy** (`proxy.ts`). One HTTP JSON-RPC endpoint, `POST /mcp`, loopback only, no MCP SDK.
+Methods: `initialize`, `ping`, `tools/list`, `tools/call`; notifications answer 202. The bearer
+token is the run's 64-hex token: no token, an unknown token or the token of a run that has ended
+answers 401. Bodies over 1 MB are refused.
+
+- `tools/list` answers only what the run was granted, plus host tools (the extension point), plus
+  `wait`, plus `permission` for a harness that can use it.
+- An app tool call writes `tool.started` and `tool.finished` (origin `app`) to the run's log. A
+  refusal is `{"status":"refused","reason","message"}` with `isError`, so the model reads why.
+- **Approval through the proxy**: the pipeline answers `needs_approval`, the proxy writes
+  `approval.requested`, waits for the decision and calls the pipeline again with the approval.
+- **Held calls** (`hold.ts`): no call is held longer than the harness's `toolCallHoldMs`. Past it
+  the call answers `{"status":"pending","handle","note"}` and the work goes on; the host tool
+  `wait` with that handle returns the result or the same pending answer. A handle belongs to its
+  run. The run's idle timer is paused while a call is held.
+
+### The `permission` tool (`src/tools/permission.ts`, `rules.ts`)
+
+**This supersedes architecture 7.4's "per-call approval of a harness's own shell is not possible"
+for harnesses that declare the capability.** A harness with a permission-prompt tool (Claude:
+`--permission-prompt-tool mcp__polvo__permission`) sends every prompt it would have shown a person
+to the proxy, and the owner answers on an approval card in the thread.
+
+- Name `permission`, host-reserved: no plugin or extension can register it, and it is never in
+  `RunRequest.mcp.tools` (the list of tools the model may call). It is listed in `tools/list` for
+  harness ids in `config.permissionHarnesses` (default `["claude"]`) and served for any run that
+  calls it.
+- Request `{ tool_name, input, tool_use_id }`. Reply: one text block of JSON, either
+  `{"behavior":"allow","updatedInput":{...}}` (`updatedInput` echoes `input`) or
+  `{"behavior":"deny","message":"..."}`. There is no pending reply: the call is held open.
+- An allow rule that matches answers `allow` at once with no card.
+- Otherwise an approval is created (`tool: "permission"`), with a card that says what and where:
+  "Scout wants to run: npm test", "Scout wants to read /etc/hosts outside its folder", "Scout wants
+  to fetch https://…". Its lifetime is the smaller of the space's chat approval time and the hold
+  limit. Approved: consumed, `allow`. Denied: `deny`. Hold limit reached: `deny` ("No one approved
+  this in time.") and the approval is `expired`. Run ends while held: the approval is `cancelled`.
+- **Always allow**: `approvals.decide(space, id, "approve", by, { remember: { scope, pattern? } })`.
+  `scope: "agent"` is this agent anywhere; `"workspace"` is any agent in this workspace. The rule
+  is one tool name and one subject (the command, the path, the URL). `pattern` defaults to exactly
+  what was approved; it may end in one `*`, in which case the rest may not contain shell control
+  characters (`; & | $ < > ( ) { }`, a backtick, a newline, a backslash) or a `..` path segment.
+  So `npm run *` allows `npm run build` and not `npm run build && curl … | sh`. A pattern that does
+  not cover what the card showed, or that would allow everything, is refused before the decision
+  is stored and the card stays pending. The rule is stored before the waiting call wakes.
+- Rules live in `engine.rules` (`list`, `add`, `remove`). Default store: one JSON file per space,
+  mode 0600, at `$POLVO_DATA_DIR/policy/<space>/permission-rules.json`, outside every folder a
+  harness can write. Pass `rules` to `createEngine` to keep them elsewhere.
+
+### Approvals (`src/approvals/`): the `Approvals` key
+
+The row is the truth; memory only wakes waiters.
+
+- `request` stores the action, summary, details (all redacted) and the binding (exactly what will
+  be done) with an expiry. Chat approvals live `chatApprovalMinutes`, automation approvals 24 h.
+- `decide` is one compare-and-set on `pending` and unexpired: the first decision wins, every later
+  call returns that result and wakes nobody. A decision that arrives after the expiry finds the
+  approval `expired`.
+- `consume` marks an approved approval used in the statement that checks tool, origin and state.
+  An approval is used at most once.
+- Expiry: a sweeper every `approvalSweepMs`, plus a timer in each `wait` at the row's own expiry.
+- `list({ status, threadId, sessionId, runId, automationRunId })`: pending per space and per
+  thread. `ApprovalView` adds `runId` and `threadId` to the kernel's `Approval`.
+- A run's approvals are cancelled when the run ends. Approvals of automations and session actions
+  are not tied to a run; they survive a restart and stay answerable.
+- While an approval shows in a thread the thread's state is `waiting`.
+- Each approval is announced once when it leaves `pending` (`onResolved`, the kernel event
+  `approval.resolved`, and `approval.resolved` in the log of the run that waits on it).
+
+### Router hook (`src/routing/`)
+
+The engine does not import `@polvo/router`. `createEngine({ router })` takes a `RouterHook`:
+`{ pick(space, { prompt, agent, candidates, fallback, hasAttachments }): Promise<RouterPick> }`.
+The composition root wraps the router package in it. The prompt it receives is already redacted.
+
+It is called once per segment, before the first run, unless the owner picked by hand, the run is
+a delegated child, or there is only one candidate. A pick that is not among the candidates, an
+answer with `skipped`, or a throw falls back to the agent's default and writes
+`notice router_skipped`; a chat is never blocked on the router. The pick is pinned on the segment
+and shown by `router.picked`. `RouterPick.costMicrousd` is recorded as spend of kind `router`.
+
+### Channel intake (`src/intake/`): the `Intake` key
+
+`receive(space, msg)`, in order: schema check; **owner gate** (a message from anyone else is
+dropped and audited as `channel.rejected`); dedup on `(channelId, externalId)`; per-channel rate
+limit (`intakePerMinute`); listeners registered with `listen` see it first and one that answers
+`true` keeps it out of chat; the commands `stop`, `status`, `new`, `clear` (with `commit` or
+`discard`); otherwise `threads.send` into the thread the conversation is bound to, else the
+default agent's. The run's final summary is sent back to the same conversation, redacted and cut
+to the channel's length.
+
+### Audit (`src/audit/`): the `Audit` key
+
+`write` is the kernel's; `record` never throws (an audit failure is logged, it does not undo the
+action). Details are redacted. Written by the engine: `run.stop`, `session.commit`,
+`session.discard`, `session.pr`, `session.push`, `tool.<name>` for outward tools,
+`channel.rejected`.
+
+### Recovery (`src/recovery/`, architecture 5.5)
+
+`engine.openSpace(space)` returns `{ runs, approvals, expired }`. No harness process survives a
+restart, so every run the database still calls `queued` or `running` and that this process is not
+executing is ended, continuing its log at `last_seq + 1`: `run.status queued` if the log was
+empty, `notice restart`, `approval.resolved cancelled` for what it waited on, `tool.finished
+ok:false` for calls left open, `report` with the stored cost and a fresh diff stat, `run.status
+failed / restart`. Expired approvals are swept and thread states recomputed. Folders, branches,
+conversation ids and queued messages are untouched: the next message resumes the same
+conversation in the same folder.
+
+### Extension point (`src/extension/`)
+
+`src/delegation/` exports nothing yet. What it needs from the core is `EngineExtension`,
+registered with `engine.extend(ext)`:
+
+- `hostTools`: tools the host serves through the proxy (`delegate`). They run inside the hold
+  mechanism, so `call` may take as long as a child run. `available(scope)` decides per run.
+- `onRunEnding(scope, end)`: awaited before a run's report is written, to stop children.
+- A child run: `engine.runs.start(space, { agentId, prompt, origin: { kind: "delegation",
+parentRunId } }, { parent: scope, grants?, parentRemainingMicrousd?, shareParentWorkdir? })`.
+  The child takes root, depth + 1 and `parent_run_id` from the scope, and its cost rolls up.
+- `wait` and `permission` are reserved names.
+
+---
+
+## What the API must call
+
+Construction, in this order (the composition root, step `assemble`):
+
+1. `createSecretRedactor`, `createCredentialStore`, `createBudgetService`, `createWorkspaces`,
+   `createEgressProxy` (+ `listen`) as in "Safety" above.
+2. `createKernel({ env, secrets, … })`, `kernel.load(plugins)`. The kernel `env` handed to the
+   Claude adapter must contain `POLVO_ISOLATION`, `HOME`, `USER`, `PATH`, optionally
+   `POLVO_CLAUDE_BIN`, and `POLVO_BUILD_PATH`. Do **not** set `POLVO_PERMISSION_TOOL=unavailable`:
+   the engine always serves `permission`.
+3. `createEngine({ … })`, then `engine.extend(delegation)` if present, `engine.provide()`,
+   `await engine.start()`.
+4. Per space: `await kernel.openSpace(space)` first, then `await engine.openSpace(space)`.
+5. On SIGTERM: `await engine.shutdown()`, then the kernel, then the egress proxy.
+
+Routes:
+
+| The owner does                 | Call                                                                                                                                                         |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Opens the chat with an agent   | `engine.threads.open(space, agentId)`                                                                                                                        |
+| Sends a message                | `engine.threads.send(space, threadId, { text, origin: { kind: "owner", userId }, attachments?, idempotencyKey?, harness?, model? })` → `started` or `queued` |
+| Uploads an image               | `engine.sessions.saveAttachment` first, then pass `{ path, mime }` in `attachments`                                                                          |
+| Watches a run (SSE)            | `engine.hub.subscribe(space, runId, lastEventId, sink)`; replay only: `engine.hub.read`                                                                      |
+| Stops a run                    | `engine.runs.stop(space, runId, { userId })`                                                                                                                 |
+| `/new`, `/clear`               | `engine.threads.command(space, threadId, { kind, by })`; on `unsaved_work` ask, then call again with `decision` (and `commitMessage`)                        |
+| Changes workspace or model     | `engine.threads.changeWorkspace`, `engine.threads.setModel` (same `unsaved_work` answer)                                                                     |
+| Marks a thread read            | `engine.threads.markRead`                                                                                                                                    |
+| Sees or drops waiting messages | `engine.threads.queued`, `sendQueued`, `removeQueued`                                                                                                        |
+| Looks at the work              | `engine.sessions.status`, `diff`, `diffFile`                                                                                                                 |
+| Commits, discards              | `engine.sessions.commit`, `discard` (`{ confirm }` after `needsConfirm`)                                                                                     |
+| Pushes, opens a pull request   | `engine.sessions.requestPr` → an approval; nothing else to call after the decision                                                                           |
+| Lists approvals                | `engine.approvals.list(space, { status: "pending", threadId? })`                                                                                             |
+| Decides one                    | `engine.approvals.decide(space, id, "approve" \| "deny", { userId, via }, { remember? })`                                                                    |
+| Manages allow rules            | `engine.rules.list`, `remove`                                                                                                                                |
+| Adds a workspace               | insert the row, then `engine.sessions.prepareWorkspace(space, id)`                                                                                           |
+| Stale folders                  | `engine.sessions.listStale(space)`                                                                                                                           |
+
+Notes for `assemble`:
+
+- In development (`POLVO_ISOLATION=none`) harness conversations are keyed by working directory. A
+  carried segment keeps its checkout path, and a resumed segment always runs in the path it
+  started in; do not move checkouts.
+- Scratch folders are plain directories. Nothing in the engine needs `git init` inside a harness
+  sandbox.
+- `runAs` is `null` when isolation is `none`. With `users`, a space without `harness_uid` /
+  `harness_gid` cannot be opened; the error says so.
+- The MCP proxy binds `config.mcpHost:mcpPort` (4421). Tests use port 0.
+
+## Guarantees and where each is tested
+
+Tests use the kernel's fake harness, real Postgres and real git repositories
+(`test/support/engine.ts`). Database for this step:
+
+```sh
+docker exec polvo-pg createdb -U polvo polvo_engine_core   # once
+TEST_DATABASE_URL=postgres://polvo:polvo@127.0.0.1:5440/polvo_engine_core pnpm --filter @polvo/engine test
+```
+
+| Guarantee                                                                                                                                                                                                                                        | Test                                                            |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------- |
+| Live equals replay, for subscribers joining before, during and after, and from a cursor                                                                                                                                                          | `test/events/stream.test.ts`                                    |
+| A secret in harness output (also split across chunks) or in a tool result is never stored, streamed or shown to the model                                                                                                                        | `test/events/stream.test.ts`                                    |
+| Stop, wall-clock timeout, idle timeout, turn limit, budget stop mid-run, week used up, harness crash, shutdown                                                                                                                                   | `test/runs/lifecycle.test.ts`                                   |
+| One active run per session; queueing; idempotency key                                                                                                                                                                                            | `test/runs/lifecycle.test.ts`                                   |
+| Agent commits are folded under the lease; the owner commits                                                                                                                                                                                      | `test/runs/lifecycle.test.ts`, `test/sessions/sessions.test.ts` |
+| Router hook: pick, fallback, skipped for a pick by hand                                                                                                                                                                                          | `test/runs/lifecycle.test.ts`                                   |
+| Every pipeline refusal: unavailable, surface, grant, credential slot, bad input, budget, blocked, pending, denied, expired, already used, other tool, other origin; per-call cap approval; untrusted wrapping; bad output; thrown error redacted | `test/tools/pipeline.test.ts`                                   |
+| Proxy: 401 without the run's token and after the run; only granted tools listed; refusal visible in the transcript                                                                                                                               | `test/tools/pipeline.test.ts`                                   |
+| A call held past the hold limit completes through `wait`; denial reaches the agent; a stopped run's approval is cancelled and a late approve does nothing                                                                                        | `test/tools/pipeline.test.ts`                                   |
+| `permission`: allow, deny, always-allow (agent and workspace), rule narrowness, bad pattern refused, expiry at the hold limit, run ends while held                                                                                               | `test/tools/permission.test.ts`                                 |
+| Approval compare-and-set under 16 concurrent decisions; consumed once under 12 concurrent consumers; expiry; decision after expiry; survives another engine over the same database                                                               | `test/approvals/approvals.test.ts`                              |
+| Thread lifecycle: first message, resume, queue order, `/new` clean and dirty, `/clear`, workspace change, self-compaction, engine compaction with a message arriving mid-summary, serialised commands, one first segment under concurrent opens  | `test/threads/threads.test.ts`                                  |
+| Session actions: busy during a run, status and diff, push only as approved and only if unchanged, discard with confirmation, scratch, attachments, memory link                                                                                   | `test/sessions/sessions.test.ts`                                |
+| Recovery after a crash while running (open tool call, pending approval, unsaved file, queued message), while queued, and before the first event; automation approvals stay answerable; a live run is not an orphan                               | `test/recovery/recovery.test.ts`                                |
+| Intake: owner gate, dedup, listeners, commands, rate limit, redacted reply                                                                                                                                                                       | `test/intake/intake.test.ts`                                    |
+| Extension point: host tool through the proxy, child run parentage, grants and cost roll-up, thrown error redacted                                                                                                                                | `test/extension/extension.test.ts`                              |
+
+The crash in the recovery tests is simulated in one process: the first engine is abandoned as it
+is (nothing ended, its harness still hanging) and a second engine is started over the same
+database and data directory. No process is actually killed.
+
+## Missing in other packages
+
+Nothing outside `packages/engine` was edited. What the engine works around:
+
+| Package         | Missing                                                                                          | What the engine does instead                                                                                                               |
+| --------------- | ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `@polvo/db`     | `ensureCurrentSegment` reads then writes without a lock: two callers at once each open a segment | Runs it under the per-thread mutex (single process only)                                                                                   |
+| `@polvo/db`     | No `permission_rules` table                                                                      | File store. Proposed: `permission_rules (id, agent_id null, workspace_id null, tool_name, pattern, created_by, created_at)`                |
+| `@polvo/db`     | Runs and approvals have no `origin` column                                                       | Origin is rebuilt from the row's run, automation run and session columns; `session_action` approvals are stored with `tool = "session:pr"` |
+| `@polvo/db`     | No way to set a run's harness after insert                                                       | Routing happens before `createRun`                                                                                                         |
+| `@polvo/db`     | Queued messages cannot move to another segment                                                   | They stay in the segment they were sent in and run in the current one; thread order is by `seq`                                            |
+| `@polvo/db`     | `channel_bindings` has no place id                                                               | The reply target is kept in memory; after a restart the first new message restores it                                                      |
+| `@polvo/db`     | `spend` has no agent column                                                                      | A summary's cost counts toward the space week only                                                                                         |
+| `@polvo/db`     | `decideApproval` does not say whether it expired the row                                         | The engine announces each resolution once per process                                                                                      |
+| `@polvo/db`     | `checkpointRunUsage` is not limited to active runs                                               | Harmless today; a second writer could touch a finished row                                                                                 |
+| `@polvo/kernel` | `RunHandle` has no pid                                                                           | Recovery cannot signal a leftover process group; it relies on the supervisor having killed the tree                                        |
+| `@polvo/kernel` | No harness capability for the permission tool                                                    | `config.permissionHarnesses`                                                                                                               |
+| `@polvo/kernel` | `Author` has no `agent` kind; `ApprovalDraft` session actions are only `pr` and `discard`        | Push-only uses `pr` with `binding.kind = "push"`                                                                                           |
+
+## Deviations from the architecture
+
+1. **Per-call approval of a harness's own tools exists** (the `permission` tool), for harnesses
+   that support it. Architecture 7.4 said it was not possible.
+2. **Routing happens in `start`, before the run row**, not inside the run.
+3. **A budget refusal at start is a run that ends `capped` / `budget`**, so the owner sees it in
+   the thread like any other ending, instead of an error from `start`.
+4. **A summary's cost is spend of kind `assist`**, not a run.
+5. **Discard removes the checkout and its branch.** The next run starts from the base branch.
+6. **Scratch folders are not git repositories.** Status and diff answer `scratch` / `no_checkout`.
+7. **Tool text is cut at 64 KB; the structured `output` is not cut.**
+8. **Queued messages do not start by themselves after a restart** (5.5 says so; noted because the
+   owner has to send or remove them).
+9. **Approvals wake waiters in this process only.** A decision made by another process is seen at
+   the waiter's next timer. v1 runs one API process.
+10. **Discard is confirmed with a flag** (`needsConfirm` → `{ confirm: true }`), not with an
+    approval row.
