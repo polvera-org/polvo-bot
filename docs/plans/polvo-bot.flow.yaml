@@ -319,7 +319,7 @@ steps:
     title: "packages/bundles: core catalog of agents, skills and automations as data (sonnet)"
     depends_on: [kernel]
     artifacts: [packages/bundles]
-    status: doing
+    status: done
 
   - id: plugin-slack
     phase: implement
