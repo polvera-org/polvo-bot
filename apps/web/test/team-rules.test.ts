@@ -210,4 +210,24 @@ describe("the team picture's layout", () => {
     expect(rows.size).toBe(2);
     expect([...flat.spots.values()].some((s) => s.lead)).toBe(false);
   });
+
+  it("gives a long word room, so a name is never broken in the middle", () => {
+    const long = buildTeam(
+      [1, 2, 3, 4].map((n) => ({ ...agent(n), name: n === 1 ? "Researcher" : NAMES[n]! })),
+      [],
+    );
+    const l = placeTeam(long.tiers, 328);
+    // Three across instead of four: "Researcher" needs more than 82 px.
+    expect(new Set([...l.spots.values()].map((s) => s.y)).size).toBe(2);
+    expect(l.spots.get(id(1))!.width).toBeGreaterThan(100);
+  });
+
+  it("starts an agent's lines right under its name when it has no word, without moving anyone", () => {
+    const worded = placeTeam(team.tiers, 720);
+    const bare = placeTeam(team.tiers, 720, () => false);
+    const juno = id(1);
+    expect(bare.spots.get(juno)!.out).toBeLessThan(worded.spots.get(juno)!.out);
+    expect(bare.height).toBe(worded.height);
+    for (const [key, s] of bare.spots) expect(s.y).toBe(worded.spots.get(key)!.y);
+  });
 });

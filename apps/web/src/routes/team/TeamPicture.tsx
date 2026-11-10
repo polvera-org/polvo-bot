@@ -57,15 +57,24 @@ export interface TeamLayout {
  * Where everything in the team picture goes, for a given width. You on top; under you the agents
  * nobody else asks; each helper below everyone who can ask it. One agent alone on top is the
  * lead and is drawn large, like Polvo on the landing page. A row wider than the room wraps onto
- * a second row of the same tier. Four across down to 280 px.
+ * a second row of the same tier. Short names go four across down to 280 px; a tier with a long
+ * word in a name takes fewer per row, so no name is broken in the middle of a word.
+ *
+ * `hasWord` says whether an agent has a word under its name right now ("for Juno", "Needs you").
+ * Room for that word is always kept, so nothing moves when a state changes; only the point its
+ * own lines leave from sits closer to the name when there is no word.
  */
-export function placeTeam(tiers: Member[][], measured: number): TeamLayout {
+export function placeTeam(
+  tiers: Member[][],
+  measured: number,
+  hasWord: (m: Member) => boolean = () => true,
+): TeamLayout {
   const width = Math.max(280, measured);
   const narrow = width < NARROW;
   const you = narrow ? 36 : 44;
   const avatar = narrow ? 54 : 80;
   const leadSize = narrow ? 100 : 132;
-  const perRow = Math.max(1, Math.floor(width / (narrow ? 80 : 124)));
+  const minSlot = narrow ? 80 : 124;
   const cx = width / 2;
   const lineTop = you + 30;
   const soloLead = tiers[0]?.length === 1;
@@ -83,14 +92,20 @@ export function placeTeam(tiers: Member[][], measured: number): TeamLayout {
     const nameLine = lead ? 25 : narrow ? 18.5 : 19.5;
     /* how wide a letter of the name runs, to know when a name takes two lines */
     const letter = lead ? 11 : narrow ? 8 : 8.6;
+    const longestWord = Math.max(
+      0,
+      ...tier.flatMap((m) => m.name.split(/\s+/).map((word) => word.length)),
+    );
+    const perRow = Math.max(1, Math.floor(width / Math.max(minSlot, longestWord * letter + 12)));
     let out = y;
     for (let start = 0; start < tier.length; start += perRow) {
       const row = tier.slice(start, start + perRow);
       const slot = lead ? Math.min(width, size + 80) : Math.min(196, width / row.length);
-      const lines = Math.max(
-        ...row.map((m) => Math.min(2, Math.ceil((m.name.length * letter) / (slot - 8)))),
-      );
-      out = y + size + 2 + lines * nameLine + 2 + tagLine + 8;
+      const linesOf = (m: Member) =>
+        Math.min(2, Math.max(1, Math.ceil((m.name.length * letter) / (slot - 8))));
+      const under = (lines: number, word: boolean) =>
+        size + 2 + lines * nameLine + (word ? 2 + tagLine : 0) + 8;
+      out = y + under(Math.max(...row.map(linesOf)), true);
       row.forEach((m, i) => {
         spots.set(m.id, {
           member: m,
@@ -99,7 +114,7 @@ export function placeTeam(tiers: Member[][], measured: number): TeamLayout {
           size,
           width: slot,
           lead,
-          out,
+          out: y + under(linesOf(m), hasWord(m)),
         });
       });
       bottom = out;
@@ -170,7 +185,10 @@ export function TeamPicture({
     return () => ro.disconnect();
   }, []);
 
-  const l = useMemo(() => placeTeam(team.tiers, width), [team.tiers, width]);
+  const l = useMemo(
+    () => placeTeam(team.tiers, width, (m) => memberNow(team, m, liveOf?.(m.id)).word !== null),
+    [team, width, liveOf],
+  );
   const { spots } = l;
   const lit = drag?.from ?? hover ?? focusId;
 
