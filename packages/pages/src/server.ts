@@ -1,0 +1,249 @@
+/**
+ * The pages listener (architecture 13.3): a second HTTP server, `127.0.0.1:4430` (published on
+ * the tailnet as :8443), that serves deployed files. A page is code an agent wrote, so it never
+ * runs in the app's origin:
+ *
+ * - Every response carries `Content-Security-Policy: sandbox allow-scripts allow-forms
+ *   allow-popups`, which gives the page an opaque origin (its scripts can't read the app's
+ *   cookies or call the API with them), plus `X-Content-Type-Options: nosniff`,
+ *   `Referrer-Policy: no-referrer` and `Cache-Control: private`.
+ * - Files also carry `Access-Control-Allow-Origin: *`. An opaque-origin document fetches module
+ *   scripts and fonts in CORS mode; without it a hydrating page or a web font would not load.
+ *   No cookie is ever read under the token prefixes, so this exposes nothing a token holder
+ *   could not fetch anyway.
+ *
+ * URLs:
+ * - `/<space-slug>/<page>/…`: the live entry. The owner's session cookie is checked here
+ *   (`verifySession`, from `apps/api`), then a redirect to `/_v/<token>/<space-slug>/<page>/…`
+ *   with a 12-hour HMAC token. Assets load by relative path under that prefix (site-kit emits
+ *   relative paths).
+ * - `/_p/<previewToken>/…`: a deployment's preview, opened from the app.
+ *
+ * `current` is resolved once per request, so a request is answered from one version only.
+ * Only GET and HEAD. Private by default: nothing is served without a session or a token.
+ */
+import { randomBytes } from "node:crypto";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+
+import { CONTENT_TYPES, extensionOf } from "./content.js";
+import type { PagesService } from "./service.js";
+import type { DeployKey } from "./store.js";
+import { LIVE_TOKEN_RE, PREVIEW_TOKEN_RE, mintLiveToken, verifyLiveToken } from "./tokens.js";
+
+export interface PagesServerOptions {
+  service: PagesService;
+  /**
+   * True when the request carries the owner's valid session (cookie). `apps/api` passes its
+   * BetterAuth check. Called on live entry requests only.
+   */
+  verifySession(req: IncomingMessage): Promise<boolean>;
+  /** HMAC key for live tokens. Default: random per process (tokens die with a restart). */
+  secret?: Buffer;
+  /** Where the sign-in link on the 401 page points. */
+  appUrl?: string;
+  /** Seconds a resolved live page is cached. Default 5. */
+  cacheSeconds?: number;
+}
+
+export const SECURITY_HEADERS: Readonly<Record<string, string>> = {
+  "content-security-policy": "sandbox allow-scripts allow-forms allow-popups",
+  "x-content-type-options": "nosniff",
+  "referrer-policy": "no-referrer",
+  "cache-control": "private",
+};
+
+const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+function message(res: ServerResponse, status: number, title: string, body: string, head: boolean): void {
+  const html =
+    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">` +
+    `<title>${escapeHtml(title)}</title></head><body><main><h1>${escapeHtml(title)}</h1><p>${body}</p></main></body></html>\n`;
+  res.writeHead(status, { ...SECURITY_HEADERS, "cache-control": "private, no-store", "content-type": "text/html; charset=utf-8", "content-length": Buffer.byteLength(html) });
+  res.end(head ? undefined : html);
+}
+
+/** Decoded path segments; null when one is unusable (traversal, NUL, backslash, dotfile). */
+function segmentsOf(pathname: string): string[] | null {
+  const raw = pathname.split("/").slice(1);
+  const out: string[] = [];
+  for (const [i, part] of raw.entries()) {
+    if (part === "" && i === raw.length - 1) {
+      out.push("");
+      continue;
+    }
+    let s: string;
+    try {
+      s = decodeURIComponent(part);
+    } catch {
+      return null;
+    }
+    // eslint-disable-next-line no-control-regex
+    if (s === "" || s === "." || s === ".." || /[\u0000-\u001f\u007f\\/]/.test(s)) return null;
+    if (s.startsWith(".") && s !== ".well-known") return null;
+    out.push(s);
+  }
+  return out;
+}
+
+interface Resolved {
+  key: DeployKey;
+  expires: number;
+}
+
+export function createPagesHandler(o: PagesServerOptions): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
+  const secret = o.secret ?? randomBytes(32);
+  const ttl = (o.cacheSeconds ?? 5) * 1000;
+  const cache = new Map<string, Resolved | null>();
+  const signIn = o.appUrl ? `<a href="${escapeHtml(o.appUrl)}" target="_blank" rel="noreferrer">Sign in to polvo</a>, then open the link again.` : "Sign in to polvo, then open the link again.";
+
+  /** `fresh` skips the short cache (the entry URL, where a stale answer would mint a token). */
+  async function live(slug: string, name: string, fresh = false): Promise<{ key: DeployKey } | null> {
+    const ck = `${slug}/${name}`;
+    const hit = cache.get(ck);
+    if (!fresh && hit && hit.expires > Date.now()) return hit;
+    const found = await o.service.resolveLive(slug, name);
+    if (!found) {
+      cache.delete(ck);
+      return null;
+    }
+    const entry = { key: { spaceId: found.space.id, pageId: found.pageId, deploymentId: found.deploymentId }, expires: Date.now() + ttl };
+    cache.set(ck, entry);
+    return entry;
+  }
+
+  /** Serves `rest` from the deploy `current` points at now (or `fixed` for previews). */
+  async function serveFrom(req: IncomingMessage, res: ServerResponse, page: { spaceId: string; pageId: string }, fixed: string | null, prefix: string, rest: string[], head: boolean) {
+    const deploymentId = fixed ?? (await o.service.store.current(page));
+    if (!deploymentId) return message(res, 404, "Not published", "This page is not published.", head);
+    const key: DeployKey = { ...page, deploymentId };
+    const trailing = rest.length === 0 || rest[rest.length - 1] === "";
+    const parts = rest.filter((s) => s !== "");
+    let rel = trailing ? [...parts, "index.html"].join("/") : parts.join("/");
+    let opened = await o.service.store.openFile(key, rel);
+    if (!opened && !trailing && (await o.service.store.isDir(key, rel))) {
+      const url = new URL(req.url ?? "/", "http://x");
+      res.writeHead(301, { ...SECURITY_HEADERS, location: `${prefix}/${parts.map(encodeURIComponent).join("/")}/${url.search}` });
+      return void res.end();
+    }
+    let status = 200;
+    if (!opened) {
+      status = 404;
+      rel = "404.html";
+      opened = await o.service.store.openFile(key, rel);
+      if (!opened) return message(res, 404, "Not found", "There is nothing at this address.", head);
+    }
+    const ext = extensionOf(rel) ?? "";
+    const headers: Record<string, string | number> = {
+      ...SECURITY_HEADERS,
+      "access-control-allow-origin": "*",
+      "content-type": CONTENT_TYPES[ext] ?? "application/octet-stream",
+      "content-length": opened.size,
+      "cache-control": rel.startsWith("assets/") ? "private, max-age=3600" : "private, no-cache",
+    };
+    res.writeHead(status, headers);
+    if (head) {
+      await opened.fh.close();
+      return void res.end();
+    }
+    const stream = opened.fh.createReadStream();
+    await new Promise<void>((resolve) => {
+      stream.on("error", () => {
+        res.destroy();
+        resolve();
+      });
+      res.on("close", () => {
+        stream.destroy();
+        resolve();
+      });
+      stream.pipe(res);
+    });
+  }
+
+  return async (req, res) => {
+    const head = req.method === "HEAD";
+    try {
+      if (req.method !== "GET" && !head) {
+        res.writeHead(405, { ...SECURITY_HEADERS, allow: "GET, HEAD" });
+        return void res.end();
+      }
+      const target = req.url ?? "/";
+      if (!target.startsWith("/")) return message(res, 404, "Not found", "There is nothing at this address.", head);
+      const url = new URL(target, "http://pages.invalid");
+      // The raw path, not url.pathname: WHATWG parsing folds `..` and `%2e%2e` away, and
+      // a request that needs folding is refused rather than reinterpreted.
+      const q = target.indexOf("?");
+      const segs = segmentsOf(q === -1 ? target : target.slice(0, q));
+      if (!segs || segs.length === 0 || segs[0] === "") return message(res, 404, "Not found", "There is nothing at this address.", head);
+
+      if (segs[0] === "_p") {
+        const token = segs[1] ?? "";
+        if (!PREVIEW_TOKEN_RE.test(token)) return message(res, 404, "Not found", "This preview link is not valid.", head);
+        const found = await o.service.resolvePreview(token);
+        if (!found) return message(res, 410, "Preview expired", "This preview link has expired or was replaced. Open the page again from polvo.", head);
+        if (segs.length === 2) {
+          res.writeHead(301, { ...SECURITY_HEADERS, location: `/_p/${token}/${url.search}` });
+          return void res.end();
+        }
+        return await serveFrom(req, res, found, found.deploymentId, `/_p/${token}`, segs.slice(2), head);
+      }
+
+      if (segs[0] === "_v") {
+        const [, token = "", slug = "", name = ""] = segs;
+        if (!LIVE_TOKEN_RE.test(token) || !slug || !name) return message(res, 404, "Not found", "There is nothing at this address.", head);
+        const found = await live(slug, name);
+        if (!found || !verifyLiveToken(secret, token, found.key.spaceId, found.key.pageId)) {
+          // Expired or for another version of the name: start again at the entry URL.
+          res.writeHead(302, { ...SECURITY_HEADERS, location: `/${encodeURIComponent(slug)}/${encodeURIComponent(name)}/` });
+          return void res.end();
+        }
+        if (segs.length === 4) {
+          res.writeHead(301, { ...SECURITY_HEADERS, location: `/_v/${token}/${encodeURIComponent(slug)}/${encodeURIComponent(name)}/${url.search}` });
+          return void res.end();
+        }
+        const prefix = `/_v/${token}/${encodeURIComponent(slug)}/${encodeURIComponent(name)}`;
+        return await serveFrom(req, res, found.key, null, prefix, segs.slice(4), head);
+      }
+
+      // Live entry: /<slug>/<name>/...
+      const [slug = "", name = ""] = segs;
+      if (!name) return message(res, 404, "Not found", "There is nothing at this address.", head);
+      if (!(await o.verifySession(req))) return message(res, 401, "Sign in to see this page", signIn, head);
+      const found = await live(slug, name, true);
+      if (!found) return message(res, 404, "Not published", "This page is not published.", head);
+      const token = mintLiveToken(secret, found.key.spaceId, found.key.pageId);
+      const rest = segs.length === 2 ? [""] : segs.slice(2);
+      const location = `/_v/${token}/${encodeURIComponent(slug)}/${encodeURIComponent(name)}/${rest.map(encodeURIComponent).join("/")}${url.search}`;
+      res.writeHead(302, { ...SECURITY_HEADERS, location, "cache-control": "private, no-store" });
+      res.end();
+    } catch {
+      if (!res.headersSent) message(res, 500, "Something went wrong", "The page could not be served.", head);
+      else res.destroy();
+    }
+  };
+}
+
+export interface PagesServer {
+  server: Server;
+  /** Resolves with the bound port. Port 0 picks a free one. */
+  listen(port: number, host?: string): Promise<number>;
+  close(): Promise<void>;
+}
+
+export function createPagesServer(o: PagesServerOptions): PagesServer {
+  const handler = createPagesHandler(o);
+  const server = createServer((req, res) => void handler(req, res));
+  return {
+    server,
+    listen: (port, host = "127.0.0.1") =>
+      new Promise((resolve, reject) => {
+        server.once("error", reject);
+        server.listen(port, host, () => resolve((server.address() as AddressInfo).port));
+      }),
+    close: () =>
+      new Promise((resolve) => {
+        server.closeAllConnections();
+        server.close(() => resolve());
+      }),
+  };
+}
