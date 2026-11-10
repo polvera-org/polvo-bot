@@ -105,6 +105,13 @@ describe("createSecretRedactor", () => {
     expect(envSecrets({ PATH: "/a/b/c/d/e", TOKEN: "12345" })).toEqual([]);
   });
 
+  it("does not mask the app's own addresses (a page's link in an approval)", () => {
+    const r = createSecretRedactor({
+      hostEnv: { POLVO_PAGES_URL: "http://localhost:4430", POLVO_PUBLIC_URL: "http://localhost:4410", POLVO_HOST: "127.0.0.1" },
+    });
+    expect(r.redact("goes live at http://localhost:4430/home/hello/")).toBe("goes live at http://localhost:4430/home/hello/");
+  });
+
   it("refreshes .env values of a checkout and forgets them", async () => {
     const dir = await mkdtemp(join(tmpdir(), "polvo-redact-"));
     try {
