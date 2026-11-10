@@ -108,7 +108,7 @@ steps:
     title: "Navigation and app shell redesign: messenger-like, agent-first, responsive; written up as docs/design/ux.md for every screen designer (fable)"
     depends_on: [direction]
     artifacts: [apps/web/src/layout, apps/web/src/router.tsx, docs/design/ux.md]
-    status: doing
+    status: done
     notes: "Nicolas asked for a Fable agent on navigation specifically. Inspiration: rakazo, a very nice Telegram."
 
   - id: proto-chat
