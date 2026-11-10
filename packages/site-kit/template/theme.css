@@ -1,0 +1,8 @@
+/* Site theme. Loaded last, after the @polvo/ui styles, so a token set here wins.
+   Override --polvo-site-* tokens on .polvo-site, for example:
+
+   .polvo-site {
+     --polvo-site-accent: #0b4a9e;
+   }
+
+   Light and dark both apply; keep text readable in each. */

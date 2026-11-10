@@ -1,0 +1,37 @@
+{
+  "name": "@polvo/site-kit",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "bin": {
+    "polvo-site": "./bin/polvo-site.mjs"
+  },
+  "files": [
+    "dist",
+    "bin",
+    "template",
+    "AGENT_GUIDE.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json && tsc -p template/tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@polvo/ui": "workspace:*",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "vite": "7.3.8"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "vitest": "^3.2.0"
+  }
+}
