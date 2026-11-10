@@ -4,11 +4,8 @@
     gap: var(--polvo-space-4);
     height: 100%;
     margin: 0;
-    padding: var(--polvo-space-5);
-    background: var(--polvo-site-surface);
-    border: 1px solid var(--polvo-site-border);
-    border-inline-start: 4px solid var(--polvo-site-primary);
-    border-radius: var(--polvo-site-radius-lg);
+    padding: 0 0 0 var(--polvo-space-5);
+    border-inline-start: var(--polvo-site-rule) solid var(--polvo-site-primary);
   }
   .polvo-site-quote__text {
     margin: 0;

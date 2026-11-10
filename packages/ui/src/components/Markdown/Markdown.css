@@ -1,7 +1,10 @@
 @layer polvo.components {
+  /* reading text: serif. Newsreader runs small, so it is set a step up from the UI sans. */
   .polvo-md {
     display: grid;
     gap: var(--polvo-space-3);
+    font-family: var(--polvo-font-serif);
+    font-size: 1.0625em;
     max-width: 100%;
     min-width: 0;
     overflow-wrap: anywhere;
@@ -39,20 +42,23 @@
   .polvo-md h4,
   .polvo-md h5,
   .polvo-md h6 {
-    font-weight: var(--polvo-weight-bold);
-    line-height: 1.3;
+    font-family: var(--polvo-font-display);
+    font-weight: var(--polvo-display-weight);
+    font-stretch: var(--polvo-display-stretch);
+    letter-spacing: var(--polvo-display-tracking);
+    line-height: 1.1;
   }
   .polvo-md h1 {
-    font-size: 1.2em;
+    font-size: 1.5em;
   }
   .polvo-md h2 {
-    font-size: 1.1em;
+    font-size: 1.3em;
   }
   .polvo-md h3,
   .polvo-md h4,
   .polvo-md h5,
   .polvo-md h6 {
-    font-size: 1em;
+    font-size: 1.15em;
   }
   .polvo-md h5,
   .polvo-md h6 {

@@ -4,7 +4,7 @@
     font-size: var(--polvo-text-sm);
     color: var(--polvo-site-footer-fg);
     background: var(--polvo-site-footer-bg);
-    border-top: 1px solid var(--polvo-site-border);
+    border-top: var(--polvo-site-rule) solid var(--polvo-site-border);
   }
   .polvo-site-footer a {
     color: inherit;
@@ -16,8 +16,11 @@
   }
   .polvo-site-footer__name {
     font-family: var(--polvo-site-font-heading);
-    font-size: var(--polvo-text-lg);
+    font-size: var(--polvo-site-h3-size);
     font-weight: var(--polvo-site-heading-weight);
+    font-stretch: var(--polvo-site-heading-stretch);
+    line-height: 1;
+    color: var(--polvo-site-heading);
   }
   .polvo-site-footer__tagline {
     margin-top: var(--polvo-space-1);
@@ -31,6 +34,8 @@
   .polvo-site-footer__legal {
     margin-top: var(--polvo-space-6);
     padding-top: var(--polvo-space-4);
+    font-family: var(--polvo-site-font-label);
+    font-size: var(--polvo-site-label-size);
     color: var(--polvo-site-text-muted);
     border-top: 1px solid var(--polvo-site-border);
   }

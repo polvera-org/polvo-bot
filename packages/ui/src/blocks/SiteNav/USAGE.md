@@ -16,9 +16,11 @@ Styles come from `import "@polvo/ui/styles.css"` once per app (already done in t
 | ---- | ---- | ------- | ----- |
 | `name` | `string` | required | business name; always text, it is the home link's accessible name |
 | `logo` | `Omit<SiteImageSource, "alt">` | - | decorative image before the name |
+| `mark` | `ReactNode` | - | inline SVG mark drawn in `currentColor`, so it follows the theme. Decorative. `logo` wins when both are set |
 | `homeHref` | `string` | `"/"` |  |
 | `links` | `{ label; href; current? }[]` | required | **max 6** (throws). `href` = page path or `#anchor`; unsafe schemes are dropped. `current` sets `aria-current="page"` |
 | `cta` | `SiteAction` | - | one button: `{ label, href }` or `{ label, whatsapp }` / `phone` / `email` |
+| `extra` | `ReactNode` | - | trailing controls after the links (a theme toggle). Kit components only |
 | `mainId` | `string` | `"main"` | id of `<main>` for the skip link |
 
 ## Examples
@@ -47,7 +49,7 @@ Library image: `src` is `media:<id>` from `media.list`, with its `width` / `heig
 
 ## Theming hooks
 
-Tokens read: `--polvo-site-bg`, `--polvo-site-text`, `--polvo-site-border`, `--polvo-site-primary`, `--polvo-site-focus`, `--polvo-site-font-heading`, `--polvo-site-radius`
+Tokens read: `--polvo-site-bg`, `--polvo-site-text`, `--polvo-site-border`, `--polvo-site-primary`, `--polvo-site-focus`, `--polvo-site-font-heading`, `--polvo-site-heading-stretch`, `--polvo-site-font-label`, `--polvo-site-label-size`, `--polvo-site-rule`, `--polvo-site-radius`
 
 Restyle by overriding `--polvo-site-*` tokens (or the `--polvo-*` tokens they alias) in your unlayered `theme.css`; never edit block code. Full token list: `packages/ui/src/theme/tokens.css` ("Site token layer").
 
@@ -55,6 +57,8 @@ Restyle by overriding `--polvo-site-*` tokens (or the `--polvo-*` tokens they al
 | ----- | ------- |
 | `.polvo-site-nav` | `<header>` root |
 | `.polvo-site-nav__brand` | home link |
+| `.polvo-site-nav__mark` | inline mark wrapper |
+| `.polvo-site-nav__extra` | trailing controls wrapper |
 | `.polvo-site-nav__menu` | `<nav>` |
 | `.polvo-site-nav__list` | link list |
 | `.polvo-site-nav__link` | a link |

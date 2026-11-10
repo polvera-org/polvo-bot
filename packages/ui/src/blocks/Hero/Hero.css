@@ -12,34 +12,41 @@
   .polvo-site-hero__copy {
     display: grid;
     justify-items: start;
-    gap: var(--polvo-space-4);
+    gap: var(--polvo-space-5);
+    min-width: 0;
   }
+  /* a technical label, not a shout: mono, sentence case */
   .polvo-site-hero__eyebrow {
-    font-size: var(--polvo-text-sm);
-    font-weight: var(--polvo-weight-bold);
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
+    font-family: var(--polvo-site-font-label);
+    font-size: var(--polvo-site-label-size);
+    line-height: 1.45;
+    letter-spacing: 0.01em;
     color: var(--polvo-site-primary);
   }
+  .polvo-site-hero__heading {
+    max-width: 11ch;
+    color: var(--polvo-site-heading);
+  }
   .polvo-site-hero__sub {
-    max-width: 38rem;
-    font-size: var(--polvo-text-lg);
-    color: var(--polvo-site-text-muted);
+    max-width: 30ch;
+    font-size: var(--polvo-site-lede-size);
+    line-height: 1.28;
   }
   .polvo-site-hero .polvo-site-actions {
     margin-top: var(--polvo-space-2);
   }
+  /* art sits straight on the paper: no frame, fill or shadow */
+  .polvo-site-hero__media {
+    min-width: 0;
+  }
   .polvo-site-hero__media img {
     width: 100%;
     height: auto;
-    border-radius: var(--polvo-site-radius-lg);
-    box-shadow: var(--polvo-site-shadow);
-    background: var(--polvo-site-surface-alt);
   }
   @media (min-width: 800px) {
     .polvo-site-hero[data-has-image] .polvo-site-hero__inner {
-      grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
-      gap: var(--polvo-space-7);
+      grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+      gap: var(--polvo-site-gap);
     }
   }
 }

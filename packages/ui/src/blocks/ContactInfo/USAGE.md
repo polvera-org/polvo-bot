@@ -44,7 +44,7 @@ Styles come from `import "@polvo/ui/styles.css"` once per app (already done in t
 
 ## Theming hooks
 
-Tokens read: `--polvo-site-surface`, `--polvo-site-border`, `--polvo-site-radius-lg`, `--polvo-site-text-muted`, `--polvo-site-gap`
+Tokens read: `--polvo-site-border`, `--polvo-site-rule`, `--polvo-site-text-muted`, `--polvo-site-gap`
 
 Restyle by overriding `--polvo-site-*` tokens (or the `--polvo-*` tokens they alias) in your unlayered `theme.css`; never edit block code. Full token list: `packages/ui/src/theme/tokens.css` ("Site token layer").
 

@@ -19,6 +19,7 @@ Styles come from `import "@polvo/ui/styles.css"` once per app (already done in t
 | `eyebrow` | `string` | - | small line above the heading |
 | `subheading` | `string` | - |  |
 | `image` | `SiteImageSource` | - | processed image (`src`, `srcSet`, `sizes`, `width`, `height`, **`alt`** required). Loaded eagerly: it is the LCP |
+| `media` | `ReactNode` | - | art that is not a processed image (inline SVG, canvas, coded mock). Sits straight on the page, no frame. `image` wins when both are set |
 | `actions` | `[SiteAction] \| [SiteAction, SiteAction]` | - | one or two buttons; the second is usually `variant: "secondary"` |
 
 ## Examples
@@ -48,16 +49,16 @@ Library image: `src` is `media:<id>` from `media.list`, with its `width` / `heig
 
 ## Theming hooks
 
-Tokens read: `--polvo-site-hero-bg`, `--polvo-site-hero-fg`, `--polvo-site-text-muted`, `--polvo-site-primary`, `--polvo-site-radius-lg`, `--polvo-site-shadow`, `--polvo-site-section-y`
+Tokens read: `--polvo-site-hero-bg`, `--polvo-site-hero-fg`, `--polvo-site-heading`, `--polvo-site-primary`, `--polvo-site-font-label`, `--polvo-site-label-size`, `--polvo-site-lede-size`, `--polvo-site-gap`, `--polvo-site-section-y`
 
 Restyle by overriding `--polvo-site-*` tokens (or the `--polvo-*` tokens they alias) in your unlayered `theme.css`; never edit block code. Full token list: `packages/ui/src/theme/tokens.css` ("Site token layer").
 
 | Class | Element |
 | ----- | ------- |
-| `.polvo-site-hero` | root (`[data-has-image]` when a picture is set) |
+| `.polvo-site-hero` | root (`[data-has-image]` when a picture or `media` is set) |
 | `.polvo-site-hero__copy` | text column |
 | `.polvo-site-hero__heading` | heading |
-| `.polvo-site-hero__media` | picture wrapper |
+| `.polvo-site-hero__media` | picture or `media` wrapper |
 
 ## Accessibility
 

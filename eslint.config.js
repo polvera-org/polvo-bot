@@ -22,6 +22,8 @@ export default tseslint.config(
       "**/test-results/**",
       "**/.playwright/**",
       "**/.claude/worktrees/**",
+      // vendored polvera character engine: a verbatim copy, not ours to lint
+      "apps/www/src/vendor/**",
     ],
   },
 
@@ -79,7 +81,7 @@ export default tseslint.config(
 
   // Browser apps and UI lib: browser globals + hooks rules.
   {
-    files: ["apps/web/**/*.{ts,tsx}", "packages/ui/**/*.{ts,tsx}"],
+    files: ["apps/web/**/*.{ts,tsx}", "apps/www/**/*.{ts,tsx}", "packages/ui/**/*.{ts,tsx}"],
     languageOptions: {
       globals: { ...globals.browser },
     },

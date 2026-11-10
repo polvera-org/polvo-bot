@@ -52,7 +52,6 @@
     height: 18px;
     background: var(--polvo-surface);
     border-radius: var(--polvo-radius-full);
-    box-shadow: var(--polvo-shadow-sm);
     transition: transform var(--polvo-duration-base) var(--polvo-ease-standard);
   }
   .polvo-switch__control[aria-checked="true"] .polvo-switch__thumb {

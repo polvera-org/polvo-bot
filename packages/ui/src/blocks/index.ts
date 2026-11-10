@@ -12,6 +12,7 @@ export {
 export type { SiteAction, SiteHeadingLevel, SiteImageSource } from "./internal/types.js";
 export {
   Section,
+  type SectionLayout,
   type SectionProps,
   type SectionTone,
   type SectionWidth,

@@ -11,7 +11,7 @@
     color: var(--polvo-text-muted);
     background-color: transparent;
     border: 1px solid var(--polvo-border-strong);
-    border-radius: var(--polvo-radius-full);
+    border-radius: var(--polvo-radius-sm);
     cursor: pointer;
     transition:
       color var(--polvo-duration-fast) var(--polvo-ease-standard),

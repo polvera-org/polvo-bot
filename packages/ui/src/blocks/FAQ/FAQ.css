@@ -1,6 +1,6 @@
 @layer polvo.components {
   .polvo-site-faq {
-    max-width: var(--polvo-site-narrow);
+    max-width: 46rem;
     border-top: 1px solid var(--polvo-site-border);
   }
   .polvo-site-faq__item {
@@ -12,8 +12,13 @@
     justify-content: space-between;
     gap: var(--polvo-space-4);
     min-height: 3.25rem;
-    padding-block: var(--polvo-space-3);
-    font-weight: var(--polvo-weight-bold);
+    padding-block: var(--polvo-space-4);
+    font-family: var(--polvo-site-font-heading);
+    font-size: var(--polvo-site-h3-size);
+    font-weight: var(--polvo-site-heading-weight);
+    font-stretch: var(--polvo-site-heading-stretch);
+    line-height: 1;
+    color: var(--polvo-site-heading);
     cursor: pointer;
     list-style: none;
   }
@@ -37,7 +42,7 @@
   .polvo-site-faq__answer {
     display: grid;
     gap: var(--polvo-space-3);
-    padding-bottom: var(--polvo-space-4);
-    color: var(--polvo-site-text-muted);
+    max-width: 38rem;
+    padding-bottom: var(--polvo-space-5);
   }
 }

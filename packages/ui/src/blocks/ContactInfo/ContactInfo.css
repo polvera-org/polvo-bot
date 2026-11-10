@@ -8,12 +8,10 @@
     display: grid;
     align-content: start;
     gap: var(--polvo-space-4);
-    padding: var(--polvo-space-5);
+    padding: var(--polvo-space-4) 0 0;
     font-style: normal;
     color: var(--polvo-site-text);
-    background: var(--polvo-site-surface);
-    border: 1px solid var(--polvo-site-border);
-    border-radius: var(--polvo-site-radius-lg);
+    border-top: var(--polvo-site-rule) solid var(--polvo-site-border);
   }
   .polvo-site-contact__list {
     display: grid;

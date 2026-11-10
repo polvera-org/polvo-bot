@@ -2,53 +2,69 @@
  * @polvo/ui design tokens. The ONLY file allowed to contain raw color values.
  * Every visual decision is a custom property on :root; components read these via var().
  * Override any of them from an unlayered user stylesheet (no !important needed).
- * Spec: docs/design/direction.md section 3 ("Quiet desk").
+ *
+ * Brand: polvera. Light is paper (cream page, night ink, cobalt identity). Dark is night
+ * (night page, cream ink, a cobalt lightened to pass contrast). Crayon is a rare handwritten
+ * note, never a general accent. The page is paper: surfaces separate by paper tone, rules
+ * and spacing, not by shadows. Contrast of the pairs below is asserted in test/contrast.test.ts.
  */
 @layer polvo.tokens {
   :root {
     color-scheme: light;
 
-    /* surfaces: warm paper. raised = popover/menu/dialog/toast layer */
-    --polvo-bg: #f6f5f1;
-    --polvo-surface: #ffffff;
-    --polvo-surface-2: #efeee9;
-    --polvo-raised: #ffffff;
-    --polvo-sidebar-bg: #efeee9;
-    --polvo-border: #e5e3dc;
-    --polvo-border-strong: #cdcac1;
-    /* text. subtle = placeholders and timestamps only, never meaning-bearing */
-    --polvo-text: #1d1c1a;
-    --polvo-text-muted: #67655e;
-    --polvo-text-subtle: #8d8b83;
-    /* accent: deep teal */
-    --polvo-accent: #0f6b70;
-    --polvo-accent-contrast: #ffffff;
-    --polvo-accent-subtle: #e2f0ef;
-    --polvo-focus-ring: #0f6b70;
-    /* status. green = done/money in, amber = waiting, red = overdue/danger */
-    --polvo-success: #1d7a46;
-    --polvo-success-subtle: #e3f2e8;
-    --polvo-warning: #9a5b00;
-    --polvo-warning-subtle: #fbefdc;
-    --polvo-danger: #b8322a;
-    --polvo-danger-subtle: #fbe8e6;
-    --polvo-danger-contrast: #ffffff;
+    /* brand palette, exact values. Everything below derives from these four plus paper 2. */
+    --polvo-cream: #f5ebd3;
+    --polvo-paper-2: #ebdfc2;
+    --polvo-night: #0b1c3d;
+    --polvo-cobalt: #0b4a9e;
+    /* crayon: handwritten notes at large size only (3.8:1 on cream, 3.7:1 on night).
+       Never body text, never a general accent. Danger below is a darkened crayon. */
+    --polvo-crayon: #d6402f;
 
-    /* code syntax (used by Markdown code blocks) */
-    --polvo-syntax-comment: #6b6a62;
-    --polvo-syntax-keyword: #8a3b9e;
-    --polvo-syntax-string: #17703f;
-    --polvo-syntax-number: #9a5b00;
-    --polvo-syntax-title: #0f6b70;
-    --polvo-syntax-attr: #7a4b00;
-    --polvo-syntax-variable: #b8322a;
+    /* surfaces: one sheet of paper. surface-2 is the quiet second tone; raised (popover,
+       menu, dialog, toast) is the same paper and separates by its keyline, not a shadow */
+    --polvo-bg: #f5ebd3;
+    --polvo-surface: #f5ebd3;
+    --polvo-surface-2: #ebdfc2;
+    --polvo-raised: #f5ebd3;
+    --polvo-sidebar-bg: #ebdfc2;
+    /* rules: border is a quiet cobalt tint (decorative divider); border-strong marks a
+       functional boundary (inputs, switches) and holds 3:1 on both paper tones */
+    --polvo-border: #b3bec4;
+    --polvo-border-strong: #4d77ad;
+    /* text: night ink. subtle = placeholders and timestamps only, never meaning-bearing */
+    --polvo-text: #0b1c3d;
+    --polvo-text-muted: #3a455b;
+    --polvo-text-subtle: #4d5667;
+    /* accent: cobalt. Identity, primary actions, links and diagrams */
+    --polvo-accent: #0b4a9e;
+    --polvo-accent-contrast: #f5ebd3;
+    --polvo-accent-subtle: #d4d4cc;
+    --polvo-focus-ring: #0b4a9e;
+    /* status. green = done/money in, amber = waiting, red (darkened crayon) = overdue/danger */
+    --polvo-success: #17603a;
+    --polvo-success-subtle: #d6d8be;
+    --polvo-warning: #7a4a00;
+    --polvo-warning-subtle: #e1d1b1;
+    --polvo-danger: #a02818;
+    --polvo-danger-subtle: #f1d3bc;
+    --polvo-danger-contrast: #f5ebd3;
+
+    /* code syntax (used by Markdown code blocks, which sit on surface-2) */
+    --polvo-syntax-comment: #4d5667;
+    --polvo-syntax-keyword: #0b4a9e;
+    --polvo-syntax-string: #17603a;
+    --polvo-syntax-number: #7a4a00;
+    --polvo-syntax-title: #0b1c3d;
+    --polvo-syntax-attr: #0f5a66;
+    --polvo-syntax-variable: #7a3e12;
     /* money. out is not bad, so it is ink, never red */
-    --polvo-money-in: #1d7a46;
-    --polvo-money-in-subtle: #e3f2e8;
-    /* interaction overlays: blended over a surface so hover/active work on any fill */
-    --polvo-hover-overlay: rgb(40 30 10 / 0.05);
-    --polvo-active-overlay: rgb(40 30 10 / 0.09);
-    --polvo-overlay-scrim: rgb(20 18 12 / 0.32);
+    --polvo-money-in: #17603a;
+    --polvo-money-in-subtle: #d6d8be;
+    /* interaction overlays: night ink blended over a surface so hover/active work on any fill */
+    --polvo-hover-overlay: rgb(11 28 61 / 0.05);
+    --polvo-active-overlay: rgb(11 28 61 / 0.09);
+    --polvo-overlay-scrim: rgb(11 28 61 / 0.5);
     /* aliases: resolve per theme through their targets, so dark needs no override */
     --polvo-selected-bg: var(--polvo-accent-subtle);
     --polvo-money-out: var(--polvo-text);
@@ -92,28 +108,28 @@
     --polvo-avatar-8-mark: #b39277;
     --polvo-avatar-8-face: #f5ebd3;
 
-    /* map (MapView): tile filter pulls OSM's colors toward the app's warm neutrals;
+    /* map (MapView): tile filter pulls OSM's colors toward the paper;
        pin, controls and attribution read the shared tokens so they follow the theme */
     --polvo-map-bg: var(--polvo-surface-2);
-    --polvo-map-tile-filter: saturate(0.72) sepia(0.06) brightness(1.01);
+    --polvo-map-tile-filter: saturate(0.6) sepia(0.18) brightness(1);
     --polvo-map-marker-fill: var(--polvo-accent);
     --polvo-map-marker-ring: var(--polvo-surface);
     --polvo-map-marker-dot: var(--polvo-accent-contrast);
-    --polvo-map-marker-shadow: rgb(30 25 10 / 0.3);
+    --polvo-map-marker-shadow: rgb(11 28 61 / 0.35);
     --polvo-map-control-bg: var(--polvo-raised);
     --polvo-map-control-fg: var(--polvo-text);
-    --polvo-map-control-border: var(--polvo-border);
+    --polvo-map-control-border: var(--polvo-border-strong);
     --polvo-map-control-hover: var(--polvo-surface-2);
-    --polvo-map-attribution-bg: rgb(255 255 255 / 0.82);
+    --polvo-map-attribution-bg: rgb(245 235 211 / 0.86);
     --polvo-map-attribution-fg: var(--polvo-text-muted);
     --polvo-map-attribution-link: var(--polvo-accent);
     --polvo-map-attribution-size: 0.625rem;
 
-    /* radii */
-    --polvo-radius-sm: 6px;
-    --polvo-radius-md: 10px;
-    --polvo-radius-lg: 14px;
-    --polvo-radius-xl: 20px;
+    /* radii: small and plain. full stays for genuinely round things (switch thumb, round portraits) */
+    --polvo-radius-sm: 2px;
+    --polvo-radius-md: 3px;
+    --polvo-radius-lg: 4px;
+    --polvo-radius-xl: 6px;
     --polvo-radius-full: 9999px;
 
     /* spacing scale (4px base) */
@@ -136,10 +152,23 @@
     --polvo-panel-w-compact: 360px;
     --polvo-row-h: 52px;
 
-    /* typography */
+    /* typography. Four voices:
+       display = Archivo 900 at condensed width, for headlines and titles;
+       serif   = Newsreader, for reading text (markdown, site body);
+       sans    = Archivo at normal width, for app chrome and dense controls;
+       mono    = Fragment Mono, for technical labels and code;
+       hand    = Gochi Hand, for a rare handwritten note in crayon. */
     --polvo-font-sans:
-      "Figtree Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-    --polvo-font-mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+      "Archivo Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --polvo-font-display: "Archivo Variable", "Arial Narrow", "Helvetica Neue", Impact, sans-serif;
+    --polvo-font-serif: "Newsreader Variable", "Iowan Old Style", Georgia, "Times New Roman", serif;
+    --polvo-font-mono:
+      "Fragment Mono", ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+    --polvo-font-hand: "Gochi Hand", "Bradley Hand", "Segoe Print", cursive;
+    --polvo-display-weight: 900;
+    --polvo-display-stretch: 62%;
+    --polvo-display-leading: 0.93;
+    --polvo-display-tracking: -0.005em;
     --polvo-text-xs: 0.75rem;
     --polvo-text-sm: 0.875rem;
     --polvo-text-md: 1rem;
@@ -148,8 +177,8 @@
     --polvo-text-2xl: 2rem;
     --polvo-weight-regular: 400;
     --polvo-weight-medium: 500;
-    --polvo-weight-semibold: 560;
-    --polvo-weight-bold: 600;
+    --polvo-weight-semibold: 600;
+    --polvo-weight-bold: 700;
     --polvo-leading-tight: 1.25;
     --polvo-leading-normal: 1.55;
     --polvo-tracking-tight: -0.01em;
@@ -160,11 +189,13 @@
     --polvo-control-h-md: 40px;
     --polvo-control-h-lg: 48px;
 
-    /* shadows: warm-tinted in light; dark relies on the lighter raised surface */
-    --polvo-shadow-sm: 0 1px 2px rgb(30 25 10 / 0.05);
-    --polvo-shadow-md: 0 2px 4px rgb(30 25 10 / 0.04), 0 8px 24px rgb(30 25 10 / 0.08);
-    --polvo-shadow-lg: 0 4px 8px rgb(30 25 10 / 0.05), 0 24px 56px rgb(30 25 10 / 0.14);
-    --polvo-shadow-composer: 0 1px 2px rgb(30 25 10 / 0.04), 0 6px 20px rgb(30 25 10 / 0.06);
+    /* shadows: none are decorative. sm is off; md/lg/composer are ink keylines for layers
+       that float above content (popover, menu, toast, dialog, overlay panel). They read
+       theme tokens, so dark needs no override. */
+    --polvo-shadow-sm: 0 0 0 0 transparent;
+    --polvo-shadow-md: 0 0 0 1px var(--polvo-text);
+    --polvo-shadow-lg: 0 0 0 1px var(--polvo-text);
+    --polvo-shadow-composer: 0 0 0 1px var(--polvo-border-strong);
 
     /* motion */
     --polvo-duration-fast: 120ms;
@@ -188,45 +219,41 @@
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) {
       color-scheme: dark;
-      --polvo-bg: #131312;
-      --polvo-surface: #1b1b19;
-      --polvo-surface-2: #232320;
-      --polvo-raised: #2a2a26;
-      --polvo-sidebar-bg: #171715;
-      --polvo-border: #30302c;
-      --polvo-border-strong: #4a4a43;
-      --polvo-text: #edece7;
-      --polvo-text-muted: #a3a198;
-      --polvo-text-subtle: #76746c;
-      --polvo-accent: #5cc2bf;
-      --polvo-accent-contrast: #0b1a1a;
-      --polvo-accent-subtle: #173332;
-      --polvo-focus-ring: #7fd6d3;
-      --polvo-success: #62c48a;
-      --polvo-success-subtle: #163021;
-      --polvo-warning: #e3a94b;
-      --polvo-warning-subtle: #33270f;
-      --polvo-danger: #f08a80;
-      --polvo-danger-subtle: #3a1f1c;
-      --polvo-danger-contrast: #1f0d0b;
+      --polvo-bg: #0b1c3d;
+      --polvo-surface: #0b1c3d;
+      --polvo-surface-2: #11244a;
+      --polvo-raised: #152a53;
+      --polvo-sidebar-bg: #11244a;
+      --polvo-border: #294068;
+      --polvo-border-strong: #5a7bb0;
+      --polvo-text: #f5ebd3;
+      --polvo-text-muted: #c6c2b5;
+      --polvo-text-subtle: #b3b1a9;
+      --polvo-accent: #86b0f0;
+      --polvo-accent-contrast: #0b1c3d;
+      --polvo-accent-subtle: #102c58;
+      --polvo-focus-ring: #86b0f0;
+      --polvo-success: #6cc792;
+      --polvo-success-subtle: #1b374b;
+      --polvo-warning: #e5b25a;
+      --polvo-warning-subtle: #2e3442;
+      --polvo-danger: #f59585;
+      --polvo-danger-subtle: #35324a;
+      --polvo-danger-contrast: #0b1c3d;
 
       /* code syntax (used by Markdown code blocks) */
-      --polvo-syntax-comment: #a3a198;
-      --polvo-syntax-keyword: #c9a0e8;
-      --polvo-syntax-string: #8fd6a5;
-      --polvo-syntax-number: #e3a94b;
-      --polvo-syntax-title: #5cc2bf;
-      --polvo-syntax-attr: #e8b77a;
-      --polvo-syntax-variable: #f08a80;
-      --polvo-money-in: #62c48a;
-      --polvo-money-in-subtle: #163021;
-      --polvo-hover-overlay: rgb(255 255 255 / 0.05);
-      --polvo-active-overlay: rgb(255 255 255 / 0.1);
-      --polvo-overlay-scrim: rgb(0 0 0 / 0.55);
-      --polvo-shadow-sm: 0 1px 2px rgb(0 0 0 / 0.4);
-      --polvo-shadow-md: 0 8px 24px rgb(0 0 0 / 0.5);
-      --polvo-shadow-lg: 0 24px 56px rgb(0 0 0 / 0.6);
-      --polvo-shadow-composer: 0 0 0 1px var(--polvo-border);
+      --polvo-syntax-comment: #b3b1a9;
+      --polvo-syntax-keyword: #86b0f0;
+      --polvo-syntax-string: #6cc792;
+      --polvo-syntax-number: #e5b25a;
+      --polvo-syntax-title: #f5ebd3;
+      --polvo-syntax-attr: #7cc7d1;
+      --polvo-syntax-variable: #e0b48c;
+      --polvo-money-in: #6cc792;
+      --polvo-money-in-subtle: #1b374b;
+      --polvo-hover-overlay: rgb(245 235 211 / 0.06);
+      --polvo-active-overlay: rgb(245 235 211 / 0.11);
+      --polvo-overlay-scrim: rgb(4 10 24 / 0.66);
 
       /* agent avatars on night: lighter bodies, night faces. back = body mixed 45% toward
          night (the quieter back-arm tone), mark = body mixed 30% toward night. */
@@ -263,56 +290,52 @@
       --polvo-avatar-8-mark: #8f7162;
       --polvo-avatar-8-face: #0b1c3d;
 
-      /* map: invert OSM's light tiles, rotate hues back, mute so the map reads dark */
-      --polvo-map-tile-filter: invert(1) hue-rotate(180deg) saturate(0.35) brightness(0.88)
+      /* map: invert OSM's light tiles, rotate hues back, mute so the map reads as night */
+      --polvo-map-tile-filter: invert(1) hue-rotate(180deg) saturate(0.4) brightness(0.86)
         contrast(0.9);
-      --polvo-map-marker-shadow: rgb(0 0 0 / 0.55);
-      --polvo-map-attribution-bg: rgb(27 27 25 / 0.82);
+      --polvo-map-marker-shadow: rgb(4 10 24 / 0.6);
+      --polvo-map-attribution-bg: rgb(11 28 61 / 0.86);
     }
   }
 
   /* dark: forced. Keep values identical to the block above. */
   :root[data-theme="dark"] {
     color-scheme: dark;
-    --polvo-bg: #131312;
-    --polvo-surface: #1b1b19;
-    --polvo-surface-2: #232320;
-    --polvo-raised: #2a2a26;
-    --polvo-sidebar-bg: #171715;
-    --polvo-border: #30302c;
-    --polvo-border-strong: #4a4a43;
-    --polvo-text: #edece7;
-    --polvo-text-muted: #a3a198;
-    --polvo-text-subtle: #76746c;
-    --polvo-accent: #5cc2bf;
-    --polvo-accent-contrast: #0b1a1a;
-    --polvo-accent-subtle: #173332;
-    --polvo-focus-ring: #7fd6d3;
-    --polvo-success: #62c48a;
-    --polvo-success-subtle: #163021;
-    --polvo-warning: #e3a94b;
-    --polvo-warning-subtle: #33270f;
-    --polvo-danger: #f08a80;
-    --polvo-danger-subtle: #3a1f1c;
-    --polvo-danger-contrast: #1f0d0b;
+    --polvo-bg: #0b1c3d;
+    --polvo-surface: #0b1c3d;
+    --polvo-surface-2: #11244a;
+    --polvo-raised: #152a53;
+    --polvo-sidebar-bg: #11244a;
+    --polvo-border: #294068;
+    --polvo-border-strong: #5a7bb0;
+    --polvo-text: #f5ebd3;
+    --polvo-text-muted: #c6c2b5;
+    --polvo-text-subtle: #b3b1a9;
+    --polvo-accent: #86b0f0;
+    --polvo-accent-contrast: #0b1c3d;
+    --polvo-accent-subtle: #102c58;
+    --polvo-focus-ring: #86b0f0;
+    --polvo-success: #6cc792;
+    --polvo-success-subtle: #1b374b;
+    --polvo-warning: #e5b25a;
+    --polvo-warning-subtle: #2e3442;
+    --polvo-danger: #f59585;
+    --polvo-danger-subtle: #35324a;
+    --polvo-danger-contrast: #0b1c3d;
 
     /* code syntax (used by Markdown code blocks) */
-    --polvo-syntax-comment: #a3a198;
-    --polvo-syntax-keyword: #c9a0e8;
-    --polvo-syntax-string: #8fd6a5;
-    --polvo-syntax-number: #e3a94b;
-    --polvo-syntax-title: #5cc2bf;
-    --polvo-syntax-attr: #e8b77a;
-    --polvo-syntax-variable: #f08a80;
-    --polvo-money-in: #62c48a;
-    --polvo-money-in-subtle: #163021;
-    --polvo-hover-overlay: rgb(255 255 255 / 0.05);
-    --polvo-active-overlay: rgb(255 255 255 / 0.1);
-    --polvo-overlay-scrim: rgb(0 0 0 / 0.55);
-    --polvo-shadow-sm: 0 1px 2px rgb(0 0 0 / 0.4);
-    --polvo-shadow-md: 0 8px 24px rgb(0 0 0 / 0.5);
-    --polvo-shadow-lg: 0 24px 56px rgb(0 0 0 / 0.6);
-    --polvo-shadow-composer: 0 0 0 1px var(--polvo-border);
+    --polvo-syntax-comment: #b3b1a9;
+    --polvo-syntax-keyword: #86b0f0;
+    --polvo-syntax-string: #6cc792;
+    --polvo-syntax-number: #e5b25a;
+    --polvo-syntax-title: #f5ebd3;
+    --polvo-syntax-attr: #7cc7d1;
+    --polvo-syntax-variable: #e0b48c;
+    --polvo-money-in: #6cc792;
+    --polvo-money-in-subtle: #1b374b;
+    --polvo-hover-overlay: rgb(245 235 211 / 0.06);
+    --polvo-active-overlay: rgb(245 235 211 / 0.11);
+    --polvo-overlay-scrim: rgb(4 10 24 / 0.66);
 
     /* agent avatars on night: lighter bodies, night faces. back = body mixed 45% toward
        night (the quieter back-arm tone), mark = body mixed 30% toward night. */
@@ -349,11 +372,11 @@
     --polvo-avatar-8-mark: #8f7162;
     --polvo-avatar-8-face: #0b1c3d;
 
-    /* map: invert OSM's light tiles, rotate hues back, mute so the map reads dark */
-    --polvo-map-tile-filter: invert(1) hue-rotate(180deg) saturate(0.35) brightness(0.88)
+    /* map: invert OSM's light tiles, rotate hues back, mute so the map reads as night */
+    --polvo-map-tile-filter: invert(1) hue-rotate(180deg) saturate(0.4) brightness(0.86)
       contrast(0.9);
-    --polvo-map-marker-shadow: rgb(0 0 0 / 0.55);
-    --polvo-map-attribution-bg: rgb(27 27 25 / 0.82);
+    --polvo-map-marker-shadow: rgb(4 10 24 / 0.6);
+    --polvo-map-attribution-bg: rgb(11 28 61 / 0.86);
   }
 
   /*
@@ -363,18 +386,20 @@
    * Only the --polvo-site-lightbox-* pair are raw colors: theme-independent on purpose.
    */
   :root {
-    /* color roles */
+    /* color roles. Rules between sections are full cobalt, as in the printed book. */
     --polvo-site-bg: var(--polvo-bg);
     --polvo-site-surface: var(--polvo-surface);
     --polvo-site-surface-alt: var(--polvo-surface-2);
     --polvo-site-text: var(--polvo-text);
     --polvo-site-text-muted: var(--polvo-text-muted);
-    --polvo-site-border: var(--polvo-border);
+    --polvo-site-border: var(--polvo-site-primary);
     --polvo-site-primary: var(--polvo-accent);
     --polvo-site-primary-contrast: var(--polvo-accent-contrast);
     --polvo-site-primary-subtle: var(--polvo-accent-subtle);
     --polvo-site-link: var(--polvo-site-primary);
     --polvo-site-focus: var(--polvo-focus-ring);
+    --polvo-site-heading: var(--polvo-site-primary);
+    --polvo-site-note: var(--polvo-crayon);
     /* bands */
     --polvo-site-hero-bg: var(--polvo-site-bg);
     --polvo-site-hero-fg: var(--polvo-site-text);
@@ -382,30 +407,41 @@
     --polvo-site-cta-fg: var(--polvo-site-primary-contrast);
     --polvo-site-footer-bg: var(--polvo-site-surface-alt);
     --polvo-site-footer-fg: var(--polvo-site-text);
-    --polvo-site-lightbox-bg: rgb(12 12 10 / 0.94);
-    --polvo-site-lightbox-fg: #ffffff;
+    --polvo-site-lightbox-bg: rgb(11 28 61 / 0.95);
+    --polvo-site-lightbox-fg: #f5ebd3;
 
-    /* type */
-    --polvo-site-font-heading: var(--polvo-font-sans);
-    --polvo-site-font-body: var(--polvo-font-sans);
-    --polvo-site-heading-weight: 700;
-    --polvo-site-heading-tracking: var(--polvo-tracking-tight);
-    --polvo-site-text-size: 1.0625rem;
-    --polvo-site-h1-size: clamp(2.25rem, 6vw, 3.75rem);
-    --polvo-site-h2-size: clamp(1.625rem, 3.5vw, 2.25rem);
-    --polvo-site-h3-size: 1.25rem;
-    --polvo-site-leading: 1.6;
+    /* type: condensed display headlines, serif reading text, mono labels, a rare hand note */
+    --polvo-site-font-heading: var(--polvo-font-display);
+    --polvo-site-font-body: var(--polvo-font-serif);
+    --polvo-site-font-label: var(--polvo-font-mono);
+    --polvo-site-font-hand: var(--polvo-font-hand);
+    --polvo-site-heading-weight: var(--polvo-display-weight);
+    --polvo-site-heading-stretch: var(--polvo-display-stretch);
+    --polvo-site-heading-leading: var(--polvo-display-leading);
+    --polvo-site-heading-tracking: var(--polvo-display-tracking);
+    --polvo-site-text-size: 1.1875rem;
+    --polvo-site-lede-size: clamp(1.3125rem, 1.9vw, 1.6875rem);
+    --polvo-site-label-size: 0.75rem;
+    --polvo-site-h1-size: clamp(3.75rem, 10.5vw, 9rem);
+    --polvo-site-h2-size: clamp(3rem, 7.4vw, 7rem);
+    /* an h2 that shares its row with content (Section layout="spread") */
+    --polvo-site-h2-spread-size: clamp(2.75rem, 5.2vw, 5rem);
+    --polvo-site-h3-size: clamp(1.75rem, 2.6vw, 2.25rem);
+    /* handwriting is crayon, which only passes contrast as large text: never under 1.5rem */
+    --polvo-site-note-size: clamp(1.5rem, 2vw, 1.75rem);
+    --polvo-site-leading: 1.5;
 
     /* shape + rhythm */
-    --polvo-site-radius: var(--polvo-radius-md);
-    --polvo-site-radius-lg: var(--polvo-radius-lg);
-    --polvo-site-radius-button: var(--polvo-radius-full);
+    --polvo-site-rule: 1.5px;
+    --polvo-site-radius: var(--polvo-radius-sm);
+    --polvo-site-radius-lg: var(--polvo-radius-sm);
+    --polvo-site-radius-button: var(--polvo-radius-sm);
     --polvo-site-shadow: var(--polvo-shadow-sm);
-    --polvo-site-container: 70rem;
-    --polvo-site-narrow: var(--polvo-reading-max);
-    --polvo-site-gutter: var(--polvo-page-gutter);
-    --polvo-site-section-y: clamp(3rem, 8vw, 6rem);
-    --polvo-site-gap: clamp(1rem, 3vw, 2rem);
+    --polvo-site-container: 82rem;
+    --polvo-site-narrow: 40rem;
+    --polvo-site-gutter: clamp(20px, 4vw, 64px);
+    --polvo-site-section-y: clamp(4rem, 8vw, 7.5rem);
+    --polvo-site-gap: clamp(1.5rem, 3vw, 3rem);
     --polvo-site-duration: var(--polvo-duration-base);
   }
 }

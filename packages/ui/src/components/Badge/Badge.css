@@ -7,12 +7,13 @@
     gap: 6px;
     height: 22px;
     padding: 0 var(--polvo-space-2);
+    font-family: var(--polvo-font-mono);
     font-size: var(--polvo-text-xs);
-    font-weight: var(--polvo-weight-medium);
+    font-weight: var(--polvo-weight-regular);
     font-variant-numeric: var(--polvo-numeric);
     line-height: 1;
     white-space: nowrap;
-    border-radius: var(--polvo-radius-full);
+    border-radius: var(--polvo-radius-sm);
     background-color: var(--_fill);
     color: var(--_tone);
   }
