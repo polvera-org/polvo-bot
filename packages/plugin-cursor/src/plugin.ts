@@ -117,8 +117,8 @@ export function createCursorPlugin(): Plugin {
             key: "binaryPath",
             kind: "text",
             label: "Cursor CLI binary",
-            help: "Path to `cursor-agent`, or its name if it is on the server's PATH.",
-            default: "cursor-agent",
+            // No default: an empty setting falls back to POLVO_CURSOR_BIN, then "cursor-agent".
+            help: "Path to `cursor-agent`, or its name if it is on the server's PATH. Empty: the server's default.",
           },
           {
             key: API_KEY_SLOT,

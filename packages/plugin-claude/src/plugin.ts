@@ -129,8 +129,8 @@ export function createClaudePlugin(): Plugin {
             key: "binaryPath",
             kind: "text",
             label: "Claude Code binary",
-            help: "Path to `claude`, or its name if it is on the server's PATH.",
-            default: "claude",
+            // No default: an empty setting falls back to POLVO_CLAUDE_BIN, then "claude".
+            help: "Path to `claude`, or its name if it is on the server's PATH. Empty: the server's default.",
           },
           {
             key: TOKEN_SLOT,
