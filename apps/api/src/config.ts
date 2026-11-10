@@ -46,6 +46,8 @@ export interface ApiConfig {
   logLevel: string;
   /** No setup token on a development host bound to loopback (AUTH-1). */
   setupTokenRequired: boolean;
+  /** `POLVO_AUTH_RATE_LIMIT`: sign-in and setup tries per client address per minute, default 10; 0 turns it off. */
+  authRateLimit?: number;
 }
 
 export class ConfigError extends Error {
@@ -54,6 +56,9 @@ export class ConfigError extends Error {
     this.name = "ConfigError";
   }
 }
+
+/** Sign-in and setup tries per client address per minute. */
+export const DEFAULT_AUTH_RATE_LIMIT = 10;
 
 const LOOPBACK = new Set(["127.0.0.1", "::1", "localhost"]);
 
@@ -165,5 +170,6 @@ export function loadConfig(env: Env): ApiConfig {
     production: env.NODE_ENV === "production",
     logLevel: str("POLVO_LOG_LEVEL") ?? "info",
     setupTokenRequired: !(isolation === "none" && isLoopbackHost(host)),
+    authRateLimit: int("POLVO_AUTH_RATE_LIMIT", DEFAULT_AUTH_RATE_LIMIT, 0, 10_000),
   };
 }

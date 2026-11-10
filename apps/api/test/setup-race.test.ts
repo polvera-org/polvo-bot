@@ -19,7 +19,8 @@ const body = (email: string, n: number) => ({
 describe.skipIf(!reachable)("setup under double submits", () => {
   let w: World;
   beforeAll(async () => {
-    w = await startWorld();
+    // Many setups from one address on purpose: the sign-in and setup limiter is off here.
+    w = await startWorld({ env: { POLVO_AUTH_RATE_LIMIT: "0" } });
   });
   afterAll(async () => {
     await w?.close();

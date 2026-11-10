@@ -29,18 +29,25 @@ import {
   userSchema,
 } from "@polvo/shared";
 import type { AboutDto, HarnessDto, SetupStatus, StarterAgent } from "@polvo/shared";
-import type { FastifyReply } from "fastify";
+import type { FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 
 import type { RouteContext, ZApp } from "../app.js";
 import { toHeaders } from "../auth.js";
+import { DEFAULT_AUTH_RATE_LIMIT } from "../config.js";
 import { spaceOf, userOf } from "../http/context.js";
 import { ApiError, errorBody } from "../http/errors.js";
+import { createRateLimiter } from "../http/rate-limit.js";
 
 /** An unfinished claim older than this (the sign-up crashed) may be taken over. */
 const STALE_CLAIM_MS = 2 * 60 * 1000;
 
 const SIGN_IN_FAILED = "That email and password don't match.";
+
+/** `GET /api/setup?recheck=1` probes every harness again; honoured at most this often. */
+export const SETUP_RECHECK_MIN_MS = 5_000;
+
+const TOO_MANY_TRIES = "Too many tries from this address. Wait a minute and try again.";
 
 /** Copies BetterAuth's cookies onto the reply. */
 function forwardCookies(res: Response, reply: FastifyReply): void {
@@ -115,6 +122,16 @@ export function instanceRoutes(app: ZApp, ctx: RouteContext): void {
   const { deps, auth } = ctx;
   const none = { space: "none" } as const;
 
+  // Sign-in and setup, per client address: `limit` tries a minute, then 429 with Retry-After.
+  const limiter = createRateLimiter({ limit: deps.config.authRateLimit ?? DEFAULT_AUTH_RATE_LIMIT, windowMs: 60_000 });
+  const limitTries = (bucket: "sign-in" | "setup", req: FastifyRequest, reply: FastifyReply): void => {
+    const hit = limiter.hit(`${bucket} ${req.ip}`);
+    if (hit.ok) return;
+    void reply.header("retry-after", String(hit.retryAfterS));
+    throw new ApiError("rate_limited", TOO_MANY_TRIES);
+  };
+  let lastRecheck = 0;
+
   app.get("/health", { config: none, schema: { response: { 200: healthSchema, 503: healthSchema } } }, async (_req, reply) => {
     let ok = true;
     try {
@@ -145,10 +162,16 @@ export function instanceRoutes(app: ZApp, ctx: RouteContext): void {
     { config: none, schema: { querystring: setupStatusQuery, response: { 200: setupStatusSchema } } },
     async (req): Promise<SetupStatus> => {
       const needed = await setupNeeded();
+      // Probing every harness again is costly: anyone may ask, so at most once every few seconds.
+      let recheck = false;
+      if (needed && req.query.recheck === "1" && Date.now() - lastRecheck >= SETUP_RECHECK_MIN_MS) {
+        lastRecheck = Date.now();
+        recheck = true;
+      }
       return {
         needed,
         tokenRequired: deps.config.setupTokenRequired,
-        harnesses: needed ? await deps.harnessProbe({ recheck: req.query.recheck === "1" }) : [],
+        harnesses: needed ? await deps.harnessProbe({ recheck }) : [],
         starters: needed ? starterAgents(ctx) : [],
       };
     },
@@ -158,6 +181,7 @@ export function instanceRoutes(app: ZApp, ctx: RouteContext): void {
     "/api/setup",
     { config: none, schema: { body: setupInput, response: { 201: setupResult } } },
     async (req, reply) => {
+      limitTries("setup", req, reply);
       const input = req.body;
       if (!(await setupNeeded())) throw new ApiError("conflict", "This app is set up already. Sign in instead.");
       if (deps.config.setupTokenRequired) {
@@ -219,6 +243,7 @@ export function instanceRoutes(app: ZApp, ctx: RouteContext): void {
     "/api/auth/sign-in",
     { config: none, schema: { body: signInInput, response: { 200: z.object({ user: userSchema }) } } },
     async (req, reply) => {
+      limitTries("sign-in", req, reply);
       let res: Response;
       try {
         res = await auth.api.signInEmail({
@@ -259,6 +284,7 @@ export function instanceRoutes(app: ZApp, ctx: RouteContext): void {
         const path = req.url.split("?")[0] ?? "";
         if (path.startsWith("/api/auth/sign-up"))
           return reply.code(403).send(errorBody("forbidden", "This app has an owner already. Sign in instead."));
+        if (req.method === "POST" && path.startsWith("/api/auth/sign-in")) limitTries("sign-in", req, reply);
         const url = new URL(req.url, deps.config.publicUrl);
         const body = typeof req.body === "string" && req.body.length ? req.body : undefined;
         const res = await auth.handler(
