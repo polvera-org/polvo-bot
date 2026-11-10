@@ -216,18 +216,35 @@
   gap: var(--polvo-space-1);
 }
 
-/* day line: a small label that stays at the top while you read that day. Opaque paper with a
-   hairline, because text scrolls under it. */
+/* day line: a small label in its own row that stays at the top while you read that day. When it
+   sticks it is a full-width band of opaque paper from the very top, not a pill floating over a
+   line of text: messages scroll out of view under the band's edge, and nothing reads through it.
+   Its height is `--chat-day-band`, which the sticky face and jump targets clear. */
+.chat {
+  --chat-day-band: calc(24px + 2 * var(--polvo-space-2));
+}
 .chat-day {
   position: sticky;
-  top: var(--polvo-space-2);
-  z-index: 1;
+  top: 0;
+  z-index: 2;
+  box-sizing: border-box;
   display: flex;
+  align-items: center;
   justify-content: center;
+  min-height: var(--chat-day-band);
+  margin-inline: calc(-1 * var(--polvo-page-gutter));
+  padding: var(--polvo-space-2) var(--polvo-page-gutter);
+  background-color: var(--polvo-bg);
   pointer-events: none;
 }
+.chat > * {
+  scroll-margin-top: calc(var(--chat-day-band) + var(--polvo-space-2));
+}
 .chat-day > span {
-  padding: 2px var(--polvo-space-3);
+  box-sizing: border-box;
+  height: 24px;
+  line-height: 20px;
+  padding: 1px var(--polvo-space-3);
   font-family: var(--polvo-font-mono);
   font-size: var(--polvo-text-xs);
   letter-spacing: var(--polvo-tracking-label);
@@ -505,7 +522,8 @@
 /* the face starts the turn and stays in view through a long answer; its expression is the status */
 .turn__face {
   position: sticky;
-  top: var(--polvo-space-2);
+  /* below the day band, which is opaque and on top */
+  top: calc(var(--chat-day-band) + var(--polvo-space-2));
   display: flex;
 }
 .turn__body {
