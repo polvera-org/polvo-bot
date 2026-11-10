@@ -287,7 +287,7 @@ steps:
     title: "Host-mediated delegation: delegate tool, hierarchy edges enforced, child grants limited to the parent's (fable)"
     depends_on: [engine-core]
     artifacts: [packages/engine/src/delegation]
-    status: doing
+    status: done
 
   - id: engine-gaps
     phase: implement
