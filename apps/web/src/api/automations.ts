@@ -11,10 +11,12 @@ import type {
   GraphIssue,
   InvalidGraphDetails,
 } from "@polvo/shared";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 
+import { useActiveSpaceId } from "../state/activeSpace";
 import { ApiError, request } from "./client";
 import { useInvalidateSpace, useSpaceQuery } from "./hooks";
+import { spaceKey } from "./queryClient";
 
 export type Automation = AutomationDto;
 export type AutomationRun = AutomationRunDto;
@@ -127,6 +129,76 @@ export function useRunAutomation() {
   const invalidate = useInvalidateSpace();
   return useMutation({
     mutationFn: (id: string) => runAutomation(id),
+    onSuccess: () => invalidate("automations"),
+  });
+}
+
+/** "Run it now", with an optional note the first step can read as `{{trigger.text}}`. */
+export function useRunAutomationNow() {
+  const invalidate = useInvalidateSpace();
+  return useMutation({
+    mutationFn: ({ id, note }: { id: string; note?: string }) => runAutomation(id, note),
+    onSuccess: async () => {
+      await invalidate("automations");
+      await invalidate("threads");
+    },
+  });
+}
+
+const RUN_POLL_MS = 1000;
+const going = (r: AutomationRun | undefined) =>
+  r !== undefined && (r.status === "running" || r.status === "queued");
+
+/** One run that refreshes itself while it is going (a step finishing, a question waiting). */
+export function useLiveAutomationRun(runId: string) {
+  const spaceId = useActiveSpaceId();
+  return useQuery({
+    queryKey: spaceKey(spaceId, "automation-runs", runId),
+    queryFn: () => getAutomationRun(runId),
+    enabled: spaceId !== null && runId !== "",
+    refetchInterval: (q) => (going(q.state.data) ? RUN_POLL_MS : false),
+  });
+}
+
+/** The owner's yes or no to a waiting step of a run. */
+export function useDecideAutomationStep(runId: string) {
+  const invalidate = useInvalidateSpace();
+  return useMutation({
+    mutationFn: ({ nodeId, decision }: { nodeId: string; decision: "approve" | "deny" }) =>
+      decideAutomationStep(runId, nodeId, decision),
+    onSuccess: async () => {
+      await invalidate("automation-runs");
+      await invalidate("automations");
+      await invalidate("threads");
+    },
+  });
+}
+
+export function useCancelAutomationRun(runId: string) {
+  const invalidate = useInvalidateSpace();
+  return useMutation({
+    mutationFn: () => cancelAutomationRun(runId),
+    onSuccess: async () => {
+      await invalidate("automation-runs");
+      await invalidate("automations");
+      await invalidate("threads");
+    },
+  });
+}
+
+/** A copy, switched off, named "<name> (copy)": same steps, same connections. */
+export function useDuplicateAutomation() {
+  const invalidate = useInvalidateSpace();
+  return useMutation({
+    mutationFn: (a: Automation) =>
+      createAutomation({
+        name: `${a.name} (copy)`.slice(0, 120),
+        description: a.description,
+        enabled: false,
+        nodes: a.nodes,
+        edges: a.edges,
+        dailyCapMicrousd: a.dailyCapMicrousd ?? null,
+      }),
     onSuccess: () => invalidate("automations"),
   });
 }

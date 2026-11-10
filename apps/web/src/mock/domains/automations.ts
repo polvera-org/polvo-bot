@@ -166,8 +166,65 @@ function triggerSummary(row: Pick<AutomationRow, "nodes">, catalog: EditorCatalo
   }
 }
 
+const cutLine = (text: string, max = 90) => {
+  const one = text.replace(/\s+/g, " ").trim();
+  return one.length > max ? `${one.slice(0, max - 1)}…` : one;
+};
+
+/** One line on how a run went: why it stopped, what it waits for, or what it came to. */
+function runSummary(run: AutomationRunRow): string | null {
+  if (run.missedReason) return run.missedReason;
+  const failed = run.nodes.find((n) => n.status === "failed" && n.error);
+  if (failed?.error) return cutLine(failed.error);
+  if (run.nodes.some((n) => n.waitingFor === "approval")) return "Waiting for your OK";
+  if (run.status === "running") return "Working on it";
+  const done = [...run.nodes].reverse().filter((n) => n.status === "succeeded");
+  const withSummary = done.find((n) => n.summary);
+  if (withSummary?.summary) return cutLine(withSummary.summary);
+  const text = done
+    .map((n) => (n.output as { text?: unknown } | undefined)?.text)
+    .find((t): t is string => typeof t === "string" && t !== "");
+  return text ? cutLine(text.split("\n")[0] ?? text) : null;
+}
+
+/** Why it cannot run, if it cannot: a plugin that is off, or errors to fix. */
+function disabledReason(
+  ctx: MockContext,
+  row: AutomationRow,
+  issues: GraphIssue[],
+  catalog: EditorCatalog,
+): AutomationDto["disabledReason"] {
+  const errors = issues.filter((i) => i.severity === "error");
+  if (errors.length === 0) return null;
+  for (const n of row.nodes) {
+    if (catalog.nodeTypes.some((t) => t.type === n.type)) continue;
+    const pluginId = n.type.split(".")[0] ?? "";
+    const name = pluginManifests.find((m) => m.id === pluginId)?.name;
+    if (name && !enabledPlugins(ctx).has(pluginId))
+      return {
+        kind: "needs_plugin",
+        text: `Needs ${name} turned on`,
+        pluginId,
+        pluginName: name,
+        fixes: errors.length,
+      };
+  }
+  return {
+    kind: "needs_fix",
+    text: errors.length === 1 ? "1 thing to fix" : `${errors.length} things to fix`,
+    fixes: errors.length,
+  };
+}
+
 function view(ctx: MockContext, row: AutomationRow): AutomationDto {
   const issues = issuesOf(ctx, row);
+  const mine = ctx.db
+    .table<AutomationRunRow>(T.automationRuns)
+    .where((r) => r.automationId === row.id)
+    .sort((x, y) => y.startedAt.localeCompare(x.startedAt));
+  const waiting = mine.find(
+    (r) => r.status === "running" && r.nodes.some((n) => n.waitingFor === "approval"),
+  );
   const catalog = catalogFor(ctx);
   const schedule = row.nodes.find((n) => n.type === "core.schedule");
   const next =
@@ -183,6 +240,10 @@ function view(ctx: MockContext, row: AutomationRow): AutomationDto {
     triggerSummary: triggerSummary(row, catalog),
     nextRunAt: next ? next.toISOString() : null,
     source: sourceOf(ctx, row),
+    disabledReason: disabledReason(ctx, row, issues, catalog),
+    lastRunId: mine[0]?.id ?? null,
+    lastRunSummary: mine[0] ? runSummary(mine[0]) : null,
+    waitingRunId: waiting?.id ?? null,
   };
 }
 
