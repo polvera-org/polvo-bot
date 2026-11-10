@@ -137,13 +137,13 @@ a.link {
 /* ---- frame: chat list + stage + dock (docs/design/ux.md, "Layouts") ----
    Breakpoints (the same numbers are in src/lib/viewport.ts):
      phone   < 768        one pane at a time
-     tablet  768 – 1099   list 288px + stage
+     tablet  768 – 1099   list 320px + stage
      desktop >= 1100      list 340px + stage
    Both panes are always rendered; these rules only decide which one shows. */
 
 .shell {
   display: grid;
-  grid-template: "roster stage" minmax(0, 1fr) "dock stage" auto / 288px minmax(0, 1fr);
+  grid-template: "roster stage" minmax(0, 1fr) "dock stage" auto / 320px minmax(0, 1fr);
   height: 100dvh;
   overflow: hidden;
   background-color: var(--polvo-bg);
