@@ -1,0 +1,35 @@
+---
+slug: acceptance-fixes
+name: Acceptance fixes, round 1
+---
+
+import { ExecutionFlowchart, TodoList, PhaseTimeline } from "ministack/components";
+
+# Acceptance fixes, round 1
+
+Fixes from Nicolas's first live test on 10 Nov 2026. Four independent builds run in parallel: rich markdown in every message, web search tools for every agent, the sandbox memory folder, and an onboarding that sets up the user's own orchestrator before its team. Nebula reviews, Nova checks it live, then Nicolas tests again.
+
+<PhaseTimeline src="./acceptance-fixes.flow.yaml" />
+
+## What he asked for, in his words
+
+- "automation chat renders raw markdown instead of rich text. Let's always render markdown as rich text including tables / math etc."
+- "on our onboarding we're forced to pick one of the worker agents, when we should be actually setting up our orchestrator, it should prompt us to pick a name, avatar and choose between a set of personalities/traits. Then we should be able to select multiple agents as it's subordinates, the same list we have now, but multi-select and after the user has created their orchestrator in the onboarding."
+- "All agents should have search_web (tavily) and ask_web (perplexity sonar pro search) you can use sonar through openrouter and for tavily you can find a key at /Users/nicolas/workspace/code/MuseML/volt"
+- "I don't like the app favicon, let's use the same favicon as the landing page" (done, 4a1622c)
+
+Found while reading his screenshots: the agent could not read `.polvo/memory/scout/` from the sandbox ("Operation not permitted"). That is the `memory-sandbox` step.
+
+## Flow
+
+<ExecutionFlowchart src="./acceptance-fixes.flow.yaml" />
+
+## Work
+
+<TodoList src="./acceptance-fixes.flow.yaml" />
+
+## Risks
+
+- The keys are copied from volt's `.env` into polvo's git-ignored `apps/api/.env` without being printed. Real searches spend money on his Tavily and OpenRouter accounts.
+- The new onboarding only shows on a fresh install. His current install keeps its agents; the orchestrator can also be made from Settings.
+- Restarting the API to load the changes stops any run in progress.

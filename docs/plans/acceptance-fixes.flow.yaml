@@ -1,0 +1,82 @@
+# ministack execution flow: fixes from Nicolas's first live test (10 Nov 2026).
+# Validate with: node scripts/validate-flow.mjs docs/plans/acceptance-fixes.flow.yaml
+
+slug: acceptance-fixes
+name: Acceptance fixes, round 1
+summary: >-
+  Nicolas's first live test of polvo-bot. Messages render as rich markdown everywhere; every agent
+  gets search_web (Tavily) and ask_web (Perplexity Sonar Pro over OpenRouter); agents can read
+  their own memory folder from the sandbox; onboarding sets up the user's own orchestrator (name,
+  avatar, personality) and then lets them pick several starter agents as its team. The favicon
+  change was done directly by Nova (4a1622c).
+phases: [plan, implement, verify, document]
+
+steps:
+  - id: plan
+    phase: plan
+    agent: nova
+    title: "Scope the four fixes from the live test (Nova)"
+    depends_on: []
+    artifacts: [docs/plans/acceptance-fixes.plan.mdx]
+    status: done
+
+  # The four builds touch different areas and run in parallel.
+  - id: md-everywhere
+    phase: implement
+    agent: ada
+    title: "Rich markdown in every message and plain-text previews (Sonnet)"
+    depends_on: [plan]
+    artifacts: [apps/web/src/routes/chat/Conversation.tsx]
+    status: todo
+
+  - id: web-tools
+    phase: implement
+    agent: ada
+    title: "search_web and ask_web for every agent (Opus)"
+    depends_on: [plan]
+    artifacts: [apps/api/src, packages/bundles/content]
+    status: todo
+
+  - id: memory-sandbox
+    phase: implement
+    agent: ada
+    title: "Agents can read and write their memory folder from the sandbox (Opus)"
+    depends_on: [plan]
+    artifacts: [packages/engine/src]
+    status: todo
+
+  - id: lead-onboarding
+    phase: implement
+    agent: ada
+    title: "Onboarding sets up your orchestrator, then its team (Opus)"
+    depends_on: [plan]
+    artifacts: [apps/web/src/routes/auth, packages/bundles/content, apps/api/src/routes]
+    status: todo
+
+  - id: review
+    phase: verify
+    agent: nebula
+    title: "QA and security review of the four fixes (Opus)"
+    depends_on: [md-everywhere, web-tools, memory-sandbox, lead-onboarding]
+    status: todo
+
+  - id: live-check
+    phase: verify
+    agent: nova
+    title: "Restart the API with the keys, real search and real onboarding on a throwaway space (Nova)"
+    depends_on: [review]
+    status: todo
+
+  - id: acceptance
+    phase: verify
+    agent: nicolas
+    title: "Nicolas tests again in the browser"
+    depends_on: [live-check]
+    status: todo
+
+  - id: docs
+    phase: document
+    agent: rosetta
+    title: "Update docs for web tools and the new onboarding (Sonnet)"
+    depends_on: [acceptance]
+    status: todo
