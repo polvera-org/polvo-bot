@@ -99,4 +99,24 @@ describe.skipIf(!reachable)("contract: spaces", () => {
     await web.signIn({ email: "ana@test.invalid", password: "correct horse battery" });
     expect((await web.listSpaces()).length).toBe(3);
   });
+
+  it("archiveSpace: 204, gone from the list, its requests refused; the last space cannot go", async () => {
+    const spaces = await web.listSpaces();
+    const shop = spaces.find((s) => s.name === "Shop")!;
+    const twin = spaces.find((s) => s.name === "Side project")!;
+    expect(await web.archiveSpace(shop.id)).toBeUndefined();
+    expect((await web.listSpaces()).map((s) => s.name).sort()).toEqual(["Home", "Side project"]);
+    state.setActiveSpaceId(shop.id);
+    await expect(web.listThreads()).rejects.toMatchObject({ status: 403, code: "space_forbidden" });
+    state.setActiveSpaceId(first);
+    // Archived already: not found, as if it were not there.
+    await expect(web.archiveSpace(shop.id)).rejects.toMatchObject({ status: 404 });
+
+    await web.archiveSpace(twin.id);
+    const last = await web.archiveSpace(first).catch((e: unknown) => e);
+    expect(last).toMatchObject({ status: 409, code: "conflict", details: { reason: "last_space" } });
+    expect(web.errorMessage(last, "x")).toMatch(/only space/);
+    expect((await web.listSpaces()).map((s) => s.id)).toEqual([first]);
+    expect((await web.listThreads()).length).toBeGreaterThanOrEqual(0);
+  });
 });

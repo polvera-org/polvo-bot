@@ -60,6 +60,7 @@ export interface WebClient {
   listSpaces(): Promise<SpaceDto[]>;
   createSpace(name: string): Promise<SpaceDto>;
   renameSpace(id: string, name: string): Promise<SpaceDto>;
+  archiveSpace(id: string): Promise<void>;
 
   listThreads(): Promise<ThreadDto[]>;
   getThread(id: string): Promise<ThreadDto>;
