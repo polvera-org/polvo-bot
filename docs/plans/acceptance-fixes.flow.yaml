@@ -35,7 +35,7 @@ steps:
     title: "search_web and ask_web for every agent (Opus)"
     depends_on: [plan]
     artifacts: [apps/api/src, packages/bundles/content]
-    status: doing
+    status: done
 
   - id: memory-sandbox
     phase: implement
