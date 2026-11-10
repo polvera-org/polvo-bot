@@ -254,7 +254,7 @@ steps:
     title: "packages/workspaces: host-owned mirrors, session checkouts, diff, commit, discard, push and PR (opus)"
     depends_on: [direction]
     artifacts: [packages/workspaces]
-    status: todo
+    status: doing
 
   - id: router
     phase: implement
