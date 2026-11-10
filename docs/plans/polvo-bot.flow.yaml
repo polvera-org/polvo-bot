@@ -92,7 +92,7 @@ steps:
     title: "Dark theme on near-black grey with blue layers, rounder and friendlier shapes across the kit and landing (opus)"
     depends_on: [direction]
     artifacts: [packages/ui/src/theme, apps/www]
-    status: todo
+    status: doing
 
   - id: avatar-fix
     phase: implement
@@ -100,7 +100,7 @@ steps:
     title: "Avatars readable at small sizes, expressions first (opus)"
     depends_on: [direction]
     artifacts: [packages/ui/src/components/AgentAvatar]
-    status: todo
+    status: doing
 
   - id: ux-nav
     phase: implement
@@ -108,7 +108,7 @@ steps:
     title: "Navigation and app shell redesign: messenger-like, agent-first, responsive; written up as docs/design/ux.md for every screen designer (fable)"
     depends_on: [direction]
     artifacts: [apps/web/src/layout, apps/web/src/router.tsx, docs/design/ux.md]
-    status: todo
+    status: doing
     notes: "Nicolas asked for a Fable agent on navigation specifically. Inspiration: rakazo, a very nice Telegram."
 
   - id: proto-chat
@@ -238,7 +238,7 @@ steps:
     title: "packages/kernel: plugin runtime, extension-point contracts, service keys, run-event types, harness helpers, fakes and conformance suites (fable)"
     depends_on: [direction]
     artifacts: [packages/kernel]
-    status: todo
+    status: doing
 
   - id: db
     phase: implement
@@ -246,7 +246,7 @@ steps:
     title: "packages/db: Drizzle landlord and space schemas incl. threads, repositories, migrations, research tables (opus)"
     depends_on: [direction]
     artifacts: [packages/db]
-    status: todo
+    status: doing
 
   - id: workspaces
     phase: implement
