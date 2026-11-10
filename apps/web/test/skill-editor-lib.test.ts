@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { skillSlug, skillTitle } from "../src/lib/skills";
 import { applyFormat } from "../src/routes/skills/editor/format";
 import {
   changeList,
@@ -18,7 +19,7 @@ describe("reading the writing", () => {
   const body = "# Fact check!\n\nCheck every claim against a source. Then rate it.\n\n- one\n";
   it("finds the title, name and first sentence", () => {
     expect(titleOf(body)).toBe("Fact check!");
-    expect(suggestName(body)).toBe("fact-check");
+    expect(suggestName(body)).toBe("Fact check");
     expect(firstSentence(body)).toBe("Check every claim against a source.");
     expect(titleOf("")).toBe("");
   });
@@ -29,12 +30,22 @@ describe("reading the writing", () => {
     );
     expect(suggestDescription("")).toBe("");
   });
-  it("makes valid names", () => {
+  it("takes a name in plain words, and never asks for dashes", () => {
     expect(slugName("Café  Menu / Prices")).toBe("cafe-menu-prices");
     expect(nameProblem("fact-check", [])).toBeUndefined();
-    expect(nameProblem("Fact Check", [])).toMatch(/lowercase/);
-    expect(nameProblem("fact-check", ["fact-check"])).toMatch(/already/);
-    expect(nameProblem("", [])).toMatch(/Give it a name/);
+    expect(nameProblem("Fact Check", [])).toBeUndefined();
+    // Taken is decided by what gets stored, however it was typed.
+    expect(nameProblem("Fact check!", ["fact-check"])).toMatch(/already/);
+    expect(nameProblem("???", [])).toMatch(/letters or numbers/);
+    expect(nameProblem("", [])).toMatch(/Give it a short name/);
+  });
+  it("shows a stored name as words and stores words as a name", () => {
+    expect(skillTitle("build-a-page")).toBe("Build a page");
+    expect(skillTitle("Already words")).toBe("Already words");
+    expect(skillTitle(undefined)).toBe("");
+    expect(skillSlug("Café  Menu / Prices")).toBe("cafe-menu-prices");
+    expect(skillSlug("x".repeat(80))).toHaveLength(64);
+    expect(skillSlug(skillTitle("fact-check"))).toBe("fact-check");
   });
 });
 
@@ -60,7 +71,7 @@ describe("validation and changes", () => {
     });
     expect(o.body).toMatch(/^# Tidy a listing/);
     expect(o.body).toMatch(/## A good result\n- Short\./);
-    expect(o.name).toBe("tidy-a-listing");
+    expect(o.name).toBe("Tidy a listing");
   });
 });
 

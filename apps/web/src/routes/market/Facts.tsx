@@ -42,7 +42,9 @@ function AgentFacts({ entry, content }: { entry: MarketEntry; content: Of<"agent
       ) : null}
       <Disclosure summary={`Read ${entry.name}'s instructions`}>
         <div className="mk-doc mk-doc--box">
-          <Markdown compact>{docBody(content.instructions)}</Markdown>
+          <Markdown compact topHeading={3}>
+            {docBody(content.instructions)}
+          </Markdown>
         </div>
       </Disclosure>
     </>
@@ -58,7 +60,7 @@ function SkillFacts({ content }: { content: Of<"skill"> }) {
       </div>
       <section className="mk-section" aria-label="The skill">
         <div className="mk-doc">
-          <Markdown>{docBody(content.body)}</Markdown>
+          <Markdown topHeading={2}>{docBody(content.body)}</Markdown>
         </div>
       </section>
     </>

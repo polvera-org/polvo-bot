@@ -53,7 +53,9 @@ function Result({
         <>
           <p className="auto-result__label">It asks</p>
           <div className="auto-result__text">
-            <Markdown compact>{question}</Markdown>
+            <Markdown compact topHeading={3}>
+              {question}
+            </Markdown>
           </div>
         </>
       ) : null}
@@ -73,7 +75,9 @@ function Result({
         <>
           <p className="auto-result__label">What it made</p>
           <div className="auto-result__text">
-            <Markdown compact>{out.text}</Markdown>
+            <Markdown compact topHeading={3}>
+              {out.text}
+            </Markdown>
           </div>
         </>
       ) : null}

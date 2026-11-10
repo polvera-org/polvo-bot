@@ -1,6 +1,6 @@
 import { FilterChip } from "@polvo/ui";
 
-import { Section } from "./Section";
+import { Section } from "../../../components/Section";
 import { TRAIT_GROUPS, TRAITS, toggleTrait, traitById } from "./traits";
 
 /** Style: three small groups of chips. Each chosen chip adds one line to the instructions. */

@@ -20,7 +20,7 @@ export function Preview({
       <div className="skill-editor__glance">
         <p className="skill-editor__muted">First, it only sees this line:</p>
         <p className="skill-editor__glance-name">
-          <Badge>{name.trim() || "name-of-the-skill"}</Badge>
+          <Badge>{name.trim() || "Name of the skill"}</Badge>
         </p>
         <p className="skill-editor__glance-line">
           {description.trim() || (
@@ -31,7 +31,7 @@ export function Preview({
       <div className="skill-editor__page-view">
         <p className="skill-editor__muted">If the task fits, it opens the whole page:</p>
         {body.trim() ? (
-          <Markdown>{body}</Markdown>
+          <Markdown topHeading={3}>{body}</Markdown>
         ) : (
           <p className="skill-editor__muted">Start writing and it appears here.</p>
         )}

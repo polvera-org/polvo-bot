@@ -14,7 +14,8 @@ import { BookOpen, Plus, X } from "lucide-react";
 import { useState } from "react";
 
 import type { Skill } from "../../../api";
-import { Section } from "./Section";
+import { Section } from "../../../components/Section";
+import { skillTitle } from "../../../lib/skills";
 
 /**
  * Skills: know-how the agent carries. Attached ones are rows you can remove; a sheet lets you
@@ -68,12 +69,12 @@ export function SkillsSection({
             <NavRow
               key={s.id}
               icon={<BookOpen />}
-              label={s.name}
+              label={skillTitle(s.name)}
               description={s.description}
               trailing={
                 <IconButton
                   icon={<X />}
-                  aria-label={`Remove ${s.name}`}
+                  aria-label={`Remove ${skillTitle(s.name)}`}
                   onClick={() => toggle(s.id, false)}
                 />
               }
@@ -118,7 +119,12 @@ export function SkillsSection({
         ) : (
           <RowGroup note="Writing a new skill keeps this agent as you left it.">
             {all.map((s) => (
-              <FormField key={s.id} layout="row" label={s.name} description={s.description}>
+              <FormField
+                key={s.id}
+                layout="row"
+                label={skillTitle(s.name)}
+                description={s.description}
+              >
                 {(ids) => (
                   <Switch
                     aria-labelledby={ids.labelId}

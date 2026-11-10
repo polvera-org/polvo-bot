@@ -27,7 +27,7 @@ describe("skill editor: new skill", () => {
     write("# Tidy listings\n\nMake the title short.\n");
     // The name follows the title; the description waits to be asked for.
     expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Skill name" }).value).toBe(
-      "tidy-listings",
+      "Tidy listings",
     );
     await user.click(screen.getByRole("button", { name: "Save skill" }));
     expect(await screen.findByText(/Say when to use it/)).toBeInTheDocument();
@@ -41,7 +41,7 @@ describe("skill editor: new skill", () => {
     await user.click(screen.getByRole("button", { name: "Save skill" }));
 
     expect(
-      await screen.findByRole("dialog", { name: "tidy-listings is saved" }),
+      await screen.findByRole("dialog", { name: "Tidy listings is saved" }),
     ).toBeInTheDocument();
     const res = await server.fetch("/api/agents", { headers: { "x-space-id": SPACE.polvera } });
     const agents = ((await res.json()) as { items: { id: string; skills: string[] }[] }).items;
@@ -81,10 +81,14 @@ describe("skill editor: new skill", () => {
 
     const name = screen.getByRole("textbox", { name: "Skill name" });
     await user.clear(name);
-    await user.type(name, "Fact Check");
-    expect(await screen.findByText(/lowercase letters, numbers/)).toBeInTheDocument();
+    // Plain words are a fine name: nobody is asked for dashes or lowercase.
+    await user.type(name, "Weekly Note");
+    expect(screen.queryByText(/lowercase|dashes/)).toBeNull();
     await user.clear(name);
-    await user.type(name, "fact-check");
+    await user.type(name, "???");
+    expect(await screen.findByText(/Use letters or numbers in the name/)).toBeInTheDocument();
+    await user.clear(name);
+    await user.type(name, "Fact Check");
     expect(await screen.findByText(/already have a skill with that name/)).toBeInTheDocument();
   });
 
@@ -187,10 +191,10 @@ describe("skill editor: edit", () => {
   it("deleting names the agents that lose it, and asks first", async () => {
     const user = userEvent.setup();
     const { router } = renderApp(`/skills/${SKILL.polFactCheck}/edit`, polvera);
-    await user.click(await screen.findByRole("button", { name: /Delete fact-check/ }));
-    const dialog = await screen.findByRole("dialog", { name: "Delete fact-check?" });
+    await user.click(await screen.findByRole("button", { name: /Delete Fact check/ }));
+    const dialog = await screen.findByRole("dialog", { name: "Delete Fact check?" });
     expect(dialog).toHaveTextContent(/Researcher and Reviewer will lose it/);
-    await user.click(within(dialog).getByRole("button", { name: "Delete fact-check" }));
+    await user.click(within(dialog).getByRole("button", { name: "Delete Fact check" }));
     await waitFor(() => expect(router.state.location.pathname).toBe("/skills"));
   });
 
@@ -218,7 +222,7 @@ describe("skill editor: coming from the agent editor", () => {
         savedAt: Date.now(),
       }),
     );
-    const { router } = renderApp("/skills/new", polvera);
+    const { router } = renderApp("/skills/new?from=agent", polvera);
     expect(await screen.findByText("Saving takes you back to your new agent")).toBeInTheDocument();
     expect(screen.queryByText("Who uses it")).toBeNull();
 
@@ -230,8 +234,25 @@ describe("skill editor: coming from the agent editor", () => {
     await user.click(screen.getByRole("button", { name: "Save skill" }));
     await waitFor(() => expect(router.state.location.pathname).toBe("/agents/new"));
     expect(
-      await screen.findByText(/Added meeting-notes/, {}, { timeout: 4000 }),
+      await screen.findByText(/Added Meeting notes/, {}, { timeout: 4000 }),
     ).toBeInTheDocument();
+  });
+
+  it("does not offer the way back when the owner came from somewhere else", async () => {
+    // A half-made agent from an earlier visit is still on this device.
+    window.localStorage.setItem(
+      `polvo.agentEditor.draft.v1.${SPACE.polvera}.new`,
+      JSON.stringify({
+        form: { name: "Scribe", job: "Takes notes" },
+        baseUpdatedAt: null,
+        skillsSeen: [SKILL.polOutline],
+        savedAt: Date.now(),
+      }),
+    );
+    renderApp("/skills/new", polvera);
+    await screen.findByRole("textbox", { name: "The skill" });
+    expect(screen.queryByText(/Saving takes you back/)).toBeNull();
+    expect(screen.getByText("Who uses it")).toBeInTheDocument();
   });
 });
 

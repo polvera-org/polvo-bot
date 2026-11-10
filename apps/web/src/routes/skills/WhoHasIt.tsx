@@ -4,6 +4,7 @@ import { Link } from "react-router";
 
 import type { Agent, Skill } from "../../api";
 import { agentSeed } from "../../lib/agents";
+import { skillTitle } from "../../lib/skills";
 import type { useHolders } from "./useHolders";
 
 type Holders = ReturnType<typeof useHolders>;
@@ -90,7 +91,7 @@ export function WhoHasIt({
       <Sheet
         open={open}
         onClose={() => onOpenChange(false)}
-        title={`Who has ${skill.name}`}
+        title={`Who has ${skillTitle(skill.name)}`}
         description="Switch an agent on or off. It applies at once, from the next time they start work."
         padded={false}
         footer={

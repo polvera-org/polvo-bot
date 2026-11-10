@@ -225,6 +225,18 @@
   margin: 0;
   font-size: var(--polvo-text-md);
 }
+/* The name an agent reads: a quiet aside, never the title. */
+.skill-origin__aside {
+  margin: 0;
+  font-size: var(--polvo-text-sm);
+  color: var(--polvo-text-muted);
+}
+.skill-origin__stored {
+  font-family: var(--polvo-font-mono, ui-monospace, monospace);
+  font-size: inherit;
+  color: inherit;
+  overflow-wrap: anywhere;
+}
 
 /* outline: only where there is room beside the page */
 .skill-outline {

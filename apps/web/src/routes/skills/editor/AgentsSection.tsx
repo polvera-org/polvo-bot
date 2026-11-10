@@ -2,7 +2,7 @@ import { AgentAvatar, Banner, Button, NavRow, RowGroup, Switch } from "@polvo/ui
 
 import type { Agent } from "../../../api";
 import { agentSeed } from "../../../lib/agents";
-import { Section } from "./Section";
+import { Section } from "../../../components/Section";
 
 /** Who uses it: a switch per agent. A new skill is not left orphaned. */
 export function AgentsSection({

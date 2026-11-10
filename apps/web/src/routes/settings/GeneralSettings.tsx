@@ -13,19 +13,20 @@ import { Monitor, Moon, Sun } from "lucide-react";
 import { useMemo, useState, type FormEvent } from "react";
 
 import { ApiError, useRenameSpace, useSpaceSettings, useUpdateSpaceSettings } from "../../api";
+import { LeaveGuard } from "../../components/LeaveGuard";
 import { PageScaffold } from "../../components/PageScaffold";
 import { applyTheme, resolvedTheme, useTheme } from "../../state/theme";
 import { useActiveSpace } from "../../state/useActiveSpace";
-import { LeaveGuard } from "./shared";
 import "./settings.css";
 
 /** Every time zone this browser knows, as {value, label}; `extra` is kept even if unknown. */
 export function timeZoneOptions(extra: string[] = []): { value: string; label: string }[] {
   let zones: string[] = [];
   try {
-    zones = (
-      Intl as unknown as { supportedValuesOf?: (k: string) => string[] }
-    ).supportedValuesOf?.("timeZone") ?? [];
+    zones =
+      (Intl as unknown as { supportedValuesOf?: (k: string) => string[] }).supportedValuesOf?.(
+        "timeZone",
+      ) ?? [];
   } catch {
     zones = [];
   }
@@ -119,10 +120,7 @@ export function GeneralSettings() {
     >
       <RowGroup title="Appearance" note="This is for this device only.">
         <div className="set-pad">
-          <FormField
-            label="Theme"
-            description="Light, dark, or whatever your device is set to."
-          >
+          <FormField label="Theme" description="Light, dark, or whatever your device is set to.">
             <SegmentedControl
               aria-label="Theme"
               value={mode}
@@ -138,7 +136,9 @@ export function GeneralSettings() {
             <p className="set-preview__bubble set-preview__bubble--agent">
               Morning. The digest is ready.
             </p>
-            <p className="set-preview__bubble set-preview__bubble--own">Lovely, send it to Slack.</p>
+            <p className="set-preview__bubble set-preview__bubble--own">
+              Lovely, send it to Slack.
+            </p>
             <p className="set-preview__caption">
               {mode === "system" ? `Following your device: ${resolved}` : `Showing ${resolved}`}
             </p>

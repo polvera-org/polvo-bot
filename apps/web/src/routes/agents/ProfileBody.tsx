@@ -7,6 +7,7 @@ import type { Agent, Thread } from "../../api";
 import type { AgentProfileData } from "../../api/agentProfile";
 import { LinkRow } from "../../components/LinkRow";
 import { chatTime } from "../../lib/dates";
+import { skillTitle } from "../../lib/skills";
 import {
   accessSentences,
   nearLimit,
@@ -52,7 +53,7 @@ export function ProfileBody({
                 key={s.id}
                 to={`/skills/${s.id}`}
                 icon={<Sparkles />}
-                label={s.name}
+                label={skillTitle(s.name)}
                 description={s.summary}
               />
             ))}
@@ -96,7 +97,11 @@ export function ProfileBody({
           Working with others
         </h2>
         <div className="agent-block">
-          <People title={`${agent.name} can ask`} none="Nobody. It works on its own." people={profile.canAsk} />
+          <People
+            title={`${agent.name} can ask`}
+            none="Nobody. It works on its own."
+            people={profile.canAsk}
+          />
           <People
             title={`Who can ask ${agent.name}`}
             none={
@@ -138,7 +143,9 @@ export function ProfileBody({
               />
             </div>
           ) : null}
-          {near ? <p className="agent-spend__warn">Close to its limit. It will stop and ask you.</p> : null}
+          {near ? (
+            <p className="agent-spend__warn">Close to its limit. It will stop and ask you.</p>
+          ) : null}
         </div>
       </section>
 
@@ -238,7 +245,10 @@ export function ProfileBody({
             <Button variant="ghost" onClick={() => setReading(false)}>
               Close
             </Button>
-            <Button variant="primary" onClick={() => void navigate(`/agents/${agent.id}/edit?focus=instructions`)}>
+            <Button
+              variant="primary"
+              onClick={() => void navigate(`/agents/${agent.id}/edit?focus=instructions`)}
+            >
               Edit instructions
             </Button>
           </>
@@ -246,7 +256,7 @@ export function ProfileBody({
       >
         <div className="agent-instructions polvo-scroll">
           {agent.instructions.trim() ? (
-            <Markdown>{agent.instructions}</Markdown>
+            <Markdown topHeading={3}>{agent.instructions}</Markdown>
           ) : (
             <p className="agent-block__none">No instructions written yet.</p>
           )}
@@ -296,12 +306,7 @@ function WorkRow({
   const label = `${OUTCOME_WORDS[item.outcome]} · ${chatTime(item.at)}`;
   if (thread)
     return (
-      <LinkRow
-        to={`/chat/${thread.id}`}
-        icon={<Users />}
-        label={item.title}
-        description={label}
-      />
+      <LinkRow to={`/chat/${thread.id}`} icon={<Users />} label={item.title} description={label} />
     );
   return <NavRow icon={<Users />} label={item.title} description={label} />;
 }

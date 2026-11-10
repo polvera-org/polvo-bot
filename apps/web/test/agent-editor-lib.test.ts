@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { lineDiff } from "../src/routes/agents/editor/diff";
+import { lineDiff } from "../src/lib/diff";
 import {
   blankForm,
   changeList,

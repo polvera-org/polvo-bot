@@ -11,7 +11,10 @@ export function Outline({
   pageRef: RefObject<HTMLElement | null>;
 }) {
   const jump = (i: number) => {
-    const found = Array.from(pageRef.current?.querySelectorAll<HTMLElement>("h1,h2,h3,h4") ?? []);
+    // The page is rendered one heading level down (its "#" is an h2), so look one level further.
+    const found = Array.from(
+      pageRef.current?.querySelectorAll<HTMLElement>("h1,h2,h3,h4,h5") ?? [],
+    );
     const want = headings[i]!.text;
     const el =
       found[i]?.textContent?.trim() === want

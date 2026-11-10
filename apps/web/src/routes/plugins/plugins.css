@@ -48,22 +48,6 @@
   line-height: var(--polvo-leading-normal);
   color: var(--polvo-text);
 }
-.plugin__section {
-  display: grid;
-  gap: var(--polvo-space-3);
-  scroll-margin-top: var(--polvo-space-4);
-}
-.plugin__section-head {
-  display: grid;
-  gap: var(--polvo-space-1);
-}
-.plugin__h2 {
-  margin: 0;
-  font-size: var(--polvo-text-lg);
-  font-weight: var(--polvo-weight-semibold);
-  color: var(--polvo-text);
-}
-.plugin__lede,
 .plugin__quiet,
 .plugin__about {
   margin: 0;

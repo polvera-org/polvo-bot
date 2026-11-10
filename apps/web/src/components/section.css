@@ -1,0 +1,29 @@
+/* A titled stretch of a long form or page. Tokens only. */
+
+.form-section {
+  display: grid;
+  gap: var(--polvo-space-3);
+  min-width: 0;
+  scroll-margin-top: var(--polvo-space-4);
+}
+.form-section__head {
+  display: grid;
+  gap: var(--polvo-space-1);
+}
+.form-section__title {
+  margin: 0;
+  font-size: var(--polvo-text-lg);
+  font-weight: var(--polvo-weight-semibold);
+  color: var(--polvo-text);
+}
+.form-section__note {
+  margin: 0;
+  color: var(--polvo-text-muted);
+  font-size: var(--polvo-text-sm);
+  line-height: var(--polvo-leading-normal);
+}
+/* quiet: the small heading a `RowGroup` has, for groups of facts that are not rows */
+.form-section--quiet > .form-section__head > .form-section__title {
+  font-size: var(--polvo-text-sm);
+  color: var(--polvo-text-muted);
+}

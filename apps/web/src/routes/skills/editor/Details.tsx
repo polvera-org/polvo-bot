@@ -2,7 +2,7 @@ import { Button, Input, Textarea } from "@polvo/ui";
 import { Sparkles } from "lucide-react";
 import type { Ref } from "react";
 
-import { Section } from "./Section";
+import { Section } from "../../../components/Section";
 
 /**
  * Name and "use this when…": they come after the writing because they are easier to say once
@@ -47,12 +47,11 @@ export function Details({
         value={name}
         error={errors.name}
         autoComplete="off"
-        spellCheck={false}
-        placeholder="fact-check"
+        placeholder="Fact check"
         hint={
           nameFollows && name
             ? "Taken from your title. Change it if you like."
-            : "Lowercase words joined by hyphens."
+            : "A few plain words."
         }
         onChange={(e) => onName(e.target.value)}
         onBlur={() => onBlur("name")}

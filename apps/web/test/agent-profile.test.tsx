@@ -131,19 +131,23 @@ describe("agent profile screen", () => {
     message.focus();
     expect(document.activeElement).toBe(message);
     await userEvent.click(message);
-    await waitFor(() => expect(router.state.location.pathname).toBe(`/chat/${threadOf(AGENT.polZine)}`));
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe(`/chat/${threadOf(AGENT.polZine)}`),
+    );
   });
 
   it("goes to the editor from Edit", async () => {
     const { router } = renderApp(`/agents/${AGENT.polZine}`, polvera);
     await userEvent.click(await screen.findByRole("button", { name: "Edit" }));
-    await waitFor(() => expect(router.state.location.pathname).toBe(`/agents/${AGENT.polZine}/edit`));
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe(`/agents/${AGENT.polZine}/edit`),
+    );
   });
 
   it("describes what it knows, what it may touch and who it works with, in plain words", async () => {
     renderApp(`/agents/${AGENT.polLesson}`, polvera);
     expect(await screen.findByRole("heading", { name: "What it knows how to do" })).toBeTruthy();
-    expect(await screen.findByRole("link", { name: /lesson-outline/ })).toBeTruthy();
+    expect(await screen.findByRole("link", { name: /Lesson outline/ })).toBeTruthy();
     const stage = within(document.querySelector<HTMLElement>(".agent-profile")!);
     expect(stage.getByText("Works in book, a folder you gave it.")).toBeTruthy();
     expect(stage.getByRole("link", { name: /Researcher/ }).getAttribute("href")).toBe(
@@ -184,7 +188,9 @@ describe("agent profile screen", () => {
     await screen.findByRole("button", { name: /^Message/ });
     await userEvent.click(screen.getByRole("button", { name: "More" }));
     await userEvent.click(await screen.findByRole("menuitem", { name: "Pause" }));
-    expect(await screen.findByText("Zine Editor is paused.", { selector: ".polvo-banner__title" })).toBeTruthy();
+    expect(
+      await screen.findByText("Zine Editor is paused.", { selector: ".polvo-banner__title" }),
+    ).toBeTruthy();
     const banner = document.querySelector<HTMLElement>(".polvo-banner")!;
     await userEvent.click(within(banner).getByRole("button", { name: "Resume" }));
     await waitFor(() =>
@@ -213,7 +219,9 @@ describe("agent profile screen", () => {
     await screen.findByRole("button", { name: /^Message/ });
     await userEvent.click(screen.getByRole("button", { name: "More" }));
     await userEvent.click(await screen.findByRole("menuitem", { name: "Make a copy" }));
-    await waitFor(() => expect(router.state.location.pathname).not.toBe(`/agents/${AGENT.polLesson}`));
+    await waitFor(() =>
+      expect(router.state.location.pathname).not.toBe(`/agents/${AGENT.polLesson}`),
+    );
     const list = (await (await api(server, "/agents")).json()) as {
       items: { name: string; skills: string[]; defaultWorkspaceId: string | null }[];
     };

@@ -3,6 +3,7 @@ import { Link } from "react-router";
 
 import type { Agent, Skill } from "../../api";
 import { agentSeed } from "../../lib/agents";
+import { skillTitle } from "../../lib/skills";
 import { ORIGIN_LABEL, originOf, trimLine } from "./lib";
 
 const SHOWN = 4;
@@ -21,7 +22,7 @@ export function SkillRow({
   return (
     <Link to={`/skills/${skill.id}`} className="skill-row">
       <span className="skill-row__text">
-        <span className="skill-row__name">{skill.name}</span>
+        <span className="skill-row__name">{skillTitle(skill.name)}</span>
         <span className="skill-row__line">{trimLine(skill.description)}</span>
         <span className="skill-row__meta">
           {showOrigin ? <span>{ORIGIN_LABEL[originOf(skill)]}</span> : null}

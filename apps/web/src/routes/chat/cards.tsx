@@ -44,7 +44,13 @@ import {
 } from "../../api";
 import { formatStamp } from "../../lib/dates";
 import { useChatEnv } from "./env";
-import { formatDuration, type ApprovalPart, type CardPart, type DelegationPart, type RunView } from "./run";
+import {
+  formatDuration,
+  type ApprovalPart,
+  type CardPart,
+  type DelegationPart,
+  type RunView,
+} from "./run";
 import { changesHeadline, clock, fileVerb, plural, splitPath } from "./words";
 
 /** A card in the conversation: one thing that happened, and what you can do about it. */
@@ -95,7 +101,10 @@ function Details({ details }: { details: readonly ApprovalDetail[] }) {
 
 /* ---- approval ---- */
 
-const APPROVAL_OUTCOME: Record<Exclude<ApprovalStatus, "pending">, { title: string; note: string }> = {
+const APPROVAL_OUTCOME: Record<
+  Exclude<ApprovalStatus, "pending">,
+  { title: string; note: string }
+> = {
   approved: { title: "You said yes", note: "Done as asked." },
   denied: { title: "You said no", note: "It was not done." },
   expired: {
@@ -135,7 +144,10 @@ export function useAnswerApproval(id: string, onAnswered?: (decision: "approve" 
         onSuccess: (res) => {
           setStored(res.status);
           if (res.status === "expired")
-            toast({ title: "Too late: nobody answered in time, so it was not done.", variant: "info" });
+            toast({
+              title: "Too late: nobody answered in time, so it was not done.",
+              variant: "info",
+            });
           else onAnswered?.(decision);
         },
         onError: (err) => {
@@ -145,7 +157,10 @@ export function useAnswerApproval(id: string, onAnswered?: (decision: "approve" 
             toast({ title: "This was already answered.", variant: "info" });
             return;
           }
-          toast({ title: errorMessage(err, "Couldn't send your answer. Try again."), variant: "danger" });
+          toast({
+            title: errorMessage(err, "Couldn't send your answer. Try again."),
+            variant: "danger",
+          });
         },
       },
     );
@@ -255,8 +270,8 @@ function FileList({ files }: { files: readonly ReportFile[] }) {
       ) : null}
       {hidden > 0 ? (
         <p className="chat-card__note">
-          {hidden === 1 ? "A private file was" : `${hidden} private files were`} also touched. Private
-          files are never shown or kept.
+          {hidden === 1 ? "A private file was" : `${hidden} private files were`} also touched.
+          Private files are never shown or kept.
         </p>
       ) : null}
     </>
@@ -293,7 +308,10 @@ export function ChangesCard({ run, actionable }: { run: RunView; actionable: boo
             variant: "success",
           }),
         onError: (err) =>
-          toast({ title: errorMessage(err, "Couldn't keep the changes. Try again."), variant: "danger" }),
+          toast({
+            title: errorMessage(err, "Couldn't keep the changes. Try again."),
+            variant: "danger",
+          }),
       },
     );
   };
@@ -316,7 +334,9 @@ export function ChangesCard({ run, actionable }: { run: RunView; actionable: boo
     return (
       <ChatCard
         testId="changes-card"
-        icon={state === "discarded" ? <Trash2 /> : state === "pr_open" ? <GitPullRequest /> : <Check />}
+        icon={
+          state === "discarded" ? <Trash2 /> : state === "pr_open" ? <GitPullRequest /> : <Check />
+        }
         title={head}
         actions={
           state === "committed" && session?.canOpenPr && env.requestPr ? (
@@ -347,7 +367,9 @@ export function ChangesCard({ run, actionable }: { run: RunView; actionable: boo
           <Button onClick={() => env.openChanges?.()}>View changes</Button>
           <Menu
             aria-label="More about these changes"
-            trigger={(p) => <IconButton {...p} icon={<Ellipsis />} aria-label="More about these changes" />}
+            trigger={(p) => (
+              <IconButton {...p} icon={<Ellipsis />} aria-label="More about these changes" />
+            )}
           >
             {session?.canOpenPr && env.requestPr ? (
               <MenuItem icon={<GitPullRequest />} onSelect={env.requestPr}>
@@ -442,7 +464,10 @@ export function DiscardChanges({
                 setDeep(true);
                 return;
               }
-              toast({ title: errorMessage(err, "Couldn't discard. Try again."), variant: "danger" });
+              toast({
+                title: errorMessage(err, "Couldn't discard. Try again."),
+                variant: "danger",
+              });
               close();
             },
           },
@@ -497,13 +522,12 @@ export function PageCard({ card }: { card: Extract<CardPart["card"], { kind: "pa
       </div>
       {gone ? null : (
         <div className="chat-card__actions">
-          <Button
-            variant={live ? "secondary" : "primary"}
-            onClick={() => void navigate(to)}
-          >
+          <Button variant={live ? "secondary" : "primary"} onClick={() => void navigate(to)}>
             Open preview
           </Button>
-          {!live && !env.readOnly ? <Button onClick={() => setAsking(true)}>Publish…</Button> : null}
+          {!live && !env.readOnly ? (
+            <Button onClick={() => setAsking(true)}>Publish…</Button>
+          ) : null}
         </div>
       )}
       <Sheet
@@ -575,7 +599,11 @@ export function HandoffCard({ part }: { part: DelegationPart }) {
       aria-label={`See ${helper.name}'s work`}
       data-testid="handoff-card"
     >
-      <AgentAvatar seed={helper.seed} size={36} state={working ? "working" : failed ? "error" : "idle"} />
+      <AgentAvatar
+        seed={helper.seed}
+        size={36}
+        state={working ? "working" : failed ? "error" : "idle"}
+      />
       <span className="handoff__text">
         <span className="handoff__title">
           {env.agent.name} asked {helper.name}
@@ -612,12 +640,7 @@ export function Picture({
         aria-label={`Open picture: ${label}`}
         onClick={() => setOpen(true)}
       >
-        <img
-          src={url}
-          alt={label}
-          loading="lazy"
-          {...(width && height ? { width, height } : {})}
-        />
+        <img src={url} alt={label} loading="lazy" {...(width && height ? { width, height } : {})} />
       </button>
       <Dialog open={open} onClose={() => setOpen(false)} title={label} size="lg">
         <img className="chat-picture__full" src={url} alt={label} />
@@ -656,7 +679,9 @@ export function OtherCard({ part }: { part: CardPart }) {
     case "document":
       return (
         <ChatCard icon={<FileText />} title={card.title} testId="document-card">
-          <Markdown compact>{card.body}</Markdown>
+          <Markdown compact topHeading={3}>
+            {card.body}
+          </Markdown>
           <Details details={card.fields ?? []} />
           {card.links?.map((l) => (
             <a key={l.url} className="chat-link" href={l.url} target="_blank" rel="noreferrer">
@@ -678,7 +703,15 @@ const notSignedIn = (error: string | null): boolean =>
  * A run that stopped short says why and what to do next. Shown under the last turn only for the
  * newest run (`canAct`); older ones keep the explanation and lose the buttons.
  */
-export function EndCard({ run, prompt, canAct }: { run: RunView; prompt: string; canAct: boolean }) {
+export function EndCard({
+  run,
+  prompt,
+  canAct,
+}: {
+  run: RunView;
+  prompt: string;
+  canAct: boolean;
+}) {
   const env = useChatEnv();
   const act = canAct && !env.readOnly && env.say ? env.say : null;
   if (run.status === "capped") {
@@ -761,7 +794,10 @@ export function EndCard({ run, prompt, canAct }: { run: RunView; prompt: string;
 
 /* ---- a routine's run, in its thread ---- */
 
-const RUN_WORDS: Record<AutomationRunDto["status"], { label: string; variant: "neutral" | "accent" | "success" | "danger" }> = {
+const RUN_WORDS: Record<
+  AutomationRunDto["status"],
+  { label: string; variant: "neutral" | "accent" | "success" | "danger" }
+> = {
   queued: { label: "Waiting to start", variant: "neutral" },
   running: { label: "Running…", variant: "accent" },
   succeeded: { label: "Done", variant: "success" },
@@ -804,7 +840,13 @@ function runSentence(run: AutomationRunDto): string {
  * the run goes, the card follows it (`GET /automation-runs/:id`), and when it starts waiting for
  * the owner or ends, the thread refetches so the question (an approval) and the end show.
  */
-export function RoutineRunCard({ run: posted, summary }: { run: AutomationRunDto; summary: string | null }) {
+export function RoutineRunCard({
+  run: posted,
+  summary,
+}: {
+  run: AutomationRunDto;
+  summary: string | null;
+}) {
   const env = useChatEnv();
   const live = useLiveAutomationRun(going(posted) ? posted.id : "").data;
   const run = live ?? posted;
@@ -816,7 +858,9 @@ export function RoutineRunCard({ run: posted, summary }: { run: AutomationRunDto
   }, [now, before, refresh]);
 
   const waits = run.nodes.some((n) => n.status === "waiting" && n.waitingFor === "approval");
-  const words = waits ? { label: "Waiting for you", variant: "accent" as const } : RUN_WORDS[run.status];
+  const words = waits
+    ? { label: "Waiting for you", variant: "accent" as const }
+    : RUN_WORDS[run.status];
   const took =
     run.finishedAt !== null
       ? formatDuration(Date.parse(run.finishedAt) - Date.parse(run.startedAt))

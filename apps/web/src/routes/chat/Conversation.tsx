@@ -139,7 +139,7 @@ function Part({ part, first, last }: { part: RunPart; first: boolean; last: bool
           className={`bubble bubble--agent${first ? " is-first" : ""}${last ? " is-last" : ""}`}
           data-testid="reply"
         >
-          <Markdown>{part.text}</Markdown>
+          <Markdown topHeading={2}>{part.text}</Markdown>
         </div>
       );
     case "approval":
@@ -150,7 +150,9 @@ function Part({ part, first, last }: { part: RunPart; first: boolean; last: bool
       return <OtherCard part={part} />;
     case "notice":
       return (
-        <p className={`chat-notice${WARNING_NOTICES.has(part.code) ? " chat-notice--warning" : ""}`}>
+        <p
+          className={`chat-notice${WARNING_NOTICES.has(part.code) ? " chat-notice--warning" : ""}`}
+        >
           {part.message}
         </p>
       );
@@ -309,12 +311,7 @@ export function Conversation({
             return <RoutineRunCard key={row.id} run={row.run} summary={row.summary} />;
           case "turn":
             return (
-              <Turn
-                key={row.id}
-                row={row}
-                newest={row === lastTurn}
-                actionable={row === changes}
-              />
+              <Turn key={row.id} row={row} newest={row === lastTurn} actionable={row === changes} />
             );
         }
       })}

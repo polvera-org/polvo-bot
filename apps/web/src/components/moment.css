@@ -1,0 +1,78 @@
+/* The full-screen moment after something was made. Tokens only; motion reads the duration
+   tokens, which are zero under prefers-reduced-motion. */
+
+.moment {
+  position: fixed;
+  inset: 0;
+  z-index: var(--polvo-z-modal);
+  display: grid;
+  place-items: center;
+  padding: var(--polvo-space-5);
+  background-color: var(--polvo-bg);
+  animation: moment-fade var(--polvo-duration-base) var(--polvo-ease-out);
+}
+.moment__body {
+  display: grid;
+  justify-items: center;
+  gap: var(--polvo-space-3);
+  max-width: 24rem;
+  text-align: center;
+}
+.moment__mark {
+  animation: moment-pop var(--polvo-duration-slow) var(--polvo-ease-emphasized);
+}
+.moment__tick {
+  display: grid;
+  place-items: center;
+  width: 4.5rem;
+  height: 4.5rem;
+  border-radius: var(--polvo-radius-pill);
+  background-color: var(--polvo-success-subtle);
+  color: var(--polvo-success);
+}
+.moment__tick svg {
+  width: 2.25rem;
+  height: 2.25rem;
+}
+.moment__title {
+  margin: 0;
+  font-family: var(--polvo-font-display);
+  font-size: var(--polvo-text-2xl);
+  color: var(--polvo-text);
+  overflow-wrap: anywhere;
+}
+.moment__line {
+  margin: 0 0 var(--polvo-space-3);
+  color: var(--polvo-text-muted);
+  overflow-wrap: anywhere;
+}
+.moment__more {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--polvo-space-2);
+}
+@keyframes moment-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes moment-pop {
+  from {
+    transform: scale(0.7);
+    opacity: 0;
+  }
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .moment,
+  .moment__mark {
+    animation: none;
+  }
+}

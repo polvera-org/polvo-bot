@@ -1,7 +1,7 @@
 import type { AgentCreateInput, AgentPatch } from "@polvo/shared";
 
 import type { Agent } from "../../../api";
-import { lineDiff, hasChanges } from "./diff";
+import { lineDiff, hasChanges } from "../../../lib/diff";
 import { TRAITS, traitById, traitLines } from "./traits";
 
 /** Everything the editor edits, as the form holds it (text fields stay text until saved). */

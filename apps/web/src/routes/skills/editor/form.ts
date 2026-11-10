@@ -1,11 +1,13 @@
-import { SKILL_BODY_MAX, SKILL_NAME_RE } from "@polvo/shared";
+import { SKILL_BODY_MAX } from "@polvo/shared";
 
 import type { Skill } from "../../../api";
-import { hasChanges, lineDiff } from "./diff";
+import { hasChanges, lineDiff } from "../../../lib/diff";
+import { skillSlug, skillTitle } from "../../../lib/skills";
 
 /** Everything the owner can change on this screen. Name and description come after the writing. */
 export interface SkillForm {
   body: string;
+  /** The name in plain words ("Fact check"). It is stored as `skillSlug(name)`. */
   name: string;
   /** The name follows the title of the writing until the owner types one of their own. */
   nameTouched: boolean;
@@ -24,7 +26,7 @@ export const blankForm = (): SkillForm => ({
 
 export const formFromSkill = (skill: Skill, agentIds: string[]): SkillForm => ({
   body: skill.body,
-  name: skill.name,
+  name: skillTitle(skill.name),
   nameTouched: true,
   description: skill.description,
   agents: [...agentIds].sort(),
@@ -83,7 +85,8 @@ export function slugName(text: string): string {
   return words.join("-").slice(0, 64);
 }
 
-export const suggestName = (body: string): string => slugName(titleOf(body));
+/** A name from the title of the writing, in plain words: "# Fact check!" → "Fact check". */
+export const suggestName = (body: string): string => skillTitle(slugName(titleOf(body)));
 
 const VERBS =
   /^(build|write|make|create|review|check|draft|summari[sz]e|turn|plan|outline|fix|add|use|run|explain|answer|reply|find|research|design|prepare|edit|translate|test|clean|organi[sz]e|publish|set up|answer)\b/i;
@@ -109,13 +112,17 @@ export interface FormErrors {
   description?: string;
 }
 
+/**
+ * What is wrong with a name, if anything. The owner types plain words; `taken` holds the stored
+ * names of the other skills, so two names that would be stored alike count as the same.
+ */
 export function nameProblem(name: string, taken: string[]): string | undefined {
   const n = name.trim();
-  if (!n) return "Give it a name: lowercase words joined by hyphens, like fact-check.";
+  if (!n) return "Give it a short name, like Fact check.";
   if (n.length > 64) return "Keep the name under 64 characters.";
-  if (!SKILL_NAME_RE.test(n))
-    return "Use lowercase letters, numbers and single hyphens, like fact-check.";
-  if (taken.includes(n)) return "You already have a skill with that name. Try another.";
+  const stored = skillSlug(n);
+  if (!stored) return "Use letters or numbers in the name, like Fact check.";
+  if (taken.includes(stored)) return "You already have a skill with that name. Try another.";
   return undefined;
 }
 
@@ -223,7 +230,7 @@ export function outlineFrom(a: WizardAnswers): { name: string; description: stri
   if (a.example.trim()) lines.push("", "## Example", "", a.example.trim());
   const body = lines.join("\n") + "\n";
   return {
-    name: purpose ? slugName(title) : "",
+    name: purpose ? skillTitle(slugName(title)) : "",
     description: purpose ? suggestDescription(body) : "",
     body,
   };
