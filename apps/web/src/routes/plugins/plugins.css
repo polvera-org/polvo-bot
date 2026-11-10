@@ -381,6 +381,46 @@
   color: var(--polvo-text);
 }
 
+/* ---- setup guide (steps outside polvo) ---- */
+
+.plugin-guide {
+  display: grid;
+  gap: var(--polvo-space-3);
+}
+.plugin-guide__intro {
+  margin: 0;
+  color: var(--polvo-text-muted);
+}
+.plugin-guide__steps {
+  display: grid;
+  gap: var(--polvo-space-3);
+  margin: 0;
+  padding-inline-start: var(--polvo-space-5);
+}
+.plugin-guide__steps p {
+  margin: var(--polvo-space-1) 0 0;
+  line-height: var(--polvo-leading-normal);
+}
+.plugin-guide__copy {
+  display: grid;
+  gap: var(--polvo-space-2);
+  justify-items: start;
+  margin-top: var(--polvo-space-2);
+}
+.plugin-guide__copy .polvo-scroll-area {
+  width: 100%;
+  border-radius: var(--polvo-radius-md);
+  background-color: var(--polvo-surface-2);
+}
+.plugin-guide__copy pre {
+  margin: 0;
+  padding: var(--polvo-space-3);
+  color: var(--polvo-text);
+  font-family: var(--polvo-font-mono);
+  font-size: var(--polvo-text-sm);
+  white-space: pre;
+}
+
 /* ---- demo ---- */
 
 .plugin-demo {

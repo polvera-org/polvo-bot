@@ -31,6 +31,7 @@ import { DemoStates } from "./DemoStates";
 import { LeaveDialog, SwitchOffDialog } from "./Dialogs";
 import { hasImpact, impactOf, joinNames, markOf, PluginIcon, Rich, type Impact } from "./model";
 import { SchemaForm } from "./SchemaForm";
+import { SetupGuide } from "./SetupGuide";
 import { useSchemaForm } from "./formState";
 import { StatusPanel } from "./StatusPanel";
 import "./plugins.css";
@@ -310,6 +311,7 @@ function Loaded({ plugin, all }: { plugin: Plugin; all: Plugin[] }) {
             ) : undefined
           }
         >
+          <SetupGuide plugin={plugin} />
           {plugin.settings.fields.length > 0 ? (
             <SchemaForm plugin={plugin} form={form} onSubmit={() => void save()} />
           ) : (

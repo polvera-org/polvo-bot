@@ -20,6 +20,7 @@ import {
   type WorkspaceRow,
 } from "../types";
 import { draftInstructions, isHelperAvailable, reviseInstructions } from "./agentHelp";
+import { programOptions } from "./plugins";
 import { getInSpace, inSpace, items, slugify } from "./util";
 
 /** Writing help takes a moment, and may be off (no key set): the editor must cope with both. */
@@ -42,7 +43,10 @@ function checkRefs(
 }
 
 export const routes = [
-  route("GET", "/agent-editor/options", () => ({ tools: agentTools() })),
+  route("GET", "/agent-editor/options", (ctx) => ({
+    tools: agentTools(),
+    programs: programOptions(ctx),
+  })),
 
   route("POST", "/agent-editor/draft", async (ctx) => {
     const v = parse(agentDraftInput, ctx.body);

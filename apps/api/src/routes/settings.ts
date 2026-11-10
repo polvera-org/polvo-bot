@@ -1,4 +1,5 @@
-// Settings: workspaces, credentials (write-only secrets, through the engine's store), budget.
+// Settings: the space's time zone, workspaces, credentials (write-only secrets, through the
+// engine's store), budget, and the programs this machine has (Settings › About).
 import {
   createWorkspace,
   getSpaceSettings,
@@ -6,30 +7,42 @@ import {
   isUniqueViolation,
   listWorkspaces,
   setWorkspaceArchived,
+  setWorkspaceStatus,
   spaceSpendSince,
+  updateSpace,
   updateSpaceSettings,
   updateWorkspace,
+  withLandlordDb,
 } from "@polvo/db";
-import type { TenantDb } from "@polvo/db";
+import type { TenantDb, Workspace } from "@polvo/db";
 import type { SecretValue } from "@polvo/kernel";
+import { BOT_TOKEN } from "@polvo/plugin-slack";
 import {
   budgetPatch,
   budgetSchema,
   credentialCreateInput,
   credentialSchema,
   credentialUpdateInput,
+  harnessCheckSchema,
+  setupStatusQuery,
+  spaceSettingsPatch,
+  spaceSettingsSchema,
+  workspaceCheckSchema,
   workspaceCreateInput,
   workspacePatchInput,
   workspaceSchema,
 } from "@polvo/shared";
-import type { BudgetDto } from "@polvo/shared";
+import type { BudgetDto, WorkspaceCheckDto } from "@polvo/shared";
 import { sql } from "drizzle-orm";
+import type { FastifyRequest } from "fastify";
 import { z } from "zod";
 
 import type { RouteContext, ZApp } from "../app.js";
 import { credentialDto, microusd, workspaceDto } from "../dto/map.js";
 import { inSpace, spaceOf } from "../http/context.js";
 import { conflict, invalid, notFound } from "../http/errors.js";
+import { checkOk, expandHome, folderProblem, isNewFolderPath, makeEmptyProject, problemOf } from "../settings/folders.js";
+import { spaceRefOf } from "./instance.js";
 
 const idParam = z.object({ id: z.uuid() });
 
@@ -74,12 +87,89 @@ async function budgetOf(db: TenantDb, timezone: string): Promise<BudgetDto> {
     perRunLimitUsd: s.runCapMicrousd >= NO_LIMIT_MICROUSD ? null : s.runCapMicrousd / 1_000_000,
     spentThisMonthUsd: spent / 1_000_000,
     estimated: Boolean(est.rows[0]?.e),
-    byAgent: [],
+    byAgent: await spendByAgent(db, since),
   };
+}
+
+/** Each agent's spend since `since` (its runs plus its `spend` rows), largest first. */
+async function spendByAgent(db: TenantDb, since: Date): Promise<BudgetDto["byAgent"]> {
+  const at = since.toISOString();
+  const res = await db.execute<{ agent_id: string; total: string }>(sql`
+    select x.agent_id, sum(x.m)::bigint as total from (
+      select agent_id, cost_microusd + tool_cost_microusd as m from runs
+        where agent_id is not null and created_at >= ${at}::timestamptz
+      union all
+      select agent_id, microusd as m from spend
+        where agent_id is not null and created_at >= ${at}::timestamptz
+    ) x
+    group by x.agent_id
+    having sum(x.m) > 0
+    order by total desc, x.agent_id`);
+  return res.rows.map((r) => ({ agentId: r.agent_id, spentUsd: Number(r.total) / 1_000_000 }));
+}
+
+/** A zone both the browser (`Intl`) and Postgres know, or a refusal. */
+async function checkTimezone(db: TenantDb, tz: string): Promise<void> {
+  try {
+    new Intl.DateTimeFormat("en", { timeZone: tz });
+    await db.execute(sql`select now() at time zone ${tz}`);
+  } catch {
+    throw invalid("That time zone is not known. Pick one from the list.");
+  }
+}
+
+/** Can polvo open this workspace now? A failed or missing one is prepared again first. */
+async function checkWorkspace(ctx: RouteContext, req: FastifyRequest, w: Workspace): Promise<WorkspaceCheckDto> {
+  const { engine, log } = ctx.deps;
+  const space = spaceOf(req);
+  if (w.status === "cloning")
+    return { ok: false, message: "polvo is still copying it over.", fix: "Give it a minute and check again." };
+  if (w.status !== "ready") {
+    if (w.sourceKind === "clone") {
+      // A clone can take minutes: start it again and let the list show when it is ready.
+      await inSpace(req, (db) => setWorkspaceStatus(db, w.id, "cloning", null));
+      void engine.sessions.prepareWorkspace(space, w.id).catch((err: unknown) => {
+        log.warn({ workspaceId: w.id, err: err instanceof Error ? err.message : String(err) }, "workspace clone failed");
+      });
+      return { ...problemOf(w), message: `${problemOf(w).message} polvo is trying again.`, fix: "Give it a minute and check again. If it still fails, check the address and your connection." };
+    }
+    const again = await engine.sessions.prepareWorkspace(space, w.id);
+    if (!again || again.status !== "ready") return problemOf(again ?? w);
+    return checkOk;
+  }
+  if (w.sourceKind === "path" && w.sourcePath) return (await folderProblem(w.sourcePath)) ?? checkOk;
+  return checkOk;
 }
 
 export function settingsRoutes(app: ZApp, ctx: RouteContext): void {
   const { engine, credentials, log } = ctx.deps;
+
+  // ── The space's own settings: the time zone schedules read in ─────────────
+
+  app.get("/api/space/settings", { schema: { response: { 200: spaceSettingsSchema } } }, (req) => ({
+    timezone: spaceOf(req).timezone,
+  }));
+
+  app.patch("/api/space/settings", { schema: { body: spaceSettingsPatch, response: { 200: spaceSettingsSchema } } }, async (req) => {
+    const space = spaceOf(req);
+    const tz = req.body.timezone;
+    if (tz === undefined || tz === space.timezone) return { timezone: space.timezone };
+    await inSpace(req, (db) => checkTimezone(db, tz));
+    const row = await withLandlordDb((db) => updateSpace(db, space.id, { timezone: tz }));
+    if (!row) throw notFound("That space");
+    // Schedules are armed with the zone they were opened in: arm them again in the new one.
+    await ctx.deps.automations.closeSpace(space.id);
+    await ctx.deps.automations.openSpace(spaceRefOf(row));
+    return { timezone: row.timezone };
+  });
+
+  // ── Programs on this machine (Settings › About), for a signed-in owner ────
+
+  app.get(
+    "/api/programs",
+    { config: { space: "none" }, schema: { querystring: setupStatusQuery, response: { 200: z.object({ items: z.array(harnessCheckSchema) }) } } },
+    async (req) => ({ items: await ctx.deps.harnessProbe({ recheck: req.query.recheck === "1" }) }),
+  );
 
   // ── Workspaces ────────────────────────────────────────────────────────────
 
@@ -90,13 +180,24 @@ export function settingsRoutes(app: ZApp, ctx: RouteContext): void {
   app.post("/api/workspaces", { schema: { body: workspaceCreateInput, response: { 201: workspaceSchema } } }, async (req, reply) => {
     const space = spaceOf(req);
     const b = req.body;
+    const sourcePath = b.source.kind === "path" ? expandHome(b.source.path) : null;
+    if (b.source.kind === "path" && sourcePath) {
+      if (isNewFolderPath(b.source.path)) {
+        try {
+          await makeEmptyProject(sourcePath, b.defaultBranch);
+        } catch (err) {
+          log.warn({ err: err instanceof Error ? err.message : String(err) }, "new workspace folder failed");
+          throw invalid(`polvo couldn't make the folder ${sourcePath}. Pick a folder you made yourself instead.`);
+        }
+      }
+    }
     let row;
     try {
       row = await inSpace(req, (db) =>
         createWorkspace(
           db,
           b.source.kind === "path"
-            ? { name: b.name, sourceKind: "path", sourcePath: b.source.path, baseBranch: b.defaultBranch }
+            ? { name: b.name, sourceKind: "path", sourcePath: sourcePath ?? b.source.path, baseBranch: b.defaultBranch }
             : { name: b.name, sourceKind: "clone", cloneUrl: b.source.url, baseBranch: b.defaultBranch },
         ),
       );
@@ -133,10 +234,18 @@ export function settingsRoutes(app: ZApp, ctx: RouteContext): void {
     }
   });
 
+  app.post("/api/workspaces/:id/check", { schema: { params: idParam, response: { 200: workspaceCheckSchema } } }, async (req) => {
+    const w = await inSpace(req, (db) => getWorkspace(db, req.params.id));
+    if (!w || w.archivedAt) throw notFound("That workspace");
+    return checkWorkspace(ctx, req, w);
+  });
+
   app.delete("/api/workspaces/:id", { schema: { params: idParam } }, async (req, reply) => {
     const row = await inSpace(req, async (db) => {
       const w = await getWorkspace(db, req.params.id);
       if (!w || w.archivedAt) return null;
+      // Agents that started there start with no workspace from now on.
+      await db.execute(sql`update agents set default_workspace_id = null, updated_at = now() where default_workspace_id = ${w.id}`);
       return setWorkspaceArchived(db, w.id, true);
     });
     if (!row) throw notFound("That workspace");
@@ -151,8 +260,22 @@ export function settingsRoutes(app: ZApp, ctx: RouteContext): void {
 
   app.post("/api/credentials", { schema: { body: credentialCreateInput, response: { 201: credentialSchema } } }, async (req, reply) => {
     const b = req.body;
+    const space = spaceOf(req);
     try {
-      const meta = await credentials.create(spaceOf(req), {
+      if (b.pluginId === "slack") {
+        // The Slack preset is the plugin's bot token: it fills the same slot as Plugins › Slack.
+        const slot = await credentials.setSlot(space, {
+          pluginId: "slack",
+          slot: BOT_TOKEN,
+          label: b.name,
+          secret: { type: "token", value: b.secret },
+        });
+        const meta = (await credentials.update(space, slot.id, { allowedHosts: b.allowedHosts })) ?? slot;
+        return reply.code(201).send(credentialDto(meta));
+      }
+      if (b.pluginId !== null)
+        throw invalid("Add keys for that plugin in Plugins, on the plugin's own page.");
+      const meta = await credentials.create(space, {
         label: b.name,
         secret: secretValueOf(b.type, b.secret),
         allowedHosts: b.allowedHosts,

@@ -7,6 +7,7 @@ import {
   workspacePatchInput,
   type AboutDto,
   type BudgetDto,
+  type HarnessCheck,
 } from "@polvo/shared";
 
 import { monthlySpendUsd, spaceTimezones } from "../fixtures/settings";
@@ -55,6 +56,19 @@ function budgetOf(ctx: MockContext): BudgetDto {
     byAgent,
   };
 }
+
+/** Claude Code ready, Cursor installed but signed out: the sample install. */
+const DEMO_PROGRAMS: HarnessCheck[] = [
+  { id: "claude", name: "Claude Code", installed: true, version: "2.4.1", ready: true, hint: null },
+  {
+    id: "cursor",
+    name: "Cursor CLI",
+    installed: true,
+    version: "1.9.0",
+    ready: false,
+    hint: "Run cursor-agent login in a terminal, then check again.",
+  },
+];
 
 type SpaceSettingsRow = { id: string; spaceId: string; timezone: string };
 const SPACE_SETTINGS = "space-settings";
@@ -122,6 +136,10 @@ export const routes = [
           : "Check the address and your connection, or remove this workspace.",
     };
   }),
+
+  // Host-level: the programs the pretend machine has (the sample install's pair). "Check again"
+  // finds the same; the first-run screens play the other machines (`/__mock/fresh-install`).
+  route("GET", "/programs", () => ({ items: DEMO_PROGRAMS })),
 
   // Host-level: the same for every space.
   route("GET", "/about", (): AboutDto => ({

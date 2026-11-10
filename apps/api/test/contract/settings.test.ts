@@ -1,0 +1,254 @@
+// The settings contract, live: every function of the web app's settings client
+// (`apps/web/src/api/settings.ts`) against the composed server, each answer parsed with the shared
+// schemas. Workspaces use real folders under a throwaway HOME (so "A new empty folder" lands in
+// `<tmp>/polvo-workspaces/…`, never in the real home); secrets are checked never to come back.
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
+
+import {
+  aboutSchema,
+  agentSchema,
+  budgetSchema,
+  credentialSchema,
+  harnessCheckSchema,
+  pluginDtoSchema,
+  spaceSchema,
+  spaceSettingsSchema,
+  workspaceCheckSchema,
+  workspaceSchema,
+} from "@polvo/shared";
+import type {
+  AgentCreateInput,
+  AgentPatch,
+  BudgetPatch,
+  CredentialCreateInput,
+  CredentialUpdateInput,
+  SpaceSettingsPatch,
+  WorkspaceCreateInput,
+  WorkspacePatchInput,
+} from "@polvo/shared";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { z } from "zod";
+
+import { SKIP_MESSAGE, dbReachable, gitRepo, removeDir, tempDir } from "../e2e/support/stack.js";
+import { refusal, startManage } from "./support/manage.js";
+import type { Manage } from "./support/manage.js";
+
+const reachable = await dbReachable();
+if (!reachable) console.warn(SKIP_MESSAGE);
+
+interface SettingsClient {
+  getBudget(): Promise<unknown>;
+  updateBudget(body: BudgetPatch): Promise<unknown>;
+  getSpaceSettings(): Promise<unknown>;
+  updateSpaceSettings(body: SpaceSettingsPatch): Promise<unknown>;
+  archiveSpace(id: string): Promise<void>;
+  getAbout(): Promise<unknown>;
+  getPrograms(opts?: { recheck?: boolean }): Promise<unknown[]>;
+  listWorkspaces(): Promise<unknown[]>;
+  createWorkspace(body: WorkspaceCreateInput): Promise<unknown>;
+  updateWorkspace(id: string, body: WorkspacePatchInput): Promise<unknown>;
+  deleteWorkspace(id: string): Promise<void>;
+  checkWorkspace(id: string): Promise<unknown>;
+  listCredentials(): Promise<unknown[]>;
+  createCredential(body: CredentialCreateInput): Promise<unknown>;
+  updateCredential(id: string, body: CredentialUpdateInput): Promise<unknown>;
+  deleteCredential(id: string): Promise<void>;
+  canResetDemoData(): boolean;
+}
+interface AgentsClient {
+  createAgent(body: AgentCreateInput): Promise<unknown>;
+  getAgent(id: string): Promise<unknown>;
+  updateAgent(id: string, body: AgentPatch): Promise<unknown>;
+}
+interface SpacesClient {
+  listSpaces(): Promise<unknown[]>;
+  createSpace(name: string): Promise<unknown>;
+}
+
+describe.skipIf(!reachable)("settings contract (web client against the composed server)", () => {
+  let m: Manage;
+  let web: SettingsClient;
+  let agents: AgentsClient;
+  let spaces: SpacesClient;
+  let home: string;
+  let folders: string;
+  const realHome = process.env.HOME;
+  const schema = () => `space_${m.spaceId.replace(/-/g, "")}`;
+
+  beforeAll(async () => {
+    home = tempDir("polvo-settings-home-");
+    folders = tempDir("polvo-settings-folders-");
+    process.env.HOME = home;
+    m = await startManage({ mode: "fake" });
+    web = await m.web<SettingsClient>("api/settings.ts");
+    agents = await m.web<AgentsClient>("api/agents.ts");
+    spaces = await m.web<SpacesClient>("api/spaces.ts");
+  });
+  afterAll(async () => {
+    await m?.stop();
+    process.env.HOME = realHome;
+    if (home) removeDir(home);
+    if (folders) removeDir(folders);
+  });
+
+  it("getSpaceSettings / updateSpaceSettings: the zone schedules read in, the same one the space list shows", async () => {
+    const before = spaceSettingsSchema.parse(await web.getSpaceSettings());
+    expect(before.timezone.length).toBeGreaterThan(0);
+    const after = spaceSettingsSchema.parse(await web.updateSpaceSettings({ timezone: "America/Sao_Paulo" }));
+    expect(after.timezone).toBe("America/Sao_Paulo");
+    expect(spaceSettingsSchema.parse(await web.getSpaceSettings()).timezone).toBe("America/Sao_Paulo");
+    const listed = z.array(spaceSchema).parse(await spaces.listSpaces()).find((s) => s.id === m.spaceId)!;
+    expect(listed.timeZone).toBe("America/Sao_Paulo");
+    const bad = await refusal(web.updateSpaceSettings({ timezone: "Mars/Olympus_Mons" }));
+    expect(bad).toMatchObject({ status: 400, code: "validation_error" });
+    expect(spaceSettingsSchema.parse(await web.getSpaceSettings()).timezone).toBe("America/Sao_Paulo");
+  });
+
+  it("archiveSpace: a second space goes; the last one cannot", async () => {
+    const second = spaceSchema.parse(await spaces.createSpace("Spare"));
+    await web.archiveSpace(second.id);
+    expect(z.array(spaceSchema).parse(await spaces.listSpaces()).some((s) => s.id === second.id)).toBe(false);
+    expect((await refusal(web.archiveSpace(m.spaceId))).status).toBe(409);
+  });
+
+  it("getAbout and getPrograms: facts about the install and the programs, for the signed-in owner", async () => {
+    const about = aboutSchema.parse(await web.getAbout());
+    expect(about).toMatchObject({ version: "0.0.0-contract", demo: false });
+    const programs = z.array(harnessCheckSchema).parse(await web.getPrograms());
+    expect(programs.map((p) => p.id)).toEqual(["claude"]);
+    expect(z.array(harnessCheckSchema).parse(await web.getPrograms({ recheck: true }))[0]!.ready).toBe(true);
+    expect(web.canResetDemoData()).toBe(false);
+    const anon = await fetch(new URL("/api/programs", m.api));
+    expect(anon.status).toBe(401);
+  });
+
+  it("getBudget / updateBudget: limits round-trip; the month splits by agent, largest first", async () => {
+    const a = agentSchema.parse(await agents.createAgent({ name: "Spender", job: "Spends" }));
+    const b = agentSchema.parse(await agents.createAgent({ name: "Saver", job: "Saves" }));
+    const empty = budgetSchema.parse(await web.getBudget());
+    expect(empty.byAgent).toEqual([]);
+    // Spend as the engine records it: router calls and summaries, per agent.
+    await m.composed.deps.pool.query(
+      `insert into ${schema()}.spend (agent_id, microusd, kind) values ($1, 1500000, 'router'), ($2, 250000, 'assist')`,
+      [a.id, b.id],
+    );
+    const budget = budgetSchema.parse(await web.getBudget());
+    expect(budget.byAgent).toEqual([
+      { agentId: a.id, spentUsd: 1.5 },
+      { agentId: b.id, spentUsd: 0.25 },
+    ]);
+    expect(budget.spentThisMonthUsd).toBeCloseTo(1.75);
+
+    const set = budgetSchema.parse(await web.updateBudget({ monthlyLimitUsd: 40, perRunLimitUsd: 2 }));
+    expect(set).toMatchObject({ monthlyLimitUsd: 40, perRunLimitUsd: 2 });
+    expect(budgetSchema.parse(await web.updateBudget({ monthlyLimitUsd: null })).monthlyLimitUsd).toBeNull();
+
+    // Each agent's own weekly limit is stored on the agent (the engine's budget reads it).
+    expect(agentSchema.parse(await agents.updateAgent(a.id, { weeklyLimitUsd: 3 })).weeklyLimitUsd).toBe(3);
+    const { rows } = await m.composed.deps.pool.query<{ week_cap_microusd: string }>(
+      `select week_cap_microusd from ${schema()}.agents where id = $1`,
+      [a.id],
+    );
+    expect(Number(rows[0]!.week_cap_microusd)).toBe(3_000_000);
+  });
+
+  it("workspaces: a folder of your own; check; a missing folder says so; removing clears agents' default", async () => {
+    const repo = gitRepo(path.join(folders, "site"));
+    const w = workspaceSchema.parse(await web.createWorkspace({ name: "site", source: { kind: "path", path: repo } }));
+    expect(w.status).toBe("ready");
+    expect(workspaceCheckSchema.parse(await web.checkWorkspace(w.id))).toEqual({ ok: true, message: null, fix: null });
+    expect((await refusal(web.createWorkspace({ name: "site", source: { kind: "path", path: repo } }))).status).toBe(409);
+    expect(workspaceSchema.parse(await web.updateWorkspace(w.id, { name: "website" })).name).toBe("website");
+
+    const agent = agentSchema.parse(await agents.createAgent({ name: "Builder", job: "Builds", defaultWorkspaceId: w.id }));
+    expect(agent.defaultWorkspaceId).toBe(w.id);
+
+    removeDir(repo);
+    const gone = workspaceCheckSchema.parse(await web.checkWorkspace(w.id));
+    expect(gone.ok).toBe(false);
+    expect(gone.message).toMatch(/not there any more/);
+    expect(gone.fix).toMatch(/remove this workspace/);
+
+    await web.deleteWorkspace(w.id);
+    expect(z.array(workspaceSchema).parse(await web.listWorkspaces()).some((x) => x.id === w.id)).toBe(false);
+    expect(agentSchema.parse(await agents.getAgent(agent.id)).defaultWorkspaceId).toBeNull();
+    expect((await refusal(web.checkWorkspace(w.id))).status).toBe(404);
+  });
+
+  it('workspaces: "A new empty folder" becomes a git project polvo can open', async () => {
+    const w = workspaceSchema.parse(
+      await web.createWorkspace({ name: "Notes", source: { kind: "path", path: "~/polvo-workspaces/notes" } }),
+    );
+    const dir = path.join(home, "polvo-workspaces", "notes");
+    expect(w.status).toBe("ready");
+    expect(w.source).toEqual({ kind: "path", path: dir });
+    expect(existsSync(path.join(dir, ".git"))).toBe(true);
+    expect(execFileSync("git", ["rev-list", "--count", "HEAD"], { cwd: dir }).toString().trim()).toBe("1");
+    expect(workspaceCheckSchema.parse(await web.checkWorkspace(w.id)).ok).toBe(true);
+  });
+
+  it("workspaces: a folder that is not a git project says what to do", async () => {
+    const plain = path.join(folders, "plain");
+    mkdirSync(plain);
+    writeFileSync(path.join(plain, "notes.txt"), "hello\n");
+    const w = workspaceSchema.parse(await web.createWorkspace({ name: "plain", source: { kind: "path", path: plain } }));
+    expect(w.status).toBe("error");
+    const c = workspaceCheckSchema.parse(await web.checkWorkspace(w.id));
+    expect(c).toMatchObject({ ok: false, message: "That folder is not a git project." });
+    expect(c.fix).toMatch(/git init/);
+    // Fixed by the owner: the next check prepares it again and says it is fine.
+    execFileSync("git", ["init", "-q", "-b", "main"], { cwd: plain });
+    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "add", "."], { cwd: plain });
+    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "x"], { cwd: plain });
+    expect(workspaceCheckSchema.parse(await web.checkWorkspace(w.id)).ok).toBe(true);
+    expect(z.array(workspaceSchema).parse(await web.listWorkspaces()).find((x) => x.id === w.id)!.status).toBe("ready");
+  });
+
+  it("credentials: write-only; granted to agents; replace and remove; bad input refused", async () => {
+    const secret = "sk-test-NEVER-ECHOED-456";
+    const made = await m.c.post<unknown>("/api/credentials", {
+      name: "Weather",
+      type: "api_key",
+      allowedHosts: ["api.weather.example"],
+      secret,
+    });
+    expect(made.status).toBe(201);
+    expect(made.text).not.toContain(secret);
+    const cred = credentialSchema.parse(made.json);
+    expect(cred).toMatchObject({ name: "Weather", type: "api_key", pluginId: null, lastUsedAt: null, allowedHosts: ["api.weather.example"] });
+
+    const list = await m.c.get<{ items: unknown[] }>("/api/credentials");
+    expect(list.text).not.toContain(secret);
+    expect(z.array(credentialSchema).parse(await web.listCredentials()).map((c) => c.id)).toContain(cred.id);
+
+    // Granted to an agent: stored on the agent (the engine's tool pipeline checks it).
+    const a = agentSchema.parse(await agents.createAgent({ name: "Forecaster", job: "Weather", credentialIds: [cred.id] }));
+    expect(agentSchema.parse(await agents.getAgent(a.id)).credentialIds).toEqual([cred.id]);
+
+    const renamed = credentialSchema.parse(await web.updateCredential(cred.id, { name: "Weather API", secret: "sk-new-NEVER-ECHOED-789" }));
+    expect(renamed.name).toBe("Weather API");
+    expect(JSON.stringify(renamed)).not.toContain("NEVER-ECHOED");
+
+    expect((await refusal(web.createCredential({ name: "Router", type: "basic", allowedHosts: ["git.example.com"], secret: "nocolon" }))).status).toBe(400);
+    expect((await refusal(web.createCredential({ name: "Weather API", type: "api_key", allowedHosts: ["x.example.com"], secret: "s" }))).status).toBe(409);
+
+    await web.deleteCredential(cred.id);
+    expect(z.array(credentialSchema).parse(await web.listCredentials()).some((c) => c.id === cred.id)).toBe(false);
+    expect(agentSchema.parse(await agents.getAgent(a.id)).credentialIds).toEqual([]);
+    expect((await refusal(web.deleteCredential(cred.id))).status).toBe(404);
+  });
+
+  it("credentials: the Slack preset fills the Slack plugin's bot token", async () => {
+    const cred = credentialSchema.parse(
+      await web.createCredential({ name: "Slack", type: "bearer", allowedHosts: ["slack.com"], pluginId: "slack", secret: "xoxb-NEVER-ECHOED" }),
+    );
+    expect(cred).toMatchObject({ name: "Slack", pluginId: "slack", allowedHosts: ["slack.com"] });
+    const slack = pluginDtoSchema.parse(
+      (await m.c.get<{ items: unknown[] }>("/api/plugins")).json.items.find((p) => (p as { id: string }).id === "slack"),
+    );
+    expect(slack.state.secretsSet).toEqual(["botToken"]);
+    expect((await refusal(web.createCredential({ name: "R", type: "api_key", allowedHosts: ["x.example.com"], pluginId: "research", secret: "s" }))).status).toBe(400);
+  });
+});

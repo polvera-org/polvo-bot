@@ -38,7 +38,13 @@ export function AdvancedSection({
   const budget = useBudget().data;
   const options = useAgentEditorOptions().data;
   const tools = options?.tools ?? [];
-  const harness = harnesses.find((h) => h.id === form.harness);
+  // Programs as this machine has them (switched on, installed, signed in), from the editor's
+  // options; the space's harness list is the fallback while those load.
+  const programs =
+    options?.programs && options.programs.length > 0
+      ? options.programs.filter((p) => p.enabled || p.id === form.harness)
+      : harnesses.map((h) => ({ ...h, enabled: true, ready: true, reason: null }));
+  const harness = programs.find((h) => h.id === form.harness);
   const toggle = (list: string[], id: string, on: boolean) =>
     on ? [...list, id] : list.filter((x) => x !== id);
   const spaceLimit = (n: number | null | undefined) =>
@@ -76,7 +82,11 @@ export function AdvancedSection({
         <RowGroup title="What it thinks with">
           <FormField
             label="Program"
-            description="The program the agent thinks with (Claude Code, Cursor). Leave it and polvo picks the right one for each job."
+            description={
+              harness && !harness.ready && harness.reason
+                ? harness.reason
+                : "The program the agent thinks with (Claude Code, Cursor). Leave it and polvo picks the right one for each job."
+            }
           >
             {(ids) => (
               <Select
@@ -86,7 +96,10 @@ export function AdvancedSection({
                 onChange={(v) => onChange({ harness: v, model: "" })}
                 options={[
                   { value: "", label: AUTO },
-                  ...harnesses.map((h) => ({ value: h.id, label: h.name })),
+                  ...programs.map((h) => ({
+                    value: h.id,
+                    label: h.ready ? h.name : `${h.name} (not ready)`,
+                  })),
                 ]}
               />
             )}

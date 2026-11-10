@@ -69,7 +69,7 @@ import {
 import type { CostEstimator, RunMeter } from "../budget/index.js";
 import { inSpace } from "../core/context.js";
 import type { EngineDeps, SpaceRuntime, Spaces } from "../core/context.js";
-import { EngineError } from "../core/errors.js";
+import { EngineError, pausedError } from "../core/errors.js";
 import { Tasks, clip, deferred, firstLine, raceTimeout } from "../core/util.js";
 import type { Deferred } from "../core/util.js";
 import { egressPolicy } from "../egress/index.js";
@@ -332,6 +332,8 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     const agent = await inSpace(space, (db) => getAgent(db, input.agentId));
     if (!agent || agent.deletedAt)
       throw new EngineError("agent_unavailable", "That agent does not exist.");
+    // Before its session is made: a refused start leaves nothing behind.
+    if (agent.pausedAt) throw pausedError(agent.name);
     const parent = internal.parent;
     const parentSession = parent
       ? await inSpace(space, (db) => getSession(db, parent.sessionId))
@@ -401,6 +403,8 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     }));
     if (!agent || agent.deletedAt)
       throw new EngineError("agent_unavailable", "This chat's agent no longer exists.");
+    // Paused by the owner: no new work of any kind (chat, automation step, delegation).
+    if (agent.pausedAt) throw pausedError(agent.name);
     if (busy)
       throw new EngineError("busy", "A run is already active in this chat.", {
         activeRunId: busy.id,

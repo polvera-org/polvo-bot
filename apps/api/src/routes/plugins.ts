@@ -1,17 +1,20 @@
 // Plugins, through the kernel: status, health, settings (non-secret config through
 // `kernel.reconfigure`, secret fields through the credential store's plugin slots), actions,
-// enable and disable. `requiredBy` comes from `@polvo/automations`.
+// enable and disable. `requiredBy` comes from `@polvo/automations`. What a switched-off plugin
+// would give (abilities, needs, contributions) comes from `../plugins/facts.ts`.
 import { listPluginStates } from "@polvo/db";
 import { validatePluginConfig } from "@polvo/kernel";
-import type { PluginManifest as KernelManifest, SecretValue, SpaceRef } from "@polvo/kernel";
-import { pluginActionResultSchema, pluginPatchInput } from "@polvo/shared";
-import type { PluginDto, PluginHealth, SettingsField } from "@polvo/shared";
+import type { PluginHealth as KernelHealth, PluginManifest as KernelManifest, SecretValue, SpaceRef } from "@polvo/kernel";
+import { pluginActionResultSchema, pluginDtoSchema, pluginPatchInput, pluginSetupGuideSchema } from "@polvo/shared";
+import type { PluginActionResult, PluginDto, PluginHealth, SettingsField } from "@polvo/shared";
 import { z } from "zod";
 
 import type { RouteContext, ZApp } from "../app.js";
 import type { ApiDeps } from "../deps.js";
 import { inSpace, spaceOf } from "../http/context.js";
 import { ApiError, SETTINGS_ISSUES_MESSAGE, notFound } from "../http/errors.js";
+import { MARKET_PLUGIN } from "../market/service.js";
+import { factsOf, offContributes } from "../plugins/facts.js";
 
 const idParam = z.object({ id: z.string().regex(/^[a-z][a-z0-9-]{1,30}$/) });
 
@@ -22,10 +25,59 @@ function fieldsOf(m: KernelManifest): SettingsField[] {
   return (m.settings?.fields ?? []).map((f) => ({ ...f }) as SettingsField);
 }
 
-async function pluginDto(deps: ApiDeps, space: SpaceRef, id: string, stored: Map<string, { enabledAt: Date | null; config: unknown }>): Promise<PluginDto> {
-  const manifest = deps.kernel.manifests().find((m) => m.id === id);
-  if (!manifest) throw notFound("That plugin");
-  const status = deps.kernel.status(space.id).find((s) => s.pluginId === id);
+const sentence = (s: string) => {
+  const t = s.trim();
+  if (!t) return t;
+  const cap = t[0]!.toUpperCase() + t.slice(1);
+  return /[.!?]$/.test(cap) ? cap : `${cap}.`;
+};
+
+/**
+ * Splits a plugin's health line into what is wrong and what to do: "Cursor is not signed in: run
+ * `cursor-agent login` …" → message "Cursor is not signed in.", fix "Run `cursor-agent login` …".
+ */
+export function splitFix(message: string): { message: string; fix?: string } {
+  const m = /^(.*?)(?::\s+|\.\s+|;\s+)((?:run|install|set|paste|open|add|switch|turn|pick|check|fill|create|copy|sign)\b.*)$/is.exec(message.trim());
+  if (!m || !m[1]) return { message: message.trim() };
+  return { message: sentence(m[1]), fix: sentence(m[2]!) };
+}
+
+/** What was checked, from what the plugin reported. Harness plugins: installed, then signed in. */
+function checksOf(manifest: KernelManifest, h: KernelHealth): PluginHealth["checks"] {
+  if (!manifest.provides.includes("harness"))
+    return [{ id: "working", label: "Working", state: h.status === "ok" ? "ok" : "problem", ...(h.status === "ok" ? {} : { note: splitFix(h.message).message }) }];
+  const version = h.detail?.version;
+  const notFound = /not found|did not start/i.test(h.message);
+  return [
+    {
+      id: "installed",
+      label: "Installed on this machine",
+      state: notFound ? "problem" : version || h.status === "ok" ? "ok" : "unknown",
+      ...(version ? { note: `Version ${version}` } : {}),
+    },
+    {
+      id: "signed-in",
+      label: "Signed in",
+      state: notFound ? "unknown" : h.status === "ok" ? "ok" : "problem",
+    },
+  ];
+}
+
+function healthDto(manifest: KernelManifest, h: KernelHealth, at: string): PluginHealth {
+  const { message, fix } = splitFix(h.message);
+  const detail = Object.fromEntries(Object.entries(h.detail ?? {}).filter(([, v]) => typeof v === "string"));
+  return {
+    status: h.status,
+    message,
+    ...(fix ? { fix } : {}),
+    ...(Object.keys(detail).length ? { detail } : {}),
+    checks: checksOf(manifest, h),
+    checkedAt: at,
+  };
+}
+
+async function contributesOf(deps: ApiDeps, space: SpaceRef, id: string, enabled: boolean): Promise<PluginDto["contributes"]> {
+  if (!enabled) return offContributes(id);
   const registry = deps.kernel.registry(space.id);
   const harnesses = [];
   for (const h of registry.harnesses().filter((r) => r.pluginId === id)) {
@@ -37,21 +89,52 @@ async function pluginDto(deps: ApiDeps, space: SpaceRef, id: string, stored: Map
     }
     harnesses.push({ id: h.value.id, name: h.value.name, models, reportsCost: h.value.capabilities.cost !== "none" });
   }
+  return {
+    harnesses,
+    channels: registry
+      .channels()
+      .filter((c) => c.pluginId === id)
+      .map((c) => ({ id: c.value.id, name: (c.value as { name?: string }).name ?? c.value.id })),
+    automationNodes: registry
+      .nodeTypes()
+      .filter((n) => n.pluginId === id)
+      .map((n) => ({ type: n.value.type, kind: n.value.kind, label: n.value.label, description: n.value.description, pluginId: id })),
+    tools: registry
+      .tools()
+      .filter((t) => t.pluginId === id && (!t.value.surface || t.value.surface.includes("agent")))
+      .map((t) => ({ name: t.value.name, label: t.value.title, description: t.value.description })),
+    bundles: registry
+      .bundles()
+      .filter((b) => b.pluginId === id)
+      .flatMap((b) => [...(b.value.automations ?? []), ...(b.value.agents ?? []), ...(b.value.skills ?? [])].map((e) => e.key)),
+  };
+}
+
+/** Runs the plugin's check now and remembers when. Never throws for a plugin failure. */
+async function checkNow(deps: ApiDeps, space: SpaceRef, id: string): Promise<void> {
+  await deps.kernel.health(space.id, id);
+  checkedAt.set(`${space.id}:${id}`, new Date().toISOString());
+}
+
+async function pluginDto(deps: ApiDeps, space: SpaceRef, id: string, stored: Map<string, { enabledAt: Date | null; config: unknown }>): Promise<PluginDto> {
+  const manifest = deps.kernel.manifests().find((m) => m.id === id);
+  if (!manifest) throw notFound("That plugin");
+  let status = deps.kernel.status(space.id).find((s) => s.pluginId === id);
+  // A plugin that is on but was never checked is checked now, so the page has a status to show.
+  if (status?.enabled && !status.health) {
+    await checkNow(deps, space, id);
+    status = deps.kernel.status(space.id).find((s) => s.pluginId === id);
+  }
+  const enabled = status?.enabled ?? false;
+  const facts = factsOf(id);
   const secretKeys = new Set(fieldsOf(manifest).filter((f) => f.kind === "secret").map((f) => f.key));
   const slots = (await deps.credentials.list(space, { pluginId: id }))
     .map((c) => c.slot)
     .filter((s): s is string => typeof s === "string" && secretKeys.has(s));
   const row = stored.get(id);
   const key = `${space.id}:${id}`;
-  const health: PluginHealth | null = status?.health
-    ? {
-        status: status.health.status,
-        message: status.health.message,
-        ...(status.health.detail ? { detail: status.health.detail } : {}),
-        checks: [],
-        checkedAt: checkedAt.get(key) ?? new Date().toISOString(),
-      }
-    : null;
+  const health = status?.health ? healthDto(manifest, status.health, checkedAt.get(key) ?? new Date().toISOString()) : null;
+  const guide = facts?.setupGuide?.();
   return {
     id: manifest.id,
     name: manifest.name,
@@ -59,39 +142,22 @@ async function pluginDto(deps: ApiDeps, space: SpaceRef, id: string, stored: Map
     summary: manifest.summary,
     description: manifest.description,
     provides: manifest.provides,
-    abilities: [],
-    needs: [],
+    abilities: facts?.abilities ?? [],
+    needs: facts?.needs ?? [],
     requires: manifest.requires ?? [],
-    contributes: {
-      harnesses,
-      channels: registry
-        .channels()
-        .filter((c) => c.pluginId === id)
-        .map((c) => ({ id: c.value.id, name: (c.value as { name?: string }).name ?? c.value.id })),
-      automationNodes: registry
-        .nodeTypes()
-        .filter((n) => n.pluginId === id)
-        .map((n) => ({ type: n.value.type, kind: n.value.kind, label: n.value.label, description: n.value.description, pluginId: id })),
-      tools: registry
-        .tools()
-        .filter((t) => t.pluginId === id)
-        .map((t) => ({ name: t.value.name, label: t.value.title, description: t.value.description })),
-      bundles: registry
-        .bundles()
-        .filter((b) => b.pluginId === id)
-        .flatMap((b) => [...(b.value.agents ?? []), ...(b.value.skills ?? []), ...(b.value.automations ?? [])].map((e) => e.key)),
-    },
+    contributes: await contributesOf(deps, space, id, enabled),
     settings: { fields: fieldsOf(manifest), actions: (manifest.settings?.actions ?? []).map((a) => ({ ...a })) },
+    setupGuide: guide ? pluginSetupGuideSchema.parse(guide) : null,
     needsCredentials: [],
     state: {
       pluginId: id,
-      enabled: status?.enabled ?? false,
+      enabled,
       enabledAt: row?.enabledAt ? row.enabledAt.toISOString() : null,
       config: (row?.config as Record<string, unknown> | undefined) ?? {},
       secretsSet: slots,
     },
     status: {
-      enabled: status?.enabled ?? false,
+      enabled,
       ...(status?.error ? { error: status.error } : {}),
       health,
       requiredBy: await deps.automations.requiredBy(space, id),
@@ -100,10 +166,10 @@ async function pluginDto(deps: ApiDeps, space: SpaceRef, id: string, stored: Map
 }
 
 /** The secret as the store takes it for a field's credential type. */
-function slotSecret(type: string, value: string): SecretValue {
+function slotSecret(key: string, type: string, value: string): SecretValue {
   if (type === "basic") {
     const at = value.indexOf(":");
-    if (at <= 0) throw new ApiError("validation_error", SETTINGS_ISSUES_MESSAGE, { issues: [{ key: "secret", message: 'Write it as "username:password".' }] });
+    if (at <= 0) throw new ApiError("validation_error", SETTINGS_ISSUES_MESSAGE, { issues: [{ key, message: 'Write it as "username:password".' }] });
     return { type: "basic", username: value.slice(0, at), password: value.slice(at + 1) };
   }
   if (type === "ssh_key") return { type: "ssh_key", privateKey: value };
@@ -116,19 +182,21 @@ export function pluginRoutes(app: ZApp, ctx: RouteContext): void {
   const stateMap = async (req: Parameters<typeof inSpace>[0]) =>
     new Map((await inSpace(req, (db) => listPluginStates(db))).map((r) => [r.pluginId, { enabledAt: r.enabledAt, config: r.config }]));
 
-  app.get("/api/plugins", async (req) => {
+  app.get("/api/plugins", { schema: { response: { 200: z.object({ items: z.array(pluginDtoSchema) }) } } }, async (req) => {
     const space = spaceOf(req);
     const stored = await stateMap(req);
     const items: PluginDto[] = [];
-    for (const m of deps.kernel.manifests()) items.push(await pluginDto(deps, space, m.id, stored));
+    // The core catalog ships as the plugin `bundles`; on the plugins page it is the marketplace row.
+    for (const m of deps.kernel.manifests())
+      if (m.id !== MARKET_PLUGIN) items.push(await pluginDto(deps, space, m.id, stored));
     return { items };
   });
 
-  app.get("/api/plugins/:id", { schema: { params: idParam } }, async (req) =>
+  app.get("/api/plugins/:id", { schema: { params: idParam, response: { 200: pluginDtoSchema } } }, async (req) =>
     pluginDto(deps, spaceOf(req), req.params.id, await stateMap(req)),
   );
 
-  app.patch("/api/plugins/:id", { schema: { params: idParam, body: pluginPatchInput } }, async (req) => {
+  app.patch("/api/plugins/:id", { schema: { params: idParam, body: pluginPatchInput, response: { 200: pluginDtoSchema } } }, async (req) => {
     const space = spaceOf(req);
     const id = req.params.id;
     const manifest = deps.kernel.manifests().find((m) => m.id === id);
@@ -143,42 +211,58 @@ export function pluginRoutes(app: ZApp, ctx: RouteContext): void {
       if (!checked.ok) issues.push(...checked.issues);
     }
     const secretFields = new Map(fields.filter((f) => f.kind === "secret").map((f) => [f.key, f]));
-    for (const key of Object.keys(b.secrets ?? {})) {
-      if (!secretFields.has(key)) issues.push({ key, message: "This plugin has no secret setting by that name." });
+    const secrets: [string, SecretValue | null, string][] = [];
+    for (const [key, value] of Object.entries(b.secrets ?? {})) {
+      const field = secretFields.get(key);
+      if (!field) {
+        issues.push({ key, message: "This plugin has no key by that name." });
+        continue;
+      }
+      try {
+        secrets.push([key, value === "" ? null : slotSecret(key, field.kind === "secret" ? field.credentialType : "api_key", value), field.label]);
+      } catch (err) {
+        if (err instanceof ApiError) issues.push(...((err.details as { issues: { key: string; message: string }[] }).issues ?? []));
+        else throw err;
+      }
     }
     if (issues.length) throw new ApiError("validation_error", SETTINGS_ISSUES_MESSAGE, { issues });
 
-    for (const [key, value] of Object.entries(b.secrets ?? {})) {
-      const field = secretFields.get(key)!;
-      if (value === "") await deps.credentials.clearSlot(space, id, key);
-      else
-        await deps.credentials.setSlot(space, {
-          pluginId: id,
-          slot: key,
-          secret: slotSecret(field.kind === "secret" ? field.credentialType : "api_key", value),
-          label: `${manifest.name}: ${field.label}`,
-        });
+    for (const [key, secret, label] of secrets) {
+      if (secret === null) await deps.credentials.clearSlot(space, id, key);
+      else await deps.credentials.setSlot(space, { pluginId: id, slot: key, secret, label: `${manifest.name}: ${label}` });
     }
     if (b.config !== undefined) await deps.kernel.reconfigure(space.id, id, b.config);
     if (b.enabled === true) await deps.kernel.enable(space.id, id);
     if (b.enabled === false) await deps.kernel.disable(space.id, id);
+    // A switch or a settings save changes what the check would say: check again while it is on.
+    const on = deps.kernel.status(space.id).find((s) => s.pluginId === id)?.enabled ?? false;
+    if (on && (b.enabled === true || b.config !== undefined || secrets.length > 0)) await checkNow(deps, space, id);
     return pluginDto(deps, space, id, await stateMap(req));
   });
 
-  app.post("/api/plugins/:id/health", { schema: { params: idParam } }, async (req) => {
+  app.post("/api/plugins/:id/health", { schema: { params: idParam, response: { 200: pluginDtoSchema } } }, async (req) => {
     const space = spaceOf(req);
-    await deps.kernel.health(space.id, req.params.id);
-    checkedAt.set(`${space.id}:${req.params.id}`, new Date().toISOString());
+    if (!deps.kernel.manifests().some((m) => m.id === req.params.id)) throw notFound("That plugin");
+    await checkNow(deps, space, req.params.id);
     return pluginDto(deps, space, req.params.id, await stateMap(req));
   });
 
   app.post(
     "/api/plugins/:id/actions/:action",
     { schema: { params: idParam.extend({ action: z.string().min(1).max(64) }), response: { 200: pluginActionResultSchema } } },
-    async (req) => {
+    async (req): Promise<PluginActionResult> => {
+      const space = spaceOf(req);
+      const manifest = deps.kernel.manifests().find((m) => m.id === req.params.id);
+      if (!manifest) throw notFound("That plugin");
+      if (!(manifest.settings?.actions ?? []).some((a) => a.id === req.params.action)) throw notFound("That button");
       const started = Date.now();
-      const r = await deps.kernel.action(spaceOf(req).id, req.params.id, req.params.action);
-      return { ok: r.ok, message: r.message, tookMs: Date.now() - started };
+      const r = await deps.kernel.action(space.id, req.params.id, req.params.action);
+      const tookMs = Date.now() - started;
+      if (r.ok) return { ok: true, message: r.message, tookMs };
+      // A failed try also refreshes the status line, so both say the same thing.
+      await checkNow(deps, space, req.params.id).catch(() => undefined);
+      const { message, fix } = splitFix(r.message);
+      return { ok: false, message, ...(fix ? { fix } : {}), tookMs };
     },
   );
 }

@@ -90,13 +90,16 @@ with a one-line note. They move to shared at contract freeze:
   `sourcePort`, and `dailyCapMicrousd`.
 - `automationFactsExt`: `issues`, `runnable`, `triggerSummary`, `nextRunAt`, `updateAvailable`, `edited`.
 - `automationRunActionInput`: the empty body of cancel and retry.
-- `credentialSchemaExt`, `pluginActionResultExt`: same as shared, named for freeze.
 - `healthSchema`: `GET /health`.
 - `approvalDecisionInputExt`: `remember`.
 - `discardInput`: `confirm`.
-- `agentTraitsPending`: traits are echoed, not stored.
-- `storedAttachmentPending`, `threadClearedPending`, `delegationEdgeIdPending`: internal shapes.
-- Notes with no shape change: budget stored weekly and shown monthly (x 52/12, "no limit" is a
-  100,000 USD sentinel); `pluginId` on credential create is ignored; plugin `abilities`, `needs`
-  and `contributes` are empty while disabled; plugin health `checkedAt` lives in memory;
-  `lastMessage.from` is inferred; typed slash commands have no engine entry point.
+- `storedAttachmentPending`, `threadClearedPending`: internal shapes.
+- Notes with no shape change: `lastMessage.from` is inferred; typed slash commands have no
+  engine entry point.
+
+Mapping decisions in the manage and settings routes (no shape change): the budget is stored
+weekly and shown monthly (x 52/12; "no limit" is a 100,000 USD sentinel); agent `traits` are kept
+as the style block of the instructions (`traitsInInstructions` in shared reads them back); a
+`pluginId: "slack"` credential fills the Slack plugin's bot-token slot, other plugin keys go
+through `PATCH /plugins/:id { secrets }`; plugin health `checkedAt` lives in memory per process;
+team lines have a composite key, and their `id` is a stable uuid derived from the pair.

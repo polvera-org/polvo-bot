@@ -5,6 +5,7 @@ import type {
   CredentialCreateInput,
   CredentialDto,
   CredentialUpdateInput,
+  HarnessCheck,
   SpaceSettingsDto,
   SpaceSettingsPatch,
   WorkspaceCheckDto,
@@ -68,6 +69,27 @@ export function useArchiveSpace() {
 export const getAbout = () => request<About>("/about", { space: false });
 export const useAbout = () =>
   useQuery({ queryKey: ["about"], queryFn: getAbout, staleTime: 5 * 60_000 });
+
+/**
+ * The programs agents think with, as this machine has them (host-level, signed in). `recheck`
+ * looks again instead of answering from the last look.
+ */
+export const getPrograms = async (opts: { recheck?: boolean } = {}) =>
+  (
+    await request<{ items: HarnessCheck[] }>("/programs", {
+      space: false,
+      query: { recheck: opts.recheck ? "1" : undefined },
+    })
+  ).items;
+export const usePrograms = () => useQuery({ queryKey: ["programs"], queryFn: () => getPrograms() });
+/** "Check again": look for the programs afresh, and keep what was found. */
+export function useRecheckPrograms() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => getPrograms({ recheck: true }),
+    onSuccess: (items) => qc.setQueryData(["programs"], items),
+  });
+}
 
 /* ---- workspaces: the repos (or folders) agents work in ---- */
 

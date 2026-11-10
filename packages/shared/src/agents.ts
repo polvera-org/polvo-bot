@@ -148,3 +148,28 @@ export const agentToolOption = z.object({
   needsLogin: z.boolean().default(false),
 });
 export type AgentToolOption = z.infer<typeof agentToolOption>;
+
+/**
+ * A program an agent can think with (a harness plugin), as this machine has it right now: switched
+ * on in the space, installed, signed in. `ready: false` says why in `reason` (plain words), so the
+ * editor can offer it honestly or leave it out.
+ */
+export const agentProgramOption = z.object({
+  id: z.string(),
+  name: z.string(),
+  /** Switched on in this space (its plugin). */
+  enabled: z.boolean(),
+  /** Switched on, and its last check passed. */
+  ready: z.boolean(),
+  /** Why it is not ready, in plain words. Null when ready. */
+  reason: z.string().nullable(),
+  models: z.array(z.object({ id: z.string(), name: z.string() })),
+});
+export type AgentProgramOption = z.infer<typeof agentProgramOption>;
+
+/** `GET /agent-editor/options`. */
+export const agentEditorOptions = z.object({
+  tools: z.array(agentToolOption),
+  programs: z.array(agentProgramOption).default([]),
+});
+export type AgentEditorOptions = z.infer<typeof agentEditorOptions>;

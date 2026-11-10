@@ -93,7 +93,9 @@ describe.skipIf(!reachable)("space resources", () => {
       pluginManifestSchema.parse(p);
       pluginStatusSchema.parse(p.status);
     }
-    expect(plugins.map((p) => p.id)).toEqual(expect.arrayContaining(["testkit", "echo", "bundles"]));
+    expect(plugins.map((p) => p.id)).toEqual(expect.arrayContaining(["testkit", "echo"]));
+    // The core catalog plugin is the marketplace itself, not something the owner switches.
+    expect(plugins.map((p) => p.id)).not.toContain("bundles");
     const testkit = plugins.find((p) => p.id === "testkit")!;
     expect(testkit).toMatchObject({ state: { enabled: true }, contributes: { harnesses: [{ id: "fake" }] } });
 

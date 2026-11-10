@@ -28,6 +28,7 @@ import type {
   ThreadSegment,
   WorkspaceDto,
 } from "@polvo/shared";
+import { traitsInInstructions } from "@polvo/shared";
 
 export const iso = (d: Date): string => d.toISOString();
 export const isoOrNull = (d: Date | null | undefined): string | null => (d ? d.toISOString() : null);
@@ -117,7 +118,8 @@ export function agentDto(
     skills: grants.skillIds,
     avatarSeed: a.avatarSeed,
     directChat: a.directChat,
-    traits: grants.traits ?? [],
+    // Stored as the style block in the instructions (shared `agentStyle.ts`), read back from it.
+    traits: grants.traits ?? traitsInInstructions(a.instructions),
     credentialIds: grants.credentialIds,
     perRunLimitUsd: usdOrNull(a.runCapMicrousd),
     weeklyLimitUsd: usdOrNull(a.weekCapMicrousd),

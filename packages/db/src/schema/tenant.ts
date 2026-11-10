@@ -303,6 +303,8 @@ export const agents = pgTable(
     // Null = the space default.
     runCapMicrousd: microusd("run_cap_microusd"),
     weekCapMicrousd: microusd("week_cap_microusd"),
+    // Paused by the owner: starts no new run (chat, automation step, delegation) until resumed.
+    pausedAt: timestamp("paused_at", { withTimezone: true }),
     ...sourceColumns(),
     deletedAt: timestamp("deleted_at", { withTimezone: true }),
     ...timestamps(),

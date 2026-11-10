@@ -1,0 +1,105 @@
+// Workspace folders on this machine: `~` paths, the "new empty folder" option, and the plain
+// words for "can polvo open it?" (`POST /workspaces/:id/check`).
+import { execFile } from "node:child_process";
+import { mkdir, readdir, stat } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { promisify } from "node:util";
+
+import type { WorkspaceCheckDto } from "@polvo/shared";
+
+const run = promisify(execFile);
+
+/** Where "A new empty folder" puts projects: `~/polvo-workspaces/<name>`. */
+export const NEW_FOLDERS = "polvo-workspaces";
+
+const homeDir = (): string => process.env.HOME || os.homedir();
+
+/** `~` and `~/x` become absolute; anything else is left as written. */
+export function expandHome(p: string): string {
+  if (p === "~") return homeDir();
+  if (p.startsWith("~/")) return path.join(homeDir(), p.slice(2));
+  return p;
+}
+
+/** True for the path the screen sends for "A new empty folder". */
+export const isNewFolderPath = (raw: string): boolean => raw.startsWith(`~/${NEW_FOLDERS}/`);
+
+/** git with no system or user config (no hooks, no signing), so the result is the same everywhere. */
+async function git(cwd: string, args: string[]): Promise<{ ok: boolean; out: string }> {
+  try {
+    const r = await run("git", args, {
+      cwd,
+      timeout: 30_000,
+      env: {
+        PATH: process.env.PATH ?? "/usr/bin:/bin",
+        HOME: homeDir(),
+        GIT_CONFIG_NOSYSTEM: "1",
+        GIT_CONFIG_GLOBAL: "/dev/null",
+        GIT_TERMINAL_PROMPT: "0",
+      },
+    });
+    return { ok: true, out: r.stdout.trim() };
+  } catch {
+    return { ok: false, out: "" };
+  }
+}
+
+/**
+ * "A new empty folder": makes the folder and a git project in it with one empty commit on `branch`,
+ * which is what the workspaces package needs to mirror it. A folder that is there already and not
+ * empty is left as it is (the check then says what is wrong with it, if anything).
+ */
+export async function makeEmptyProject(dir: string, branch: string): Promise<void> {
+  await mkdir(dir, { recursive: true, mode: 0o755 });
+  if ((await readdir(dir)).length > 0) return;
+  const id = ["-c", "user.name=polvo", "-c", "user.email=polvo@localhost", "-c", "commit.gpgsign=false"];
+  if (!(await git(dir, ["init", "-q", "-b", branch])).ok) throw new Error("git init failed");
+  if (!(await git(dir, [...id, "commit", "-q", "--allow-empty", "-m", "Start"])).ok)
+    throw new Error("the first commit failed");
+}
+
+export const checkOk: WorkspaceCheckDto = { ok: true, message: null, fix: null };
+
+const notGit: WorkspaceCheckDto = {
+  ok: false,
+  message: "That folder is not a git project.",
+  fix: "Run `git init` in it and make a first commit, or pick another folder.",
+};
+const noCommits: WorkspaceCheckDto = {
+  ok: false,
+  message: "The project has no commits yet.",
+  fix: "Make a first commit in it, then check again.",
+};
+
+/** A path workspace's folder, as it is now. Null = fine. */
+export async function folderProblem(dir: string): Promise<WorkspaceCheckDto | null> {
+  const st = await stat(dir).catch(() => null);
+  if (!st) return { ok: false, message: `The folder is not there any more (${dir}).`, fix: "Check the path, or remove this workspace." };
+  if (!st.isDirectory()) return { ok: false, message: `${dir} is a file, not a folder.`, fix: "Pick the folder the project is in." };
+  const inside = await git(dir, ["rev-parse", "--is-inside-work-tree"]);
+  if (!inside.ok) return notGit;
+  const head = await git(dir, ["rev-parse", "--verify", "-q", "HEAD"]);
+  if (!head.ok) return noCommits;
+  return null;
+}
+
+/** What a failed prepare left in `status_detail`, in the screen's words. */
+export function problemOf(w: { sourceKind: string; sourcePath: string | null; cloneUrl: string | null; statusDetail: string | null }): WorkspaceCheckDto {
+  const detail = w.statusDetail ?? "";
+  if (w.sourceKind === "clone")
+    return {
+      ok: false,
+      message: `Couldn't copy it from ${w.cloneUrl ?? "that address"}.`,
+      fix: "Check the address and your connection, or remove this workspace.",
+    };
+  if (/not a git repository/i.test(detail)) return notGit;
+  if (/not readable by the service|permission/i.test(detail))
+    return { ok: false, message: "polvo can't read that folder.", fix: "Check who may read it, or pick another folder." };
+  if (/must be absolute/i.test(detail))
+    return { ok: false, message: "The path has to be a full one, like /Users/you/project.", fix: "Remove this workspace and add it again with the full path." };
+  if (/does not exist|not a (readable )?directory/i.test(detail))
+    return { ok: false, message: `There is no folder at ${w.sourcePath ?? "that path"}.`, fix: "Check the path, or remove this workspace." };
+  if (/HEAD|commit|branch/i.test(detail)) return noCommits;
+  return { ok: false, message: "polvo couldn't open that folder.", fix: "Check the folder, or remove this workspace." };
+}
