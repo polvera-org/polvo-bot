@@ -1,14 +1,40 @@
-import { agentInputSchema, agentPatchSchema } from "@polvo/shared";
+import {
+  agentDraftInput,
+  agentInputSchema,
+  agentPatchSchema,
+  agentReviseInput,
+} from "@polvo/shared";
 
 import { OWNER } from "../fixtures";
-import { conflict, invalid, parse, route } from "../http";
-import { strip, T, type AgentRow, type EdgeRow, type SkillRow, type WorkspaceRow } from "../types";
+import { agentTools } from "../fixtures/agents";
+import { conflict, HttpError, invalid, parse, route } from "../http";
+import {
+  strip,
+  T,
+  type AgentRow,
+  type CredentialRow,
+  type EdgeRow,
+  type RunRow,
+  type SessionRow,
+  type SkillRow,
+  type WorkspaceRow,
+} from "../types";
+import { draftInstructions, isHelperAvailable, reviseInstructions } from "./agentHelp";
 import { getInSpace, inSpace, items, slugify } from "./util";
+
+/** Writing help takes a moment, and may be off (no key set): the editor must cope with both. */
+async function helperGate(ctx: Parameters<typeof inSpace>[0]) {
+  await new Promise<void>((done) => ctx.later(900, done));
+  if (!isHelperAvailable())
+    throw new HttpError("not_configured", "Writing help needs a key that has not been set up.");
+}
 
 function checkRefs(
   ctx: Parameters<typeof inSpace>[0],
-  v: { skills?: string[]; defaultWorkspaceId?: string | null },
+  v: { skills?: string[]; defaultWorkspaceId?: string | null; credentialIds?: string[] },
 ) {
+  const logins = new Set(inSpace<CredentialRow>(ctx, T.credentials).map((c) => c.id));
+  if (v.credentialIds?.some((id) => !logins.has(id))) throw invalid("Unknown saved login");
   const skills = new Set(inSpace<SkillRow>(ctx, T.skills).map((s) => s.id));
   if (v.skills?.some((id) => !skills.has(id))) throw invalid("Unknown skill");
   if (v.defaultWorkspaceId)
@@ -16,6 +42,23 @@ function checkRefs(
 }
 
 export const routes = [
+  route("GET", "/agent-editor/options", () => ({ tools: agentTools() })),
+
+  route("POST", "/agent-editor/draft", async (ctx) => {
+    const v = parse(agentDraftInput, ctx.body);
+    await helperGate(ctx);
+    return {
+      instructions: draftInstructions(v.name, v.job, v.traitLines),
+      summary: `Written from "${v.job}"${v.traitLines.length ? " and the traits you chose" : ""}.`,
+    };
+  }),
+
+  route("POST", "/agent-editor/revise", async (ctx) => {
+    const v = parse(agentReviseInput, ctx.body);
+    await helperGate(ctx);
+    return reviseInstructions(v.name, v.instructions, v.request);
+  }),
+
   route("GET", "/agents", (ctx) =>
     items(inSpace<AgentRow>(ctx, T.agents).sort((a, b) => a.name.localeCompare(b.name))),
   ),
@@ -55,12 +98,27 @@ export const routes = [
     const agent = getInSpace<AgentRow>(ctx, T.agents, ctx.params.id ?? "", "Agent");
     const v = parse(agentPatchSchema, ctx.body);
     checkRefs(ctx, v);
-    const next = ctx.db.table<AgentRow>(T.agents).update(agent.id, { ...v, updatedAt: ctx.now() });
+    const next = ctx.db.table<AgentRow>(T.agents).update(agent.id, {
+      ...v,
+      ...(agent.isBundled ? { editedSinceInstall: true } : {}),
+      updatedAt: ctx.now(),
+    });
     return strip(next ?? agent);
   }),
 
   route("DELETE", "/agents/:id", (ctx) => {
     const agent = getInSpace<AgentRow>(ctx, T.agents, ctx.params.id ?? "", "Agent");
+    const mine = new Set(
+      ctx.db
+        .table<SessionRow>(T.sessions)
+        .where((s) => s.agentId === agent.id)
+        .map((s) => s.id),
+    );
+    const busy = ctx.db
+      .table<RunRow>(T.runs)
+      .where((r) => mine.has(r.sessionId) && !["succeeded", "failed", "canceled"].includes(r.status));
+    if (busy.length > 0)
+      throw conflict(`${agent.name} is working right now. Stop its run first, then delete it.`);
     ctx.db.table<AgentRow>(T.agents).remove(agent.id);
     ctx.db
       .table<EdgeRow>(T.edges)

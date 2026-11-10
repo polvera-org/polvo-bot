@@ -38,6 +38,14 @@ const agentFields = {
     .transform((v) => (v ? v : null)),
   /** Offered in the chat picker. False = delegate-only. */
   directChat: z.boolean(),
+  /** Ids of the friendly traits chosen in the editor (tone, thoroughness, check-ins). Provisional. */
+  traits: z.array(z.string().trim().min(1).max(40)).max(20),
+  /** Saved logins (credential ids) the agent's tools may use. Never the secret. Provisional (AGT-5). */
+  credentialIds: z.array(z.uuid()).max(200),
+  /** Most one run may cost, in USD. Null = the space's limit applies. Provisional (AGT-7). */
+  perRunLimitUsd: z.number().nonnegative().max(10_000).nullable(),
+  /** Most this agent may spend in a week, in USD. Null = the space's limit applies. Provisional. */
+  weeklyLimitUsd: z.number().nonnegative().max(100_000).nullable(),
 };
 
 export const agentInputSchema = z.object({
@@ -53,6 +61,10 @@ export const agentInputSchema = z.object({
   skills: agentFields.skills.default([]),
   avatarSeed: agentFields.avatarSeed.optional().transform((v) => v ?? null),
   directChat: agentFields.directChat.default(true),
+  traits: agentFields.traits.default([]),
+  credentialIds: agentFields.credentialIds.default([]),
+  perRunLimitUsd: agentFields.perRunLimitUsd.default(null),
+  weeklyLimitUsd: agentFields.weeklyLimitUsd.default(null),
 });
 export type AgentInput = z.infer<typeof agentInputSchema>;
 /** What a client sends on create (before server defaults). */
@@ -78,13 +90,61 @@ export const agentSchema = z.object({
   skills: z.array(z.uuid()),
   avatarSeed: z.string().nullable(),
   directChat: z.boolean(),
+  // Added by the editor. Optional on the DTO so rows built before them still type-check; the
+  // API always sends them, and a reader treats absent as `[]` / `null`.
+  traits: z.array(z.string()).optional(),
+  credentialIds: z.array(z.uuid()).optional(),
+  perRunLimitUsd: z.number().nullable().optional(),
+  weeklyLimitUsd: z.number().nullable().optional(),
   isBundled: z.boolean(),
   bundledVersion: z.string().nullable(),
   /** Bundled copy is unedited and a newer bundled version exists. */
   updateAvailable: z.boolean().optional(),
+  /** A bundled (marketplace) agent the owner has changed since it was added. Provisional. */
+  editedSinceInstall: z.boolean().optional(),
   createdByKind: actorKind,
   createdById: z.string(),
   createdAt: isoDate,
   updatedAt: isoDate,
 });
 export type AgentDto = z.infer<typeof agentSchema>;
+
+/**
+ * Writing help for the editor (AGT-4). `POST /agent-editor/draft` and `POST /agent-editor/revise`.
+ * The helper sees only what is in the request: no secrets, no workspace content. Without a key it
+ * answers 503 `not_configured` and the editor falls back to hand-writing. Provisional.
+ */
+export const agentDraftInput = z.object({
+  name: z.string().trim().min(1).max(80),
+  job: z.string().trim().min(1).max(200),
+  /** One plain sentence per chosen trait ("Keep a warm, friendly tone."). */
+  traitLines: z.array(z.string().max(300)).max(20).default([]),
+});
+export type AgentDraftInput = z.input<typeof agentDraftInput>;
+
+export const agentReviseInput = z.object({
+  name: z.string().trim().min(1).max(80),
+  job: z.string().trim().max(200).default(""),
+  instructions: z.string().max(50_000),
+  /** What the owner asked for: "shorter", "add a rule about tone". */
+  request: z.string().trim().min(1).max(500),
+});
+export type AgentReviseInput = z.input<typeof agentReviseInput>;
+
+export const agentHelpResult = z.object({
+  /** The proposed instructions, markdown, without the traits block (the editor keeps that). */
+  instructions: z.string(),
+  /** One line saying what was done, for the proposal card. */
+  summary: z.string(),
+});
+export type AgentHelpResult = z.infer<typeof agentHelpResult>;
+
+/** `GET /agent-editor/options`: what the Advanced section can offer. Provisional. */
+export const agentToolOption = z.object({
+  id: z.string(),
+  label: z.string(),
+  description: z.string(),
+  /** Needs a saved login to be useful ("Send email"). */
+  needsLogin: z.boolean().default(false),
+});
+export type AgentToolOption = z.infer<typeof agentToolOption>;
