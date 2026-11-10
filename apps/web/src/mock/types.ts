@@ -13,6 +13,8 @@ import type {
   SessionDto,
   SkillDto,
   SpaceDto,
+  ThreadDividerReason,
+  ThreadKind,
   WorkspaceDto,
 } from "@polvo/shared";
 
@@ -34,6 +36,35 @@ export type PageRow = Scoped<PageDetailDto>;
 export type SessionRow = Scoped<SessionDto>;
 export type MessageRow = Scoped<MessageDto>;
 export type RunRow = Scoped<RunDto>;
+/**
+ * One conversation: with an agent, or the place a routine posts its runs. Everything the chat
+ * list shows (last line, unread, state) is worked out from sessions, runs and events on read.
+ */
+export type ThreadRow = {
+  id: string;
+  spaceId: string;
+  kind: ThreadKind;
+  agentId: string | null;
+  automationId: string | null;
+  /** Session behind the current segment; null until the segment's first prompt. */
+  currentSessionId: string | null;
+  /** Index of the current segment. */
+  segmentIndex: number;
+  /** First segment still shown; `/clear` moves it forward. */
+  visibleFrom: number;
+  /** When the owner last opened the thread. Anything that finished later is unread. */
+  readAt: string;
+  /** Dividers: a new conversation, a compacted context, a changed workspace. */
+  marks: { id: string; at: string; segmentIndex: number; reason: ThreadDividerReason }[];
+  createdAt: string;
+};
+/** `id` is the space id. Spend is worked out from the runs; only the limits are stored. */
+export type BudgetRow = {
+  id: string;
+  spaceId: string;
+  monthlyLimitUsd: number | null;
+  perRunLimitUsd: number | null;
+};
 /** `id` is `<runId>:<seq>`. */
 export type EventRow = { id: string; spaceId: string; event: RunEvent };
 /** `id` is the session id. */
@@ -66,6 +97,7 @@ export const T = {
   automations: "automations",
   automationRuns: "automationRuns",
   pages: "pages",
+  threads: "threads",
   sessions: "sessions",
   messages: "messages",
   runs: "runs",
@@ -74,7 +106,13 @@ export const T = {
   pluginStates: "pluginStates",
   marketInstalls: "marketInstalls",
   playback: "playback",
+  budgets: "budgets",
+  /** One row, `id: "install"`: whether setup ran and who is signed in. */
+  install: "install",
 } as const;
+
+/** `signedIn` false = `/me` answers 401 until the owner signs in again. */
+export type InstallRow = { id: "install"; setupDone: boolean; signedIn: boolean };
 
 /** Drop the store-only `spaceId` before a row goes on the wire. */
 export function strip<R extends { spaceId: string }>(row: R): Omit<R, "spaceId"> {

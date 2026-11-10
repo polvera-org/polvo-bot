@@ -1,0 +1,65 @@
+@layer polvo.components {
+  .polvo-form-stack {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--polvo-space-5);
+    margin: 0;
+  }
+
+  .polvo-form-field {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--polvo-space-2);
+    font-family: var(--polvo-font-sans);
+  }
+  .polvo-form-field__text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+  .polvo-form-field__label {
+    font-size: var(--polvo-text-sm);
+    font-weight: var(--polvo-weight-semibold);
+    color: var(--polvo-text);
+  }
+  .polvo-form-field__optional {
+    font-weight: var(--polvo-weight-regular);
+    color: var(--polvo-text-muted);
+  }
+  .polvo-form-field__description {
+    font-size: var(--polvo-text-sm);
+    color: var(--polvo-text-muted);
+  }
+  .polvo-form-field__control {
+    min-width: 0;
+  }
+  .polvo-form-field__error {
+    font-size: var(--polvo-text-sm);
+    color: var(--polvo-danger);
+  }
+
+  /* row: text on the left, a small control on the right, error underneath */
+  .polvo-form-field--row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: var(--polvo-space-4);
+    min-height: 44px;
+  }
+  .polvo-form-field--row > .polvo-form-field__control {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+  }
+  .polvo-form-field--row > .polvo-form-field__error {
+    grid-column: 1 / -1;
+  }
+  .polvo-form-field--row .polvo-form-field__label {
+    font-size: var(--polvo-text-md);
+    font-weight: var(--polvo-weight-medium);
+  }
+  /* inside a RowGroup a field is one of its rows */
+  .polvo-row-group__surface > .polvo-form-field {
+    padding: var(--polvo-space-3) var(--polvo-space-4);
+  }
+}

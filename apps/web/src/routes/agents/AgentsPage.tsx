@@ -1,32 +1,24 @@
-import { AgentAvatar, Badge, Button, ListGroup, ListRow, PageHeader } from "@polvo/ui";
-import { Bot, Plus } from "lucide-react";
+import { AgentAvatar, Badge, ListGroup, ListRow } from "@polvo/ui";
+import { Bot } from "lucide-react";
 import { useNavigate } from "react-router";
 
 import { useAgents } from "../../api";
 import { QueryView } from "../../components/QueryView";
 import { agentSeed } from "../../lib/agents";
 import { signals } from "../../lib/signals";
+import { PageScaffold } from "../../components/PageScaffold";
 
 /** Route `/agents`: every agent in the space. */
 export function AgentsPage() {
   const agents = useAgents();
   const navigate = useNavigate();
   return (
-    <section className="page page--reading">
-      <PageHeader
-        title="Agents"
-        description="Who does the work: a job, instructions, skills and a default harness."
-        primaryAction={
-          <Button
-            variant="primary"
-            leadingIcon={<Plus />}
-            disabled
-            title="Editing arrives in a later step"
-          >
-            New agent
-          </Button>
-        }
-      />
+    <PageScaffold
+      title="Agents"
+      back="/settings"
+      description="Everyone who works for you in this space. Open one to see how it is set up."
+      primaryAction={{ label: "New agent", to: "/agents/new" }}
+    >
       <QueryView
         query={agents}
         label="agents"
@@ -55,6 +47,6 @@ export function AgentsPage() {
           </ListGroup>
         )}
       </QueryView>
-    </section>
+    </PageScaffold>
   );
 }

@@ -1,0 +1,88 @@
+@layer polvo.components {
+  .polvo-dock {
+    flex: none;
+    padding: var(--polvo-space-1) var(--polvo-space-2);
+    padding-bottom: max(var(--polvo-space-1), env(safe-area-inset-bottom));
+    font-family: var(--polvo-font-sans);
+    background-color: var(--polvo-bg);
+    border-top: 1px solid var(--polvo-border);
+  }
+  .polvo-dock__items {
+    display: grid;
+    grid-auto-columns: minmax(0, 1fr);
+    grid-auto-flow: column;
+    gap: var(--polvo-space-1);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .polvo-dock__cell {
+    display: flex;
+    min-width: 0;
+  }
+  .polvo-dock__item {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    min-width: 0;
+    min-height: 52px;
+    padding: var(--polvo-space-1);
+    font-size: var(--polvo-text-xs);
+    font-weight: var(--polvo-weight-medium);
+    text-decoration: none;
+    color: var(--polvo-text-muted);
+    border-radius: var(--polvo-radius-xl);
+  }
+  .polvo-dock__icon {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 56px;
+    height: 28px;
+    border-radius: var(--polvo-radius-full);
+    transition: background-color var(--polvo-duration-fast) var(--polvo-ease-out);
+  }
+  .polvo-dock__icon > svg {
+    width: 22px;
+    height: 22px;
+  }
+  .polvo-dock__badge {
+    position: absolute;
+    top: -4px;
+    left: calc(50% + 6px);
+  }
+  .polvo-dock__label {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  /* channels: current = a filled pill behind the icon; hover/active = overlay on the item */
+  .polvo-dock__item--current {
+    color: var(--polvo-text);
+    font-weight: var(--polvo-weight-bold);
+  }
+  .polvo-dock__item--current > .polvo-dock__icon {
+    color: var(--polvo-accent);
+    background-color: var(--polvo-selected-bg);
+  }
+  .polvo-dock__item:hover {
+    background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
+  }
+  .polvo-dock__item:active {
+    background-image: linear-gradient(var(--polvo-active-overlay), var(--polvo-active-overlay));
+  }
+  .polvo-dock__item:focus-visible {
+    outline: 2px solid var(--polvo-focus-ring);
+    outline-offset: -2px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .polvo-dock__icon {
+      transition: none;
+    }
+  }
+}

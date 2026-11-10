@@ -1,8 +1,9 @@
-import { Badge, Button, ListGroup, ListRow, PageHeader, useToast } from "@polvo/ui";
+import { Badge, Button, ListGroup, ListRow, useToast } from "@polvo/ui";
 import { Store } from "lucide-react";
 
 import { ApiError, useInstallMarketEntry, useMarket, type MarketEntry } from "../../api";
 import { QueryView } from "../../components/QueryView";
+import { PageScaffold } from "../../components/PageScaffold";
 
 const KIND_TITLE: Record<MarketEntry["kind"], string> = {
   agent: "Agents",
@@ -16,8 +17,11 @@ export function MarketPage() {
   const install = useInstallMarketEntry();
   const toast = useToast();
   return (
-    <section className="page page--reading">
-      <PageHeader title="Market" description="Install a ready-made agent, skill or automation." />
+    <PageScaffold
+      title="Marketplace"
+      back="/settings"
+      description="Ready-made agents, skills and routines. Adding one copies it into this space; you can change it afterwards."
+    >
       <QueryView
         query={market}
         label="the market"
@@ -66,6 +70,6 @@ export function MarketPage() {
           ));
         }}
       </QueryView>
-    </section>
+    </PageScaffold>
   );
 }

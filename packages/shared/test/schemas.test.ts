@@ -6,9 +6,14 @@ import {
   credentialCreateInput,
   delegationEdgeInput,
   isRoutine,
+  budgetPatch,
   isRunEvent,
   isTerminalRunState,
+  isThreadBusy,
   sessionCreateInput,
+  setupInput,
+  threadResetInput,
+  threadSchema,
   workspaceCreateInput,
 } from "../src/index.js";
 
@@ -69,5 +74,65 @@ describe("team, automations, credentials", () => {
     expect(() =>
       credentialCreateInput.parse({ name: "x", type: "api_key", allowedHosts: [], secret: "s" }),
     ).toThrow();
+  });
+});
+
+describe("threads", () => {
+  const now = "2026-01-01T10:00:00.000Z";
+  const thread = {
+    id: A,
+    kind: "agent",
+    agentId: B,
+    automationId: null,
+    title: "Scout",
+    lastMessage: { text: "On it.", at: now, from: "agent" },
+    unreadCount: 2,
+    state: "working",
+    segment: {
+      index: 0,
+      sessionId: null,
+      harness: null,
+      model: null,
+      pickedBy: null,
+      workspaceId: null,
+      branch: null,
+    },
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  it("accepts a thread with nothing picked yet and one nobody wrote in", () => {
+    expect(threadSchema.parse(thread)).toMatchObject({ kind: "agent", unreadCount: 2 });
+    expect(threadSchema.parse({ ...thread, lastMessage: null, state: "idle" }).lastMessage).toBe(
+      null,
+    );
+    expect(() => threadSchema.parse({ ...thread, state: "sleeping" })).toThrow();
+  });
+
+  it("reset is /new or /clear, nothing else", () => {
+    expect(threadResetInput.parse({ mode: "new" })).toEqual({ mode: "new" });
+    expect(threadResetInput.parse({ mode: "clear" })).toEqual({ mode: "clear" });
+    expect(() => threadResetInput.parse({ mode: "wipe" })).toThrow();
+  });
+
+  it("working and waiting for approval both count as busy", () => {
+    expect(isThreadBusy("working")).toBe(true);
+    expect(isThreadBusy("waiting_approval")).toBe(true);
+    expect(isThreadBusy("idle")).toBe(false);
+    expect(isThreadBusy("error")).toBe(false);
+  });
+});
+
+describe("setup and settings", () => {
+  it("setup needs an owner, a password of 8+ and a first space", () => {
+    const ok = { name: "Sam", email: "sam@example.com", password: "12345678", spaceName: "Home" };
+    expect(setupInput.parse(ok)).toMatchObject({ spaceName: "Home" });
+    expect(() => setupInput.parse({ ...ok, password: "short" })).toThrow();
+    expect(() => setupInput.parse({ ...ok, email: "nope" })).toThrow();
+  });
+
+  it("a budget limit can be lifted with null", () => {
+    expect(budgetPatch.parse({ monthlyLimitUsd: null })).toEqual({ monthlyLimitUsd: null });
+    expect(() => budgetPatch.parse({ monthlyLimitUsd: -1 })).toThrow();
   });
 });

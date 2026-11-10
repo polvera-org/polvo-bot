@@ -1,0 +1,357 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it } from "vitest";
+
+import { SETTINGS_GROUPS } from "../src/layout/destinations";
+import { isRoot, placeOf, subjectOf } from "../src/layout/places";
+import { readViewport } from "../src/lib/viewport";
+import { AGENT, SPACE, threadOf } from "../src/mock/fixtures/ids";
+import { mountApp, renderApp, startMockServer, stubViewport } from "./helpers";
+
+const polvera = { spaceId: SPACE.polvera };
+const h1 = () => screen.findByRole("heading", { level: 1 }, { timeout: 3000 });
+const dock = () => screen.findByRole("navigation", { name: "Main" }, { timeout: 3000 });
+const roster = () => screen.findByRole("complementary", { name: "Chats" }, { timeout: 3000 });
+const main = () => screen.findByRole("main", {}, { timeout: 3000 });
+const path = (router: { state: { location: { pathname: string } } }) =>
+  router.state.location.pathname;
+
+describe("places", () => {
+  it("every path belongs to one of the four places; setup is tucked into Settings", () => {
+    expect(placeOf("/")).toBe("chats");
+    expect(placeOf("/chat/abc")).toBe("chats");
+    expect(placeOf("/automations/abc/edit")).toBe("automations");
+    expect(placeOf("/pages/home")).toBe("pages");
+    for (const p of ["/settings", "/settings/budgets", "/agents", "/agents/a/edit", "/skills"])
+      expect(placeOf(p)).toBe("settings");
+    for (const p of ["/team", "/plugins/x", "/market"]) expect(placeOf(p)).toBe("settings");
+    expect(placeOf("/nope")).toBeNull();
+  });
+
+  it("only the four root screens carry the dock on a phone", () => {
+    for (const p of ["/", "/automations", "/pages", "/settings", "/settings/"])
+      expect(isRoot(p)).toBe(true);
+    for (const p of ["/chat/abc", "/settings/general", "/agents", "/automations/new"])
+      expect(isRoot(p)).toBe(false);
+  });
+
+  it("knows which chat row a screen is about", () => {
+    expect(subjectOf("/chat/t1")).toEqual({ threadId: "t1" });
+    expect(subjectOf("/chat/t1/work/s1")).toEqual({ threadId: "t1" });
+    expect(subjectOf("/agents/a1/edit")).toEqual({ agentId: "a1" });
+    expect(subjectOf("/automations/x1")).toEqual({ automationId: "x1" });
+    expect(subjectOf("/agents/new")).toEqual({});
+    expect(subjectOf("/settings/general")).toEqual({});
+  });
+});
+
+describe("viewport", () => {
+  it("reads phone, tablet and desktop from the media queries", () => {
+    expect(readViewport()).toBe("desktop"); // jsdom has no matchMedia
+    stubViewport("phone");
+    expect(readViewport()).toBe("phone");
+    stubViewport("tablet");
+    expect(readViewport()).toBe("tablet");
+    stubViewport("desktop");
+    expect(readViewport()).toBe("desktop");
+  });
+});
+
+describe("shell: the dock", () => {
+  it("moves between the four places and marks the current one", async () => {
+    const user = userEvent.setup();
+    const { router } = renderApp("/", polvera);
+    expect(await h1()).toHaveTextContent("polvera");
+    const nav = await dock();
+    const current = () =>
+      within(nav)
+        .getAllByRole("link")
+        .filter((l) => l.getAttribute("aria-current") === "page")
+        .map((l) => l.textContent);
+    expect(current()).toEqual(["Chats"]);
+
+    for (const [label, to, title] of [
+      ["Automations", "/automations", "Automations"],
+      ["Pages", "/pages", "Pages"],
+      ["Settings", "/settings", "Settings"],
+    ] as const) {
+      await user.click(within(await dock()).getByRole("link", { name: label }));
+      expect(path(router)).toBe(to);
+      expect(await h1()).toHaveTextContent(title);
+      expect(current()).toEqual([label]);
+    }
+    await user.click(within(await dock()).getByRole("link", { name: /^Chats/ }));
+    expect(path(router)).toBe("/");
+  });
+
+  it("keeps Settings current on the screens tucked into it", async () => {
+    renderApp("/skills", polvera);
+    expect(await h1()).toHaveTextContent("Skills");
+    expect(within(await dock()).getByRole("link", { name: "Settings" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+  });
+
+  it("away from Chats, says how many conversations are waiting", async () => {
+    renderApp("/settings", { ...polvera, resume: false });
+    // Zine Editor and the digest routine are unread; Lesson Writer waits for an OK.
+    expect(
+      await within(await dock()).findByRole("link", { name: "Chats, 3 waiting for you" }),
+    ).toBeInTheDocument();
+  });
+});
+
+describe("shell: the chat list", () => {
+  it("lists agents you can talk to, then routines, with what each is doing", async () => {
+    renderApp("/", { ...polvera, resume: false });
+    const agents = await within(await roster()).findByRole("region", { name: "Agents" });
+    const names = within(agents)
+      .getAllByRole("listitem")
+      .map((li) => li.querySelector(".polvo-chat-row__name")?.textContent);
+    expect(names).toEqual(expect.arrayContaining(["Lesson Writer", "Researcher", "Zine Editor"]));
+    // Reviewer only takes work from other agents: no row.
+    expect(names).not.toContain("Reviewer");
+
+    expect(within(agents).getByRole("link", { name: "Researcher, working" })).toBeInTheDocument();
+    expect(
+      within(agents).getByRole("link", { name: "Lesson Writer, needs your OK" }),
+    ).toBeInTheDocument();
+    expect(
+      within(agents).getByRole("link", { name: /^Zine Editor, \d+ new$/ }),
+    ).toBeInTheDocument();
+
+    const working = within(agents).getByRole("link", {
+      name: "Researcher, working",
+    }).parentElement!;
+    expect(working).toHaveTextContent("Working…");
+    expect(working.querySelector('[data-state="working"]')).not.toBeNull();
+
+    const routines = within(await roster()).getByRole("region", { name: "Routines" });
+    expect(
+      within(routines).getByRole("link", { name: /Morning research digest/ }),
+    ).toBeInTheDocument();
+  });
+
+  it("opens a thread and keeps its row lit, also on the agent's profile", async () => {
+    const user = userEvent.setup();
+    const { router } = renderApp("/", polvera);
+    const row = await within(await roster()).findByRole("link", { name: /^Zine Editor/ });
+    await user.click(row);
+    expect(path(router)).toBe(`/chat/${threadOf(AGENT.polZine)}`);
+    await screen.findByRole("heading", { level: 1, name: "Zine Editor" });
+    const list = await roster();
+    const lit = () => within(list).getByRole("link", { name: /^Zine Editor/ });
+    expect(lit()).toHaveAttribute("aria-current", "page");
+
+    // From "I talk to this agent" to "I change how it is set up": header, then Edit.
+    await user.click(screen.getByRole("button", { name: "Zine Editor: open profile" }));
+    expect(path(router)).toBe(`/agents/${AGENT.polZine}`);
+    expect(lit()).toHaveAttribute("aria-current", "page");
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    expect(path(router)).toBe(`/agents/${AGENT.polZine}/edit`);
+    expect(await h1()).toHaveTextContent("Edit Zine Editor");
+  });
+
+  it("switching space starts from that space's chat list", async () => {
+    const user = userEvent.setup();
+    const { router } = renderApp("/settings", polvera);
+    await within(await roster()).findByRole("link", { name: /^Zine Editor/ });
+    await user.click(screen.getByRole("button", { name: /Space: polvera/ }));
+    await user.click(await screen.findByRole("menuitem", { name: "CACI" }));
+    expect(path(router)).toBe("/");
+    expect(
+      await within(await roster()).findByRole("link", { name: /^Shop Assistant/ }),
+    ).toBeInTheDocument();
+    expect(within(await roster()).queryByRole("link", { name: /^Zine Editor/ })).toBeNull();
+  });
+});
+
+describe("shell: Settings leads to everything tucked away", () => {
+  it("has one row per destination, in plain words", async () => {
+    renderApp("/settings", polvera);
+    const stage = await main();
+    await within(stage).findByRole("heading", { level: 1, name: "Settings" });
+    for (const group of SETTINGS_GROUPS) {
+      const region = within(stage).getByRole("region", { name: group.title });
+      expect(
+        within(region)
+          .getAllByRole("link")
+          .map((l) => l.getAttribute("href")),
+      ).toEqual(group.items.map((d) => d.to));
+      for (const d of group.items) expect(within(region).getByText(d.gloss)).toBeInTheDocument();
+    }
+    expect(within(stage).getByRole("region", { name: "Space" })).toHaveTextContent("polvera");
+  });
+
+  it.each(SETTINGS_GROUPS.flatMap((g) => g.items).map((d) => [d.label, d.to] as const))(
+    "%s opens and Back returns to Settings",
+    async (label, to) => {
+      const user = userEvent.setup();
+      const { router } = renderApp("/settings", polvera);
+      const stage = await main();
+      await user.click(await within(stage).findByRole("link", { name: new RegExp(`^${label}`) }));
+      expect(path(router)).toBe(to);
+      await user.click(await within(stage).findByRole("button", { name: "Back" }));
+      expect(path(router)).toBe("/settings");
+    },
+  );
+});
+
+describe("shell: back", () => {
+  it("opened from a link, Back goes to the screen's parent", async () => {
+    const user = userEvent.setup();
+    const { router } = renderApp(`/agents/${AGENT.polZine}/edit`, polvera);
+    await user.click(await screen.findByRole("button", { name: "Back" }));
+    expect(path(router)).toBe(`/agents/${AGENT.polZine}`);
+    await user.click(await screen.findByRole("button", { name: "Back" }));
+    expect(path(router)).toBe("/agents");
+    await user.click(await screen.findByRole("button", { name: "Back" }));
+    expect(path(router)).toBe("/settings");
+    // A root screen has no Back.
+    await h1();
+    expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
+  });
+});
+
+describe("shell: phone or wider", () => {
+  it("desktop: the list has a + button, a thread has no Back, a list's action is in the bar", async () => {
+    renderApp(`/chat/${threadOf(AGENT.polZine)}`, polvera);
+    await screen.findByRole("heading", { level: 1, name: "Zine Editor" });
+    expect(within(await roster()).getByRole("button", { name: "New agent" })).not.toHaveClass(
+      "polvo-fab",
+    );
+    expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
+  });
+
+  it("phone: the list has a floating New agent, a thread has Back to the list", async () => {
+    const user = userEvent.setup();
+    const { router } = renderApp(`/chat/${threadOf(AGENT.polZine)}`, {
+      ...polvera,
+      viewport: "phone",
+    });
+    await screen.findByRole("heading", { level: 1, name: "Zine Editor" });
+    expect(within(await roster()).getByRole("button", { name: "New agent" })).toHaveClass(
+      "polvo-fab",
+    );
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    expect(path(router)).toBe("/");
+  });
+
+  it("a screen's primary action is a bar button on desktop and a floating button on a phone", async () => {
+    const user = userEvent.setup();
+    const desktop = renderApp("/skills", polvera);
+    const wide = await within(await main()).findByRole("button", {
+      name: "New skill",
+    });
+    expect(wide).not.toHaveClass("polvo-fab");
+    expect(wide.closest(".polvo-screen__actions")).not.toBeNull();
+    desktop.unmount();
+
+    const phone = renderApp("/skills", { ...polvera, viewport: "phone" });
+    const fab = await within(await main()).findByRole("button", { name: "New skill" });
+    expect(fab).toHaveClass("polvo-fab");
+    await user.click(fab);
+    expect(path(phone.router)).toBe("/skills/new");
+  });
+
+  it("marks the frame for CSS: home, root, and screens that want the whole tablet", async () => {
+    const { container, router } = renderApp("/", polvera);
+    await h1();
+    const shell = () => container.querySelector(".shell")!;
+    expect(shell()).toHaveClass("shell--home", "shell--root");
+    await router.navigate("/settings");
+    await waitFor(() => expect(shell()).not.toHaveClass("shell--home"));
+    expect(shell()).toHaveClass("shell--root");
+    await router.navigate("/team");
+    await waitFor(() => expect(shell()).toHaveClass("shell--focus"));
+    expect(shell()).not.toHaveClass("shell--root");
+    await router.navigate("/skills");
+    await waitFor(() => expect(shell()).not.toHaveClass("shell--focus"));
+  });
+});
+
+describe("shell: jump sheet", () => {
+  it("opens with Ctrl+K, finds a setting by a word, and Enter goes there", async () => {
+    const user = userEvent.setup();
+    const { router } = renderApp("/", polvera);
+    await h1();
+    await user.keyboard("{Control>}k{/Control}");
+    const sheet = await screen.findByRole("dialog", { name: "Jump to" });
+    const box = within(sheet).getByRole("textbox");
+    expect(box).toHaveFocus();
+    // With nothing typed it is a map: chats and places.
+    expect(await within(sheet).findByRole("link", { name: /^Zine Editor/ })).toBeInTheDocument();
+    await user.type(box, "spend");
+    const links = within(sheet).getAllByRole("link");
+    expect(links).toHaveLength(1);
+    expect(links[0]).toHaveTextContent("Budget");
+    await user.keyboard("{Enter}");
+    expect(path(router)).toBe("/settings/budgets");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Jump to" })).toBeNull());
+  });
+
+  it("opens from the search button; arrows move through results; nothing found says so", async () => {
+    const user = userEvent.setup();
+    const { router } = renderApp("/settings", polvera);
+    await within(await roster()).findByRole("link", { name: /^Zine Editor/ });
+    await user.click(within(await roster()).getByRole("button", { name: "Search" }));
+    const sheet = await screen.findByRole("dialog", { name: "Jump to" });
+    const box = within(sheet).getByRole("textbox");
+    await user.type(box, "zzzz");
+    expect(within(sheet).getByText('Nothing called "zzzz"')).toBeInTheDocument();
+    await user.clear(box);
+    await user.type(box, "researcher");
+    await user.keyboard("{ArrowDown}");
+    expect(within(sheet).getByRole("link", { name: /^Researcher/ })).toHaveFocus();
+    await user.keyboard("{ArrowUp}");
+    expect(box).toHaveFocus();
+    await user.keyboard("{ArrowDown}{Enter}");
+    expect(path(router)).toBe(`/chat/${threadOf(AGENT.polResearch)}`);
+  });
+});
+
+describe("shell: signing out and first run", () => {
+  it("signs out from Settings › About, then back in", async () => {
+    const user = userEvent.setup();
+    const { router } = renderApp("/settings/about", polvera);
+    await user.click(await screen.findByRole("button", { name: "Sign out" }));
+    await waitFor(() => expect(path(router)).toBe("/sign-in"), { timeout: 3000 });
+    expect(await h1()).toHaveTextContent("Welcome back");
+    expect(screen.queryByRole("navigation", { name: "Main" })).toBeNull();
+
+    await user.type(screen.getByLabelText("Email"), "sam@example.com");
+    await user.type(screen.getByLabelText("Password"), "correct horse");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+    await waitFor(() => expect(path(router)).toBe("/"), { timeout: 3000 });
+    expect(await screen.findByRole("navigation", { name: "Main" })).toBeInTheDocument();
+  });
+
+  it("a fresh install goes to /welcome, and setup lands in an empty app", async () => {
+    const user = userEvent.setup();
+    const server = startMockServer();
+    await server.fetch("/api/__mock/fresh-install", { method: "POST" });
+    const { router } = mountApp("/automations");
+    await waitFor(() => expect(path(router)).toBe("/welcome"), { timeout: 3000 });
+    expect(await h1()).toHaveTextContent("Welcome to polvo");
+
+    await user.type(screen.getByLabelText("Your name"), "Sam Rivera");
+    await user.type(screen.getByLabelText("Email"), "sam@example.com");
+    await user.type(screen.getByLabelText(/^Password/), "correct horse");
+    await user.type(screen.getByLabelText(/^Name your space/), "Side project");
+    await user.click(screen.getByRole("button", { name: "Get started" }));
+    await waitFor(() => expect(path(router)).toBe("/"), { timeout: 3000 });
+    expect(
+      await within(await screen.findByRole("complementary", { name: "Chats" })).findByText(
+        "Nobody here yet",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Space: Side project/ })).toBeInTheDocument();
+  });
+
+  it("a signed-in owner never sees the auth screens", async () => {
+    const { router } = renderApp("/welcome", polvera);
+    await waitFor(() => expect(path(router)).toBe("/"), { timeout: 3000 });
+    expect(await h1()).toHaveTextContent("polvera");
+  });
+});

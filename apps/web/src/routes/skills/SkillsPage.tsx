@@ -1,9 +1,10 @@
-import { Badge, Button, ListGroup, ListRow, PageHeader } from "@polvo/ui";
-import { Plus, Sparkles } from "lucide-react";
+import { Badge, ListGroup, ListRow } from "@polvo/ui";
+import { Sparkles } from "lucide-react";
 import { useNavigate } from "react-router";
 
 import { useAgents, useSkills } from "../../api";
 import { QueryView } from "../../components/QueryView";
+import { PageScaffold } from "../../components/PageScaffold";
 
 /** Route `/skills`: reusable instructions agents load on demand. */
 export function SkillsPage() {
@@ -11,21 +12,12 @@ export function SkillsPage() {
   const agents = useAgents().data ?? [];
   const navigate = useNavigate();
   return (
-    <section className="page page--reading">
-      <PageHeader
-        title="Skills"
-        description="Instructions an agent loads only when the task needs them."
-        primaryAction={
-          <Button
-            variant="primary"
-            leadingIcon={<Plus />}
-            disabled
-            title="Editing arrives in a later step"
-          >
-            New skill
-          </Button>
-        }
-      />
+    <PageScaffold
+      title="Skills"
+      back="/settings"
+      description="Know-how you write once and give to any agent. An agent reads a skill only when the task calls for it."
+      primaryAction={{ label: "New skill", to: "/skills/new" }}
+    >
       <QueryView
         query={skills}
         label="skills"
@@ -53,6 +45,6 @@ export function SkillsPage() {
           </ListGroup>
         )}
       </QueryView>
-    </section>
+    </PageScaffold>
   );
 }

@@ -1,0 +1,64 @@
+@layer polvo.components {
+  .polvo-fab {
+    --_size: 56px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--polvo-space-2);
+    min-width: var(--_size);
+    height: var(--_size);
+    padding: 0;
+    font-family: var(--polvo-font-sans);
+    font-size: var(--polvo-text-md);
+    font-weight: var(--polvo-weight-semibold);
+    color: var(--polvo-accent-contrast);
+    background-color: var(--polvo-accent);
+    border: none;
+    border-radius: var(--polvo-radius-full);
+    box-shadow: var(--polvo-shadow-md);
+    cursor: pointer;
+    transition: transform var(--polvo-duration-fast) var(--polvo-ease-out);
+    animation: polvo-fab-in var(--polvo-duration-slow) var(--polvo-ease-emphasized);
+  }
+  .polvo-fab--extended {
+    padding: 0 var(--polvo-space-5) 0 var(--polvo-space-4);
+  }
+  .polvo-fab__icon {
+    display: inline-flex;
+  }
+  .polvo-fab__icon > svg {
+    width: 24px;
+    height: 24px;
+  }
+  /* hover/active = overlay on top of the accent fill */
+  .polvo-fab:hover {
+    background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
+  }
+  .polvo-fab:active {
+    background-image: linear-gradient(var(--polvo-active-overlay), var(--polvo-active-overlay));
+    transform: scale(0.96);
+  }
+  .polvo-fab:focus-visible {
+    outline: 2px solid var(--polvo-focus-ring);
+    outline-offset: 3px;
+  }
+  .polvo-fab:disabled {
+    color: var(--polvo-text-muted);
+    background-color: var(--polvo-surface-2);
+    cursor: not-allowed;
+  }
+  @keyframes polvo-fab-in {
+    from {
+      transform: scale(0.6);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .polvo-fab {
+      animation: none;
+      transition: none;
+    }
+    .polvo-fab:active {
+      transform: none;
+    }
+  }
+}

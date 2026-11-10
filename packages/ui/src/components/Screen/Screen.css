@@ -1,0 +1,164 @@
+@layer polvo.components {
+  .polvo-screen {
+    --_column: var(--polvo-reading-max);
+    --_gutter: var(--polvo-page-gutter);
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+    min-width: 0;
+    font-family: var(--polvo-font-sans);
+    color: var(--polvo-text);
+    background-color: var(--polvo-bg);
+  }
+  .polvo-screen--wide {
+    --_column: var(--polvo-page-max);
+  }
+  .polvo-screen--full {
+    --_column: none;
+  }
+
+  /* ---- bar: 56px, never scrolls ---- */
+  .polvo-screen__bar {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: var(--polvo-space-1);
+    min-height: 56px;
+    padding: var(--polvo-space-1) var(--polvo-space-2);
+    padding-top: max(var(--polvo-space-1), env(safe-area-inset-top));
+    background-color: var(--polvo-bg);
+    border-bottom: 1px solid var(--polvo-border);
+  }
+  .polvo-screen__leading,
+  .polvo-screen__actions {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: var(--polvo-space-1);
+  }
+  .polvo-screen__heading {
+    position: relative;
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    gap: var(--polvo-space-3);
+    min-width: 0;
+    min-height: 44px;
+    padding: 0 var(--polvo-space-2);
+    border-radius: var(--polvo-radius-lg);
+  }
+  /* no back button: the title lines up with the body text */
+  .polvo-screen__bar > .polvo-screen__heading:first-child {
+    padding-left: calc(var(--_gutter) - var(--polvo-space-2));
+  }
+  .polvo-screen__media {
+    display: flex;
+    flex: none;
+  }
+  .polvo-screen__titles {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .polvo-screen__title {
+    margin: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--polvo-text-lg);
+    font-weight: var(--polvo-weight-bold);
+    line-height: var(--polvo-leading-tight);
+    letter-spacing: var(--polvo-tracking-tight);
+  }
+  .polvo-screen__subtitle {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--polvo-text-sm);
+    line-height: var(--polvo-leading-tight);
+    color: var(--polvo-text-muted);
+  }
+
+  /* the title as one big button: the action covers the heading, the content sits on top */
+  .polvo-screen__heading-action {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    border: none;
+    border-radius: inherit;
+    cursor: pointer;
+  }
+  .polvo-screen__heading-action:focus-visible {
+    outline: 2px solid var(--polvo-focus-ring);
+    outline-offset: -2px;
+  }
+  .polvo-screen__heading--interactive > :not(.polvo-screen__heading-action) {
+    position: relative;
+    pointer-events: none;
+  }
+  .polvo-screen__heading--interactive:hover {
+    background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
+  }
+  .polvo-screen__heading--interactive:active {
+    background-image: linear-gradient(var(--polvo-active-overlay), var(--polvo-active-overlay));
+  }
+
+  /* ---- body: the only thing that scrolls ---- */
+  .polvo-screen__body {
+    flex: 1 1 auto;
+    min-height: 0;
+    padding: var(--polvo-space-5) var(--_gutter) var(--polvo-space-7);
+  }
+  .polvo-screen--flush > .polvo-screen__body {
+    padding: 0;
+  }
+  .polvo-screen__column {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    gap: var(--polvo-space-5);
+    width: 100%;
+    max-width: var(--_column);
+    margin: 0 auto;
+  }
+  .polvo-screen--flush > .polvo-screen__body > .polvo-screen__column {
+    gap: 0;
+    min-height: 100%;
+  }
+  .polvo-screen__description {
+    max-width: 60ch;
+    margin: 0;
+    color: var(--polvo-text-muted);
+  }
+  /* room for the floating action, so the last row is never under it */
+  .polvo-screen:has(> .polvo-screen__fab) > .polvo-screen__body {
+    padding-bottom: calc(var(--polvo-space-7) + 56px);
+  }
+
+  .polvo-screen__fab {
+    position: absolute;
+    right: max(var(--polvo-space-4), env(safe-area-inset-right));
+    bottom: calc(var(--polvo-space-4) + env(safe-area-inset-bottom));
+    z-index: 2;
+    display: flex;
+  }
+  .polvo-screen:has(> .polvo-screen__footer) > .polvo-screen__fab {
+    bottom: calc(var(--polvo-space-4) + 72px + env(safe-area-inset-bottom));
+  }
+
+  .polvo-screen__footer {
+    flex: none;
+    padding: var(--polvo-space-3) var(--_gutter);
+    padding-bottom: max(var(--polvo-space-3), env(safe-area-inset-bottom));
+    background-color: var(--polvo-bg);
+    border-top: 1px solid var(--polvo-border);
+  }
+  .polvo-screen__footer > .polvo-screen__column {
+    gap: var(--polvo-space-2);
+  }
+}

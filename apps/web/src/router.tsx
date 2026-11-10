@@ -1,26 +1,36 @@
 import { createBrowserRouter, createMemoryRouter, type RouteObject } from "react-router";
 
+import { NotFound } from "./components/NotFound";
 import { RouteError } from "./components/RouteError";
-import { AppLayout } from "./layout/AppLayout";
-import { RequireAuth, RequireSpace } from "./layout/guards";
+import { AuthDoor, RequireAuth, RequireSpace } from "./layout/guards";
+import { Shell } from "./layout/Shell";
 import { agentsRoutes } from "./routes/agents";
+import { agentEditorRoutes } from "./routes/agents/editor";
+import { signInRoutes, welcomeRoutes } from "./routes/auth";
 import { automationsRoutes } from "./routes/automations";
+import { automationEditorRoutes } from "./routes/automations/editor";
 import { chatRoutes } from "./routes/chat";
 import { marketRoutes } from "./routes/market";
 import { pagesRoutes } from "./routes/pages";
 import { pluginsRoutes } from "./routes/plugins";
 import { settingsRoutes } from "./routes/settings";
 import { skillsRoutes } from "./routes/skills";
+import { skillEditorRoutes } from "./routes/skills/editor";
 import { teamRoutes } from "./routes/team";
 
 /**
- * The route table, complete for v1. Each domain owns `routes/<domain>/index.tsx` and exports its
- * `<domain>Routes`; later steps change those files, never this one.
+ * The route table, complete for v1 (docs/design/ux.md, "Screen inventory"). Each flow step owns
+ * one folder under `routes/` and exports its routes from that folder's `index.tsx`; a step changes
+ * its own folder, never this file.
  *
- * Tree: RequireAuth (owner signed in) → RequireSpace (a valid space is pinned) → AppLayout →
- * a pathless child whose errorElement keeps the frame alive when one view throws.
+ * Tree:
+ *   AuthDoor → /welcome, /sign-in            (no frame)
+ *   RequireAuth → RequireSpace → Shell → …   (the app: chat list, stage, dock)
+ * A pathless child with an errorElement keeps the frame alive when one view throws.
  */
 export const appRoutes: RouteObject[] = [
+  { element: <AuthDoor only="welcome" />, errorElement: <RouteError />, children: welcomeRoutes },
+  { element: <AuthDoor only="sign-in" />, errorElement: <RouteError />, children: signInRoutes },
   {
     element: <RequireAuth />,
     errorElement: <RouteError />,
@@ -29,16 +39,19 @@ export const appRoutes: RouteObject[] = [
         element: <RequireSpace />,
         children: [
           {
-            element: <AppLayout />,
+            element: <Shell />,
             children: [
               {
                 errorElement: <RouteError />,
                 children: [
                   ...chatRoutes,
                   ...agentsRoutes,
+                  ...agentEditorRoutes,
                   ...skillsRoutes,
+                  ...skillEditorRoutes,
                   ...teamRoutes,
                   ...automationsRoutes,
+                  ...automationEditorRoutes,
                   ...pagesRoutes,
                   ...pluginsRoutes,
                   ...marketRoutes,
@@ -53,12 +66,6 @@ export const appRoutes: RouteObject[] = [
     ],
   },
 ];
-
-function NotFound(): never {
-  // React Router idiom: a thrown Response reaches the errorElement as a route error response.
-  // eslint-disable-next-line @typescript-eslint/only-throw-error
-  throw new Response("Not Found", { status: 404, statusText: "Not Found" });
-}
 
 export const createAppRouter = () => createBrowserRouter(appRoutes);
 

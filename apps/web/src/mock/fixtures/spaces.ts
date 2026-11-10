@@ -1,7 +1,16 @@
 import type { SpaceRow } from "../types";
 import { ago, SPACE } from "./ids";
 
+/** Oldest first. polvera opens first: its chat list shows every thread state. */
 export const spaces = (): SpaceRow[] => [
+  {
+    id: SPACE.polvera,
+    name: "polvera",
+    slug: "polvera",
+    shortId: "polv",
+    role: "owner",
+    createdAt: ago(120),
+  },
   {
     id: SPACE.caci,
     name: "CACI",
@@ -9,14 +18,6 @@ export const spaces = (): SpaceRow[] => [
     shortId: "caci",
     role: "owner",
     createdAt: ago(90),
-  },
-  {
-    id: SPACE.polvera,
-    name: "polvera",
-    slug: "polvera",
-    shortId: "polv",
-    role: "owner",
-    createdAt: ago(60),
   },
   {
     id: SPACE.muse,

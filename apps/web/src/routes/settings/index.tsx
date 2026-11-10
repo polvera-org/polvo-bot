@@ -1,19 +1,23 @@
-import { Navigate, type RouteObject } from "react-router";
+import type { RouteObject } from "react-router";
 
+import { AboutSettings } from "./AboutSettings";
+import { BudgetSettings } from "./BudgetSettings";
 import { CredentialsSettings } from "./CredentialsSettings";
 import { GeneralSettings } from "./GeneralSettings";
-import { SettingsLayout } from "./SettingsLayout";
+import { SettingsHome } from "./SettingsHome";
+import { SpacesSettings } from "./SpacesSettings";
 import { WorkspacesSettings } from "./WorkspacesSettings";
 
+/**
+ * Settings (owner: `ui-settings`): the home that leads to everything tucked away, and the
+ * sections that have no domain of their own. Each section is a page pushed from the home.
+ */
 export const settingsRoutes: RouteObject[] = [
-  {
-    path: "settings",
-    element: <SettingsLayout />,
-    children: [
-      { index: true, element: <Navigate to="general" replace /> },
-      { path: "general", element: <GeneralSettings /> },
-      { path: "workspaces", element: <WorkspacesSettings /> },
-      { path: "credentials", element: <CredentialsSettings /> },
-    ],
-  },
+  { path: "settings", element: <SettingsHome /> },
+  { path: "settings/general", element: <GeneralSettings /> },
+  { path: "settings/spaces", element: <SpacesSettings /> },
+  { path: "settings/workspaces", element: <WorkspacesSettings /> },
+  { path: "settings/credentials", element: <CredentialsSettings /> },
+  { path: "settings/budgets", element: <BudgetSettings /> },
+  { path: "settings/about", element: <AboutSettings /> },
 ];

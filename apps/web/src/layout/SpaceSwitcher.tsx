@@ -1,15 +1,20 @@
 import { Avatar, Button, Menu, MenuItem, MenuSeparator } from "@polvo/ui";
-import { Check, ChevronsUpDown, Plus } from "lucide-react";
+import { Check, ChevronsUpDown, Plus, Settings2 } from "lucide-react";
 import { useState } from "react";
+import { useNavigate } from "react-router";
 
 import { useActiveSpace, useSwitchSpace } from "../state/useActiveSpace";
 import { NewSpaceDialog } from "./CreateSpace";
 import { initialsOf } from "./initials";
 
-/** Brand row of the sidebar (and the phone "More" sheet): the current space and a switcher. */
+/**
+ * The title of the chat list: which space you are in, and the way to another one. A space is a
+ * separate team of agents with its own chats; most owners have one and never open this.
+ */
 export function SpaceSwitcher() {
   const { space, spaces } = useActiveSpace();
   const switchSpace = useSwitchSpace();
+  const navigate = useNavigate();
   const [creating, setCreating] = useState(false);
   const name = space?.name ?? "";
 
@@ -19,13 +24,13 @@ export function SpaceSwitcher() {
         aria-label="Spaces"
         placement="bottom-start"
         trigger={(p) => (
-          <Button {...p} variant="ghost" className="space-switch" title={`Space: ${name}`}>
+          <Button {...p} variant="ghost" className="space-switch" title="Switch space">
             <Avatar initials={initialsOf(name)} size="sm" className="space-switch__avatar" />
-            <span className="space-switch__name nav-label">
+            <span className="space-switch__name">
               <span className="sr-only">Space: </span>
               {name}
             </span>
-            <ChevronsUpDown className="space-switch__chevron nav-label" aria-hidden />
+            <ChevronsUpDown className="space-switch__chevron" aria-hidden />
           </Button>
         )}
       >
@@ -37,7 +42,10 @@ export function SpaceSwitcher() {
               icon={current ? <Check /> : <span />}
               aria-current={current || undefined}
               onSelect={() => {
-                if (!current) switchSpace(s.id);
+                if (current) return;
+                switchSpace(s.id);
+                // Whatever was open belongs to the other space: start from its chat list.
+                void navigate("/");
               }}
             >
               {s.name}
@@ -47,6 +55,9 @@ export function SpaceSwitcher() {
         <MenuSeparator />
         <MenuItem icon={<Plus />} onSelect={() => setCreating(true)}>
           New space…
+        </MenuItem>
+        <MenuItem icon={<Settings2 />} onSelect={() => void navigate("/settings/spaces")}>
+          Manage spaces
         </MenuItem>
       </Menu>
       <NewSpaceDialog open={creating} onClose={() => setCreating(false)} />

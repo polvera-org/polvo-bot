@@ -1,0 +1,89 @@
+import { Fab, IconButton } from "@polvo/ui";
+import { Plus, Search } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Outlet, useLocation, useMatches, useNavigate } from "react-router";
+
+import { useKeepThreadsFresh } from "../api";
+import { useIsPhone } from "../lib/viewport";
+import { JumpSheet } from "./JumpSheet";
+import { MainDock } from "./MainDock";
+import { isRoot } from "./places";
+import { Roster } from "./Roster";
+import { SpaceSwitcher } from "./SpaceSwitcher";
+
+/**
+ * A route can ask for the whole width on a tablet by setting `handle: { focus: true }` in its
+ * route object (a canvas, an editor with a side panel). On a phone every deep screen already has
+ * it; on a desktop there is room for both.
+ */
+export interface RouteHandle {
+  focus?: boolean;
+}
+
+const wantsFocus = (handle: unknown): boolean =>
+  typeof handle === "object" && handle !== null && (handle as RouteHandle).focus === true;
+
+/**
+ * The app frame: the chat list on one side, whatever you opened on the other, and a dock of the
+ * four places under the list (docs/design/ux.md, "Roster + stage").
+ *
+ * Which pane shows at which width is CSS only (`layout.css`): both are always rendered, so the
+ * list keeps its scroll position and its live states while you are somewhere else.
+ */
+export function Shell() {
+  const { pathname } = useLocation();
+  const navigate = useNavigate();
+  const phone = useIsPhone();
+  const focus = useMatches().some((m) => wantsFocus(m.handle));
+  // The jump sheet is open "at" a path: arriving anywhere else closes it without an effect.
+  const [jumpAt, setJumpAt] = useState<string | null>(null);
+  const jumping = jumpAt === pathname;
+  useKeepThreadsFresh();
+
+  // Ctrl/Cmd+K anywhere opens the jump sheet.
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setJumpAt((at) => (at === pathname ? null : pathname));
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [pathname]);
+
+  const cls = [
+    "shell",
+    pathname === "/" && "shell--home",
+    isRoot(pathname) && "shell--root",
+    focus && "shell--focus",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const newAgent = () => void navigate("/agents/new");
+
+  return (
+    <div className={cls}>
+      <aside className="shell__roster" aria-label="Chats">
+        <header className="roster__bar">
+          <SpaceSwitcher />
+          <IconButton icon={<Search />} aria-label="Search" onClick={() => setJumpAt(pathname)} />
+          {phone ? null : <IconButton icon={<Plus />} aria-label="New agent" onClick={newAgent} />}
+        </header>
+        <div className="roster__scroll polvo-scroll">
+          <Roster />
+        </div>
+        {phone ? (
+          <div className="roster__fab">
+            <Fab icon={<Plus />} label="New agent" onClick={newAgent} />
+          </div>
+        ) : null}
+      </aside>
+      <MainDock className="shell__dock" />
+      <main className="shell__stage">
+        <Outlet />
+      </main>
+      <JumpSheet open={jumping} onClose={() => setJumpAt(null)} />
+    </div>
+  );
+}

@@ -6,9 +6,12 @@ import { RUN_STATES, type RunEvent, type RunState } from "./run-events.js";
 /**
  * PROVISIONAL (frozen at `contract-freeze`). Replaces dex's chats.
  *
- * A session is a conversation with one agent in one workspace. Its harness and model are pinned
- * at the first prompt (by the owner or the router) and never change. It works on its own
- * worktree branch `agent/<slug>`. Each prompt starts a run (see run-events.ts).
+ * A session is the engine's unit: one harness conversation with one agent in one workspace. Its
+ * harness and model are pinned at the first prompt (by the owner or the router) and never change.
+ * It works on its own worktree branch `agent/<slug>`. Each prompt starts a run (see run-events.ts).
+ *
+ * The product's unit is the thread (threads.ts): a session is one *segment* of a thread. The web
+ * app talks to `/threads`; `/sessions` stays for the engine and for delegated work.
  */
 
 export const runStateSchema = z.enum(RUN_STATES as [RunState, ...RunState[]]);
@@ -54,6 +57,10 @@ export const sessionSchema = z.object({
   prUrl: z.string().nullable(),
   /** Parent session when this one was started by a delegation. */
   parentSessionId: z.uuid().nullable(),
+  /** The thread this session is a segment of. Null for delegated work (see `parentSessionId`). */
+  threadId: z.uuid().nullable(),
+  /** Position in the thread: 0 for the first segment, +1 on every `/new` or `/clear`. */
+  segmentIndex: z.number().int().nonnegative(),
   createdAt: isoDate,
   updatedAt: isoDate,
 });

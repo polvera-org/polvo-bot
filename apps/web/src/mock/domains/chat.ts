@@ -41,7 +41,7 @@ function sessionOf(ctx: MockContext): SessionRow {
   return getInSpace<SessionRow>(ctx, T.sessions, ctx.params.id ?? "", "Session");
 }
 
-function activeRun(ctx: MockContext, sessionId: string): RunRow | null {
+export function activeRun(ctx: MockContext, sessionId: string): RunRow | null {
   return (
     ctx.db
       .table<RunRow>(T.runs)
@@ -49,7 +49,7 @@ function activeRun(ctx: MockContext, sessionId: string): RunRow | null {
   );
 }
 
-function newSession(
+export function newSession(
   ctx: MockContext,
   v: {
     agent: AgentRow;
@@ -59,6 +59,9 @@ function newSession(
     title?: string;
     pickedBy?: SessionRow["pickedBy"];
     parentSessionId?: string | null;
+    /** The thread this session is a segment of, and its position in it. */
+    threadId?: string | null;
+    segmentIndex?: number;
   },
 ): SessionRow {
   const id = ctx.uuid();
@@ -79,13 +82,15 @@ function newSession(
     changes: "none",
     prUrl: null,
     parentSessionId: v.parentSessionId ?? null,
+    threadId: v.threadId ?? null,
+    segmentIndex: v.segmentIndex ?? 0,
     createdAt: now,
     updatedAt: now,
   });
 }
 
 /** Store the prompt, open a run, and hand the script to the player. */
-function startRun(ctx: MockContext, session: SessionRow, text: string, force?: ScriptKind) {
+export function startRun(ctx: MockContext, session: SessionRow, text: string, force?: ScriptKind) {
   const now = ctx.now();
   const runs = ctx.db.table<RunRow>(T.runs);
   const run = runs.insert({
@@ -159,6 +164,31 @@ function startRun(ctx: MockContext, session: SessionRow, text: string, force?: S
   }
   ctx.player.start(session.spaceId, run.id, script.steps);
   return { message: strip(message), run: strip(runs.get(run.id) ?? run) };
+}
+
+/**
+ * A prompt arrives in a session (directly, or through its thread): refuse while a run is going,
+ * title the session from its first prompt, let the router pin harness and model, start the run.
+ */
+export function sendPrompt(ctx: MockContext, session: SessionRow, body: unknown) {
+  if (session.status === "archived") throw conflict("This session is archived");
+  if (activeRun(ctx, session.id)) throw conflict("A run is still going; wait or cancel it");
+  const { text } = parse(messageCreateInput, body);
+  const sessions = ctx.db.table<SessionRow>(T.sessions);
+  const first = !ctx.db.table<MessageRow>(T.messages).find((m) => m.sessionId === session.id);
+  const patch: Partial<SessionRow> = {};
+  if (session.title === NEW_TITLE) patch.title = text.replace(/\s+/g, " ").slice(0, 60);
+  // The router pins harness + model on the first prompt; "cursor" in it steers the pick.
+  if (
+    first &&
+    session.pickedBy === "router" &&
+    /\bcursor\b/i.test(text) &&
+    enabledPlugins(ctx).has("cursor")
+  )
+    Object.assign(patch, { harness: "cursor", model: "auto" });
+  const current =
+    Object.keys(patch).length > 0 ? (sessions.update(session.id, patch) ?? session) : session;
+  return startRun(ctx, current, text);
 }
 
 function requireChanges(session: SessionRow, allowed: SessionRow["changes"][]) {
@@ -237,31 +267,7 @@ export const routes = [
     return strip(ctx.db.table<SessionRow>(T.sessions).update(session.id, patch) ?? session);
   }),
 
-  route(
-    "POST",
-    "/sessions/:id/messages",
-    (ctx) => {
-      let session = sessionOf(ctx);
-      if (session.status === "archived") throw conflict("This session is archived");
-      if (activeRun(ctx, session.id)) throw conflict("A run is still going; wait or cancel it");
-      const { text } = parse(messageCreateInput, ctx.body);
-      const sessions = ctx.db.table<SessionRow>(T.sessions);
-      const first = !ctx.db.table<MessageRow>(T.messages).find((m) => m.sessionId === session.id);
-      const patch: Partial<SessionRow> = {};
-      if (session.title === NEW_TITLE) patch.title = text.replace(/\s+/g, " ").slice(0, 60);
-      // The router pins harness + model on the first prompt; "cursor" in it steers the pick.
-      if (
-        first &&
-        session.pickedBy === "router" &&
-        /\bcursor\b/i.test(text) &&
-        enabledPlugins(ctx).has("cursor")
-      )
-        Object.assign(patch, { harness: "cursor", model: "auto" });
-      if (Object.keys(patch).length > 0) session = sessions.update(session.id, patch) ?? session;
-      return startRun(ctx, session, text);
-    },
-    201,
-  ),
+  route("POST", "/sessions/:id/messages", (ctx) => sendPrompt(ctx, sessionOf(ctx), ctx.body), 201),
 
   route("GET", "/sessions/:id/diff", (ctx) => {
     const session = sessionOf(ctx);

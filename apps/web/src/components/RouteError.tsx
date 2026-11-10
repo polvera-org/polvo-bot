@@ -1,7 +1,7 @@
 import { Banner, Button } from "@polvo/ui";
 import { isRouteErrorResponse, useNavigate, useRouteError } from "react-router";
 
-/** Route-level error element: one broken view keeps the frame (sidebar, tab bar) usable. */
+/** Route-level error element: one broken view keeps the frame (chat list, dock) usable. */
 export function RouteError() {
   const error = useRouteError();
   const navigate = useNavigate();

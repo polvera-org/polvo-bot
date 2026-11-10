@@ -16,6 +16,7 @@ export const K = {
   message: 12,
   run: 13,
   misc: 14,
+  thread: 15,
 } as const;
 
 export const SPACE = { caci: fid(K.space, 1), polvera: fid(K.space, 2), muse: fid(K.space, 3) };
@@ -27,6 +28,7 @@ export const AGENT = {
   polLesson: fid(K.agent, 201),
   polResearch: fid(K.agent, 202),
   polReview: fid(K.agent, 203),
+  polZine: fid(K.agent, 204),
   museBuilder: fid(K.agent, 301),
   museReviewer: fid(K.agent, 302),
   museRelease: fid(K.agent, 303),
@@ -48,6 +50,12 @@ export const WORKSPACE = {
   museApp: fid(K.workspace, 301),
   museDocs: fid(K.workspace, 302),
 };
+
+/** Thread of a fixture agent: same row number as the agent, so the two ids read alike. */
+export const threadOf = (agentId: string) => fid(K.thread, Number(agentId.slice(-12)));
+/** Thread of a fixture routine. */
+export const routineThread = (automationId: string) =>
+  fid(K.thread, 9000 + Number(automationId.slice(-12)));
 
 export const AUTOMATION = { slackAsk: fid(K.automation, 101), digest: fid(K.automation, 201) };
 

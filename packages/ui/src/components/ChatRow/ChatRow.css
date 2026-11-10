@@ -1,0 +1,139 @@
+@layer polvo.components {
+  .polvo-chat-list {
+    font-family: var(--polvo-font-sans);
+  }
+  .polvo-chat-list + .polvo-chat-list {
+    margin-top: var(--polvo-space-3);
+  }
+  .polvo-chat-list__title {
+    margin: 0;
+    padding: var(--polvo-space-2) var(--polvo-space-3) var(--polvo-space-1);
+    font-size: var(--polvo-text-sm);
+    font-weight: var(--polvo-weight-semibold);
+    color: var(--polvo-text-muted);
+  }
+  .polvo-chat-list__rows {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .polvo-chat-row {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: var(--polvo-space-3);
+    min-height: 68px;
+    padding: var(--polvo-space-2) var(--polvo-space-3);
+    color: var(--polvo-text);
+    border-radius: var(--polvo-radius-xl);
+  }
+  /* the action covers the row; the content sits above it and lets clicks through */
+  .polvo-chat-row__action {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    border: none;
+    border-radius: inherit;
+    cursor: pointer;
+  }
+  .polvo-chat-row__action:focus-visible {
+    outline: 2px solid var(--polvo-focus-ring);
+    outline-offset: -2px;
+  }
+  .polvo-chat-row > :not(.polvo-chat-row__action) {
+    position: relative;
+    pointer-events: none;
+  }
+  /* channels: selected = fill, hover/active = overlay on top */
+  .polvo-chat-row--selected {
+    background-color: var(--polvo-selected-bg);
+  }
+  .polvo-chat-row:hover {
+    background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
+  }
+  .polvo-chat-row:active {
+    background-image: linear-gradient(var(--polvo-active-overlay), var(--polvo-active-overlay));
+  }
+
+  .polvo-chat-row__avatar {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+  }
+  .polvo-chat-row__text {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+  .polvo-chat-row__top,
+  .polvo-chat-row__bottom {
+    display: flex;
+    align-items: center;
+    gap: var(--polvo-space-2);
+    min-width: 0;
+  }
+  .polvo-chat-row__name {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--polvo-text-md);
+    font-weight: var(--polvo-weight-semibold);
+    line-height: var(--polvo-leading-tight);
+  }
+  .polvo-chat-row__time {
+    flex: none;
+    font-size: var(--polvo-text-xs);
+    font-variant-numeric: var(--polvo-numeric);
+    color: var(--polvo-text-subtle);
+  }
+  .polvo-chat-row__preview {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 20px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--polvo-text-sm);
+    line-height: 20px;
+    color: var(--polvo-text-muted);
+  }
+  .polvo-chat-row__prefix {
+    color: var(--polvo-text-subtle);
+  }
+  .polvo-chat-row__typing {
+    margin-right: var(--polvo-space-2);
+  }
+  /* something new: the last line reads in full ink, the time in accent */
+  .polvo-chat-row--unseen .polvo-chat-row__preview {
+    color: var(--polvo-text);
+  }
+  .polvo-chat-row--unseen .polvo-chat-row__time {
+    color: var(--polvo-accent);
+    font-weight: var(--polvo-weight-semibold);
+  }
+  .polvo-chat-row--accent .polvo-chat-row__preview {
+    color: var(--polvo-accent);
+  }
+  .polvo-chat-row--warning .polvo-chat-row__preview {
+    color: var(--polvo-warning);
+    font-weight: var(--polvo-weight-medium);
+  }
+  .polvo-chat-row--danger .polvo-chat-row__preview {
+    color: var(--polvo-danger);
+  }
+}

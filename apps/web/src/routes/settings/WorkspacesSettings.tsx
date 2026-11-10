@@ -6,11 +6,10 @@ import {
   Input,
   ListGroup,
   ListRow,
-  PageHeader,
   SegmentedControl,
   useToast,
 } from "@polvo/ui";
-import { FolderGit2, Plus, Trash2 } from "lucide-react";
+import { FolderGit2, Trash2 } from "lucide-react";
 import { useState, type FormEvent } from "react";
 
 import {
@@ -21,6 +20,9 @@ import {
   type Workspace,
 } from "../../api";
 import { QueryView } from "../../components/QueryView";
+import { PageScaffold } from "../../components/PageScaffold";
+
+import "./settings.css";
 
 const STATUS_VARIANT = {
   ready: "success",
@@ -37,16 +39,12 @@ export function WorkspacesSettings() {
   const remove = useDeleteWorkspace();
   const [adding, setAdding] = useState(false);
   return (
-    <div className="settings-page">
-      <PageHeader
-        title="Workspaces"
-        description="Each session gets its own worktree branch in one of these."
-        primaryAction={
-          <Button variant="primary" leadingIcon={<Plus />} onClick={() => setAdding(true)}>
-            Add workspace
-          </Button>
-        }
-      />
+    <PageScaffold
+      title="Workspaces"
+      back="/settings"
+      description="Folders and code your agents may work in. Each conversation gets its own copy, so nothing changes until you say so."
+      primaryAction={{ label: "Add workspace", onClick: () => setAdding(true) }}
+    >
       <QueryView
         query={workspaces}
         label="workspaces"
@@ -79,7 +77,7 @@ export function WorkspacesSettings() {
         )}
       </QueryView>
       <AddWorkspaceDialog open={adding} onClose={() => setAdding(false)} />
-    </div>
+    </PageScaffold>
   );
 }
 

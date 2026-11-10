@@ -296,6 +296,64 @@ export function buildScript(input: ScriptInput): Script {
 }
 
 /**
+ * A run that keeps going for a long while (about 25 minutes at pace 1): a tool step every 30 to
+ * 50 seconds, then a summary. The fixtures seed one of these already under way, so the chat list
+ * has an agent that is visibly working. `played` is how many leading steps count as done.
+ */
+export function buildLongScript(input: Pick<ScriptInput, "seed" | "id" | "prompt">): {
+  steps: Step[];
+  played: number;
+} {
+  const b = new Builder(input.seed, input.id);
+  b.push({ type: "run.status", status: "running" }, 120);
+  b.text(`On it. "${quote(input.prompt)}" needs a careful pass, so this will take a while.`);
+  b.tool("search", { query: "agent tooling changelog" }, { matches: 14 });
+  b.tool("read_file", { path: "notes/sources.md" }, { lines: 86 });
+  const played = b.steps.length;
+  const sources = [
+    "harness release notes",
+    "the model provider changelogs",
+    "three maintainer posts",
+    "open issues tagged breaking",
+    "the last two weekly digests",
+    "benchmarks posted this week",
+  ];
+  for (const [i, what] of sources.entries()) {
+    const toolCallId = input.id();
+    b.push(
+      { type: "tool.started", toolCallId, name: "search", input: { query: what } },
+      b.between(30_000, 50_000),
+    );
+    b.push(
+      { type: "tool.progress", toolCallId, message: `Reading ${what}` },
+      b.between(40_000, 70_000),
+    );
+    b.push(
+      {
+        type: "tool.finished",
+        toolCallId,
+        name: "search",
+        ok: true,
+        output: { kept: 2 + (i % 3) },
+        durationMs: 60_000,
+      },
+      b.between(50_000, 90_000),
+    );
+    if (i === 2)
+      b.text("Half way. Two claims disagree between sources; I am checking which holds.");
+  }
+  b.text(
+    "Done. Five changes matter this week, two of them breaking. I kept the sources next to each " +
+      "claim and marked the one I could not confirm. Want it as a digest or as raw notes?",
+    b.steps,
+    30_000,
+  );
+  b.usage(41_800, 3_260);
+  b.end();
+  return { steps: b.steps, played };
+}
+
+/**
  * Play a script instantly into a finished event list (fixtures: past sessions). Approvals take
  * `decision`; the pause and resume statuses are included, as the live player would emit them.
  */

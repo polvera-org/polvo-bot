@@ -1,16 +1,66 @@
 import {
+  budgetPatch,
   credentialCreateInput,
   credentialUpdateInput,
   workspaceCreateInput,
   workspacePatchInput,
+  type AboutDto,
+  type BudgetDto,
 } from "@polvo/shared";
 
-import { parse, route } from "../http";
-import { strip, T, type AgentRow, type CredentialRow, type WorkspaceRow } from "../types";
+import { parse, route, type MockContext } from "../http";
+import {
+  strip,
+  T,
+  type AgentRow,
+  type BudgetRow,
+  type CredentialRow,
+  type RunRow,
+  type WorkspaceRow,
+} from "../types";
 import { byNewest, getInSpace, inSpace, items } from "./util";
 
-/** Workspaces and credentials: the Settings domain. */
+/** Limits are stored; the month's spend is added up from the runs. */
+function budgetOf(ctx: MockContext): BudgetDto {
+  const spaceId = ctx.space();
+  const row = ctx.db.table<BudgetRow>(T.budgets).get(spaceId);
+  const month = ctx.now().slice(0, 7);
+  const runs = inSpace<RunRow>(ctx, T.runs).filter((r) => r.createdAt.startsWith(month));
+  const spent = runs.reduce((sum, r) => sum + (r.costUsd ?? 0), 0);
+  return {
+    monthlyLimitUsd: row?.monthlyLimitUsd ?? null,
+    perRunLimitUsd: row?.perRunLimitUsd ?? null,
+    spentThisMonthUsd: Math.round(spent * 100) / 100,
+    estimated: runs.some((r) => r.costUsd === null),
+  };
+}
+
+/** Workspaces, credentials, the budget and "about": the Settings domain. */
 export const routes = [
+  route("GET", "/budget", (ctx) => budgetOf(ctx)),
+
+  route("PATCH", "/budget", (ctx) => {
+    const v = parse(budgetPatch, ctx.body);
+    const spaceId = ctx.space();
+    const table = ctx.db.table<BudgetRow>(T.budgets);
+    const row = table.get(spaceId) ?? {
+      id: spaceId,
+      spaceId,
+      monthlyLimitUsd: null,
+      perRunLimitUsd: null,
+    };
+    table.insert({ ...row, ...v });
+    return budgetOf(ctx);
+  }),
+
+  // Host-level: the same for every space.
+  route("GET", "/about", (): AboutDto => ({
+    version: "0.1.0-demo",
+    isolation: "none",
+    host: "This browser",
+    demo: true,
+  })),
+
   route("GET", "/workspaces", (ctx) =>
     items(inSpace<WorkspaceRow>(ctx, T.workspaces).sort((a, b) => a.name.localeCompare(b.name))),
   ),

@@ -1,0 +1,199 @@
+@layer polvo.components {
+  .polvo-sheet {
+    position: fixed;
+    inset: 0;
+    z-index: var(--polvo-z-modal);
+    display: grid;
+    place-items: start center;
+    padding: min(12vh, var(--polvo-space-8)) var(--polvo-space-4) var(--polvo-space-4);
+  }
+  .polvo-sheet__backdrop {
+    position: absolute;
+    inset: 0;
+    background: var(--polvo-overlay-scrim);
+    animation: polvo-sheet-fade var(--polvo-duration-base) var(--polvo-ease-out);
+  }
+  .polvo-sheet__panel {
+    --_pad: var(--polvo-space-5);
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    max-height: min(80vh, 44rem);
+    font-family: var(--polvo-font-sans);
+    color: var(--polvo-text);
+    background: var(--polvo-raised);
+    border: 1px solid var(--polvo-border);
+    border-radius: var(--polvo-radius-xl);
+    box-shadow: var(--polvo-shadow-lg);
+    animation: polvo-sheet-in var(--polvo-duration-base) var(--polvo-ease-emphasized);
+  }
+  .polvo-sheet__panel:focus-visible {
+    outline: 2px solid var(--polvo-focus-ring);
+    outline-offset: 2px;
+  }
+  .polvo-sheet__panel--sm {
+    max-width: 26rem;
+  }
+  .polvo-sheet__panel--md {
+    max-width: 32rem;
+  }
+  .polvo-sheet__panel--lg {
+    max-width: 44rem;
+  }
+
+  .polvo-sheet__grabber {
+    display: none;
+  }
+  .polvo-sheet__header {
+    display: flex;
+    flex: none;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--polvo-space-3);
+    padding: var(--_pad) var(--_pad) var(--polvo-space-2);
+  }
+  /* hidden title: the close button floats over the body's first row instead of taking a line */
+  .polvo-sheet__header--bare {
+    position: absolute;
+    top: 0;
+    right: 0;
+    z-index: 1;
+    padding: var(--polvo-space-3);
+  }
+  .polvo-sheet__titles {
+    min-width: 0;
+  }
+  .polvo-sheet__title {
+    margin: 0;
+    font-family: var(--polvo-font-display);
+    font-size: var(--polvo-text-xl);
+    font-weight: var(--polvo-display-weight);
+    font-stretch: var(--polvo-display-stretch);
+    line-height: 1.05;
+    letter-spacing: var(--polvo-display-tracking);
+  }
+  .polvo-sheet__description {
+    margin: var(--polvo-space-1) 0 0;
+    font-size: var(--polvo-text-sm);
+    color: var(--polvo-text-muted);
+  }
+  .polvo-sheet__close {
+    position: relative;
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: var(--polvo-control-h-sm);
+    height: var(--polvo-control-h-sm);
+    margin: calc(var(--polvo-space-1) * -1) calc(var(--polvo-space-2) * -1) 0 0;
+    padding: 0;
+    color: var(--polvo-text-muted);
+    background: transparent;
+    border: none;
+    border-radius: var(--polvo-radius-full);
+    cursor: pointer;
+  }
+  .polvo-sheet__header--bare > .polvo-sheet__close {
+    margin: 0;
+  }
+  /* 44px hit area around the 32px button */
+  .polvo-sheet__close::after {
+    content: "";
+    position: absolute;
+    inset: -6px;
+  }
+  .polvo-sheet__close > svg {
+    width: 18px;
+    height: 18px;
+  }
+  .polvo-sheet__close:hover {
+    color: var(--polvo-text);
+    background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
+  }
+  .polvo-sheet__close:active {
+    background-image: linear-gradient(var(--polvo-active-overlay), var(--polvo-active-overlay));
+  }
+  .polvo-sheet__close:focus-visible {
+    outline: 2px solid var(--polvo-focus-ring);
+    outline-offset: 1px;
+  }
+
+  .polvo-sheet__body {
+    flex: 1 1 auto;
+    min-height: 0;
+    padding: var(--polvo-space-2) var(--_pad) var(--_pad);
+  }
+  .polvo-sheet__panel--flush > .polvo-sheet__body {
+    padding: 0 0 var(--polvo-space-2);
+  }
+  .polvo-sheet__body:empty {
+    display: none;
+  }
+  .polvo-sheet__footer {
+    display: flex;
+    flex: none;
+    justify-content: flex-end;
+    gap: var(--polvo-space-2);
+    padding: var(--polvo-space-3) var(--_pad) var(--_pad);
+  }
+
+  /* phone: a sheet from the bottom edge, with a grabber and full-width stacked actions */
+  @media (max-width: 767px) {
+    .polvo-sheet {
+      place-items: end stretch;
+      padding: 0;
+    }
+    .polvo-sheet__panel {
+      --_pad: var(--polvo-space-4);
+      max-width: none;
+      max-height: 88dvh;
+      padding-bottom: env(safe-area-inset-bottom);
+      border-bottom: none;
+      border-radius: var(--polvo-radius-xl) var(--polvo-radius-xl) 0 0;
+      animation-name: polvo-sheet-up;
+      animation-duration: var(--polvo-duration-slow);
+    }
+    .polvo-sheet__grabber {
+      display: block;
+      flex: none;
+      width: 36px;
+      height: 4px;
+      margin: var(--polvo-space-2) auto 0;
+      background-color: var(--polvo-border-strong);
+      border-radius: var(--polvo-radius-full);
+    }
+    .polvo-sheet__header {
+      padding-top: var(--polvo-space-3);
+    }
+    .polvo-sheet__footer {
+      flex-direction: column-reverse;
+    }
+    .polvo-sheet__footer > * {
+      width: 100%;
+    }
+  }
+
+  @keyframes polvo-sheet-fade {
+    from {
+      opacity: 0;
+    }
+  }
+  @keyframes polvo-sheet-in {
+    from {
+      opacity: 0;
+      transform: translateY(calc(var(--polvo-enter-distance) * -1)) scale(0.98);
+    }
+  }
+  @keyframes polvo-sheet-up {
+    from {
+      transform: translateY(100%);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .polvo-sheet__panel,
+    .polvo-sheet__backdrop {
+      animation: none;
+    }
+  }
+}

@@ -1,10 +1,11 @@
-import { Button, Card, CardBody, Markdown, PageHeader, Property, PropertyList } from "@polvo/ui";
-import { ArrowLeft } from "lucide-react";
+import { Card, CardBody, IconButton, Markdown, Property, PropertyList } from "@polvo/ui";
+import { Pencil } from "lucide-react";
 import { useNavigate, useParams } from "react-router";
 
 import { useAgents, useSkill } from "../../api";
 import { QueryView } from "../../components/QueryView";
 import { formatStamp } from "../../lib/dates";
+import { PageScaffold } from "../../components/PageScaffold";
 
 /** Route `/skills/:skillId`: the skill body, read-only for now. */
 export function SkillDetail() {
@@ -13,7 +14,18 @@ export function SkillDetail() {
   const agents = useAgents().data ?? [];
   const navigate = useNavigate();
   return (
-    <section className="page page--reading">
+    <PageScaffold
+      title={skill.data?.name ?? "Skill"}
+      subtitle={skill.data?.description || undefined}
+      back="/skills"
+      actions={
+        <IconButton
+          icon={<Pencil />}
+          aria-label="Edit"
+          onClick={() => void navigate(`/skills/${skillId}/edit`)}
+        />
+      }
+    >
       <QueryView
         query={skill}
         label="this skill"
@@ -22,19 +34,6 @@ export function SkillDetail() {
       >
         {(s) => (
           <>
-            <PageHeader
-              title={s.name}
-              description={s.description}
-              secondaryActions={
-                <Button
-                  variant="ghost"
-                  leadingIcon={<ArrowLeft />}
-                  onClick={() => void navigate("/skills")}
-                >
-                  All skills
-                </Button>
-              }
-            />
             <PropertyList>
               <Property label="Used by">
                 {agents
@@ -55,6 +54,6 @@ export function SkillDetail() {
           </>
         )}
       </QueryView>
-    </section>
+    </PageScaffold>
   );
 }

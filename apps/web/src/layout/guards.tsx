@@ -1,46 +1,64 @@
 import { Banner, Button } from "@polvo/ui";
 import { useEffect } from "react";
-import { Outlet } from "react-router";
+import { Navigate, Outlet } from "react-router";
 
-import { useMe, useSpaces } from "../api";
+import { useMe, useSetupStatus, useSpaces } from "../api";
 import { setActiveSpaceId, useActiveSpaceId } from "../state/activeSpace";
 import { resolveActiveSpace } from "../state/useActiveSpace";
 import { CreateFirstSpace } from "./CreateSpace";
 import { Loading } from "./Loading";
 
+function Unreachable({ retry }: { retry: () => void }) {
+  return (
+    <div className="page-center">
+      <Banner
+        tone="danger"
+        title="Can't reach polvo."
+        action={
+          <Button size="sm" onClick={retry}>
+            Try again
+          </Button>
+        }
+      >
+        The server didn't answer. Check that it is running.
+      </Banner>
+    </div>
+  );
+}
+
 /**
- * Single owner: the host signs them in, so there is no sign-in page. Without a session (`/me` is
- * 401) the app shows a banner instead of redirecting anywhere.
+ * Where a visitor without a session belongs: `/welcome` on a fresh install (nobody has set polvo
+ * up yet), `/sign-in` otherwise. `undefined` while that is still being worked out.
  */
-export function RequireAuth() {
+function useAuthDoor(): { door: "app" | "welcome" | "sign-in" | undefined; retry?: () => void } {
   const me = useMe();
-  if (me.isPending) return <Loading />;
-  if (me.isError) {
-    return (
-      <div className="page-center">
-        <Banner
-          tone="danger"
-          title="Can't reach polvo."
-          action={
-            <Button size="sm" onClick={() => void me.refetch()}>
-              Try again
-            </Button>
-          }
-        >
-          The server didn't answer. Check that it is running.
-        </Banner>
-      </div>
-    );
-  }
-  if (!me.data) {
-    return (
-      <div className="page-center">
-        <Banner tone="warning" title="You're signed out.">
-          Open polvo from the machine it runs on, or sign in again through the host.
-        </Banner>
-      </div>
-    );
-  }
+  const signedOut = me.isSuccess && me.data === null;
+  const setup = useSetupStatus(signedOut);
+  if (me.isError) return { door: undefined, retry: () => void me.refetch() };
+  if (me.isPending) return { door: undefined };
+  if (me.data) return { door: "app" };
+  if (setup.isError) return { door: undefined, retry: () => void setup.refetch() };
+  if (setup.isPending) return { door: undefined };
+  return { door: setup.data.needed ? "welcome" : "sign-in" };
+}
+
+/** The app proper: only for the signed-in owner. Everyone else is sent to the right door. */
+export function RequireAuth() {
+  const { door, retry } = useAuthDoor();
+  if (retry) return <Unreachable retry={retry} />;
+  if (door === undefined) return <Loading />;
+  if (door === "welcome") return <Navigate to="/welcome" replace />;
+  if (door === "sign-in") return <Navigate to="/sign-in" replace />;
+  return <Outlet />;
+}
+
+/** Wraps `/welcome` and `/sign-in`: each shows only to the visitor it is for. */
+export function AuthDoor({ only }: { only: "welcome" | "sign-in" }) {
+  const { door, retry } = useAuthDoor();
+  if (retry) return <Unreachable retry={retry} />;
+  if (door === undefined) return <Loading />;
+  if (door === "app") return <Navigate to="/" replace />;
+  if (door !== only) return <Navigate to={`/${door}`} replace />;
   return <Outlet />;
 }
 

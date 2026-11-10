@@ -1,14 +1,11 @@
 import { spaceCreateInput, spacePatchInput } from "@polvo/shared";
 
-import { OWNER } from "../fixtures";
 import { notFound, parse, route } from "../http";
 import { T, type PluginStateRow, type SpaceRow } from "../types";
 import { slugify } from "./util";
 
-/** `/me` and `/spaces` (host-level: no `x-space-id`). */
+/** `/spaces` (host-level: no `x-space-id`). `/me` lives in `auth.ts`. */
 export const routes = [
-  route("GET", "/me", () => ({ user: OWNER })),
-
   route("GET", "/spaces", (ctx) => ({
     items: ctx.db
       .table<SpaceRow>(T.spaces)

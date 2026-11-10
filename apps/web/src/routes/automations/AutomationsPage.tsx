@@ -1,5 +1,5 @@
-import { Badge, Button, ListGroup, ListRow, PageHeader, Switch } from "@polvo/ui";
-import { Plus, Workflow } from "lucide-react";
+import { Badge, ListGroup, ListRow, Switch } from "@polvo/ui";
+import { Workflow } from "lucide-react";
 import { useNavigate } from "react-router";
 
 import { isRoutine } from "@polvo/shared";
@@ -8,6 +8,7 @@ import { useAutomations, useUpdateAutomation } from "../../api";
 import { QueryView } from "../../components/QueryView";
 import { relativeDay } from "../../lib/dates";
 import { signals } from "../../lib/signals";
+import { PageScaffold } from "../../components/PageScaffold";
 
 /** Route `/automations`: small node graphs started by a schedule or an incoming message. */
 export function AutomationsPage() {
@@ -15,21 +16,11 @@ export function AutomationsPage() {
   const update = useUpdateAutomation();
   const navigate = useNavigate();
   return (
-    <section className="page page--reading">
-      <PageHeader
-        title="Automations"
-        description="Triggers start them, actions do the work. Routines are installed ones you switched on."
-        primaryAction={
-          <Button
-            variant="primary"
-            leadingIcon={<Plus />}
-            disabled
-            title="The editor arrives in a later step"
-          >
-            New automation
-          </Button>
-        }
-      />
+    <PageScaffold
+      title="Automations"
+      description="Work that starts by itself: on a schedule, or when something happens. One that is switched on reports in your chats."
+      primaryAction={{ label: "New automation", to: "/automations/new" }}
+    >
       <QueryView
         query={automations}
         label="automations"
@@ -71,6 +62,6 @@ export function AutomationsPage() {
           </ListGroup>
         )}
       </QueryView>
-    </section>
+    </PageScaffold>
   );
 }
