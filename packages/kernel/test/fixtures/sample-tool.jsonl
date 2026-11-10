@@ -1,0 +1,6 @@
+{"t":"init","conversation":"FIXTURE-CONVERSATION"}
+{"t":"tool","id":"t1","name":"Read","phase":"start","input":{"file_path":"a.txt"}}
+{"t":"tool","id":"t1","name":"Read","phase":"end","ok":true}
+{"t":"message","id":"m1","text":"Read it."}
+{"t":"turn","tokens":{"in":900,"out":20},"context":{"used":920,"limit":200000}}
+{"t":"result","ok":true,"text":"Read it.","usd":0.004,"stop":"end_turn"}
