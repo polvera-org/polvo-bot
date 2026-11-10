@@ -1,0 +1,809 @@
+import { randomUUID } from "node:crypto";
+
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import {
+  addDelegatedCost,
+  addDelegationEdge,
+  addRunToolCost,
+  agentSpendSince,
+  appendMessage,
+  appendRunEvents,
+  automationSpendSince,
+  bindChannel,
+  cancelApprovals,
+  checkpointRunUsage,
+  claimInbound,
+  consumeApproval,
+  createAgent,
+  createApproval,
+  createAutomation,
+  createCredential,
+  createDeployment,
+  createNodeRuns,
+  createPage,
+  createRun,
+  createSession,
+  createSkill,
+  dayStart,
+  decideApproval,
+  deleteAgent,
+  disableAutomationsRequiring,
+  ensureCurrentSegment,
+  expireDueApprovals,
+  finishAutomationRun,
+  finishRun,
+  fireAutomation,
+  getActiveRun,
+  getAgentBySlug,
+  getAgentWithGrants,
+  getAttachedSkillBody,
+  getChannelBinding,
+  getCredential,
+  getCredentialSecret,
+  getOrCreateAgentThread,
+  getPage,
+  getRun,
+  getSpaceSettings,
+  hasDelegationEdge,
+  isUniqueViolation,
+  listAgentSkills,
+  listAudit,
+  listCredentials,
+  listDelegates,
+  listDueNodeRetries,
+  listPluginStates,
+  listQueuedMessages,
+  listRunEvents,
+  listWaitingNodeRuns,
+  markRunRunning,
+  q,
+  recordSpend,
+  runSpend,
+  runWithTenant,
+  savePluginState,
+  setAgentCredentials,
+  setAgentSkills,
+  setAutomationEnabled,
+  setPageLive,
+  setPluginError,
+  settleQueuedMessage,
+  spaceSpendSince,
+  startAutomationRun,
+  unpublishPage,
+  updateAgent,
+  updateAutomation,
+  updateNodeRun,
+  updateSpaceSettings,
+  upsertSlotCredential,
+  weekStart,
+  withSpaceDb,
+  withSpaceTx,
+  writeAudit,
+} from "../src/index.js";
+import type { Agent, Session, TenantContext } from "../src/index.js";
+import { openTestDb, postgresReachable, SKIP_MESSAGE } from "./helpers.js";
+import type { TestSpaces } from "./helpers.js";
+
+const reachable = await postgresReachable();
+if (!reachable) console.warn(`\n[@polvo/db] ${SKIP_MESSAGE}\n`);
+
+const secretBag = () => ({
+  ciphertext: Buffer.from("c"),
+  iv: Buffer.from("i"),
+  authTag: Buffer.from("t"),
+});
+
+/** Expects `fn` to fail with a unique violation on `constraint`. */
+async function expectDuplicate(constraint: string, fn: () => Promise<unknown>): Promise<void> {
+  let err: unknown;
+  try {
+    await fn();
+  } catch (e) {
+    err = e;
+  }
+  expect(
+    isUniqueViolation(err, constraint),
+    `expected 23505 on ${constraint}, got ${String(err)}`,
+  ).toBe(true);
+}
+
+describe.skipIf(!reachable)("repositories", () => {
+  let t: TestSpaces;
+  let S: TenantContext;
+  let agent: Agent;
+  let child: Agent;
+  let session: Session;
+
+  beforeAll(async () => {
+    t = await openTestDb({ max: 8 });
+    S = (await t.space("repos")).ctx;
+    [agent, child] = await withSpaceDb(S, async (db) => [
+      await createAgent(db, { name: "Lead", slug: "lead", allowedTools: ["pages_deploy"] }),
+      await createAgent(db, { name: "Helper", slug: "helper" }),
+    ]);
+    session = await withSpaceDb(S, async (db) =>
+      ensureCurrentSegment(db, (await getOrCreateAgentThread(db, agent.id)).id),
+    );
+  });
+  afterAll(async () => {
+    await t.cleanup();
+  });
+
+  describe("settings", () => {
+    it("the singleton exists with integer micro-USD defaults and can be patched", async () => {
+      const s = await withSpaceDb(S, (db) => getSpaceSettings(db));
+      expect(s).toMatchObject({
+        id: 1,
+        runCapMicrousd: 2_000_000,
+        staleAfterDays: 14,
+        chatApprovalMinutes: 15,
+      });
+      const u = await withSpaceDb(S, (db) =>
+        updateSpaceSettings(db, { weekCapMicrousd: 7_500_000, defaultAgentId: agent.id }),
+      );
+      expect(u).toMatchObject({
+        weekCapMicrousd: 7_500_000,
+        defaultAgentId: agent.id,
+        runCapMicrousd: 2_000_000,
+      });
+    });
+  });
+
+  describe("agents, skills, grants, delegation", () => {
+    it("skills attach in order; grants and edges round-trip; soft delete frees the slug", async () => {
+      const [s1, s2] = await withSpaceDb(S, async (db) => [
+        await createSkill(db, {
+          name: "build-site",
+          description: "Builds a site",
+          body: "# steps",
+        }),
+        await createSkill(db, { name: "write-copy", description: "Writes copy" }),
+      ]);
+      const cred = await withSpaceDb(S, (db) =>
+        createCredential(db, { label: "gh", type: "token", ...secretBag() }),
+      );
+      await withSpaceTx(S, async (db) => {
+        await setAgentSkills(db, agent.id, [s2.id, s1.id, s2.id]);
+        await setAgentCredentials(db, agent.id, [cred.id]);
+      });
+      expect(
+        (await withSpaceDb(S, (db) => listAgentSkills(db, agent.id))).map((s) => s.name),
+      ).toEqual(["write-copy", "build-site"]);
+      expect(await withSpaceDb(S, (db) => getAttachedSkillBody(db, agent.id, "build-site"))).toBe(
+        "# steps",
+      );
+      expect(
+        await withSpaceDb(S, (db) => getAttachedSkillBody(db, child.id, "build-site")),
+      ).toBeNull();
+      const g = await withSpaceDb(S, (db) => getAgentWithGrants(db, agent.id));
+      expect(g).toMatchObject({ skillIds: [s2.id, s1.id], credentialIds: [cred.id] });
+
+      await withSpaceDb(S, (db) => addDelegationEdge(db, agent.id, child.id));
+      await withSpaceDb(S, (db) => addDelegationEdge(db, agent.id, child.id));
+      expect(await withSpaceDb(S, (db) => hasDelegationEdge(db, agent.id, child.id))).toBe(true);
+      expect(await withSpaceDb(S, (db) => hasDelegationEdge(db, child.id, agent.id))).toBe(false);
+      expect(
+        (await withSpaceDb(S, (db) => listDelegates(db, agent.id))).map((a) => a.slug),
+      ).toEqual(["helper"]);
+      await expect(
+        withSpaceDb(S, (db) => addDelegationEdge(db, agent.id, agent.id)),
+      ).rejects.toThrow(/delegation_edges_self_check/);
+
+      const temp = await withSpaceDb(S, (db) => createAgent(db, { name: "Temp", slug: "temp" }));
+      await withSpaceDb(S, (db) => addDelegationEdge(db, agent.id, temp.id));
+      expect(await withSpaceDb(S, (db) => deleteAgent(db, temp.id))).toMatchObject({
+        slug: "temp",
+      });
+      expect(await withSpaceDb(S, (db) => deleteAgent(db, temp.id))).toBeNull();
+      expect(await withSpaceDb(S, (db) => getAgentBySlug(db, "temp"))).toBeNull();
+      expect(await withSpaceDb(S, (db) => hasDelegationEdge(db, agent.id, temp.id))).toBe(false);
+      const again = await withSpaceDb(S, (db) => createAgent(db, { name: "Temp 2", slug: "temp" }));
+      expect(again.id).not.toBe(temp.id);
+
+      const patched = await withSpaceDb(S, (db) =>
+        updateAgent(db, child.id, { description: "Helps", model: undefined }),
+      );
+      expect(patched).toMatchObject({ description: "Helps", slug: "helper" });
+    });
+  });
+
+  describe("credentials and plugin state", () => {
+    it("read paths never return ciphertext; slots upsert per (plugin, slot)", async () => {
+      const a = await withSpaceDb(S, (db) =>
+        upsertSlotCredential(db, {
+          pluginId: "slack",
+          slot: "botToken",
+          label: "slack bot",
+          type: "token",
+          ...secretBag(),
+        }),
+      );
+      const b = await withSpaceDb(S, (db) =>
+        upsertSlotCredential(db, {
+          pluginId: "slack",
+          slot: "botToken",
+          label: "ignored",
+          type: "token",
+          ...secretBag(),
+          hints: { last4: "abcd" },
+        }),
+      );
+      expect(b.id).toBe(a.id);
+      expect(b).toMatchObject({ label: "slack bot", hints: { last4: "abcd" } });
+      const meta = await withSpaceDb(S, (db) => getCredential(db, a.id));
+      expect(meta).not.toHaveProperty("ciphertext");
+      expect(
+        (await withSpaceDb(S, (db) => listCredentials(db, { pluginId: "slack" })))[0],
+      ).not.toHaveProperty("iv");
+      const secret = await withSpaceDb(S, (db) => getCredentialSecret(db, a.id));
+      expect(Buffer.isBuffer(secret!.ciphertext)).toBe(true);
+    });
+
+    it("plugin state upserts and records errors", async () => {
+      const on = await withSpaceDb(S, (db) =>
+        savePluginState(db, { pluginId: "research", enabled: true, config: { k: 1 } }),
+      );
+      expect(on.enabledAt).not.toBeNull();
+      await withSpaceDb(S, (db) => setPluginError(db, "research", "boom"));
+      const again = await withSpaceDb(S, (db) =>
+        savePluginState(db, { pluginId: "research", enabled: true, config: { k: 2 } }),
+      );
+      expect(again).toMatchObject({ error: null, config: { k: 2 } });
+      expect(again.enabledAt!.getTime()).toBe(on.enabledAt!.getTime());
+      const off = await withSpaceDb(S, (db) =>
+        savePluginState(db, { pluginId: "research", enabled: false, config: {} }),
+      );
+      expect(off.enabledAt).toBeNull();
+      expect((await withSpaceDb(S, (db) => listPluginStates(db))).map((p) => p.pluginId)).toContain(
+        "research",
+      );
+    });
+  });
+
+  describe("runs and events", () => {
+    it("one active run per session; idempotency keys return the first run", async () => {
+      const r1 = await withSpaceDb(S, (db) =>
+        createRun(db, {
+          sessionId: session.id,
+          agentId: agent.id,
+          harness: "claude",
+          idempotencyKey: "k1",
+        }),
+      );
+      expect(r1.ok).toBe(true);
+      if (!r1.ok) return;
+      expect(r1.run.rootRunId).toBe(r1.run.id);
+      expect(r1.run.threadId).toBe(session.threadId);
+      const busy = await withSpaceDb(S, (db) =>
+        createRun(db, { sessionId: session.id, agentId: agent.id, harness: "claude" }),
+      );
+      expect(busy).toMatchObject({ ok: false, reason: "busy", activeRun: { id: r1.run.id } });
+      const dup = await withSpaceDb(S, (db) =>
+        createRun(db, {
+          sessionId: session.id,
+          agentId: agent.id,
+          harness: "claude",
+          idempotencyKey: "k1",
+        }),
+      );
+      expect(dup).toMatchObject({ ok: false, reason: "duplicate", run: { id: r1.run.id } });
+
+      // Inside a transaction a busy result does not poison it.
+      await withSpaceTx(S, async (db) => {
+        const r = await createRun(db, {
+          sessionId: session.id,
+          agentId: agent.id,
+          harness: "claude",
+        });
+        expect(r.ok).toBe(false);
+        expect((await getActiveRun(db, session.id))!.id).toBe(r1.run.id);
+      });
+
+      expect(
+        await withSpaceDb(S, (db) => markRunRunning(db, r1.run.id, { pid: 4242 })),
+      ).toMatchObject({ status: "running", pid: 4242 });
+      await withSpaceDb(S, (db) =>
+        appendRunEvents(db, r1.run.id, [
+          { seq: 1, type: "run.status", data: { status: "queued" } },
+          { seq: 2, type: "text.delta", data: { text: "hi" } },
+        ]),
+      );
+      await withSpaceDb(S, (db) =>
+        appendRunEvents(db, r1.run.id, [
+          { seq: 2, type: "text.delta", data: { text: "retry" } },
+          { seq: 3, type: "run.status", data: { status: "succeeded" } },
+        ]),
+      );
+      const events = await withSpaceDb(S, (db) => listRunEvents(db, r1.run.id, { afterSeq: 1 }));
+      expect(events.map((e) => [e.seq, e.type, e.data])).toEqual([
+        [2, "text.delta", { text: "hi" }],
+        [3, "run.status", { status: "succeeded" }],
+      ]);
+      await withSpaceDb(S, (db) =>
+        checkpointRunUsage(db, r1.run.id, { turns: 3, costMicrousd: 1234.4, costEstimated: true }),
+      );
+      await withSpaceDb(S, (db) => addRunToolCost(db, r1.run.id, 100));
+      const done = await withSpaceDb(S, (db) =>
+        finishRun(db, r1.run.id, { status: "succeeded", report: { summary: "ok" } }),
+      );
+      expect(done).toMatchObject({
+        status: "succeeded",
+        lastSeq: 3,
+        turns: 3,
+        costMicrousd: 1234,
+        toolCostMicrousd: 100,
+        pid: null,
+      });
+      expect(
+        await withSpaceDb(S, (db) =>
+          finishRun(db, r1.run.id, { status: "failed", endReason: "error" }),
+        ),
+      ).toBeNull();
+      expect(await withSpaceDb(S, (db) => markRunRunning(db, r1.run.id))).toBeNull();
+    });
+
+    it("delegated cost rolls up to every ancestor", async () => {
+      const ids = await withSpaceTx(S, async (db) => {
+        const chain: string[] = [];
+        let parentSession = session.id;
+        let parentRun: string | null = null;
+        for (let depth = 0; depth < 3; depth++) {
+          const s =
+            depth === 0
+              ? await createSession(db, { agentId: agent.id, title: "root" })
+              : await createSession(db, {
+                  agentId: child.id,
+                  parentSessionId: parentSession,
+                  depth,
+                  originKind: "delegation",
+                });
+          const r = await createRun(db, {
+            sessionId: s.id,
+            agentId: depth === 0 ? agent.id : child.id,
+            harness: "claude",
+            parentRunId: parentRun,
+            rootRunId: chain[0] ?? null,
+            depth,
+          });
+          if (!r.ok) throw new Error("run");
+          chain.push(r.run.id);
+          parentSession = s.id;
+          parentRun = r.run.id;
+        }
+        return chain;
+      });
+      const n = await withSpaceDb(S, (db) => addDelegatedCost(db, ids[2]!, 500));
+      expect(n).toBe(2);
+      const [root, mid, leaf] = await Promise.all(
+        ids.map((id) => withSpaceDb(S, (db) => getRun(db, id))),
+      );
+      expect([
+        root!.delegatedCostMicrousd,
+        mid!.delegatedCostMicrousd,
+        leaf!.delegatedCostMicrousd,
+      ]).toEqual([500, 500, 0]);
+      expect(leaf!.rootRunId).toBe(ids[0]);
+      expect(runSpend(root!)).toBe(500);
+    });
+  });
+
+  describe("messages", () => {
+    it("idempotent append, queued messages settle once", async () => {
+      const a = await withSpaceDb(S, (db) =>
+        appendMessage(db, {
+          sessionId: session.id,
+          author: { kind: "owner", ref: "u" },
+          text: "hi",
+          idempotencyKey: "m1",
+        }),
+      );
+      const b = await withSpaceDb(S, (db) =>
+        appendMessage(db, {
+          sessionId: session.id,
+          author: { kind: "owner", ref: "u" },
+          text: "hi again",
+          idempotencyKey: "m1",
+        }),
+      );
+      expect(a.created).toBe(true);
+      expect(b).toMatchObject({ created: false, message: { id: a.message.id, text: "hi" } });
+      const qd = await withSpaceDb(S, (db) =>
+        appendMessage(db, {
+          sessionId: session.id,
+          author: { kind: "owner", ref: "u" },
+          text: "later",
+          status: "queued",
+        }),
+      );
+      expect(
+        (await withSpaceDb(S, (db) => listQueuedMessages(db, session.id))).map((m) => m.id),
+      ).toEqual([qd.message.id]);
+      expect(
+        await withSpaceDb(S, (db) =>
+          settleQueuedMessage(db, qd.message.id, { status: "cancelled" }),
+        ),
+      ).toMatchObject({ status: "cancelled" });
+      expect(
+        await withSpaceDb(S, (db) =>
+          settleQueuedMessage(db, qd.message.id, { status: "cancelled" }),
+        ),
+      ).toBeNull();
+    });
+  });
+
+  describe("approvals", () => {
+    it("first decision wins under concurrency; a late decision returns the earlier result", async () => {
+      const ap = await withSpaceDb(S, (db) =>
+        createApproval(db, {
+          originKind: "run",
+          tool: "page_publish",
+          action: "Publish",
+          summary: "Publish v3",
+          binding: { v: 3 },
+          expiresInMs: 60_000,
+        }),
+      );
+      expect(ap.status).toBe("pending");
+      expect(ap.expiresAt.getTime()).toBeGreaterThan(Date.now() + 50_000);
+      const results = await Promise.all(
+        Array.from({ length: 10 }, (_, i) =>
+          withSpaceDb(S, (db) =>
+            decideApproval(db, ap.id, i % 2 ? "deny" : "approve", { userId: `u${i}`, via: "app" }),
+          ),
+        ),
+      );
+      const winners = results.filter((r) => r!.changed);
+      expect(winners).toHaveLength(1);
+      const final = winners[0]!.approval;
+      for (const r of results)
+        expect(r!.approval).toMatchObject({ status: final.status, decidedBy: final.decidedBy });
+    });
+
+    it("consume is once, and only for the bound tool; expired and cancelled are final", async () => {
+      const ap = await withSpaceDb(S, (db) =>
+        createApproval(db, {
+          originKind: "run",
+          tool: "slack_post",
+          action: "Send",
+          summary: "s",
+          binding: { text: "x" },
+          expiresInMs: 60_000,
+        }),
+      );
+      expect(
+        await withSpaceDb(S, (db) => consumeApproval(db, ap.id, { tool: "slack_post" })),
+      ).toBeNull(); // not approved yet
+      await withSpaceDb(S, (db) =>
+        decideApproval(db, ap.id, "approve", { userId: "u", via: "channel" }),
+      );
+      expect(
+        await withSpaceDb(S, (db) => consumeApproval(db, ap.id, { tool: "page_publish" })),
+      ).toBeNull();
+      const used = await Promise.all(
+        [1, 2, 3].map(() =>
+          withSpaceDb(S, (db) => consumeApproval(db, ap.id, { tool: "slack_post" })),
+        ),
+      );
+      expect(used.filter(Boolean)).toHaveLength(1);
+
+      const stale = await withSpaceDb(S, (db) =>
+        createApproval(db, {
+          originKind: "automation",
+          action: "Wait",
+          summary: "s",
+          binding: {},
+          expiresInMs: 0,
+        }),
+      );
+      const late = await withSpaceDb(S, (db) =>
+        decideApproval(db, stale.id, "approve", { userId: "u", via: "app" }),
+      );
+      expect(late).toMatchObject({ changed: false, approval: { status: "expired" } });
+      const sweep = await withSpaceDb(S, async (db) => {
+        await createApproval(db, {
+          originKind: "automation",
+          action: "W",
+          summary: "s",
+          binding: {},
+          expiresInMs: 0,
+        });
+        return expireDueApprovals(db);
+      });
+      expect(sweep.length).toBeGreaterThanOrEqual(1);
+      expect(sweep.every((a) => a.status === "expired")).toBe(true);
+
+      const c = await withSpaceDb(S, (db) =>
+        createApproval(db, {
+          originKind: "session_action",
+          action: "PR",
+          summary: "s",
+          binding: {},
+          expiresInMs: 60_000,
+        }),
+      );
+      expect(await withSpaceDb(S, (db) => cancelApprovals(db, { ids: [c.id] }))).toHaveLength(1);
+      expect(
+        await withSpaceDb(S, (db) =>
+          decideApproval(db, c.id, "approve", { userId: "u", via: "app" }),
+        ),
+      ).toMatchObject({
+        changed: false,
+        approval: { status: "cancelled" },
+      });
+    });
+  });
+
+  describe("automations", () => {
+    it("a firing happens exactly once under concurrent triggers; skips are recorded", async () => {
+      const a = await withSpaceDb(S, (db) =>
+        createAutomation(db, {
+          name: "Pulse",
+          triggerType: "core.schedule",
+          requiresPlugins: ["research"],
+          graph: { nodes: [], edges: [] },
+        }),
+      );
+      const v2 = await withSpaceDb(S, (db) =>
+        updateAutomation(db, a.id, { graph: { nodes: [{ id: "t" }], edges: [] } }),
+      );
+      expect(v2!.version).toBe(2);
+      const key = "2026-11-10T09:00:00.000Z";
+      const fired = await Promise.all(
+        Array.from({ length: 8 }, () =>
+          withSpaceDb(S, (db) =>
+            fireAutomation(db, {
+              automationId: a.id,
+              triggerType: "core.schedule",
+              triggerKey: key,
+            }),
+          ),
+        ),
+      );
+      expect(fired.filter((f) => f!.created)).toHaveLength(1);
+      expect(new Set(fired.map((f) => f!.run.id)).size).toBe(1);
+      const run = fired[0]!.run;
+      expect(run).toMatchObject({
+        automationVersion: 2,
+        graph: { nodes: [{ id: "t" }], edges: [] },
+        status: "queued",
+      });
+
+      const skipped = await withSpaceDb(S, (db) =>
+        fireAutomation(db, {
+          automationId: a.id,
+          triggerType: "core.schedule",
+          triggerKey: "missed-slot",
+          skip: "missed",
+        }),
+      );
+      expect(skipped!.run).toMatchObject({ status: "skipped", skipReason: "missed" });
+
+      await withSpaceDb(S, async (db) => {
+        await startAutomationRun(db, run.id);
+        await createNodeRuns(db, run.id, ["trigger", "agent"]);
+        await createNodeRuns(db, run.id, ["trigger"]);
+        await updateNodeRun(db, run.id, "agent", {
+          status: "waiting",
+          waitKind: "run",
+          waitRef: "r-1",
+        });
+        await updateNodeRun(db, run.id, "trigger", {
+          status: "pending",
+          nextAttemptAt: new Date(Date.now() - 1000),
+        });
+      });
+      expect(
+        (
+          await withSpaceDb(S, (db) => listWaitingNodeRuns(db, { waitKind: "run", waitRef: "r-1" }))
+        ).map((n) => n.nodeId),
+      ).toEqual(["agent"]);
+      expect((await withSpaceDb(S, (db) => listDueNodeRetries(db))).map((n) => n.nodeId)).toContain(
+        "trigger",
+      );
+      expect(
+        await withSpaceDb(S, (db) =>
+          updateNodeRun(db, run.id, "agent", { status: "succeeded" }, ["running"]),
+        ),
+      ).toBeNull();
+      await expect(
+        withSpaceDb(S, (db) => updateNodeRun(db, run.id, "trigger", { status: "waiting" })),
+      ).rejects.toThrow(/automation_node_runs_wait_check/);
+
+      expect(
+        await withSpaceDb(S, (db) => finishAutomationRun(db, run.id, "partial")),
+      ).toMatchObject({ status: "partial" });
+      expect(await withSpaceDb(S, (db) => finishAutomationRun(db, run.id, "failed"))).toBeNull();
+      expect(await withSpaceDb(S, (db) => automationSpendSince(db, a.id, new Date(0)))).toBe(0);
+
+      await withSpaceDb(S, (db) => updateAutomation(db, a.id, {}));
+      await withSpaceDb(S, (db) => setAutomationEnabled(db, a.id, true));
+      const off = await withSpaceDb(S, (db) =>
+        disableAutomationsRequiring(db, "research", "Research was switched off"),
+      );
+      expect(off.map((x) => [x.id, x.enabled, x.disabledReason])).toEqual([
+        [a.id, false, "Research was switched off"],
+      ]);
+    });
+  });
+
+  describe("spend", () => {
+    it("space and agent week sums; week and day start in the space time zone", async () => {
+      const ws = await withSpaceDb(S, (db) =>
+        weekStart(db, "America/Sao_Paulo", new Date("2026-11-12T12:00:00Z")),
+      );
+      expect(ws.toISOString()).toBe("2026-11-09T03:00:00.000Z"); // Monday 00:00 in São Paulo (UTC-3)
+      const ds = await withSpaceDb(S, (db) =>
+        dayStart(db, "America/Sao_Paulo", new Date("2026-11-12T01:00:00Z")),
+      );
+      expect(ds.toISOString()).toBe("2026-11-11T03:00:00.000Z");
+
+      const before = await withSpaceDb(S, (db) => spaceSpendSince(db, new Date(0)));
+      await withSpaceDb(S, (db) =>
+        recordSpend(db, { kind: "router", microusd: 250, estimated: true }),
+      );
+      expect(await withSpaceDb(S, (db) => spaceSpendSince(db, new Date(0)))).toBe(before + 250);
+      expect(
+        await withSpaceDb(S, (db) => agentSpendSince(db, agent.id, new Date(0))),
+      ).toBeGreaterThanOrEqual(1334);
+    });
+  });
+
+  describe("channels, pages, audit", () => {
+    it("inbound dedup claims once; bindings upsert", async () => {
+      const claims = await Promise.all(
+        [1, 2, 3].map(() => withSpaceDb(S, (db) => claimInbound(db, "slack", "evt-1"))),
+      );
+      expect(claims.filter(Boolean)).toHaveLength(1);
+      await withSpaceDb(S, (db) =>
+        bindChannel(db, { channelId: "slack", conversationKey: "C1:1.2", sessionId: session.id }),
+      );
+      expect(await withSpaceDb(S, (db) => getChannelBinding(db, "slack", "C1:1.2"))).toMatchObject({
+        sessionId: session.id,
+      });
+    });
+
+    it("deployments get consecutive versions under concurrency; live pointer follows publish", async () => {
+      const page = await withSpaceDb(S, (db) =>
+        createPage(db, { name: "landing", title: "Landing" }),
+      );
+      const deps = await Promise.all(
+        Array.from({ length: 5 }, (_, i) =>
+          withSpaceDb(S, (db) =>
+            createDeployment(db, {
+              pageId: page.id,
+              checksum: `c${i}`,
+              sizeBytes: 10,
+              fileCount: 1,
+            }),
+          ),
+        ),
+      );
+      expect(deps.map((d) => d.version).sort()).toEqual([1, 2, 3, 4, 5]);
+      const live = await withSpaceDb(S, (db) => setPageLive(db, page.id, deps[0]!.id));
+      expect(live).toMatchObject({ status: "live", liveDeploymentId: deps[0]!.id });
+      expect(await withSpaceDb(S, (db) => setPageLive(db, page.id, randomUUID()))).toBeNull();
+      expect(await withSpaceDb(S, (db) => unpublishPage(db, page.id))).toMatchObject({
+        status: "unpublished",
+        liveDeploymentId: null,
+      });
+      expect(await withSpaceDb(S, (db) => getPage(db, page.id))).toMatchObject({ name: "landing" });
+    });
+
+    it("the audit log is append-only", async () => {
+      const row = await withSpaceDb(S, (db) =>
+        writeAudit(db, {
+          actor: { kind: "owner", ref: "u" },
+          action: "plugin.toggle",
+          target: "plugin:slack",
+          detail: { on: true },
+        }),
+      );
+      expect((await withSpaceDb(S, (db) => listAudit(db, { target: "plugin:slack" })))[0]!.id).toBe(
+        row.id,
+      );
+      await expect(runWithTenant(S, () => q("update audit_log set action = 'x'"))).rejects.toThrow(
+        /append-only/,
+      );
+      await expect(runWithTenant(S, () => q("delete from audit_log"))).rejects.toThrow(
+        /append-only/,
+      );
+      await expect(runWithTenant(S, () => q("truncate audit_log"))).rejects.toThrow(/append-only/);
+    });
+  });
+
+  describe("every unique index rejects its duplicate (architecture 15)", () => {
+    it("rejects duplicates", async () => {
+      const ins = (sql: string, params: unknown[] = []) => runWithTenant(S, () => q(sql, params));
+      await expectDuplicate("agents_slug_live_uq", () =>
+        ins("insert into agents (name, slug) values ('x', 'lead')"),
+      );
+      await expectDuplicate("skills_name_unique", () =>
+        ins("insert into skills (name, description) values ('build-site', 'd')"),
+      );
+      await ins(
+        "insert into workspaces (name, source_kind, source_path) values ('w1', 'path', '/x')",
+      );
+      await expectDuplicate("workspaces_name_unique", () =>
+        ins("insert into workspaces (name, source_kind, source_path) values ('w1', 'path', '/y')"),
+      );
+      await expectDuplicate("credentials_plugin_slot_uq", () =>
+        withSpaceDb(S, (db) =>
+          createCredential(db, {
+            label: "other",
+            type: "token",
+            pluginId: "slack",
+            slot: "botToken",
+            ...secretBag(),
+          }),
+        ),
+      );
+      await expectDuplicate("credentials_label_unique", () =>
+        withSpaceDb(S, (db) =>
+          createCredential(db, { label: "gh", type: "token", ...secretBag() }),
+        ),
+      );
+      // runs: one active per session, idempotency key
+      const s = await withSpaceDb(S, (db) => createSession(db, { agentId: agent.id }));
+      await ins("insert into runs (session_id, agent_id, harness) values ($1, $2, 'claude')", [
+        s.id,
+        agent.id,
+      ]);
+      await expectDuplicate("runs_one_active_uq", () =>
+        ins(
+          "insert into runs (session_id, agent_id, harness, status) values ($1, $2, 'claude', 'running')",
+          [s.id, agent.id],
+        ),
+      );
+      await expectDuplicate("runs_idempotency_uq", () =>
+        ins(
+          "insert into runs (session_id, agent_id, harness, status, idempotency_key) values ($1, $2, 'claude', 'failed', 'k1')",
+          [s.id, agent.id],
+        ),
+      );
+      await expectDuplicate("messages_idempotency_uq", () =>
+        ins(
+          "insert into messages (session_id, author_kind, idempotency_key) values ($1, 'owner', 'm1')",
+          [s.id],
+        ),
+      );
+      const auto = await withSpaceDb(S, (db) => createAutomation(db, { name: "dup" }));
+      await ins(
+        "insert into automation_runs (automation_id, automation_version, graph, trigger_type, trigger_key) values ($1, 1, '{}', 'core.manual', 'k')",
+        [auto.id],
+      );
+      await expectDuplicate("automation_runs_trigger_uq", () =>
+        ins(
+          "insert into automation_runs (automation_id, automation_version, graph, trigger_type, trigger_key) values ($1, 1, '{}', 'core.manual', 'k')",
+          [auto.id],
+        ),
+      );
+      await expectDuplicate("pages_name_unique", () =>
+        ins("insert into pages (name, title) values ('landing', 't')"),
+      );
+      const page = (
+        await runWithTenant(S, () =>
+          q<{ id: string }>("select id from pages where name = 'landing'"),
+        )
+      ).rows[0]!;
+      await expectDuplicate("page_deployments_page_version_uq", () =>
+        ins(
+          "insert into page_deployments (page_id, version, checksum, size_bytes, file_count) values ($1, 1, 'c', 1, 1)",
+          [page.id],
+        ),
+      );
+      await expectDuplicate("threads_agent_uq", () =>
+        ins("insert into threads (kind, agent_id) values ('agent', $1)", [agent.id]),
+      );
+      await expectDuplicate("sessions_thread_segment_uq", () =>
+        ins(
+          "insert into sessions (agent_id, thread_id, segment_index, started_reason) values ($1, $2, 0, 'first')",
+          [agent.id, session.threadId],
+        ),
+      );
+      await expectDuplicate("channel_inbound_channel_id_external_id_pk", () =>
+        ins("insert into channel_inbound (channel_id, external_id) values ('slack', 'evt-1')"),
+      );
+    });
+  });
+});

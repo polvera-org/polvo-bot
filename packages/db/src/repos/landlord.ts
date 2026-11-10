@@ -1,0 +1,265 @@
+import { randomUUID } from "node:crypto";
+
+import { and, asc, eq, isNull } from "drizzle-orm";
+
+import { createSpaceSchema, dropSpaceSchema } from "../migrate.js";
+import type { TenantSeed } from "../migrate.js";
+import { withLandlordDb, withLandlordDbTx } from "../pool.js";
+import type { LandlordDb } from "../pool.js";
+import { bootstrap, invitations, spaceMembers, spaces, user } from "../schema/landlord.js";
+import { schemaNameForSpace } from "../tenant.js";
+import { defined, one } from "./util.js";
+
+/**
+ * Landlord repositories: users, the bootstrap claim, spaces, membership, invitations.
+ * Plain functions taking a {@link LandlordDb}. BetterAuth writes `user`, `session`,
+ * `account` and `verification` itself; here they are only read.
+ */
+
+export type User = typeof user.$inferSelect;
+export type Space = typeof spaces.$inferSelect;
+export type SpaceMember = typeof spaceMembers.$inferSelect;
+export type Invitation = typeof invitations.$inferSelect;
+export type Bootstrap = typeof bootstrap.$inferSelect;
+
+// ── Users ──────────────────────────────────────────────────────────────────
+
+export async function getUser(db: LandlordDb, id: string): Promise<User | null> {
+  const [row] = await db.select().from(user).where(eq(user.id, id));
+  return row ?? null;
+}
+
+export async function getUserByEmail(db: LandlordDb, email: string): Promise<User | null> {
+  const [row] = await db.select().from(user).where(eq(user.email, email));
+  return row ?? null;
+}
+
+// ── Bootstrap (AUTH-1) ─────────────────────────────────────────────────────
+
+/** Claims the singleton. True for the one caller that won; false once claimed. */
+export async function claimBootstrap(db: LandlordDb, userEmail: string): Promise<boolean> {
+  const rows = await db
+    .insert(bootstrap)
+    .values({ id: 1, userEmail })
+    .onConflictDoNothing()
+    .returning({ id: bootstrap.id });
+  return rows.length > 0;
+}
+
+export async function getBootstrap(db: LandlordDb): Promise<Bootstrap | null> {
+  const [row] = await db.select().from(bootstrap).where(eq(bootstrap.id, 1));
+  return row ?? null;
+}
+
+/** Releases a claim whose sign-up failed, so setup can be retried. Only an unowned claim. */
+export async function releaseBootstrap(db: LandlordDb): Promise<void> {
+  await db.delete(bootstrap).where(and(eq(bootstrap.id, 1), isNull(bootstrap.ownerUserId)));
+}
+
+export async function setBootstrapOwner(db: LandlordDb, ownerUserId: string): Promise<void> {
+  await db.update(bootstrap).set({ ownerUserId }).where(eq(bootstrap.id, 1));
+}
+
+// ── Spaces ─────────────────────────────────────────────────────────────────
+
+export interface SpaceCreate {
+  name: string;
+  slug: string;
+  ownerUserId: string;
+  timezone?: string;
+  harnessUid?: number | null;
+  harnessGid?: number | null;
+}
+
+export type SpacePatch = Partial<
+  Pick<Space, "name" | "slug" | "timezone" | "harnessUid" | "harnessGid">
+>;
+
+/**
+ * Creates a space: the registry row and the owner's membership (one transaction), then its
+ * schema, migrated, with the optional seed (architecture 11.4: same request). If the schema
+ * step fails, the row and any partial schema are removed and the error is rethrown.
+ * Unique violation (23505) on a taken slug.
+ */
+export async function provisionSpace(input: SpaceCreate, seed?: TenantSeed): Promise<Space> {
+  const id = randomUUID();
+  const schemaName = schemaNameForSpace(id);
+  const space = await withLandlordDbTx(async (db) => {
+    const row = one(
+      await db
+        .insert(spaces)
+        .values({
+          id,
+          schemaName,
+          name: input.name,
+          slug: input.slug,
+          ownerUserId: input.ownerUserId,
+          timezone: input.timezone,
+          harnessUid: input.harnessUid ?? null,
+          harnessGid: input.harnessGid ?? null,
+        })
+        .returning(),
+      "insert spaces",
+    );
+    await db.insert(spaceMembers).values({ spaceId: id, userId: input.ownerUserId, role: "owner" });
+    return row;
+  });
+  try {
+    await createSpaceSchema(id, seed);
+  } catch (err) {
+    await dropSpaceSchema(schemaName).catch(() => undefined);
+    await withLandlordDb((db) => db.delete(spaces).where(eq(spaces.id, id))).catch(() => undefined);
+    throw err;
+  }
+  return space;
+}
+
+/** Deletes a space and drops its schema. Irreversible; v1 archives instead. */
+export async function destroySpace(id: string): Promise<void> {
+  const schemaName = schemaNameForSpace(id);
+  await dropSpaceSchema(schemaName);
+  await withLandlordDb((db) => db.delete(spaces).where(eq(spaces.id, id)));
+}
+
+export async function getSpace(db: LandlordDb, id: string): Promise<Space | null> {
+  const [row] = await db.select().from(spaces).where(eq(spaces.id, id));
+  return row ?? null;
+}
+
+export async function getSpaceBySlug(db: LandlordDb, slug: string): Promise<Space | null> {
+  const [row] = await db.select().from(spaces).where(eq(spaces.slug, slug));
+  return row ?? null;
+}
+
+/** Oldest first. Archived spaces only when asked. */
+export function listSpaces(
+  db: LandlordDb,
+  opts: { includeArchived?: boolean } = {},
+): Promise<Space[]> {
+  return db
+    .select()
+    .from(spaces)
+    .where(opts.includeArchived ? undefined : isNull(spaces.archivedAt))
+    .orderBy(asc(spaces.createdAt), asc(spaces.id));
+}
+
+/** Spaces the user is a member of (the owner is a member). Active only unless asked. */
+export async function listSpacesForUser(
+  db: LandlordDb,
+  userId: string,
+  opts: { includeArchived?: boolean } = {},
+): Promise<Space[]> {
+  const rows = await db
+    .select({ space: spaces })
+    .from(spaceMembers)
+    .innerJoin(spaces, eq(spaces.id, spaceMembers.spaceId))
+    .where(
+      and(
+        eq(spaceMembers.userId, userId),
+        opts.includeArchived ? undefined : isNull(spaces.archivedAt),
+      ),
+    )
+    .orderBy(asc(spaces.createdAt), asc(spaces.id));
+  return rows.map((r) => r.space);
+}
+
+export async function updateSpace(
+  db: LandlordDb,
+  id: string,
+  patch: SpacePatch,
+): Promise<Space | null> {
+  const [row] = await db
+    .update(spaces)
+    .set({ ...defined(patch), updatedAt: new Date() })
+    .where(eq(spaces.id, id))
+    .returning();
+  return row ?? null;
+}
+
+/** Archives (`archived`) or restores a space. Its schema is kept. */
+export async function setSpaceArchived(
+  db: LandlordDb,
+  id: string,
+  archived: boolean,
+): Promise<Space | null> {
+  const [row] = await db
+    .update(spaces)
+    .set({ archivedAt: archived ? new Date() : null, updatedAt: new Date() })
+    .where(eq(spaces.id, id))
+    .returning();
+  return row ?? null;
+}
+
+// ── Membership and invitations (AUTH-4: kept, unused by v1's UI) ───────────
+
+export async function getMembership(
+  db: LandlordDb,
+  spaceId: string,
+  userId: string,
+): Promise<SpaceMember | null> {
+  const [row] = await db
+    .select()
+    .from(spaceMembers)
+    .where(and(eq(spaceMembers.spaceId, spaceId), eq(spaceMembers.userId, userId)));
+  return row ?? null;
+}
+
+export function listMembers(db: LandlordDb, spaceId: string): Promise<SpaceMember[]> {
+  return db
+    .select()
+    .from(spaceMembers)
+    .where(eq(spaceMembers.spaceId, spaceId))
+    .orderBy(asc(spaceMembers.createdAt));
+}
+
+export async function addMember(
+  db: LandlordDb,
+  input: { spaceId: string; userId: string; role: "owner" | "member" },
+): Promise<SpaceMember> {
+  return one(
+    await db
+      .insert(spaceMembers)
+      .values(input)
+      .onConflictDoUpdate({
+        target: [spaceMembers.spaceId, spaceMembers.userId],
+        set: { role: input.role, updatedAt: new Date() },
+      })
+      .returning(),
+    "upsert space_members",
+  );
+}
+
+export async function createInvitation(
+  db: LandlordDb,
+  input: {
+    spaceId: string;
+    email: string;
+    role?: "owner" | "member";
+    tokenHash: string;
+    invitedBy: string;
+    expiresAt: Date;
+  },
+): Promise<Invitation> {
+  return one(await db.insert(invitations).values(input).returning(), "insert invitations");
+}
+
+export async function getInvitationByTokenHash(
+  db: LandlordDb,
+  tokenHash: string,
+): Promise<Invitation | null> {
+  const [row] = await db.select().from(invitations).where(eq(invitations.tokenHash, tokenHash));
+  return row ?? null;
+}
+
+/** Compare-and-set: only an unaccepted invitation. Null when already accepted or missing. */
+export async function markInvitationAccepted(
+  db: LandlordDb,
+  id: string,
+): Promise<Invitation | null> {
+  const [row] = await db
+    .update(invitations)
+    .set({ acceptedAt: new Date(), updatedAt: new Date() })
+    .where(and(eq(invitations.id, id), isNull(invitations.acceptedAt)))
+    .returning();
+  return row ?? null;
+}

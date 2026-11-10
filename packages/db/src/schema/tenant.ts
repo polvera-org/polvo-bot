@@ -1,0 +1,1005 @@
+import { sql } from "drizzle-orm";
+import type { SQL } from "drizzle-orm";
+import {
+  bigint,
+  boolean,
+  check,
+  customType,
+  index,
+  integer,
+  jsonb,
+  pgSequence,
+  pgTable,
+  primaryKey,
+  smallint,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+  type AnyPgColumn,
+} from "drizzle-orm/pg-core";
+
+/**
+ * Tenant schema: per-space tables. Defined with `pgTable` (no pgSchema), so the generated
+ * SQL is unqualified; `search_path` picks the `space_<hex>` schema. drizzle-kit reads this
+ * file (and `./research.ts`) through `drizzle-tenant.config.ts`.
+ *
+ * Must NOT import from `./landlord.ts`. References to users live as plain text columns
+ * without a foreign key, since users are in `public`.
+ *
+ * Money is integer micro-USD (`bigint`, read as a JS number: safe up to $9 billion).
+ */
+
+// ── Closed value sets ──────────────────────────────────────────────────────
+// Stored as `text` with a check constraint. One list feeds both the constraint and the
+// TypeScript type the repositories use, so they cannot drift. (Kept in this file because
+// drizzle-kit's loader cannot follow `.js` imports between schema files.)
+
+export const RUN_STATES = [
+  "queued",
+  "running",
+  "succeeded",
+  "failed",
+  "cancelled",
+  "capped",
+  "timed_out",
+] as const;
+export type RunState = (typeof RUN_STATES)[number];
+export const ACTIVE_RUN_STATES = ["queued", "running"] as const satisfies readonly RunState[];
+
+export const END_REASONS = [
+  "user",
+  "timeout",
+  "idle",
+  "cap",
+  "turns",
+  "budget",
+  "restart",
+  "shutdown",
+  "parent",
+  "error",
+] as const;
+export type EndReason = (typeof END_REASONS)[number];
+
+export const AUTHOR_KINDS = ["owner", "automation", "system", "channel"] as const;
+export type AuthorKind = (typeof AUTHOR_KINDS)[number];
+
+export const MESSAGE_STATUSES = ["sent", "queued", "cancelled"] as const;
+export type MessageStatus = (typeof MESSAGE_STATUSES)[number];
+
+export const SESSION_KINDS = ["chat", "routine"] as const;
+export type SessionKind = (typeof SESSION_KINDS)[number];
+
+export const PICKED_BY = ["owner", "router", "fallback", "agent_default"] as const;
+export type PickedBy = (typeof PICKED_BY)[number];
+
+export const SESSION_CHANGES = [
+  "none",
+  "uncommitted",
+  "committed",
+  "pr_open",
+  "discarded",
+] as const;
+export type SessionChanges = (typeof SESSION_CHANGES)[number];
+
+export const ORIGIN_KINDS = ["owner", "channel", "automation", "delegation"] as const;
+export type OriginKind = (typeof ORIGIN_KINDS)[number];
+
+export const THREAD_KINDS = ["agent", "routine"] as const;
+export type ThreadKind = (typeof THREAD_KINDS)[number];
+
+/** Presence shown in the chat list: idle, a run is working, something waits on the owner, last run failed. */
+export const THREAD_STATES = ["idle", "working", "waiting", "error"] as const;
+export type ThreadState = (typeof THREAD_STATES)[number];
+
+/** Why a segment (one engine session) of a thread began. */
+export const SEGMENT_REASONS = ["first", "new", "clear", "compact", "workspace_changed"] as const;
+export type SegmentReason = (typeof SEGMENT_REASONS)[number];
+
+export const WORKSPACE_SOURCE_KINDS = ["path", "clone"] as const;
+export type WorkspaceSourceKind = (typeof WORKSPACE_SOURCE_KINDS)[number];
+
+export const WORKSPACE_STATUSES = ["cloning", "ready", "error"] as const;
+export type WorkspaceStatus = (typeof WORKSPACE_STATUSES)[number];
+
+export const NETWORK_POLICIES = ["off", "on"] as const;
+export type NetworkPolicy = (typeof NETWORK_POLICIES)[number];
+
+export const CREDENTIAL_TYPES = [
+  "api_key",
+  "bearer",
+  "basic",
+  "token",
+  "ssh_key",
+  "key_pair",
+  "custom",
+] as const;
+export type CredentialType = (typeof CREDENTIAL_TYPES)[number];
+
+export const APPROVAL_ORIGINS = ["run", "automation", "session_action"] as const;
+export type ApprovalOrigin = (typeof APPROVAL_ORIGINS)[number];
+
+export const APPROVAL_STATUSES = ["pending", "approved", "denied", "expired", "cancelled"] as const;
+export type ApprovalStatus = (typeof APPROVAL_STATUSES)[number];
+
+export const DECIDED_VIA = ["app", "channel"] as const;
+export type DecidedVia = (typeof DECIDED_VIA)[number];
+
+export const AUTOMATION_RUN_STATES = [
+  "queued",
+  "running",
+  "succeeded",
+  "partial",
+  "failed",
+  "cancelled",
+  "skipped",
+] as const;
+export type AutomationRunState = (typeof AUTOMATION_RUN_STATES)[number];
+
+export const SKIP_REASONS = ["missed", "overlap", "budget"] as const;
+export type SkipReason = (typeof SKIP_REASONS)[number];
+
+export const NODE_STATES = [
+  "pending",
+  "running",
+  "waiting",
+  "succeeded",
+  "failed",
+  "skipped",
+] as const;
+export type NodeState = (typeof NODE_STATES)[number];
+
+export const SPEND_KINDS = ["router", "assist", "node"] as const;
+export type SpendKind = (typeof SPEND_KINDS)[number];
+
+export const PAGE_STATUSES = ["draft", "live", "unpublished"] as const;
+export type PageStatus = (typeof PAGE_STATUSES)[number];
+
+export const PAGE_TARGETS = ["local", "domain", "external"] as const;
+export type PageTarget = (typeof PAGE_TARGETS)[number];
+
+export const DEPLOYMENT_STATUSES = ["ready", "pruned"] as const;
+export type DeploymentStatus = (typeof DEPLOYMENT_STATUSES)[number];
+
+export const ACTOR_KINDS = ["owner", "automation", "channel", "system", "agent"] as const;
+export type ActorKind = (typeof ACTOR_KINDS)[number];
+
+/** `bytea`: credential ciphertext, IV, tag. Round-trips as a Node Buffer through pg. */
+const bytea = customType<{ data: Buffer; driverData: Buffer }>({
+  dataType: () => "bytea",
+});
+
+const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
+const timestamps = () => ({
+  createdAt: createdAt(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+const microusd = (name: string) => bigint(name, { mode: "number" });
+
+/** `col in ('a', 'b')`, from a closed value list. Values are compile-time constants. */
+function oneOf(col: AnyPgColumn, values: readonly string[]): SQL {
+  return sql`${col} in (${sql.raw(values.map((v) => `'${v}'`).join(", "))})`;
+}
+
+/** Bundled-content provenance (section 3.5): where the row came from and whether it changed. */
+function sourceColumns() {
+  return {
+    sourcePlugin: text("source_plugin"),
+    sourceKey: text("source_key"),
+    sourceVersion: text("source_version"),
+    sourceHash: text("source_hash"),
+    contentHash: text("content_hash"),
+  };
+}
+
+/**
+ * Ordering of everything that appears in a transcript (messages and runs). One sequence per
+ * space schema: strictly increasing in allocation order, so a thread is paged by
+ * `(thread_id, seq)` across all its segments. Column defaults bind to this schema's
+ * sequence by OID when the migration runs with `search_path` pinned.
+ */
+export const transcriptSeq = pgSequence("transcript_seq", { startWith: 1, increment: 1 });
+
+const transcriptSeqColumn = () =>
+  bigint("seq", { mode: "number" })
+    .notNull()
+    .default(sql`nextval('transcript_seq')`);
+
+// ── Space settings ─────────────────────────────────────────────────────────
+
+/** Singleton (id = 1), created with the schema. Caps are micro-USD. */
+export const spaceSettings = pgTable(
+  "space_settings",
+  {
+    id: smallint("id").primaryKey().default(1),
+    defaultAgentId: uuid("default_agent_id").references((): AnyPgColumn => agents.id, {
+      onDelete: "set null",
+    }),
+    weekCapMicrousd: microusd("week_cap_microusd").notNull().default(20_000_000),
+    runCapMicrousd: microusd("run_cap_microusd").notNull().default(2_000_000),
+    agentWeekCapMicrousd: microusd("agent_week_cap_microusd").notNull().default(10_000_000),
+    perCallCapMicrousd: microusd("per_call_cap_microusd").notNull().default(500_000),
+    automationDailyCapMicrousd: microusd("automation_daily_cap_microusd")
+      .notNull()
+      .default(5_000_000),
+    staleAfterDays: integer("stale_after_days").notNull().default(14),
+    chatApprovalMinutes: integer("chat_approval_minutes").notNull().default(15),
+    ...timestamps(),
+  },
+  (t) => [
+    check("space_settings_singleton_check", sql`${t.id} = 1`),
+    check(
+      "space_settings_caps_check",
+      sql`${t.weekCapMicrousd} >= 0 and ${t.runCapMicrousd} >= 0 and ${t.agentWeekCapMicrousd} >= 0 and ${t.perCallCapMicrousd} >= 0 and ${t.automationDailyCapMicrousd} >= 0`,
+    ),
+  ],
+);
+
+// ── Workspaces ─────────────────────────────────────────────────────────────
+
+/** A git repository the app mirrors (section 6.1). WS-3: name, base branch, network policy. */
+export const workspaces = pgTable(
+  "workspaces",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    name: text("name").notNull().unique(),
+    sourceKind: text("source_kind").notNull(),
+    sourcePath: text("source_path"),
+    cloneUrl: text("clone_url"),
+    // Push URL for PRs, user-info stripped.
+    remoteUrl: text("remote_url"),
+    // Null until the mirror reports the repository's default branch.
+    baseBranch: text("base_branch"),
+    network: text("network").notNull().default("off"),
+    cloneCredentialId: uuid("clone_credential_id").references((): AnyPgColumn => credentials.id, {
+      onDelete: "set null",
+    }),
+    pushCredentialId: uuid("push_credential_id").references((): AnyPgColumn => credentials.id, {
+      onDelete: "set null",
+    }),
+    status: text("status").notNull().default("cloning"),
+    statusDetail: text("status_detail"),
+    archivedAt: timestamp("archived_at", { withTimezone: true }),
+    ...timestamps(),
+  },
+  (t) => [
+    check("workspaces_source_kind_check", oneOf(t.sourceKind, WORKSPACE_SOURCE_KINDS)),
+    check(
+      "workspaces_source_check",
+      sql`(${t.sourceKind} = 'path' and ${t.sourcePath} is not null) or (${t.sourceKind} = 'clone' and ${t.cloneUrl} is not null)`,
+    ),
+    check("workspaces_network_check", oneOf(t.network, NETWORK_POLICIES)),
+    check("workspaces_status_check", oneOf(t.status, WORKSPACE_STATUSES)),
+  ],
+);
+
+// ── Agents, skills, grants, delegation ─────────────────────────────────────
+
+export const agents = pgTable(
+  "agents",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    name: text("name").notNull(),
+    slug: text("slug").notNull(),
+    // One line, shown to the router and in the picker.
+    description: text("description").notNull().default(""),
+    instructions: text("instructions").notNull().default(""),
+    // Default harness and model when the router is skipped. Null = let the router pick.
+    harness: text("harness"),
+    model: text("model"),
+    // AGT-5: the app tools this agent may call. Credentials are in `agent_credentials`.
+    allowedTools: text("allowed_tools")
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+    avatarSeed: text("avatar_seed"),
+    // Offered in chat. False = reachable only by delegation.
+    directChat: boolean("direct_chat").notNull().default(true),
+    defaultWorkspaceId: uuid("default_workspace_id").references(() => workspaces.id, {
+      onDelete: "set null",
+    }),
+    // Null = the space default.
+    runCapMicrousd: microusd("run_cap_microusd"),
+    weekCapMicrousd: microusd("week_cap_microusd"),
+    ...sourceColumns(),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
+    ...timestamps(),
+  },
+  (t) => [
+    check("agents_slug_check", sql`${t.slug} ~ '^[a-z0-9][a-z0-9-]{0,62}$'`),
+    check(
+      "agents_caps_check",
+      sql`(${t.runCapMicrousd} is null or ${t.runCapMicrousd} >= 0) and (${t.weekCapMicrousd} is null or ${t.weekCapMicrousd} >= 0)`,
+    ),
+    uniqueIndex("agents_slug_live_uq")
+      .on(t.slug)
+      .where(sql`${t.deletedAt} is null`),
+    uniqueIndex("agents_source_uq")
+      .on(t.sourcePlugin, t.sourceKey)
+      .where(sql`${t.sourcePlugin} is not null and ${t.deletedAt} is null`),
+  ],
+);
+
+export const skills = pgTable(
+  "skills",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    // SKILL.md frontmatter name. Space-unique: models address skills by name.
+    name: text("name").notNull().unique(),
+    description: text("description").notNull(),
+    // SKILL.md body (markdown), frontmatter stripped.
+    body: text("body").notNull().default(""),
+    // Supporting files: [{ path, content }], bundled skills only in v1.
+    files: jsonb("files")
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    ...sourceColumns(),
+    ...timestamps(),
+  },
+  (t) => [
+    check("skills_name_check", sql`${t.name} ~ '^[a-z0-9][a-z0-9-]{0,63}$'`),
+    uniqueIndex("skills_source_uq")
+      .on(t.sourcePlugin, t.sourceKey)
+      .where(sql`${t.sourcePlugin} is not null`),
+  ],
+);
+
+export const agentSkills = pgTable(
+  "agent_skills",
+  {
+    agentId: uuid("agent_id")
+      .notNull()
+      .references(() => agents.id, { onDelete: "cascade" }),
+    skillId: uuid("skill_id")
+      .notNull()
+      .references(() => skills.id, { onDelete: "cascade" }),
+    position: integer("position").notNull().default(0),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.agentId, t.skillId] }),
+    index("agent_skills_skill_idx").on(t.skillId),
+  ],
+);
+
+/** AGT-5: credentials an agent may cause host-side tools to use. */
+export const agentCredentials = pgTable(
+  "agent_credentials",
+  {
+    agentId: uuid("agent_id")
+      .notNull()
+      .references(() => agents.id, { onDelete: "cascade" }),
+    credentialId: uuid("credential_id")
+      .notNull()
+      .references((): AnyPgColumn => credentials.id, { onDelete: "cascade" }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.agentId, t.credentialId] }),
+    index("agent_credentials_credential_idx").on(t.credentialId),
+  ],
+);
+
+/** DEL-1..3: who may delegate to whom. */
+export const delegationEdges = pgTable(
+  "delegation_edges",
+  {
+    fromAgentId: uuid("from_agent_id")
+      .notNull()
+      .references(() => agents.id, { onDelete: "cascade" }),
+    toAgentId: uuid("to_agent_id")
+      .notNull()
+      .references(() => agents.id, { onDelete: "cascade" }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.fromAgentId, t.toAgentId] }),
+    check("delegation_edges_self_check", sql`${t.fromAgentId} <> ${t.toAgentId}`),
+    index("delegation_edges_to_idx").on(t.toAgentId),
+  ],
+);
+
+// ── Credentials and plugin state ───────────────────────────────────────────
+
+/**
+ * Encrypted secrets (SAFE-1), ported from dex. Plaintext is never stored: `ciphertext` /
+ * `iv` / `auth_tag` are AES-256-GCM of a JSON bag of secret fields, keyed from the host env.
+ * `secret_fields` names what the bag holds, never values; `hints` holds masked previews.
+ * A plugin's secret settings field is a row with `plugin_id` + `slot` (PLG-9).
+ */
+export const credentials = pgTable(
+  "credentials",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    label: text("label").notNull().unique(),
+    type: text("type").notNull().default("custom"),
+    config: jsonb("config")
+      .notNull()
+      .default(sql`'{}'::jsonb`),
+    hints: jsonb("hints")
+      .notNull()
+      .default(sql`'{}'::jsonb`),
+    notes: text("notes").notNull().default(""),
+    secretFields: text("secret_fields")
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+    allowedHosts: text("allowed_hosts").array(),
+    ciphertext: bytea("ciphertext").notNull(),
+    iv: bytea("iv").notNull(),
+    authTag: bytea("auth_tag").notNull(),
+    keyVersion: integer("key_version").notNull().default(1),
+    metadata: jsonb("metadata")
+      .notNull()
+      .default(sql`'{}'::jsonb`),
+    pluginId: text("plugin_id"),
+    slot: text("slot"),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+    ...timestamps(),
+  },
+  (t) => [
+    check("credentials_type_check", oneOf(t.type, CREDENTIAL_TYPES)),
+    check("credentials_slot_check", sql`(${t.pluginId} is null) = (${t.slot} is null)`),
+    uniqueIndex("credentials_plugin_slot_uq")
+      .on(t.pluginId, t.slot)
+      .where(sql`${t.pluginId} is not null`),
+  ],
+);
+
+export const pluginState = pgTable("plugin_state", {
+  pluginId: text("plugin_id").primaryKey(),
+  enabled: boolean("enabled").notNull().default(false),
+  config: jsonb("config")
+    .notNull()
+    .default(sql`'{}'::jsonb`),
+  error: text("error"),
+  enabledAt: timestamp("enabled_at", { withTimezone: true }),
+  ...timestamps(),
+});
+
+// ── Threads, sessions, messages, runs ──────────────────────────────────────
+
+/**
+ * The product's unit of conversation (direction 2): one persistent thread per agent, and
+ * one per routine. A thread is an ordered list of segments; each segment is one session
+ * (`sessions.thread_id`, `segment_index`). `cleared_before` is a transcript `seq`: items
+ * with a lower seq are hidden after `/clear` (they stay in the database).
+ */
+export const threads = pgTable(
+  "threads",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    kind: text("kind").notNull(),
+    agentId: uuid("agent_id")
+      .unique("threads_agent_uq")
+      .references(() => agents.id, { onDelete: "restrict" }),
+    automationId: uuid("automation_id")
+      .unique("threads_automation_uq")
+      .references((): AnyPgColumn => automations.id, { onDelete: "restrict" }),
+    title: text("title").notNull().default(""),
+    lastMessagePreview: text("last_message_preview").notNull().default(""),
+    lastMessageAt: timestamp("last_message_at", { withTimezone: true }),
+    // Sort key of the chat list: bumped by any activity, starts at creation.
+    lastActivityAt: timestamp("last_activity_at", { withTimezone: true }).notNull().defaultNow(),
+    unreadCount: integer("unread_count").notNull().default(0),
+    lastReadAt: timestamp("last_read_at", { withTimezone: true }),
+    state: text("state").notNull().default("idle"),
+    clearedBefore: bigint("cleared_before", { mode: "number" }),
+    // The open segment. Null until the first message.
+    currentSessionId: uuid("current_session_id").references((): AnyPgColumn => sessions.id, {
+      onDelete: "set null",
+    }),
+    // Next segment_index to allocate (under the thread row lock).
+    segmentCount: integer("segment_count").notNull().default(0),
+    archivedAt: timestamp("archived_at", { withTimezone: true }),
+    ...timestamps(),
+  },
+  (t) => [
+    check("threads_kind_check", oneOf(t.kind, THREAD_KINDS)),
+    check(
+      "threads_ref_check",
+      sql`(${t.kind} = 'agent' and ${t.agentId} is not null and ${t.automationId} is null) or (${t.kind} = 'routine' and ${t.automationId} is not null and ${t.agentId} is null)`,
+    ),
+    check("threads_state_check", oneOf(t.state, THREAD_STATES)),
+    check("threads_unread_check", sql`${t.unreadCount} >= 0`),
+    index("threads_activity_idx")
+      .on(t.lastActivityAt.desc(), t.id.desc())
+      .where(sql`${t.archivedAt} is null`),
+  ],
+);
+
+/**
+ * One engine session (dex `chats`): one harness conversation id, one checkout, one pinned
+ * harness and model. In a thread it is a segment. Delegated children have no thread.
+ */
+export const sessions = pgTable(
+  "sessions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    title: text("title").notNull().default(""),
+    kind: text("kind").notNull().default("chat"),
+    // Null only for routine-thread sessions, which carry run cards, not harness runs.
+    agentId: uuid("agent_id").references(() => agents.id, { onDelete: "restrict" }),
+    // Null = scratch.
+    workspaceId: uuid("workspace_id").references(() => workspaces.id, { onDelete: "set null" }),
+    harness: text("harness"),
+    model: text("model"),
+    pickedBy: text("picked_by"),
+    pickReason: text("pick_reason"),
+    conversationId: text("conversation_id"),
+    slug: text("slug"),
+    branch: text("branch"),
+    baseSha: text("base_sha"),
+    tipSha: text("tip_sha"),
+    checkoutPath: text("checkout_path"),
+    changes: text("changes").notNull().default("none"),
+    prUrl: text("pr_url"),
+    parentSessionId: uuid("parent_session_id").references((): AnyPgColumn => sessions.id, {
+      onDelete: "set null",
+    }),
+    rootSessionId: uuid("root_session_id").references((): AnyPgColumn => sessions.id, {
+      onDelete: "set null",
+    }),
+    depth: integer("depth").notNull().default(0),
+    originKind: text("origin_kind").notNull().default("owner"),
+    originRef: jsonb("origin_ref"),
+    automationId: uuid("automation_id").references((): AnyPgColumn => automations.id, {
+      onDelete: "set null",
+    }),
+    threadId: uuid("thread_id").references(() => threads.id, { onDelete: "cascade" }),
+    segmentIndex: integer("segment_index"),
+    startedReason: text("started_reason"),
+    // Carried into the segment: the compaction summary that seeded it.
+    summary: text("summary"),
+    endedAt: timestamp("ended_at", { withTimezone: true }),
+    archivedAt: timestamp("archived_at", { withTimezone: true }),
+    lastActivityAt: timestamp("last_activity_at", { withTimezone: true }).notNull().defaultNow(),
+    ...timestamps(),
+  },
+  (t) => [
+    check("sessions_kind_check", oneOf(t.kind, SESSION_KINDS)),
+    check("sessions_agent_check", sql`${t.kind} = 'routine' or ${t.agentId} is not null`),
+    check(
+      "sessions_picked_by_check",
+      sql`${t.pickedBy} is null or ${oneOf(t.pickedBy, PICKED_BY)}`,
+    ),
+    check("sessions_changes_check", oneOf(t.changes, SESSION_CHANGES)),
+    check("sessions_origin_kind_check", oneOf(t.originKind, ORIGIN_KINDS)),
+    check("sessions_branch_check", sql`${t.branch} is null or ${t.branch} ~ '^agent/[a-z0-9-]+$'`),
+    check("sessions_depth_check", sql`${t.depth} >= 0`),
+    check(
+      "sessions_segment_check",
+      sql`(${t.threadId} is null) = (${t.segmentIndex} is null) and (${t.threadId} is null) = (${t.startedReason} is null)`,
+    ),
+    check(
+      "sessions_started_reason_check",
+      sql`${t.startedReason} is null or ${oneOf(t.startedReason, SEGMENT_REASONS)}`,
+    ),
+    index("sessions_activity_idx")
+      .on(t.lastActivityAt.desc())
+      .where(sql`${t.parentSessionId} is null`),
+    uniqueIndex("sessions_thread_segment_uq").on(t.threadId, t.segmentIndex),
+    index("sessions_parent_idx").on(t.parentSessionId),
+    index("sessions_agent_idx").on(t.agentId),
+  ],
+);
+
+/**
+ * What someone other than a harness said: the owner, an automation, the system, a channel.
+ * `thread_id` is copied from the session at insert so a thread pages by `(thread_id, seq)`.
+ */
+export const messages = pgTable(
+  "messages",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    sessionId: uuid("session_id")
+      .notNull()
+      .references(() => sessions.id, { onDelete: "cascade" }),
+    threadId: uuid("thread_id").references(() => threads.id, { onDelete: "cascade" }),
+    runId: uuid("run_id").references((): AnyPgColumn => runs.id, { onDelete: "set null" }),
+    seq: transcriptSeqColumn(),
+    authorKind: text("author_kind").notNull(),
+    authorRef: text("author_ref"),
+    text: text("text").notNull().default(""),
+    attachments: jsonb("attachments")
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    card: jsonb("card"),
+    status: text("status").notNull().default("sent"),
+    idempotencyKey: text("idempotency_key").unique("messages_idempotency_uq"),
+    ...timestamps(),
+  },
+  (t) => [
+    check("messages_author_kind_check", oneOf(t.authorKind, AUTHOR_KINDS)),
+    check("messages_status_check", oneOf(t.status, MESSAGE_STATUSES)),
+    index("messages_session_seq_idx").on(t.sessionId, t.seq),
+    index("messages_thread_seq_idx").on(t.threadId, t.seq),
+    index("messages_queued_idx")
+      .on(t.sessionId, t.seq)
+      .where(sql`${t.status} = 'queued'`),
+  ],
+);
+
+/** One harness execution. Its transcript is `run_events`. */
+export const runs = pgTable(
+  "runs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    sessionId: uuid("session_id")
+      .notNull()
+      .references(() => sessions.id, { onDelete: "cascade" }),
+    threadId: uuid("thread_id").references(() => threads.id, { onDelete: "cascade" }),
+    seq: transcriptSeqColumn(),
+    agentId: uuid("agent_id")
+      .notNull()
+      .references(() => agents.id, { onDelete: "restrict" }),
+    harness: text("harness").notNull(),
+    model: text("model"),
+    parentRunId: uuid("parent_run_id").references((): AnyPgColumn => runs.id, {
+      onDelete: "set null",
+    }),
+    rootRunId: uuid("root_run_id"),
+    depth: integer("depth").notNull().default(0),
+    status: text("status").notNull().default("queued"),
+    endReason: text("end_reason"),
+    errorMessage: text("error_message"),
+    // Snapshot taken at run start: { tools: string[], credentials: string[] }.
+    grants: jsonb("grants")
+      .notNull()
+      .default(sql`'{"tools":[],"credentials":[]}'::jsonb`),
+    limits: jsonb("limits")
+      .notNull()
+      .default(sql`'{}'::jsonb`),
+    permission: text("permission"),
+    turns: integer("turns").notNull().default(0),
+    costMicrousd: microusd("cost_microusd").notNull().default(0),
+    toolCostMicrousd: microusd("tool_cost_microusd").notNull().default(0),
+    delegatedCostMicrousd: microusd("delegated_cost_microusd").notNull().default(0),
+    costEstimated: boolean("cost_estimated").notNull().default(false),
+    inputTokens: bigint("input_tokens", { mode: "number" }).notNull().default(0),
+    outputTokens: bigint("output_tokens", { mode: "number" }).notNull().default(0),
+    lastSeq: integer("last_seq").notNull().default(0),
+    report: jsonb("report"),
+    pid: integer("pid"),
+    idempotencyKey: text("idempotency_key").unique("runs_idempotency_uq"),
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+    ...timestamps(),
+  },
+  (t) => [
+    check("runs_status_check", oneOf(t.status, RUN_STATES)),
+    check(
+      "runs_end_reason_check",
+      sql`${t.endReason} is null or ${oneOf(t.endReason, END_REASONS)}`,
+    ),
+    check(
+      "runs_cost_check",
+      sql`${t.costMicrousd} >= 0 and ${t.toolCostMicrousd} >= 0 and ${t.delegatedCostMicrousd} >= 0`,
+    ),
+    // CHAT-13: one active run per session.
+    uniqueIndex("runs_one_active_uq")
+      .on(t.sessionId)
+      .where(sql`${t.status} in ('queued', 'running')`),
+    index("runs_agent_created_idx").on(t.agentId, t.createdAt),
+    index("runs_parent_idx").on(t.parentRunId),
+    index("runs_thread_seq_idx").on(t.threadId, t.seq),
+    index("runs_session_seq_idx").on(t.sessionId, t.seq),
+    index("runs_created_idx").on(t.createdAt),
+  ],
+);
+
+/** Append-only event log of a run, keyed `(run_id, seq)`. Ported unchanged from dex. */
+export const runEvents = pgTable(
+  "run_events",
+  {
+    runId: uuid("run_id")
+      .notNull()
+      .references(() => runs.id, { onDelete: "cascade" }),
+    seq: integer("seq").notNull(),
+    type: text("type").notNull(),
+    data: jsonb("data").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.runId, t.seq] }),
+    check("run_events_seq_check", sql`${t.seq} > 0`),
+  ],
+);
+
+// ── Approvals ──────────────────────────────────────────────────────────────
+
+/**
+ * An approval bound to the exact action (`binding`). The decision is a compare-and-set on
+ * `status = 'pending'`; consumption is a compare-and-set on `consumed_at is null`.
+ */
+export const approvals = pgTable(
+  "approvals",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    originKind: text("origin_kind").notNull(),
+    runId: uuid("run_id").references(() => runs.id, { onDelete: "set null" }),
+    toolCallId: text("tool_call_id"),
+    automationRunId: uuid("automation_run_id").references((): AnyPgColumn => automationRuns.id, {
+      onDelete: "set null",
+    }),
+    nodeId: text("node_id"),
+    sessionId: uuid("session_id").references(() => sessions.id, { onDelete: "set null" }),
+    agentId: uuid("agent_id").references(() => agents.id, { onDelete: "set null" }),
+    tool: text("tool"),
+    action: text("action").notNull(),
+    summary: text("summary").notNull(),
+    // [{ label, value }]
+    details: jsonb("details")
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    binding: jsonb("binding").notNull(),
+    status: text("status").notNull().default("pending"),
+    decidedBy: text("decided_by"),
+    decidedVia: text("decided_via"),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    consumedAt: timestamp("consumed_at", { withTimezone: true }),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    ...timestamps(),
+  },
+  (t) => [
+    check("approvals_origin_kind_check", oneOf(t.originKind, APPROVAL_ORIGINS)),
+    check("approvals_status_check", oneOf(t.status, APPROVAL_STATUSES)),
+    check(
+      "approvals_decided_via_check",
+      sql`${t.decidedVia} is null or ${oneOf(t.decidedVia, DECIDED_VIA)}`,
+    ),
+    check("approvals_decided_check", sql`(${t.status} = 'pending') = (${t.decidedAt} is null)`),
+    check("approvals_consumed_check", sql`${t.consumedAt} is null or ${t.status} = 'approved'`),
+    index("approvals_status_expires_idx").on(t.status, t.expiresAt),
+    index("approvals_run_idx").on(t.runId),
+    index("approvals_automation_run_idx").on(t.automationRunId),
+  ],
+);
+
+// ── Automations ────────────────────────────────────────────────────────────
+
+/** A DAG stored as JSON (section 9). A routine is an automation with `enabled = true`. */
+export const automations = pgTable(
+  "automations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    name: text("name").notNull(),
+    description: text("description").notNull().default(""),
+    enabled: boolean("enabled").notNull().default(false),
+    graph: jsonb("graph")
+      .notNull()
+      .default(sql`'{"nodes":[],"edges":[]}'::jsonb`),
+    version: integer("version").notNull().default(1),
+    triggerType: text("trigger_type").notNull().default("core.manual"),
+    requiresPlugins: text("requires_plugins")
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+    disabledReason: text("disabled_reason"),
+    // Null = the space default.
+    dailyCapMicrousd: microusd("daily_cap_microusd"),
+    ...sourceColumns(),
+    lastRunAt: timestamp("last_run_at", { withTimezone: true }),
+    lastRunStatus: text("last_run_status"),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
+    ...timestamps(),
+  },
+  (t) => [
+    check("automations_version_check", sql`${t.version} > 0`),
+    check(
+      "automations_last_run_status_check",
+      sql`${t.lastRunStatus} is null or ${oneOf(t.lastRunStatus, AUTOMATION_RUN_STATES)}`,
+    ),
+    index("automations_enabled_idx")
+      .on(t.enabled)
+      .where(sql`${t.deletedAt} is null`),
+    uniqueIndex("automations_source_uq")
+      .on(t.sourcePlugin, t.sourceKey)
+      .where(sql`${t.sourcePlugin} is not null and ${t.deletedAt} is null`),
+  ],
+);
+
+/** One firing. `(automation_id, trigger_key)` makes a firing happen exactly once (AUTO-6). */
+export const automationRuns = pgTable(
+  "automation_runs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    automationId: uuid("automation_id")
+      .notNull()
+      .references(() => automations.id, { onDelete: "cascade" }),
+    automationVersion: integer("automation_version").notNull(),
+    // Snapshot at start: editing the automation never changes a run in flight.
+    graph: jsonb("graph").notNull(),
+    status: text("status").notNull().default("queued"),
+    skipReason: text("skip_reason"),
+    triggerType: text("trigger_type").notNull(),
+    triggerKey: text("trigger_key").notNull(),
+    triggerPayload: jsonb("trigger_payload")
+      .notNull()
+      .default(sql`'{}'::jsonb`),
+    costMicrousd: microusd("cost_microusd").notNull().default(0),
+    retryOf: uuid("retry_of").references((): AnyPgColumn => automationRuns.id, {
+      onDelete: "set null",
+    }),
+    cardMessageId: uuid("card_message_id").references(() => messages.id, { onDelete: "set null" }),
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+    ...timestamps(),
+  },
+  (t) => [
+    check("automation_runs_status_check", oneOf(t.status, AUTOMATION_RUN_STATES)),
+    check(
+      "automation_runs_skip_check",
+      sql`(${t.status} = 'skipped') = (${t.skipReason} is not null) and (${t.skipReason} is null or ${oneOf(t.skipReason, SKIP_REASONS)})`,
+    ),
+    uniqueIndex("automation_runs_trigger_uq").on(t.automationId, t.triggerKey),
+    index("automation_runs_automation_created_idx").on(t.automationId, t.createdAt.desc()),
+    index("automation_runs_active_idx")
+      .on(t.status)
+      .where(sql`${t.status} in ('queued', 'running')`),
+  ],
+);
+
+export const automationNodeRuns = pgTable(
+  "automation_node_runs",
+  {
+    automationRunId: uuid("automation_run_id")
+      .notNull()
+      .references(() => automationRuns.id, { onDelete: "cascade" }),
+    nodeId: text("node_id").notNull(),
+    status: text("status").notNull().default("pending"),
+    attempt: integer("attempt").notNull().default(0),
+    input: jsonb("input"),
+    output: jsonb("output"),
+    port: text("port"),
+    error: text("error"),
+    errorReason: text("error_reason"),
+    waitKind: text("wait_kind"),
+    waitRef: text("wait_ref"),
+    nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true }),
+    sessionId: uuid("session_id").references(() => sessions.id, { onDelete: "set null" }),
+    agentRunId: uuid("agent_run_id").references(() => runs.id, { onDelete: "set null" }),
+    costMicrousd: microusd("cost_microusd").notNull().default(0),
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+    ...timestamps(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.automationRunId, t.nodeId] }),
+    check("automation_node_runs_status_check", oneOf(t.status, NODE_STATES)),
+    check(
+      "automation_node_runs_wait_check",
+      sql`${t.status} <> 'waiting' or (${t.waitKind} is not null and ${t.waitRef} is not null)`,
+    ),
+    index("automation_node_runs_wait_idx")
+      .on(t.waitKind, t.waitRef)
+      .where(sql`${t.status} = 'waiting'`),
+    index("automation_node_runs_retry_idx")
+      .on(t.nextAttemptAt)
+      .where(sql`${t.status} = 'pending' and ${t.nextAttemptAt} is not null`),
+  ],
+);
+
+// ── Spend, channels ────────────────────────────────────────────────────────
+
+/** Costs that belong to no run (router, AI help, tool nodes). */
+export const spend = pgTable(
+  "spend",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    kind: text("kind").notNull(),
+    ref: text("ref"),
+    microusd: microusd("microusd").notNull(),
+    estimated: boolean("estimated").notNull().default(false),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    check("spend_kind_check", oneOf(t.kind, SPEND_KINDS)),
+    check("spend_microusd_check", sql`${t.microusd} >= 0`),
+    index("spend_created_idx").on(t.createdAt),
+    index("spend_ref_idx").on(t.ref, t.createdAt),
+  ],
+);
+
+/** A channel conversation (a Slack thread) ↔ a session. */
+export const channelBindings = pgTable(
+  "channel_bindings",
+  {
+    channelId: text("channel_id").notNull(),
+    conversationKey: text("conversation_key").notNull(),
+    sessionId: uuid("session_id")
+      .notNull()
+      .references(() => sessions.id, { onDelete: "cascade" }),
+    ...timestamps(),
+  },
+  (t) => [primaryKey({ columns: [t.channelId, t.conversationKey] })],
+);
+
+/** Dedup of delivered inbound messages (SLK-5). */
+export const channelInbound = pgTable(
+  "channel_inbound",
+  {
+    channelId: text("channel_id").notNull(),
+    externalId: text("external_id").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.channelId, t.externalId] })],
+);
+
+// ── Pages ──────────────────────────────────────────────────────────────────
+
+/** dex `sites`. `live_deployment_id` is set exactly while live. */
+export const pages = pgTable(
+  "pages",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    name: text("name").notNull().unique(),
+    title: text("title").notNull(),
+    status: text("status").notNull().default("draft"),
+    liveDeploymentId: uuid("live_deployment_id").references((): AnyPgColumn => pageDeployments.id, {
+      onDelete: "restrict",
+    }),
+    workspaceId: uuid("workspace_id").references(() => workspaces.id, { onDelete: "set null" }),
+    sessionId: uuid("session_id").references(() => sessions.id, { onDelete: "set null" }),
+    targetKind: text("target_kind").notNull().default("local"),
+    publishedAt: timestamp("published_at", { withTimezone: true }),
+    ...timestamps(),
+  },
+  (t) => [
+    check("pages_name_check", sql`${t.name} ~ '^[a-z][a-z0-9-]{0,30}[a-z0-9]$'`),
+    check("pages_status_check", oneOf(t.status, PAGE_STATUSES)),
+    check("pages_target_check", oneOf(t.targetKind, PAGE_TARGETS)),
+    check("pages_live_check", sql`(${t.status} = 'live') = (${t.liveDeploymentId} is not null)`),
+  ],
+);
+
+/** dex `site_deployments`. Immutable once written; `version` is allocated per page. */
+export const pageDeployments = pgTable(
+  "page_deployments",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    pageId: uuid("page_id")
+      .notNull()
+      .references(() => pages.id, { onDelete: "cascade" }),
+    version: integer("version").notNull(),
+    // sha256 over sorted `path:sha256`.
+    checksum: text("checksum").notNull(),
+    sizeBytes: bigint("size_bytes", { mode: "number" }).notNull(),
+    fileCount: integer("file_count").notNull(),
+    status: text("status").notNull().default("ready"),
+    previewTokenHash: text("preview_token_hash").unique("page_deployments_preview_token_uq"),
+    previewExpiresAt: timestamp("preview_expires_at", { withTimezone: true }),
+    createdByRunId: uuid("created_by_run_id").references(() => runs.id, { onDelete: "set null" }),
+    publishedAt: timestamp("published_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    check("page_deployments_status_check", oneOf(t.status, DEPLOYMENT_STATUSES)),
+    check("page_deployments_version_check", sql`${t.version} > 0`),
+    check("page_deployments_size_check", sql`${t.sizeBytes} >= 0 and ${t.fileCount} >= 0`),
+    uniqueIndex("page_deployments_page_version_uq").on(t.pageId, t.version),
+  ],
+);
+
+// ── Audit ──────────────────────────────────────────────────────────────────
+
+/** SAFE-11. Append-only: a trigger refuses UPDATE and DELETE (migration 0001). */
+export const auditLog = pgTable(
+  "audit_log",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    actorKind: text("actor_kind").notNull(),
+    actorRef: text("actor_ref"),
+    action: text("action").notNull(),
+    target: text("target"),
+    detail: jsonb("detail")
+      .notNull()
+      .default(sql`'{}'::jsonb`),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    check("audit_log_actor_kind_check", oneOf(t.actorKind, ACTOR_KINDS)),
+    index("audit_log_created_idx").on(t.createdAt.desc()),
+    index("audit_log_target_idx").on(t.target, t.createdAt.desc()),
+  ],
+);

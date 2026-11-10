@@ -1,0 +1,76 @@
+/**
+ * @polvo/db: Drizzle schemas, the pool and tenant context, migrations and repositories.
+ * Research tables and their repositories are exported from `@polvo/db/research`.
+ * See README.md for the schema map and conventions.
+ */
+
+export * as landlordSchema from "./schema/landlord.js";
+export * as tenantSchema from "./schema/tenant.js";
+export * from "./schema/landlord.js";
+export * from "./schema/tenant.js";
+
+export {
+  SCHEMA_NAME_RE,
+  TenantContextError,
+  enterEmptyTenant,
+  getTenant,
+  requireTenant,
+  runWithTenant,
+  schemaNameForSpace,
+  setTenant,
+  tenantFor,
+} from "./tenant.js";
+export type { TenantContext } from "./tenant.js";
+
+export {
+  closePool,
+  createPool,
+  getDatabaseUrl,
+  getPool,
+  isUniqueViolation,
+  landlordQ,
+  pgErrorCode,
+  q,
+  withLandlordClient,
+  withLandlordDb,
+  withLandlordDbTx,
+  withLandlordTx,
+  withSpaceDb,
+  withSpaceTx,
+  withTenantClient,
+  withTenantDb,
+  withTenantDbTx,
+  withTenantTx,
+} from "./pool.js";
+export type { CreatePoolOptions, LandlordDb, PoolLogger, TenantDb } from "./pool.js";
+
+export {
+  LANDLORD_MIGRATIONS,
+  TENANT_MIGRATIONS,
+  SpaceMigrationError,
+  createSpaceSchema,
+  dropSpaceSchema,
+  migrateAll,
+  migrateAllSpaces,
+  migrateLandlord,
+  migrateTenant,
+} from "./migrate.js";
+export type { TenantSeed } from "./migrate.js";
+
+export * from "./repos/landlord.js";
+export * from "./repos/settings.js";
+export * from "./repos/workspaces.js";
+export * from "./repos/agents.js";
+export * from "./repos/skills.js";
+export * from "./repos/credentials.js";
+export * from "./repos/plugin-state.js";
+export * from "./repos/threads.js";
+export * from "./repos/sessions.js";
+export * from "./repos/messages.js";
+export * from "./repos/runs.js";
+export * from "./repos/approvals.js";
+export * from "./repos/automations.js";
+export * from "./repos/spend.js";
+export * from "./repos/channels.js";
+export * from "./repos/pages.js";
+export * from "./repos/audit.js";

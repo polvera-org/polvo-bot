@@ -1,0 +1,252 @@
+import pg from "pg";
+import type { PoolClient, PoolConfig, QueryResult, QueryResultRow } from "pg";
+import { drizzle } from "drizzle-orm/node-postgres";
+import type { NodePgDatabase } from "drizzle-orm/node-postgres";
+
+import * as landlordSchema from "./schema/landlord.js";
+import * as researchSchema from "./schema/research.js";
+import * as tenantSchema from "./schema/tenant.js";
+import { requireTenant, runWithTenant, SCHEMA_NAME_RE } from "./tenant.js";
+import type { TenantContext } from "./tenant.js";
+
+/**
+ * The process-wide pool and the helpers that pin a client to a space. Ported from
+ * `dex:packages/db/src/pool.ts`. Config is injected: this package never reads env.
+ */
+
+const { Pool } = pg;
+
+export const tenantTables = { ...tenantSchema, ...researchSchema };
+
+/** Drizzle bound to a client whose `search_path` is one space's schema. Repositories take this. */
+export type TenantDb = NodePgDatabase<typeof tenantTables>;
+/** Drizzle on the default `search_path` (`public`). Landlord repositories take this. */
+export type LandlordDb = NodePgDatabase<typeof landlordSchema>;
+
+let pool: pg.Pool | undefined;
+let databaseUrl: string | undefined;
+
+/** Minimal injected logger (pino-compatible shape). */
+export interface PoolLogger {
+  error(obj: Record<string, unknown>, msg: string): void;
+}
+
+export type CreatePoolOptions = Omit<PoolConfig, "connectionString"> & {
+  /** Receives idle-client errors. Never receives query text or parameters. */
+  logger?: PoolLogger;
+};
+
+/** A transaction left open this long (leaked by buggy code) is killed by the server. */
+const IDLE_IN_TX_TIMEOUT_MS = 30_000;
+const DEFAULT_CONNECTION_TIMEOUT_MS = 5_000;
+
+/**
+ * Creates the process-wide `pg` pool. Calling twice throws: `closePool()` first.
+ * Defaults: `connectionTimeoutMillis` 5 s (a starved pool errors instead of hanging) and
+ * `idle_in_transaction_session_timeout` 30 s on every connection.
+ */
+export function createPool(url: string, options: CreatePoolOptions = {}): pg.Pool {
+  if (pool) throw new Error("pool already created; closePool() first");
+  const { logger, ...poolOptions } = options;
+  const created = new Pool({
+    connectionTimeoutMillis: DEFAULT_CONNECTION_TIMEOUT_MS,
+    options: `-c idle_in_transaction_session_timeout=${IDLE_IN_TX_TIMEOUT_MS}`,
+    ...poolOptions,
+    connectionString: url,
+  });
+  // Idle-client errors (server restart) must not crash the process.
+  created.on("error", (err) => {
+    logger?.error({ err: err.message }, "pg pool idle client error");
+  });
+  pool = created;
+  databaseUrl = url;
+  return created;
+}
+
+export function getPool(): pg.Pool {
+  if (!pool) throw new Error("pool not created: call createPool(databaseUrl) at boot");
+  return pool;
+}
+
+export function getDatabaseUrl(): string {
+  if (!databaseUrl) throw new Error("pool not created: call createPool(databaseUrl) at boot");
+  return databaseUrl;
+}
+
+export async function closePool(): Promise<void> {
+  const p = pool;
+  pool = undefined;
+  databaseUrl = undefined;
+  if (p) await p.end();
+}
+
+const CONNECTION_ERROR_CODES = new Set(["ECONNRESET", "EPIPE", "ETIMEDOUT", "ECONNREFUSED"]);
+
+/** True for server-reported pg errors and broken-connection errors. */
+function isPgLevelError(err: unknown): boolean {
+  if (err instanceof pg.DatabaseError) return true;
+  if (typeof err !== "object" || err === null) return false;
+  const { code, message } = err as { code?: unknown; message?: unknown };
+  if (typeof code === "string" && CONNECTION_ERROR_CODES.has(code)) return true;
+  return typeof message === "string" && /connection terminated|connection error/i.test(message);
+}
+
+/**
+ * Acquires a client, runs `fn`, and guarantees the client leaves clean: `finally` runs one
+ * simple query `ROLLBACK; RESET search_path` (ROLLBACK when idle is only a warning), so a
+ * leaked open transaction can neither be inherited by the next borrower nor undo the RESET.
+ * The client is destroyed when `fn` threw a pg-level error, when a client-level error fired,
+ * or when the cleanup failed. A plain app error with a clean cleanup keeps the connection.
+ */
+async function withCleanClient<T>(
+  setup: ((client: PoolClient) => Promise<void>) | undefined,
+  fn: (client: PoolClient) => Promise<T>,
+): Promise<T> {
+  const client = await getPool().connect();
+  let destroy = false;
+  const onError = (): void => void (destroy = true);
+  client.on("error", onError);
+  try {
+    if (setup) await setup(client);
+    return await fn(client);
+  } catch (err) {
+    if (isPgLevelError(err)) destroy = true;
+    throw err;
+  } finally {
+    try {
+      await client.query("ROLLBACK; RESET search_path");
+    } catch {
+      destroy = true;
+    }
+    client.removeListener("error", onError);
+    client.release(destroy);
+  }
+}
+
+function tenantSchemaOrThrow(): string {
+  const { schemaName } = requireTenant();
+  // Identifiers cannot be parameterized: validate before any SQL (and before acquiring).
+  if (!SCHEMA_NAME_RE.test(schemaName)) {
+    throw new Error(`invalid tenant schema name: ${schemaName}`);
+  }
+  return schemaName;
+}
+
+/**
+ * Acquires a client, pins `search_path` to the active tenant schema (session level), runs
+ * `fn`, then cleans up. Use `withTenantTx` for transactions; do not BEGIN here.
+ */
+export async function withTenantClient<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
+  const schemaName = tenantSchemaOrThrow();
+  return await withCleanClient(async (c) => {
+    await c.query(`SET search_path TO "${schemaName}", public`);
+  }, fn);
+}
+
+/**
+ * Tenant transaction owned by the helper: BEGIN, `search_path` pinned with
+ * `set_config(..., true)` (it cannot outlive the transaction), COMMIT. `fn` must not issue
+ * its own BEGIN / COMMIT / ROLLBACK.
+ */
+export async function withTenantTx<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
+  const schemaName = tenantSchemaOrThrow();
+  return await withCleanClient(undefined, async (client) => {
+    await client.query("BEGIN");
+    await client.query("SELECT set_config('search_path', $1, true)", [`"${schemaName}", public`]);
+    const result = await fn(client);
+    await client.query("COMMIT");
+    return result;
+  });
+}
+
+/** Tenant-scoped parameterized query. Throws TenantContextError without a context. */
+export function q<R extends QueryResultRow = QueryResultRow>(
+  sql: string,
+  params?: unknown[],
+): Promise<QueryResult<R>> {
+  return withTenantClient((client) => client.query<R>(sql, params));
+}
+
+const tenantDrizzle = (client: PoolClient): TenantDb => drizzle(client, { schema: tenantTables });
+
+/** Drizzle bound to the pinned tenant client. */
+export function withTenantDb<T>(fn: (db: TenantDb, client: PoolClient) => Promise<T>): Promise<T> {
+  return withTenantClient((client) => fn(tenantDrizzle(client), client));
+}
+
+/** Drizzle on the pinned tenant client inside one transaction (owned here; don't call `db.transaction`). */
+export function withTenantDbTx<T>(
+  fn: (db: TenantDb, client: PoolClient) => Promise<T>,
+): Promise<T> {
+  return withTenantTx((client) => fn(tenantDrizzle(client), client));
+}
+
+/** `runWithTenant(ctx)` + `withTenantDb`: one call for code that holds a space, not a request. */
+export function withSpaceDb<T>(
+  ctx: TenantContext,
+  fn: (db: TenantDb, client: PoolClient) => Promise<T>,
+): Promise<T> {
+  return runWithTenant(ctx, () => withTenantDb(fn));
+}
+
+/** `runWithTenant(ctx)` + `withTenantDbTx`. */
+export function withSpaceTx<T>(
+  ctx: TenantContext,
+  fn: (db: TenantDb, client: PoolClient) => Promise<T>,
+): Promise<T> {
+  return runWithTenant(ctx, () => withTenantDbTx(fn));
+}
+
+/** Public-schema query; no tenant context. */
+export function landlordQ<R extends QueryResultRow = QueryResultRow>(
+  sql: string,
+  params?: unknown[],
+): Promise<QueryResult<R>> {
+  return getPool().query<R>(sql, params);
+}
+
+/** Client on the default search_path; same clean-release guarantees as the tenant helpers. */
+export function withLandlordClient<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
+  return withCleanClient(undefined, fn);
+}
+
+/** Landlord transaction owned by the helper. `fn` must not issue its own BEGIN / COMMIT / ROLLBACK. */
+export function withLandlordTx<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
+  return withCleanClient(undefined, async (client) => {
+    await client.query("BEGIN");
+    const result = await fn(client);
+    await client.query("COMMIT");
+    return result;
+  });
+}
+
+const landlordDrizzle = (client: PoolClient): LandlordDb =>
+  drizzle(client, { schema: landlordSchema });
+
+/** Drizzle on a landlord client (public schema typed). */
+export function withLandlordDb<T>(
+  fn: (db: LandlordDb, client: PoolClient) => Promise<T>,
+): Promise<T> {
+  return withLandlordClient((client) => fn(landlordDrizzle(client), client));
+}
+
+/** Drizzle on a landlord client inside one transaction. */
+export function withLandlordDbTx<T>(
+  fn: (db: LandlordDb, client: PoolClient) => Promise<T>,
+): Promise<T> {
+  return withLandlordTx((client) => fn(landlordDrizzle(client), client));
+}
+
+/** Postgres error code of a thrown error, if any (e.g. `23505` unique violation). */
+export function pgErrorCode(err: unknown): string | undefined {
+  if (typeof err !== "object" || err === null) return undefined;
+  const { code } = err as { code?: unknown };
+  return typeof code === "string" ? code : undefined;
+}
+
+/** True for a unique violation; `constraint` narrows it to one index or constraint name. */
+export function isUniqueViolation(err: unknown, constraint?: string): boolean {
+  if (pgErrorCode(err) !== "23505") return false;
+  if (constraint === undefined) return true;
+  return (err as { constraint?: unknown }).constraint === constraint;
+}

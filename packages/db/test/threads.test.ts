@@ -1,0 +1,330 @@
+import { sql } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import {
+  appendMessage,
+  clearThread,
+  createAgent,
+  createAutomation,
+  createRun,
+  createWorkspace,
+  ensureCurrentSegment,
+  finishRun,
+  getCurrentSegment,
+  getOrCreateAgentThread,
+  getOrCreateRoutineThread,
+  getThread,
+  listThreadSegments,
+  listThreads,
+  markThreadRead,
+  newSegment,
+  pageThread,
+  recordThreadActivity,
+  setThreadState,
+  startSegment,
+  withSpaceDb,
+  withSpaceTx,
+} from "../src/index.js";
+import type { Agent, TenantContext, ThreadItem } from "../src/index.js";
+import { openTestDb, postgresReachable, SKIP_MESSAGE } from "./helpers.js";
+import type { TestSpaces } from "./helpers.js";
+
+const reachable = await postgresReachable();
+if (!reachable) console.warn(`\n[@polvo/db] ${SKIP_MESSAGE}\n`);
+
+const textOf = (i: ThreadItem): string =>
+  i.kind === "message" ? i.message.text : `run:${i.run.harness}`;
+
+describe.skipIf(!reachable)("threads: one persistent thread per agent", () => {
+  let t: TestSpaces;
+  let S: TenantContext;
+  let ada: Agent;
+  let bob: Agent;
+
+  beforeAll(async () => {
+    t = await openTestDb({ max: 6 });
+    S = (await t.space("threads")).ctx;
+    [ada, bob] = await withSpaceDb(S, async (db) => [
+      await createAgent(db, { name: "Ada", slug: "ada" }),
+      await createAgent(db, { name: "Bob", slug: "bob" }),
+    ]);
+  });
+  afterAll(async () => {
+    await t.cleanup();
+  });
+
+  it("get-or-create returns one thread per agent, even under concurrency", async () => {
+    const results = await Promise.all(
+      Array.from({ length: 8 }, () => withSpaceDb(S, (db) => getOrCreateAgentThread(db, ada.id))),
+    );
+    const ids = new Set(results.map((r) => r.id));
+    expect(ids.size).toBe(1);
+    const thread = results[0]!;
+    expect(thread).toMatchObject({
+      kind: "agent",
+      agentId: ada.id,
+      title: "Ada",
+      segmentCount: 0,
+      unreadCount: 0,
+    });
+    expect(await withSpaceDb(S, (db) => getCurrentSegment(db, thread.id))).toBeNull();
+  });
+
+  it("segments: first, then /new keeps history, /clear hides it", async () => {
+    const thread = await withSpaceDb(S, (db) => getOrCreateAgentThread(db, ada.id));
+    const first = await withSpaceDb(S, (db) => ensureCurrentSegment(db, thread.id));
+    expect(first).toMatchObject({
+      threadId: thread.id,
+      segmentIndex: 0,
+      startedReason: "first",
+      kind: "chat",
+      agentId: ada.id,
+    });
+    // ensure is idempotent while a segment is open
+    expect((await withSpaceDb(S, (db) => ensureCurrentSegment(db, thread.id))).id).toBe(first.id);
+
+    await withSpaceDb(S, async (db) => {
+      await appendMessage(db, {
+        sessionId: first.id,
+        author: { kind: "owner", ref: "u1" },
+        text: "hello",
+      });
+      const run = await createRun(db, { sessionId: first.id, agentId: ada.id, harness: "claude" });
+      if (!run.ok) throw new Error("run not created");
+      await finishRun(db, run.run.id, { status: "succeeded" });
+    });
+
+    const second = await withSpaceDb(S, (db) => newSegment(db, thread.id));
+    expect(second).toMatchObject({ segmentIndex: 1, startedReason: "new" });
+    await withSpaceDb(S, (db) =>
+      appendMessage(db, {
+        sessionId: second!.id,
+        author: { kind: "owner", ref: "u1" },
+        text: "after new",
+      }),
+    );
+    let page = await withSpaceDb(S, (db) => pageThread(db, thread.id));
+    expect(page.items.map(textOf)).toEqual(["hello", "run:claude", "after new"]);
+    expect(page.segments.map((s) => [s.segmentIndex, s.startedReason])).toEqual([
+      [0, "first"],
+      [1, "new"],
+    ]);
+    // The old segment is closed, the thread points at the new one.
+    const segs = await withSpaceDb(S, (db) => listThreadSegments(db, thread.id));
+    expect(segs[0]!.endedAt).not.toBeNull();
+    expect(segs[1]!.endedAt).toBeNull();
+    expect((await withSpaceDb(S, (db) => getCurrentSegment(db, thread.id)))!.id).toBe(second!.id);
+
+    const third = await withSpaceDb(S, (db) => clearThread(db, thread.id));
+    expect(third).toMatchObject({ segmentIndex: 2, startedReason: "clear" });
+    await withSpaceDb(S, (db) =>
+      appendMessage(db, {
+        sessionId: third!.id,
+        author: { kind: "owner", ref: "u1" },
+        text: "after clear",
+      }),
+    );
+    page = await withSpaceDb(S, (db) => pageThread(db, thread.id));
+    expect(page.items.map(textOf)).toEqual(["after clear"]);
+    expect(page.nextBefore).toBeNull();
+    // Hidden, not deleted.
+    const all = await withSpaceDb(S, (db) => pageThread(db, thread.id, { includeCleared: true }));
+    expect(all.items.map(textOf)).toEqual(["hello", "run:claude", "after new", "after clear"]);
+  });
+
+  it("compaction carries a summary; a workspace change starts a segment on that workspace", async () => {
+    const thread = await withSpaceDb(S, (db) => getOrCreateAgentThread(db, bob.id));
+    const ws = await withSpaceDb(S, (db) =>
+      createWorkspace(db, { name: "site", sourceKind: "path", sourcePath: "/tmp/site" }),
+    );
+    const s0 = await withSpaceDb(S, (db) => ensureCurrentSegment(db, thread.id));
+    expect(s0.workspaceId).toBeNull();
+    const s1 = await withSpaceDb(S, (db) =>
+      startSegment(db, thread.id, { reason: "workspace_changed", workspaceId: ws.id }),
+    );
+    expect(s1).toMatchObject({
+      segmentIndex: 1,
+      startedReason: "workspace_changed",
+      workspaceId: ws.id,
+    });
+    const s2 = await withSpaceDb(S, (db) =>
+      startSegment(db, thread.id, { reason: "compact", summary: "We built the landing page." }),
+    );
+    // Inherits the previous segment's workspace when none is given.
+    expect(s2).toMatchObject({
+      segmentIndex: 2,
+      startedReason: "compact",
+      summary: "We built the landing page.",
+      workspaceId: ws.id,
+    });
+  });
+
+  it("first segment uses the agent's default workspace", async () => {
+    const ws = await withSpaceDb(S, (db) =>
+      createWorkspace(db, {
+        name: "default-ws",
+        sourceKind: "clone",
+        cloneUrl: "git@example.invalid:x/y.git",
+      }),
+    );
+    const carol = await withSpaceDb(S, (db) =>
+      createAgent(db, { name: "Carol", slug: "carol", defaultWorkspaceId: ws.id }),
+    );
+    const thread = await withSpaceDb(S, (db) => getOrCreateAgentThread(db, carol.id));
+    const s0 = await withSpaceDb(S, (db) => ensureCurrentSegment(db, thread.id));
+    expect(s0.workspaceId).toBe(ws.id);
+  });
+
+  it("concurrent segment starts allocate distinct indexes", async () => {
+    const dave = await withSpaceDb(S, (db) => createAgent(db, { name: "Dave", slug: "dave" }));
+    const thread = await withSpaceDb(S, (db) => getOrCreateAgentThread(db, dave.id));
+    const made = await Promise.all(
+      Array.from({ length: 6 }, () => withSpaceDb(S, (db) => newSegment(db, thread.id))),
+    );
+    expect(made.map((s) => s!.segmentIndex).sort()).toEqual([0, 1, 2, 3, 4, 5]);
+    expect((await withSpaceDb(S, (db) => getThread(db, thread.id)))!.segmentCount).toBe(6);
+  });
+
+  it("an 'infinite' thread pages backwards across segments with a stable cursor", async () => {
+    const eve = await withSpaceDb(S, (db) => createAgent(db, { name: "Eve", slug: "eve" }));
+    const thread = await withSpaceDb(S, (db) => getOrCreateAgentThread(db, eve.id));
+    const N = 1200;
+    await withSpaceTx(S, async (db) => {
+      for (let seg = 0; seg < 4; seg++) {
+        const s =
+          seg === 0 ? await ensureCurrentSegment(db, thread.id) : await newSegment(db, thread.id);
+        for (let i = 0; i < N / 4; i++) {
+          await appendMessage(db, {
+            sessionId: s!.id,
+            author: { kind: i % 2 ? "system" : "owner", ref: "u" },
+            text: `m${seg * (N / 4) + i}`,
+          });
+        }
+      }
+    });
+    const seen: string[] = [];
+    let before: number | undefined;
+    let pages = 0;
+    const started = performance.now();
+    for (;;) {
+      const page = await withSpaceDb(S, (db) => pageThread(db, thread.id, { before, limit: 100 }));
+      pages++;
+      seen.unshift(...page.items.map(textOf));
+      if (page.nextBefore === null) break;
+      before = page.nextBefore;
+    }
+    const elapsed = performance.now() - started;
+    expect(pages).toBe(12);
+    expect(seen).toEqual(Array.from({ length: N }, (_, i) => `m${i}`));
+    // Generous bound: the point is that paging does not scan the thread.
+    expect(elapsed / pages).toBeLessThan(250);
+
+    // The planner uses the (thread_id, seq) indexes for the window.
+    const plan = await withSpaceDb(S, async (db) => {
+      const r = await db.execute<{ "QUERY PLAN": string }>(
+        sql.raw(
+          `explain (format text) select id from messages where thread_id = '${thread.id}' and seq < 9000000000 and seq >= 0 order by seq desc limit 101`,
+        ),
+      );
+      return r.rows.map((x) => x["QUERY PLAN"]).join("\n");
+    });
+    expect(plan).toMatch(/messages_thread_seq_idx/);
+  });
+
+  it("unread counts, preview, read state and the chat list order", async () => {
+    const [threadAda, threadBob] = await withSpaceDb(S, async (db) => [
+      await getOrCreateAgentThread(db, ada.id),
+      await getOrCreateAgentThread(db, bob.id),
+    ]);
+    await withSpaceDb(S, (db) => markThreadRead(db, threadBob.id));
+    const seg = await withSpaceDb(S, (db) => ensureCurrentSegment(db, threadBob.id));
+    await withSpaceDb(S, async (db) => {
+      await appendMessage(db, {
+        sessionId: seg.id,
+        author: { kind: "owner", ref: "u" },
+        text: "do the thing",
+      });
+      await appendMessage(db, {
+        sessionId: seg.id,
+        author: { kind: "system" },
+        text: "Workspace   changed\nto site",
+      });
+      await recordThreadActivity(db, threadBob.id, {
+        preview: "Done. The page is ready.",
+        unread: true,
+      });
+      await setThreadState(db, threadBob.id, "waiting");
+    });
+    const bobNow = (await withSpaceDb(S, (db) => getThread(db, threadBob.id)))!;
+    expect(bobNow).toMatchObject({
+      unreadCount: 2,
+      lastMessagePreview: "Done. The page is ready.",
+      state: "waiting",
+    });
+
+    const list = await withSpaceDb(S, (db) => listThreads(db));
+    expect(list[0]!.thread.id).toBe(threadBob.id);
+    expect(list[0]!.agent).toMatchObject({ slug: "bob", name: "Bob" });
+    expect(list.find((x) => x.thread.id === threadAda.id)).toBeDefined();
+    // Keyset paging over the list.
+    const firstTwo = await withSpaceDb(S, (db) => listThreads(db, { limit: 2 }));
+    const rest = await withSpaceDb(S, (db) =>
+      listThreads(db, {
+        after: { lastActivityAt: firstTwo[1]!.thread.lastActivityAt, id: firstTwo[1]!.thread.id },
+      }),
+    );
+    expect([...firstTwo, ...rest].map((x) => x.thread.id)).toEqual(list.map((x) => x.thread.id));
+
+    const read = await withSpaceDb(S, (db) => markThreadRead(db, threadBob.id));
+    expect(read).toMatchObject({ unreadCount: 0 });
+    expect(read!.lastReadAt).not.toBeNull();
+  });
+
+  it("a routine has its own thread; its segments are routine sessions", async () => {
+    const auto = await withSpaceDb(S, (db) => createAutomation(db, { name: "Daily research" }));
+    const [a, b] = await Promise.all([
+      withSpaceDb(S, (db) => getOrCreateRoutineThread(db, auto.id)),
+      withSpaceDb(S, (db) => getOrCreateRoutineThread(db, auto.id)),
+    ]);
+    expect(a.id).toBe(b.id);
+    expect(a).toMatchObject({
+      kind: "routine",
+      automationId: auto.id,
+      agentId: null,
+      title: "Daily research",
+    });
+    const seg = await withSpaceDb(S, (db) => ensureCurrentSegment(db, a.id));
+    expect(seg).toMatchObject({
+      kind: "routine",
+      agentId: null,
+      automationId: auto.id,
+      originKind: "automation",
+    });
+    await withSpaceDb(S, (db) =>
+      appendMessage(db, {
+        sessionId: seg.id,
+        author: { kind: "automation", ref: auto.id },
+        text: "",
+        card: { kind: "automation_run", automationId: auto.id, automationRunId: "x" },
+      }),
+    );
+    const now = (await withSpaceDb(S, (db) => getThread(db, a.id)))!;
+    expect(now).toMatchObject({ unreadCount: 1, lastMessagePreview: "[automation_run]" });
+    const list = await withSpaceDb(S, (db) => listThreads(db));
+    expect(list[0]).toMatchObject({
+      thread: { id: a.id },
+      agent: null,
+      automation: { name: "Daily research" },
+    });
+  });
+
+  it("a missing thread yields null / empty, not an error", async () => {
+    const missing = "00000000-0000-4000-8000-000000000000";
+    expect(await withSpaceDb(S, (db) => startSegment(db, missing, { reason: "new" }))).toBeNull();
+    expect(await withSpaceDb(S, (db) => pageThread(db, missing))).toEqual({
+      items: [],
+      nextBefore: null,
+      segments: [],
+    });
+  });
+});
