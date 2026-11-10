@@ -25,5 +25,13 @@ export class EngineError extends Error {
   }
 }
 
-export const isEngineError = (err: unknown, code?: EngineErrorCode): err is EngineError =>
+/** The refusal for any new work given to an agent its owner paused. `detail.reason` is `paused`. */
+export const pausedError = (name: string): EngineError =>
+  new EngineError(
+    "agent_unavailable",
+    `${name} is paused, so it takes no new work. Resume it on its page first.`,
+    { reason: "paused" },
+  );
+
+export const isEngineError =(err: unknown, code?: EngineErrorCode): err is EngineError =>
   err instanceof EngineError && (code === undefined || err.code === code);

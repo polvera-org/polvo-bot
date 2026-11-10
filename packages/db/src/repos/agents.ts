@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNull } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 
 import type { TenantDb } from "../pool.js";
 import {
@@ -102,6 +102,16 @@ export function listAgents(
       ),
     )
     .orderBy(asc(agents.name), asc(agents.id));
+}
+
+/** Pauses (`paused`) or resumes an agent. A paused agent starts no new run. */
+export async function setAgentPaused(db: TenantDb, id: string, paused: boolean): Promise<Agent | null> {
+  const [row] = await db
+    .update(agents)
+    .set({ pausedAt: paused ? sql`coalesce(${agents.pausedAt}, now())` : null, updatedAt: new Date() })
+    .where(eq(agents.id, id))
+    .returning();
+  return row ?? null;
 }
 
 export async function updateAgent(

@@ -22,6 +22,7 @@ import {
   appendMessage,
   ensureCurrentSegment,
   getActiveRun,
+  getAgent,
   getCurrentSegment,
   getOrCreateAgentThread,
   getOrCreateRoutineThread,
@@ -49,7 +50,7 @@ import { KeyedMutex, isWorkspaceError } from "@polvo/workspaces";
 
 import { inSpace, tenantOf } from "../core/context.js";
 import type { EngineDeps, Spaces } from "../core/context.js";
-import { EngineError, isEngineError } from "../core/errors.js";
+import { EngineError, isEngineError, pausedError } from "../core/errors.js";
 import { deferred } from "../core/util.js";
 import type { Deferred } from "../core/util.js";
 import type { EngineRuns, FinishedRun, InternalStart } from "../runs/index.js";
@@ -255,6 +256,10 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
     const thread = await threadOf(space, threadId);
     if (thread.kind !== "agent")
       throw new EngineError("not_a_chat", "A routine's thread cannot be written to.");
+    // A paused agent's chat takes no message, not even one to wait in line (the run start refuses too).
+    const agentId = thread.agentId;
+    const agent = agentId ? await inSpace(space, (db) => getAgent(db, agentId)) : null;
+    if (agent?.pausedAt) throw pausedError(agent.name);
     return thread;
   }
 
