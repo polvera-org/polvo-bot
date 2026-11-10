@@ -1,9 +1,17 @@
+import { CalendarDotsIcon } from "@phosphor-icons/react/dist/csr/CalendarDots";
+import { ChatCircleIcon } from "@phosphor-icons/react/dist/csr/ChatCircle";
+import { CopyIcon } from "@phosphor-icons/react/dist/csr/Copy";
+import { PencilSimpleIcon } from "@phosphor-icons/react/dist/csr/PencilSimple";
+import { PlayIcon } from "@phosphor-icons/react/dist/csr/Play";
+import { SparkleIcon } from "@phosphor-icons/react/dist/csr/Sparkle";
+import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
 import type { AutomationDto, AutomationRunDto } from "@polvo/shared";
 import {
   Banner,
   Button,
   ConfirmDialog,
   FormField,
+  Icon,
   IconButton,
   NavRow,
   RowGroup,
@@ -13,7 +21,6 @@ import {
   Textarea,
   useToast,
 } from "@polvo/ui";
-import { Copy, MessageCircle, Pencil, Play, Sparkles, Trash2, CalendarClock } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 
@@ -49,10 +56,14 @@ import {
 const SHOWN_STEPS = 5;
 const SHOWN_RUNS = 6;
 
-/** "When this, do that": the trigger as a sentence, then what it does, in order. */
+/**
+ * "When this, do that", drawn as the flow it is: what starts it at the top, then each step in
+ * order on one thin line. An agent step is the agent itself; nothing sits in a box.
+ */
 function Sentence({ a }: { a: AutomationDto }) {
   const cx = useAutomationContext();
   const [all, setAll] = useState(false);
+  const trigger = a.nodes.find((n) => n.kind === "trigger");
   const steps = useMemo(() => {
     if (!cx.catalog) return [];
     const graph = { nodes: a.nodes, edges: a.edges };
@@ -70,28 +81,35 @@ function Sentence({ a }: { a: AutomationDto }) {
 
   return (
     <section className="auto-sentence" aria-label="What it does">
-      <p className="auto-sentence__when">
-        <span className="auto-sentence__word">When</span>
-        <strong>{triggerWords(a)}</strong>
-      </p>
-      <p className="auto-sentence__word auto-sentence__then">Then, in order</p>
+      <ol className="auto-flow">
+        <li className="auto-flow__step">
+          <span className="auto-flow__rail">
+            <StepGlyph look={trigger && cx.catalog ? cx.stepLookOf(trigger) : "clock"} />
+          </span>
+          <span className="auto-flow__text">
+            <span className="polvo-label">When</span>
+            <strong className="auto-flow__when">{triggerWords(a)}</strong>
+          </span>
+        </li>
+        {cx.ready
+          ? shown.map(({ node, summary }) => (
+              <li key={node.id} className="auto-flow__step">
+                <span className="auto-flow__rail">
+                  <StepGlyph look={cx.stepLookOf(node)} agent={cx.agentOf(node)} />
+                </span>
+                <span className="auto-flow__text">
+                  <span className="auto-flow__label">{node.label}</span>
+                  <span className="auto-flow__summary">{summary}</span>
+                </span>
+              </li>
+            ))
+          : null}
+      </ol>
       {!cx.ready ? (
         <SkeletonList rows={3} label="Loading the steps" />
       ) : steps.length === 0 ? (
         <p className="auto-quiet">Nothing yet. Open it to add what it should do.</p>
-      ) : (
-        <ol className="auto-sentence__do">
-          {shown.map(({ node, summary }) => (
-            <li key={node.id} className="auto-do">
-              <StepGlyph look={cx.stepLookOf(node)} agent={cx.agentOf(node)} />
-              <span className="auto-do__text">
-                <span className="auto-do__label">{node.label}</span>
-                <span className="auto-do__summary">{summary}</span>
-              </span>
-            </li>
-          ))}
-        </ol>
-      )}
+      ) : null}
       {steps.length > SHOWN_STEPS ? (
         <Button variant="ghost" size="sm" onClick={() => setAll((v) => !v)}>
           {all ? "Show fewer steps" : `Show all ${steps.length} steps`}
@@ -229,7 +247,7 @@ export function AutomationDetail() {
       back="/automations"
       actions={
         <IconButton
-          icon={<Pencil />}
+          icon={<Icon icon={PencilSimpleIcon} />}
           aria-label="Edit"
           disabled={!a}
           onClick={() => void navigate(`/automations/${automationId}/edit`)}
@@ -291,7 +309,7 @@ export function AutomationDetail() {
             {auto.source?.updateAvailable ? (
               <Banner
                 tone="info"
-                icon={<Sparkles />}
+                icon={<Icon icon={SparkleIcon} />}
                 title="A newer version of this ready-made automation is out"
                 action={
                   <Button size="sm" onClick={() => void navigate(`/automations/${auto.id}/edit`)}>
@@ -310,16 +328,16 @@ export function AutomationDetail() {
             <div className="auto-actions">
               {running ? (
                 <Button
-                  variant="primary"
-                  leadingIcon={<Play />}
+                  variant="sky"
+                  leadingIcon={<Icon icon={PlayIcon} weight="fill" />}
                   onClick={() => void navigate(`/automations/${auto.id}/runs/${auto.lastRunId}`)}
                 >
                   See the run that's going
                 </Button>
               ) : (
                 <Button
-                  variant="primary"
-                  leadingIcon={<Play />}
+                  variant="sky"
+                  leadingIcon={<Icon icon={PlayIcon} weight="fill" />}
                   loading={runNow.isPending && !noteOpen}
                   disabled={reason !== null}
                   onClick={() => start()}
@@ -355,17 +373,21 @@ export function AutomationDetail() {
                   />
                 )}
               </FormField>
-              <NavRow icon={<CalendarClock />} label="Next run" value={nextWords(auto)} />
+              <NavRow
+                icon={<Icon icon={CalendarDotsIcon} />}
+                label="Next run"
+                value={nextWords(auto)}
+              />
               {thread ? (
                 <LinkRow
                   to={`/chat/${thread.id}`}
-                  icon={<MessageCircle />}
+                  icon={<Icon icon={ChatCircleIcon} />}
                   label="Its chat"
                   description="Each run posts here, and you can answer from there."
                 />
               ) : (
                 <NavRow
-                  icon={<MessageCircle />}
+                  icon={<Icon icon={ChatCircleIcon} />}
                   label="Its chat"
                   description="Switch it on and each run will post in your chats."
                 />
@@ -373,7 +395,7 @@ export function AutomationDetail() {
               {auto.source ? (
                 <LinkRow
                   to={`/automations/${auto.id}/edit`}
-                  icon={<Sparkles />}
+                  icon={<Icon icon={SparkleIcon} />}
                   label="Ready-made"
                   description={`From the ${pluginWords(auto.source.plugin)} plugin${auto.source.edited ? ", changed by you" : ""}`}
                   value={auto.source.updateAvailable ? "Update available" : undefined}
@@ -422,7 +444,7 @@ export function AutomationDetail() {
 
             <RowGroup>
               <NavRow
-                icon={<Copy />}
+                icon={<Icon icon={CopyIcon} />}
                 label="Make a copy"
                 description="Same steps, switched off, so you can change it freely."
                 onClick={copy}
@@ -430,7 +452,7 @@ export function AutomationDetail() {
               />
               <NavRow
                 tone="danger"
-                icon={<Trash2 />}
+                icon={<Icon icon={TrashIcon} />}
                 label="Delete this automation"
                 onClick={() => setConfirming(true)}
               />
@@ -447,8 +469,8 @@ export function AutomationDetail() {
                     Cancel
                   </Button>
                   <Button
-                    variant="primary"
-                    leadingIcon={<Play />}
+                    variant="sky"
+                    leadingIcon={<Icon icon={PlayIcon} weight="fill" />}
                     loading={runNow.isPending}
                     onClick={() => start(note)}
                   >

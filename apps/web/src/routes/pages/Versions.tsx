@@ -1,5 +1,5 @@
-import { AgentAvatar, Badge, Banner, Button, RowGroup } from "@polvo/ui";
-import { TriangleAlert } from "lucide-react";
+import { WarningIcon } from "@phosphor-icons/react/dist/csr/Warning";
+import { AgentAvatar, Badge, Banner, Button, Icon, RowGroup } from "@polvo/ui";
 import { Link } from "react-router";
 
 import type { Agent, Page, PageGet, PageVersion } from "../../api";
@@ -55,7 +55,7 @@ export function Versions({
                 {v.madeBy?.threadId ? (
                   <>
                     <span aria-hidden="true">·</span>
-                    <Link className="pg-version__link" to={`/chat/${v.madeBy.threadId}`}>
+                    <Link className="pg-version__link polvo-link" to={`/chat/${v.madeBy.threadId}`}>
                       In {maker ? `${maker.name}'s` : "their"} chat
                     </Link>
                   </>
@@ -67,7 +67,7 @@ export function Versions({
                 <ul className="pg-version__notes" aria-label={`Notes on version ${v.version}`}>
                   {v.warnings.map((w) => (
                     <li key={w}>
-                      <TriangleAlert aria-hidden="true" />
+                      <Icon icon={WarningIcon} size={16} />
                       <span>{plainWarning(w)}</span>
                     </li>
                   ))}

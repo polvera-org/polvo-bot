@@ -1,13 +1,18 @@
+import { ChatTextIcon } from "@phosphor-icons/react/dist/csr/ChatText";
+import { DotsThreeIcon } from "@phosphor-icons/react/dist/csr/DotsThree";
+import { GlobeIcon } from "@phosphor-icons/react/dist/csr/Globe";
+import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
+import { WifiSlashIcon } from "@phosphor-icons/react/dist/csr/WifiSlash";
 import {
   ConfirmDialog,
   EmptyState,
+  Icon,
   IconButton,
   Menu,
   MenuItem,
   MenuSeparator,
   useToast,
 } from "@polvo/ui";
-import { Globe, MessageSquareText, MoreHorizontal, Trash2, WifiOff } from "lucide-react";
 import { useState } from "react";
 import { useNavigate, useParams } from "react-router";
 
@@ -63,7 +68,7 @@ export function PageDetail() {
       ) : null}
       {gone ? (
         <EmptyState
-          icon={<Globe />}
+          icon={<Icon icon={GlobeIcon} size={40} weight="regular" />}
           title="This page is gone"
           description="It was deleted, or it never existed. Pages your agents build are listed under Pages."
         />
@@ -109,20 +114,23 @@ function PageMenu({ data, onAsk }: { data: PageGet; onAsk: (a: Asking) => void }
   return (
     <Menu
       aria-label="More about this page"
-      trigger={(p) => <IconButton {...p} icon={<MoreHorizontal />} aria-label="More" />}
+      trigger={(p) => <IconButton {...p} icon={<Icon icon={DotsThreeIcon} />} aria-label="More" />}
     >
       {thread ? (
-        <MenuItem icon={<MessageSquareText />} onSelect={() => actions.askForChanges(thread)}>
+        <MenuItem
+          icon={<Icon icon={ChatTextIcon} />}
+          onSelect={() => actions.askForChanges(thread)}
+        >
           Ask {agent?.name ?? "an agent"} for changes
         </MenuItem>
       ) : null}
       {page.status === "live" ? (
-        <MenuItem icon={<WifiOff />} onSelect={() => onAsk("takedown")}>
+        <MenuItem icon={<Icon icon={WifiSlashIcon} />} onSelect={() => onAsk("takedown")}>
           Take it down…
         </MenuItem>
       ) : null}
       {thread || page.status === "live" ? <MenuSeparator /> : null}
-      <MenuItem icon={<Trash2 />} danger onSelect={() => onAsk("delete")}>
+      <MenuItem icon={<Icon icon={TrashIcon} />} danger onSelect={() => onAsk("delete")}>
         Delete page…
       </MenuItem>
     </Menu>

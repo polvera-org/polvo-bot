@@ -240,7 +240,12 @@ describe("one run", () => {
     expect(collect).toHaveAttribute("aria-expanded", "false");
     // the digest's text is not dumped: it opens on tap
     expect(p.queryByText(/Five things this morning/)).toBeNull();
-    await user.click(p.getByRole("button", { name: /Ask Researcher/ }));
+    // the agent that did a step wears how it went, and so does the run as a whole
+    const asked = p.getByRole("button", { name: /Ask Researcher/ });
+    expect(asked.querySelector(".polvo-agent-avatar")).toHaveAttribute("data-state", "done");
+    expect(collect.querySelector(".auto-glyph")).toHaveAttribute("data-state", "done");
+    expect(hero.querySelector(".polvo-agent-avatar")).toHaveAttribute("data-state", "done");
+    await user.click(asked);
     expect(await p.findByText(/Five things this morning/)).toBeInTheDocument();
   });
 
@@ -260,6 +265,11 @@ describe("one run", () => {
     expect(p.getByText("What to do next")).toBeInTheDocument();
     // the steps after it say they never ran
     expect(p.getAllByText("Skipped")).toHaveLength(3);
+    // the step that broke shows it, and the agent of the run says so with its face
+    expect(
+      p.getByRole("button", { name: /Collect stories/ }).querySelector(".auto-glyph"),
+    ).toHaveAttribute("data-state", "failed");
+    expect(hero.querySelector(".polvo-agent-avatar")).toHaveAttribute("data-state", "failed");
 
     const before = (
       await fetchJson<{ items: AutomationRunDto[] }>(
@@ -314,8 +324,14 @@ describe("one run", () => {
       { timeout: 5000 },
     );
     expect(ask).toHaveTextContent("Reviewer's notes are ready");
-    await user.click(within(ask).getByRole("button", { name: "Yes, go on" }));
+    // the question is a plain consent card: no character on it. The agent beside it needs you.
+    expect(ask).toHaveClass("polvo-card--consent");
+    expect(ask.querySelector(".polvo-agent-avatar, .polvo-character")).toBeNull();
     const hero = await screen.findByRole("region", { name: "How this run went" });
+    await waitFor(() =>
+      expect(hero.querySelector(".polvo-agent-avatar")).toHaveAttribute("data-state", "needs-you"),
+    );
+    await user.click(within(ask).getByRole("button", { name: "Yes, go on" }));
     await waitFor(() => expect(hero).toHaveTextContent(/Done/), { timeout: 8000 });
   }, 20_000);
 

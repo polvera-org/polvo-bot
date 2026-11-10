@@ -1,9 +1,15 @@
-/* Automations: list, one automation, one run. Tokens only: no raw colour, radius or shadow.
-   Light and dark come from the theme tokens. Targets are 44px or more. */
+/* Automations: list, one automation, one run, and the flow pieces the editor shares.
+   Direction A: everything is printed on the page. A flow is a thin sky line between its steps,
+   an agent is its own character, and the only card is the one that asks for a yes or a no.
+   Tokens only: no raw colour, radius or shadow. Light and dark come from the theme tokens.
+   Targets are 44px or more. */
 
 .auto-page {
+  --auto-inset: var(--polvo-space-4);
+  --auto-node: 44px;
+  --auto-line: 2.5px;
   display: grid;
-  gap: var(--polvo-space-5);
+  gap: var(--polvo-space-6);
   padding-bottom: var(--polvo-space-7);
   min-width: 0;
 }
@@ -12,60 +18,59 @@
   color: var(--polvo-text-muted);
   font-size: var(--polvo-text-md);
 }
-
-/* ---- tones: one place says what each tone looks like ---- */
-
-.auto-page [data-tone="success"],
-.auto-mark[data-tone="success"] {
-  --auto-fg: var(--polvo-success);
-  --auto-bg: var(--polvo-success-subtle);
+.auto-page > .auto-quiet {
+  padding-inline: var(--auto-inset);
 }
-.auto-page [data-tone="danger"],
-.auto-mark[data-tone="danger"] {
-  --auto-fg: var(--polvo-danger);
-  --auto-bg: var(--polvo-danger-subtle);
-}
-.auto-page [data-tone="warning"],
-.auto-mark[data-tone="warning"] {
-  --auto-fg: var(--polvo-text);
-  --auto-bg: var(--polvo-warning-subtle);
-}
-.auto-page [data-tone="accent"],
-.auto-mark[data-tone="accent"] {
-  --auto-fg: var(--polvo-accent);
-  --auto-bg: var(--polvo-accent-subtle);
-}
-.auto-page [data-tone="neutral"],
-.auto-mark[data-tone="neutral"] {
-  --auto-fg: var(--polvo-text-muted);
-  --auto-bg: var(--polvo-surface);
+/* the kit's banners carry a bottom margin for stacked forms; the page's own gap spaces these */
+.auto-page > .polvo-banner {
+  margin-bottom: 0;
 }
 
-/* ---- marks and tiles ---- */
+/* ---- "needs you": lime is a fill under ink, with a rim on paper, and always comes with words ---- */
+
+.auto-row__line[data-tone="warning"],
+.auto-step__meta[data-tone="warning"] .auto-step__state,
+.auto-ask__status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  justify-self: start;
+  padding: 2px 9px 2px 7px;
+  border-radius: var(--polvo-radius-control);
+  background-color: var(--polvo-lime);
+  box-shadow: 0 0 0 1.5px var(--polvo-lime-line);
+  color: var(--polvo-on-lime);
+  font-weight: var(--polvo-weight-semibold);
+}
+
+/* ---- marks: how a run went, printed on its row ---- */
 
 .auto-mark {
   display: inline-grid;
   place-items: center;
   flex: none;
-  border-radius: var(--polvo-radius-full);
-  color: var(--auto-fg, var(--polvo-text-muted));
-  background-color: var(--auto-bg, var(--polvo-surface));
+  color: var(--polvo-text);
 }
 .auto-mark--md {
-  width: 32px;
-  height: 32px;
+  width: 24px;
+  height: 24px;
 }
-.auto-mark--md svg {
-  width: 16px;
-  height: 16px;
+.auto-mark[data-kind="failed"] {
+  color: var(--polvo-danger);
 }
-.auto-mark--lg {
-  width: 56px;
-  height: 56px;
+.auto-mark[data-kind="going"] {
+  color: var(--polvo-sky-text);
 }
-.auto-mark--lg svg {
-  width: 26px;
-  height: 26px;
+.auto-mark[data-kind="stopped"],
+.auto-mark[data-kind="missed"],
+.auto-mark[data-kind="declined"] {
+  color: var(--polvo-text-muted);
+}
+.auto-mark--md[data-kind="waiting"] {
+  border-radius: var(--polvo-radius-full);
+  background-color: var(--polvo-lime);
+  box-shadow: 0 0 0 1.5px var(--polvo-lime-line);
+  color: var(--polvo-on-lime);
 }
 .auto-mark[data-kind="going"] svg {
   animation: auto-turn 1.4s linear infinite;
@@ -75,55 +80,78 @@
     transform: rotate(360deg);
   }
 }
+/* a run with no agent to show: the mark in a ring, filled in the colour of how it went */
+.auto-mark--lg {
+  width: 72px;
+  height: 72px;
+  border: 2px solid var(--polvo-border-strong);
+  border-radius: var(--polvo-radius-full);
+}
+.auto-mark--lg[data-kind="going"] {
+  border-color: var(--polvo-sky);
+  background-color: var(--polvo-sky);
+  color: var(--polvo-on-sky);
+}
+.auto-mark--lg[data-kind="waiting"] {
+  border-color: var(--polvo-lime-line);
+  background-color: var(--polvo-lime);
+  color: var(--polvo-on-lime);
+}
+.auto-mark--lg[data-kind="failed"] {
+  border-color: var(--polvo-flame);
+  background-color: var(--polvo-flame);
+  color: var(--polvo-on-flame);
+}
+.auto-mark--lg[data-kind="done"] {
+  border-color: var(--polvo-solid);
+  background-color: var(--polvo-solid);
+  color: var(--polvo-on-solid);
+}
 
-.auto-tile {
-  display: inline-grid;
-  place-items: center;
-  flex: none;
-  width: 44px;
-  height: 44px;
-  border-radius: var(--polvo-radius-md);
-  background-color: var(--polvo-accent-subtle);
-  color: var(--polvo-accent);
-}
-.auto-tile[data-state="off"] {
-  background-color: var(--polvo-surface);
-  color: var(--polvo-text-muted);
-}
-.auto-tile[data-state="waiting"] {
-  background-color: var(--polvo-warning-subtle);
-  color: var(--polvo-text);
-}
-.auto-tile[data-state="failed"] {
-  background-color: var(--polvo-danger-subtle);
-  color: var(--polvo-danger);
-}
+/* ---- the node of a step: an agent, or an icon in a ring. No tile behind either. ---- */
 
 .auto-glyph {
   display: inline-grid;
   place-items: center;
   flex: none;
-  width: 40px;
-  height: 40px;
-  border-radius: var(--polvo-radius-md);
-  background-color: var(--polvo-surface);
-  color: var(--polvo-text-muted);
-}
-.auto-glyph svg {
-  width: 18px;
-  height: 18px;
+  width: 44px;
+  height: 44px;
+  border: 2px solid var(--polvo-border-strong);
+  border-radius: var(--polvo-radius-full);
+  color: var(--polvo-text);
+  transition:
+    background-color var(--polvo-duration-base) var(--polvo-ease-standard),
+    border-color var(--polvo-duration-base) var(--polvo-ease-standard);
 }
 .auto-glyph--agent {
-  background-color: transparent;
+  border: none;
+  border-radius: 0;
 }
-.auto-glyph[data-look="ok"] {
-  background-color: var(--polvo-warning-subtle);
-  color: var(--polvo-text);
+/* a step that waits for your OK is a gate: lime, at rest too */
+.auto-glyph[data-look="ok"],
+.auto-glyph[data-state="needs-you"]:not(.auto-glyph--agent) {
+  border-color: var(--polvo-lime-line);
+  background-color: var(--polvo-lime);
+  color: var(--polvo-on-lime);
 }
-.auto-glyph[data-look="clock"],
-.auto-glyph[data-look="hand-start"] {
-  background-color: var(--polvo-accent-subtle);
-  color: var(--polvo-accent);
+.auto-glyph[data-state="working"]:not(.auto-glyph--agent) {
+  border-color: var(--polvo-sky);
+  background-color: var(--polvo-sky);
+  color: var(--polvo-on-sky);
+}
+.auto-glyph[data-state="done"]:not(.auto-glyph--agent) {
+  border-color: var(--polvo-solid);
+  background-color: var(--polvo-solid);
+  color: var(--polvo-on-solid);
+}
+.auto-glyph[data-state="failed"]:not(.auto-glyph--agent) {
+  border-color: var(--polvo-flame);
+  background-color: var(--polvo-flame);
+  color: var(--polvo-on-flame);
+}
+.auto-glyph[data-state="off"]:not(.auto-glyph--agent):not([data-look="ok"]) {
+  border-color: var(--polvo-border);
+  color: var(--polvo-text-subtle);
 }
 
 /* ---- the list row: a link and a switch side by side, never one inside the other ---- */
@@ -143,7 +171,7 @@
   align-items: center;
   gap: var(--polvo-space-3);
   min-width: 0;
-  min-height: 72px;
+  min-height: 76px;
   padding: var(--polvo-space-3) var(--polvo-space-2) var(--polvo-space-3) var(--polvo-space-4);
   color: var(--polvo-text);
   text-decoration: none;
@@ -158,6 +186,21 @@
   outline: 2px solid var(--polvo-focus-ring);
   outline-offset: -2px;
 }
+/* who does it, printed on the row: the agent with its state, or a bolt when no agent is asked */
+.auto-row__who {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  color: var(--polvo-text);
+}
+.auto-row__who[data-state="sleeping"] {
+  color: var(--polvo-text-subtle);
+}
+.auto-row__who[data-state="failed"] {
+  color: var(--polvo-danger);
+}
 .auto-row__text {
   display: grid;
   gap: 2px;
@@ -165,7 +208,14 @@
 }
 .auto-row__title {
   font-size: var(--polvo-text-md);
-  font-weight: var(--polvo-weight-semibold);
+  font-weight: var(--polvo-weight-bold);
+  line-height: var(--polvo-leading-tight);
+  overflow-wrap: anywhere;
+}
+.auto-row__when {
+  font-family: var(--polvo-font-mono);
+  font-size: var(--polvo-text-xs);
+  color: var(--polvo-text-muted);
   overflow-wrap: anywhere;
 }
 .auto-row__line {
@@ -174,11 +224,17 @@
   overflow-wrap: anywhere;
 }
 .auto-row__line[data-tone="danger"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   color: var(--polvo-danger);
+  font-weight: var(--polvo-weight-semibold);
+}
+.auto-row__line svg {
+  flex: none;
 }
 .auto-row__line[data-tone="warning"] {
-  color: var(--polvo-text);
-  font-weight: var(--polvo-weight-medium);
+  margin-top: 2px;
 }
 .auto-row__switch {
   flex: none;
@@ -192,56 +248,76 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--polvo-space-2) var(--polvo-space-3);
-  padding: var(--polvo-space-2) var(--polvo-space-4) var(--polvo-space-3)
+  padding: 0 var(--polvo-space-4) var(--polvo-space-3)
     calc(var(--polvo-space-4) + 44px + var(--polvo-space-3));
   font-size: var(--polvo-text-sm);
   color: var(--polvo-text-muted);
 }
 
-/* ---- the sentence ---- */
+/* ---- the flow: what starts it, then each step, on one thin sky line ---- */
 
 .auto-sentence {
   display: grid;
-  gap: var(--polvo-space-2);
-}
-.auto-sentence__word {
-  display: block;
-  margin: 0;
-  font-size: var(--polvo-text-sm);
-  font-weight: var(--polvo-weight-semibold);
-  color: var(--polvo-text-muted);
-}
-.auto-sentence__when {
-  display: grid;
-  gap: 2px;
-  margin: 0;
-  font-size: var(--polvo-text-xl);
-  line-height: var(--polvo-leading-tight);
-}
-.auto-sentence__then {
-  margin-top: var(--polvo-space-2);
-}
-.auto-sentence__do {
-  display: grid;
   gap: var(--polvo-space-3);
+  padding-inline: var(--auto-inset, var(--polvo-space-4));
+  min-width: 0;
+}
+.auto-flow {
+  display: grid;
   margin: 0;
   padding: 0;
   list-style: none;
+  min-width: 0;
 }
-.auto-do {
+.auto-flow__step {
   display: flex;
-  align-items: center;
   gap: var(--polvo-space-3);
   min-width: 0;
 }
-.auto-do__text {
+/* the rail holds the node and, under it, the line down to the next node */
+.auto-flow__rail {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  width: 44px;
+}
+.auto-flow__rail::after {
+  content: "";
+  flex: 1 1 auto;
+  width: var(--auto-line, 2.5px);
+  min-height: 18px;
+  margin: 4px 0;
+  border-radius: var(--polvo-radius-full);
+  background-color: var(--polvo-sky);
+}
+.auto-flow__step:last-child > .auto-flow__rail::after {
+  display: none;
+}
+.auto-flow__text {
   display: grid;
+  align-content: center;
+  gap: 2px;
   min-width: 0;
+  min-height: 44px;
+  margin-bottom: var(--polvo-space-4);
 }
-.auto-do__label {
-  font-weight: var(--polvo-weight-medium);
+.auto-flow__step:last-child > .auto-flow__text {
+  margin-bottom: 0;
 }
-.auto-do__summary {
+.auto-flow__when {
+  font-size: var(--polvo-text-xl);
+  font-weight: var(--polvo-weight-heavy);
+  line-height: var(--polvo-leading-tight);
+  letter-spacing: var(--polvo-tracking-tight);
+  overflow-wrap: anywhere;
+}
+.auto-flow__label {
+  font-weight: var(--polvo-weight-bold);
+  line-height: var(--polvo-leading-tight);
+  overflow-wrap: anywhere;
+}
+.auto-flow__summary {
   font-size: var(--polvo-text-sm);
   color: var(--polvo-text-muted);
   overflow-wrap: anywhere;
@@ -254,6 +330,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--polvo-space-2);
+  padding-inline: var(--auto-inset);
 }
 .auto-runs {
   display: grid;
@@ -261,28 +338,35 @@
 }
 .auto-runs > .polvo-button {
   justify-self: start;
+  margin-left: var(--polvo-space-2);
 }
 
-/* ---- a run ---- */
+/* ---- a run: the agent says how it went, on the page ---- */
 
 .auto-hero {
   display: flex;
   align-items: center;
   gap: var(--polvo-space-4);
-  padding: var(--polvo-space-4);
-  border-radius: var(--polvo-radius-xl);
-  background-color: var(--auto-bg, var(--polvo-surface-2));
+  padding-inline: var(--auto-inset);
+  min-width: 0;
+}
+.auto-hero > .polvo-agent-avatar,
+.auto-hero > .auto-mark {
+  flex: none;
 }
 .auto-hero__text {
   display: grid;
-  gap: 2px;
-  flex: 1 1 auto;
+  gap: var(--polvo-space-1);
+  flex: 1 1 12rem;
   min-width: 0;
 }
 .auto-hero__title {
   margin: 0;
   font-size: var(--polvo-text-xl);
+  font-weight: var(--polvo-weight-heavy);
   line-height: var(--polvo-leading-tight);
+  letter-spacing: var(--polvo-tracking-tight);
+  overflow-wrap: anywhere;
 }
 .auto-hero__detail {
   margin: 0;
@@ -290,30 +374,29 @@
 }
 .auto-hero__meta {
   margin: 0;
-  font-size: var(--polvo-text-sm);
-  color: var(--polvo-text-muted);
+  font-family: var(--polvo-font-mono);
+  font-size: var(--polvo-text-xs);
+  color: var(--polvo-text-subtle);
+  overflow-wrap: anywhere;
 }
 .auto-hero__stop {
   flex: none;
   align-self: flex-start;
 }
-.auto-hero[data-tone="neutral"] {
-  --auto-bg: var(--polvo-surface-2);
-}
+
+/* ---- the question: a consent card. The ink edge is the kit's; nothing else here has one. ---- */
 
 .auto-ask {
-  display: grid;
+  align-items: flex-start;
   gap: var(--polvo-space-3);
   padding: var(--polvo-space-4);
-  border-radius: var(--polvo-radius-xl);
-  background-color: var(--polvo-warning-subtle);
 }
-.auto-ask__eyebrow {
+.auto-ask__status {
   margin: 0;
   font-size: var(--polvo-text-sm);
-  font-weight: var(--polvo-weight-semibold);
 }
 .auto-ask__question {
+  width: 100%;
   margin: 0;
   font-size: var(--polvo-text-lg);
   line-height: var(--polvo-leading-normal);
@@ -327,18 +410,52 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--polvo-space-2);
+  width: 100%;
+}
+.auto-ask__buttons > .polvo-button {
+  flex: 1 1 auto;
 }
 
-/* ---- a step: a line that opens ---- */
+/* ---- the steps of a run: lines that open, tied by the flow's line ---- */
 
+/* the flow's own line rules this group: no hairline between its steps */
+.auto-flow-group > .polvo-row-group__surface > * {
+  box-shadow: none;
+}
+.auto-steps {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.auto-step {
+  --_pad-y: var(--polvo-space-3);
+  position: relative;
+}
+/* from under this step's node to just above the next one's. Sky once the work has passed. */
+.auto-step:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  top: calc(var(--_pad-y) + 44px + 4px);
+  bottom: calc(4px - var(--_pad-y));
+  left: calc(var(--polvo-space-4) + 22px - var(--auto-line, 2.5px) / 2);
+  width: var(--auto-line, 2.5px);
+  border-radius: var(--polvo-radius-full);
+  background-color: var(--polvo-border-strong);
+  pointer-events: none;
+}
+.auto-step[data-status="succeeded"]:not(:last-child)::before {
+  background-color: var(--polvo-sky);
+}
 .auto-step__head {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--polvo-space-3);
   width: 100%;
-  min-height: 64px;
+  min-height: 68px;
   margin: 0;
-  padding: var(--polvo-space-3) var(--polvo-space-4);
+  padding: var(--_pad-y) var(--polvo-space-4);
   font: inherit;
   text-align: left;
   color: var(--polvo-text);
@@ -358,18 +475,22 @@
 }
 .auto-step__text {
   display: grid;
+  align-content: center;
   gap: 2px;
   flex: 1 1 auto;
   min-width: 0;
+  min-height: 44px;
 }
 .auto-step__title {
-  font-weight: var(--polvo-weight-semibold);
+  font-weight: var(--polvo-weight-bold);
+  line-height: var(--polvo-leading-tight);
   overflow-wrap: anywhere;
 }
 .auto-step__meta {
   display: flex;
   flex-wrap: wrap;
-  gap: 0 var(--polvo-space-2);
+  align-items: center;
+  gap: 2px var(--polvo-space-2);
   font-size: var(--polvo-text-sm);
   color: var(--polvo-text-muted);
 }
@@ -378,8 +499,17 @@
   margin-right: var(--polvo-space-2);
 }
 .auto-step__state {
-  color: var(--auto-fg, var(--polvo-text-muted));
-  font-weight: var(--polvo-weight-medium);
+  color: var(--polvo-text-muted);
+  font-weight: var(--polvo-weight-semibold);
+}
+.auto-step__meta[data-tone="success"] .auto-step__state {
+  color: var(--polvo-text);
+}
+.auto-step__meta[data-tone="danger"] .auto-step__state {
+  color: var(--polvo-danger);
+}
+.auto-step__meta[data-tone="accent"] .auto-step__state {
+  color: var(--polvo-sky-text);
 }
 .auto-step__summary {
   font-size: var(--polvo-text-sm);
@@ -390,7 +520,8 @@
   flex: none;
   width: 18px;
   height: 18px;
-  color: var(--polvo-text-subtle);
+  margin-top: 13px;
+  color: var(--polvo-text-muted);
   transition: transform var(--polvo-duration-fast) var(--polvo-ease-standard);
 }
 .auto-step[data-open] .auto-step__chevron {
@@ -399,11 +530,12 @@
 .auto-step[data-status="skipped"] .auto-step__title,
 .auto-step[data-status="pending"] .auto-step__title {
   color: var(--polvo-text-muted);
-  font-weight: var(--polvo-weight-regular);
+  font-weight: var(--polvo-weight-medium);
 }
+/* the result sits beside the line, at every width, so the line is never drawn over words */
 .auto-step__panel {
   padding: 0 var(--polvo-space-4) var(--polvo-space-4)
-    calc(var(--polvo-space-4) + 40px + var(--polvo-space-3));
+    calc(var(--polvo-space-4) + 44px + var(--polvo-space-3));
 }
 .auto-result {
   display: grid;
@@ -412,9 +544,11 @@
 }
 .auto-result__label {
   margin: var(--polvo-space-2) 0 0;
-  font-size: var(--polvo-text-sm);
-  font-weight: var(--polvo-weight-semibold);
-  color: var(--polvo-text-muted);
+  font-family: var(--polvo-font-mono);
+  font-size: var(--polvo-text-xs);
+  letter-spacing: var(--polvo-tracking-label);
+  text-transform: uppercase;
+  color: var(--polvo-text-subtle);
 }
 .auto-result__label:first-child {
   margin-top: 0;
@@ -429,35 +563,36 @@
   align-items: center;
   gap: var(--polvo-space-1);
   min-height: 44px;
-  color: var(--polvo-accent);
   font-size: var(--polvo-text-sm);
 }
-.auto-result__chat:hover {
-  text-decoration: underline;
-}
 .auto-result__chat svg {
-  width: 16px;
-  height: 16px;
+  flex: none;
 }
+/* what it made is printed on the page, like the rest of an answer: no box round it */
 .auto-result__text {
-  padding: var(--polvo-space-3);
-  border-radius: var(--polvo-radius-md);
-  background-color: var(--polvo-surface);
+  min-width: 0;
   overflow-wrap: anywhere;
 }
 .auto-result__facts {
   display: grid;
-  gap: var(--polvo-space-1);
   margin: 0;
   font-size: var(--polvo-text-sm);
 }
 .auto-result__facts > div {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--polvo-space-2);
+  display: grid;
+  grid-template-columns: minmax(72px, 30%) minmax(0, 1fr);
+  gap: var(--polvo-space-3);
+  padding: var(--polvo-space-2) 0;
+  border-top: 1px solid var(--polvo-border);
 }
 .auto-result__facts dt {
-  color: var(--polvo-text-muted);
+  padding-top: 2px;
+  font-family: var(--polvo-font-mono);
+  font-size: var(--polvo-text-xs);
+  letter-spacing: var(--polvo-tracking-label);
+  text-transform: uppercase;
+  color: var(--polvo-text-subtle);
+  overflow-wrap: anywhere;
 }
 .auto-result__facts dd {
   margin: 0;
@@ -468,8 +603,8 @@
   max-height: 16rem;
   overflow: auto;
   padding: var(--polvo-space-3);
-  border-radius: var(--polvo-radius-md);
-  background-color: var(--polvo-surface);
+  border-radius: var(--polvo-radius-control);
+  background-color: var(--polvo-surface-2);
   font-family: var(--polvo-font-mono);
   font-size: var(--polvo-text-xs);
   white-space: pre-wrap;
@@ -480,14 +615,14 @@
 }
 
 @media (max-width: 480px) {
-  .auto-step__panel {
-    padding-left: var(--polvo-space-4);
-  }
   .auto-row__fix {
     padding-left: var(--polvo-space-4);
   }
   .auto-hero {
     flex-wrap: wrap;
+  }
+  .auto-hero__stop {
+    align-self: center;
   }
 }
 
@@ -495,6 +630,7 @@
   .auto-mark[data-kind="going"] svg {
     animation: none;
   }
+  .auto-glyph,
   .auto-step__chevron {
     transition: none;
   }

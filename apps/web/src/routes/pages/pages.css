@@ -1,38 +1,38 @@
-/* Pages list and Page. Tokens only: no raw colour, radius or shadow. */
+/* Pages list and Page. Direction A: printed on the page. The agent that made a page stands on the
+   background beside its state; the only cards are the preview (an object you look at) and the one
+   that asks for a yes or a no. Tokens only: no raw colour, radius or shadow. */
 
-/* ---- shared bits ---- */
+/* ---- "needs you": lime is a fill under ink, with a rim on paper, and always comes with words ---- */
 
-.pg-glyph {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 44px;
-  height: 44px;
+.pg-needs {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0;
+  padding: 2px 9px 2px 7px;
   border-radius: var(--polvo-radius-control);
-  background-color: var(--polvo-bg);
-  color: var(--polvo-text-muted);
+  background-color: var(--polvo-lime);
+  box-shadow: 0 0 0 1.5px var(--polvo-lime-line);
+  color: var(--polvo-on-lime);
+  font-size: var(--polvo-text-sm);
+  font-weight: var(--polvo-weight-semibold);
 }
-.pg-glyph svg {
-  width: 22px;
-  height: 22px;
-}
-.pg-glyph--live {
-  background-color: var(--polvo-success-subtle);
-  color: var(--polvo-success);
+.pg-needs svg {
+  flex: none;
 }
 
 /* ---- the list ---- */
 
 .pg-list {
   display: grid;
-  gap: var(--polvo-space-5);
+  gap: var(--polvo-space-6);
   padding-bottom: var(--polvo-space-6);
 }
 .pg-row {
   display: flex;
   align-items: center;
   gap: var(--polvo-space-3);
-  min-height: var(--polvo-row-h);
+  min-height: 76px;
   padding: var(--polvo-space-3) var(--polvo-space-4);
   color: var(--polvo-text);
   text-decoration: none;
@@ -48,6 +48,15 @@
   outline: 2px solid var(--polvo-focus-ring);
   outline-offset: -2px;
 }
+/* who made it, printed on the row: no tile */
+.pg-row__who {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  color: var(--polvo-text-muted);
+}
 .pg-row__text {
   display: grid;
   flex: 1 1 auto;
@@ -55,22 +64,19 @@
   min-width: 0;
 }
 .pg-row__name {
-  font-weight: var(--polvo-weight-medium);
+  font-weight: var(--polvo-weight-bold);
+  line-height: var(--polvo-leading-tight);
   overflow-wrap: anywhere;
 }
 .pg-row__state {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  column-gap: var(--polvo-space-2);
+  gap: var(--polvo-space-1) var(--polvo-space-2);
   font-size: var(--polvo-text-sm);
 }
 .pg-row__note {
   color: var(--polvo-text-muted);
-}
-.pg-row__note--ask {
-  color: var(--polvo-text);
-  font-weight: var(--polvo-weight-medium);
 }
 .pg-row__address {
   font-family: var(--polvo-font-mono);
@@ -84,75 +90,95 @@
   align-items: center;
   gap: var(--polvo-space-1);
   font-size: var(--polvo-text-xs);
-  color: var(--polvo-text-subtle);
+  color: var(--polvo-text-muted);
 }
 .pg-row__chev {
   flex: none;
   width: 18px;
   height: 18px;
-  color: var(--polvo-text-subtle);
+  color: var(--polvo-text-muted);
 }
 
 /* ---- the page ---- */
 
 .pg-page {
   display: grid;
-  gap: var(--polvo-space-5);
+  gap: var(--polvo-space-6);
   padding-bottom: var(--polvo-space-6);
 }
+/* the kit's banners carry a bottom margin for stacked forms; the page's own gap spaces these */
+.pg-page > .polvo-banner,
+.pg-status > .polvo-banner {
+  margin-bottom: 0;
+}
 
-/* Status: the one question, answered first. */
+/* Status: the one question, answered first, in words on the page. */
 .pg-status {
   display: grid;
-  gap: var(--polvo-space-3);
-  padding: var(--polvo-space-5);
-  border-radius: var(--polvo-radius-xl);
-  background-color: var(--polvo-surface-2);
-}
-.pg-status--live {
-  background-color: var(--polvo-success-subtle);
+  gap: var(--polvo-space-4);
+  padding-inline: var(--polvo-space-4);
+  min-width: 0;
 }
 .pg-status__top {
   display: flex;
   align-items: center;
-  gap: var(--polvo-space-3);
-}
-.pg-status__title {
-  margin: 0;
-  font-size: var(--polvo-text-xl);
-  font-weight: var(--polvo-weight-semibold);
-  line-height: var(--polvo-leading-tight);
+  gap: var(--polvo-space-4);
+  min-width: 0;
 }
 .pg-status__who {
   flex: none;
 }
+.pg-status__say {
+  display: grid;
+  gap: var(--polvo-space-2);
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.pg-status__line {
+  display: flex;
+  align-items: center;
+  gap: var(--polvo-space-2);
+}
+.pg-status__title {
+  margin: 0;
+  font-size: var(--polvo-text-xl);
+  font-weight: var(--polvo-weight-heavy);
+  line-height: var(--polvo-leading-tight);
+  letter-spacing: var(--polvo-tracking-tight);
+}
+/* live is a solid ink dot, not live a ring: the word beside it says which */
 .pg-dot {
   position: relative;
   flex: none;
   width: 12px;
   height: 12px;
   border-radius: var(--polvo-radius-full);
-  background-color: var(--polvo-success);
+  background-color: var(--polvo-solid);
 }
 .pg-dot--off {
   background-color: transparent;
   box-shadow: inset 0 0 0 2px var(--polvo-text-subtle);
 }
-/* One ring, once, when a page has just gone live. It means something happened. */
+/* One ring, a few times, when a page has just gone live. It means something happened. */
 .pg-dot--fresh::after {
   content: "";
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  box-shadow: 0 0 0 0 var(--polvo-success);
+  box-shadow: 0 0 0 0 var(--polvo-sky);
   animation: pg-ring var(--polvo-duration-slow) var(--polvo-ease-out) 3;
 }
 @keyframes pg-ring {
   from {
-    box-shadow: 0 0 0 0 var(--polvo-success);
+    box-shadow: 0 0 0 0 var(--polvo-sky);
   }
   to {
     box-shadow: 0 0 0 14px transparent;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pg-dot--fresh::after {
+    animation: none;
   }
 }
 .pg-status__sub,
@@ -162,21 +188,19 @@
   line-height: var(--polvo-leading-normal);
   color: var(--polvo-text-muted);
 }
+/* the address is printed, in the type that counts and labels; its two buttons sit beside it */
 .pg-address {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--polvo-space-2) var(--polvo-space-3);
+  min-width: 0;
 }
 .pg-address__url {
-  flex: 1 1 14rem;
   min-width: 0;
   margin: 0;
-  padding: var(--polvo-space-2) var(--polvo-space-3);
-  border-radius: var(--polvo-radius-control);
-  background-color: var(--polvo-raised);
   font-family: var(--polvo-font-mono);
-  font-size: var(--polvo-text-sm);
+  font-size: var(--polvo-text-md);
   color: var(--polvo-text);
   overflow-wrap: anywhere;
 }
@@ -186,14 +210,34 @@
   flex-wrap: wrap;
   gap: var(--polvo-space-2);
 }
-.pg-actions {
-  padding-top: var(--polvo-space-1);
+
+/* The question: a consent card. The ink edge is the kit's; no character sits on it. */
+.pg-consent {
+  align-items: flex-start;
+  gap: var(--polvo-space-2);
+  padding: var(--polvo-space-4);
 }
-.pg-ask-note {
+.pg-consent__title {
+  margin: var(--polvo-space-1) 0 0;
+  font-size: var(--polvo-text-lg);
+  font-weight: var(--polvo-weight-heavy);
+  line-height: var(--polvo-leading-tight);
+  letter-spacing: var(--polvo-tracking-tight);
+}
+.pg-consent__text {
+  margin: 0;
+  font-size: var(--polvo-text-sm);
+  color: var(--polvo-text-muted);
+}
+.pg-consent__actions {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
   gap: var(--polvo-space-2);
+  width: 100%;
+  margin-top: var(--polvo-space-2);
+}
+.pg-consent__actions > .polvo-button {
+  flex: 1 1 auto;
 }
 
 /* Preview */
@@ -204,9 +248,12 @@
 .pg-section-title {
   margin: 0;
   padding: 0 var(--polvo-space-4);
-  font-size: var(--polvo-text-sm);
-  font-weight: var(--polvo-weight-semibold);
-  color: var(--polvo-text-muted);
+  font-family: var(--polvo-font-mono);
+  font-size: var(--polvo-text-xs);
+  font-weight: var(--polvo-weight-regular);
+  letter-spacing: var(--polvo-tracking-label);
+  text-transform: uppercase;
+  color: var(--polvo-text-subtle);
 }
 .pg-preview__bar {
   display: flex;
@@ -220,14 +267,14 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--polvo-space-2) var(--polvo-space-3);
+  padding-inline: var(--polvo-space-4);
 }
+/* The stage is the page itself. The device is the one object on it: a frame with a hairline. */
 .pg-stage {
   position: relative;
   display: flex;
   justify-content: center;
-  padding: var(--polvo-space-4) 0;
-  border-radius: var(--polvo-radius-xl);
-  background-color: var(--polvo-surface-2);
+  padding: var(--polvo-space-2) 0;
   overflow: hidden;
 }
 /* The device: sized to the frame after scaling, so the page never scrolls sideways. */
@@ -235,9 +282,9 @@
   position: relative;
   flex: none;
   overflow: hidden;
-  border-radius: var(--polvo-radius-card);
+  border-radius: var(--polvo-radius-sheet);
   background-color: var(--polvo-raised);
-  box-shadow: var(--polvo-elevation-1);
+  box-shadow: var(--polvo-elevation-2);
 }
 .pg-device iframe {
   position: absolute;
@@ -284,7 +331,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--polvo-space-2);
-  font-weight: var(--polvo-weight-medium);
+  font-weight: var(--polvo-weight-bold);
 }
 .pg-version__meta {
   display: flex;
@@ -300,9 +347,6 @@
   color: var(--polvo-text);
 }
 .pg-version__link {
-  color: var(--polvo-accent);
-  text-decoration: underline;
-  text-underline-offset: 2px;
   border-radius: var(--polvo-radius-sm);
 }
 .pg-version__link:focus-visible {
@@ -329,7 +373,7 @@
   width: 16px;
   height: 16px;
   margin-top: 2px;
-  color: var(--polvo-warning);
+  color: var(--polvo-lime-text);
 }
 .pg-version__action {
   flex: none;
@@ -343,6 +387,11 @@
   }
   .pg-version__action .polvo-button {
     width: 100%;
+  }
+  .pg-status__top {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--polvo-space-2);
   }
 }
 
@@ -364,7 +413,7 @@
   color: var(--polvo-text-muted);
 }
 
-/* The publish sheet */
+/* The publish sheet: what will happen, in full, as ruled facts. Plain on purpose. */
 .pg-ask {
   display: grid;
   gap: var(--polvo-space-4);
@@ -374,34 +423,33 @@
   font-size: var(--polvo-text-md);
   line-height: var(--polvo-leading-normal);
   color: var(--polvo-text);
+  overflow-wrap: anywhere;
 }
 .pg-facts {
   display: grid;
-  gap: var(--polvo-space-2);
   margin: 0;
-  padding: var(--polvo-space-4);
-  border-radius: var(--polvo-radius-card);
-  background-color: var(--polvo-surface-2);
 }
 .pg-facts div {
   display: grid;
-  gap: 2px;
+  grid-template-columns: minmax(84px, 30%) minmax(0, 1fr);
+  gap: var(--polvo-space-3);
+  padding: var(--polvo-space-2) 0;
+  border-top: 1px solid var(--polvo-border);
 }
 .pg-facts dt {
+  padding-top: 2px;
+  font-family: var(--polvo-font-mono);
   font-size: var(--polvo-text-xs);
-  color: var(--polvo-text-muted);
+  letter-spacing: var(--polvo-tracking-label);
+  text-transform: uppercase;
+  color: var(--polvo-text-subtle);
+  overflow-wrap: anywhere;
 }
 .pg-facts dd {
   margin: 0;
   font-size: var(--polvo-text-sm);
   color: var(--polvo-text);
   overflow-wrap: anywhere;
-}
-
-.pg-banner-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--polvo-space-2);
 }
 
 /* A link inside a line of text still needs a thumb-sized target on a phone. */

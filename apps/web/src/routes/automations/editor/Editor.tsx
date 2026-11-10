@@ -1,6 +1,12 @@
 // The editor itself: the flow (or the list), the step being edited beside it, a quiet strip with
 // the name and on/off, and a footer that says what is left and saves. Everything the owner does
 // goes through `useHistory`, so Undo always works, and the work is kept on this device as a draft.
+import { ArrowUUpLeftIcon } from "@phosphor-icons/react/dist/csr/ArrowUUpLeft";
+import { ArrowUUpRightIcon } from "@phosphor-icons/react/dist/csr/ArrowUUpRight";
+import { PlayIcon } from "@phosphor-icons/react/dist/csr/Play";
+import { SlidersHorizontalIcon } from "@phosphor-icons/react/dist/csr/SlidersHorizontal";
+import { StopIcon } from "@phosphor-icons/react/dist/csr/Stop";
+import { WarningCircleIcon } from "@phosphor-icons/react/dist/csr/WarningCircle";
 import type { AutomationNode, GraphIssue } from "@polvo/shared";
 import { findTemplates } from "@polvo/shared";
 import {
@@ -9,6 +15,7 @@ import {
   Button,
   ConfirmDialog,
   Dialog,
+  Icon,
   IconButton,
   Input,
   Popover,
@@ -17,7 +24,6 @@ import {
   Switch,
   useToast,
 } from "@polvo/ui";
-import { CircleAlert, Play, Redo2, Settings2, Square, Undo2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useBlocker, useNavigate } from "react-router";
 
@@ -469,13 +475,13 @@ export function Editor({
           </Button>
         ) : null}
         <IconButton
-          icon={<Undo2 />}
+          icon={<Icon icon={ArrowUUpLeftIcon} />}
           aria-label="Undo last change"
           disabled={!history.canUndo}
           onClick={history.undo}
         />
         <IconButton
-          icon={<Redo2 />}
+          icon={<Icon icon={ArrowUUpRightIcon} />}
           aria-label="Redo"
           disabled={!history.canRedo}
           onClick={history.redo}
@@ -500,7 +506,7 @@ export function Editor({
           />
         ) : null}
         <IconButton
-          icon={<Settings2 />}
+          icon={<Icon icon={SlidersHorizontalIcon} />}
           aria-label="Settings"
           onClick={() => setSettingsOpen(true)}
         />
@@ -545,7 +551,7 @@ export function Editor({
       {automation ? (
         <Button
           variant="secondary"
-          leadingIcon={<Play />}
+          leadingIcon={<Icon icon={PlayIcon} weight="fill" />}
           disabled={!runnable || runNow.running || runNow.starting}
           loading={runNow.starting}
           onClick={() => void runIt()}
@@ -764,7 +770,7 @@ function IssuesButton({
           {...p}
           variant="ghost"
           size="sm"
-          leadingIcon={quiet ? undefined : <CircleAlert />}
+          leadingIcon={quiet ? undefined : <Icon icon={WarningCircleIcon} />}
           className={quiet ? undefined : "aed-footer__problems"}
         >
           {label}
@@ -826,13 +832,13 @@ function RunBar({
         <Button
           size="sm"
           variant="ghost"
-          leadingIcon={<Square />}
+          leadingIcon={<Icon icon={StopIcon} weight="fill" />}
           onClick={() => void runNow.stop()}
         >
           Stop
         </Button>
       ) : null}
-      <Link className="aed-link-text" to={`/automations/${automationId}/runs/${run.id}`}>
+      <Link className="aed-link-text polvo-link" to={`/automations/${automationId}/runs/${run.id}`}>
         See the whole run
       </Link>
       {!runNow.running ? (

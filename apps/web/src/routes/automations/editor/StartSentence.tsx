@@ -1,10 +1,13 @@
 // A new automation starts as one sentence: "When … ask … to …". That alone is a whole automation;
 // the flow opens after it, to grow one step at a time. Ready-made ones are the other way in.
+import { ArrowRightIcon } from "@phosphor-icons/react/dist/csr/ArrowRight";
+import { SparkleIcon } from "@phosphor-icons/react/dist/csr/Sparkle";
 import {
   Badge,
   Banner,
   Button,
   FormStack,
+  Icon,
   Input,
   NavRow,
   RowGroup,
@@ -13,7 +16,6 @@ import {
   Textarea,
   useToast,
 } from "@polvo/ui";
-import { ArrowRight, Sparkles } from "lucide-react";
 import { useState } from "react";
 import { useNavigate } from "react-router";
 
@@ -140,7 +142,7 @@ export function StartSentence({
           onCheckedChange={setTellMe}
         />
         <div className="aed-row">
-          <Button type="submit" variant="primary" trailingIcon={<ArrowRight />}>
+          <Button type="submit" variant="sky" trailingIcon={<Icon icon={ArrowRightIcon} />}>
             Make it
           </Button>
         </div>
@@ -192,7 +194,7 @@ function ReadyMade() {
       {items.map((b) => (
         <NavRow
           key={b.key}
-          icon={<Sparkles />}
+          icon={<Icon icon={SparkleIcon} />}
           label={b.name}
           description={b.summary}
           trailing={

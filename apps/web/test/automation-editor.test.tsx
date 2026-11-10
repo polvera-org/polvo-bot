@@ -1,5 +1,5 @@
 import type { AutomationDto } from "@polvo/shared";
-import { screen, waitFor, within } from "@testing-library/react";
+import { configure, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -7,6 +7,11 @@ import { AGENT, K, SPACE } from "../src/mock/fixtures/ids";
 import { fid } from "../src/mock/ids";
 import type { MockServer } from "../src/mock";
 import { renderApp } from "./helpers";
+
+// The editor arrives as its own chunk and checks the flow before it says "Ready to switch on".
+// Waits return the moment their condition holds, so idle they cost nothing; the longer ceiling
+// (the same one the chat tests use) only matters when the machine is busy with other suites.
+configure({ asyncUtilTimeout: 3000 });
 
 const polvera = { spaceId: SPACE.polvera };
 const REVIEW = fid(K.automation, 202);
@@ -305,7 +310,7 @@ describe("automation editor: the flow on a wide screen", () => {
     // jsdom cannot do. Until then the cards are in the page but hidden, so they are read by
     // attribute here.
     const labels = () =>
-      [...document.querySelectorAll(".aed-card__main")].map(
+      [...document.querySelectorAll(".aed-step__main")].map(
         (b) => b.getAttribute("aria-label")!.split(".")[0],
       );
     await waitFor(() => expect(labels()).toHaveLength(4));

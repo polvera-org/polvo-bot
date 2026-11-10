@@ -1,5 +1,7 @@
-import { Button, SegmentedControl, Select, Skeleton } from "@polvo/ui";
-import { ExternalLink, Monitor, Smartphone } from "lucide-react";
+import { ArrowSquareOutIcon } from "@phosphor-icons/react/dist/csr/ArrowSquareOut";
+import { DeviceMobileIcon } from "@phosphor-icons/react/dist/csr/DeviceMobile";
+import { MonitorIcon } from "@phosphor-icons/react/dist/csr/Monitor";
+import { Button, Icon, SegmentedControl, Select, Skeleton } from "@polvo/ui";
 import { useEffect, useRef, useState } from "react";
 
 import { usePagePreview, type Page, type PageVersion } from "../../api";
@@ -81,12 +83,12 @@ export function PagePreview({
             value={mode}
             onValueChange={(v) => setMode(v as Mode)}
             options={[
-              { value: "phone", label: "Phone", icon: <Smartphone /> },
-              { value: "desktop", label: "Desktop", icon: <Monitor /> },
+              { value: "phone", label: "Phone", icon: <Icon icon={DeviceMobileIcon} /> },
+              { value: "desktop", label: "Desktop", icon: <Icon icon={MonitorIcon} /> },
             ]}
           />
           <Button
-            leadingIcon={<ExternalLink />}
+            leadingIcon={<Icon icon={ArrowSquareOutIcon} />}
             disabled={url === null}
             onClick={() => {
               if (url) window.open(url, "_blank", "noopener,noreferrer");
@@ -118,7 +120,11 @@ export function PagePreview({
           </div>
         ) : (
           <div className="pg-stage__empty" role="status" aria-label="Opening the preview">
-            <Skeleton shape="rect" width={Math.round(frame.width * scale)} height={Math.round(frame.height * scale * 0.6)} />
+            <Skeleton
+              shape="rect"
+              width={Math.round(frame.width * scale)}
+              height={Math.round(frame.height * scale * 0.6)}
+            />
           </div>
         )}
       </div>

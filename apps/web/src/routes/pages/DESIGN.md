@@ -13,11 +13,28 @@ is live and current there is none, because there is nothing to do.
 ## What they see first
 
 - **List:** two quiet groups, _Live now_ and _Not live_ (_Not published_ when nothing is live).
-  A row is a rounded tile, the page's name, a state word (_Live_, _Not published yet_, _Taken
-  down_) with one extra phrase when it matters (_Version 3 is waiting_, _Waiting for your OK_),
-  the address for live pages, and who made it and when it last changed.
+  A row is the agent that made the page (a globe when we don't know who), the page's name, a state
+  word (_Live_, _Not published yet_, _Taken down_) with one extra phrase when it matters (_Version 3
+  is waiting_; _Waiting for your OK_ on lime, and the agent needs you), the address for live pages,
+  and who made it and when it last changed.
 - **Page, top to bottom:** the state in words and the one button; the page itself in a frame;
   the versions as a timeline; "more" in the bar.
+
+## The look: direction A
+
+Printed on the page (`packages/ui/DESIGN-A.md`): no tiles, no tinted boxes.
+
+- **The state is words on the page with the maker beside them**: the agent that made the page, 72 px.
+  It is `done` when the page has just gone live and `needs-you` when a publish waits; otherwise at
+  rest. A solid ink dot is live, a ring is not; the word says which.
+- **The address is printed** in mono, with _Copy address_ and _Open_ beside it.
+- **Two things are framed, and nothing else.** The preview is the one object on the page: the device,
+  with a hairline. The publish question is the consent card.
+- **Consent has no character.** "Waiting for your OK to publish version 3" is `Card
+  variant="consent"` (the ink edge, _Review_ in ink, _Not now_); the publish sheet lists what will
+  happen as ruled facts. Neither carries an agent or an expression. _Publish version N_ is ink too:
+  it is the button that lets something out.
+- Lime only says "your turn". Asking an agent for something is sky (_Ask X to make one_).
 
 ## Layouts considered
 
@@ -61,7 +78,7 @@ for (or one the owner left open) looks exactly the same. A no is remembered for 
 | Never published | "Not published yet", "Only you can see this page", _Publish version N_ |
 | Live and current | "Live at <address>", Copy address, Open, "Take it down"; no main button |
 | Live, newer waiting | As above, plus "Version 3 is newer, and only you can see it" and _Publish version 3_ |
-| Publish waiting for OK | A warning banner with Review and Not now; the main button gives way to it |
+| Publish waiting for OK | The consent card with Review and Not now; the main button gives way to it, and the maker shows it needs you |
 | Publish declined | A quiet note: "You said no to version 2" |
 | Taken down | "Taken down. The old address doesn't work any more. Nothing was deleted." |
 | Preview link ended | Nothing to see: the link is renewed a minute before it ends, and when the tab wakes up after it did. The frame reloads once |
@@ -97,7 +114,7 @@ are rewritten from the server's developer wording to plain sentences (`plainWarn
 
 ## The small moment
 
-When a version goes live the status dot rings once and the agent that made it smiles for the rest
+When a version goes live the status dot rings and the agent that made it shows done for the rest
 of the visit. It moves only because something just happened, and not at all under reduced motion.
 
 ## Not here

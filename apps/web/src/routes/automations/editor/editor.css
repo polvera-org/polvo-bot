@@ -1,6 +1,16 @@
-/* Automation editor. Tokens only: no raw colour, radius or shadow. Works in light and dark because
-   every colour is a theme token. Touch targets: 44px (control-h-md on touch) or more. */
+/* Automation editor. Direction A: a flow is steps printed on the page and thin sky lines between
+   them, the way the team picture is drawn. No boxes round steps; the only card is the one that
+   asks for a yes or a no. The step's node (`.auto-glyph`) is in ../automations.css.
+   Tokens only: no raw colour, radius or shadow. Works in light and dark because every colour is a
+   theme token. Touch targets: 44px (control-h-md on touch) or more. */
 
+.aed,
+.aed-start {
+  /* a step is inset by 8px and its node is 44px wide: the line runs down the node's middle */
+  --aed-inset: var(--polvo-space-2);
+  --aed-rail-x: calc(var(--aed-inset) + 22px);
+  --aed-line: 2.5px;
+}
 .aed {
   display: flex;
   flex-direction: column;
@@ -15,7 +25,7 @@
 }
 .aed-label {
   font-size: var(--polvo-text-sm);
-  font-weight: var(--polvo-weight-semibold);
+  font-weight: var(--polvo-weight-bold);
   color: var(--polvo-text);
   margin: 0;
 }
@@ -29,12 +39,12 @@
   font-size: var(--polvo-text-sm);
   margin: 0;
   padding-left: var(--polvo-space-2);
-  border-left: 2px solid var(--polvo-warning);
+  border-left: 2px solid var(--polvo-lime-line);
 }
 .aed-ready {
-  color: var(--polvo-success);
+  color: var(--polvo-text);
   font-size: var(--polvo-text-sm);
-  font-weight: var(--polvo-weight-medium);
+  font-weight: var(--polvo-weight-bold);
 }
 .aed-row {
   display: flex;
@@ -59,7 +69,7 @@
 .aed-strip__name {
   flex: 1 1 16rem;
   min-width: 0;
-  font-weight: var(--polvo-weight-semibold);
+  font-weight: var(--polvo-weight-bold);
 }
 .aed-strip__tools {
   display: flex;
@@ -70,11 +80,10 @@
 
 /* ---- the stage: flow or list, with the step panel beside it ---- */
 
+/* The flow is drawn on the page itself. Two hairlines say where the part you can move ends. */
 .aed-stage {
   min-height: 0;
-  border: 1px solid var(--polvo-border);
-  border-radius: var(--polvo-radius-lg);
-  background: var(--polvo-bg);
+  border-block: 1px solid var(--polvo-border);
   overflow: hidden;
 }
 .aed-canvas {
@@ -90,7 +99,6 @@
 }
 .aed[data-view="list"] .aed-stage {
   border: none;
-  background: transparent;
 }
 @media (max-width: 767px) {
   .aed {
@@ -106,7 +114,7 @@
 /* ---- canvas (xyflow) ---- */
 
 .aed-flow {
-  background: var(--polvo-bg);
+  background: transparent;
   color: var(--polvo-text);
 }
 .aed-flow .react-flow__node {
@@ -115,42 +123,69 @@
 .aed-node {
   position: relative;
 }
+/* on the canvas a line ends right above the node it leads to */
+.aed-node .aed-step {
+  --_pad-y: var(--polvo-space-1);
+}
+/* an open end: the line goes on to where the next step would be */
+.aed-node[data-ends] .aed-step::before {
+  bottom: calc(var(--polvo-space-3) * -1);
+}
 .aed-node__ends {
   position: absolute;
   top: calc(100% + var(--polvo-space-3));
-  left: 0;
-  right: 0;
+  left: calc(var(--aed-rail-x) - 21.5px);
   display: flex;
-  justify-content: center;
   gap: var(--polvo-space-2);
+  width: max-content;
 }
+/* "if yes" and "otherwise" leave a hair apart: one short bar joins them to the step's line */
+.aed-node[data-branch]::after {
+  content: "";
+  position: absolute;
+  bottom: calc(var(--aed-line) / -2);
+  left: calc(var(--aed-rail-x) - 9px - var(--aed-line) / 2);
+  width: calc(18px + var(--aed-line));
+  height: var(--aed-line);
+  border-radius: var(--polvo-radius-full);
+  background-color: var(--polvo-sky);
+  pointer-events: none;
+}
+/* Where a line leaves a step: a small sky dot you can drag from. Where one arrives there is
+   nothing to see, only something to drop on. */
 .aed-handle {
-  width: 10px;
-  height: 10px;
-  background: var(--polvo-surface);
-  border: 2px solid var(--polvo-border-strong);
+  width: 9px;
+  height: 9px;
+  min-width: 0;
+  min-height: 0;
+  background: var(--polvo-sky);
+  border: none;
+  border-radius: var(--polvo-radius-full);
+}
+.aed-handle--in {
+  width: 20px;
+  height: 12px;
+  background: transparent;
 }
 .aed-link {
-  stroke: var(--polvo-border-strong);
-  stroke-width: 1.5;
+  fill: none;
+  stroke: var(--polvo-sky);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  transition: stroke-width var(--polvo-duration-slow) var(--polvo-ease-standard);
 }
 .aed-link[data-problem="error"] {
-  stroke: var(--polvo-danger);
-  stroke-dasharray: 5 4;
+  stroke: var(--polvo-flame);
+  stroke-dasharray: 0.1 8;
+  stroke-width: 3.5;
 }
+/* work is on its way down this line: it thickens, as in the team picture */
 .aed-link[data-live] {
-  stroke: var(--polvo-accent);
-  stroke-dasharray: 6 6;
-  animation: aed-flowing 0.8s linear infinite;
-}
-@keyframes aed-flowing {
-  to {
-    stroke-dashoffset: -12;
-  }
+  stroke-width: 5;
 }
 @media (prefers-reduced-motion: reduce) {
-  .aed-link[data-live] {
-    animation: none;
+  .aed-link {
+    transition: none;
   }
 }
 .aed-link__label {
@@ -158,23 +193,26 @@
   pointer-events: all;
   display: flex;
   align-items: center;
-  gap: var(--polvo-space-1);
+  gap: var(--polvo-space-2);
 }
 .aed-link__port {
-  font-size: var(--polvo-text-xs);
-  color: var(--polvo-text-muted);
+  padding: 1px var(--polvo-space-2);
+  border-radius: var(--polvo-radius-pill);
   background: var(--polvo-bg);
-  padding: 0 var(--polvo-space-1);
-  border-radius: var(--polvo-radius-sm);
+  font-family: var(--polvo-font-mono);
+  font-size: var(--polvo-text-xs);
+  letter-spacing: var(--polvo-tracking-label);
+  text-transform: uppercase;
+  color: var(--polvo-text-muted);
 }
 .aed-link__problem {
   max-width: 14rem;
-  font-size: var(--polvo-text-xs);
-  color: var(--polvo-danger);
-  background: var(--polvo-surface);
-  border: 1px solid var(--polvo-danger);
-  border-radius: var(--polvo-radius-sm);
   padding: var(--polvo-space-1) var(--polvo-space-2);
+  border-radius: var(--polvo-radius-control);
+  background: var(--polvo-bg);
+  font-size: var(--polvo-text-xs);
+  font-weight: var(--polvo-weight-semibold);
+  color: var(--polvo-danger);
 }
 .aed-zoom {
   position: absolute;
@@ -184,93 +222,90 @@
   display: flex;
   gap: var(--polvo-space-1);
 }
+/* A control that sits on a line is filled with the page, so the line stops at its edge. This sets
+   the button's rest fill only: its own hover and pressed fills still apply. */
+.aed-zoom .polvo-button,
+.aed-link__label .polvo-button,
+.aed-node__ends .polvo-button,
+.aed-list__add .polvo-button {
+  --_bg: var(--polvo-bg);
+}
 
-/* ---- a step card ---- */
+/* ---- a step, printed on the page ---- */
 
-.aed-card {
+.aed-step {
+  --_pad-y: var(--polvo-space-2);
   position: relative;
   display: grid;
-  gap: var(--polvo-space-2);
-  padding: 0;
-  background: var(--polvo-surface);
-  border-radius: var(--polvo-radius-card);
+  min-width: 0;
 }
-.aed-card[data-trigger] {
-  border-color: var(--polvo-border-strong);
+/* the flow's line, from under the node to the bottom of the step, where the next line takes over */
+.aed-step::before {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  top: calc(var(--_pad-y) + 44px + 4px);
+  bottom: 0;
+  left: calc(var(--aed-rail-x) - var(--aed-line) / 2);
+  width: var(--aed-line);
+  border-radius: var(--polvo-radius-full);
+  background-color: var(--polvo-sky);
+  pointer-events: none;
 }
-.aed-card__main {
+.aed-step__main {
   all: unset;
   box-sizing: border-box;
   display: flex;
   gap: var(--polvo-space-3);
   align-items: flex-start;
-  min-height: 44px;
-  padding: var(--polvo-space-3);
-  padding-right: var(--polvo-space-8);
-  cursor: pointer;
-  border-radius: inherit;
   width: 100%;
+  min-height: calc(44px + 2 * var(--_pad-y));
+  padding: var(--_pad-y) var(--aed-inset);
+  border-radius: var(--polvo-radius-card);
+  cursor: pointer;
 }
-.aed-card__main:hover {
-  background: var(--polvo-hover-overlay);
+.aed-step[data-actions] .aed-step__main {
+  padding-right: calc(var(--polvo-control-h-md) + var(--polvo-space-2));
 }
-.aed-card__main:focus-visible {
+/* selected is a fill, hover and pressed are overlays on top of it: selected + hover still reads
+   as selected, in both themes */
+.aed-step[data-selected] .aed-step__main {
+  background-color: var(--polvo-selected-bg);
+}
+.aed-step__main:hover {
+  background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
+}
+.aed-step__main:active {
+  background-image: linear-gradient(var(--polvo-active-overlay), var(--polvo-active-overlay));
+}
+.aed-step__main:focus-visible {
   outline: 2px solid var(--polvo-focus-ring);
   outline-offset: 2px;
 }
-/* Selected beats hover: the selected rule is as specific and comes later. */
-.aed-card[data-selected] {
-  border-color: var(--polvo-accent);
-  box-shadow: 0 0 0 1px var(--polvo-accent);
-}
-.aed-card[data-selected] .aed-card__main,
-.aed-card[data-selected] .aed-card__main:hover {
-  background: var(--polvo-selected-bg);
-}
-.aed-card[data-problem="error"] {
-  border-color: var(--polvo-danger);
-}
-.aed-card[data-problem="warning"] {
-  border-color: var(--polvo-warning);
-}
-.aed-card[data-run="running"] {
-  border-color: var(--polvo-presence-working);
-  box-shadow: 0 0 0 2px var(--polvo-presence-working);
-}
-.aed-card[data-run="waiting"] {
-  border-color: var(--polvo-presence-waiting);
-  box-shadow: 0 0 0 2px var(--polvo-presence-waiting);
-}
-.aed-card[data-run="succeeded"] {
-  border-color: var(--polvo-success);
-}
-.aed-card[data-run="failed"] {
-  border-color: var(--polvo-danger);
-}
-.aed-card[data-run="skipped"],
-.aed-card[data-run="pending"] {
-  opacity: 0.75;
-}
-.aed-card__text {
+.aed-step__text {
   display: grid;
+  align-content: center;
   gap: 2px;
   min-width: 0;
+  min-height: 44px;
 }
-.aed-card__kicker {
+.aed-step__kicker {
+  font-family: var(--polvo-font-mono);
   font-size: var(--polvo-text-xs);
-  color: var(--polvo-text-subtle);
+  letter-spacing: var(--polvo-tracking-label);
   text-transform: uppercase;
-  letter-spacing: 0.04em;
+  color: var(--polvo-text-muted);
 }
-.aed-card__kicker:empty {
+.aed-step__kicker:empty {
   display: none;
 }
-.aed-card__title {
-  font-weight: var(--polvo-weight-semibold);
+.aed-step__title {
+  font-weight: var(--polvo-weight-bold);
+  line-height: var(--polvo-leading-tight);
   color: var(--polvo-text);
   overflow-wrap: anywhere;
 }
-.aed-card__summary {
+.aed-step__summary {
   font-size: var(--polvo-text-sm);
   color: var(--polvo-text-muted);
   display: -webkit-box;
@@ -279,56 +314,51 @@
   overflow: hidden;
   overflow-wrap: anywhere;
 }
-.aed-card__tags {
+.aed-step__tags {
   display: flex;
   flex-wrap: wrap;
   gap: var(--polvo-space-1);
   margin-top: var(--polvo-space-1);
 }
-.aed-card__tags:empty {
+.aed-step__tags:empty {
   display: none;
 }
-.aed-card__tags svg {
-  vertical-align: -2px;
+.aed-step__tags svg {
+  flex: none;
 }
-.aed-card__decide {
-  display: flex;
+/* a step that has not run, or was left out, steps back; the words say which */
+.aed-step[data-run="skipped"] .aed-step__title,
+.aed-step[data-run="pending"] .aed-step__title {
+  color: var(--polvo-text-muted);
+  font-weight: var(--polvo-weight-medium);
+}
+/* the yes and the no: the consent card, beside the line and clear of the step's character */
+.aed-step__decide,
+.aed-decide {
+  flex-direction: row;
   flex-wrap: wrap;
   gap: var(--polvo-space-2);
-  padding: 0 var(--polvo-space-3) var(--polvo-space-3);
+  padding: var(--polvo-space-2);
 }
-.aed-card__actions {
+.aed-step__decide {
+  justify-self: start;
+  margin: 0 var(--aed-inset) var(--polvo-space-2)
+    calc(var(--aed-inset) + 44px + var(--polvo-space-3));
+}
+.aed-decide {
+  padding: var(--polvo-space-3);
+}
+.aed-step__decide > .polvo-button,
+.aed-decide > .polvo-button {
+  flex: 1 1 auto;
+}
+.aed-step__actions {
   position: absolute;
-  top: var(--polvo-space-1);
-  right: var(--polvo-space-1);
-}
-.aed-icon {
-  flex: none;
-  display: inline-grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  border-radius: var(--polvo-radius-md);
-  background: var(--polvo-surface-2);
-  color: var(--polvo-text);
-}
-.aed-icon svg {
-  width: 18px;
-  height: 18px;
-}
-.aed-icon--agent {
-  background: transparent;
-}
-.aed-icon[data-look="ok"],
-.aed-icon[data-look="publish"] {
-  background: var(--polvo-warning-subtle);
-}
-.aed-icon[data-look="clock"],
-.aed-icon[data-look="hand-start"] {
-  background: var(--polvo-accent-subtle);
+  top: var(--_pad-y);
+  right: 0;
 }
 
-/* ---- the list (phone, or by choice) ---- */
+/* ---- the list (phone, or by choice): the same steps on one line, top to bottom ---- */
 
 .aed-list {
   display: grid;
@@ -347,49 +377,76 @@
   display: grid;
   gap: 0;
 }
+/* "Add a step" sits on the line, its plus on the line's middle */
 .aed-list__add {
-  display: flex;
-  justify-content: center;
-  padding: var(--polvo-space-1) 0;
   position: relative;
+  display: flex;
+  padding: var(--polvo-space-1) 0 var(--polvo-space-1) calc(var(--aed-rail-x) - 21.5px);
 }
-/* The line between steps. */
+/* the line runs through it, down to just above the next step's node */
 .aed-list__add::before {
   content: "";
   position: absolute;
-  left: 50%;
-  top: 0;
-  bottom: 0;
-  border-left: 1.5px solid var(--polvo-border-strong);
   z-index: 0;
+  top: 0;
+  bottom: calc(4px - var(--polvo-space-2));
+  left: calc(var(--aed-rail-x) - var(--aed-line) / 2);
+  width: var(--aed-line);
+  background-color: var(--polvo-sky);
 }
 .aed-list__add > * {
   position: relative;
   z-index: 1;
-  background: var(--polvo-bg);
 }
+/* the last "add" of a path: the line ends at it */
+.aed-list__steps > .aed-list__item:last-child > .aed-list__add::before {
+  bottom: 50%;
+}
+/* the first "add" of a path: the line starts at it, when a step follows */
+.aed-list__add[data-small]::before {
+  top: 50%;
+}
+.aed-list__add[data-small]:not(:has(+ .aed-list__steps))::before {
+  display: none;
+}
+/* two ways on from here: the line carries on down the side, and each path hangs off it */
 .aed-list__paths {
   display: grid;
-  gap: var(--polvo-space-3);
-  padding: var(--polvo-space-3) 0 var(--polvo-space-3) var(--polvo-space-4);
-  border-left: 2px solid var(--polvo-border);
-  margin-left: var(--polvo-space-4);
+  gap: var(--polvo-space-4);
+  margin-left: calc(var(--aed-rail-x) - var(--aed-line) / 2);
+  padding: var(--polvo-space-2) 0 var(--polvo-space-2) var(--polvo-space-3);
+  border-left: var(--aed-line) solid var(--polvo-sky);
 }
 .aed-list__path {
   display: grid;
-  gap: var(--polvo-space-2);
+  gap: var(--polvo-space-1);
+  min-width: 0;
 }
-.aed-list__path[data-port="false"] > .aed-label {
+.aed-list__path > .aed-label {
+  padding-left: var(--aed-inset);
+  font-family: var(--polvo-font-mono);
+  font-size: var(--polvo-text-xs);
+  font-weight: var(--polvo-weight-regular);
+  letter-spacing: var(--polvo-tracking-label);
+  text-transform: uppercase;
   color: var(--polvo-text-muted);
+}
+.aed-list__path > .aed-muted {
+  margin: 0;
+  padding-left: var(--aed-inset);
 }
 .aed-list__loose {
   display: grid;
   gap: var(--polvo-space-2);
-  padding-top: var(--polvo-space-3);
-  border-top: 1px dashed var(--polvo-border-strong);
+  padding-top: var(--polvo-space-4);
+  border-top: 1px solid var(--polvo-border);
 }
 .aed-list__loose .aed-list__steps {
   gap: var(--polvo-space-2);
+}
+/* nothing leads to these, and nothing leads on from them: no line */
+.aed-list__loose .aed-step::before {
+  display: none;
 }
 
 /* ---- settings fields ---- */
@@ -443,9 +500,12 @@
 }
 .aed-insert__group h4 {
   margin: 0 0 var(--polvo-space-1);
+  font-family: var(--polvo-font-mono);
   font-size: var(--polvo-text-xs);
+  font-weight: var(--polvo-weight-regular);
+  letter-spacing: var(--polvo-tracking-label);
+  text-transform: uppercase;
   color: var(--polvo-text-subtle);
-  font-weight: var(--polvo-weight-medium);
 }
 .aed-insert__group ul {
   list-style: none;
@@ -486,12 +546,12 @@
   font-size: var(--polvo-text-sm);
 }
 
+/* how this step went in the run on screen: printed at the top of its settings, ruled off below */
 .aed-result {
   display: grid;
   gap: var(--polvo-space-2);
-  padding: var(--polvo-space-3);
-  border-radius: var(--polvo-radius-md);
-  background: var(--polvo-surface-2);
+  padding-bottom: var(--polvo-space-4);
+  border-bottom: 1px solid var(--polvo-border);
 }
 .aed-result p {
   margin: 0;
@@ -500,6 +560,9 @@
   margin: 0;
   max-height: 16rem;
   overflow: auto;
+  padding: var(--polvo-space-3);
+  border-radius: var(--polvo-radius-control);
+  background-color: var(--polvo-surface-2);
   font-family: var(--polvo-font-mono);
   font-size: var(--polvo-text-xs);
   white-space: pre-wrap;
@@ -543,11 +606,11 @@
   font-size: var(--polvo-text-sm);
 }
 .aed-issues li[data-severity="error"] {
-  border-left: 2px solid var(--polvo-danger);
+  border-left: 2px solid var(--polvo-flame);
   padding-left: var(--polvo-space-2);
 }
 .aed-issues li[data-severity="warning"] {
-  border-left: 2px solid var(--polvo-warning);
+  border-left: 2px solid var(--polvo-lime-line);
   padding-left: var(--polvo-space-2);
 }
 .aed-issues__item {
@@ -557,40 +620,37 @@
   justify-content: flex-start;
   text-align: left;
   white-space: normal;
+  border-radius: var(--polvo-radius-control);
 }
 
+/* the run on screen, in one printed line: a rule in the colour of how it is going, no box */
 .aed-runbar {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--polvo-space-2) var(--polvo-space-3);
+  gap: var(--polvo-space-1) var(--polvo-space-3);
   align-items: center;
-  padding: var(--polvo-space-2) var(--polvo-space-3);
-  border-radius: var(--polvo-radius-md);
-  background: var(--polvo-surface-2);
-  border-left: 3px solid var(--polvo-presence-working);
+  padding: 0 0 0 var(--polvo-space-3);
+  border-left: 3px solid var(--polvo-sky);
 }
 .aed-runbar[data-status="succeeded"] {
-  border-left-color: var(--polvo-success);
+  border-left-color: var(--polvo-solid);
 }
 .aed-runbar[data-status="failed"] {
-  border-left-color: var(--polvo-danger);
+  border-left-color: var(--polvo-flame);
 }
 .aed-runbar[data-status="canceled"] {
   border-left-color: var(--polvo-border-strong);
 }
 .aed-runbar__words {
   font-size: var(--polvo-text-sm);
+  font-weight: var(--polvo-weight-semibold);
   margin-right: auto;
 }
 .aed-link-text {
-  color: var(--polvo-accent);
   font-size: var(--polvo-text-sm);
   min-height: 44px;
   display: inline-flex;
   align-items: center;
-}
-.aed-link-text:hover {
-  text-decoration: underline;
 }
 
 /* ---- start: the sentence ---- */
@@ -604,9 +664,9 @@
 }
 .aed-sentence__lead {
   margin: var(--polvo-space-2) 0 0;
-  font-family: var(--polvo-font-display);
   font-size: var(--polvo-text-xl);
-  font-weight: var(--polvo-weight-semibold);
+  font-weight: var(--polvo-weight-heavy);
+  line-height: var(--polvo-leading-tight);
   letter-spacing: var(--polvo-tracking-tight);
 }
 .aed-sentence p {

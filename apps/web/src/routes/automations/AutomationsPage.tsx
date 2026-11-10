@@ -1,14 +1,36 @@
+import { HandPalmIcon } from "@phosphor-icons/react/dist/csr/HandPalm";
+import { LightningIcon } from "@phosphor-icons/react/dist/csr/Lightning";
+import { SparkleIcon } from "@phosphor-icons/react/dist/csr/Sparkle";
+import { XIcon } from "@phosphor-icons/react/dist/csr/X";
 import type { AutomationDto } from "@polvo/shared";
-import { Button, RowGroup, Switch, useToast } from "@polvo/ui";
-import { Hand, Sparkles, Workflow, X } from "lucide-react";
+import { AgentAvatar, Button, Icon, RowGroup, Switch, useToast } from "@polvo/ui";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router";
 
-import { refusedIssues, useAutomations, useUpdateAutomation } from "../../api";
+import {
+  refusedIssues,
+  useAgents,
+  useAutomations,
+  useUpdateAutomation,
+  type Agent,
+} from "../../api";
 import { LinkRow } from "../../components/LinkRow";
 import { PageScaffold } from "../../components/PageScaffold";
 import { QueryView } from "../../components/QueryView";
+import { agentSeed } from "../../lib/agents";
 import { inSentence, lastRunLook, isScheduled, triggerWords, whenWords } from "./words";
+
+import "./automations.css";
+
+/** The agent that does the work: the first one the automation asks. */
+function workerOf(a: AutomationDto, agents: Agent[]): Agent | undefined {
+  for (const node of a.nodes) {
+    if (node.type !== "core.prompt_agent" || typeof node.config.agentId !== "string") continue;
+    const agent = agents.find((x) => x.id === node.config.agentId);
+    if (agent) return agent;
+  }
+  return undefined;
+}
 
 /** What the second line of a row says about the last run. */
 function lastRunLine(a: AutomationDto): { text: string; tone: "muted" | "danger" | "warning" } {
@@ -30,10 +52,13 @@ function lastRunLine(a: AutomationDto): { text: string; tone: "muted" | "danger"
 
 function AutomationRow({
   a,
+  worker,
   checked,
   onToggle,
 }: {
   a: AutomationDto;
+  /** The agent that does it, when it asks one: its face says how the automation is doing. */
+  worker: Agent | undefined;
   checked: boolean;
   onToggle: (on: boolean) => void;
 }) {
@@ -50,26 +75,35 @@ function AutomationRow({
   ]
     .filter(Boolean)
     .join(" · ");
+  // The same states the rest of the app reports with: needs you, failed, working, asleep (off).
   const state = a.waitingRunId
-    ? "waiting"
+    ? "needs-you"
     : last?.kind === "failed"
       ? "failed"
-      : checked
-        ? "on"
-        : "off";
+      : last?.kind === "going"
+        ? "working"
+        : checked
+          ? "idle"
+          : "sleeping";
   const cannotSwitchOn = !checked && reason !== null;
 
   return (
     <div className="auto-row" data-off={!checked || undefined}>
       <div className="auto-row__top">
         <Link className="auto-row__link" to={`/automations/${a.id}`}>
-          <span className="auto-tile" data-state={state} aria-hidden>
-            {state === "waiting" ? <Hand /> : state === "failed" ? <X /> : <Workflow />}
+          <span className="auto-row__who" data-state={state} aria-hidden>
+            {worker ? (
+              <AgentAvatar seed={agentSeed(worker)} size={44} state={state} />
+            ) : (
+              <Icon icon={LightningIcon} size={24} />
+            )}
           </span>
           <span className="auto-row__text">
             <span className="auto-row__title">{a.name}</span>
-            <span className="auto-row__line">{when}</span>
+            <span className="auto-row__when">{when}</span>
             <span className="auto-row__line" data-tone={line.tone}>
+              {line.tone === "warning" ? <Icon icon={HandPalmIcon} size={14} /> : null}
+              {line.tone === "danger" ? <Icon icon={XIcon} size={14} /> : null}
               {line.text}
             </span>
           </span>
@@ -108,6 +142,7 @@ function AutomationRow({
 /** Route `/automations`: what runs by itself, whether it is on, how the last run went. */
 export function AutomationsPage() {
   const automations = useAutomations();
+  const agents = useAgents().data ?? [];
   const update = useUpdateAutomation();
   const { toast } = useToast();
   const navigate = useNavigate();
@@ -151,7 +186,7 @@ export function AutomationsPage() {
         query={automations}
         label="automations"
         empty={{
-          icon: <Workflow />,
+          icon: <Icon icon={LightningIcon} size={40} weight="regular" />,
           title: "Nothing runs by itself yet",
           description:
             "An automation does a job on its own, like asking Researcher for a digest every morning, and tells you in your chats.",
@@ -168,7 +203,13 @@ export function AutomationsPage() {
           const on = list.filter(isOn).sort((x, y) => rank(x) - rank(y));
           const off = list.filter((a) => !isOn(a));
           const row = (a: AutomationDto) => (
-            <AutomationRow key={a.id} a={a} checked={isOn(a)} onToggle={(v) => toggle(a, v)} />
+            <AutomationRow
+              key={a.id}
+              a={a}
+              worker={workerOf(a, agents)}
+              checked={isOn(a)}
+              onToggle={(v) => toggle(a, v)}
+            />
           );
           return (
             <div className="auto-page">
@@ -189,7 +230,7 @@ export function AutomationsPage() {
               <RowGroup>
                 <LinkRow
                   to="/automations/new"
-                  icon={<Sparkles />}
+                  icon={<Icon icon={SparkleIcon} />}
                   label="Start from a ready-made one"
                   description="Add one that is already built, then make it yours."
                 />

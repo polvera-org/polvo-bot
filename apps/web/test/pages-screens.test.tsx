@@ -292,7 +292,12 @@ describe("page: not published", () => {
   it("shows a publish that waits for the owner, and lets them review it", async () => {
     const user = userEvent.setup();
     renderApp("/pages/newsletter-welcome", polvera);
-    expect(await screen.findByText("Waiting for your OK to publish version 1")).toBeInTheDocument();
+    const waiting = await screen.findByText("Waiting for your OK to publish version 1");
+    expect(waiting).toBeInTheDocument();
+    // the question is a plain consent card, with no character on it
+    const card = waiting.closest(".polvo-card--consent");
+    expect(card).not.toBeNull();
+    expect(card!.querySelector(".polvo-agent-avatar, .polvo-character")).toBeNull();
     // the main button is replaced by the question
     expect(screen.queryByRole("button", { name: "Publish version 1" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Review" }));

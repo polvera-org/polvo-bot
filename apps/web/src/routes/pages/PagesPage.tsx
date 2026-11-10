@@ -1,5 +1,8 @@
-import { Button, EmptyState, RowGroup } from "@polvo/ui";
-import { Globe, MessageSquarePlus, Sparkles, Store } from "lucide-react";
+import { ChatTextIcon } from "@phosphor-icons/react/dist/csr/ChatText";
+import { GlobeIcon } from "@phosphor-icons/react/dist/csr/Globe";
+import { SparkleIcon } from "@phosphor-icons/react/dist/csr/Sparkle";
+import { StorefrontIcon } from "@phosphor-icons/react/dist/csr/Storefront";
+import { Button, EmptyState, Icon, RowGroup } from "@polvo/ui";
 import { useNavigate } from "react-router";
 
 import {
@@ -111,7 +114,7 @@ function NoPages() {
 
   return (
     <EmptyState
-      icon={<Globe />}
+      icon={<Icon icon={GlobeIcon} size={40} weight="regular" />}
       title="No pages yet"
       description={
         thread && builder
@@ -120,13 +123,14 @@ function NoPages() {
       }
       action={
         thread && builder ? (
-          <Button variant="primary" leadingIcon={<MessageSquarePlus />} onClick={ask}>
+          /* asking an agent is a conversation: sky, not ink */
+          <Button variant="sky" leadingIcon={<Icon icon={ChatTextIcon} />} onClick={ask}>
             Ask {builder.name} to make one
           </Button>
         ) : skill ? (
           <Button
             variant="primary"
-            leadingIcon={<Sparkles />}
+            leadingIcon={<Icon icon={SparkleIcon} />}
             onClick={() => void navigate(`/skills/${skill.id}`)}
           >
             Give an agent the page skill
@@ -134,7 +138,7 @@ function NoPages() {
         ) : (
           <Button
             variant="primary"
-            leadingIcon={<Store />}
+            leadingIcon={<Icon icon={StorefrontIcon} />}
             onClick={() => void navigate("/market")}
           >
             Find a page skill
