@@ -5,15 +5,15 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    height: 22px;
-    padding: 0 var(--polvo-space-2);
+    height: 24px;
+    padding: 0 calc(var(--polvo-space-2) + 2px);
     font-family: var(--polvo-font-mono);
     font-size: var(--polvo-text-xs);
     font-weight: var(--polvo-weight-regular);
     font-variant-numeric: var(--polvo-numeric);
     line-height: 1;
     white-space: nowrap;
-    border-radius: var(--polvo-radius-sm);
+    border-radius: var(--polvo-radius-pill);
     background-color: var(--_fill);
     color: var(--_tone);
   }

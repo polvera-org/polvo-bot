@@ -12,9 +12,9 @@
     font-variant-numeric: var(--polvo-numeric);
     text-align: left;
     color: var(--polvo-text);
-    background: var(--polvo-surface);
+    background: var(--polvo-field-bg);
     border: 1px solid var(--polvo-border-strong);
-    border-radius: var(--polvo-radius-md);
+    border-radius: var(--polvo-radius-control);
     outline: 2px solid transparent;
     cursor: pointer;
     transition:
@@ -149,7 +149,7 @@
     color: var(--polvo-text-muted);
     background: transparent;
     border: 1px solid transparent;
-    border-radius: var(--polvo-radius-sm);
+    border-radius: var(--polvo-radius-pill);
     cursor: pointer;
   }
   .polvo-datepicker__nav > svg {

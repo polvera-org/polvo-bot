@@ -12,7 +12,8 @@
     color: var(--polvo-text);
     background: var(--polvo-surface);
     border: 1px solid var(--polvo-border);
-    border-radius: var(--polvo-radius-lg);
+    border-radius: var(--polvo-radius-card);
+    transition: background-image var(--polvo-duration-fast) var(--polvo-ease-standard);
   }
   .polvo-stat--positive {
     --_tone: var(--polvo-money-in);

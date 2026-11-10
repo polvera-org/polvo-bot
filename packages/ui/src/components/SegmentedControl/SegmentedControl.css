@@ -7,7 +7,7 @@
     height: var(--_h);
     padding: 3px;
     background: var(--polvo-surface-2);
-    border-radius: var(--polvo-radius-md);
+    border-radius: var(--polvo-radius-pill);
   }
   .polvo-segmented--md {
     --_h: var(--polvo-control-h-sm);
@@ -30,7 +30,7 @@
     color: var(--polvo-text-muted);
     background-color: transparent;
     border: none;
-    border-radius: var(--polvo-radius-sm);
+    border-radius: var(--polvo-radius-pill);
     cursor: pointer;
     transition:
       color var(--polvo-duration-fast) var(--polvo-ease-standard),
@@ -48,6 +48,7 @@
   .polvo-segmented__option[aria-checked="true"]:hover:not(:disabled) {
     color: var(--polvo-accent-contrast);
     background-color: var(--polvo-accent);
+    box-shadow: var(--polvo-elevation-1);
   }
   .polvo-segmented__option[aria-checked="true"] .polvo-segmented__count {
     color: inherit;

@@ -44,7 +44,10 @@
     gap: var(--polvo-space-3);
     min-height: var(--polvo-row-h);
     padding: 10px var(--polvo-space-3);
-    border-radius: var(--polvo-radius-md);
+    border-radius: var(--polvo-radius-control);
+    transition:
+      background-color var(--polvo-duration-fast) var(--polvo-ease-standard),
+      background-image var(--polvo-duration-fast) var(--polvo-ease-standard);
   }
 
   /* The row action covers the whole row (z 0); content sits above it and lets clicks

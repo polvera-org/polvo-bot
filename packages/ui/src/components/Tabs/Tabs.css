@@ -35,20 +35,23 @@
     color: var(--polvo-text-muted);
     background: transparent;
     border: none;
-    border-bottom: 2px solid transparent;
+    border-bottom: 3px solid transparent;
+    border-radius: var(--polvo-radius-item) var(--polvo-radius-item) 0 0;
     cursor: pointer;
     transition:
       color var(--polvo-duration-fast) var(--polvo-ease-standard),
+      background-image var(--polvo-duration-fast) var(--polvo-ease-standard),
       border-color var(--polvo-duration-fast) var(--polvo-ease-standard);
   }
   .polvo-tabs__tab:disabled {
     opacity: 0.45;
     cursor: not-allowed;
   }
-  /* Two independent channels: hover only changes text color; selected adds the
-     accent underline. Selected + hover therefore still reads as selected. */
+  /* Two independent channels: hover changes text color and lays a soft overlay; selected adds
+     the accent underline. Selected + hover therefore still reads as selected. */
   .polvo-tabs__tab:hover:not(:disabled) {
     color: var(--polvo-text);
+    background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
   }
   .polvo-tabs__tab[aria-selected="true"] {
     color: var(--polvo-text);
@@ -57,14 +60,14 @@
   .polvo-tabs__tab:focus-visible {
     outline: 2px solid var(--polvo-focus-ring);
     outline-offset: -2px;
-    border-radius: var(--polvo-radius-sm);
   }
 
   .polvo-tabs__list[aria-orientation="vertical"] .polvo-tabs__tab {
     margin-bottom: 0;
     margin-right: -1px;
     border-bottom: none;
-    border-right: 2px solid transparent;
+    border-right: 3px solid transparent;
+    border-radius: var(--polvo-radius-item) 0 0 var(--polvo-radius-item);
     justify-content: flex-start;
   }
   .polvo-tabs__list[aria-orientation="vertical"] .polvo-tabs__tab[aria-selected="true"] {

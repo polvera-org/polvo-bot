@@ -5,13 +5,13 @@
     gap: var(--polvo-space-2);
     max-width: 100%;
     min-height: var(--polvo-control-h-sm);
-    padding: 0 var(--polvo-space-3);
+    padding: 0 calc(var(--polvo-space-3) + 2px);
     font: inherit;
     font-size: var(--polvo-text-sm);
     color: var(--polvo-text);
     background-color: var(--polvo-surface-2);
     border: 1px solid transparent;
-    border-radius: var(--polvo-radius-sm);
+    border-radius: var(--polvo-radius-pill);
     cursor: pointer;
     transition: background-image var(--polvo-duration-fast) var(--polvo-ease-standard);
   }

@@ -1,13 +1,13 @@
 @layer polvo.components {
   .polvo-card {
-    --_pad: calc(var(--polvo-space-4) + var(--polvo-space-1));
+    --_pad: var(--polvo-space-5);
     display: flex;
     flex-direction: column;
     font-size: var(--polvo-text-sm);
     color: var(--polvo-text);
     background-color: var(--polvo-surface);
     border: 1px solid var(--polvo-border);
-    border-radius: var(--polvo-radius-lg);
+    border-radius: var(--polvo-radius-card);
   }
   .polvo-card--plain {
     border-color: transparent;
@@ -48,7 +48,7 @@
      :active declared after :hover so it wins. */
   .polvo-card--interactive {
     cursor: pointer;
-    transition: background-image var(--polvo-duration-fast) var(--polvo-ease-standard);
+    transition: background-image var(--polvo-duration-base) var(--polvo-ease-standard);
   }
   .polvo-card--interactive:hover {
     background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));

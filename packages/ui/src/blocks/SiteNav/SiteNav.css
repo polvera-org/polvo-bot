@@ -96,7 +96,7 @@
       height: 2.75rem;
       margin-inline-start: auto;
       border: 1px solid var(--polvo-site-border);
-      border-radius: var(--polvo-site-radius);
+      border-radius: var(--polvo-radius-pill);
     }
     .polvo-site-nav__toggle:focus-visible + .polvo-site-nav__burger {
       outline: 2px solid var(--polvo-site-focus);
@@ -109,7 +109,7 @@
       width: 1.25rem;
       height: 2px;
       background: currentColor;
-      border-radius: 1px;
+      border-radius: var(--polvo-radius-pill);
     }
     .polvo-site-nav__bars {
       position: relative;

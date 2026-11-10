@@ -113,7 +113,7 @@
     height: 1em;
     border: 1.5px solid var(--polvo-border-strong);
     border-radius: var(--polvo-radius-sm);
-    background: var(--polvo-surface);
+    background: var(--polvo-field-bg);
   }
   .polvo-md__check--on {
     background: var(--polvo-accent);
@@ -137,16 +137,15 @@
     color: var(--polvo-text-muted);
   }
 
-  /* GitHub-style alerts: quiet tinted block, colored title */
+  /* GitHub-style alerts: quiet tinted block, colored title. Separates by tone, no stripe. */
   .polvo-md__alert {
     --polvo-md-alert: var(--polvo-accent);
     --polvo-md-alert-bg: var(--polvo-accent-subtle);
     display: grid;
     gap: var(--polvo-space-1);
-    padding: var(--polvo-space-2) var(--polvo-space-3);
+    padding: var(--polvo-space-3) var(--polvo-space-4);
     background: var(--polvo-md-alert-bg);
-    border-left: 3px solid var(--polvo-md-alert);
-    border-radius: var(--polvo-radius-md);
+    border-radius: var(--polvo-radius-card);
   }
   .polvo-md__alert--tip {
     --polvo-md-alert: var(--polvo-success);
@@ -187,7 +186,7 @@
     max-width: 100%;
     min-width: 0;
     background-color: var(--polvo-surface-2);
-    border-radius: var(--polvo-radius-md);
+    border-radius: var(--polvo-radius-control);
   }
   .polvo-md__code-head {
     display: flex;
@@ -346,7 +345,7 @@
     overflow-x: auto;
     background: var(--polvo-surface);
     border: 1px solid var(--polvo-border);
-    border-radius: var(--polvo-radius-md);
+    border-radius: var(--polvo-radius-card);
   }
   .polvo-md__mermaid svg {
     max-width: 100%;

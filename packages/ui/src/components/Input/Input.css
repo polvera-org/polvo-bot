@@ -24,13 +24,13 @@
   .polvo-input {
     width: 100%;
     height: var(--polvo-control-h-md);
-    padding: 0 var(--polvo-space-3);
+    padding: 0 calc(var(--polvo-space-3) + 2px);
     font: inherit;
     font-size: var(--polvo-text-sm);
     color: var(--polvo-text);
-    background: var(--polvo-surface);
+    background: var(--polvo-field-bg);
     border: 1px solid var(--polvo-border-strong);
-    border-radius: var(--polvo-radius-md);
+    border-radius: var(--polvo-radius-control);
     outline: 2px solid transparent;
     transition:
       border-color var(--polvo-duration-fast) var(--polvo-ease-standard),
@@ -63,7 +63,7 @@
   }
   .polvo-input--ghost:focus,
   .polvo-input--ghost:focus:hover {
-    background-color: var(--polvo-surface);
+    background-color: var(--polvo-field-bg);
     border-color: var(--polvo-accent);
   }
 
@@ -84,7 +84,7 @@
   }
   .polvo-input__icon {
     position: absolute;
-    left: var(--polvo-space-3);
+    left: calc(var(--polvo-space-3) + 2px);
     display: inline-flex;
     color: var(--polvo-text-muted);
     pointer-events: none;
@@ -94,7 +94,7 @@
     height: 16px;
   }
   .polvo-input--with-icon {
-    padding-left: calc(var(--polvo-space-3) + 16px + var(--polvo-space-2));
+    padding-left: calc(var(--polvo-space-3) + 2px + 16px + var(--polvo-space-2));
   }
 
   /* touch: 16px text stops iOS from zooming into focused fields */
