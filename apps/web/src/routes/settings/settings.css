@@ -186,6 +186,26 @@
   height: 6px;
 }
 
+/* ---- About: the danger zone's delete dialogs ---- */
+.set-danger__what {
+  display: grid;
+  gap: var(--polvo-space-2);
+  min-width: 0;
+}
+.set-danger__list {
+  margin: 0;
+  padding-inline-start: var(--polvo-space-5);
+  display: grid;
+  gap: var(--polvo-space-1);
+  font-size: var(--polvo-text-sm);
+  color: var(--polvo-text);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.set-danger__list > li::marker {
+  color: var(--polvo-danger);
+}
+
 /* ---- checkbox lists inside sheets ---- */
 .set-checks {
   display: grid;

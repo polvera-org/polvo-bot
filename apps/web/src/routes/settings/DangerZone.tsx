@@ -1,0 +1,231 @@
+import { deletePhrase, matchesDeletePhrase } from "@polvo/shared";
+import { Banner, Button, Dialog, FormStack, Input, NavRow, RowGroup, useToast } from "@polvo/ui";
+import { Trash2, UserX } from "lucide-react";
+import { useRef, useState, type FormEvent } from "react";
+import { useNavigate } from "react-router";
+
+import { ApiError, errorMessage, useDeleteAccount, useDeleteSpace, type Space } from "../../api";
+import { CopyLine } from "../../components/CopyLine";
+import { useActiveSpace } from "../../state/useActiveSpace";
+
+type Kind = "space" | "account";
+
+/** What goes, in plain words, for the list in the dialog. */
+export function whatGoes(kind: Kind, space: Pick<Space, "name">, spaceCount: number): string[] {
+  const inSpace = [
+    "every chat and message",
+    "every agent, skill and team line",
+    "every automation and its history (schedules stop at once)",
+    "every page, which goes offline",
+    "every file polvo keeps: copied folders, uploads, agents' memory",
+    "every saved key and login",
+    "the budget and what was spent",
+  ];
+  if (kind === "space") return inSpace.map((x) => `${x[0]!.toUpperCase()}${x.slice(1)} in ${space.name}`);
+  return [
+    "Your account and your password: you are signed out, and polvo starts again from first-time setup",
+    spaceCount === 1 ? `Your space, ${space.name}, and all that is in it` : `All ${spaceCount} of your spaces, and all that is in them`,
+    ...inSpace.map((x) => `${x[0]!.toUpperCase()}${x.slice(1)}, in every space`),
+  ];
+}
+
+/**
+ * The confirmation for a hard delete. It says plainly what goes and that it cannot be undone,
+ * then asks for the phrase `sudo delete <space name>` and the password. The delete button stays
+ * off until the phrase matches exactly; the server checks both again.
+ */
+export function DeleteDialog({
+  kind,
+  open,
+  onClose,
+  space,
+  spaceCount,
+}: {
+  kind: Kind;
+  open: boolean;
+  onClose: () => void;
+  space: Space;
+  spaceCount: number;
+}) {
+  const [typed, setTyped] = useState("");
+  const [password, setPassword] = useState("");
+  const phraseRef = useRef<HTMLInputElement>(null);
+  const delSpace = useDeleteSpace();
+  const delAccount = useDeleteAccount();
+  const navigate = useNavigate();
+  const { toast } = useToast();
+  const mutation = kind === "space" ? delSpace : delAccount;
+  const phrase = deletePhrase(space.name);
+  const matches = matchesDeletePhrase(typed, space.name);
+  const pending = mutation.isPending;
+
+  const err = mutation.error;
+  const reason =
+    err instanceof ApiError && typeof err.details === "object" && err.details !== null
+      ? (err.details as { reason?: unknown }).reason
+      : undefined;
+  const phraseError = reason === "phrase" ? errorMessage(err, "That isn't the phrase.") : undefined;
+  const passwordError = reason === "password" ? errorMessage(err, "That password isn't right.") : undefined;
+  const otherError = err && !phraseError && !passwordError ? errorMessage(err, "Couldn't delete. Nothing was deleted. Try again.") : undefined;
+
+  const close = () => {
+    if (pending) return;
+    setTyped("");
+    setPassword("");
+    mutation.reset();
+    onClose();
+  };
+
+  const leftoverToast = (leftovers: string[]) => {
+    if (leftovers.length)
+      toast({
+        title: `Deleted. ${leftovers.length} folder${leftovers.length === 1 ? "" : "s"} on the server could not be removed.`,
+        description: "The server's log names them; remove them by hand.",
+        variant: "danger",
+      });
+  };
+
+  // `mutateAsync`: the dialog may be gone (its space with it) before the answer is handled.
+  async function run(): Promise<void> {
+    const body = { confirm: typed, password };
+    const name = space.name;
+    try {
+      if (kind === "space") {
+        const res = await delSpace.mutateAsync({ id: space.id, ...body });
+        if (res.leftovers.length) leftoverToast(res.leftovers);
+        else toast({ title: `${name} was deleted.`, variant: "success" });
+      } else {
+        leftoverToast((await delAccount.mutateAsync({ ...body, spaceId: space.id })).leftovers);
+      }
+    } catch {
+      return; // shown in the dialog, from the mutation's error
+    }
+    setTyped("");
+    setPassword("");
+    onClose();
+    void navigate("/", { replace: true });
+  }
+
+  function submit(e: FormEvent) {
+    e.preventDefault();
+    if (!matches || !password || pending) return;
+    void run();
+  }
+
+  const formId = `delete-${kind}-form`;
+  const items = whatGoes(kind, space, spaceCount);
+  return (
+    <Dialog
+      open={open}
+      onClose={close}
+      title={kind === "space" ? `Delete ${space.name} for good?` : "Delete your account for good?"}
+      size="md"
+      initialFocusRef={phraseRef}
+      closeOnOverlayClick={false}
+      footer={
+        <>
+          <Button variant="ghost" onClick={close} disabled={pending}>
+            Cancel
+          </Button>
+          <Button
+            type="submit"
+            form={formId}
+            variant="danger"
+            tone="solid"
+            loading={pending}
+            disabled={!matches || !password}
+          >
+            {kind === "space" ? "Delete this space for good" : "Delete my account for good"}
+          </Button>
+        </>
+      }
+    >
+      <FormStack id={formId} onSubmit={submit}>
+        <Banner tone="danger" title="This deletes everything, now, and it cannot be undone.">
+          {kind === "space"
+            ? "All of this space's data is hard deleted from this server the moment you confirm. No copy is kept and nothing can bring it back."
+            : "All of your data is hard deleted from this server the moment you confirm. No copy is kept and nothing can bring it back."}
+        </Banner>
+        <div className="set-danger__what">
+          <p className="set-lede">What is deleted:</p>
+          <ul className="set-danger__list">
+            {items.map((x) => (
+              <li key={x}>{x}</li>
+            ))}
+          </ul>
+          <p className="set-lede">
+            Runs in progress are stopped first. Folders of your own that agents worked in stay where they are.
+            {kind === "space" && spaceCount === 1 ? " This is your only space: afterwards you'll make a new one." : ""}
+          </p>
+        </div>
+        <div className="set-danger__what">
+          <p className="set-lede">To confirm, type this exactly:</p>
+          <CopyLine text={phrase} label="The phrase to type" />
+        </div>
+        <Input
+          ref={phraseRef}
+          label="Type the phrase"
+          value={typed}
+          onChange={(e) => setTyped(e.target.value)}
+          autoComplete="off"
+          autoCapitalize="off"
+          autoCorrect="off"
+          spellCheck={false}
+          maxLength={400}
+          error={phraseError}
+          hint={typed && !matches ? "Not yet: it must match exactly, capitals included." : undefined}
+        />
+        <Input
+          type="password"
+          label="Your password"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          autoComplete="current-password"
+          maxLength={200}
+          error={passwordError}
+        />
+        {otherError ? <Banner tone="danger" title={otherError} /> : null}
+      </FormStack>
+    </Dialog>
+  );
+}
+
+/** Settings › About: delete this space, or the whole account. Both go through `DeleteDialog`. */
+export function DangerZone() {
+  const { space, spaces } = useActiveSpace();
+  const [open, setOpen] = useState<Kind | null>(null);
+  if (!space) return null;
+  return (
+    <>
+      <RowGroup
+        title="Danger zone"
+        note="Deleting is permanent and happens at once. There is no undo, no trash and no copy kept."
+      >
+        <NavRow
+          icon={<Trash2 />}
+          tone="danger"
+          label="Delete this space"
+          description={`Hard deletes ${space.name}: its chats, agents, automations, pages, files and keys.`}
+          onClick={() => setOpen("space")}
+        />
+        <NavRow
+          icon={<UserX />}
+          tone="danger"
+          label="Delete account"
+          description="Hard deletes your account and every space, with everything in them."
+          onClick={() => setOpen("account")}
+        />
+      </RowGroup>
+      {(["space", "account"] as const).map((kind) => (
+        <DeleteDialog
+          key={kind}
+          kind={kind}
+          open={open === kind}
+          onClose={() => setOpen(null)}
+          space={space}
+          spaceCount={spaces.length}
+        />
+      ))}
+    </>
+  );
+}

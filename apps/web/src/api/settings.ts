@@ -1,5 +1,8 @@
 import type {
   AboutDto,
+  AccountDeleteInput,
+  DeleteResult,
+  SpaceDeleteInput,
   BudgetDto,
   BudgetPatch,
   CredentialCreateInput,
@@ -15,6 +18,7 @@ import type {
 } from "@polvo/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
+import { getActiveSpaceId, setActiveSpaceId } from "../state/activeSpace";
 import { request } from "./client";
 import { useInvalidateSpace, useSpaceQuery } from "./hooks";
 import { isMockTransport } from "./transport";
@@ -61,6 +65,46 @@ export function useArchiveSpace() {
   return useMutation({
     mutationFn: archiveSpace,
     onSuccess: () => qc.invalidateQueries({ queryKey: ["spaces"] }),
+  });
+}
+
+/* ---- hard delete: a space, or the whole account (Settings › About, "Danger zone") ---- */
+
+/**
+ * Deletes a space for good: its chats, agents, automations, pages, files and keys. `confirm` is
+ * the phrase `sudo delete <space name>`; the server checks it and the password again.
+ */
+export const deleteSpace = (id: string, body: SpaceDeleteInput) =>
+  request<DeleteResult>(`/spaces/${encodeURIComponent(id)}`, { method: "DELETE", body, space: false });
+
+/** Deletes the account and every space. The server signs the browser out. */
+export const deleteAccount = (body: AccountDeleteInput) =>
+  request<DeleteResult>("/account", { method: "DELETE", body, space: false });
+
+/**
+ * After a space is gone: forget it as the active one and reset every cached answer, so the app
+ * picks another space (or, with none left, asks for a new one).
+ */
+export function useDeleteSpace() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, ...body }: SpaceDeleteInput & { id: string }) => deleteSpace(id, body),
+    onSuccess: (_res, { id }) => {
+      if (getActiveSpaceId() === id) setActiveSpaceId(null);
+      void qc.resetQueries();
+    },
+  });
+}
+
+/** After the account is gone nothing cached is true: the guard then opens first-run setup. */
+export function useDeleteAccount() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: deleteAccount,
+    onSuccess: () => {
+      setActiveSpaceId(null);
+      void qc.resetQueries();
+    },
   });
 }
 
