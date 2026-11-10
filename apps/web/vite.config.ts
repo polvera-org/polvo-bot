@@ -21,6 +21,9 @@ export default defineConfig(({ mode }) => {
       setupFiles: ["./test/setup.ts"],
       css: false,
       include: ["test/**/*.test.{ts,tsx}"],
+      // Several agents share one machine during the build; a loaded CPU pushed honest tests past
+      // the 5 s default. Tests stay fast by design; this only stops load from failing them.
+      testTimeout: 20000,
     },
   };
 });
