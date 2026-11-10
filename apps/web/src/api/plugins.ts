@@ -1,27 +1,114 @@
-import type { HarnessDto, PluginDto, PluginPatchInput } from "@polvo/shared";
-import { useMutation } from "@tanstack/react-query";
+import type {
+  HarnessDto,
+  PluginActionResult,
+  PluginConfigIssues,
+  PluginDto,
+  PluginPatchInput,
+} from "@polvo/shared";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 
-import { request } from "./client";
+import { ApiError, request } from "./client";
 import { useInvalidateSpace, useSpaceQuery } from "./hooks";
+import { spaceKey } from "./queryClient";
+import { useActiveSpaceId } from "../state/activeSpace";
+import { isMockTransport } from "./transport";
 
 export type Plugin = PluginDto;
 export type Harness = HarnessDto;
+export type { PluginActionResult };
 
-/** Manifests are host-level; enablement is per space, so everything here is space-scoped. */
+/** Manifests are host-level; enablement, settings and health are per space, so everything here is space-scoped. */
 export const listPlugins = async () => (await request<{ items: Plugin[] }>("/plugins")).items;
+const path = (id: string) => `/plugins/${encodeURIComponent(id)}`;
 export const updatePlugin = (id: string, body: PluginPatchInput) =>
-  request<Plugin>(`/plugins/${encodeURIComponent(id)}`, { method: "PATCH", body });
+  request<Plugin>(path(id), { method: "PATCH", body });
+/** Run the plugin's health check now and answer with the fresh plugin. */
+export const checkPluginHealth = (id: string) =>
+  request<Plugin>(`${path(id)}/health`, { method: "POST" });
+/** Press one of the plugin's settings buttons ("Try it"). */
+export const runPluginAction = (id: string, action: string) =>
+  request<PluginActionResult>(`${path(id)}/actions/${encodeURIComponent(action)}`, {
+    method: "POST",
+  });
 /** Harnesses contributed by the plugins enabled in this space, with their models. */
 export const listHarnesses = async () => (await request<{ items: Harness[] }>("/harnesses")).items;
 
 export const usePlugins = () => useSpaceQuery(["plugins"], listPlugins);
 export const useHarnesses = () => useSpaceQuery(["harnesses"], listHarnesses);
 
+/** Settings problems the server found, by field key. Empty when the error is something else. */
+export function pluginIssues(err: unknown): Record<string, string> {
+  if (!(err instanceof ApiError) || err.code !== "validation_error") return {};
+  const issues = (err.details as Partial<PluginConfigIssues> | undefined)?.issues;
+  if (!Array.isArray(issues)) return {};
+  const out: Record<string, string> = {};
+  for (const i of issues) if (i && typeof i.key === "string") out[i.key] = String(i.message);
+  return out;
+}
+
+/**
+ * Switch on or off, or save settings. Switching shows at once (the list updates before the server
+ * answers) and goes back if the server refuses.
+ */
 export function useUpdatePlugin() {
   const invalidate = useInvalidateSpace();
-  // Enabling a plugin adds harnesses, node types and bundled content: refresh the whole space.
+  const qc = useQueryClient();
+  const spaceId = useActiveSpaceId();
+  const key = spaceKey(spaceId, "plugins");
   return useMutation({
     mutationFn: ({ id, patch }: { id: string; patch: PluginPatchInput }) => updatePlugin(id, patch),
-    onSuccess: () => invalidate(),
+    onMutate: async ({ id, patch }) => {
+      if (patch.enabled === undefined) return { before: undefined };
+      await qc.cancelQueries({ queryKey: key });
+      const before = qc.getQueryData<Plugin[]>(key);
+      qc.setQueryData<Plugin[]>(key, (list) =>
+        list?.map((p) =>
+          p.id === id
+            ? {
+                ...p,
+                state: { ...p.state, enabled: patch.enabled ?? p.state.enabled },
+                status: { ...p.status, enabled: patch.enabled ?? p.status.enabled },
+              }
+            : p,
+        ),
+      );
+      return { before };
+    },
+    onError: (_err, _vars, ctx) => {
+      if (ctx?.before) qc.setQueryData(key, ctx.before);
+    },
+    // Switching changes harnesses, node types and bundled content: refresh the whole space.
+    // A settings save touches only this plugin and what depends on it.
+    onSettled: (_data, _err, { patch }) =>
+      patch.enabled !== undefined
+        ? invalidate()
+        : Promise.all([invalidate("plugins"), invalidate("harnesses")]).then(() => undefined),
+  });
+}
+
+export function useCheckPluginHealth() {
+  const invalidate = useInvalidateSpace();
+  return useMutation({
+    mutationFn: checkPluginHealth,
+    onSuccess: () => invalidate("plugins"),
+  });
+}
+
+export function useRunPluginAction() {
+  return useMutation({
+    mutationFn: ({ id, action }: { id: string; action: string }) => runPluginAction(id, action),
+  });
+}
+
+/** True while the mock transport is on: the plugin page then offers "Demo states". */
+export const canPretendPluginStates = isMockTransport;
+
+/** Mock only. Pretend the machine is in another state, or forget the saved keys. */
+export function usePretendPluginState() {
+  const invalidate = useInvalidateSpace();
+  return useMutation({
+    mutationFn: ({ id, ...body }: { id: string; scenario?: string; forgetSecrets?: boolean }) =>
+      request<Plugin>(`${path(id)}/demo`, { method: "POST", body }),
+    onSuccess: () => invalidate("plugins"),
   });
 }

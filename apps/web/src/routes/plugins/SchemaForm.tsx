@@ -1,0 +1,199 @@
+import type { SettingsField } from "@polvo/shared";
+import { Button, FormField, FormStack, Input, Select, Switch } from "@polvo/ui";
+import { Check } from "lucide-react";
+import { useState, type FormEvent } from "react";
+
+import { useAgents, useWorkspaces, type Plugin } from "../../api";
+import { Disclosure } from "../../components/Disclosure";
+import { Rich } from "./model";
+import type { SchemaFormState } from "./formState";
+
+/**
+ * The settings of any plugin, drawn from its settings schema: text, secret, choice, toggle and
+ * number. Server problems arrive as `form.issues` and sit next to the field they are about.
+ * Built here for now; it moves to shared code when a second screen needs it.
+ */
+export function SchemaForm({
+  plugin,
+  form,
+  onSubmit,
+}: {
+  plugin: Plugin;
+  form: SchemaFormState;
+  onSubmit: () => void;
+}) {
+  const main = form.fields.filter((f) => !f.advanced);
+  const advanced = form.fields.filter((f) => f.advanced);
+  // Open "Advanced" the first time a problem is inside it, and leave it open after that.
+  const [opened, setOpened] = useState(false);
+  if (!opened && advanced.some((f) => form.issues[f.key])) setOpened(true);
+  return (
+    <FormStack
+      className="schema-form"
+      onSubmit={(e: FormEvent) => {
+        e.preventDefault();
+        onSubmit();
+      }}
+    >
+      {main.map((f) => (
+        <Field key={f.key} field={f} plugin={plugin} form={form} />
+      ))}
+      {advanced.length > 0 ? (
+        <Disclosure key={opened ? "open" : "closed"} summary="Advanced" defaultOpen={opened}>
+          <div className="schema-form__advanced">
+            {advanced.map((f) => (
+              <Field key={f.key} field={f} plugin={plugin} form={form} />
+            ))}
+          </div>
+        </Disclosure>
+      ) : null}
+      {/* So Enter in a text box saves, without a second Save button on the page. */}
+      <button type="submit" hidden tabIndex={-1} aria-hidden />
+    </FormStack>
+  );
+}
+
+function Field({
+  field,
+  plugin,
+  form,
+}: {
+  field: SettingsField;
+  plugin: Plugin;
+  form: SchemaFormState;
+}) {
+  const saved = plugin.state.secretsSet.includes(field.key);
+  const shownError =
+    form.issues[field.key] ??
+    // A key the plugin cannot work without: say so on the field, not only in the status.
+    (field.kind === "secret" && field.required && !saved && plugin.state.enabled
+      ? "Not saved yet. polvo needs this one."
+      : undefined);
+  const common = {
+    label: field.label,
+    description: field.help ? <Rich text={field.help} /> : undefined,
+    error: shownError,
+    optional: !field.required && field.kind !== "toggle",
+  };
+
+  if (field.kind === "toggle")
+    return (
+      <FormField {...common} layout="row">
+        {(ids) => (
+          <Switch
+            aria-label={field.label}
+            aria-describedby={ids.describedBy}
+            checked={form.values[field.key] === true}
+            onCheckedChange={(v) => form.setValue(field.key, v)}
+          />
+        )}
+      </FormField>
+    );
+
+  if (field.kind === "select")
+    return (
+      <FormField {...common}>
+        <ChoiceField field={field} form={form} />
+      </FormField>
+    );
+
+  if (field.kind === "secret")
+    return (
+      <FormField {...common}>
+        {(ids) => {
+          const replacing = form.replacing.has(field.key);
+          if (saved && !replacing)
+            return (
+              <div className="secret-saved">
+                <span className="secret-saved__mark">
+                  <Check size={16} aria-hidden /> Saved
+                </span>
+                <span className="secret-saved__note">
+                  polvo can use it, but never shows it again.
+                </span>
+                <Button
+                  onClick={() => form.startReplacing(field.key)}
+                  aria-label={`Replace ${field.label.toLowerCase()}`}
+                >
+                  Replace
+                </Button>
+              </div>
+            );
+          return (
+            <div className="secret-entry">
+              <Input
+                type="password"
+                autoComplete="new-password"
+                spellCheck={false}
+                autoCapitalize="off"
+                placeholder={saved ? "Paste the new value" : "Paste it here"}
+                aria-labelledby={ids.labelId}
+                aria-describedby={ids.describedBy}
+                aria-invalid={ids.invalid || undefined}
+                value={form.secrets[field.key] ?? ""}
+                onChange={(e) => form.setSecret(field.key, e.target.value)}
+              />
+              {saved ? (
+                <Button variant="ghost" onClick={() => form.stopReplacing(field.key)}>
+                  Keep the saved one
+                </Button>
+              ) : null}
+            </div>
+          );
+        }}
+      </FormField>
+    );
+
+  // text and number
+  return (
+    <FormField {...common}>
+      {(ids) => (
+        <Input
+          inputMode={field.kind === "number" ? "decimal" : undefined}
+          autoComplete="off"
+          spellCheck={false}
+          aria-labelledby={ids.labelId}
+          aria-describedby={ids.describedBy}
+          aria-invalid={ids.invalid || undefined}
+          placeholder={
+            "default" in field && field.default !== undefined ? String(field.default) : undefined
+          }
+          value={String(form.values[field.key] ?? "")}
+          onChange={(e) => form.setValue(field.key, e.target.value)}
+        />
+      )}
+    </FormField>
+  );
+}
+
+const NONE = "__none";
+
+function ChoiceField({
+  field,
+  form,
+}: {
+  field: Extract<SettingsField, { kind: "select" }>;
+  form: SchemaFormState;
+}) {
+  const from = Array.isArray(field.options) ? null : field.options.from;
+  const agents = useAgents();
+  const workspaces = useWorkspaces();
+  const loaded =
+    from === "agents"
+      ? (agents.data ?? []).map((a) => ({ value: a.id, label: a.name }))
+      : from === "workspaces"
+        ? (workspaces.data ?? []).map((w) => ({ value: w.id, label: w.name }))
+        : [];
+  const options = Array.isArray(field.options) ? field.options : loaded;
+  const withNone = field.required ? options : [{ value: NONE, label: "Not set" }, ...options];
+  const current = String(form.values[field.key] ?? "");
+  return (
+    <Select
+      aria-label={field.label}
+      options={withNone}
+      value={current === "" ? (field.required ? "" : NONE) : current}
+      placeholder="Choose one"
+      onChange={(v) => form.setValue(field.key, v === NONE ? "" : v)}
+    />
+  );
+}

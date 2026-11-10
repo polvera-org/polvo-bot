@@ -1,8 +1,21 @@
-import { pluginPatchInput, type HarnessDto, type PluginDto } from "@polvo/shared";
+import {
+  pluginPatchInput,
+  type HarnessDto,
+  type PluginActionResult,
+  type PluginDto,
+  type PluginHealth,
+  type PluginManifest,
+} from "@polvo/shared";
 
-import { pluginManifests } from "../fixtures/plugins";
-import { HttpError, notFound, parse, route, type MockContext } from "../http";
-import { T, type CredentialRow, type PluginStateRow } from "../types";
+import {
+  defaultRuntime,
+  pluginManifests,
+  SCENARIOS,
+  type PluginRuntimeRow,
+  type PluginScenario,
+} from "../fixtures/plugins";
+import { HttpError, invalid, notFound, parse, route, type MockContext } from "../http";
+import { T, type AgentRow, type AutomationRow, type PluginStateRow } from "../types";
 import { installEntry } from "./market";
 import { inSpace } from "./util";
 
@@ -15,47 +28,459 @@ export function enabledPlugins(ctx: MockContext): Set<string> {
   );
 }
 
-function toDto(ctx: MockContext, id: string): PluginDto {
-  const manifest = pluginManifests.find((m) => m.id === id);
-  if (!manifest) throw notFound("Plugin");
+/** Mock-only table: pretend machine state and which secrets are saved. Values are never kept. */
+const RUNTIME = "pluginRuntime";
+
+function manifestOf(id: string): PluginManifest {
+  const m = pluginManifests.find((x) => x.id === id);
+  if (!m) throw notFound("Plugin");
+  return m;
+}
+
+function runtimeOf(ctx: MockContext, id: string): PluginRuntimeRow {
+  const table = ctx.db.table<PluginRuntimeRow>(RUNTIME);
+  const key = `${ctx.space()}:${id}`;
+  const found = table.get(key);
+  if (found) return found;
+  return table.insert(defaultRuntime(ctx.space(), id));
+}
+
+function stateOf(ctx: MockContext, id: string) {
   const row = ctx.db.table<PluginStateRow>(T.pluginStates).get(`${ctx.space()}:${id}`);
-  const state = row
+  return row
     ? { pluginId: id, enabled: row.enabled, enabledAt: row.enabledAt, config: row.config }
-    : { pluginId: id, enabled: false, enabledAt: null, config: {} };
-  return { ...manifest, state };
+    : { pluginId: id, enabled: false, enabledAt: null, config: {} as Record<string, unknown> };
+}
+
+/** The saved settings with the manifest's defaults filled in. */
+function effectiveConfig(m: PluginManifest, config: Record<string, unknown>) {
+  const out: Record<string, unknown> = {};
+  for (const f of m.settings.fields)
+    if ("default" in f && f.default !== undefined) out[f.key] = f.default;
+  return { ...out, ...config };
+}
+
+const list = (words: string[]) =>
+  words.length <= 1
+    ? (words[0] ?? "")
+    : `${words.slice(0, -1).join(", ")} and ${words[words.length - 1] ?? ""}`;
+
+type Check = PluginHealth["checks"][number];
+const check = (id: string, label: string, state: Check["state"], note?: string): Check => ({
+  id,
+  label,
+  state,
+  ...(note ? { note } : {}),
+});
+
+/** Claude Code and Cursor: installed, version, signed in. */
+function programHealth(
+  rt: PluginRuntimeRow,
+  cfg: Record<string, unknown>,
+  p: {
+    name: string;
+    bin: string;
+    version: string;
+    tokenKey: string;
+    loginCommand: string;
+    where: string;
+  },
+): Omit<PluginHealth, "checkedAt"> {
+  const configured = typeof cfg.binaryPath === "string" && cfg.binaryPath ? cfg.binaryPath : p.bin;
+  const found =
+    rt.scenario !== "not_installed" && (configured === p.bin || configured.endsWith(`/${p.bin}`));
+  if (!found) {
+    return {
+      status: "unavailable",
+      message:
+        configured === p.bin
+          ? `${p.name} is not installed on this machine.`
+          : `${p.name} is not at ${configured}.`,
+      fix: `Install ${p.name} (${p.where}), then check again. If it is installed somewhere unusual, put its path under Advanced.`,
+      checks: [
+        check("installed", "Installed", "problem", "Not found"),
+        check("version", "Version", "unknown"),
+        check("signedin", "Signed in", "unknown"),
+      ],
+    };
+  }
+  const withToken = rt.secretsSet.includes(p.tokenKey);
+  const signedIn = withToken || rt.scenario !== "not_signed_in";
+  if (!signedIn) {
+    return {
+      status: "unavailable",
+      message: `${p.name} is installed but not signed in.`,
+      fix: `Run \`${p.loginCommand}\` once in a terminal and sign in, then check again. Or paste a token below.`,
+      detail: { version: p.version },
+      checks: [
+        check("installed", "Installed", "ok", `At ${configured}`),
+        check("version", "Version", "ok", p.version),
+        check("signedin", "Signed in", "problem", "Not signed in"),
+      ],
+    };
+  }
+  return {
+    status: "ok",
+    message: `Working. ${p.name} ${p.version} is installed and signed in.`,
+    detail: { version: p.version },
+    checks: [
+      check("installed", "Installed", "ok", `At ${configured}`),
+      check("version", "Version", "ok", p.version),
+      check(
+        "signedin",
+        "Signed in",
+        "ok",
+        withToken ? "With the token you saved" : "With this computer's login",
+      ),
+    ],
+  };
+}
+
+function healthOf(
+  m: PluginManifest,
+  cfg: Record<string, unknown>,
+  rt: PluginRuntimeRow,
+): Omit<PluginHealth, "checkedAt"> {
+  if (m.id === "claude")
+    return programHealth(rt, cfg, {
+      name: "Claude Code",
+      bin: "claude",
+      version: "2.1.322",
+      tokenKey: "token",
+      loginCommand: "claude",
+      where: "claude.com/claude-code",
+    });
+  if (m.id === "cursor")
+    return programHealth(rt, cfg, {
+      name: "Cursor",
+      bin: "cursor-agent",
+      version: "2025.11.06",
+      tokenKey: "apiKey",
+      loginCommand: "cursor-agent login",
+      where: "cursor.com/cli",
+    });
+  if (m.id === "slack") {
+    const need = [
+      { key: "botToken", word: "bot token", has: rt.secretsSet.includes("botToken") },
+      { key: "appToken", word: "app token", has: rt.secretsSet.includes("appToken") },
+      { key: "ownerUserId", word: "member ID", has: Boolean(cfg.ownerUserId) },
+    ];
+    const missing = need.filter((n) => !n.has);
+    const base = [
+      check(
+        "bot",
+        "Bot token",
+        need[0]?.has ? "ok" : "problem",
+        need[0]?.has ? "Saved" : "Missing",
+      ),
+      check(
+        "app",
+        "App token",
+        need[1]?.has ? "ok" : "problem",
+        need[1]?.has ? "Saved" : "Missing",
+      ),
+      check(
+        "owner",
+        "Your member ID",
+        need[2]?.has ? "ok" : "problem",
+        need[2]?.has ? "Set" : "Missing",
+      ),
+    ];
+    if (missing.length > 0)
+      return {
+        status: "unavailable",
+        message: `Slack is not set up yet. It needs the ${list(missing.map((n) => n.word))}.`,
+        fix: "Paste them below. Under each box it says where to find it in Slack.",
+        checks: [...base, check("connected", "Connected to Slack", "unknown")],
+      };
+    if (rt.scenario === "connection_lost")
+      return {
+        status: "unavailable",
+        message: "polvo lost its connection to Slack.",
+        fix: "Slack may be having trouble, or a token was revoked. Check again in a minute. If it stays down, paste fresh tokens below.",
+        checks: [
+          ...base,
+          check("connected", "Connected to Slack", "problem", "No answer since 09:41"),
+        ],
+      };
+    return {
+      status: "ok",
+      message: "Working. Connected to Slack as polvo-bot.",
+      detail: { workspace: "caci-co" },
+      checks: [...base, check("connected", "Connected to Slack", "ok", "In the caci-co workspace")],
+    };
+  }
+  // research
+  const hasKey = rt.secretsSet.includes("sonarKey");
+  const keyless = check(
+    "feeds",
+    "Feeds and YouTube",
+    rt.scenario === "source_down" ? "problem" : "ok",
+  );
+  const github = check(
+    "github",
+    "GitHub",
+    "ok",
+    rt.secretsSet.includes("githubToken") ? "With your token" : "Without a token (slower)",
+  );
+  if (!hasKey)
+    return {
+      status: "degraded",
+      message: "Research cannot search the web yet: it needs a web search key.",
+      fix: "Paste a web search key below. Feeds and GitHub work without one.",
+      checks: [check("search", "Web search key", "problem", "Missing"), keyless, github],
+    };
+  if (rt.scenario === "source_down")
+    return {
+      status: "degraded",
+      message: "One source is not answering: the YouTube feeds.",
+      fix: "Digests skip it until it is back. Check again later.",
+      checks: [
+        check("search", "Web search key", "ok", "Saved"),
+        { ...keyless, note: "Not answering" },
+        github,
+      ],
+    };
+  return {
+    status: "ok",
+    message: "Working. Web search, feeds and GitHub all answer.",
+    checks: [check("search", "Web search key", "ok", "Saved"), keyless, github],
+  };
+}
+
+function requiredBy(ctx: MockContext, id: string): AutomationRow[] {
+  return inSpace<AutomationRow>(ctx, T.automations).filter(
+    (a) => a.enabled && a.nodes.some((n) => n.type.startsWith(`${id}.`)),
+  );
+}
+
+function toDto(ctx: MockContext, id: string): PluginDto {
+  const manifest = manifestOf(id);
+  const state = stateOf(ctx, id);
+  const rt = runtimeOf(ctx, id);
+  const health = {
+    ...healthOf(manifest, effectiveConfig(manifest, state.config), rt),
+    checkedAt: rt.checkedAt,
+  };
+  return {
+    ...manifest,
+    state: { ...state, secretsSet: rt.secretsSet },
+    status: {
+      enabled: state.enabled,
+      health,
+      requiredBy: requiredBy(ctx, id).map((a) => a.id),
+    },
+  };
+}
+
+/** What each setting must look like. The words are what the real API will say. */
+const FORMAT: Record<string, (value: string) => string | null> = {
+  "claude.token": (v) =>
+    v.startsWith("sk-ant-")
+      ? null
+      : "That does not look like a Claude token. It starts with sk-ant-. Run `claude setup-token` to get one.",
+  "cursor.apiKey": (v) =>
+    v.length >= 20 ? null : "That key looks too short. Copy the whole key from Cursor.",
+  "slack.botToken": (v) =>
+    v.startsWith("xoxb-")
+      ? null
+      : "That is not a bot token. A bot token starts with xoxb-. Look under OAuth & Permissions.",
+  "slack.appToken": (v) =>
+    v.startsWith("xapp-")
+      ? null
+      : "That is not an app token. An app token starts with xapp-. Look under Basic Information.",
+  "slack.ownerUserId": (v) =>
+    /^[UW][A-Z0-9]{8,}$/.test(v)
+      ? null
+      : "A member ID looks like U01ABCDE23. Copy it from your Slack profile.",
+  "research.sonarKey": (v) =>
+    v.startsWith("pplx-") ? null : "A web search key starts with pplx-. Copy the whole key.",
+  "research.githubToken": (v) =>
+    v.startsWith("ghp_") || v.startsWith("github_pat_")
+      ? null
+      : "A GitHub token starts with ghp_ or github_pat_.",
+};
+
+function validate(
+  ctx: MockContext,
+  m: PluginManifest,
+  patch: {
+    config?: Record<string, unknown> | undefined;
+    secrets?: Record<string, string> | undefined;
+  },
+) {
+  const issues: { key: string; message: string }[] = [];
+  const fields = new Map(m.settings.fields.map((f) => [f.key, f]));
+  for (const [key, value] of Object.entries(patch.config ?? {})) {
+    const f = fields.get(key);
+    if (!f || f.kind === "secret") {
+      issues.push({ key, message: "This plugin has no such setting." });
+      continue;
+    }
+    if (value === "" || value === undefined || value === null) continue;
+    if (f.kind === "number") {
+      if (typeof value !== "number" || !Number.isFinite(value))
+        issues.push({ key, message: "Enter a number." });
+      else if (key === "maxStories" && (value < 1 || value > 50 || !Number.isInteger(value)))
+        issues.push({ key, message: "Choose a whole number from 1 to 50." });
+    } else if (f.kind === "toggle") {
+      if (typeof value !== "boolean") issues.push({ key, message: "Switch it on or off." });
+    } else if (typeof value !== "string") {
+      issues.push({ key, message: "Enter text." });
+    } else if (f.kind === "select") {
+      if (Array.isArray(f.options)) {
+        if (!f.options.some((o) => o.value === value))
+          issues.push({ key, message: "Pick one of the choices." });
+      } else if (f.options.from === "agents") {
+        if (!inSpace<AgentRow>(ctx, T.agents).some((a) => a.id === value))
+          issues.push({ key, message: "That agent is not in this space any more." });
+      }
+    } else {
+      const bad = FORMAT[`${m.id}.${key}`]?.(value.trim());
+      if (bad) issues.push({ key, message: bad });
+    }
+  }
+  for (const [key, value] of Object.entries(patch.secrets ?? {})) {
+    const f = fields.get(key);
+    if (!f || f.kind !== "secret") {
+      issues.push({ key, message: "This plugin has no such key." });
+    } else if (value.trim() === "") {
+      issues.push({ key, message: "Paste the value, or cancel to keep the saved one." });
+    } else {
+      const bad = FORMAT[`${m.id}.${key}`]?.(value.trim());
+      if (bad) issues.push({ key, message: bad });
+    }
+  }
+  return issues;
+}
+
+const delay = (ctx: MockContext, ms: number) => new Promise<void>((r) => ctx.later(ms, r));
+
+async function runAction(
+  ctx: MockContext,
+  id: string,
+  actionId: string,
+): Promise<PluginActionResult> {
+  const m = manifestOf(id);
+  if (!m.settings.actions.some((a) => a.id === actionId)) throw notFound("Action");
+  const dto = toDto(ctx, id);
+  const rt = runtimeOf(ctx, id);
+  await delay(ctx, 1200);
+  const health = dto.status.health;
+  if (health && health.status === "unavailable")
+    return {
+      ok: false,
+      message: health.message,
+      ...(health.fix ? { fix: health.fix } : {}),
+    };
+  if (id === "claude" || id === "cursor") {
+    const name = m.name;
+    if (rt.scenario === "try_fails")
+      return {
+        ok: false,
+        message: `${name} started, but it could not answer: “Your credit balance is too low to run this.”`,
+        fix: `Add credit to the account ${name} is signed in with, or paste a token from another account below.`,
+      };
+    return {
+      ok: true,
+      message: `${name} answered.`,
+      reply: "Hello! I can hear you. Everything on this side is working.",
+      tookMs: 2300,
+    };
+  }
+  if (id === "slack")
+    return { ok: true, message: "Slack answered: the bot is signed in as polvo-bot.", tookMs: 480 };
+  if (rt.scenario === "source_down")
+    return {
+      ok: true,
+      message: "The search worked, but the YouTube feeds did not answer.",
+      reply: "“What is agentic engineering?” on polvera.org, plus 2 more results.",
+      tookMs: 3100,
+    };
+  return {
+    ok: true,
+    message: "The search worked.",
+    reply: "“What is agentic engineering?” on polvera.org, plus 2 more results.",
+    tookMs: 2100,
+  };
 }
 
 /** Plugins: host-level manifests joined with this space's enablement. Harnesses come from them. */
 export const routes = [
   route("GET", "/plugins", (ctx) => ({ items: pluginManifests.map((m) => toDto(ctx, m.id)) })),
 
+  route("GET", "/plugins/:id", (ctx) => toDto(ctx, ctx.params.id ?? "")),
+
   route("PATCH", "/plugins/:id", (ctx) => {
     const id = ctx.params.id ?? "";
+    const m = manifestOf(id);
     const current = toDto(ctx, id);
     const v = parse(pluginPatchInput, ctx.body);
-    const enabling = v.enabled === true && !current.state.enabled;
-    if (enabling && current.needsCredentials.length > 0) {
-      const has = inSpace<CredentialRow>(ctx, T.credentials).some((c) => c.pluginId === id);
-      if (!has)
-        throw new HttpError(
-          "not_configured",
-          `${current.name} needs a credential first. Add one in Settings → Credentials.`,
-        );
+    if (v.config || v.secrets) {
+      const issues = validate(ctx, m, v);
+      if (issues.length > 0) throw invalid("Some settings need another look.", { issues });
     }
     const spaceId = ctx.space();
     const states = ctx.db.table<PluginStateRow>(T.pluginStates);
     const enabled = v.enabled ?? current.state.enabled;
+    const enabling = enabled && !current.state.enabled;
+    const disabling = !enabled && current.state.enabled;
+    const config = v.config
+      ? Object.fromEntries(
+          Object.entries(v.config).filter(([, x]) => x !== "" && x !== undefined && x !== null),
+        )
+      : current.state.config;
     const row: PluginStateRow = {
       id: `${spaceId}:${id}`,
       spaceId,
       pluginId: id,
       enabled,
       enabledAt: enabled ? (current.state.enabledAt ?? ctx.now()) : null,
-      config: v.config ?? current.state.config,
+      config,
     };
     if (states.get(row.id)) states.update(row.id, row);
     else states.insert(row);
+    const rt = runtimeOf(ctx, id);
+    const patch: Partial<PluginRuntimeRow> = {};
+    if (v.secrets) patch.secretsSet = [...new Set([...rt.secretsSet, ...Object.keys(v.secrets)])];
+    if (v.config || v.secrets) patch.checkedAt = ctx.now();
+    if (Object.keys(patch).length > 0) ctx.db.table<PluginRuntimeRow>(RUNTIME).update(rt.id, patch);
     if (enabling) for (const b of current.contributes.bundles) installEntry(ctx, b);
+    if (disabling) {
+      // PLG-3: automations that use its steps are switched off, and stay off when it comes back.
+      for (const a of requiredBy(ctx, id))
+        ctx.db
+          .table<AutomationRow>(T.automations)
+          .update(a.id, { enabled: false, updatedAt: ctx.now() });
+    }
+    return toDto(ctx, id);
+  }),
+
+  route("POST", "/plugins/:id/health", (ctx) => {
+    const id = ctx.params.id ?? "";
+    manifestOf(id);
+    ctx.db.table<PluginRuntimeRow>(RUNTIME).update(runtimeOf(ctx, id).id, { checkedAt: ctx.now() });
+    return toDto(ctx, id);
+  }),
+
+  route("POST", "/plugins/:id/actions/:action", (ctx) =>
+    runAction(ctx, ctx.params.id ?? "", ctx.params.action ?? ""),
+  ),
+
+  /** Mock only: pretend the machine is in another state, or forget the saved keys. */
+  route("POST", "/plugins/:id/demo", (ctx) => {
+    const id = ctx.params.id ?? "";
+    manifestOf(id);
+    const v = (ctx.body ?? {}) as { scenario?: string; forgetSecrets?: boolean };
+    const rt = runtimeOf(ctx, id);
+    const patch: Partial<PluginRuntimeRow> = {};
+    if (v.scenario !== undefined) {
+      if (!SCENARIOS[id]?.some((s) => s.id === v.scenario))
+        throw new HttpError("validation_error", "Unknown demo state");
+      patch.scenario = v.scenario as PluginScenario;
+    }
+    if (v.forgetSecrets) patch.secretsSet = [];
+    ctx.db.table<PluginRuntimeRow>(RUNTIME).update(rt.id, { ...patch, checkedAt: ctx.now() });
     return toDto(ctx, id);
   }),
 
