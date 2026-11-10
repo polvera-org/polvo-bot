@@ -16,3 +16,5 @@ export * from "./events/index.js";
 export * from "./routing/index.js";
 export * from "./approvals/index.js";
 export * from "./audit/index.js";
+export * from "./extension/index.js";
+export * from "./tools/index.js";
