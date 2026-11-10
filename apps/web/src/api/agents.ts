@@ -2,8 +2,10 @@ import type {
   AgentCreateInput,
   AgentDraftInput,
   AgentDto,
+  AgentEditorOptions,
   AgentHelpResult,
   AgentPatch,
+  AgentProgramOption,
   AgentReviseInput,
   AgentToolOption,
 } from "@polvo/shared";
@@ -13,7 +15,7 @@ import { request } from "./client";
 import { useInvalidateSpace, useSpaceQuery } from "./hooks";
 
 export type Agent = AgentDto;
-export type { AgentHelpResult, AgentToolOption };
+export type { AgentEditorOptions, AgentHelpResult, AgentProgramOption, AgentToolOption };
 
 const path = (id: string) => `/agents/${encodeURIComponent(id)}`;
 
@@ -29,22 +31,26 @@ export const useAgents = () => useSpaceQuery(["agents"], listAgents);
 export const useAgent = (id: string) =>
   useSpaceQuery(["agents", id], () => getAgent(id), id !== "");
 
+/** An agent's thread changes with it (made with a chat agent, renamed, archived on delete). */
+const agentsAndChats = (invalidate: ReturnType<typeof useInvalidateSpace>) =>
+  Promise.all([invalidate("agents"), invalidate("threads"), invalidate("team")]).then(() => undefined);
+
 export function useCreateAgent() {
   const invalidate = useInvalidateSpace();
-  return useMutation({ mutationFn: createAgent, onSuccess: () => invalidate("agents") });
+  return useMutation({ mutationFn: createAgent, onSuccess: () => agentsAndChats(invalidate) });
 }
 
 export function useUpdateAgent() {
   const invalidate = useInvalidateSpace();
   return useMutation({
     mutationFn: ({ id, patch }: { id: string; patch: AgentPatch }) => updateAgent(id, patch),
-    onSuccess: () => invalidate("agents"),
+    onSuccess: () => agentsAndChats(invalidate),
   });
 }
 
 export function useDeleteAgent() {
   const invalidate = useInvalidateSpace();
-  return useMutation({ mutationFn: deleteAgent, onSuccess: () => invalidate("agents") });
+  return useMutation({ mutationFn: deleteAgent, onSuccess: () => agentsAndChats(invalidate) });
 }
 
 /** Writing help for the editor. Answers 503 `not_configured` when no key is set. */
@@ -53,7 +59,8 @@ export const draftAgentInstructions = (body: AgentDraftInput) =>
 export const reviseAgentInstructions = (body: AgentReviseInput) =>
   request<AgentHelpResult>("/agent-editor/revise", { method: "POST", body });
 
+/** Tools in plain words, and the programs this machine has (switched on, installed, signed in). */
 export const getAgentEditorOptions = () =>
-  request<{ tools: AgentToolOption[] }>("/agent-editor/options");
+  request<AgentEditorOptions>("/agent-editor/options");
 export const useAgentEditorOptions = () =>
   useSpaceQuery(["agent-editor", "options"], getAgentEditorOptions);

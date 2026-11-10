@@ -13,20 +13,25 @@ import {
   updateAgent,
 } from "@polvo/db";
 import type { AgentPatch as DbAgentPatch, TenantDb } from "@polvo/db";
+import type { SpaceRef } from "@polvo/kernel";
 import type { AssistResult } from "@polvo/router";
 import {
   agentDraftInput,
+  agentEditorOptions,
   agentHelpResult,
   agentInputSchema,
   agentPatchSchema,
   agentReviseInput,
   agentSchema,
-  agentToolOption,
+  syncTraits,
+  traitsInInstructions,
 } from "@polvo/shared";
-import type { AgentDto } from "@polvo/shared";
+import type { AgentDto, AgentEditorOptions, AgentProgramOption } from "@polvo/shared";
+import { sql } from "drizzle-orm";
 import { z } from "zod";
 
 import type { RouteContext, ZApp } from "../app.js";
+import type { ApiDeps } from "../deps.js";
 import { agentDto, microusdOrNull } from "../dto/map.js";
 import { inSpace, inSpaceTx, spaceOf } from "../http/context.js";
 import { ApiError, conflict, invalid, notFound } from "../http/errors.js";
@@ -44,7 +49,10 @@ export async function loadAgentDto(db: TenantDb, id: string, market: Market): Pr
 /** A failed help call: no key is 503 `not_configured`; anything else is the model's fault. */
 export function assistFailure(r: Extract<AssistResult, { ok: false }>): ApiError {
   if (r.reason === "unavailable")
-    return new ApiError("not_configured", "Writing help needs a model key on the server (POLVO_OPENROUTER_API_KEY).");
+    return new ApiError(
+      "not_configured",
+      "Writing help needs an OpenRouter key, and none is set. Write it yourself, or add a key in Settings.",
+    );
   if (r.reason === "invalid_input") return invalid("That is too long for the helper. Shorten it and try again.");
   return new ApiError("upstream_error", "The helper did not answer. Try again, or write it by hand.");
 }
@@ -58,6 +66,67 @@ async function grantsOrInvalid<T>(fn: () => Promise<T>): Promise<T> {
     if (isUniqueViolation(err)) throw conflict("An agent with that name exists already.");
     throw err;
   }
+}
+
+/** Runs of this agent that have not ended (its own chat, an automation, or work handed to it). */
+async function activeRuns(db: TenantDb, agentId: string): Promise<number> {
+  const r = await db.execute<{ n: number }>(
+    sql`select count(*)::int as n from runs where agent_id = ${agentId} and status in ('queued', 'running')`,
+  );
+  return r.rows[0]?.n ?? 0;
+}
+
+/**
+ * The programs agents can think with, as this machine has them: every harness plugin, whether it
+ * is switched on in the space, and whether its check passes. A plugin never checked is checked now.
+ */
+export async function programOptions(deps: ApiDeps, space: SpaceRef): Promise<AgentProgramOption[]> {
+  const harnessPlugins = deps.kernel.manifests().filter((m) => m.provides.includes("harness"));
+  const status = new Map(deps.kernel.status(space.id).map((s) => [s.pluginId, s]));
+  const registered = deps.kernel.registry(space.id).harnesses();
+  const out: AgentProgramOption[] = [];
+  for (const m of harnessPlugins) {
+    const st = status.get(m.id);
+    const enabled = st?.enabled ?? false;
+    const mine = registered.filter((h) => h.pluginId === m.id);
+    if (!enabled || mine.length === 0) {
+      out.push({
+        id: m.id,
+        name: m.name,
+        enabled: false,
+        ready: false,
+        reason: `${m.name} is switched off. Switch it on in Plugins to use it.`,
+        models: [],
+      });
+      continue;
+    }
+    let health = st?.health;
+    if (!health) {
+      try {
+        health = await deps.kernel.health(space.id, m.id);
+      } catch {
+        health = undefined;
+      }
+    }
+    for (const { value: h } of mine) {
+      let models: { id: string; name: string }[] = [];
+      try {
+        models = (await h.models()).map((x) => ({ id: x.id, name: x.name }));
+      } catch {
+        models = [];
+      }
+      const ok = !st?.error && (health?.status ?? "ok") === "ok";
+      out.push({
+        id: h.id,
+        name: h.name,
+        enabled: true,
+        ready: ok,
+        reason: ok ? null : (st?.error ?? health?.message ?? `${h.name} is not ready.`),
+        models,
+      });
+    }
+  }
+  return out;
 }
 
 export function agentRoutes(app: ZApp, ctx: RouteContext): void {
@@ -77,6 +146,10 @@ export function agentRoutes(app: ZApp, ctx: RouteContext): void {
 
   app.post("/api/agents", { schema: { body: agentInputSchema, response: { 201: agentSchema } } }, async (req, reply) => {
     const b = req.body;
+    // The chosen traits are kept as the style block of the instructions (shared `agentStyle.ts`).
+    const instructions = b.traits.length
+      ? syncTraits(b.instructions, traitsInInstructions(b.instructions), b.traits)
+      : b.instructions;
     const id = await grantsOrInvalid(() =>
       inSpaceTx(req, async (db) => {
         const base = b.slug ?? agentSlugOf(b.name);
@@ -89,7 +162,7 @@ export function agentRoutes(app: ZApp, ctx: RouteContext): void {
               name: b.name,
               slug,
               description: b.job,
-              instructions: b.instructions,
+              instructions,
               harness: b.harness,
               model: b.model,
               allowedTools: b.allowedTools,
@@ -113,7 +186,7 @@ export function agentRoutes(app: ZApp, ctx: RouteContext): void {
     // A chat agent's thread exists from the start, so it shows in the chat list at once.
     if (b.directChat) await deps.engine.threads.open(spaceOf(req), id);
     const dto = await inSpace(req, (db) => loadAgentDto(db, id, market));
-    return reply.code(201).send({ ...dto!, traits: b.traits });
+    return reply.code(201).send(dto!);
   });
 
   app.get("/api/agents/:id", { schema: { params: idParam, response: { 200: agentSchema } } }, async (req) => {
@@ -128,10 +201,12 @@ export function agentRoutes(app: ZApp, ctx: RouteContext): void {
       inSpaceTx(req, async (db) => {
         const g = await getAgentWithGrants(db, req.params.id);
         if (!g || g.agent.deletedAt) throw notFound("That agent");
+        const text = b.instructions ?? g.agent.instructions;
+        const instructions = b.traits !== undefined ? syncTraits(text, traitsInInstructions(text), b.traits) : b.instructions;
         const patch: DbAgentPatch = {
           ...(b.name !== undefined ? { name: b.name } : {}),
           ...(b.job !== undefined ? { description: b.job } : {}),
-          ...(b.instructions !== undefined ? { instructions: b.instructions } : {}),
+          ...(instructions !== undefined && instructions !== g.agent.instructions ? { instructions } : {}),
           ...(b.harness !== undefined ? { harness: b.harness } : {}),
           ...(b.model !== undefined ? { model: b.model } : {}),
           ...(b.defaultWorkspaceId !== undefined ? { defaultWorkspaceId: b.defaultWorkspaceId } : {}),
@@ -147,15 +222,22 @@ export function agentRoutes(app: ZApp, ctx: RouteContext): void {
         await rehashAgent(db, g.agent.id);
       }),
     );
+    // Shown in chat now: its thread exists (opening is idempotent).
+    if (b.directChat === true) await deps.engine.threads.open(spaceOf(req), req.params.id);
     const dto = await inSpace(req, (db) => loadAgentDto(db, req.params.id, market));
     if (!dto) throw notFound("That agent");
-    return b.traits !== undefined ? { ...dto, traits: b.traits } : dto;
+    return dto;
   });
 
   app.delete("/api/agents/:id", { schema: { params: idParam } }, async (req, reply) => {
     await inSpaceTx(req, async (db) => {
-      const gone = await deleteAgent(db, req.params.id);
+      const g = await getAgentWithGrants(db, req.params.id);
+      if (!g || g.agent.deletedAt) throw notFound("That agent");
+      if ((await activeRuns(db, g.agent.id)) > 0)
+        throw conflict(`${g.agent.name} is working right now. Stop its run first, then delete it.`, { reason: "busy" });
+      const gone = await deleteAgent(db, g.agent.id);
       if (!gone) throw notFound("That agent");
+      // Archived with it: the chat stays readable and takes no new messages.
       const thread = await getThreadByAgent(db, gone.id);
       if (thread) await setThreadArchived(db, thread.id, true);
     });
@@ -164,23 +246,22 @@ export function agentRoutes(app: ZApp, ctx: RouteContext): void {
 
   // ── Editor ────────────────────────────────────────────────────────────────
 
-  app.get(
-    "/api/agent-editor/options",
-    { schema: { response: { 200: z.object({ tools: z.array(agentToolOption) }) } } },
-    (req) => {
-      const tools = deps.kernel
-        .registry(spaceOf(req).id)
-        .tools()
-        .map(({ value: t }) => ({
-          id: t.name,
-          label: t.title,
-          description: t.description,
-          needsLogin: (t.credentialSlots?.length ?? 0) > 0,
-        }))
-        .sort((a, b) => a.label.localeCompare(b.label));
-      return { tools };
-    },
-  );
+  app.get("/api/agent-editor/options", { schema: { response: { 200: agentEditorOptions } } }, async (req): Promise<AgentEditorOptions> => {
+    const space = spaceOf(req);
+    const tools = deps.kernel
+      .registry(space.id)
+      .tools()
+      // Only what the engine would grant a run (runner: a tool with no surface, or "agent").
+      .filter(({ value: t }) => !t.surface || t.surface.includes("agent"))
+      .map(({ value: t }) => ({
+        id: t.name,
+        label: t.title,
+        description: t.description,
+        needsLogin: (t.credentialSlots?.length ?? 0) > 0,
+      }))
+      .sort((a, b) => a.label.localeCompare(b.label));
+    return { tools, programs: await programOptions(deps, space) };
+  });
 
   app.post("/api/agent-editor/draft", { schema: { body: agentDraftInput, response: { 200: agentHelpResult } } }, async (req) => {
     const r = await deps.assist.draftInstructions({
