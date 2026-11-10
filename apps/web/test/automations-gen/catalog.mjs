@@ -9,69 +9,51 @@ const kernel = await import(`${root}/packages/kernel/dist/index.js`);
 const autos = await import(`${root}/packages/automations/dist/index.js`);
 const pagesTools = await import(`${root}/packages/pages/dist/tools.js`);
 const { catalog: bundles } = await import(`${root}/packages/bundles/dist/index.js`);
-const { z } = await import(`${root}/packages/kernel/node_modules/zod/index.js`);
 
 const core = autos.createCoreNodes({ hub: {} });
 const pageTools = pagesTools.pageTools({});
 
-// Research stages (the pipeline's shape, architecture 9.7), as the Research plugin registers them.
-const STAGES = [
-  ["collect", "Collect stories", "Gathers new stories from your research feeds."],
-  ["enrich", "Read the stories", "Reads each story in full and notes who, what and when."],
-  ["cluster", "Group the stories", "Puts stories about the same thing together."],
-  ["corroborate", "Check the sources", "Looks for a second source for each group."],
-  ["score", "Rank what matters", "Scores each group by how much it matters to your topics."],
-  ["dossier", "Write the dossier", "Writes one page per top story, with sources."],
-  ["markets", "Check the markets", "Notes market moves on the companies you follow."],
-];
-const stageOutput = z.strictObject({
-  researchRunId: z.string().meta({ description: "The research run, to hand to the next stage." }),
-  counts: z.record(z.string(), z.number()).meta({ description: "How many items this stage kept." }),
+// The Research plugin's own steps and tools (`buildContributions`, exactly what it registers per
+// space; the stub deps are never called: nothing is executed here).
+const research = await import(`${root}/packages/plugin-research/dist/index.js`);
+const contributions = research.buildContributions({
+  config: research.parseConfig({}),
+  clients: () => {
+    throw new Error("not called");
+  },
+  store: {},
+  now: () => new Date(0),
 });
-const researchTools = STAGES.map(([name, title, description]) =>
-  kernel.defineTool({
-    name: `research_${name}`,
-    title,
-    description,
-    input: z.strictObject({
-      researchRunId: z.string().optional().meta({
-        title: "Research run",
-        description: "Leave empty to start a new run; later stages take the one from Collect.",
-      }),
-    }),
-    output: stageOutput,
-    effect: "write",
-    estimateCost: () => 1000,
-    execute: () => Promise.resolve({ output: { researchRunId: "", counts: {} } }),
-  }),
-);
-const researchNodes = researchTools.map((tool, i) => ({
-  ...kernel.nodeFromTool(tool, {
-    type: `research.${STAGES[i][0]}`,
-    label: STAGES[i][1],
-    description: STAGES[i][2],
-  }),
-  category: "tool",
-}));
+const researchTools = contributions.tools;
+const researchNodes = contributions.nodes.map((node) => ({ ...node, category: "tool" }));
 
+// Slack: the real `slack_post` tool and the two steps as the plugin registers them in `enable`.
+const slackPkg = await import(`${root}/packages/plugin-slack/dist/index.js`);
 const slack = {
   id: "slack",
   name: "Slack",
   capabilities: { threads: true, edit: true, maxTextLen: 4000 },
 };
+const slackPost = slackPkg.createSlackPostTool({
+  slackFor: () => {
+    throw new Error("not called");
+  },
+  sentLog: slackPkg.createMemorySentLog(),
+});
 const slackTrigger = {
   ...kernel.channelMessageTrigger(slack, {
     type: "slack.message",
     label: "A Slack message",
-    description: "Starts when someone writes to polvo on Slack, or in a channel you pick.",
+    description:
+      "Starts when you write to the bot in Slack: a direct message, a mention, or any message of yours in a channel it watches. A message that starts an automation does not also start a chat.",
   }),
   category: "trigger",
 };
 const slackSend = {
-  ...kernel.channelSendNode(slack, {
+  ...kernel.nodeFromTool(slackPost, {
     type: "slack.send",
     label: "Send to Slack",
-    description: "Posts a message in a Slack channel, after you approve the exact text.",
+    description: "Posts a message in Slack, after you approve the exact text.",
   }),
   category: "message",
 };
@@ -85,6 +67,7 @@ const nodes = [
 ];
 const tools = [
   ...pageTools.map((t) => reg("core", t)),
+  reg("slack", slackPost),
   ...researchTools.map((t) => reg("research", t)),
 ];
 const pluginNames = { core: "polvo", slack: "Slack", research: "Research" };
