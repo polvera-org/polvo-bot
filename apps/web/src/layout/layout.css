@@ -1,0 +1,575 @@
+/* App frame. Tokens only: no raw colors. Unlayered, so it wins over @polvo/ui layers.
+   Interaction rule everywhere here: hover/active = overlay (background-image), selected =
+   fill (background-color). They compose, so a hovered selected row still reads as selected. */
+
+.text-muted {
+  color: var(--polvo-text-muted);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.stack {
+  display: grid;
+  gap: var(--polvo-space-3);
+}
+
+.page-center {
+  min-height: 100dvh;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: var(--polvo-space-3);
+  padding: var(--polvo-space-4);
+}
+
+.form-actions {
+  display: flex;
+  gap: var(--polvo-space-2);
+  justify-content: flex-end;
+  margin-top: var(--polvo-space-4);
+}
+
+.form-error {
+  margin: 0;
+  padding: var(--polvo-space-2) var(--polvo-space-3);
+  font-size: var(--polvo-text-sm);
+  color: var(--polvo-danger);
+  background-color: var(--polvo-danger-subtle);
+  border-radius: var(--polvo-radius-md);
+}
+
+.form-notice {
+  margin: 0;
+  padding: var(--polvo-space-2) var(--polvo-space-3);
+  font-size: var(--polvo-text-sm);
+  background-color: var(--polvo-surface-2);
+  border-radius: var(--polvo-radius-md);
+}
+
+.form-notice.stack {
+  gap: var(--polvo-space-3);
+  padding: var(--polvo-space-3);
+}
+
+a.link {
+  color: var(--polvo-accent);
+}
+
+/* ---- auth + onboarding ---- */
+
+.auth {
+  min-height: 100dvh;
+  display: grid;
+  align-content: start;
+  justify-items: center;
+  gap: var(--polvo-space-5);
+  padding: max(var(--polvo-space-7), 12vh) var(--polvo-page-gutter) var(--polvo-space-7);
+}
+.auth__brand {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--polvo-space-2);
+  font-size: var(--polvo-text-lg);
+  font-weight: var(--polvo-weight-bold);
+  letter-spacing: var(--polvo-tracking-tight);
+  color: var(--polvo-text);
+}
+.auth__mark {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--polvo-radius-sm);
+  background-color: var(--polvo-accent);
+  color: var(--polvo-accent-contrast);
+  font-size: var(--polvo-text-md);
+}
+.auth__head {
+  display: grid;
+  gap: var(--polvo-space-2);
+  text-align: center;
+}
+.auth__title {
+  margin: 0;
+  font-size: var(--polvo-text-2xl);
+  font-weight: var(--polvo-weight-bold);
+  line-height: var(--polvo-leading-tight);
+  letter-spacing: var(--polvo-tracking-tight);
+}
+.auth__subtitle {
+  margin: 0;
+  color: var(--polvo-text-muted);
+}
+.auth-card {
+  width: min(400px, 100%);
+}
+.auth-card .stack {
+  gap: var(--polvo-space-4);
+}
+.auth__submit {
+  width: 100%;
+  margin-top: var(--polvo-space-2);
+}
+.auth__actions {
+  display: grid;
+  gap: var(--polvo-space-2);
+  margin-top: var(--polvo-space-4);
+}
+.auth-links {
+  margin: 0;
+  font-size: var(--polvo-text-sm);
+  color: var(--polvo-text-muted);
+  text-align: center;
+}
+.auth-links a {
+  color: var(--polvo-accent);
+  font-weight: var(--polvo-weight-medium);
+}
+
+/* ---- frame ---- */
+
+.app {
+  --sidebar-w: 248px;
+  display: grid;
+  grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
+  height: 100dvh;
+  overflow: hidden;
+}
+
+.app__sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--polvo-space-2);
+  min-height: 0;
+  padding: var(--polvo-space-3);
+  background-color: var(--polvo-sidebar-bg);
+  border-right: 1px solid transparent;
+}
+/* dark: the rail and the desk are close in value, so a hairline separates them */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .app__sidebar {
+    border-right-color: var(--polvo-border);
+  }
+}
+:root[data-theme="dark"] .app__sidebar {
+  border-right-color: var(--polvo-border);
+}
+
+/* business switcher = brand row */
+.space-switch {
+  width: 100%;
+  justify-content: flex-start;
+  gap: var(--polvo-space-2);
+  padding: 0 var(--polvo-space-2);
+  height: var(--polvo-control-h-md);
+}
+.space-switch__name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+  font-size: var(--polvo-text-md);
+  font-weight: var(--polvo-weight-bold);
+}
+.space-switch__avatar {
+  background-color: var(--polvo-accent);
+  color: var(--polvo-accent-contrast);
+}
+.space-switch__chevron {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  color: var(--polvo-text-muted);
+}
+
+.sidebar__new {
+  width: 100%;
+  justify-content: flex-start;
+  margin-bottom: var(--polvo-space-2);
+}
+
+.sidebar__scroll {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: var(--polvo-space-5);
+  flex: 1;
+  min-height: 0;
+}
+
+.sidebar__nav {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  align-content: start;
+}
+/* rows sit flush with the scroll edge, so draw their focus ring inside */
+.sidebar__scroll .nav-item:focus-visible,
+.sidebar__scroll .recent__item:focus-visible,
+.sidebar__scroll .recent__all:focus-visible {
+  outline-offset: -2px;
+}
+
+.nav-item {
+  display: flex;
+  align-items: center;
+  gap: var(--polvo-space-3);
+  height: var(--polvo-control-h-md);
+  padding: 0 var(--polvo-space-3);
+  font-size: var(--polvo-text-sm);
+  font-weight: var(--polvo-weight-medium);
+  color: var(--polvo-text);
+  text-decoration: none;
+  border-radius: var(--polvo-radius-md);
+  white-space: nowrap;
+}
+.nav-item > svg {
+  flex: none;
+  color: var(--polvo-text-muted);
+}
+.nav-item:hover {
+  background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
+}
+.nav-item:active {
+  background-image: linear-gradient(var(--polvo-active-overlay), var(--polvo-active-overlay));
+}
+.nav-item:focus-visible {
+  outline: 2px solid var(--polvo-focus-ring);
+  outline-offset: 1px;
+}
+.nav-item[aria-current="page"],
+.nav-item[aria-current="page"] > svg {
+  background-color: var(--polvo-accent-subtle);
+  color: var(--polvo-accent);
+}
+.nav-item[aria-current="page"] > svg {
+  background-color: transparent;
+}
+
+/* recent chats */
+.recent {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+}
+.recent__title {
+  margin: 0;
+  padding: 0 var(--polvo-space-3) var(--polvo-space-1);
+  font-size: var(--polvo-text-xs);
+  font-weight: var(--polvo-weight-medium);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--polvo-text-muted);
+}
+.recent__list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.recent__item,
+.recent__all {
+  display: block;
+  padding: 6px var(--polvo-space-3);
+  font-size: var(--polvo-text-sm);
+  color: var(--polvo-text);
+  text-decoration: none;
+  border-radius: var(--polvo-radius-md);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.recent__all {
+  color: var(--polvo-text-muted);
+}
+.recent__item:hover,
+.recent__all:hover {
+  background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
+}
+.recent__item:active,
+.recent__all:active {
+  background-image: linear-gradient(var(--polvo-active-overlay), var(--polvo-active-overlay));
+}
+.recent__item:focus-visible,
+.recent__all:focus-visible {
+  outline: 2px solid var(--polvo-focus-ring);
+  outline-offset: 1px;
+}
+.recent__item[aria-current="page"] {
+  background-color: var(--polvo-accent-subtle);
+  color: var(--polvo-accent);
+  font-weight: var(--polvo-weight-medium);
+}
+
+.sidebar__foot {
+  display: grid;
+  gap: 2px;
+  padding-top: var(--polvo-space-2);
+  border-top: 1px solid var(--polvo-border);
+}
+.sidebar__foot .user-trigger {
+  width: 100%;
+  justify-content: flex-start;
+  padding: 0 var(--polvo-space-2);
+  overflow: hidden;
+}
+.sidebar__foot .user-trigger .nav-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.app__main {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.app__content {
+  flex: 1;
+  min-height: 0;
+  padding: var(--polvo-space-6) var(--polvo-page-gutter);
+}
+/* Side-by-side panel: sticky offsets count from inside this padding, so stick right at it and fit
+   between the top and bottom padding; a tall panel then never scrolls the page as well. */
+@media (min-width: 1200px) {
+  .app__content .polvo-side-panel {
+    top: 0;
+    max-height: calc(100dvh - 2 * var(--polvo-space-6));
+  }
+}
+/* chat owns its own padding: the thread scrolls, the composer sticks to the bottom */
+.app--chat .app__content {
+  padding: 0;
+  overflow: hidden;
+}
+
+.app__topbar,
+.app__tabbar {
+  display: none;
+}
+
+/* ---- tablet: icon rail ---- */
+
+@media (min-width: 768px) and (max-width: 1023px) {
+  .app {
+    --sidebar-w: 64px;
+  }
+  .app__sidebar {
+    align-items: center;
+    padding: var(--polvo-space-3) var(--polvo-space-2);
+  }
+  .app__sidebar .nav-label,
+  .sidebar__recent {
+    display: none;
+  }
+  .space-switch,
+  .sidebar__new,
+  .nav-item,
+  .sidebar__foot .user-trigger {
+    justify-content: center;
+    width: var(--polvo-control-h-md);
+    padding: 0;
+  }
+  .sidebar__scroll {
+    margin: 0;
+    padding: 0;
+  }
+}
+
+/* ---- mobile: top bar + bottom tab bar ---- */
+
+@media (max-width: 767px) {
+  .app {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .app__sidebar {
+    display: none;
+  }
+  .app__topbar {
+    display: flex;
+    align-items: center;
+    gap: var(--polvo-space-1);
+    min-height: 52px;
+    padding: 0 var(--polvo-space-2) 0 var(--polvo-space-4);
+    padding-top: env(safe-area-inset-top);
+    background-color: var(--polvo-bg);
+    border-bottom: 1px solid var(--polvo-border);
+  }
+  .app--thread .app__topbar {
+    padding-left: var(--polvo-space-1);
+  }
+  .app__topbar-agent {
+    flex: none;
+    margin-right: var(--polvo-space-1);
+  }
+  .app__topbar-title {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--polvo-text-lg);
+    font-weight: var(--polvo-weight-bold);
+    letter-spacing: var(--polvo-tracking-tight);
+  }
+  /* the top bar carries the title on phones; the page h1 stays for screen readers */
+  .app__content .polvo-page-header__title {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .app__content {
+    padding: var(--polvo-space-4) var(--polvo-page-gutter) var(--polvo-space-6);
+  }
+
+  .app__tabbar {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    padding: 0 var(--polvo-space-1) env(safe-area-inset-bottom);
+    background-color: var(--polvo-surface);
+    border-top: 1px solid var(--polvo-border);
+  }
+  /* the composer owns the bottom edge in a thread; a full-screen panel covers everything */
+  .app--thread .app__tabbar,
+  .app:has(.polvo-panel-layout[data-panel-open]) .app__tabbar {
+    display: none;
+  }
+  .tab-item,
+  .app__tabbar .tab-item.polvo-button {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    height: 56px;
+    padding: 0;
+    font-size: var(--polvo-text-xs);
+    font-weight: var(--polvo-weight-medium);
+    color: var(--polvo-text-muted);
+    text-decoration: none;
+    background-color: transparent;
+    border: none;
+    border-radius: var(--polvo-radius-md);
+  }
+  .tab-item:focus-visible {
+    outline: 2px solid var(--polvo-focus-ring);
+    outline-offset: -2px;
+  }
+  .tab-item[aria-current="page"] {
+    color: var(--polvo-accent);
+  }
+}
+
+/* ---- "More" sheet (mobile) ---- */
+
+.more-sheet__body {
+  display: grid;
+  gap: var(--polvo-space-3);
+}
+.more-sheet__body .space-switch {
+  border: 1px solid var(--polvo-border);
+}
+.more-sheet__body :is(.recent__item, .recent__all) {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding-block: 0;
+}
+.more-sheet__account {
+  display: flex;
+  align-items: center;
+  gap: var(--polvo-space-3);
+  padding-top: var(--polvo-space-3);
+  border-top: 1px solid var(--polvo-border);
+}
+.more-sheet__account .user-menu__who {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: normal;
+}
+.more-sheet__account .user-menu__who > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---- user menu ---- */
+
+.user-menu {
+  display: grid;
+  gap: var(--polvo-space-3);
+  min-width: 240px;
+  padding: var(--polvo-space-2);
+}
+.user-menu__who {
+  display: grid;
+  padding: var(--polvo-space-1) var(--polvo-space-2) 0;
+  font-size: var(--polvo-text-sm);
+  overflow-wrap: anywhere;
+}
+.user-menu .polvo-button {
+  justify-content: flex-start;
+}
+
+/* ---- pages ---- */
+
+.page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--polvo-space-5);
+  max-width: var(--polvo-page-max);
+  margin: 0 auto;
+}
+.page--reading {
+  max-width: var(--polvo-reading-max);
+}
+.page > .polvo-page-header {
+  margin-bottom: 0;
+}
+.page__title {
+  margin: 0;
+  font-size: var(--polvo-text-xl);
+  font-weight: var(--polvo-weight-bold);
+  letter-spacing: var(--polvo-tracking-tight);
+}
+.inline-form {
+  display: flex;
+  gap: var(--polvo-space-2);
+  align-items: flex-end;
+  flex-wrap: wrap;
+}
+.inline-form > * {
+  flex: 1 1 200px;
+}
+.inline-form > .inline-form__action {
+  flex: 0 0 auto;
+}
+.copy-line {
+  display: flex;
+  gap: var(--polvo-space-2);
+  align-items: center;
+}
+.copy-line > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+/* full-page loading: a few quiet skeleton rows, no text */
+.page-loading {
+  width: min(360px, 80vw);
+}

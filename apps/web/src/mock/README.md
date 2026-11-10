@@ -1,0 +1,147 @@
+# Mock transport
+
+An in-browser stand-in for the polvo API. The web app runs end to end without a backend: same
+paths, same DTOs (`@polvo/shared`), same error bodies, same SSE run stream.
+
+Every path, body and event shape here is **PROVISIONAL**. They freeze at the `contract-freeze` step.
+When the real API lands, the mock follows the contract and not the other way round.
+
+## Turning it on and off
+
+| Command                    | Transport                                |
+| -------------------------- | ---------------------------------------- |
+| `pnpm dev`                 | mock (default in dev)                    |
+| `VITE_MOCK=0 pnpm dev`     | real API through the dev proxy (`:4420`) |
+| `pnpm build`               | real API, no mock code in `dist/`        |
+| `VITE_MOCK=1 pnpm build`   | mock, as a lazy `mock-*.js` chunk        |
+
+## How the switch works
+
+The app reaches the network in exactly two places, both in `src/api/transport.ts`:
+
+- `transportFetch(url, init)`, used by `request()` in `client.ts`;
+- `openEventSource(url)`, used by `subscribeRun()` in `sse.ts`.
+
+Each function checks `import.meta.env.VITE_MOCK === "1"` inline. When the flag is set, it does
+`await import("../mock")` and hands the call to `mockFetch` or `openMockEventSource`. Otherwise it
+calls `fetch` or `new EventSource`.
+
+`vite.config.ts` defines the flag as a constant, so Rollup folds the branch and drops the dynamic
+import. With the flag off, no mock code ships. This was checked by grepping `dist/` after a build.
+
+Views never import this folder. An ESLint `no-restricted-imports` rule enforces it for
+`src/routes`, `src/components` and `src/layout`. They go through `src/api`, which does not know
+which transport is live. The one mock-aware call is `canResetDemoData()` (= `isMockTransport()`),
+which shows the Reset button in Settings → General. That button hits `POST /__mock/reset`.
+
+## Layout
+
+| File              | What it does                                                                                     |
+| ----------------- | ------------------------------------------------------------------------------------------------ |
+| `index.ts`        | Singleton entry (`mockFetch`, `openMockEventSource`, `configureMockServer`, `resetMockData`)      |
+| `server.ts`       | `createMockServer`: URL parsing, latency, route dispatch, errors as `ApiErrorBody`, `MockEventSource` |
+| `router.ts`       | `RouteTable`: `METHOD /path/:param` patterns. Static segments beat params, so order does not matter |
+| `http.ts`         | `route()`, `MockContext`, `HttpError` helpers (`notFound`, `conflict`, `invalid`), zod `parse()` |
+| `store.ts`        | `MockDb`: named tables keyed by `id`, seeded from `fixtures/`, debounced save to localStorage    |
+| `player.ts`       | `RunPlayer`: plays scripted run events into the store, with approval pauses and resume after reload |
+| `scripts.ts`      | Builds a run's events from the prompt (see below)                                                |
+| `types.ts`        | Row types (DTO plus `spaceId`) and table names `T`                                               |
+| `fixtures/*.ts`   | Seed data, one file per domain. Stable ids come from `fid(kind, n)`                              |
+| `domains/*.ts`    | Route handlers, one file per domain. `domains/index.ts` collects them                            |
+
+Persistence is localStorage key `polvo.mock.v1`, so edits survive a reload. "Reset demo data" in
+Settings → General reseeds everything. The default latency is 80 to 220 ms per request. Runs play
+at realistic pace: text arrives in 30 to 60 ms chunks and a tool call takes 0.4 to 1.2 s.
+
+## Scripted runs
+
+The prompt picks one of four scripts (`pickScript` in `scripts.ts`):
+
+| The prompt contains                                         | Script       | What you see                                                         |
+| ----------------------------------------------------------- | ------------ | -------------------------------------------------------------------- |
+| approve, install, deploy, push, run                         | `approval`   | Tool steps, then an approval card. Approve or Deny picks the branch. |
+| delegate, ask, research (agent has a team edge)             | `delegation` | Hand-off card linking to a child session that runs on its own         |
+| fix, change, edit, write, refactor, add, update (agent has a workspace) | `diff` | Tool steps and a diff card: Commit, Open PR or Discard        |
+| anything else                                               | `default`    | A plain streamed answer                                               |
+
+The first three chat starters on the home screen trigger `diff`, `approval` and `delegation`.
+Timings come from a generator seeded with the run id, so a given run always plays the same way.
+
+## Endpoints
+
+All paths sit under `/api`. Space-scoped routes need an `x-space-id` header (`?space=` for SSE),
+or they answer `space_forbidden`. `/me` and `/spaces` are host-level.
+
+```
+GET    /me
+GET    /spaces                       POST /spaces              PATCH /spaces/:id
+GET    /harnesses
+
+GET    /sessions                     POST /sessions
+GET    /sessions/:id                 PATCH /sessions/:id
+POST   /sessions/:id/messages        → { message, run }
+GET    /sessions/:id/diff
+POST   /sessions/:id/commit          POST /sessions/:id/discard   POST /sessions/:id/pr
+GET    /runs/:id                     POST /runs/:id/cancel
+GET    /runs/:id/events?after=&space=   (SSE, one event name per RunEvent type)
+POST   /runs/:id/approvals/:approvalId  { decision: "approve" | "deny" }
+
+GET    /agents                       POST /agents
+GET    /agents/:id                   PATCH /agents/:id         DELETE /agents/:id
+GET    /skills                       POST /skills
+GET    /skills/:id                   PATCH /skills/:id         DELETE /skills/:id
+GET    /team/edges                   POST /team/edges          DELETE /team/edges/:id
+
+GET    /automations                  POST /automations
+GET    /automations/node-types
+GET    /automations/:id              PATCH /automations/:id    DELETE /automations/:id
+POST   /automations/:id/run          GET /automations/:id/runs
+GET    /automation-runs/:id
+
+GET    /pages
+GET    /pages/:name                  DELETE /pages/:name
+POST   /pages/:name/deploys/:version/publish
+POST   /pages/:name/unpublish
+
+GET    /plugins                      PATCH /plugins/:id
+GET    /market                       POST /market/:id/install
+
+GET    /workspaces                   POST /workspaces
+PATCH  /workspaces/:id               DELETE /workspaces/:id
+GET    /credentials                  POST /credentials
+PATCH  /credentials/:id              DELETE /credentials/:id
+
+POST   /__mock/reset                 (mock only)
+```
+
+The test `test/mock-router.test.ts` checks the core of this list against `RouteTable.list()`.
+
+## Adding a domain
+
+Example: a domain called `widgets`.
+
+1. **Contract.** Add the DTOs and zod inputs to `packages/shared/src/widgets.ts`, then export them
+   from `packages/shared/src/index.ts`.
+2. **Client.** Write `src/api/widgets.ts` with plain functions over `request()`, plus hooks on
+   `useSpaceQuery` and `useInvalidateSpace`. Re-export it from `src/api/index.ts`.
+3. **Fixtures.** Write `src/mock/fixtures/widgets.ts`. Add a `K.widget` kind in `fixtures/ids.ts`
+   for stable ids. Add the table to `T` in `types.ts` and to `seed()` in `fixtures/index.ts`.
+4. **Handlers.** Write `src/mock/domains/widgets.ts` and export `routes`, built with `route()`.
+   Validate bodies with `parse(schema, ctx.body)`, scope rows with `ctx.space()`, and return DTOs
+   through `strip()`. Then add `...widgets` to `allRoutes` in `domains/index.ts`.
+5. **Views.** Write `src/routes/widgets/index.tsx` exporting `widgetsRoutes`, spread it in
+   `src/router.tsx`, and add a nav entry in `src/layout/nav.ts` if it needs one.
+6. **Tests.** Add a smoke case to `test/routes.test.tsx`. If the domain has real logic, add a
+   handler test too.
+
+Fixture content must be plausible and generic. Never put real people, secrets, or tokens in it,
+not even fake ones that look real. Credentials are metadata only: the mock never keeps a secret
+value and never returns one.
+
+## Tests
+
+`test/helpers.tsx` provides:
+
+- `startMockServer()`: memory storage, no latency, instant runs;
+- `renderApp(path)`: the full app on a memory router;
+- `mountApp(path)`: remounts on the same mock data, which is how tests simulate a reload.

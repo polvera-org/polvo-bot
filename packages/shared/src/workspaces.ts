@@ -1,0 +1,45 @@
+import { z } from "zod";
+
+import { isoDate } from "./common.js";
+
+/**
+ * PROVISIONAL (frozen at `contract-freeze`).
+ *
+ * A workspace is a git repo a space's agents work in, by local path or clone URL. A space has N.
+ * Each session gets its own worktree on an `agent/<slug>` branch of its workspace. Chats with no
+ * workspace run in a per-space scratch directory.
+ */
+
+export const workspaceSource = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("path"), path: z.string().trim().min(1).max(1024) }),
+  z.object({ kind: z.literal("clone"), url: z.string().trim().min(1).max(2048) }),
+]);
+export type WorkspaceSource = z.infer<typeof workspaceSource>;
+
+export const workspaceSchema = z.object({
+  id: z.uuid(),
+  name: z.string(),
+  source: workspaceSource,
+  /** Branch sessions start from and PRs target. */
+  defaultBranch: z.string(),
+  /** Clone or path check state. */
+  status: z.enum(["ready", "cloning", "missing", "error"]),
+  createdAt: isoDate,
+  updatedAt: isoDate,
+});
+export type WorkspaceDto = z.infer<typeof workspaceSchema>;
+
+export const workspaceCreateInput = z.object({
+  name: z.string().trim().min(1).max(80),
+  source: workspaceSource,
+  defaultBranch: z.string().trim().min(1).max(200).default("main"),
+});
+export type WorkspaceCreateInput = z.input<typeof workspaceCreateInput>;
+
+export const workspacePatchInput = z
+  .object({
+    name: z.string().trim().min(1).max(80),
+    defaultBranch: z.string().trim().min(1).max(200),
+  })
+  .partial();
+export type WorkspacePatchInput = z.input<typeof workspacePatchInput>;
