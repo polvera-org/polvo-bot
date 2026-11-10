@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+### Docs
+
+Getting the repository ready to publish as open source. No behaviour changed.
+
+- A new README for people who are not engineers as well as developers, with the Polvo mascot
+  (`docs/assets/polvo.svg`), a quick start, bring-your-own-keys, and an honest status section.
+- The licence is stated everywhere: `AGPL-3.0-only` in every `package.json`, the licence text in
+  `LICENSE`, and [docs/licensing.md](docs/licensing.md) in plain words, with the third-party
+  licences. A draft contributor licence agreement is in `CLA.md`; it needs legal review.
+- `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, and GitHub templates for bug reports,
+  feature requests and pull requests.
+- Developer docs: [architecture](docs/architecture.md), [coding standards](docs/coding-standards.md),
+  [patterns](docs/patterns.md), and an index of every doc in [docs/README.md](docs/README.md).
+- `AGENTS.md` and `CLAUDE.md` are now a generic brief for coding agents. Personal references were
+  removed from docs and code comments.
+
 ## First version (2026-11-10)
 
 The first working version of Polvo, run and accepted on a developer's Mac. Nothing is hosted or
