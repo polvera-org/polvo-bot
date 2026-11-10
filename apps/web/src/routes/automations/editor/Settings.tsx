@@ -48,6 +48,8 @@ export function SettingsSheet({
   preview,
   diff,
   onRestore,
+  onTakeUpdate,
+  takingUpdate,
   onDelete,
 }: {
   open: boolean;
@@ -58,8 +60,12 @@ export function SettingsSheet({
   preview: AutomationUpdatePreview | undefined;
   diff: Difference | null;
   onRestore: () => void;
+  /** Takes the plugin's newer version (saved at once; the copy stays on or off as it was). */
+  onTakeUpdate: () => void;
+  takingUpdate: boolean;
   onDelete: () => void;
 }) {
+  const update = automation?.source?.updateAvailable ? automation.source : null;
   const cap = doc.dailyCapMicrousd;
   const capError =
     cap !== null && (!Number.isFinite(cap) || cap < 0)
@@ -122,7 +128,48 @@ export function SettingsSheet({
               From {automation.source.plugin === "core" ? "polvo" : automation.source.plugin},
               version {automation.source.installedVersion}
             </h3>
-            {diff && anyDifference(diff) ? (
+            {update && preview ? (
+              <>
+                <p>
+                  <Badge variant="accent">Version {update.latestVersion} is out</Badge>
+                </p>
+                <ul className="aed-diff">
+                  {preview.diff.added.length > 0 ? (
+                    <li>
+                      Adds{" "}
+                      {preview.diff.added.length === 1
+                        ? "a step"
+                        : `${preview.diff.added.length} steps`}
+                    </li>
+                  ) : null}
+                  {preview.diff.changed.length > 0 ? (
+                    <li>
+                      Changes{" "}
+                      {preview.diff.changed.length === 1
+                        ? "a step"
+                        : `${preview.diff.changed.length} steps`}
+                    </li>
+                  ) : null}
+                  {preview.diff.removed.length > 0 ? (
+                    <li>
+                      Removes{" "}
+                      {preview.diff.removed.length === 1
+                        ? "a step"
+                        : `${preview.diff.removed.length} steps`}
+                    </li>
+                  ) : null}
+                  {preview.diff.edgesChanged ? <li>Changes the order or the paths</li> : null}
+                </ul>
+                <Button variant="secondary" loading={takingUpdate} onClick={onTakeUpdate}>
+                  Take version {update.latestVersion}
+                </Button>
+                <p className="aed-muted">
+                  {update.edited
+                    ? "It replaces the changes you made, and saves at once."
+                    : "It saves at once. On or off stays as it is."}
+                </p>
+              </>
+            ) : diff && anyDifference(diff) ? (
               <>
                 <p>
                   <Badge variant="accent">Changed by you</Badge>

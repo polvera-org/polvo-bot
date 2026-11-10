@@ -4,22 +4,28 @@ import { isoDate } from "./common.js";
 import { automationNodeKind } from "./plugins.js";
 
 /**
- * PROVISIONAL (frozen at `contract-freeze`).
+ * The automations contract (frozen at `integrate-automations`). Both sides parse with these
+ * schemas: the API answers them from `@polvo/automations`, the mock answers the same shapes.
  *
  * An automation is a small graph: one trigger, then steps (`packages/automations/README.md`).
- * Node types come from plugins; the editor reads them from the editor catalog
- * (`GET /automations/catalog`), which mirrors `EditorCatalog` of `@polvo/automations` exactly.
+ * Step types come from plugins; the editor reads them from the editor catalog
+ * (`GET /automations/catalog`), which is `EditorCatalog` of `@polvo/automations` plus the space's
+ * time zone and the plugins whose steps are not available here.
  *
- * A routine is an automation that was installed (by a plugin or from the market) and switched on;
- * see `isRoutine`. The Research plugin's morning digest is the canonical example.
- *
- * Where this differs from `@polvo/automations` (to close at `integrate-automations`):
- * - a node here always carries `kind` and `label` (the real `GraphNode` has an optional label and
- *   no kind: the API fills both from the catalog when it answers, and ignores `kind` on save);
- * - the computed parts of `AutomationView` (`issues`, `runnable`, `triggerSummary`, `nextRunAt`,
- *   `source`) sit flat on the DTO, optional so rows built before them still type-check;
- * - an `invalid_graph` refusal is a 400 `validation_error` whose `details` is
- *   `{ code: "invalid_graph", issues }`.
+ * Decisions (see `docs/design/contract.md`):
+ * - A step's `kind` is derived from the catalog on the way out and ignored on the way in; `label`
+ *   is stored (empty when the owner never named the step).
+ * - The computed parts (`issues`, `runnable`, `triggerSummary`, `nextRunAt`, `source`,
+ *   `disabledReason`, `lastRunId`, `lastRunSummary`, `waitingRunId`, `threadId`, `timeZone`) are
+ *   computed by the API from real data and sit flat on the DTO.
+ * - A refused graph is a 400 `validation_error` whose `details` is
+ *   `{ reason: "invalid_graph", issues }` (`InvalidGraphDetails`).
+ * - A step waiting for the owner (or for its agent) has its own state, `waiting`, with
+ *   `waitingFor` saying for what.
+ * - Run states keep one spelling, `canceled`; the engine's `partial` is `succeeded` with
+ *   `partial: true`, and a firing that was skipped (missed, overlap, budget) is `canceled` with
+ *   `skipReason` and a sentence in `missedReason`.
+ * - Schedules run in the space's time zone (`timeZone`); `nextRunAt` is an instant.
  */
 
 /** Per-step override of how a step is retried (`NodePolicy` of the kernel). */
@@ -38,7 +44,9 @@ export const automationNodeSchema = z.object({
   id: z.string().min(1).max(64),
   /** Node type id from the catalog (`core.schedule`, `research.collect`). */
   type: z.string(),
+  /** Derived from the catalog when answered; a step of a type that is gone reads `action`. */
   kind: automationNodeKind,
+  /** The owner's name for the step; empty when it has none. */
   label: z.string(),
   config: z.record(z.string(), z.unknown()),
   /** Canvas position; the runner ignores it. */
@@ -47,6 +55,13 @@ export const automationNodeSchema = z.object({
   policy: nodePolicySchema.partial().optional(),
 });
 export type AutomationNode = z.infer<typeof automationNodeSchema>;
+
+/** A step as it is sent: `kind` is ignored (the catalog says), `label` may be left out. */
+export const automationNodeInputSchema = automationNodeSchema.extend({
+  kind: automationNodeKind.optional(),
+  label: z.string().max(200).default(""),
+});
+export type AutomationNodeInput = z.input<typeof automationNodeInputSchema>;
 
 export const automationEdgeSchema = z.object({
   id: z.string().min(1).max(64),
@@ -59,7 +74,7 @@ export type AutomationEdge = z.infer<typeof automationEdgeSchema>;
 
 /** The graph itself, as the validate endpoint takes it. */
 export const automationGraphSchema = z.object({
-  nodes: z.array(automationNodeSchema).max(100),
+  nodes: z.array(automationNodeInputSchema).max(100),
   edges: z.array(automationEdgeSchema).max(200),
 });
 export type AutomationGraph = z.infer<typeof automationGraphSchema>;
@@ -114,7 +129,7 @@ export const automationSourceSchema = z.object({
 });
 export type AutomationSource = z.infer<typeof automationSourceSchema>;
 
-/** Why an automation cannot run, in words for the owner (`ui-automations`; optional). */
+/** Why an automation cannot run, in words for the owner. Computed by the API from the issues. */
 export const disabledReasonSchema = z.object({
   /** `needs_plugin`: a step belongs to a plugin that is off here. `needs_fix`: other errors. */
   kind: z.enum(["needs_plugin", "needs_fix"]),
@@ -127,6 +142,17 @@ export const disabledReasonSchema = z.object({
 });
 export type DisabledReason = z.infer<typeof disabledReasonSchema>;
 
+/** Run states, one spelling. The engine's `partial` and `skipped` are told by other fields. */
+export const AUTOMATION_RUN_STATES = [
+  "queued",
+  "running",
+  "succeeded",
+  "failed",
+  "canceled",
+] as const;
+export const automationRunStatus = z.enum(AUTOMATION_RUN_STATES);
+export type AutomationRunStatus = z.infer<typeof automationRunStatus>;
+
 export const automationSchema = z.object({
   id: z.uuid(),
   name: z.string(),
@@ -134,16 +160,15 @@ export const automationSchema = z.object({
   enabled: z.boolean(),
   nodes: z.array(automationNodeSchema),
   edges: z.array(automationEdgeSchema),
-  /** Plugin that installed it (`research`), `market` for a market install, null if hand-made. */
+  /** Plugin that installed it (`research`), `market` for a ready-made one of polvo's own, null if hand-made. */
   installedBy: z.string().nullable(),
-  /** Market entry it came from. */
+  /** Ready-made entry it came from (`core/morning-summary`). */
   marketEntryId: z.string().nullable(),
   lastRunAt: isoDate.nullable(),
-  lastRunStatus: z.enum(["queued", "running", "succeeded", "failed", "canceled"]).nullable(),
+  lastRunStatus: automationRunStatus.nullable(),
   createdAt: isoDate,
   updatedAt: isoDate,
-  // Added by the editor. Optional so rows built before them still type-check; the API always
-  // sends them. They mirror `AutomationView` of @polvo/automations.
+  // Computed by the API (the mock computes the same). Optional so older fixtures type-check.
   /** Spending limit per day, in millionths of a dollar. Null: the space's default. */
   dailyCapMicrousd: z.number().int().nonnegative().nullable().optional(),
   /** Goes up when the graph changes. */
@@ -152,20 +177,25 @@ export const automationSchema = z.object({
   issues: z.array(graphIssueSchema).optional(),
   /** No error among the issues: it can be switched on and run. */
   runnable: z.boolean().optional(),
-  /** "Every day at 08:00". */
+  /** "Every day at 08:00", in the space's time zone. */
   triggerSummary: z.string().optional(),
   /** When it fires next; null when off or not on a schedule. */
   nextRunAt: isoDate.nullable().optional(),
+  /** The IANA time zone its schedule runs in (the space's): "America/Sao_Paulo". */
+  timeZone: z.string().optional(),
   /** Set for one installed from a plugin's ready-made automations. */
   source: automationSourceSchema.nullable().optional(),
-  // Added by `ui-automations` (optional, as above).
   /** Set when the saved graph cannot run, whether it is switched on or not. */
   disabledReason: disabledReasonSchema.nullable().optional(),
+  /** Why it was switched off by polvo (its plugin was switched off, an update needs setting up). */
+  offReason: z.string().nullable().optional(),
   /** The newest run, and one line on how it went ("5 kept, 13 dropped"; the reason if it failed). */
   lastRunId: z.uuid().nullable().optional(),
   lastRunSummary: z.string().nullable().optional(),
   /** A run of this automation that waits for the owner's OK right now. */
   waitingRunId: z.uuid().nullable().optional(),
+  /** Its own thread in Chats, where runs post (opened when it is first switched on or run). */
+  threadId: z.uuid().nullable().optional(),
 });
 export type AutomationDto = z.infer<typeof automationSchema>;
 
@@ -179,7 +209,7 @@ export const automationInput = z.object({
   name: z.string().trim().min(1).max(120),
   description: z.string().max(2000).default(""),
   enabled: z.boolean().default(false),
-  nodes: z.array(automationNodeSchema).max(100).default([]),
+  nodes: z.array(automationNodeInputSchema).max(100).default([]),
   edges: z.array(automationEdgeSchema).max(200).default([]),
   dailyCapMicrousd: dailyCap.optional(),
 });
@@ -190,76 +220,96 @@ export const automationPatch = z
     name: z.string().trim().min(1).max(120),
     description: z.string().max(2000),
     enabled: z.boolean(),
-    nodes: z.array(automationNodeSchema).max(100),
+    nodes: z.array(automationNodeInputSchema).max(100),
     edges: z.array(automationEdgeSchema).max(200),
     dailyCapMicrousd: dailyCap,
   })
   .partial();
 export type AutomationPatch = z.input<typeof automationPatch>;
 
-/** `details` of a 400 that refused a graph with errors (switching on, or saving while on). */
+/** `details` of a 400 that refused a graph with errors (switching on, running, saving while on). */
 export interface InvalidGraphDetails {
-  code: "invalid_graph";
+  reason: "invalid_graph";
   issues: GraphIssue[];
 }
 
+/** `POST /automations/:id/update`: replace the copy with the plugin's version. `force` when edited. */
+export const applyUpdateInput = z.object({ force: z.boolean().optional() });
+export type ApplyUpdateInput = z.infer<typeof applyUpdateInput>;
+
 // ---------- runs ----------
 
-export const AUTOMATION_RUN_STATES = [
-  "queued",
+export const NODE_RUN_STATES = [
+  "pending",
   "running",
+  "waiting",
   "succeeded",
   "failed",
-  "canceled",
+  "skipped",
 ] as const;
-export const NODE_RUN_STATES = ["pending", "running", "succeeded", "failed", "skipped"] as const;
+
+/**
+ * Why a step failed. `denied`: the owner said no. `expired`: nobody answered in time. `stopped`:
+ * the owner stopped the run. `budget`, `restart`, `timeout`: the engine's reasons (AUTO-13,
+ * AUTO-12, AUTO-11). `error`: anything else (see `error`).
+ */
+export const NODE_FAIL_REASONS = [
+  "budget",
+  "restart",
+  "timeout",
+  "denied",
+  "expired",
+  "stopped",
+  "error",
+] as const;
 
 export const nodeRunSchema = z.object({
   nodeId: z.string(),
   status: z.enum(NODE_RUN_STATES),
   startedAt: isoDate.nullable(),
   finishedAt: isoDate.nullable(),
-  /** Short human summary of the output ("12 stories, 3 kept"). */
+  /** Short human summary ("12 stories, 3 kept"; the question while it waits for your OK). */
   summary: z.string().nullable(),
   error: z.string().nullable(),
-  /** Session a node opened (an agent prompt action), to jump into the transcript. */
+  /** The conversation an agent step worked in, to read the transcript. */
   sessionId: z.uuid().nullable(),
-  /**
-   * Added by the editor (optional). The real runner has a `waiting` state; here a waiting step is
-   * `running` with `waitingFor` set, so existing readers keep working.
-   */
+  /** Set while `waiting`: the owner's OK, or the agent's answer. */
   waitingFor: z.enum(["approval", "agent"]).nullable().optional(),
   /** The step's result (plain JSON), for "see what it made". */
   output: z.unknown().optional(),
   /** What the step cost, in millionths of a dollar (agent steps and paid tools). */
   costMicrousd: z.number().int().nonnegative().nullable().optional(),
-  /**
-   * Why a failed step failed, as a code the screen turns into "what to do next". `denied`: the
-   * owner said no. `stopped`: the owner stopped the run. `budget`, `restart`, `timeout`: the
-   * engine's reasons (AUTO-12, AUTO-13, AUTO-11). `error`: anything else (see `error`).
-   */
-  reason: z
-    .enum(["budget", "restart", "timeout", "denied", "stopped", "error"])
-    .nullable()
-    .optional(),
+  reason: z.enum(NODE_FAIL_REASONS).nullable().optional(),
+  /** The step's type and name in the graph the run executed (a snapshot: the step may be gone since). */
+  type: z.string().optional(),
+  label: z.string().optional(),
 });
 export type NodeRunDto = z.infer<typeof nodeRunSchema>;
 
 export const automationRunSchema = z.object({
   id: z.uuid(),
   automationId: z.uuid(),
-  status: z.enum(AUTOMATION_RUN_STATES),
-  /** What started it: `schedule`, `manual`, `slack`. */
+  status: automationRunStatus,
+  /** What started it: `schedule`, `manual`, or the plugin of its trigger (`slack`). */
   trigger: z.string(),
   nodes: z.array(nodeRunSchema),
   startedAt: isoDate,
   finishedAt: isoDate.nullable(),
   /**
-   * Set on a run that never happened because its time passed while polvo was not running (more
-   * than 30 minutes late, so it was skipped). Status is `canceled`; every step is `skipped`.
-   * The sentence says so, in plain words.
+   * Set on a firing that never ran: its time passed while polvo was not running (more than 30
+   * minutes late), the previous run was still going, or the week's budget was spent. Status is
+   * `canceled`; every step is `skipped`. The sentence says so, in plain words.
    */
   missedReason: z.string().nullable().optional(),
+  skipReason: z.enum(["missed", "overlap", "budget"]).nullable().optional(),
+  /** `succeeded`, but a step that was allowed to fail did. */
+  partial: z.boolean().optional(),
+  /** The note given with "Run it now". */
+  note: z.string().nullable().optional(),
+  /** What the whole run cost, in millionths of a dollar. */
+  costMicrousd: z.number().int().nonnegative().optional(),
+  /** The run this one retried. */
+  retryOf: z.uuid().nullable().optional(),
 });
 export type AutomationRunDto = z.infer<typeof automationRunSchema>;
 
@@ -281,89 +331,137 @@ export type NodeCategory = "trigger" | "agent" | "tool" | "logic" | "message";
 export type FieldWidget =
   "agent" | "workspace" | "tool" | "tool_input" | "textarea" | "schedule" | "harness" | "model";
 
-export interface OutputField {
+const jsonSchema = z.record(z.string(), z.unknown());
+const nodeCategory = z.enum(["trigger", "agent", "tool", "logic", "message"]);
+
+export const outputFieldSchema = z.object({
   /** Dotted path under the step's output: `text`, `counts.items`. */
-  path: string;
-  type: string;
-  description?: string;
-}
+  path: z.string(),
+  type: z.string(),
+  description: z.string().optional(),
+});
+export type OutputField = z.infer<typeof outputFieldSchema>;
 
-export interface NodeTypeInfo {
-  type: string;
-  kind: "trigger" | "action";
-  pluginId: string;
-  pluginName: string;
-  label: string;
-  description: string;
-  category: NodeCategory;
+export const nodeTypeInfoSchema = z.object({
+  type: z.string(),
+  kind: z.enum(["trigger", "action"]),
+  pluginId: z.string(),
+  pluginName: z.string(),
+  label: z.string(),
+  description: z.string(),
+  category: nodeCategory,
   /** Output handles: `["out"]`, or `["true", "false"]` for a branch. */
-  ports: string[];
-  policy: NodePolicy;
-  configSchema: JsonSchema;
-  outputSchema: JsonSchema;
-  outputs: OutputField[];
-  mayAskApproval: boolean;
-}
+  ports: z.array(z.string()),
+  policy: nodePolicySchema,
+  configSchema: jsonSchema,
+  outputSchema: jsonSchema,
+  outputs: z.array(outputFieldSchema),
+  mayAskApproval: z.boolean(),
+});
+export type NodeTypeInfo = z.infer<typeof nodeTypeInfoSchema>;
 
-export interface ToolInfo {
-  name: string;
-  title: string;
-  description: string;
-  effect: "read" | "write" | "outward";
-  pluginId: string;
-  needsApproval: boolean;
-  paid: boolean;
-  inputSchema: JsonSchema;
-  outputSchema: JsonSchema;
-  outputs: OutputField[];
-}
+export const toolInfoSchema = z.object({
+  name: z.string(),
+  title: z.string(),
+  description: z.string(),
+  effect: z.enum(["read", "write", "outward"]),
+  pluginId: z.string(),
+  needsApproval: z.boolean(),
+  paid: z.boolean(),
+  inputSchema: jsonSchema,
+  outputSchema: jsonSchema,
+  outputs: z.array(outputFieldSchema),
+});
+export type ToolInfo = z.infer<typeof toolInfoSchema>;
 
-export interface NodePreset {
-  id: string;
-  label: string;
-  description: string;
-  category: NodeCategory;
-  type: string;
-  config: Record<string, unknown>;
-}
+export const nodePresetSchema = z.object({
+  id: z.string(),
+  label: z.string(),
+  description: z.string(),
+  category: nodeCategory,
+  type: z.string(),
+  config: z.record(z.string(), z.unknown()),
+});
+export type NodePreset = z.infer<typeof nodePresetSchema>;
 
-export interface EditorCatalog {
-  nodeTypes: NodeTypeInfo[];
-  tools: ToolInfo[];
-  presets: NodePreset[];
-  references: { syntax: string; description: string }[];
-  branchOps: readonly string[];
-  limits: { nodes: number; edges: number; outputBytes: number; maxParallel: number };
-  defaultPort: string;
-}
+/** A plugin whose steps cannot be used in this space, and why. */
+export const unavailablePluginSchema = z.object({
+  pluginId: z.string(),
+  pluginName: z.string(),
+  /** "Switch Slack on in Settings, under Plugins, to use its steps." */
+  reason: z.string(),
+});
+export type UnavailablePlugin = z.infer<typeof unavailablePluginSchema>;
+
+export const editorCatalogSchema = z.object({
+  nodeTypes: z.array(nodeTypeInfoSchema),
+  tools: z.array(toolInfoSchema),
+  presets: z.array(nodePresetSchema),
+  references: z.array(z.object({ syntax: z.string(), description: z.string() })),
+  branchOps: z.array(z.string()).readonly(),
+  limits: z.object({
+    nodes: z.number().int(),
+    edges: z.number().int(),
+    outputBytes: z.number().int(),
+    maxParallel: z.number().int(),
+  }),
+  defaultPort: z.string(),
+  /** The space's time zone: schedules run in it. */
+  timeZone: z.string().optional(),
+  /** Plugins that bring steps but are off here. */
+  unavailable: z.array(unavailablePluginSchema).optional(),
+});
+export type EditorCatalog = z.infer<typeof editorCatalogSchema>;
 
 // ---------- ready-made automations (plugin bundles) ----------
 
 /** A ready-made automation a plugin offers (`BundledView`, plus what the editor shows). */
-export interface BundledAutomationDto {
-  pluginId: string;
-  key: string;
-  version: number;
-  name: string;
-  summary: string;
+export const bundledAutomationSchema = z.object({
+  pluginId: z.string(),
+  key: z.string(),
+  version: z.number().int(),
+  name: z.string(),
+  summary: z.string(),
   /** What happens when it is on, in plain words. */
-  whenOn: string;
+  whenOn: z.string(),
   /** The installed copy's id, when there is one. */
-  installedId: string | null;
+  installedId: z.string().nullable(),
+  tags: z.array(z.string()).optional(),
   /** The graph as the plugin ships it; agents written by key (`core/juno`). */
-  nodes: AutomationNode[];
-  edges: AutomationEdge[];
-}
+  nodes: z.array(automationNodeSchema),
+  edges: z.array(automationEdgeSchema),
+});
+export type BundledAutomationDto = z.infer<typeof bundledAutomationSchema>;
 
-export const installBundledInput = z.object({ key: z.string().min(1) });
+export const installBundledInput = z.object({
+  key: z.string().min(1),
+  /** The plugin offering it; needed only when two plugins use the same key. */
+  pluginId: z.string().min(1).optional(),
+});
 
-/** What changed between an installed copy and the plugin's version (`UpdatePreview`). */
-export interface AutomationUpdatePreview {
-  source: AutomationSource;
-  current: { name: string; description: string; nodes: AutomationNode[]; edges: AutomationEdge[] };
-  incoming: { name: string; description: string; nodes: AutomationNode[]; edges: AutomationEdge[] };
-  diff: { added: string[]; removed: string[]; changed: string[]; edgesChanged: boolean };
-}
+const graphPart = z.object({
+  name: z.string(),
+  description: z.string(),
+  nodes: z.array(automationNodeSchema),
+  edges: z.array(automationEdgeSchema),
+});
+
+/**
+ * What taking the plugin's version would change (`UpdatePreview`): `current` is the copy as it
+ * is, `incoming` the plugin's version now, `diff` the steps that taking it adds, removes or changes.
+ */
+export const automationUpdatePreviewSchema = z.object({
+  source: automationSourceSchema,
+  current: graphPart,
+  incoming: graphPart,
+  diff: z.object({
+    added: z.array(z.string()),
+    removed: z.array(z.string()),
+    changed: z.array(z.string()),
+    edgesChanged: z.boolean(),
+  }),
+});
+export type AutomationUpdatePreview = z.infer<typeof automationUpdatePreviewSchema>;
 
 // ---------- the grammar both sides speak (ported from @polvo/automations, pure) ----------
 

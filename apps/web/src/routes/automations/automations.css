@@ -420,6 +420,22 @@
   margin: 0;
   overflow-wrap: anywhere;
 }
+.auto-result__chat {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--polvo-space-1);
+  min-height: 44px;
+  color: var(--polvo-accent);
+  font-size: var(--polvo-text-sm);
+}
+.auto-result__chat:hover {
+  text-decoration: underline;
+}
+.auto-result__chat svg {
+  width: 16px;
+  height: 16px;
+}
 .auto-result__text {
   padding: var(--polvo-space-3);
   border-radius: var(--polvo-radius-md);

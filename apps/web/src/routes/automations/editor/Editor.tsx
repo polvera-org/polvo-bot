@@ -24,6 +24,7 @@ import { Link, useBlocker, useNavigate } from "react-router";
 import {
   ApiError,
   refusedIssues,
+  useApplyAutomationUpdate,
   useAutomationUpdatePreview,
   useCreateAutomation,
   useDeleteAutomation,
@@ -110,6 +111,7 @@ export function Editor({
   const createAutomation = useCreateAutomation();
   const updateAutomation = useUpdateAutomation();
   const deleteAutomation = useDeleteAutomation();
+  const applyUpdate = useApplyAutomationUpdate();
 
   const [automation, setAutomation] = useState<Automation | null>(savedAutomation);
   const key = draftKey(spaceId, automation?.id ?? null);
@@ -291,7 +293,34 @@ export function Editor({
   const preview = useAutomationUpdatePreview(automation?.id ?? "", Boolean(automation?.source));
   const original = preview.data?.incoming;
   const diff = useMemo(() => (original ? differences(original, graph) : null), [original, graph]);
-  const changedFromOriginal = diff ? anyDifference(diff) : false;
+  // A newer plugin version differs from the copy without the owner having changed anything.
+  const changedFromOriginal = diff
+    ? anyDifference(diff) && (automation?.source?.edited !== false || dirty)
+    : false;
+
+  const takeUpdate = () => {
+    if (!automation) return;
+    applyUpdate.mutate(
+      { id: automation.id, force: automation.source?.edited === true },
+      {
+        onSuccess: (a) => {
+          const next = docOf(a);
+          setAutomation(a);
+          setSaved(next);
+          history.reset(next);
+          clearDraft(key);
+          void preview.refetch();
+          toast({ title: "Updated to the plugin's new version", variant: "success" });
+        },
+        onError: (err) =>
+          toast({
+            title: "Couldn't update it",
+            description: err instanceof ApiError ? err.message : "Try again in a moment.",
+            variant: "danger",
+          }),
+      },
+    );
+  };
 
   // ---------- saving, on/off, running ----------
 
@@ -606,6 +635,8 @@ export function Editor({
             action: { label: "Undo", onClick: history.undo },
           });
         }}
+        onTakeUpdate={takeUpdate}
+        takingUpdate={applyUpdate.isPending}
         onDelete={() => {
           setSettingsOpen(false);
           setConfirmDelete(true);
@@ -794,10 +825,12 @@ function RunBar({
 }) {
   const run = runNow.run!;
   const done = run.nodes.filter((n) => n.status === "succeeded" || n.status === "skipped").length;
-  const waiting = run.nodes.some((n) => n.waitingFor === "approval");
+  const waiting = run.nodes.some((n) => n.status === "waiting" && n.waitingFor === "approval");
   const words =
     run.status === "succeeded"
-      ? "It worked. Tap a step to see what it made."
+      ? run.partial
+        ? "It finished, but a step that was allowed to fail did. Tap it to see why."
+        : "It worked. Tap a step to see what it made."
       : run.status === "failed"
         ? "It stopped at a step that didn't work. Tap it to see why."
         : run.status === "canceled"

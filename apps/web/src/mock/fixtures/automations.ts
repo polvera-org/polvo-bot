@@ -369,6 +369,7 @@ const missedReview = (n: number, days: number): AutomationRunRow => {
     finishedAt: start,
     missedReason:
       "polvo was not open at 15:00 and only came back more than 30 minutes later, so this one was skipped.",
+    skipReason: "missed",
     nodes: ["when", "review", "ok", "apply"].map((nodeId) =>
       step(nodeId, start, null, { status: "skipped", startedAt: null, finishedAt: null }),
     ),

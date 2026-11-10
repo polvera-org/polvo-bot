@@ -3,10 +3,6 @@
 // validates with these, and every one is a strict superset of shared's shape, so the web app's
 // existing calls keep working.
 import {
-  automationEdgeSchema,
-  automationInput,
-  automationNodeSchema,
-  automationPatch,
   credentialSchema,
   isoDate,
   pluginActionResultSchema,
@@ -38,44 +34,6 @@ export const unsavedWorkDetails = z.object({
   appCommits: z.number().int(),
   options: z.array(workDecision),
 });
-
-/** Edges carry the branch port (`sourcePort`, default `out`); without it a branch is lost on save. */
-export const automationEdgeExt = automationEdgeSchema.extend({ sourcePort: z.string().min(1).max(64).optional() });
-
-/** Node ids must match the engine's `^[a-z][a-z0-9_]{0,31}$`; shared allows any 1-64 chars. */
-export const automationNodeExt = automationNodeSchema;
-
-export const automationInputExt = automationInput.extend({
-  edges: z.array(automationEdgeExt).max(200).default([]),
-  /** Micro-USD per day. Null: the space's default. */
-  dailyCapMicrousd: z.number().int().nonnegative().nullable().optional(),
-});
-export const automationPatchExt = automationPatch.extend({
-  edges: z.array(automationEdgeExt).max(200).optional(),
-  dailyCapMicrousd: z.number().int().nonnegative().nullable().optional(),
-});
-
-/** Extra fields on `AutomationDto`: the saved graph's problems and when it fires next. */
-export const automationFactsExt = z.object({
-  issues: z.array(
-    z.object({
-      code: z.string(),
-      severity: z.enum(["error", "warning"]),
-      message: z.string(),
-      nodeId: z.string().optional(),
-      edgeId: z.string().optional(),
-      field: z.string().optional(),
-    }),
-  ),
-  runnable: z.boolean(),
-  triggerSummary: z.string(),
-  nextRunAt: isoDate.nullable(),
-  updateAvailable: z.boolean(),
-  edited: z.boolean(),
-});
-
-/** `POST /automation-runs/:id/cancel` and `/retry` (architecture 12.2) answer an `AutomationRunDto`; no input. */
-export const automationRunActionInput = z.object({}).optional();
 
 /** Credentials: `notes` and the store's own types (`token`, `ssh_key`) are not in shared yet; `oauth` is stored as `token`. */
 export const credentialSchemaExt = credentialSchema;
