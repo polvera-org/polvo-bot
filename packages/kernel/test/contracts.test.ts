@@ -396,7 +396,7 @@ describe("tools and nodes", () => {
   });
 
   it("grants an agent its listed tools, then every everyAgent tool", () => {
-    const def = (name: string, extra: Partial<ToolDef> = {}): ToolDef => ({ ...tool, name, ...extra }) as ToolDef;
+    const def = (name: string, extra: Partial<ToolDef> = {}): ToolDef => ({ ...tool, name, ...extra });
     const tools = [
       def("page_list"),
       def("search_web", { everyAgent: true }),
