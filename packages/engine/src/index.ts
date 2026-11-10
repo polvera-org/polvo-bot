@@ -14,4 +14,5 @@ export * from "./egress/index.js";
 export * from "./core/index.js";
 export * from "./events/index.js";
 export * from "./routing/index.js";
+export * from "./approvals/index.js";
 export * from "./audit/index.js";
