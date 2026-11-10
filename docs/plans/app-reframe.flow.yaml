@@ -28,7 +28,7 @@ steps:
     title: "Kit foundation: direction A tokens, Phosphor, engine-backed avatars, app icon (Fable)"
     depends_on: [plan]
     artifacts: [packages/ui/src, apps/web/public, apps/web/index.html]
-    status: todo
+    status: doing
 
   - id: rename
     phase: implement
@@ -36,7 +36,7 @@ steps:
     title: "The main agent is Polvo: bundle, setup defaults, fixtures, tests (Sonnet)"
     depends_on: [plan]
     artifacts: [packages/bundles/content, apps/web/src/routes/auth/lead.ts, apps/web/src/mock]
-    status: todo
+    status: doing
 
   # Five screen groups, one designer each, in parallel once the kit is in.
   - id: shell-chat
