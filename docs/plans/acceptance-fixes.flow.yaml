@@ -51,7 +51,7 @@ steps:
     title: "Onboarding sets up your orchestrator, then its team (Opus)"
     depends_on: [plan]
     artifacts: [apps/web/src/routes/auth, packages/bundles/content, apps/api/src/routes]
-    status: doing
+    status: done
 
   - id: review
     phase: verify
