@@ -21,6 +21,11 @@ export interface ConfirmDialogProps {
   cancelLabel?: string;
   /** `danger` (default) = solid danger confirm; `primary` = accent confirm. */
   tone?: ConfirmTone;
+  /**
+   * The action cannot be undone (a hard delete): the dialog wears the flame edge
+   * (`Dialog tone="danger"`). Leave off for anything you can take back or redo.
+   */
+  irreversible?: boolean;
   /** Spinner on the confirm button while the action runs. */
   loading?: boolean;
   /** Extra content between the description and the actions. */
@@ -40,6 +45,7 @@ export function ConfirmDialog({
   confirmLabel,
   cancelLabel = "Cancel",
   tone = "danger",
+  irreversible = false,
   loading = false,
   children,
 }: ConfirmDialogProps) {
@@ -50,6 +56,7 @@ export function ConfirmDialog({
       onClose={onClose}
       title={title}
       description={description}
+      tone={irreversible ? "danger" : "default"}
       size="sm"
       initialFocusRef={cancelRef}
       className="polvo-confirm"

@@ -111,6 +111,7 @@ export {
   ConfirmDialog,
   type DialogProps,
   type DialogSize,
+  type DialogTone,
   type ConfirmDialogProps,
   type ConfirmTone,
 } from "./components/Dialog/index.js";

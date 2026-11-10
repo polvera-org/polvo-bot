@@ -23,6 +23,8 @@ Styles: `import "@polvo/ui/styles.css"` once per app.
 | `size`               | `"sm" \| "md" \| "lg"`        | `"md"`  | max width                                          |
 | `closeOnOverlayClick`| `boolean`                     | `true`  | set `false` for destructive confirms               |
 | `initialFocusRef`    | `RefObject<HTMLElement>`      | -       | focus target on open; defaults to first focusable  |
+| `tone`               | `"default" \| "danger"`       | `"default"` | `danger` = flame edge: a hard delete, cannot be undone |
+| `describedBy`        | `string`                      | -       | ids of body text that also describes the dialog (a warning); added to `aria-describedby` |
 | `id`, `className`    | `string`                      | -       | `className` on the panel; `ref` forwards to panel  |
 
 ### ConfirmDialog
@@ -39,6 +41,7 @@ Yes/no confirm on top of `Dialog` (size `sm`). Focus starts on Cancel.
 | `confirmLabel` | `string`                   | -          | the verb: "Delete task" (never "OK")                     |
 | `cancelLabel`  | `string`                   | `"Cancel"` | e.g. "Not now"                                           |
 | `tone`         | `"danger" \| "primary"`    | `"danger"` | `danger` = solid danger button; `primary` = accent       |
+| `irreversible` | `boolean`                  | `false`    | hard delete: the flame edge (`Dialog tone="danger"`)     |
 | `loading`      | `boolean`                  | `false`    | spinner on the confirm button                            |
 | `children`     | `ReactNode`                | -          | optional extra content                                   |
 

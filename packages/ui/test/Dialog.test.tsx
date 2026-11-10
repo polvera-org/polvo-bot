@@ -100,6 +100,23 @@ describe("Dialog", () => {
     expect(save).toHaveFocus();
   });
 
+  it("announces a warning printed in the body, after the description", () => {
+    render(
+      <Dialog open onClose={() => {}} title="Delete?" description="Read this." describedBy="warn">
+        <p id="warn">It cannot be undone.</p>
+      </Dialog>,
+    );
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveAccessibleDescription("Read this. It cannot be undone.");
+  });
+
+  it("wears the flame edge only when it cannot be undone", () => {
+    const { rerender } = render(<Dialog open onClose={() => {}} title="Delete?" tone="danger" />);
+    expect(screen.getByRole("dialog")).toHaveClass("polvo-dialog__panel--danger");
+    rerender(<Dialog open onClose={() => {}} title="Archive?" />);
+    expect(screen.getByRole("dialog")).not.toHaveClass("polvo-dialog__panel--danger");
+  });
+
   it("forwards ref to the panel", async () => {
     const ref = createRef<HTMLDivElement>();
     const user = userEvent.setup();
