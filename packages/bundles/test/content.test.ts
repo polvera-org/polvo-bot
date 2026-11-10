@@ -251,8 +251,14 @@ describe("a page always ends as a private preview", () => {
     expect(pixel.instructions).toMatch(/Every build ends with `page_deploy`/);
     expect(pixel.instructions).toMatch(/do not publish/);
     expect(pixel.instructions).toMatch(/A private preview is not publishing/);
-    expect(pixel.instructions).toMatch(/`previewUrl`/);
     expect(pixel.instructions).toMatch(/Never tell anyone to open a file path/);
+  });
+
+  it("points to the preview card and never writes, retypes or invents a link (live: a retyped token 404'd)", () => {
+    expect(pixel.instructions).toMatch(/preview card/);
+    expect(pixel.instructions).toMatch(/Never write a preview link yourself and never invent a URL/);
+    expect(skill.body).toMatch(/Never write a preview link yourself, never retype a link from someone's report, and never invent a URL/);
+    for (const text of [pixel.instructions, skill.body]) expect(text).not.toMatch(/previewUrl/);
   });
 
   it("the skill says deploy is not publish and never points at a file path", () => {
@@ -290,6 +296,8 @@ describe("the main agent", () => {
     expect(agent.instructions).toMatch(/Never tell a teammate "do not deploy"/);
     expect(agent.instructions).toMatch(/Never tell the owner to open a file path/);
     expect(agent.instructions).toMatch(/internal tool names/);
+    expect(agent.instructions).toMatch(/Point the owner to its preview card/);
+    expect(agent.instructions).toMatch(/Never retype a teammate's link or invent a URL/);
   });
 
   it("opens with a message that can be sent as it is, about it and its team", () => {

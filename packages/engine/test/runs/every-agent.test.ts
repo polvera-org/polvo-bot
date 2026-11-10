@@ -98,8 +98,13 @@ describe("the web line in the host instructions", () => {
     const plain = runInstructions({ ...base, tools: [] });
     expect(plain).toMatch(/Never tell them to open a file path or to edit settings by internal tool names/);
     expect(plain).not.toContain("page_deploy");
+    // Links are the app's: an agent points to the card, never invents or retypes one (live: a
+    // lead retyped Pixel's preview link wrong).
+    expect(plain).toMatch(/Never invent a URL, and never type or retype a link from a teammate's report/);
     const maker = runInstructions({ ...base, tools: ["page_deploy", "page_publish"] });
     expect(maker).toMatch(/always finish with mcp__polvo__page_deploy/);
+    expect(maker).toMatch(/point them to that card and never write a preview link yourself/);
+    expect(maker).not.toMatch(/give the previewUrl/);
     expect(maker).toMatch(/private preview, not publishing, and needs no approval, even if you were told not to publish/);
   });
 });

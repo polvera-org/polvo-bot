@@ -12,7 +12,7 @@ Imports `@polvo/kernel`, `@polvo/db`, `zod`, node builtins and (types only, opti
 ## Flow
 
 1. The agent runs `polvo-site build` in its checkout → `.polvo/out/site/` (see `@polvo/site-kit`).
-2. `page_deploy { name, title?, dir? }` (effect `write`): the host walks that folder with `lstat`, validates every file into `staging/`, then, under the page's lock, creates the page (draft) and a deployment row (next version) and renames the folder to `deploys/<id>` read-only. Returns the version, checksum and a preview URL. Emits a `page` card.
+2. `page_deploy { name, title?, dir? }` (effect `write`): the host walks that folder with `lstat`, validates every file into `staging/`, then, under the page's lock, creates the page (draft) and a deployment row (next version) and renames the folder to `deploys/<id>` read-only. Returns the name, title and version to the agent, never the preview URL: that is a bearer secret, carried only by the `page` card it emits (the owner opens it there).
 3. `page_publish { name, version? }` (effect `outward`): `confirm` describes the change and returns the binding `{ pageId, deploymentId, version, checksum }`; the approval stores it. `execute` acts on the approved binding only, re-hashes the deploy on disk and refuses a mismatch, then in one transaction sets the page live and swaps `current` → `deploys/<id>` (temp symlink + `rename`). Rollback is a publish of an older version ("Restore page version").
 4. `page_list {}` (read): the space's pages with their server-built URLs.
 

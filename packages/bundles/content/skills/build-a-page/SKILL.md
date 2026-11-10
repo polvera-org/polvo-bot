@@ -1,6 +1,6 @@
 ---
 key: core/build-a-page
-version: 3
+version: 4
 name: Build a page
 summary: Builds a small website and asks you before it goes live.
 pitch: Landing page, menu, event page or portfolio, built from ready-made blocks and shown to you as a private preview first.
@@ -53,11 +53,11 @@ If `polvo-site` is not found, or `page_deploy` is not among your tools, stop and
 
    The output goes to `.polvo/out/site/`. Lines starting with `::polvo-progress::` are progress. A failure prints one line, `error[<code>]: <what and where>`, and exits 1. Fix it and build again.
 
-5. **Deploy, always:** call the `page_deploy` tool with `{ "name": "bakery-menu", "title": "Rosa's Bakery" }`. It reads `.polvo/out/site/`, checks every file and stores a new version with a private preview link. If it answers `deployed: false`, read `problems`: each one names a file and what to fix. Fix them all, build, and deploy again.
+5. **Deploy, always:** call the `page_deploy` tool with `{ "name": "bakery-menu", "title": "Rosa's Bakery" }`. It reads `.polvo/out/site/`, checks every file, stores a new version and shows the owner a preview card with the private link in this chat. The link is not in the answer you get; it is a secret only the card carries. If it answers `deployed: false`, read `problems`: each one names a file and what to fix. Fix them all, build, and deploy again.
 
 6. **Publish only when the owner wants it live:** call `page_publish` with `{ "name": "bakery-menu" }`. Add `"version": n` to restore an older version. The owner approves; the answer carries `liveUrl`. Give the owner that URL exactly as returned. Never build a page URL yourself.
 
-7. **Tell the owner** in three lines or fewer: what the page says, the `previewUrl` exactly as `page_deploy` returned it, and what is not final (any text you had to guess). If a teammate asked you, put the `previewUrl` in your answer so they can pass it on. Never send anyone to `.polvo/out/site/` or any other file path.
+7. **Tell the owner** in three lines or fewer: what the page says, that the preview is on the card in this chat, and what is not final (any text you had to guess). If a teammate asked you, say the same so they can point the owner to the card. Never write a preview link yourself, never retype a link from someone's report, and never invent a URL. Never send anyone to `.polvo/out/site/` or any other file path.
 
 ## Rules
 

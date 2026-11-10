@@ -82,13 +82,23 @@ describe.skipIf(!reachable)("contract: a page delegated by the main agent", () =
 
     const deployed = stack.fake.toolResults.find((r) => r.name === "page_deploy");
     expect(deployed?.ok, JSON.stringify(deployed?.response)).toBe(true);
-    expect(deployed?.payload).toMatchObject({ deployed: true, name: "polvo", version: 1 });
-    const previewUrl = (deployed!.payload as { previewUrl: string }).previewUrl;
+    expect(deployed?.payload).toMatchObject({ deployed: true, name: "polvo", title: "Polvo", version: 1 });
 
-    // The page card, in the main agent's run and in its thread's history.
+    // The page card, in the main agent's run and in its thread's history. It alone carries the link.
     const { frames } = await c.stream(runId);
     const card = frames.find((f) => f.event === "card");
-    expect(card?.data).toMatchObject({ card: { kind: "page", pageName: "polvo", version: 1, previewUrl } });
+    expect(card?.data).toMatchObject({ card: { kind: "page", pageName: "polvo", version: 1 } });
+    const previewUrl = (card!.data as { card: { previewUrl: string } }).card.previewUrl;
+    expect(previewUrl).toMatch(/\/_p\/[0-9a-f]+\/$/);
+    const token = /\/_p\/([0-9a-f]+)\//.exec(previewUrl)![1]!;
+
+    // No model ever sees the preview link (a bearer secret; live, the lead retyped it wrong): not in
+    // any run's instructions or prompt, not in page_deploy's result, not in the delegate report.
+    const modelFacing = JSON.stringify([stack.fake.runs, stack.fake.toolResults.map((r) => r.response)]);
+    expect(stack.fake.toolResults.map((r) => r.name)).toEqual(expect.arrayContaining(["delegate", "page_deploy"]));
+    expect(modelFacing).not.toContain("/_p/");
+    expect(modelFacing).not.toContain(token);
+    expect(JSON.stringify(deployed!.response)).toMatch(/preview card/);
     const page = await c.get<{ events: { type: string; card?: { kind: string; previewUrl?: string } }[] }>(`/api/threads/${thread}/messages`);
     expect(page.status, page.text).toBe(200);
     expect(page.json.events.filter((e) => e.type === "card" && e.card?.kind === "page")).toEqual([

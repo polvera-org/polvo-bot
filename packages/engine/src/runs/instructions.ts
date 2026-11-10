@@ -71,12 +71,12 @@ export function runInstructions(p: {
  * or an internal tool name.
  */
 export const OWNER_FACING_LINE =
-  "The owner uses this app, not a terminal or file browser. Never tell them to open a file path or to edit settings by internal tool names (such as mcp__… names): give them a link or card the app made, or say plainly what is missing.";
+  "The owner uses this app, not a terminal or file browser. Never tell them to open a file path or to edit settings by internal tool names (such as mcp__… names): give them a link or card the app made, or say plainly what is missing. Never invent a URL, and never type or retype a link from a teammate's report: when the app shows a card (such as a page preview), point the owner to the card.";
 
 /** For a run with the page tools: a built page always ends as a private preview. */
 function pagesLine(tools: readonly string[]): string | null {
   if (!tools.includes("page_deploy")) return null;
-  return `When you build a page, always finish with mcp__${MCP_SERVER_NAME}__page_deploy and give the previewUrl it returns: that is a private preview, not publishing, and needs no approval, even if you were told not to publish. Only mcp__${MCP_SERVER_NAME}__page_publish makes a page live, and the owner approves it.`;
+  return `When you build a page, always finish with mcp__${MCP_SERVER_NAME}__page_deploy; the owner then sees a preview card with the link in this chat, so point them to that card and never write a preview link yourself. It is a private preview, not publishing, and needs no approval, even if you were told not to publish. Only mcp__${MCP_SERVER_NAME}__page_publish makes a page live, and the owner approves it.`;
 }
 
 /** How to reach the web: through the app's web tools, never curl or a fetch from the shell. */

@@ -2,7 +2,8 @@
  * The page tools an agent calls through the tool proxy (architecture 13.1, 3.2):
  *
  * - `page_deploy` (write, no approval): packs the built site from the run's checkout, validates
- *   it, stores an immutable version and returns a preview link.
+ *   it, stores an immutable version and emits a page card with the preview link. The link is a
+ *   bearer secret: the card (host and UI) carries it, the model's result never does.
  * - `page_publish` (outward, always approved): makes a version live. `confirm` builds the card
  *   (page, address, version, size) and binds `{ pageId, deploymentId, checksum }`; `execute`
  *   acts on the approved binding only and re-checks the bytes on disk.
@@ -42,9 +43,10 @@ export function pageTools(service: PagesService): ToolDef[] {
     name: "page_deploy",
     title: "Deploy page",
     description:
-      "Stores the site you built in your checkout as a new version of a page and returns a private preview link. " +
+      "Stores the site you built in your checkout as a new version of a page and shows the owner a private preview card in this chat. " +
       "Build first with `polvo-site build` (it writes .polvo/out/site). Creates the page when the name is new. " +
       "Always call it after every successful build: the owner opens the preview card, never a file path. " +
+      "The preview link is a private secret only the card carries: you never see it, so never write a link to the preview yourself. " +
       "Deploying is not publishing and needs no approval; nothing goes live. Call page_publish only when the owner wants the page live.",
     input: z.strictObject({
       name,
@@ -60,8 +62,8 @@ export function pageTools(service: PagesService): ToolDef[] {
       z.strictObject({
         deployed: z.literal(true),
         name: z.string(),
+        title: z.string(),
         version: z.number().int(),
-        previewUrl: z.string(),
         previewExpiresAt: z.string(),
         sizeBytes: z.number().int(),
         fileCount: z.number().int(),
@@ -94,6 +96,8 @@ export function pageTools(service: PagesService): ToolDef[] {
           signal: ctx.signal,
           ...(redactor ? { containsSecret: redactor } : {}),
         });
+        // The preview link is a bearer secret: it reaches the owner only through the card (host
+        // and UI), never through the model, which could not repeat an 80-hex token faithfully anyway.
         ctx.emit({
           type: "card",
           card: {
@@ -108,13 +112,13 @@ export function pageTools(service: PagesService): ToolDef[] {
           output: {
             deployed: true as const,
             name: r.page.name,
+            title: r.page.title,
             version: r.deployment.version,
-            previewUrl: r.previewUrl,
             previewExpiresAt: r.previewExpiresAt,
             sizeBytes: r.deployment.sizeBytes,
             fileCount: r.deployment.fileCount,
             warnings: r.warnings,
-            next: `Version ${r.deployment.version} is stored as a private preview, not live; the owner sees a preview card. Put previewUrl in your answer exactly as given, never a file path. Call page_publish with name "${r.page.name}" only when the owner wants it live.`,
+            next: `Version ${r.deployment.version} is stored as a private preview, not live. The owner sees a preview card with the link in this chat; point them to it. Don't write the link yourself, and never a file path. Call page_publish with name "${r.page.name}" only when the owner wants it live.`,
           },
         };
       } catch (err) {
