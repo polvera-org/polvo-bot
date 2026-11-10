@@ -12,14 +12,16 @@ catalog.installSet("core/pixel");    // { agents, skills, automations } to insta
 catalog.team;                        // suggested delegation lines between the bundled agents
 catalog.teamFor(installedKeys);      // only the lines whose two agents are installed
 catalog.starters;                    // first-run picks, each with a first message
+catalog.lead;                        // the main agent first run sets up (core/lead)
 ```
 
 ## The catalog
 
-Agents (8). All are offered in chat. Names are friendly on purpose; they are teammates in a messenger.
+Agents (9). All are offered in chat. Names are friendly on purpose; they are teammates in a messenger.
 
 | Key | Name | Job | Skills |
 | --- | --- | --- | --- |
+| `core/lead` | Otto | The main agent: the one you talk to; answers simple things, hands the rest to the team with `delegate`, reports back | break-down-a-request, keep-memory-tidy |
 | `core/juno` | Juno | Breaks a goal into small steps and says what to do first | break-down-a-request, keep-memory-tidy |
 | `core/noor` | Noor | Pins down what you mean, so everyone knows when it is done | define-done, keep-memory-tidy |
 | `core/bram` | Bram | Writes and fixes code in your workspace | make-a-code-change, keep-memory-tidy |
@@ -44,7 +46,7 @@ There is no keyword-message automation: the only message trigger is `slack.messa
 
 Team shape (`content/team.json`): Juno may hand work to Noor, Scout, Bram, Pixel, Quill and Sweep; Noor to Scout; Bram to Wren; Pixel to Quill; Quill to Scout. It is acyclic (tested).
 
-Starter picks (`content/starters.json`): Pixel, Juno, Scout, Quill, each with a one-line blurb and a suggested first message.
+Starter picks (`content/starters.json`): Pixel, Juno, Scout, Quill, each with a one-line blurb and a suggested first message. The same file names the main agent (`lead`: `core/lead`) and its first message. First run creates it under the owner's chosen name, face and personality, and gives it a line to each starter picked as its team. The team shape in `team.json` has no lines from it: on an install that adds it later from the market, the owner draws them on the team screen.
 
 ## What lives where
 
