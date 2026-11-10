@@ -1083,7 +1083,7 @@ wait({ handle: string })   // section 7.3; also serves approvals
 **The child run.**
 
 - A new session (`origin_kind = 'delegation'`, `parent_session_id`, `depth`) and a run with `parent_run_id` and `root_run_id`. It is hidden from the main chat list, opens from the delegation card, and is read-only for the owner (DEL-7).
-- **Grants** (DEL-4): tools = parent's ∩ child agent's, credentials likewise. This is `effectiveTools` from `dex:packages/tools/src/grants.ts`, applied to both lists. The result is stored on the run (`runs.grants`) and is what the child's proxy token carries. `delegate` and `wait` are not grants; they follow from edges.
+- **Grants** (DEL-4): tools = parent's ∩ child agent's, credentials likewise, plus the child agent's own `helperKeeps` tools (the page tools, which belong to the helper's job). A page card the helper emits is relayed to the parent's log, so it shows in the thread the owner is in. This is `effectiveTools` from `dex:packages/tools/src/grants.ts`, applied to both lists. The result is stored on the run (`runs.grants`) and is what the child's proxy token carries. `delegate` and `wait` are not grants; they follow from edges.
 - **Cap**: `min(child agent's run cap, parent's remaining cap)`.
 - **Prompt**: the task, the optional context, and one host line naming the parent agent.
 

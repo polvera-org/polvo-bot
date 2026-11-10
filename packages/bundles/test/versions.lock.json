@@ -8,8 +8,8 @@
     "hash": "2957febfe076ba91daa084925f4516eadc7a109815a08c9cff6368b0aec4e143"
   },
   "core/build-a-page": {
-    "version": 2,
-    "hash": "77efc12be0eaaaa5ea2c91aa49c1148d1c077438a19ea445c92488d1755e1b53"
+    "version": 3,
+    "hash": "3c7b99a353714f0415b477c6e991c24c368a099e3470004601ebd7b515a79d66"
   },
   "core/define-done": {
     "version": 1,
@@ -32,8 +32,8 @@
     "hash": "93cb161e9235052070be1032eb51d884040f5eeb05dc327d87f160b9b63165d0"
   },
   "core/lead": {
-    "version": 3,
-    "hash": "be3a45627bbbac5bb7c1c51a5e63b65075ca2d7463af98b176a0bb713a01d475"
+    "version": 4,
+    "hash": "ec707ebe61423512971a7c852025ecd72dd6f9610c62431a9956383c7c21da07"
   },
   "core/make-a-code-change": {
     "version": 1,
@@ -48,8 +48,8 @@
     "hash": "354e463d588b18d9521c6403d926bf6e1c0b276a6425fbdb6ecefec2fb9eb808"
   },
   "core/pixel": {
-    "version": 1,
-    "hash": "a78f2bd725d34df43870300b68ead98a08941642d848179d12532d623ff8e361"
+    "version": 2,
+    "hash": "0bf4789ac202666a5c373c649bb906e8bf489d5509c43b69077e61153462afb8"
   },
   "core/plan-my-day": {
     "version": 1,

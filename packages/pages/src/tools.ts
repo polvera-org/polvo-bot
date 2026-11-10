@@ -44,7 +44,8 @@ export function pageTools(service: PagesService): ToolDef[] {
     description:
       "Stores the site you built in your checkout as a new version of a page and returns a private preview link. " +
       "Build first with `polvo-site build` (it writes .polvo/out/site). Creates the page when the name is new. " +
-      "Nothing goes live: call page_publish afterwards to ask the owner to publish it.",
+      "Always call it after every successful build: the owner opens the preview card, never a file path. " +
+      "Deploying is not publishing and needs no approval; nothing goes live. Call page_publish only when the owner wants the page live.",
     input: z.strictObject({
       name,
       title: z.string().min(1).max(120).optional().describe("Human title of the page. Defaults to the name for a new page."),
@@ -75,6 +76,8 @@ export function pageTools(service: PagesService): ToolDef[] {
     ]),
     effect: "write",
     surface: ["agent"],
+    // A page maker keeps it when the main agent (which has no page tools) hands it a page.
+    helperKeeps: true,
     async execute(input, ctx) {
       // A scratch session (an agent with no workspace, like Pixel) builds in its own folder.
       const checkout = ctx.run?.checkoutPath ?? ctx.run?.workdir;
@@ -111,7 +114,7 @@ export function pageTools(service: PagesService): ToolDef[] {
             sizeBytes: r.deployment.sizeBytes,
             fileCount: r.deployment.fileCount,
             warnings: r.warnings,
-            next: `Version ${r.deployment.version} is stored, not live. Call page_publish with name "${r.page.name}" to ask the owner to publish it.`,
+            next: `Version ${r.deployment.version} is stored as a private preview, not live; the owner sees a preview card. Put previewUrl in your answer exactly as given, never a file path. Call page_publish with name "${r.page.name}" only when the owner wants it live.`,
           },
         };
       } catch (err) {
@@ -139,6 +142,8 @@ export function pageTools(service: PagesService): ToolDef[] {
     }),
     output: z.strictObject({ name: z.string(), version: z.number().int(), liveUrl: z.string() }),
     effect: "outward",
+    // Still asks the owner every time, whoever handed the work over.
+    helperKeeps: true,
     confirm: (input, ctx) => service.describePublish(ctx.space, input),
     async execute(_input, ctx) {
       if (!ctx.approved) throw new PagesError("forbidden", "Publishing needs the owner's approval.");
@@ -159,6 +164,7 @@ export function pageTools(service: PagesService): ToolDef[] {
     input: z.strictObject({}),
     output: z.strictObject({ pages: z.array(pageSummary) }),
     effect: "read",
+    helperKeeps: true,
     async execute(_input, ctx) {
       const pages = await service.list(ctx.space);
       return {

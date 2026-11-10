@@ -42,7 +42,10 @@ export function runInstructions(p: {
     `${memory} It persists across conversations: read it when a task may depend on earlier work, and write down what will matter later.`,
     "Use .polvo/scratch/ for temporary files.",
     "Create and change files with your file tools, never with shell commands (no `cat > file`, heredocs, `sed -i`, `tee` or redirection): a shell command that writes files stops and waits for the owner's approval every time. Keep each shell command short and to one job, so the owner can read what they are approving.",
+    OWNER_FACING_LINE,
   );
+  const pages = pagesLine(p.tools ?? []);
+  if (pages) lines.push(pages);
   if (p.hasTools) {
     lines.push(
       `App tools are named mcp__${MCP_SERVER_NAME}__<name>. If one answers {"status":"pending","handle":"..."} it is still running or waiting for the owner's approval: call mcp__${MCP_SERVER_NAME}__wait with that handle. Do not retry the original call and do not change files while you wait.`,
@@ -61,6 +64,19 @@ export function runInstructions(p: {
     );
   }
   return parts.join("\n\n---\n\n");
+}
+
+/**
+ * The owner works in a chat app, not a terminal: nothing they are told to do may need a file path
+ * or an internal tool name.
+ */
+export const OWNER_FACING_LINE =
+  "The owner uses this app, not a terminal or file browser. Never tell them to open a file path or to edit settings by internal tool names (such as mcp__… names): give them a link or card the app made, or say plainly what is missing.";
+
+/** For a run with the page tools: a built page always ends as a private preview. */
+function pagesLine(tools: readonly string[]): string | null {
+  if (!tools.includes("page_deploy")) return null;
+  return `When you build a page, always finish with mcp__${MCP_SERVER_NAME}__page_deploy and give the previewUrl it returns: that is a private preview, not publishing, and needs no approval, even if you were told not to publish. Only mcp__${MCP_SERVER_NAME}__page_publish makes a page live, and the owner approves it.`;
 }
 
 /** How to reach the web: through the app's web tools, never curl or a fetch from the shell. */
