@@ -250,6 +250,8 @@ describe.skipIf(!reachable)("setup with a main agent and its team", () => {
     expect(lead.traits).toEqual(["warm", "steady", "keeps-posted"]);
     expect(lead.instructions).toContain("Keep a warm, encouraging tone.");
     expect(lead.instructions).toMatch(/`delegate`/);
+    // Renamed: the template's own name is nowhere in what the agent is told.
+    expect(lead.instructions).not.toContain("Otto");
 
     const edges = (await w.call("GET", "/api/team/edges", { cookie, space })).json<{
       items: { fromAgentId: string; toAgentId: string }[];

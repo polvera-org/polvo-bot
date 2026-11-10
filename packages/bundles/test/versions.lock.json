@@ -32,8 +32,8 @@
     "hash": "93cb161e9235052070be1032eb51d884040f5eeb05dc327d87f160b9b63165d0"
   },
   "core/lead": {
-    "version": 1,
-    "hash": "79de37634a81fc7b406a789d1645e745f3468b2d9f6d02cced85069c8dfe17ac"
+    "version": 2,
+    "hash": "e488ab608560c96e833cf61ce3c5e665c8f0026f7f4c84b7b8c621426aaeb0dc"
   },
   "core/make-a-code-change": {
     "version": 1,
