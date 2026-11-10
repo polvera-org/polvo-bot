@@ -35,7 +35,7 @@ const flag = (name) => {
 };
 const session = flag("--session-id") ?? flag("--resume") ?? "00000000-0000-4000-8000-000000000000";
 const here = path.dirname(fileURLToPath(import.meta.url));
-const fixture = path.resolve(here, "../../../../../packages/plugin-claude/test/fixtures/reply.jsonl");
+const fixture = path.resolve(here, "../../../../../packages/plugins/claude/test/fixtures/reply.jsonl");
 const RECORDED = "7a8bc3af-d247-4cc6-a122-60bde9034610";
 const lines = readFileSync(fixture, "utf8")
   .split("\n")

@@ -15,7 +15,7 @@ const pageTools = pagesTools.pageTools({});
 
 // The Research plugin's own steps and tools (`buildContributions`, exactly what it registers per
 // space; the stub deps are never called: nothing is executed here).
-const research = await import(`${root}/packages/plugin-research/dist/index.js`);
+const research = await import(`${root}/packages/plugins/research/dist/index.js`);
 const contributions = research.buildContributions({
   config: research.parseConfig({}),
   clients: () => {
@@ -28,7 +28,7 @@ const researchTools = contributions.tools;
 const researchNodes = contributions.nodes.map((node) => ({ ...node, category: "tool" }));
 
 // Slack: the real `slack_post` tool and the two steps as the plugin registers them in `enable`.
-const slackPkg = await import(`${root}/packages/plugin-slack/dist/index.js`);
+const slackPkg = await import(`${root}/packages/plugins/slack/dist/index.js`);
 const slack = {
   id: "slack",
   name: "Slack",
