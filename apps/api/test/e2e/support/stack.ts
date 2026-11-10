@@ -136,9 +136,17 @@ export async function startStack(o: {
   pagesPort?: number;
   slackPlugin?: Plugin;
   clock?: { offsetMs: number };
+  /** More plugins, loaded after the others (a test tool). */
+  extraPlugins?: Plugin[];
+  /** Where log lines go (default stdout), and at what level (default TEST_LOG_LEVEL or silent). */
+  logDestination?: ComposeOptions["logDestination"];
+  logLevel?: string;
 }): Promise<Stack> {
   const pagesPort = o.pagesPort ?? (await freePort());
-  const env = stackEnv({ dbUrl: o.dbUrl, dataDir: o.dataDir, pagesPort });
+  const env = {
+    ...stackEnv({ dbUrl: o.dbUrl, dataDir: o.dataDir, pagesPort }),
+    ...(o.logLevel ? { POLVO_LOG_LEVEL: o.logLevel } : {}),
+  };
   const fake = createFakeHarness({
     id: "claude",
     name: "Claude Code",
@@ -149,6 +157,8 @@ export async function startStack(o: {
     env,
     harnessPlugins: [fakeHarnessPlugin(fake)],
     ...(o.slackPlugin ? { slackPlugin: o.slackPlugin } : {}),
+    ...(o.extraPlugins ? { extraPlugins: o.extraPlugins } : {}),
+    ...(o.logDestination ? { logDestination: o.logDestination } : {}),
     engine: FAST_ENGINE,
     ...(o.clock ? { automations: { now: () => new Date(Date.now() + o.clock!.offsetMs) } } : {}),
     harnessProbe: () =>

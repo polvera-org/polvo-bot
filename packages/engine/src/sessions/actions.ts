@@ -129,10 +129,25 @@ export function createSessionActions(d: SessionActionsDeps) {
     }
   }
 
+  /**
+   * A patch shows what the agent wrote, and an agent can write a secret into any file (SAFE-4):
+   * known secrets (credentials, the checkout's `.env` values, read again now) are masked.
+   */
+  async function redactedPatches<T extends { patches: FilePatch[] }>(
+    c: CheckoutRef,
+    d: T,
+  ): Promise<T> {
+    await redactor.refreshDotenv(c.checkoutPath).catch(() => undefined);
+    return { ...d, patches: d.patches.map(redactPatch) };
+  }
+  const redactPatch = (p: FilePatch): FilePatch =>
+    p.patch === null ? p : { ...p, patch: redactor.redact(p.patch) };
+
   async function diff(space: SpaceRef, sessionId: string) {
     const { ref } = await load(space, sessionId);
     try {
-      return await workspaces.diff(need(ref));
+      const c = need(ref);
+      return await redactedPatches(c, await workspaces.diff(c));
     } catch (err) {
       throw asEngineError(err, redactor);
     }
@@ -141,7 +156,9 @@ export function createSessionActions(d: SessionActionsDeps) {
   async function diffFile(space: SpaceRef, sessionId: string, file: string): Promise<FilePatch> {
     const { ref } = await load(space, sessionId);
     try {
-      return await workspaces.diffFile(need(ref), file);
+      const c = need(ref);
+      const one = await redactedPatches(c, { patches: [await workspaces.diffFile(c, file)] });
+      return one.patches[0]!;
     } catch (err) {
       throw asEngineError(err, redactor);
     }
