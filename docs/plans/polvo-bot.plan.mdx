@@ -11,21 +11,27 @@ A chat app for directing a team of agents across companies: dex-assistant as the
 
 <PhaseTimeline src="./polvo-bot.flow.yaml" />
 
+## Where we are
+
+You reviewed the landing page, the avatars and the app mockup. Your feedback and the defaults taken on every open decision are in [direction](./polvo-bot.direction.md). The flow now runs without further gates to `acceptance`: your local test, starting from the landing page.
+
 ## How the tracks run
 
-- **Prototype track** is what you review. Landing page first (`brand-landing` with `avatar`), then the app prototype screen by screen. It is not throwaway: the screens are real components on `@polvo/ui`, and the mock data sits below the API client, so porting is a transport switch.
-- **Plan track** runs at the same time: `requirements` then `architecture`. The architecture lists every decision that needs you.
-- **Engine track** starts when the architecture lands. Its steps are provisional until then.
-- **`contract-freeze`** is where the tracks meet. It is the last point to steer before the web app is wired to the real API, and it waits for your prototype review.
+- **UI track.** `theme-fix` and `avatar-fix` apply your style feedback. `ux-nav` (Fable) redesigns navigation agent-first and writes `docs/design/ux.md`. Then `proto-chat` builds the persistent thread and twelve `ui-*` steps each design one screen. `ux-polish` reads the whole app for coherence.
+- **Engine track.** Follows the architecture: `kernel`, `db`, `workspaces`, `router`, then the plugins, `automations`, `pages`, `engine-safety`, `engine-core`, `delegation`, `api`, `assemble`.
+- **`contract-freeze`** is where the tracks meet, then the `integrate-*` steps switch the web app from mock data to the real API.
+- **Verify.** `review` (Nebula) and `live-check` on this Mac with a real Claude Code run. Nothing is deployed or pushed.
+
+At most five worktrees run at once here, to protect disk and RAM.
 
 ## Which model runs what
 
-Each step title ends with its model. Opus is the default; Fable takes the steps where a wrong call is expensive; Sonnet takes mechanical ones.
+Each step title ends with its model.
 
-- **Fable** (design, core abstractions, security): `architecture`, `brand-landing`, `proto-chat`, `kernel`, `automations`, `delegation`, `review`, and Nova's own steps (`brief`, `bootstrap`, `contract-freeze`, `live-check`).
-- **Opus** (default): `requirements`, `avatar`, `proto-shell`, `proto-agents`, `proto-team`, `proto-automations`, `db`, `engine-core`, `plugin-claude`, `plugin-cursor`, `api`, `plugin-slack`, `plugin-research`, `pages`, `integrate-chat`, `integrate-manage`, `integrate-automations`.
-- **Sonnet** (mechanical, well specified): `proto-plugins`, `proto-pages`, `router`, `bundles`, `deploy-homelab`, `integrate-pages`, `docs`.
-- **You**: `landing-review`, `proto-review`, `acceptance`.
+- **Fable** (design that everything else follows, core abstractions, security): `ux-nav`, `proto-chat`, `ux-polish`, `kernel`, `engine-core`, `delegation`, `automations`, `contract-freeze`, `review`, `live-check`.
+- **Opus** (default): `theme-fix`, `avatar-fix`, `ui-onboarding`, `ui-team`, `ui-automation-editor`, `db`, `workspaces`, `engine-safety`, `plugin-claude`, `plugin-cursor`, `plugin-slack`, `plugin-research`, `pages`, `api`, `assemble`, `deploy-homelab`, `integrate-chat`, `integrate-manage`, `integrate-automations`.
+- **Sonnet** (one screen each, as you asked, plus mechanical work): `ui-agent-profile`, `ui-agent-editor`, `ui-skills`, `ui-skill-editor`, `ui-plugins`, `ui-market`, `ui-automations`, `ui-pages`, `ui-settings`, `router`, `bundles`, `integrate-pages`, `docs`.
+- **You**: `acceptance`.
 
 A step that fails review twice on Sonnet or Opus is re-run one model up.
 
@@ -41,14 +47,13 @@ Steps side by side run in parallel; arrows are real dependencies. Steps owned by
 
 ## Risks & open questions
 
-- **Working assumptions you have not confirmed one by one** (brief, "Proposed, not yet decided"): plugin kernel shape, six seams, host-mediated delegation, first-party plugins only, plain octopus avatars, dex stack, orchestrator-mode leftovers frozen. The architecture step builds on them; strike any before it lands.
-- **Landing copy describes the product as designed, not as built.** Every claim needs your approval before anything is published.
-- **Applying the polvera brand to an app is new.** The brandbook was written for the book and lessons. The theme is a proposal until you accept it.
-- **`polvo-bot` and the `@polvo/*` scope are placeholders.** A rename later is mechanical.
-- **Hosted product and CLI harnesses.** Whether a hosted product may drive customers' Claude Code or Cursor subscriptions is unverified. It does not block the homelab target.
-- **Dual-VPS deploy is out of this flow.** Homelab first; the VPS target follows as its own flow.
-- **Automations are a core requirement** (added 10 Nov): node workflows of triggers and actions, run by a DAG runner. A routine is an installed automation. The research pipeline becomes one, shipped by a plugin that is mostly data. How far node types go in v1 (agent prompt, tool call, branch, wait for approval) is for requirements and architecture.
-- **Research plugin scope.** pulse is a whole pipeline with its own database. How much of it becomes action nodes in v1 is for the architecture step.
-- **Local Cursor CLI is from 2025-09.** Update it before the Cursor adapter is written.
-- **Disk.** This Mac has about 14 GB free. Parallel worktrees share the pnpm store; no Docker builds here.
-- **No browser automation.** Agents run unit tests and builds; visual review is yours.
+- **Decisions taken for you.** Kepler's N-1 to N-8 and Turing's nine decisions were accepted at their recommended defaults, as you delegated. Two bend your decision 5: agent memory lives outside the checkout, and a session works in a clone of an app-owned mirror, not a worktree of your repo. All are listed in the direction file and can be revisited.
+- **One thread per agent is new.** Autocompaction leans on what each harness reports about its context. Claude Code compacts by itself; for Cursor it is a summary and a fresh segment.
+- **This Mac runs in development isolation.** The harness runs as you, with your Claude Code login, no per-space OS users and no egress filter. Those are Linux homelab features, written but not exercised here.
+- **Cursor CLI is unverified.** The local binary is from 2025-09. If the updated CLI does not stream headless, Cursor ships switched off.
+- **No OpenRouter key on this machine.** The router falls back to the agent's default harness and model until you paste a key in Settings.
+- **Slack cannot be tested here** without a Slack app per space. It is built and unit tested only.
+- **Landing copy describes the product as designed.** Claims need your approval before anything is published.
+- **`polvo-bot` and `@polvo/*` are placeholders.**
+- **Hosted product and CLI harnesses.** Licensing is unverified; it does not block the homelab target.
+- **No browser automation.** Agents run tests and builds; nobody has looked at any screen but you.
