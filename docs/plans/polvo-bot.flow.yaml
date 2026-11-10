@@ -295,7 +295,7 @@ steps:
     title: "Close the gaps the engine steps reported: segment lock, permission rules table, run origin, recovery of orphan processes, spend per agent (opus)"
     depends_on: [engine-core, delegation]
     artifacts: [packages/db, packages/kernel, packages/engine]
-    status: doing
+    status: done
 
   - id: automations
     phase: implement
