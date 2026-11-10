@@ -1,15 +1,104 @@
-import { useParams } from "react-router";
+import { AgentAvatar, Button, EmptyState, SkeletonList } from "@polvo/ui";
+import { Store } from "lucide-react";
+import { useState } from "react";
+import { useNavigate, useParams } from "react-router";
 
-import { useMarket } from "../../api";
-import { ComingSoon } from "../../components/ComingSoon";
+import { useMarketEntry } from "../../api";
+import { PageScaffold } from "../../components/PageScaffold";
+import { useActiveSpace } from "../../state/useActiveSpace";
+import { AddedMoment } from "./AddedMoment";
+import { Facts } from "./Facts";
+import { idFromSplat, KIND_ONE, blockedBy } from "./lib";
+import { RemoveRow, StatePanel } from "./Lifecycle";
+import { AddsPromise } from "./AddsPromise";
+import { momentFor, useAddEntry, type Moment } from "./useAdd";
+import "./market.css";
 
-/** Route `/market/:entryId`: one listing, before you add it. */
+/** Route `/market/*`: one listing, before you add it (and after). The id is a bundle key, so it is a splat. */
 export function MarketEntry() {
-  const { entryId = "" } = useParams();
-  const entry = (useMarket().data ?? []).find((e) => e.id === entryId);
+  const params = useParams();
+  const id = idFromSplat(params["*"]);
+  const detail = useMarketEntry(id);
+  const { space } = useActiveSpace();
+  const navigate = useNavigate();
+  const [moment, setMoment] = useState<Moment | null>(null);
+  const { add, pending } = useAddEntry((res) => setMoment(momentFor([res])));
+  const spaceName = space?.name ?? "this space";
+
+  if (detail.isPending) {
+    return (
+      <PageScaffold title="Marketplace" back="/market">
+        <SkeletonList label="Loading the listing" />
+      </PageScaffold>
+    );
+  }
+  if (detail.isError || !detail.data) {
+    return (
+      <PageScaffold title="Marketplace" back="/market">
+        <EmptyState
+          icon={<Store />}
+          title="That isn't on the shelf"
+          description="It may have been renamed, or the link is old."
+          action={<Button onClick={() => void navigate("/market")}>Back to the marketplace</Button>}
+        />
+      </PageScaffold>
+    );
+  }
+
+  const entry = detail.data;
+  const blocked = blockedBy(entry);
+  const agentSeeds: Record<string, string> = {
+    ...(entry.avatarSeed ? { [entry.id]: entry.avatarSeed } : {}),
+    ...(entry.content.kind === "automation"
+      ? Object.fromEntries(entry.content.agents.map((a) => [a.entryId, a.avatarSeed]))
+      : {}),
+  };
+  const label =
+    entry.kind === "agent"
+      ? `Add ${entry.name}`
+      : entry.kind === "skill"
+        ? "Add this skill"
+        : "Add this routine";
+
   return (
-    <ComingSoon step="ui-market" title={entry?.name ?? "Listing"} back="/market">
-      What you get, what it will add to this space, and one button to add it.
-    </ComingSoon>
+    <PageScaffold
+      title={entry.name}
+      back="/market"
+      subtitle={`Ready-made ${KIND_ONE[entry.kind]}`}
+      media={
+        entry.kind === "agent" ? (
+          <AgentAvatar seed={entry.avatarSeed ?? entry.name} size="md" />
+        ) : undefined
+      }
+      footer={
+        entry.installed ? undefined : (
+          <div className="mk-footer">
+            {blocked ? <p className="mk-footer__hint">Switch on {blocked} above first.</p> : null}
+            <Button
+              variant="primary"
+              disabled={!!blocked}
+              loading={pending === entry.id}
+              onClick={() => void add(entry)}
+            >
+              {label} to {spaceName}
+            </Button>
+          </div>
+        )
+      }
+    >
+      <div className="mk-listing">
+        <p className="mk-pitch">{entry.pitch}</p>
+        {moment ? (
+          <AddedMoment key={moment.key} moment={moment} onDone={() => setMoment(null)} />
+        ) : null}
+        {entry.installed ? (
+          <StatePanel entry={entry} spaceName={spaceName} />
+        ) : (
+          <AddsPromise entry={entry} agentSeeds={agentSeeds} spaceName={spaceName} />
+        )}
+        <Facts entry={entry} content={entry.content} />
+        {entry.installed ? <RemoveRow entry={entry} spaceName={spaceName} /> : null}
+      </div>
+    </PageScaffold>
   );
 }

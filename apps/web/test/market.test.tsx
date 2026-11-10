@@ -1,0 +1,339 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it } from "vitest";
+
+import { SPACE } from "../src/mock/fixtures/ids";
+import { renderApp } from "./helpers";
+
+const polvera = { spaceId: SPACE.polvera };
+type Server = ReturnType<typeof renderApp>["server"];
+
+async function call<T = unknown>(
+  s: Server,
+  method: string,
+  path: string,
+  body?: unknown,
+): Promise<T> {
+  const res = await s.fetch(`/api${path}`, {
+    method,
+    headers: { "x-space-id": SPACE.polvera, "content-type": "application/json" },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  const text = await res.text();
+  return (text ? JSON.parse(text) : undefined) as T;
+}
+const agentNames = async (s: Server) =>
+  (await call<{ items: { name: string }[] }>(s, "GET", "/agents")).items.map((a) => a.name);
+
+describe("marketplace", () => {
+  it("is a small shelf: first teammates, then three calm groups, one at a time", async () => {
+    renderApp("/market", polvera);
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Marketplace" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Everything here is free and ships with polvo/)).toBeInTheDocument();
+    const first = await screen.findByRole("region", { name: "Good first teammates" });
+    for (const n of ["Pixel", "Juno", "Scout", "Quill"])
+      expect(within(first).getByText(n)).toBeInTheDocument();
+    const groups = screen.getByRole("radiogroup", { name: "What to look at" });
+    expect(within(groups).getByRole("radio", { name: /Agents 10/ })).toBeChecked();
+    expect(within(groups).getByRole("radio", { name: /Skills 12/ })).toBeInTheDocument();
+    expect(within(groups).getByRole("radio", { name: /Routines 5/ })).toBeInTheDocument();
+    // ten agents: a search box earns its place; see the skills group for a long one
+    expect(screen.getByRole("searchbox")).toBeInTheDocument();
+    // already added says so quietly, instead of offering to add again
+    const shelf = screen.getByRole("region", { name: "Ready-made agents" });
+    const researcher = within(shelf).getByText("Researcher").closest(".mk-row") as HTMLElement;
+    expect(within(researcher).getByText("Added")).toBeInTheDocument();
+    expect(within(researcher).queryByRole("button")).toBeNull();
+    // an entry that needs an add-on that is off says so and does not offer Add
+    const triage = within(shelf).getByText("Support Triage").closest(".mk-row") as HTMLElement;
+    expect(within(triage).getByText("Needs Slack")).toBeInTheDocument();
+    expect(within(triage).queryByRole("button")).toBeNull();
+  });
+
+  it("switches group without losing the page, with a routine's trigger in its line", async () => {
+    const user = userEvent.setup();
+    const { router } = renderApp("/market", polvera);
+    await user.click(await screen.findByRole("radio", { name: /Routines/ }));
+    expect(router.state.location.search).toBe("?show=routines");
+    const shelf = await screen.findByRole("region", { name: "Ready-made routines" });
+    expect(within(shelf).getByText("Morning summary")).toBeInTheDocument();
+    expect(within(shelf).getByText(/Weekdays at 8/)).toBeInTheDocument();
+    await user.click(screen.getByRole("radio", { name: /Skills/ }));
+    expect(
+      within(await screen.findByRole("region", { name: "Ready-made skills" })).getByText(
+        "Define done",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("adds one with a tap, shows the moment, and Undo takes it back", async () => {
+    const user = userEvent.setup();
+    const { server } = renderApp("/market", polvera);
+    await user.click(await screen.findByRole("button", { name: "Add Bram" }));
+    const moment = await screen.findByRole("status", { name: "Added" });
+    expect(moment).toHaveTextContent("Bram joins your team.");
+    expect(within(moment).getByRole("button", { name: "Say hello to Bram" })).toBeInTheDocument();
+    expect(await agentNames(server)).toContain("Bram");
+    // the row now says Added instead of offering Add
+    const row = screen.getByText("Bram", { selector: "a" }).closest(".mk-row") as HTMLElement;
+    expect(within(row).getByText("Added")).toBeInTheDocument();
+    await user.click(within(moment).getByRole("button", { name: "Undo" }));
+    await waitFor(async () => expect(await agentNames(server)).not.toContain("Bram"));
+    expect(await screen.findByRole("button", { name: "Add Bram" })).toBeInTheDocument();
+  });
+
+  it("adds several first teammates and offers who may hand work to whom, unticked", async () => {
+    const user = userEvent.setup();
+    const { server } = renderApp("/market", polvera);
+    const first = await screen.findByRole("region", { name: "Good first teammates" });
+    expect(within(first).queryByRole("checkbox", { name: /hand work to each other/ })).toBeNull();
+    expect(within(first).getByRole("button", { name: "Pick who to add" })).toBeDisabled();
+    await user.click(within(first).getByRole("checkbox", { name: /Juno/ }));
+    await user.click(within(first).getByRole("checkbox", { name: /Scout/ }));
+    const team = within(first).getByRole("checkbox", { name: /hand work to each other/ });
+    expect(team).not.toBeChecked();
+    expect(first).toHaveTextContent("Juno can hand work to Scout.");
+    await user.click(team);
+    await user.click(within(first).getByRole("button", { name: "Add 2 teammates" }));
+    const moment = await screen.findByRole("status", { name: "Added" });
+    expect(moment).toHaveTextContent("Juno and Scout join your team.");
+    expect(moment).toHaveTextContent("They can hand work to each other now.");
+    const agents = (await call<{ items: { id: string; name: string }[] }>(server, "GET", "/agents"))
+      .items;
+    const id = (n: string) => agents.find((a) => a.name === n)?.id;
+    const edges = (
+      await call<{ items: { fromAgentId: string; toAgentId: string }[] }>(
+        server,
+        "GET",
+        "/team/edges",
+      )
+    ).items;
+    expect(edges.some((e) => e.fromAgentId === id("Juno") && e.toAgentId === id("Scout"))).toBe(
+      true,
+    );
+  });
+
+  it("does not make team lines when the box stays unticked", async () => {
+    const user = userEvent.setup();
+    const { server } = renderApp("/market", polvera);
+    const first = await screen.findByRole("region", { name: "Good first teammates" });
+    await user.click(within(first).getByRole("checkbox", { name: /Juno/ }));
+    await user.click(within(first).getByRole("checkbox", { name: /Scout/ }));
+    const before = (await call<{ items: unknown[] }>(server, "GET", "/team/edges")).items.length;
+    await user.click(within(first).getByRole("button", { name: "Add 2 teammates" }));
+    await screen.findByRole("status", { name: "Added" });
+    expect((await call<{ items: unknown[] }>(server, "GET", "/team/edges")).items.length).toBe(
+      before,
+    );
+  });
+
+  it("shows a long group's search, and finds by a word", async () => {
+    const user = userEvent.setup();
+    renderApp("/market?show=skills", polvera);
+    const box = await screen.findByRole("searchbox", { name: "Search skills" });
+    await user.type(box, "changelog");
+    const shelf = screen.getByRole("region", { name: "Ready-made skills" });
+    expect(within(shelf).getAllByText("Write a changelog").length).toBeGreaterThan(0);
+    expect(within(shelf).queryByText("Define done")).toBeNull();
+    await user.clear(box);
+    await user.type(box, "zzzz");
+    expect(await screen.findByText("No skill matches that")).toBeInTheDocument();
+  });
+
+  it("tells when everything is added, and when a failure happens it keeps the page and offers Try again", async () => {
+    const user = userEvent.setup();
+    const { server } = renderApp("/market", polvera);
+    await call(server, "POST", "/market/demo", { scenario: "add-fails" });
+    await user.click(await screen.findByRole("button", { name: "Add Noor" }));
+    expect(await screen.findByText("Couldn't add Noor")).toBeInTheDocument();
+    expect(screen.getByText(/Nothing was added/)).toBeInTheDocument();
+    expect(await agentNames(server)).not.toContain("Noor");
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("status", { name: "Added" })).toHaveTextContent(
+      "Noor joins your team.",
+    );
+  });
+
+  it("reaches every demo state from the page", async () => {
+    const user = userEvent.setup();
+    renderApp("/market", polvera);
+    await user.click(await screen.findByRole("button", { name: "Demo states" }));
+    await user.click(screen.getByRole("button", { name: "Everything added" }));
+    expect(await screen.findByText(/You have everything on this shelf/)).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Good first teammates" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Scout has a newer version" }));
+    const updates = await screen.findByRole("region", { name: "A newer version is available" });
+    expect(within(updates).getByText("Scout")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Nothing added yet" }));
+    expect(await screen.findByRole("region", { name: "Good first teammates" })).toBeInTheDocument();
+  });
+});
+
+describe("a listing", () => {
+  it("promises exactly what adding puts in the space, then one button", async () => {
+    const user = userEvent.setup();
+    const { server } = renderApp("/market/core/pixel", polvera);
+    expect(await screen.findByRole("heading", { level: 1, name: "Pixel" })).toBeInTheDocument();
+    const promise = await screen.findByRole("region", { name: "What adding it does" });
+    expect(
+      within(promise).getByRole("heading", { name: "Adding this puts the following in polvera" }),
+    ).toBeInTheDocument();
+    for (const n of ["Pixel", "Build a page", "Write in the house voice", "Keep memory tidy"])
+      expect(within(promise).getByText(n)).toBeInTheDocument();
+    expect(promise).toHaveTextContent("This agent, and 3 skills.");
+    expect(within(promise).getAllByText("New")).toHaveLength(4);
+    // how it behaves, the first message, the instructions behind a disclosure
+    expect(screen.getByText("Gets on with it, then reports")).toBeInTheDocument();
+    expect(
+      screen.getByText(/Suggested limits: .*2[.,]50.* for one task and .*15[.,]00.* a week/),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Hi Pixel\. I need a one-page site/)).toBeInTheDocument();
+    expect(screen.queryByText(/You are Pixel, the page maker/)).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Read Pixel's instructions" }));
+    expect(await screen.findByText(/You are Pixel, the page maker/)).toBeInTheDocument();
+    // nothing is added until the button
+    expect(await agentNames(server)).not.toContain("Pixel");
+    await user.click(screen.getByRole("button", { name: "Add Pixel to polvera" }));
+    const moment = await screen.findByRole("status", { name: "Added" });
+    expect(moment).toHaveTextContent("Pixel joins your team.");
+    expect(moment).toHaveTextContent("3 skills came along");
+    expect(await agentNames(server)).toContain("Pixel");
+    // now it says it is in the space, and the button is gone
+    expect(await screen.findByRole("region", { name: "In polvera" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Add Pixel/ })).toBeNull();
+  });
+
+  it("says which of the extras you already have", async () => {
+    const user = userEvent.setup();
+    const { server } = renderApp("/market/core/scout", polvera);
+    await call(server, "POST", "/market/core%2Fjuno/install");
+    const promise = await screen.findByRole("region", { name: "What adding it does" });
+    expect(await within(promise).findByText("You already have it")).toBeInTheDocument();
+    expect(promise).toHaveTextContent("This agent, and 2 skills, one of which you already have.");
+    await user.click(screen.getByRole("button", { name: "Add Scout to polvera" }));
+    await screen.findByRole("status", { name: "Added" });
+  });
+
+  it("shows a skill as a document an agent will read", async () => {
+    renderApp("/market/core/define-done", polvera);
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Define done" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("An agent sees this line first")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Steps" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add this skill to polvera" })).toBeInTheDocument();
+  });
+
+  it("shows a routine as a sentence and a small picture of its steps, switched off", async () => {
+    const user = userEvent.setup();
+    const { server } = renderApp("/market/core/morning-summary", polvera);
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Morning summary" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Every weekday at 08:00/)).toBeInTheDocument();
+    const steps = screen.getByRole("list", { name: "Steps in order" });
+    expect(
+      within(steps)
+        .getAllByRole("listitem")
+        .map((li) => li.textContent),
+    ).toEqual([
+      "Weekdays at 8Starts on a schedule",
+      "Ask JunoAsks Juno",
+      "Post the summaryPosts it in this routine's thread",
+    ]);
+    const promise = screen.getByRole("region", { name: "What adding it does" });
+    expect(promise).toHaveTextContent("Routine, switched off until you turn it on");
+    await user.click(screen.getByRole("button", { name: "Add this routine to polvera" }));
+    const moment = await screen.findByRole("status", { name: "Added" });
+    expect(moment).toHaveTextContent("Morning summary is in Automations.");
+    expect(
+      within(moment).getByRole("button", { name: "Open it to switch it on" }),
+    ).toBeInTheDocument();
+    const auto = (
+      await call<{ items: { name: string; enabled: boolean }[] }>(server, "GET", "/automations")
+    ).items.find((a) => a.name === "Morning summary");
+    expect(auto?.enabled).toBe(false);
+  });
+
+  it("lets you switch on a plugin it needs without leaving the page", async () => {
+    const user = userEvent.setup();
+    const { router } = renderApp("/market/agent.support-triage", polvera);
+    expect(await screen.findByText("Needs Slack, which is switched off")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add Support Triage to polvera" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Switch on Slack" }));
+    expect(await screen.findByRole("region", { name: "In polvera" })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/market/agent.support-triage");
+  });
+
+  it("walks the update: look, warning when you changed it, a copy offered, then done", async () => {
+    const user = userEvent.setup();
+    const { server } = renderApp("/market/core/house-voice", polvera);
+    await call(server, "POST", "/market/demo", { scenario: "edited-update" });
+    expect(await screen.findByText("A newer version is available")).toBeInTheDocument();
+    expect(
+      screen.getByText(/You changed your copy, so taking the new one would replace your changes/),
+    ).toBeInTheDocument();
+    expect(screen.getByText("You changed it")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Look at version 2" }));
+    const sheet = await screen.findByRole("dialog", {
+      name: "Take version 2 of Write in the house voice?",
+    });
+    expect(within(sheet).getByText("You changed your copy")).toBeInTheDocument();
+    const copy = within(sheet).getByRole("checkbox", { name: "Keep my version as a copy" });
+    expect(copy).toBeChecked();
+    await user.click(within(sheet).getByRole("button", { name: "Replace mine" }));
+    await waitFor(() => expect(screen.queryByText("A newer version is available")).toBeNull());
+    const skills = (await call<{ items: { name: string }[] }>(server, "GET", "/skills")).items.map(
+      (s) => s.name,
+    );
+    expect(skills).toContain("house-voice-my-version");
+  });
+
+  it("lets you keep yours, and remembers", async () => {
+    const user = userEvent.setup();
+    const { server } = renderApp("/market/core/scout", polvera);
+    await call(server, "POST", "/market/demo", { scenario: "update" });
+    await screen.findByText("A newer version is available");
+    expect(
+      screen.getByText(/You haven't changed yours, so nothing of yours would be lost/),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Keep mine" }));
+    expect(screen.queryByText("A newer version is available")).toBeNull();
+    expect(screen.getByText(/You are keeping yours/)).toBeInTheDocument();
+  });
+
+  it("takes an added entry out only after saying what goes and what stays", async () => {
+    const user = userEvent.setup();
+    const { server, router } = renderApp("/market/core/juno", polvera);
+    await call(server, "POST", "/market/demo", { scenario: "some" });
+    await user.click(await screen.findByRole("button", { name: /Take Juno out of polvera/ }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("What goes");
+    expect(dialog).toHaveTextContent("Juno, and your conversation with it");
+    expect(dialog).toHaveTextContent("What stays");
+    expect(dialog).toHaveTextContent("Its skills stay in Skills");
+    expect(await agentNames(server)).toContain("Juno");
+    await user.click(within(dialog).getByRole("button", { name: "Take out" }));
+    await waitFor(async () => expect(await agentNames(server)).not.toContain("Juno"));
+    expect(router.state.location.pathname).toBe("/market/core/juno");
+    expect(await screen.findByRole("button", { name: "Add Juno to polvera" })).toBeInTheDocument();
+  });
+
+  it("says plainly when the link is not on the shelf", async () => {
+    const user = userEvent.setup();
+    const { router } = renderApp("/market/core/nope", polvera);
+    expect(await screen.findByText("That isn't on the shelf")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Back to the marketplace" }));
+    expect(router.state.location.pathname).toBe("/market");
+  });
+
+  it("lets other screens link to a listing by its plain id", async () => {
+    renderApp("/market/skill.research-digest", polvera);
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Research digest" }),
+    ).toBeInTheDocument();
+    expect(await screen.findByText("You changed it")).toBeInTheDocument();
+  });
+});
