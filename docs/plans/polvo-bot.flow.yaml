@@ -238,7 +238,7 @@ steps:
     title: "packages/kernel: plugin runtime, extension-point contracts, service keys, run-event types, harness helpers, fakes and conformance suites (fable)"
     depends_on: [direction]
     artifacts: [packages/kernel]
-    status: doing
+    status: done
 
   - id: db
     phase: implement
