@@ -1,0 +1,267 @@
+// Process plumbing: the privilege drop, a bounded child-process runner, and the hardened git env.
+// Every child gets an env built from scratch, never process.env.
+import { spawn } from "node:child_process";
+
+import { WorkspaceError } from "./errors.js";
+
+/** The harness OS user a command runs as. `null` means the current user (POLVO_ISOLATION=none). */
+export interface RunAs {
+  uid: number;
+  gid: number;
+}
+
+export const SETPRIV_BIN = "/usr/bin/setpriv";
+export const SAFE_PATH = "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin";
+const DEFAULT_TIMEOUT_MS = 60_000;
+const MAX_OUTPUT_BYTES = 64 * 1024 * 1024;
+
+/**
+ * The command line that runs `bin args` as `runAs`, with every capability set emptied. The flags are
+ * fixed by architecture 14.2 so the kernel's harness spawn and this package agree. Linux only:
+ * `setpriv` does not exist on macOS, where runAs is always null.
+ */
+export function privilegedCommand(
+  bin: string,
+  args: string[],
+  runAs: RunAs | null,
+  setprivBin = SETPRIV_BIN,
+): { bin: string; args: string[] } {
+  if (!runAs) return { bin, args };
+  if (
+    !Number.isInteger(runAs.uid) ||
+    !Number.isInteger(runAs.gid) ||
+    runAs.uid < 0 ||
+    runAs.gid < 0
+  ) {
+    throw new WorkspaceError("config", "invalid runAs");
+  }
+  return {
+    bin: setprivBin,
+    args: [
+      "--reuid",
+      String(runAs.uid),
+      "--regid",
+      String(runAs.gid),
+      "--clear-groups",
+      "--inh-caps=-all",
+      "--ambient-caps=-all",
+      "--bounding-set=-all",
+      "--no-new-privs",
+      "--",
+      bin,
+      ...args,
+    ],
+  };
+}
+
+export interface ExecResult {
+  code: number;
+  stdout: string;
+  stderr: string;
+}
+
+export interface ExecOptions {
+  cwd?: string;
+  env: Record<string, string>;
+  runAs?: RunAs | null;
+  timeoutMs?: number;
+  input?: string | Buffer;
+  setprivBin?: string;
+  /** Called with each stderr line (clone progress). */
+  onStderrLine?: (line: string) => void;
+}
+
+/** Spawn without a shell. Resolves on exit with the code; never rejects on a non-zero exit. */
+export function exec(bin: string, args: string[], o: ExecOptions): Promise<ExecResult> {
+  const cmd = privilegedCommand(bin, args, o.runAs ?? null, o.setprivBin);
+  return new Promise((resolve) => {
+    const out: Buffer[] = [];
+    const err: Buffer[] = [];
+    let size = 0;
+    let settled = false;
+    let lineBuf = "";
+    const finish = (code: number, extra = "") => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve({
+        code,
+        stdout: Buffer.concat(out).toString("utf8"),
+        stderr: Buffer.concat(err).toString("utf8") + extra,
+      });
+    };
+    const child = spawn(cmd.bin, cmd.args, {
+      cwd: o.cwd,
+      env: o.env,
+      stdio: [o.input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
+    });
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      finish(-1, `\ntimed out after ${o.timeoutMs ?? DEFAULT_TIMEOUT_MS}ms`);
+    }, o.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+    child.stdout!.on("data", (b: Buffer) => {
+      size += b.length;
+      if (size > MAX_OUTPUT_BYTES) {
+        child.kill("SIGKILL");
+        finish(-1, "\noutput too large");
+        return;
+      }
+      out.push(b);
+    });
+    child.stderr!.on("data", (b: Buffer) => {
+      if (err.reduce((n, x) => n + x.length, 0) < 1024 * 1024) err.push(b);
+      if (o.onStderrLine) {
+        lineBuf += b.toString("utf8");
+        const lines = lineBuf.split(/[\r\n]/);
+        lineBuf = lines.pop() ?? "";
+        for (const line of lines) if (line.trim()) o.onStderrLine(line.trim());
+      }
+    });
+    child.on("error", (e: NodeJS.ErrnoException) =>
+      finish(-1, `spawn failed: ${e.code ?? e.message}`),
+    );
+    child.on("close", (code) => finish(code ?? -1));
+    if (o.input !== undefined && child.stdin) {
+      child.stdin.on("error", () => {});
+      child.stdin.end(o.input);
+    }
+  });
+}
+
+/** Run a fixed system utility (mkdir, ln, rm, chmod, tee), optionally as the harness user. */
+export async function util(
+  bin: string,
+  args: string[],
+  o: { runAs: RunAs | null; input?: string | Buffer; setprivBin?: string; ok?: number[] },
+): Promise<ExecResult> {
+  const res = await exec(bin, args, {
+    env: { PATH: SAFE_PATH, LC_ALL: "C", HOME: "/nonexistent" },
+    runAs: o.runAs,
+    input: o.input,
+    setprivBin: o.setprivBin,
+  });
+  if (!(o.ok ?? [0]).includes(res.code)) {
+    throw new WorkspaceError(
+      "git",
+      `${bin} failed (exit ${res.code}): ${res.stderr.trim().slice(0, 300)}`,
+    );
+  }
+  return res;
+}
+
+export type Protocol = "file" | "https" | "ssh";
+
+/**
+ * Config every git command runs with. Command scope (GIT_CONFIG_COUNT) beats repository config, and
+ * it is "protected" config, so `safe.directory` set here is honoured. This is what makes it safe to
+ * run git where an agent could have written `.git/config`: hooks, fsmonitor, pagers, editors,
+ * credential helpers, signing programs and auto-gc are all switched off from the command line.
+ */
+export function hardenedConfig(safeDirs: string[], protocols: Protocol[]): Array<[string, string]> {
+  const allowed = new Set(protocols);
+  return [
+    ...safeDirs.map((d): [string, string] => ["safe.directory", d]),
+    ["protocol.allow", "never"],
+    ...(["file", "http", "https", "ssh", "git", "ext"] as const).map((p): [string, string] => [
+      `protocol.${p}.allow`,
+      allowed.has(p as Protocol) ? "always" : "never",
+    ]),
+    ["core.hooksPath", "/dev/null"],
+    ["core.fsmonitor", "false"],
+    ["core.untrackedCache", "false"],
+    ["core.pager", "cat"],
+    ["core.editor", "false"],
+    ["core.askPass", ""],
+    ["core.sshCommand", "false"],
+    ["core.alternateRefsCommand", "true"],
+    ["credential.helper", ""],
+    ["commit.gpgSign", "false"],
+    ["tag.gpgSign", "false"],
+    ["gpg.program", "false"],
+    ["gc.auto", "0"],
+    ["maintenance.auto", "false"],
+    ["submodule.recurse", "false"],
+    ["fetch.recurseSubmodules", "false"],
+    ["push.recurseSubmodules", "no"],
+    ["push.followTags", "false"],
+    ["color.ui", "false"],
+    ["log.showSignature", "false"],
+    ["advice.detachedHead", "false"],
+  ];
+}
+
+/** The git env, from scratch. `extra` adds auth variables or a temporary index. */
+export function buildGitEnv(o: {
+  safeDirs?: string[];
+  protocols?: Protocol[];
+  home?: string;
+  extra?: Record<string, string>;
+}): Record<string, string> {
+  const config = hardenedConfig(o.safeDirs ?? [], o.protocols ?? []);
+  const env: Record<string, string> = {
+    PATH: SAFE_PATH,
+    HOME: o.home ?? "/nonexistent",
+    LC_ALL: "C",
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_ATTR_NOSYSTEM: "1",
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_ASKPASS: "false",
+    SSH_ASKPASS: "false",
+    GIT_SSH_COMMAND: "false",
+    GIT_PAGER: "cat",
+    PAGER: "cat",
+    GIT_EDITOR: "false",
+    GIT_OPTIONAL_LOCKS: "0",
+    GIT_NO_REPLACE_OBJECTS: "1",
+    GIT_NO_LAZY_FETCH: "1",
+    GIT_PROTOCOL_FROM_USER: "0",
+    GIT_CONFIG_COUNT: String(config.length),
+  };
+  config.forEach(([key, value], i) => {
+    env[`GIT_CONFIG_KEY_${i}`] = key;
+    env[`GIT_CONFIG_VALUE_${i}`] = value;
+  });
+  return { ...env, ...o.extra };
+}
+
+export interface GitCall {
+  /** Repository: `--git-dir`. */
+  gitDir?: string;
+  /** `--work-tree`, used with the mirror as git dir to read a checkout's files. */
+  workTree?: string;
+  cwd?: string;
+  runAs?: RunAs | null;
+  safeDirs?: string[];
+  protocols?: Protocol[];
+  extraEnv?: Record<string, string>;
+  input?: string | Buffer;
+  timeoutMs?: number;
+  ok?: number[];
+  setprivBin?: string;
+  onStderrLine?: (line: string) => void;
+}
+
+/** Run git with the hardened env. A non-zero exit not in `ok` throws WorkspaceError('git'). */
+export async function git(args: string[], c: GitCall = {}): Promise<ExecResult> {
+  const pre: string[] = [];
+  if (c.gitDir) pre.push(`--git-dir=${c.gitDir}`);
+  if (c.workTree) pre.push(`--work-tree=${c.workTree}`);
+  const safeDirs = [...(c.safeDirs ?? [])];
+  if (c.gitDir) safeDirs.push(c.gitDir);
+  if (c.workTree) safeDirs.push(c.workTree);
+  const res = await exec("git", ["--no-pager", ...pre, ...args], {
+    cwd: c.cwd ?? "/",
+    env: buildGitEnv({ safeDirs, protocols: c.protocols, extra: c.extraEnv }),
+    runAs: c.runAs ?? null,
+    input: c.input,
+    timeoutMs: c.timeoutMs,
+    setprivBin: c.setprivBin,
+    onStderrLine: c.onStderrLine,
+  });
+  if (!(c.ok ?? [0]).includes(res.code)) {
+    const detail = (res.stderr || res.stdout).trim().split("\n").slice(-3).join(" ").slice(0, 400);
+    throw new WorkspaceError("git", `git ${args[0]} failed (exit ${res.code}): ${detail}`);
+  }
+  return res;
+}
