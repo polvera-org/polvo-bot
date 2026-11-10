@@ -93,7 +93,7 @@ steps:
     title: "Build, every suite, restart the stack, smoke the API (Nova)"
     depends_on: [review]
     artifacts: []
-    status: todo
+    status: doing
 
   - id: acceptance
     phase: verify
