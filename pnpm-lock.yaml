@@ -361,6 +361,9 @@ importers:
       '@polvo/kernel':
         specifier: workspace:*
         version: link:../kernel
+      '@polvo/web-tools':
+        specifier: workspace:*
+        version: link:../web-tools
       zod:
         specifier: ^4.6.7
         version: 4.6.7
@@ -514,6 +517,19 @@ importers:
       vite:
         specifier: 7.3.8
         version: 7.3.8(@types/node@22.20.5)(tsx@4.23.15)(yaml@2.9.1)
+      vitest:
+        specifier: ^3.2.0
+        version: 3.2.7(@types/debug@4.1.13)(@types/node@22.20.5)(jsdom@26.1.0)(tsx@4.23.15)(yaml@2.9.1)
+
+  packages/web-tools:
+    dependencies:
+      '@polvo/kernel':
+        specifier: workspace:*
+        version: link:../kernel
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
       vitest:
         specifier: ^3.2.0
         version: 3.2.7(@types/debug@4.1.13)(@types/node@22.20.5)(jsdom@26.1.0)(tsx@4.23.15)(yaml@2.9.1)
