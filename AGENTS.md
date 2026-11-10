@@ -1,45 +1,68 @@
-# polvo-bot: agent brief
+# Polvo: brief for coding agents
 
-`polvo-bot` (placeholder name) is a chat app for directing a team of agents across companies. Nicolas defines and plans the work; agents execute it on existing harnesses (Claude Code, Cursor). The app never runs the agent loop itself. It will be offered through polvera and wears polvera's brand.
+This file is for a coding agent (Claude Code, Cursor or another) working in this repository on
+someone's behalf. People should start with [README.md](README.md) and
+[CONTRIBUTING.md](CONTRIBUTING.md).
 
-Read first: `docs/plans/polvo-bot.brief.md`, then `docs/plans/polvo-bot.flow.yaml`.
+Polvo is a self-hosted chat app. The owner talks to one main agent, Polvo, which leads a small
+team of agents. Agents run on harnesses the owner already has (Claude Code, Cursor). The app never
+runs the agent loop itself.
 
-## Where the code comes from
+## Read first
 
-| Source | Path | Role |
-| --- | --- | --- |
-| dex-assistant | `/Users/nicolas/workspace/code/dex/dex-assistant` | Shell: web app, UI kit, API, auth, spaces, agents, skills, sites |
-| company-in-a-box | `/Users/nicolas/workspace/code/polvera-org/company-in-a-box` | Engine: `apps/agentd` (harness contract, worktrees, MCP proxy, scheduler, budget, redaction), pulse, research. Also the polvera brand: `brands/polvera/guidelines/brandbook.md`, `packages/engine` (character rig) |
+1. [docs/architecture.md](docs/architecture.md): the map of apps and packages, and how a message
+   becomes a run.
+2. [docs/coding-standards.md](docs/coding-standards.md): the rules the code follows.
+3. [docs/patterns.md](docs/patterns.md): recipes for the common jobs, with files to copy from.
+4. The README of the package you are about to change.
 
-Both are read-only references. Copy and adapt; never edit them from here. When copying from dex, rename `dex` to `polvo` (`@dex/*` → `@polvo/*`, `--dex-*` → `--polvo-*`, `.dex-*` → `.polvo-*`).
+`docs/plans/`, `docs/research/` and `docs/design/` are build history. Read them for background;
+do not treat them as current instructions, and do not edit them.
 
 ## Rules
 
-- Work on a feature branch, never on `main`. Atomic commits. Never push.
-- Nicolas reviews visual and interactive work himself in the browser. Do not run Playwright or any browser automation. Hand over the URL and say what has not been looked at. Never describe something as visually checked unless a person looked at it.
-- Unit tests and builds that run without a browser are expected: `pnpm --filter <pkg> test`, `pnpm --filter <pkg> build`, `pnpm --filter <pkg> typecheck`.
-- Never use a raw HTML control where `@polvo/ui` has a component (no bare `<select>`, unstyled inputs or default scrollbars). If a component is missing, add it to `@polvo/ui` and use it everywhere.
-- `packages/ui/src/theme/tokens.css` is the only file with raw colour values. Everything else reads tokens through `var()`.
-- Every UI works in light and dark. Check each `:hover` against its active or selected state for contrast.
-- Secrets never enter model context, logs, fixtures or git. Do not read `.env` files.
-- This machine has little free disk. No Docker builds here.
+- Work on a feature branch, never on `main` or `dev`. Make small commits, one logical change each,
+  in Conventional Commit style (`feat(web): ...`, `fix(api): ...`, `docs: ...`). Do not push unless
+  the person you work for asks you to.
+- A person reviews visual and interactive work in the browser. Do not run Playwright or any other
+  browser automation. Hand over the URL and say what has not been looked at. Never describe
+  something as visually checked unless a person looked at it.
+- Tests and builds that run without a browser are expected: `pnpm --filter <pkg> test`,
+  `pnpm --filter <pkg> build`, `pnpm --filter <pkg> typecheck`. Before you call a change done:
+  `pnpm turbo run build`, `pnpm lint`, `pnpm typecheck`, `pnpm test`.
+- Never use a raw HTML control where `@polvo/ui` has a component: no bare `<select>`, unstyled
+  inputs or default scrollbars. If a component is missing, add it to `@polvo/ui` and use it
+  everywhere.
+- `packages/ui/src/theme/tokens.css` is the only file with raw colour values. Everything else
+  reads tokens through `var()`.
+- Every UI works in light and dark. Check each `:hover` against its active or selected state for
+  contrast.
+- No nested cards, no mascot on approval or delete surfaces, Phosphor icons only.
+- Secrets never enter model context, logs, fixtures or git. Do not read or print `.env` files.
+- Every command, path, port and environment variable you write into a doc must exist in the code.
+  Check it. Say what is uncertain or untested instead of guessing.
 
-## Brand
+## Look and voice
 
-The name is `polvera`, lowercase. Palette: cobalt `#0B4A9E`, cream `#F5EBD3`, night `#0B1C3D`, crayon `#D6402F` (rare), secondary paper `#EBDFC2`. Type: Archivo 900 condensed for headlines, Newsreader for reading, Fragment Mono for technical labels, Gochi Hand for a rare handwritten note.
+The look is direction A; [packages/ui/DESIGN-A.md](packages/ui/DESIGN-A.md) is the authority.
 
-The page is paper. Art sits on it directly: no pasted cards, decorative borders, drop shadows or white image backgrounds. Functional controls and diagram boundaries may carry meaning. Character art is flat, solid ink: no gradients, partial opacity, dots or ground shadows.
+- Four colours, one job each: paper is the page, ink is words and consent, sky is Polvo and work
+  in motion, lime means something waits on the owner, flame means it failed or cannot be undone.
+- Flat: no shadows, no gradients. If something can be printed on the page without a border or a
+  card, it is.
+- Polvo is a plain, minimal octopus: a sky body, dot eyes, a line mouth. Every agent is drawn by
+  the same engine (`PolvoCharacter`, `AgentAvatar`). Do not draw a new one by hand.
+- Voice: direct, plain, specific. Short sentences. No hype, no unsupported claims, no exclamation
+  marks to sound friendly.
 
-polvera is the teacher octopus with a crooked wizard hat and round glasses. The hat and glasses belong to polvera alone. Agents in the app are plain, minimal octopuses.
+## Development ports
 
-Voice: direct, curious, specific. No hype, no unsupported claims. Say what is uncertain.
-
-The full brandbook is the authority: `/Users/nicolas/workspace/code/polvera-org/company-in-a-box/brands/polvera/guidelines/brandbook.md`. Applying it to an app is a proposal until Nicolas accepts it.
-
-## Dev ports
-
-| App | Port |
+| What | Port |
 | --- | --- |
-| `apps/www` (landing) | 4400 |
-| `apps/web` (app) | 4410 |
+| `apps/www` (landing page) | 4400 |
+| `apps/web` (the app) | 4410 |
 | `apps/api` | 4420 |
+| MCP tool proxy, loopback only | 4421 |
+| Published pages and previews | 4430 |
+
+Postgres runs in Docker on `127.0.0.1:5440`. [docs/dev.md](docs/dev.md) has the commands.

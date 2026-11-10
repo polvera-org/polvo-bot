@@ -49,7 +49,7 @@ const TICK = 1 / 60;
 
 /**
  * Always the engine's `paper` theme, the white variant: a cream body with cobalt line, on light
- * and dark pages alike (Nicolas, 10 Nov 2026: "let's just use the white variant"). The canvas is
+ * and dark pages alike (decided on 10 Nov 2026: one variant, the white one). The canvas is
  * transparent, so there is no box behind it: the character is printed on the page.
  */
 const engineTheme = (_theme: "light" | "dark"): PolveraTheme => "paper";

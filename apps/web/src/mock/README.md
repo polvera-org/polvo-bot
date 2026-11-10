@@ -284,7 +284,7 @@ Shared by everyone and edited by nobody during the parallel steps: `mock/types.t
 **Need a table that is not there?** Do not touch `types.ts`. A table exists the moment a handler
 asks for it: `ctx.db.table<MyRow>("my-table")`. Declare the row type in your own domain file and
 fill the table lazily, the way `ensureThreads` does, or seed it on first read. **Need a field on
-another step's DTO?** Ask Nova; do not edit the file.
+another domain's DTO?** Ask the maintainers; do not edit the file.
 
 ## Adding a domain
 

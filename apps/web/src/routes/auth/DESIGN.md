@@ -7,10 +7,10 @@ They came to try polvo, so the job is to get them talking to their main agent wi
 to configure anything. Primary action on every step: _Continue_ (the last one: _Say hi to Polvo_, or
 whatever they named it).
 
-**The main agent first.** Nicolas, after testing setup live: "on our onboarding we're forced to pick
-one of the worker agents, when we should be actually setting up our orchestrator". So setup makes
-the one you talk to (in code the _lead_, on screen "your main agent"), then its team. Workers are
-never the first thing you meet.
+**The main agent first.** An earlier setup made the owner pick one of the worker agents before
+anything else. Testing it live showed that was backwards: the first thing to set up is the agent
+you talk to. So setup makes that one (in code the _lead_, on screen "your main agent"), then its
+team. Workers are never the first thing you meet.
 
 **Sign in.** The same owner on a new device or after signing out. Two fields and a button. There is
 one owner, so there is no sign-up anywhere.
@@ -21,10 +21,9 @@ Direction A, the look of the landing page (`packages/ui/DESIGN-A.md`): paper, in
 and the conversation, nothing boxed. The first screen is the landing's onboarding mock made real.
 
 Polvo hosts the whole flow (`Host`, with the kit's `PolvoCharacter` and `alive`: the same idle
-play, gaze and reach as the landing's hero). Nicolas, on the first version: "the copy and sizes
-here is weak. Let's make it way more concise … bigger and more concise text, the recognizable
-mascot and nice animations." On the landing: "Approved, this is perfect. Now apply this design
-reframe to the rest of the app". So:
+play, gaze and reach as the landing's hero). The first version's copy was long and its type
+small. This one follows the landing page: bigger and shorter text, the mascot people recognise,
+and motion that means something. So:
 
 - **Big and short.** Each step's question is printed big on the page (Figtree 800, no bubble, no
   box), with at most one short line of help under it. A two-line question says one line at about
