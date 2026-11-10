@@ -80,7 +80,7 @@ steps:
     title: apps/web shell ported from dex (layout, router, spaces, theme, PWA) on a mock transport behind request() and SSE, with fixtures and route placeholders (opus)
     depends_on: [bootstrap]
     artifacts: [apps/web, packages/shared]
-    status: doing
+    status: done
     notes: The mock sits below the API client, so screens are real components and porting is a transport switch.
 
   - id: proto-chat
