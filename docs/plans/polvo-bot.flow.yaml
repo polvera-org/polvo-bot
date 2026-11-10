@@ -100,7 +100,7 @@ steps:
     title: "Avatars readable at small sizes, expressions first (opus)"
     depends_on: [direction]
     artifacts: [packages/ui/src/components/AgentAvatar]
-    status: doing
+    status: done
 
   - id: ux-nav
     phase: implement
