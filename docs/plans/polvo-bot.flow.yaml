@@ -204,7 +204,7 @@ steps:
     title: "Automation editor: node canvas of triggers and actions, simple enough for a newcomer (opus)"
     depends_on: [ux-nav, theme-fix]
     artifacts: [apps/web/src/routes/automations/editor]
-    status: doing
+    status: done
 
   - id: ui-pages
     phase: implement
