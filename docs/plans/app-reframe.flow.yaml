@@ -106,7 +106,7 @@ steps:
   - id: docs
     phase: document
     agent: rosetta
-    title: "Docs for the new look, the character engine and Polvo (Sonnet)"
+    title: "Docs for the new look, the character engine and Polvo (Opus)"
     depends_on: [acceptance]
     artifacts: [docs]
     status: todo
