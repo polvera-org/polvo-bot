@@ -1,13 +1,16 @@
-// The steps of one run, in order. A step is a line you can open: closed it says how it went, how
-// long it took and what it cost; open it shows what it made, in words first.
+// The steps of one run, in order, on the same thin line the automation is drawn with. A step is
+// a line you can open: closed it shows who did it and how it went (an agent wears its state: working,
+// done, failed, needs you), how long it took and what it cost; open it shows what it made, in
+// words first.
+import { ArrowUpRightIcon } from "@phosphor-icons/react/dist/csr/ArrowUpRight";
+import { CaretDownIcon } from "@phosphor-icons/react/dist/csr/CaretDown";
 import type { AutomationNode, NodeRunDto } from "@polvo/shared";
-import { Button, Markdown } from "@polvo/ui";
-import { ArrowUpRight, ChevronDown } from "lucide-react";
+import { Button, Icon, Markdown } from "@polvo/ui";
 import { useId, useState } from "react";
 import { Link } from "react-router";
 
 import { markdownToPlain } from "../../lib/plainText";
-import { StepGlyph, useAutomationContext } from "./parts";
+import { StepGlyph, glyphStateOf, useAutomationContext } from "./parts";
 import { stepSummary, referenceNamer } from "./editor/model/words";
 import {
   asksOwner,
@@ -102,9 +105,9 @@ function Result({
         </p>
       ) : null}
       {agentStep && chatTo && (step.sessionId || step.status === "succeeded") ? (
-        <Link className="auto-result__chat" to={chatTo}>
+        <Link className="auto-result__chat polvo-link" to={chatTo}>
           {step.sessionId ? "Read the whole conversation" : "Open its chat"}
-          <ArrowUpRight aria-hidden />
+          <Icon icon={ArrowUpRightIcon} size={16} />
         </Link>
       ) : null}
       {out.raw ? (
@@ -119,7 +122,7 @@ function Result({
   );
 }
 
-/** One step of a run: a line that opens. */
+/** One step of a run: a line that opens. Render it inside `<ol className="auto-steps">`. */
 export function StepItem({
   step,
   node,
@@ -141,13 +144,6 @@ export function StepItem({
   const fallback = { type: "", config: {} };
   const look = cx.stepLookOf(node ?? fallback);
   const agent = node ? cx.agentOf(node) : undefined;
-  const glyphState = asksOwner(step)
-    ? "waiting"
-    : step.status === "running" || step.status === "waiting"
-      ? "working"
-      : step.status === "failed" && !isChoice(step)
-        ? "error"
-        : "idle";
   const summary =
     step.status === "succeeded" && step.summary
       ? markdownToPlain(step.summary)
@@ -169,7 +165,7 @@ export function StepItem({
     : null;
 
   return (
-    <div className="auto-step" data-status={step.status} data-open={open || undefined}>
+    <li className="auto-step" data-status={step.status} data-open={open || undefined}>
       <button
         type="button"
         className="auto-step__head"
@@ -177,7 +173,7 @@ export function StepItem({
         aria-controls={panel}
         onClick={() => setOpen((v) => !v)}
       >
-        <StepGlyph look={look} agent={agent} state={glyphState} />
+        <StepGlyph look={look} agent={agent} state={glyphStateOf(step)} />
         <span className="auto-step__text">
           <span className="auto-step__title">{label}</span>
           <span className="auto-step__meta" data-tone={tone(step)}>
@@ -187,13 +183,13 @@ export function StepItem({
           </span>
           {summary ? <span className="auto-step__summary">{summary}</span> : null}
         </span>
-        <ChevronDown className="auto-step__chevron" aria-hidden />
+        <Icon icon={CaretDownIcon} className="auto-step__chevron" />
       </button>
       {open ? (
         <div id={panel} className="auto-step__panel">
           <Result step={step} node={node} chatTo={chatTo} />
         </div>
       ) : null}
-    </div>
+    </li>
   );
 }

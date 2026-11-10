@@ -1,17 +1,23 @@
+import { ArrowCounterClockwiseIcon } from "@phosphor-icons/react/dist/csr/ArrowCounterClockwise";
+import { HandPalmIcon } from "@phosphor-icons/react/dist/csr/HandPalm";
+import { PlayIcon } from "@phosphor-icons/react/dist/csr/Play";
+import { StopIcon } from "@phosphor-icons/react/dist/csr/Stop";
 import type { AutomationNode, AutomationRunDto, NodeRunDto } from "@polvo/shared";
 import {
   AgentAvatar,
   Banner,
   Button,
+  Card,
   ConfirmDialog,
+  Icon,
   Markdown,
   NavRow,
   RowGroup,
   Skeleton,
   SkeletonList,
   useToast,
+  type AgentAvatarState,
 } from "@polvo/ui";
-import { Play, RotateCcw, Square } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 
@@ -46,7 +52,10 @@ const STARTED_BY: Record<string, string> = {
   slack: "by a Slack message",
 };
 
-/** A step that waits for the owner: the question and the two answers, right here. */
+/**
+ * A step that waits for the owner: the question and the two answers, right here. A plain consent
+ * card: the ink edge, the words, yes in ink. No character on it; nothing here should charm a yes.
+ */
 function Approval({ runId, step, label }: { runId: string; step: NodeRunDto; label: string }) {
   const decide = useDecideAutomationStep(runId);
   const { toast } = useToast();
@@ -63,8 +72,11 @@ function Approval({ runId, step, label }: { runId: string; step: NodeRunDto; lab
       },
     );
   return (
-    <section className="auto-ask" aria-label="Waiting for your OK">
-      <p className="auto-ask__eyebrow">{label} is waiting for you</p>
+    <Card variant="consent" role="region" className="auto-ask" aria-label="Waiting for your OK">
+      <p className="auto-ask__status">
+        <Icon icon={HandPalmIcon} size={14} />
+        {label} is waiting for you
+      </p>
       <div className="auto-ask__question">
         <Markdown compact>{step.summary || "Shall it go on?"}</Markdown>
       </div>
@@ -81,7 +93,7 @@ function Approval({ runId, step, label }: { runId: string; step: NodeRunDto; lab
           No, stop
         </Button>
       </div>
-    </section>
+    </Card>
   );
 }
 
@@ -144,24 +156,23 @@ function Hero({
       break;
   }
 
-  const avatarState =
-    look.kind === "going"
-      ? "working"
-      : look.kind === "waiting"
-        ? "waiting"
-        : look.kind === "failed"
-          ? "error"
-          : "idle";
+  // The agent says how it went with its face; the words beside it say the same.
+  const EXPRESSION: Record<typeof look.kind, AgentAvatarState> = {
+    going: "working",
+    waiting: "needs-you",
+    done: "done",
+    failed: "failed",
+    // a no, or a stop, is the owner's choice: nothing broke
+    declined: "idle",
+    stopped: "idle",
+    // polvo was closed when it was due
+    missed: "sleeping",
+  };
 
   return (
-    <section className="auto-hero" data-tone={look.tone} aria-label="How this run went">
+    <section className="auto-hero" data-kind={look.kind} aria-label="How this run went">
       {agent ? (
-        <AgentAvatar
-          seed={agentSeed(agent)}
-          size={64}
-          state={avatarState}
-          {...(look.kind === "done" ? { mood: "happy" as const } : {})}
-        />
+        <AgentAvatar seed={agentSeed(agent)} size={72} state={EXPRESSION[look.kind]} />
       ) : (
         <RunMark look={look} size="lg" />
       )}
@@ -178,7 +189,7 @@ function Hero({
       {isGoing(run) ? (
         <Button
           size="sm"
-          leadingIcon={<Square />}
+          leadingIcon={<Icon icon={StopIcon} weight="fill" />}
           loading={stopping}
           onClick={onStop}
           className="auto-hero__stop"
@@ -300,7 +311,7 @@ export function AutomationRun() {
               action={
                 <Button
                   size="sm"
-                  leadingIcon={<RotateCcw />}
+                  leadingIcon={<Icon icon={ArrowCounterClockwiseIcon} />}
                   loading={runNow.isPending}
                   onClick={again}
                 >
@@ -318,28 +329,31 @@ export function AutomationRun() {
           ) : null}
 
           <RowGroup
+            className="auto-flow-group"
             title="What happened"
             aside={`${ordered.filter((n) => n.status === "succeeded").length} of ${ordered.length} done`}
           >
             {!a || !cx.ready ? (
               <SkeletonList rows={3} label="Loading the steps" />
             ) : (
-              ordered.map((step) => (
-                <StepItem
-                  key={step.nodeId}
-                  step={step}
-                  node={a.nodes.find((n) => n.id === step.nodeId)}
-                  startOpen={step.status === "failed" || asksOwner(step)}
-                  threadId={a.threadId ?? null}
-                />
-              ))
+              <ol className="auto-steps">
+                {ordered.map((step) => (
+                  <StepItem
+                    key={step.nodeId}
+                    step={step}
+                    node={a.nodes.find((n) => n.id === step.nodeId)}
+                    startOpen={step.status === "failed" || asksOwner(step)}
+                    threadId={a.threadId ?? null}
+                  />
+                ))}
+              </ol>
             )}
           </RowGroup>
 
           {!isGoing(r) ? (
             <RowGroup>
               <NavRow
-                icon={<Play />}
+                icon={<Icon icon={PlayIcon} />}
                 label="Run it again"
                 description={
                   r.missedReason
