@@ -1,15 +1,25 @@
-/* Marketplace and listing. Tokens only: no raw colour, radius or shadow. */
+/*
+ * Marketplace and listing, direction A. Everything is printed on the page: no fills, no boxes,
+ * no tiles behind icons. Tokens only: no raw colour, radius or shadow.
+ */
 
 .mk-page,
 .mk-listing {
   display: grid;
-  gap: var(--polvo-space-5);
+  gap: var(--polvo-space-6);
   padding-bottom: var(--polvo-space-6);
   min-width: 0;
+}
+/* Rows run a little past the text column, so the words in a row start on the same edge as the
+   page's own words (its description, a pitch, a label). The page gutter is never narrower. */
+.mk-page .polvo-row-group,
+.mk-listing .polvo-row-group {
+  margin-inline: calc(var(--polvo-space-4) * -1);
 }
 .mk-shelf {
   display: grid;
   gap: var(--polvo-space-4);
+  min-width: 0;
 }
 .mk-muted {
   margin: 0;
@@ -22,11 +32,15 @@
   flex-wrap: wrap;
   gap: var(--polvo-space-2);
 }
+/* the small label over a group of facts: the same voice as a row group's title */
 .mk-h2 {
-  margin: 0 0 var(--polvo-space-2);
-  font-size: var(--polvo-text-sm);
-  font-weight: var(--polvo-weight-semibold);
-  color: var(--polvo-text-muted);
+  margin: 0 0 var(--polvo-space-3);
+  font-family: var(--polvo-font-mono);
+  font-size: var(--polvo-text-xs);
+  font-weight: var(--polvo-weight-regular);
+  letter-spacing: var(--polvo-tracking-label);
+  text-transform: uppercase;
+  color: var(--polvo-text-subtle);
 }
 .mk-done {
   display: flex;
@@ -36,24 +50,29 @@
   font-size: var(--polvo-text-sm);
   color: var(--polvo-text-muted);
 }
+.mk-done > svg {
+  flex: none;
+  color: var(--polvo-text);
+}
 
-/* ---- a mark for skills and routines (agents use their octopus) ---- */
+/* ---- the picture at the start of a row: an agent's own look, or an icon. Never a tile ---- */
 
 .mk-mark {
+  flex: none;
+}
+.mk-mark--md,
+.mk-mark--sm {
   display: inline-grid;
   place-items: center;
-  flex: none;
-  border-radius: var(--polvo-radius-control);
-  background: var(--polvo-surface-2);
-  color: var(--polvo-text-muted);
+  color: var(--polvo-text);
 }
 .mk-mark--md {
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
 }
-.mk-mark--lg {
-  width: 56px;
-  height: 56px;
+.mk-mark--sm {
+  width: 32px;
+  height: 32px;
 }
 
 /* ---- a row on the shelf: the name is the link and stretches over the row; Add sits above it ---- */
@@ -63,7 +82,7 @@
   display: flex;
   align-items: center;
   gap: var(--polvo-space-3);
-  min-height: 56px;
+  min-height: 64px;
   padding: var(--polvo-space-3) var(--polvo-space-4);
   font-family: var(--polvo-font-sans);
 }
@@ -78,7 +97,8 @@
 }
 .mk-row__name {
   color: var(--polvo-text);
-  font-weight: var(--polvo-weight-medium);
+  font-weight: var(--polvo-weight-semibold);
+  line-height: var(--polvo-leading-tight);
   text-decoration: none;
   overflow-wrap: anywhere;
 }
@@ -93,7 +113,6 @@
 .mk-row__name:focus-visible::after {
   outline: 2px solid var(--polvo-focus-ring);
   outline-offset: -2px;
-  border-radius: var(--polvo-radius-control);
 }
 .mk-row__line {
   display: -webkit-box;
@@ -114,8 +133,11 @@
   .mk-row {
     flex-wrap: wrap;
   }
+  .mk-row__text {
+    flex-basis: calc(100% - 44px - var(--polvo-space-3));
+  }
   .mk-row__end {
-    margin-inline-start: calc(40px + var(--polvo-space-3));
+    margin-inline-start: calc(44px + var(--polvo-space-3));
   }
 }
 
@@ -126,7 +148,7 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--polvo-space-3);
-  min-height: 56px;
+  min-height: 64px;
   padding: var(--polvo-space-3) var(--polvo-space-4);
 }
 .mk-pick > :first-child {
@@ -145,7 +167,9 @@
   min-width: 0;
 }
 .mk-pick__name {
-  font-weight: var(--polvo-weight-medium);
+  font-size: var(--polvo-text-md);
+  font-weight: var(--polvo-weight-semibold);
+  line-height: var(--polvo-leading-tight);
   color: var(--polvo-text);
 }
 .mk-pick__line {
@@ -153,6 +177,7 @@
   line-height: var(--polvo-leading-normal);
   color: var(--polvo-text-muted);
 }
+/* "About": a link in the kit's link voice (`.polvo-link`), with a finger-sized target */
 .mk-pick__more {
   flex: none;
   display: inline-flex;
@@ -160,15 +185,14 @@
   min-height: 44px;
   padding-inline: var(--polvo-space-2);
   font-size: var(--polvo-text-sm);
-  color: var(--polvo-accent);
-  text-decoration: none;
   border-radius: var(--polvo-radius-control);
-}
-.mk-pick__more:hover {
-  background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
 }
 .mk-pick__more:focus-visible {
   outline: 2px solid var(--polvo-focus-ring);
+}
+.mk-pick--team,
+.mk-pick--foot {
+  min-height: 56px;
 }
 .mk-pick--foot {
   justify-content: flex-end;
@@ -179,31 +203,20 @@
   }
 }
 
-/* ---- the moment after adding ---- */
+/* ---- the moment after adding: printed on the page, closed by one hairline ---- */
 
 .mk-moment {
+  position: relative;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--polvo-space-4);
-  padding: var(--polvo-space-4) var(--polvo-space-5);
-  border-radius: var(--polvo-radius-card);
-  background: var(--polvo-accent-subtle);
+  padding-block-end: var(--polvo-space-5);
+  border-block-end: 1px solid var(--polvo-border);
 }
 .mk-moment__who {
   display: inline-flex;
   flex: none;
-}
-.mk-moment__who > * + * {
-  margin-inline-start: calc(var(--polvo-space-3) * -1);
-}
-.mk-moment__tick {
-  display: inline-grid;
-  place-items: center;
-  width: 40px;
-  height: 40px;
-  border-radius: var(--polvo-radius-pill);
-  background: var(--polvo-raised);
-  color: var(--polvo-success);
+  gap: var(--polvo-space-1);
 }
 .mk-moment__text {
   display: grid;
@@ -213,13 +226,16 @@
 }
 .mk-moment__title {
   margin: 0;
-  font-size: var(--polvo-text-lg);
-  font-weight: var(--polvo-weight-semibold);
+  font-size: var(--polvo-text-xl);
+  font-weight: var(--polvo-weight-heavy);
+  line-height: var(--polvo-leading-tight);
+  letter-spacing: var(--polvo-tracking-tight);
   color: var(--polvo-text);
+  overflow-wrap: anywhere;
 }
 .mk-moment__line {
   margin: 0;
-  font-size: var(--polvo-text-sm);
+  font-size: var(--polvo-text-md);
   line-height: var(--polvo-leading-normal);
   color: var(--polvo-text-muted);
 }
@@ -227,39 +243,58 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--polvo-space-2);
+  margin-block-start: var(--polvo-space-1);
 }
 .mk-moment__close {
-  align-self: flex-start;
   flex: none;
 }
 @media (max-width: 480px) {
   .mk-moment {
     flex-direction: column;
-    align-items: flex-start;
+    gap: var(--polvo-space-3);
   }
   .mk-moment__close {
     position: absolute;
-    inset-block-start: var(--polvo-space-2);
-    inset-inline-end: var(--polvo-space-2);
+    inset-block-start: 0;
+    inset-inline-end: 0;
   }
-  .mk-moment {
-    position: relative;
+  /* with no faces above it, the title is what sits next to the close button */
+  .mk-moment__text:first-child > .mk-moment__title {
+    padding-inline-end: calc(var(--polvo-control-h-sm) + var(--polvo-space-2));
   }
 }
 
 /* ---- a listing ---- */
 
+.mk-hero {
+  display: flex;
+  align-items: center;
+  gap: var(--polvo-space-5);
+  min-width: 0;
+}
+.mk-hero__face {
+  flex: none;
+}
 .mk-pitch {
   margin: 0;
+  max-width: 40rem;
   font-size: var(--polvo-text-lg);
   line-height: var(--polvo-leading-normal);
   color: var(--polvo-text);
   overflow-wrap: anywhere;
 }
+@media (max-width: 480px) {
+  .mk-hero {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--polvo-space-3);
+  }
+}
 .mk-promise,
 .mk-state {
   display: grid;
   gap: var(--polvo-space-3);
+  min-width: 0;
 }
 .mk-add {
   display: flex;
@@ -268,14 +303,6 @@
   min-height: 56px;
   padding: var(--polvo-space-3) var(--polvo-space-4);
 }
-.mk-add__mark {
-  display: inline-grid;
-  place-items: center;
-  flex: none;
-  width: 32px;
-  height: 32px;
-  color: var(--polvo-text-muted);
-}
 .mk-add__text {
   display: grid;
   flex: 1 1 auto;
@@ -283,7 +310,8 @@
   min-width: 0;
 }
 .mk-add__name {
-  font-weight: var(--polvo-weight-medium);
+  font-weight: var(--polvo-weight-semibold);
+  line-height: var(--polvo-leading-tight);
   color: var(--polvo-text);
   overflow-wrap: anywhere;
 }
@@ -327,6 +355,8 @@
   }
 }
 
+/* ---- the update sheet and the take-out dialog: plain words, nothing else ---- */
+
 .mk-sheet {
   display: grid;
   gap: var(--polvo-space-4);
@@ -340,7 +370,7 @@
 }
 .mk-removal__title {
   margin: var(--polvo-space-2) 0 0;
-  font-weight: var(--polvo-weight-semibold);
+  font-weight: var(--polvo-weight-bold);
 }
 .mk-removal ul {
   margin: 0;
@@ -362,30 +392,38 @@
   padding: 0;
   list-style: none;
 }
+/* something you would say: your own chat bubble */
 .mk-quote {
+  justify-self: start;
+  max-width: min(100%, 36rem);
   margin: 0;
   padding: var(--polvo-space-3) var(--polvo-space-4);
-  border-radius: var(--polvo-radius-card);
+  border-radius: var(--polvo-radius-bubble);
+  border-end-end-radius: var(--polvo-radius-bubble-tail);
   background: var(--polvo-bubble-own-bg);
   color: var(--polvo-bubble-own-fg);
   font-size: var(--polvo-text-md);
   line-height: var(--polvo-leading-normal);
   overflow-wrap: anywhere;
 }
+/* the line an agent reads first: set off by one sky rule, no fill */
 .mk-glance {
   display: grid;
-  gap: var(--polvo-space-1);
-  padding: var(--polvo-space-4) var(--polvo-space-5);
-  border-radius: var(--polvo-radius-card);
-  background: var(--polvo-accent-subtle);
+  gap: var(--polvo-space-2);
+  padding-inline-start: var(--polvo-space-4);
+  border-inline-start: 3px solid var(--polvo-sky);
 }
 .mk-glance__label {
   margin: 0;
+  font-family: var(--polvo-font-mono);
   font-size: var(--polvo-text-xs);
-  color: var(--polvo-text-muted);
+  letter-spacing: var(--polvo-tracking-label);
+  text-transform: uppercase;
+  color: var(--polvo-text-subtle);
 }
 .mk-glance__line {
   margin: 0;
+  max-width: 40rem;
   font-size: var(--polvo-text-lg);
   line-height: var(--polvo-leading-normal);
   color: var(--polvo-text);
@@ -396,10 +434,10 @@
   max-width: 40rem;
   overflow-wrap: anywhere;
 }
-.mk-doc--box {
-  padding: var(--polvo-space-3) var(--polvo-space-4);
-  border-radius: var(--polvo-radius-card);
-  background: var(--polvo-surface-2);
+/* instructions behind a disclosure: an aside, ruled by one hairline */
+.mk-doc--aside {
+  padding-inline-start: var(--polvo-space-4);
+  border-inline-start: 1px solid var(--polvo-border);
 }
 .mk-when {
   margin: 0;
@@ -409,7 +447,7 @@
   color: var(--polvo-text);
 }
 
-/* the steps of a routine: a quiet read-only chain */
+/* the steps of a routine: a quiet read-only chain, each mark printed on the page */
 .mk-steps {
   display: grid;
   gap: 0;
@@ -428,23 +466,17 @@
 .mk-step + .mk-step::before {
   content: "";
   position: absolute;
-  inset-inline-start: 17px;
-  inset-block-start: -8px;
-  height: 16px;
-  border-inline-start: 2px solid var(--polvo-border-strong);
+  inset-inline-start: 13px;
+  inset-block-start: -6px;
+  height: 12px;
+  border-inline-start: var(--polvo-control-border) solid var(--polvo-border-strong);
 }
 .mk-step__mark {
   display: inline-grid;
   place-items: center;
   flex: none;
-  width: 36px;
-  height: 36px;
-  border-radius: var(--polvo-radius-pill);
-  background: var(--polvo-surface-2);
-  color: var(--polvo-text-muted);
-}
-.mk-step[data-kind="trigger"] .mk-step__mark {
-  background: var(--polvo-accent-subtle);
+  width: 28px;
+  height: 28px;
   color: var(--polvo-text);
 }
 .mk-step__text {
@@ -453,7 +485,7 @@
   min-width: 0;
 }
 .mk-step__label {
-  font-weight: var(--polvo-weight-medium);
+  font-weight: var(--polvo-weight-semibold);
   color: var(--polvo-text);
 }
 .mk-step__words {

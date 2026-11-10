@@ -1,5 +1,5 @@
-import { AgentAvatar, Button, EmptyState, SkeletonList } from "@polvo/ui";
-import { Store } from "lucide-react";
+import { StorefrontIcon } from "@phosphor-icons/react/dist/csr/Storefront";
+import { AgentAvatar, Button, EmptyState, Icon, SkeletonList } from "@polvo/ui";
 import { useState } from "react";
 import { useNavigate, useParams } from "react-router";
 
@@ -36,7 +36,7 @@ export function MarketEntry() {
     return (
       <PageScaffold title="Marketplace" back="/market">
         <EmptyState
-          icon={<Store />}
+          icon={<Icon icon={StorefrontIcon} size={40} weight="regular" />}
           title="That isn't on the shelf"
           description="It may have been renamed, or the link is old."
           action={<Button onClick={() => void navigate("/market")}>Back to the marketplace</Button>}
@@ -65,11 +65,6 @@ export function MarketEntry() {
       title={entry.name}
       back="/market"
       subtitle={`Ready-made ${KIND_ONE[entry.kind]}`}
-      media={
-        entry.kind === "agent" ? (
-          <AgentAvatar seed={entry.avatarSeed ?? entry.name} size="md" />
-        ) : undefined
-      }
       footer={
         entry.installed ? undefined : (
           <div className="mk-footer">
@@ -87,9 +82,25 @@ export function MarketEntry() {
       }
     >
       <div className="mk-listing">
-        <p className="mk-pitch">{entry.pitch}</p>
+        <div className="mk-hero">
+          {entry.kind === "agent" ? (
+            // The agent in its own look, big enough to meet. It smiles while it is being welcomed.
+            <AgentAvatar
+              className="mk-hero__face"
+              seed={entry.avatarSeed ?? entry.name}
+              size="xl"
+              mood={moment ? "happy" : undefined}
+            />
+          ) : null}
+          <p className="mk-pitch">{entry.pitch}</p>
+        </div>
         {moment ? (
-          <AddedMoment key={moment.key} moment={moment} onDone={() => setMoment(null)} />
+          <AddedMoment
+            key={moment.key}
+            moment={moment}
+            faces={entry.kind !== "agent"}
+            onDone={() => setMoment(null)}
+          />
         ) : null}
         {entry.installed ? (
           <StatePanel entry={entry} spaceName={spaceName} />

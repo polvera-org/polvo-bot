@@ -1,5 +1,5 @@
-import { AgentAvatar, Button, IconButton, useToast } from "@polvo/ui";
-import { Check, X } from "lucide-react";
+import { XIcon } from "@phosphor-icons/react/dist/csr/X";
+import { AgentAvatar, Button, Icon, IconButton, useToast } from "@polvo/ui";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 
@@ -9,19 +9,26 @@ import { useSayHello, type Moment } from "./useAdd";
 /** How long "Undo" stays. Long enough to read the line, short enough to mean it. */
 export const UNDO_MS = 8000;
 
+/** The faces are bigger than a list avatar, so they breathe and smile (still under "reduce motion"). */
+const FACE_PX = 48;
+
 /**
- * The small moment after adding: the new octopuses look pleased, one line says what happened,
- * the obvious next step is a button, and for a few seconds "Undo" takes it all back. It stays
- * (without Undo) until dismissed, so it is still there when you come back from the next step.
+ * The small moment after adding, printed on the page: the new teammates look pleased (or Polvo
+ * holds up a check for a skill or a routine), one line says what happened, the obvious next step
+ * is a button, and for a few seconds "Undo" takes it all back. It stays (without Undo) until
+ * dismissed, so it is still there when you come back from the next step.
  */
 export function AddedMoment({
   moment,
   onDone,
   undoMs = UNDO_MS,
+  faces = true,
 }: {
   moment: Moment;
   onDone: () => void;
   undoMs?: number;
+  /** `false` when the screen already shows who was added (a listing's own big picture). */
+  faces?: boolean;
 }) {
   const navigate = useNavigate();
   const hello = useSayHello();
@@ -48,58 +55,55 @@ export function AddedMoment({
   const next = moment.next;
   return (
     <section className="mk-moment" role="status" aria-label="Added">
-      <div className="mk-moment__who" aria-hidden={moment.agents.length === 0 ? true : undefined}>
-        {moment.agents.length > 0 ? (
-          moment.agents
-            .slice(0, 4)
-            .map((a) => (
-              <AgentAvatar
-                key={a.seed}
-                seed={a.seed}
-                name={a.name}
-                size="lg"
-                mood="happy"
-                animated
-              />
-            ))
-        ) : (
-          <span className="mk-moment__tick">
-            <Check size={22} aria-hidden />
-          </span>
-        )}
-      </div>
+      {faces ? (
+        <div className="mk-moment__who" aria-hidden={moment.agents.length === 0 ? true : undefined}>
+          {moment.agents.length > 0 ? (
+            moment.agents
+              .slice(0, 4)
+              .map((a) => (
+                <AgentAvatar key={a.seed} seed={a.seed} name={a.name} size={FACE_PX} mood="happy" />
+              ))
+          ) : (
+            // A skill or a routine has no face of its own: Polvo reports it done.
+            <AgentAvatar seed="" look="polvo" size={FACE_PX} state="done" />
+          )}
+        </div>
+      ) : null}
       <div className="mk-moment__text">
         <p className="mk-moment__title">{moment.title}</p>
         {moment.line ? <p className="mk-moment__line">{moment.line}</p> : null}
-        <div className="mk-moment__actions">
-          {next ? (
-            <Button
-              variant="primary"
-              size="sm"
-              onClick={() => {
-                if (next.helloTo) void hello(next.helloTo);
-                else if (next.to) void navigate(next.to);
-              }}
-            >
-              {next.label}
-            </Button>
-          ) : null}
-          {canUndo ? (
-            <Button
-              size="sm"
-              variant="ghost"
-              loading={undo.isPending}
-              onClick={() => void takeBack()}
-            >
-              Undo
-            </Button>
-          ) : null}
-        </div>
+        {next || canUndo ? (
+          <div className="mk-moment__actions">
+            {next ? (
+              <Button
+                // Saying hello starts a conversation (sky). Anything else is a way to a screen.
+                variant={next.helloTo ? "sky" : "secondary"}
+                size="sm"
+                onClick={() => {
+                  if (next.helloTo) void hello(next.helloTo);
+                  else if (next.to) void navigate(next.to);
+                }}
+              >
+                {next.label}
+              </Button>
+            ) : null}
+            {canUndo ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                loading={undo.isPending}
+                onClick={() => void takeBack()}
+              >
+                Undo
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
       </div>
       <IconButton
         className="mk-moment__close"
         size="sm"
-        icon={<X />}
+        icon={<Icon icon={XIcon} />}
         aria-label="Dismiss"
         onClick={onDone}
       />

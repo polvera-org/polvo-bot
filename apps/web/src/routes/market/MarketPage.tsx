@@ -1,5 +1,9 @@
-import { EmptyState, Input, RowGroup, SegmentedControl } from "@polvo/ui";
-import { Check, Package, Puzzle, Search, Store } from "lucide-react";
+import { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
+import { MagnifyingGlassIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGlass";
+import { PackageIcon } from "@phosphor-icons/react/dist/csr/Package";
+import { PuzzlePieceIcon } from "@phosphor-icons/react/dist/csr/PuzzlePiece";
+import { StorefrontIcon } from "@phosphor-icons/react/dist/csr/Storefront";
+import { EmptyState, Icon, Input, RowGroup, SegmentedControl } from "@polvo/ui";
 import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
 
@@ -47,7 +51,7 @@ export function MarketPage() {
         query={market}
         label="the marketplace"
         empty={{
-          icon: <Store />,
+          icon: <Icon icon={StorefrontIcon} size={40} weight="regular" />,
           title: "The shelf is empty",
           description: "Nothing is listed right now.",
         }}
@@ -70,7 +74,7 @@ export function MarketPage() {
             <RowGroup>
               <LinkRow
                 to="/plugins"
-                icon={<Puzzle size={20} aria-hidden />}
+                icon={<Icon icon={PuzzlePieceIcon} />}
                 label="Some come with add-ons"
                 description="Plugins can bring their own ready-made agents and routines. Switch one on and they are added."
               />
@@ -134,7 +138,7 @@ function Shelf({
     <section className="mk-shelf" aria-label="The shelf">
       {everything ? (
         <p className="mk-done">
-          <Check size={18} aria-hidden /> You have everything on this shelf that works right now.
+          <Icon icon={CheckIcon} /> You have everything on this shelf that works right now.
         </p>
       ) : null}
       <SegmentedControl
@@ -162,14 +166,14 @@ function Shelf({
           type="search"
           label={`Search ${KIND_PLURAL[kind].toLowerCase()}`}
           placeholder="A name or a word"
-          leadingIcon={<Search />}
+          leadingIcon={<Icon icon={MagnifyingGlassIcon} />}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
       ) : null}
       {shown.length === 0 ? (
         <EmptyState
-          icon={<Package />}
+          icon={<Icon icon={PackageIcon} size={40} weight="regular" />}
           title={`No ${KIND_ONE[kind]} matches that`}
           description="Try another word."
         />

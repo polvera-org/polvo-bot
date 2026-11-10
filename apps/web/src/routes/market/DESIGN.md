@@ -7,6 +7,25 @@ ready-made one I can just have?" They are not shopping. The catalog is 8 agents,
 ship with polvo, plus whatever a plugin brings. Everything is free and nothing is rated. Primary action: _Add_
 (on a listing it is the one pinned button; on the shelf each row has its own quiet one).
 
+## The look: direction A
+
+Same look as the landing page and its Connections list (`packages/ui/DESIGN-A.md`). Everything is printed on the
+page: rows ruled by hairlines, no fills, no boxes, no tile behind an icon. The only filled things are a banner that
+waits on you and a chat bubble.
+
+- **An agent shows its own look.** Shelf rows, starter picks, the promise list and a routine's "Asks Juno" step all
+  draw the agent with `AgentAvatar` from its saved seed, so Juno here is the Juno you get. A listing for an agent
+  opens with it at 96 px next to the pitch.
+- **Skills and routines are a Phosphor icon on the row**: a scroll for a skill; a clock, a hand or a bolt for a
+  routine, from how it starts.
+- **Ink is the yes.** _Add … to polvera_, _Add N teammates_, _Switch on Slack_ and _Replace mine_ are solid ink.
+  _Say hello_ starts a conversation, so it is sky. Lime is only what waits on you (the banner for an add-on that is
+  off or a copy you changed, the dot of _Newer version_). Flame is only taking something out.
+- **Rows start on the page's edge.** The row groups run 16 px past the text column on both sides, so a row's picture
+  and the page's own words (description, pitch, labels) share one left edge.
+- **No mascot where you say yes.** The update sheet, the take-out dialog and the "needs Slack" banner are plain
+  words and buttons.
+
 ## The shelf (`/market`)
 
 In order, and each only when it has something to say:
@@ -14,8 +33,8 @@ In order, and each only when it has something to say:
 1. **The moment** after an add (below).
 2. **A newer version is available**: rows for things you have that have a newer version, each with the one-line
    "what changed". Only when there are any.
-3. **Good first teammates**: the catalog's four starter picks (Pixel, Juno, Scout, Quill), each with its blurb and a
-   round checkbox. Pick any, press _Add N teammates_. When the catalog suggests who may hand work to whom among the
+3. **Good first teammates**: the catalog's four starter picks (Pixel, Juno, Scout, Quill), each in its own look, with
+   its blurb and a round checkbox. One you pick smiles. Pick any, press _Add N teammates_. When the catalog suggests who may hand work to whom among the
    ones picked (and the ones you have), one **unticked** checkbox offers it, with the plain sentence ("Juno can hand
    work to Scout and Quill. You can change this later in Team."). It is never applied unless ticked. The group
    disappears once all four are on the team.
@@ -24,16 +43,18 @@ In order, and each only when it has something to say:
    What you can still add comes first; what you have follows with a quiet mark.
 5. A link row to Plugins ("Some come with add-ons"), and, in the mock only, _Demo states_.
 
-A row: octopus (agent), page icon (skill) or clock/hand/bolt (routine, from its trigger); name; one line (the job; the
-"Use this when" line; "Weekdays at 8. What it does"); then **Add**, or a quiet mark: _Added_, _Newer version_, or
-_Needs Slack_ when an add-on it needs is off (no Add: the listing explains). The name is the link and stretches over
-the row; Add sits above it. This is the one place a row holds both a link and a button; it is a card with a stretched
-link, not nested interactive content, and it lets adding be one tap while reading first is also one tap.
+A row: the agent in its look, a scroll (skill) or clock/hand/bolt (routine, from its trigger); name; one line (the
+job; the "Use this when" line; "Weekdays at 8. What it does"); then **Add**, or a quiet mark: _Added_, _Newer
+version_, or _Needs Slack_ when an add-on it needs is off (no Add: the listing explains). The name is the link and
+stretches over the row; Add sits above it. This is the one place a row holds both a link and a button; it is a row
+with a stretched link, not nested interactive content, and it lets adding be one tap while reading first is also
+one tap.
 
 ## A listing (`/market/core/juno`)
 
-The id is a bundle key with a slash, so the route is a splat. Order: the pitch (one sentence, why you would want it) →
-**the promise** → what it needs → facts → the one button (pinned in the footer).
+The id is a bundle key with a slash, so the route is a splat. Order: the pitch (one sentence, why you would want it;
+for an agent, the agent itself stands next to it) → **the promise** → what it needs → facts → the one button
+(pinned in the footer).
 
 - **The promise**: "Adding this puts the following in polvera", then the exact list from the catalog's `adds`: this
   agent, these three skills, this routine (_switched off until you turn it on_); each marked _New_ or _You already
@@ -42,19 +63,22 @@ The id is a bundle key with a slash, so the route is a splat. Order: the pitch (
   If switching it on brings the entry by itself (Slack ships Support Triage) the banner says so. The Add button is
   disabled until then, with a line saying why.
 - **Agent**: how it behaves as chips (Warm, Asks first, Short answers, expertise), suggested limits (you can change
-  them), a good first thing to say, and its instructions behind _Read Pixel's instructions_.
-- **Skill**: the line an agent sees first, in the same tinted block the skill screen uses, then the document itself.
+  them), a good first thing to say (drawn as your own chat bubble), and its instructions behind _Read Pixel's
+  instructions_, set off by one hairline.
+- **Skill**: the line an agent sees first, set off by one sky rule under a small label, then the document itself.
   A leading `# Title` is dropped (the screen's one `h1` is the name) and other `#` headings drop a level.
 - **Routine**: "When it is on" in the catalog's sentence, and its steps as a quiet read-only chain with the words
-  for each ("Asks Juno"). It says it is only a picture.
+  for each ("Asks Juno", with Juno's face). It says it is only a picture.
 
 ## After adding
 
-A strip at the top: the new octopuses with a happy face for a moment, one line ("Juno and Scout join your team.
-A skill came along, so they can start straight away."), the obvious next step as the primary button (Say hello to Juno /
-Give it to an agent / Open it to switch it on), and **Undo for 8 seconds**. Undo removes exactly the records this add
-created (not a skill you already had). The strip stays until dismissed, without Undo. On the listing, the page then
-turns into the "in the space" view.
+A moment printed at the top, closed by one hairline: the new teammates smiling (48 px, so they breathe; still under
+reduced motion), one heavy line ("Juno and Scout join your team."), a muted one ("A skill came along, so they can
+start straight away."), the obvious next step (_Say hello to Juno_ in sky; _Give it to an agent_ / _Open it to
+switch it on_ as a plain button), and **Undo for 8 seconds**. A skill or a routine has no face, so Polvo reports it
+done. Undo removes exactly the records this add created (not a skill you already had). The moment stays until
+dismissed, without Undo. On an agent's listing the big picture next to the pitch does the smiling, and the moment is
+words only. The page then turns into the "in the space" view.
 
 ## When it is in the space
 
@@ -77,6 +101,9 @@ skill, routine; plus _Say hello_ for an agent). Words match the skill and agent-
   box needs to see the set. The shelf below has the one-tap Add.
 - **A modal "what will be added" before every add**: rejected; the listing is that promise, and the shelf's quick
   Add is undoable.
+- **A tinted card for the moment after adding, and tiles behind icons** (the look before direction A): rejected;
+  both are boxes on a page that prints everything else. The faces and one heavy line carry the moment.
+- **Confetti or a hop when something is added**: rejected; a smile is enough and it never claims more than happened.
 
 ## States
 
