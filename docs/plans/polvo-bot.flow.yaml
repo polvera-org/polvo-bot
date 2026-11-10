@@ -270,7 +270,7 @@ steps:
     title: "packages/engine: secrets, redactor, budget and estimator, egress proxy (opus)"
     depends_on: [kernel, db]
     artifacts: [packages/engine/src/secrets, packages/engine/src/redact, packages/engine/src/budget, packages/engine/src/egress]
-    status: todo
+    status: doing
 
   - id: engine-core
     phase: implement
@@ -295,7 +295,7 @@ steps:
     title: "packages/automations: graph validation, DAG runner with persisted per-node state, triggers, scheduler, core node types (fable)"
     depends_on: [kernel, db]
     artifacts: [packages/automations]
-    status: todo
+    status: doing
 
   - id: plugin-claude
     phase: implement
@@ -303,7 +303,7 @@ steps:
     title: "Claude Code harness plugin (opus)"
     depends_on: [kernel]
     artifacts: [packages/plugin-claude]
-    status: todo
+    status: doing
 
   - id: plugin-cursor
     phase: implement
@@ -343,7 +343,7 @@ steps:
     title: "packages/pages and site-kit: deploy store, validation, publish and rollback, local target, page tools (opus)"
     depends_on: [kernel, db]
     artifacts: [packages/pages, packages/site-kit]
-    status: todo
+    status: doing
 
   - id: api
     phase: implement
