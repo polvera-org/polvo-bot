@@ -282,7 +282,7 @@ export const CORE_SOURCE: CoreSource[] = [
   {
     key: "core/build-a-page",
     kind: "skill",
-    version: "1",
+    version: "2",
     name: "Build a page",
     summary: "Builds a small website and asks you before it goes live.",
     pitch:
