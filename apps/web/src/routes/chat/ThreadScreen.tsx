@@ -55,7 +55,7 @@ import type { CommandContext, CommandId } from "./commands";
 import { Composer } from "./Composer";
 import { Conversation } from "./Conversation";
 import { ChatEnvContext, type ChatEnv } from "./env";
-import { buildTimeline } from "./history";
+import { buildTimeline, type Row } from "./history";
 import { activityOf } from "./run";
 import {
   ApprovalSheet,
@@ -246,7 +246,9 @@ function ThreadFrame({ threadId }: { threadId: string }) {
     hasChanges,
     hasKept: session?.changes === "committed",
     canOpenPr: session?.canOpenPr ?? false,
-    hasConversation: thread.segment.sessionId !== null,
+    // The server opens a session as soon as the agent exists, so "already new" means nothing
+    // has been said since the last fresh start (a compacted conversation still counts).
+    hasConversation: running || saidSinceFreshStart(rows),
     hasHistory: !empty,
   };
 
@@ -619,4 +621,13 @@ function ThreadFrame({ threadId }: { threadId: string }) {
       />
     </PageScaffold>
   );
+}
+
+function saidSinceFreshStart(rows: readonly Row[]): boolean {
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const r = rows[i]!;
+    if (r.kind === "divider" && (r.reason === "new" || r.reason === "workspace-changed")) return false;
+    if (r.kind === "message" || r.kind === "turn" || r.kind === "routine") return true;
+  }
+  return false;
 }
