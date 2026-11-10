@@ -55,7 +55,7 @@ import {
 } from "./mocks";
 import { ThemeToggle, prefersReducedMotion, usePageTheme, type PageTheme } from "./theme";
 
-/** The scope class every landing token hangs on (theme/polvo-a.css). Also set in index.html. */
+/** The class the landing's own base rules hang on (www.css). Also set in index.html. */
 const SCOPE = "polvo-a";
 
 /** A link that looks like the kit's Button: the same classes, on an anchor. */
@@ -70,11 +70,10 @@ function LinkButton({
   size?: "sm" | "md" | "lg";
   children: ReactNode;
 }) {
-  const variant = look === "sky" ? "polvo-button--primary a-sky" : `polvo-button--${look}`;
   const outbound = !href.startsWith("#");
   return (
     <a
-      className={`polvo-button ${variant} polvo-button--${size}`}
+      className={`polvo-button polvo-button--${look} polvo-button--${size}`}
       href={href}
       {...(outbound ? { rel: "noopener noreferrer" } : {})}
     >

@@ -1,44 +1,47 @@
 @layer polvo.components {
-  /* One friendly family: rounded controls, tonal fills instead of outlines. The default and
-     secondary look is a soft tint of ink over whatever surface the button sits on, so it reads
-     on paper, on a sidebar and inside a dialog alike. */
+  /* One family of pills, three voices (direction A):
+       sky      conversation: send, start, open Polvo
+       primary  consent: solid ink. The button that lets something happen
+       default  everything else: an edged ghost that fills with the sunken tone under the pointer
+     Hover and pressed are fills of their own (--_bg-hover, --_bg-active), never a tint laid over
+     the rest fill: an ink tint on an ink button would not show. */
   .polvo-button {
-    --_bg: var(--polvo-active-overlay);
+    --_bg: transparent;
     --_fg: var(--polvo-text);
-    --_border: transparent;
+    --_border: var(--polvo-border-strong);
+    --_bg-hover: var(--polvo-surface-2);
+    --_bg-active: var(--polvo-border);
     display: inline-flex;
     align-items: center;
     justify-content: center;
     gap: var(--polvo-space-2);
     height: var(--polvo-control-h-md);
-    padding: 0 calc(var(--polvo-space-4) + 2px);
+    padding: 0 18px;
     font: inherit;
-    font-size: var(--polvo-text-sm);
-    font-weight: var(--polvo-weight-medium);
+    font-size: var(--polvo-text-control);
+    font-weight: var(--polvo-weight-bold);
     line-height: 1;
     white-space: nowrap;
+    text-decoration: none;
     color: var(--_fg);
     background-color: var(--_bg);
-    border: 1px solid var(--_border);
-    border-radius: var(--polvo-radius-control);
+    border: var(--polvo-control-border) solid var(--_border);
+    border-radius: var(--polvo-radius-button);
     cursor: pointer;
     user-select: none;
     -webkit-tap-highlight-color: transparent;
     transition:
       background-color var(--polvo-duration-fast) var(--polvo-ease-standard),
-      background-image var(--polvo-duration-fast) var(--polvo-ease-standard),
       border-color var(--polvo-duration-fast) var(--polvo-ease-standard),
       transform var(--polvo-duration-fast) var(--polvo-ease-standard);
   }
 
-  /* Interaction = translucent overlay layered over the fill, so hover/active
-     compose with any variant fill and can never clobber each other.
-     :active is declared after :hover at equal specificity, so it wins. */
+  /* :active is declared after :hover at equal specificity, so it wins. */
   .polvo-button:hover:not(:disabled, [aria-disabled="true"]) {
-    background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
+    background-color: var(--_bg-hover);
   }
   .polvo-button:active:not(:disabled, [aria-disabled="true"]) {
-    background-image: linear-gradient(var(--polvo-active-overlay), var(--polvo-active-overlay));
+    background-color: var(--_bg-active);
     transform: scale(0.98);
   }
   .polvo-button:focus-visible {
@@ -53,37 +56,46 @@
   }
 
   .polvo-button--primary {
-    --_bg: var(--polvo-accent);
-    --_fg: var(--polvo-accent-contrast);
+    --_bg: var(--polvo-solid);
+    --_fg: var(--polvo-on-solid);
     --_border: transparent;
+    --_bg-hover: var(--polvo-solid-hover);
+    --_bg-active: var(--polvo-solid-active);
   }
-  .polvo-button--secondary {
-    --_bg: var(--polvo-active-overlay);
+  .polvo-button--sky {
+    --_bg: var(--polvo-sky);
+    --_fg: var(--polvo-on-sky);
     --_border: transparent;
+    --_bg-hover: var(--polvo-sky-hover);
+    --_bg-active: var(--polvo-sky-active);
   }
   .polvo-button--ghost {
-    --_bg: transparent;
     --_border: transparent;
   }
-  /* danger is quiet at rest; the filled form is only for the confirm step */
+  /* danger is quiet at rest: flame words in an edge. The filled form is only for the confirm
+     step: a flame fill under ink. */
   .polvo-button--danger {
-    --_bg: var(--polvo-danger-subtle);
     --_fg: var(--polvo-danger);
-    --_border: transparent;
+    --_border: var(--polvo-danger);
+    --_bg-hover: var(--polvo-danger-subtle);
+    --_bg-active: var(--polvo-danger-subtle);
   }
   .polvo-button--danger.polvo-button--solid {
-    --_bg: var(--polvo-danger);
-    --_fg: var(--polvo-danger-contrast);
+    --_bg: var(--polvo-flame);
+    --_fg: var(--polvo-on-flame);
+    --_border: transparent;
+    --_bg-hover: var(--polvo-flame-hover);
+    --_bg-active: var(--polvo-flame-active);
   }
 
   .polvo-button--sm {
     height: var(--polvo-control-h-sm);
-    padding: 0 calc(var(--polvo-space-3) + 2px);
+    padding: 0 14px;
     font-size: var(--polvo-text-sm);
   }
   .polvo-button--lg {
     height: var(--polvo-control-h-lg);
-    padding: 0 var(--polvo-space-5);
+    padding: 0 22px;
     font-size: var(--polvo-text-md);
   }
 

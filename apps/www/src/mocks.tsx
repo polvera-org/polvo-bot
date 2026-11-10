@@ -109,8 +109,8 @@ export function Composer({ label, value = "" }: { label: string; value?: string 
         readOnly
       />
       <IconButton
-        className="a-sky composer__send"
-        variant="primary"
+        className="composer__send"
+        variant="sky"
         aria-label="Send"
         icon={<Icon name="send" size={18} />}
       />
@@ -431,7 +431,7 @@ export function OnboardMock() {
         <Face who="polvo" size={112} expression="hello" />
         <h4 className="onb__hello">{o.hello}</h4>
         <p>{o.line}</p>
-        <Button className="a-sky" variant="primary" size="lg">
+        <Button variant="sky" size="lg">
           {o.go}
         </Button>
         <p className="mono onb__time">{o.time}</p>

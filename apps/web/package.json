@@ -11,6 +11,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@phosphor-icons/react": "2.1.10",
     "@polvo/shared": "workspace:*",
     "@polvo/ui": "workspace:*",
     "@tanstack/react-query": "5.104.5",

@@ -142,7 +142,7 @@ describe("landing page", () => {
       expect(card.querySelector("svg.polvo-character, svg.polvo-icon")).toBeNull();
       const [act] = within(card).getAllByRole("button");
       expect(act).toHaveClass("polvo-button--primary");
-      expect(act).not.toHaveClass("a-sky");
+      expect(act).not.toHaveClass("polvo-button--sky");
     }
     const approval = within(screen.getByTestId("approval-card"));
     expect(approval.getByText(content.MOCK.approval.summary)).toBeInTheDocument();
@@ -277,7 +277,7 @@ describe("the first-fold demo", () => {
     expect(within(card).getByText(content.DEMO.approval.summary)).toBeInTheDocument();
     const allow = within(card).getByRole("button", { name: content.DEMO.approval.allow });
     expect(allow).toHaveClass("polvo-button--primary");
-    expect(allow).not.toHaveClass("a-sky");
+    expect(allow).not.toHaveClass("polvo-button--sky");
     expect(allow).not.toHaveClass("is-pressed");
     /* nothing is published while it waits */
     expect(d.queryByText(content.DEMO.pixel.done)).toBeNull();

@@ -2,7 +2,12 @@ import { forwardRef, type ButtonHTMLAttributes, type ReactNode } from "react";
 
 import { cx } from "../../internal/cx.js";
 
-export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger";
+/**
+ * `sky` is conversation (send, start, open Polvo). `primary` is consent: solid ink, the button
+ * that lets something happen. `secondary` (the default) is an edged ghost for everything else,
+ * `ghost` the same without the edge. `danger` is for what cannot be undone.
+ */
+export type ButtonVariant = "primary" | "sky" | "secondary" | "ghost" | "danger";
 export type ButtonSize = "sm" | "md" | "lg";
 /** `solid` fills the danger variant; reserve it for the confirm button inside a dialog. */
 export type ButtonTone = "subtle" | "solid";
@@ -12,7 +17,7 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   size?: ButtonSize;
   /** Only affects `variant="danger"`: `subtle` (default) at rest, `solid` inside confirms. */
   tone?: ButtonTone;
-  /** Icon before the label (decorative; e.g. a lucide icon). */
+  /** Icon before the label (decorative; a Phosphor icon through `Icon`). */
   leadingIcon?: ReactNode;
   /** Icon after the label (decorative). */
   trailingIcon?: ReactNode;
