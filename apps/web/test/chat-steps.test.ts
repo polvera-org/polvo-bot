@@ -121,7 +121,7 @@ describe("where it works", () => {
       type: "notice",
       code: "workspace",
       message: "Working in a scratch folder, with no workspace.",
-    } as RunEvent);
+    });
     expect(view.parts).toHaveLength(0);
     expect(view.lastSeq).toBe(1);
   });

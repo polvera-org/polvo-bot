@@ -9,6 +9,7 @@ import {
   SkeletonList,
   SuggestionChip,
   useToast,
+  type AgentAvatarMood,
   type AgentAvatarState,
 } from "@polvo/ui";
 import {
@@ -51,6 +52,7 @@ import {
 import { isPausedRefusal, useAgentStatus, usePauseAgent } from "../../api/agentProfile";
 import { PageScaffold } from "../../components/PageScaffold";
 import { lookOf, UNKNOWN_AGENT, useAgentLook } from "../../lib/agents";
+import { skillTitle } from "../../lib/skills";
 import { usePageVisible } from "../../lib/visible";
 import { ApprovalCard, DiscardChanges } from "./cards";
 import type { CommandContext, CommandId } from "./commands";
@@ -58,7 +60,7 @@ import { Composer } from "./Composer";
 import { Conversation } from "./Conversation";
 import { ChatEnvContext, type ChatEnv } from "./env";
 import { buildTimeline, type Row } from "./history";
-import { activityOf } from "./run";
+import { activityOf, isRunning, pendingApproval, type RunView } from "./run";
 import {
   ApprovalSheet,
   ChangesSheet,
@@ -98,6 +100,33 @@ const AVATAR_STATE: Record<Thread["state"], AgentAvatarState> = {
   error: "error",
 };
 
+/** How long the agent looks pleased after finishing something while you watched. */
+const CHEER_MS = 2600;
+
+/**
+ * The face in the header. It follows the run you are watching, so it reacts the moment something
+ * happens rather than when the thread is next read: it looks up when your message lands, gets
+ * busy, raises an arm when it needs your OK, and looks pleased for a moment when it is done.
+ * Faces are swapped, not animated, so this holds under reduced motion too.
+ */
+export function faceOf(a: {
+  thread: Thread["state"];
+  live: RunView | null;
+  cheering: boolean;
+  paused: boolean;
+}): { state: AgentAvatarState; mood?: AgentAvatarMood } {
+  if (a.live && isRunning(a.live)) {
+    if (pendingApproval(a.live)) return { state: "waiting" };
+    // Your message landed and it has not started yet: it noticed.
+    if (a.live.status === "queued") return { state: "idle", mood: "surprised" };
+    return { state: "working" };
+  }
+  const state = AVATAR_STATE[a.thread];
+  if (state !== "idle") return { state };
+  if (a.cheering) return { state, mood: "happy" };
+  return a.paused ? { state, mood: "sleepy" } : { state };
+}
+
 /** Route `/chat/:threadId`. Keyed by id so all live state resets when switching threads. */
 export function ThreadScreen() {
   const { threadId = "" } = useParams();
@@ -127,6 +156,19 @@ function ThreadFrame({ threadId }: { threadId: string }) {
   const navigate = useNavigate();
   const { toast } = useToast();
   const { live, running, lost, reconnecting, follow } = useLiveRun(tail.data?.activeRun, refresh);
+
+  // A run that ended well while this thread was open: the agent looks pleased for a moment.
+  const [wasRunning, setWasRunning] = useState(running);
+  const [cheering, setCheering] = useState(false);
+  if (wasRunning !== running) {
+    setWasRunning(running);
+    if (!running && live?.status === "succeeded") setCheering(true);
+  }
+  useEffect(() => {
+    if (!cheering) return;
+    const timer = setTimeout(() => setCheering(false), CHEER_MS);
+    return () => clearTimeout(timer);
+  }, [cheering]);
 
   const [resetMode, setResetMode] = useState<ResetMode | null>(null);
   const [resetBusy, setResetBusy] = useState<ResetAnswer | null>(null);
@@ -425,12 +467,20 @@ function ThreadFrame({ threadId }: { threadId: string }) {
     ? `/automations/${thread.automationId ?? ""}`
     : `/agents/${thread.agentId ?? ""}`;
   const doing = live ? activityOf(live, (id) => agentLook(id).name) : null;
+  const face = faceOf({
+    thread: thread.state,
+    live,
+    cheering,
+    paused: pausedNow,
+  });
   const starters =
     !routine && !gone && agent
       ? startersFor({
           name: agent.name,
           job: agent.job,
-          skills: (skills ?? []).filter((s) => agent.skills.includes(s.id)).map((s) => s.name),
+          skills: (skills ?? [])
+            .filter((s) => agent.skills.includes(s.id))
+            .map((s) => skillTitle(s.name)),
           workspace: workspaceName,
           canAsk: (edges ?? []).some((e) => e.fromAgentId === agent.id),
         })
@@ -467,8 +517,10 @@ function ThreadFrame({ threadId }: { threadId: string }) {
           <AgentAvatar
             seed={look.seed}
             size={36}
-            state={AVATAR_STATE[thread.state]}
-            animated={thread.state === "working"}
+            state={face.state}
+            animated={face.state === "working"}
+            {...(face.mood ? { mood: face.mood } : {})}
+            data-testid="thread-face"
           />
         )
       }
