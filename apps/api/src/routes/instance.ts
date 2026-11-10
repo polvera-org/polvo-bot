@@ -6,11 +6,13 @@ import {
   claimBootstrap,
   getBootstrap,
   getUserByEmail,
+  hasAnyUser,
   isUniqueViolation,
   landlordQ,
   provisionSpace,
   releaseBootstrap,
   setBootstrapOwner,
+  takeOverStaleBootstrap,
   withLandlordDb,
 } from "@polvo/db";
 import type { Space } from "@polvo/db";
@@ -102,9 +104,11 @@ export function starterAgents(ctx: RouteContext): StarterAgent[] {
   });
 }
 
+/** Setup is closed once an owner exists, whatever the claim row says (or if it is missing). */
 async function setupNeeded(): Promise<boolean> {
   const claim = await withLandlordDb((db) => getBootstrap(db));
-  return !claim?.ownerUserId;
+  if (claim?.ownerUserId) return false;
+  return !(await withLandlordDb((db) => hasAnyUser(db)));
 }
 
 export function instanceRoutes(app: ZApp, ctx: RouteContext): void {
@@ -165,20 +169,11 @@ export function instanceRoutes(app: ZApp, ctx: RouteContext): void {
       if (input.firstAgent && !starterAgents(ctx).some((s) => s.id === input.firstAgent) && !deps.catalog.listing(input.firstAgent))
         throw new ApiError("validation_error", "That first agent is not in the catalog.");
 
-      // One claimer wins. A claim left by a crashed attempt (no owner, old) may be taken over.
-      let claimed = await withLandlordDb((db) => claimBootstrap(db, input.email));
-      if (!claimed) {
-        const claim = await withLandlordDb((db) => getBootstrap(db));
-        const stale =
-          claim &&
-          !claim.ownerUserId &&
-          (claim.userEmail.toLowerCase() === input.email.toLowerCase() ||
-            Date.now() - claim.claimedAt.getTime() > STALE_CLAIM_MS);
-        if (stale) {
-          await withLandlordDb((db) => releaseBootstrap(db));
-          claimed = await withLandlordDb((db) => claimBootstrap(db, input.email));
-        }
-      }
+      // One claimer wins. Only a claim left by a crashed attempt (no owner, older than two
+      // minutes) may be taken over, atomically; a double submit of the same form loses here.
+      const claimed =
+        (await withLandlordDb((db) => claimBootstrap(db, input.email))) ||
+        (await withLandlordDb((db) => takeOverStaleBootstrap(db, input.email, STALE_CLAIM_MS)));
       if (!claimed) throw new ApiError("conflict", "Setup is already being finished somewhere else.");
 
       let res: Response;
@@ -189,16 +184,16 @@ export function instanceRoutes(app: ZApp, ctx: RouteContext): void {
           asResponse: true,
         });
       } catch (err) {
-        await withLandlordDb((db) => releaseBootstrap(db));
+        await withLandlordDb((db) => releaseBootstrap(db, input.email));
         throw err;
       }
       if (!res.ok) {
-        await withLandlordDb((db) => releaseBootstrap(db));
+        await withLandlordDb((db) => releaseBootstrap(db, input.email));
         throw new ApiError("validation_error", "The owner account could not be created. Check the email and password.");
       }
       const owner = await withLandlordDb((db) => getUserByEmail(db, input.email));
       if (!owner) throw new ApiError("internal", "The owner account was not saved.");
-      await withLandlordDb((db) => setBootstrapOwner(db, owner.id));
+      await withLandlordDb((db) => setBootstrapOwner(db, owner.id, owner.email));
 
       const space = await createSpace(ctx, { name: input.spaceName, ownerUserId: owner.id, timeZone: input.timeZone });
       let agentId: string | null = null;
