@@ -1,0 +1,380 @@
+/* First run and sign-in. Outside the app frame: one column on the paper. Tokens only. */
+
+.auth-frame {
+  min-height: 100dvh;
+  overflow-y: auto;
+  background-color: var(--polvo-bg);
+  color: var(--polvo-text);
+}
+.auth-frame__column {
+  width: min(520px, 100%);
+  margin-inline: auto;
+  padding: var(--polvo-space-4) var(--polvo-page-gutter) var(--polvo-space-7);
+  display: grid;
+  gap: var(--polvo-space-6);
+}
+@media (min-width: 768px) {
+  .auth-frame__column {
+    padding-top: max(var(--polvo-space-6), 8vh);
+  }
+}
+
+.auth-frame__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--polvo-space-3);
+  min-height: 44px;
+}
+.auth-frame__name {
+  font-family: var(--polvo-font-display);
+  font-size: var(--polvo-text-xl);
+  font-weight: 900;
+  letter-spacing: var(--polvo-tracking-tight);
+  line-height: 1;
+}
+
+/* ---- progress: light, never the point ---- */
+
+.auth-progress {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--polvo-space-2);
+  font-size: var(--polvo-text-xs);
+  color: var(--polvo-text-muted);
+  font-variant-numeric: var(--polvo-numeric);
+}
+.auth-progress__dots {
+  display: inline-flex;
+  gap: var(--polvo-space-1);
+}
+.auth-progress__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--polvo-radius-pill);
+  border: 1.5px solid var(--polvo-border-strong);
+  transition:
+    background-color var(--polvo-duration-base) var(--polvo-ease-standard),
+    width var(--polvo-duration-base) var(--polvo-ease-standard);
+}
+.auth-progress__dot[data-state="done"] {
+  background-color: var(--polvo-border-strong);
+}
+.auth-progress__dot[data-state="now"] {
+  width: 20px;
+  background-color: var(--polvo-accent);
+  border-color: var(--polvo-accent);
+}
+
+/* ---- a step: the guide asks, the form answers ---- */
+
+.auth-step {
+  display: grid;
+  gap: var(--polvo-space-5);
+}
+
+.auth-guide {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: end;
+  gap: var(--polvo-space-3);
+}
+.auth-guide__avatar {
+  margin-bottom: calc(-1 * var(--polvo-space-1));
+}
+.auth-guide__bubble {
+  background-color: var(--polvo-bubble-agent-bg);
+  color: var(--polvo-bubble-agent-fg);
+  border-radius: var(--polvo-radius-bubble);
+  border-bottom-left-radius: var(--polvo-radius-bubble-tail);
+  padding: var(--polvo-space-4);
+  display: grid;
+  gap: var(--polvo-space-2);
+  animation: auth-arrive var(--polvo-duration-base) var(--polvo-ease-out) both;
+}
+.auth-guide__title {
+  margin: 0;
+  font-size: var(--polvo-text-xl);
+  font-weight: var(--polvo-weight-bold);
+  line-height: var(--polvo-leading-tight);
+  letter-spacing: var(--polvo-tracking-tight);
+  outline: none;
+}
+.auth-guide__title:focus-visible {
+  outline: 2px solid var(--polvo-focus-ring);
+  outline-offset: 4px;
+  border-radius: var(--polvo-radius-sm);
+}
+.auth-guide__lead {
+  display: grid;
+  gap: var(--polvo-space-2);
+  color: var(--polvo-bubble-agent-muted);
+  line-height: var(--polvo-leading-normal);
+}
+.auth-guide__lead p {
+  margin: 0;
+}
+.auth-hello-list {
+  margin: 0;
+  padding-left: var(--polvo-space-5);
+  display: grid;
+  gap: var(--polvo-space-1);
+}
+
+@keyframes auth-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(var(--polvo-enter-distance));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .auth-guide__bubble {
+    animation: none;
+  }
+}
+
+/* On a phone the octopus sits above its bubble, so the question gets the full width. */
+@media (max-width: 479px) {
+  .auth-guide {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: start;
+  }
+  .auth-guide__bubble {
+    border-bottom-left-radius: var(--polvo-radius-bubble);
+    border-top-left-radius: var(--polvo-radius-bubble-tail);
+  }
+  .auth-guide__title {
+    font-size: var(--polvo-text-lg);
+  }
+}
+
+.auth-form {
+  display: grid;
+  gap: var(--polvo-space-5);
+}
+.auth-form__body {
+  display: grid;
+  gap: var(--polvo-space-4);
+}
+.auth-form__body:empty {
+  display: none;
+}
+
+/* Back on the left; the step's actions on the right. On a phone they stack, primary on top. */
+.auth-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--polvo-space-3);
+}
+.auth-actions__go {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--polvo-space-2);
+  margin-left: auto;
+}
+.auth-actions--single .auth-actions__wide {
+  width: 100%;
+}
+@media (max-width: 479px) {
+  .auth-actions {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+  .auth-actions__go {
+    flex-direction: column-reverse;
+    margin-left: 0;
+  }
+  .auth-actions__go > *,
+  .auth-actions__back {
+    width: 100%;
+  }
+}
+
+.auth-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--polvo-space-2);
+}
+
+.auth-note {
+  margin: 0;
+  font-size: var(--polvo-text-sm);
+  color: var(--polvo-text-muted);
+  text-align: center;
+}
+.auth-note--start {
+  text-align: start;
+  padding-top: var(--polvo-space-2);
+}
+.auth-forgot {
+  justify-self: center;
+  text-align: center;
+}
+.auth-frame code {
+  font-family: var(--polvo-font-mono);
+  font-size: 0.92em;
+  padding: 0 var(--polvo-space-1);
+  border-radius: var(--polvo-radius-sm);
+  background-color: var(--polvo-surface-2);
+  overflow-wrap: anywhere;
+}
+
+/* A polite announcement for "Check again" (visually hidden). */
+.auth-live {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ---- password with a "show" button inside the field ---- */
+
+.auth-password {
+  position: relative;
+  --auth-label-line: 1.25rem;
+}
+.auth-password .polvo-field__label {
+  line-height: var(--auth-label-line);
+}
+.auth-password .polvo-input {
+  padding-right: 48px;
+}
+.auth-password__toggle {
+  position: absolute;
+  right: var(--polvo-space-1);
+  /* centred on the input, which sits under a one-line label */
+  top: calc(var(--auth-label-line) + var(--polvo-space-1) + (var(--polvo-control-h-md) - 32px) / 2);
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  min-height: 32px;
+}
+/* 44px to the finger, 32px to the eye */
+.auth-password__toggle::after {
+  content: "";
+  position: absolute;
+  inset: -6px;
+}
+
+/* ---- harness check ---- */
+
+.auth-harness {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--polvo-space-3);
+  padding: var(--polvo-space-4);
+  min-height: var(--polvo-row-h, 56px);
+}
+.auth-harness__text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.auth-harness__name {
+  font-weight: var(--polvo-weight-semibold);
+}
+.auth-harness__line {
+  color: var(--polvo-text);
+  font-size: var(--polvo-text-sm);
+}
+.auth-harness__hint {
+  color: var(--polvo-text-muted);
+  font-size: var(--polvo-text-sm);
+}
+
+/* ---- pick one: radio rows ---- */
+
+.auth-choices {
+  display: grid;
+  gap: var(--polvo-space-2);
+}
+.auth-choice {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 24px;
+  align-items: center;
+  gap: var(--polvo-space-3);
+  min-height: 68px;
+  padding: var(--polvo-space-3) var(--polvo-space-4);
+  border-radius: var(--polvo-radius-card);
+  background-color: var(--polvo-surface-2);
+  border: 1.5px solid transparent;
+  cursor: pointer;
+  transition:
+    background-color var(--polvo-duration-fast) var(--polvo-ease-standard),
+    border-color var(--polvo-duration-fast) var(--polvo-ease-standard);
+}
+/* Hover is an overlay, selected is a fill and a border: a hovered choice still reads as chosen. */
+.auth-choice:hover {
+  background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
+}
+.auth-choice[data-checked] {
+  background-color: var(--polvo-selected-bg, var(--polvo-accent-subtle));
+  border-color: var(--polvo-accent);
+}
+.auth-choice:has(.auth-choice__input:focus-visible) {
+  outline: 2px solid var(--polvo-focus-ring);
+  outline-offset: 2px;
+}
+.auth-choice__input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+  pointer-events: none;
+}
+.auth-choice__leading {
+  display: inline-grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+}
+.auth-choice__tile {
+  display: inline-grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--polvo-radius-pill);
+  border: 1.5px dashed var(--polvo-border-strong);
+  color: var(--polvo-text-muted);
+}
+.auth-choice__tile svg {
+  width: 20px;
+  height: 20px;
+}
+.auth-choice__text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.auth-choice__label {
+  font-weight: var(--polvo-weight-semibold);
+}
+.auth-choice__description {
+  font-size: var(--polvo-text-sm);
+  color: var(--polvo-text-muted);
+}
+.auth-choice__mark {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--polvo-radius-pill);
+  border: 1.5px solid var(--polvo-border-strong);
+  color: var(--polvo-accent-contrast);
+}
+.auth-choice[data-checked] .auth-choice__mark {
+  background-color: var(--polvo-accent);
+  border-color: var(--polvo-accent);
+}
+.auth-choice__mark svg {
+  width: 16px;
+  height: 16px;
+}

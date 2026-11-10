@@ -335,13 +335,20 @@ describe("shell: signing out and first run", () => {
     await server.fetch("/api/__mock/fresh-install", { method: "POST" });
     const { router } = mountApp("/automations");
     await waitFor(() => expect(path(router)).toBe("/welcome"), { timeout: 3000 });
-    expect(await h1()).toHaveTextContent("Welcome to polvo");
+    expect(await h1()).toHaveTextContent("Let's set up polvo");
 
-    await user.type(screen.getByLabelText("Your name"), "Sam Rivera");
+    // The whole first run lives in test/onboarding.test.tsx; here, the shortest way through.
+    await user.click(screen.getByRole("button", { name: "Let's start" }));
+    await user.type(await screen.findByLabelText("Your name"), "Sam Rivera");
     await user.type(screen.getByLabelText("Email"), "sam@example.com");
-    await user.type(screen.getByLabelText(/^Password/), "correct horse");
-    await user.type(screen.getByLabelText(/^Name your space/), "Side project");
-    await user.click(screen.getByRole("button", { name: "Get started" }));
+    await user.type(screen.getByLabelText("Password"), "correct horse");
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    await user.type(await screen.findByLabelText("Space name"), "Side project");
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    await user.click(await screen.findByRole("button", { name: "Continue" }));
+    await user.click(await screen.findByRole("radio", { name: /I'll make my own later/ }));
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    await user.click(await screen.findByRole("button", { name: "Open polvo" }));
     await waitFor(() => expect(path(router)).toBe("/"), { timeout: 3000 });
     expect(
       await within(await screen.findByRole("complementary", { name: "Chats" })).findByText(

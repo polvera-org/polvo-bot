@@ -4,6 +4,25 @@
  * logos, user counts, benchmarks or prices. Say what is not settled.
  */
 
+/**
+ * Where "Open the app" goes: the root of the polvo web app on this machine, which decides between
+ * first-run setup, sign-in and the chats. `VITE_APP_URL` at build time; the dev port otherwise.
+ * The only link on this page that leaves it.
+ */
+export const APP_URL = appUrl(import.meta.env.VITE_APP_URL);
+
+export function appUrl(configured: unknown): string {
+  const base =
+    typeof configured === "string" && configured.trim() !== ""
+      ? configured.trim()
+      : "http://localhost:4410";
+  return `${base.replace(/\/+$/, "")}/`;
+}
+
+export const OPEN_APP = {
+  label: "Open the app",
+} as const;
+
 export const NAV_LINKS = [
   { label: "Machine", href: "#machine" },
   { label: "Team", href: "#team" },
@@ -14,7 +33,7 @@ export const NAV_LINKS = [
 ] as const;
 
 export const HERO = {
-  eyebrow: "polvo, by polvera. In development.",
+  eyebrow: "polvo, by polvera. In development. Runs on your own machine.",
   heading: "You plan. They do the work.",
   subheading:
     "polvo is a small chat app for running your companies with a team of agents. You define the work and make the calls. The agents carry it out and show you every step.",
@@ -331,7 +350,8 @@ export const FAQ_ITEMS = [
   },
   {
     question: "When can I use it, and what will it cost?",
-    answer: "It is in development and not released. There is no date, no price and no waitlist.",
+    answer:
+      "It is in development and not released. The development build runs on your own machine, and you set it up yourself on the first visit. There is no hosted version, no date, no price and no waitlist.",
   },
   {
     question: "Why is it called polvo?",
@@ -346,8 +366,8 @@ export const QUESTIONS = {
 } as const;
 
 export const STATUS = {
-  heading: "In development. Not released.",
-  text: "There is nothing to sign up for and nothing to install yet. Read how it works, and where it doesn't.",
+  heading: "In development. Try it on your own machine.",
+  text: "There is no hosted sign-up and no waitlist. If polvo is running on this computer, open it: the first visit sets it up in about a minute, and your account stays on this machine.",
 } as const;
 
 export const FOOTER = {

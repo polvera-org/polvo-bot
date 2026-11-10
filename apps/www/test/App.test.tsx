@@ -49,10 +49,37 @@ describe("landing page", () => {
     // the only input is the kit nav's CSS-only menu checkbox
     const inputs = [...container.querySelectorAll("input")];
     expect(inputs.every((input) => input.type === "checkbox")).toBe(true);
-    // every link stays on the page
+    // every link stays on the page, except the call to action that opens the app
     for (const a of container.querySelectorAll("a")) {
-      expect(a.getAttribute("href")).toMatch(/^#/);
+      const href = a.getAttribute("href");
+      if (href === content.APP_URL) continue;
+      expect(href).toMatch(/^#/);
     }
+  });
+
+  it("opens the app on this machine from the hero and the closing section, and nowhere else", () => {
+    const { container } = render(<App />);
+    const out = [...container.querySelectorAll<HTMLAnchorElement>("a")].filter(
+      (a) => !a.getAttribute("href")!.startsWith("#"),
+    );
+    expect(out).toHaveLength(2);
+    for (const a of out) {
+      expect(a).toHaveAttribute("href", content.APP_URL);
+      expect(a).toHaveTextContent(content.OPEN_APP.label);
+      expect(a).toHaveAttribute("rel", "noopener noreferrer");
+    }
+    expect(content.APP_URL).toBe("http://localhost:4410/");
+    const closing = screen.getByRole("heading", { level: 2, name: content.STATUS.heading });
+    expect(closing.closest("section")).toContainElement(out[1]!);
+    // still honest about what it is
+    expect(container.textContent).toMatch(/no hosted sign-up and no waitlist/);
+  });
+
+  it("takes the app's address from the build, without a trailing slash pile-up", () => {
+    expect(content.appUrl(undefined)).toBe("http://localhost:4410/");
+    expect(content.appUrl("")).toBe("http://localhost:4410/");
+    expect(content.appUrl("https://polvo.tailnet.example/")).toBe("https://polvo.tailnet.example/");
+    expect(content.appUrl(" http://192.168.1.20:4410// ")).toBe("http://192.168.1.20:4410/");
   });
 
   it("keeps to the brand's rules that a test can see", () => {
