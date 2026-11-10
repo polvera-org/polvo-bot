@@ -400,7 +400,7 @@ steps:
     title: "Wire setup, agents, skills, hierarchy, plugins, marketplace and settings to the real API (opus)"
     depends_on: [contract-freeze, ui-agent-profile, ui-settings]
     artifacts: [apps/web/src/routes]
-    status: todo
+    status: doing
 
   - id: integrate-pages
     phase: implement
