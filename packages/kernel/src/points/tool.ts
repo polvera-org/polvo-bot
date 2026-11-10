@@ -81,7 +81,13 @@ export interface ToolCallContext {
   origin: Origin;
   /** Set when an agent called the tool. */
   /** `workdir` is the run's cwd: the checkout, or the scratch folder when `checkoutPath` is null. */
-  run?: { runId: string; sessionId: string; agentId: string; checkoutPath: string | null; workdir?: string };
+  run?: {
+    runId: string;
+    sessionId: string;
+    agentId: string;
+    checkoutPath: string | null;
+    workdir?: string;
+  };
   signal: AbortSignal;
   idempotencyKey: string;
   /** Set only after the owner approved this call. */
@@ -92,4 +98,29 @@ export interface ToolCallContext {
   /** Cards and progress lines for the transcript. Never carries secrets. */
   emit(e: ToolEmit): void;
   log: Logger;
+}
+
+const SPENT = "spentMicrousd";
+
+/**
+ * Marks an error thrown by `execute` with what the call had already spent (paid calls made before
+ * it failed), so the engine still counts it against the run. Returns the same error when it can
+ * carry the mark, else a new one with it as the cause.
+ */
+export function withSpend(err: unknown, microusd: number): Error {
+  const amount = Math.max(0, Math.round(microusd));
+  const e = err instanceof Error ? err : new Error(String(err), { cause: err });
+  if (Object.isExtensible(e)) {
+    Object.defineProperty(e, SPENT, { value: amount, enumerable: false, configurable: true });
+    return e;
+  }
+  const wrapped = new Error(e.message, { cause: e });
+  Object.defineProperty(wrapped, SPENT, { value: amount, enumerable: false, configurable: true });
+  return wrapped;
+}
+
+/** What a failed `execute` spent before it failed (see `withSpend`); 0 when unmarked. */
+export function spentOf(err: unknown): number {
+  const v = err && typeof err === "object" ? (err as Record<string, unknown>)[SPENT] : undefined;
+  return typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.round(v) : 0;
 }

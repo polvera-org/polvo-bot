@@ -20,6 +20,7 @@ import type {
   ToolInvoker,
   ToolOutcome,
 } from "@polvo/kernel";
+import { spentOf } from "@polvo/kernel";
 import { addRunToolCost, getSpaceSettings } from "@polvo/db";
 
 import type { EngineApprovals } from "../approvals/index.js";
@@ -295,14 +296,23 @@ export function createToolPipeline(deps: ToolPipelineDeps): EngineTools {
           };
         }
       } catch (err) {
-        outcome = { status: "error", message: redactor.redactError(err) };
+        // Paid calls made before the failure still cost money: the tool marks them (`withSpend`).
+        const spent = spentOf(err);
+        outcome = {
+          status: "error",
+          message: redactor.redactError(err),
+          ...(spent > 0 ? { costMicrousd: spent } : {}),
+        };
       } finally {
         if (timer) clearTimeout(timer);
       }
 
-      // 8. Record: the cost against the run, and an audit row for an outward tool (SAFE-11).
-      if (outcome.status === "ok" && outcome.costMicrousd > 0 && scope) {
-        const cost = outcome.costMicrousd;
+      // 8. Record: the cost against the run (also of a call that failed after spending, once),
+      // and an audit row for an outward tool (SAFE-11).
+      const spentNow =
+        outcome.status === "ok" || outcome.status === "error" ? (outcome.costMicrousd ?? 0) : 0;
+      if (spentNow > 0 && scope) {
+        const cost = spentNow;
         scope.meter.addTool(cost);
         await inSpace(space, (db) => addRunToolCost(db, scope.runId, cost)).catch((err: unknown) =>
           deps.log.error({ err: redactor.redactError(err) }, "could not record a tool's cost"),

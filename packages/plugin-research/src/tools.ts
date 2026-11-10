@@ -15,6 +15,7 @@ import {
   type NodeType,
   type ToolCallContext,
   type ToolDef,
+  withSpend,
 } from "@polvo/kernel";
 import { getDossier, latestSignals, listStorySources } from "@polvo/db/research";
 import { z } from "zod";
@@ -120,7 +121,14 @@ async function runStage(
       costMicrousd: 0,
     };
   const env = await stageEnv(deps, ctx, stage);
-  const counts = await work(env, run.id);
+  let counts: Counts;
+  try {
+    counts = await work(env, run.id);
+  } catch (err) {
+    // Paid calls made before the failure were billed: the engine counts them against the run.
+    // (With no run behind the call, the meter has recorded each one already.)
+    throw ctx.run ? withSpend(err, env.meter.total) : err;
+  }
   const costMicrousd = env.meter.total;
   if (env.meter.refused) counts.budget_refused = 1;
   else

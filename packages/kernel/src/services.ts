@@ -138,7 +138,8 @@ export type ToolOutcome =
   | { status: "ok"; output: unknown; text: string; costMicrousd: number }
   | { status: "needs_approval"; approvalId: string }
   | { status: "refused"; reason: RefusalReason; message: string }
-  | { status: "error"; message: string };
+  /** `costMicrousd`: what the call spent before it failed (paid calls already made), when known. */
+  | { status: "error"; message: string; costMicrousd?: number };
 
 // --- approvals -------------------------------------------------------------------------------
 
