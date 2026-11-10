@@ -125,7 +125,7 @@ steps:
     title: "First-run setup and sign-in: owner account, first space, harness check, first agent; landing call to action into the app (opus)"
     depends_on: [ux-nav, theme-fix]
     artifacts: [apps/web/src/routes/auth, apps/www]
-    status: todo
+    status: doing
 
   - id: ui-agent-profile
     phase: implement
@@ -160,7 +160,7 @@ steps:
     title: "Skill creation and editing with the optional wizard (sonnet)"
     depends_on: [ux-nav, theme-fix]
     artifacts: [apps/web/src/routes/skills/editor]
-    status: todo
+    status: doing
     notes: "One designer per screen, as Nicolas asked."
 
   - id: ui-plugins
