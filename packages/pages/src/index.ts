@@ -9,6 +9,7 @@ export { CONTENT_TYPES, findSecret } from "./content.js";
 export { A11Y_RULES_NOT_RUN, scanHtml, scanXml, type A11yWarning } from "./markup.js";
 export { readTar, writeTar, tarHeader, type ByteSource, type TreeEntry } from "./tar.js";
 export { readDirectory } from "./sources.js";
+export { openReadSafe } from "./fsafe.js";
 export { validateEntries, deployChecksum, type ValidatedDeploy, type DeploySink } from "./validate.js";
 export { createDeployStore, type DeployStore, type DeployKey, type PageKey, type Staging } from "./store.js";
 export {

@@ -1,5 +1,8 @@
 // Chat through the API with the fake harness: a round trip, the SSE log with replay and resume,
 // pictures, the unsaved-work loop on `/new`, and an approval decided twice.
+import { mkdirSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import path from "node:path";
+
 import { fakeScripts } from "@polvo/kernel/testing";
 import {
   approvalSchema,
@@ -121,6 +124,51 @@ describe.skipIf(!reachable)("chat", () => {
     expect(f.at(-1)).toMatchObject({ event: "run.status", data: { status: "succeeded" } });
     expect(f.map((x) => x.id)).toEqual(f.map((_, i) => i + 1));
     await finished(sent.run!.id);
+  });
+
+  it("never serves a picture through a symbolic link the agent could have planted", async () => {
+    const { thread } = await agentThread();
+    const upload = async () =>
+      attachmentSchema.parse(
+        (
+          await call("POST", `/api/threads/${thread.id}/attachments`, {
+            name: "dot.png",
+            mediaType: "image/png",
+            dataUrl: `data:image/png;base64,${PNG.toString("base64")}`,
+          })
+        ).json(),
+      );
+    const dirOf = (id: string): string => {
+      const hit = readdirSync(w.dataDir, { recursive: true, withFileTypes: true }).find(
+        (d) => d.isDirectory() && d.name === id && d.parentPath.endsWith(path.join(".polvo", "attachments")),
+      );
+      if (!hit) throw new Error("attachment folder not found");
+      return path.join(hit.parentPath, hit.name);
+    };
+    // Something only the host may read, outside the checkout.
+    const secretFile = path.join(w.dataDir, "host-only.png");
+    writeFileSync(secretFile, "not for the browser");
+
+    // The file itself replaced by a link.
+    const a = await upload();
+    const fileA = path.join(dirOf(a.id), readdirSync(dirOf(a.id))[0]!);
+    rmSync(fileA);
+    symlinkSync(secretFile, fileA);
+    const viaFile = await w.app.inject({ method: "GET", url: a.url, headers: { cookie } });
+    expect(viaFile.statusCode).toBe(404);
+    expect(viaFile.body).not.toContain("not for the browser");
+
+    // The attachment's folder replaced by a link to a folder holding the secret.
+    const b = await upload();
+    const dirB = dirOf(b.id);
+    const elsewhere = path.join(w.dataDir, "elsewhere");
+    mkdirSync(elsewhere, { recursive: true });
+    writeFileSync(path.join(elsewhere, readdirSync(dirB)[0]!), "not for the browser");
+    rmSync(dirB, { recursive: true });
+    symlinkSync(elsewhere, dirB);
+    const viaDir = await w.app.inject({ method: "GET", url: b.url, headers: { cookie } });
+    expect(viaDir.statusCode).toBe(404);
+    expect(viaDir.body).not.toContain("not for the browser");
   });
 
   it("takes a picture, sends it with a message and serves it back", async () => {
