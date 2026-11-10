@@ -15,9 +15,9 @@ import {
   canResetDemoData,
   useAbout,
   useMe,
-  useRecheckHarnesses,
+  usePrograms,
+  useRecheckPrograms,
   useResetDemoData,
-  useSetupStatus,
   useSignOut,
   type About,
   type HarnessCheck,
@@ -48,13 +48,13 @@ export function programState(h: HarnessCheck): { label: string; tone: "success" 
 export function AboutSettings() {
   const me = useMe().data;
   const about = useAbout();
-  const setup = useSetupStatus();
-  const recheck = useRecheckHarnesses();
+  const setup = usePrograms();
+  const recheck = useRecheckPrograms();
   const signOut = useSignOut();
   const reset = useResetDemoData();
   const { toast } = useToast();
   const [confirmReset, setConfirmReset] = useState(false);
-  const programs = setup.data?.harnesses ?? [];
+  const programs = setup.data ?? [];
 
   return (
     <PageScaffold title="About" back="/settings">
