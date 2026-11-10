@@ -2,7 +2,15 @@
 // before it ("Send me Scout's answer"), so the shortest path is one tap.
 import { nodeRef, type AutomationNode, type EditorCatalog } from "@polvo/shared";
 
-import { connect, insertStep, makeNode, nodeById, type Graph, type NewStep, type Slot } from "./graph";
+import {
+  connect,
+  insertStep,
+  makeNode,
+  nodeById,
+  type Graph,
+  type NewStep,
+  type Slot,
+} from "./graph";
 import { addHint, addLabel, asksFirst, autoLabel, type AgentName } from "./words";
 
 export interface AddOption {
@@ -110,8 +118,7 @@ export function defaultConfig(
   preset?: Record<string, unknown>,
 ): Record<string, unknown> {
   if (preset) return structuredClone(preset);
-  const answer =
-    previous?.type === "core.prompt_agent" ? nodeRef(previous.id, "text") : undefined;
+  const answer = previous?.type === "core.prompt_agent" ? nodeRef(previous.id, "text") : undefined;
   switch (type) {
     case "core.schedule":
       return { at: DEFAULT_AT };
@@ -122,7 +129,9 @@ export function defaultConfig(
       return { agentId: "", prompt: "" };
     case "core.wait_approval":
       return {
-        summary: answer ? `Here is what came back:\n\n${answer}\n\nShall I carry on?` : "Shall I carry on?",
+        summary: answer
+          ? `Here is what came back:\n\n${answer}\n\nShall I carry on?`
+          : "Shall I carry on?",
       };
     case "core.send_message":
       return { text: answer ?? "" };

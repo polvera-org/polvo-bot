@@ -44,9 +44,7 @@ const edgeId = (graph: Graph, source: string, port: string, target: string): str
 };
 
 export function connect(graph: Graph, source: string, port: string, target: string): Graph {
-  if (
-    graph.edges.some((e) => e.source === source && portOf(e) === port && e.target === target)
-  )
+  if (graph.edges.some((e) => e.source === source && portOf(e) === port && e.target === target))
     return graph;
   const edge: AutomationEdge = {
     id: edgeId(graph, source, port, target),
@@ -115,14 +113,18 @@ export function removeStep(graph: Graph, id: string): { graph: Graph; removed: s
     nodes: graph.nodes.filter((n) => n.id !== id),
     edges: graph.edges.filter((e) => e.source !== id && e.target !== id),
   };
-  for (const inc of incoming) for (const child of keep) g = connect(g, inc.source, portOf(inc), child);
+  for (const inc of incoming)
+    for (const child of keep) g = connect(g, inc.source, portOf(inc), child);
   let removed = [id];
   if (isBranch) {
-    const no = graph.edges.filter((e) => e.source === id && portOf(e) === "false").map((e) => e.target);
+    const no = graph.edges
+      .filter((e) => e.source === id && portOf(e) === "false")
+      .map((e) => e.target);
     const trig = triggerOf(g);
     const reached = trig ? graphDescendants(g, trig.id) : new Set<string>();
     const orphans = new Set<string>();
-    for (const n of no) for (const d of [n, ...graphDescendants(graph, n)]) if (!reached.has(d)) orphans.add(d);
+    for (const n of no)
+      for (const d of [n, ...graphDescendants(graph, n)]) if (!reached.has(d)) orphans.add(d);
     removed = [id, ...orphans];
     g = {
       nodes: g.nodes.filter((n) => !orphans.has(n.id)),
@@ -227,7 +229,8 @@ export type Block =
  */
 export function structure(graph: Graph): { blocks: Block[]; loose: string[] } {
   const has = (id: string) => graph.nodes.some((n) => n.id === id);
-  const parents = (id: string) => graph.edges.filter((e) => e.target === id && has(e.source)).length;
+  const parents = (id: string) =>
+    graph.edges.filter((e) => e.target === id && has(e.source)).length;
   const children = (id: string, port?: string) =>
     graph.edges
       .filter((e) => e.source === id && (port === undefined || portOf(e) === port) && has(e.target))
@@ -235,7 +238,10 @@ export function structure(graph: Graph): { blocks: Block[]; loose: string[] } {
   const placed = new Set<string>();
 
   /** A run of steps from `start`. A lane stops before a join and hands it to its owner. */
-  const seq = (start: string | undefined, lane: boolean): { blocks: Block[]; join: string | null } => {
+  const seq = (
+    start: string | undefined,
+    lane: boolean,
+  ): { blocks: Block[]; join: string | null } => {
     const blocks: Block[] = [];
     let cur = start;
     let check = lane;
@@ -369,12 +375,19 @@ export function layout(graph: Graph): Graph {
   const m = measure(blocks);
   const pos = new Map<string, { x: number; y: number }>();
   m.place(0, 0, pos);
-  loose.forEach((id, i) => pos.set(id, { x: m.width / 2 + GAP_X + (i % 2) * (CARD_W + GAP_X), y: Math.floor(i / 2) * (CARD_H + GAP_Y) }));
+  loose.forEach((id, i) =>
+    pos.set(id, {
+      x: m.width / 2 + GAP_X + (i % 2) * (CARD_W + GAP_X),
+      y: Math.floor(i / 2) * (CARD_H + GAP_Y),
+    }),
+  );
   return {
     ...graph,
     nodes: graph.nodes.map((n) => {
       const p = pos.get(n.id);
-      return p && (p.x !== n.position.x || p.y !== n.position.y) ? { ...n, position: { x: Math.round(p.x), y: Math.round(p.y) } } : n;
+      return p && (p.x !== n.position.x || p.y !== n.position.y)
+        ? { ...n, position: { x: Math.round(p.x), y: Math.round(p.y) } }
+        : n;
     }),
   };
 }

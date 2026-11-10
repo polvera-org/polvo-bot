@@ -1,0 +1,73 @@
+# Automation editor: `/automations/new` and `/automations/:automationId/edit`
+
+## Who, and what for
+
+The owner, wanting something to happen without them: "every weekday at 8, ask Researcher for a digest and
+send it to me". Most have never used a workflow tool. The screen must get them from that sentence to a
+working automation without learning a canvas. Primary action: **Save**, in the footer. "Run it now" is the
+second, quieter one; the on/off switch sits in the strip at the top.
+
+## What they see first
+
+- **New:** a sentence, not a canvas. "When…" (at a time / when I press run / when a Slack message arrives,
+  when Slack is on), with the schedule builder inline, then "…do this": _Ask_ (agent picker with avatars),
+  _To_ (what to ask), and _Send me the answer_ (on). _Make it_ turns that into three steps. Below it:
+  "Or start from a ready-made one" (added switched off, then opened here).
+- **Edit:** the flow. A strip with the name, On, Undo/Redo, Flow/List and Settings; the steps as cards
+  (agent face, clock, hand…) with a one-line summary; the footer saying what is left, then Run it now and
+  Save.
+
+## How it grows
+
+"Add" sits on every connection, after every end, and on both paths of an "If… otherwise…". A new step
+arrives filled in from the one before it ("Send me Reviewer's answer"; a check on that answer) and opens
+its settings. Settings come from the step type's schema with hints (agent, workspace, tool and its inputs,
+schedule, long text); **Advanced** holds the workspace, where the conversation goes, the program it thinks
+with, the model, how long to wait for an OK, and another conversation to post in: a newcomer can ignore
+all of them. Text fields hold earlier results as readable chips (`⟨Scout's answer⟩`) via _Insert_; they
+are stored as real references. A step that reaches outside polvo says _Asks you first_; any other step
+offers _Wait for my OK before this_. Dragging a card onto a connection moves it there, but nothing needs
+dragging: the list's "…" menu moves steps up and down.
+
+## States
+
+- **Loading:** skeleton rows under the screen title. **Error:** a banner with _Try again_.
+- **First use / empty:** the sentence. No agents yet: a banner that links to _New agent_.
+- **Problems:** checked live (the server's own check). Each sits on its step (a count on the card, the
+  sentence on the field) or its connection; the footer says "2 things to fix" and lists them. Saving
+  with problems works while it is off ("You can save now. It switches on once these are fixed.");
+  switching on is refused with a dialog that lists them and _Show me_. While on, saving with problems is
+  refused (the real rule) and the dialog offers _Switch off and save_.
+- **Running:** cards light up (working, waiting, done, didn't work), the connection into the working step
+  moves, a waiting OK shows _Yes, go on_ / _No, stop_ on the card, the run bar says where it is, and a
+  step's result is one tap away in its panel. _See the whole run_ opens the run page.
+- **Unsaved:** Undo/Redo (Ctrl/Cmd+Z, Shift+Z), a draft on this device with "Picked up where you left
+  off", and a guard when leaving.
+- **A lot of content:** the flow fits itself to view and zooms; the list scrolls. At the catalog's step
+  limit, Add is off and says why.
+- **Ready-made, changed:** "Changed by you" in the strip; Settings lists what changed against the
+  original and offers to go back to it.
+- **Phone (360 px):** always the list, top to bottom, branches as indented paths. Add, open, move and
+  remove are taps; settings open full screen. **Wide:** the flow, settings beside it.
+
+## Words (checked against `ux.md`)
+
+Step, connection (only in screen-reader labels), "If… otherwise…", "Wait for my OK", "Asks you first",
+"Run it now", "things to fix", "tips", "Workspace: a folder or code project the agent may work in",
+"Program it thinks with: like Claude Code or Cursor". Never "node", "edge", "harness", "session" or
+"deploy"; xyflow's own screen-reader words are replaced. Missed times are explained, not offered as a
+setting: the real runner has one fixed rule (within 30 minutes it still runs; later it is skipped).
+
+## Two layouts considered
+
+1. **Canvas first with a palette** (the usual workflow tool): rejected. It asks a newcomer to know what
+   a "node type" is before anything works, and it fails on a phone.
+2. **Sentence, then a flow that lays itself out, with a list twin** (chosen): the first minute is a
+   form they already understand, the flow then shows the shape, and the list makes the same thing work
+   by tap and keyboard at any width.
+
+## Mock fidelity
+
+The catalog, the bundled automations and the validation goldens are generated from the real packages by
+`apps/web/test/automations-gen/` (see the header of `catalog.mjs` and `emit.mjs`); the mock validator is
+checked against the real one in `test/automation-validate.test.ts`.

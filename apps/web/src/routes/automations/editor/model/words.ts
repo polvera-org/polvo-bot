@@ -77,7 +77,9 @@ export function autoLabel(
       return tool ? tool.title : "Use a tool";
     }
     case "slack.message":
-      return typeof c.place === "string" && c.place ? `A Slack message in ${c.place}` : "A Slack message";
+      return typeof c.place === "string" && c.place
+        ? `A Slack message in ${c.place}`
+        : "A Slack message";
     default: {
       const info = catalog.nodeTypes.find((t) => t.type === node.type);
       return ADD_LABEL[node.type] ?? info?.label ?? node.type;
@@ -98,7 +100,8 @@ export function isAutoLabel(
   if (node.label === autoLabel(node, catalog, agents)) return true;
   const info = catalog.nodeTypes.find((t) => t.type === node.type);
   if (node.label === info?.label || node.label === ADD_LABEL[node.type]) return true;
-  if (node.type === "core.prompt_agent") return /^Ask \S.*$/.test(node.label) && agents.some((a) => node.label === `Ask ${a.name}`);
+  if (node.type === "core.prompt_agent")
+    return /^Ask \S.*$/.test(node.label) && agents.some((a) => node.label === `Ask ${a.name}`);
   return false;
 }
 
@@ -142,9 +145,7 @@ export function stepSummary(
     case "core.manual":
       return "Runs when you press Run it now";
     case "core.prompt_agent":
-      return agentName(agents, c.agentId)
-        ? say(c.prompt, "Say what to ask")
-        : "Pick who to ask";
+      return agentName(agents, c.agentId) ? say(c.prompt, "Say what to ask") : "Pick who to ask";
     case "core.send_message":
       return say(c.text, "Write the message");
     case "core.wait_approval":
@@ -160,8 +161,12 @@ export function stepSummary(
       const tool = catalog.tools.find((t) => t.name === c.tool);
       if (!tool) return "Pick a tool";
       const input = (c.input ?? {}) as Record<string, unknown>;
-      const first = Object.values(input).find((v) => typeof v === "string" && v.trim());
-      return first ? short(`${tool.title}: ${readable(String(first), names)}`) : tool.description.split(". ")[0] ?? tool.title;
+      const first = Object.values(input).find(
+        (v): v is string => typeof v === "string" && v.trim() !== "",
+      );
+      return first
+        ? short(`${tool.title}: ${readable(first, names)}`)
+        : (tool.description.split(". ")[0] ?? tool.title);
     }
     case "slack.message":
       return [
@@ -171,7 +176,9 @@ export function stepSummary(
         .filter(Boolean)
         .join(", ");
     case "slack.send":
-      return typeof c.place === "string" && c.place ? `To ${c.place}: ${say(c.text, "…")}` : "Pick a channel";
+      return typeof c.place === "string" && c.place
+        ? `To ${c.place}: ${say(c.text, "…")}`
+        : "Pick a channel";
     default: {
       const info = catalog.nodeTypes.find((t) => t.type === node.type);
       return info ? short(info.description) : "A step this space does not have";
@@ -180,7 +187,10 @@ export function stepSummary(
 }
 
 /** True when a step sends or publishes outside the app: it asks you before it does. */
-export function asksFirst(node: Pick<AutomationNode, "type" | "config">, catalog: EditorCatalog): boolean {
+export function asksFirst(
+  node: Pick<AutomationNode, "type" | "config">,
+  catalog: EditorCatalog,
+): boolean {
   if (node.type === "core.call_tool")
     return catalog.tools.find((t) => t.name === node.config.tool)?.needsApproval === true;
   const info = catalog.nodeTypes.find((n) => n.type === node.type);
@@ -188,7 +198,10 @@ export function asksFirst(node: Pick<AutomationNode, "type" | "config">, catalog
 }
 
 /** True when running the step may cost money (an agent, or a paid tool). */
-export function costsMoney(node: Pick<AutomationNode, "type" | "config">, catalog: EditorCatalog): boolean {
+export function costsMoney(
+  node: Pick<AutomationNode, "type" | "config">,
+  catalog: EditorCatalog,
+): boolean {
   if (node.type === "core.prompt_agent") return true;
   if (node.type === "core.call_tool")
     return catalog.tools.find((t) => t.name === node.config.tool)?.paid === true;
@@ -213,14 +226,26 @@ const OUTPUT_WORDS: Record<string, Record<string, string>> = {
   "core.prompt_agent": { text: "answer" },
   "core.branch": { result: "yes or no" },
   "core.wait_approval": { decidedAt: "time you said yes" },
-  "core.manual": { text: "note you typed when you ran it", by: "name of who ran it", firedAt: "start time" },
+  "core.manual": {
+    text: "note you typed when you ran it",
+    by: "name of who ran it",
+    firedAt: "start time",
+  },
   "core.schedule": { scheduledFor: "scheduled time" },
-  "slack.message": { text: "message's text", "sender.name": "sender's name", "place.name": "channel" },
+  "slack.message": {
+    text: "message's text",
+    "sender.name": "sender's name",
+    "place.name": "channel",
+  },
   "slack.send": {},
   "core.send_message": {},
 };
 const TOOL_WORDS: Record<string, Record<string, string>> = {
-  page_publish: { liveUrl: "The page's address", name: "The page's name", version: "The page's version" },
+  page_publish: {
+    liveUrl: "The page's address",
+    name: "The page's name",
+    version: "The page's version",
+  },
   page_list: { pages: "The list of pages" },
 };
 
@@ -242,7 +267,11 @@ export function outputsOf(
 ): { fields: OutputField[]; words: Record<string, string>; tool?: ToolInfo } {
   if (node.type === "core.call_tool") {
     const tool = catalog.tools.find((t) => t.name === node.config.tool);
-    return { fields: tool?.outputs ?? [], words: TOOL_WORDS[tool?.name ?? ""] ?? {}, ...(tool ? { tool } : {}) };
+    return {
+      fields: tool?.outputs ?? [],
+      words: TOOL_WORDS[tool?.name ?? ""] ?? {},
+      ...(tool ? { tool } : {}),
+    };
   }
   const info = catalog.nodeTypes.find((t) => t.type === node.type);
   return { fields: info?.outputs ?? [], words: OUTPUT_WORDS[node.type] ?? {} };
@@ -283,17 +312,27 @@ export function referenceOptions(
       } else if (!f.path.includes(".") || !fields.some((p) => f.path.startsWith(`${p.path}.`))) {
         more.push({
           raw,
-          label: isTrigger ? `The ${humanField(f.path)}` : resultName(node, agents, humanField(f.path)),
+          label: isTrigger
+            ? `The ${humanField(f.path)}`
+            : resultName(node, agents, humanField(f.path)),
           group,
           hint: f.type,
         });
       }
     }
     if (fields.length === 0 && !isTrigger)
-      more.push({ raw: `{{nodes.${node.id}.output}}`, label: resultName(node, agents, "result"), group });
+      more.push({
+        raw: `{{nodes.${node.id}.output}}`,
+        label: resultName(node, agents, "result"),
+        group,
+      });
   }
   main.push({ raw: "{{now}}", label: "The current time", group: "About this run" });
-  more.push({ raw: "{{automation.name}}", label: "This automation's name", group: "About this run" });
+  more.push({
+    raw: "{{automation.name}}",
+    label: "This automation's name",
+    group: "About this run",
+  });
   return { main, more };
 }
 
@@ -315,13 +354,16 @@ export function referenceNamer(
     // The short form `{{ask.output.text}}` names the same thing.
     const part = findTemplates(raw)[0];
     if (part?.ref?.kind === "node")
-      return all.get(`{{nodes.${part.ref.nodeId}.output${part.ref.path.length ? `.${part.ref.path.join(".")}` : ""}}}`);
+      return all.get(
+        `{{nodes.${part.ref.nodeId}.output${part.ref.path.length ? `.${part.ref.path.join(".")}` : ""}}}`,
+      );
     return undefined;
   };
 }
 
 /** Every reference a step's settings use, for the "uses" line and for renames. */
-export const referencesIn = (node: AutomationNode) => collectTemplates(node.config).map((t) => t.raw);
+export const referencesIn = (node: AutomationNode) =>
+  collectTemplates(node.config).map((t) => t.raw);
 
 /** Plain words for a schedule in a list ("Every day at 08:00"), the catalog's own phrasing. */
 export const scheduleLine = describeSchedule;
@@ -340,7 +382,10 @@ export type StepLook =
   | "research"
   | "unknown";
 
-export function stepLook(node: Pick<AutomationNode, "type" | "config">, catalog: EditorCatalog): StepLook {
+export function stepLook(
+  node: Pick<AutomationNode, "type" | "config">,
+  catalog: EditorCatalog,
+): StepLook {
   switch (node.type) {
     case "core.schedule":
       return "clock";

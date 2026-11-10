@@ -18,7 +18,10 @@ export function useHistory<T>(initial: T) {
       if (Object.is(value, s.present)) return s;
       const now = Date.now();
       const merge =
-        key !== undefined && last.current?.key === key && now - last.current.at < 1200 && s.past.length > 0;
+        key !== undefined &&
+        last.current?.key === key &&
+        now - last.current.at < 1200 &&
+        s.past.length > 0;
       last.current = key === undefined ? null : { key, at: now };
       return {
         past: merge ? s.past : [...s.past, s.present].slice(-100),
@@ -33,7 +36,11 @@ export function useHistory<T>(initial: T) {
     setState((s) =>
       s.past.length === 0
         ? s
-        : { past: s.past.slice(0, -1), present: s.past[s.past.length - 1]!, future: [s.present, ...s.future] },
+        : {
+            past: s.past.slice(0, -1),
+            present: s.past[s.past.length - 1]!,
+            future: [s.present, ...s.future],
+          },
     );
   }, []);
 

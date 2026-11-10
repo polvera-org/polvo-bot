@@ -63,7 +63,8 @@ export function readDraft(key: string): StoredDraft | null {
         name: typeof o.doc.name === "string" ? o.doc.name : "",
         nameTouched: o.doc.nameTouched === true,
         description: typeof o.doc.description === "string" ? o.doc.description : "",
-        dailyCapMicrousd: typeof o.doc.dailyCapMicrousd === "number" ? o.doc.dailyCapMicrousd : null,
+        dailyCapMicrousd:
+          typeof o.doc.dailyCapMicrousd === "number" ? o.doc.dailyCapMicrousd : null,
         graph: o.doc.graph,
       },
       baseUpdatedAt: typeof o.baseUpdatedAt === "string" ? o.baseUpdatedAt : null,

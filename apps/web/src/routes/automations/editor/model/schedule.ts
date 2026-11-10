@@ -49,7 +49,9 @@ export function toGrammar(s: ScheduleState): string {
   if (days.length === 0) return "";
   const time = timeText(s.hour, s.minute);
   if (days.length === 7) return `daily ${time}`;
-  return `${WEEK_ORDER.filter((d) => days.includes(d)).map((d) => CODES[d]).join(",")} ${time}`;
+  return `${WEEK_ORDER.filter((d) => days.includes(d))
+    .map((d) => CODES[d])
+    .join(",")} ${time}`;
 }
 
 const sameDays = (a: number[], b: number[]) =>
