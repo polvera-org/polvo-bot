@@ -9,7 +9,7 @@ export interface IconButtonProps extends Omit<
   ButtonHTMLAttributes<HTMLButtonElement>,
   "children" | "aria-label"
 > {
-  /** The icon (decorative; e.g. a lucide icon). */
+  /** The icon (decorative; a Phosphor icon through `Icon`). */
   icon: ReactNode;
   /** Required: icon-only buttons have no visible text. Also used as the tooltip. */
   "aria-label": string;
@@ -18,7 +18,7 @@ export interface IconButtonProps extends Omit<
   size?: IconButtonSize;
 }
 
-/** Square, icon-only button. The accessible name doubles as the native tooltip. */
+/** Round, icon-only button. The accessible name doubles as the native tooltip. */
 export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(function IconButton(
   { icon, variant = "ghost", size = "md", className, type = "button", title, ...rest },
   ref,

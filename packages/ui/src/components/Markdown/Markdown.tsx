@@ -1,17 +1,17 @@
 import type { Element } from "hast";
-import {
-  Info,
-  Lightbulb,
-  MessageSquareWarning,
-  OctagonAlert,
-  TriangleAlert,
-  type LucideIcon,
-} from "lucide-react";
 import { useEffect, useState, type MouseEvent } from "react";
 import ReactMarkdown, { type Components, type Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
 import { cx } from "../../internal/cx.js";
+import {
+  InfoIcon,
+  LightbulbIcon,
+  SealWarningIcon,
+  WarningIcon,
+  WarningOctagonIcon,
+} from "../../internal/icons.js";
+import { Icon, type IconGlyph } from "../Icon/index.js";
 import { CodeBlock } from "./CodeBlock.js";
 import { loadEmoji, loadHighlight, loadMath, type LazyPlugins } from "./lazy.js";
 import { MermaidBlock } from "./MermaidBlock.js";
@@ -49,12 +49,12 @@ const HAS_LANGUAGE_FENCE = /^ {0,3}(`{3,}|~{3,})\s*[\w+#.-]/m;
 const remarkPlugins: Plugins = [remarkGfm, remarkAlerts, remarkFenceState];
 const rehypePlugins: Plugins = [rehypeNumericCells];
 
-const ALERTS: Record<AlertKind, { title: string; Icon: LucideIcon }> = {
-  note: { title: "Note", Icon: Info },
-  tip: { title: "Tip", Icon: Lightbulb },
-  important: { title: "Important", Icon: MessageSquareWarning },
-  warning: { title: "Warning", Icon: TriangleAlert },
-  caution: { title: "Caution", Icon: OctagonAlert },
+const ALERTS: Record<AlertKind, { title: string; glyph: IconGlyph }> = {
+  note: { title: "Note", glyph: InfoIcon },
+  tip: { title: "Tip", glyph: LightbulbIcon },
+  important: { title: "Important", glyph: SealWarningIcon },
+  warning: { title: "Warning", glyph: WarningIcon },
+  caution: { title: "Caution", glyph: WarningOctagonIcon },
 };
 
 function urlTransform(url: string): string {
@@ -136,7 +136,7 @@ const components: Components = {
     return (
       <div role="note" className={cx("polvo-md__alert", `polvo-md__alert--${kind}`)}>
         <p className="polvo-md__alert-title">
-          <alert.Icon size={16} aria-hidden="true" />
+          <Icon icon={alert.glyph} size={16} />
           {alert.title}
         </p>
         {children}

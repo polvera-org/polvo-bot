@@ -1,10 +1,11 @@
-import { Sparkles } from "lucide-react";
 import { forwardRef, useState, type HTMLAttributes } from "react";
 
 import { cx } from "../../internal/cx.js";
+import { SparkleIcon } from "../../internal/icons.js";
+import { Icon } from "../Icon/index.js";
 
 export type AvatarSize = "xs" | "sm" | "md" | "lg";
-/** `agent` renders the assistant look (accent-subtle + sparkle) so "done by Polvo" is recognizable. */
+/** `agent` renders a generic assistant mark (a sparkle on sky). For a real agent use `AgentAvatar`. */
 export type AvatarKind = "person" | "agent";
 
 export interface AvatarProps extends Omit<HTMLAttributes<HTMLSpanElement>, "children"> {
@@ -55,7 +56,7 @@ export const Avatar = forwardRef<HTMLSpanElement, AvatarProps>(function Avatar(
           aria-label={name}
           aria-hidden={name ? undefined : true}
         >
-          <Sparkles aria-hidden="true" />
+          <Icon icon={SparkleIcon} weight="fill" />
         </span>
       ) : showImage ? (
         <img

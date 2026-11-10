@@ -1,4 +1,3 @@
-import { ChevronLeft, X } from "lucide-react";
 import {
   forwardRef,
   useCallback,
@@ -11,6 +10,8 @@ import {
 } from "react";
 
 import { cx } from "../../internal/cx.js";
+import { CaretLeftIcon, XIcon } from "../../internal/icons.js";
+import { Icon } from "../Icon/index.js";
 
 export interface SidePanelProps extends Omit<HTMLAttributes<HTMLElement>, "title"> {
   /** Render the panel. `false` renders nothing (and returns focus to where it came from). */
@@ -106,7 +107,7 @@ export const SidePanel = forwardRef<HTMLElement, SidePanelProps>(function SidePa
     >
       <div className="polvo-side-panel__header">
         <button type="button" className="polvo-side-panel__back" onClick={onClose}>
-          <ChevronLeft aria-hidden="true" />
+          <Icon icon={CaretLeftIcon} />
           {backLabel}
         </button>
         {icon != null ? (
@@ -125,7 +126,7 @@ export const SidePanel = forwardRef<HTMLElement, SidePanelProps>(function SidePa
           title={closeLabel}
           onClick={onClose}
         >
-          <X aria-hidden="true" />
+          <Icon icon={XIcon} />
         </button>
       </div>
       {subtitle != null ? <p className="polvo-side-panel__subtitle">{subtitle}</p> : null}

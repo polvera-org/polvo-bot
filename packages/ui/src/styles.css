@@ -2,6 +2,7 @@
 @import "./theme/index.css";
 @import "./components/Button/Button.css";
 @import "./components/IconButton/IconButton.css";
+@import "./components/Icon/Icon.css";
 @import "./components/Input/Input.css";
 @import "./components/Select/Select.css";
 @import "./components/Card/Card.css";

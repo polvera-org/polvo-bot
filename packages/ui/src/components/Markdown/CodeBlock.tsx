@@ -1,6 +1,7 @@
-import { Check, Copy } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
+import { CheckIcon, CopyIcon } from "../../internal/icons.js";
+import { Icon } from "../Icon/index.js";
 import { IconButton } from "../IconButton/index.js";
 
 export interface CodeBlockProps {
@@ -33,7 +34,7 @@ export function CodeBlock({ language, text, children }: CodeBlockProps) {
         <IconButton
           size="sm"
           aria-label={copied ? "Copied" : "Copy code"}
-          icon={copied ? <Check size={14} /> : <Copy size={14} />}
+          icon={<Icon icon={copied ? CheckIcon : CopyIcon} size={14} />}
           onClick={copy}
         />
       </div>

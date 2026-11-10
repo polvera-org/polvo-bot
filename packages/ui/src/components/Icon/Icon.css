@@ -1,0 +1,7 @@
+@layer polvo.components {
+  /* an icon is a block that never shrinks: it lines up in a flex row without a baseline gap */
+  .polvo-glyph {
+    display: block;
+    flex: none;
+  }
+}

@@ -35,7 +35,7 @@ export const Dock = forwardRef<HTMLElement, DockProps>(function Dock(
 export interface DockItemProps {
   /** One word: "Chats". Always visible; an icon alone is a guess. */
   label: string;
-  /** A lucide icon. */
+  /** A Phosphor icon through `Icon`. */
   icon: ReactNode;
   href: string;
   /** For client-side routing (call `preventDefault`). */

@@ -1,4 +1,3 @@
-import { Check, ChevronDown } from "lucide-react";
 import {
   useCallback,
   useEffect,
@@ -11,7 +10,9 @@ import {
 import { createPortal } from "react-dom";
 
 import { cx } from "../../internal/cx.js";
+import { CaretDownIcon, CheckIcon } from "../../internal/icons.js";
 import { useAnchoredPosition } from "../../internal/position.js";
+import { Icon } from "../Icon/index.js";
 import type { FieldVariant } from "../Input/index.js";
 
 export interface SelectOption {
@@ -232,7 +233,7 @@ export function Select({
             {selected ? selected.label : placeholder}
           </span>
           <span className="polvo-select__chevron" aria-hidden="true">
-            <ChevronDown />
+            <Icon icon={CaretDownIcon} />
           </span>
         </button>
         {open && typeof document !== "undefined"
@@ -270,7 +271,7 @@ export function Select({
                     <span className="polvo-select__option-label">{o.label}</span>
                     {i === selectedIndex ? (
                       <span className="polvo-select__check" aria-hidden="true">
-                        <Check />
+                        <Icon icon={CheckIcon} />
                       </span>
                     ) : null}
                   </li>

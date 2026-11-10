@@ -3,7 +3,7 @@ import { forwardRef, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { cx } from "../../internal/cx.js";
 
 export interface FabProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children"> {
-  /** The icon (decorative; a lucide icon). */
+  /** The icon (decorative; a Phosphor icon through `Icon`). */
   icon: ReactNode;
   /** What it does: "New agent". The accessible name, the tooltip, and the text when `extended`. */
   label: string;
