@@ -1,0 +1,341 @@
+/* Who can ask whom. Tokens only: no raw colour, radius or shadow. */
+
+.team-page {
+  display: grid;
+  gap: var(--polvo-space-5);
+  padding-bottom: var(--polvo-space-7);
+}
+
+/* An octopus sits on the page directly: no tile behind it in a row. */
+.team-page .polvo-nav-row__icon:has(.polvo-agent-avatar),
+.team-sheet .polvo-nav-row__icon:has(.polvo-agent-avatar) {
+  background-color: transparent;
+}
+
+.team-page__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--polvo-space-3);
+}
+.team-page__tip {
+  color: var(--polvo-text-muted);
+  font-size: var(--polvo-text-sm);
+}
+
+/* ---- the picture ---- */
+
+.team-picture {
+  position: relative;
+  width: 100%;
+  min-height: 240px;
+  user-select: none;
+}
+.team-picture[data-dragging] {
+  cursor: grabbing;
+}
+.team-picture__lines {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.team-line {
+  fill: none;
+  stroke: var(--polvo-border-strong);
+  stroke-width: 2;
+  stroke-linecap: round;
+  transition: stroke var(--polvo-duration-fast) var(--polvo-ease-standard);
+}
+.team-line--owner {
+  stroke: var(--polvo-border);
+  stroke-dasharray: 2 6;
+}
+.team-line[data-lit] {
+  stroke: var(--polvo-accent);
+  stroke-width: 3;
+}
+.team-line[data-busy] {
+  stroke: var(--polvo-presence-working);
+  stroke-width: 3;
+  stroke-dasharray: 8 6;
+  animation: team-line-flow 1.2s linear infinite;
+}
+.team-line[data-fresh] {
+  stroke: var(--polvo-accent);
+  stroke-width: 3;
+}
+.team-line--draft {
+  stroke: var(--polvo-accent);
+  stroke-dasharray: 6 6;
+}
+@keyframes team-line-flow {
+  to {
+    stroke-dashoffset: -28;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .team-line[data-busy] {
+    animation: none;
+  }
+}
+
+.team-picture__owner {
+  position: absolute;
+  top: 0;
+  display: grid;
+  justify-items: center;
+  gap: var(--polvo-space-1);
+  transform: translateX(-50%);
+}
+.team-picture__owner-name {
+  color: var(--polvo-text-muted);
+  font-size: var(--polvo-text-sm);
+  font-weight: var(--polvo-weight-medium);
+}
+
+/* One agent in the picture: a target as large as the octopus and its name. */
+.team-member {
+  position: absolute;
+  display: grid;
+  justify-items: center;
+  align-content: start;
+  gap: 2px;
+  width: 104px;
+  min-height: 96px;
+  padding: 0 var(--polvo-space-1) var(--polvo-space-1);
+  margin: 0;
+  border: 0;
+  border-radius: var(--polvo-radius-card);
+  background-color: transparent;
+  color: var(--polvo-text);
+  font: inherit;
+  cursor: pointer;
+  transform: translateX(-50%);
+  touch-action: manipulation;
+}
+.team-member:hover {
+  background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
+}
+.team-member:focus-visible {
+  outline: none;
+  box-shadow: var(--polvo-focus-ring);
+}
+/* Selected (its sheet is open) is a fill; hover stays an overlay on top, so both read. */
+.team-member[data-selected] {
+  background-color: var(--polvo-selected-bg);
+}
+.team-member[data-target] {
+  background-color: var(--polvo-accent-subtle);
+  box-shadow: var(--polvo-focus-ring);
+}
+.team-member__name {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: var(--polvo-text-sm);
+  font-weight: var(--polvo-weight-semibold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.team-member__tag {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--polvo-text-muted);
+  font-size: var(--polvo-text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Quiet words shared by the picture, the list and the sheet. */
+.team-quiet-tag {
+  margin-left: var(--polvo-space-2);
+  color: var(--polvo-text-muted);
+  font-size: var(--polvo-text-xs);
+  font-weight: var(--polvo-weight-regular);
+}
+.team-busy-word {
+  color: var(--polvo-accent);
+  font-weight: var(--polvo-weight-medium);
+}
+
+/* ---- the list ---- */
+
+.team-list__name {
+  display: inline-flex;
+  align-items: baseline;
+  min-width: 0;
+}
+.team-list__line {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--polvo-space-2);
+  min-width: 0;
+}
+.team-list__names {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.team-faces {
+  display: inline-flex;
+  flex: none;
+}
+.team-faces > * + * {
+  margin-left: -6px;
+}
+.team-list__edit {
+  width: 18px;
+  height: 18px;
+  color: var(--polvo-text-subtle);
+}
+
+/* ---- the sheet ---- */
+
+.team-sheet {
+  display: grid;
+  gap: var(--polvo-space-5);
+}
+.team-sheet__group {
+  margin: 0;
+}
+.team-sheet__hero {
+  display: flex;
+  align-items: center;
+  gap: var(--polvo-space-4);
+}
+.team-sheet__hero-text {
+  display: grid;
+  gap: var(--polvo-space-1);
+  min-width: 0;
+}
+.team-sheet__sentence {
+  margin: 0;
+  font-size: var(--polvo-text-lg);
+  font-weight: var(--polvo-weight-semibold);
+}
+.team-sheet__muted {
+  margin: 0;
+  color: var(--polvo-text-muted);
+  font-size: var(--polvo-text-sm);
+}
+.team-sheet__busy {
+  margin: 0;
+  color: var(--polvo-accent);
+  font-size: var(--polvo-text-sm);
+  font-weight: var(--polvo-weight-medium);
+}
+.team-sheet__back {
+  display: flex;
+  align-items: center;
+  gap: var(--polvo-space-2);
+  color: var(--polvo-text-muted);
+  font-size: var(--polvo-text-sm);
+}
+
+/* The helper picker: one tap adds or removes. */
+.team-choices {
+  display: grid;
+  gap: var(--polvo-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.team-choice {
+  display: flex;
+  align-items: center;
+  gap: var(--polvo-space-3);
+  width: 100%;
+  min-height: var(--polvo-row-h);
+  padding: var(--polvo-space-2) var(--polvo-space-3);
+  border: 0;
+  border-radius: var(--polvo-radius-control);
+  background-color: transparent;
+  color: var(--polvo-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.team-choice:hover {
+  background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
+}
+.team-choice:focus-visible {
+  outline: none;
+  box-shadow: var(--polvo-focus-ring);
+}
+.team-choice[data-on] {
+  background-color: var(--polvo-selected-bg);
+}
+.team-choice[aria-disabled="true"] {
+  cursor: not-allowed;
+}
+.team-choice[aria-disabled="true"]:hover {
+  background-image: none;
+}
+.team-choice__text {
+  display: grid;
+  flex: 1 1 auto;
+  gap: 2px;
+  min-width: 0;
+}
+.team-choice__name {
+  font-weight: var(--polvo-weight-semibold);
+}
+.team-choice__line {
+  color: var(--polvo-text-muted);
+  font-size: var(--polvo-text-sm);
+}
+.team-choice__why {
+  color: var(--polvo-text);
+}
+.team-choice__mark {
+  display: inline-flex;
+  flex: none;
+  color: var(--polvo-accent);
+}
+.team-choice__mark > svg {
+  width: 20px;
+  height: 20px;
+}
+
+/* The suggested team, helper by helper. */
+.team-suggest-row {
+  display: flex;
+  align-items: center;
+  gap: var(--polvo-space-3);
+  min-height: var(--polvo-row-h);
+  padding: var(--polvo-space-2) var(--polvo-space-4);
+}
+.team-suggest-row__text {
+  display: grid;
+  flex: 1 1 auto;
+  gap: 2px;
+  min-width: 0;
+}
+.team-suggest-row__name {
+  font-weight: var(--polvo-weight-semibold);
+}
+.team-suggest-row__why {
+  color: var(--polvo-text-muted);
+  font-size: var(--polvo-text-sm);
+}
+.team-suggest-row__there {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--polvo-space-1);
+  color: var(--polvo-text-muted);
+  font-size: var(--polvo-text-xs);
+}
+.team-suggest-row__there > svg {
+  width: 14px;
+  height: 14px;
+}
+
+.team-demo__buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--polvo-space-2);
+  margin-top: var(--polvo-space-3);
+}
