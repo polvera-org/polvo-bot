@@ -1,5 +1,7 @@
-import { Button, EmptyState, Input, RowGroup } from "@polvo/ui";
-import { PenLine, Search, Store } from "lucide-react";
+import { MagnifyingGlassIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGlass";
+import { PencilLineIcon } from "@phosphor-icons/react/dist/csr/PencilLine";
+import { StorefrontIcon } from "@phosphor-icons/react/dist/csr/Storefront";
+import { Button, EmptyState, Icon, Input, RowGroup } from "@polvo/ui";
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 
@@ -28,13 +30,13 @@ export function SkillsPage() {
       <QueryView
         query={skills}
         label="skills"
-        empty={{ icon: <PenLine />, title: "No skills yet" }}
+        empty={{ icon: <Icon icon={PencilLineIcon} />, title: "No skills yet" }}
         isEmpty={() => false}
       >
         {(list) =>
           list.length === 0 ? (
             <EmptyState
-              icon={<PenLine />}
+              icon={<Icon icon={PencilLineIcon} />}
               title="Write your first skill"
               description="Teach an agent your way of doing something once, and it does it that way every time. The editor has starting points: a checklist, a house style, a how-to."
               action={
@@ -42,7 +44,10 @@ export function SkillsPage() {
                   <Button variant="primary" onClick={() => void navigate("/skills/new")}>
                     New skill
                   </Button>
-                  <Button leadingIcon={<Store />} onClick={() => void navigate("/market")}>
+                  <Button
+                    leadingIcon={<Icon icon={StorefrontIcon} />}
+                    onClick={() => void navigate("/market")}
+                  >
                     Browse ready-made ones
                   </Button>
                 </span>
@@ -85,7 +90,7 @@ function SkillList({
           type="search"
           label="Search skills"
           placeholder="A name or a word from the line"
-          leadingIcon={<Search />}
+          leadingIcon={<Icon icon={MagnifyingGlassIcon} />}
           value={query}
           onChange={(e) => onQuery(e.target.value)}
         />
@@ -93,7 +98,7 @@ function SkillList({
 
       {shown.length === 0 ? (
         <EmptyState
-          icon={<Search />}
+          icon={<Icon icon={MagnifyingGlassIcon} />}
           title="No skill matches that"
           description="Try another word, or clear the search."
           action={<Button onClick={() => onQuery("")}>Clear search</Button>}
@@ -122,7 +127,7 @@ function SkillList({
       <RowGroup>
         <LinkRow
           to="/market"
-          icon={<Store />}
+          icon={<Icon icon={StorefrontIcon} />}
           label="Looking for a ready-made one?"
           description="The marketplace has skills you can add in a tap."
         />

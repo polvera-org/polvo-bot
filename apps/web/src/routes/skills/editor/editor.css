@@ -52,7 +52,8 @@
 .skill-editor__section-title {
   margin: 0;
   font-size: var(--polvo-text-lg);
-  font-weight: var(--polvo-weight-semibold);
+  font-weight: var(--polvo-weight-heavy);
+  letter-spacing: var(--polvo-tracking-tight);
   color: var(--polvo-text);
 }
 .skill-editor__muted {
@@ -111,25 +112,34 @@
   gap: var(--polvo-space-4);
   align-content: start;
 }
-.skill-editor__glance,
-.skill-editor__page-view {
+/* The two halves of a skill, as an agent meets them. The line is printed on the page; the page
+   is the one object here, so it alone is a card (the kit's `Card`). */
+.skill-editor__glance {
   display: grid;
   gap: var(--polvo-space-2);
-  padding: var(--polvo-space-4);
-  border-radius: var(--polvo-radius-lg);
-  background: var(--polvo-surface-2);
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.skill-editor__step {
+  margin: 0;
+  font-family: var(--polvo-font-mono);
+  font-size: var(--polvo-text-xs);
+  letter-spacing: var(--polvo-tracking-label);
+  text-transform: uppercase;
+  color: var(--polvo-text-subtle);
+}
 .skill-editor__page-view {
-  background: var(--polvo-surface);
-  box-shadow: var(--polvo-shadow-sm);
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .skill-editor__glance-name {
   margin: 0;
 }
 .skill-editor__glance-line {
   margin: 0;
+  font-size: var(--polvo-text-lg);
+  font-weight: var(--polvo-weight-bold);
+  line-height: 1.3;
   color: var(--polvo-text);
 }
 

@@ -12,9 +12,14 @@ Writing never happens here (the editor owns it); nothing on this screen edits te
   then rows: name, the "use this when" line trimmed to two lines, and small avatars of who has it. Yours and
   the marketplace's are told apart by two quiet headings, only when both kinds exist. No icons, sizes or dates,
   so it cannot read as a file browser.
-- **Skill:** the "use this when" line in a tinted block labelled "An agent sees this line first" (this is the
-  half of a skill an agent reads before deciding), then the page in the kit's reading type at a 40rem measure.
-  Beside it (above it on a phone): who has it, where it came from, and an outline on long pages.
+- **Skill:** the "use this when" line printed on the page, large and heavy, under the small mono label "An
+  agent sees this line first" (this is the half of a skill an agent reads before deciding), then the page in the
+  kit's reading type at a 40rem measure. Beside it (above it on a phone): who has it, where it came from, and an
+  outline on long pages.
+
+Direction A: nothing on these two screens sits in a box. The list is rows ruled by hairlines (`RowGroup`), the
+glance line and the "nobody has it" nudge are plain words on the page, groups are named by the same mono label
+a `RowGroup` has, and an agent is an edged pill with its engine-drawn octopus. Icons are Phosphor through `Icon`.
 
 ## Layouts considered
 

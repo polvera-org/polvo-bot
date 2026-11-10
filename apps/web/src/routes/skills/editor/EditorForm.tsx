@@ -1,15 +1,16 @@
+import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
 import {
   Badge,
   Banner,
   Button,
   ConfirmDialog,
   FormStack,
+  Icon,
   NavRow,
   RowGroup,
   SegmentedControl,
   useToast,
 } from "@polvo/ui";
-import { Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useBlocker, useNavigate, useSearchParams } from "react-router";
 
@@ -503,7 +504,7 @@ export function EditorForm({ skill }: { skill?: Skill }) {
               <RowGroup title="Remove">
                 <NavRow
                   tone="danger"
-                  icon={<Trash2 />}
+                  icon={<Icon icon={TrashIcon} />}
                   label={`Delete ${savedTitle}`}
                   description={
                     usedBy.length > 0

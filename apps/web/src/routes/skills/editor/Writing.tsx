@@ -1,16 +1,20 @@
-import { IconButton, SuggestionChip, Textarea, useToast } from "@polvo/ui";
-import { Bold, Code2, Heading2, Link2, List } from "lucide-react";
+import { CodeIcon } from "@phosphor-icons/react/dist/csr/Code";
+import { LinkIcon } from "@phosphor-icons/react/dist/csr/Link";
+import { ListBulletsIcon } from "@phosphor-icons/react/dist/csr/ListBullets";
+import { TextBIcon } from "@phosphor-icons/react/dist/csr/TextB";
+import { TextHTwoIcon } from "@phosphor-icons/react/dist/csr/TextHTwo";
+import { Icon, IconButton, SuggestionChip, Textarea, useToast } from "@polvo/ui";
 import type { KeyboardEvent, RefObject } from "react";
 
 import { applyFormat, type Format } from "./format";
 import { TEMPLATES, type Template } from "./templates";
 
 const TOOLS: { kind: Format; label: string; icon: React.ReactNode }[] = [
-  { kind: "heading", label: "Heading", icon: <Heading2 /> },
-  { kind: "bold", label: "Bold", icon: <Bold /> },
-  { kind: "list", label: "Bulleted list", icon: <List /> },
-  { kind: "code", label: "Code", icon: <Code2 /> },
-  { kind: "link", label: "Link", icon: <Link2 /> },
+  { kind: "heading", label: "Heading", icon: <Icon icon={TextHTwoIcon} /> },
+  { kind: "bold", label: "Bold", icon: <Icon icon={TextBIcon} /> },
+  { kind: "list", label: "Bulleted list", icon: <Icon icon={ListBulletsIcon} /> },
+  { kind: "code", label: "Code", icon: <Icon icon={CodeIcon} /> },
+  { kind: "link", label: "Link", icon: <Icon icon={LinkIcon} /> },
 ];
 
 /**

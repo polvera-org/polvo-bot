@@ -13,6 +13,10 @@ The writing surface, focused (not on a phone, where the keyboard would cover it)
 five formatting buttons (heading, bold, list, code, link; Ctrl/Cmd+B and K). While it is empty: four starting
 points ("A checklist", "A house style", "A how-to with steps", "Build a small site") and "Help me write it".
 
+"How an agent will read it" (beside the writing on a wide stage, behind a toggle on a phone) shows the two halves
+in order under small mono labels: the name and the "use this when" line printed on the page, then the page
+itself in the one card on the screen (the kit's `Card`: a preview is an object). Nothing else has a box.
+
 ## Order of the page (one column)
 
 1. **Write it here**: the page. Text is stored exactly as typed (it is the SKILL.md body).
