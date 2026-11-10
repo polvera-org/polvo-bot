@@ -234,3 +234,73 @@ describe("switching", () => {
     await waitFor(() => expect(screen.getByRole("switch", { name: "Slack" })).toBeChecked());
   });
 });
+
+describe("plugins in direction A", () => {
+  const faces = (el: ParentNode) => el.querySelectorAll(".polvo-agent-avatar, .polvo-character");
+
+  it("lists only the plugins the app has, each as an icon on its row, with no face", async () => {
+    const { server } = renderApp("/plugins", polvera);
+    await screen.findByRole("region", { name: /Switched on/ });
+    const have = (
+      (await (
+        await server.fetch("/api/plugins", { headers: { "x-space-id": SPACE.polvera } })
+      ).json()) as { items: { id: string; name: string }[] }
+    ).items;
+    const rows = [...document.querySelectorAll<HTMLAnchorElement>("a[href^='/plugins/']")];
+    expect(rows.map((a) => a.getAttribute("href")).sort()).toEqual(
+      have.map((p) => `/plugins/${p.id}`).sort(),
+    );
+    for (const row of rows) {
+      expect(row.querySelector(".polvo-nav-row__icon svg")).not.toBeNull();
+      // the state is said in words next to the name
+      expect(row.querySelector(".polvo-nav-row__label .polvo-badge")).not.toBeNull();
+    }
+    // the screen itself (the app's own bar and roster aside) draws no character
+    const page = document.querySelector(".plugins-page") as HTMLElement;
+    expect(page).not.toBeNull();
+    expect(faces(page)).toHaveLength(0);
+  });
+
+  it("marks the status the way an agent's state is marked, and Try it answers with no mascot", async () => {
+    const user = userEvent.setup();
+    renderApp("/plugins/claude", polvera);
+    await screen.findByText(/is installed and signed in/);
+    const mark = () => document.querySelector(".plugin-status__mark")?.getAttribute("data-tone");
+    expect(mark()).toBe("ok");
+    await user.click(screen.getByRole("button", { name: "Try it" }));
+    expect(await screen.findByText(/I can hear you/)).toBeInTheDocument();
+    const page = document.querySelector(".plugin") as HTMLElement;
+    expect(page).not.toBeNull();
+    expect(faces(page)).toHaveLength(0);
+    await user.click(screen.getByText("Demo states"));
+    await user.click(screen.getByRole("button", { name: "Not installed" }));
+    await screen.findByText("Claude Code is not installed on this machine.");
+    expect(mark()).toBe("bad");
+  });
+
+  it("stays quiet about a plugin that is switched off and would not work yet", async () => {
+    renderApp("/plugins/slack", polvera);
+    expect(
+      await screen.findByText("It is switched off, and would not work yet."),
+    ).toBeInTheDocument();
+    expect(document.querySelector(".plugin-status__mark")).toHaveAttribute("data-tone", "off");
+  });
+
+  it("asks before switching off in plain words: no mascot, and an ink yes, not a flame one", async () => {
+    const user = userEvent.setup();
+    renderApp("/plugins/research", polvera);
+    await user.click(await screen.findByRole("switch", { name: "Research" }));
+    const dialog = await screen.findByRole("dialog", { name: "Switch off Research?" });
+    expect(faces(dialog)).toHaveLength(0);
+    const yes = within(dialog).getByRole("button", { name: "Switch off" });
+    expect(yes).toHaveClass("polvo-button--primary");
+    expect(yes).not.toHaveClass("polvo-button--danger");
+  });
+
+  it("shows a ready-made agent a plugin brings in that agent's own look", async () => {
+    renderApp("/plugins/slack", polvera);
+    const ready = await screen.findByRole("region", { name: "Ready-made" });
+    const row = await within(ready).findByRole("link", { name: /Support Triage/ });
+    expect(row.querySelector(".polvo-agent-avatar")).not.toBeNull();
+  });
+});

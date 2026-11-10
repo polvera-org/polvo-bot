@@ -3,7 +3,11 @@ import { ConfirmDialog } from "@polvo/ui";
 import type { Plugin } from "../../api";
 import { joinNames, plural, type Impact } from "./model";
 
-/** Before switching off something others rely on: who is affected, in plain words. */
+/**
+ * Before switching off something others rely on: who is affected, in plain words. A consent
+ * surface: words and two buttons, no mascot. Nothing is deleted and it can be switched back on,
+ * so the yes is ink, not flame.
+ */
 export function SwitchOffDialog({
   plugin,
   impact,
@@ -28,6 +32,7 @@ export function SwitchOffDialog({
       description="Some of your agents and automations rely on it. Nothing is deleted."
       confirmLabel="Switch off"
       cancelLabel="Keep it on"
+      tone="primary"
     >
       {impact ? (
         <ul className="plugin-impact">

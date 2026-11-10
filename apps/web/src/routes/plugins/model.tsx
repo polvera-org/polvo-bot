@@ -1,5 +1,9 @@
-import type { BadgeVariant } from "@polvo/ui";
-import { Blocks, Hash, MousePointer2, Search, Terminal } from "lucide-react";
+import { BinocularsIcon } from "@phosphor-icons/react/dist/csr/Binoculars";
+import { CursorIcon } from "@phosphor-icons/react/dist/csr/Cursor";
+import { PuzzlePieceIcon } from "@phosphor-icons/react/dist/csr/PuzzlePiece";
+import { SlackLogoIcon } from "@phosphor-icons/react/dist/csr/SlackLogo";
+import { TerminalWindowIcon } from "@phosphor-icons/react/dist/csr/TerminalWindow";
+import { Icon, type BadgeVariant, type IconGlyph } from "@polvo/ui";
 import { Fragment, type ReactNode } from "react";
 
 import type { Agent, Automation, Plugin } from "../../api";
@@ -36,21 +40,30 @@ export function markOf(p: Plugin): PluginMark {
   return { mark: "working", label: "Working", badge: "success" };
 }
 
-/** A plugin's icon, the same on the list and on its page. */
-export function PluginIcon({ id, size = 20 }: { id: string; size?: number }) {
-  const props = { size, "aria-hidden": true } as const;
-  switch (id) {
-    case "claude":
-      return <Terminal {...props} />;
-    case "cursor":
-      return <MousePointer2 {...props} />;
-    case "slack":
-      return <Hash {...props} />;
-    case "research":
-      return <Search {...props} />;
-    default:
-      return <Blocks {...props} />;
-  }
+/**
+ * One Phosphor glyph per plugin that ships: a terminal for the program, a pointer for Cursor,
+ * Phosphor's own Slack mark, binoculars for research. Any other plugin is a puzzle piece. These
+ * are plain marks from the icon set, never a drawn logo.
+ */
+const PLUGIN_GLYPH = new Map<string, IconGlyph>([
+  ["claude", TerminalWindowIcon],
+  ["cursor", CursorIcon],
+  ["slack", SlackLogoIcon],
+  ["research", BinocularsIcon],
+]);
+
+/**
+ * A plugin's icon, the same on the list and on its page: printed on the page with no tile, at
+ * the size and weight of the landing page's Connections list.
+ */
+export function PluginIcon({ id, size = 28 }: { id: string; size?: number }) {
+  return (
+    <Icon
+      icon={PLUGIN_GLYPH.get(id) ?? PuzzlePieceIcon}
+      size={size}
+      weight={size >= 28 ? "regular" : "bold"}
+    />
+  );
 }
 
 /** Text with `code` spans: the server writes commands between backticks. */

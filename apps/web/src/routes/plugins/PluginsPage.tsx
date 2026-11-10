@@ -1,5 +1,6 @@
-import { Banner, RowGroup, Badge } from "@polvo/ui";
-import { Blocks, Store } from "lucide-react";
+import { PuzzlePieceIcon } from "@phosphor-icons/react/dist/csr/PuzzlePiece";
+import { StorefrontIcon } from "@phosphor-icons/react/dist/csr/Storefront";
+import { Badge, Banner, Icon, RowGroup } from "@polvo/ui";
 
 import { usePlugins, type Plugin } from "../../api";
 import { LinkRow } from "../../components/LinkRow";
@@ -8,21 +9,28 @@ import { QueryView } from "../../components/QueryView";
 import { markOf, PluginIcon, plural } from "./model";
 import "./plugins.css";
 
-/** One row: what the plugin adds, and an honest mark for how it is doing in this space. */
+/**
+ * One row, set like a connection on the landing page: the plugin's icon printed on the row, its
+ * name with an honest mark for how it is doing in this space, and one line on what it adds (or,
+ * when it needs attention, why).
+ */
 function PluginRow({ plugin }: { plugin: Plugin }) {
   const m = markOf(plugin);
   return (
     <LinkRow
       to={`/plugins/${plugin.id}`}
+      className="plugin-row"
       icon={<PluginIcon id={plugin.id} />}
-      label={plugin.name}
+      label={
+        <span className="plugin-row__name" data-mark={m.mark}>
+          {plugin.name}
+          <Badge dot variant={m.badge}>
+            {m.label}
+          </Badge>
+        </span>
+      }
       description={
         m.reason ? <span className="plugin-row__reason">{m.reason}</span> : plugin.summary
-      }
-      value={
-        <Badge dot variant={m.badge}>
-          {m.label}
-        </Badge>
       }
     />
   );
@@ -41,7 +49,7 @@ export function PluginsPage() {
         query={plugins}
         label="plugins"
         empty={{
-          icon: <Blocks />,
+          icon: <Icon icon={PuzzlePieceIcon} size={40} weight="regular" />,
           title: "No plugins here",
           description: "Plugins come with the app. If none show up, reload the page.",
         }}
@@ -97,7 +105,8 @@ export function PluginsPage() {
               <RowGroup note="Plugins give agents new abilities. Ready-made agents, skills and routines live in the marketplace.">
                 <LinkRow
                   to="/market"
-                  icon={<Store size={20} aria-hidden />}
+                  className="plugin-row"
+                  icon={<Icon icon={StorefrontIcon} size={28} weight="regular" />}
                   label="Marketplace"
                   description="Ready-made agents, skills and routines to add"
                 />
