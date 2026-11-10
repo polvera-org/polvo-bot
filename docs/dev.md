@@ -1,4 +1,6 @@
-# Running polvo on this Mac
+# Running polvo on a Mac, for development
+
+This is the setup that has been run and checked, on macOS.
 
 One command starts the whole product for development; one stops it.
 
@@ -9,8 +11,15 @@ pnpm install
 pnpm build            # the API runs from apps/api/dist
 ```
 
-Postgres runs in the existing Docker container `polvo-pg` (port 5440). The script starts that
-container if it is stopped. It never creates a container and never builds an image.
+Postgres runs in a Docker container named `polvo-pg` (port 5440). The script starts that
+container if it is stopped. It never creates a container and never builds an image, so on a new
+machine create it once (Postgres 17 with pgvector, user and password `polvo`, local only):
+
+```sh
+docker run -d --name polvo-pg -p 127.0.0.1:5440:5432 \
+  -e POSTGRES_USER=polvo -e POSTGRES_PASSWORD=polvo -e POSTGRES_DB=polvo \
+  pgvector/pgvector:0.8.0-pg17
+```
 
 ## Start
 
@@ -28,8 +37,8 @@ It does, in order:
 
 Running it again is safe: anything already running is left alone.
 
-Then open **http://localhost:4410**. The first visit runs setup (owner account, first space, a
-starter agent).
+Then open **http://localhost:4410**. The first visit runs setup: the owner account, your main
+agent and its team, the first space ([onboarding.md](onboarding.md)).
 
 | Port | What | Open it? |
 | --- | --- | --- |

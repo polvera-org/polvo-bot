@@ -48,7 +48,7 @@ He will test your screen himself, for real, at the end. It has to work, not only
 - You own the route folder named for your step and your domain's four data files. Nothing else.
 - Never edit `router.tsx`, `layout/*`, `apps/web/src/components/*`, `packages/ui/**`, or another step's folder. If you need a shared piece that does not exist, build it inside your own folder and name it in your report; a later pass moves shared pieces into the kit.
 - Screens get data only through `apps/web/src/api/*`. Never import from `src/mock`.
-- No new dependencies. `@xyflow/react`, tiptap and lucide icons are already installed.
+- No new dependencies. `@xyflow/react`, tiptap and Phosphor icons (through the kit's `Icon`) are already installed.
 
 ## Report
 
