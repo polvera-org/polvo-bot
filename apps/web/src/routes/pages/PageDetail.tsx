@@ -1,101 +1,349 @@
-import { Badge, Button, ListGroup, ListRow, Property, PropertyList, useToast } from "@polvo/ui";
-import { useParams } from "react-router";
+import {
+  ConfirmDialog,
+  EmptyState,
+  IconButton,
+  Menu,
+  MenuItem,
+  MenuSeparator,
+  useToast,
+} from "@polvo/ui";
+import { Globe, MessageSquareText, MoreHorizontal, Trash2, WifiOff } from "lucide-react";
+import { useState } from "react";
+import { useNavigate, useParams } from "react-router";
 
-import { usePage, usePublishPage, useUnpublishPage } from "../../api";
-import { QueryView } from "../../components/QueryView";
-import { formatStamp } from "../../lib/dates";
-import { signals } from "../../lib/signals";
-import { PAGE_STATUS } from "./PagesPage";
+import {
+  ApiError,
+  useAgents,
+  useAnswerPublish,
+  useAskToPublish,
+  useDeletePage,
+  usePageDetail,
+  usePublishRequests,
+  useSkills,
+  useThreads,
+  useUnpublishPage,
+  type Agent,
+  type Page,
+  type PageGet,
+} from "../../api";
 import { PageScaffold } from "../../components/PageScaffold";
+import { QueryView } from "../../components/QueryView";
+import { writeDraft } from "../chat/drafts";
+import { changeStarter, nextVersion, openRequest, pageBuilders, recentDecline } from "./lib";
+import { PagePreview } from "./PagePreview";
+import { PublishSheet } from "./PublishSheet";
+import { Status } from "./Status";
+import { BuildProblems, Versions } from "./Versions";
+import "./pages.css";
 
-const DEPLOY_VARIANT = { building: "accent", ready: "neutral", failed: "danger" } as const;
-
-/** Route `/pages/:pageName`: deploys, newest first; publish a ready one or take the page down. */
+/** Route `/pages/:pageName`. */
 export function PageDetail() {
   const { pageName = "" } = useParams();
-  const page = usePage(pageName);
-  const publish = usePublishPage();
-  const unpublish = useUnpublishPage();
-  const toast = useToast();
-  const fail = () => toast.toast({ title: "That didn't work. Try again.", variant: "danger" });
+  const navigate = useNavigate();
+  const detail = usePageDetail(pageName);
+  const gone = detail.error instanceof ApiError && detail.error.status === 404;
+  const [asking, setAsking] = useState<Asking>(null);
 
-  const live = page.data?.status === "live";
   return (
     <PageScaffold
-      title={page.data?.title ?? "Page"}
-      subtitle={page.data?.name}
+      title={detail.data?.page.title ?? "Page"}
       back="/pages"
-      actions={
-        live ? (
-          <Button
-            variant="secondary"
-            size="sm"
-            loading={unpublish.isPending}
-            onClick={() => unpublish.mutate(pageName, { onError: fail })}
-          >
-            Unpublish
-          </Button>
-        ) : null
-      }
+      width="wide"
+      actions={detail.data ? <PageMenu data={detail.data} onAsk={setAsking} /> : null}
     >
-      <QueryView
-        query={page}
-        label="this page"
-        empty={{ title: "Page not found" }}
-        isEmpty={() => false}
-      >
-        {(p) => (
-          <>
-            <PropertyList>
-              <Property label="Status">
-                <Badge variant={PAGE_STATUS[p.status].variant} dot>
-                  {PAGE_STATUS[p.status].label}
-                </Badge>
-              </Property>
-              <Property label="Address">{p.liveUrl ?? p.target.url}</Property>
-              <Property label="Published">
-                {p.publishedAt ? formatStamp(p.publishedAt) : "Never"}
-              </Property>
-            </PropertyList>
-            <ListGroup title="Deploys" sticky={false}>
-              {p.deploys.map((d) => (
-                <ListRow
-                  key={d.id}
-                  title={d.version ? `Version ${d.version}` : "Build"}
-                  subtitle={d.changeSummary ?? formatStamp(d.createdAt)}
-                  signals={signals(
-                    d.live && (
-                      <Badge key="l" variant="success">
-                        Live
-                      </Badge>
-                    ),
-                    <Badge key="s" variant={DEPLOY_VARIANT[d.status]}>
-                      {d.status}
-                    </Badge>,
-                  )}
-                  trailing={
-                    d.status === "ready" && !d.live && d.version ? (
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        loading={publish.isPending}
-                        onClick={() =>
-                          publish.mutate(
-                            { name: p.name, version: d.version ?? 0 },
-                            { onError: fail },
-                          )
-                        }
-                      >
-                        Publish
-                      </Button>
-                    ) : undefined
-                  }
-                />
-              ))}
-            </ListGroup>
-          </>
-        )}
-      </QueryView>
+      {detail.data ? (
+        <Confirms
+          page={detail.data.page}
+          count={detail.data.deployments.length}
+          asking={asking}
+          onClose={() => setAsking(null)}
+          onDeleted={() => void navigate("/pages", { replace: true })}
+        />
+      ) : null}
+      {gone ? (
+        <EmptyState
+          icon={<Globe />}
+          title="This page is gone"
+          description="It was deleted, or it never existed. Pages your agents build are listed under Pages."
+        />
+      ) : (
+        <QueryView
+          query={detail}
+          label="this page"
+          empty={{ title: "This page is gone" }}
+          isEmpty={() => false}
+        >
+          {(data) => <PageBody data={data} onAsk={setAsking} />}
+        </QueryView>
+      )}
     </PageScaffold>
+  );
+}
+
+/** Who to talk to about this page, and the chat to do it in. */
+function useMaker(page: Page, data: PageGet) {
+  const agents = useAgents().data ?? [];
+  const skills = useSkills().data ?? [];
+  const threads = useThreads().data ?? [];
+  const newest = data.deployments[0];
+  const made = page.madeBy ?? newest?.madeBy ?? null;
+  const byId = (id: string | undefined): Agent | null => agents.find((a) => a.id === id) ?? null;
+  // The agent that made it; when it is gone (or unknown), any agent that knows how to build pages.
+  const agent = byId(made?.agentId) ?? pageBuilders(agents, skills)[0] ?? null;
+  const thread = agent
+    ? ((agent.id === made?.agentId ? made.threadId : null) ??
+      threads.find((t) => t.agentId === agent.id)?.id ??
+      null)
+    : null;
+  return { agents, agent, thread };
+}
+
+/** The two things that ask first. */
+type Asking = "takedown" | "delete" | null;
+
+function PageMenu({ data, onAsk }: { data: PageGet; onAsk: (a: Asking) => void }) {
+  const { page } = data;
+  const { agent, thread } = useMaker(page, data);
+  const actions = useActions(page, data);
+  return (
+      <Menu
+        aria-label="More about this page"
+        trigger={(p) => <IconButton {...p} icon={<MoreHorizontal />} aria-label="More" />}
+      >
+        {thread ? (
+          <MenuItem
+            icon={<MessageSquareText />}
+            onSelect={() => actions.askForChanges(thread)}
+          >
+            Ask {agent?.name ?? "an agent"} for changes
+          </MenuItem>
+        ) : null}
+        {page.status === "live" ? (
+          <MenuItem icon={<WifiOff />} onSelect={() => onAsk("takedown")}>
+            Take it down…
+          </MenuItem>
+        ) : null}
+        {thread || page.status === "live" ? <MenuSeparator /> : null}
+        <MenuItem icon={<Trash2 />} danger onSelect={() => onAsk("delete")}>
+          Delete page…
+        </MenuItem>
+      </Menu>
+  );
+}
+
+/** The two things that ask first because of what they end: the address, or the page itself. */
+function Confirms({
+  page,
+  count,
+  asking,
+  onClose,
+  onDeleted,
+}: {
+  page: Page;
+  count: number;
+  asking: Asking;
+  onClose: () => void;
+  onDeleted: () => void;
+}) {
+  const unpublish = useUnpublishPage();
+  const remove = useDeletePage();
+  const { toast } = useToast();
+  const fail = () =>
+    toast({ title: "That didn't work. Nothing changed.", description: "Try again.", variant: "danger" });
+  return (
+    <>
+      <ConfirmDialog
+        open={asking === "takedown"}
+        onClose={onClose}
+        title={`Take down "${page.title}"?`}
+        description="Its address stops working right away. Nothing is deleted: every version stays here, and you can publish again whenever you like."
+        confirmLabel="Take it down"
+        cancelLabel="Keep it live"
+        loading={unpublish.isPending}
+        onConfirm={() =>
+          unpublish.mutate(page.name, {
+            onSuccess: () => {
+              onClose();
+              toast({ title: "Taken down. Nothing was deleted.", variant: "success" });
+            },
+            onError: fail,
+          })
+        }
+      />
+      <ConfirmDialog
+        open={asking === "delete"}
+        onClose={onClose}
+        title={`Delete "${page.title}"?`}
+        description={`This removes the page and ${
+          count === 1 ? "its one version" : `all ${count} versions`
+        } from this machine. ${
+          page.status === "live" ? "Its address stops working. " : ""
+        }It can't be undone.`}
+        confirmLabel="Delete page"
+        loading={remove.isPending}
+        onConfirm={() =>
+          remove.mutate(page.name, {
+            onSuccess: () => {
+              onClose();
+              onDeleted();
+              toast({ title: `Deleted "${page.title}"`, variant: "success" });
+            },
+            onError: fail,
+          })
+        }
+      />
+    </>
+  );
+}
+
+function useActions(page: Page, data: PageGet) {
+  const navigate = useNavigate();
+  return {
+    /** Open the agent's chat with a start for the message; the owner finishes the sentence. */
+    askForChanges(threadId: string) {
+      writeDraft(threadId, changeStarter(page, data.page.latestVersion));
+      void navigate(`/chat/${threadId}`);
+    },
+    askToFix(threadId: string) {
+      const issues = data.rejected?.issues.length ?? 0;
+      writeDraft(
+        threadId,
+        `Your last build of "${page.title}" (${page.name}) was turned away with ${
+          issues === 1 ? "a problem" : `${issues} problems`
+        }, so nothing was saved. Please fix it and build again.`,
+      );
+      void navigate(`/chat/${threadId}`);
+    },
+  };
+}
+
+function PageBody({ data, onAsk }: { data: PageGet; onAsk: (a: Asking) => void }) {
+  const { page, deployments } = data;
+  const { toast } = useToast();
+  const requests = usePublishRequests(true);
+  const ask = useAskToPublish();
+  const answer = useAnswerPublish();
+  const { agents, agent, thread } = useMaker(page, data);
+  const actions = useActions(page, data);
+
+  const [previewing, setPreviewing] = useState<number | null>(null);
+  const [sheet, setSheet] = useState<{ version: number; approvalId: string } | null>(null);
+  const [fresh, setFresh] = useState(false);
+  const [busyVersion, setBusyVersion] = useState<number | null>(null);
+
+  const offer = nextVersion(page);
+  const open = openRequest(requests.pending, page);
+  const declined = open ? null : recentDecline(requests.denied, page);
+  const shown = previewing ?? offer ?? page.liveVersion ?? page.latestVersion;
+
+  const publish = (version: number) => {
+    // Asking twice about the same version reuses the question that is already open.
+    if (open && open.version === version) {
+      setSheet({ version, approvalId: open.approval.id });
+      return;
+    }
+    setBusyVersion(version);
+    ask.mutate(
+      { name: page.name, version },
+      {
+        onSuccess: (approvalId) => setSheet({ version, approvalId }),
+        onError: () =>
+          toast({
+            title: "Couldn't start publishing.",
+            description: "Nothing changed. Try again.",
+            variant: "danger",
+          }),
+        onSettled: () => setBusyVersion(null),
+      },
+    );
+  };
+
+  const copy = (url: string) => {
+    void navigator.clipboard
+      ?.writeText(url)
+      .then(() => toast({ title: "Address copied", variant: "success" }))
+      .catch(() => toast({ title: "Couldn't copy. Select the address instead." }));
+  };
+
+  return (
+    <div className="pg-page">
+      <Status
+        page={page}
+        maker={agents.find((a) => a.id === page.madeBy?.agentId) ?? agent}
+        offer={offer}
+        waiting={
+          open && open.version !== null
+            ? {
+                version: open.version,
+                onReview: () =>
+                  setSheet({ version: open.version ?? 0, approvalId: open.approval.id }),
+                onDecline: () =>
+                  answer.mutate(
+                    {
+                      name: page.name,
+                      approvalId: open.approval.id,
+                      decision: "deny",
+                      ...(open.version ? { version: open.version } : {}),
+                    },
+                    {
+                      onSuccess: () => toast({ title: "Declined. Nothing was published." }),
+                      onError: () =>
+                        toast({ title: "Couldn't decline. Try again.", variant: "danger" }),
+                    },
+                  ),
+                declining: answer.isPending && answer.variables?.decision === "deny",
+              }
+            : null
+        }
+        declined={
+          declined && declined.version !== null
+            ? {
+                version: declined.version,
+                when: declined.approval.decidedAt ?? declined.approval.requestedAt,
+              }
+            : null
+        }
+        fresh={fresh}
+        busy={busyVersion !== null && busyVersion === offer}
+        onPublish={() => offer !== null && publish(offer)}
+        onTakeDown={() => onAsk("takedown")}
+        onAskChanges={thread ? () => actions.askForChanges(thread) : null}
+        onCopy={copy}
+      />
+
+      {data.rejected ? (
+        <BuildProblems
+          rejected={data.rejected}
+          makerName={agents.find((a) => a.id === data.rejected?.madeBy?.agentId)?.name ?? agent?.name ?? null}
+          onAsk={thread ? () => actions.askToFix(thread) : null}
+        />
+      ) : null}
+
+      {shown !== null && deployments.length > 0 ? (
+        <PagePreview page={page} versions={deployments} version={shown} onVersion={setPreviewing} />
+      ) : null}
+
+      <Versions
+        page={page}
+        versions={deployments}
+        agents={agents}
+        primaryVersion={offer}
+        busyVersion={busyVersion}
+        onPublish={publish}
+      />
+
+      {sheet ? (
+        <PublishSheet
+          page={page}
+          version={sheet.version}
+          approvalId={sheet.approvalId}
+          onClose={() => setSheet(null)}
+          onPublished={() => {
+            setFresh(true);
+            toast({ title: "It's live", description: "The new version is out.", variant: "success" });
+          }}
+        />
+      ) : null}
+    </div>
   );
 }
