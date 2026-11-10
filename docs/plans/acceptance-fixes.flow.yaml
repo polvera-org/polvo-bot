@@ -79,4 +79,4 @@ steps:
     agent: rosetta
     title: "Update docs for web tools and the new onboarding (Sonnet)"
     depends_on: [acceptance]
-    status: todo
+    status: done
