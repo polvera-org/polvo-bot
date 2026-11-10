@@ -210,6 +210,12 @@ export async function listAgentCredentialIds(db: TenantDb, agentId: string): Pro
   return rows.map((r) => r.id);
 }
 
+/** Every credential granted to at least one agent: these are agent-scoped, not space-wide. */
+export async function listGrantedCredentialIds(db: TenantDb): Promise<string[]> {
+  const rows = await db.selectDistinct({ id: agentCredentials.credentialId }).from(agentCredentials);
+  return rows.map((r) => r.id);
+}
+
 // ── Delegation edges (DEL-1..3) ────────────────────────────────────────────
 
 export interface DelegationEdge {

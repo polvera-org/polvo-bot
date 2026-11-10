@@ -2,7 +2,13 @@
 // Keys & logins (not tied to a plugin, allowed on the provider's host), else the env
 // (`POLVO_TAVILY_API_KEY`, `POLVO_OPENROUTER_API_KEY`). The saved key is decrypted only inside the
 // credential store's callback; nothing here returns or logs it.
+//
+// Only a space-wide key counts: one the owner granted to particular agents (AGT-5) stays theirs and
+// is never the web key for every agent. A space-wide key for these hosts is shared by every agent's
+// web tools, as the Keys & logins page says.
+import { listGrantedCredentialIds, withSpaceDb } from "@polvo/db";
 import type { CredentialStore } from "@polvo/engine";
+import type { SpaceRef } from "@polvo/kernel";
 import { firstWebKeys, staticWebKeys, type WebKeys, type WebProvider } from "@polvo/web-tools";
 import type { Logger } from "pino";
 
@@ -18,14 +24,23 @@ const onHost = (base: string) => (h: string) => {
   return host === base || host.endsWith(`.${base}`);
 };
 
-/** A saved key of the space for the provider's host; the newest wins. */
-export function spaceWebKeys(credentials: CredentialStore, log?: Pick<Logger, "warn">): WebKeys {
+/** Credentials granted to particular agents in the space. */
+const grantedInSpace = async (space: SpaceRef): Promise<ReadonlySet<string>> =>
+  new Set(await withSpaceDb({ spaceId: space.id, schemaName: space.schemaName }, (db) => listGrantedCredentialIds(db)));
+
+/** A saved space-wide key of the space for the provider's host; the newest wins. */
+export function spaceWebKeys(
+  credentials: CredentialStore,
+  log?: Pick<Logger, "warn">,
+  granted: (space: SpaceRef) => Promise<ReadonlySet<string>> = grantedInSpace,
+): WebKeys {
   return {
     async use(space, provider, fn) {
       if (!credentials.configured) return { found: false };
       const matches = onHost(WEB_KEY_HOSTS[provider]);
+      const scoped = await granted(space);
       const rows = (await credentials.list(space))
-        .filter((c) => c.pluginId === null && (c.allowedHosts ?? []).some(matches))
+        .filter((c) => c.pluginId === null && !scoped.has(c.id) && (c.allowedHosts ?? []).some(matches))
         .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime());
       for (const row of rows) {
         let called = false;

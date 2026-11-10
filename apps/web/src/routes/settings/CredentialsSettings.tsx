@@ -105,7 +105,9 @@ export function whoMayUse(c: Credential, agents: Agent[]): string {
   const parts: string[] = [];
   if (c.pluginId) parts.push(`the ${PLUGIN_LABEL[c.pluginId] ?? c.pluginId} plugin`);
   if (isRouterKey(c)) parts.push("polvo itself");
-  if (isSearchKey(c)) parts.push("every agent's web search");
+  // A web key is shared by every agent's web tools only while no agent holds it on its own.
+  if (names.length === 0 && isSearchKey(c)) parts.push("every agent's web search");
+  if (names.length === 0 && isRouterKey(c) && !c.pluginId) parts.push("every agent's web questions");
   if (names.length > 0) parts.push(names.join(", "));
   return parts.length > 0 ? `Who may use it: ${parts.join(" and ")}` : "No agent may use it yet";
 }
@@ -648,7 +650,10 @@ function ShareSheet({
       title="Who may use it"
       description={
         credential
-          ? `Agents you tick can sign in to ${credential.allowedHosts.join(", ")} with ${credential.name}.`
+          ? `Agents you tick can sign in to ${credential.allowedHosts.join(", ")} with ${credential.name}.` +
+            (isSearchKey(credential) || (isRouterKey(credential) && !credential.pluginId)
+              ? " While no agent is ticked, every agent's web tools share this key; tick some and only they may use it."
+              : "")
           : undefined
       }
       size="sm"

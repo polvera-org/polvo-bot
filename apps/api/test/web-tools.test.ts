@@ -83,4 +83,25 @@ describe.skipIf(!reachable)("web tools", () => {
     expect(webCalls).toHaveLength(0);
     expect(JSON.stringify(w.harness.toolResults.at(-1)!.response)).toContain("Asking the web is not set up");
   });
+
+  it("never lends one agent's granted OpenRouter key to every agent's ask_web; space-wide it is shared", async () => {
+    const holder = await call("POST", "/api/agents", { name: "Holder", harness: "fake", model: "fake-1", allowedTools: [] });
+    const saved = await call("POST", "/api/credentials", { name: "OR", type: "api_key", allowedHosts: ["openrouter.ai"], secret: "sk-or-test-NOT-REAL" });
+    expect(saved.statusCode).toBe(201);
+    const credId = saved.json<{ id: string }>().id;
+    const holderId = holder.json<{ id: string }>().id;
+    expect((await call("PATCH", `/api/agents/${holderId}`, { credentialIds: [credId] })).statusCode).toBe(200);
+
+    webCalls.length = 0;
+    await runWith(fakeScripts.appTool("ask_web", { question: "What is new?" }, "Told the owner"));
+    expect(webCalls).toHaveLength(0);
+    expect(JSON.stringify(w.harness.toolResults.at(-1)!.response)).toContain("Asking the web is not set up");
+
+    // Ungranted, it is space-wide again: every agent's web tools use it.
+    expect((await call("PATCH", `/api/agents/${holderId}`, { credentialIds: [] })).statusCode).toBe(200);
+    webCalls.length = 0;
+    await runWith(fakeScripts.appTool("ask_web", { question: "What is new?" }, "Done"));
+    expect(webCalls).toHaveLength(1);
+    expect(webCalls[0]!.authorization).toBe("Bearer sk-or-test-NOT-REAL");
+  });
 });
