@@ -446,4 +446,4 @@ steps:
     title: "README, homelab runbook for a first-time setup, plugin authoring guide, architecture overview (sonnet)"
     depends_on: [acceptance]
     artifacts: [README.md, docs/runbooks/homelab.md, docs/plugins.md, docs/architecture/overview.md]
-    status: todo
+    status: done
