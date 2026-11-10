@@ -115,7 +115,17 @@ pnpm --filter @polvo/api test     # unit tests, then the end-to-end tests
 ```
 
 The end-to-end tests need `TEST_DATABASE_URL` pointing at a scratch database on `polvo-pg` (never
-`polvo`), for example `postgres://polvo:polvo@127.0.0.1:5440/polvo_assemble`. Each test file makes
+`polvo`), for example `postgres://polvo:polvo@127.0.0.1:5440/polvo_api`. Each test file makes
 its own throwaway database there and drops it afterwards. They use a fake agent harness and a
 stand-in `claude` binary: they never call a model and cost nothing. Run `pnpm build` first: one
 file starts the built `apps/api/dist/main.js`.
+
+Every test command, and how to create the scratch database, is in "Tests" in
+[CONTRIBUTING.md](../CONTRIBUTING.md).
+
+## Where to go next
+
+- [architecture.md](architecture.md): how the parts fit.
+- [coding-standards.md](coding-standards.md) and [patterns.md](patterns.md): the rules and the
+  recipes.
+- [README.md](README.md): every doc, in one list.

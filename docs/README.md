@@ -1,0 +1,76 @@
+# Polvo docs
+
+Every doc in the repository, grouped by who it is for. New here? Start with the
+[project README](../README.md).
+
+## Using Polvo
+
+| Doc | What it covers |
+| --- | --- |
+| [Running it locally](dev.md) | The one-command development stack on a Mac: start, stop, status, reset, ports, logs, and what development mode does and does not protect |
+| [First run](onboarding.md) | Setup: your account, your main agent, its team, your first space |
+| [Web tools](web-tools.md) | `search_web` and `ask_web`: keys, costs, limits, the accepted risk |
+| [Memory and the sandbox](memory-and-sandbox.md) | Where an agent's memory lives and how the sandbox lets it in |
+| [Pages](pages.md) | How agents build small websites: build, private preview, publish with your OK |
+| [The Market](market.md) | Ready-made agents, skills and automations, and how updates keep your names and looks |
+| [Deleting data](deleting-data.md) | Deleting a space or the whole account, and what is left behind |
+
+## Working on Polvo
+
+| Doc | What it covers |
+| --- | --- |
+| [Contributing](../CONTRIBUTING.md) | Setup, branches and commits, tests, the pull request checklist, the CLA, proposing a plugin or a bundle entry |
+| [Architecture](architecture.md) | The apps and packages, how a message becomes a run, the event stream, the harness contract, the tool proxy, delegation, automations, pages, plugins, the data model |
+| [Coding standards](coding-standards.md) | TypeScript, module layout, naming, errors, tests, routes, migrations, the DTO contract, the frontend rules, interface copy, secrets |
+| [Patterns](patterns.md) | Recipes: add an API route, a web screen, a plugin, an automation step, a bundled agent or skill, an MCP tool |
+| [Design system](design-system.md) | Direction A in short: tokens, the four colours, no nested cards, icons, the character engine |
+| [Brief for coding agents](../AGENTS.md) | The rules for a coding agent working in this repository |
+
+## Project
+
+| Doc | What it covers |
+| --- | --- |
+| [Licensing](licensing.md) | The AGPL in plain words, third-party licences, fonts and icons |
+| [Contributor licence agreement](../CLA.md) | What you grant the project when you contribute (draft) |
+| [Security policy](../SECURITY.md) | How to report a vulnerability, and what counts |
+| [Code of conduct](../CODE_OF_CONDUCT.md) | Contributor Covenant 2.1 |
+| [Changelog](../CHANGELOG.md) | What changed |
+
+## Package and app READMEs
+
+The detail of each part lives next to its code.
+
+| Part | README |
+| --- | --- |
+| The API | [apps/api](../apps/api/README.md) |
+| Plugin runtime and contracts | [packages/kernel](../packages/kernel/README.md) |
+| Runs, tools, approvals, safety, delegation | [packages/engine](../packages/engine/README.md) |
+| Database | [packages/db](../packages/db/README.md) |
+| Git checkouts, memory, attachments | [packages/workspaces](../packages/workspaces/README.md) |
+| Automations | [packages/automations](../packages/automations/README.md) |
+| Pages | [packages/pages](../packages/pages/README.md) |
+| The page builder agents use | [packages/site-kit](../packages/site-kit/README.md) |
+| Web tools | [packages/web-tools](../packages/web-tools/README.md) |
+| Router and writing helpers | [packages/router](../packages/router/README.md) |
+| The catalog | [packages/bundles](../packages/bundles/README.md) |
+| Design kit | [packages/ui/DESIGN-A.md](../packages/ui/DESIGN-A.md), [theme](../packages/ui/src/theme/README.md) |
+| Claude Code harness | [packages/plugins/claude](../packages/plugins/claude/README.md) |
+| Cursor harness | [packages/plugins/cursor](../packages/plugins/cursor/README.md) |
+| Slack | [packages/plugins/slack](../packages/plugins/slack/README.md) |
+| Research | [packages/plugins/research](../packages/plugins/research/README.md) |
+| The web app's mock server | [apps/web/src/mock](../apps/web/src/mock/README.md) |
+| A Linux home-server setup (written, never run) | [deploy/homelab](../deploy/homelab/README.md) |
+
+Each screen area of the web app also has a `DESIGN.md` in its folder under
+`apps/web/src/routes/`, and each kit component has a `USAGE.md` next to it.
+
+## Build history
+
+`plans/`, `research/` and `design/` are the notes the first version was built from: briefs,
+requirements, an early architecture document, design explorations. They are kept as history. They
+are not maintained, and where they disagree with the docs above or with the code, they are wrong.
+
+## Assets
+
+`assets/polvo.svg` is the mascot used in the project README. It is one frame of the character
+engine in `packages/ui`.

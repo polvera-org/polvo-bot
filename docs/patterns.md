@@ -1,0 +1,260 @@
+# Patterns: recipes for common jobs
+
+Each recipe names a real file to copy from. Read that file first: it is the pattern, and this page
+is only the checklist around it. The rules behind the recipes are in
+[coding-standards.md](coding-standards.md); the map is [architecture.md](architecture.md).
+
+Every recipe ends the same way:
+
+```sh
+pnpm turbo run build
+pnpm lint
+pnpm typecheck
+pnpm test
+```
+
+Tests that need Postgres read `TEST_DATABASE_URL`; see [CONTRIBUTING.md](../CONTRIBUTING.md).
+
+Contents: [API route](#add-an-api-route) · [Web screen](#add-a-web-screen) ·
+[Plugin](#add-a-plugin) · [Automation step](#add-an-automation-step) ·
+[Bundled agent or skill](#add-a-bundled-agent-or-skill) · [MCP tool](#add-an-mcp-tool)
+
+## Add an API route
+
+**Copy from:** `apps/api/src/routes/skills.ts`, a small, complete domain: list, create, read,
+patch, delete.
+
+1. **The shape.** Add or extend the zod schemas in `packages/shared/src/<domain>.ts`:
+   `<thing>Schema` for what goes out, `<thing>InputSchema` and `<thing>PatchSchema` for what comes
+   in. A new file is exported from `packages/shared/src/index.ts`.
+2. **The data.** If it needs a table or a column, follow "Adding a table or column" in the
+   [db README](../packages/db/README.md): edit `packages/db/src/schema/tenant.ts`, run
+   `pnpm --filter @polvo/db db:generate`, and add repository functions in
+   `packages/db/src/repos/<domain>.ts` with a test.
+3. **The mapper.** Add `<thing>Dto(row)` to `apps/api/src/dto/map.ts`. Rows are mapped to DTOs
+   there and nowhere else.
+4. **The route.** In `apps/api/src/routes/<domain>.ts`, export
+   `<domain>Routes(app: ZApp, ctx: RouteContext)`. Per route:
+   - declare `schema: { params, querystring, body, response }` with the shared schemas;
+   - reach the database with `inSpace(req, (db) => ...)`, or `inSpaceTx` when several statements
+     must be one transaction;
+   - throw `notFound(...)`, `conflict(...)` or `invalid(...)` from `src/http/errors.ts`. Do not
+     build an error response by hand.
+5. **Register it.** A new module is imported and called in `apps/api/src/app.ts`, next to the
+   others.
+6. **A package behind it.** A route reaches a package only through `ctx.deps`
+   (`apps/api/src/deps.ts`). Something new is added there and built in `apps/api/src/compose.ts`.
+7. **Guard options.** Sign-in, the space check and CSRF are done for you by the guard. A route
+   that works without a space sets `config: { space: "none" }`. An SSE route sets
+   `config: { sse: true }`.
+8. **The web side.** Add the client functions and hooks in `apps/web/src/api/<domain>.ts` (copy
+   `apps/web/src/api/skills.ts`) and the same route in the mock,
+   `apps/web/src/mock/domains/<domain>.ts`.
+9. **Tests.** A contract test in `apps/api/test/contract/<domain>.test.ts` (copy
+   `skills.test.ts`). It drives the real server with the web app's own client and parses each
+   answer with the shared schema.
+10. **Docs.** Add the route to the table in `apps/api/README.md`.
+
+A streaming route: copy `GET /api/runs/:id/events` in `apps/api/src/routes/runs.ts` and use
+`streamRun` from `apps/api/src/http/sse.ts`.
+
+## Add a web screen
+
+**Copy from:** `apps/web/src/routes/skills/`: a list page, a detail page, their CSS, their routes.
+
+You do not need the server for this. `pnpm --filter @polvo/web dev` starts the app on
+http://localhost:4410 against the in-browser mock, which is the default in development. Use
+`pnpm dev:stack` when you want the real API behind it.
+
+1. **The folder.** Create `apps/web/src/routes/<area>/` with an `index.tsx` that exports
+   `<area>Routes: RouteObject[]`.
+2. **Register it.** Add the routes to the table in `apps/web/src/router.tsx`.
+3. **A way in.** A screen under Settings is added to `SETTINGS_GROUPS` in
+   `apps/web/src/layout/destinations.ts`: a label the owner would use, one plain line under it,
+   and a Phosphor glyph. The jump sheet searches the same list.
+4. **Data.** Go through `apps/web/src/api` only. Use `useSpaceQuery` for anything inside a space
+   and `useInvalidateSpace` after a change. A view never calls `fetch` and never imports
+   `src/mock`.
+5. **The frame.** Use `PageScaffold` (`src/components/PageScaffold.tsx`) for the title, the back
+   link and the main action, and `QueryView` (`src/components/QueryView.tsx`) for loading, error
+   and empty.
+6. **Components.** Everything on the screen comes from `@polvo/ui`. If a control is missing, add
+   it to the kit first: a folder in `packages/ui/src/components/<Name>/` with the component, its
+   CSS, an `index.ts`, a `USAGE.md`, an export in `packages/ui/src/index.ts` and a test in
+   `packages/ui/test/`.
+7. **Styles.** One CSS file in the folder, tokens only: no raw colour, radius or shadow.
+8. **Words.** Follow "Writing for the interface" in
+   [coding-standards.md](coding-standards.md#writing-for-the-interface).
+9. **Mock data.** Add fixtures in `apps/web/src/mock/fixtures/` and routes in
+   `apps/web/src/mock/domains/`, so the screen has something to show without a server.
+10. **Tests.** `apps/web/test/<area>.test.tsx` with Testing Library, on the mock (copy
+    `apps/web/test/skills-screens.test.tsx`).
+11. **Look at it.** In light and in dark, at phone width (360 px) and wide. Check every hover
+    against its selected state. Tests cannot do this for you; say in the pull request what you
+    looked at.
+
+## Add a plugin
+
+**Copy from:** `packages/plugins/slack` for a plugin with a channel, a tool and automation steps;
+`packages/plugins/claude` for a harness.
+
+The full contract, with code, is "Writing a plugin" in the
+[kernel README](../packages/kernel/README.md#writing-a-plugin).
+
+1. **The package.** Create `packages/plugins/<name>/` with a `package.json` named
+   `@polvo/plugin-<name>` (copy a neighbour's: `"private": true`,
+   `"license": "AGPL-3.0-only"`, the `build`, `typecheck` and `test` scripts), `tsconfig.json`,
+   `tsconfig.build.json`, `vitest.config.ts`, `src/`, `test/` and a `README.md`.
+2. **Dependencies.** A plugin imports `@polvo/kernel`, `zod` and node builtins. It never imports
+   the engine or `apps/*`. It reaches runs, tools, approvals and the rest through
+   `ctx.services.get(<key>)`.
+3. **The plugin.** In `src/plugin.ts`, export `definePlugin({ manifest, enable, health })`:
+   - `manifest.id` is short and lower case; `core` is reserved;
+   - `manifest.provides` lists exactly the kinds you register;
+   - `manifest.settings.fields` is the settings form, as data. A `secret` field is stored as an
+     encrypted credential and read only inside `ctx.secrets.use(slot, fn)`;
+   - `enable(ctx)` runs once per space. Keep per-space state in the closure of that call, never
+     in module scope. Register with `ctx.register.harness | tool | channel | node` and clean up
+     with `ctx.onDispose`;
+   - a setting that is missing must not make `enable` throw. Report it from `health`.
+4. **Names.** Tool names start with `<plugin id>_` and step types with `<plugin id>.`.
+5. **Tests.** Run `pluginConformance` from `@polvo/kernel/testing`, and the tool, channel, node
+   or harness suite for each thing you register (copy
+   `packages/plugins/slack/test/conformance.test.ts`). Test against a fake of the outside
+   service; never against the real one in the test suite.
+6. **Load it.** Add the package to `apps/api/package.json` and to the list given to
+   `kernel.load([...])` in `apps/api/src/compose.ts`.
+7. **Say what it gives.** The plugins screen explains a plugin before it is switched on. Add its
+   abilities, its needs and what it contributes to `FACTS` in `apps/api/src/plugins/facts.ts`,
+   and a matching entry to the web mock in `apps/web/src/mock/fixtures/plugins.ts`.
+8. **Tables.** Plugins do not own migrations. A plugin's tables go in the tenant schema in
+   `packages/db` (the research plugin's are in `src/schema/research.ts`).
+9. **Be honest in the README.** Say what was run against the real service and what was only run
+   against a fake. `packages/plugins/cursor/README.md` and `packages/plugins/slack/README.md`
+   show the level of detail we want.
+
+A plugin never sends code to the browser. If it needs to show something in a chat, it emits a
+card from the closed set (`ctx.emit({ type: "card", card })`). A new kind of card is a change to
+`@polvo/shared` and `apps/web`, and needs a discussion first.
+
+## Add an automation step
+
+Two ways. Prefer the first.
+
+### From a tool (a plugin's step)
+
+**Copy from:** `slack.send` in `packages/plugins/slack/src/plugin.ts`.
+
+1. Write the tool ([Add an MCP tool](#add-an-mcp-tool)).
+2. In `enable`, register
+   `ctx.register.node(nodeFromTool(tool, { type: "<plugin id>.<name>", label }))`. The step's
+   form is the tool's input schema, its result is the tool's output, and an outward tool waits
+   for its own approval.
+3. Describe each input for the editor with zod `.meta()`: `title`, `description`, `examples`,
+   `advanced: true`, and a `widget` (`agent`, `workspace`, `tool`, `tool_input`, `textarea`,
+   `schedule`, `harness`, `model`). The editor draws the form from the schema; there is no screen
+   to write.
+4. Make the output a strict object, so a misspelt reference such as `{{find.output.itmes}}` is
+   caught when the automation is saved.
+5. Run `nodeConformance` on it.
+
+A trigger from a channel uses `channelMessageTrigger` the same way (`slack.message`).
+
+### A core step
+
+**Copy from:** `branchNode` in `packages/automations/src/nodes/actions.ts`, or `scheduleNode` in
+`packages/automations/src/nodes/triggers.ts` for a trigger.
+
+1. Define it with `defineNode`: `type` (`core.<name>`), `kind`, `label`, `description`, the
+   `config` and `output` schemas, `ports` if it branches, a `policy`, and `summarize`.
+2. An action implements `run(ctx)` and answers `succeeded`, `waiting` or `failed`. A step that
+   waits (on an approval, a run, a time) also implements `resume`. Pass `ctx.idempotencyKey` to
+   every side effect: a step may run again after a restart.
+3. A trigger implements `arm(ctx)` and calls `ctx.fire({ key, payload })`. The key makes a firing
+   happen exactly once.
+4. Add it to `CORE_NODE_TYPES` and `createCoreNodes` in
+   `packages/automations/src/nodes/index.ts`.
+5. Test it in `packages/automations/test/`, including `nodeConformance`, and update the "Step
+   types" table in the [automations README](../packages/automations/README.md).
+
+Either way, a step reaches agents, tools, approvals and budgets through `ctx.services`. Nothing in
+a step's settings is ever evaluated as code.
+
+## Add a bundled agent or skill
+
+**Copy from:** `packages/bundles/content/agents/` and `packages/bundles/content/skills/`. The
+[bundles README](../packages/bundles/README.md) is the authority on the fields.
+
+1. **Add the file.**
+   - An agent is `content/agents/<name>.md`: front matter, then its instructions as the body.
+   - A skill is `content/skills/<slug>/SKILL.md`: front matter, then the skill body.
+   - An automation is `content/automations/<slug>.json`.
+2. **The key** is `core/<slug>` and never changes once published. Installed copies find their
+   updates by it.
+3. **Front matter.** Every entry has `key`, `version`, `name`, `summary`, `pitch`, `tags` and
+   `needs`. A skill's `description` starts with "Use this when". An agent lists only skill keys
+   that exist, and the tools it may use.
+4. **To change an existing entry,** edit it and raise its `version` by one. Owners who installed
+   it are then offered the update, and keep their own names and looks.
+5. **Refresh the lock and test:**
+
+   ```sh
+   pnpm --filter @polvo/bundles lock
+   pnpm --filter @polvo/bundles test
+   ```
+
+   A test compares each entry's content hash with `test/versions.lock.json`, so a content change
+   without a version bump fails.
+6. **Team lines and first-run picks** are in `content/team.json` and `content/starters.json`. The
+   team shape must stay free of loops (tested).
+7. **Mirror it in the web mock** if the entry shows in the Market:
+   `apps/web/src/mock/fixtures/market.ts`.
+8. **Keep the text plain.** Short instructions, a "When unsure:" paragraph for an agent, no real
+   company or person names, no secrets, and no hard-coded memory path (the host names the memory
+   folder at run time).
+
+A plugin can ship its own bundle the same way, as data on `plugin.bundle`; the research plugin
+does (`packages/plugins/research/src/bundle`).
+
+## Add an MCP tool
+
+Agents call tools through the engine's MCP proxy. You never register anything with the proxy
+itself: you define a tool, register it with the kernel, and the proxy offers it to the runs that
+were granted it.
+
+**Copy from:** `packages/plugins/slack/src/tool.ts` for an outward tool with an approval;
+`packages/web-tools/src/tools.ts` for a read tool.
+
+1. **Define it** with `defineTool` from `@polvo/kernel`:
+   - `name`: `<plugin id>_<verb>`, lower snake case;
+   - `description`: the model reads this. Say when to use the tool and what comes back;
+   - `input` and `output`: strict zod objects. Describe each field;
+   - `effect`: `read` changes nothing, `write` changes the space's own data, `outward` leaves the
+     app;
+   - `credentialSlots`: the secret settings it reads, if any;
+   - `untrusted: true` when the output is text from outside (a web page, a message). It then
+     reaches the model as data in a marked block;
+   - `estimateCost` when a call costs money, in whole micro-USD.
+2. **An outward tool must define `confirm`.** It returns what the approval card says (`action`,
+   `summary`, `details`) and a `binding`: exactly what will be done, as plain JSON. After the
+   owner says yes, `execute` acts on `ctx.approved.binding`, not on the input. The card describes;
+   `execute` does only what the card showed.
+3. **`execute(input, ctx)`** returns `{ output, costMicrousd? }`. Read a secret only inside
+   `ctx.secrets.use(slot, fn)`. Pass `ctx.idempotencyKey` to anything that must not happen twice.
+   Use `ctx.emit` for a progress line or a card, never for a secret.
+4. **Register it.**
+   - In a plugin: `ctx.register.tool(tool)` inside `enable`.
+   - As part of the host: a `HostContribution` in the list given to `createKernel({ host })` in
+     `apps/api/src/compose.ts`. Copy `webToolsHost` in `packages/web-tools/src/host.ts` or
+     `pagesHost` in `packages/pages/src/host.ts`.
+5. **Grant it.** A run is offered only the tools its agent was given, in the agent editor or in a
+   bundled agent's `tools` list. A tool marked `everyAgent: true` is granted to every run. It
+   must be a `read` tool with no credential slots (`defineTool` refuses anything else). Only the
+   two web tools are marked that way today, so talk to the maintainers before adding a third.
+6. **Limit where it shows** with `surface: ["agent"]` or `["automation"]`. The default is both.
+7. **Test it** with `toolConformance` from `@polvo/kernel/testing`, plus your own tests with
+   `createToolContext`.
+
+Tools that are part of the engine itself (`delegate`, `wait`, `permission`) are host tools
+registered through the engine's extension point (`packages/engine/src/extension/`). `wait` and
+`permission` are reserved names.

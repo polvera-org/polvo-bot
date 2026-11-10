@@ -1,0 +1,273 @@
+# Coding standards
+
+These are the rules the code already follows. They were written down from the code, the lint
+config and the package READMEs, not invented for this page. Where a rule is checked by a tool or a
+test, the page says which one.
+
+For the map of the code, read [architecture.md](architecture.md) first. For step-by-step recipes,
+see [patterns.md](patterns.md).
+
+## Tools
+
+| Tool | Config | Run it |
+| --- | --- | --- |
+| TypeScript 5, strict | `tsconfig.base.json` | `pnpm typecheck` |
+| ESLint 9, type-aware | `eslint.config.js` | `pnpm lint` |
+| Prettier | `.prettierrc` (double quotes, semicolons, trailing commas, 100 columns) | `pnpm format:check` |
+| Vitest | each package's `vitest.config.ts` | `pnpm test` |
+| Turborepo | `turbo.json` (`build`, `typecheck` and `test` build their dependencies first) | `pnpm build` |
+
+`pnpm check` runs build, lint, typecheck and test in that order. Prettier is not part of it, and
+some server files have lines longer than 100 columns. Format the lines you touch; do not reformat
+a whole file in a change that is about something else.
+
+## TypeScript
+
+Everything extends `tsconfig.base.json`:
+
+- `strict`, plus `noUncheckedIndexedAccess`, `noUnusedLocals`, `noUnusedParameters` and
+  `noFallthroughCasesInSwitch`.
+- `verbatimModuleSyntax` and `isolatedModules`: import types with `import type`.
+- ES modules everywhere (`"type": "module"`). Server packages use `NodeNext`, so a relative import
+  ends in `.js` (`import { x } from "./x.js"`). The browser apps and the kit use `Bundler`
+  resolution and leave the extension off.
+
+ESLint adds (as errors):
+
+- no `any` (`no-explicit-any`);
+- no promise left unhandled (`no-floating-promises`, `no-misused-promises`, `await-thenable`,
+  `require-await`). Use `void` for a promise you mean to drop;
+- across packages, import the public entry only: `@polvo/<pkg>`, never `@polvo/<pkg>/src/...` or
+  `/dist/...`;
+- in `apps/web`, a view (`src/routes`, `src/components`, `src/layout`) never imports `src/mock`.
+
+Unused names are a warning unless they start with `_`. The non-null `!` is allowed; it is common
+after an index access that `noUncheckedIndexedAccess` cannot see through.
+
+When a lint rule has to be switched off for one line, say why, on that line or the one above
+(`// eslint-disable-next-line <rule> -- <reason>`). Not every existing disable does yet; new ones
+should.
+
+## Module layout
+
+- A package is `src/`, `test/` and a `README.md`. `src/index.ts` is the public entry and the only
+  thing other packages import. A few packages have a second entry declared in `exports`
+  (`@polvo/kernel/harness`, `@polvo/kernel/testing`, `@polvo/db/research`, `@polvo/pages/testing`).
+- Larger packages are split by area: a folder with its own `index.ts`, re-exported from
+  `src/index.ts` with one line (`packages/engine/src/`). An area never exports from inside another
+  area's folder.
+- Dependencies point one way. The kernel imports nothing of ours; plugins import the kernel and
+  never the engine; packages reach the engine through the kernel's service keys. The full list is
+  in [architecture.md](architecture.md#who-may-import-whom).
+- A factory takes its dependencies as arguments (`createEngine({...})`, `createPagesService({...})`,
+  `createApp(deps)`). Nothing below the composition root reads `process.env`: configuration is
+  parsed once (`apps/api/src/config.ts`, `engineConfigFromEnv`) and passed in. That is what lets
+  every package be tested alone.
+- Most source files open with a short comment that says what the file is for and why it is shaped
+  that way. Keep it true when you change the file.
+
+## Naming
+
+| Thing | Convention | Example |
+| --- | --- | --- |
+| Package | `@polvo/<name>`; plugins `@polvo/plugin-<name>` in `packages/plugins/<name>` | `@polvo/plugin-slack` |
+| Factory | `create<Thing>` | `createKernel`, `createPagesService` |
+| Definition helper | `define<Thing>` | `definePlugin`, `defineTool`, `defineNode` |
+| Route module | `<domain>Routes(app, ctx)` in `apps/api/src/routes/<domain>.ts` | `skillRoutes` |
+| DTO mapper | `<thing>Dto(row)` in `apps/api/src/dto/map.ts` | `skillDto` |
+| Shared schema | `<thing>Schema` (output), `<thing>InputSchema`, `<thing>PatchSchema`; types `<Thing>Dto`, `<Thing>Input`, `<Thing>Patch` | `skillSchema`, `SkillPatch` |
+| React component | `PascalCase.tsx` | `SkillRow.tsx` |
+| Hook | `use<Thing>` | `useSkills`, `useSpaceQuery` |
+| Test | `<subject>.test.ts(x)` under `test/` | `test/stream.test.ts` |
+| Tool name | `<plugin id>_<verb>`, lower snake case | `slack_post`, `page_publish` |
+| Automation step type | `<plugin id>.<name>` | `core.schedule`, `slack.message` |
+| Bundle key | `<plugin>/<slug>`, never changed once published | `core/pixel` |
+| Environment variable | `POLVO_<NAME>` (three of the API's own have no prefix: `DATABASE_URL`, `BETTER_AUTH_SECRET`, `CREDENTIALS_MASTER_KEY`) | `POLVO_DATA_DIR` |
+| CSS class in the kit | `polvo-<component>`, `polvo-<component>--<variant>` | `polvo-button--sky` |
+| Design token | `--polvo-<name>` | `--polvo-text-muted` |
+
+Other file names follow their neighbours. Both `camelCase.ts` and `kebab-case.ts` exist; match the
+folder you are in.
+
+Units go in the name: money is an integer number of micro-dollars (`costMicrousd`), and durations
+are milliseconds (`timeoutMs`).
+
+## Errors
+
+- **A package throws its own typed error with a `code`**: `KernelError`, `EngineError`,
+  `WorkspaceError`, `AutomationError`, `PagesError`. Callers branch on the code, never on the
+  message.
+- **The API maps them in one place**, `apps/api/src/http/errors.ts`. A route only throws:
+  `notFound("That skill")`, `conflict("...")`, `invalid("...")` or an `ApiError`. Every error
+  response is `{ error: { code, message, details? } }`, and the codes and their HTTP statuses are
+  the list in `packages/shared/src/errors.ts`.
+- **Expected outcomes are values, not exceptions.** A repository returns `busy` or `duplicate`
+  from `createRun`, and `null` or `changed: false` from a compare-and-set that lost. A tool call
+  answers `{ status: "refused", reason, message }`. The router and the writing helpers never
+  throw. A harness's event stream never throws: a crash is a fatal `error` event.
+- **Messages are for a person.** Say what happened and what to do next, in a sentence, without a
+  code or a stack. A refusal an agent reads is written so the owner can read it too.
+- **No error carries a secret.** Credential errors name the slot, never the value.
+- **Fail at boot, all at once.** Configuration problems are collected and reported together
+  (`ConfigError`).
+
+## Tests
+
+- Tests live in a `test/` folder beside `src/`, not next to the files they test. The engine keeps
+  `test/<area>/` to mirror `src/<area>/`.
+- Everything runs under Vitest with no browser. UI tests use jsdom and Testing Library. Do not add
+  browser automation; visual review is done by a person.
+- **Database tests use a real Postgres.** They read only `TEST_DATABASE_URL`, refuse a database
+  named `polvo`, create and drop their own throwaway databases or spaces, and skip with a message
+  when no database is reachable. They are safe to run in parallel.
+- **No test calls a model.** The kernel ships a fake harness and a stand-in CLI that replays
+  recorded output (`@polvo/kernel/testing`). Use them.
+- **Run the conformance suite** for anything that implements a kernel contract: a plugin, a
+  harness, a tool, a channel, an automation step.
+- The API has contract tests (`apps/api/test/contract/`) that drive the composed server with the
+  web app's own client code and parse every answer with the shared schemas. A change to a route
+  or a DTO shows up there.
+- The web app's mock server (`apps/web/src/mock`) answers the same paths with the same shapes.
+  When a contract changes, change the mock in the same pull request.
+- A bundled agent, skill or automation has a version and a content hash in
+  `packages/bundles/test/versions.lock.json`. Changing content without raising the version fails
+  a test.
+
+## Routes and services (`apps/api`)
+
+- A route module is a function `xRoutes(app, ctx)` registered in `src/app.ts`. `ctx` carries
+  `deps` (`src/deps.ts`): the packages, already built. A route can reach a package only through
+  what `deps` lists.
+- Routes are thin: validate, call, map, answer. Logic lives in a package or a repository.
+- A route declares zod schemas for its `params`, `querystring` and `body`, and for its `response`
+  where it answers JSON of one shape. The shapes come from `@polvo/shared`. Fastify validates the
+  input and serializes the answer through them (`fastify-type-provider-zod`).
+- Database access goes through `inSpace(req, (db) => ...)` or `inSpaceTx` from
+  `src/http/context.ts`, which run on the request's own space. Never build a tenant handle by
+  hand in a route.
+- Rows are mapped to DTOs in `src/dto/map.ts` and nowhere else.
+- Authentication, the space check and the CSRF check are one global guard
+  (`src/http/guard.ts`). A route does not check them again. A host-level route opts out of the
+  space check with `config: { space: "none" }`.
+- Anything that leaves the app or cannot be undone goes through an approval or a typed
+  confirmation, checked again on the server whatever the app did.
+
+## Repositories and migrations (`packages/db`)
+
+- A repository is a plain function in `src/repos/` whose first argument is a database handle
+  (`TenantDb` or `LandlordDb`). The caller chooses the scope and the transaction; a repository
+  never opens its own.
+- Prefer one statement. State changes that can race are a compare-and-set in the `WHERE` clause.
+  Conflicts that are expected use `ON CONFLICT DO NOTHING` and return a value.
+- Queries on one handle run one after another, never with `Promise.all` over one client.
+- Patches ignore `undefined`; pass `null` to clear a field.
+- **Migrations:** edit the schema file (`src/schema/tenant.ts`, `research.ts` or `landlord.ts`),
+  then run `pnpm --filter @polvo/db db:generate`. Commit the generated SQL. For SQL that Drizzle
+  cannot express, add a custom migration. **Never edit a migration that has shipped.**
+- Plugins do not own migrations: every table is in the tenant schema folder.
+
+The full conventions are in the [db README](../packages/db/README.md).
+
+## The DTO contract between the API and the web app
+
+`packages/shared` is the contract. One zod schema is the source for the API's validation and for
+the web app's types.
+
+- A shape that crosses the wire is defined in `packages/shared/src/<domain>.ts` and exported from
+  its `index.ts`. The API validates with the schema; the web app imports the inferred type.
+- Shapes the API needs that `shared` does not have yet are kept in `apps/api/src/dto/pending.ts`,
+  each with a one-line note, until they move.
+- Run events are defined in the kernel, and `shared` mirrors them for the browser.
+- Dates are ISO strings. Money is integer micro-USD. Row ids are UUIDs; Market entries are
+  addressed by their bundle key.
+- Secrets are write-only: a credential's value goes in and never comes back out.
+- When a shape changes, change four things together: the shared schema, the route and its mapper,
+  the web mock, and the tests.
+
+## Frontend rules
+
+These apply to `apps/web`, `apps/www` and `packages/ui`. The authority is
+[packages/ui/DESIGN-A.md](../packages/ui/DESIGN-A.md); [design-system.md](design-system.md) is the
+short version.
+
+1. **Kit components only.** Never use a bare `<select>`, an unstyled `<input>`, `<textarea>`,
+   `<button>` or dialog, or a default scrollbar where `@polvo/ui` has a component (`Select`,
+   `Input`, `Textarea`, `Button`, `Dialog`, `ScrollArea` and the rest). A native control is drawn
+   by the browser and ignores the theme. If the component you need does not exist, add it to
+   `@polvo/ui` and use it everywhere; do not add one more native control.
+2. **Raw colours only in the token file.** `packages/ui/src/theme/tokens.css` is the only file
+   with raw colour values. Everything else reads `var(--polvo-*)`. The same goes for radius,
+   spacing, durations and elevation.
+3. **Light and dark, both checked.** Every new screen and component must be correct in both
+   themes before it is done.
+4. **Hover against active.** Check each `:hover` against its selected or active state for
+   contrast, in both themes. A more specific `:hover` rule quietly beating a selected rule is a
+   bug we have had more than once. Hover and pressed are overlays painted as `background-image`;
+   selection is a `background-color`. Keep them on separate channels. Text contrast is asserted in
+   `packages/ui/test/contrast.test.ts`.
+5. **No nested cards.** If something can be printed on the page without a border or a card, it
+   is. Lists are rows ruled by hairlines. A card is an object you can pick up, something floating
+   (menu, dialog, sheet, toast), or the one thing waiting on a yes or a no. Never a card inside a
+   card.
+6. **No mascot on consent surfaces.** Approval cards, delete dialogs, the Market's update sheet
+   and any screen that asks for access are plain: no character, no expressions. A plugin has no
+   face either.
+7. **Phosphor icons only.** One icon set, `@phosphor-icons/react`, drawn through the kit's
+   `Icon`. Import each glyph from its own file
+   (`@phosphor-icons/react/dist/csr/<Name>`), never from the package root.
+8. **Four colours, one job each.** Ink is words and consent. Sky is Polvo and work in motion.
+   Lime means something waits on the owner. Flame means it failed or cannot be undone. Do not use
+   one for another's job, or for decoration.
+9. **State is never colour alone.** An agent's state is a face, a pose and a glyph, and it is also
+   said in words next to it (`StatusPill`).
+10. **Motion means something is happening.** Durations come from the tokens, which are zero under
+    "reduce motion".
+11. **Phone width.** 360 px with no horizontal scroll. Targets are at least 44 by 44 px.
+    Everything works with a keyboard, and focus is always visible.
+
+In `apps/web`:
+
+- A screen reaches the network only through `src/api`. Server state lives in TanStack Query;
+  space-scoped queries use `useSpaceQuery`, so nothing is requested without a space.
+- Each area owns one folder under `src/routes/` and exports its routes from that folder's
+  `index.tsx`.
+- Loading, error and empty are drawn the same way everywhere: use `QueryView`.
+
+A kit component is a folder under `packages/ui/src/components/<Name>/` with the component, its
+CSS, an `index.ts` and a `USAGE.md`, plus a test in `packages/ui/test/`.
+
+## Writing for the interface
+
+- Short, plain, friendly. Write to one person.
+- A button is a verb and a noun: "Add a key".
+- No jargon. Words of ours get a plain gloss: say "needs your OK", not "approval"; "keys &
+  logins", not "credentials"; "hand work to", not "delegate"; "folder", not "workspace". Never
+  show "session", "segment", "node", "edge" or "DTO".
+- Errors say what happened and what to do next, without blame and without codes.
+- No exclamation marks to sound friendly.
+- Say only what the app does. No claims the product cannot back.
+- On the landing page every word lives in `apps/www/src/content.ts`, so it can be reviewed in one
+  place.
+
+Docs follow the same voice: plain English, short sentences, active voice, and say what is
+uncertain or untested.
+
+## Secrets
+
+- **Never log a secret.** The API's logger (`apps/api/src/logger.ts`) writes through the redactor,
+  and request cookies and authorization headers never reach a log line. Log through the logger
+  you were handed (`deps.log`, `ctx.log`, `req.log`), so the line passes the redactor. Do not build
+  a second one.
+- **Never put a secret in a transcript.** Nothing a model reads or writes may contain one: not a
+  prompt, not a tool result, not a run event, not a card. Tool output is redacted, and a secret
+  callback that returns its own secret is refused.
+- **A secret exists only inside a callback**: `ctx.secrets.use(slot, fn)` or
+  `credentials.withSecret(...)`. Do not copy it into a variable that outlives the call.
+- **Never on a command line.** Tokens go to a harness through a private file or the environment,
+  never `argv`.
+- **Never in git, fixtures or tests.** Recorded CLI output in `test/fixtures` is scrubbed. Use
+  obviously fake values in tests.
+- **Do not read `.env` files** from code or from an agent. `apps/api/.env` is written once by the
+  dev stack, readable only by you, and never printed.
+- A link that works without signing in (a page preview) is treated as a secret: it reaches the
+  owner on a card and never reaches a model.
