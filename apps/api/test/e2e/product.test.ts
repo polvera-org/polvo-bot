@@ -82,7 +82,10 @@ describe.skipIf(!reachable)("the composed product", () => {
     const { frames } = await c.stream(runId);
     expect(frames[0]).toMatchObject({ event: "run.status", data: { status: "queued" } });
     expect(frames.at(-1)).toMatchObject({ event: "run.status", data: { status: "succeeded" } });
-    expect(frames.map((f) => f.id)).toEqual(frames.map((_, i) => i + 1));
+    // Ids are the run's own seq, rising; internal notices (router_skipped) are not sent, so gaps are fine.
+    const ids = frames.map((f) => Number(f.id));
+    expect(ids).toEqual([...ids].sort((a, b) => a - b));
+    expect(new Set(ids).size).toBe(ids.length);
     expect(frames.filter((f) => f.event === "text.delta").map((f) => f.data.text).join("")).toBe("Hello, I am Pixel.");
 
     const page = await c.get<{ items: { kind: string }[]; events: { type: string; text?: string }[] }>(`/api/threads/${thread}/messages`);
