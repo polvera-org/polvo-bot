@@ -55,7 +55,7 @@ describe("market mock: the catalog", () => {
     const all = await list(s);
     const core = all.filter((e) => e.id.startsWith("core/"));
     expect(core.filter((e) => e.kind === "agent").map((e) => e.name)).toEqual([
-      "Otto",
+      "Polvo",
       "Juno",
       "Noor",
       "Bram",

@@ -92,7 +92,7 @@ describe("first run", () => {
     const user = userEvent.setup();
     const { router, server } = await fresh({ at: "/automations" });
     // polvera hosts, big and short: who it is, what this is, how long.
-    expect(await h1()).toHaveTextContent("Hi, I'm polvera. Let's get you set up.");
+    expect(await h1()).toHaveTextContent("Hi, I'm Polvo! Let's get you set up.");
     expect(
       screen.getByText("Your own team of AI agents, running on this computer."),
     ).toBeInTheDocument();
@@ -105,7 +105,7 @@ describe("first run", () => {
     expect(await h1()).toHaveTextContent("Meet your main agent.");
     expect(screen.getByText("Step 2 of 6")).toBeInTheDocument();
     const name = screen.getByLabelText("Name");
-    expect(name).toHaveValue("Otto");
+    expect(name).toHaveValue("Polvo");
     expect(name).toHaveFocus();
     await user.click(screen.getByRole("button", { name: "Another name" }));
     expect(name).toHaveValue("Mara");
@@ -192,7 +192,7 @@ describe("first run", () => {
     const mara = agents.find((a) => a.name === "Mara")!;
     expect(mara.avatarSeed).toBe("lead-moss");
     expect(mara.instructions).toMatch(/^You are the owner's main agent\./);
-    expect(mara.instructions).not.toContain("Otto");
+    expect(mara.instructions).not.toContain("Polvo");
     expect(mara.traits).toEqual(["plain", "thorough", "asks-first"]);
     const edges = (
       await inSpace<{ items: { fromAgentId: string; toAgentId: string }[] }>(server, "/team/edges")
@@ -358,7 +358,7 @@ describe("first run", () => {
     await user.keyboard("{Enter}");
     // The team: a step with nothing to type puts focus on its question (script-only focus, so
     // it is a heading, not a tab stop); Space unticks.
-    expect(await h1()).toHaveTextContent("Who's on Otto's team?");
+    expect(await h1()).toHaveTextContent("Who's on Polvo's team?");
     expect(await h1()).toHaveFocus();
     expect(await h1()).toHaveAttribute("tabindex", "-1");
     await user.tab();
@@ -377,12 +377,12 @@ describe("first run", () => {
     await user.tab();
     expect(screen.getByRole("button", { name: "Continue" })).toHaveFocus();
     await user.keyboard("{Enter}");
-    expect(await h1()).toHaveTextContent("Otto is ready to meet you.");
+    expect(await h1()).toHaveTextContent("Polvo is ready to meet you.");
     expect(await h1()).toHaveFocus();
     for (let i = 0; i < 6; i++) await user.tab(); // five summary rows, then the message
-    expect(screen.getByLabelText("Your first message to Otto")).toHaveFocus();
+    expect(screen.getByLabelText("Your first message to Polvo")).toHaveFocus();
     await user.keyboard("{Tab}{Tab}{Tab}");
-    expect(screen.getByRole("button", { name: "Say hi to Otto" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Say hi to Polvo" })).toHaveFocus();
     await user.keyboard("{Enter}");
     await waitFor(() => expect(path(router)).toMatch(/^\/chat\//), { timeout: 3000 });
   });
@@ -420,10 +420,10 @@ describe("first run: the harness check", () => {
     await spaceStep(user);
     expect(await h1()).toHaveTextContent("Your agents need a program to think with.");
     await user.click(screen.getByRole("button", { name: "Continue without one" }));
-    expect(await h1()).toHaveTextContent("Otto is ready to meet you.");
+    expect(await h1()).toHaveTextContent("Polvo is ready to meet you.");
     expect(screen.queryByLabelText(/Your first message/)).toBeNull();
-    expect(screen.getByText("Otto's chat will be waiting.")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Open Otto's chat" }));
+    expect(screen.getByText("Polvo's chat will be waiting.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Open Polvo's chat" }));
     await waitFor(() => expect(path(router)).toMatch(/^\/chat\//), { timeout: 3000 });
   });
 });
@@ -550,7 +550,7 @@ describe("demo switches (mock only)", () => {
     expect(status.lead).toBeNull();
     await server.fetch("/api/__mock/fresh-install", { method: "POST" });
     status = (await (await server.fetch("/api/setup")).json()) as SetupStatus;
-    expect(status.lead).toMatchObject({ id: "core/lead", name: "Otto", avatarSeed: "otto-lead" });
+    expect(status.lead).toMatchObject({ id: "core/lead", name: "Polvo", avatarSeed: "otto-lead" });
     expect(status.lead!.firstMessage).toMatch(/^Hi\. /);
   });
 
@@ -669,7 +669,7 @@ describe("first run: the page's styles", () => {
 
 describe("first run: the main agent", () => {
   it("suggests names that are not taken, in turn", () => {
-    expect(nextName("Otto")).toBe("Mara");
+    expect(nextName("Polvo")).toBe("Mara");
     expect(nextName("Mara", ["Theo"])).toBe("Iris");
     expect(nextName("someone else")).toBe(NAME_IDEAS[0]);
     expect(nextName(NAME_IDEAS[NAME_IDEAS.length - 1]!)).toBe(NAME_IDEAS[0]);

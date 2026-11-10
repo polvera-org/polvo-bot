@@ -65,7 +65,7 @@ export const personalityById = (id: string): Personality =>
 
 /** Friendly names to suggest. None is a ready-made agent's name. */
 export const NAME_IDEAS = [
-  "Otto",
+  "Polvo",
   "Mara",
   "Theo",
   "Iris",
