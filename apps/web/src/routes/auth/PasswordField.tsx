@@ -1,5 +1,6 @@
-import { IconButton, Input, type InputProps } from "@polvo/ui";
-import { Eye, EyeOff } from "lucide-react";
+import { Icon, IconButton, Input, type InputProps } from "@polvo/ui";
+import { EyeIcon } from "@phosphor-icons/react/dist/csr/Eye";
+import { EyeSlashIcon } from "@phosphor-icons/react/dist/csr/EyeSlash";
 import { forwardRef, useState } from "react";
 
 /**
@@ -21,7 +22,7 @@ export const PasswordField = forwardRef<HTMLInputElement, Omit<InputProps, "type
         />
         <IconButton
           className="auth-password__toggle"
-          icon={shown ? <EyeOff /> : <Eye />}
+          icon={<Icon icon={shown ? EyeSlashIcon : EyeIcon} />}
           aria-label={shown ? "Hide password" : "Show password"}
           aria-pressed={shown}
           onClick={() => setShown((v) => !v)}

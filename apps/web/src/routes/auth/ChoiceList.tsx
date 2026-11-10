@@ -1,5 +1,5 @@
-import { AgentAvatar } from "@polvo/ui";
-import { Check } from "lucide-react";
+import { AgentAvatar, Icon } from "@polvo/ui";
+import { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
 import { useId, type ReactNode } from "react";
 
 export interface Choice {
@@ -10,10 +10,23 @@ export interface Choice {
   leading?: ReactNode;
 }
 
+/** The mark at the end of a row: empty, or ink with a check once chosen. */
+function Mark({ checked, square = false }: { checked: boolean; square?: boolean }) {
+  return (
+    <span
+      className={square ? "auth-choice__mark auth-choice__mark--square" : "auth-choice__mark"}
+      aria-hidden="true"
+    >
+      {checked ? <Icon icon={CheckIcon} size={14} /> : null}
+    </span>
+  );
+}
+
 /**
- * Pick one of a few rows: a radio group drawn as roomy rows with a check on the chosen one.
- * Native radios underneath (visually hidden), so arrow keys, Tab and screen readers behave as
- * they should. Built here because the kit has no radio yet; a candidate for `@polvo/ui`.
+ * Pick one of a few rows: a radio group printed on the page as rows ruled by hairlines, with a
+ * check on the chosen one. Native radios underneath (visually hidden), so arrow keys, Tab and
+ * screen readers behave as they should. Built here because the kit has no radio yet; a candidate
+ * for `@polvo/ui`.
  */
 export function ChoiceList({
   label,
@@ -62,9 +75,7 @@ export function ChoiceList({
                 </span>
               ) : null}
             </span>
-            <span className="auth-choice__mark" aria-hidden="true">
-              {checked ? <Check /> : null}
-            </span>
+            <Mark checked={checked} />
           </label>
         );
       })}
@@ -73,16 +84,17 @@ export function ChoiceList({
 }
 
 /**
- * Pick one octopus: a radio group of faces drawn from avatar seeds, a ring on the chosen one.
- * Native radios underneath (visually hidden), so arrows choose. `labelFor` names each face for
- * screen readers ("Face 3").
+ * Pick one look: a radio group of characters drawn from avatar seeds by the Polvo engine, each
+ * printed on the page with no tile behind it. The chosen one gets the sky fill and an ink edge,
+ * and it is the only one that moves. Native radios underneath (visually hidden), so arrows
+ * choose. `labelFor` names each look for screen readers ("Look 3: moss with a beret").
  */
-export function FacePicker({
+export function LookPicker({
   label,
   seeds,
   value,
   onChange,
-  labelFor = (_seed, i) => `Face ${i + 1}`,
+  labelFor = (_seed, i) => `Look ${i + 1}`,
 }: {
   label: string;
   seeds: string[];
@@ -90,14 +102,14 @@ export function FacePicker({
   onChange: (seed: string) => void;
   labelFor?: (seed: string, index: number) => string;
 }) {
-  const group = `face-${useId()}`;
+  const group = `look-${useId()}`;
   return (
-    <div role="radiogroup" aria-label={label} className="auth-faces">
+    <div role="radiogroup" aria-label={label} className="auth-looks">
       {seeds.map((seed, i) => {
         const id = `${group}-${i}`;
         const checked = seed === value;
         return (
-          <label key={seed} htmlFor={id} className="auth-face" data-checked={checked || undefined}>
+          <label key={seed} htmlFor={id} className="auth-look" data-checked={checked || undefined}>
             <input
               id={id}
               type="radio"
@@ -108,7 +120,12 @@ export function FacePicker({
               className="auth-choice__input"
               aria-label={labelFor(seed, i)}
             />
-            <AgentAvatar seed={seed} size={56} {...(checked ? { mood: "happy" as const } : {})} />
+            <AgentAvatar
+              seed={seed}
+              size={60}
+              animated={checked}
+              {...(checked ? { mood: "happy" as const } : {})}
+            />
           </label>
         );
       })}
@@ -117,7 +134,7 @@ export function FacePicker({
 }
 
 /**
- * Pick any of a few rows: the same roomy rows as `ChoiceList`, with a square check, over native
+ * Pick any of a few rows: the same rows as `ChoiceList`, with a square check, over native
  * checkboxes (visually hidden) so Space, Tab and screen readers behave as they should.
  */
 export function CheckList({
@@ -173,9 +190,7 @@ export function CheckList({
                 </span>
               ) : null}
             </span>
-            <span className="auth-choice__mark auth-choice__mark--square" aria-hidden="true">
-              {checked ? <Check /> : null}
-            </span>
+            <Mark checked={checked} square />
           </label>
         );
       })}
