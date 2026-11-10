@@ -1,0 +1,221 @@
+/**
+ * The team as the screen sees it: who is in it, who can ask whom, in which order to draw them,
+ * and the sentences that say so. Pure, so the picture, the list and the sheet agree, and so it
+ * can be tested without a browser.
+ */
+import {
+  checkDelegationLine,
+  DELEGATION_MAX_DEPTH,
+  type DelegationLine,
+  type DelegationRefusal,
+} from "@polvo/shared";
+
+import type { Agent, DelegationEdge } from "../../api";
+import { agentSeed } from "../../lib/agents";
+
+export interface Member {
+  id: string;
+  name: string;
+  seed: string;
+  job: string;
+  /** Not in the owner's chats: only other agents talk to it. */
+  helperOnly: boolean;
+}
+
+export interface Team {
+  members: Member[];
+  byId: Map<string, Member>;
+  lines: DelegationEdge[];
+  /** Rows to draw, top to bottom: those nobody asks first, each helper below everyone who asks it. */
+  tiers: Member[][];
+  helpersOf: (id: string) => Member[];
+  askersOf: (id: string) => Member[];
+  /** The line is being used right now (a helper is working for the agent that asked). */
+  inUse: (fromId: string, toId: string) => boolean;
+  /** The agent that this one is working for right now, if any. */
+  workingFor: (id: string) => Member | null;
+  has: (fromId: string, toId: string) => boolean;
+}
+
+const lineKey = (from: string, to: string) => `${from}>${to}`;
+
+export function buildTeam(agents: readonly Agent[], edges: readonly DelegationEdge[]): Team {
+  const members: Member[] = agents.map((a) => ({
+    id: a.id,
+    name: a.name,
+    seed: agentSeed(a),
+    job: a.job,
+    helperOnly: !a.directChat,
+  }));
+  const byId = new Map(members.map((m) => [m.id, m]));
+  // A line to an agent that is gone (or not loaded yet) draws nothing.
+  const lines = edges.filter((e) => byId.has(e.fromAgentId) && byId.has(e.toAgentId));
+  const keys = new Set(lines.map((l) => lineKey(l.fromAgentId, l.toAgentId)));
+  const busy = new Set(
+    lines.filter((l) => l.inUse).map((l) => lineKey(l.fromAgentId, l.toAgentId)),
+  );
+  const order = new Map(members.map((m, i) => [m.id, i]));
+  const byOrder = (a: Member, b: Member) => order.get(a.id)! - order.get(b.id)!;
+
+  const helpersOf = (id: string) =>
+    lines
+      .filter((l) => l.fromAgentId === id)
+      .map((l) => byId.get(l.toAgentId)!)
+      .sort(byOrder);
+  const askersOf = (id: string) =>
+    lines
+      .filter((l) => l.toAgentId === id)
+      .map((l) => byId.get(l.fromAgentId)!)
+      .sort(byOrder);
+
+  return {
+    members,
+    byId,
+    lines,
+    tiers: arrange(members, lines),
+    helpersOf,
+    askersOf,
+    inUse: (from, to) => busy.has(lineKey(from, to)),
+    workingFor: (id) => {
+      const l = lines.find((x) => x.inUse && x.toAgentId === id);
+      return l ? byId.get(l.fromAgentId)! : null;
+    },
+    has: (from, to) => keys.has(lineKey(from, to)),
+  };
+}
+
+/**
+ * Tiers by the longest chain of askers above each agent, then ordered so lines cross as little
+ * as they can (each agent drifts towards the middle of the ones it is joined to). Same input,
+ * same picture: nothing depends on time or randomness.
+ */
+export function arrange(members: readonly Member[], lines: readonly DelegationLine[]): Member[][] {
+  const askers = new Map<string, string[]>();
+  const helpers = new Map<string, string[]>();
+  for (const l of lines) {
+    askers.set(l.toAgentId, [...(askers.get(l.toAgentId) ?? []), l.fromAgentId]);
+    helpers.set(l.fromAgentId, [...(helpers.get(l.fromAgentId) ?? []), l.toAgentId]);
+  }
+  const depth = new Map<string, number>();
+  const visiting = new Set<string>();
+  const depthOf = (id: string): number => {
+    const known = depth.get(id);
+    if (known !== undefined) return known;
+    if (visiting.has(id)) return 0; // a loop in old data: draw it, do not hang
+    visiting.add(id);
+    const d = Math.max(-1, ...(askers.get(id) ?? []).map(depthOf)) + 1;
+    visiting.delete(id);
+    depth.set(id, d);
+    return d;
+  };
+  const tiers: Member[][] = [];
+  for (const m of members) (tiers[depthOf(m.id)] ??= []).push(m);
+  const rows = tiers.filter((t) => t !== undefined);
+
+  // Agents with helpers lead the top row, so the busiest families sit in the middle of the eye.
+  rows[0]?.sort((a, b) => (helpers.get(b.id)?.length ?? 0) - (helpers.get(a.id)?.length ?? 0));
+
+  const pos = new Map<string, number>();
+  const place = (row: Member[]) =>
+    row.forEach((m, i) => pos.set(m.id, row.length === 1 ? 0.5 : i / (row.length - 1)));
+  rows.forEach(place);
+  const centre = (ids: string[] | undefined, fallback: number) => {
+    const xs = (ids ?? []).map((id) => pos.get(id)).filter((x): x is number => x !== undefined);
+    return xs.length ? xs.reduce((s, x) => s + x, 0) / xs.length : fallback;
+  };
+  const sortBy = (row: Member[], neighbours: Map<string, string[]>) => {
+    const keyed = row.map((m, i) => ({ m, k: centre(neighbours.get(m.id), pos.get(m.id) ?? i) }));
+    keyed.sort((a, b) => a.k - b.k);
+    row.splice(0, row.length, ...keyed.map((x) => x.m));
+    place(row);
+  };
+  for (let pass = 0; pass < 2; pass++) {
+    for (let i = 1; i < rows.length; i++) sortBy(rows[i]!, askers);
+    for (let i = rows.length - 2; i >= 0; i--) sortBy(rows[i]!, helpers);
+  }
+  return rows;
+}
+
+// ---- words -------------------------------------------------------------------------------------
+
+/** "Noor", "Noor and Scout", "Noor, Scout and Bram". */
+export function names(list: readonly { name: string }[]): string {
+  const n = list.map((m) => m.name);
+  if (n.length <= 1) return n[0] ?? "";
+  return `${n.slice(0, -1).join(", ")} and ${n[n.length - 1]}`;
+}
+
+/** "Juno can ask Noor and Scout for help." */
+export function canAskSentence(team: Team, m: Member): string {
+  const h = team.helpersOf(m.id);
+  return h.length
+    ? `${m.name} can ask ${names(h)} for help.`
+    : `${m.name} doesn't ask anyone for help yet.`;
+}
+
+/** "Juno and Quill can ask Scout." */
+export function askedBySentence(team: Team, m: Member): string {
+  const a = team.askersOf(m.id);
+  if (a.length) return `${names(a)} can ask ${m.name}.`;
+  return m.helperOnly
+    ? `Nobody can ask ${m.name} yet, and it isn't in your chats, so it has nothing to do.`
+    : `No other agent asks ${m.name}. You talk to it in your chats.`;
+}
+
+/** One line per agent: what the picture shows, for screen readers and the list. */
+export function summary(team: Team, m: Member): string {
+  const busy = team.workingFor(m.id);
+  const parts = [canAskSentence(team, m), askedBySentence(team, m)];
+  if (m.helperOnly) parts.push("Not in your chats.");
+  if (busy) parts.push(`Working for ${busy.name} right now.`);
+  return parts.join(" ");
+}
+
+/** Why a line cannot be drawn, in a short phrase for a row, and in full for a message. */
+export interface RefusalWords {
+  short: string;
+  full: string;
+}
+
+export function refusalWords(
+  refusal: DelegationRefusal,
+  nameOf: (id: string) => string,
+): RefusalWords {
+  const n = refusal.path.map(nameOf);
+  switch (refusal.reason) {
+    case "self":
+      return { short: "Can't ask itself", full: "An agent can't ask itself for help." };
+    case "loop": {
+      // path: from, to, …, from
+      const from = n[0]!;
+      const to = n[1]!;
+      const between = n.slice(2, -1);
+      return {
+        short: "Would make a circle",
+        full: between.length
+          ? `${to} can already pass work to ${from} through ${names(between.map((name) => ({ name })))}. That would let them pass work in a circle.`
+          : `${to} can already ask ${from}. That would let them pass work in a circle.`,
+      };
+    }
+    case "too_long":
+      return {
+        short: "Chain would be too long",
+        full: `That would make a chain of ${n.length - 1} hand-offs: ${n.join(" → ")}. Work can be handed on at most ${DELEGATION_MAX_DEPTH} times in a row, so the last one could never be asked.`,
+      };
+    case "in_use":
+      return {
+        short: "Working on it now",
+        full: `${n[1]} is working on something ${n[0]} handed over. You can change this once it's done.`,
+      };
+  }
+}
+
+/** Why `from` may not ask `to` with these lines, or null when it may. */
+export function whyNot(team: Team, from: string, to: string): RefusalWords | null {
+  const refusal = checkDelegationLine(team.lines, { fromAgentId: from, toAgentId: to });
+  return refusal ? refusalWords(refusal, (id) => team.byId.get(id)?.name ?? "an agent") : null;
+}
+
+/** The set as plain lines, for `PUT /team/edges`. */
+export const asLines = (lines: readonly DelegationLine[]): DelegationLine[] =>
+  lines.map(({ fromAgentId, toAgentId }) => ({ fromAgentId, toAgentId }));
