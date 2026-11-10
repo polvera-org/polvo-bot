@@ -303,7 +303,7 @@ steps:
     title: "Claude Code harness plugin (opus)"
     depends_on: [kernel]
     artifacts: [packages/plugin-claude]
-    status: doing
+    status: done
 
   - id: plugin-cursor
     phase: implement
