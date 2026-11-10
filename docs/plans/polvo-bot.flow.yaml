@@ -367,7 +367,7 @@ steps:
     title: "Wire every package into one process, local dev stack on this Mac, end-to-end tests with the fake harness (opus)"
     depends_on: [api, delegation, pages, router, bundles, plugin-claude, plugin-cursor, plugin-slack, plugin-research]
     artifacts: [apps/api/src/compose.ts, apps/api/src/main.ts, apps/api/test/e2e]
-    status: doing
+    status: done
 
   - id: deploy-homelab
     phase: implement
