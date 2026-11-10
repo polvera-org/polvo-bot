@@ -112,7 +112,12 @@ export function Starters({
             onChange={() => toggle(p.entryId)}
             label={
               <span className="mk-pick__body">
-                <AgentAvatar seed={p.entry.avatarSeed ?? p.entry.name} size="md" />
+                {/* each in its own look; the ones you picked look pleased */}
+                <AgentAvatar
+                  seed={p.entry.avatarSeed ?? p.entry.name}
+                  size={44}
+                  mood={picked.includes(p.entryId) ? "happy" : undefined}
+                />
                 <span className="mk-pick__text">
                   <span className="mk-pick__name">{p.entry.name}</span>
                   <span className="mk-pick__line">{p.blurb}</span>
@@ -122,7 +127,7 @@ export function Starters({
           />
           <Link
             to={listingPath(p.entryId)}
-            className="mk-pick__more"
+            className="polvo-link mk-pick__more"
             aria-label={`About ${p.entry.name}`}
           >
             About

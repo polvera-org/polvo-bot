@@ -1,6 +1,10 @@
 import type { PluginHealth, SettingsAction } from "@polvo/shared";
-import { AgentAvatar, Banner, Button } from "@polvo/ui";
-import { CircleAlert, CircleCheck, CircleHelp, TriangleAlert } from "lucide-react";
+import { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
+import { ExclamationMarkIcon } from "@phosphor-icons/react/dist/csr/ExclamationMark";
+import { QuestionIcon } from "@phosphor-icons/react/dist/csr/Question";
+import { WarningCircleIcon } from "@phosphor-icons/react/dist/csr/WarningCircle";
+import { XIcon } from "@phosphor-icons/react/dist/csr/X";
+import { Banner, Button, Icon, TypingDots, type IconGlyph } from "@polvo/ui";
 import { useState } from "react";
 
 import {
@@ -9,18 +13,44 @@ import {
   type Plugin,
   type PluginActionResult,
 } from "../../api";
-import { checkedAgo, Rich } from "./model";
+import { checkedAgo, PluginIcon, Rich } from "./model";
 
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 type Tone = "ok" | "warn" | "bad";
+/**
+ * What the mark next to the status line says. Two are quiet outlines: `unknown` (never checked)
+ * and `off` (switched off and it would not work yet: nothing failed, nothing waits on anyone).
+ */
+type MarkTone = Tone | "unknown" | "off" | "checking";
 
 const toneOf = (h: PluginHealth): Tone =>
   h.status === "ok" ? "ok" : h.status === "degraded" ? "warn" : "bad";
 
-function CheckIcon({ state }: { state: PluginHealth["checks"][number]["state"] }) {
-  if (state === "ok") return <CircleCheck size={16} aria-hidden />;
-  if (state === "problem") return <CircleAlert size={16} aria-hidden />;
-  return <CircleHelp size={16} aria-hidden />;
+const MARK_GLYPH: Record<Exclude<MarkTone, "checking">, IconGlyph> = {
+  ok: CheckIcon,
+  warn: ExclamationMarkIcon,
+  bad: XIcon,
+  unknown: QuestionIcon,
+  off: ExclamationMarkIcon,
+};
+
+/**
+ * The mark of the status line, in the grammar of an agent's state glyph: an ink check when it
+ * works, ink on lime when it half works and wants a look, flame when it does not work. The
+ * words next to it always say the same thing.
+ */
+function StatusMark({ tone }: { tone: MarkTone }) {
+  return (
+    <span className="plugin-status__mark" data-tone={tone} aria-hidden>
+      {tone === "checking" ? null : <Icon icon={MARK_GLYPH[tone]} size={14} />}
+    </span>
+  );
+}
+
+function CheckMark({ state }: { state: PluginHealth["checks"][number]["state"] }) {
+  if (state === "ok") return <Icon icon={CheckIcon} size={16} />;
+  if (state === "problem") return <Icon icon={WarningCircleIcon} size={16} weight="fill" />;
+  return <Icon icon={QuestionIcon} size={16} />;
 }
 
 const STATE_WORD = { ok: "Fine", problem: "Problem", unknown: "Not checked" } as const;
@@ -65,9 +95,9 @@ export function StatusPanel({ plugin }: { plugin: Plugin }) {
 
   if (!health) {
     return (
-      <div className="plugin-status" data-tone="warn">
+      <div className="plugin-status" data-tone="unknown">
         <p className="plugin-status__line">
-          <CircleHelp size={20} aria-hidden /> Not checked yet.
+          <StatusMark tone="unknown" /> Not checked yet.
         </p>
         <div className="plugin-status__actions">
           <Button onClick={() => void checkAgain()} loading={checking}>
@@ -92,14 +122,13 @@ export function StatusPanel({ plugin }: { plugin: Plugin }) {
       ? [health.fix]
       : [health.message, tone === "ok" ? undefined : health.fix];
 
+  // Switched off, nothing has failed and nothing waits on anyone: the mark stays quiet.
+  const mark: MarkTone = checking ? "checking" : on || tone === "ok" ? tone : "off";
+
   return (
-    <div className="plugin-status" data-tone={checking ? "checking" : tone} aria-busy={checking}>
+    <div className="plugin-status" data-tone={mark} aria-busy={checking}>
       <p className="plugin-status__line">
-        {tone === "ok" ? (
-          <CircleCheck size={20} aria-hidden />
-        ) : (
-          <TriangleAlert size={20} aria-hidden />
-        )}
+        <StatusMark tone={mark} />
         <span role="status">{head}</span>
       </p>
       {lines.map((line, i) =>
@@ -121,12 +150,12 @@ export function StatusPanel({ plugin }: { plugin: Plugin }) {
               {checking ? (
                 <span className="plugin-status__pulse" aria-hidden />
               ) : (
-                <CheckIcon state={c.state} />
+                <CheckMark state={c.state} />
               )}
               <span className="plugin-status__check-label">{c.label}</span>
               {checking ? null : (
                 <span className="plugin-status__check-note">
-                  <span className="plugin__sr">{STATE_WORD[c.state]}. </span>
+                  <span className="polvo-sr-only">{STATE_WORD[c.state]}. </span>
                   {c.note ?? ""}
                 </span>
               )}
@@ -179,7 +208,10 @@ export function StatusPanel({ plugin }: { plugin: Plugin }) {
 
 type TryState = PluginActionResult | "running" | "lost";
 
-/** What came back from the plugin's own test, or what to do about it. */
+/**
+ * What came back from the plugin's own test, or what to do about it. The plugin answers under
+ * its own icon. A plugin is not an agent, so it has no face.
+ */
 function TryResult({
   plugin,
   action,
@@ -194,8 +226,15 @@ function TryResult({
   if (result === "running")
     return (
       <div className="plugin-try__row">
-        <AgentAvatar seed={plugin.id} state="working" size="lg" />
-        <p>{action?.help ?? "Trying it…"}</p>
+        <span className="plugin-try__who" aria-hidden>
+          <PluginIcon id={plugin.id} />
+        </span>
+        <div className="plugin-try__said">
+          <p className="plugin-try__bubble">
+            <TypingDots label="" />
+          </p>
+          <p className="plugin-try__caption">{action?.help ?? "Trying it…"}</p>
+        </div>
       </div>
     );
   if (result === "lost")
@@ -215,7 +254,9 @@ function TryResult({
   if (result.ok)
     return (
       <div className="plugin-try__row">
-        <AgentAvatar seed={plugin.id} mood="happy" size="lg" />
+        <span className="plugin-try__who" aria-hidden>
+          <PluginIcon id={plugin.id} />
+        </span>
         <div className="plugin-try__said">
           {result.reply ? <p className="plugin-try__bubble">{result.reply}</p> : null}
           <p className="plugin-try__caption">

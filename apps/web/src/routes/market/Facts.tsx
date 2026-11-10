@@ -1,8 +1,10 @@
-import { Badge, Markdown } from "@polvo/ui";
-import { Clock, Hand, MessageSquare, Sparkles, Zap } from "lucide-react";
+import { ChatCircleIcon } from "@phosphor-icons/react/dist/csr/ChatCircle";
+import { SparkleIcon } from "@phosphor-icons/react/dist/csr/Sparkle";
+import { AgentAvatar, Badge, Icon, Markdown } from "@polvo/ui";
 
 import type { MarketContent, MarketEntry } from "../../api";
 import { Disclosure } from "../../components/Disclosure";
+import { triggerGlyph } from "./EntryMark";
 import { docBody, limitsLine, orderedSteps, traitChips } from "./lib";
 
 type Of<K extends MarketContent["kind"]> = Extract<MarketContent, { kind: K }>;
@@ -41,7 +43,7 @@ function AgentFacts({ entry, content }: { entry: MarketEntry; content: Of<"agent
         </section>
       ) : null}
       <Disclosure summary={`Read ${entry.name}'s instructions`}>
-        <div className="mk-doc mk-doc--box">
+        <div className="mk-doc mk-doc--aside">
           <Markdown compact topHeading={3}>
             {docBody(content.instructions)}
           </Markdown>
@@ -67,7 +69,9 @@ function SkillFacts({ content }: { content: Of<"skill"> }) {
   );
 }
 
-const STEP_ICON = { schedule: Clock, manual: Hand, event: Zap } as const;
+/** What starts it, from the trigger step's type. */
+const triggerOf = (type: string) =>
+  type === "core.schedule" ? "schedule" : type === "core.manual" ? "manual" : "event";
 
 /** What a step does, in a few words, from its type (and who it asks). */
 function stepWords(type: string, agentName: string | null): string | null {
@@ -96,27 +100,27 @@ function RoutineFacts({ entry, content }: { entry: MarketEntry; content: Of<"aut
         </h2>
         <ol className="mk-steps" aria-label="Steps in order">
           {steps.map((n, i) => {
-            const Icon =
-              n.kind === "trigger"
-                ? STEP_ICON[
-                    n.type === "core.schedule"
-                      ? "schedule"
-                      : n.type === "core.manual"
-                        ? "manual"
-                        : "event"
-                  ]
-                : i === steps.length - 1 && n.type === "core.send_message"
-                  ? MessageSquare
-                  : Sparkles;
             const key = typeof n.config.agentId === "string" ? n.config.agentId : null;
-            const agent = key
-              ? (content.agents.find((a) => a.entryId === key)?.name ?? null)
-              : null;
-            const words = stepWords(n.type, agent);
+            const agent = key ? (content.agents.find((a) => a.entryId === key) ?? null) : null;
+            const words = stepWords(n.type, agent?.name ?? null);
             return (
               <li key={n.id} className="mk-step" data-kind={n.kind}>
                 <span className="mk-step__mark" aria-hidden>
-                  <Icon size={18} />
+                  {agent ? (
+                    // the step asks an agent: that agent, in its own look
+                    <AgentAvatar seed={agent.avatarSeed} size={28} />
+                  ) : (
+                    <Icon
+                      size={20}
+                      icon={
+                        n.kind === "trigger"
+                          ? triggerGlyph(triggerOf(n.type))
+                          : i === steps.length - 1 && n.type === "core.send_message"
+                            ? ChatCircleIcon
+                            : SparkleIcon
+                      }
+                    />
+                  )}
                 </span>
                 <span className="mk-step__text">
                   <span className="mk-step__label">{n.label}</span>

@@ -1,6 +1,6 @@
 import type { SettingsField } from "@polvo/shared";
-import { Button, FormField, FormStack, Input, Select, Switch } from "@polvo/ui";
-import { Check } from "lucide-react";
+import { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
+import { Button, FormField, FormStack, Icon, Input, Select, Switch } from "@polvo/ui";
 import { useState, type FormEvent } from "react";
 
 import { useAgents, useWorkspaces, type Plugin } from "../../api";
@@ -106,7 +106,7 @@ function Field({
             return (
               <div className="secret-saved">
                 <span className="secret-saved__mark">
-                  <Check size={16} aria-hidden /> Saved
+                  <Icon icon={CheckIcon} size={16} /> Saved
                 </span>
                 <span className="secret-saved__note">
                   polvo can use it, but never shows it again.

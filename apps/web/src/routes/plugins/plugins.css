@@ -1,20 +1,56 @@
-/* Plugins list and plugin page. Tokens only: no raw colour, radius or shadow. */
+/*
+ * Plugins list and plugin page, direction A. Everything is printed on the page: no fills behind
+ * a status, no tile behind an icon. Tokens only: no raw colour, radius or shadow.
+ */
 
-/* ---- list ---- */
+/* ---- list: set like the Connections list of the landing page ---- */
 
 .plugins-page {
   display: grid;
-  gap: var(--polvo-space-5);
+  gap: var(--polvo-space-6);
   padding-bottom: var(--polvo-space-6);
+  min-width: 0;
+}
+/* Rows run a little past the text column, so the picture in a row starts on the same edge as
+   the page's own words. The page gutter is never narrower. */
+.plugins-page .polvo-row-group,
+.plugin .polvo-row-group {
+  margin-inline: calc(var(--polvo-space-4) * -1);
 }
 .plugins-page__quiet {
   margin: 0;
   color: var(--polvo-text-muted);
   font-size: var(--polvo-text-md);
 }
+/* the icon: 28px in a 40px column, printed on the row */
+.plugin-row.polvo-nav-row {
+  min-height: 72px;
+  padding-block: var(--polvo-space-3);
+}
+.plugin-row .polvo-nav-row__icon {
+  min-width: 40px;
+  min-height: 40px;
+}
+.plugin-row .polvo-nav-row__icon > svg {
+  width: 28px;
+  height: 28px;
+}
+/* switched off: the icon goes quiet, the name stays readable, the mark says "Off" */
+.plugin-row:has([data-mark="off"]) .polvo-nav-row__icon {
+  color: var(--polvo-text-muted);
+}
+/* the name, with the state in words right next to it */
+.plugin-row__name {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px var(--polvo-space-3);
+}
+.plugin-row .polvo-nav-row__description {
+  line-height: var(--polvo-leading-normal);
+}
 .plugin-row__reason {
   color: var(--polvo-text);
-  font-weight: var(--polvo-weight-medium);
 }
 
 /* ---- the plugin page ---- */
@@ -23,33 +59,17 @@
   display: grid;
   gap: var(--polvo-space-6);
   padding-bottom: var(--polvo-space-7);
-  container-type: inline-size;
-}
-.plugin__tile {
-  display: inline-grid;
-  place-items: center;
-  width: 40px;
-  height: 40px;
-  border-radius: var(--polvo-radius-md);
-  background-color: var(--polvo-accent-subtle);
-  color: var(--polvo-accent);
-}
-.plugin__tile[data-mark="attention"] {
-  background-color: var(--polvo-warning-subtle);
-  color: var(--polvo-text);
-}
-.plugin__tile[data-mark="off"] {
-  background-color: var(--polvo-surface-2);
-  color: var(--polvo-text-muted);
+  min-width: 0;
 }
 .plugin__intro {
   margin: 0;
-  font-size: var(--polvo-text-md);
+  max-width: 40rem;
+  font-size: var(--polvo-text-lg);
   line-height: var(--polvo-leading-normal);
   color: var(--polvo-text);
+  overflow-wrap: anywhere;
 }
-.plugin__quiet,
-.plugin__about {
+.plugin__quiet {
   margin: 0;
   color: var(--polvo-text-muted);
   font-size: var(--polvo-text-sm);
@@ -79,11 +99,11 @@
   content: "";
   position: absolute;
   left: var(--polvo-space-1);
-  top: 0.6em;
-  width: 8px;
-  height: 8px;
+  top: 0.65em;
+  width: 6px;
+  height: 6px;
   border-radius: var(--polvo-radius-full);
-  background-color: var(--polvo-accent);
+  background-color: var(--polvo-text);
 }
 .plugin__needs li {
   padding-left: var(--polvo-space-4);
@@ -103,6 +123,11 @@
   gap: var(--polvo-space-5);
   margin-top: var(--polvo-space-4);
 }
+/* one column for the pictures, whether a row has an icon or an agent's face */
+.plugin__brought .polvo-nav-row__icon {
+  min-width: 32px;
+  min-height: 32px;
+}
 .plugin__code {
   padding: 0 var(--polvo-space-1);
   border-radius: var(--polvo-radius-sm);
@@ -112,89 +137,101 @@
   font-size: 0.92em;
   overflow-wrap: anywhere;
 }
-.plugin__sr {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  margin: -1px;
-  padding: 0;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-  white-space: nowrap;
-  border: 0;
-}
 .plugin__about {
-  text-align: center;
+  margin: 0;
+  font-family: var(--polvo-font-mono);
+  font-size: var(--polvo-text-xs);
+  color: var(--polvo-text-subtle);
 }
 
-/* ---- is it working? ---- */
+/* ---- is it working? One line with a mark, the fix, then the checks as ruled facts ---- */
 
 .plugin-status {
   display: grid;
   gap: var(--polvo-space-3);
-  padding: var(--polvo-space-4);
-  border-radius: var(--polvo-radius-card);
-  background-color: var(--polvo-surface-2);
+  min-width: 0;
   color: var(--polvo-text);
-}
-.plugin-status[data-tone="ok"] {
-  background-color: var(--polvo-success-subtle);
-}
-.plugin-status[data-tone="warn"] {
-  background-color: var(--polvo-warning-subtle);
-}
-.plugin-status[data-tone="bad"] {
-  background-color: var(--polvo-danger-subtle);
 }
 .plugin-status__line {
   display: flex;
   align-items: flex-start;
-  gap: var(--polvo-space-2);
+  gap: var(--polvo-space-3);
   margin: 0;
-  font-size: var(--polvo-text-md);
-  font-weight: var(--polvo-weight-semibold);
-  line-height: var(--polvo-leading-tight);
+  font-size: var(--polvo-text-lg);
+  font-weight: var(--polvo-weight-bold);
+  line-height: 24px;
+  overflow-wrap: anywhere;
 }
-.plugin-status__line > svg {
+/* The mark speaks the grammar of an agent's state glyph: an ink check, ink on lime, ink on
+   flame. Sky and lime are fills under ink, never words. */
+.plugin-status__mark {
+  display: inline-grid;
+  place-items: center;
   flex: none;
-  margin-top: 1px;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--polvo-radius-full);
 }
-.plugin-status[data-tone="ok"] .plugin-status__line > svg {
-  color: var(--polvo-success);
+.plugin-status__mark[data-tone="ok"] {
+  background-color: var(--polvo-solid);
+  color: var(--polvo-on-solid);
 }
-.plugin-status[data-tone="warn"] .plugin-status__line > svg {
-  color: var(--polvo-warning);
+.plugin-status__mark[data-tone="warn"] {
+  background-color: var(--polvo-lime);
+  color: var(--polvo-on-lime);
+  box-shadow: 0 0 0 var(--polvo-control-border) var(--polvo-lime-line);
 }
-.plugin-status[data-tone="bad"] .plugin-status__line > svg {
-  color: var(--polvo-danger);
+.plugin-status__mark[data-tone="bad"] {
+  background-color: var(--polvo-flame);
+  color: var(--polvo-on-flame);
+}
+.plugin-status__mark[data-tone="unknown"],
+.plugin-status__mark[data-tone="off"],
+.plugin-status__mark[data-tone="checking"] {
+  color: var(--polvo-text-muted);
+  box-shadow: inset 0 0 0 var(--polvo-control-border) var(--polvo-border-strong);
+}
+.plugin-status__mark[data-tone="checking"]::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: var(--polvo-radius-full);
+  background-color: var(--polvo-text-muted);
+  animation: plugin-pulse 900ms var(--polvo-ease-standard) infinite alternate;
 }
 .plugin-status__sub {
   margin: 0;
-  padding-left: calc(20px + var(--polvo-space-2));
-  font-size: var(--polvo-text-sm);
+  padding-left: calc(24px + var(--polvo-space-3));
+  max-width: 40rem;
+  font-size: var(--polvo-text-md);
   line-height: var(--polvo-leading-normal);
   color: var(--polvo-text);
 }
 .plugin-status__checks {
   display: grid;
-  gap: var(--polvo-space-2);
   margin: var(--polvo-space-1) 0 0;
-  padding: var(--polvo-space-3) 0 0 calc(20px + var(--polvo-space-2));
+  padding: 0;
   list-style: none;
-  border-top: 1px solid var(--polvo-border);
 }
 .plugin-status__check {
   display: grid;
-  grid-template-columns: 16px auto minmax(0, 1fr);
+  grid-template-columns: 24px auto minmax(0, 1fr);
   align-items: baseline;
-  column-gap: var(--polvo-space-2);
+  column-gap: var(--polvo-space-3);
+  padding-block: var(--polvo-space-3);
+  border-top: 1px solid var(--polvo-border);
   font-size: var(--polvo-text-sm);
+  line-height: var(--polvo-leading-normal);
+}
+.plugin-status__check:last-child {
+  border-bottom: 1px solid var(--polvo-border);
 }
 .plugin-status__check > svg {
   align-self: center;
+  justify-self: center;
 }
 .plugin-status__check[data-state="ok"] > svg {
-  color: var(--polvo-success);
+  color: var(--polvo-text);
 }
 .plugin-status__check[data-state="problem"] > svg {
   color: var(--polvo-danger);
@@ -202,7 +239,7 @@
 .plugin-status__check[data-state="unknown"] > svg {
   color: var(--polvo-text-subtle);
 }
-.plugin-status__check[data-state="problem"] .plugin-status__check-label {
+.plugin-status__check-label {
   font-weight: var(--polvo-weight-semibold);
 }
 .plugin-status__check-note {
@@ -211,23 +248,25 @@
 }
 .plugin-status__pulse {
   align-self: center;
+  justify-self: center;
   width: 8px;
   height: 8px;
-  margin-left: 4px;
   border-radius: var(--polvo-radius-full);
   background-color: var(--polvo-text-muted);
   animation: plugin-pulse 900ms var(--polvo-ease-standard) infinite alternate;
 }
+/* flat ink: the dot grows and shrinks, it never fades */
 @keyframes plugin-pulse {
   from {
-    opacity: 0.25;
+    transform: scale(0.5);
   }
   to {
-    opacity: 1;
+    transform: scale(1);
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .plugin-status__pulse {
+  .plugin-status__pulse,
+  .plugin-status__mark[data-tone="checking"]::after {
     animation: none;
   }
 }
@@ -240,11 +279,12 @@
 }
 .plugin-status__when {
   margin-left: auto;
-  color: var(--polvo-text-muted);
+  font-family: var(--polvo-font-mono);
   font-size: var(--polvo-text-xs);
+  color: var(--polvo-text-muted);
 }
 
-/* ---- Try it ---- */
+/* ---- Try it: the plugin answers under its own icon ---- */
 
 .plugin-try:empty {
   display: none;
@@ -256,32 +296,41 @@
 }
 .plugin-try__row {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--polvo-space-3);
 }
-.plugin-try__row > p {
-  margin: 0;
-  color: var(--polvo-text-muted);
-  font-size: var(--polvo-text-sm);
+.plugin-try__who {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  min-height: 40px;
+  color: var(--polvo-text);
 }
 .plugin-try__said {
   display: grid;
   gap: var(--polvo-space-1);
+  justify-items: start;
   min-width: 0;
 }
 .plugin-try__bubble {
+  display: flex;
+  align-items: center;
+  min-height: 40px;
   margin: 0;
   padding: var(--polvo-space-2) var(--polvo-space-3);
   border-radius: var(--polvo-radius-bubble);
+  border-end-start-radius: var(--polvo-radius-bubble-tail);
   background-color: var(--polvo-bubble-agent-bg);
   color: var(--polvo-bubble-agent-fg);
   font-size: var(--polvo-text-md);
+  line-height: var(--polvo-leading-normal);
   overflow-wrap: anywhere;
 }
 .plugin-try__caption {
   margin: 0;
   color: var(--polvo-text-muted);
-  font-size: var(--polvo-text-xs);
+  font-size: var(--polvo-text-sm);
 }
 
 /* ---- settings ---- */
@@ -294,26 +343,21 @@
   gap: var(--polvo-space-5);
   padding-top: var(--polvo-space-3);
 }
+/* a saved key: said in words on the page, with one way to replace it. No box. */
 .secret-saved {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--polvo-space-2) var(--polvo-space-3);
   min-height: var(--polvo-control-h-md);
-  padding: 0 var(--polvo-space-3);
-  border-radius: var(--polvo-radius-control);
-  background-color: var(--polvo-surface-2);
 }
 .secret-saved__mark {
   display: inline-flex;
   align-items: center;
   gap: var(--polvo-space-1);
   color: var(--polvo-text);
-  font-weight: var(--polvo-weight-semibold);
+  font-weight: var(--polvo-weight-bold);
   font-size: var(--polvo-text-sm);
-}
-.secret-saved__mark > svg {
-  color: var(--polvo-success);
 }
 .secret-saved__note {
   flex: 1;
@@ -352,7 +396,7 @@
   }
 }
 
-/* ---- switching off ---- */
+/* ---- switching off: a plain consent surface, words only ---- */
 
 .plugin-impact {
   display: grid;
@@ -391,9 +435,10 @@
   justify-items: start;
   margin-top: var(--polvo-space-2);
 }
+/* the one block here with a fill: text to copy whole, so it reads as an object */
 .plugin-guide__copy .polvo-scroll-area {
   width: 100%;
-  border-radius: var(--polvo-radius-md);
+  border-radius: var(--polvo-radius-control);
   background-color: var(--polvo-surface-2);
 }
 .plugin-guide__copy pre {

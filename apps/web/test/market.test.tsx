@@ -171,6 +171,81 @@ describe("marketplace", () => {
   });
 });
 
+describe("the marketplace in direction A", () => {
+  const face = (el: Element | null) =>
+    el?.querySelector<HTMLElement>(".polvo-agent-avatar") ?? null;
+
+  it("draws each agent in its own look, and a skill as an icon with no face", async () => {
+    const user = userEvent.setup();
+    renderApp("/market", polvera);
+    const shelf = await screen.findByRole("region", { name: "Ready-made agents" });
+    const rowOf = (name: string) =>
+      within(shelf).getByText(name, { selector: "a" }).closest(".mk-row");
+    expect(face(rowOf("Bram"))).toHaveAttribute("data-color", "moss");
+    expect(face(rowOf("Noor"))).toHaveAttribute("data-color", "coral");
+    const first = screen.getByRole("region", { name: "Good first teammates" });
+    const juno = within(first).getByRole("checkbox", { name: /Juno/ });
+    const junoFace = () => face(juno.closest(".mk-pick"));
+    expect(junoFace()).toHaveAttribute("data-color", "leaf");
+    expect(junoFace()).toHaveAttribute("data-expression", "idle");
+    // the one you pick looks pleased
+    await user.click(juno);
+    expect(junoFace()).toHaveAttribute("data-expression", "happy");
+    await user.click(screen.getByRole("radio", { name: /Skills/ }));
+    const skills = await screen.findByRole("region", { name: "Ready-made skills" });
+    const skill = within(skills).getByText("Define done", { selector: "a" }).closest(".mk-row");
+    expect(face(skill)).toBeNull();
+    expect(skill?.querySelector("svg")).not.toBeNull();
+  });
+
+  it("welcomes a new teammate with a smile, and saying hello is the sky button", async () => {
+    const user = userEvent.setup();
+    renderApp("/market", polvera);
+    await user.click(await screen.findByRole("button", { name: "Add Bram" }));
+    const moment = await screen.findByRole("status", { name: "Added" });
+    const bram = within(moment).getByRole("img", { name: "Bram" });
+    expect(bram).toHaveAttribute("data-color", "moss");
+    expect(bram).toHaveAttribute("data-expression", "happy");
+    expect(within(moment).getByRole("button", { name: "Say hello to Bram" })).toHaveClass(
+      "polvo-button--sky",
+    );
+  });
+
+  it("has Polvo report a skill as done, since a skill has no face", async () => {
+    const user = userEvent.setup();
+    renderApp("/market?show=skills", polvera);
+    await user.click(await screen.findByRole("button", { name: "Add Define done" }));
+    const moment = await screen.findByRole("status", { name: "Added" });
+    expect(face(moment)).toHaveAttribute("data-color", "sky");
+    expect(face(moment)).toHaveAttribute("data-state", "done");
+    expect(within(moment).queryByRole("button", { name: /Say hello/ })).toBeNull();
+  });
+
+  it("opens an agent's listing with the agent itself, which smiles once it is added", async () => {
+    const user = userEvent.setup();
+    renderApp("/market/core/pixel", polvera);
+    await screen.findByRole("heading", { level: 1, name: "Pixel" });
+    const hero = () => face(document.querySelector(".mk-hero"));
+    expect(hero()).toHaveAttribute("data-color", "rose");
+    expect(hero()).toHaveAttribute("data-expression", "idle");
+    await user.click(screen.getByRole("button", { name: "Add Pixel to polvera" }));
+    const moment = await screen.findByRole("status", { name: "Added" });
+    expect(hero()).toHaveAttribute("data-expression", "happy");
+    // the big picture does the smiling: the moment is words only
+    expect(face(moment)).toBeNull();
+  });
+
+  it("keeps the mascot off the surfaces where you say yes", async () => {
+    const user = userEvent.setup();
+    const { server } = renderApp("/market/core/juno", polvera);
+    await call(server, "POST", "/market/demo", { scenario: "some" });
+    await user.click(await screen.findByRole("button", { name: /Take Juno out of polvera/ }));
+    const dialog = await screen.findByRole("dialog");
+    expect(face(dialog)).toBeNull();
+    expect(dialog.querySelector(".polvo-character")).toBeNull();
+  });
+});
+
 describe("a listing", () => {
   it("promises exactly what adding puts in the space, then one button", async () => {
     const user = userEvent.setup();
@@ -189,7 +264,9 @@ describe("a listing", () => {
     expect(
       screen.getByText(/Suggested limits: .*2[.,]50.* for one task and .*15[.,]00.* a week/),
     ).toBeInTheDocument();
-    expect(screen.getByText(/Hi Pixel\. Tell me in a few lines what you can build/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Hi Pixel\. Tell me in a few lines what you can build/),
+    ).toBeInTheDocument();
     expect(screen.queryByText(/You are Pixel, the page maker/)).toBeNull();
     await user.click(screen.getByRole("button", { name: "Read Pixel's instructions" }));
     expect(await screen.findByText(/You are Pixel, the page maker/)).toBeInTheDocument();

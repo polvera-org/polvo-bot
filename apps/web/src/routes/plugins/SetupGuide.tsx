@@ -1,5 +1,5 @@
-import { Button, ScrollArea, useToast } from "@polvo/ui";
-import { Copy } from "lucide-react";
+import { CopyIcon } from "@phosphor-icons/react/dist/csr/Copy";
+import { Button, Icon, ScrollArea, useToast } from "@polvo/ui";
 
 import type { Plugin } from "../../api";
 import { copyText } from "../../components/CopyLine";
@@ -39,7 +39,11 @@ export function SetupGuide({ plugin }: { plugin: Plugin }) {
                   <ScrollArea maxHeight={240}>
                     <pre>{s.copy}</pre>
                   </ScrollArea>
-                  <Button size="sm" leadingIcon={<Copy />} onClick={() => copy(s.copy!)}>
+                  <Button
+                    size="sm"
+                    leadingIcon={<Icon icon={CopyIcon} />}
+                    onClick={() => copy(s.copy!)}
+                  >
                     Copy
                   </Button>
                 </div>

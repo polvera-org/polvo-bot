@@ -1,12 +1,14 @@
-import { Badge, RowGroup } from "@polvo/ui";
-import { Bot, Hash, Sparkles, Wrench, Workflow, Cpu, Zap } from "lucide-react";
+import { CpuIcon } from "@phosphor-icons/react/dist/csr/Cpu";
+import { HashIcon } from "@phosphor-icons/react/dist/csr/Hash";
+import { LightningIcon } from "@phosphor-icons/react/dist/csr/Lightning";
+import { WrenchIcon } from "@phosphor-icons/react/dist/csr/Wrench";
+import { Badge, Icon, NavRow, RowGroup } from "@polvo/ui";
 
 import { useAutomations, useMarket, type MarketEntry, type Plugin } from "../../api";
 import { LinkRow } from "../../components/LinkRow";
-import { NavRow } from "@polvo/ui";
+import { EntryMark } from "../market/EntryMark";
 
 const KIND_WORD = { agent: "Agent", skill: "Skill", automation: "Automation" } as const;
-const KIND_ICON = { agent: Bot, skill: Sparkles, automation: Workflow } as const;
 const KIND_PATH = { agent: "/agents", skill: "/skills", automation: "/automations" } as const;
 
 /** "What it brought with it": the tools, steps, places and ready-made things, in plain words. */
@@ -36,7 +38,7 @@ export function Brought({ plugin }: { plugin: Plugin }) {
           {programs.map((h) => (
             <NavRow
               key={h.id}
-              icon={<Cpu size={20} aria-hidden />}
+              icon={<Icon icon={CpuIcon} />}
               label={h.name}
               description={`Models: ${h.models.map((m) => m.name.replace(/^Claude /, "")).join(", ")}. ${
                 h.reportsCost
@@ -53,7 +55,7 @@ export function Brought({ plugin }: { plugin: Plugin }) {
           {c.channels.map((ch) => (
             <NavRow
               key={ch.id}
-              icon={<Hash size={20} aria-hidden />}
+              icon={<Icon icon={HashIcon} />}
               label={ch.name}
               description="Message your agents here. Conversations show up in your chats too."
             />
@@ -70,7 +72,7 @@ export function Brought({ plugin }: { plugin: Plugin }) {
           {c.tools.map((t) => (
             <NavRow
               key={t.name}
-              icon={<Wrench size={20} aria-hidden />}
+              icon={<Icon icon={WrenchIcon} />}
               label={t.label}
               description={t.description}
             />
@@ -87,7 +89,7 @@ export function Brought({ plugin }: { plugin: Plugin }) {
           {c.automationNodes.map((n) => (
             <NavRow
               key={n.type}
-              icon={<Zap size={20} aria-hidden />}
+              icon={<Icon icon={LightningIcon} />}
               label={n.label}
               description={`${n.kind === "trigger" ? "Starts an automation. " : ""}${n.description}`}
             />
@@ -102,7 +104,6 @@ export function Brought({ plugin }: { plugin: Plugin }) {
           note={on ? undefined : "These are added when you switch it on."}
         >
           {entries.map((e) => {
-            const Icon = KIND_ICON[e.kind];
             const installed = automations.data?.find((a) => a.id === e.installedId);
             const state = !e.installed
               ? "Not added yet"
@@ -119,7 +120,8 @@ export function Brought({ plugin }: { plugin: Plugin }) {
                     ? `${KIND_PATH[e.kind]}/${e.installedId}`
                     : `/market/${e.id}`
                 }
-                icon={<Icon size={20} aria-hidden />}
+                // an agent in its own look; a skill or a routine as its icon
+                icon={<EntryMark entry={e} size="sm" />}
                 label={e.name}
                 description={`${KIND_WORD[e.kind]}. ${e.summary}`}
                 value={

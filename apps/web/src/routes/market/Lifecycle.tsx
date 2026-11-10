@@ -1,15 +1,17 @@
+import { ChatCircleIcon } from "@phosphor-icons/react/dist/csr/ChatCircle";
+import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
 import {
   Badge,
   Banner,
   Button,
   Checkbox,
   ConfirmDialog,
+  Icon,
   NavRow,
   RowGroup,
   Sheet,
   useToast,
 } from "@polvo/ui";
-import { MessageCircle, Trash2 } from "lucide-react";
 import { useState } from "react";
 
 import {
@@ -79,7 +81,7 @@ export function StatePanel({ entry, spaceName }: { entry: MarketEntryDetail; spa
         </div>
         {entry.kind === "agent" ? (
           <NavRow
-            icon={<MessageCircle size={20} aria-hidden />}
+            icon={<Icon icon={ChatCircleIcon} />}
             label={`Say hello to ${entry.name}`}
             description="Open your conversation with it."
             onClick={() => void hello(id)}
@@ -231,7 +233,7 @@ export function RemoveRow({ entry, spaceName }: { entry: MarketEntryDetail; spac
       <RowGroup>
         <NavRow
           tone="danger"
-          icon={<Trash2 size={20} aria-hidden />}
+          icon={<Icon icon={TrashIcon} />}
           label={`Take ${entry.name} out of ${spaceName}`}
           description="It asks first and says what goes and what stays."
           onClick={() => setAsking(true)}

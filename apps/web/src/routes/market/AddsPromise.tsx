@@ -1,7 +1,7 @@
-import { AgentAvatar, Badge, Banner, Button, RowGroup } from "@polvo/ui";
-import { Clock, ScrollText } from "lucide-react";
+import { Badge, Banner, Button, RowGroup } from "@polvo/ui";
 
 import { useUpdatePlugin, type MarketEntry } from "../../api";
+import { KindMark } from "./EntryMark";
 import { addsSummary } from "./lib";
 
 /**
@@ -23,15 +23,13 @@ export function AddsPromise({
       <RowGroup title={`Adding this puts the following in ${spaceName}`} note={addsSummary(entry)}>
         {entry.adds.map((a) => (
           <div key={a.entryId} className="mk-add">
-            <span className="mk-add__mark">
-              {a.kind === "agent" ? (
-                <AgentAvatar seed={agentSeeds[a.entryId] ?? a.name} size="sm" />
-              ) : a.kind === "skill" ? (
-                <ScrollText size={20} aria-hidden />
-              ) : (
-                <Clock size={20} aria-hidden />
-              )}
-            </span>
+            <KindMark
+              kind={a.kind}
+              name={a.name}
+              seed={agentSeeds[a.entryId]}
+              trigger={a.entryId === entry.id ? (entry.trigger?.kind ?? null) : undefined}
+              size="sm"
+            />
             <span className="mk-add__text">
               <span className="mk-add__name">{a.name}</span>
               <span className="mk-add__kind">

@@ -1,14 +1,15 @@
+import { PuzzlePieceIcon } from "@phosphor-icons/react/dist/csr/PuzzlePiece";
 import {
   Banner,
   Button,
   EmptyState,
   FormField,
+  Icon,
   RowGroup,
   SkeletonList,
   Switch,
   useToast,
 } from "@polvo/ui";
-import { Blocks } from "lucide-react";
 import { useState } from "react";
 import { useParams } from "react-router";
 
@@ -61,7 +62,7 @@ export function PluginDetail() {
         />
       ) : (
         <EmptyState
-          icon={<Blocks />}
+          icon={<Icon icon={PuzzlePieceIcon} size={40} weight="regular" />}
           title="That plugin is not part of polvo"
           description="Plugins come with the app. Go back to the list to see the ones there are."
         />
@@ -215,11 +216,7 @@ function Loaded({ plugin, all }: { plugin: Plugin; all: Plugin[] }) {
       title={plugin.name}
       back="/plugins"
       subtitle={subtitle}
-      media={
-        <span className="plugin__tile" data-mark={m.mark}>
-          <PluginIcon id={plugin.id} />
-        </span>
-      }
+      media={<PluginIcon id={plugin.id} />}
       footer={footer}
     >
       <div className="plugin">
