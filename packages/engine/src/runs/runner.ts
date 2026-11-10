@@ -782,6 +782,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       attachments: x.attachments,
       workdir: x.workdir.path,
       home,
+      memoryDir: x.workdir.memoryDir,
       runDir,
       conversationId,
       model: x.model,
@@ -793,6 +794,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
         timezone: space.timezone,
         now: now(),
         hasTools: x.mcp !== null,
+        memoryDir: x.workdir.memoryDir,
         carrySummary: conversationId === null,
       }),
       skills: skills.map((s) => ({

@@ -12,6 +12,8 @@ export function runInstructions(p: {
   timezone: string;
   now: Date;
   hasTools: boolean;
+  /** The agent's memory folder, absolute. Null: only the link's relative path is named. */
+  memoryDir?: string | null;
   /** Carry the stored summary: true only when the harness conversation starts fresh. */
   carrySummary: boolean;
 }): string {
@@ -29,8 +31,13 @@ export function runInstructions(p: {
       "You are working in a scratch folder that is not a git repository. Files you create there are kept for this conversation.",
     );
   }
+  // The link in the checkout points outside it; the real path is the one the harness allows, and
+  // file search does not follow links, so the agent is given the real one.
+  const memory = p.memoryDir
+    ? `Your memory is the folder ${p.memoryDir}/ (linked into your current directory as .polvo/memory/${p.agent.slug}/; use the full path with your file tools).`
+    : `Your memory is the folder .polvo/memory/${p.agent.slug}/ in your current directory.`;
   lines.push(
-    `Your memory is the folder .polvo/memory/${p.agent.slug}/ in your current directory. It persists across conversations: read it when a task may depend on earlier work, and write down what will matter later.`,
+    `${memory} It persists across conversations: read it when a task may depend on earlier work, and write down what will matter later.`,
     "Use .polvo/scratch/ for temporary files.",
     "Create and change files with your file tools, never with shell commands (no `cat > file`, heredocs, `sed -i`, `tee` or redirection): a shell command that writes files stops and waits for the owner's approval every time. Keep each shell command short and to one job, so the owner can read what they are approving.",
   );

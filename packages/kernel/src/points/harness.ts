@@ -135,6 +135,12 @@ export interface RunRequest {
   workdir: string;
   /** The space's harness HOME (architecture 6.5). */
   home: string;
+  /**
+   * The agent's own memory folder (absolute, real path, architecture 6.4). It lives outside
+   * `workdir` and is only linked in at `.polvo/memory/<agent>`, so an adapter that confines reads
+   * and writes to `workdir` must allow this folder too, or the link points at a denied path.
+   */
+  memoryDir?: string | null;
   /** Private per-run directory for config files. Whatever `prepare` writes there is removed by `cleanup`. */
   runDir: string;
   /** Null on the first run of a session (a thread segment). */

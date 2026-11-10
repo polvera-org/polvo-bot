@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -114,6 +114,13 @@ describe.skipIf(!reachable)("sessions", () => {
     const memory = path.join(dir, ".polvo", "memory", agent.slug);
     expect(lstatSync(memory).isSymbolicLink()).toBe(true);
     expect(req.instructions).toContain(`.polvo/memory/${agent.slug}`);
+    // The harness gets the link's real target, the agent's own folder only, and so does the
+    // agent: a sandbox that confines it to the checkout checks the target, not the link.
+    const real = realpathSync(memory);
+    expect(req.memoryDir).toBe(real);
+    expect(real.startsWith(path.join(realpathSync(t.dataDir), "memory") + path.sep)).toBe(true);
+    expect(path.basename(real)).toBe(agent.slug);
+    expect(req.instructions).toContain(`${real}/`);
 
     // The agent's commit was folded: everything it did is the owner's to commit.
     expect(gitOut(dir, "log", "--format=%s")).toBe("init");
@@ -322,6 +329,9 @@ describe.skipIf(!reachable)("sessions", () => {
     expect(req.network).toBe(false);
     expect(lstatSync(path.join(req.workdir, ".polvo", "memory", agent.slug)).isSymbolicLink()).toBe(
       true,
+    );
+    expect(req.memoryDir).toBe(
+      realpathSync(path.join(req.workdir, ".polvo", "memory", agent.slug)),
     );
     expect(await t.engine.sessions.status(t.space, ref.sessionId)).toMatchObject({
       kind: "scratch",

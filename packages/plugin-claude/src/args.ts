@@ -82,13 +82,14 @@ const MAC_LINKS: Record<string, string[]> = {
 };
 
 /**
- * Read and edit denies for absolute roots that do not hold `workdir` (`//` is the filesystem root
- * in rules). The root that holds it (`/Users` in development) is not denied: a read there outside
- * the checkout is not allowed either, so it is refused, or asked through the permission tool.
+ * Read and edit denies for absolute roots that do not hold `workdir` or any of `keep` (`//` is the
+ * filesystem root in rules; a deny beats an allow). The root that holds them (`/Users` in
+ * development) is not denied: a read there outside the allowed folders is not allowed either, so
+ * it is refused, or asked through the permission tool.
  */
-export function outsideDenies(workdir: string): string[] {
-  const wd = resolve(workdir);
-  const holds = (root: string) => wd === root || wd.startsWith(root + sep);
+export function outsideDenies(workdir: string, keep: string[] = []): string[] {
+  const paths = [workdir, ...keep].map((p) => resolve(p));
+  const holds = (root: string) => paths.some((p) => p === root || p.startsWith(root + sep));
   // macOS: /tmp, /var and /etc are links into /private, and the CLI matches rules on both
   // spellings (a `//tmp/**` deny refused edits in a /private/tmp checkout on 2.1.322).
   const linked = (root: string) =>
@@ -128,6 +129,14 @@ export interface ClaudeArgsInput {
 
 const unique = <T>(list: T[]): T[] => [...new Set(list)];
 
+/** The run's memory folder, resolved, when it lies outside the workdir (else the workdir rules cover it). */
+export function memoryDirOf(req: Pick<RunRequest, "workdir" | "memoryDir">): string | null {
+  if (!req.memoryDir) return null;
+  const mem = resolve(req.memoryDir);
+  const wd = resolve(req.workdir);
+  return mem === wd || mem.startsWith(wd + sep) ? null : mem;
+}
+
 /** Argv after the binary. The prompt is not here (stdin), and neither is any secret. */
 export function buildClaudeArgs(o: ClaudeArgsInput): string[] {
   const { req } = o;
@@ -145,9 +154,14 @@ export function buildClaudeArgs(o: ClaudeArgsInput): string[] {
   // Reads and edits are allowed in the checkout only (`Read` rules cover Glob and Grep, `Edit`
   // rules cover Write); anywhere else they are refused, or asked through the permission tool.
   const wd = resolve(req.workdir);
+  // The agent's memory sits outside the checkout, linked in at `.polvo/memory/<agent>`: the CLI
+  // checks the link's target, so the real folder gets the same rules as the checkout.
+  const mem = memoryDirOf(req);
   const allow = unique([
     `Read(/${wd}/**)`,
+    ...(mem ? [`Read(/${mem}/**)`] : []),
     ...(edit ? [`Edit(/${wd}/**)`] : []),
+    ...(edit && mem ? [`Edit(/${mem}/**)`] : []),
     ...tools.filter((t) => !SCOPED_TOOLS.includes(t)),
     ...(edit ? DEFAULT_BASH_ALLOW : []),
     ...appTools,
@@ -156,7 +170,7 @@ export function buildClaudeArgs(o: ClaudeArgsInput): string[] {
   const deny = unique([
     ...DENIED_ALWAYS,
     ...(web ? [] : WEB_TOOLS),
-    ...outsideDenies(req.workdir),
+    ...outsideDenies(req.workdir, mem ? [mem] : []),
     ...runDirDenies(req.runDir),
   ]);
   const routePrompts = o.permissionTool && edit && req.mcp !== null && o.mcpConfigFile !== null;

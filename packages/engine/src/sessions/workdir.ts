@@ -22,6 +22,8 @@ export interface Workdir {
   checkout: CheckoutRef | null;
   workspace: Workspace | null;
   session: Session;
+  /** The agent's memory folder (real path, outside `path`), linked in at `.polvo/memory/<agent>`. */
+  memoryDir: string;
   /** True when this call created the folder. */
   created: boolean;
 }
@@ -99,6 +101,7 @@ export function createWorkdirs(deps: WorkdirDeps) {
         checkout: checkoutRefOf(spaces, rt, session),
         workspace,
         session,
+        memoryDir: memory.dir,
         created: false,
       };
     }
@@ -113,7 +116,14 @@ export function createWorkdirs(deps: WorkdirDeps) {
       const updated = await inSpace(space, (db) =>
         updateSession(db, session.id, { checkoutPath: path, changes: "none" }),
       );
-      return { path, checkout: null, workspace: null, session: updated ?? session, created: true };
+      return {
+        path,
+        checkout: null,
+        workspace: null,
+        session: updated ?? session,
+        memoryDir: memory.dir,
+        created: true,
+      };
     }
 
     if (!workspace || workspace.archivedAt)
@@ -183,6 +193,7 @@ export function createWorkdirs(deps: WorkdirDeps) {
       checkout: checkoutRefOf(spaces, rt, next),
       workspace,
       session: next,
+      memoryDir: memory.dir,
       created: true,
     };
   }

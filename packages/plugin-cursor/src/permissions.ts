@@ -105,8 +105,8 @@ const MAC_LINKS: Record<string, string[]> = {
 };
 
 /**
- * Read and write denies for the system roots that hold none of `keep` (the workdir, and the
- * skills folder the run must read). A deny beats any allow in Cursor, so a root that holds one of
+ * Read and write denies for the system roots that hold none of `keep` (the workdir, the agent's
+ * memory folder, and the skills folder the run must read). A deny beats any allow in Cursor, so a root that holds one of
  * them cannot be denied; in development that root is the rest of /Users.
  */
 export function outsideDenies(keep: string[]): string[] {
@@ -160,7 +160,12 @@ export function cursorPermissions(o: CursorConfigInput): { allow: string[]; deny
     ),
     `Write(${resolve(req.runDir)}/*)`,
     `Write(${resolve(o.configDir)}/*)`,
-    ...outsideDenies([req.workdir, ...(o.skillsDir ? [o.skillsDir] : [])]),
+    // The agent's memory is linked into the workdir from outside it: its root stays open too.
+    ...outsideDenies([
+      req.workdir,
+      ...(req.memoryDir ? [req.memoryDir] : []),
+      ...(o.skillsDir ? [o.skillsDir] : []),
+    ]),
     // read and the summary: no shell and no writes at all.
     ...(edit ? [] : ["Shell(*)", "Write(*)"]),
     ...(req.network && !summary ? [] : ["WebFetch(*)"]),
