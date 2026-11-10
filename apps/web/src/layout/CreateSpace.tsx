@@ -1,7 +1,7 @@
-import { Button, Card, CardBody, CardHeader, CardTitle, Dialog, Input } from "@polvo/ui";
+import { Button, Card, CardBody, CardHeader, CardTitle, Dialog, FormStack, Input } from "@polvo/ui";
 import { useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 
-import { ApiError, useCreateSpace, type Space } from "../api";
+import { errorMessage, useCreateSpace, type Space } from "../api";
 import { useSwitchSpace } from "../state/useActiveSpace";
 
 function CreateSpaceForm({
@@ -18,11 +18,13 @@ function CreateSpaceForm({
   children?: ReactNode;
 }) {
   const [name, setName] = useState("");
+  const [tried, setTried] = useState(false);
   const create = useCreateSpace();
   const switchSpace = useSwitchSpace();
 
   function submit(e: FormEvent) {
     e.preventDefault();
+    setTried(true);
     if (name.trim() === "") return;
     onPendingChange?.(true);
     create.mutate(name.trim(), {
@@ -35,19 +37,24 @@ function CreateSpaceForm({
   }
 
   return (
-    <form id={formId} onSubmit={submit} className="stack">
+    <FormStack id={formId} onSubmit={submit}>
       <Input
         ref={nameRef}
         label="Space name"
-        placeholder="e.g. Side project"
+        hint="A space is one company: its own agents, chats, keys and budget."
         value={name}
         onChange={(e) => setName(e.target.value)}
         maxLength={80}
-        required
-        error={create.error instanceof ApiError ? create.error.message : undefined}
+        error={
+          tried && name.trim() === ""
+            ? "Give the space a name."
+            : create.isError
+              ? errorMessage(create.error, "Couldn't create the space. Try again.")
+              : undefined
+        }
       />
       {children}
-    </form>
+    </FormStack>
   );
 }
 
@@ -60,7 +67,7 @@ export function NewSpaceDialog({ open, onClose }: { open: boolean; onClose: () =
       open={open}
       onClose={onClose}
       title="New space"
-      description="Each space keeps its own agents, sessions, workspaces and automations."
+      description="You can switch between spaces any time, from the name at the top of your chats."
       size="sm"
       initialFocusRef={nameRef}
       footer={

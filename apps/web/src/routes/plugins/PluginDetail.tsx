@@ -9,8 +9,8 @@ import {
   useToast,
 } from "@polvo/ui";
 import { Blocks } from "lucide-react";
-import { useState, type ReactNode } from "react";
-import { useBlocker, useParams } from "react-router";
+import { useState } from "react";
+import { useParams } from "react-router";
 
 import {
   ApiError,
@@ -24,11 +24,13 @@ import {
   useUpdatePlugin,
   type Plugin,
 } from "../../api";
+import { LeaveGuard } from "../../components/LeaveGuard";
 import { PageScaffold } from "../../components/PageScaffold";
+import { Section } from "../../components/Section";
 import { useActiveSpaceId } from "../../state/activeSpace";
 import { Brought } from "./Brought";
 import { DemoStates } from "./DemoStates";
-import { LeaveDialog, SwitchOffDialog } from "./Dialogs";
+import { SwitchOffDialog } from "./Dialogs";
 import { hasImpact, impactOf, joinNames, markOf, PluginIcon, Rich, type Impact } from "./model";
 import { SchemaForm } from "./SchemaForm";
 import { SetupGuide } from "./SetupGuide";
@@ -68,30 +70,6 @@ export function PluginDetail() {
   );
 }
 
-function Section({
-  title,
-  lede,
-  children,
-  id,
-}: {
-  title: string;
-  lede?: ReactNode;
-  children: ReactNode;
-  id?: string;
-}) {
-  return (
-    <section className="plugin__section" id={id} aria-labelledby={`${id ?? title}-h`}>
-      <header className="plugin__section-head">
-        <h2 id={`${id ?? title}-h`} className="plugin__h2">
-          {title}
-        </h2>
-        {lede ? <div className="plugin__lede">{lede}</div> : null}
-      </header>
-      {children}
-    </section>
-  );
-}
-
 function Loaded({ plugin, all }: { plugin: Plugin; all: Plugin[] }) {
   const { toast } = useToast();
   const update = useUpdatePlugin();
@@ -106,11 +84,6 @@ function Loaded({ plugin, all }: { plugin: Plugin; all: Plugin[] }) {
   const [confirmOff, setConfirmOff] = useState<Impact | null>(null);
   const m = markOf(plugin);
   const on = plugin.state.enabled;
-
-  const blocker = useBlocker(
-    ({ currentLocation, nextLocation }) =>
-      form.dirty && currentLocation.pathname !== nextLocation.pathname,
-  );
 
   const apply = (next: boolean) => {
     const toAdd = next
@@ -299,7 +272,7 @@ function Loaded({ plugin, all }: { plugin: Plugin; all: Plugin[] }) {
         <Section
           title="What it needs from you"
           id="needs"
-          lede={
+          description={
             plugin.needs.length > 0 ? (
               <ul className="plugin__needs">
                 {plugin.needs.map((n) => (
@@ -331,10 +304,9 @@ function Loaded({ plugin, all }: { plugin: Plugin; all: Plugin[] }) {
         onClose={() => setConfirmOff(null)}
         onConfirm={() => apply(false)}
       />
-      <LeaveDialog
-        open={blocker.state === "blocked"}
-        onStay={() => blocker.reset?.()}
-        onLeave={() => blocker.proceed?.()}
+      <LeaveGuard
+        dirty={form.dirty}
+        description="The changes you made to these settings will be lost. Keys you typed are not kept anywhere."
       />
     </PageScaffold>
   );

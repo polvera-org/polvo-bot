@@ -1,5 +1,6 @@
 /** Pure helpers for the skills list and the skill page: no React, so they test without a browser. */
 import type { Agent, MarketEntry, Skill } from "../../api";
+import { skillTitle } from "../../lib/skills";
 
 /** Who made the skill, in the owner's words. */
 export type Origin = "yours" | "market" | "agent";
@@ -33,7 +34,10 @@ export function trimLine(text: string, max = 110): string {
 export function matchesSkill(s: Pick<Skill, "name" | "description">, query: string): boolean {
   const q = query.trim().toLowerCase();
   if (!q) return true;
-  return `${s.name} ${s.description}`.toLowerCase().includes(q.replace(/\s+/g, " "));
+  // The name as the owner reads it ("Fact check") and as it is stored ("fact-check").
+  return `${skillTitle(s.name)} ${s.name} ${s.description}`
+    .toLowerCase()
+    .includes(q.replace(/\s+/g, " "));
 }
 
 /** More than this many skills and the list gets a search box. */
@@ -98,7 +102,9 @@ export function listingOf(skill: Skill, market: readonly MarketEntry[]): MarketE
   if (!skill.isBundled) return null;
   return (
     market.find((e) => e.kind === "skill" && e.installedId === skill.id) ??
-    market.find((e) => e.kind === "skill" && e.name === skill.name) ??
+    market.find(
+      (e) => e.kind === "skill" && (e.name === skill.name || e.name === skillTitle(skill.name)),
+    ) ??
     null
   );
 }

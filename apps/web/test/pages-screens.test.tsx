@@ -107,9 +107,7 @@ describe("page: live, with a newer version", () => {
     renderApp("/pages/zine-001", polvera);
     expect(await title("How a model reads a prompt")).toBeInTheDocument();
     expect(await screen.findByRole("heading", { level: 2, name: "Live at" })).toBeInTheDocument();
-    expect(screen.getByTestId("live-address")).toHaveTextContent(
-      "127.0.0.1:4430/polvera/zine-001",
-    );
+    expect(screen.getByTestId("live-address")).toHaveTextContent("127.0.0.1:4430/polvera/zine-001");
     expect(screen.getByRole("button", { name: "Copy address" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Open" })).toBeInTheDocument();
     expect(screen.getByText(/Version 3 is newer, and only you can see it/)).toBeInTheDocument();
@@ -123,7 +121,10 @@ describe("page: live, with a newer version", () => {
     const user = userEvent.setup();
     const open = vi.spyOn(window, "open").mockImplementation(() => null);
     const write = vi.fn().mockResolvedValue(undefined);
-    Object.defineProperty(navigator, "clipboard", { value: { writeText: write }, configurable: true });
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: write },
+      configurable: true,
+    });
     renderApp("/pages/zine-001", polvera);
     await user.click(await screen.findByRole("button", { name: "Copy address" }));
     expect(write).toHaveBeenCalledWith("http://127.0.0.1:4430/polvera/zine-001/");
@@ -143,7 +144,9 @@ describe("page: live, with a newer version", () => {
     await user.click(await screen.findByRole("button", { name: "Publish version 3" }));
     const ask = await screen.findByRole("dialog", { name: "Publish version 3?" });
     expect(ask).toHaveTextContent("This needs your OK");
-    expect(await within(ask).findByText(/Version 3 of zine-001 replaces version 2/)).toBeInTheDocument();
+    expect(
+      await within(ask).findByText(/Version 3 of zine-001 replaces version 2/),
+    ).toBeInTheDocument();
     expect(ask).toHaveTextContent("Address");
     expect(ask).toHaveTextContent("http://127.0.0.1:4430/polvera/zine-001/");
     expect(ask).toHaveTextContent("Who can see it");
@@ -157,18 +160,16 @@ describe("page: live, with a newer version", () => {
     expect(screen.getAllByRole("button", { name: /Go back to version/ }).length).toBe(2);
   });
 
-  it("declining the question publishes nothing; 'Not now' leaves it waiting", async () => {
+  it("'Decide later' leaves the question waiting; 'Not now' says no and publishes nothing", async () => {
     const user = userEvent.setup();
     renderApp("/pages/zine-001", polvera);
     await user.click(await screen.findByRole("button", { name: "Publish version 3" }));
     const ask = await screen.findByRole("dialog", { name: "Publish version 3?" });
-    await user.click(within(ask).getByRole("button", { name: "Not now" }));
+    await user.click(within(ask).getByRole("button", { name: "Decide later" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(
-      await screen.findByText("Waiting for your OK to publish version 3"),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("Waiting for your OK to publish version 3")).toBeInTheDocument();
     expect(screen.getByText(/Version 2 is live/)).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Decline" }));
+    await user.click(screen.getByRole("button", { name: "Not now" }));
     expect(await screen.findByText("You said no to version 3")).toBeInTheDocument();
     expect(screen.getByText(/Version 2 is live/)).toBeInTheDocument();
   });
@@ -221,7 +222,9 @@ describe("page: live, with a newer version", () => {
     expect(dialog).toHaveTextContent("Nothing is deleted");
     await user.click(within(dialog).getByRole("button", { name: "Take it down" }));
     expect(await screen.findByText("Taken down. Nothing was deleted.")).toBeInTheDocument();
-    expect(await screen.findByRole("heading", { level: 2, name: "Taken down" })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("heading", { level: 2, name: "Taken down" }),
+    ).toBeInTheDocument();
     expect(screen.getAllByTestId("version-row")).toHaveLength(2);
     // and it can go back up
     expect(screen.getByRole("button", { name: "Publish version 2" })).toBeInTheDocument();
@@ -238,9 +241,12 @@ describe("page: live, with a newer version", () => {
     expect(dialog).toHaveTextContent("can't be undone");
     await user.click(within(dialog).getByRole("button", { name: "Delete page" }));
     await waitFor(() => expect(router.state.location.pathname).toBe("/pages"), { timeout: 4000 });
-    await waitFor(() => expect(screen.queryByText("Reading list, week 12")).not.toBeInTheDocument(), {
-      timeout: 4000,
-    });
+    await waitFor(
+      () => expect(screen.queryByText("Reading list, week 12")).not.toBeInTheDocument(),
+      {
+        timeout: 4000,
+      },
+    );
   });
 
   it("opens the agent's chat with a starter when the owner wants changes", async () => {
@@ -286,9 +292,7 @@ describe("page: not published", () => {
   it("shows a publish that waits for the owner, and lets them review it", async () => {
     const user = userEvent.setup();
     renderApp("/pages/newsletter-welcome", polvera);
-    expect(
-      await screen.findByText("Waiting for your OK to publish version 1"),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("Waiting for your OK to publish version 1")).toBeInTheDocument();
     // the main button is replaced by the question
     expect(screen.queryByRole("button", { name: "Publish version 1" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Review" }));
@@ -375,7 +379,13 @@ describe("pages contract (what the mock answers matches packages/pages)", () => 
     const { server } = renderApp("/pages", polvera);
     await screen.findAllByTestId("page-row");
     const list = (await (await api(server, "/pages")).json()) as {
-      pages: { name: string; status: string; liveUrl: string | null; liveVersion: number | null; latestVersion: number | null }[];
+      pages: {
+        name: string;
+        status: string;
+        liveUrl: string | null;
+        liveVersion: number | null;
+        latestVersion: number | null;
+      }[];
     };
     const zine = list.pages.find((p) => p.name === "zine-001")!;
     expect(zine).toMatchObject({ status: "live", liveVersion: 2, latestVersion: 3 });
@@ -395,7 +405,12 @@ describe("pages contract (what the mock answers matches packages/pages)", () => 
     const post = async (body: unknown) =>
       (await (
         await api(server, "/pages/zine-001/publish", { method: "POST", body: JSON.stringify(body) })
-      ).json()) as { status?: string; approvalId?: string; liveUrl?: string; error?: { message: string } };
+      ).json()) as {
+        status?: string;
+        approvalId?: string;
+        liveUrl?: string;
+        error?: { message: string };
+      };
     const asked = await post({ version: 3 });
     expect(asked.status).toBe("needs_approval");
     // not yet: still waiting
@@ -409,7 +424,11 @@ describe("pages contract (what the mock answers matches packages/pages)", () => 
       body: JSON.stringify({ decision: "approve" }),
     });
     const done = await post({ approvalId: asked.approvalId });
-    expect(done).toMatchObject({ status: "ok", version: 3, liveUrl: "http://127.0.0.1:4430/polvera/zine-001/" });
+    expect(done).toMatchObject({
+      status: "ok",
+      version: 3,
+      liveUrl: "http://127.0.0.1:4430/polvera/zine-001/",
+    });
     // the approval is consumed once
     const again = await api(server, "/pages/zine-001/publish", {
       method: "POST",
@@ -447,7 +466,9 @@ describe("pages contract (what the mock answers matches packages/pages)", () => 
   it("deletes with 204 and no body; unpublish answers { page }", async () => {
     const { server } = renderApp("/pages", polvera);
     await screen.findAllByTestId("page-row");
-    const down = (await (await api(server, "/pages/reading-list/unpublish", { method: "POST" })).json()) as {
+    const down = (await (
+      await api(server, "/pages/reading-list/unpublish", { method: "POST" })
+    ).json()) as {
       page: { status: string; liveUrl: string | null };
     };
     expect(down.page).toMatchObject({ status: "unpublished", liveUrl: null });
@@ -469,10 +490,16 @@ describe("words and helpers", () => {
       updatedAt: "",
       liveUrl: null,
     };
-    expect(stateOf({ ...base, status: "draft", liveVersion: null, latestVersion: 1 })).toBe("never");
-    expect(stateOf({ ...base, status: "unpublished", liveVersion: null, latestVersion: 1 })).toBe("offline");
+    expect(stateOf({ ...base, status: "draft", liveVersion: null, latestVersion: 1 })).toBe(
+      "never",
+    );
+    expect(stateOf({ ...base, status: "unpublished", liveVersion: null, latestVersion: 1 })).toBe(
+      "offline",
+    );
     expect(stateOf({ ...base, status: "live", liveVersion: 2, latestVersion: 2 })).toBe("live");
-    expect(stateOf({ ...base, status: "live", liveVersion: 2, latestVersion: 3 })).toBe("live-newer");
+    expect(stateOf({ ...base, status: "live", liveVersion: 2, latestVersion: 3 })).toBe(
+      "live-newer",
+    );
   });
 
   it("puts the server's notes in plain words, never a rule or a file", () => {
@@ -487,10 +514,14 @@ describe("words and helpers", () => {
       expect(plain).not.toMatch(/index\.html|alt|attribute|<|line \d/);
       expect(plain.endsWith(".")).toBe(true);
     }
-    expect(plainWarning("index.html: 1 image(s) without alt text (first on line 9).")).toMatch(/^One picture/);
+    expect(plainWarning("index.html: 1 image(s) without alt text (first on line 9).")).toMatch(
+      /^One picture/,
+    );
     expect(plainIssue({ reason: "secret", message: "x" }).text).toMatch(/password or a key/);
     expect(plainIssue({ reason: "weird", message: "Plain message." }).text).toBe("Plain message.");
-    expect(plainIssue({ reason: "weird", message: "m", file: "a.html", line: 3 }).where).toBe("a.html, line 3");
+    expect(plainIssue({ reason: "weird", message: "m", file: "a.html", line: 3 }).where).toBe(
+      "a.html, line 3",
+    );
   });
 
   it("shortens an address for reading", () => {

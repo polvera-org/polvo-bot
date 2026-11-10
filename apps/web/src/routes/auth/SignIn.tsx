@@ -3,11 +3,15 @@ import { Banner, Button, FormStack, Input } from "@polvo/ui";
 import { useRef, useState, type FormEvent } from "react";
 
 import { ApiError, useSignIn } from "../../api";
+import { CopyLine } from "../../components/CopyLine";
 import { Disclosure } from "../../components/Disclosure";
 import { AuthFrame, Guide } from "./AuthFrame";
 import { PasswordField } from "./PasswordField";
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/** Exactly what the owner types on the computer polvo runs on. */
+export const RESET_COMMAND = "pnpm polvo reset-password --email you@example.com";
 
 /**
  * Route `/sign-in`: two fields and a button. There is one owner, so there is nothing to sign up
@@ -96,10 +100,17 @@ export function SignIn() {
           </p>
         </FormStack>
         <Disclosure summary="Forgot your password?" className="auth-forgot">
-          <p className="auth-note auth-note--start">
-            polvo has no email reset: your account lives on the computer polvo runs on. Open a
-            terminal there and run <code>polvo reset-password</code>, then sign in with the new one.
-          </p>
+          <div className="auth-forgot__body">
+            <p className="auth-note auth-note--start">
+              polvo can't email you a new one: your account lives on the computer polvo runs on. On
+              that computer, open a terminal in the polvo folder and run this, with your own email:
+            </p>
+            <CopyLine text={RESET_COMMAND} label="Command to reset your password" />
+            <p className="auth-note auth-note--start">
+              It asks for a new password, then signs every device out. Come back here and sign in
+              with the new one.
+            </p>
+          </div>
         </Disclosure>
       </div>
     </AuthFrame>

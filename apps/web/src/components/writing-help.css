@@ -1,0 +1,65 @@
+/* Writing help: a suggestion beside the owner's text, and the line diff it is read against.
+   Tokens only. */
+
+.suggestion {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--polvo-space-3);
+  width: 100%;
+  padding: var(--polvo-space-3) var(--polvo-space-4);
+  border-radius: var(--polvo-radius-card);
+  background-color: var(--polvo-surface-2);
+  color: var(--polvo-text-muted);
+  font-size: var(--polvo-text-sm);
+}
+.suggestion--ready {
+  display: grid;
+  background-color: var(--polvo-accent-subtle);
+  color: var(--polvo-text);
+}
+.suggestion__title {
+  margin: 0;
+  font-weight: var(--polvo-weight-semibold);
+}
+.suggestion__note {
+  margin: 0;
+  color: var(--polvo-text-muted);
+}
+.suggestion__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--polvo-space-2);
+}
+.suggestion__link {
+  color: var(--polvo-accent);
+  font-weight: var(--polvo-weight-medium);
+}
+.suggestion__draft,
+.line-diff {
+  max-height: 22rem;
+  padding: var(--polvo-space-3);
+  border-radius: var(--polvo-radius-control);
+  background-color: var(--polvo-raised);
+  color: var(--polvo-text);
+  font-size: var(--polvo-text-sm);
+  line-height: var(--polvo-leading-normal);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.line-diff__line {
+  margin: 0;
+  padding-left: var(--polvo-space-2);
+  border-left: 3px solid transparent;
+  white-space: pre-wrap;
+}
+.line-diff__line--added {
+  border-left-color: var(--polvo-success);
+  background-color: var(--polvo-success-subtle);
+}
+.line-diff__line--removed {
+  border-left-color: var(--polvo-danger);
+  background-color: var(--polvo-danger-subtle);
+  text-decoration: line-through;
+}

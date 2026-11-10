@@ -23,7 +23,7 @@ describe("skills list", () => {
     expect(screen.getByText(/page of instructions an agent can pick up/)).toBeInTheDocument();
     expect(await screen.findByRole("heading", { name: "Yours" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "From the marketplace" })).toBeInTheDocument();
-    const row = screen.getByRole("link", { name: /lesson-outline/ });
+    const row = screen.getByRole("link", { name: /Lesson outline/ });
     expect(row).toHaveAttribute("href", `/skills/${SKILL.polOutline}`);
     expect(within(row).getByRole("img", { name: /Used by .*Lesson Writer/ })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Looking for a ready-made one/ })).toHaveAttribute(
@@ -38,7 +38,7 @@ describe("skills list", () => {
   it("opens a skill and goes back to the list", async () => {
     const user = userEvent.setup();
     const { router } = renderApp("/skills", polvera);
-    await user.click(await screen.findByRole("link", { name: /fact-check/ }));
+    await user.click(await screen.findByRole("link", { name: /Fact check/ }));
     await screen.findByText("An agent sees this line first");
     await user.click(screen.getByRole("button", { name: "Back" }));
     await waitFor(() => expect(router.state.location.pathname).toBe("/skills"));
@@ -47,7 +47,7 @@ describe("skills list", () => {
   it("invites the first skill when there are none", async () => {
     const user = userEvent.setup();
     const { server } = renderApp("/skills", polvera);
-    await screen.findByRole("link", { name: /fact-check/ });
+    await screen.findByRole("link", { name: /Fact check/ });
     const list = (await (await api(server, "/skills")).json()) as { items: { id: string }[] };
     for (const s of list.items) await api(server, `/skills/${s.id}`, { method: "DELETE" });
     cleanup();
@@ -62,7 +62,7 @@ describe("skill page", () => {
   it("reads as a document, with who has it and where it came from", async () => {
     renderApp(`/skills/${SKILL.polOutline}`, polvera);
     expect(
-      await screen.findByRole("heading", { level: 1, name: "lesson-outline" }),
+      await screen.findByRole("heading", { level: 1, name: "Lesson outline" }),
     ).toBeInTheDocument();
     expect(screen.getByText("An agent sees this line first")).toBeInTheDocument();
     expect(screen.getByText(/Outline a lesson: metaphor/)).toBeInTheDocument();
@@ -93,7 +93,7 @@ describe("skill page", () => {
     const { server } = renderApp(`/skills/${SITE}`, polvera);
     expect(await screen.findByText("Nobody has this yet.")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Give it to an agent" }));
-    const sheet = await screen.findByRole("dialog", { name: /Who has build-a-small-site/ });
+    const sheet = await screen.findByRole("dialog", { name: /Who has Build a small site/ });
     await user.click(within(sheet).getByRole("switch", { name: "Give it to Zine Editor" }));
     await waitFor(async () => {
       const a = (await (await api(server, `/agents/${AGENT.polZine}`)).json()) as {
@@ -109,7 +109,7 @@ describe("skill page", () => {
   it("takes a skill away from an agent without leaving the page", async () => {
     const user = userEvent.setup();
     const { server } = renderApp(`/skills/${SKILL.polFactCheck}`, polvera);
-    await screen.findByRole("heading", { level: 1, name: "fact-check" });
+    await screen.findByRole("heading", { level: 1, name: "Fact check" });
     await user.click(screen.getByRole("button", { name: "Change" }));
     const sheet = await screen.findByRole("dialog");
     const sw = within(sheet).getByRole("switch", { name: "Give it to Reviewer" });
@@ -126,13 +126,13 @@ describe("skill page", () => {
   it("asks before deleting, names who loses it, then returns to the list", async () => {
     const user = userEvent.setup();
     const { router, server } = renderApp(`/skills/${SKILL.polOutline}`, polvera);
-    await screen.findByRole("heading", { level: 1, name: "lesson-outline" });
+    await screen.findByRole("heading", { level: 1, name: "Lesson outline" });
     await user.click(screen.getByRole("button", { name: "More about this skill" }));
     await user.click(await screen.findByRole("menuitem", { name: /Delete/ }));
     const dialog = await screen
       .findByRole("alertdialog", { hidden: false })
       .catch(() => screen.findByRole("dialog"));
-    expect(within(dialog).getByText(/Delete lesson-outline\?/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/Delete Lesson outline\?/)).toBeInTheDocument();
     expect(
       within(dialog).getByText(
         /Lesson Writer and Builder? will lose this skill|will lose this skill/,
@@ -144,22 +144,31 @@ describe("skill page", () => {
     expect(res.status).toBe(404);
   });
 
-  it("makes a copy with a free name", async () => {
+  it("makes a copy with a free name, and opens it ready to change", async () => {
     const user = userEvent.setup();
     const { router } = renderApp(`/skills/${SKILL.polFactCheck}`, polvera);
-    await screen.findByRole("heading", { level: 1, name: "fact-check" });
+    await screen.findByRole("heading", { level: 1, name: "Fact check" });
     await user.click(screen.getByRole("button", { name: "More about this skill" }));
     await user.click(await screen.findByRole("menuitem", { name: "Make a copy" }));
     expect(
-      await screen.findByRole("heading", { level: 1, name: "fact-check-copy" }),
+      await screen.findByRole("heading", { level: 1, name: "Edit Fact check copy" }),
     ).toBeInTheDocument();
-    expect(router.state.location.pathname).not.toBe(`/skills/${SKILL.polFactCheck}`);
+    expect(router.state.location.pathname).toMatch(/^\/skills\/[^/]+\/edit$/);
+    expect(router.state.location.pathname).not.toContain(SKILL.polFactCheck);
+  });
+
+  it("shows a skill's name in plain words, with one h1 on the screen", async () => {
+    renderApp(`/skills/${SKILL.polOutline}`, polvera);
+    await screen.findByRole("heading", { level: 1, name: "Lesson outline" });
+    // The page's own "# title" is an h2: the bar holds the screen's only h1.
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expect(screen.getByText("lesson-outline")).toBeInTheDocument();
   });
 
   it("opens the chat with the one agent that has it", async () => {
     const user = userEvent.setup();
     const { router } = renderApp(`/skills/${SKILL.polDigest}`, polvera);
-    await screen.findByRole("heading", { level: 1, name: "research-digest" });
+    await screen.findByRole("heading", { level: 1, name: "Research digest" });
     await user.click(screen.getByRole("button", { name: "More about this skill" }));
     await user.click(await screen.findByRole("menuitem", { name: "Try it in a chat" }));
     await waitFor(() => expect(router.state.location.pathname).toMatch(/^\/chat\//));
@@ -174,7 +183,7 @@ describe("skill page", () => {
   it("works on a phone: the facts come before the page, nothing is hidden", async () => {
     stubViewport("phone");
     renderApp(`/skills/${SKILL.polOutline}`, polvera);
-    await screen.findByRole("heading", { level: 1, name: "lesson-outline" });
+    await screen.findByRole("heading", { level: 1, name: "Lesson outline" });
     expect(screen.getByRole("region", { name: "Who has it" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Edit" })).toBeInTheDocument();
   });

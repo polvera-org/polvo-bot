@@ -1,56 +1,10 @@
-import { AgentAvatar, Button, Dialog, NavRow, RowGroup, Sheet, Switch } from "@polvo/ui";
-import { Check } from "lucide-react";
-import { useRef } from "react";
+import { AgentAvatar, Button, NavRow, RowGroup, Sheet, Switch } from "@polvo/ui";
 
 import type { Agent } from "../../../api";
+import { Moment } from "../../../components/Moment";
+import { LineDiff } from "../../../components/WritingHelp";
 import { agentSeed } from "../../../lib/agents";
 import type { Change } from "./form";
-
-/** Shown when the owner leaves with work that is not saved. Nothing is lost either way they choose. */
-export function LeaveDialog({
-  open,
-  editing,
-  name,
-  onStay,
-  onLeave,
-  onDiscard,
-}: {
-  open: boolean;
-  editing: boolean;
-  name: string;
-  onStay: () => void;
-  onLeave: () => void;
-  onDiscard: () => void;
-}) {
-  const stay = useRef<HTMLButtonElement>(null);
-  return (
-    <Dialog
-      open={open}
-      onClose={onStay}
-      size="sm"
-      title={editing ? "Leave without saving?" : "Leave this skill half-written?"}
-      description={
-        editing
-          ? `Your changes to ${name} are kept as a draft on this device. They come back the next time you edit it.`
-          : "It is kept as a draft on this device. It will be here when you come back to New skill."
-      }
-      initialFocusRef={stay}
-      footer={
-        <>
-          <Button variant="ghost" onClick={onDiscard}>
-            Throw the draft away
-          </Button>
-          <Button onClick={onLeave}>Leave</Button>
-          <Button ref={stay} variant="primary" onClick={onStay}>
-            Keep editing
-          </Button>
-        </>
-      }
-    >
-      {null}
-    </Dialog>
-  );
-}
 
 /** What changed since the saved skill, in words. The writing shows line by line. */
 export function ChangesSheet({
@@ -79,26 +33,12 @@ export function ChangesSheet({
           <li key={c.key}>
             <h3 className="skill-editor__change-title">{c.title}</h3>
             {c.diff ? (
-              <div className="skill-editor__diff">
-                {c.diff
-                  .filter((l) => l.kind !== "same")
-                  .map((l, i) => (
-                    <p
-                      key={i}
-                      className={`skill-editor__diff-line skill-editor__diff-line--${l.kind}`}
-                    >
-                      <span className="skill-editor__sr">
-                        {l.kind === "added" ? "Added: " : "Removed: "}
-                      </span>
-                      {l.text || " "}
-                    </p>
-                  ))}
-              </div>
+              <LineDiff lines={c.diff} onlyChanges />
             ) : c.before !== undefined ? (
               <p className="skill-editor__change-body">
                 <span className="skill-editor__was">{c.before || "empty"}</span>
                 <span aria-hidden> → </span>
-                <span className="skill-editor__sr"> changed to </span>
+                <span className="polvo-sr-only"> changed to </span>
                 <strong>{c.after || "empty"}</strong>
               </p>
             ) : (
@@ -138,23 +78,16 @@ export function SavedMoment({
 }) {
   const first = agents.find((a) => given.includes(a.id));
   return (
-    <div
-      className="skill-editor__saved"
-      role="dialog"
-      aria-modal="true"
-      aria-label={`${name} is saved`}
-    >
-      <div className="skill-editor__saved-body">
-        <span className="skill-editor__tick" aria-hidden>
-          <Check />
-        </span>
-        <h2 className="skill-editor__saved-title">{name} is saved</h2>
-        <p className="skill-editor__saved-line">
-          {first
-            ? `${given.length === 1 ? first.name : `${given.length} agents`} can pick it up whenever a task fits.`
-            : "No agent has it yet. Give it to one and it can start using it."}
-        </p>
-        {first ? (
+    <Moment
+      label={`${name} is saved`}
+      title={`${name} is saved`}
+      line={
+        first
+          ? `${given.length === 1 ? first.name : `${given.length} agents`} can pick it up whenever a task fits.`
+          : "No agent has it yet. Give it to one and it can start using it."
+      }
+      action={
+        first ? (
           <Button variant="primary" size="lg" autoFocus onClick={onChat}>
             Try it in a chat with {first.name}
           </Button>
@@ -162,8 +95,10 @@ export function SavedMoment({
           <Button variant="primary" size="lg" autoFocus onClick={() => onGiveOpen(true)}>
             Give it to an agent
           </Button>
-        )}
-        <div className="skill-editor__saved-more">
+        )
+      }
+      more={
+        <>
           {first ? (
             <Button variant="ghost" onClick={() => onGiveOpen(true)}>
               Give it to someone else
@@ -172,9 +107,9 @@ export function SavedMoment({
           <Button variant="ghost" onClick={onDone}>
             See the skill
           </Button>
-        </div>
-      </div>
-
+        </>
+      }
+    >
       <Sheet
         open={giveOpen}
         onClose={() => onGiveOpen(false)}
@@ -204,6 +139,6 @@ export function SavedMoment({
           ))}
         </RowGroup>
       </Sheet>
-    </div>
+    </Moment>
   );
 }

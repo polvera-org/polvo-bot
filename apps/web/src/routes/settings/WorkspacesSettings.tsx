@@ -10,13 +10,14 @@ import {
   SegmentedControl,
   Sheet,
   FormField,
+  FormStack,
   useToast,
 } from "@polvo/ui";
 import { FolderGit2, MoreHorizontal, Trash2 } from "lucide-react";
 import { useState, type FormEvent } from "react";
 
 import {
-  ApiError,
+  errorMessage,
   useAgents,
   useCheckWorkspace,
   useCreateWorkspace,
@@ -30,7 +31,8 @@ import { PageScaffold } from "../../components/PageScaffold";
 import { QueryView } from "../../components/QueryView";
 import "./settings.css";
 
-const SENTENCE = "A folder of work an agent can open: usually a project's code.";
+/** What the owner calls a workspace: a folder. The engineers' word stays in the code. */
+const SENTENCE = "A folder or code project an agent may work in.";
 
 /** Where the workspace comes from, in words an owner would use. */
 export function whereFrom(w: Workspace): string {
@@ -47,9 +49,7 @@ export function usedBy(w: Workspace, agents: Agent[]): string {
 }
 
 type CheckState =
-  | { state: "checking" }
-  | { state: "ok" }
-  | { state: "bad"; message: string; fix: string | null };
+  { state: "checking" } | { state: "ok" } | { state: "bad"; message: string; fix: string | null };
 
 /**
  * Route `/settings/workspaces`: says what a workspace is, lists them with where they come from
@@ -86,27 +86,29 @@ export function WorkspacesSettings() {
     });
   };
 
-  const using = removing ? (agents.data ?? []).filter((a) => a.defaultWorkspaceId === removing.id) : [];
+  const using = removing
+    ? (agents.data ?? []).filter((a) => a.defaultWorkspaceId === removing.id)
+    : [];
 
   return (
     <PageScaffold
-      title="Workspaces"
+      title="Folders"
       back="/settings"
       description={`${SENTENCE} Each conversation works on its own copy, so nothing changes until you say so.`}
-      primaryAction={{ label: "Add a workspace", onClick: () => setAdding(true) }}
+      primaryAction={{ label: "Add a folder", onClick: () => setAdding(true) }}
     >
       <QueryView
         query={workspaces}
-        label="workspaces"
+        label="folders"
         empty={{
           icon: <FolderGit2 />,
-          title: "No workspaces yet",
+          title: "No folders yet",
           description: `${SENTENCE} Add one so an agent can read and change real files.`,
-          action: <Button onClick={() => setAdding(true)}>Add a workspace</Button>,
+          action: <Button onClick={() => setAdding(true)}>Add a folder</Button>,
         }}
       >
         {(list) => (
-          <RowGroup title={list.length === 1 ? "1 workspace" : `${list.length} workspaces`}>
+          <RowGroup title={list.length === 1 ? "1 folder" : `${list.length} folders`}>
             {list.map((w) => {
               const c = checks[w.id];
               const cloning = w.status === "cloning";
@@ -124,9 +126,7 @@ export function WorkspacesSettings() {
                       {cloning ? <Badge variant="accent">Copying…</Badge> : null}
                     </span>
                     <span className="set-row__line">{whereFrom(w)}</span>
-                    <span className="set-row__line">
-                      {usedBy(w, agents.data ?? [])}
-                    </span>
+                    <span className="set-row__line">{usedBy(w, agents.data ?? [])}</span>
                     <span
                       className={`set-row__line ${c?.state === "bad" || (!c && trouble) ? "set-row__line--bad" : ""}`}
                       role="status"
@@ -177,10 +177,10 @@ export function WorkspacesSettings() {
       <ConfirmDialog
         open={removing !== null}
         onClose={() => setRemoving(null)}
-        title={`Remove ${removing?.name ?? "this workspace"}?`}
+        title={`Remove ${removing?.name ?? "this folder"}?`}
         description={
           using.length > 0
-            ? `${using.map((a) => a.name).join(", ")} will start in a blank scratch folder instead. Your files are not deleted.`
+            ? `${using.map((a) => a.name).join(", ")} will start in an empty folder of their own instead. Your files are not deleted.`
             : "No agent starts in it. Your files are not deleted."
         }
         confirmLabel="Remove"
@@ -211,7 +211,13 @@ const slug = (s: string) =>
 
 /** A name worth offering, from the last part of a folder or git address. */
 export function suggestName(where: string): string {
-  const tail = where.trim().replace(/\/+$/, "").replace(/\.git$/, "").split("/").pop() ?? "";
+  const tail =
+    where
+      .trim()
+      .replace(/\/+$/, "")
+      .replace(/\.git$/, "")
+      .split("/")
+      .pop() ?? "";
   return slug(tail);
 }
 
@@ -265,7 +271,7 @@ function AddWorkspaceSheet({ open, onClose }: { open: boolean; onClose: () => vo
         },
         onError: (err) =>
           toast({
-            title: err instanceof ApiError ? err.message : "Couldn't add the workspace.",
+            title: errorMessage(err, "Couldn't add the folder. Try again."),
             variant: "danger",
           }),
       },
@@ -276,7 +282,7 @@ function AddWorkspaceSheet({ open, onClose }: { open: boolean; onClose: () => vo
     <Sheet
       open={open}
       onClose={close}
-      title="Add a workspace"
+      title="Add a folder"
       description={SENTENCE}
       footer={
         <>
@@ -284,12 +290,12 @@ function AddWorkspaceSheet({ open, onClose }: { open: boolean; onClose: () => vo
             Cancel
           </Button>
           <Button variant="primary" loading={create.isPending} onClick={() => submit()}>
-            Add workspace
+            Add folder
           </Button>
         </>
       }
     >
-      <form className="stack" onSubmit={submit}>
+      <FormStack onSubmit={submit}>
         {fromGit ? null : (
           <>
             <FormField label="Where does the work live?">
@@ -313,7 +319,9 @@ function AddWorkspaceSheet({ open, onClose }: { open: boolean; onClose: () => vo
                 onChange={(e) => setFolder(e.target.value)}
               />
             ) : (
-              <p className="set-lede">polvo makes the folder for you. Agents can fill it from nothing.</p>
+              <p className="set-lede">
+                polvo makes the folder for you. Agents can fill it from nothing.
+              </p>
             )}
           </>
         )}
@@ -342,7 +350,7 @@ function AddWorkspaceSheet({ open, onClose }: { open: boolean; onClose: () => vo
             />
           </div>
         </Disclosure>
-      </form>
+      </FormStack>
     </Sheet>
   );
 }

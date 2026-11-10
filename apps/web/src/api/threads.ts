@@ -148,6 +148,10 @@ export function useRefreshThread(id: string): () => Promise<void> {
   const spaceId = useActiveSpaceId();
   return useCallback(async () => {
     await qc.invalidateQueries({ queryKey: spaceKey(spaceId, "threads"), refetchType: "none" });
+    // What a run did may have changed a page or asked for an OK: the cards in the conversation
+    // show the page's and the question's real state, so those are read again too (not waited for).
+    void qc.invalidateQueries({ queryKey: spaceKey(spaceId, "pages") });
+    void qc.invalidateQueries({ queryKey: spaceKey(spaceId, "approvals") });
     await Promise.all([
       qc.refetchQueries({ queryKey: spaceKey(spaceId, "threads", id, "messages") }),
       qc.refetchQueries({ queryKey: spaceKey(spaceId, "threads"), exact: true }),
@@ -183,7 +187,9 @@ export function useUpdateThreadSettings(id: string) {
 export function useResetThread(id: string) {
   const invalidate = useInvalidateSpace();
   return useMutation({
-    mutationFn: (mode: ThreadResetInput["mode"] | { mode: ThreadResetInput["mode"]; answer?: WorkAnswer }) =>
+    mutationFn: (
+      mode: ThreadResetInput["mode"] | { mode: ThreadResetInput["mode"]; answer?: WorkAnswer },
+    ) =>
       typeof mode === "string" ? resetThread(id, mode) : resetThread(id, mode.mode, mode.answer),
     onSuccess: () => invalidate("threads"),
   });

@@ -34,6 +34,7 @@ import {
   type EditorCatalog,
   type Workspace,
 } from "../../../api";
+import { LeaveDialog } from "../../../components/LeaveGuard";
 import { PageScaffold } from "../../../components/PageScaffold";
 import { useIsPhone } from "../../../lib/viewport";
 import { useActiveSpaceId } from "../../../state/activeSpace";
@@ -677,7 +678,7 @@ export function Editor({
           </>
         }
       >
-        <ul className="aed-issues">
+        <ul className="aed-issues polvo-scroll">
           {(onRefused ?? []).map((i, n) => (
             <li key={n}>{issueText(i, { names })}</li>
           ))}
@@ -694,44 +695,24 @@ export function Editor({
           confirmLabel={`Delete ${automation.name}`}
         />
       ) : null}
-      <Dialog
+      <LeaveDialog
         open={blocker.state === "blocked"}
-        onClose={() => blocker.reset?.()}
-        size="sm"
-        title="Leave without saving?"
         description={
           automation
             ? "Your changes are kept as a draft on this device. They come back the next time you edit it."
             : "It is kept as a draft on this device. It will be here when you come back to New automation."
         }
-        footer={
-          <>
-            <Button
-              variant="ghost"
-              onClick={() => {
-                clearDraft(key);
-                allowLeave.current = true;
-                blocker.proceed?.();
-              }}
-            >
-              Throw the draft away
-            </Button>
-            <Button
-              onClick={() => {
-                writeDraft(key, { doc, baseUpdatedAt: automation?.updatedAt ?? null });
-                blocker.proceed?.();
-              }}
-            >
-              Leave
-            </Button>
-            <Button variant="primary" onClick={() => blocker.reset?.()}>
-              Keep editing
-            </Button>
-          </>
-        }
-      >
-        {null}
-      </Dialog>
+        onStay={() => blocker.reset?.()}
+        onLeave={() => {
+          writeDraft(key, { doc, baseUpdatedAt: automation?.updatedAt ?? null });
+          blocker.proceed?.();
+        }}
+        onDiscard={() => {
+          clearDraft(key);
+          allowLeave.current = true;
+          blocker.proceed?.();
+        }}
+      />
     </EditorContext.Provider>
   );
 }

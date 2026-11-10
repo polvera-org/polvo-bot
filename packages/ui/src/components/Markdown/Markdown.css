@@ -64,6 +64,25 @@
   .polvo-md h6 {
     color: var(--polvo-text-muted);
   }
+  /* `topHeading`: a heading moved down a level keeps the size and ink of the level it was written at */
+  .polvo-md .polvo-md__h1 {
+    font-size: 1.5em;
+    color: inherit;
+  }
+  .polvo-md .polvo-md__h2 {
+    font-size: 1.3em;
+    color: inherit;
+  }
+  .polvo-md .polvo-md__h3,
+  .polvo-md .polvo-md__h4 {
+    font-size: 1.15em;
+    color: inherit;
+  }
+  .polvo-md .polvo-md__h5,
+  .polvo-md .polvo-md__h6 {
+    font-size: 1.15em;
+    color: var(--polvo-text-muted);
+  }
 
   .polvo-md a {
     color: var(--polvo-accent);

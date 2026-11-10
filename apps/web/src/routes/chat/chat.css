@@ -48,6 +48,10 @@
   flex: none;
   white-space: pre;
 }
+/* the agent is paused: said once, right above the box, with the way to undo it */
+.thread-paused {
+  padding-bottom: var(--polvo-space-2);
+}
 .thread-actions {
   display: flex;
   flex-wrap: wrap;
@@ -878,6 +882,38 @@
   color: var(--polvo-text);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* the address of a live page: the whole line is the link, and a long one wraps */
+.page-live {
+  max-width: 100%;
+}
+.page-live__address {
+  min-width: 0;
+  font-family: var(--polvo-font-mono);
+  font-size: var(--polvo-text-sm);
+  overflow-wrap: anywhere;
+}
+/* the page went live a moment ago, while you were looking: the sheet turns the "live" tint and
+   the agent that made it pops in, once. The duration tokens are zero under reduced motion. */
+.chat-card--fresh .page-thumb {
+  background-color: var(--polvo-success-subtle);
+  transition: background-color var(--polvo-duration-slow) var(--polvo-ease-out);
+}
+.chat-card--fresh .page-thumb > .polvo-agent-avatar {
+  animation: page-live-pop var(--polvo-duration-slow) var(--polvo-ease-emphasized);
+}
+@keyframes page-live-pop {
+  from {
+    transform: scale(0.6);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-card--fresh .page-thumb,
+  .chat-card--fresh .page-thumb > .polvo-agent-avatar {
+    animation: none;
+    transition: none;
+  }
 }
 
 /* ---- composer ---- */

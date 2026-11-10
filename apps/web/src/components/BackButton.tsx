@@ -1,0 +1,39 @@
+import { CountBadge, IconButton } from "@polvo/ui";
+import { ArrowLeft } from "lucide-react";
+import { useMatches } from "react-router";
+
+import { useViewport } from "../lib/viewport";
+import { useWaitingElsewhere } from "../lib/waiting";
+
+import "./back-button.css";
+
+const wantsFocus = (handle: unknown): boolean =>
+  typeof handle === "object" && handle !== null && (handle as { focus?: boolean }).focus === true;
+
+/**
+ * The back arrow of a screen. Where the chat list is not on screen (a phone, or a tablet screen
+ * that took the whole width) it also carries the number of chats that want the owner, the way a
+ * messenger's back arrow does: an agent that needs an OK is never out of sight.
+ */
+export function BackButton({ onClick }: { onClick: () => void }) {
+  const viewport = useViewport();
+  const focus = useMatches().some((m) => wantsFocus(m.handle));
+  const { count, asking } = useWaitingElsewhere();
+  const listHidden = viewport === "phone" || (viewport === "tablet" && focus);
+  const shown = listHidden ? count : 0;
+  const what = `${shown} ${shown === 1 ? "chat" : "chats"} waiting for you`;
+  return (
+    <span className="back-button">
+      <IconButton icon={<ArrowLeft />} aria-label="Back" onClick={onClick} />
+      {shown > 0 ? (
+        <CountBadge
+          className="back-button__count"
+          count={shown}
+          tone={asking ? "warning" : "accent"}
+          label={what}
+          data-testid="back-waiting"
+        />
+      ) : null}
+    </span>
+  );
+}

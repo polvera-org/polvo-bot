@@ -14,7 +14,12 @@ export interface StatusProps {
   /** The version the main button offers, or null when there is nothing to publish. */
   offer: number | null;
   /** A publish waiting for the owner's OK: the version and what to do with it. */
-  waiting: { version: number; onReview: () => void; onDecline: () => void; declining: boolean } | null;
+  waiting: {
+    version: number;
+    onReview: () => void;
+    onDecline: () => void;
+    declining: boolean;
+  } | null;
   /** The owner said no to this version recently. */
   declined: { version: number; when: string } | null;
   /** The page went live a moment ago, in this visit. */
@@ -114,7 +119,7 @@ export function Status(p: StatusProps) {
                 Review
               </Button>
               <Button size="sm" loading={p.waiting.declining} onClick={p.waiting.onDecline}>
-                Decline
+                Not now
               </Button>
             </span>
           }
@@ -130,12 +135,7 @@ export function Status(p: StatusProps) {
 
       <div className="pg-actions">
         {offer !== null && !p.waiting ? (
-          <Button
-            variant="primary"
-            leadingIcon={<Upload />}
-            loading={p.busy}
-            onClick={p.onPublish}
-          >
+          <Button variant="primary" leadingIcon={<Upload />} loading={p.busy} onClick={p.onPublish}>
             Publish version {offer}
           </Button>
         ) : null}
@@ -152,8 +152,8 @@ export function Status(p: StatusProps) {
       </div>
 
       <p className="pg-status__where">
-        Served from this machine, for people on your network who are signed in to polvo. Making a page public needs a domain,
-        which comes later.
+        Served from this machine, for people on your network who are signed in to polvo. Making a
+        page public needs a domain, which comes later.
       </p>
     </section>
   );

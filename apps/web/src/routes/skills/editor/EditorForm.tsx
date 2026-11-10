@@ -11,7 +11,7 @@ import {
 } from "@polvo/ui";
 import { Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useBlocker, useNavigate } from "react-router";
+import { useBlocker, useNavigate, useSearchParams } from "react-router";
 
 import {
   ApiError,
@@ -24,12 +24,15 @@ import {
   useUpdateSkill,
   type Skill,
 } from "../../../api";
+import { LeaveDialog } from "../../../components/LeaveGuard";
 import { PageScaffold } from "../../../components/PageScaffold";
+import { Section } from "../../../components/Section";
 import { useGoBack } from "../../../lib/back";
+import { skillSlug, skillTitle } from "../../../lib/skills";
 import { useIsPhone } from "../../../lib/viewport";
 import { useActiveSpaceId } from "../../../state/activeSpace";
 import { AgentsSection } from "./AgentsSection";
-import { ChangesSheet, LeaveDialog, SavedMoment } from "./Dialogs";
+import { ChangesSheet, SavedMoment } from "./Dialogs";
 import { Details } from "./Details";
 import { clearDraft, draftKey, findReturnTarget, readDraft, writeDraft } from "./draftStore";
 import {
@@ -47,7 +50,6 @@ import {
 } from "./form";
 import { Helper, type Proposed } from "./Helper";
 import { Preview } from "./Preview";
-import { Section } from "./Section";
 import type { Template } from "./templates";
 import { Writing } from "./Writing";
 
@@ -60,6 +62,8 @@ import "./editor.css";
  */
 export function EditorForm({ skill }: { skill?: Skill }) {
   const editing = skill !== undefined;
+  /** The saved skill's name as the owner reads it. */
+  const savedTitle = skillTitle(skill?.name);
   const navigate = useNavigate();
   const goBack = useGoBack(editing ? `/skills/${skill.id}` : "/skills");
   const { toast } = useToast();
@@ -99,7 +103,13 @@ export function EditorForm({ skill }: { skill?: Skill }) {
   const [form, setForm] = useState<SkillForm>(start.form);
   const [answers, setAnswers] = useState<WizardAnswers>(start.answers);
   const [restored, setRestored] = useState(start.restored);
-  const [ret, setRet] = useState(() => (editing ? null : findReturnTarget(spaceId)));
+  // Only when the agent editor sent the owner here (`?from=agent`): a half-made agent left on
+  // this device from another visit must not claim a skill started from the Skills list.
+  const [params] = useSearchParams();
+  const cameFromAgent = params.get("from") === "agent";
+  const [ret, setRet] = useState(() =>
+    editing || !cameFromAgent ? null : findReturnTarget(spaceId),
+  );
   const [view, setView] = useState<"write" | "preview">("write");
   const [tried, setTried] = useState(false);
   const [blurred, setBlurred] = useState<{ name?: boolean; description?: boolean }>({});
@@ -205,12 +215,14 @@ export function EditorForm({ skill }: { skill?: Skill }) {
       return;
     }
     setSaving(true);
+    // The owner sees and types plain words; the skill is stored under a file-style name.
     const name = form.name.trim();
+    const stored = skillSlug(name);
     try {
       if (editing) {
         const patch = {
           ...(form.body !== base.body ? { body: form.body } : {}),
-          ...(name !== base.name ? { name } : {}),
+          ...(name !== base.name && stored !== skill.name ? { name: stored } : {}),
           ...(form.description.trim() !== base.description
             ? { description: form.description.trim() }
             : {}),
@@ -225,7 +237,7 @@ export function EditorForm({ skill }: { skill?: Skill }) {
         return;
       }
       const made = await createSkill.mutateAsync({
-        name,
+        name: stored,
         description: form.description.trim(),
         body: form.body,
       });
@@ -264,13 +276,13 @@ export function EditorForm({ skill }: { skill?: Skill }) {
         setConfirmDelete(false);
         clearDraft(key);
         allowLeave.current = true;
-        toast({ title: `Deleted ${skill.name}` });
+        toast({ title: `Deleted ${savedTitle}` });
         void navigate("/skills", { replace: true });
       },
       onError: (err) => {
         setConfirmDelete(false);
         toast({
-          title: `Couldn't delete ${skill.name}`,
+          title: `Couldn't delete ${savedTitle}`,
           description: err instanceof Error ? err.message : "Try again in a moment.",
           variant: "danger",
         });
@@ -291,7 +303,7 @@ export function EditorForm({ skill }: { skill?: Skill }) {
     setForm((f) => ({
       ...f,
       body: p.body,
-      name: f.nameTouched ? f.name : suggestName(p.body) || p.name,
+      name: f.nameTouched ? f.name : suggestName(p.body) || skillTitle(p.name),
       description: f.description.trim() ? f.description : p.description,
     }));
     toast({
@@ -355,7 +367,7 @@ export function EditorForm({ skill }: { skill?: Skill }) {
 
   return (
     <PageScaffold
-      title={editing ? `Edit ${skill.name}` : "New skill"}
+      title={editing ? `Edit ${savedTitle}` : "New skill"}
       back={editing ? `/skills/${skill.id}` : "/skills"}
       width="wide"
       description={
@@ -492,7 +504,7 @@ export function EditorForm({ skill }: { skill?: Skill }) {
                 <NavRow
                   tone="danger"
                   icon={<Trash2 />}
-                  label={`Delete ${skill.name}`}
+                  label={`Delete ${savedTitle}`}
                   description={
                     usedBy.length > 0
                       ? `${list(usedBy)} would lose it.`
@@ -504,7 +516,7 @@ export function EditorForm({ skill }: { skill?: Skill }) {
             ) : null}
           </div>
 
-          <div className="skill-editor__col skill-editor__col--preview">
+          <div className="skill-editor__col skill-editor__col--preview polvo-scroll">
             <Preview name={form.name} description={form.description} body={form.body} />
           </div>
         </div>
@@ -512,8 +524,12 @@ export function EditorForm({ skill }: { skill?: Skill }) {
 
       <LeaveDialog
         open={blocker.state === "blocked"}
-        editing={editing}
-        name={editing ? skill.name : "this skill"}
+        title={editing ? "Leave without saving?" : "Leave this skill half-written?"}
+        description={
+          editing
+            ? `Your changes to ${savedTitle} are kept as a draft on this device. They come back the next time you edit it.`
+            : "It is kept as a draft on this device. It will be here when you come back to New skill."
+        }
         onStay={() => blocker.reset?.()}
         onLeave={() => {
           flush();
@@ -532,13 +548,13 @@ export function EditorForm({ skill }: { skill?: Skill }) {
           onClose={() => setConfirmDelete(false)}
           onConfirm={remove}
           loading={deleteSkill.isPending}
-          title={`Delete ${skill.name}?`}
+          title={`Delete ${savedTitle}?`}
           description={
             usedBy.length > 0
               ? `${list(usedBy)} will lose it and stop following it. The agents themselves stay. This can't be undone.`
               : "No agent has it right now. This can't be undone."
           }
-          confirmLabel={`Delete ${skill.name}`}
+          confirmLabel={`Delete ${savedTitle}`}
         />
       ) : null}
       {created ? (

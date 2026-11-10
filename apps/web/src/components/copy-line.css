@@ -1,0 +1,36 @@
+/* One line to type somewhere else, with Copy. Tokens only. */
+
+.copy-line {
+  display: flex;
+  align-items: center;
+  gap: var(--polvo-space-2);
+  padding: var(--polvo-space-2) var(--polvo-space-2) var(--polvo-space-2) var(--polvo-space-3);
+  border-radius: var(--polvo-radius-md);
+  background-color: var(--polvo-surface-2);
+  text-align: start;
+}
+.copy-line__text {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  background: none;
+  color: var(--polvo-text);
+  font-family: var(--polvo-font-mono);
+  font-size: var(--polvo-text-sm);
+  line-height: var(--polvo-leading-normal);
+  white-space: nowrap;
+  overflow-x: auto;
+  user-select: all;
+}
+/* On a narrow screen the line wraps rather than hiding its end behind a scroll. */
+@media (max-width: 767px) {
+  .copy-line {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .copy-line__text {
+    flex-basis: 100%;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+}

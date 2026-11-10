@@ -122,11 +122,11 @@ export function ChangesSheet({
       footer={
         waiting ? (
           <>
-            <Button variant="primary" loading={keeping} onClick={onKeep}>
-              Keep changes
-            </Button>
             <Button variant="ghost" onClick={onDiscard}>
               Discard…
+            </Button>
+            <Button variant="primary" loading={keeping} onClick={onKeep}>
+              Keep changes
             </Button>
           </>
         ) : undefined
@@ -161,7 +161,7 @@ export function ChangesSheet({
 
 /* ---- an approval the owner started (a pull request) ---- */
 
-/** The exact thing that will leave the machine, with Approve and Deny. */
+/** The exact thing that will leave the machine, with Allow and Not now. */
 export function ApprovalSheet({
   approval,
   onClose,
@@ -174,7 +174,7 @@ export function ApprovalSheet({
     onClose();
     toast(
       decision === "approve"
-        ? { title: "Approved. The pull request opens in a moment.", variant: "success" }
+        ? { title: "Allowed. The pull request opens in a moment.", variant: "success" }
         : { title: "Nothing was sent", variant: "info" },
     );
   });
@@ -188,19 +188,19 @@ export function ApprovalSheet({
       footer={
         <>
           <Button
+            loading={pending === "deny"}
+            disabled={pending !== undefined}
+            onClick={() => answer("deny")}
+          >
+            Not now
+          </Button>
+          <Button
             variant="primary"
             loading={pending === "approve"}
             disabled={pending !== undefined}
             onClick={() => answer("approve")}
           >
-            Approve
-          </Button>
-          <Button
-            loading={pending === "deny"}
-            disabled={pending !== undefined}
-            onClick={() => answer("deny")}
-          >
-            Deny
+            Allow
           </Button>
         </>
       }
@@ -214,7 +214,7 @@ export function ApprovalSheet({
         ))}
       </dl>
       <p className="sheet-note">
-        Approve does exactly this and nothing else. Close this to decide later; it waits in the chat.
+        Allow does exactly this and nothing else. Close this to decide later; it waits in the chat.
       </p>
     </Sheet>
   );
@@ -310,9 +310,7 @@ export function ModelSheet({
             title={h.name}
             headingLevel={3}
             sticky={false}
-            aside={
-              harness !== null && harness !== h.id ? "Starts a new conversation" : undefined
-            }
+            aside={harness !== null && harness !== h.id ? "Starts a new conversation" : undefined}
           >
             {h.models.map((m) => {
               const current = harness === h.id && model === m.id;
@@ -402,7 +400,7 @@ export function WorkspaceSheet({
       <p className="sheet-note">
         {started
           ? "Changing the folder starts a new conversation. Earlier messages stay above a line."
-          : "Add folders under Settings › Workspaces."}
+          : "Add folders under Settings › Folders."}
       </p>
       {question}
     </Sheet>
@@ -419,7 +417,8 @@ export const KEEP_MESSAGE = "Changes from chat";
 
 /** "3 files changed (+12 −4)", and the steps kept in the app that discarding would drop. */
 function unsavedFacts(u: UnsavedWorkDetails): string {
-  const files = u.files > 0 ? `${plural(u.files, "file")} changed (+${u.additions} −${u.deletions})` : null;
+  const files =
+    u.files > 0 ? `${plural(u.files, "file")} changed (+${u.additions} −${u.deletions})` : null;
   const kept =
     u.appCommits > 0
       ? `${plural(u.appCommits, "set")} of kept changes not sent anywhere yet. Discarding drops ${u.appCommits === 1 ? "it" : "them"} too.`
@@ -577,6 +576,9 @@ export function ResetDialog({
           />
         ) : (
           <>
+            <Button variant="ghost" onClick={onClose}>
+              Cancel
+            </Button>
             <Button
               variant={clear ? "danger" : "primary"}
               loading={busy === "plain"}
@@ -584,9 +586,6 @@ export function ResetDialog({
               onClick={() => onReset("plain")}
             >
               {clear ? "Clear this chat" : "Start new conversation"}
-            </Button>
-            <Button variant="ghost" onClick={onClose}>
-              Cancel
             </Button>
           </>
         )

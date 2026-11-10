@@ -332,7 +332,11 @@ describe("sign in", () => {
     expect(path(router)).toBe("/sign-in");
 
     await user.click(screen.getByRole("button", { name: "Forgot your password?" }));
-    expect(screen.getByText("polvo reset-password")).toBeInTheDocument();
+    // The exact command, in a line that can be copied.
+    const line = screen.getByRole("group", { name: "Command to reset your password" });
+    expect(line).toHaveTextContent("pnpm polvo reset-password --email you@example.com");
+    expect(within(line).getByRole("button", { name: "Copy" })).toBeInTheDocument();
+    expect(screen.getByText(/signs every device out/)).toBeInTheDocument();
 
     await user.clear(screen.getByLabelText("Password"));
     await user.type(screen.getByLabelText("Password"), "correct horse{Enter}");

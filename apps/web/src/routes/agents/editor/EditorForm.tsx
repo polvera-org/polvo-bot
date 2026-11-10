@@ -27,12 +27,14 @@ import {
   useWorkspaces,
   type Agent,
 } from "../../../api";
+import { LeaveDialog } from "../../../components/LeaveGuard";
 import { PageScaffold } from "../../../components/PageScaffold";
 import { useGoBack } from "../../../lib/back";
+import { skillTitle } from "../../../lib/skills";
 import { useIsPhone } from "../../../lib/viewport";
 import { useActiveSpaceId } from "../../../state/activeSpace";
 import { AdvancedSection } from "./AdvancedSection";
-import { ChangesSheet, LeaveDialog, MeetMoment } from "./Dialogs";
+import { ChangesSheet, MeetMoment } from "./Dialogs";
 import { clearDraft, draftKey, readDraft, writeDraft } from "./draftStore";
 import {
   blankForm,
@@ -165,7 +167,7 @@ export function EditorForm({ agent }: { agent?: Agent }) {
     if (fresh.length === 0) return;
     setForm((f) => ({ ...f, skills: [...new Set([...f.skills, ...fresh.map((s) => s.id)])] }));
     toast({
-      title: `Added ${fresh.map((s) => s.name).join(", ")}`,
+      title: `Added ${fresh.map((s) => skillTitle(s.name)).join(", ")}`,
       description: "Your new skill is attached to this agent.",
       variant: "success",
     });
@@ -216,7 +218,8 @@ export function EditorForm({ agent }: { agent?: Agent }) {
     if (path.startsWith("/skills")) skillsSeen.current = (skills.data ?? []).map((s) => s.id);
     flush();
     allowLeave.current = true;
-    void navigate(path);
+    // The skill editor offers "back to this agent" only when it was sent from here.
+    void navigate(path === "/skills/new" ? "/skills/new?from=agent" : path);
   };
 
   const finish = (agentId: string, threadId: string | null) => {
@@ -317,7 +320,7 @@ export function EditorForm({ agent }: { agent?: Agent }) {
   };
 
   const lookups = {
-    skill: (id: string) => skills.data?.find((s) => s.id === id)?.name ?? "a skill",
+    skill: (id: string) => skillTitle(skills.data?.find((s) => s.id === id)?.name) || "a skill",
     workspace: (id: string) => workspaces.data?.find((w) => w.id === id)?.name ?? "a folder",
     harness: (id: string) => harnesses.data?.find((h) => h.id === id)?.name ?? id,
     tool: (id: string) => options.data?.tools.find((t) => t.id === id)?.label ?? id,
@@ -443,6 +446,7 @@ export function EditorForm({ agent }: { agent?: Agent }) {
         <div id="agent-advanced">
           <AdvancedSection
             key={advancedKey}
+            agentId={agent?.id}
             form={form}
             errors={errors}
             defaultOpen={focus === "advanced" || advancedKey > 0}
@@ -457,7 +461,7 @@ export function EditorForm({ agent }: { agent?: Agent }) {
               tone="danger"
               icon={<Trash2 />}
               label={`Delete ${agent.name}`}
-              description="Removes the agent and its chat."
+              description="Removes the agent. Its chat stays to read."
               onClick={() => setConfirmDelete(true)}
             />
           </RowGroup>
@@ -466,8 +470,12 @@ export function EditorForm({ agent }: { agent?: Agent }) {
 
       <LeaveDialog
         open={blocker.state === "blocked"}
-        editing={editing}
-        name={editing ? agent.name : form.name.trim()}
+        title={editing ? "Leave without saving?" : "Leave this agent half-made?"}
+        description={
+          editing
+            ? `Your changes to ${agent.name} are kept as a draft on this device. They come back the next time you edit it.`
+            : "It is kept as a draft on this device. It will be here when you come back to New agent."
+        }
         onStay={() => blocker.reset?.()}
         onLeave={() => {
           flush();
@@ -487,7 +495,7 @@ export function EditorForm({ agent }: { agent?: Agent }) {
           onConfirm={remove}
           loading={deleteAgent.isPending}
           title={`Delete ${agent.name}?`}
-          description="Its chat leaves your list and you can't message it again. Skills, folders and keys it used stay where they are. This can't be undone."
+          description="You can't message it again. Its chat stays to read, marked as deleted. Skills, folders and keys it used stay where they are. This can't be undone."
           confirmLabel={`Delete ${agent.name}`}
         />
       ) : null}

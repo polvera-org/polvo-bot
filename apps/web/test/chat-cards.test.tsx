@@ -10,6 +10,10 @@ import { renderApp } from "./helpers";
 const main = () => screen.getByRole("main");
 const bar = () => within(main().querySelector<HTMLElement>(".polvo-screen__bar")!);
 
+/** The page a page card is about: its thumbnail links to the page's own screen. */
+const pageName = (card: HTMLElement) =>
+  card.querySelector<HTMLAnchorElement>("a.page-thumb")!.getAttribute("href")!.split("/").pop()!;
+
 /** The Shop Assistant has a code project with somewhere to send a pull request, and helpers. */
 const shop = () => renderApp(`/chat/${threadOf(AGENT.caciShop)}`, { spaceId: SPACE.caci });
 
@@ -67,7 +71,9 @@ describe("the composer", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.getByRole("listbox", { name: "Commands" })).toBeInTheDocument();
     await u.click(screen.getByRole("option", { name: /\/clear/ }));
-    expect(await screen.findByRole("dialog", { name: /Clear this chat with Shop Assistant/ })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("dialog", { name: /Clear this chat with Shop Assistant/ }),
+    ).toBeInTheDocument();
     expect(input).toHaveValue("");
   });
 
@@ -78,7 +84,9 @@ describe("the composer", () => {
     await u.click((await composer()).getByRole("button", { name: "Attach and commands" }));
     const menu = await screen.findByRole("menu", { name: "Attach and commands" });
     const items = within(menu).getAllByRole("menuitem");
-    expect(items.map((i) => i.querySelector(".command-item__label")?.textContent ?? i.textContent)).toEqual([
+    expect(
+      items.map((i) => i.querySelector(".command-item__label")?.textContent ?? i.textContent),
+    ).toEqual([
       "Attach a picture",
       "New conversation",
       "Clear this chat",
@@ -108,7 +116,9 @@ describe("the composer", () => {
     expect(screen.queryAllByTestId("message").some((m) => /alpha/.test(m.textContent))).toBe(false);
     await u.keyboard("{Enter}");
     await waitFor(() => expect(input).toHaveValue(""));
-    expect((await screen.findByText(/alpha\s+omega/)).closest("[data-testid=message]")).not.toBeNull();
+    expect(
+      (await screen.findByText(/alpha\s+omega/)).closest("[data-testid=message]"),
+    ).not.toBeNull();
     await idle();
     unmount();
 
@@ -116,7 +126,7 @@ describe("the composer", () => {
     const phone = await box();
     await u.type(phone, "first{Enter}second");
     expect(phone).toHaveValue("first\nsecond");
-    await u.click((await sendButton()));
+    await u.click(await sendButton());
     await waitFor(() => expect(phone).toHaveValue(""));
   });
 
@@ -133,16 +143,18 @@ describe("the composer", () => {
     const strip = await screen.findByRole("list", { name: "Pictures to send" });
     await waitFor(() => expect(strip.querySelector(".is-ready")).not.toBeNull());
     // A picture alone is a message.
-    expect((await sendButton())).toBeEnabled();
+    expect(await sendButton()).toBeEnabled();
     await u.click(within(strip).getByRole("button", { name: "Remove mug.png" }));
     expect(screen.queryByRole("list", { name: "Pictures to send" })).toBeNull();
-    expect((await sendButton())).toBeDisabled();
+    expect(await sendButton()).toBeDisabled();
 
     fireEvent.change(input, { target: { files: [file] } });
     await waitFor(() =>
-      expect(screen.getByRole("list", { name: "Pictures to send" }).querySelector(".is-ready")).not.toBeNull(),
+      expect(
+        screen.getByRole("list", { name: "Pictures to send" }).querySelector(".is-ready"),
+      ).not.toBeNull(),
     );
-    await u.click((await sendButton()));
+    await u.click(await sendButton());
     const picture = await screen.findByRole("button", { name: "Open picture: mug.png" });
     expect(picture.closest("[data-testid=message]")).not.toBeNull();
     expect(screen.queryByRole("list", { name: "Pictures to send" })).toBeNull();
@@ -163,7 +175,10 @@ describe("cards in the conversation", () => {
     expect(card).toHaveTextContent(/^Needs your OK: /);
     expect(card.querySelector("dl")).not.toBeNull();
     expect(card).toHaveTextContent(/Waits for you until .*After that the answer is no\./);
-    await u.click(within(card).getByRole("button", { name: "Deny" }));
+    // Three answers, in plain words.
+    expect(within(card).getByRole("button", { name: "Allow" })).toBeInTheDocument();
+    expect(within(card).getByRole("button", { name: "Always allow" })).toBeInTheDocument();
+    await u.click(within(card).getByRole("button", { name: "Not now" }));
     await idle();
     const decided = within(lastTurn()).getByTestId("approval-card");
     expect(decided).toHaveTextContent("You said no");
@@ -194,7 +209,9 @@ describe("cards in the conversation", () => {
     expect(card).toHaveTextContent(/Changed \d+ files\. Keep them\?/);
     expect(card).toHaveTextContent(/Edited/);
     expect(card).toHaveTextContent(/private file was also touched/i);
-    expect(card).toHaveTextContent(/Nothing is saved yet\. Keeping saves them in shop-site's history/);
+    expect(card).toHaveTextContent(
+      /Nothing is saved yet\. Keeping saves them in shop-site's history/,
+    );
 
     await u.click(within(card).getByRole("button", { name: "View changes" }));
     const sheet = await screen.findByRole("dialog", { name: "Changes" });
@@ -225,8 +242,10 @@ describe("cards in the conversation", () => {
     const ask = await screen.findByRole("dialog", { name: "Needs your OK: Open a pull request" });
     expect(ask).toHaveTextContent(/Nothing is merged/);
     expect(ask).toHaveTextContent("Into");
-    await u.click(within(ask).getByRole("button", { name: "Approve" }));
-    expect(await screen.findByText("Approved. The pull request opens in a moment.")).toBeInTheDocument();
+    await u.click(within(ask).getByRole("button", { name: "Allow" }));
+    expect(
+      await screen.findByText("Allowed. The pull request opens in a moment."),
+    ).toBeInTheDocument();
     await waitFor(() =>
       expect(within(lastTurn()).getByTestId("changes-card")).toHaveTextContent(
         "Sent for review as a pull request.",
@@ -249,7 +268,7 @@ describe("cards in the conversation", () => {
     expect(ask).not.toBeInTheDocument();
     // Closed without an answer: it is still there, as a card, with both buttons.
     const waiting = await screen.findByLabelText("Waiting for you");
-    await u.click(within(waiting).getByRole("button", { name: "Deny" }));
+    await u.click(within(waiting).getByRole("button", { name: "Not now" }));
     await waitFor(() => expect(screen.queryByLabelText("Waiting for you")).toBeNull());
 
     await u.click(within(card).getByRole("button", { name: "More about these changes" }));
@@ -276,8 +295,12 @@ describe("cards in the conversation", () => {
     await u.click(await screen.findByRole("menuitem", { name: "New conversation" }));
     const dialog = await screen.findByRole("dialog", { name: "Start a new conversation?" });
     expect(dialog).toHaveTextContent("There are changes nobody kept or discarded.");
-    expect(dialog).toHaveTextContent(/does not remember this conversation\. The messages stay above a line\./);
-    expect(within(dialog).getByRole("button", { name: "Discard changes and start new" })).toBeInTheDocument();
+    expect(dialog).toHaveTextContent(
+      /does not remember this conversation\. The messages stay above a line\./,
+    );
+    expect(
+      within(dialog).getByRole("button", { name: "Discard changes and start new" }),
+    ).toBeInTheDocument();
     await u.click(within(dialog).getByRole("button", { name: "Keep changes and start new" }));
     await waitFor(() =>
       expect(screen.getAllByRole("button", { name: "New conversation" }).length).toBe(before + 1),
@@ -289,7 +312,7 @@ describe("cards in the conversation", () => {
 
   it("page built: preview is one tap, publishing asks first and says who can open it", async () => {
     const u = user();
-    const { router } = shop();
+    const { router, server } = shop();
     await say(u, "Build a landing page for the mugs");
     await idle();
     const card = await within(lastTurn()).findByTestId("page-card");
@@ -299,12 +322,77 @@ describe("cards in the conversation", () => {
     const ask = await screen.findByRole("dialog", { name: /^Publish ".*"\?$/ });
     expect(ask).toHaveTextContent("Publishing needs your OK");
     expect(ask).toHaveTextContent("Who can open it");
+    expect(ask).toHaveTextContent("People on your network who are signed in to polvo");
     await u.click(within(ask).getByRole("button", { name: "Publish" }));
-    expect(await screen.findByText("Page published")).toBeInTheDocument();
-    await waitFor(() => expect(within(lastTurn()).getByTestId("page-card")).toHaveTextContent("Live"));
-    expect(within(lastTurn()).queryByRole("button", { name: "Publish…" })).toBeNull();
-    await u.click(within(lastTurn()).getByRole("button", { name: "Open preview" }));
+    // The card itself says it happened: the page's own state, its address as a link.
+    await waitFor(() =>
+      expect(within(lastTurn()).getByTestId("page-card")).toHaveAttribute("data-state", "live"),
+    );
+    const live = within(lastTurn()).getByTestId("page-card");
+    expect(live).toHaveTextContent("Live");
+    expect(within(live).getByRole("status")).toHaveTextContent(/^It's live\./);
+    const res = await server.fetch(`/api/pages/${pageName(live)}`, {
+      headers: { "x-space-id": SPACE.caci },
+    });
+    const { page } = (await res.json()) as { page: { liveUrl: string } };
+    expect(within(live).getByTestId("page-live-link")).toHaveAttribute("href", page.liveUrl);
+    expect(within(live).queryByRole("button", { name: "Publish…" })).toBeNull();
+    await u.click(within(live).getByRole("button", { name: "Open its screen" }));
     expect(router.state.location.pathname).toMatch(/^\/pages\//);
+  });
+
+  it("page built: a publish the agent asked for waits on the card, and is answered there", async () => {
+    const u = user();
+    const { server, queryClient } = shop();
+    await say(u, "Build a landing page for the mugs");
+    await idle();
+    const card = await within(lastTurn()).findByTestId("page-card");
+    const name = pageName(card);
+    // The agent asks to put it live (what its page_publish tool does on the server).
+    const asked = await server.fetch(`/api/pages/${name}/publish`, {
+      method: "POST",
+      headers: { "x-space-id": SPACE.caci, "content-type": "application/json" },
+      body: JSON.stringify({ version: 1 }),
+    });
+    expect(((await asked.json()) as { status: string }).status).toBe("needs_approval");
+    await queryClient.invalidateQueries();
+
+    await waitFor(() => expect(card).toHaveAttribute("data-state", "waiting"));
+    expect(card).toHaveTextContent("Waiting for your OK");
+    expect(card).toHaveTextContent(
+      /asked to put version 1 live\. Nothing changes until you say yes\./,
+    );
+    expect(within(card).queryByRole("button", { name: "Publish…" })).toBeNull();
+    await u.click(within(card).getByRole("button", { name: "Publish" }));
+    await waitFor(() => expect(card).toHaveAttribute("data-state", "live"));
+    expect(within(card).getByTestId("page-live-link")).toBeInTheDocument();
+  });
+
+  it("page built: the card believes the page, whatever was said about it", async () => {
+    const u = user();
+    const { server, queryClient } = shop();
+    await say(u, "Build a landing page for the mugs");
+    await idle();
+    const card = await within(lastTurn()).findByTestId("page-card");
+    const name = pageName(card);
+    const call = (body: unknown) =>
+      server.fetch(`/api/pages/${name}/publish`, {
+        method: "POST",
+        headers: { "x-space-id": SPACE.caci, "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    // Published behind the card's back (approved in another window; the agent may even have
+    // said it failed): the page is live, so the card is.
+    const { approvalId } = (await (await call({ version: 1 })).json()) as { approvalId: string };
+    await server.fetch(`/api/approvals/${approvalId}/decision`, {
+      method: "POST",
+      headers: { "x-space-id": SPACE.caci, "content-type": "application/json" },
+      body: JSON.stringify({ decision: "approve" }),
+    });
+    await call({ version: 1, approvalId });
+    await queryClient.invalidateQueries();
+    await waitFor(() => expect(card).toHaveAttribute("data-state", "live"));
+    expect(within(card).getByTestId("page-live-link")).toBeInTheDocument();
   });
 
   it("handed-off work: one line of status, and a way into what the helper did", async () => {
@@ -370,6 +458,8 @@ describe("cards in the conversation", () => {
     await idle();
     const line = within(lastTurn()).getByRole("button", { name: "Context tidied up" });
     await u.click(line);
-    expect(within(lastTurn()).getByText(/summed up what matters and carried on/)).toBeInTheDocument();
+    expect(
+      within(lastTurn()).getByText(/summed up what matters and carried on/),
+    ).toBeInTheDocument();
   });
 });

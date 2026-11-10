@@ -2,6 +2,7 @@ import { Button, ScrollArea, useToast } from "@polvo/ui";
 import { Copy } from "lucide-react";
 
 import type { Plugin } from "../../api";
+import { copyText } from "../../components/CopyLine";
 import { Disclosure } from "../../components/Disclosure";
 import { Rich } from "./model";
 
@@ -14,10 +15,13 @@ export function SetupGuide({ plugin }: { plugin: Plugin }) {
   const guide = plugin.setupGuide;
   if (!guide) return null;
   const copy = (text: string) => {
-    void navigator.clipboard
-      ?.writeText(text)
-      .then(() => toast({ title: "Copied", variant: "success" }))
-      .catch(() => toast({ title: "Couldn't copy. Select the text instead." }));
+    void copyText(text).then((ok) =>
+      toast(
+        ok
+          ? { title: "Copied", variant: "success" }
+          : { title: "Couldn't copy. Select the text instead." },
+      ),
+    );
   };
   return (
     <Disclosure summary={guide.title} defaultOpen={plugin.state.secretsSet.length === 0}>

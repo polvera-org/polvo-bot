@@ -1,9 +1,19 @@
-import { AgentAvatar, Banner, Button, Sheet, Textarea, TypingDots } from "@polvo/ui";
+import { Button, Sheet, Textarea } from "@polvo/ui";
 import { Wand2 } from "lucide-react";
 import { useRef, useState } from "react";
 
-import { ApiError, draftSkill } from "../../../api";
-import { hasChanges, lineDiff } from "./diff";
+import { draftSkill } from "../../../api";
+import {
+  helpIsOff,
+  markOffExplained,
+  OFF_OUTLINE_NOTE,
+  offWasExplained,
+  resetOffExplained,
+  SuggestionCard,
+  SuggestionWorking,
+  WritingHelpFailed,
+  WritingHelpOff,
+} from "../../../components/WritingHelp";
 import { outlineFrom, type WizardAnswers } from "./form";
 
 export interface Proposed {
@@ -40,6 +50,10 @@ export function Helper({
   const ticket = useRef(0);
   const set = (k: keyof WizardAnswers) => (v: string) => onAnswers({ ...answers, [k]: v });
 
+  const startOutline = (
+    summary = "A plain outline with your answers in it. Nothing was written by a model.",
+  ) => setProposal({ status: "ready", draft: outlineFrom(answers), summary, editing: false });
+
   const run = async () => {
     const mine = ++ticket.current;
     setOpen(false);
@@ -47,6 +61,7 @@ export function Helper({
     try {
       const r = await draftSkill(answers);
       if (mine !== ticket.current) return;
+      resetOffExplained();
       setProposal({
         status: "ready",
         draft: { name: r.name, description: r.description, body: r.body },
@@ -55,8 +70,13 @@ export function Helper({
       });
     } catch (err) {
       if (mine !== ticket.current) return;
-      const off = err instanceof ApiError && (err.code === "not_configured" || err.status === 503);
-      setProposal({ status: off ? "unavailable" : "failed" });
+      if (!helpIsOff(err)) setProposal({ status: "failed" });
+      // Explained once already: skip the explanation and go straight to the hand-made start.
+      else if (offWasExplained()) startOutline(OFF_OUTLINE_NOTE);
+      else {
+        markOffExplained();
+        setProposal({ status: "unavailable" });
+      }
     }
   };
 
@@ -64,16 +84,6 @@ export function Helper({
     ticket.current++;
     setProposal(null);
   };
-
-  const useOutline = () =>
-    setProposal({
-      status: "ready",
-      draft: outlineFrom(answers),
-      summary: "A plain outline with your answers in it. Nothing was written by a model.",
-      editing: false,
-    });
-
-  const replacing = current.trim() !== "";
 
   return (
     <>
@@ -139,52 +149,29 @@ export function Helper({
       </Sheet>
 
       {proposal?.status === "loading" ? (
-        <div className="skill-editor__proposal" role="status">
-          <AgentAvatar seed="skill-helper" size="sm" state="working" />
-          <span>Writing a first version</span>
-          <TypingDots />
-          <Button variant="ghost" size="sm" onClick={stop}>
-            Stop
-          </Button>
-        </div>
+        <SuggestionWorking seed="skill-helper" label="Writing a first version" onStop={stop} />
       ) : null}
 
       {proposal?.status === "unavailable" ? (
-        <Banner
-          tone="info"
-          title="Writing help isn't switched on here"
-          action={
-            <Button size="sm" onClick={useOutline}>
-              Use an outline
-            </Button>
-          }
+        <WritingHelpOff
+          onOutline={() => startOutline()}
+          outlineHint="with your answers in it"
           onDismiss={() => setProposal(null)}
-        >
-          It needs a key that has not been added yet. Write it yourself, or start from a plain
-          outline with your answers in it.
-        </Banner>
+        />
       ) : null}
 
       {proposal?.status === "failed" ? (
-        <Banner
-          tone="warning"
-          title="The writing help didn't answer"
-          action={
-            <Button size="sm" onClick={() => void run()}>
-              Try again
-            </Button>
-          }
-          onDismiss={() => setProposal(null)}
-        >
-          Nothing was changed. Your text is as you left it.
-        </Banner>
+        <WritingHelpFailed onRetry={() => void run()} onDismiss={() => setProposal(null)} />
       ) : null}
 
       {proposal?.status === "ready" ? (
-        <ProposalCard
-          proposal={proposal}
+        <SuggestionCard
+          title="A first version"
+          summary={proposal.summary}
           current={current}
-          replacing={replacing}
+          text={proposal.draft.body}
+          editing={proposal.editing}
+          rows={10}
           onEdit={(editing) => setProposal({ ...proposal, editing })}
           onText={(body) => setProposal({ ...proposal, draft: { ...proposal.draft, body } })}
           onUse={() => {
@@ -195,73 +182,5 @@ export function Helper({
         />
       ) : null}
     </>
-  );
-}
-
-function ProposalCard({
-  proposal,
-  current,
-  replacing,
-  onEdit,
-  onText,
-  onUse,
-  onReject,
-}: {
-  proposal: Extract<Proposal, { status: "ready" }>;
-  current: string;
-  replacing: boolean;
-  onEdit: (editing: boolean) => void;
-  onText: (t: string) => void;
-  onUse: () => void;
-  onReject: () => void;
-}) {
-  const lines = replacing ? lineDiff(current, proposal.draft.body) : [];
-  const showDiff = replacing && !proposal.editing && hasChanges(lines);
-  return (
-    <div
-      className="skill-editor__proposal skill-editor__proposal--ready"
-      role="group"
-      aria-label="Suggestion"
-    >
-      <p className="skill-editor__proposal-title">A first version</p>
-      <p className="skill-editor__muted">
-        {proposal.summary} Yours stays as it is until you use this.
-      </p>
-      {proposal.editing ? (
-        <Textarea
-          aria-label="Edit the suggestion"
-          autosize
-          rows={10}
-          value={proposal.draft.body}
-          onChange={(e) => onText(e.target.value)}
-        />
-      ) : showDiff ? (
-        <div className="skill-editor__diff" aria-label="Your text with the suggested changes">
-          {lines.map((l, i) => (
-            <p key={i} className={`skill-editor__diff-line skill-editor__diff-line--${l.kind}`}>
-              {l.kind !== "same" ? (
-                <span className="skill-editor__sr">
-                  {l.kind === "added" ? "Added: " : "Removed: "}
-                </span>
-              ) : null}
-              {l.text || " "}
-            </p>
-          ))}
-        </div>
-      ) : (
-        <div className="skill-editor__draft">{proposal.draft.body}</div>
-      )}
-      <div className="skill-editor__helpers">
-        <Button size="sm" variant="primary" onClick={onUse}>
-          {replacing ? "Use this instead" : "Use this"}
-        </Button>
-        <Button size="sm" onClick={() => onEdit(!proposal.editing)}>
-          {proposal.editing ? "Done editing" : "Edit it first"}
-        </Button>
-        <Button size="sm" variant="ghost" onClick={onReject}>
-          Not this
-        </Button>
-      </div>
-    </div>
   );
 }

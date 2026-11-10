@@ -83,8 +83,8 @@ export const SETTINGS_GROUPS: readonly DestinationGroup[] = [
     items: [
       {
         to: "/settings/workspaces",
-        label: "Workspaces",
-        gloss: "Folders and code your agents may work in",
+        label: "Folders",
+        gloss: "Folders and code projects your agents may work in",
         icon: FolderGit2,
         keywords: "workspace repo repository git folder",
       },

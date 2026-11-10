@@ -2,6 +2,7 @@ import {
   AgentAvatar,
   Banner,
   Button,
+  FormStack,
   Input,
   NavRow,
   RowGroup,
@@ -105,7 +106,10 @@ export function BudgetSettings() {
               <RowGroup title={`Spent in ${monthName()}`}>
                 <div className="set-spend">
                   <div className="set-spend__figure">
-                    <span className="set-spend__amount" aria-label={`${money(b.spentThisMonthUsd)} spent this month`}>
+                    <span
+                      className="set-spend__amount"
+                      aria-label={`${money(b.spentThisMonthUsd)} spent this month`}
+                    >
                       {money(b.spentThisMonthUsd)}
                     </span>
                     <span className="set-spend__of">
@@ -183,7 +187,10 @@ export function BudgetSettings() {
               </RowGroup>
 
               {list.length > 0 ? (
-                <RowGroup title="Per agent, per month" note="Optional. An agent with no limit follows the space's.">
+                <RowGroup
+                  title="Per agent, per month"
+                  note="Optional. An agent with no limit follows the space's."
+                >
                   {list.map((a) => (
                     <NavRow
                       key={a.id}
@@ -220,7 +227,12 @@ function LimitSheet({ target, onClose }: { target: LimitTarget | null; onClose: 
           ? String(target.current)
           : CUSTOM;
   const picked = choice ?? currentChoice;
-  const customValue = custom !== "" ? custom : picked === CUSTOM && target?.current != null ? String(target.current) : "";
+  const customValue =
+    custom !== ""
+      ? custom
+      : picked === CUSTOM && target?.current != null
+        ? String(target.current)
+        : "";
 
   const close = () => {
     setChoice(null);
@@ -278,7 +290,7 @@ function LimitSheet({ target, onClose }: { target: LimitTarget | null; onClose: 
         </>
       }
     >
-      <form className="stack" onSubmit={(e) => void submit(e)}>
+      <FormStack onSubmit={(e) => void submit(e)}>
         <Select
           label="Stop and ask at"
           options={[
@@ -305,7 +317,7 @@ function LimitSheet({ target, onClose }: { target: LimitTarget | null; onClose: 
             }}
           />
         ) : null}
-      </form>
+      </FormStack>
     </Sheet>
   );
 }

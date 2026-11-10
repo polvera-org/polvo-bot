@@ -219,8 +219,8 @@ describe("agent editor: drafts and leaving", () => {
     // …and the half-made agent is still there on return, with the skill attached.
     await router.navigate("/agents/new");
     expect(await screen.findByRole("textbox", { name: "Name" })).toHaveValue("Scribe");
-    expect(await screen.findByText("meeting-notes")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Remove meeting-notes" })).toBeInTheDocument();
+    expect(await screen.findByText("Meeting notes")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Remove Meeting notes" })).toBeInTheDocument();
   });
 });
 
@@ -270,7 +270,7 @@ describe("agent editor: editing", () => {
     const dialog = await screen
       .findByRole("alertdialog", { name: "Delete Zine Editor?" })
       .catch(() => screen.findByRole("dialog", { name: "Delete Zine Editor?" }));
-    expect(within(dialog).getByText(/chat leaves your list/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/Its chat stays to read/)).toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "Delete Zine Editor" }));
     await waitFor(() => expect(router.state.location.pathname).toBe("/agents"));
   });

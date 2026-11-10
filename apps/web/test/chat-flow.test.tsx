@@ -48,7 +48,7 @@ describe("a thread on the mock", () => {
     await u.click(within(live).getByTestId("activity"));
     expect(within(live).getAllByTestId("work-step").length).toBeGreaterThan(0);
 
-    await u.click(within(card).getByRole("button", { name: "Approve" }));
+    await u.click(within(card).getByRole("button", { name: "Allow" }));
     // Run over: the live turn folds into history, and its steps fold away again.
     await idle();
     expect(await stopButton()).toBeNull();
@@ -215,9 +215,7 @@ describe("a thread on the mock", () => {
     const { router } = renderApp(`/chat/${routineThread(AUTOMATION.digest)}`, polvera);
     const runs = await screen.findAllByTestId("routine-run");
     expect(runs).toHaveLength(4);
-    expect(bar().getByRole("heading", { level: 1 })).toHaveTextContent(
-      "Morning research digest",
-    );
+    expect(bar().getByRole("heading", { level: 1 })).toHaveTextContent("Morning research digest");
     expect(screen.queryByTestId("composer")).toBeNull();
     // Each card: how it went, what came of it, how long it took, and the way in.
     expect(runs.some((r) => /Couldn't finish/.test(r.textContent))).toBe(true);
@@ -244,14 +242,40 @@ describe("a thread on the mock", () => {
     await u.click(link);
     expect(router.state.location.pathname).toMatch(/\/work\//);
     await waitFor(() => expect(screen.getAllByTestId("turn").length).toBeGreaterThan(0));
-    expect(bar().getByRole("heading", { level: 1 })).toHaveTextContent(
-      "Researcher",
-    );
+    expect(bar().getByRole("heading", { level: 1 })).toHaveTextContent("Researcher");
     expect(screen.queryByTestId("composer")).toBeNull();
     // The task is shown as coming from the agent that asked; nothing here can be answered.
     expect(screen.getAllByTestId("message")[0]).toHaveTextContent("Lesson Writer asked");
-    expect(main().textContent).not.toMatch(/Approve/);
+    expect(main().textContent).not.toMatch(/Allow/);
     await u.click(within(main()).getByRole("button", { name: "Back to Lesson Writer" }));
     expect(router.state.location.pathname).toBe(`/chat/${threadOf(AGENT.polLesson)}`);
+  });
+
+  it("a paused agent says so above the box, and resumes from there", async () => {
+    const u = user();
+    const { server } = renderApp(`/chat/${threadOf(AGENT.museRelease)}`, { spaceId: SPACE.muse });
+    const note = await screen.findByTestId("thread-paused");
+    expect(note).toHaveTextContent("Release Manager is paused");
+    expect(note).toHaveTextContent("It takes no new work until you resume it.");
+    // The box is still there: what was typed is not lost.
+    expect(await box()).toBeInTheDocument();
+    await u.click(within(note).getByRole("button", { name: "Resume" }));
+    await waitFor(() => expect(screen.queryByTestId("thread-paused")).toBeNull());
+    expect(await screen.findByText("Release Manager is back at work.")).toBeInTheDocument();
+    const res = await server.fetch("/api/agent-status", { headers: { "x-space-id": SPACE.muse } });
+    const { items } = (await res.json()) as { items: { agentId: string; paused: boolean }[] };
+    expect(items.find((s) => s.agentId === AGENT.museRelease)?.paused).toBe(false);
+  });
+
+  it("reading the end of a thread keeps it read: a reply seen as it lands is not counted", async () => {
+    const u = user();
+    const { server } = renderApp(copywriter, caci);
+    await say(u, "Write a tagline for the mugs");
+    await idle();
+    await waitFor(async () => {
+      const res = await server.fetch("/api/threads", { headers: { "x-space-id": SPACE.caci } });
+      const { items } = (await res.json()) as { items: { id: string; unreadCount: number }[] };
+      expect(items.find((t) => t.id === threadOf(AGENT.caciCopy))?.unreadCount).toBe(0);
+    });
   });
 });

@@ -46,8 +46,9 @@ Publishing changes what other people can open, so it is an approval, as everywhe
 The owner's tap on _Publish version 3_ asks the server to raise the approval (the real API answers
 `202 needs_approval`), and a sheet opens that shows **the server's own words** for it: the
 sentence, the page, the address, the version it replaces, the size, who can see it. _Publish_
-approves it and finishes the publish; _Not now_ leaves the question open, and the page then says
-_Waiting for your OK to publish version 3_ with _Review_ and _Decline_. A publish an agent asked
+approves it and finishes the publish; _Decide later_ leaves the question open, and the page then says
+_Waiting for your OK to publish version 3_ with _Review_ and _Not now_ (which says no, as it does
+in a chat). A publish an agent asked
 for (or one the owner left open) looks exactly the same. A no is remembered for three days
 (_You said no to version 2_). Going back to an older version is the same flow, worded as such
 (_Go back to version 1_), because the server calls it a publish of an older version.
@@ -60,7 +61,7 @@ for (or one the owner left open) looks exactly the same. A no is remembered for 
 | Never published | "Not published yet", "Only you can see this page", _Publish version N_ |
 | Live and current | "Live at <address>", Copy address, Open, "Take it down"; no main button |
 | Live, newer waiting | As above, plus "Version 3 is newer, and only you can see it" and _Publish version 3_ |
-| Publish waiting for OK | A warning banner with Review and Decline; the main button gives way to it |
+| Publish waiting for OK | A warning banner with Review and Not now; the main button gives way to it |
 | Publish declined | A quiet note: "You said no to version 2" |
 | Taken down | "Taken down. The old address doesn't work any more. Nothing was deleted." |
 | Preview link ended | Nothing to see: the link is renewed a minute before it ends, and when the tab wakes up after it did. The frame reloads once |

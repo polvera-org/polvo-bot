@@ -26,6 +26,7 @@ import {
   type Page,
   type PageGet,
 } from "../../api";
+import { copyText } from "../../components/CopyLine";
 import { PageScaffold } from "../../components/PageScaffold";
 import { QueryView } from "../../components/QueryView";
 import { writeDraft } from "../chat/drafts";
@@ -106,28 +107,25 @@ function PageMenu({ data, onAsk }: { data: PageGet; onAsk: (a: Asking) => void }
   const { agent, thread } = useMaker(page, data);
   const actions = useActions(page, data);
   return (
-      <Menu
-        aria-label="More about this page"
-        trigger={(p) => <IconButton {...p} icon={<MoreHorizontal />} aria-label="More" />}
-      >
-        {thread ? (
-          <MenuItem
-            icon={<MessageSquareText />}
-            onSelect={() => actions.askForChanges(thread)}
-          >
-            Ask {agent?.name ?? "an agent"} for changes
-          </MenuItem>
-        ) : null}
-        {page.status === "live" ? (
-          <MenuItem icon={<WifiOff />} onSelect={() => onAsk("takedown")}>
-            Take it down…
-          </MenuItem>
-        ) : null}
-        {thread || page.status === "live" ? <MenuSeparator /> : null}
-        <MenuItem icon={<Trash2 />} danger onSelect={() => onAsk("delete")}>
-          Delete page…
+    <Menu
+      aria-label="More about this page"
+      trigger={(p) => <IconButton {...p} icon={<MoreHorizontal />} aria-label="More" />}
+    >
+      {thread ? (
+        <MenuItem icon={<MessageSquareText />} onSelect={() => actions.askForChanges(thread)}>
+          Ask {agent?.name ?? "an agent"} for changes
         </MenuItem>
-      </Menu>
+      ) : null}
+      {page.status === "live" ? (
+        <MenuItem icon={<WifiOff />} onSelect={() => onAsk("takedown")}>
+          Take it down…
+        </MenuItem>
+      ) : null}
+      {thread || page.status === "live" ? <MenuSeparator /> : null}
+      <MenuItem icon={<Trash2 />} danger onSelect={() => onAsk("delete")}>
+        Delete page…
+      </MenuItem>
+    </Menu>
   );
 }
 
@@ -149,7 +147,11 @@ function Confirms({
   const remove = useDeletePage();
   const { toast } = useToast();
   const fail = () =>
-    toast({ title: "That didn't work. Nothing changed.", description: "Try again.", variant: "danger" });
+    toast({
+      title: "That didn't work. Nothing changed.",
+      description: "Try again.",
+      variant: "danger",
+    });
   return (
     <>
       <ConfirmDialog
@@ -259,10 +261,15 @@ function PageBody({ data, onAsk }: { data: PageGet; onAsk: (a: Asking) => void }
   };
 
   const copy = (url: string) => {
-    void navigator.clipboard
-      ?.writeText(url)
-      .then(() => toast({ title: "Address copied", variant: "success" }))
-      .catch(() => toast({ title: "Couldn't copy. Select the address instead." }));
+    // `copyText` answers false where the browser has no clipboard (a plain-http address on the
+    // local network), so the owner is told instead of nothing happening.
+    void copyText(url).then((ok) =>
+      toast(
+        ok
+          ? { title: "Address copied", variant: "success" }
+          : { title: "Couldn't copy. Select the address instead." },
+      ),
+    );
   };
 
   return (
@@ -286,9 +293,12 @@ function PageBody({ data, onAsk }: { data: PageGet; onAsk: (a: Asking) => void }
                       ...(open.version ? { version: open.version } : {}),
                     },
                     {
-                      onSuccess: () => toast({ title: "Declined. Nothing was published." }),
+                      onSuccess: () => toast({ title: "Not now, then. Nothing was published." }),
                       onError: () =>
-                        toast({ title: "Couldn't decline. Try again.", variant: "danger" }),
+                        toast({
+                          title: "Couldn't save your answer. Try again.",
+                          variant: "danger",
+                        }),
                     },
                   ),
                 declining: answer.isPending && answer.variables?.decision === "deny",
@@ -314,7 +324,9 @@ function PageBody({ data, onAsk }: { data: PageGet; onAsk: (a: Asking) => void }
       {data.rejected ? (
         <BuildProblems
           rejected={data.rejected}
-          makerName={agents.find((a) => a.id === data.rejected?.madeBy?.agentId)?.name ?? agent?.name ?? null}
+          makerName={
+            agents.find((a) => a.id === data.rejected?.madeBy?.agentId)?.name ?? agent?.name ?? null
+          }
           onAsk={thread ? () => actions.askToFix(thread) : null}
         />
       ) : null}
@@ -340,7 +352,11 @@ function PageBody({ data, onAsk }: { data: PageGet; onAsk: (a: Asking) => void }
           onClose={() => setSheet(null)}
           onPublished={() => {
             setFresh(true);
-            toast({ title: "It's live", description: "The new version is out.", variant: "success" });
+            toast({
+              title: "It's live",
+              description: "The new version is out.",
+              variant: "success",
+            });
           }}
         />
       ) : null}

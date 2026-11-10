@@ -19,6 +19,7 @@ Styles come from `import "@polvo/ui/styles.css"` once per app. Colors come from 
 | `children`  | `string`  | required | markdown source                              |
 | `className` | `string`  | -        | merged onto the root `.polvo-md`               |
 | `compact`   | `boolean` | `false`  | tighter vertical rhythm (chat, small panels) |
+| `topHeading` | `1 \| 2 \| 3` | `1` | the level a `#` renders at. A screen has one `h1` (its title): pass `2` for a document shown as the body of a screen, `3` inside a titled section, card or sheet. Sizes stay those of the written level |
 
 ## Safety
 

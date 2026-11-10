@@ -1,6 +1,3 @@
-import { ConfirmDialog } from "@polvo/ui";
-import { useBlocker } from "react-router";
-
 /** The server stores limits per week and speaks per month (x 52/12). */
 export const WEEKS_PER_MONTH = 52 / 12;
 
@@ -18,27 +15,7 @@ export function money(usd: number, locale?: string): string {
   }).format(usd);
 }
 
-/** "March": which month the spend belongs to (the interface is English first). */
-export function monthName(now: Date = new Date()): string {
-  return new Intl.DateTimeFormat("en", { month: "long" }).format(now);
-}
-
-/** Leaving with unsaved work asks first. `dirty` turns the guard on. */
-export function LeaveGuard({ dirty }: { dirty: boolean }) {
-  const blocker = useBlocker(
-    ({ currentLocation, nextLocation }) =>
-      dirty && currentLocation.pathname !== nextLocation.pathname,
-  );
-  return (
-    <ConfirmDialog
-      open={blocker.state === "blocked"}
-      onClose={() => blocker.reset?.()}
-      onConfirm={() => blocker.proceed?.()}
-      title="Leave without saving?"
-      description="What you changed on this page will be lost."
-      confirmLabel="Leave"
-      cancelLabel="Keep editing"
-      tone="danger"
-    />
-  );
+/** "March": which month the spend belongs to, named the way the owner's browser names months. */
+export function monthName(now: Date = new Date(), locale?: string): string {
+  return new Intl.DateTimeFormat(locale, { month: "long" }).format(now);
 }

@@ -22,6 +22,8 @@ export interface ChatEnv {
   workspaceName: string | null;
   /** Nothing here can be answered or changed (handed-off work). */
   readOnly: boolean;
+  /** The owner paused this agent: what is sent waits until it is resumed. */
+  paused?: boolean;
   /** "Claude Sonnet" for a program and model id. */
   thinksWith: (harness: string, model: string) => string;
   /** Open "Thinks with…". */
@@ -32,6 +34,11 @@ export interface ChatEnv {
   say: ((text: string) => void) | null;
   /** Ask to open a pull request for the current conversation's changes. */
   requestPr: (() => void) | null;
+  /**
+   * What a question waiting in this thread is about, by approval id. The stream only says that
+   * something waits; the thread knows whether it is a tool, a publish or a pull request.
+   */
+  approvalKind?: (approvalId: string) => "tool" | "pull_request" | "page_publish" | undefined;
 }
 
 export const ChatEnvContext = createContext<ChatEnv | null>(null);

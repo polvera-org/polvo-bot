@@ -100,6 +100,32 @@ describe("shell: the dock", () => {
       await within(await dock()).findByRole("link", { name: "Chats, 3 waiting for you" }),
     ).toBeInTheDocument();
   });
+
+  it("on a phone, a screen with no dock still says so, on its back arrow", async () => {
+    renderApp("/settings/general", { ...polvera, resume: false, viewport: "phone" });
+    expect(await h1()).toHaveTextContent("General");
+    const count = await screen.findByTestId("back-waiting");
+    expect(count).toHaveTextContent("3 chats waiting for you");
+    // One of them is a question, so it is in the "needs you" colour.
+    expect(count).toHaveClass("polvo-count-badge--warning");
+    expect(screen.getByRole("button", { name: "Back" })).toBeInTheDocument();
+  });
+
+  it("does not count the chat that is open", async () => {
+    renderApp(`/chat/${threadOf(AGENT.polLesson)}`, {
+      ...polvera,
+      resume: false,
+      viewport: "phone",
+    });
+    expect(await screen.findByTestId("back-waiting")).toHaveTextContent("2 chats waiting for you");
+  });
+
+  it("with the chat list on screen, the arrow carries nothing", async () => {
+    renderApp("/settings/general", { ...polvera, resume: false });
+    expect(await h1()).toHaveTextContent("General");
+    await within(await dock()).findByRole("link", { name: "Chats, 3 waiting for you" });
+    expect(screen.queryByTestId("back-waiting")).toBeNull();
+  });
 });
 
 describe("shell: the chat list", () => {
@@ -126,6 +152,11 @@ describe("shell: the chat list", () => {
     }).parentElement!;
     expect(working).toHaveTextContent("Working…");
     expect(working.querySelector('[data-state="working"]')).not.toBeNull();
+    // The face of an agent that waits for you says so too.
+    const asking = within(agents).getByRole("link", {
+      name: "Lesson Writer, needs your OK",
+    }).parentElement!;
+    expect(asking.querySelector('[data-state="waiting"]')).not.toBeNull();
 
     const routines = within(await roster()).getByRole("region", { name: "Routines" });
     expect(

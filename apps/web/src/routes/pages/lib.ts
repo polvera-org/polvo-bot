@@ -31,6 +31,12 @@ export function nextVersion(page: Page): number | null {
   return page.liveVersion === page.latestVersion ? null : page.latestVersion;
 }
 
+/**
+ * Who can open a live page today: it is served from this machine, behind the owner's sign-in.
+ * One sentence, so the chat's page card and the Pages screen never disagree.
+ */
+export const WHO_CAN_OPEN = "People on your network who are signed in to polvo";
+
 /** "127.0.0.1:4430/polvera/zine-001" from "http://127.0.0.1:4430/polvera/zine-001/". */
 export function shortAddress(url: string): string {
   return url.replace(/^https?:\/\//, "").replace(/\/+$/, "");
@@ -75,9 +81,8 @@ export function recentDecline(
           r.version !== page.liveVersion &&
           (r.approval.decidedAt ?? r.approval.requestedAt) > since,
       )
-      .sort((a, b) =>
-        (b.approval.decidedAt ?? "").localeCompare(a.approval.decidedAt ?? ""),
-      )[0] ?? null
+      .sort((a, b) => (b.approval.decidedAt ?? "").localeCompare(a.approval.decidedAt ?? ""))[0] ??
+    null
   );
 }
 

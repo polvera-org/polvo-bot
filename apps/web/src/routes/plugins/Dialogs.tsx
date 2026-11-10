@@ -1,5 +1,4 @@
-import { Button, ConfirmDialog, Dialog } from "@polvo/ui";
-import { useRef } from "react";
+import { ConfirmDialog } from "@polvo/ui";
 
 import type { Plugin } from "../../api";
 import { joinNames, plural, type Impact } from "./model";
@@ -61,38 +60,5 @@ export function SwitchOffDialog({
         </ul>
       ) : null}
     </ConfirmDialog>
-  );
-}
-
-/** Shown when the owner leaves with settings that are not saved. */
-export function LeaveDialog({
-  open,
-  onStay,
-  onLeave,
-}: {
-  open: boolean;
-  onStay: () => void;
-  onLeave: () => void;
-}) {
-  const stay = useRef<HTMLButtonElement>(null);
-  return (
-    <Dialog
-      open={open}
-      onClose={onStay}
-      size="sm"
-      title="Leave without saving?"
-      description="The changes you made to these settings will be lost. Keys you typed are not kept anywhere."
-      initialFocusRef={stay}
-      footer={
-        <>
-          <Button onClick={onLeave}>Leave</Button>
-          <Button ref={stay} variant="primary" onClick={onStay}>
-            Keep editing
-          </Button>
-        </>
-      }
-    >
-      {null}
-    </Dialog>
   );
 }

@@ -1,0 +1,14 @@
+/* The back arrow, with the count of chats that want the owner sitting on its corner. */
+
+.back-button {
+  position: relative;
+  display: inline-flex;
+}
+.back-button__count {
+  position: absolute;
+  top: 0;
+  inset-inline-end: calc(var(--polvo-space-1) * -1);
+  /* The count is part of the arrow: a tap on it is a tap on the arrow. */
+  pointer-events: none;
+  box-shadow: 0 0 0 2px var(--polvo-bg);
+}

@@ -34,6 +34,7 @@ import {
 import { PageScaffold } from "../../components/PageScaffold";
 import { agentSeed } from "../../lib/agents";
 import { formatStamp, relativeDay } from "../../lib/dates";
+import { skillTitle } from "../../lib/skills";
 import { useFailureToast } from "../../lib/toasts";
 import {
   copyName,
@@ -61,7 +62,7 @@ export function SkillDetail() {
 
   return (
     <PageScaffold
-      title={skill?.name ?? "Skill"}
+      title={skill ? skillTitle(skill.name) : "Skill"}
       back="/skills"
       width="wide"
       actions={
@@ -138,8 +139,9 @@ function SkillPage({ skill }: { skill: Skill }) {
         description: skill.description,
         body: skill.body,
       });
-      toast({ title: `Made a copy: ${copy.name}` });
-      void navigate(`/skills/${copy.id}`);
+      // A copy is made to be changed, so it opens where it can be.
+      toast({ title: `Made a copy: ${skillTitle(copy.name)}` });
+      void navigate(`/skills/${copy.id}/edit`);
     } catch {
       failed("Couldn't make a copy.", () => void duplicate());
     }
@@ -156,6 +158,7 @@ function SkillPage({ skill }: { skill: Skill }) {
   };
 
   const losing = holders.holders.map((a) => a.name);
+  const title = skillTitle(skill.name);
 
   return (
     <div className="skill-page">
@@ -217,6 +220,11 @@ function SkillPage({ skill }: { skill: Skill }) {
             <p className="skill-side__muted" title={formatStamp(skill.updatedAt)}>
               Last changed {relativeDay(skill.updatedAt).toLowerCase()}
             </p>
+            {title !== skill.name ? (
+              <p className="skill-origin__aside">
+                Agents know it as <code className="skill-origin__stored">{skill.name}</code>
+              </p>
+            ) : null}
             {listing ? (
               <Button
                 size="sm"
@@ -231,9 +239,10 @@ function SkillPage({ skill }: { skill: Skill }) {
           {outline ? <Outline headings={headings} pageRef={pageRef} /> : null}
         </aside>
 
-        <article className="skill-doc" ref={pageRef} aria-label={`The skill ${skill.name}`}>
+        <article className="skill-doc" ref={pageRef} aria-label={`The skill ${title}`}>
           {hasBody ? (
-            <Markdown>{skill.body}</Markdown>
+            // The bar holds the screen's one h1; the page's own "# title" becomes an h2.
+            <Markdown topHeading={2}>{skill.body}</Markdown>
           ) : (
             <div className="skill-doc__empty">
               <p>
@@ -278,7 +287,7 @@ function SkillPage({ skill }: { skill: Skill }) {
       <ConfirmDialog
         open={deleting}
         onClose={() => setDeleting(false)}
-        title={`Delete ${skill.name}?`}
+        title={`Delete ${title}?`}
         description={
           losing.length > 0
             ? `${nameList(losing)} will lose this skill. The page is gone for good. This can't be undone.`
@@ -292,7 +301,7 @@ function SkillPage({ skill }: { skill: Skill }) {
             onSuccess: () => {
               setDeleting(false);
               void invalidate("agents");
-              toast({ title: `Deleted ${skill.name}` });
+              toast({ title: `Deleted ${title}` });
               void navigate("/skills", { replace: true });
             },
             onError: () => {
