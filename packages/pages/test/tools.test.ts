@@ -62,8 +62,26 @@ describe("page_deploy", () => {
   it("deploys from the run's checkout and emits a page card", async () => {
     const { ctx, emitted } = createToolContext({ space, run: run() });
     const r = await tool("page_deploy").execute({ name: "from-tool", title: "From the tool" }, ctx);
-    expect(r.output).toMatchObject({ deployed: true, name: "from-tool", version: 1 });
-    expect(emitted.find((e) => e.type === "card")).toMatchObject({ card: { kind: "page", pageName: "from-tool", version: 1 } });
+    expect(r.output).toMatchObject({ deployed: true, name: "from-tool", title: "From the tool", version: 1 });
+    expect(emitted.find((e) => e.type === "card")).toMatchObject({
+      card: { kind: "page", pageName: "from-tool", version: 1, previewUrl: expect.stringMatching(/\/_p\/[0-9a-f]+\/$/) },
+    });
+  });
+
+  it("never hands the preview link (a bearer secret) to the model: only the card carries it", async () => {
+    const { ctx, emitted } = createToolContext({ space, run: run() });
+    const r = await tool("page_deploy").execute({ name: "no-token", title: "No token" }, ctx);
+    const card = emitted.find((e) => e.type === "card") as { card: { previewUrl: string } };
+    const token = /\/_p\/([0-9a-f]+)\//.exec(card.card.previewUrl)![1]!;
+    const text = JSON.stringify(r.output);
+    expect(text).not.toContain("/_p/");
+    expect(text).not.toContain(token);
+    expect(text).not.toMatch(/previewUrl/);
+    expect((r.output as { next: string }).next).toMatch(/preview card/);
+
+    const listed = JSON.stringify((await tool("page_list").execute({}, createToolContext({ space }).ctx)).output);
+    expect(listed).not.toContain("/_p/");
+    expect(listed).not.toContain(token);
   });
 
   it("lists every problem instead of deploying", async () => {

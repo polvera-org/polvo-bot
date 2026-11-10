@@ -69,11 +69,13 @@ describe("site to live page", () => {
     const fakes = createFakeServices();
     for (const t of pageTools(pages.service)) fakes.tools.add(t);
     const runRef = { runId: randomUUID(), sessionId: randomUUID(), agentId: randomUUID(), checkoutPath: checkout };
-    const { ctx } = createToolContext({ space, run: runRef, services: fakes.services });
+    const { ctx, emitted } = createToolContext({ space, run: runRef, services: fakes.services });
     const deployTool = pageTools(pages.service).find((t) => t.name === "page_deploy")!;
     const deployed = await deployTool.execute({ name: "launch", title: "Launch day" }, ctx);
     expect(deployed.output, JSON.stringify(deployed.output)).toMatchObject({ deployed: true, version: 1 });
-    const { previewUrl } = deployed.output as { previewUrl: string };
+    // The preview link reaches the owner through the card only, never the model.
+    const card = emitted.find((e) => e.type === "card") as { card: { previewUrl: string } } | undefined;
+    const previewUrl = card!.card.previewUrl;
 
     // The packaged archive takes the upload path and gives the same content.
     const archived = await pages.service.deploy(space, { name: "launch", source: { kind: "archive", stream: createReadStream(join(checkout, ".polvo/out/site.tar.gz")) } });
