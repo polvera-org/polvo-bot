@@ -13,6 +13,7 @@ import type { RouteContext, ZApp } from "../app.js";
 import type { ApiDeps } from "../deps.js";
 import { inSpace, spaceOf } from "../http/context.js";
 import { ApiError, SETTINGS_ISSUES_MESSAGE, notFound } from "../http/errors.js";
+import { MARKET_PLUGIN } from "../market/service.js";
 import { factsOf, offContributes } from "../plugins/facts.js";
 
 const idParam = z.object({ id: z.string().regex(/^[a-z][a-z0-9-]{1,30}$/) });
@@ -185,7 +186,9 @@ export function pluginRoutes(app: ZApp, ctx: RouteContext): void {
     const space = spaceOf(req);
     const stored = await stateMap(req);
     const items: PluginDto[] = [];
-    for (const m of deps.kernel.manifests()) items.push(await pluginDto(deps, space, m.id, stored));
+    // The core catalog ships as the plugin `bundles`; on the plugins page it is the marketplace row.
+    for (const m of deps.kernel.manifests())
+      if (m.id !== MARKET_PLUGIN) items.push(await pluginDto(deps, space, m.id, stored));
     return { items };
   });
 

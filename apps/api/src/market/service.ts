@@ -276,7 +276,8 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
     }
     const out = [core];
     for (const b of bundles) {
-      if (b.pluginId === "core") continue;
+      // `core` is the host; `bundles` is the core catalog itself, already the first source.
+      if (b.pluginId === "core" || b.pluginId === MARKET_PLUGIN) continue;
       let s = seen.get(b.pluginId);
       if (!s) {
         s = pluginSource(b.pluginId, b.value);
