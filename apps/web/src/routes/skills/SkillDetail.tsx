@@ -1,9 +1,16 @@
+import { ChatCircleIcon } from "@phosphor-icons/react/dist/csr/ChatCircle";
+import { CopyIcon } from "@phosphor-icons/react/dist/csr/Copy";
+import { DotsThreeIcon } from "@phosphor-icons/react/dist/csr/DotsThree";
+import { PencilSimpleIcon } from "@phosphor-icons/react/dist/csr/PencilSimple";
+import { SparkleIcon } from "@phosphor-icons/react/dist/csr/Sparkle";
+import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
 import {
   AgentAvatar,
   Badge,
   Button,
   ConfirmDialog,
   EmptyState,
+  Icon,
   IconButton,
   Menu,
   MenuItem,
@@ -15,7 +22,6 @@ import {
   Markdown,
   useToast,
 } from "@polvo/ui";
-import { Copy, MessageCircle, MoreHorizontal, Pencil, Sparkles, Trash2 } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 
@@ -70,7 +76,7 @@ export function SkillDetail() {
           <Button
             variant="primary"
             size="sm"
-            leadingIcon={<Pencil />}
+            leadingIcon={<Icon icon={PencilSimpleIcon} />}
             onClick={() => void navigate(`/skills/${skill.id}/edit`)}
           >
             Edit
@@ -82,7 +88,7 @@ export function SkillDetail() {
         <SkeletonList label="Loading this skill" />
       ) : gone ? (
         <EmptyState
-          icon={<Sparkles />}
+          icon={<Icon icon={SparkleIcon} />}
           title="This skill is gone"
           description="It may have been deleted. Your other skills are still there."
           action={
@@ -170,14 +176,18 @@ function SkillPage({ skill }: { skill: Skill }) {
         <Menu
           aria-label="More about this skill"
           trigger={(p) => (
-            <IconButton {...p} icon={<MoreHorizontal />} aria-label="More about this skill" />
+            <IconButton
+              {...p}
+              icon={<Icon icon={DotsThreeIcon} />}
+              aria-label="More about this skill"
+            />
           )}
         >
-          <MenuItem icon={<Copy />} onSelect={() => void duplicate()}>
+          <MenuItem icon={<Icon icon={CopyIcon} />} onSelect={() => void duplicate()}>
             Make a copy
           </MenuItem>
           <MenuItem
-            icon={<MessageCircle />}
+            icon={<Icon icon={ChatCircleIcon} />}
             disabled={holders.holders.length === 0}
             onSelect={onTry}
           >
@@ -186,7 +196,7 @@ function SkillPage({ skill }: { skill: Skill }) {
               : "Try it in a chat"}
           </MenuItem>
           <MenuSeparator />
-          <MenuItem icon={<Trash2 />} danger onSelect={() => setDeleting(true)}>
+          <MenuItem icon={<Icon icon={TrashIcon} />} danger onSelect={() => setDeleting(true)}>
             Delete…
           </MenuItem>
         </Menu>
@@ -251,7 +261,7 @@ function SkillPage({ skill }: { skill: Skill }) {
               <Button
                 size="sm"
                 variant="primary"
-                leadingIcon={<Pencil />}
+                leadingIcon={<Icon icon={PencilSimpleIcon} />}
                 onClick={() => void navigate(`/skills/${skill.id}/edit`)}
               >
                 Write it

@@ -62,22 +62,23 @@ export function spendShare(spend: AgentProfileData["spend"]): number | null {
 
 export const nearLimit = (spend: AgentProfileData["spend"]) => (spendShare(spend) ?? 0) >= 0.85;
 
-export type Presence = "idle" | "working" | "waiting" | "error";
+/** The agent's state as its avatar draws it (`AgentAvatar`'s `state`): a face, a pose and a glyph. */
+export type Presence = "idle" | "working" | "needs-you" | "failed" | "sleeping";
 
 /** What the avatar and the line under the name show, from the agent's thread and readiness. */
 export function presenceOf(
   thread: Pick<Thread, "state"> | undefined,
-  readiness: AgentProfileData["readiness"] | undefined,
+  readiness: Pick<AgentProfileData["readiness"], "status"> | undefined,
 ): { avatar: Presence; line: string } {
-  if (readiness?.status === "paused") return { avatar: "idle", line: "Paused" };
-  if (readiness?.status === "blocked") return { avatar: "error", line: "Can't start" };
+  if (readiness?.status === "paused") return { avatar: "sleeping", line: "Paused" };
+  if (readiness?.status === "blocked") return { avatar: "failed", line: "Can't start" };
   switch (thread?.state) {
     case "working":
       return { avatar: "working", line: "Working…" };
     case "waiting_approval":
-      return { avatar: "waiting", line: "Needs your OK" };
+      return { avatar: "needs-you", line: "Needs your OK" };
     case "error":
-      return { avatar: "error", line: "Couldn't finish its last task" };
+      return { avatar: "failed", line: "Couldn't finish its last task" };
     default:
       return { avatar: "idle", line: "Ready" };
   }

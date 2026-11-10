@@ -65,8 +65,12 @@ describe("danger zone: the screens", () => {
     expect(dialog).toHaveTextContent(/cannot be undone/);
     expect(dialog).toHaveTextContent(/hard deleted/);
     expect(dialog).toHaveTextContent("sudo delete polvera");
+    // A consent surface: serious and plain. The flame edge, and no mascot anywhere in it.
+    expect(dialog).toHaveClass("set-danger");
+    expect(dialog.querySelector(".polvo-agent-avatar, .polvo-character, .polvera")).toBeNull();
 
     const go = within(dialog).getByRole("button", { name: "Delete this space for good" });
+    expect(go.className).toMatch(/polvo-button--danger/);
     const phrase = within(dialog).getByLabelText("Type the phrase");
     const password = within(dialog).getByLabelText("Your password");
     expect(go).toBeDisabled();

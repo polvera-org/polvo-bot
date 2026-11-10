@@ -15,11 +15,14 @@ else is a row you read; the destructive things live in a quiet "…" menu.
 
 ## `/agents`: people, not rows
 
-A grid of tiles, two across at 360 px, up to four on a wide desktop. A tile is the whole target:
-octopus (72 px, with its live face: working, waiting, error), the name, one line on what it is
-for (the agent's `job`). A tiny word under the name only when something is true that the owner
-should know: "Working", "Needs your OK", "Paused", "Can't start". Nothing else: no last message,
-no time, no unread count (that is the chat list).
+A grid of agents printed on the page (direction A: no tile behind them, no border), two across at
+360 px, up to four on a wide desktop. Each one is the whole target: its engine-drawn octopus
+(`AgentAvatar`, 84 px, wearing its live state: working, needs you, failed, sleeping), the name,
+one line on what it is for (the agent's `job`). A small mono word under the name only when
+something is true that the owner should know, in the state's colour: "Working…" in sky words,
+"Needs your OK" on a lime fill, "Can't start" in flame, "Paused" quiet. Nothing else: no last
+message, no time, no unread count (that is the chat list). Hover is an overlay; there is no fill
+at rest.
 
 Two groups, because they behave differently:
 
@@ -31,11 +34,11 @@ Adding is obvious twice: the primary action (_New agent_ → `/agents/new`) and,
 a quiet row _Add a ready-made agent_ → `/market`. The empty state (a space with no agents) offers
 both as buttons.
 
-**Delight:** the tiles' octopuses wear their real state; a working one is visibly busy. Nothing
-else moves.
+**Delight:** the octopuses wear their real state; only the ones with something to report move
+(working, needs you, failed), so the eye goes to them. Nothing else moves.
 
-Rejected: a table (the brief forbids it and it repeats the chat list); a grid of big cards with
-borders (the app wants calm rows and soft surfaces); one long list with the avatar left, the
+Rejected: a table (the brief forbids it and it repeats the chat list); a grid of cards, with
+borders or with a soft fill (direction A prints on the page); one long list with the avatar left, the
 way the chat list does it (reads as the chat list, which is exactly what we must not repeat).
 
 ## `/agents/:agentId`: a person's page
@@ -43,10 +46,16 @@ way the chat list does it (reads as the chat list, which is exactly what we must
 One column, 720 px. Top to bottom:
 
 1. **Hero** (above the fold): large octopus with presence (`state` from the agent's thread, so it
-   moves while it works), name as `h1` in the bar, the "what it is for" sentence, a presence line
-   ("Working…", "Needs your OK", "Idle", "Paused"), then two buttons: **Message** (primary) and
-   **Edit** (secondary). A delegate-only agent has no Message: the primary becomes Edit and the line
-   says "Only other agents ask it. You can follow their work in the chat of whoever asked."
+   moves while it works), name as `h1` in the bar, a presence line as a small mono word in the
+   state's colour ("Working…", "Needs your OK", "Ready", "Paused"), the "what it is for" sentence
+   as the largest line, then two buttons: **Message** (sky: talking to an agent is the
+   conversation, not a consent) and **Edit** (secondary). A delegate-only agent has no Message:
+   the primary becomes Edit (ink) and the line says "Only other agents ask it".
+
+Everything under the hero is printed on the page: groups are a small mono label (the same one a
+`RowGroup` has), rows ruled by hairlines, and a few plain lines in line with the rows. No block
+has a fill or a box. Other agents are edged pills; the spend bar is sky and turns lime (your turn)
+near the limit; each piece of recent work carries a mark of how it ended.
 2. **Banner, only when needed**: "Can't start right now. Its program, Cursor, isn't signed in."
    with the fix as a button (to the plugin's screen) or "Resume" when paused.
 3. **What it knows how to do**: its skills, one row each (name, one line), each leads to

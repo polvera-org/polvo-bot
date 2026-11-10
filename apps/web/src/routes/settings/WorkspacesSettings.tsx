@@ -1,7 +1,11 @@
+import { DotsThreeIcon } from "@phosphor-icons/react/dist/csr/DotsThree";
+import { FolderIcon } from "@phosphor-icons/react/dist/csr/Folder";
+import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
 import {
   Badge,
   Button,
   ConfirmDialog,
+  Icon,
   IconButton,
   Input,
   Menu,
@@ -13,7 +17,6 @@ import {
   FormStack,
   useToast,
 } from "@polvo/ui";
-import { FolderGit2, MoreHorizontal, Trash2 } from "lucide-react";
 import { useState, type FormEvent } from "react";
 
 import {
@@ -101,7 +104,7 @@ export function WorkspacesSettings() {
         query={workspaces}
         label="folders"
         empty={{
-          icon: <FolderGit2 />,
+          icon: <Icon icon={FolderIcon} />,
           title: "No folders yet",
           description: `${SENTENCE} Add one so an agent can read and change real files.`,
           action: <Button onClick={() => setAdding(true)}>Add a folder</Button>,
@@ -117,7 +120,7 @@ export function WorkspacesSettings() {
                 <div className="set-row" key={w.id}>
                   <span className="set-row__lead">
                     <span className="set-tile">
-                      <FolderGit2 aria-hidden />
+                      <Icon icon={FolderIcon} size={22} />
                     </span>
                   </span>
                   <div className="set-row__text">
@@ -155,12 +158,16 @@ export function WorkspacesSettings() {
                         <IconButton
                           {...p}
                           variant="ghost"
-                          icon={<MoreHorizontal />}
+                          icon={<Icon icon={DotsThreeIcon} />}
                           aria-label={`More for ${w.name}`}
                         />
                       )}
                     >
-                      <MenuItem icon={<Trash2 />} danger onSelect={() => setRemoving(w)}>
+                      <MenuItem
+                        icon={<Icon icon={TrashIcon} />}
+                        danger
+                        onSelect={() => setRemoving(w)}
+                      >
                         Remove…
                       </MenuItem>
                     </Menu>

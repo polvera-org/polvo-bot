@@ -1,5 +1,5 @@
-import { Button, Sheet, Textarea } from "@polvo/ui";
-import { Wand2 } from "lucide-react";
+import { MagicWandIcon } from "@phosphor-icons/react/dist/csr/MagicWand";
+import { Button, Icon, Sheet, Textarea } from "@polvo/ui";
 import { useRef, useState } from "react";
 
 import { draftSkill } from "../../../api";
@@ -89,7 +89,7 @@ export function Helper({
     <>
       <Button
         size="sm"
-        leadingIcon={<Wand2 />}
+        leadingIcon={<Icon icon={MagicWandIcon} />}
         disabled={proposal?.status === "loading"}
         onClick={() => setOpen(true)}
       >

@@ -11,15 +11,23 @@ as tapping an agent, starting with "Who needs a helper?". The real gesture is th
 
 ## What they see first
 
-A picture of the team, not a diagram. You sit on top (your own avatar, "You"), with a quiet dotted line to every
-agent you talk to in your chats. Each agent is an octopus with its name, placed **below everyone who can ask it**:
-direction reads from position, so there are no arrowheads to squint at. Lines are soft curves from asker to
-helper. The layout is automatic (rows by the longest chain of askers above each agent, then ordered so lines cross
-as little as they can) and the same team always draws the same way. Nobody drags anything into place.
+The org diagram from the landing page (`apps/www/src/diagrams.tsx`, `OrgDiagram`), drawn from the real team and
+printed on the page: no boxes. You sit on top as a small ink disc ("You"), with a dotted line to every agent you
+talk to in your chats. Each agent is its engine-drawn octopus (`AgentAvatar`) with its name, placed **below
+everyone who can ask it**: direction reads from position, so there are no arrowheads to squint at. Sky curves fan
+out from one point under an agent to each helper it can ask. One agent alone on top is the lead and is drawn
+large, like Polvo on the landing page. The layout is automatic (`placeTeam`: rows by the longest chain of askers
+above each agent, ordered so lines cross as little as they can) and the same team always draws the same way.
+Nobody drags anything into place.
 
-Hover or focus an agent and its lines turn accent; the agent whose sheet is open is filled. A helper at work for
-another agent wears its working face, says "for Juno" under its name, and its line flows (dashes moving, still
-under reduced motion). An agent that is not in the owner's chats says "helper only", quietly.
+Each octopus wears what it is doing right now, when the app knows (its chat's state and whether it can work):
+working, needs you, failed, paused. The same is a word under its name, in the state's colour: sky words for
+work in motion, a lime fill for "Needs you", flame words for a failure. A helper at work for another agent says
+"for Juno", its curve is the thickest and a small ink packet travels down it (no packet under reduced motion; the
+thick line stays). An agent that is not in the owner's chats says "helper only", quietly.
+
+Hover or focus an agent and its curves thicken; the agent whose sheet is open is filled (sky tint), and hover
+stays an overlay on top of that fill.
 
 Under the picture, "How handing work over works" in three rows, using the team's own names for the first one:
 you see every hand-off in the asking agent's chat; a helper never gets more access than the agent that asked;
@@ -41,7 +49,7 @@ Every change applies at once (optimistic, `PUT /team/edges`), says so in a toast
 **Undo**, and puts the picture back if the API refuses. **Accelerator:** on a wide screen with a mouse, drag from
 one agent onto another; the target lights up, and dropping is the same "add" with the same refusals.
 
-**Delight:** the two octopuses just joined smile for a moment and their new line glows accent.
+**Delight:** the two octopuses just joined smile for a moment and their new curve is drawn thick.
 
 ## Starting points (the bar's "…" menu)
 
@@ -64,10 +72,12 @@ one agent onto another; the target lights up, and dropping is the same "add" wit
 | Several, no lines        | Everyone on one row under you; banner "Nobody hands work to anyone yet" with Add a helper                      |
 | Suggested team available | Banner "Your ready-made agents come with a suggested team", See it                                             |
 | Helper only              | "helper only" under the name; the sheet says it is not in the chats; with no askers, that it has nothing to do |
-| In use                   | Working face, "for Juno", a flowing line; removal refused with the reason                                      |
+| In use                   | Working face, "for Juno", the thickest curve with a packet travelling down; removal refused with the reason    |
+| Needs you / failed       | The octopus's face and glyph, and a word under its name: "Needs you" on lime, "Can't start" in flame           |
+| One agent on top         | It is the lead: drawn large in the middle, a straight dotted line from you                                     |
 | Many agents              | A row that does not fit wraps onto a second row of the same tier                                               |
-| Phone (360 px)           | A list (no picture): each agent with "Can ask" + small octopuses + names, a pencil; tap opens the same sheet   |
-| Tablet / desktop         | Picture by default, "Picture / List" switch remembered per browser; the route takes the whole tablet width     |
+| Phone (360 px)           | The same picture, smaller: 54 px octopuses, four across, names on up to two lines, no horizontal scroll        |
+| Every width              | Picture by default, "Picture / List" switch remembered per browser. The list: each agent with "Can ask" + names |
 
 Keyboard: every agent in the picture is a button in reading order (top row first); Enter opens it; the picker and
 every remove are buttons; the sheet traps focus and gives it back. Screen readers hear each agent's full sentence
@@ -83,8 +93,9 @@ delegation or depth. No exclamation marks.
 1. **A node editor** (`@xyflow/react`, free placement, handles to draw wires). Rejected: it is the "basic SaaS"
    look the owner dislikes, it makes the owner do layout work, and it has no answer at 360 px.
 2. **A matrix** (agents × agents, tick who may ask whom). Exact but unreadable past five agents and cold.
-3. **Chosen: a family portrait** with automatic layout, plus the same data as a list. Direction comes from
-   position, one tap opens one sentence and one picker, and the phone gets the list with no loss.
+3. **Chosen: the org diagram** with automatic layout, plus the same data as a list. Direction comes from
+   position, one tap opens one sentence and one picker. The phone used to get only the list; since the landing
+   page's diagram reads at 280 px, the phone now gets the picture too, and the list is one tap away.
 
 ## Demo data only
 

@@ -1,6 +1,18 @@
+import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
+import { UserMinusIcon } from "@phosphor-icons/react/dist/csr/UserMinus";
+import { WarningIcon } from "@phosphor-icons/react/dist/csr/Warning";
 import { deletePhrase, matchesDeletePhrase } from "@polvo/shared";
-import { Banner, Button, Dialog, FormStack, Input, NavRow, RowGroup, useToast } from "@polvo/ui";
-import { Trash2, UserX } from "lucide-react";
+import {
+  Banner,
+  Button,
+  Dialog,
+  FormStack,
+  Icon,
+  Input,
+  NavRow,
+  RowGroup,
+  useToast,
+} from "@polvo/ui";
 import { useRef, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router";
 
@@ -33,6 +45,10 @@ export function whatGoes(kind: Kind, space: Pick<Space, "name">, spaceCount: num
  * The confirmation for a hard delete. It says plainly what goes and that it cannot be undone,
  * then asks for the phrase `sudo delete <space name>` and the password. The delete button stays
  * off until the phrase matches exactly; the server checks both again.
+ *
+ * A consent surface, and the most serious one in the app: plain, inside a flame edge (flame means
+ * "this cannot be undone"), with flame words and a flame confirm. No mascot, no expressions and
+ * nothing playful, and nothing boxed inside it.
  */
 export function DeleteDialog({
   kind,
@@ -120,6 +136,7 @@ export function DeleteDialog({
       onClose={close}
       title={kind === "space" ? `Delete ${space.name} for good?` : "Delete your account for good?"}
       size="md"
+      className="set-danger"
       initialFocusRef={phraseRef}
       closeOnOverlayClick={false}
       footer={
@@ -141,13 +158,21 @@ export function DeleteDialog({
       }
     >
       <FormStack id={formId} onSubmit={submit}>
-        <Banner tone="danger" title="This deletes everything, now, and it cannot be undone.">
-          {kind === "space"
-            ? "All of this space's data is hard deleted from this server the moment you confirm. No copy is kept and nothing can bring it back."
-            : "All of your data is hard deleted from this server the moment you confirm. No copy is kept and nothing can bring it back."}
-        </Banner>
         <div className="set-danger__what">
-          <p className="set-lede">What is deleted:</p>
+          <p className="set-danger__never">
+            <span className="set-danger__mark">
+              <Icon icon={WarningIcon} weight="fill" size={16} />
+            </span>
+            This deletes everything, now, and it cannot be undone.
+          </p>
+          <p className="set-danger__plain">
+            {kind === "space"
+              ? "All of this space's data is hard deleted from this server the moment you confirm. No copy is kept and nothing can bring it back."
+              : "All of your data is hard deleted from this server the moment you confirm. No copy is kept and nothing can bring it back."}
+          </p>
+        </div>
+        <div className="set-danger__what">
+          <p className="set-danger__label">What is deleted</p>
           <ul className="set-danger__list">
             {items.map((x) => (
               <li key={x}>{x}</li>
@@ -159,7 +184,7 @@ export function DeleteDialog({
           </p>
         </div>
         <div className="set-danger__what">
-          <p className="set-lede">To confirm, type this exactly:</p>
+          <p className="set-danger__label">To confirm, type this exactly</p>
           <CopyLine text={phrase} label="The phrase to type" />
         </div>
         <Input
@@ -202,14 +227,14 @@ export function DangerZone() {
         note="Deleting is permanent and happens at once. There is no undo, no trash and no copy kept."
       >
         <NavRow
-          icon={<Trash2 />}
+          icon={<Icon icon={TrashIcon} />}
           tone="danger"
           label="Delete this space"
           description={`Hard deletes ${space.name}: its chats, agents, automations, pages, files and keys.`}
           onClick={() => setOpen("space")}
         />
         <NavRow
-          icon={<UserX />}
+          icon={<Icon icon={UserMinusIcon} />}
           tone="danger"
           label="Delete account"
           description="Hard deletes your account and every space, with everything in them."

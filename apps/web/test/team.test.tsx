@@ -254,9 +254,15 @@ describe("team: the screen", () => {
     expect(within(sheet).getByText("Researcher can ask Reviewer for help.")).toBeInTheDocument();
   });
 
-  it("becomes a list on a phone, with the same one-tap change", async () => {
+  it("keeps the picture on a phone, with the list one tap away and the same one-tap change", async () => {
     const user = userEvent.setup();
     renderApp("/team", { ...polvera, viewport: "phone" });
+    // The picture is the phone's view too: every agent is a button that says who it can ask.
+    const picture = await screen.findByRole("region", { name: "Team picture" });
+    expect(
+      within(picture).getByRole("button", { name: /^Lesson Writer\. Lesson Writer can ask/ }),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("radio", { name: "List" }));
     const list = await screen.findByRole("region", { name: "Your team" });
     const lesson = within(list).getByRole("button", { name: /Lesson Writer/ });
     expect(lesson).toHaveTextContent("Can ask");
@@ -264,6 +270,26 @@ describe("team: the screen", () => {
     expect(screen.queryByRole("region", { name: "Team picture" })).toBeNull();
     await user.click(lesson);
     expect(await screen.findByRole("dialog", { name: "Lesson Writer" })).toBeInTheDocument();
+  });
+
+  it("draws what each agent is doing on the picture: a hand-off, and its own state", async () => {
+    const { server } = renderApp("/team", polvera);
+    await api(server, "/team/demo", {
+      method: "POST",
+      body: JSON.stringify({
+        scenario: "busy",
+        fromAgentId: AGENT.polLesson,
+        toAgentId: AGENT.polResearch,
+      }),
+    });
+    const researcher = await member("Researcher");
+    await waitFor(() => expect(researcher).toHaveAttribute("data-state", "working"));
+    expect(researcher).toHaveAccessibleName(/Working for Lesson Writer right now\./);
+    // Its octopus wears the state as well: the same face on every screen.
+    expect(researcher.querySelector(".polvo-agent-avatar")).toHaveAttribute(
+      "data-state",
+      "working",
+    );
   });
 });
 

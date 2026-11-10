@@ -1,5 +1,5 @@
-import { Button, Input, Textarea } from "@polvo/ui";
-import { Sparkles } from "lucide-react";
+import { SparkleIcon } from "@phosphor-icons/react/dist/csr/Sparkle";
+import { Button, Icon, Input, Textarea } from "@polvo/ui";
 import type { Ref } from "react";
 
 import { Section } from "../../../components/Section";
@@ -73,7 +73,12 @@ export function Details({
         onBlur={() => onBlur("description")}
       />
       <div className="skill-editor__helpers">
-        <Button size="sm" leadingIcon={<Sparkles />} disabled={!canSuggest} onClick={onSuggest}>
+        <Button
+          size="sm"
+          leadingIcon={<Icon icon={SparkleIcon} />}
+          disabled={!canSuggest}
+          onClick={onSuggest}
+        >
           Suggest one
         </Button>
         {!canSuggest ? <span className="skill-editor__muted">Write a few lines first.</span> : null}

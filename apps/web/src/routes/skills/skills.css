@@ -39,7 +39,8 @@
   min-width: 0;
 }
 .skill-row__name {
-  font-weight: var(--polvo-weight-medium);
+  font-weight: var(--polvo-weight-semibold);
+  line-height: var(--polvo-leading-tight);
   overflow-wrap: anywhere;
 }
 .skill-row__line {
@@ -90,26 +91,38 @@
   justify-content: space-between;
   gap: var(--polvo-space-3);
 }
+/* The line an agent reads first: printed on the page under a small mono label, the largest
+   words on the screen. No tinted block. */
 .skill-glance {
   display: grid;
-  gap: var(--polvo-space-1);
+  gap: var(--polvo-space-2);
   flex: 1 1 auto;
   min-width: 0;
-  padding: var(--polvo-space-4) var(--polvo-space-5);
-  border-radius: var(--polvo-radius-xl);
-  background: var(--polvo-accent-subtle);
 }
-.skill-glance__label {
+.skill-glance__label,
+.skill-side__title {
   margin: 0;
+  font-family: var(--polvo-font-mono);
   font-size: var(--polvo-text-xs);
-  color: var(--polvo-text-muted);
+  font-weight: var(--polvo-weight-regular);
+  letter-spacing: var(--polvo-tracking-label);
+  text-transform: uppercase;
+  color: var(--polvo-text-subtle);
 }
 .skill-glance__line {
   margin: 0;
-  font-size: var(--polvo-text-lg);
-  line-height: var(--polvo-leading-normal);
+  max-width: 40rem;
+  font-size: var(--polvo-text-xl);
+  font-weight: var(--polvo-weight-heavy);
+  line-height: 1.25;
+  letter-spacing: var(--polvo-tracking-tight);
   color: var(--polvo-text);
   overflow-wrap: anywhere;
+}
+@media (max-width: 480px) {
+  .skill-glance__line {
+    font-size: var(--polvo-text-lg);
+  }
 }
 
 .skill-page__layout {
@@ -122,12 +135,6 @@
   gap: var(--polvo-space-5);
   align-content: start;
   min-width: 0;
-}
-.skill-side__title {
-  margin: 0;
-  font-size: var(--polvo-text-sm);
-  font-weight: var(--polvo-weight-semibold);
-  color: var(--polvo-text-muted);
 }
 .skill-side__muted {
   margin: 0;
@@ -146,11 +153,11 @@
   display: grid;
   gap: var(--polvo-space-3);
   justify-items: start;
-  padding: var(--polvo-space-5);
-  border-radius: var(--polvo-radius-xl);
-  background: var(--polvo-surface-2);
   font-size: var(--polvo-text-md);
   color: var(--polvo-text-muted);
+}
+.skill-doc__empty strong {
+  color: var(--polvo-text);
 }
 .skill-doc__empty p {
   margin: 0;
@@ -183,15 +190,21 @@
   align-items: center;
   gap: var(--polvo-space-2);
   min-height: 44px;
-  padding: var(--polvo-space-1) var(--polvo-space-3) var(--polvo-space-1) var(--polvo-space-1);
+  padding: var(--polvo-space-1) var(--polvo-space-3) var(--polvo-space-1) var(--polvo-space-2);
+  /* an agent you can open: an edged pill on the page, no fill */
+  border: var(--polvo-control-border) solid var(--polvo-border);
   border-radius: var(--polvo-radius-pill);
-  background: var(--polvo-surface-2);
+  background-color: transparent;
   color: var(--polvo-text);
   font-size: var(--polvo-text-sm);
+  font-weight: var(--polvo-weight-semibold);
   text-decoration: none;
 }
 .skill-who__chip:hover {
   background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
+}
+.skill-who__chip:active {
+  background-image: linear-gradient(var(--polvo-active-overlay), var(--polvo-active-overlay));
 }
 .skill-who__chip:focus-visible {
   outline: 2px solid var(--polvo-focus-ring);
@@ -201,20 +214,13 @@
   display: flex;
   flex-direction: column;
 }
+/* Nobody has it yet: said plainly on the page, with the one thing to do about it. */
 .skill-nudge {
   display: grid;
-  gap: var(--polvo-space-2);
+  gap: var(--polvo-space-3);
   justify-items: start;
-  padding: var(--polvo-space-4);
-  border-radius: var(--polvo-radius-xl);
-  background: var(--polvo-surface-2);
   width: 100%;
   color: var(--polvo-text-muted);
-}
-.skill-nudge > svg {
-  width: 20px;
-  height: 20px;
-  color: var(--polvo-accent);
 }
 .skill-nudge__text {
   margin: 0;

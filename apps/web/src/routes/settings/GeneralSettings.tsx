@@ -1,7 +1,12 @@
+import { MonitorIcon } from "@phosphor-icons/react/dist/csr/Monitor";
+import { MoonIcon } from "@phosphor-icons/react/dist/csr/Moon";
+import { SunIcon } from "@phosphor-icons/react/dist/csr/Sun";
 import {
+  AgentAvatar,
   Button,
   FormField,
   FormStack,
+  Icon,
   Input,
   RowGroup,
   SegmentedControl,
@@ -9,7 +14,6 @@ import {
   useToast,
   type ThemeMode,
 } from "@polvo/ui";
-import { Monitor, Moon, Sun } from "lucide-react";
 import { useMemo, useState, type FormEvent } from "react";
 
 import { ApiError, useRenameSpace, useSpaceSettings, useUpdateSpaceSettings } from "../../api";
@@ -126,15 +130,18 @@ export function GeneralSettings() {
               value={mode}
               onValueChange={(v) => applyTheme(v as ThemeMode)}
               options={[
-                { value: "system", label: "Device", icon: <Monitor /> },
-                { value: "light", label: "Light", icon: <Sun /> },
-                { value: "dark", label: "Dark", icon: <Moon /> },
+                { value: "system", label: "Device", icon: <Icon icon={MonitorIcon} /> },
+                { value: "light", label: "Light", icon: <Icon icon={SunIcon} /> },
+                { value: "dark", label: "Dark", icon: <Icon icon={MoonIcon} /> },
               ]}
             />
           </FormField>
+          {/* A piece of a chat in the live theme, printed on the page: Polvo's words on the
+              paper, yours in a bubble. No frame around it. */}
           <div className="set-preview" aria-label={`Preview, ${resolved} theme`} role="group">
             <p className="set-preview__bubble set-preview__bubble--agent">
-              Morning. The digest is ready.
+              <AgentAvatar seed="" look="polvo" size={28} />
+              <span>Morning. The digest is ready.</span>
             </p>
             <p className="set-preview__bubble set-preview__bubble--own">
               Lovely, send it to Slack.

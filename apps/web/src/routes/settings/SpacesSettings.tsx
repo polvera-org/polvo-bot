@@ -1,9 +1,14 @@
+import { ArchiveIcon } from "@phosphor-icons/react/dist/csr/Archive";
+import { DotsThreeIcon } from "@phosphor-icons/react/dist/csr/DotsThree";
+import { PencilSimpleIcon } from "@phosphor-icons/react/dist/csr/PencilSimple";
+import { UsersThreeIcon } from "@phosphor-icons/react/dist/csr/UsersThree";
 import {
   Avatar,
   Badge,
   Button,
   ConfirmDialog,
   FormStack,
+  Icon,
   IconButton,
   Input,
   Menu,
@@ -12,7 +17,6 @@ import {
   Sheet,
   useToast,
 } from "@polvo/ui";
-import { Archive, MoreHorizontal, Pencil, Users } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { useNavigate } from "react-router";
 
@@ -63,7 +67,7 @@ export function SpacesSettings() {
         query={spaces}
         label="spaces"
         empty={{
-          icon: <Users />,
+          icon: <Icon icon={UsersThreeIcon} />,
           title: "No spaces yet",
           description: "A space is one company. Add the first one.",
           action: <Button onClick={() => setEditing({ kind: "add" })}>Add a space</Button>,
@@ -101,19 +105,19 @@ export function SpacesSettings() {
                         <IconButton
                           {...p}
                           variant="ghost"
-                          icon={<MoreHorizontal />}
+                          icon={<Icon icon={DotsThreeIcon} />}
                           aria-label={`More for ${s.name}`}
                         />
                       )}
                     >
                       <MenuItem
-                        icon={<Pencil />}
+                        icon={<Icon icon={PencilSimpleIcon} />}
                         onSelect={() => setEditing({ kind: "rename", space: s })}
                       >
                         Rename
                       </MenuItem>
                       <MenuItem
-                        icon={<Archive />}
+                        icon={<Icon icon={ArchiveIcon} />}
                         danger
                         disabled={isCurrent || list.length < 2}
                         onSelect={() => setArchiving(s)}

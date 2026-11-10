@@ -1,15 +1,10 @@
-/* Who can ask whom. Tokens only: no raw colour, radius or shadow. */
+/* Who can ask whom. Tokens only: no raw colour, radius or shadow. Everything is printed on the
+   page: the picture has no box, the list and the sheet are rows ruled by hairlines. */
 
 .team-page {
   display: grid;
   gap: var(--polvo-space-5);
   padding-bottom: var(--polvo-space-7);
-}
-
-/* An octopus sits on the page directly: no tile behind it in a row. */
-.team-page .polvo-nav-row__icon:has(.polvo-agent-avatar),
-.team-sheet .polvo-nav-row__icon:has(.polvo-agent-avatar) {
-  background-color: transparent;
 }
 
 .team-page__bar {
@@ -22,13 +17,19 @@
   color: var(--polvo-text-muted);
   font-size: var(--polvo-text-sm);
 }
+.team-page__picture {
+  min-width: 0;
+}
 
-/* ---- the picture ---- */
+/* ---- the picture: you, a dotted line, then sky curves fanning out to the agents ---- */
+/* Everything is placed in pixels from the measured width (TeamPicture.tsx). */
 
 .team-picture {
   position: relative;
   width: 100%;
+  max-width: 860px;
   min-height: 240px;
+  margin-inline: auto;
   user-select: none;
 }
 .team-picture[data-dragging] {
@@ -36,81 +37,109 @@
 }
 .team-picture__lines {
   position: absolute;
-  inset: 0;
+  left: 0;
+  top: 0;
   overflow: visible;
   pointer-events: none;
 }
 
+/* A line from an agent to a helper it can ask: sky, the colour of work in motion. */
 .team-line {
   fill: none;
-  stroke: var(--polvo-border-strong);
-  stroke-width: 2;
+  stroke: var(--polvo-sky);
+  stroke-width: 2.5;
   stroke-linecap: round;
-  transition: stroke var(--polvo-duration-fast) var(--polvo-ease-standard);
+  transition: stroke-width var(--polvo-duration-base) var(--polvo-ease-standard);
 }
+/* From you to the agents you talk to: quiet dots, not a line of work. */
 .team-line--owner {
-  stroke: var(--polvo-border);
-  stroke-dasharray: 2 6;
-}
-.team-line[data-lit] {
-  stroke: var(--polvo-accent);
+  stroke: var(--polvo-border-strong);
   stroke-width: 3;
+  stroke-dasharray: 0.1 9;
 }
-.team-line[data-busy] {
-  stroke: var(--polvo-presence-working);
-  stroke-width: 3;
-  stroke-dasharray: 8 6;
-  animation: team-line-flow 1.2s linear infinite;
-}
+/* The lines of the agent under the pointer, or whose sheet is open: thicker, same colour. */
+.team-line[data-lit],
 .team-line[data-fresh] {
-  stroke: var(--polvo-accent);
-  stroke-width: 3;
+  stroke-width: 4.5;
+}
+/* Work is on this line right now: thickest, and a packet travels down it. */
+.team-line[data-busy] {
+  stroke-width: 5.5;
 }
 .team-line--draft {
-  stroke: var(--polvo-accent);
-  stroke-dasharray: 6 6;
+  stroke-width: 3;
+  stroke-dasharray: 6 8;
 }
-@keyframes team-line-flow {
+
+/* Work on its way down a line. */
+.team-packet {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 12px;
+  height: 12px;
+  border-radius: var(--polvo-radius-full);
+  background-color: var(--polvo-solid);
+  pointer-events: none;
+  offset-rotate: 0deg;
+  offset-distance: 0%;
+  animation: team-travel 1.6s cubic-bezier(0.45, 0, 0.3, 1) infinite;
+}
+@keyframes team-travel {
   to {
-    stroke-dashoffset: -28;
+    offset-distance: 100%;
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .team-line[data-busy] {
-    animation: none;
+  .team-packet {
+    display: none;
   }
 }
 
-.team-picture__owner {
+/* You: a small ink disc, as on the landing page. */
+.team-you {
   position: absolute;
   top: 0;
   display: grid;
   justify-items: center;
-  gap: var(--polvo-space-1);
+  gap: 2px;
+  margin: 0;
   transform: translateX(-50%);
 }
-.team-picture__owner-name {
+.team-you__dot {
+  display: grid;
+  place-items: center;
+  flex: none;
+  border-radius: var(--polvo-radius-full);
+  background-color: var(--polvo-solid);
+  color: var(--polvo-on-solid);
+}
+.team-you__word,
+.team-member__tag {
+  font-family: var(--polvo-font-mono);
+  font-size: 11px;
+  line-height: 1.4;
+  letter-spacing: var(--polvo-tracking-label);
+  text-transform: uppercase;
   color: var(--polvo-text-muted);
-  font-size: var(--polvo-text-sm);
-  font-weight: var(--polvo-weight-medium);
 }
 
-/* One agent in the picture: a target as large as the octopus and its name. */
+/* One agent in the picture: its octopus, its name and one quiet word, all of it the target. */
 .team-member {
   position: absolute;
   display: grid;
   justify-items: center;
   align-content: start;
   gap: 2px;
-  width: 104px;
-  min-height: 96px;
-  padding: 0 var(--polvo-space-1) var(--polvo-space-1);
+  min-height: 44px;
   margin: 0;
+  padding: 0 var(--polvo-space-1) var(--polvo-space-1);
   border: 0;
   border-radius: var(--polvo-radius-card);
   background-color: transparent;
   color: var(--polvo-text);
   font: inherit;
+  text-align: center;
   cursor: pointer;
   transform: translateX(-50%);
   touch-action: manipulation;
@@ -118,33 +147,74 @@
 .team-member:hover {
   background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
 }
+.team-member:active {
+  background-image: linear-gradient(var(--polvo-active-overlay), var(--polvo-active-overlay));
+}
 .team-member:focus-visible {
-  outline: none;
-  box-shadow: var(--polvo-focus-ring);
+  outline: 2px solid var(--polvo-focus-ring);
+  outline-offset: 2px;
 }
 /* Selected (its sheet is open) is a fill; hover stays an overlay on top, so both read. */
-.team-member[data-selected] {
+.team-member[data-selected],
+.team-member[data-target] {
   background-color: var(--polvo-selected-bg);
 }
 .team-member[data-target] {
-  background-color: var(--polvo-accent-subtle);
-  box-shadow: var(--polvo-focus-ring);
+  outline: 2px solid var(--polvo-focus-ring);
+  outline-offset: 2px;
+}
+.team-member .polvo-agent-avatar {
+  pointer-events: none;
 }
 .team-member__name {
+  display: -webkit-box;
   max-width: 100%;
   overflow: hidden;
-  font-size: var(--polvo-text-sm);
-  font-weight: var(--polvo-weight-semibold);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-size: 15.5px;
+  line-height: 1.25;
+  font-weight: var(--polvo-weight-heavy);
+  overflow-wrap: anywhere;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.team-member[data-lead] .team-member__name {
+  font-size: 20px;
+  letter-spacing: var(--polvo-tracking-tight);
 }
 .team-member__tag {
   max-width: 100%;
   overflow: hidden;
-  color: var(--polvo-text-muted);
-  font-size: var(--polvo-text-xs);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* The word under a name takes the colour of its state: sky words for work in motion, a lime
+   fill (with its rim) when it is your turn, flame words when it failed. */
+.team-member__tag[data-tone="working"] {
+  color: var(--polvo-sky-text);
+}
+.team-member__tag[data-tone="needs-you"] {
+  padding: 0 6px;
+  border-radius: var(--polvo-radius-pill);
+  background-color: var(--polvo-lime);
+  box-shadow: 0 0 0 1.5px var(--polvo-lime-line);
+  color: var(--polvo-on-lime);
+}
+.team-member__tag[data-tone="failed"] {
+  color: var(--polvo-danger);
+}
+.team-picture[data-narrow] .team-member__name {
+  font-size: 14.5px;
+}
+.team-picture[data-narrow] .team-member[data-lead] .team-member__name {
+  font-size: 20px;
+}
+.team-picture[data-narrow] .team-member__tag,
+.team-picture[data-narrow] .team-you__word {
+  font-size: 10px;
+  letter-spacing: 0.02em;
+}
+.team-picture[data-narrow] .team-member {
+  padding-inline: 2px;
 }
 
 /* Quiet words shared by the picture, the list and the sheet. */
@@ -154,9 +224,18 @@
   font-size: var(--polvo-text-xs);
   font-weight: var(--polvo-weight-regular);
 }
-.team-busy-word {
-  color: var(--polvo-accent);
-  font-weight: var(--polvo-weight-medium);
+.team-busy-word,
+.team-quiet-tag.team-word--working {
+  color: var(--polvo-sky-text);
+  font-weight: var(--polvo-weight-semibold);
+}
+.team-quiet-tag.team-word--needs-you {
+  color: var(--polvo-lime-text);
+  font-weight: var(--polvo-weight-semibold);
+}
+.team-quiet-tag.team-word--failed {
+  color: var(--polvo-danger);
+  font-weight: var(--polvo-weight-semibold);
 }
 
 /* ---- the list ---- */
@@ -171,6 +250,7 @@
   align-items: center;
   gap: var(--polvo-space-2);
   min-width: 0;
+  max-width: 100%;
 }
 .team-list__names {
   min-width: 0;
@@ -183,11 +263,9 @@
   flex: none;
 }
 .team-faces > * + * {
-  margin-left: -6px;
+  margin-left: -4px;
 }
 .team-list__edit {
-  width: 18px;
-  height: 18px;
   color: var(--polvo-text-subtle);
 }
 
@@ -213,7 +291,8 @@
 .team-sheet__sentence {
   margin: 0;
   font-size: var(--polvo-text-lg);
-  font-weight: var(--polvo-weight-semibold);
+  font-weight: var(--polvo-weight-bold);
+  line-height: var(--polvo-leading-tight);
 }
 .team-sheet__muted {
   margin: 0;
@@ -222,9 +301,9 @@
 }
 .team-sheet__busy {
   margin: 0;
-  color: var(--polvo-accent);
+  color: var(--polvo-sky-text);
   font-size: var(--polvo-text-sm);
-  font-weight: var(--polvo-weight-medium);
+  font-weight: var(--polvo-weight-semibold);
 }
 .team-sheet__back {
   display: flex;
@@ -234,13 +313,15 @@
   font-size: var(--polvo-text-sm);
 }
 
-/* The helper picker: one tap adds or removes. */
+/* The helper picker: one tap adds or removes. Rows ruled by hairlines, like every list. */
 .team-choices {
   display: grid;
-  gap: var(--polvo-space-1);
   margin: 0;
   padding: 0;
   list-style: none;
+}
+.team-choices > li {
+  box-shadow: inset 0 1px 0 var(--polvo-border);
 }
 .team-choice {
   display: flex;
@@ -250,7 +331,7 @@
   min-height: var(--polvo-row-h);
   padding: var(--polvo-space-2) var(--polvo-space-3);
   border: 0;
-  border-radius: var(--polvo-radius-control);
+  border-radius: 0;
   background-color: transparent;
   color: var(--polvo-text);
   font: inherit;
@@ -260,17 +341,22 @@
 .team-choice:hover {
   background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
 }
-.team-choice:focus-visible {
-  outline: none;
-  box-shadow: var(--polvo-focus-ring);
+.team-choice:active {
+  background-image: linear-gradient(var(--polvo-active-overlay), var(--polvo-active-overlay));
 }
+.team-choice:focus-visible {
+  outline: 2px solid var(--polvo-focus-ring);
+  outline-offset: -2px;
+}
+/* Chosen is a fill; hover stays an overlay on top of it, so a hovered chosen row reads as chosen. */
 .team-choice[data-on] {
   background-color: var(--polvo-selected-bg);
 }
 .team-choice[aria-disabled="true"] {
   cursor: not-allowed;
 }
-.team-choice[aria-disabled="true"]:hover {
+.team-choice[aria-disabled="true"]:hover,
+.team-choice[aria-disabled="true"]:active {
   background-image: none;
 }
 .team-choice__text {
@@ -292,11 +378,7 @@
 .team-choice__mark {
   display: inline-flex;
   flex: none;
-  color: var(--polvo-accent);
-}
-.team-choice__mark > svg {
-  width: 20px;
-  height: 20px;
+  color: var(--polvo-text);
 }
 
 /* The suggested team, helper by helper. */
@@ -327,10 +409,6 @@
   gap: var(--polvo-space-1);
   color: var(--polvo-text-muted);
   font-size: var(--polvo-text-xs);
-}
-.team-suggest-row__there > svg {
-  width: 14px;
-  height: 14px;
 }
 
 .team-demo__buttons {

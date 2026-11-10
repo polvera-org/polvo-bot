@@ -1,5 +1,5 @@
-import { AgentAvatar, Banner, Button, NavRow, RowGroup, Sheet, Switch } from "@polvo/ui";
-import { UserPlus, Users } from "lucide-react";
+import { UserPlusIcon } from "@phosphor-icons/react/dist/csr/UserPlus";
+import { AgentAvatar, Banner, Button, Icon, NavRow, RowGroup, Sheet, Switch } from "@polvo/ui";
 import { Link } from "react-router";
 
 import type { Agent, Skill } from "../../api";
@@ -32,7 +32,7 @@ export function WhoHasIt({
           <Button
             size="sm"
             variant="ghost"
-            leadingIcon={<UserPlus />}
+            leadingIcon={<Icon icon={UserPlusIcon} />}
             onClick={() => onOpenChange(true)}
           >
             Change
@@ -70,7 +70,6 @@ export function WhoHasIt({
         <p className="skill-side__muted">Looking for your agents…</p>
       ) : (
         <div className="skill-nudge">
-          <Users aria-hidden />
           <p className="skill-nudge__text">
             <strong>Nobody has this yet.</strong> A skill only helps once an agent has it.
           </p>

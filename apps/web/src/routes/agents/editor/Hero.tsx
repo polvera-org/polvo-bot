@@ -1,11 +1,29 @@
-import { AgentAvatar, Button, Input } from "@polvo/ui";
-import { Dices } from "lucide-react";
+import { DiceFiveIcon } from "@phosphor-icons/react/dist/csr/DiceFive";
+import { AgentAvatar, agentAvatarSpec, Button, Icon, Input } from "@polvo/ui";
 import { useEffect, useRef, useState, type Ref } from "react";
 
 import { seedOf, type EditorForm, type FormErrors } from "./form";
 
 const roll = () => Math.random().toString(36).slice(2, 8);
-const rollMany = (n: number) => Array.from({ length: n }, roll);
+
+/**
+ * Fresh looks to choose from, as the character engine draws them. A look is still only a seed
+ * (that is what gets saved); these are rolled until each wears a different crayon, so the strip
+ * shows the range instead of five near-twins.
+ */
+export function rollMany(n: number): string[] {
+  const out: string[] = [];
+  const worn = new Set<string>();
+  for (let tries = 0; out.length < n && tries < n * 12; tries++) {
+    const seed = roll();
+    const crayon = agentAvatarSpec(seed).color;
+    if (worn.has(crayon)) continue;
+    worn.add(crayon);
+    out.push(seed);
+  }
+  while (out.length < n) out.push(roll());
+  return out;
+}
 
 /** What the new teammate says about itself. It changes as the owner fills the form in. */
 function caption(name: string, job: string, editing: boolean): string {
@@ -91,10 +109,15 @@ export function Hero({
             aria-label={`Look ${i + 1}${s === seed ? ", chosen" : ""}`}
             onClick={() => choose(s)}
           >
-            <AgentAvatar seed={s} size={44} />
+            <AgentAvatar seed={s} size={44} mood={s === seed ? "happy" : undefined} />
           </button>
         ))}
-        <Button variant="ghost" size="sm" leadingIcon={<Dices />} onClick={shuffle}>
+        <Button
+          variant="ghost"
+          size="sm"
+          leadingIcon={<Icon icon={DiceFiveIcon} />}
+          onClick={shuffle}
+        >
           Shuffle
         </Button>
       </div>
