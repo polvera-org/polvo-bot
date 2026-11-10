@@ -230,7 +230,7 @@ steps:
     title: "Whole-app coherence pass: every screen read against docs/design/ux.md, rough edges removed, empty and loading states, light and dark (fable)"
     depends_on: [integrate-chat, integrate-manage, integrate-pages, integrate-automations]
     artifacts: [apps/web]
-    status: doing
+    status: done
 
   - id: kernel
     phase: implement
