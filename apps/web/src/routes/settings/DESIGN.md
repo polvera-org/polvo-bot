@@ -17,7 +17,7 @@ section is a real URL, and each page stays short enough for a phone.
 | `/settings` | the owner and the current space, then four calm groups | none (it is a menu) | nothing |
 | `/settings/general` | Appearance: three big choices that preview at once | none (theme applies instantly); "Save" only for the space name and time zone | demo reset on the mock only |
 | `/settings/spaces` | the spaces as rows, the current one marked | Add a space | archive is in a row's menu |
-| `/settings/workspaces` | one sentence on what a workspace is, then the list | Add a workspace | git branch, clone address under "Advanced"; the git words appear only in that disclosure |
+| `/settings/workspaces` ("Folders": the word "workspace" is never shown) | one sentence on what a folder is, then the list | Add a folder | git branch, clone address under "Advanced"; the git words appear only in that disclosure |
 | `/settings/credentials` | a reassurance line, then the model-routing row, then keys by what they are for | Add a key | which sites it may be used on (Advanced) |
 | `/settings/budgets` | what was spent this month, as one calm bar and a list of who spent it | Edit the limits through rows | per-job limit |
 | `/settings/about` | who is signed in | none; Sign out is a quiet row | the programs list is a group, not a table |
