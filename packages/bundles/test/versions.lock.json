@@ -56,16 +56,16 @@
     "hash": "c9b3f4adf49ee06deef64f71eeff3f3352af3308206fd53799d6b62903c15a2b"
   },
   "core/research-brief": {
-    "version": 1,
-    "hash": "b8b3828b86701a4bd321813abb1eba2061348c64c47f1f8b49f98daa01751c78"
+    "version": 2,
+    "hash": "06665b47a89d54cca30e305a79d95fb04e4ae3661a66f20247a932ca50942969"
   },
   "core/review-a-change": {
     "version": 1,
     "hash": "169360aab4da3fb53ebe787f7081b6c264cf487f688bbf482eda946cee290904"
   },
   "core/scout": {
-    "version": 1,
-    "hash": "4cf1ac4958b548c87311157e83dec4c0592c0f22007272fe4bff6e5be577b089"
+    "version": 2,
+    "hash": "2c9b497b754672826b5114f3956c0fccefa20e259541323551f6bf4432fc644d"
   },
   "core/sweep": {
     "version": 1,

@@ -613,7 +613,8 @@ function runScenario(ctx: MockContext, scenario: (typeof DEMO_SCENARIOS)[number]
       id: `${spaceId}:${entryId}`,
       spaceId,
       entryId,
-      version: "2",
+      // One above the catalog's own version.
+      version: String(Number(catalogEntry(entryId)?.version ?? "1") + 1),
       whatChanged,
       addendum,
     });
