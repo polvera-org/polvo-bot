@@ -141,6 +141,21 @@ function pairs(dark: boolean): Pair[] {
     add("border-strong", bg, 3);
     add("focus-ring", bg, 3);
   }
+  // chat bubbles: message text, meta and links on each bubble, resting and under the pointer
+  for (const who of ["own", "agent"]) {
+    for (const [state, overlay] of STATES) {
+      add(`bubble-${who}-fg`, `bubble-${who}-bg`, 4.5, overlay, state);
+      add(`bubble-${who}-muted`, `bubble-${who}-bg`, 4.5, overlay, state);
+    }
+  }
+  add("bubble-own-link", "bubble-own-bg", 4.5);
+  add("accent", "bubble-agent-bg", 4.5);
+  // presence marks are meaning-bearing graphics: 3:1 on every tone an avatar sits on
+  for (const p of ["working", "waiting", "idle", "error"]) {
+    for (const bg of ["bg", "surface", "surface-2", "raised", "accent-subtle"]) {
+      add(`presence-${p}`, bg, 3);
+    }
+  }
   // crayon is for large handwritten notes only: the large-text threshold applies
   add("crayon", "bg", 3);
   add("crayon", "surface-2", 3);
@@ -188,8 +203,27 @@ describe("polvera theme contrast", () => {
     expect(resolve(light, "--polvo-text")).toBe("#0b1c3d");
     expect(resolve(light, "--polvo-accent")).toBe("#0b4a9e");
     expect(resolve(light, "--polvo-crayon")).toBe("#d6402f");
-    expect(resolve(dark, "--polvo-bg")).toBe("#0b1c3d");
     expect(resolve(dark, "--polvo-text")).toBe("#f5ebd3");
+  });
+
+  it("puts dark on a neutral near-black page, with blue arriving in the layers above it", () => {
+    const dark = themeVars(true);
+    const rgb = (name: string) => hex(resolve(dark, `--polvo-${name}`));
+    const [r, g, b] = rgb("bg");
+    // near-black and neutral: dark, and no channel more than a whisper off the others
+    expect(luminance([r, g, b])).toBeLessThan(0.012);
+    expect(Math.max(r, g, b) - Math.min(r, g, b)).toBeLessThanOrEqual(6);
+    // the ladder rises in blue: each step's blue lead over red grows
+    const blueLead = (name: string) => {
+      const [cr, , cb] = rgb(name);
+      return cb - cr;
+    };
+    const ladder = ["bg", "surface", "raised", "accent-subtle", "bubble-own-bg"];
+    for (let i = 1; i < ladder.length; i++) {
+      expect(blueLead(ladder[i]!), `${ladder[i]} bluer than ${ladder[i - 1]}`).toBeGreaterThan(
+        blueLead(ladder[i - 1]!),
+      );
+    }
   });
 
   it("keeps the two dark blocks identical", () => {
@@ -198,14 +232,26 @@ describe("polvera theme contrast", () => {
     expect([...MEDIA_DARK!.vars]).toEqual([...FORCED_DARK!.vars]);
   });
 
-  it("has no decorative blur shadows", () => {
+  it("keeps elevation soft and low", () => {
     for (const r of RULES) {
       for (const [name, value] of r.vars) {
-        if (!name.startsWith("--polvo-shadow-")) continue;
-        // keylines only: every layer is `0 0 0 <spread> <colour>`
+        if (!name.startsWith("--polvo-elevation-") || value === "none") continue;
         for (const layer of value.split(/,(?![^(]*\))/)) {
-          expect(layer.trim(), name).toMatch(/^0 0 0 /);
+          const lengths = /^(?:inset )?(-?[\d.]+)(?:px)? (-?[\d.]+)(?:px)? ([\d.]+)(?:px)?/.exec(
+            layer.trim(),
+          );
+          if (!lengths) continue; // a var() reference to another elevation part
+          const [, x, y, blur] = lengths.map(Number);
+          expect(x, `${name} x offset`).toBe(0);
+          expect(y, `${name} y offset`).toBeLessThanOrEqual(16);
+          expect(blur, `${name} blur`).toBeLessThanOrEqual(32);
         }
+      }
+      // shadow colours stay translucent: a lift, never a heavy drop
+      for (const [name, value] of r.vars) {
+        if (!name.startsWith("--polvo-shadow-color")) continue;
+        const alpha = Number(/\/ ([\d.]+)\)$/.exec(value)?.[1]);
+        expect(alpha, name).toBeLessThanOrEqual(0.5);
       }
     }
   });
