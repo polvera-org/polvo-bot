@@ -1,0 +1,419 @@
+import { randomUUID } from "node:crypto";
+
+import { and, desc, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
+
+import type { TenantDb } from "../pool.js";
+import { agents, automations, messages, runs, sessions, threads } from "../schema/tenant.js";
+import type { PickedBy, SegmentReason, ThreadState } from "../schema/tenant.js";
+import type { Message } from "./messages.js";
+import type { Run } from "./runs.js";
+import type { Session } from "./sessions.js";
+import { one, preview } from "./util.js";
+
+/**
+ * Threads (direction 2 and 3): one persistent thread per agent, and one per routine. A thread
+ * is an ordered list of segments; a segment is one session. The owner sees one scroll:
+ * messages and runs of every segment, ordered by the space-wide transcript `seq`.
+ *
+ * Paging a thread is one indexed query over `messages (thread_id, seq)` and
+ * `runs (thread_id, seq)`, newest first from a cursor, so a thread of any length opens fast.
+ */
+
+export type Thread = typeof threads.$inferSelect;
+
+/** A chat-list row: the thread and what it talks to. */
+export interface ThreadListItem {
+  thread: Thread;
+  agent: {
+    id: string;
+    name: string;
+    slug: string;
+    avatarSeed: string | null;
+    deletedAt: Date | null;
+  } | null;
+  automation: { id: string; name: string; enabled: boolean; deletedAt: Date | null } | null;
+}
+
+/** One transcript entry: a message, or a run (whose events are read through its id). */
+export type ThreadItem =
+  | { kind: "message"; seq: number; sessionId: string; message: Message }
+  | { kind: "run"; seq: number; sessionId: string; run: Run };
+
+export interface ThreadPage {
+  /** Oldest first within the page, ready to render top to bottom. */
+  items: ThreadItem[];
+  /** Pass as `before` to load the previous (older) page; null when this is the start. */
+  nextBefore: number | null;
+  /** The segments the page's items belong to, oldest first: dividers come from these. */
+  segments: Session[];
+}
+
+export interface SegmentStart {
+  reason: SegmentReason;
+  /** Compaction summary carried into the segment. */
+  summary?: string | null;
+  /** Omitted: the previous segment's workspace, or the agent's default for the first. Null = scratch. */
+  workspaceId?: string | null;
+  harness?: string | null;
+  model?: string | null;
+  pickedBy?: PickedBy | null;
+  pickReason?: string | null;
+}
+
+// ── Get or create ──────────────────────────────────────────────────────────
+
+/**
+ * The agent's thread, created on first use. Safe under concurrency: the unique index on
+ * `agent_id` lets exactly one insert win; the others read it.
+ */
+export async function getOrCreateAgentThread(
+  db: TenantDb,
+  agentId: string,
+  opts: { title?: string } = {},
+): Promise<Thread> {
+  const existing = await getThreadByAgent(db, agentId);
+  if (existing) return existing;
+  const title =
+    opts.title ??
+    one(
+      await db.select({ name: agents.name }).from(agents).where(eq(agents.id, agentId)),
+      `agent ${agentId}`,
+    ).name;
+  await db.insert(threads).values({ kind: "agent", agentId, title }).onConflictDoNothing();
+  return one(await db.select().from(threads).where(eq(threads.agentId, agentId)), "agent thread");
+}
+
+/** The routine's thread (AUTO-14), created on first use. */
+export async function getOrCreateRoutineThread(
+  db: TenantDb,
+  automationId: string,
+  opts: { title?: string } = {},
+): Promise<Thread> {
+  const existing = await getThreadByAutomation(db, automationId);
+  if (existing) return existing;
+  const title =
+    opts.title ??
+    one(
+      await db
+        .select({ name: automations.name })
+        .from(automations)
+        .where(eq(automations.id, automationId)),
+      `automation ${automationId}`,
+    ).name;
+  await db.insert(threads).values({ kind: "routine", automationId, title }).onConflictDoNothing();
+  return one(
+    await db.select().from(threads).where(eq(threads.automationId, automationId)),
+    "routine thread",
+  );
+}
+
+export async function getThread(db: TenantDb, id: string): Promise<Thread | null> {
+  const [row] = await db.select().from(threads).where(eq(threads.id, id));
+  return row ?? null;
+}
+
+export async function getThreadByAgent(db: TenantDb, agentId: string): Promise<Thread | null> {
+  const [row] = await db.select().from(threads).where(eq(threads.agentId, agentId));
+  return row ?? null;
+}
+
+export async function getThreadByAutomation(
+  db: TenantDb,
+  automationId: string,
+): Promise<Thread | null> {
+  const [row] = await db.select().from(threads).where(eq(threads.automationId, automationId));
+  return row ?? null;
+}
+
+// ── The chat list ──────────────────────────────────────────────────────────
+
+/**
+ * Threads of the space, most recent activity first, with the agent or automation they talk
+ * to. Keyset paging: pass the last row's `{ lastActivityAt, id }` as `after`.
+ */
+export async function listThreads(
+  db: TenantDb,
+  opts: {
+    limit?: number;
+    after?: { lastActivityAt: Date; id: string };
+    includeArchived?: boolean;
+  } = {},
+): Promise<ThreadListItem[]> {
+  const rows = await db
+    .select({
+      thread: threads,
+      agent: {
+        id: agents.id,
+        name: agents.name,
+        slug: agents.slug,
+        avatarSeed: agents.avatarSeed,
+        deletedAt: agents.deletedAt,
+      },
+      automation: {
+        id: automations.id,
+        name: automations.name,
+        enabled: automations.enabled,
+        deletedAt: automations.deletedAt,
+      },
+    })
+    .from(threads)
+    .leftJoin(agents, eq(agents.id, threads.agentId))
+    .leftJoin(automations, eq(automations.id, threads.automationId))
+    .where(
+      and(
+        opts.includeArchived ? undefined : isNull(threads.archivedAt),
+        opts.after
+          ? or(
+              lt(threads.lastActivityAt, opts.after.lastActivityAt),
+              and(
+                eq(threads.lastActivityAt, opts.after.lastActivityAt),
+                lt(threads.id, opts.after.id),
+              ),
+            )
+          : undefined,
+      ),
+    )
+    .orderBy(desc(threads.lastActivityAt), desc(threads.id))
+    .limit(opts.limit ?? 100);
+  return rows.map((r) => ({
+    thread: r.thread,
+    agent: r.agent?.id ? r.agent : null,
+    automation: r.automation?.id ? r.automation : null,
+  }));
+}
+
+// ── The transcript ─────────────────────────────────────────────────────────
+
+/**
+ * A page of the thread's transcript, newest backwards from `before` (exclusive; omit for the
+ * newest page). Items hidden by `/clear` (`seq < cleared_before`) are skipped unless
+ * `includeCleared`. One indexed query picks the page; rows are then loaded by primary key.
+ */
+export async function pageThread(
+  db: TenantDb,
+  threadId: string,
+  opts: { before?: number; limit?: number; includeCleared?: boolean } = {},
+): Promise<ThreadPage> {
+  const limit = Math.max(1, Math.min(opts.limit ?? 50, 500));
+  const thread = await getThread(db, threadId);
+  if (!thread) return { items: [], nextBefore: null, segments: [] };
+  const floor = opts.includeCleared ? 0 : (thread.clearedBefore ?? 0);
+  const before = opts.before ?? Number.MAX_SAFE_INTEGER;
+
+  // Each branch walks its (thread_id, seq) index backwards and stops after limit + 1 rows.
+  const window = await db.execute<{
+    kind: "message" | "run";
+    id: string;
+    seq: string;
+    session_id: string;
+  }>(sql`
+    (select 'message' as kind, id, seq, session_id from messages
+       where thread_id = ${threadId} and seq < ${before} and seq >= ${floor}
+       order by seq desc limit ${limit + 1})
+    union all
+    (select 'run' as kind, id, seq, session_id from runs
+       where thread_id = ${threadId} and seq < ${before} and seq >= ${floor}
+       order by seq desc limit ${limit + 1})
+    order by seq desc
+    limit ${limit + 1}`);
+
+  const picked = window.rows.slice(0, limit);
+  const hasMore = window.rows.length > limit;
+  const messageIds = picked.filter((r) => r.kind === "message").map((r) => r.id);
+  const runIds = picked.filter((r) => r.kind === "run").map((r) => r.id);
+  const sessionIds = [...new Set(picked.map((r) => r.session_id))];
+
+  const [messageRows, runRows, segmentRows] = await Promise.all([
+    messageIds.length ? db.select().from(messages).where(inArray(messages.id, messageIds)) : [],
+    runIds.length ? db.select().from(runs).where(inArray(runs.id, runIds)) : [],
+    sessionIds.length ? db.select().from(sessions).where(inArray(sessions.id, sessionIds)) : [],
+  ]);
+  const byMessage = new Map(messageRows.map((m) => [m.id, m]));
+  const byRun = new Map(runRows.map((r) => [r.id, r]));
+
+  const items: ThreadItem[] = [];
+  for (const r of [...picked].reverse()) {
+    const seq = Number(r.seq);
+    if (r.kind === "message") {
+      const message = byMessage.get(r.id);
+      if (message) items.push({ kind: "message", seq, sessionId: r.session_id, message });
+    } else {
+      const run = byRun.get(r.id);
+      if (run) items.push({ kind: "run", seq, sessionId: r.session_id, run });
+    }
+  }
+  const segments = segmentRows.sort((a, b) => (a.segmentIndex ?? 0) - (b.segmentIndex ?? 0));
+  return { items, nextBefore: hasMore && items[0] ? items[0].seq : null, segments };
+}
+
+// ── Segments ───────────────────────────────────────────────────────────────
+
+/** The open segment, or null before the first message. */
+export async function getCurrentSegment(db: TenantDb, threadId: string): Promise<Session | null> {
+  const [row] = await db
+    .select({ session: sessions })
+    .from(threads)
+    .innerJoin(sessions, eq(sessions.id, threads.currentSessionId))
+    .where(eq(threads.id, threadId));
+  return row?.session ?? null;
+}
+
+/**
+ * Ends the current segment (if any) and opens the next one, in ONE statement: the thread
+ * row is locked by the update, `segment_index` is allocated from `segment_count`, and for
+ * `clear` the thread's `cleared_before` moves to a fresh transcript seq, which hides every
+ * earlier item. The new session takes the agent (or automation) and title of the thread.
+ * Null when the thread does not exist.
+ *
+ * Uncommitted work in the old segment's checkout is the engine's to resolve first
+ * (direction 2: the owner commits or discards).
+ */
+export async function startSegment(
+  db: TenantDb,
+  threadId: string,
+  start: SegmentStart,
+): Promise<Session | null> {
+  const id = randomUUID();
+  const hasWorkspace = start.workspaceId !== undefined;
+  await db.execute(sql`
+    with prev as (
+      select current_session_id from threads where id = ${threadId}
+    ),
+    t as (
+      update threads set
+        segment_count = segment_count + 1,
+        current_session_id = ${id}::uuid,
+        cleared_before = case when ${start.reason} = 'clear' then nextval('transcript_seq') else cleared_before end,
+        last_activity_at = now(),
+        updated_at = now()
+      where id = ${threadId}
+      returning id, kind, agent_id, automation_id, title, segment_count - 1 as idx
+    ),
+    ended as (
+      update sessions set ended_at = now(), updated_at = now()
+      where id = (select current_session_id from prev) and ended_at is null
+      returning id
+    )
+    insert into sessions (
+      id, kind, agent_id, automation_id, title, thread_id, segment_index, started_reason, summary,
+      workspace_id, harness, model, picked_by, pick_reason, origin_kind
+    )
+    select
+      ${id}::uuid,
+      case t.kind when 'agent' then 'chat' else 'routine' end,
+      t.agent_id, t.automation_id, t.title, t.id, t.idx, ${start.reason}, ${start.summary ?? null},
+      case
+        when ${hasWorkspace} then ${start.workspaceId ?? null}::uuid
+        when p.current_session_id is not null then (select s.workspace_id from sessions s where s.id = p.current_session_id)
+        else (select a.default_workspace_id from agents a where a.id = t.agent_id)
+      end,
+      ${start.harness ?? null}, ${start.model ?? null}, ${start.pickedBy ?? null}, ${start.pickReason ?? null},
+      case t.kind when 'agent' then 'owner' else 'automation' end
+    from t cross join prev p`);
+  // (`ended` runs although nothing reads it: a data-modifying WITH always runs to completion.)
+  const [row] = await db.select().from(sessions).where(eq(sessions.id, id));
+  return row ?? null;
+}
+
+/** The open segment, or a `first` one opened now. */
+export async function ensureCurrentSegment(
+  db: TenantDb,
+  threadId: string,
+  start: Omit<SegmentStart, "reason"> = {},
+): Promise<Session> {
+  const current = await getCurrentSegment(db, threadId);
+  if (current) return current;
+  const thread = one(
+    await db.select().from(threads).where(eq(threads.id, threadId)),
+    `thread ${threadId}`,
+  );
+  const reason: SegmentReason = thread.segmentCount === 0 ? "first" : "new";
+  const session = await startSegment(db, threadId, { ...start, reason });
+  if (!session) throw new Error(`thread ${threadId}: could not start a segment`);
+  return session;
+}
+
+/** `/new`: a fresh segment; earlier messages stay visible above a divider. */
+export function newSegment(
+  db: TenantDb,
+  threadId: string,
+  start: Omit<SegmentStart, "reason"> = {},
+): Promise<Session | null> {
+  return startSegment(db, threadId, { ...start, reason: "new" });
+}
+
+/** `/clear`: a fresh segment, and everything earlier is hidden (kept in the database). */
+export function clearThread(
+  db: TenantDb,
+  threadId: string,
+  start: Omit<SegmentStart, "reason"> = {},
+): Promise<Session | null> {
+  return startSegment(db, threadId, { ...start, reason: "clear" });
+}
+
+// ── Read state, presence, preview ──────────────────────────────────────────
+
+/** The owner opened the thread: unread to zero. */
+export async function markThreadRead(db: TenantDb, threadId: string): Promise<Thread | null> {
+  const [row] = await db
+    .update(threads)
+    .set({ unreadCount: 0, lastReadAt: sql`now()`, updatedAt: sql`now()` })
+    .where(eq(threads.id, threadId))
+    .returning();
+  return row ?? null;
+}
+
+/** Presence in the chat list: `working` while a run is active, `waiting` on an approval. */
+export async function setThreadState(
+  db: TenantDb,
+  threadId: string,
+  state: ThreadState,
+): Promise<void> {
+  await db
+    .update(threads)
+    .set({ state, updatedAt: sql`now()` })
+    .where(eq(threads.id, threadId));
+}
+
+/**
+ * Activity that is not a message row, e.g. a run's final text: updates the preview and time
+ * and, when `unread`, adds one to the unread count. `appendMessage` does this by itself.
+ */
+export async function recordThreadActivity(
+  db: TenantDb,
+  threadId: string,
+  a: { preview?: string; unread?: boolean; state?: ThreadState },
+): Promise<void> {
+  await db
+    .update(threads)
+    .set({
+      ...(a.preview !== undefined
+        ? { lastMessagePreview: preview(a.preview), lastMessageAt: sql`now()` }
+        : {}),
+      ...(a.unread ? { unreadCount: sql`${threads.unreadCount} + 1` } : {}),
+      ...(a.state ? { state: a.state } : {}),
+      lastActivityAt: sql`now()`,
+      updatedAt: sql`now()`,
+    })
+    .where(eq(threads.id, threadId));
+}
+
+export async function setThreadTitle(db: TenantDb, threadId: string, title: string): Promise<void> {
+  await db
+    .update(threads)
+    .set({ title, updatedAt: sql`now()` })
+    .where(eq(threads.id, threadId));
+}
+
+export async function setThreadArchived(
+  db: TenantDb,
+  threadId: string,
+  archived: boolean,
+): Promise<Thread | null> {
+  const [row] = await db
+    .update(threads)
+    .set({ archivedAt: archived ? sql`now()` : null, updatedAt: sql`now()` })
+    .where(eq(threads.id, threadId))
+    .returning();
+  return row ?? null;
+}

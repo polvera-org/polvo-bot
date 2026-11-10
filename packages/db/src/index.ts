@@ -56,3 +56,21 @@ export {
   migrateTenant,
 } from "./migrate.js";
 export type { TenantSeed } from "./migrate.js";
+
+export * from "./repos/landlord.js";
+export * from "./repos/settings.js";
+export * from "./repos/workspaces.js";
+export * from "./repos/agents.js";
+export * from "./repos/skills.js";
+export * from "./repos/credentials.js";
+export * from "./repos/plugin-state.js";
+export * from "./repos/threads.js";
+export * from "./repos/sessions.js";
+export * from "./repos/messages.js";
+export * from "./repos/runs.js";
+export * from "./repos/approvals.js";
+export * from "./repos/automations.js";
+export * from "./repos/spend.js";
+export * from "./repos/channels.js";
+export * from "./repos/pages.js";
+export * from "./repos/audit.js";
