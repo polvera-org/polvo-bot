@@ -178,6 +178,16 @@ importers:
         specifier: ^3.2.0
         version: 3.2.7(@types/debug@4.1.13)(@types/node@22.20.5)(jsdom@26.1.0)(tsx@4.23.15)
 
+  packages/plugin-claude:
+    dependencies:
+      '@polvo/kernel':
+        specifier: workspace:*
+        version: link:../kernel
+    devDependencies:
+      vitest:
+        specifier: ^3.2.0
+        version: 3.2.7(@types/debug@4.1.13)(@types/node@22.20.5)(jsdom@26.1.0)(tsx@4.23.15)
+
   packages/router:
     dependencies:
       zod:
