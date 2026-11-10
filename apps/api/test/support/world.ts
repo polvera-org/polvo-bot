@@ -259,7 +259,7 @@ export async function startWorld(o: WorldOptions = {}): Promise<World> {
   });
   engine.provide();
   // The engine takes the budget but does not provide it; automations look it up as a service.
-  kernel.services.provide(Budget, budget);
+  if (!kernel.services.maybe(Budget)) kernel.services.provide(Budget, budget);
   await engine.start();
 
   const opened: string[] = [];
