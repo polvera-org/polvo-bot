@@ -1,8 +1,12 @@
+import { BookOpenIcon } from "@phosphor-icons/react/dist/csr/BookOpen";
+import { PlusIcon } from "@phosphor-icons/react/dist/csr/Plus";
+import { XIcon } from "@phosphor-icons/react/dist/csr/X";
 import {
   Banner,
   Button,
   EmptyState,
   FormField,
+  Icon,
   IconButton,
   NavRow,
   RowGroup,
@@ -10,7 +14,6 @@ import {
   SkeletonList,
   Switch,
 } from "@polvo/ui";
-import { BookOpen, Plus, X } from "lucide-react";
 import { useState } from "react";
 
 import type { Skill } from "../../../api";
@@ -68,12 +71,12 @@ export function SkillsSection({
           {mine.map((s) => (
             <NavRow
               key={s.id}
-              icon={<BookOpen />}
+              icon={<Icon icon={BookOpenIcon} />}
               label={skillTitle(s.name)}
               description={s.description}
               trailing={
                 <IconButton
-                  icon={<X />}
+                  icon={<Icon icon={XIcon} />}
                   aria-label={`Remove ${skillTitle(s.name)}`}
                   onClick={() => toggle(s.id, false)}
                 />
@@ -88,7 +91,7 @@ export function SkillsSection({
       )}
 
       <div className="agent-editor__helpers">
-        <Button size="sm" leadingIcon={<Plus />} onClick={() => setOpen(true)}>
+        <Button size="sm" leadingIcon={<Icon icon={PlusIcon} />} onClick={() => setOpen(true)}>
           {mine.length > 0 ? "Add or remove skills" : "Add a skill"}
         </Button>
       </div>
@@ -111,7 +114,7 @@ export function SkillsSection({
       >
         {all.length === 0 ? (
           <EmptyState
-            icon={<BookOpen />}
+            icon={<Icon icon={BookOpenIcon} />}
             title="No skills yet"
             description="A skill is a page of know-how an agent follows. Write one and it shows up here."
             action={<Button onClick={onNewSkill}>Write a skill</Button>}

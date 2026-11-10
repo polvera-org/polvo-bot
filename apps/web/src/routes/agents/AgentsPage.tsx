@@ -1,6 +1,7 @@
+import { StorefrontIcon } from "@phosphor-icons/react/dist/csr/Storefront";
+import { UsersThreeIcon } from "@phosphor-icons/react/dist/csr/UsersThree";
 import type { ThreadState } from "@polvo/shared";
-import { AgentAvatar, Button, RowGroup } from "@polvo/ui";
-import { Bot, Store } from "lucide-react";
+import { AgentAvatar, Button, Icon, RowGroup } from "@polvo/ui";
 import { Link, useNavigate } from "react-router";
 
 import { useAgents, useThreads, type Agent } from "../../api";
@@ -30,7 +31,7 @@ export function AgentsPage() {
         query={agents}
         label="agents"
         empty={{
-          icon: <Bot />,
+          icon: <Icon icon={UsersThreeIcon} />,
           title: "No agents yet",
           description: "An agent is someone you can give work to and chat with. Start with a name and one sentence about its job.",
           action: (
@@ -80,7 +81,7 @@ export function AgentsPage() {
               <RowGroup>
                 <LinkRow
                   to="/market"
-                  icon={<Store />}
+                  icon={<Icon icon={StorefrontIcon} />}
                   label="Add a ready-made agent"
                   description="Browse agents others made, and add one in a tap"
                 />
@@ -105,13 +106,20 @@ function Tile({
   const presence = presenceOf(state ? { state } : undefined, status?.readiness);
   const word = presence.line === "Ready" ? null : presence.line;
   return (
-    <Link to={`/agents/${agent.id}`} className="agent-tile">
-      <AgentAvatar seed={agentSeed(agent)} size={72} state={presence.avatar} />
+    <Link to={`/agents/${agent.id}`} className="agent-tile" data-state={presence.avatar}>
+      {/* The octopus is printed on the page and wears its state; the word says it too. Only
+          the ones with something to report move, so the eye goes to them. */}
+      <AgentAvatar
+        seed={agentSeed(agent)}
+        size={84}
+        state={presence.avatar}
+        animated={presence.avatar !== "idle" && presence.avatar !== "sleeping"}
+      />
       <span className="agent-tile__name">{agent.name}</span>
-      <span className="agent-tile__job">{agent.job || "No job written yet"}</span>
       {word ? (
         <span className={`agent-tile__state agent-tile__state--${presence.avatar}`}>{word}</span>
       ) : null}
+      <span className="agent-tile__job">{agent.job || "No job written yet"}</span>
     </Link>
   );
 }

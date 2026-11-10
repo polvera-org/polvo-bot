@@ -1,14 +1,15 @@
+import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
 import {
   Badge,
   Banner,
   Button,
   FormStack,
+  Icon,
   NavRow,
   ConfirmDialog,
   RowGroup,
   useToast,
 } from "@polvo/ui";
-import { Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useBlocker, useNavigate, useSearchParams } from "react-router";
 
@@ -459,7 +460,7 @@ export function EditorForm({ agent }: { agent?: Agent }) {
           <RowGroup title="Remove">
             <NavRow
               tone="danger"
-              icon={<Trash2 />}
+              icon={<Icon icon={TrashIcon} />}
               label={`Delete ${agent.name}`}
               description="Removes the agent. Its chat stays to read."
               onClick={() => setConfirmDelete(true)}

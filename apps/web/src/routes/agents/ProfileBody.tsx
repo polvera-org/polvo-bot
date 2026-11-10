@@ -1,5 +1,24 @@
-import { AgentAvatar, Banner, Button, Markdown, NavRow, RowGroup, Sheet } from "@polvo/ui";
-import { BookOpen, FileText, Network, Sparkles, Store, Users } from "lucide-react";
+import { BookOpenIcon } from "@phosphor-icons/react/dist/csr/BookOpen";
+import { CheckCircleIcon } from "@phosphor-icons/react/dist/csr/CheckCircle";
+import { CircleDashedIcon } from "@phosphor-icons/react/dist/csr/CircleDashed";
+import { HandPalmIcon } from "@phosphor-icons/react/dist/csr/HandPalm";
+import { PencilSimpleIcon } from "@phosphor-icons/react/dist/csr/PencilSimple";
+import { SparkleIcon } from "@phosphor-icons/react/dist/csr/Sparkle";
+import { StopCircleIcon } from "@phosphor-icons/react/dist/csr/StopCircle";
+import { StorefrontIcon } from "@phosphor-icons/react/dist/csr/Storefront";
+import { TreeStructureIcon } from "@phosphor-icons/react/dist/csr/TreeStructure";
+import { XCircleIcon } from "@phosphor-icons/react/dist/csr/XCircle";
+import {
+  AgentAvatar,
+  Banner,
+  Button,
+  Icon,
+  Markdown,
+  NavRow,
+  RowGroup,
+  Sheet,
+  type IconGlyph,
+} from "@polvo/ui";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router";
 
@@ -52,7 +71,7 @@ export function ProfileBody({
               <LinkRow
                 key={s.id}
                 to={`/skills/${s.id}`}
-                icon={<Sparkles />}
+                icon={<Icon icon={SparkleIcon} />}
                 label={skillTitle(s.name)}
                 description={s.summary}
               />
@@ -115,7 +134,7 @@ export function ProfileBody({
         <RowGroup>
           <LinkRow
             to={`/team?agent=${agent.id}`}
-            icon={<Network />}
+            icon={<Icon icon={TreeStructureIcon} />}
             label="Change who asks whom"
             description="Open the team and choose its helpers"
           />
@@ -213,13 +232,13 @@ export function ProfileBody({
         <RowGroup>
           <LinkRow
             to={`/agents/${agent.id}/edit`}
-            icon={<FileText />}
+            icon={<Icon icon={PencilSimpleIcon} />}
             label="Edit"
             description="Change its name, job, skills and permissions"
           />
           {/* A button row, not a link: it opens a sheet over this page. */}
           <NavRow
-            icon={<BookOpen />}
+            icon={<Icon icon={BookOpenIcon} />}
             label="Read its instructions"
             description="What it is told before every task"
             onClick={() => setReading(true)}
@@ -227,7 +246,7 @@ export function ProfileBody({
           {source.kind === "marketplace" ? (
             <LinkRow
               to={source.entryId ? `/market/${source.entryId}` : "/market"}
-              icon={<Store />}
+              icon={<Icon icon={StorefrontIcon} />}
               label="See it in the marketplace"
               description="Where this agent came from"
             />
@@ -304,9 +323,22 @@ function WorkRow({
   thread: Thread | undefined;
 }) {
   const label = `${OUTCOME_WORDS[item.outcome]} · ${chatTime(item.at)}`;
+  // How it ended, as a mark on the row; the words next to it say the same.
+  const icon = (
+    <Icon
+      icon={OUTCOME_ICON[item.outcome]}
+      className={item.outcome === "failed" ? "agent-work__mark--failed" : undefined}
+    />
+  );
   if (thread)
-    return (
-      <LinkRow to={`/chat/${thread.id}`} icon={<Users />} label={item.title} description={label} />
-    );
-  return <NavRow icon={<Users />} label={item.title} description={label} />;
+    return <LinkRow to={`/chat/${thread.id}`} icon={icon} label={item.title} description={label} />;
+  return <NavRow icon={icon} label={item.title} description={label} />;
 }
+
+const OUTCOME_ICON: Record<AgentProfileData["recentWork"][number]["outcome"], IconGlyph> = {
+  done: CheckCircleIcon,
+  failed: XCircleIcon,
+  stopped: StopCircleIcon,
+  working: CircleDashedIcon,
+  waiting: HandPalmIcon,
+};

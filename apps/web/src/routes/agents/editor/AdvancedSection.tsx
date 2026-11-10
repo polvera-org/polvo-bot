@@ -1,5 +1,6 @@
-import { Button, Input, RowGroup, Select, Switch, FormField } from "@polvo/ui";
-import { DollarSign, Users } from "lucide-react";
+import { CurrencyDollarIcon } from "@phosphor-icons/react/dist/csr/CurrencyDollar";
+import { TreeStructureIcon } from "@phosphor-icons/react/dist/csr/TreeStructure";
+import { Button, Icon, Input, RowGroup, Select, Switch, FormField } from "@polvo/ui";
 
 import {
   useAgentEditorOptions,
@@ -131,7 +132,7 @@ export function AdvancedSection({
               label="Most for one run"
               hint={spaceLimit(budget?.perRunLimitUsd)}
               inputMode="decimal"
-              leadingIcon={<DollarSign />}
+              leadingIcon={<Icon icon={CurrencyDollarIcon} />}
               value={form.perRunLimit}
               error={errors.perRunLimit}
               onChange={(e) => onChange({ perRunLimit: e.target.value })}
@@ -140,7 +141,7 @@ export function AdvancedSection({
               label="Most per week"
               hint="Leave empty to use the space's limit."
               inputMode="decimal"
-              leadingIcon={<DollarSign />}
+              leadingIcon={<Icon icon={CurrencyDollarIcon} />}
               value={form.weeklyLimit}
               error={errors.weeklyLimit}
               onChange={(e) => onChange({ weeklyLimit: e.target.value })}
@@ -205,7 +206,7 @@ export function AdvancedSection({
           {agentId ? (
             <LinkRow
               to={`/team?agent=${agentId}`}
-              icon={<Users />}
+              icon={<Icon icon={TreeStructureIcon} />}
               label="Who it can hand work to"
               description="Set on the team screen, where you see everyone at once."
             />

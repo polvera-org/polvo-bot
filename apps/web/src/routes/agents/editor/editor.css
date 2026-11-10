@@ -19,15 +19,15 @@
   gap: var(--polvo-space-3);
   padding-top: var(--polvo-space-2);
 }
+/* What the new teammate says about itself: its own words, printed under it. No bubble. */
 .agent-editor__caption {
   margin: 0;
-  max-width: 28rem;
-  padding: var(--polvo-space-2) var(--polvo-space-4);
-  border-radius: var(--polvo-radius-bubble);
-  background: var(--polvo-bubble-agent-bg);
-  color: var(--polvo-bubble-agent-fg);
+  max-width: 24rem;
+  color: var(--polvo-text);
   text-align: center;
-  font-size: var(--polvo-text-md);
+  font-size: var(--polvo-text-lg);
+  font-weight: var(--polvo-weight-bold);
+  line-height: 1.3;
   overflow-wrap: anywhere;
 }
 .agent-editor__looks {
@@ -37,25 +37,29 @@
   align-items: center;
   gap: var(--polvo-space-2);
 }
+/* A look to pick: the octopus on the page, in a round target. No tile until it is chosen. */
 .agent-editor__look {
   display: grid;
   place-items: center;
-  width: 52px;
-  height: 52px;
+  width: 56px;
+  height: 56px;
   padding: 0;
-  border: 2px solid transparent;
-  border-radius: var(--polvo-radius-lg);
-  background: transparent;
+  border: var(--polvo-control-border) solid transparent;
+  border-radius: var(--polvo-radius-full);
+  background-color: transparent;
   cursor: pointer;
-  /* Selected is a fill; hover is an overlay on top of it, so a hovered chosen look still reads as chosen. */
-  background-image: linear-gradient(transparent, transparent);
 }
+/* Chosen is a fill and an ink edge; hover is an overlay on top of it, so a hovered chosen look
+   still reads as chosen. */
 .agent-editor__look:hover {
   background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
 }
+.agent-editor__look:active {
+  background-image: linear-gradient(var(--polvo-active-overlay), var(--polvo-active-overlay));
+}
 .agent-editor__look[aria-pressed="true"] {
   background-color: var(--polvo-selected-bg);
-  border-color: var(--polvo-accent);
+  border-color: var(--polvo-text);
 }
 .agent-editor__look:focus-visible {
   outline: 2px solid var(--polvo-focus-ring);

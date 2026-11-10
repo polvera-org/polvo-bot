@@ -9,9 +9,11 @@ from that sentence. Primary action: _Create <Name>_ / _Save changes_, pinned in 
 ## What they see first
 
 A large octopus that reacts as they type (sleepy with no name, calm with a name, happy once it has a job; a
-short startle on Shuffle; busy while the helper writes or a save runs). Under it a speech bubble in its own
-voice ("I'm Scribe. Keeps the meeting notes tidy."), six looks to tap plus Shuffle, then **Name** and **What is it for?**.
-The look follows the name until the owner picks or shuffles; the seed is saved with the agent.
+short startle on Shuffle; busy while the helper writes or a save runs). Under it, printed on the page with no
+bubble, a line in its own voice ("I'm Scribe. Keeps the meeting notes tidy."), six looks to tap plus Shuffle,
+then **Name** and **What is it for?**. The looks are the character engine's (`AgentAvatar`): each roll gives
+five in different crayons, so the strip shows the range; the chosen one sits on a sky tint inside an ink edge
+and smiles. The look follows the name until the owner picks or shuffles; only the seed is saved with the agent.
 
 ## Order of the page (one column)
 

@@ -1,5 +1,6 @@
-import { Button, Input, SuggestionChip, Textarea, useToast } from "@polvo/ui";
-import { PenLine, Wand2 } from "lucide-react";
+import { MagicWandIcon } from "@phosphor-icons/react/dist/csr/MagicWand";
+import { PencilLineIcon } from "@phosphor-icons/react/dist/csr/PencilLine";
+import { Button, Icon, Input, SuggestionChip, Textarea, useToast } from "@polvo/ui";
 import { useRef, useState, type Ref } from "react";
 
 import { draftAgentInstructions, reviseAgentInstructions } from "../../../api";
@@ -162,7 +163,7 @@ export function InstructionsSection({
       <div className="agent-editor__helpers">
         <Button
           size="sm"
-          leadingIcon={<Wand2 />}
+          leadingIcon={<Icon icon={MagicWandIcon} />}
           disabled={!canDraft || proposal?.status === "loading"}
           onClick={() => void run("draft")}
         >
@@ -170,7 +171,7 @@ export function InstructionsSection({
         </Button>
         <Button
           size="sm"
-          leadingIcon={<PenLine />}
+          leadingIcon={<Icon icon={PencilLineIcon} />}
           disabled={!hasText || proposal?.status === "loading"}
           aria-expanded={asking}
           onClick={() => setAsking((a) => !a)}

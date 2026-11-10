@@ -124,9 +124,11 @@ describe("agent profile screen", () => {
   it("has Message as the primary and Edit as the secondary, above everything else", async () => {
     const { router } = renderApp(`/agents/${AGENT.polZine}`, polvera);
     const message = await screen.findByRole("button", { name: /^Message Zine Editor/ });
-    expect(message.className).toContain("primary");
+    // Message leads: the one filled button (sky, the colour of the conversation). Edit is an
+    // edged pill beside it.
+    expect(message.className).toContain("polvo-button--sky");
     const edit = screen.getByRole("button", { name: "Edit" });
-    expect(edit.className).not.toContain("primary");
+    expect(edit.className).not.toMatch(/polvo-button--(sky|primary)/);
     // Reachable from the keyboard.
     message.focus();
     expect(document.activeElement).toBe(message);

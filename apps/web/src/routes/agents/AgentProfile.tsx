@@ -1,8 +1,14 @@
+import { CopyIcon } from "@phosphor-icons/react/dist/csr/Copy";
+import { DotsThreeIcon } from "@phosphor-icons/react/dist/csr/DotsThree";
+import { PauseIcon } from "@phosphor-icons/react/dist/csr/Pause";
+import { PlayIcon } from "@phosphor-icons/react/dist/csr/Play";
+import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
 import {
   AgentAvatar,
   Banner,
   Button,
   ConfirmDialog,
+  Icon,
   IconButton,
   Menu,
   MenuItem,
@@ -10,7 +16,6 @@ import {
   SkeletonList,
   useToast,
 } from "@polvo/ui";
-import { Copy, MoreHorizontal, Pause, Play, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { useNavigate, useParams } from "react-router";
 
@@ -122,16 +127,21 @@ export function AgentProfile() {
         a ? (
           <Menu
             aria-label={`More about ${a.name}`}
-            trigger={(p) => <IconButton {...p} icon={<MoreHorizontal />} aria-label="More" />}
+            trigger={(p) => (
+              <IconButton {...p} icon={<Icon icon={DotsThreeIcon} />} aria-label="More" />
+            )}
           >
-            <MenuItem icon={<Copy />} onSelect={duplicate}>
+            <MenuItem icon={<Icon icon={CopyIcon} />} onSelect={duplicate}>
               Make a copy
             </MenuItem>
-            <MenuItem icon={paused ? <Play /> : <Pause />} onSelect={togglePause}>
+            <MenuItem
+              icon={<Icon icon={paused ? PlayIcon : PauseIcon} />}
+              onSelect={togglePause}
+            >
               {paused ? "Resume" : "Pause"}
             </MenuItem>
             <MenuSeparator />
-            <MenuItem icon={<Trash2 />} danger onSelect={() => setConfirming(true)}>
+            <MenuItem icon={<Icon icon={TrashIcon} />} danger onSelect={() => setConfirming(true)}>
               Delete {a.name}…
             </MenuItem>
           </Menu>
@@ -147,17 +157,19 @@ export function AgentProfile() {
         {(ag) => (
           <div className="agent-profile">
             <section className="agent-hero" aria-label={`About ${ag.name}`}>
+              {/* The agent itself, alive on the page: its face and glyph are its state. */}
               <AgentAvatar seed={agentSeed(ag)} size="2xl" animated state={presence.avatar} />
-              <p className="agent-hero__job">{ag.job || "No job written yet."}</p>
-              <p className="agent-hero__presence">
-                {presence.line}
+              <p className="agent-hero__presence" data-state={presence.avatar}>
+                <span className="agent-hero__state">{presence.line}</span>
                 {ag.directChat ? "" : ". Only other agents ask it"}
               </p>
+              <p className="agent-hero__job">{ag.job || "No job written yet."}</p>
               <div className="agent-hero__actions">
                 {ag.directChat ? (
                   <>
+                    {/* Sky: talking to an agent is the conversation, not a consent. */}
                     <Button
-                      variant="primary"
+                      variant="sky"
                       disabled={!thread}
                       onClick={() => thread && void navigate(`/chat/${thread.id}`)}
                     >
