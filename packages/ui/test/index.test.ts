@@ -15,6 +15,7 @@ describe("@polvo/ui public API", () => {
       "Avatar",
       "AgentAvatar",
       "agentAvatarTraits",
+      "agentAvatarDetail",
       "Popover",
       "Dialog",
       "ToastProvider",

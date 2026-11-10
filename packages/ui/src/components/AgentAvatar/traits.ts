@@ -1,67 +1,70 @@
 /*
- * Seed → face traits for AgentAvatar. Trait model ported from the pixeloids "minimal" variant
- * (djb2 hash bits pick the face, a seeded PRNG picks the palette), so a seed always yields the
- * same face. Pure: no DOM, no colors (those are theme tokens).
+ * Seed → octopus traits for AgentAvatar. Same model as the face it replaced: hash the seed, read
+ * every trait from a seeded PRNG, so a seed always yields the same octopus. Pure: no DOM, no
+ * colors (those are theme tokens), no geometry (that lives in geometry.ts).
+ *
+ * Agents are plain octopuses, small relatives of polvera. There is deliberately no trait for a
+ * hat or glasses: those belong to polvera alone.
  */
 
-export type AgentAvatarEyes = "dots" | "wide" | "blink" | "tall" | "wink";
-export type AgentAvatarMouth = "smile" | "flat" | "open" | "smirk" | "grin";
-export type AgentAvatarCheeks = "none" | "dots" | "bars";
-export type AgentAvatarBrows = "none" | "flat" | "angry";
-export type AgentAvatarBackground =
-  "solid" | "wave-side" | "wave-low" | "diagonal" | "corner" | "ring";
+/** Mantle (head-body) silhouette. */
+export type AgentAvatarBody = "round" | "tall" | "wide" | "pear";
+/** Eye style. All are solid shapes in the face tone; `happy` is a closed arc. */
+export type AgentAvatarEyes = "round" | "dot" | "tall" | "happy" | "sleepy";
+export type AgentAvatarMouth = "smile" | "flat" | "o" | "cat" | "grin";
+/** Front-arm posture. `wave` lifts one outer front arm; back arms always rest on the floor. */
+export type AgentAvatarArms = "splay" | "tuck" | "sprawl" | "wave";
+/** One flat solid marking on the mantle, or none. Never dots or speckles. */
+export type AgentAvatarMarking = "none" | "band" | "blaze" | "spot";
 
 export interface AgentAvatarTraits {
   /** The seed actually used (empty input falls back to a fixed seed). */
   seed: string;
   /** 1-based index into the `--polvo-avatar-<n>-*` palette tokens. */
   palette: number;
+  body: AgentAvatarBody;
   eyes: AgentAvatarEyes;
+  /** Eye spacing: 0 narrow, 1 medium, 2 wide. */
+  eyeGap: 0 | 1 | 2;
   mouth: AgentAvatarMouth;
-  /** Which eye closes when `eyes` is `wink`. */
-  winkSide: "left" | "right";
-  cheeks: AgentAvatarCheeks;
-  brows: AgentAvatarBrows;
-  /** Horizontal face offset in steps (-1 | 0 | 1). */
-  faceShift: number;
-  /** Vertical eye / mouth offsets in steps (0 | 1). */
-  eyeShift: number;
-  mouthShift: number;
-  background: AgentAvatarBackground;
-  /** Seeded values in [-1, 1] that bend the background shapes so each one looks hand-drawn. */
+  arms: AgentAvatarArms;
+  /** Arm-tip curl strength: 0 loose, 1 medium, 2 tight. */
+  curl: 0 | 1 | 2;
+  marking: AgentAvatarMarking;
+  /** Side of the `spot` marking and of the raised arm in `wave`. */
+  side: "left" | "right";
+  /** Animation offset in [0, 1), so avatars in a list don't blink or sway in unison. */
+  phase: number;
+  /** Seeded values in [-1, 1] that nudge the mantle and arm lengths so each one looks drawn. */
   wobble: readonly number[];
 }
 
 export const AGENT_AVATAR_PALETTE_COUNT = 8;
 const FALLBACK_SEED = "polvo";
-const WOBBLE_COUNT = 8;
+export const AGENT_AVATAR_WOBBLE_COUNT = 16;
 
-const EYES: readonly AgentAvatarEyes[] = ["dots", "wide", "blink", "tall", "wink"];
-const MOUTHS: readonly AgentAvatarMouth[] = ["smile", "flat", "open", "smirk", "grin"];
-const CHEEKS: readonly AgentAvatarCheeks[] = ["none", "dots", "bars"];
-const BROWS: readonly AgentAvatarBrows[] = ["none", "flat", "angry"];
-const BACKGROUNDS: readonly AgentAvatarBackground[] = [
-  "solid",
-  "wave-side",
-  "wave-low",
-  "diagonal",
-  "corner",
-  "ring",
+export const AGENT_AVATAR_BODIES: readonly AgentAvatarBody[] = ["round", "tall", "wide", "pear"];
+export const AGENT_AVATAR_EYES: readonly AgentAvatarEyes[] = [
+  "round",
+  "dot",
+  "tall",
+  "happy",
+  "sleepy",
 ];
-
-/**
- * djb2, unsigned 32-bit, then the murmur3 finalizer. Plain djb2 barely moves its high bits
- * between similar seeds ("Agent 1" / "Agent 2"), and traits are read from those bits.
- */
-function djb2(input: string): number {
-  let hash = 5381;
-  for (let i = 0; i < input.length; i += 1) {
-    hash = ((hash << 5) + hash + input.charCodeAt(i)) >>> 0;
-  }
-  hash = Math.imul(hash ^ (hash >>> 16), 0x85ebca6b);
-  hash = Math.imul(hash ^ (hash >>> 13), 0xc2b2ae35);
-  return (hash ^ (hash >>> 16)) >>> 0;
-}
+export const AGENT_AVATAR_MOUTHS: readonly AgentAvatarMouth[] = [
+  "smile",
+  "flat",
+  "o",
+  "cat",
+  "grin",
+];
+export const AGENT_AVATAR_ARMS: readonly AgentAvatarArms[] = ["splay", "tuck", "sprawl", "wave"];
+export const AGENT_AVATAR_MARKINGS: readonly AgentAvatarMarking[] = [
+  "none",
+  "band",
+  "blaze",
+  "spot",
+];
 
 /** xmur3 string hash → 32-bit seed. */
 function xmur3(input: string): number {
@@ -86,31 +89,28 @@ function mulberry32(seed: number): () => number {
   };
 }
 
-function at<T>(items: readonly T[], index: number): T {
-  const item = items[index % items.length];
+function pick<T>(items: readonly T[], r: number): T {
+  const item = items[Math.floor(r * items.length) % items.length];
   if (item === undefined) throw new Error("agentAvatarTraits: empty trait list");
   return item;
 }
 
 export function agentAvatarTraits(seed: string): AgentAvatarTraits {
   const normalized = seed.trim() === "" ? FALLBACK_SEED : seed;
-  const hash = djb2(normalized);
-  const rng = mulberry32(xmur3(`${normalized}|polvo-avatar`));
-  const palette = Math.floor(rng() * AGENT_AVATAR_PALETTE_COUNT) + 1;
-  const wobble = Array.from({ length: WOBBLE_COUNT }, () => rng() * 2 - 1);
-
+  const rng = mulberry32(xmur3(`${normalized}|polvo-octopus`));
+  // Order matters: appending a trait at the end keeps every existing seed's octopus unchanged.
   return {
     seed: normalized,
-    palette,
-    eyes: at(EYES, hash >>> 12),
-    mouth: at(MOUTHS, hash >>> 16),
-    winkSide: ((hash >>> 20) & 1) === 1 ? "right" : "left",
-    cheeks: at(CHEEKS, hash >>> 21),
-    brows: at(BROWS, hash >>> 23),
-    faceShift: at([-1, 0, 1], hash >>> 25),
-    eyeShift: at([0, 1], hash >>> 27),
-    mouthShift: at([0, 1], hash >>> 28),
-    background: at(BACKGROUNDS, hash >>> 4),
-    wobble,
+    palette: Math.floor(rng() * AGENT_AVATAR_PALETTE_COUNT) + 1,
+    body: pick(AGENT_AVATAR_BODIES, rng()),
+    eyes: pick(AGENT_AVATAR_EYES, rng()),
+    eyeGap: pick([0, 1, 2] as const, rng()),
+    mouth: pick(AGENT_AVATAR_MOUTHS, rng()),
+    arms: pick(AGENT_AVATAR_ARMS, rng()),
+    curl: pick([0, 1, 2] as const, rng()),
+    marking: pick(AGENT_AVATAR_MARKINGS, rng()),
+    side: rng() < 0.5 ? "left" : "right",
+    phase: rng(),
+    wobble: Array.from({ length: AGENT_AVATAR_WOBBLE_COUNT }, () => rng() * 2 - 1),
   };
 }

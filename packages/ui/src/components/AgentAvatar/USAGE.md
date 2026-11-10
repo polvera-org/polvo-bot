@@ -1,6 +1,8 @@
 # AgentAvatar
 
-Seeded, deterministic portrait for an agent: a round face on a soft organic background, same seed → same face. Use for agents; for people/spaces use `Avatar`.
+Seeded, deterministic octopus for an agent: same seed → same octopus. Every agent is a plain, small relative of polvera. It never wears the wizard hat or the round glasses, which belong to polvera alone. Use it for agents. For people and spaces use `Avatar`.
+
+Flat solid ink only: no gradients, partial opacity, dots or shadows, and no tile behind it. The octopus sits on the page directly.
 
 ## Import
 
@@ -12,14 +14,47 @@ Styles: `import "@polvo/ui/styles.css"` once per app.
 
 ## Props
 
-| Prop      | Type                                    | Default | Notes                                                         |
-| --------- | --------------------------------------- | ------- | ------------------------------------------------------------- |
-| `seed`    | `string`                                | required | drives every trait; pass `avatarSeed ?? name`; empty → fixed fallback seed |
-| `name`    | `string`                                | -       | accessible name (`role="img"`); omit → decorative, `aria-hidden` |
-| `size`    | `"xs" \| "sm" \| "md" \| "lg" \| "xl"`  | `"md"`  | 20px / 24px / 32px / 40px / 96px (same as `Avatar`, plus `xl` for previews) |
-| `...rest` | native `<span>` attributes              | -       | `ref` forwarded; `className` merged last; `style` merged after the palette vars |
+| Prop       | Type                                                      | Default   | Notes                                                                                             |
+| ---------- | --------------------------------------------------------- | --------- | ------------------------------------------------------------------------------------------------- |
+| `seed`     | `string`                                                  | required  | drives every trait; pass `avatarSeed ?? name`; empty → fixed fallback seed                        |
+| `name`     | `string`                                                  | -         | accessible name (`role="img"`); omit → decorative, `aria-hidden`                                  |
+| `size`     | `"xs" \| "sm" \| "md" \| "lg" \| "xl" \| "2xl" \| number` | `"md"`    | 20 / 24 / 32 / 40 / 96 / 128 px, or a pixel number (square, set inline)                           |
+| `animated` | `boolean`                                                 | `false`   | idle life: an occasional blink and a slow arm sway. Leave off in dense lists                      |
+| `state`    | `"idle" \| "working"`                                     | `"idle"`  | `working` = the agent is running: quicker sway and a small bob. Animates even with `animated` off |
+| `detail`   | `"tiny" \| "small" \| "full"`                             | from size | override the level of detail when CSS, not `size`, decides the rendered size                      |
+| `...rest`  | native `<span>` attributes                                | -         | `ref` forwarded; `className` merged last; `style` merged after the palette vars                   |
 
-`agentAvatarTraits(seed)` is pure and returns the traits the component draws: `palette` (1–8), `eyes` (`dots | wide | blink | tall | wink`), `mouth` (`smile | flat | open | smirk | grin`), `winkSide`, `cheeks` (`none | dots | bars`), `brows` (`none | flat | angry`), `faceShift`, `eyeShift`, `mouthShift`, `background` (`solid | wave-side | wave-low | diagonal | corner | ring`), `wobble`. Trait model ported from pixeloids "minimal".
+All motion is CSS only (no timers) and stops under `prefers-reduced-motion: reduce`. Each seed has its own animation phase, so a list never blinks in unison.
+
+### Level of detail
+
+The octopus simplifies at small sizes instead of shrinking:
+
+| Detail  | Picked for | Draws                                                                                                         |
+| ------- | ---------- | ------------------------------------------------------------------------------------------------------------- |
+| `tiny`  | ≤ 26px     | mantle, four front arms (shorter, thicker), bigger eyes, zoomed in. No back arms, mouth, marking or eye glint |
+| `small` | ≤ 52px     | everything but the eye glint, slightly zoomed, face a little larger                                           |
+| `full`  | larger     | everything                                                                                                    |
+
+## Traits
+
+`agentAvatarTraits(seed)` is pure (seed → traits; geometry and colour come after). Every value comes from one seeded PRNG.
+
+| Trait     | Values                                    | What changes                                                        |
+| --------- | ----------------------------------------- | ------------------------------------------------------------------- |
+| `palette` | 1–8                                       | body tone (teal, moss, ochre, plum, apricot, sage, lavender, cocoa) |
+| `body`    | `round \| tall \| wide \| pear`           | mantle silhouette                                                   |
+| `eyes`    | `round \| dot \| tall \| happy \| sleepy` | eye style (`happy` is a closed arc and doesn't blink)               |
+| `eyeGap`  | `0 \| 1 \| 2`                             | narrow, medium, wide                                                |
+| `mouth`   | `smile \| flat \| o \| cat \| grin`       | mouth (hidden at `tiny`)                                            |
+| `arms`    | `splay \| tuck \| sprawl \| wave`         | front-arm posture; `wave` lifts the outer arm on `side`             |
+| `curl`    | `0 \| 1 \| 2`                             | arm-tip curl: loose, medium, tight                                  |
+| `marking` | `none \| band \| blaze \| spot`           | one flat marking on the mantle (hidden at `tiny`)                   |
+| `side`    | `left \| right`                           | side of the `spot` and of the raised `wave` arm                     |
+| `phase`   | `[0, 1)`                                  | animation offset                                                    |
+| `wobble`  | 16 × `[-1, 1]`                            | small nudges to the mantle outline and arm lengths                  |
+
+Construction follows polvera's rig: back arms (quieter tone, roots inside the mantle, tips resting low like legs) → mantle → marking → front arms (body tone, so body and arms read as one thing) → face.
 
 ## Examples
 
@@ -28,8 +63,18 @@ Styles: `import "@polvo/ui/styles.css"` once per app.
 ```
 
 ```tsx
+// the agent in a run header: idle life, busy while it works
+<AgentAvatar
+  seed={agent.avatarSeed ?? agent.name}
+  size="lg"
+  animated
+  state={run.active ? "working" : "idle"}
+/>
+```
+
+```tsx
 // form preview: re-roll by changing the seed
-<AgentAvatar seed={draftSeed} name="Preview" size="xl" />
+<AgentAvatar seed={draftSeed} name="Preview" size="2xl" animated />
 ```
 
 ```tsx
@@ -43,26 +88,31 @@ const options = agents.map((a) => ({
 
 ## Do / Don't
 
-- Do: persist the seed (or derive it from a stable field) so the face never changes under the user.
+- Do: persist the seed (or derive it from a stable field) so the octopus never changes under the user.
 - Do: omit `name` when a visible label sits next to it (lists, Select options).
-- Don't: use it for people; don't pass user text as markup (it is only hashed).
+- Don't: add a hat, glasses or a circle tile around it; don't use it for people or for polvera itself.
+- Don't: pass user text as markup (the seed is only hashed).
 
 ## Theming hooks
 
-Tokens: `--polvo-avatar-<1..8>-bg`, `--polvo-avatar-<1..8>-accent`, `--polvo-avatar-ink`, `--polvo-avatar-light`, `--polvo-avatar-blush`, `--polvo-radius-full`. Light and dark values live in `theme/tokens.css`.
-The root sets `--polvo-agent-avatar-bg` / `--polvo-agent-avatar-accent` inline to the seeded palette; `data-palette="<n>"` exposes the index.
+Tokens (light and dark values in `theme/tokens.css`): `--polvo-avatar-<1..8>-body`, `-back` (back arms), `-mark` (marking), `-face` (eyes and mouth).
+The root sets `--polvo-agent-avatar-body / -back / -mark / -face` inline to the seeded palette and `--polvo-agent-avatar-delay` to its animation phase. `data-palette="<n>"`, `data-detail` and `data-state` expose the rest.
 
-| Class                                    | Meaning                         |
-| ---------------------------------------- | ------------------------------- |
-| `.polvo-agent-avatar`                      | root `<span>`                   |
-| `.polvo-agent-avatar--xs/--sm/--md/--lg/--xl` | size                         |
-| `.polvo-agent-avatar__bg`, `__accent`      | background fill / accent shape  |
-| `.polvo-agent-avatar__face`, `__eyes`, `__brows`, `__cheeks` | face groups   |
-| `.polvo-agent-avatar__ink`, `__light`, `__line`, `__fill-line`, `__tongue` | feature paints |
+| Class                                                             | Meaning                               |
+| ----------------------------------------------------------------- | ------------------------------------- |
+| `.polvo-agent-avatar`                                             | root `<span>`                         |
+| `.polvo-agent-avatar--xs/--sm/--md/--lg/--xl/--2xl`               | named size                            |
+| `.polvo-agent-avatar--animated`, `--working`                      | motion on                             |
+| `.polvo-agent-avatar__figure`                                     | the whole octopus (bobs when working) |
+| `.polvo-agent-avatar__mantle`                                     | the mantle (head-body)                |
+| `.polvo-agent-avatar__arm` (+ `__back` or `__body`, `__arm--alt`) | one arm; back arms use `__back`       |
+| `.polvo-agent-avatar__marking`, `__mark`                          | marking group, clipped to the mantle  |
+| `.polvo-agent-avatar__eyes`, `__eye`, `__eye--closed`, `__glint`  | eyes                                  |
+| `.polvo-agent-avatar__mouth`, `__face`, `__line`                  | face paints (fill / stroke)           |
 
 ```css
 .polvo-agent-avatar[data-palette="1"] {
-  --polvo-agent-avatar-bg: var(--polvo-accent-subtle);
+  --polvo-agent-avatar-body: var(--polvo-accent);
 }
 ```
 
@@ -70,4 +120,9 @@ The root sets `--polvo-agent-avatar-bg` / `--polvo-agent-avatar-accent` inline t
 
 - With `name`: root is `role="img"` + `aria-label={name}`; the `<svg>` is `aria-hidden`.
 - Without `name`: whole avatar is `aria-hidden` (pair it with visible text).
+- `state="working"` is visual only; say "running" in text next to it.
 - Clip-path ids come from `useId`, so any number of avatars can share a page.
+
+## Preview
+
+`pnpm --filter @polvo/ui preview:avatars` → http://localhost:4405: 60 seeds at 24, 40, 64 and 128 px, light and dark side by side, with animation and working toggles.
