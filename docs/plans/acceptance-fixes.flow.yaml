@@ -72,7 +72,7 @@ steps:
     agent: nicolas
     title: "Nicolas tests again in the browser"
     depends_on: [live-check]
-    status: doing
+    status: done
 
   - id: docs
     phase: document
