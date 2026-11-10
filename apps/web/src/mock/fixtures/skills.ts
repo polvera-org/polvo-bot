@@ -1,5 +1,6 @@
 import type { SkillRow } from "../types";
-import { ago, OWNER, SKILL, SPACE } from "./ids";
+import { fid } from "../ids";
+import { ago, K, OWNER, SKILL, SPACE } from "./ids";
 
 type SkillFixture = Pick<SkillRow, "id" | "spaceId" | "name" | "description" | "body"> &
   Partial<SkillRow>;
@@ -51,8 +52,22 @@ export const skills = (): SkillRow[] => [
     body: "# Research digest\n\nGroup stories by topic. Keep at most five. One line each, with the source.\n",
     isBundled: true,
     bundledVersion: "1.0.0",
+    editedSinceInstall: true,
     createdByKind: "agent",
     createdById: "research",
+  }),
+  skill({
+    id: fid(K.skill, 204),
+    spaceId: SPACE.polvera,
+    name: "build-a-small-site",
+    description:
+      "Use this when asked to build a small website or a landing page, so it comes out clean and readable.",
+    body: "# Build a small site\n\nBefore you write any code, say in one line who the page is for and what they should do next.\n\n## Steps\n1. Sketch the sections in plain words: headline, what it is, why it helps, one button.\n2. Build one page, no frameworks, that works on a phone first.\n3. Use real words, never lorem ipsum.\n4. Check contrast in light and dark, and that every button can be reached by keyboard.\n\n## Rules\n- One main action per page.\n- Keep the page under three screens of scrolling.\n- Say what you could not check.\n",
+    isBundled: true,
+    bundledVersion: "1.2.0",
+    editedSinceInstall: false,
+    createdByKind: "agent",
+    createdById: "market",
   }),
   skill({
     id: SKILL.museReview,

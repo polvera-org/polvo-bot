@@ -1,11 +1,60 @@
-import { skillInputSchema, skillPatchSchema } from "@polvo/shared";
+import { skillDraftInput, skillInputSchema, skillPatchSchema } from "@polvo/shared";
 
 import { OWNER } from "../fixtures";
-import { conflict, parse, route } from "../http";
+import { conflict, HttpError, parse, route } from "../http";
 import { strip, T, type AgentRow, type SkillRow } from "../types";
-import { getInSpace, inSpace, items } from "./util";
+import { isHelperAvailable } from "./agentHelp";
+import { getInSpace, inSpace, items, slugify } from "./util";
+
+const sentence = (t: string) => {
+  const x = t
+    .trim()
+    .replace(/\s+/g, " ")
+    .replace(/[.\s]+$/, "");
+  return x ? x[0]!.toUpperCase() + x.slice(1) : x;
+};
+const lower = (t: string) => (t ? t[0]!.toLowerCase() + t.slice(1) : t);
+const bullets = (t: string) =>
+  t
+    .split(/\n|;|(?<=\.)\s+/)
+    .map((l) => l.replace(/^[-*\d.)\s]+/, "").trim())
+    .filter(Boolean)
+    .map((l) => `- ${sentence(l)}.`);
+
+/** Stand-in for the real writing helper: a plausible draft from the answers, no model. */
+function draftSkillFrom(v: ReturnType<typeof skillDraftInput.parse>) {
+  const purpose = sentence(v.purpose);
+  const title = purpose.split(/\s+/).slice(0, 5).join(" ");
+  const out = [
+    `# ${title}`,
+    "",
+    `${purpose}.`,
+    "",
+    "## Steps",
+    "1. Read the request and say back, in one line, what you are about to do.",
+    "2. Do the work in small steps, checking each against what a good result looks like.",
+    "3. Finish with what you did and anything that still needs the owner.",
+  ];
+  if (v.goodResult) out.push("", "## A good result", ...bullets(v.goodResult));
+  if (v.rules) out.push("", "## Rules", ...bullets(v.rules));
+  if (v.example) out.push("", "## Example", "", v.example.trim());
+  return {
+    name: slugify(title).split("-").slice(0, 4).join("-") || "new-skill",
+    description: `Use this when you need to ${lower(purpose).replace(/^to\s+/, "")}.`,
+    body: out.join("\n") + "\n",
+    summary: `Written from your answers${v.example ? ", with your example kept as it was" : ""}.`,
+  };
+}
 
 export const routes = [
+  route("POST", "/skill-editor/draft", async (ctx) => {
+    const v = parse(skillDraftInput, ctx.body);
+    await new Promise<void>((done) => ctx.later(900, done));
+    if (!isHelperAvailable())
+      throw new HttpError("not_configured", "Writing help needs a key that has not been set up.");
+    return draftSkillFrom(v);
+  }),
+
   route("GET", "/skills", (ctx) =>
     items(inSpace<SkillRow>(ctx, T.skills).sort((a, b) => a.name.localeCompare(b.name))),
   ),
@@ -47,8 +96,15 @@ export const routes = [
       inSpace<SkillRow>(ctx, T.skills).some((s) => s.name === v.name && s.id !== skill.id)
     )
       throw conflict(`A skill called "${v.name}" already exists`);
+    const edited = skill.isBundled && (v.body !== undefined || v.description !== undefined);
     return strip(
-      ctx.db.table<SkillRow>(T.skills).update(skill.id, { ...v, updatedAt: ctx.now() }) ?? skill,
+      ctx.db
+        .table<SkillRow>(T.skills)
+        .update(skill.id, {
+          ...v,
+          ...(edited ? { editedSinceInstall: true } : {}),
+          updatedAt: ctx.now(),
+        }) ?? skill,
     );
   }),
 
