@@ -1,0 +1,180 @@
+// The Cursor plugin: manifest, settings, health and the harness registration.
+//
+// What the host passes in `HostContext.env` (the composition root fills it; the plugin reads no
+// process.env), the same names as the Claude plugin:
+//   POLVO_ISOLATION   "none" in development: runs are the current user, with their own
+//                     `cursor-agent login` and real HOME
+//   HOME, USER        that user's home and name; read only when POLVO_ISOLATION is "none"
+//   POLVO_BUILD_PATH  directories of node, npm/pnpm and git (PATH syntax), put first on each run's PATH
+//   PATH              where to find `cursor-agent` when the setting is a bare name; never given to runs
+//   POLVO_CURSOR_BIN  default binary path, overridden by the plugin setting
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
+
+import { definePlugin, type Plugin, type SpaceContext } from "@polvo/kernel";
+import { buildHarnessEnv } from "@polvo/kernel/harness";
+
+import { authEnv, type CursorAuth } from "./auth.js";
+import { createCursorHarness, CURSOR_LIMITS, deepCheck, resolveBin } from "./harness.js";
+import { CURSOR_DEFAULT_MODEL, CURSOR_MODELS } from "./models.js";
+
+export const CURSOR_PLUGIN_ID = "cursor";
+const API_KEY_SLOT = "apiKey";
+
+interface HostSettings {
+  devLogin: { home: string; user: string } | null;
+  buildPath: string[];
+  searchPath: string | undefined;
+  defaultBin: string;
+}
+
+const splitList = (v: string | undefined, sep: string | RegExp): string[] =>
+  (v ?? "")
+    .split(sep)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+export function hostSettings(env: Readonly<Record<string, string | undefined>>): HostSettings {
+  const dev = env.POLVO_ISOLATION === "none";
+  return {
+    devLogin: dev && env.HOME && env.USER ? { home: env.HOME, user: env.USER } : null,
+    buildPath: [...new Set(splitList(env.POLVO_BUILD_PATH, delimiter))],
+    searchPath: env.PATH,
+    defaultBin: env.POLVO_CURSOR_BIN || "cursor-agent",
+  };
+}
+
+/** `make, cargo:build*` → Shell(...) bodies. Parentheses are refused: one rule per entry. */
+export function splitCommands(v: unknown): string[] {
+  return typeof v === "string"
+    ? v
+        .split(/[,\n]/)
+        .map((s) => s.trim())
+        .filter((s) => s && !/[()]/.test(s))
+    : [];
+}
+
+/** API key first; then the developer's own login; else nothing (the run reports not signed in). */
+function authResolver(ctx: SpaceContext, host: HostSettings): () => Promise<CursorAuth> {
+  return async () => {
+    if (await ctx.secrets.has(API_KEY_SLOT)) {
+      const value = await ctx.secrets.use(API_KEY_SLOT, (s) =>
+        Promise.resolve("value" in s ? s.value : "password" in s ? s.password : ""),
+      );
+      if (value) return { kind: "apiKey", value };
+    }
+    if (host.devLogin) return { kind: "login", ...host.devLogin };
+    return { kind: "none" };
+  };
+}
+
+export function createCursorPlugin(): Plugin {
+  let host: HostSettings = hostSettings({});
+
+  const binOf = (ctx: SpaceContext) =>
+    typeof ctx.config.binaryPath === "string" && ctx.config.binaryPath
+      ? ctx.config.binaryPath
+      : host.defaultBin;
+
+  const harnessFor = (ctx: SpaceContext) =>
+    createCursorHarness({
+      bin: binOf(ctx),
+      searchPath: host.searchPath,
+      auth: authResolver(ctx, host),
+      extraShellAllow: splitCommands(ctx.config.extraAllowedCommands),
+      defaultModel:
+        typeof ctx.config.defaultModel === "string" && ctx.config.defaultModel
+          ? ctx.config.defaultModel
+          : null,
+      buildPath: host.buildPath,
+    });
+
+  /** A probe env like a run's: built from nothing, HOME a throwaway directory unless logging in. */
+  async function withProbeEnv<T>(fn: (env: Record<string, string>) => Promise<T>): Promise<T> {
+    const home = await mkdtemp(join(tmpdir(), "polvo-cursor-home-"));
+    try {
+      return await fn(buildHarnessEnv({ home }));
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  }
+
+  return definePlugin({
+    manifest: {
+      id: CURSOR_PLUGIN_ID,
+      name: "Cursor",
+      version: "1.0.0",
+      summary: "Runs agents on Cursor's agent CLI.",
+      description: `Agents chat, edit files and run commands through the \`cursor-agent\` CLI on this machine. polvo hands each run its instructions and skills and reads back its text and tool calls. Runs never use \`--force\`: file edits inside the agent's folder are allowed, a short list of build commands is allowed, and anything else is refused. ${CURSOR_LIMITS} Cursor reports no cost, so polvo estimates it at API list prices; that is not what a Cursor subscription bills.`,
+      provides: ["harness", "ui"],
+      defaultEnabled: true,
+      settings: {
+        fields: [
+          {
+            key: "binaryPath",
+            kind: "text",
+            label: "Cursor CLI binary",
+            help: "Path to `cursor-agent`, or its name if it is on the server's PATH.",
+            default: "cursor-agent",
+          },
+          {
+            key: API_KEY_SLOT,
+            kind: "secret",
+            label: "Cursor API key",
+            help: "Create one in the Cursor dashboard under API Keys. In development the account you signed in with (`cursor-agent login`) is used when this is empty.",
+            credentialType: "api_key",
+          },
+          {
+            key: "defaultModel",
+            kind: "select",
+            label: "Default model",
+            help: `Used when an agent names no model. Empty: ${CURSOR_DEFAULT_MODEL}.`,
+            options: CURSOR_MODELS.map((m) => ({ value: m.id, label: m.name })),
+          },
+          {
+            key: "estimateFactor",
+            kind: "number",
+            label: "Estimate factor",
+            help: "Cursor reports no cost. polvo estimates it from the text a run handles at API list prices, times this number.",
+            default: 1,
+          },
+          {
+            key: "extraAllowedCommands",
+            kind: "text",
+            label: "Extra allowed commands",
+            help: "Commands agents may run without asking, separated by commas, for example `make` or `cargo:build*`.",
+          },
+        ],
+        actions: [{ id: "testPrompt", label: "Send a test prompt" }],
+      },
+    },
+    load(h) {
+      host = hostSettings(h.env);
+    },
+    enable(ctx) {
+      ctx.register.harness(harnessFor(ctx));
+    },
+    async health(ctx) {
+      const harness = harnessFor(ctx);
+      const health = await withProbeEnv((env) => harness.probe({ env }));
+      return {
+        status: health.status,
+        message: health.message,
+        detail: { ...(health.version ? { version: health.version } : {}), limits: CURSOR_LIMITS },
+      };
+    },
+    async action(ctx, id) {
+      if (id !== "testPrompt") return { ok: false, message: `Unknown action ${id}.` };
+      const harness = harnessFor(ctx);
+      const health = await withProbeEnv((env) => harness.probe({ env }));
+      if (health.status !== "ok") return { ok: false, message: health.message };
+      const bin = resolveBin(binOf(ctx), [host.searchPath]);
+      const auth = await authResolver(ctx, host)();
+      return withProbeEnv((env) => deepCheck({ bin, env: { ...env, ...authEnv(auth) } }));
+    },
+  });
+}
+
+/** The plugin object `apps/api` hands the kernel. */
+export const cursorPlugin = createCursorPlugin();

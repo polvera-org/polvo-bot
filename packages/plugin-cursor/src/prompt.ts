@@ -1,0 +1,46 @@
+// What goes on stdin. cursor-agent has no flag for a system prompt or for instructions; it loads
+// rules from `.cursor/rules`, CLAUDE.md and AGENTS.md walking up from the cwd (read from the
+// 2025.09.12 bundle), which would mean writing into the checkout. So the agent's instructions and
+// a short index of its skills travel ahead of the owner's message. Read from the bundle: in print
+// mode a non-TTY stdin is read to the end and, when not empty, replaces the prompt arguments.
+import type { RunRequest } from "@polvo/kernel";
+
+import type { RunFiles } from "./files.js";
+
+/**
+ * The text for stdin. Instructions go with the first message of a conversation only: a resumed
+ * chat already holds them. The skills index goes with every message, because the files are
+ * rewritten for each run.
+ */
+export function composePrompt(req: RunRequest, skills: RunFiles["skills"]): string {
+  if (req.purpose === "summary") return req.prompt;
+  const parts: string[] = [];
+  if (!req.conversationId && req.instructions.trim())
+    parts.push(
+      [
+        "<polvo-instructions>",
+        "These are your standing instructions from polvo, the app you work for. Follow them for the whole conversation.",
+        "",
+        req.instructions.trim(),
+        "</polvo-instructions>",
+      ].join("\n"),
+    );
+  if (skills.length > 0)
+    parts.push(
+      [
+        "<polvo-skills>",
+        "Skills you have. When one fits the task, read its SKILL.md first and follow it; its other files sit next to it.",
+        ...skills.map(
+          (s) => `- ${s.name}: ${s.description.replace(/\s+/g, " ").trim()} (${s.path})`,
+        ),
+        "</polvo-skills>",
+      ].join("\n"),
+    );
+  let message = req.prompt;
+  if (req.attachments.length > 0) {
+    const list = req.attachments.map((a) => `- ${a.path} (${a.mime})`).join("\n");
+    message = `${message}\n\nAttached files, relative to the working directory:\n${list}`;
+  }
+  if (parts.length === 0) return message;
+  return `${parts.join("\n\n")}\n\n<owner-message>\n${message}\n</owner-message>`;
+}
