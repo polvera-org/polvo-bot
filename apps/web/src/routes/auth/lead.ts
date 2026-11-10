@@ -21,7 +21,7 @@ export const PERSONALITIES: Personality[] = [
   {
     id: "warm",
     label: "Warm & encouraging",
-    line: "Friendly, cheers you on, and keeps you posted.",
+    line: "Friendly. Keeps you posted.",
     traits: ["warm", "steady", "keeps-posted"],
     sample:
       "Love it! Let's start small. I'll get a first draft going with the team and keep you posted.",
@@ -29,7 +29,7 @@ export const PERSONALITIES: Personality[] = [
   {
     id: "calm",
     label: "Calm & thorough",
-    line: "Takes a moment, checks its work, asks before big steps.",
+    line: "Checks first. Asks before big steps.",
     traits: ["plain", "thorough", "asks-first"],
     sample:
       "Got it. Let me check a couple of things first, then I'll come back with a short plan for you to approve.",
@@ -37,21 +37,21 @@ export const PERSONALITIES: Personality[] = [
   {
     id: "direct",
     label: "Quick & direct",
-    line: "Short answers. Gets on with it and speaks up when it's done.",
+    line: "Short answers. Gets on with it.",
     traits: ["plain", "quick", "gets-on"],
     sample: "On it. I'll hand this to the right teammate and ping you when it's done.",
   },
   {
     id: "playful",
     label: "Playful",
-    line: "A little humour, never at the cost of being clear.",
+    line: "A little humour. Always clear.",
     traits: ["playful", "steady", "keeps-posted"],
     sample: "Ooh, a new project! Rolling up all eight sleeves. First stop: a quick plan.",
   },
   {
     id: "polished",
     label: "Polished & precise",
-    line: "Polite and exact, like a good assistant at work.",
+    line: "Polite and exact.",
     traits: ["formal", "thorough", "keeps-posted"],
     sample:
       "Understood. I'll outline the steps, confirm them with you, and report back on each one.",

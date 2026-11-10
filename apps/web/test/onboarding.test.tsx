@@ -1,3 +1,7 @@
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
 import { AGENT_TRAITS, type SetupStatus } from "@polvo/shared";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -68,9 +72,9 @@ async function spaceStep(user: User, name = "Padaria Souza") {
 
 /** The main agent and its team, as suggested: the short path is Continue, Continue. */
 async function leadAndTeam(user: User) {
-  expect(await h1()).toHaveTextContent("Now, meet your main agent.");
+  expect(await h1()).toHaveTextContent("Meet your main agent.");
   await user.click(screen.getByRole("button", { name: "Continue" }));
-  expect(await h1()).toHaveTextContent("Who should be on my team?");
+  expect(await h1()).toHaveTextContent(/Who's on \w+'s team\?/);
   await user.click(screen.getByRole("button", { name: "Continue" }));
 }
 
@@ -87,27 +91,31 @@ describe("first run", () => {
   it("goes from nothing to a main agent with a team, and a first message in its chat", async () => {
     const user = userEvent.setup();
     const { router, server } = await fresh({ at: "/automations" });
-    expect(await h1()).toHaveTextContent("Let's set up polvo");
-    expect(screen.getByText("Five short questions, about a minute:")).toBeInTheDocument();
-    expect(screen.getByText("your main agent: the one you talk to")).toBeInTheDocument();
+    // polvera hosts, big and short: who it is, what this is, how long.
+    expect(await h1()).toHaveTextContent("Hi, I'm polvera. Let's get you set up.");
+    expect(
+      screen.getByText("Your own team of AI agents, running on this computer."),
+    ).toBeInTheDocument();
+    expect(screen.getByText("About a minute")).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: /polvera, a teacher octopus/ })).toBeInTheDocument();
     expect(screen.queryByRole("navigation", { name: "Main" })).toBeNull();
 
     await youStep(user);
     // Right after the account: the main agent, never a worker agent.
-    expect(await h1()).toHaveTextContent("Now, meet your main agent.");
+    expect(await h1()).toHaveTextContent("Meet your main agent.");
     expect(screen.getByText("Step 2 of 6")).toBeInTheDocument();
-    const name = screen.getByLabelText("Its name");
+    const name = screen.getByLabelText("Name");
     expect(name).toHaveValue("Otto");
     expect(name).toHaveFocus();
-    await user.click(screen.getByRole("button", { name: "Suggest another name" }));
+    await user.click(screen.getByRole("button", { name: "Another name" }));
     expect(name).toHaveValue("Mara");
     // A face from the grid, and a personality; the preview follows both.
-    const faces = screen.getByRole("radiogroup", { name: "Its face" });
+    const faces = screen.getByRole("radiogroup", { name: "Face" });
     expect(within(faces).getAllByRole("radio")).toHaveLength(6);
     expect(within(faces).getAllByRole("radio")[0]).toBeChecked();
     await user.click(within(faces).getByRole("radio", { name: "Face 3" }));
     expect(within(faces).getByRole("radio", { name: "Face 3" })).toBeChecked();
-    await user.click(screen.getByRole("button", { name: "Show other faces" }));
+    await user.click(screen.getByRole("button", { name: "More faces" }));
     // The chosen face stays, first; the others are new.
     expect(within(faces).getAllByRole("radio")[0]).toBeChecked();
     const talks = screen.getByRole("radiogroup", { name: "How it talks" });
@@ -119,8 +127,10 @@ describe("first run", () => {
     expect(preview).toHaveTextContent(/Let me check a couple of things first/);
     await user.click(screen.getByRole("button", { name: "Continue" }));
 
-    // The main agent asks for its own team: every starter, picked by default, any can go.
-    expect(await h1()).toHaveTextContent("I'm Mara. Who should be on my team?");
+    // The main agent's team: every starter, picked by default, any can go. polvera still hosts,
+    // and the main agent's face has joined it.
+    expect(await h1()).toHaveTextContent("Who's on Mara's team?");
+    expect(screen.getByRole("img", { name: /polvera/ })).toBeInTheDocument();
     const team = screen.getByRole("group", { name: "Mara's team" });
     const boxes = within(team).getAllByRole("checkbox");
     expect(boxes).toHaveLength(4);
@@ -130,10 +140,10 @@ describe("first run", () => {
     expect(within(team).getByRole("checkbox", { name: /Juno/ })).not.toBeChecked();
     await user.click(screen.getByRole("button", { name: "Continue" }));
 
-    expect(await h1()).toHaveTextContent("Nice to meet you, Ana.");
+    expect(await h1()).toHaveTextContent("Nice to meet you, Ana. Name your first space.");
     await spaceStep(user);
 
-    expect(await h1()).toHaveTextContent("This computer is ready for agents.");
+    expect(await h1()).toHaveTextContent("This computer is ready.");
     expect(screen.getByText("Claude Code is installed and signed in.")).toBeInTheDocument();
     expect(screen.getByText("Cursor CLI is not installed.")).toBeInTheDocument();
     expect(screen.getByText("Optional")).toBeInTheDocument();
@@ -169,7 +179,13 @@ describe("first run", () => {
     // The main agent as made, its team, a line to each, and its chat at the top of the list.
     const agents = (
       await inSpace<{
-        items: { id: string; name: string; avatarSeed: string | null; traits?: string[]; instructions: string }[];
+        items: {
+          id: string;
+          name: string;
+          avatarSeed: string | null;
+          traits?: string[];
+          instructions: string;
+        }[];
       }>(server, "/agents")
     ).items;
     expect(agents.map((a) => a.name).sort()).toEqual(["Mara", "Pixel", "Scout"]);
@@ -197,7 +213,7 @@ describe("first run", () => {
     const user = userEvent.setup();
     const { server } = await fresh();
     await youStep(user);
-    const name = await screen.findByLabelText("Its name");
+    const name = await screen.findByLabelText("Name");
     await user.clear(name);
     await user.click(screen.getByRole("button", { name: "Continue" }));
     expect(name).toHaveAccessibleDescription(
@@ -207,16 +223,14 @@ describe("first run", () => {
     expect(
       await screen.findByText(/Scout is a ready-made agent's name\. Pick another/),
     ).toBeInTheDocument();
-    expect(await h1()).toHaveTextContent("Now, meet your main agent.");
+    expect(await h1()).toHaveTextContent("Meet your main agent.");
     await user.clear(name);
     await user.type(name, "Mara{Enter}");
 
-    expect(await h1()).toHaveTextContent("I'm Mara. Who should be on my team?");
+    expect(await h1()).toHaveTextContent("Who's on Mara's team?");
     const team = screen.getByRole("group", { name: "Mara's team" });
     for (const b of within(team).getAllByRole("checkbox")) await user.click(b);
-    expect(
-      screen.getByText("Nobody picked: Mara works alone until you add someone."),
-    ).toBeInTheDocument();
+    expect(screen.getByText("Mara works alone for now.")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Continue" }));
     await spaceStep(user);
     await user.click(await button("Continue"));
@@ -251,8 +265,8 @@ describe("first run", () => {
 
     await user.type(screen.getByLabelText("Email"), "@example.com");
     await user.type(screen.getByLabelText("Password"), " horse{Enter}");
-    expect(await h1()).toHaveTextContent("Now, meet your main agent.");
-    expect(screen.getByLabelText("Its name")).toHaveFocus();
+    expect(await h1()).toHaveTextContent("Meet your main agent.");
+    expect(screen.getByLabelText("Name")).toHaveFocus();
   });
 
   it("shows the password on request", async () => {
@@ -271,14 +285,14 @@ describe("first run", () => {
     const user = userEvent.setup();
     await fresh();
     await youStep(user);
-    await user.click(await button("Suggest another name"));
+    await user.click(await button("Another name"));
     await leadAndTeam(user);
     await user.click(await button("Ana's company"));
     expect(screen.getByLabelText("Space name")).toHaveValue("Ana's company");
     await user.click(screen.getByRole("button", { name: "Back" }));
-    expect(await h1()).toHaveTextContent("I'm Mara.");
+    expect(await h1()).toHaveTextContent("Who's on Mara's team?");
     await user.click(screen.getByRole("button", { name: "Back" }));
-    expect(await screen.findByLabelText("Its name")).toHaveValue("Mara");
+    expect(await screen.findByLabelText("Name")).toHaveValue("Mara");
     await user.click(screen.getByRole("button", { name: "Back" }));
     expect(await screen.findByLabelText("Your name")).toHaveValue("Ana Souza");
     expect(screen.getByLabelText("Password")).toHaveValue("correct horse");
@@ -291,7 +305,7 @@ describe("first run", () => {
     const user = userEvent.setup();
     const first = await fresh();
     await youStep(user);
-    await user.click(await button("Suggest another name"));
+    await user.click(await button("Another name"));
     await user.click(screen.getByRole("radio", { name: /Playful/ }));
     await user.click(screen.getByRole("button", { name: "Continue" }));
     await user.click(await screen.findByRole("checkbox", { name: /Pixel/ }));
@@ -339,12 +353,14 @@ describe("first run", () => {
     await user.tab();
     await user.keyboard("correct horse{Enter}");
     // The main agent: its name has focus; Enter keeps the suggestion.
-    expect(await h1()).toHaveTextContent("Now, meet your main agent.");
-    expect(screen.getByLabelText("Its name")).toHaveFocus();
+    expect(await h1()).toHaveTextContent("Meet your main agent.");
+    expect(screen.getByLabelText("Name")).toHaveFocus();
     await user.keyboard("{Enter}");
-    // The team: a step with nothing to type puts focus on its question; Space unticks.
-    expect(await h1()).toHaveTextContent("I'm Otto. Who should be on my team?");
+    // The team: a step with nothing to type puts focus on its question (script-only focus, so
+    // it is a heading, not a tab stop); Space unticks.
+    expect(await h1()).toHaveTextContent("Who's on Otto's team?");
     expect(await h1()).toHaveFocus();
+    expect(await h1()).toHaveAttribute("tabindex", "-1");
     await user.tab();
     expect(screen.getByRole("checkbox", { name: /Pixel/ })).toHaveFocus();
     await user.keyboard(" ");
@@ -381,7 +397,7 @@ describe("first run: the harness check", () => {
     await spaceStep(user);
     expect(await h1()).toHaveTextContent("Your agents need a program to think with.");
     expect(screen.getByText("Claude Code is not installed.")).toBeInTheDocument();
-    expect(screen.getByText("None of them is ready yet.")).toBeInTheDocument();
+    expect(screen.getByText("None is ready yet.")).toBeInTheDocument();
 
     // The pretend host plays the owner fixing it: installed, then signed in.
     await user.click(screen.getByRole("button", { name: "Check again" }));
@@ -393,7 +409,7 @@ describe("first run: the harness check", () => {
     await user.click(screen.getByRole("button", { name: "Check again" }));
     expect(await screen.findByText("Claude Code is installed and signed in.")).toBeInTheDocument();
     expect(screen.getByText("Checked again: Claude Code is ready.")).toBeInTheDocument();
-    expect(await h1()).toHaveTextContent("This computer is ready for agents.");
+    expect(await h1()).toHaveTextContent("This computer is ready.");
   });
 
   it("carrying on without one still sets up, and the agent's chat waits", async () => {
@@ -419,7 +435,7 @@ describe("first run: the setup code", () => {
     await youStep(user);
     await leadAndTeam(user);
     await spaceStep(user);
-    expect(await h1()).toHaveTextContent("One more thing: your setup code.");
+    expect(await h1()).toHaveTextContent("Your setup code, please.");
     expect(screen.getByText("POLVO_SETUP_TOKEN")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Continue" }));
     expect(screen.getByText("Paste the setup code to continue.")).toBeInTheDocument();
@@ -427,10 +443,8 @@ describe("first run: the setup code", () => {
     await user.click(await button("Continue")); // the check
     await user.click(await button("Open the chat without sending"));
 
-    await waitFor(async () =>
-      expect(await h1()).toHaveTextContent("One more thing: your setup code."),
-    );
-    expect(await screen.findByText(/That setup code doesn't match/)).toBeInTheDocument();
+    await waitFor(async () => expect(await h1()).toHaveTextContent("Your setup code, please."));
+    expect(await screen.findByText(/That code doesn't match/)).toBeInTheDocument();
     await user.clear(screen.getByLabelText("Setup code"));
     await user.type(screen.getByLabelText("Setup code"), `${MOCK_SETUP_CODE}{Enter}`);
     await user.click(await button("Continue"));
@@ -623,6 +637,33 @@ describe("first run: the steps", () => {
     expect(problems("lead", { ...done, leadName: "juno" }, { taken: ["Juno"] }).leadName).toBe(
       "Juno is a ready-made agent's name. Pick another, so the two don't get mixed up.",
     );
+  });
+});
+
+describe("first run: the page's styles", () => {
+  const css = readFileSync(
+    join(dirname(fileURLToPath(import.meta.url)), "../src/routes/auth/auth.css"),
+    "utf8",
+  ).replace(/\/\*[\s\S]*?\*\//g, "");
+
+  it("the question takes focus from script but never draws a ring (it isn't a control)", () => {
+    const title = /\.auth-title\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+    expect(title).toMatch(/outline:\s*none/);
+    expect(css).not.toMatch(/\.auth-title[^{,]*:focus/);
+    // Real controls keep theirs.
+    expect(css).toMatch(/\.auth-choice:has\(\.auth-choice__input:focus-visible\)/);
+  });
+
+  it("every entrance animation stops under reduced motion, and stays within 300 ms", () => {
+    const reduced = /prefers-reduced-motion: reduce\)\s*\{([\s\S]*?)\n\}/g;
+    const guarded = [...css.matchAll(reduced)].map((m) => m[1]).join("\n");
+    for (const sel of [".auth-host__words", ".auth-form__body > *", ".auth-choices > *"])
+      expect(guarded).toContain(sel);
+    expect(css).not.toMatch(/animation-delay:[^;]*[1-9]\d{2}ms/);
+  });
+
+  it("uses tokens for colour, never raw values", () => {
+    expect(css).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i);
   });
 });
 

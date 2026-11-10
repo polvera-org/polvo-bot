@@ -5,7 +5,7 @@ import { useRef, useState, type FormEvent } from "react";
 import { ApiError, errorMessage, useSignIn } from "../../api";
 import { CopyLine } from "../../components/CopyLine";
 import { Disclosure } from "../../components/Disclosure";
-import { AuthFrame, Guide } from "./AuthFrame";
+import { AuthFrame, Host } from "./AuthFrame";
 import { PasswordField } from "./PasswordField";
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -53,9 +53,17 @@ export function SignIn() {
   return (
     <AuthFrame tabTitle="Sign in">
       <div className="auth-step">
-        <Guide seed="polvo-welcome" title="Welcome back" avatar={{ mood: "happy" }}>
-          <p>Sign in to see your agents.</p>
-        </Guide>
+        <Host
+          title="Welcome back."
+          lead={<p>Sign in to see your agents.</p>}
+          cue={
+            signIn.isPending
+              ? { key: "think", reaction: "think" }
+              : signIn.isError
+                ? { key: "shrug", reaction: "shrug" }
+                : { key: "hello", reaction: "wave", say: "Welcome back." }
+          }
+        />
         <FormStack ref={formRef} className="auth-form" onSubmit={submit} aria-label="Sign in">
           <div className="auth-form__body">
             {signIn.isError ? (
