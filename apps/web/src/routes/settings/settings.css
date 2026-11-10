@@ -15,6 +15,11 @@
   line-height: 1.5;
 }
 
+.set-lede__icon {
+  vertical-align: -2px;
+  margin-inline-end: var(--polvo-space-2);
+}
+
 .set-actions {
   display: flex;
   flex-wrap: wrap;

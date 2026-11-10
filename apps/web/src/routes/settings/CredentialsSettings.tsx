@@ -1,167 +1,582 @@
 import {
-  Badge,
+  AgentAvatar,
   Button,
-  Dialog,
+  Checkbox,
+  ConfirmDialog,
+  FormField,
   IconButton,
   Input,
-  ListGroup,
-  ListRow,
+  Menu,
+  MenuItem,
+  RowGroup,
   Select,
+  Sheet,
   useToast,
 } from "@polvo/ui";
 import { CREDENTIAL_TYPES, type CredentialType } from "@polvo/shared";
-import { KeyRound, Trash2 } from "lucide-react";
+import { KeyRound, Lock, MoreHorizontal, Route, Trash2, Users } from "lucide-react";
 import { useState, type FormEvent } from "react";
 
-import { ApiError, useCreateCredential, useCredentials, useDeleteCredential } from "../../api";
-import { QueryView } from "../../components/QueryView";
-import { relativeDay } from "../../lib/dates";
+import {
+  ApiError,
+  useAgents,
+  useCreateCredential,
+  useCredentials,
+  useDeleteCredential,
+  useUpdateAgent,
+  useUpdateCredential,
+  type Agent,
+  type Credential,
+} from "../../api";
+import { Disclosure } from "../../components/Disclosure";
 import { PageScaffold } from "../../components/PageScaffold";
-
+import { QueryView } from "../../components/QueryView";
 import "./settings.css";
 
+/** The one key an owner is likely to want first. */
+export const ROUTER_HOST = "openrouter.ai";
+const ROUTER_UNLOCKS =
+  "Lets polvo pick the best program for each job and helps write instructions.";
+
 const TYPE_LABEL: Record<CredentialType, string> = {
-  api_key: "API key",
-  bearer: "Bearer token",
-  basic: "Username and password",
-  oauth: "OAuth",
+  api_key: "A key (API key)",
+  bearer: "A token",
+  basic: "A username and password",
+  oauth: "A sign-in token",
 };
 
+const PLUGIN_LABEL: Record<string, string> = {
+  slack: "Slack",
+  research: "Research",
+  claude: "Claude Code",
+  cursor: "Cursor",
+};
+
+type Kind = "router" | "slack" | "other";
+const KINDS: Record<Kind, { label: string; name: string; host: string; type: CredentialType }> = {
+  router: { label: "Model routing (OpenRouter)", name: "OpenRouter", host: ROUTER_HOST, type: "api_key" },
+  slack: { label: "Slack", name: "Slack", host: "slack.com", type: "bearer" },
+  other: { label: "Another website or service", name: "", host: "", type: "api_key" },
+};
+
+const credsOf = (a: Agent): string[] => a.credentialIds ?? [];
+
+export const isRouterKey = (c: Credential) => c.allowedHosts.includes(ROUTER_HOST);
+
+/** What a key is for, in plain words. */
+export function purposeOf(c: Credential): string {
+  if (isRouterKey(c)) return "Model routing. " + ROUTER_UNLOCKS;
+  const plugin = c.pluginId ? (PLUGIN_LABEL[c.pluginId] ?? c.pluginId) : null;
+  const where = c.allowedHosts.join(", ");
+  return plugin ? `For the ${plugin} plugin, on ${where}` : `${TYPE_LABEL[c.type]} for ${where}`;
+}
+
+/** "3 hours ago" / "Never used". */
+export function lastUsed(iso: string | null, now: number = Date.now()): string {
+  if (!iso) return "Never used";
+  const mins = Math.max(0, Math.round((now - new Date(iso).getTime()) / 60_000));
+  const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+  if (mins < 60) return `Last used ${mins < 2 ? "just now" : rtf.format(-mins, "minute")}`;
+  if (mins < 60 * 24) return `Last used ${rtf.format(-Math.round(mins / 60), "hour")}`;
+  return `Last used ${rtf.format(-Math.round(mins / 60 / 24), "day")}`;
+}
+
+/** Who may use it: the agents that hold it, or the plugin that owns it. */
+export function whoMayUse(c: Credential, agents: Agent[]): string {
+  const names = agents.filter((a) => credsOf(a).includes(c.id)).map((a) => a.name);
+  const parts: string[] = [];
+  if (c.pluginId) parts.push(`the ${PLUGIN_LABEL[c.pluginId] ?? c.pluginId} plugin`);
+  if (isRouterKey(c)) parts.push("polvo itself");
+  if (names.length > 0) parts.push(names.join(", "));
+  return parts.length > 0 ? `Who may use it: ${parts.join(" and ")}` : "No agent may use it yet";
+}
+
 /**
- * Route `/settings/credentials`: secrets agents may use, by host. Only metadata comes back from
- * the server; the secret is write-only and never shown again.
+ * Route `/settings/credentials` ("Keys & logins"). Reassures first, offers the model-routing key
+ * as a ready-made row, then lists the rest by what each is for. A secret is write-only: once
+ * saved it is gone from the screen and from this page's memory.
  */
 export function CredentialsSettings() {
   const credentials = useCredentials();
+  const agents = useAgents();
   const remove = useDeleteCredential();
-  const [adding, setAdding] = useState(false);
+  const { toast } = useToast();
+  const [adding, setAdding] = useState<Kind | null>(null);
+  const [replacing, setReplacing] = useState<Credential | null>(null);
+  const [sharing, setSharing] = useState<Credential | null>(null);
+  const [removing, setRemoving] = useState<Credential | null>(null);
+
+  const allAgents = agents.data ?? [];
+
   return (
     <PageScaffold
       title="Keys & logins"
       back="/settings"
-      description="What your agents sign in with: API keys, tokens, passwords. Agents never see them; polvo attaches them only to the sites you allow."
-      primaryAction={{ label: "Add a key", onClick: () => setAdding(true) }}
+      primaryAction={{ label: "Add a key", onClick: () => setAdding("other") }}
     >
+      <p className="set-lede">
+        <Lock size={14} aria-hidden className="set-lede__icon" />
+        Kept encrypted on this machine and never shown again once you save them. Agents only use the
+        ones you allow.
+      </p>
       <QueryView
         query={credentials}
-        label="credentials"
-        empty={{ icon: <KeyRound />, title: "No credentials yet" }}
+        label="keys"
+        isEmpty={() => false}
+        empty={{ title: "" }}
       >
-        {(list) => (
-          <ListGroup sticky={false}>
-            {list.map((c) => (
-              <ListRow
-                key={c.id}
-                title={c.name}
-                subtitle={c.allowedHosts.join(", ")}
-                signals={[<Badge key="t">{TYPE_LABEL[c.type]}</Badge>]}
-                trailing={
-                  <>
-                    <span className="text-muted">
-                      {c.lastUsedAt
-                        ? `Used ${relativeDay(c.lastUsedAt).toLowerCase()}`
-                        : "Never used"}
+        {(list) => {
+          const router = list.filter(isRouterKey);
+          const plugins = list.filter((c) => !isRouterKey(c) && c.pluginId);
+          const tools = list.filter((c) => !isRouterKey(c) && !c.pluginId);
+          const row = (c: Credential) => (
+            <div className="set-row" key={c.id}>
+              <span className="set-row__lead">
+                <span className="set-tile">{isRouterKey(c) ? <Route aria-hidden /> : <KeyRound aria-hidden />}</span>
+              </span>
+              <div className="set-row__text">
+                <span className="set-row__label">{c.name}</span>
+                <span className="set-row__line">{purposeOf(c)}</span>
+                <span className="set-row__line">{whoMayUse(c, allAgents)}</span>
+                <span className="set-row__line">{lastUsed(c.lastUsedAt)}</span>
+              </div>
+              <div className="set-row__end">
+                <Button size="sm" variant="secondary" onClick={() => setReplacing(c)} aria-label={`Replace the secret of ${c.name}`}>
+                  Replace
+                </Button>
+                <Menu
+                  aria-label={`Actions for ${c.name}`}
+                  trigger={(p) => (
+                    <IconButton {...p} variant="ghost" icon={<MoreHorizontal />} aria-label={`More for ${c.name}`} />
+                  )}
+                >
+                  <MenuItem icon={<Users />} onSelect={() => setSharing(c)}>
+                    Who may use it
+                  </MenuItem>
+                  <MenuItem icon={<Trash2 />} danger onSelect={() => setRemoving(c)}>
+                    Remove…
+                  </MenuItem>
+                </Menu>
+              </div>
+            </div>
+          );
+          return (
+            <>
+              <RowGroup title="Model routing">
+                {router.length > 0 ? (
+                  router.map(row)
+                ) : (
+                  <div className="set-row">
+                    <span className="set-row__lead">
+                      <span className="set-tile set-tile--accent">
+                        <Route aria-hidden />
+                      </span>
                     </span>
-                    <IconButton
-                      size="sm"
-                      variant="ghost"
-                      icon={<Trash2 />}
-                      aria-label={`Remove ${c.name}`}
-                      onClick={() => remove.mutate(c.id)}
-                    />
-                  </>
-                }
-              />
-            ))}
-          </ListGroup>
-        )}
+                    <div className="set-row__text">
+                      <span className="set-row__label">Model routing (OpenRouter)</span>
+                      <span className="set-row__line">{ROUTER_UNLOCKS}</span>
+                      <span className="set-row__line">Not set up yet. Optional.</span>
+                    </div>
+                    <div className="set-row__end">
+                      <Button size="sm" variant="primary" onClick={() => setAdding("router")}>
+                        Add key
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </RowGroup>
+              {plugins.length > 0 ? <RowGroup title="For plugins">{plugins.map(row)}</RowGroup> : null}
+              <RowGroup title="For agents' tools">
+                {tools.length > 0 ? (
+                  tools.map(row)
+                ) : (
+                  <div className="set-pad">
+                    <p className="set-lede">
+                      Nothing here yet. Add a key when an agent needs to sign in to a website or
+                      service for you.
+                    </p>
+                    <div className="set-actions">
+                      <Button variant="secondary" onClick={() => setAdding("other")}>
+                        Add a key
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </RowGroup>
+            </>
+          );
+        }}
       </QueryView>
-      <AddCredentialDialog open={adding} onClose={() => setAdding(false)} />
+
+      <AddKeySheet kind={adding} onClose={() => setAdding(null)} agents={allAgents} />
+      <ReplaceSheet credential={replacing} onClose={() => setReplacing(null)} />
+      <ShareSheet credential={sharing} agents={allAgents} onClose={() => setSharing(null)} />
+
+      <ConfirmDialog
+        open={removing !== null}
+        onClose={() => setRemoving(null)}
+        title={`Remove ${removing?.name ?? "this key"}?`}
+        description={
+          removing
+            ? `${
+                isRouterKey(removing)
+                  ? "polvo will stop picking a program for each job and can't help write instructions. "
+                  : removing.pluginId
+                    ? `The ${PLUGIN_LABEL[removing.pluginId] ?? removing.pluginId} plugin stops working until you add a new key. `
+                    : allAgents.some((a) => credsOf(a).includes(removing.id))
+                      ? `${allAgents
+                          .filter((a) => credsOf(a).includes(removing.id))
+                          .map((a) => a.name)
+                          .join(", ")} can no longer sign in to ${removing.allowedHosts.join(", ")}. `
+                      : "No agent uses it right now. "
+              }The secret is deleted and can't be shown again.`
+            : undefined
+        }
+        confirmLabel="Remove"
+        loading={remove.isPending}
+        onConfirm={() => {
+          if (!removing) return;
+          remove.mutate(removing.id, {
+            onSuccess: () => {
+              toast({ title: `${removing.name} removed`, variant: "success" });
+              setRemoving(null);
+            },
+            onError: () => {
+              toast({ title: "Couldn't remove it. Try again.", variant: "danger" });
+              setRemoving(null);
+            },
+          });
+        }}
+      />
     </PageScaffold>
   );
 }
 
-function AddCredentialDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const create = useCreateCredential();
-  const toast = useToast();
-  const [name, setName] = useState("");
-  const [type, setType] = useState<CredentialType>("api_key");
-  const [hosts, setHosts] = useState("");
-  const [secret, setSecret] = useState("");
+/** Which agents may use a key: a short checklist, agents shown as themselves. */
+function AgentChecks({
+  agents,
+  chosen,
+  onChange,
+}: {
+  agents: Agent[];
+  chosen: Set<string>;
+  onChange: (next: Set<string>) => void;
+}) {
+  if (agents.length === 0) return <p className="set-lede">No agents yet. You can allow some later.</p>;
+  return (
+    <div className="set-checks">
+      {agents.map((a) => (
+        <Checkbox
+          key={a.id}
+          checked={chosen.has(a.id)}
+          label={
+            <span className="set-row__label">
+              <AgentAvatar seed={a.avatarSeed ?? a.name} size="xs" /> {a.name}
+            </span>
+          }
+          onChange={(e) => {
+            const next = new Set(chosen);
+            if (e.target.checked) next.add(a.id);
+            else next.delete(a.id);
+            onChange(next);
+          }}
+        />
+      ))}
+    </div>
+  );
+}
 
-  function submit(e: FormEvent) {
-    e.preventDefault();
-    create.mutate(
-      {
-        name: name.trim(),
-        type,
-        allowedHosts: hosts.split(/[\s,]+/).filter(Boolean),
+function AddKeySheet({
+  kind,
+  onClose,
+  agents,
+}: {
+  kind: Kind | null;
+  onClose: () => void;
+  agents: Agent[];
+}) {
+  const create = useCreateCredential();
+  const updateAgent = useUpdateAgent();
+  const { toast } = useToast();
+  const [picked, setPicked] = useState<Kind | null>(null);
+  const [name, setName] = useState<string | null>(null);
+  const [host, setHost] = useState<string | null>(null);
+  const [type, setType] = useState<CredentialType | null>(null);
+  const [secret, setSecret] = useState("");
+  const [who, setWho] = useState<Set<string>>(new Set());
+  const [tried, setTried] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const k = picked ?? kind ?? "other";
+  const preset = KINDS[k];
+  const nameV = name ?? preset.name;
+  const hostV = host ?? preset.host;
+  const typeV = type ?? preset.type;
+  const problems = {
+    name: nameV.trim() === "",
+    host: !/^(\*\.)?[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(hostV.trim()),
+    secret: secret === "",
+  };
+
+  const close = () => {
+    setSecret("");
+    setPicked(null);
+    setName(null);
+    setHost(null);
+    setType(null);
+    setWho(new Set());
+    setTried(false);
+    onClose();
+  };
+
+  async function submit(e?: FormEvent) {
+    e?.preventDefault();
+    setTried(true);
+    if (problems.name || problems.host || problems.secret) return;
+    setBusy(true);
+    try {
+      const made = await create.mutateAsync({
+        name: nameV.trim(),
+        type: typeV,
+        allowedHosts: [hostV.trim().toLowerCase()],
+        pluginId: k === "slack" ? "slack" : null,
         secret,
-      },
+      });
+      for (const a of agents.filter((x) => who.has(x.id)))
+        await updateAgent.mutateAsync({
+          id: a.id,
+          patch: { credentialIds: [...credsOf(a), made.id] },
+        });
+      toast({
+        title: `${made.name} saved`,
+        description: "It won't be shown again.",
+        variant: "success",
+      });
+      close();
+    } catch (err) {
+      toast({
+        title: err instanceof ApiError ? err.message : "Couldn't save the key. Nothing was lost; try again.",
+        variant: "danger",
+      });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Sheet
+      open={kind !== null}
+      onClose={close}
+      title={k === "router" ? "Add the model-routing key" : "Add a key"}
+      description="Kept encrypted on this machine. You won't see it again once saved."
+      footer={
+        <>
+          <Button variant="ghost" onClick={close}>
+            Cancel
+          </Button>
+          <Button variant="primary" loading={busy} onClick={() => void submit()}>
+            Save key
+          </Button>
+        </>
+      }
+    >
+      <form className="stack" onSubmit={(e) => void submit(e)}>
+        <Select
+          label="What is it for?"
+          options={(Object.keys(KINDS) as Kind[]).map((v) => ({ value: v, label: KINDS[v].label }))}
+          value={k}
+          onChange={(v) => {
+            setPicked(v as Kind);
+            setName(null);
+            setHost(null);
+            setType(null);
+          }}
+        />
+        {k === "router" ? <p className="set-lede">{ROUTER_UNLOCKS}</p> : null}
+        <Input
+          label="Name"
+          hint="So you can tell it apart later."
+          value={nameV}
+          error={tried && problems.name ? "Give it a name." : undefined}
+          onChange={(e) => setName(e.target.value)}
+        />
+        {k === "other" ? (
+          <Input
+            label="Which website or service?"
+            hint="Its address, like api.example.com. The key is only ever used there."
+            placeholder="api.example.com"
+            value={hostV}
+            error={tried && problems.host ? "Write an address like api.example.com." : undefined}
+            onChange={(e) => setHost(e.target.value)}
+          />
+        ) : null}
+        <Input
+          label="The secret"
+          type="password"
+          autoComplete="off"
+          hint="Paste it here. Once saved, it is never shown again."
+          value={secret}
+          error={tried && problems.secret ? "Paste the key or token." : undefined}
+          onChange={(e) => setSecret(e.target.value)}
+        />
+        <FormField label="Who may use it?" optional description="Agents you tick can sign in with it.">
+          <AgentChecks agents={agents} chosen={who} onChange={setWho} />
+        </FormField>
+        <Disclosure summary="Advanced">
+          <div className="stack">
+            {k === "other" ? null : (
+              <Input
+                label="Only on this website or service"
+                value={hostV}
+                error={tried && problems.host ? "Write an address like api.example.com." : undefined}
+                onChange={(e) => setHost(e.target.value)}
+              />
+            )}
+            <Select
+              label="What kind of secret is it?"
+              options={CREDENTIAL_TYPES.map((t) => ({ value: t, label: TYPE_LABEL[t] }))}
+              value={typeV}
+              onChange={(v) => setType(v as CredentialType)}
+            />
+          </div>
+        </Disclosure>
+      </form>
+    </Sheet>
+  );
+}
+
+function ReplaceSheet({
+  credential,
+  onClose,
+}: {
+  credential: Credential | null;
+  onClose: () => void;
+}) {
+  const update = useUpdateCredential();
+  const { toast } = useToast();
+  const [secret, setSecret] = useState("");
+  const [tried, setTried] = useState(false);
+  const close = () => {
+    setSecret("");
+    setTried(false);
+    onClose();
+  };
+  function submit(e?: FormEvent) {
+    e?.preventDefault();
+    setTried(true);
+    if (!credential || secret === "") return;
+    update.mutate(
+      { id: credential.id, patch: { secret } },
       {
         onSuccess: () => {
-          setName("");
-          setHosts("");
-          setSecret("");
-          onClose();
+          toast({ title: `${credential.name} replaced`, description: "The old secret is gone.", variant: "success" });
+          close();
         },
         onError: (err) =>
-          toast.toast({
-            title: err instanceof ApiError ? err.message : "Couldn't save the credential.",
+          toast({
+            title: err instanceof ApiError ? err.message : "Couldn't replace it. Try again.",
             variant: "danger",
           }),
       },
     );
   }
-
   return (
-    <Dialog
-      open={open}
-      onClose={onClose}
-      title="Add credential"
+    <Sheet
+      open={credential !== null}
+      onClose={close}
+      title={`Replace ${credential?.name ?? "the secret"}`}
+      description="Paste the new secret. The old one stops working here as soon as you save."
       size="sm"
       footer={
         <>
-          <Button variant="ghost" onClick={onClose}>
+          <Button variant="ghost" onClick={close}>
             Cancel
           </Button>
-          <Button
-            type="submit"
-            form="add-credential"
-            variant="primary"
-            loading={create.isPending}
-            disabled={name.trim() === "" || hosts.trim() === "" || secret === ""}
-          >
+          <Button variant="primary" loading={update.isPending} onClick={() => submit()}>
+            Replace
+          </Button>
+        </>
+      }
+    >
+      <form onSubmit={submit}>
+        <Input
+          label="The new secret"
+          type="password"
+          autoComplete="off"
+          value={secret}
+          error={tried && secret === "" ? "Paste the new key or token." : undefined}
+          onChange={(e) => setSecret(e.target.value)}
+        />
+      </form>
+    </Sheet>
+  );
+}
+
+function ShareSheet({
+  credential,
+  agents,
+  onClose,
+}: {
+  credential: Credential | null;
+  agents: Agent[];
+  onClose: () => void;
+}) {
+  const updateAgent = useUpdateAgent();
+  const { toast } = useToast();
+  const [chosen, setChosen] = useState<Set<string> | null>(null);
+  const [busy, setBusy] = useState(false);
+  const current = new Set(
+    credential ? agents.filter((a) => credsOf(a).includes(credential.id)).map((a) => a.id) : [],
+  );
+  const value = chosen ?? current;
+  const close = () => {
+    setChosen(null);
+    onClose();
+  };
+  async function save() {
+    if (!credential) return;
+    setBusy(true);
+    try {
+      for (const a of agents) {
+        const had = credsOf(a).includes(credential.id);
+        const wants = value.has(a.id);
+        if (had === wants) continue;
+        await updateAgent.mutateAsync({
+          id: a.id,
+          patch: {
+            credentialIds: wants
+              ? [...credsOf(a), credential.id]
+              : credsOf(a).filter((id) => id !== credential.id),
+          },
+        });
+      }
+      toast({ title: "Saved", variant: "success" });
+      close();
+    } catch {
+      toast({ title: "Couldn't save that. Try again.", variant: "danger" });
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Sheet
+      open={credential !== null}
+      onClose={close}
+      title="Who may use it"
+      description={credential ? `Agents you tick can sign in to ${credential.allowedHosts.join(", ")} with ${credential.name}.` : undefined}
+      size="sm"
+      footer={
+        <>
+          <Button variant="ghost" onClick={close}>
+            Cancel
+          </Button>
+          <Button variant="primary" loading={busy} onClick={() => void save()}>
             Save
           </Button>
         </>
       }
     >
-      <form id="add-credential" className="stack" onSubmit={submit}>
-        <Input label="Name" value={name} onChange={(e) => setName(e.target.value)} required />
-        <Select
-          label="Type"
-          options={CREDENTIAL_TYPES.map((t) => ({ value: t, label: TYPE_LABEL[t] }))}
-          value={type}
-          onChange={(v) => setType(v as CredentialType)}
-        />
-        <Input
-          label="Allowed hosts"
-          hint="Comma separated, e.g. api.example.com"
-          value={hosts}
-          onChange={(e) => setHosts(e.target.value)}
-          required
-        />
-        <Input
-          label="Secret"
-          type="password"
-          autoComplete="off"
-          hint="Stored by the host. It is never shown again."
-          value={secret}
-          onChange={(e) => setSecret(e.target.value)}
-          required
-        />
-      </form>
-    </Dialog>
+      <AgentChecks agents={agents} chosen={value} onChange={setChosen} />
+    </Sheet>
   );
 }
