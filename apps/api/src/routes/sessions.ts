@@ -159,7 +159,7 @@ export function sessionRoutes(app: ZApp, ctx: RouteContext): void {
     };
   });
 
-  app.post("/api/sessions/:id/discard", { schema: { params: idParam, body: discardInput, response: { 200: sessionSchema } } }, async (req) => {
+  app.post("/api/sessions/:id/discard", { schema: { params: idParam, body: discardInput.nullable(), response: { 200: sessionSchema } } }, async (req) => {
     const space = spaceOf(req);
     const s = await mustSession(req, req.params.id);
     const r = await engine.sessions.discard(space, s.id, {

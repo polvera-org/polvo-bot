@@ -219,7 +219,9 @@ export function messageDto(m: Message, url: AttachmentUrl): MessageDto {
   return {
     id: m.id,
     sessionId: m.sessionId,
-    author: m.authorKind as MessageDto["author"],
+    // The engine authors a handed-off task as "system" with the parent run as its ref; the
+    // screens read it as the asking agent's words ("Lead asked").
+    author: (m.authorKind === "system" && m.authorRef ? "agent" : m.authorKind) as MessageDto["author"],
     status: m.status === "queued" ? "queued" : "sent",
     runId: m.runId,
     text: m.text,
