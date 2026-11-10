@@ -61,7 +61,7 @@ steps:
     title: "Automations and pages (Fable)"
     depends_on: [foundation, rename]
     artifacts: [apps/web/src/routes/automations, apps/web/src/routes/pages]
-    status: doing
+    status: done
 
   - id: team-settings
     phase: implement
