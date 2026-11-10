@@ -62,8 +62,12 @@ function webToolsLine(tools: readonly string[]): string | null {
   const ask = tools.includes("ask_web");
   if (!search && !ask) return null;
   const how = [
-    search ? `mcp__${MCP_SERVER_NAME}__search_web finds pages (titles, links, snippets, dates)` : null,
-    ask ? `mcp__${MCP_SERVER_NAME}__ask_web answers a question from the live web with its sources` : null,
+    search
+      ? `mcp__${MCP_SERVER_NAME}__search_web finds pages (titles, links, snippets, dates)`
+      : null,
+    ask
+      ? `mcp__${MCP_SERVER_NAME}__ask_web answers a question from the live web with its sources`
+      : null,
   ].filter(Boolean);
   return `For anything on the web, use your web tools: ${how.join("; ")}. Do not use curl, wget or a shell fetch: the network is closed to them. Cite the links and dates the tools return. If a web tool says it is not set up, tell the owner what it said.`;
 }

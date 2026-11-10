@@ -35,7 +35,7 @@ function fakeFetch(reply: (call: Call) => Response | Promise<Response>): { fetch
     const call: Call = {
       url: String(url),
       headers: Object.fromEntries(new Headers(init?.headers).entries()),
-      body: JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>,
+      body: JSON.parse(typeof init?.body === "string" ? init.body : "{}") as Record<string, unknown>,
     };
     calls.push(call);
     return reply(call);

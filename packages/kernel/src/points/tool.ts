@@ -67,11 +67,14 @@ export function defineTool<I extends z.ZodType, O extends z.ZodType>(
   if (t.effect === "outward" && !t.confirm)
     throw new Error(`tool ${t.name}: an outward tool must define confirm()`);
   if (t.everyAgent && (t.effect !== "read" || (t.credentialSlots?.length ?? 0) > 0))
-    throw new Error(`tool ${t.name}: only a read tool with no credential slots may be granted to every agent`);
+    throw new Error(
+      `tool ${t.name}: only a read tool with no credential slots may be granted to every agent`,
+    );
   return t;
 }
 
-const onAgentSurface = (t: Pick<ToolDef, "surface">): boolean => !t.surface || t.surface.includes("agent");
+const onAgentSurface = (t: Pick<ToolDef, "surface">): boolean =>
+  !t.surface || t.surface.includes("agent");
 
 /**
  * The tool names an agent's run is granted: the ones it lists that are registered and offered to
