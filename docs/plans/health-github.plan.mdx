@@ -175,6 +175,20 @@ Also taken from the review:
   - moving Research and Slack to the kernel poller is deferred;
   - for dogfooding, the owner turns on Auto review first and Auto fix after a few good reviews.
 
+## Owner decisions (form, 2026-11-10)
+
+1. **Identity: a bot account.**
+   - The owner creates a machine user (for example `polvo-bot`), adds it to the repo, and pastes that account's token.
+   - Loop prevention uses that account's user ID.
+   - The final checklist includes creating the bot account.
+2. **Fix delivery: stacked fix PRs** (`agent/fix-<pr>-<sha>`), never a direct push to the PR branch.
+3. **Harness: chosen per repo,** Claude or Cursor, Claude by default.
+   - Each repo's settings have a harness picker next to the two toggles. The contract and the UI include it.
+   - Default caps: 20 reviews and 5 fix runs per repo per day, changeable in settings.
+4. **Migrations: allowed.** Security fixes may add forward-only migrations or re-encrypt secrets, and the owner may be signed out once.
+   - All data is kept.
+   - Before migrating the owner's install, back up the `polvo` database (`pg_dump` from the `polvo-pg` container to a file outside the repo).
+
 ## Rules for every builder
 
 - **Worktrees:** one per implement step, cut from `dev`, at most 5 at a time. Disk is checked as they're merged.
