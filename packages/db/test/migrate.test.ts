@@ -124,6 +124,7 @@ describe.skipIf(!reachable)("migrations from an empty database", () => {
         // core (architecture 11.2 + threads)
         "agent_credentials",
         "agent_skills",
+        "agent_workspaces",
         "agents",
         "approvals",
         "audit_log",
@@ -141,6 +142,7 @@ describe.skipIf(!reachable)("migrations from an empty database", () => {
         "plugin_state",
         "run_events",
         "runs",
+        "session_workspaces",
         "sessions",
         "skills",
         "space_settings",

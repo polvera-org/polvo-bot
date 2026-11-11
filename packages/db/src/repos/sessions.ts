@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, isNull, lt, sql } from "drizzle-orm";
 
 import type { TenantDb } from "../pool.js";
-import { sessions } from "../schema/tenant.js";
+import { sessions, sessionWorkspaces } from "../schema/tenant.js";
 import type { OriginKind, PickedBy, SessionChanges, SessionKind } from "../schema/tenant.js";
 import { defined, one } from "./util.js";
 
@@ -133,4 +133,97 @@ export function listStaleSessions(db: TenantDb, before: Date): Promise<Session[]
       ),
     )
     .orderBy(asc(sessions.lastActivityAt));
+}
+
+// ── Extra folders (session_workspaces) ─────────────────────────────────────
+
+/** A session's checkout of one of its agent's extra folders. */
+export type SessionWorkspace = typeof sessionWorkspaces.$inferSelect;
+
+export type SessionWorkspacePatch = Partial<{
+  tipSha: string | null;
+  checkoutPath: string | null;
+  changes: SessionChanges;
+  prUrl: string | null;
+}>;
+
+/** The session's extra checkouts, in the order they were made. */
+export function listSessionWorkspaces(db: TenantDb, sessionId: string): Promise<SessionWorkspace[]> {
+  return db
+    .select()
+    .from(sessionWorkspaces)
+    .where(eq(sessionWorkspaces.sessionId, sessionId))
+    .orderBy(asc(sessionWorkspaces.createdAt), asc(sessionWorkspaces.workspaceId));
+}
+
+export async function getSessionWorkspace(
+  db: TenantDb,
+  sessionId: string,
+  workspaceId: string,
+): Promise<SessionWorkspace | null> {
+  const [row] = await db
+    .select()
+    .from(sessionWorkspaces)
+    .where(
+      and(eq(sessionWorkspaces.sessionId, sessionId), eq(sessionWorkspaces.workspaceId, workspaceId)),
+    );
+  return row ?? null;
+}
+
+/** Records a new extra checkout, or replaces a discarded one of the same folder. */
+export async function upsertSessionWorkspace(
+  db: TenantDb,
+  input: {
+    sessionId: string;
+    workspaceId: string;
+    slug: string;
+    branch: string;
+    baseSha: string;
+    checkoutPath: string;
+  },
+): Promise<SessionWorkspace> {
+  const values = { ...input, tipSha: input.baseSha, changes: "none" as const, prUrl: null };
+  return one(
+    await db
+      .insert(sessionWorkspaces)
+      .values(values)
+      .onConflictDoUpdate({
+        target: [sessionWorkspaces.sessionId, sessionWorkspaces.workspaceId],
+        set: { ...values, updatedAt: new Date() },
+      })
+      .returning(),
+    "upsert session_workspaces",
+  );
+}
+
+export async function updateSessionWorkspace(
+  db: TenantDb,
+  sessionId: string,
+  workspaceId: string,
+  patch: SessionWorkspacePatch,
+): Promise<SessionWorkspace | null> {
+  const [row] = await db
+    .update(sessionWorkspaces)
+    .set({ ...defined(patch), updatedAt: new Date() })
+    .where(
+      and(eq(sessionWorkspaces.sessionId, sessionId), eq(sessionWorkspaces.workspaceId, workspaceId)),
+    )
+    .returning();
+  return row ?? null;
+}
+
+/**
+ * Moves every extra checkout from one segment to the next: a segment change never loses the work
+ * in the extra folders. Rows the target already has are left where they were.
+ */
+export async function moveSessionWorkspaces(
+  db: TenantDb,
+  fromSessionId: string,
+  toSessionId: string,
+): Promise<void> {
+  if (fromSessionId === toSessionId) return;
+  await db.execute(sql`
+    update session_workspaces set session_id = ${toSessionId}, updated_at = now()
+    where session_id = ${fromSessionId}
+      and workspace_id not in (select workspace_id from session_workspaces where session_id = ${toSessionId})`);
 }

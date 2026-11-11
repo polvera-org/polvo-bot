@@ -390,6 +390,28 @@ export const agentCredentials = pgTable(
   ],
 );
 
+/**
+ * The agent's extra folders, in order. `agents.default_workspace_id` is the default (the run's
+ * cwd) and is never listed here; these are reachable besides it.
+ */
+export const agentWorkspaces = pgTable(
+  "agent_workspaces",
+  {
+    agentId: uuid("agent_id")
+      .notNull()
+      .references(() => agents.id, { onDelete: "cascade" }),
+    workspaceId: uuid("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    position: integer("position").notNull().default(0),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.agentId, t.workspaceId] }),
+    index("agent_workspaces_workspace_idx").on(t.workspaceId),
+  ],
+);
+
 /** DEL-1..3: who may delegate to whom. */
 export const delegationEdges = pgTable(
   "delegation_edges",
@@ -591,6 +613,37 @@ export const sessions = pgTable(
     uniqueIndex("sessions_thread_segment_uq").on(t.threadId, t.segmentIndex),
     index("sessions_parent_idx").on(t.parentSessionId),
     index("sessions_agent_idx").on(t.agentId),
+  ],
+);
+
+/**
+ * A session's checkout of one of its agent's extra folders. The `sessions` row keeps describing
+ * the default folder; each extra one has its own branch, checkout and state here.
+ */
+export const sessionWorkspaces = pgTable(
+  "session_workspaces",
+  {
+    sessionId: uuid("session_id")
+      .notNull()
+      .references((): AnyPgColumn => sessions.id, { onDelete: "cascade" }),
+    workspaceId: uuid("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    slug: text("slug").notNull(),
+    branch: text("branch").notNull(),
+    baseSha: text("base_sha").notNull(),
+    tipSha: text("tip_sha"),
+    // Null once discarded.
+    checkoutPath: text("checkout_path"),
+    changes: text("changes").notNull().default("none"),
+    prUrl: text("pr_url"),
+    ...timestamps(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.sessionId, t.workspaceId] }),
+    check("session_workspaces_changes_check", oneOf(t.changes, SESSION_CHANGES)),
+    check("session_workspaces_branch_check", sql`${t.branch} ~ '^agent/[a-z0-9-]+$'`),
+    index("session_workspaces_workspace_idx").on(t.workspaceId),
   ],
 );
 
