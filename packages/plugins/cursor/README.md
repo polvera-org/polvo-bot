@@ -72,19 +72,25 @@ The recorded status text is `test/fixtures/probe-signed-out.txt`.
 | `PATH`                 | Where a bare binary name is looked up. Never given to runs                                |
 | `POLVO_CURSOR_BIN`     | Default binary, overridden by the `binaryPath` setting                                    |
 
-Settings: `binaryPath` (default `cursor-agent`), `apiKey` (secret, `api_key`), `defaultModel` (select; empty means `--model` is left out and the account's own pick applies), `estimateFactor` (number, default 1, for the engine's estimator), `extraAllowedCommands` (comma separated `Shell(...)` bodies such as `make` or `cargo:build*`). Action `testPrompt`: probes first, and only when healthy sends one prompt in an empty temporary folder with no shell and no writes allowed.
+Settings: `binaryPath` (default `cursor-agent`), `apiKey` (secret, `api_key`), `defaultModel` (select of the curated models; empty means `--model auto`, Cursor's own pick), `estimateFactor` (number, default 1, for the engine's estimator), `extraAllowedCommands` (comma separated `Shell(...)` bodies such as `make` or `cargo:build*`). Action `testPrompt`: probes first, and only when healthy sends one prompt in an empty temporary folder with no shell and no writes allowed.
 
 Sign-in per run, in order: `CURSOR_API_KEY` already in `req.env`; the `apiKey` secret (HOME stays the space's harness HOME, because the CLI writes the exchanged tokens under HOME); with `POLVO_ISOLATION=none`, the developer's HOME, USER and LOGNAME; otherwise nothing, and the run fails with the sign-in message.
 
 ## Command line
 
 ```
-cursor-agent -p --output-format stream-json [--model <id>]
+cursor-agent -p --trust --output-format stream-json [--resume <chatId>] --model <id|auto>
   env: req.env (+ CURSOR_API_KEY | HOME USER LOGNAME) + CURSOR_CONFIG_DIR=<dir> CURSOR_DATA_DIR=<dir>
   stdin: [<polvo-instructions>…] [<polvo-skills>…] <owner-message>…
 ```
 
-Never `--force`/`--yolo`. The config dir is `<runDir>/cursor-config` and is removed with the run. With `resume` switched on it is `<space HOME>/.polvo/cursor/<sha256(workdir)[:16]>`, kept so the chat can be resumed (the host should remove it with the session). Nothing is written to `~/.cursor` or into the checkout; the CLI's own per-project state goes to the same directory through `CURSOR_DATA_DIR`. A probe gets a throwaway config dir too.
+Never `--force`/`--yolo`. `--trust` is passed (2026.11): without it print mode stops on a workspace-trust prompt ("Pass --trust, --yolo, or -f if you trust this directory") and exits 1 with no result. It trusts only the cwd, which is the run's own checkout or scratch folder, and grants no permission: what may run or be written is still decided by the `cli-config.json` allow and deny lists below. 2025.09.12 rejects the flag ("unknown option"), so that version is no longer supported.
+
+`--model` is always passed: the request's model, else the `defaultModel` setting, else `auto`. An account whose own default is a retired model (2026.11.10 answers `sonnet-4` and no `--model` with "NonRetriableError: Provider Error") still runs. A retired id (`sonnet-4`, `sonnet-4-thinking`, `gpt-5`), or an id the live list does not carry, runs on `auto` with a notice; when the live list cannot be read, other ids are passed as they are.
+
+A run that ends without a result reports why: the kernel's "exited without a result (code 1)" gets the last error lines the CLI printed on stdout (plain text such as `NonRetriableError: ...`, or an `error` message) and the last stderr lines, with ANSI removed, the run's key and anything token-shaped replaced by `[redacted]`, at most 300 characters.
+
+The config dir is `<runDir>/cursor-config` and is removed with the run. With `resume` switched on it is `<space HOME>/.polvo/cursor/<sha256(workdir)[:16]>`, kept so the chat can be resumed (the host should remove it with the session). Nothing is written to `~/.cursor` or into the checkout; the CLI's own per-project state goes to the same directory through `CURSOR_DATA_DIR`. A probe gets a throwaway config dir too.
 
 Instructions go ahead of the first message of a chat (there is no flag for them, and rules files would have to be written into the checkout). Skills are written to `<runDir>/cursor-skills/<slug>/SKILL.md` plus their files, and every message carries a short index (name, description, path). The model reads a SKILL.md with its Read tool when one fits. This has not been tested with a model (SKL-5's sentinel test is open).
 
@@ -126,7 +132,7 @@ Once `cursor-agent login` has been run (or a key pasted) and, ideally, `cursor-a
 1. `printf 'Reply with ok.' | cursor-agent -p --output-format stream-json` with `CURSOR_CONFIG_DIR` set: the stream shape, deltas or whole messages, the chat id.
 2. `printf 'What did I just ask?' | cursor-agent -p --output-format stream-json --resume <id>` with the same config dir: `resume`.
 3. A prompt that writes a file and runs `npm --version`, then one that runs `curl`: allow and deny rules, and that dot files are refused.
-4. With a newer CLI only: `--stream-partial-output` (`partialOutput`); a per-run `<config dir>/mcp.json` plus whatever replaced `--force` for MCP (`Mcp(polvo:*)` allow rules, `--approve-mcps`), without `--force` (`tools`); `--list-models`.
+4. With a newer CLI only: `--stream-partial-output` (`partialOutput`); a per-run `<config dir>/mcp.json` plus whatever replaced `--force` for MCP (`Mcp(polvo:*)` allow rules, `--approve-mcps`), without `--force` (`tools`). (`--list-models` and `--trust` were checked on 2026.11.10 by the owner.)
 5. Through a logging CONNECT proxy: which hosts it reaches (`modelHosts`, architecture 7.4).
 
 ## For `assemble`
@@ -151,7 +157,30 @@ The harness registers as `cursor` in every space where the plugin is enabled. It
 | permission      | `--force`; deny rules in `<home>/.cursor/cli-config.json` | Allow and deny rules in `CURSOR_CONFIG_DIR/cli-config.json`; print mode refuses the rest               |
 | text            | `textDeltas` if partial output                            | Off; 2025.09.12 has no `--stream-partial-output`                                                       |
 | model hosts     | `api2.cursor.sh` + ?                                      | `api2.cursor.sh`, `repo42.cursor.sh` (from the bundle; no proxy run)                                   |
-| models          | -                                                         | `gpt-5`, `sonnet-4`, `sonnet-4-thinking` (the help's examples; no list command)                        |
+| models          | -                                                         | Live from `cursor-agent --list-models` (2026.11), merged with a curated list; see "Models"             |
+
+## Models
+
+`harness.models()` runs `cursor-agent --list-models` (2026.11: "Available models", a blank line, `<id> - <name>` lines, a tip) inside the sign-in loan, like a run: a throwaway HOME and config dir, the key in the env only, 20s timeout. Only parsed ids and names leave the loan; a line carrying the key is dropped. The list is merged with the curated list in `src/models.ts` by id: curated models the account has come first with their metadata, the rest follow in the CLI's order with the CLI's name, a tier guessed from the id, the context window of a curated sibling (or 1M when the name says so) and the family's price when it is an Anthropic model at standard speed (`-fast` is billed at a premium and stays unpriced). Unpriced models are estimated by the engine at the most expensive listed price.
+
+Kept per space for an hour (five minutes after a failure); a stale list is answered at once while a new one is fetched, and a first caller waits at most 8s (the API bounds `harness.models` at 10s) before getting the curated list. A settings save starts a fresh list; a healthy health check refreshes it in the background. When the CLI cannot list (missing, 2025.09.12, signed out, offline) the curated list is used.
+
+Curated (ids checked against the live list of 2026-11-10; prices are API list prices per MTok, Anthropic's from its model table of 2026-11-03; the others are not verified and left unpriced):
+
+| id                                               | tier     | context | price in / out                     |
+| ------------------------------------------------ | -------- | ------- | ---------------------------------- |
+| `auto`                                           | balanced | -       | unpriced (any model)               |
+| `composer-2.5`                                   | fast     | -       | unpriced                           |
+| `claude-opus-5-5-high`, `claude-opus-5-5-medium` | deep     | 1M      | $4 / $20                           |
+| `claude-fable-5-thinking-high`                   | deep     | 1M      | $10 / $50                          |
+| `claude-sonnet-5-5-high`                         | balanced | -       | $2 / $10                           |
+| `claude-haiku-5-5-medium`                        | fast     | -       | $0.10 / $0.50 (prompts up to 100K) |
+| `gpt-5.6-sol-high`                               | deep     | 1M      | unpriced                           |
+| `gpt-5.3-codex`                                  | balanced | -       | unpriced                           |
+| `grok-4.7-high`                                  | balanced | -       | unpriced                           |
+| `gemini-3.1-pro`                                 | balanced | -       | unpriced                           |
+
+The settings select offers the curated list (manifest options are static). Agents can name any model of the live list. The router is shown each harness's first 12 models (`@polvo/router` takes at most 50 candidates).
 
 ## Tests
 

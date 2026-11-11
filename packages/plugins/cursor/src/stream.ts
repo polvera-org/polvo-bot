@@ -38,6 +38,8 @@ export interface CursorStreamState {
   buffer: string;
   tools: Map<string, { name: string; summary: string }>;
   gotResult: boolean;
+  /** Error lines the CLI wrote on stdout (plain text or an `error` message), newest last, max 5. */
+  errorLines: string[];
 }
 
 export function createStreamState(o: {
@@ -55,6 +57,7 @@ export function createStreamState(o: {
     buffer: "",
     tools: new Map(),
     gotResult: false,
+    errorLines: [],
   };
 }
 
@@ -310,6 +313,12 @@ export function mapCursorMessage(message: unknown, state: CursorStreamState): Ha
       return mapToolCall(msg, state);
     case "result":
       return mapResult(msg, state);
+    case "error":
+      noteErrorLine(
+        state,
+        str(msg.message) ?? str(msg.error) ?? str(obj(msg.error)?.message) ?? "",
+      );
+      return [];
     default:
       // `user` echoes the prompt; anything newer is ignored.
       return [];
@@ -320,4 +329,43 @@ export function mapCursorMessage(message: unknown, state: CursorStreamState): Ha
 export function flushStream(state: CursorStreamState): HarnessEvent[] {
   if (state.gotResult) return [];
   return [...closeOpenTools(state), ...closeText(state)];
+}
+
+// Why a run ended without a result. cursor-agent 2026.11 prints plain lines such as
+// "NonRetriableError: Provider Error ..." or the workspace-trust prompt and exits 1, which the
+// kernel reports only as "exited without a result (code 1)". The detail is cleaned before it is
+// shown: no ANSI, the run's key and anything token-shaped replaced, at most 300 characters.
+
+// eslint-disable-next-line no-control-regex
+const ANSI_ESC = /\u001b\[[0-9;?]*[A-Za-z]|\u001b\][^\u0007]*\u0007/g;
+const ERRORISH = /error|failed|denied|refused|trust|not allowed|invalid|unauthori[sz]ed|forbidden/i;
+const TOKENISH = /\b(?:key|sk|crsr)[_-][A-Za-z0-9_-]{8,}|\b[A-Za-z0-9+_=]{32,}/g;
+const DETAIL_CAP = 300;
+
+const cleanLine = (line: string): string => line.replace(ANSI_ESC, "").replace(/\s+/g, " ").trim();
+
+/** Keeps an error-looking stdout line (plain text or an `error` message) for the failure detail. */
+export function noteErrorLine(state: CursorStreamState, line: string): void {
+  const l = cleanLine(line);
+  if (!l || !ERRORISH.test(l)) return;
+  state.errorLines.push(l);
+  if (state.errorLines.length > 5) state.errorLines.shift();
+}
+
+/**
+ * A short, secret-free reason for a run that ended without a result: the last error lines from
+ * stdout, then the last lines of stderr. Null when there is nothing to say.
+ */
+export function noResultDetail(o: {
+  errorLines: string[];
+  stderrTail: string;
+  secrets?: string[];
+}): string | null {
+  const stderr = o.stderrTail.split("\n").map(cleanLine).filter(Boolean).slice(-3);
+  const lines = [...new Set([...o.errorLines.slice(-3).map(cleanLine), ...stderr])].filter(Boolean);
+  if (lines.length === 0) return null;
+  let text = lines.join(" | ");
+  for (const s of o.secrets ?? []) if (s) text = text.split(s).join("[redacted]");
+  text = text.replace(TOKENISH, "[redacted]");
+  return text.length > DETAIL_CAP ? `${text.slice(0, DETAIL_CAP - 1)}…` : text;
 }

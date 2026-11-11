@@ -163,13 +163,13 @@ describe("cursor plugin", () => {
 
   it("settings: extra commands and the default model reach the run", async () => {
     const { p, config } = await prepared({
-      config: { extraAllowedCommands: "make, cargo:build*, bad(rule)", defaultModel: "gpt-5" },
+      config: { extraAllowedCommands: "make, cargo:build*, bad(rule)", defaultModel: "gpt-5.6-sol-high" },
     });
     expect(config.permissions.allow).toEqual(
       expect.arrayContaining(["Shell(make)", "Shell(cargo:build*)"]),
     );
     expect(config.permissions.allow.join(" ")).not.toContain("bad");
-    expect(p.argv.slice(-2)).toEqual(["--model", "gpt-5"]);
+    expect(p.argv.slice(-2)).toEqual(["--model", "gpt-5.6-sol-high"]);
   });
 
   it("the harness says what it cannot do", async () => {

@@ -67,9 +67,16 @@ async function echoRun(
 
 describe("what a run gets", () => {
   it("print mode, stream-json, no --force; the prompt only on stdin", async () => {
-    const r = req({ model: "gpt-5" });
+    const r = req({ model: "gpt-5.6-sol-high" });
     const echo = await echoRun(harness(), r);
-    expect(echo.argv).toEqual(["-p", "--output-format", "stream-json", "--model", "gpt-5"]);
+    expect(echo.argv).toEqual([
+      "-p",
+      "--trust",
+      "--output-format",
+      "stream-json",
+      "--model",
+      "gpt-5.6-sol-high",
+    ]);
     expect(echo.argv.join(" ")).not.toMatch(/--force|--yolo|-f\b/);
     expect(echo.stdin).toContain(r.prompt);
     expect(echo.argv.join(" ")).not.toContain(r.prompt);
@@ -77,9 +84,9 @@ describe("what a run gets", () => {
   });
 
   it("the plugin's default model is used only when the request names none", async () => {
-    const h = harness(undefined, { defaultModel: "sonnet-4" });
-    expect((await echoRun(h, req())).argv).toContain("sonnet-4");
-    expect((await echoRun(h, req({ model: "gpt-5" }))).argv).not.toContain("sonnet-4");
+    const h = harness(undefined, { defaultModel: "claude-opus-5-5-high" });
+    expect((await echoRun(h, req())).argv).toContain("claude-opus-5-5-high");
+    expect((await echoRun(h, req({ model: "gpt-5.6-sol-high" }))).argv).not.toContain("claude-opus-5-5-high");
   });
 
   it("exactly req.env, plus the key and config dirs inside the runDir", async () => {
@@ -263,7 +270,16 @@ describe("resume", () => {
     const id = sessionOf("resume");
     const h = harness(undefined, { features: { resume: true } });
     const echo = await echoRun(h, req({ conversationId: id, instructions: "Be brief." }), "resume");
-    expect(echo.argv).toEqual(["-p", "--output-format", "stream-json", "--resume", id]);
+    expect(echo.argv).toEqual([
+      "-p",
+      "--trust",
+      "--output-format",
+      "stream-json",
+      "--resume",
+      id,
+      "--model",
+      "auto",
+    ]);
     expect(echo.stdin).not.toContain("Be brief.");
 
     const r = req({ conversationId: id });
