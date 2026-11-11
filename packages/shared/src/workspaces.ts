@@ -24,10 +24,20 @@ export const workspaceSchema = z.object({
   defaultBranch: z.string(),
   /** Clone or path check state. */
   status: z.enum(["ready", "cloning", "missing", "error"]),
+  /** The plugin id that manages it (a GitHub repo's checkout). Null: the owner's own. Shown read-only. */
+  managedBy: z.string().nullable().default(null),
   createdAt: isoDate,
   updatedAt: isoDate,
 });
-export type WorkspaceDto = z.infer<typeof workspaceSchema>;
+/**
+ * `managedBy` is optional in the type only, so code that builds a DTO without it (the web mock)
+ * still compiles. The schema always fills it in (null) when it parses.
+ */
+export type WorkspaceDto = Omit<z.infer<typeof workspaceSchema>, "managedBy"> & {
+  managedBy?: string | null;
+};
+/** What the API serves: every field present. */
+export type WorkspaceDtoOutput = z.infer<typeof workspaceSchema>;
 
 export const workspaceCreateInput = z.object({
   name: z.string().trim().min(1).max(80),
