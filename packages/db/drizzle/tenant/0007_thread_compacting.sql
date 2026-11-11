@@ -1,0 +1,2 @@
+ALTER TABLE "threads" DROP CONSTRAINT "threads_state_check";--> statement-breakpoint
+ALTER TABLE "threads" ADD CONSTRAINT "threads_state_check" CHECK ("threads"."state" in ('idle', 'working', 'compacting', 'waiting', 'error'));

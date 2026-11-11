@@ -507,6 +507,26 @@ describe.skipIf(!reachable)("contract: chat", () => {
     expect(moved.segment).toMatchObject({ index: 2, workspaceId: null });
   });
 
+  it("/compact (resetThread compact): the divider shows at once with the numbers, and the thread settles", async () => {
+    const { threadId } = await agentWithThread("Compactor");
+    await say(threadId, "Something long", [
+      ...fakeScripts.reply("Long answer.").slice(0, -1),
+      { emit: { kind: "context", usedTokens: 12_345, limitTokens: 200_000 } },
+      ...fakeScripts.reply("Long answer.").slice(-1),
+    ]);
+    stack.fake.script(fakeScripts.summary("We talked about something long."));
+    const done = threadSchema.parse(await web.resetThread(threadId, "compact"));
+    expect(done.segment.index).toBe(1);
+    // Released: not left "compacting" or "working".
+    expect(done.state).toBe("idle");
+    const page = parsePage(await web.getThreadTranscript(threadId));
+    const last = page.items.at(-1)!;
+    expect(last).toMatchObject({ kind: "divider", reason: "compact" });
+    if (last.kind !== "divider") throw new Error("no divider");
+    expect(last.compaction?.tokensBefore).toBe(12_345);
+    expect(last.compaction?.tokensAfter).toBeGreaterThan(0);
+  });
+
   it("/clear (resetThread clear): earlier messages are hidden, clearedAt is set", async () => {
     const { threadId } = await agentWithThread("Clearer");
     await say(threadId, "Something to hide", fakeScripts.reply("Hidden soon."));

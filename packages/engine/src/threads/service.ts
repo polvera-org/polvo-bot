@@ -543,7 +543,11 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
     if (current && runs.isActive(current.id)) return { ok: false, reason: "busy", runId: null };
     if (!current) return nextSegment(space, thread, { reason: "new", by });
     if (!said) return { ok: true, ref: refOf(thread.id, current), carried: !!current.checkoutPath };
+    // Shown as `compacting` at once; a message sent meanwhile waits for the new segment.
+    const pending = deferred<void>();
+    compacting.set(thread.id, pending);
     presence.setBusy(thread.id, true);
+    await presence.refresh(space, thread.id);
     try {
       return (
         (await compactSegment(space, thread.id, current, by)) ?? {
@@ -553,7 +557,10 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
         }
       );
     } finally {
+      compacting.delete(thread.id);
       presence.setBusy(thread.id, false);
+      pending.resolve();
+      await presence.refresh(space, thread.id);
     }
   }
 

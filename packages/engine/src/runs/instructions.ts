@@ -118,15 +118,17 @@ export function foldersLine(p: {
 }): string | null {
   const extras = p.extras ?? [];
   if (extras.length === 0) return null;
-  const here = p.workdir ? `${p.workdir}, ` : "";
+  const here = p.workdir ?? ".";
   const main = p.workspace
-    ? `"${p.workspace.name}" (${here}the default and your current directory${p.session.branch ? `, branch ${p.session.branch}` : ""})`
-    : `a scratch folder (${here}the default and your current directory)`;
-  const others = extras.map((e) => `"${e.name}" (${e.path}, branch ${e.branch})`);
+    ? `- "${p.workspace.name}": ${here} (the default and your current directory${p.session.branch ? `, branch ${p.session.branch}` : ""})`
+    : `- a scratch folder: ${here} (the default and your current directory; no git)`;
+  const others = extras.map((e) => `- "${e.name}": ${e.path} (branch ${e.branch})`);
   return [
-    `Folders you can use: ${[main, ...others].join(", ")}.`,
-    "Work in the folder the conversation is about, using its full path with your file tools; if it is not clear which one, ask the owner before changing anything. The same rules apply in every folder: leave changes uncommitted, do not push, do not switch branches.",
-  ].join(" ");
+    "Folders you can use, by the names the owner knows them by (each path is your own copy of that folder):",
+    main,
+    ...others,
+    "The owner refers to a folder by its name: work in the one the conversation is about, using its full path with your file tools; if it is not clear which one, ask the owner before changing anything. When you mention a folder, call it by its name, never by its path or id. The same rules apply in every folder: leave changes uncommitted, do not push, do not switch branches.",
+  ].join("\n");
 }
 
 /** For a run with the page tools: a built page always ends as a private preview. */

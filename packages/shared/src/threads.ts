@@ -26,7 +26,8 @@ export const threadKind = z.enum(THREAD_KINDS);
 export type ThreadKind = z.infer<typeof threadKind>;
 
 /** What the other side is doing right now, as the chat list shows it. */
-export const THREAD_STATES = ["idle", "working", "waiting_approval", "error"] as const;
+/** `compacting`: the conversation is being summed up; nothing can be sent until it is done. */
+export const THREAD_STATES = ["idle", "working", "compacting", "waiting_approval", "error"] as const;
 export const threadState = z.enum(THREAD_STATES);
 export type ThreadState = z.infer<typeof threadState>;
 
@@ -102,6 +103,13 @@ export type ThreadDto = z.infer<typeof threadSchema>;
 export const THREAD_DIVIDER_REASONS = ["new", "compact", "workspace-changed"] as const;
 export type ThreadDividerReason = (typeof THREAD_DIVIDER_REASONS)[number];
 
+/** Tokens around a compaction. Null where the harness never said (before) or nothing was kept. */
+export interface CompactionNumbers {
+  tokensBefore: number | null;
+  /** About: the summary's length / 4. */
+  tokensAfter: number | null;
+}
+
 interface ThreadItemBase {
   id: string;
   at: string;
@@ -114,7 +122,12 @@ interface ThreadItemBase {
  */
 export type ThreadItem =
   | (ThreadItemBase & { kind: "message"; message: MessageDto })
-  | (ThreadItemBase & { kind: "divider"; reason: ThreadDividerReason })
+  | (ThreadItemBase & {
+      kind: "divider";
+      reason: ThreadDividerReason;
+      /** `compact` only: how much the conversation held before, and about how much the summary is. */
+      compaction?: CompactionNumbers;
+    })
   | (ThreadItemBase & { kind: "routine_run"; run: AutomationRunDto; summary: string | null });
 
 /** Items per page of `GET /threads/:id/messages` when `limit` is not given. */

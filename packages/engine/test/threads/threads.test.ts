@@ -433,9 +433,9 @@ describe.skipIf(!reachable)("threads and segments", () => {
     });
     if (full.kind !== "started") throw new Error("not started");
     await t.engine.runs.wait(t.space, full.runId, { timeoutMs: 10_000 });
-    // The run is over, the summary is not: the thread still shows as working, and nothing can cut in.
+    // The run is over, the summary is not: the thread shows as compacting, and nothing can cut in.
     expect(t.engine.threads.isCompacting(ref.threadId)).toBe(true);
-    expect((await thread(ref.threadId))?.state).toBe("working");
+    expect((await thread(ref.threadId))?.state).toBe("compacting");
     const during = await t.engine.threads.send(t.space, ref.threadId, {
       text: "are you still there?",
       origin: owner(t.ownerId),

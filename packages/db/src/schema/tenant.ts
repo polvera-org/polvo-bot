@@ -90,8 +90,8 @@ export type OriginKind = (typeof ORIGIN_KINDS)[number];
 export const THREAD_KINDS = ["agent", "routine"] as const;
 export type ThreadKind = (typeof THREAD_KINDS)[number];
 
-/** Presence shown in the chat list: idle, a run is working, something waits on the owner, last run failed. */
-export const THREAD_STATES = ["idle", "working", "waiting", "error"] as const;
+/** Presence shown in the chat list: idle, a run is working, the conversation is being summed up, something waits on the owner, last run failed. */
+export const THREAD_STATES = ["idle", "working", "compacting", "waiting", "error"] as const;
 export type ThreadState = (typeof THREAD_STATES)[number];
 
 /** Why a segment (one engine session) of a thread began. */

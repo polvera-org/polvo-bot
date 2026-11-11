@@ -291,6 +291,7 @@ export function sessionDto(
 const THREAD_STATE: Record<string, ThreadDto["state"]> = {
   idle: "idle",
   working: "working",
+  compacting: "compacting",
   waiting: "waiting_approval",
   error: "error",
 };

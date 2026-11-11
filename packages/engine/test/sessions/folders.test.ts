@@ -75,11 +75,12 @@ describe.skipIf(!reachable)("extra folders", () => {
     expect(row.branch).toMatch(/^agent\/[a-z0-9-]+$/);
     expect(gitOut(webDir, "rev-parse", "--abbrev-ref", "HEAD")).toBe(row.branch);
 
-    expect(req.instructions).toContain("Folders you can use:");
+    expect(req.instructions).toContain("Folders you can use, by the names the owner knows them by");
     expect(req.instructions).toContain(
-      `"api" (${req.workdir}, the default and your current directory`,
+      `- "api": ${req.workdir} (the default and your current directory`,
     );
-    expect(req.instructions).toContain(`"web" (${webDir}, branch ${row.branch})`);
+    expect(req.instructions).toContain(`- "web": ${webDir} (branch ${row.branch})`);
+    expect(req.instructions).toContain("call it by its name, never by its path or id");
     expect(req.instructions).toContain("ask the owner");
     expect(req.instructions).not.toContain('"docs"');
 
@@ -185,8 +186,8 @@ describe.skipIf(!reachable)("extra folders", () => {
     expect(req.extraDirs!.map((d) => path.basename(d)).sort()).toEqual(
       [`${ref.sessionId}--${api.id}`, `${ref.sessionId}--${web.id}`].sort(),
     );
-    expect(req.instructions).toContain(`"api-late" (`);
-    expect(req.instructions).toContain(`"web-late" (`);
+    expect(req.instructions).toContain(`- "api-late": `);
+    expect(req.instructions).toContain(`- "web-late": `);
   });
 
   it("gives a harness without extraDirs the default folder only", async () => {

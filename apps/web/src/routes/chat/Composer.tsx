@@ -44,6 +44,8 @@ export interface ComposerProps {
   agentName: string;
   /** A run is going: sending queues, and Stop shows. */
   running: boolean;
+  /** Why nothing can be sent right now (a compaction), or null. The box stays typeable. */
+  locked?: string | null;
   commands: CommandContext;
   /** Send a message. Rejects when it could not be sent (the text stays in the box). */
   onSend: (text: string, attachmentIds: string[]) => Promise<void>;
@@ -73,6 +75,7 @@ export function Composer({
   threadId,
   agentName,
   running,
+  locked = null,
   commands,
   onSend,
   onCommand,
@@ -127,6 +130,7 @@ export function Composer({
   };
 
   const submit = async () => {
+    if (locked) return;
     const parsed = parseCommand(text);
     if (parsed && pictures.length === 0) {
       run(parsed.command, parsed.note);
@@ -340,10 +344,14 @@ export function Composer({
           variant="sky"
           icon={<Icon icon={PaperPlaneRightIcon} weight="fill" />}
           aria-label="Send"
-          disabled={!canSend && !parseCommand(text)}
+          disabled={!!locked || (!canSend && !parseCommand(text))}
         />
       </div>
-      {running ? (
+      {locked ? (
+        <p className="composer__hint" role="status">
+          {locked}
+        </p>
+      ) : running ? (
         <p className="composer__hint">
           {agentName} is working. What you send now waits its turn.
         </p>

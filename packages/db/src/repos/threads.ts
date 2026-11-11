@@ -252,6 +252,19 @@ export async function pageThread(
 // ── Segments ───────────────────────────────────────────────────────────────
 
 /** The open segment, or null before the first message. */
+/** The thread's segment with this index, or null. */
+export async function getSegment(
+  db: TenantDb,
+  threadId: string,
+  segmentIndex: number,
+): Promise<Session | null> {
+  const [row] = await db
+    .select()
+    .from(sessions)
+    .where(and(eq(sessions.threadId, threadId), eq(sessions.segmentIndex, segmentIndex)));
+  return row ?? null;
+}
+
 export async function getCurrentSegment(db: TenantDb, threadId: string): Promise<Session | null> {
   const [row] = await db
     .select({ session: sessions })

@@ -18,7 +18,7 @@ export interface Presence {
   refresh(space: SpaceRef, threadId: string | null): Promise<ThreadState | null>;
   /** Emits `thread.changed` without touching the state. */
   changed(space: SpaceRef, threadId: string | null): void;
-  /** A thread being compacted counts as working. */
+  /** A thread being compacted shows as `compacting` until it is done. */
   setBusy(threadId: string, busy: boolean): void;
 }
 
@@ -48,7 +48,8 @@ export function createPresence(deps: {
           const segment = await getCurrentSegment(db, threadId);
           const active = segment ? await getActiveRun(db, segment.id) : null;
           if (waiting.length > 0) next = "waiting";
-          else if (active || busy.has(threadId)) next = "working";
+          else if (busy.has(threadId)) next = "compacting";
+          else if (active) next = "working";
           else if (segment) {
             const last = (await listSessionRuns(db, segment.id)).at(-1);
             if (last && ["failed", "timed_out", "capped"].includes(last.status)) next = "error";

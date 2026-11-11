@@ -20,6 +20,7 @@ export function faceOfThread(
   if (thread.agentDeleted) return "idle";
   switch (thread.state) {
     case "working":
+    case "compacting":
       return "working";
     case "waiting_approval":
       return "needs-you";

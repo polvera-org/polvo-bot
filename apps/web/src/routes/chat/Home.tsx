@@ -16,11 +16,18 @@ const STATE_WORDS: Record<Thread["state"], { words: string; tone: StatusTone } |
   waiting_approval: { words: "Needs your OK", tone: "needs" },
   error: { words: "Couldn't finish", tone: "failed" },
   working: { words: "Working", tone: "working" },
+  compacting: { words: "Compacting", tone: "working" },
   idle: null,
 };
 
 /** Whoever needs you comes first, then whoever is busy, then the rest as the list has them. */
-const ORDER: Record<Thread["state"], number> = { waiting_approval: 0, error: 1, working: 2, idle: 3 };
+const ORDER: Record<Thread["state"], number> = {
+  waiting_approval: 0,
+  error: 1,
+  working: 2,
+  compacting: 2,
+  idle: 3,
+};
 
 /**
  * Route `/`. On a phone this route *is* the chat list (the shell shows the list and hides this).
@@ -85,7 +92,7 @@ export function Home() {
                   <AgentAvatar
                     seed={agentSeed(agent)}
                     size="xl"
-                    animated={thread.state === "working"}
+                    animated={thread.state === "working" || thread.state === "compacting"}
                     state={faceOfThread(thread, isPaused)}
                   />
                   <span className="home__name">{agent.name}</span>

@@ -1,5 +1,6 @@
 import type {
   AutomationRunDto,
+  CompactionNumbers,
   MessageDto,
   RunDto,
   RunEvent,
@@ -114,7 +115,13 @@ export interface Grouping {
 export type Row =
   | { kind: "day"; id: string; at: string }
   | { kind: "hidden"; id: string }
-  | { kind: "divider"; id: string; at: string; reason: ThreadDividerReason | "compact-self" }
+  | {
+      kind: "divider";
+      id: string;
+      at: string;
+      reason: ThreadDividerReason | "compact-self";
+      compaction?: CompactionNumbers;
+    }
   | ({ kind: "message"; id: string; at: string; message: MessageDto } & Grouping)
   | {
       kind: "turn";
@@ -171,7 +178,13 @@ export function buildTimeline({ history, live }: TimelineInput): Row[] {
   for (const item of history.items) {
     pushDay(item.at);
     if (item.kind === "divider") {
-      rows.push({ kind: "divider", id: item.id, at: item.at, reason: item.reason });
+      rows.push({
+        kind: "divider",
+        id: item.id,
+        at: item.at,
+        reason: item.reason,
+        ...(item.compaction ? { compaction: item.compaction } : {}),
+      });
       continue;
     }
     if (item.kind === "routine_run") {

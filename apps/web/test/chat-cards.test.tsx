@@ -29,6 +29,7 @@ describe("the composer", () => {
     expect(options.map((o) => o.querySelector(".slash__name")?.textContent)).toEqual([
       "/new",
       "/clear",
+      "/compact",
       "/diff",
       "/commit",
       "/discard",
@@ -38,14 +39,14 @@ describe("the composer", () => {
     ]);
     // Every command says what it does, or why it cannot run right now.
     expect(options[0]).toHaveTextContent("Start fresh. Earlier messages stay above a line.");
-    expect(options[2]).toHaveTextContent("No changes waiting.");
-    expect(options[2]).toHaveAttribute("aria-disabled", "true");
-    expect(options[6]).toHaveTextContent("Nothing is running.");
+    expect(options[3]).toHaveTextContent("No changes waiting.");
+    expect(options[3]).toHaveAttribute("aria-disabled", "true");
+    expect(options[7]).toHaveTextContent("Nothing is running.");
     expect(options[0]).toHaveAttribute("aria-selected", "true");
     expect(input).toHaveAttribute("aria-activedescendant", options[0]!.id);
 
     await u.keyboard("{ArrowUp}");
-    expect(within(list).getAllByRole("option")[7]).toHaveAttribute("aria-selected", "true");
+    expect(within(list).getAllByRole("option")[8]).toHaveAttribute("aria-selected", "true");
     await u.keyboard("{ArrowDown}{ArrowDown}");
     expect(within(list).getAllByRole("option")[1]).toHaveAttribute("aria-selected", "true");
 
@@ -91,6 +92,7 @@ describe("the composer", () => {
       "Attach a picture",
       "New conversation",
       "Clear this chat",
+      "Compact the conversation",
       "View changes",
       "Keep changes",
       "Discard changes",
@@ -471,10 +473,10 @@ describe("cards in the conversation", () => {
 
     await say(u, "Tidy up what we know");
     await idle();
-    const line = within(lastTurn()).getByRole("button", { name: "Context tidied up" });
+    const line = within(lastTurn()).getByRole("button", { name: "Conversation compacted here" });
     await u.click(line);
     expect(
-      within(lastTurn()).getByText(/summed up what matters and carried on/),
+      within(lastTurn()).getByText(/carries on from that summary/),
     ).toBeInTheDocument();
   });
 });

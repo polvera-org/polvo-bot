@@ -41,6 +41,13 @@ export function rowStatus(
   switch (thread.state) {
     case "working":
       return { preview: "Working…", tone: "accent", typing: true, spoken: "working" };
+    case "compacting":
+      return {
+        preview: "Compacting the conversation…",
+        tone: "accent",
+        typing: true,
+        spoken: "compacting the conversation",
+      };
     case "waiting_approval":
       return {
         preview: "Needs your OK",

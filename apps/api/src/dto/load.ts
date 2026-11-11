@@ -6,6 +6,8 @@ import {
   getAgent,
   getAutomationRun,
   getCurrentSegment,
+  getSegment,
+  lastContextTokens,
   getSession,
   getThread,
   getWorkspace,
@@ -198,12 +200,27 @@ export async function loadTranscript(
   const items: ThreadItem[] = [];
   const runs: RunDto[] = [];
   let lastSegment: number | null = null;
+  const dividerOf = async (seg: Session): Promise<ThreadItem | null> => {
+    const reason = DIVIDER[seg.startedReason ?? ""];
+    if (!reason) return null;
+    const segmentIndex = seg.segmentIndex ?? 0;
+    const base = { kind: "divider" as const, id: `divider-${seg.id}`, at: iso(seg.createdAt), segmentIndex, reason };
+    if (reason !== "compact") return base;
+    const prev = seg.threadId && segmentIndex > 0 ? await getSegment(db, seg.threadId, segmentIndex - 1) : null;
+    return {
+      ...base,
+      compaction: {
+        tokensBefore: prev ? await lastContextTokens(db, prev.id) : null,
+        tokensAfter: seg.summary ? Math.ceil(seg.summary.length / 4) : null,
+      },
+    };
+  };
   for (const it of p.items) {
     const seg = segmentOf.get(it.sessionId);
     const segmentIndex = seg?.segmentIndex ?? 0;
     if (lastSegment !== null && segmentIndex !== lastSegment && seg) {
-      const reason = DIVIDER[seg.startedReason ?? ""];
-      if (reason) items.push({ kind: "divider", id: `divider-${seg.id}`, at: iso(seg.createdAt), segmentIndex, reason });
+      const divider = await dividerOf(seg);
+      if (divider) items.push(divider);
     }
     lastSegment = segmentIndex;
     if (it.kind === "run") {
@@ -238,6 +255,11 @@ export async function loadTranscript(
     const current = await getCurrentSegment(db, thread.id);
     const pending = await engine.approvals.list(space, { status: "pending", threadId: thread.id });
     approvals = pending.map(approvalDto);
+    // A segment nothing was said in yet still shows where it began (a compaction, at once).
+    if (current && lastSegment !== null && (current.segmentIndex ?? 0) !== lastSegment) {
+      const divider = await dividerOf(current);
+      if (divider) items.push(divider);
+    }
     if (current) {
       const active = await getActiveRun(db, current.id);
       activeRun = active ? runDto(active) : null;

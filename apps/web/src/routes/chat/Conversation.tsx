@@ -1,4 +1,5 @@
 import { ClockIcon } from "@phosphor-icons/react/dist/csr/Clock";
+import type { CompactionNumbers } from "@polvo/shared";
 import type { AgentAvatarState } from "@polvo/ui";
 import { AgentAvatar, Button, Icon, Markdown } from "@polvo/ui";
 import { memo, useState } from "react";
@@ -18,15 +19,27 @@ import {
 import { useChatEnv } from "./env";
 import type { Row } from "./history";
 import { isRunning, pendingApproval, type RunPart, type RunView } from "./run";
-import { clock, dividerWords, type DividerKind } from "./words";
+import { clock, compactionNumbers, dividerWords, type DividerKind } from "./words";
 
 /** A line across the conversation. Tap it for the one sentence that explains it. */
-export function Divider({ kind }: { kind: DividerKind }) {
+export function Divider({
+  kind,
+  compaction,
+}: {
+  kind: DividerKind;
+  compaction?: CompactionNumbers | undefined;
+}) {
   const env = useChatEnv();
   const [open, setOpen] = useState(false);
   const words = dividerWords(kind, env.agent.name);
+  const numbers = compactionNumbers(compaction);
   return (
-    <div className="chat-divider" data-testid="divider" data-kind={kind}>
+    <div
+      className="chat-divider"
+      data-testid="divider"
+      data-kind={kind}
+      {...(kind === "compacting" ? { role: "status", "aria-live": "polite" as const } : {})}
+    >
       <div className="chat-divider__line">
         <Button
           variant="ghost"
@@ -38,6 +51,7 @@ export function Divider({ kind }: { kind: DividerKind }) {
           {words.label}
         </Button>
       </div>
+      {numbers ? <p className="chat-divider__numbers">{numbers}</p> : null}
       {open ? <p className="chat-divider__why">{words.why}</p> : null}
     </div>
   );
@@ -273,6 +287,8 @@ export interface ConversationProps {
   onLoadOlder: () => void;
   /** Take back a message that is waiting its turn. */
   onRemoveQueued: ((messageId: string) => void) | null;
+  /** The conversation is being summed up: a line at the end says so until it is done. */
+  compacting?: boolean;
 }
 
 /**
@@ -286,6 +302,7 @@ export function Conversation({
   olderFailed,
   onLoadOlder,
   onRemoveQueued,
+  compacting = false,
 }: ConversationProps) {
   const env = useChatEnv();
   const lastTurn = [...rows].reverse().find((r) => r.kind === "turn");
@@ -323,7 +340,7 @@ export function Conversation({
           case "hidden":
             return <Divider key={row.id} kind="hidden" />;
           case "divider":
-            return <Divider key={row.id} kind={row.reason} />;
+            return <Divider key={row.id} kind={row.reason} compaction={row.compaction} />;
           case "message":
             return <MessageBubble key={row.id} row={row} onRemove={onRemoveQueued} />;
           case "routine":
@@ -334,6 +351,7 @@ export function Conversation({
             );
         }
       })}
+      {compacting ? <Divider kind="compacting" /> : null}
     </div>
   );
 }

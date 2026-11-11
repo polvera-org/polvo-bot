@@ -1,4 +1,4 @@
-import type { ReportFile, ThreadDividerReason } from "@polvo/shared";
+import type { CompactionNumbers, ReportFile, ThreadDividerReason } from "@polvo/shared";
 
 import type { Harness } from "../../api";
 
@@ -53,7 +53,16 @@ export function thinksWith(
     : `${programName} · ${modelName}`;
 }
 
-export type DividerKind = ThreadDividerReason | "compact-self" | "hidden";
+export type DividerKind = ThreadDividerReason | "compact-self" | "compacting" | "hidden";
+
+/** "16,006 tokens → about 601", or null when neither side is known. */
+export function compactionNumbers(c: CompactionNumbers | undefined): string | null {
+  if (!c || (c.tokensBefore === null && c.tokensAfter === null)) return null;
+  const n = (v: number) => v.toLocaleString("en-US");
+  const before = c.tokensBefore === null ? "?" : `${n(c.tokensBefore)} tokens`;
+  const after = c.tokensAfter === null ? "?" : `about ${n(c.tokensAfter)}`;
+  return `${before} → ${after}`;
+}
 
 /** The line a divider draws, and the one sentence behind it. */
 export function dividerWords(kind: DividerKind, agent: string): { label: string; why: string } {
@@ -63,11 +72,16 @@ export function dividerWords(kind: DividerKind, agent: string): { label: string;
         label: "New conversation",
         why: `${agent} started fresh here and does not remember what is above this line. You can still read it.`,
       };
+    case "compacting":
+      return {
+        label: "Compacting the conversation…",
+        why: `${agent} is summing up the conversation so far. You can send a message again when it is done.`,
+      };
     case "compact":
     case "compact-self":
       return {
-        label: "Context tidied up",
-        why: `The conversation got long, so ${agent} summed up what matters and carried on. Nothing you see was removed.`,
+        label: "Conversation compacted here",
+        why: `The messages above were summed up, and ${agent} carries on from that summary. Nothing you see was removed.`,
       };
     case "workspace-changed":
       return {

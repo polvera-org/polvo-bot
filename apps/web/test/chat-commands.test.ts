@@ -157,7 +157,7 @@ describe("words", () => {
       expect(w.label.length).toBeGreaterThan(5);
       expect(w.why).not.toMatch(/session|segment|harness|compact|!/i);
     }
-    expect(dividerWords("compact", "A").label).toBe("Context tidied up");
+    expect(dividerWords("compact", "A").label).toBe("Conversation compacted here");
     expect(dividerWords("hidden", "A").label).toBe("Earlier messages hidden");
   });
 

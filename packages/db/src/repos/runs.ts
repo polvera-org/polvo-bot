@@ -337,6 +337,28 @@ export function listAgentRunsSince(db: TenantDb, agentId: string, since: Date): 
 export { TERMINAL_STATES };
 
 /** Throws unless the row exists; for callers that already know it does. */
+/**
+ * How many tokens the session's conversation held at its last report (the newest `usage` event
+ * with `contextTokens`). Null when the harness never said.
+ */
+export async function lastContextTokens(db: TenantDb, sessionId: string): Promise<number | null> {
+  const [row] = await db
+    .select({ tokens: sql<string | null>`${runEvents.data}->>'contextTokens'` })
+    .from(runEvents)
+    .innerJoin(runs, eq(runs.id, runEvents.runId))
+    .where(
+      and(
+        eq(runs.sessionId, sessionId),
+        eq(runEvents.type, "usage"),
+        sql`${runEvents.data} ? 'contextTokens'`,
+      ),
+    )
+    .orderBy(sql`${runs.createdAt} desc`, sql`${runEvents.seq} desc`)
+    .limit(1);
+  const n = row?.tokens == null ? NaN : Number(row.tokens);
+  return Number.isFinite(n) ? n : null;
+}
+
 export async function requireRun(db: TenantDb, id: string): Promise<Run> {
   return one(await db.select().from(runs).where(eq(runs.id, id)), `run ${id}`);
 }

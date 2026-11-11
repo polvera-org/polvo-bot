@@ -530,7 +530,8 @@ function endSegment(
             id: ctx.uuid(),
             at: now,
             segmentIndex: index,
-            reason: reason === "workspace-changed" ? "workspace-changed" : "new",
+            reason:
+              reason === "workspace-changed" || reason === "compact" ? reason : "new",
           },
         ]
       : row.marks,

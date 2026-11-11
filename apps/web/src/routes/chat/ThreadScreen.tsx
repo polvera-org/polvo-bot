@@ -84,6 +84,8 @@ export function statusLine(thread: Thread, agent: Agent | undefined): string {
   switch (thread.state) {
     case "working":
       return "Working…";
+    case "compacting":
+      return "Compacting the conversation…";
     case "waiting_approval":
       return "Needs your OK";
     case "error":
@@ -107,6 +109,7 @@ export function statusTone(a: {
   if (a.live && isRunning(a.live)) return pendingApproval(a.live) ? "needs" : "working";
   switch (a.thread) {
     case "working":
+    case "compacting":
       return "working";
     case "waiting_approval":
       return "needs";
@@ -120,6 +123,7 @@ export function statusTone(a: {
 const AVATAR_STATE: Record<Thread["state"], AgentAvatarState> = {
   idle: "idle",
   working: "working",
+  compacting: "working",
   waiting_approval: "needs-you",
   error: "failed",
 };
@@ -197,6 +201,8 @@ function ThreadFrame({ threadId }: { threadId: string }) {
   }, [cheering]);
 
   const [resetMode, setResetMode] = useState<ResetMode | null>(null);
+  /** `/compact` sent from here and not answered yet: the line shows before the server says so. */
+  const [compactingHere, setCompactingHere] = useState(false);
   const [resetBusy, setResetBusy] = useState<ResetAnswer | null>(null);
   /** What the server said is unsaved when it refused `/new` or `/clear` (409). */
   const [unsaved, setUnsaved] = useState<UnsavedWorkDetails | null>(null);
@@ -454,14 +460,16 @@ function ThreadFrame({ threadId }: { threadId: string }) {
 
   /** `/compact`: the server sums up the conversation and opens the next part from the summary. */
   const compact = async () => {
-    toast({ title: "Compacting the conversation…", variant: "info" });
+    setCompactingHere(true);
+    scroll.stick();
     try {
       await resetThread(threadId, "compact");
       await refresh().catch(() => undefined);
       scroll.stick();
-      toast({ title: "Conversation compacted", variant: "success" });
     } catch (err) {
       fail(err, "Couldn't compact the conversation. Try again.");
+    } finally {
+      setCompactingHere(false);
     }
   };
 
@@ -505,7 +513,12 @@ function ThreadFrame({ threadId }: { threadId: string }) {
     if (why) toast({ title: why, variant: "info" });
     else command(id, "");
   };
-  const blocked = running ? "Wait until the agent is done, or stop it first." : undefined;
+  const compactingNow = compactingHere || thread.state === "compacting";
+  const blocked = compactingNow
+    ? "Wait until the conversation is compacted."
+    : running
+      ? "Wait until the agent is done, or stop it first."
+      : undefined;
 
   const profile = routine
     ? `/automations/${thread.automationId ?? ""}`
@@ -714,6 +727,11 @@ function ThreadFrame({ threadId }: { threadId: string }) {
                 threadId={threadId}
                 agentName={look.name}
                 running={running}
+                locked={
+                  compactingNow
+                    ? `${look.name} is compacting the conversation. You can send again when it is done.`
+                    : null
+                }
                 commands={commands}
                 seed={seed}
                 onSend={sendMessage}
@@ -764,6 +782,7 @@ function ThreadFrame({ threadId }: { threadId: string }) {
               loadingOlder={loadingOlder}
               olderFailed={olderFailed}
               onLoadOlder={loadOlder}
+              compacting={compactingNow}
               onRemoveQueued={(id) =>
                 removeQueued.mutate(id, {
                   onError: (err) => fail(err, "Couldn't remove it. Try again."),

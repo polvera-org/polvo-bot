@@ -296,6 +296,26 @@
 .chat-divider__label:hover {
   background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
 }
+.chat-divider__numbers {
+  margin: 0;
+  font-family: var(--polvo-font-mono);
+  font-size: var(--polvo-text-xs);
+  color: var(--polvo-text-muted);
+}
+/* While it is being summed up the label breathes, like the working dots. */
+.chat-divider[data-kind="compacting"] .chat-divider__label {
+  animation: chat-divider-pulse 1.6s ease-in-out infinite;
+}
+@keyframes chat-divider-pulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-divider[data-kind="compacting"] .chat-divider__label {
+    animation: none;
+  }
+}
 .chat-divider__why {
   max-width: 46ch;
   margin: 0;
