@@ -4,6 +4,7 @@
 // 3 failed to boot (database unreachable, migration failed, a port taken).
 //
 // Development: `pnpm dev:api` (or `node --env-file=apps/api/.env apps/api/dist/main.js`).
+import { realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 import { compose } from "./compose.js";
@@ -47,7 +48,16 @@ export async function main(env: Record<string, string | undefined> = process.env
   });
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+// Compare real paths: the homelab runs it through the /opt/polvo/current symlink, and Node
+// resolves import.meta.url to the release folder behind it.
+const entry = (() => {
+  try {
+    return pathToFileURL(realpathSync(process.argv[1] ?? "")).href;
+  } catch {
+    return pathToFileURL(process.argv[1] ?? "").href;
+  }
+})();
+if (import.meta.url === entry) {
   const code = await main();
   process.exit(code);
 }
