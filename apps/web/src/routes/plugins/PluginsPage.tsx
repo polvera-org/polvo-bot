@@ -20,7 +20,7 @@ function PluginRow({ plugin }: { plugin: Plugin }) {
     <LinkRow
       to={`/plugins/${plugin.id}`}
       className="plugin-row"
-      icon={<PluginIcon id={plugin.id} />}
+      icon={<PluginIcon id={plugin.id} icon={plugin.icon} />}
       label={
         <span className="plugin-row__name" data-mark={m.mark}>
           {plugin.name}

@@ -1,7 +1,9 @@
 import { BinocularsIcon } from "@phosphor-icons/react/dist/csr/Binoculars";
 import { CursorIcon } from "@phosphor-icons/react/dist/csr/Cursor";
+import { GithubLogoIcon } from "@phosphor-icons/react/dist/csr/GithubLogo";
 import { PuzzlePieceIcon } from "@phosphor-icons/react/dist/csr/PuzzlePiece";
 import { SlackLogoIcon } from "@phosphor-icons/react/dist/csr/SlackLogo";
+import { StorefrontIcon } from "@phosphor-icons/react/dist/csr/Storefront";
 import { TerminalWindowIcon } from "@phosphor-icons/react/dist/csr/TerminalWindow";
 import { Icon, type BadgeVariant, type IconGlyph } from "@polvo/ui";
 import { Fragment, type ReactNode } from "react";
@@ -37,15 +39,36 @@ export function markOf(p: Plugin): PluginMark {
       badge: "warning",
       reason: health.message,
     };
+  // Calls into the plugin keep failing (the kernel's failure ledger): working, but not reliably.
+  const failures = p.status.failures;
+  if (p.status.state === "degraded" || failures?.degradedSince)
+    return {
+      mark: "attention",
+      label: "Failing now and then",
+      badge: "warning",
+      reason: failures
+        ? `${failures.count === 1 ? "1 call" : `${failures.count} calls`} failed in the last ${Math.round(failures.windowMs / 60_000)} minutes. The last one: ${failures.lastError}`
+        : undefined,
+    };
   return { mark: "working", label: "Working", badge: "success" };
 }
 
 /**
- * One Phosphor glyph per plugin that ships: a terminal for the program, a pointer for Cursor,
- * Phosphor's own Slack mark, binoculars for research. Any other plugin is a puzzle piece. These
- * are plain marks from the icon set, never a drawn logo.
+ * The Phosphor glyphs a manifest's `icon` may name (`manifest.icon`, K9). Any other name is a
+ * puzzle piece. These are plain marks from the icon set, never a drawn logo.
  */
-const PLUGIN_GLYPH = new Map<string, IconGlyph>([
+const ICON_GLYPH = new Map<string, IconGlyph>([
+  ["terminal-window", TerminalWindowIcon],
+  ["cursor", CursorIcon],
+  ["slack-logo", SlackLogoIcon],
+  ["binoculars", BinocularsIcon],
+  ["github-logo", GithubLogoIcon],
+  ["storefront", StorefrontIcon],
+  ["puzzle-piece", PuzzlePieceIcon],
+]);
+
+/** For a server that does not send `icon` yet: the first-party plugins by id. */
+const ID_GLYPH = new Map<string, IconGlyph>([
   ["claude", TerminalWindowIcon],
   ["cursor", CursorIcon],
   ["slack", SlackLogoIcon],
@@ -56,10 +79,10 @@ const PLUGIN_GLYPH = new Map<string, IconGlyph>([
  * A plugin's icon, the same on the list and on its page: printed on the page with no tile, at
  * the size and weight of the landing page's Connections list.
  */
-export function PluginIcon({ id, size = 28 }: { id: string; size?: number }) {
+export function PluginIcon({ id, icon, size = 28 }: { id: string; icon?: string; size?: number }) {
   return (
     <Icon
-      icon={PLUGIN_GLYPH.get(id) ?? PuzzlePieceIcon}
+      icon={(icon ? ICON_GLYPH.get(icon) : undefined) ?? ID_GLYPH.get(id) ?? PuzzlePieceIcon}
       size={size}
       weight={size >= 28 ? "regular" : "bold"}
     />
