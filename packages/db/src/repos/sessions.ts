@@ -148,7 +148,10 @@ export type SessionWorkspacePatch = Partial<{
 }>;
 
 /** The session's extra checkouts, in the order they were made. */
-export function listSessionWorkspaces(db: TenantDb, sessionId: string): Promise<SessionWorkspace[]> {
+export function listSessionWorkspaces(
+  db: TenantDb,
+  sessionId: string,
+): Promise<SessionWorkspace[]> {
   return db
     .select()
     .from(sessionWorkspaces)
@@ -165,7 +168,10 @@ export async function getSessionWorkspace(
     .select()
     .from(sessionWorkspaces)
     .where(
-      and(eq(sessionWorkspaces.sessionId, sessionId), eq(sessionWorkspaces.workspaceId, workspaceId)),
+      and(
+        eq(sessionWorkspaces.sessionId, sessionId),
+        eq(sessionWorkspaces.workspaceId, workspaceId),
+      ),
     );
   return row ?? null;
 }
@@ -206,7 +212,10 @@ export async function updateSessionWorkspace(
     .update(sessionWorkspaces)
     .set({ ...defined(patch), updatedAt: new Date() })
     .where(
-      and(eq(sessionWorkspaces.sessionId, sessionId), eq(sessionWorkspaces.workspaceId, workspaceId)),
+      and(
+        eq(sessionWorkspaces.sessionId, sessionId),
+        eq(sessionWorkspaces.workspaceId, workspaceId),
+      ),
     )
     .returning();
   return row ?? null;
