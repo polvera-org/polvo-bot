@@ -125,7 +125,7 @@ steps:
     title: "GitHub settings screen against the contract: connect, repo list with two toggles, activity (Opus)"
     depends_on: [contract]
     artifacts: [apps/web/src/routes/settings, apps/web/src/mock]
-    status: doing
+    status: done
 
   - id: review
     phase: verify
