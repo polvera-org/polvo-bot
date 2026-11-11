@@ -133,7 +133,7 @@ steps:
     title: "Web Push notifications: needs-you, escalations, run done; PWA permission flow (Opus)"
     depends_on: [design]
     artifacts: [apps/web/public/sw.js, apps/web/src, apps/api/src, packages/db]
-    status: doing
+    status: done
 
   - id: review
     phase: verify
