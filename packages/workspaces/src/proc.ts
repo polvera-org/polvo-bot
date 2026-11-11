@@ -149,7 +149,8 @@ export async function util(
   return res;
 }
 
-export type Protocol = "file" | "https" | "ssh";
+/** `http` only for a loopback remote under `allowLoopbackHttp` (dev and test fake GitHub). */
+export type Protocol = "file" | "https" | "ssh" | "http";
 
 /**
  * Config every git command runs with. Command scope (GIT_CONFIG_COUNT) beats repository config, and

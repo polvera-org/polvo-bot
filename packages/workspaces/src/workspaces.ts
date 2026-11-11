@@ -45,6 +45,7 @@ import { FETCH_REF_RE, MAX_STRIPPED, strippedOf } from "./pinned.js";
 import { git, util, type GitCall, type RunAs } from "./proc.js";
 import {
   classifyRemoteUrl,
+  isLoopbackHttpUrl,
   openPr as openPrRequest,
   pushRefspec,
   stripUserInfo,
@@ -115,6 +116,12 @@ export interface WorkspacesOptions {
   dataDir?: string | null;
   /** Allow `file://` and absolute-path remotes for clone URLs and push (tests, local setups). */
   allowLocalRemotes?: boolean;
+  /**
+   * Dev and test only: a loopback `http://` git base (a fake GitHub's `POLVO_GITHUB_GIT_BASE`, see
+   * `loopbackGitBaseFromEnv`). Remotes under it may use plain http, with a token credential. Every
+   * other http remote stays refused. Ignored when NODE_ENV is "production". Default: none.
+   */
+  allowLoopbackHttp?: { base: string } | null;
   /** Extra sensitive-path rule, e.g. the redactor's `isSensitivePath`. */
   isSensitivePath?: (p: string) => boolean;
   /** Changed files larger than this are not snapshotted (diff, commit, memory). Default 25 MB. */
@@ -228,6 +235,21 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
   const maxPatchFiles = opts.maxPatchFiles ?? 300;
   const netTimeout = opts.networkTimeoutMs ?? 600_000;
   const allowLocal = Boolean(opts.allowLocalRemotes);
+  // Loopback http: an explicit base, never in production, and only a loopback literal.
+  const loopbackBase =
+    opts.allowLoopbackHttp?.base && process.env.NODE_ENV !== "production"
+      ? opts.allowLoopbackHttp.base.trim().replace(/\/+$/, "")
+      : null;
+  if (loopbackBase !== null && !isLoopbackHttpUrl(loopbackBase))
+    throw new WorkspaceError("config", "allowLoopbackHttp needs an http URL to a loopback host");
+  const allowHttp = (url: string): boolean =>
+    loopbackBase !== null && (url === loopbackBase || url.startsWith(`${loopbackBase}/`));
+  const remoteOpts = (url: string, local: boolean) => ({
+    allowLocal: local,
+    allowLoopbackHttp: allowHttp(url),
+    knownHostsFile: opts.knownHostsFile,
+    tmpRoot: opts.tmpDir,
+  });
   const setprivBin = opts.setprivBin;
   const fetchImpl = opts.fetch ?? globalThis.fetch;
   const apiBase = opts.githubApiBase ?? "https://api.github.com";
@@ -657,11 +679,11 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
             await hostGit(target, ["config", "polvo.source", "path"]);
           } else {
             const url = o.source.url;
-            classifyRemoteUrl(url, { allowLocal });
+            classifyRemoteUrl(url, { allowLocal, allowLoopbackHttp: allowHttp(url) });
             await withRemoteEnv(
               url,
               o.auth,
-              { allowLocal, knownHostsFile: opts.knownHostsFile, tmpRoot: opts.tmpDir },
+              remoteOpts(url, allowLocal),
               (extraEnv, protocols) =>
                 git(["clone", "--bare", "--template=", "--progress", "--", url, target], {
                   protocols,
@@ -731,7 +753,7 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
         await withRemoteEnv(
           remote,
           o.auth,
-          { allowLocal: local, knownHostsFile: opts.knownHostsFile, tmpRoot: opts.tmpDir },
+          remoteOpts(remote, local),
           (extraEnv, protocols) =>
             hostGit(
               mirror,
@@ -909,7 +931,7 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
         await withRemoteEnv(
           url,
           o.auth,
-          { allowLocal: local, knownHostsFile: opts.knownHostsFile, tmpRoot: opts.tmpDir },
+          remoteOpts(url, local),
           (extraEnv, protocols) =>
             hostGit(
               mirror,
@@ -1407,7 +1429,7 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
     ): Promise<{ sha: string }> {
       checkRef(c);
       const refspec = pushRefspec(c.branch, o.baseBranch);
-      classifyRemoteUrl(o.remoteUrl, { allowLocal });
+      classifyRemoteUrl(o.remoteUrl, { allowLocal, allowLoopbackHttp: allowHttp(o.remoteUrl) });
       return checkoutLocks.action(lockKey(c.checkoutPath), async () => {
         const mirror = await mirrorOf(c.mirrorPath);
         return mirrorLocks.run(mirror, async () => {
@@ -1443,7 +1465,7 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
           await withRemoteEnv(
             o.remoteUrl,
             o.auth,
-            { allowLocal, knownHostsFile: opts.knownHostsFile, tmpRoot: opts.tmpDir },
+            remoteOpts(o.remoteUrl, allowLocal),
             (extraEnv, protocols) =>
               hostGit(mirror, ["push", "--porcelain", "--no-verify", "--", o.remoteUrl, refspec], {
                 protocols,
@@ -1513,12 +1535,12 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
       auth?: GitAuth;
     }): Promise<string | null> {
       assertBranchName(o.branch);
-      classifyRemoteUrl(o.remoteUrl, { allowLocal });
+      classifyRemoteUrl(o.remoteUrl, { allowLocal, allowLoopbackHttp: allowHttp(o.remoteUrl) });
       const mirror = await mirrorOf(o.mirrorPath);
       const r = await withRemoteEnv(
         o.remoteUrl,
         o.auth,
-        { allowLocal, knownHostsFile: opts.knownHostsFile, tmpRoot: opts.tmpDir },
+        remoteOpts(o.remoteUrl, allowLocal),
         (extraEnv, protocols) =>
           hostGit(mirror, ["ls-remote", "--heads", "--", o.remoteUrl, `refs/heads/${o.branch}`], {
             protocols,

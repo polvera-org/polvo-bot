@@ -33,6 +33,8 @@ export {
   assertPushable,
   classifyRemoteUrl,
   compareUrl,
+  isLoopbackHttpUrl,
+  loopbackGitBaseFromEnv,
   parseGithubRemote,
   pushRefspec,
   stripUserInfo,
