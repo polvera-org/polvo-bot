@@ -240,6 +240,14 @@ POST   /pages/:name/deploys/:version/publish
 POST   /pages/:name/unpublish
 
 GET    /plugins                      PATCH /plugins/:id
+GET    /plugins/github/overview      GET /plugins/github/limits
+GET    /plugins/github/connection    POST /plugins/github/connection   DELETE /plugins/github/connection
+POST   /plugins/github/connection/check
+GET    /plugins/github/repos         PATCH /plugins/github/repos/:owner/:repo
+POST   /plugins/github/repos/:owner/:repo/pause   POST /plugins/github/pause
+POST   /plugins/github/repos/:owner/:repo/automation/reset   { discardEdits: true }
+GET    /plugins/github/runs?limit=&cursor=        GET /plugins/github/runs/:id
+POST   /plugins/github/demo          (mock only: { scenario }, see fixtures/github.ts)
 GET    /market                       POST /market/:id/install
 
 GET    /workspaces                   POST /workspaces

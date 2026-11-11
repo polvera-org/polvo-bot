@@ -1,6 +1,7 @@
 import type { AutomationNodeType, PluginManifest } from "@polvo/shared";
 
 import type { PluginStateRow } from "../types";
+import { GITHUB_SCENARIOS, githubManifest, type GithubScenario } from "./github";
 import { ago, SPACE } from "./ids";
 
 /** Node types every space has, with or without plugins. */
@@ -401,6 +402,7 @@ export const pluginManifests: PluginManifest[] = [
     },
     needsCredentials: [],
   },
+  githubManifest,
 ];
 
 /**
@@ -408,7 +410,13 @@ export const pluginManifests: PluginManifest[] = [
  * while the mock is on ("Demo states"), so every health state is reachable by hand.
  */
 export type PluginScenario =
-  "ok" | "not_installed" | "not_signed_in" | "try_fails" | "connection_lost" | "source_down";
+  | "ok"
+  | "not_installed"
+  | "not_signed_in"
+  | "try_fails"
+  | "connection_lost"
+  | "source_down"
+  | GithubScenario;
 
 export interface PluginRuntimeRow {
   id: string;
@@ -441,11 +449,18 @@ export const SCENARIOS: Record<string, { id: PluginScenario; label: string }[]> 
     { id: "ok", label: "Working" },
     { id: "source_down", label: "A source is down" },
   ],
+  // The GitHub screen (Settings → GitHub) offers these itself; see `fixtures/github.ts`.
+  github: GITHUB_SCENARIOS.map((s) => ({ id: s.id, label: s.label })),
 };
 
 /** What a space starts with. The demo space (polvera) shows a working plugin and one that needs a key. */
 export function defaultRuntime(spaceId: string, pluginId: string): PluginRuntimeRow {
   const base = { id: `${spaceId}:${pluginId}`, spaceId, pluginId, checkedAt: ago(0, 0, 6) };
+  // GitHub is connected in the demo space and not anywhere else.
+  if (pluginId === "github")
+    return spaceId === SPACE.polvera
+      ? { ...base, scenario: "ok", secretsSet: ["token"] }
+      : { ...base, scenario: "no_token", secretsSet: [] };
   if (spaceId === SPACE.caci && pluginId === "slack")
     return { ...base, scenario: "connection_lost", secretsSet: ["botToken", "appToken"] };
   if (spaceId === SPACE.muse && pluginId === "cursor")
@@ -472,6 +487,7 @@ export const pluginStates = (): PluginStateRow[] => [
   state(SPACE.caci, "slack", true, { ownerUserId: "U02K8R4TQ1Z", mirrorReplies: true }),
   state(SPACE.polvera, "claude", true),
   state(SPACE.polvera, "research", true),
+  state(SPACE.polvera, "github", true),
   state(SPACE.muse, "claude", true),
   state(SPACE.muse, "cursor", true),
 ];
