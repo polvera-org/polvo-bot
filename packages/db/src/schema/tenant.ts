@@ -244,7 +244,8 @@ export const workspaces = pgTable(
   "workspaces",
   {
     id: uuid("id").primaryKey().defaultRandom(),
-    name: text("name").notNull().unique(),
+    // Unique among live folders only: a removed (archived) folder frees its name.
+    name: text("name").notNull(),
     sourceKind: text("source_kind").notNull(),
     sourcePath: text("source_path"),
     cloneUrl: text("clone_url"),
@@ -268,6 +269,7 @@ export const workspaces = pgTable(
     ...timestamps(),
   },
   (t) => [
+    uniqueIndex("workspaces_name_live_uq").on(t.name).where(sql`${t.archivedAt} is null`),
     uniqueIndex("workspaces_managed_uq")
       .on(t.managedByPlugin, t.managedKey)
       .where(sql`${t.managedByPlugin} is not null`),

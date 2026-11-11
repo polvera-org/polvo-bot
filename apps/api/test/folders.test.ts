@@ -46,3 +46,14 @@ describe("foldersOf", () => {
     expect(foldersOf({ defaultWorkspaceId: null }, current)).toEqual({ defaultWorkspaceId: null, extras: [] });
   });
 });
+
+describe("githubHttpsUrl", async () => {
+  const { githubHttpsUrl } = await import("../src/settings/folders.js");
+  it("turns GitHub's SSH address into the HTTPS one, and leaves others alone", () => {
+    expect(githubHttpsUrl("git@github.com:polvera-org/polvo-bot.git")).toBe("https://github.com/polvera-org/polvo-bot.git");
+    expect(githubHttpsUrl("git@github.com:polvera-org/polvo-bot")).toBe("https://github.com/polvera-org/polvo-bot.git");
+    expect(githubHttpsUrl("ssh://git@github.com/acme/app.git")).toBe("https://github.com/acme/app.git");
+    expect(githubHttpsUrl(" https://github.com/acme/app.git ")).toBe("https://github.com/acme/app.git");
+    expect(githubHttpsUrl("git@gitlab.com:acme/app.git")).toBe("git@gitlab.com:acme/app.git");
+  });
+});

@@ -106,3 +106,16 @@ export function problemOf(w: { sourceKind: string; sourcePath: string | null; cl
   if (/HEAD|commit|branch/i.test(detail)) return noCommits;
   return { ok: false, message: "polvo couldn't open that folder.", fix: "Check the folder, or remove this workspace." };
 }
+
+/**
+ * GitHub's SSH address as the HTTPS one: polvo signs in to GitHub with the plugin's token over
+ * HTTPS and holds no SSH key, so `git@github.com:owner/repo.git` could never clone. Other
+ * addresses come back as they are.
+ */
+export function githubHttpsUrl(url: string): string {
+  const u = url.trim();
+  const m =
+    /^git@github\.com:([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i.exec(u) ??
+    /^ssh:\/\/git@github\.com(?::22)?\/([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i.exec(u);
+  return m ? `https://github.com/${m[1]}.git` : u;
+}

@@ -729,7 +729,7 @@ describe.skipIf(!reachable)("repositories", () => {
       await ins(
         "insert into workspaces (name, source_kind, source_path) values ('w1', 'path', '/x')",
       );
-      await expectDuplicate("workspaces_name_unique", () =>
+      await expectDuplicate("workspaces_name_live_uq", () =>
         ins("insert into workspaces (name, source_kind, source_path) values ('w1', 'path', '/y')"),
       );
       await expectDuplicate("credentials_plugin_slot_uq", () =>

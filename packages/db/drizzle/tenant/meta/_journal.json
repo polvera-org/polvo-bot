@@ -57,6 +57,13 @@
       "when": 1794425235881,
       "tag": "0007_thread_compacting",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1794427927296,
+      "tag": "0008_workspace_name_live",
+      "breakpoints": true
     }
   ]
 }

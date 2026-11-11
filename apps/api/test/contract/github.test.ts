@@ -215,6 +215,11 @@ describe.skipIf(!reachable)("github contract (web client against the composed se
     expect(gh1.signedIn).toBe(true);
     const other = (await m.c.call("POST", "/api/workspaces", { name: "app-elsewhere", source: { kind: "clone", url: "https://example.com/acme/app.git" } })).json as { signedIn: boolean };
     expect(other.signedIn).toBe(false);
+    // A removed folder frees its name.
+    const named = (await m.c.call("POST", "/api/workspaces", { name: "reused", source: { kind: "clone", url: "https://example.com/acme/x.git" } })).json as { id: string };
+    expect((await m.c.call("DELETE", `/api/workspaces/${named.id}`)).status).toBe(204);
+    expect((await m.c.call("POST", "/api/workspaces", { name: "reused", source: { kind: "clone", url: "https://example.com/acme/x.git" } })).status).toBe(201);
+    expect((await m.c.call("POST", "/api/workspaces", { name: "reused", source: { kind: "clone", url: "https://example.com/acme/x.git" } })).status).toBe(409);
   });
 
   it("disconnect: the repo list refuses again; the automations stay", async () => {
