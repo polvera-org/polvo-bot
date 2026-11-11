@@ -141,7 +141,7 @@ steps:
     title: "QA and security review of everything built, including the fixes (Opus)"
     depends_on: [kernel, automations-gaps, security-fixes, refactors, github-review, github-fix, github-ui, web-push]
     artifacts: []
-    status: doing
+    status: done
 
   - id: live-check
     phase: verify
