@@ -1,6 +1,6 @@
 import { Banner, Button } from "@polvo/ui";
 import { useEffect } from "react";
-import { Navigate, Outlet, useLocation } from "react-router";
+import { Navigate, Outlet, useLocation, useSearchParams } from "react-router";
 
 import { useMe, useSetupStatus, useSpaces, wasSignedOutOnPurpose } from "../api";
 import { setActiveSpaceId, useActiveSpaceId } from "../state/activeSpace";
@@ -87,15 +87,34 @@ export function AuthDoor({ only }: { only: "welcome" | "sign-in" }) {
   return <Outlet />;
 }
 
-/** Pins a valid space before rendering children, so no request goes out without `x-space-id`. */
+/**
+ * Pins a valid space before rendering children, so no request goes out without `x-space-id`.
+ * A link may name its space (`?space=<id>`, as a notification does): a space of yours wins over
+ * the remembered one, and the parameter is dropped from the address once it is pinned.
+ */
 export function RequireSpace() {
   const spaces = useSpaces();
   const stored = useActiveSpaceId();
-  const resolved = spaces.data ? resolveActiveSpace(spaces.data, stored) : undefined;
+  const [params, setParams] = useSearchParams();
+  const asked = params.get("space");
+  const wanted = asked && spaces.data?.some((s) => s.id === asked) ? asked : stored;
+  const resolved = spaces.data ? resolveActiveSpace(spaces.data, wanted) : undefined;
 
   useEffect(() => {
     if (resolved && resolved.id !== stored) setActiveSpaceId(resolved.id);
   }, [resolved, stored]);
+
+  useEffect(() => {
+    if (!asked || !spaces.data || (resolved && resolved.id !== stored)) return;
+    setParams(
+      (p) => {
+        const next = new URLSearchParams(p);
+        next.delete("space");
+        return next;
+      },
+      { replace: true },
+    );
+  }, [asked, spaces.data, resolved, stored, setParams]);
 
   if (spaces.isPending) return <Loading />;
   if (spaces.isError) {

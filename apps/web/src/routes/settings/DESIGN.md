@@ -21,6 +21,7 @@ section is a real URL, and each page stays short enough for a phone.
 | `/settings/credentials` | a reassurance line, then the model-routing row, then keys by what they are for | Add a key | which sites it may be used on (Advanced) |
 | `/settings/budgets` | what was spent this month, as one calm bar and a list of who spent it | Edit the limits through rows | per-job limit |
 | `/settings/github` (row under "Connected services" while the plugin is on) | the bot account and its token's state; before a token, a four-step setup guide and the paste field | none in the bar; each row acts on itself | daily limits under a disclosure per repo; "Demo states" on the mock only |
+| `/settings/notifications` | this device: on, off, blocked, or "Add Polvo to your Home Screen first" on an iPhone in Safari | Turn on notifications (the permission prompt opens only from this click) | the per-kind switches and the device list sit below; "Send a test" at the end of the list |
 | `/settings/about` | who is signed in | none; Sign out is a quiet row | the programs list is a group, not a table; "Danger zone" last: delete this space, delete account (each a dialog that lists what goes, then asks for `sudo delete <space name>` and the password) |
 
 ## Direction A
@@ -82,6 +83,16 @@ Top to bottom: the connection, the repositories, recent activity, "Pause everyth
   PR title, links out. An escalated run says it waits for you and links to the automation run
   where the yes or no lives. "Show older" pages by cursor. It refreshes every 2 s while a run is
   going, every 30 s otherwise, and not at all in a hidden tab.
+
+## Notifications (`/settings/notifications`)
+
+Per owner, not per space: a phone is turned on once and hears from every space. Asking the
+browser for permission is consent, so the screen is words, switches and buttons only, with no
+face. Top to bottom: this device (a `StatusPill` and one line on what to do), "Tell me when" (two
+switches: something needs your OK; a task is done or failed, only while no window of Polvo is in
+view), then the devices, each with remove, and "Send a test". On an iPhone in a Safari tab the
+device row says "Add Polvo to your Home Screen first" with three numbered steps and no button.
+Without server keys it says notifications are off on this server and names the three variables.
 
 ## Moments of delight
 
