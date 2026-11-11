@@ -1,5 +1,5 @@
 {
-  "id": "2b648fdf-3945-45cd-9851-6395a5001336",
+  "id": "7e6c84c7-13c2-44ea-aef2-8da565ccf07f",
   "prevId": "e9ee9afb-c0af-4409-8e99-2db09311e233",
   "version": "7",
   "dialect": "postgresql",
@@ -6340,7 +6340,7 @@
             }
           ],
           "isUnique": true,
-          "where": "\"gh_runs\".\"source\" = 'automation' and \"gh_runs\".\"state\" <> 'skipped'",
+          "where": "\"gh_runs\".\"source\" = 'automation' and \"gh_runs\".\"state\" <> 'skipped' and \"gh_runs\".\"kind\" = 'review'",
           "concurrently": false,
           "method": "btree",
           "with": {}

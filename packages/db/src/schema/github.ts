@@ -184,10 +184,13 @@ export const ghRuns = pgTable(
     check("gh_runs_source_check", oneOf(t.source, GH_RUN_SOURCES)),
     check("gh_runs_reason_check", reasonCheck(t.state, t.reason)),
     check("gh_runs_counts_check", sql`${t.minor} >= 0 and ${t.needsHuman} >= 0`),
-    /** One review (or fix) per head per automation; skipped rows and manual re-runs aside. */
+    /**
+     * One review per head per automation; skipped rows and manual re-runs aside. Fixes are not
+     * covered: one review may get a fix of its minor findings and, later, one of the approved ones.
+     */
     uniqueIndex("gh_runs_once_uq")
       .on(t.automationId, t.fullName, t.prNumber, t.headSha, t.kind)
-      .where(sql`${t.source} = 'automation' and ${t.state} <> 'skipped'`),
+      .where(sql`${t.source} = 'automation' and ${t.state} <> 'skipped' and ${t.kind} = 'review'`),
     /** A node writes one row per automation run, however often it is retried or resumed. */
     uniqueIndex("gh_runs_node_uq")
       .on(t.automationRunId, t.nodeId, t.kind)
