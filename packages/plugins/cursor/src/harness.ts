@@ -34,7 +34,12 @@ import {
 import { removeRunFiles, writeRunFiles } from "./files.js";
 import { createModelCache, type ModelCache } from "./model-cache.js";
 import { CURSOR_DEFAULT_MODEL, mergeModels, parseModelList, RETIRED_MODELS } from "./models.js";
-import { cursorCliConfig, repoPermissionFiles, repoPermissionsRefused } from "./permissions.js";
+import {
+  cursorCliConfig,
+  extraDirsOf,
+  repoPermissionFiles,
+  repoPermissionsRefused,
+} from "./permissions.js";
 import { composePrompt } from "./prompt.js";
 import {
   createStreamState,
@@ -67,8 +72,30 @@ export const CURSOR_VERIFIED_FEATURES: Readonly<CursorFeatures> = {
 /** Unknown for this CLI; the architecture's default for a harness whose timeout is unknown. */
 export const CURSOR_TOOL_CALL_HOLD_MS = 45_000;
 
-export function cursorCapabilities(f: CursorFeatures): HarnessCapabilities {
-  return {
+/**
+ * What the plugin last learnt about the installed CLI, shared by the harness a space registers and
+ * the ones its health checks build: each probe records the version it read.
+ */
+export interface CursorCli {
+  version: string | null;
+}
+
+export const createCursorCli = (version: string | null = null): CursorCli => ({ version });
+
+/**
+ * `--add-dir <path>` ("Add an additional workspace root directory", repeatable): in 2026.11.10,
+ * not in 2025.09.12. Taken as 2026 and later; an unknown version says no.
+ */
+export function supportsAddDir(version: string | null): boolean {
+  const year = version ? Number(/^(\d{4})\./.exec(version)?.[1]) : NaN;
+  return Number.isFinite(year) && year >= 2026;
+}
+
+export function cursorCapabilities(
+  f: CursorFeatures,
+  cli: CursorCli = createCursorCli(),
+): HarnessCapabilities {
+  const caps: HarnessCapabilities = {
     resume: f.resume,
     // Without --force, print mode refuses every MCP call (no allow rule applies to them in
     // 2025.09.12), and --force is never used. So the app's tools cannot be offered.
@@ -88,11 +115,18 @@ export function cursorCapabilities(f: CursorFeatures): HarnessCapabilities {
     // read from its bundle, not seen in a run, and app tools (and so a model proxy) don't work.
     untrusted: false,
   };
+  // The agent's other folders (`--add-dir`), when the CLI last probed has the flag. Read live, so
+  // a health check after a CLI update turns it on without re-enabling the plugin.
+  Object.defineProperty(caps, "extraDirs", {
+    enumerable: true,
+    get: () => supportsAddDir(cli.version),
+  });
+  return caps;
 }
 
 /** The sentence the app shows about what Cursor runs cannot do. */
 export const CURSOR_LIMITS =
-  "Cursor can't ask before it acts: it edits files only inside the conversation's folder, runs only a short list of build commands, can't use polvo's tools, and starts each message as a fresh chat.";
+  "Cursor can't ask before it acts: it edits files only inside the agent's folders, runs only a short list of build commands, can't use polvo's tools, and starts each message as a fresh chat.";
 
 /** The same in development (`POLVO_ISOLATION=none`), where Cursor has no shell sandbox. */
 export const CURSOR_DEV_LIMITS =
@@ -131,6 +165,8 @@ export interface CursorHarnessOptions {
    * refresh it; without it the harness keeps its own.
    */
   modelCache?: ModelCache;
+  /** The CLI version seen by the last probe; the plugin passes one per space. */
+  cli?: CursorCli;
 }
 
 /** How long `cursor-agent --list-models` may take before the curated list is used. */
@@ -188,6 +224,8 @@ export function buildCursorArgs(o: {
   if (o.features.partialOutput) args.push("--stream-partial-output");
   if (o.mode === "resume" && o.req.conversationId) args.push("--resume", o.req.conversationId);
   args.push("--model", o.req.model ?? o.defaultModel ?? CURSOR_DEFAULT_MODEL);
+  // The agent's other folders (2026.x). The caller drops them when the CLI lacks the flag.
+  for (const d of extraDirsOf(o.req)) args.push("--add-dir", d);
   return args;
 }
 
@@ -203,7 +241,8 @@ function envWithBuildPath(
 export function createCursorHarness(o: CursorHarnessOptions = {}): Harness {
   const binName = o.bin ?? "cursor-agent";
   const features: CursorFeatures = { ...CURSOR_VERIFIED_FEATURES, ...o.features };
-  const capabilities = cursorCapabilities(features);
+  const cli = o.cli ?? createCursorCli();
+  const capabilities = cursorCapabilities(features, cli);
   const withPath = (env: Record<string, string>) => envWithBuildPath(o.buildPath, env);
 
   /** Runs `fn` with the sign-in `env` needs: none when it carries a key already. */
@@ -220,16 +259,24 @@ export function createCursorHarness(o: CursorHarnessOptions = {}): Harness {
   const prepare = (req: RunRequest): Promise<PreparedRun> =>
     withAuthFor(req.env, (auth) => prepareWith(req, auth));
 
-  async function prepareWith(req: RunRequest, auth: CursorAuth): Promise<PreparedRun> {
+  async function prepareWith(asked: RunRequest, auth: CursorAuth): Promise<PreparedRun> {
+    // Extra folders only when this CLI takes `--add-dir`; never for an untrusted run.
+    const req: RunRequest = {
+      ...asked,
+      extraDirs: capabilities.extraDirs ? extraDirsOf(asked) : [],
+    };
     const summary = req.purpose === "summary";
     const mode = req.conversationId ? "resume" : "start";
     const childEnv = { ...req.env, ...authEnv(auth) };
     const bin = resolveBin(binName, [req.env.PATH, o.searchPath]);
     // S-02: cursor-agent merges allow rules from these files. Refused before anything is written.
-    const planted = await repoPermissionFiles(
-      req.workdir,
-      [childEnv.HOME, req.home].filter((h): h is string => Boolean(h)),
-    );
+    // The extra folders too: whether 2026.x merges `.cursor/cli.json` from an added root is unknown.
+    const stops = [childEnv.HOME, req.home].filter((h): h is string => Boolean(h));
+    const planted = (
+      await Promise.all(
+        [req.workdir, ...(req.extraDirs ?? [])].map((d) => repoPermissionFiles(d, stops)),
+      )
+    ).flat();
     if (planted.length)
       throw new Error(
         repoPermissionsRefused(
@@ -322,7 +369,7 @@ export function createCursorHarness(o: CursorHarnessOptions = {}): Harness {
       };
     return probeInLoan(
       (fn) => withAuthFor(opts.env, fn),
-      (auth) => probeAs(bin, opts.env, auth),
+      (auth) => probeAs(bin, opts.env, auth, cli),
     );
   }
 
@@ -487,27 +534,37 @@ async function probeAs(
   bin: string,
   env: Record<string, string>,
   auth: CursorAuth,
+  cli?: CursorCli,
 ): Promise<HarnessHealth> {
   // The CLI creates or repairs cli-config.json in its config dir on start: point it at a
   // throwaway directory so a probe never touches ~/.cursor.
   const configDir = await mkdtemp(join(tmpdir(), "polvo-cursor-probe-"));
   try {
-    return await probeWith(bin, {
-      ...env,
-      ...authEnv(auth),
-      CURSOR_CONFIG_DIR: configDir,
-      CURSOR_DATA_DIR: configDir,
-    });
+    return await probeWith(
+      bin,
+      {
+        ...env,
+        ...authEnv(auth),
+        CURSOR_CONFIG_DIR: configDir,
+        CURSOR_DATA_DIR: configDir,
+      },
+      cli,
+    );
   } finally {
     await rm(configDir, { recursive: true, force: true });
   }
 }
 
-async function probeWith(bin: string, env: Record<string, string>): Promise<HarnessHealth> {
+async function probeWith(
+  bin: string,
+  env: Record<string, string>,
+  cli?: CursorCli,
+): Promise<HarnessHealth> {
   const version = await execCapture(bin, ["--version"], { env, timeoutMs: 15_000 });
   if (!version.ok)
     return { status: "unavailable", message: `The Cursor CLI did not start (${version.error}).` };
   const v = parseVersion(version.stdout);
+  if (cli) cli.version = v;
   const named = v ? `Cursor Agent ${v}` : "Cursor Agent";
   const withVersion = (h: HarnessHealth): HarnessHealth => (v ? { ...h, version: v } : h);
   if (hasKeyEnv(env))
@@ -523,6 +580,33 @@ async function probeWith(bin: string, env: Record<string, string>): Promise<Harn
       message: `${named}, signed in with the account of the user running polvo.`,
     });
   return withVersion({ status: "unavailable", message: NOT_SIGNED_IN });
+}
+
+/**
+ * `cursor-agent --version` alone, without a sign-in: so a space knows its CLI's flags before the
+ * first health check. A throwaway HOME and config dir, as a probe. Null when it cannot tell.
+ */
+export async function readCliVersion(o: {
+  bin: string;
+  searchPath?: string | undefined;
+  timeoutMs?: number;
+}): Promise<string | null> {
+  const home = await mkdtemp(join(tmpdir(), "polvo-cursor-version-"));
+  try {
+    const env = buildHarnessEnv({ home });
+    const bin = resolveBin(o.bin, [env.PATH, o.searchPath]);
+    if (!bin.includes("/") || !isExecutable(bin)) return null;
+    const out = await execCapture(bin, ["--version"], {
+      env: { ...env, CURSOR_CONFIG_DIR: home, CURSOR_DATA_DIR: home },
+      cwd: home,
+      timeoutMs: o.timeoutMs ?? 15_000,
+    });
+    return out.ok ? parseVersion(out.stdout) : null;
+  } catch {
+    return null;
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
 }
 
 export interface DeepCheckResult {

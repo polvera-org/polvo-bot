@@ -13,7 +13,9 @@
 //   own config files included; otherwise a write inside the cwd is allowed unless it touches a dot
 //   path (other than .cursor/.vscode) or cli.json, cli-config.json, mcp-approvals.json; a write
 //   outside the cwd needs approval, so it is refused. That default is narrower than any Write
-//   allow we could add, so edit runs add none.
+//   allow we could add, so edit runs add none for the cwd. The agent's other folders
+//   (`--add-dir`, 2026.x) are outside the cwd: each gets a Write allow plus denies that put the
+//   dot-path and config-file protection back (`extraDirRules`).
 // - Shell: each simple command of a line must match a Shell(...) allow, and a line with redirects
 //   or a structure the CLI cannot parse needs approval: refused. Shell(cmd) matches the first word
 //   or a prefix "cmd "; Shell(cmd:args) globs the arguments. `*` is the only wildcard (any text).
@@ -22,6 +24,8 @@ import { lstat, readdir } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
 
 import type { RunRequest } from "@polvo/kernel";
+
+const unique = <T>(list: T[]): T[] => [...new Set(list)];
 
 /**
  * Commands an edit run may use: what building and checking a small site needs. Read-only file
@@ -142,6 +146,59 @@ export function outsideDenies(keep: string[]): string[] {
   return OUTSIDE_ROOTS.filter((r) => !linked(r)).flatMap((r) => [`Read(${r}/*)`, `Write(${r}/*)`]);
 }
 
+/**
+ * The run's extra folders (the session's checkouts of the agent's other workspaces), resolved,
+ * without duplicates and without any that is the workdir or inside it. None for an untrusted run.
+ * The same rule as the Claude plugin's `extraDirsOf`.
+ */
+export function extraDirsOf(req: Pick<RunRequest, "workdir" | "extraDirs" | "profile">): string[] {
+  if (req.profile === "untrusted") return [];
+  const wd = resolve(req.workdir);
+  return unique(
+    (req.extraDirs ?? []).map((d) => resolve(d)).filter((d) => d !== wd && !d.startsWith(wd + sep)),
+  );
+}
+
+/** Folders a later run would load as its own config, at any depth of an extra folder. */
+const EXTRA_DIR_PROTECTED_DIRS = [".cursor", ".claude", ".git", ".vscode", ".polvo"];
+/** Files a later run (Cursor, Claude, the CLI itself) would load as its own config or rules. */
+const EXTRA_DIR_PROTECTED_FILES = [
+  "CLAUDE.md",
+  "CLAUDE.local.md",
+  "AGENTS.md",
+  ".cursorrules",
+  ".cursorignore",
+  ".mcp.json",
+  "cli.json",
+  "cli-config.json",
+  "mcp-approvals.json",
+  ".env*",
+];
+
+/**
+ * Write rules for the extra folders. A write outside the cwd needs approval, which print mode
+ * answers no, so an edit run gets an explicit `Write(<dir>/**)` allow per folder (seen working on
+ * 2026.11.10 with `--add-dir`). An explicit allow also lifts Cursor's own dot-path protection, so
+ * these denies put it back (deny beats allow): agent config and rules files, and every dot path.
+ *
+ * Each rule is written twice, `<dir>/x` and `<dir>/**\/x`: 2025.09.12 turns each `*` into `.*`
+ * over the whole path (so `**\/x` needs a folder in between), a minimatch-style glob lets `**\/`
+ * match no folder. Together they hold either way.
+ */
+export function extraDirRules(dirs: string[], edit: boolean): { allow: string[]; deny: string[] } {
+  const anyDepth = (d: string, tail: string) => [`Write(${d}/${tail})`, `Write(${d}/**/${tail})`];
+  return {
+    allow: edit ? dirs.map((d) => `Write(${d}/**)`) : [],
+    deny: dirs.flatMap((d) => [
+      ...EXTRA_DIR_PROTECTED_DIRS.flatMap((n) => anyDepth(d, `${n}/**`)),
+      ...EXTRA_DIR_PROTECTED_FILES.flatMap((n) => anyDepth(d, n)),
+      // Any other dot file or dot folder, as Cursor's default protects inside the cwd.
+      ...anyDepth(d, ".*"),
+      ...anyDepth(d, ".*/**"),
+    ]),
+  };
+}
+
 export interface CursorConfigInput {
   req: RunRequest;
   /** Where the skills were written, or null. Must stay readable. */
@@ -156,8 +213,6 @@ export interface CursorConfigInput {
   development?: boolean;
 }
 
-const unique = <T>(list: T[]): T[] => [...new Set(list)];
-
 /** The rules for one run. */
 export function cursorPermissions(o: CursorConfigInput): { allow: string[]; deny: string[] } {
   const { req } = o;
@@ -167,8 +222,14 @@ export function cursorPermissions(o: CursorConfigInput): { allow: string[]; deny
   const defaults = o.development
     ? DEFAULT_SHELL_ALLOW.filter((c) => !DEV_SHELL_DROPPED.includes(c))
     : DEFAULT_SHELL_ALLOW;
+  // The agent's other folders: reachable like the checkout, but only through explicit rules.
+  const extra = extraDirsOf(req);
+  const extraRules = extraDirRules(extra, edit);
   const allow = edit
-    ? unique([...defaults, ...(o.extraShellAllow ?? [])].map((c) => `Shell(${c})`))
+    ? unique([
+        ...[...defaults, ...(o.extraShellAllow ?? [])].map((c) => `Shell(${c})`),
+        ...extraRules.allow,
+      ])
     : [];
   const deny = unique([
     ...DENIED_SHELL.map((c) => `Shell(${c})`),
@@ -184,8 +245,10 @@ export function cursorPermissions(o: CursorConfigInput): { allow: string[]; deny
     `Write(${resolve(req.runDir)}/*)`,
     `Write(${resolve(o.configDir)}/*)`,
     // The agent's memory is linked into the workdir from outside it: its root stays open too.
+    ...extraRules.deny,
     ...outsideDenies([
       req.workdir,
+      ...extra,
       ...(req.memoryDir ? [req.memoryDir] : []),
       ...(o.skillsDir ? [o.skillsDir] : []),
     ]),

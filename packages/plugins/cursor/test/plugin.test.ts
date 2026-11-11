@@ -3,7 +3,7 @@
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   collectRun,
@@ -230,5 +230,56 @@ describe("cursor plugin", () => {
     expect(cursorLimits(true)).toBe(CURSOR_DEV_LIMITS);
     expect(CURSOR_DEV_LIMITS).toMatch(/no sandbox/);
     expect(CURSOR_DEV_LIMITS).toMatch(/node, npm, npx or pnpm/);
+  });
+});
+
+describe("the agent's other folders", () => {
+  /** A stand-in CLI that prints only a version: enough for the version read and the probe. */
+  function cliPrinting(version: string): { bin: string; dir: string } {
+    const dir = mkdtempSync(join(tmpdir(), "polvo-cursor-version-"));
+    const bin = join(dir, "cursor-agent");
+    writeFileSync(bin, `#!/bin/sh\necho "${version}"\n`);
+    chmodSync(bin, 0o755);
+    return { bin, dir };
+  }
+
+  it("a 2026 CLI: the registered harness takes several folders, read when the plugin starts", async () => {
+    const { bin, dir } = cliPrinting("2026.11.10-1a2b3c4");
+    const host = await hosted({ config: { binaryPath: bin } });
+    try {
+      const harness = host.registry.harness("cursor")!;
+      await vi.waitFor(() => expect(harness.capabilities.extraDirs).toBe(true));
+    } finally {
+      await host.dispose();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("an older CLI: the default folder only, also after a health check", async () => {
+    const { bin, dir } = cliPrinting("2025.09.12-4852336");
+    const host = await hosted({ config: { binaryPath: bin } });
+    try {
+      await host.kernel.health(host.space.id, "cursor");
+      expect(host.registry.harness("cursor")!.capabilities.extraDirs).toBe(false);
+    } finally {
+      await host.dispose();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("a health check after a CLI update turns it on without re-enabling the plugin", async () => {
+    const { bin, dir } = cliPrinting("2025.09.12-4852336");
+    const host = await hosted({ config: { binaryPath: bin } });
+    try {
+      const harness = host.registry.harness("cursor")!;
+      await host.kernel.health(host.space.id, "cursor");
+      expect(harness.capabilities.extraDirs).toBe(false);
+      writeFileSync(bin, `#!/bin/sh\necho "2026.11.10-1a2b3c4"\n`);
+      await host.kernel.health(host.space.id, "cursor");
+      expect(harness.capabilities.extraDirs).toBe(true);
+    } finally {
+      await host.dispose();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

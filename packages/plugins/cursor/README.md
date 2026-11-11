@@ -57,6 +57,7 @@ The recorded status text is `test/fixtures/probe-signed-out.txt`.
 | `images`         | false     | Docs say images named in the prompt are read; not shown with polvo                                                                                                                                                     |
 | `hardBudget`     | false     | No cost cap flag                                                                                                                                                                                                       |
 | `toolCallHoldMs` | 45 000    | Unknown; irrelevant while `tools` is false                                                                                                                                                                             |
+| `extraDirs`      | by version | True when the CLI last read is 2026 or later: 2026.11.10 has `--add-dir <path>` (repeatable), 2025.09.12 does not. The version is read with `--version` when the plugin starts in a space and again by every health check, so an update is picked up without re-enabling. Unknown or older: false, and the engine gives the default folder only |
 
 `createCursorHarness({ features: { resume, partialOutput } })` switches the first and third on. Both paths pass the kernel's conformance suite on fixtures; they stay off until a signed-in run proves them.
 
@@ -99,6 +100,7 @@ Instructions go ahead of the first message of a chat (there is no flag for them,
 - **edit:** allow `Shell(ls|pwd|npm|npx|pnpm|node|polvo-site)`, `Shell(git:status*|git:diff*|git:log*)` and the extra commands. No `Write(...)` allow, on purpose: Cursor's default (inside the checkout, no dot paths) is narrower than any allow rule.
 - **always denied:** git commit, push, pull, fetch, clone, reset, checkout, switch, branch, worktree, config, remote, rebase, merge and `--output`; `curl`, `wget`, `ssh`, `scp`, `nc`, `security` (the macOS keychain tool), `cursor-agent`, `agent`; reading `.env*`, `*.pem`, `*.key`, `id_*`; writing under `.cursor/`, `.claude/`, `.git/`, `.env*`; reading or writing `~/.cursor`, `~/.cursor-agent`, `~/.config`, `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.docker`, `~/.kube`, `~/.claude`, `~/.claude.json`, `~/.netrc`, `~/.npmrc`, `~/Library/Keychains` (for the space HOME and the developer's HOME); writing the runDir and the config dir; reading and writing the system roots (`/etc`, `/var`, `/tmp`, `/private`, `/Users`, ...) that hold neither the checkout nor the skills; `WebFetch(*)` unless the run has network.
 - **read and summary:** no allow; `Shell(*)` and `Write(*)` denied.
+- **The agent's other folders** (`extraDirs`, 2026.x only, never for an untrusted run): one `--add-dir <dir>` each, resolved, without duplicates, the workdir and folders inside it dropped (as the Claude plugin's `extraDirsOf`). A write outside the cwd needs approval, which print mode answers no, so an edit run gets `Write(<dir>/**)` per folder. That allow also lifts Cursor's own dot-path protection, so denies put it back, each as `<dir>/x` and `<dir>/**/x` (2025.09.12 turns `*` into `.*`; a minimatch glob lets `**/` match no folder): `.cursor/`, `.claude/`, `.git/`, `.vscode/`, `.polvo/`, `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `.cursorrules`, `.cursorignore`, `.mcp.json`, `cli.json`, `cli-config.json`, `mcp-approvals.json`, `.env*`, and every other dot file or folder (`.*`, `.*/**`). The system roots that hold a folder are not denied. Reads follow Cursor's default; the credential denies above still apply. A read run gets `--add-dir` but no Write allow. S-02's refusal of planted `.cursor/*.json` and `.claude/settings*.json` checks each folder too. Seen on the homelab (2026.11.10, print mode, `--trust`): `--add-dir X` alone refuses a write into X; with `Write(X/**)` it succeeds. Not yet seen in a run: the denies inside an added folder on 2026.x.
 
 ## Stream to events
 
@@ -114,7 +116,7 @@ Instructions go ahead of the first message of a chat (there is no flag for them,
 
 ## Limits, in plain words
 
-The app can show `CURSOR_LIMITS`: "Cursor can't ask before it acts: it edits files only inside the conversation's folder, runs only a short list of build commands, can't use polvo's tools, and starts each message as a fresh chat."
+The app can show `CURSOR_LIMITS`: "Cursor can't ask before it acts: it edits files only inside the agent's folders, runs only a short list of build commands, can't use polvo's tools, and starts each message as a fresh chat."
 
 - **No approvals.** Cursor has nothing like Claude's permission prompt tool. Anything outside the rules is refused, not asked.
 - **No app tools**, so a Cursor agent cannot publish pages, delegate or use research tools.

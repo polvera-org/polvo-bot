@@ -298,7 +298,9 @@ export function programOptions(ctx: MockContext): AgentProgramOption[] {
             ? (dto.status.health?.message ?? `${h.name} is not ready.`)
             : `${m.name} is switched off. Switch it on in Plugins to use it.`,
         models: on ? h.models : [],
-        // As the real plugins: Claude takes more folders (`--add-dir`), Cursor does not.
+        // The real API reads this from each harness's capabilities: Claude always takes more
+        // folders (`--add-dir`), Cursor only on a 2026.x CLI. The mock plays an older Cursor CLI,
+        // so the single-folder note has a harness to show on.
         manyFolders: h.id === "claude",
       });
   }
