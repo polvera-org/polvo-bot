@@ -77,7 +77,7 @@ steps:
     title: "Automations: overlap on fire (G9), per-repo bundled instances (G10), trigger timeouts (Opus)"
     depends_on: [kernel-api]
     artifacts: [packages/automations/src/automations.ts, packages/automations/src/bundles.ts, packages/automations/src/triggers]
-    status: doing
+    status: done
 
   - id: kernel
     phase: implement
