@@ -117,7 +117,7 @@ steps:
     title: "Auto fix: stacked agent/fix-* PRs into the PR branch, sandboxed checks, caps (Opus)"
     depends_on: [github-review]
     artifacts: [packages/plugins/github]
-    status: todo
+    status: doing
 
   - id: github-ui
     phase: implement
