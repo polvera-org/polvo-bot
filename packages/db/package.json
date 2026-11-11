@@ -12,6 +12,10 @@
     "./research": {
       "types": "./dist/research.d.ts",
       "default": "./dist/research.js"
+    },
+    "./github": {
+      "types": "./dist/github.d.ts",
+      "default": "./dist/github.js"
     }
   },
   "files": [

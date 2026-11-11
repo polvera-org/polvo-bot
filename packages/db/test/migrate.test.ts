@@ -166,6 +166,12 @@ describe.skipIf(!reachable)("migrations from an empty database", () => {
         "rs_story_items",
         "rs_story_sources",
         "rs_story_tickers",
+        // github (gh_*, tenant 0005)
+        "gh_daily",
+        "gh_identity",
+        "gh_prs",
+        "gh_repos",
+        "gh_runs",
       ].sort(),
     );
     const settings = await runWithTenant(A, () =>
