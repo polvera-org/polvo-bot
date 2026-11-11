@@ -22,6 +22,7 @@ Dependencies: `drizzle-orm`, `pg`, node builtins. Nothing else of ours.
 | `bootstrap`                                  | Singleton claimed by the first sign-up (AUTH-1). `user_email` at claim, `owner_user_id` once created          |
 | `spaces`                                     | `id`, `name`, `slug`, `schema_name`, `owner_user_id`, `timezone`, `harness_uid`, `harness_gid`, `archived_at` |
 | `space_members`, `invitations`               | Kept, unused by v1 (AUTH-4)                                                                                   |
+| `push_subscriptions`, `push_prefs`           | Web Push, per user (migration `0001_web_push`): one row per browser endpoint, and the per-kind switches. `src/repos/push.ts` |
 
 The landlord baseline also creates the `vector` (pgvector) and `pgcrypto` extensions in
 `public`, which is on every tenant `search_path`.

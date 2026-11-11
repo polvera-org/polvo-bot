@@ -1,6 +1,8 @@
 // The API's configuration, parsed once from an env-like object (architecture 14.4 names).
 // Every problem is collected and reported together, so a misconfigured host fails at boot with
 // one clear message instead of one variable at a time.
+import { checkVapidKeys } from "./push/webpush.js";
+import type { VapidKeys } from "./push/webpush.js";
 
 export type Isolation = "none" | "users";
 
@@ -59,6 +61,11 @@ export interface ApiConfig {
    * always allowed on top. Unset (hand-built configs in tests): only loopback names.
    */
   allowedHosts?: string[];
+  /**
+   * `POLVO_VAPID_PUBLIC_KEY`, `POLVO_VAPID_PRIVATE_KEY`, `POLVO_VAPID_SUBJECT`: Web Push. All
+   * three or none. Null or absent: push is off, and Settings › Notifications says so.
+   */
+  vapid?: VapidKeys | null;
 }
 
 export class ConfigError extends Error {
@@ -186,6 +193,8 @@ export function loadConfig(env: Env): ApiConfig {
     else allowedHosts.add(name);
   }
 
+  const vapid = vapidFrom(str, problems);
+
   if (problems.length) throw new ConfigError(problems);
   return {
     databaseUrl,
@@ -212,5 +221,33 @@ export function loadConfig(env: Env): ApiConfig {
     setupTokenRequired: !(isolation === "none" && isLoopbackHost(host)),
     authRateLimit: int("POLVO_AUTH_RATE_LIMIT", DEFAULT_AUTH_RATE_LIMIT, 0, 10_000),
     allowedHosts: [...allowedHosts],
+    vapid,
   };
+}
+
+const VAPID_NAMES = ["POLVO_VAPID_PUBLIC_KEY", "POLVO_VAPID_PRIVATE_KEY", "POLVO_VAPID_SUBJECT"] as const;
+
+/** The VAPID keys of an environment, for `polvo push-test`: null and the problems, or the keys. */
+export function vapidFromEnv(env: Env): { vapid: VapidKeys | null; problems: string[] } {
+  const problems: string[] = [];
+  const vapid = vapidFrom((n) => env[n]?.trim() || null, problems);
+  return { vapid, problems };
+}
+
+/** All three VAPID variables, checked as a pair and a contact; none of them: push is off. */
+function vapidFrom(str: (name: string) => string | null, problems: string[]): VapidKeys | null {
+  const [publicKey, privateKey, subject] = VAPID_NAMES.map(str);
+  if (!publicKey && !privateKey && !subject) return null;
+  const missing = VAPID_NAMES.filter((n) => !str(n));
+  if (missing.length) {
+    problems.push(
+      `${missing.join(" and ")} ${missing.length === 1 ? "is" : "are"} missing: Web Push needs all three VAPID variables, or none. \`polvo vapid-keys\` makes a pair.`,
+    );
+    return null;
+  }
+  const found = checkVapidKeys(publicKey!, privateKey!);
+  if (!/^(mailto:[^\s@]+@[^\s@]+|https:\/\/\S+)$/.test(subject!))
+    found.push(`POLVO_VAPID_SUBJECT must be a mailto: address or an https:// URL (got "${subject}").`);
+  problems.push(...found);
+  return found.length ? null : { publicKey: publicKey!, privateKey: privateKey!, subject: subject! };
 }

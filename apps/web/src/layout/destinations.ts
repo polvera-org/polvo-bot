@@ -1,3 +1,4 @@
+import { BellIcon } from "@phosphor-icons/react/dist/csr/Bell";
 import { FoldersIcon } from "@phosphor-icons/react/dist/csr/Folders";
 import { InfoIcon } from "@phosphor-icons/react/dist/csr/Info";
 import { KeyIcon } from "@phosphor-icons/react/dist/csr/Key";
@@ -114,6 +115,13 @@ export const SETTINGS_GROUPS: readonly DestinationGroup[] = [
         gloss: "Light or dark, and the space's name",
         icon: house(SlidersHorizontalIcon),
         keywords: "theme dark light appearance rename",
+      },
+      {
+        to: "/settings/notifications",
+        label: "Notifications",
+        gloss: "What may reach your phone, and on which devices",
+        icon: house(BellIcon),
+        keywords: "notifications push alerts phone iphone badge",
       },
       {
         to: "/settings/about",

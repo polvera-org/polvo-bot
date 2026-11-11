@@ -4,7 +4,8 @@ import { Fab, Icon, IconButton } from "@polvo/ui";
 import { useEffect, useState } from "react";
 import { Outlet, useLocation, useMatches, useNavigate } from "react-router";
 
-import { useKeepThreadsFresh } from "../api";
+import { useKeepThreadsFresh, usePushPresence } from "../api";
+import { useNotificationClicks } from "../lib/push";
 import { useIsPhone } from "../lib/viewport";
 import { JumpSheet } from "./JumpSheet";
 import { MainDock } from "./MainDock";
@@ -40,6 +41,8 @@ export function Shell() {
   const [jumpAt, setJumpAt] = useState<string | null>(null);
   const jumping = jumpAt === pathname;
   useKeepThreadsFresh();
+  usePushPresence();
+  useNotificationClicks();
 
   // Ctrl/Cmd+K anywhere opens the jump sheet.
   useEffect(() => {

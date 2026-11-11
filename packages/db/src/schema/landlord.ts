@@ -167,3 +167,38 @@ export const invitations = pgTable(
     index("invitations_space_idx").on(t.spaceId),
   ],
 );
+
+// ── Web Push (step `web-push`, migration 0001_web_push) ────────────────────
+// Per user, not per space: a phone is subscribed once and hears from every space its owner has.
+// Both tables go with the user (`on delete cascade`).
+
+/**
+ * One browser's push subscription. `endpoint` is a capability URL and `p256dh` / `auth` encrypt
+ * to the device: none of the three is ever sent back to a client or logged.
+ */
+export const pushSubscriptions = pgTable(
+  "push_subscriptions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    endpoint: text("endpoint").notNull().unique(),
+    p256dh: text("p256dh").notNull(),
+    auth: text("auth").notNull(),
+    label: text("label").notNull(),
+    lastSentAt: timestamp("last_sent_at", { withTimezone: true }),
+    ...timestamps(),
+  },
+  (t) => [index("push_subscriptions_user_idx").on(t.userId)],
+);
+
+/** What may notify a user. No row: everything on (the defaults below). */
+export const pushPrefs = pgTable("push_prefs", {
+  userId: text("user_id")
+    .primaryKey()
+    .references(() => user.id, { onDelete: "cascade" }),
+  approvals: boolean("approvals").notNull().default(true),
+  runs: boolean("runs").notNull().default(true),
+  ...timestamps(),
+});

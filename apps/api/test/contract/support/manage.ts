@@ -16,6 +16,7 @@ import type { FakeHarness } from "@polvo/kernel/testing";
 import { vi } from "vitest";
 
 import { compose } from "../../../src/compose.js";
+import type { PushSender } from "../../../src/push/index.js";
 import { loadConfig } from "../../../src/config.js";
 import { Client, FAST_ENGINE, ORIGIN, fakeHarnessPlugin, freePort, removeDir, setupOwner, stackEnv, tempDir, throwawayDb } from "../../e2e/support/stack.js";
 
@@ -56,6 +57,8 @@ export async function startManage(o: {
   extraPlugins?: Plugin[];
   /** Extra host env, e.g. `POLVO_GITHUB_API_BASE` pointed at the fake GitHub. */
   env?: Record<string, string>;
+  /** Replaces the Web Push sender (a fake that records; never a real push service). */
+  pushSender?: PushSender;
 }): Promise<Manage> {
   const db = await throwawayDb();
   const dataDir = tempDir();
@@ -84,6 +87,7 @@ export async function startManage(o: {
     env,
     ...(harnessPlugins ? { harnessPlugins } : {}),
     ...(o.extraPlugins ? { extraPlugins: o.extraPlugins } : {}),
+    ...(o.pushSender ? { pushSender: o.pushSender } : {}),
     engine: FAST_ENGINE,
     harnessProbe: () =>
       Promise.resolve([{ id: "claude", name: "Claude Code", installed: true, version: "0.0.0-fake", ready: true, hint: null }]),

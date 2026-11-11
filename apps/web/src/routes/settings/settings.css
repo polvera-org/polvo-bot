@@ -253,6 +253,20 @@
   gap: var(--polvo-space-1);
 }
 
+/* ---- Notifications: the Home Screen steps, numbered words printed on the page ---- */
+.notif-steps {
+  margin: 0;
+  padding-inline-start: calc(var(--polvo-space-4) + var(--polvo-space-5));
+  gap: var(--polvo-space-1);
+  font-size: var(--polvo-text-sm);
+  line-height: 1.5;
+  color: var(--polvo-text);
+}
+.notif-steps .polvo-icon,
+.notif-steps svg {
+  vertical-align: -3px;
+}
+
 @media (max-width: 767px) {
   .set-row {
     padding: var(--polvo-space-3);

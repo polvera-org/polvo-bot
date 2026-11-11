@@ -68,6 +68,8 @@ import { createApiLogger } from "./logger.js";
 import { createBundledAgents, createMarket, installPluginBundleDeps } from "./market/service.js";
 import { ensureHarnessUser } from "./ops/harness-user.js";
 import { firstPartyPlugins, harnessesForProbe } from "./plugins/registry.js";
+import { createHostNotifier } from "./push/index.js";
+import type { PushSender } from "./push/index.js";
 import { spaceRefOf } from "./routes/instance.js";
 import { webKeys } from "./web-keys.js";
 
@@ -98,6 +100,8 @@ export interface ComposeOptions {
   sseHeartbeatMs?: number;
   version?: string;
   hostLabel?: string;
+  /** Replaces the Web Push sender (tests: a fake that records; never a real push service). */
+  pushSender?: PushSender;
 }
 
 export interface Listening {
@@ -470,10 +474,13 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
     await engine.closeSpace(spaceId).catch(() => undefined);
     await kernel.closeSpace(spaceId).catch(() => undefined);
   };
+  // Web Push listens to approvals and finished runs from here on; off without VAPID keys.
+  const push = createHostNotifier({ vapid: config.vapid ?? null, events: kernel.events, engine, log, sender: opts.pushSender });
   const deps: ApiDeps = {
     config,
     log,
     pool,
+    push,
     kernel,
     engine,
     credentials,
@@ -590,6 +597,8 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
         const pagesClosing = listening ? pagesServer.close() : Promise.resolve();
         await automations.stop();
         await engine.shutdown();
+        push.dispose();
+        await push.idle();
         app.server.closeAllConnections();
         await closing;
         await pagesClosing;

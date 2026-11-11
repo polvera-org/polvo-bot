@@ -8,6 +8,7 @@ import { routes as github } from "./github";
 import { routes as market } from "./market";
 import { routes as pages } from "./pages";
 import { routes as plugins } from "./plugins";
+import { routes as push } from "./push";
 import { routes as settings } from "./settings";
 import { routes as skills } from "./skills";
 import { routes as spaces } from "./spaces";
@@ -33,6 +34,7 @@ export const allRoutes: MockRoute[] = [
   ...github,
   ...market,
   ...settings,
+  ...push,
   // Mock-only: Settings → General → Reset demo data. Back to a fresh install, so the first run
   // can be walked through again; `?demo=1` (POST /__mock/sample-data) brings the samples back.
   route("POST", "/__mock/reset", (ctx) => {

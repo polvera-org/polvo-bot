@@ -3,22 +3,35 @@
 //
 //   polvo migrate                          landlord + every space schema, to current
 //   polvo reset-password --email <email>   new password from stdin; signs out every device
+//   polvo vapid-keys                       a fresh Web Push key pair, as env lines
+//   polvo push-test --email <email>        a test notification to every device of that user
 //
 // Development: `pnpm --filter @polvo/api polvo <command>` with DATABASE_URL in the environment.
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
 import { account, closePool, createPool, getUserByEmail, migrateAll, session, withLandlordDb } from "@polvo/db";
+import type { Logger } from "@polvo/kernel";
+import type { PushTestResultDto } from "@polvo/shared";
 import { hashPassword } from "better-auth/crypto";
 import { and, eq } from "drizzle-orm";
+
+import { vapidFromEnv } from "../config.js";
+import { createPushNotifier } from "../push/notifier.js";
+import { dbPushStore } from "../push/store.js";
+import { createWebPushSender, generateVapidKeys } from "../push/webpush.js";
+import type { VapidKeys } from "../push/webpush.js";
 
 export const USAGE = `Usage: polvo <command>
 
 Commands:
   migrate                         Apply database migrations (landlord and every space).
   reset-password --email <email>  Set a new password, read from stdin. Signs out every device.
+  vapid-keys                      Print a new Web Push key pair as POLVO_VAPID_* lines.
+  push-test --email <email>       Send a test notification to every device of that user.
 
-Environment: DATABASE_URL.`;
+Environment: DATABASE_URL; push-test also needs POLVO_VAPID_PUBLIC_KEY,
+POLVO_VAPID_PRIVATE_KEY and POLVO_VAPID_SUBJECT.`;
 
 type Env = Record<string, string | undefined>;
 type Out = { log(msg: string): void; error(msg: string): void };
@@ -53,6 +66,26 @@ export async function resetPassword(email: string, password: string): Promise<bo
   return true;
 }
 
+/** The settings screen's "Send a test", from the host. Null when there is no such user. */
+export async function pushTest(email: string, vapid: VapidKeys): Promise<PushTestResultDto | null> {
+  const user = await withLandlordDb((db) => getUserByEmail(db, email));
+  if (!user) return null;
+  const quiet: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => quiet };
+  const notifier = createPushNotifier({
+    // No events here: the CLI only sends the test.
+    events: { on: () => ({ dispose() {} }), emit() {} },
+    sender: createWebPushSender({ vapid }),
+    store: dbPushStore,
+    source: { approval: () => Promise.resolve(null), run: () => Promise.resolve(null) },
+    log: quiet,
+  });
+  try {
+    return await notifier.test(user.id);
+  } finally {
+    notifier.dispose();
+  }
+}
+
 export async function main(
   argv: string[],
   env: Env,
@@ -63,6 +96,13 @@ export async function main(
   if (!command || command === "help" || command === "--help") {
     out.log(USAGE);
     return command ? 0 : 2;
+  }
+  if (command === "vapid-keys") {
+    const keys = generateVapidKeys();
+    out.log(`POLVO_VAPID_PUBLIC_KEY=${keys.publicKey}`);
+    out.log(`POLVO_VAPID_PRIVATE_KEY=${keys.privateKey}`);
+    out.log("POLVO_VAPID_SUBJECT=mailto:you@example.com");
+    return 0;
   }
   const url = env.DATABASE_URL?.trim();
   if (!url) {
@@ -94,6 +134,32 @@ export async function main(
       }
       out.log(`Password changed for ${values.email}. Every device was signed out.`);
       return 0;
+    }
+    if (command === "push-test") {
+      const { values } = parseArgs({ args: rest, options: { email: { type: "string" } }, strict: true });
+      if (!values.email) {
+        out.error("Say whose devices: --email <email>.");
+        return 2;
+      }
+      const { vapid, problems } = vapidFromEnv(env);
+      if (!vapid) {
+        out.error(problems.join("\n") || "Push is off: set the three POLVO_VAPID_* variables.");
+        return 2;
+      }
+      createPool(url);
+      try {
+        const res = await pushTest(values.email, vapid);
+        if (!res) {
+          out.error(`No user with the email ${values.email}.`);
+          return 1;
+        }
+        out.log(
+          `Sent to ${res.sent} device${res.sent === 1 ? "" : "s"}; ${res.removed} removed as gone; ${res.failed} refused.`,
+        );
+        return res.sent > 0 ? 0 : 1;
+      } finally {
+        await closePool();
+      }
     }
     out.error(`Unknown command "${command}".\n\n${USAGE}`);
     return 2;

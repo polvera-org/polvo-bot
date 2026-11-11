@@ -26,3 +26,4 @@ export * from "./automations.js";
 export * from "./pages.js";
 export * from "./settings.js";
 export * from "./github.js";
+export * from "./push.js";
