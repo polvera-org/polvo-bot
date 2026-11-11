@@ -1,0 +1,53 @@
+// @polvo/plugin-github: PR reviews by a bot account, as automation steps, tools and bundled automations.
+export {
+  createGithubPlugin,
+  githubPlugin,
+  GITHUB_EVENT,
+  GITHUB_FACTS,
+  GITHUB_SETUP_GUIDE,
+  type GithubPluginOptions,
+} from "./plugin.js";
+export {
+  GitHubControl,
+  GitHubOff,
+  createControl,
+  type CheckedToken,
+  type GitHubControlService,
+  type GithubRepoState,
+  type GithubSeenRepo,
+  type GithubUsage,
+} from "./control.js";
+export { bundle, KEYS, reviewer, reviewFixPrs, reviewFixPrsGraph, reviewPrs, reviewPrsGraph } from "./bundle.js";
+export { buildNodes, reviewOutput, reviewResult, type ScopeOf } from "./nodes.js";
+export { buildTools, REVIEW_TOOL_WAIT_MS } from "./tools.js";
+export { CURSOR_REFUSED, PLUGIN_ID, UNTRUSTED_HARNESSES, finishReview, startReview, type ReviewRequest } from "./review.js";
+export { FIX_NOT_BUILT, findingsInScope, fixFlow, runFix } from "./fix.js";
+export { approvalCard, resumeEscalate, runEscalate } from "./escalate.js";
+export { armPullRequest, payloadOf, pollOnce, POLL_BACKOFF, POLL_JITTER } from "./trigger.js";
+export {
+  buildEscalation,
+  buildReview,
+  diffIndex,
+  escalateMarker,
+  inlineText,
+  POLVO_MARKER_RE,
+  reviewMarker,
+  rightLines,
+  toGithubMarkdown,
+} from "./markdown.js";
+export { countFindings, parseFindings } from "./findings.js";
+export { FINDINGS_FORMAT, reviewPrompt } from "./prompt.js";
+export { createGithubApi, GithubError, isGithubError, type GithubApi } from "./api.js";
+export { cloneUrlOf, githubEnv, DEFAULT_API_BASE, DEFAULT_GIT_BASE, type GithubEnv } from "./env.js";
+export {
+  connectionDto,
+  checkToken,
+  missingConnection,
+  parseExpiry,
+  tokenKindOf,
+  RECHECK_MS,
+  TOKEN_PAGE_URL,
+  TOKEN_SLOT,
+} from "./connection.js";
+export { dayOf, nextMidnight, runDto, spaceStore, type Store } from "./store.js";
+export type { PluginDeps, Scope } from "./scope.js";

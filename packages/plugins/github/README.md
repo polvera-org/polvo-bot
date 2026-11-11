@@ -1,0 +1,54 @@
+# @polvo/plugin-github
+
+PR reviews by a bot account. The plugin provides the building blocks; the per-repo switches on
+`/settings/github` install them as automations (contract: `docs/plans/health-github.contract.md`).
+
+- **Connection:** the bot account's token in the plugin's `token` secret slot, checked against
+  GitHub before it is saved (`GitHubControl.checkCandidate`).
+- **Trigger** `github.pull_request`: polls a repo's open PRs on the kernel poller with ETags, waits
+  for pushes to settle, fires once per head commit (`<repo>#<n>@<sha>`, `overlap: "allow"`), skips
+  polvo's own commits (bot user id, `Polvo-Run:` trailer, `agent/fix-*` branches).
+- **Actions:** `github.review` (one COMMENT review from an untrusted, read-only run on the pinned
+  head; Claude only), `github.escalate` (needs-human comment, label and an approval),
+  `github.fix` (gates only; the fix flow is `github-fix`'s, see `src/fix.ts` `fixFlow`),
+  `github.comment`, `github.label`, `github.list_prs`.
+- **Tools:** `github_list_prs`, `github_comment`, `github_label`, `github_review_pr`.
+- **Bundle:** the Reviewer agent and the automations "Review new PRs" and "Review and fix PRs",
+  with `{ "$param": … }` slots filled from `githubAutomationParams`.
+- **Tables:** `gh_*` in each space (`@polvo/db/github`, tenant migration 0005).
+
+## Pointing it at a fake GitHub (development only)
+
+The plugin reads two host environment variables at load. They are never plugin settings, so a
+settings edit cannot send the token elsewhere:
+
+| Variable | Default | Used for |
+| --- | --- | --- |
+| `POLVO_GITHUB_API_BASE` | `https://api.github.com` | The REST API. |
+| `POLVO_GITHUB_GIT_BASE` | `https://github.com` | Clone URLs, `<base>/<owner>/<repo>.git`. |
+
+The token is only ever sent to the hosts of these two URLs and GitHub's own.
+
+The package ships the fake the tests use (`@polvo/plugin-github/testing`, `startFakeGithub`). To
+run it by hand:
+
+```sh
+pnpm --filter @polvo/plugin-github build
+FAKE_GITHUB_PORT=5480 pnpm --filter @polvo/plugin-github fake-github
+# then start the API with
+POLVO_GITHUB_API_BASE=http://127.0.0.1:5480 POLVO_GITHUB_GIT_BASE=http://127.0.0.1:5480/git
+```
+
+It knows two tokens, `github_pat_fake_valid_token_0001` (every permission) and
+`github_pat_fake_read_only_token_01` (contents read only), and a repo `acme/app` with one open PR.
+With `FAKE_GITHUB_GIT_ROOT` set to a folder of bare repos (`<root>/acme/app.git`) it also serves
+them over smart HTTP through `git http-backend`, so a managed workspace can clone.
+
+## Tests
+
+```sh
+pnpm --filter @polvo/plugin-github test
+```
+
+The trigger, review, escalate, control and in-kernel tests need Postgres:
+`TEST_DATABASE_URL=postgres://polvo:polvo@127.0.0.1:5440/polvo_api`. Without it they are skipped.
