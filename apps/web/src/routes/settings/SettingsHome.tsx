@@ -1,3 +1,4 @@
+import { GithubLogoIcon } from "@phosphor-icons/react/dist/csr/GithubLogo";
 import { Avatar, RowGroup } from "@polvo/ui";
 
 import {
@@ -5,13 +6,28 @@ import {
   useBudget,
   useCredentials,
   useMe,
+  usePlugins,
   useSkills,
   useWorkspaces,
 } from "../../api";
 import { LinkRow } from "../../components/LinkRow";
 import { PageScaffold } from "../../components/PageScaffold";
-import { SETTINGS_GROUPS } from "../../layout/destinations";
+import { SETTINGS_GROUPS, type Destination } from "../../layout/destinations";
+import { house } from "../../layout/glyph";
 import { initialsOf } from "../../layout/initials";
+
+/**
+ * A plugin with a settings screen of its own gets a row while it is switched on, in a group after
+ * the fixed ones (`SETTINGS_GROUPS` stays the one list the jump sheet also reads).
+ */
+const PLUGIN_SCREENS: Record<string, Destination> = {
+  github: {
+    to: "/settings/github",
+    label: "GitHub",
+    gloss: "Reviews and small fixes on your pull requests",
+    icon: house(GithubLogoIcon),
+  },
+};
 import { useActiveSpace } from "../../state/useActiveSpace";
 import { money, monthName } from "./shared";
 
@@ -31,6 +47,9 @@ export function SettingsHome() {
     "/settings/credentials": useCredentials().data?.length,
     "/settings/budgets": budget ? `${money(budget.spentThisMonthUsd)} in ${monthName()}` : undefined,
   };
+  const pluginScreens = (usePlugins().data ?? [])
+    .filter((p) => p.state.enabled)
+    .flatMap((p) => PLUGIN_SCREENS[p.id] ?? []);
 
   return (
     <PageScaffold title="Settings">
@@ -66,6 +85,13 @@ export function SettingsHome() {
           ))}
         </RowGroup>
       ))}
+      {pluginScreens.length > 0 ? (
+        <RowGroup title="Connected services">
+          {pluginScreens.map(({ to, label, gloss, icon: Icon }) => (
+            <LinkRow key={to} to={to} icon={<Icon />} label={label} description={gloss} />
+          ))}
+        </RowGroup>
+      ) : null}
     </PageScaffold>
   );
 }

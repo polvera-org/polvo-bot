@@ -4,6 +4,7 @@ import { AboutSettings } from "./AboutSettings";
 import { BudgetSettings } from "./BudgetSettings";
 import { CredentialsSettings } from "./CredentialsSettings";
 import { GeneralSettings } from "./GeneralSettings";
+import { GithubSettings } from "./GithubSettings";
 import { SettingsHome } from "./SettingsHome";
 import { SpacesSettings } from "./SpacesSettings";
 import { WorkspacesSettings } from "./WorkspacesSettings";
@@ -20,4 +21,5 @@ export const settingsRoutes: RouteObject[] = [
   { path: "settings/credentials", element: <CredentialsSettings /> },
   { path: "settings/budgets", element: <BudgetSettings /> },
   { path: "settings/about", element: <AboutSettings /> },
+  { path: "settings/github", element: <GithubSettings /> },
 ];

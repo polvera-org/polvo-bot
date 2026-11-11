@@ -1,0 +1,171 @@
+/* Settings → GitHub. Printed on the page like the other settings: rows ruled by the group's
+   hairlines, no card inside a group, no tile behind an icon. Tokens only. Nothing here has its own
+   hover or selected state: links and controls are the kit's, so hover-over-active stays theirs. */
+
+.gh-muted {
+  color: var(--polvo-text-muted);
+}
+
+/* ---- the setup guide: numbered steps printed on the page ---- */
+.gh-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: gh-step;
+  display: grid;
+  gap: var(--polvo-space-4);
+  min-width: 0;
+}
+.gh-step {
+  counter-increment: gh-step;
+  position: relative;
+  display: grid;
+  gap: var(--polvo-space-2);
+  padding-inline-start: var(--polvo-space-6);
+  min-width: 0;
+}
+/* the number in mono, the way labels are set */
+.gh-step::before {
+  content: counter(gh-step);
+  position: absolute;
+  inset-inline-start: 0;
+  top: 0;
+  width: 24px;
+  font-family: var(--polvo-font-mono);
+  font-size: var(--polvo-text-sm);
+  line-height: var(--polvo-leading-tight);
+  color: var(--polvo-text-subtle);
+}
+.gh-step__title {
+  font-weight: var(--polvo-weight-semibold);
+  line-height: var(--polvo-leading-tight);
+}
+.gh-step__body {
+  font-size: var(--polvo-text-sm);
+  color: var(--polvo-text-muted);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.gh-perms {
+  margin: 0;
+  padding-inline-start: var(--polvo-space-5);
+  display: grid;
+  gap: var(--polvo-space-1);
+  font-size: var(--polvo-text-sm);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.gh-out {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--polvo-space-1);
+  min-height: 24px;
+}
+.gh-token {
+  display: grid;
+  gap: var(--polvo-space-3);
+  min-width: 0;
+}
+
+/* ---- the connection ---- */
+.gh-conn__more {
+  padding-top: 0;
+}
+
+/* ---- repositories ---- */
+.gh-search {
+  padding-bottom: var(--polvo-space-2);
+}
+.gh-repo {
+  display: grid;
+  min-width: 0;
+}
+.gh-repo__name {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+/* the switches and pickers sit under the row's text, lined up with it */
+.gh-repo__body {
+  display: grid;
+  gap: var(--polvo-space-3);
+  padding: 0 var(--polvo-space-4) var(--polvo-space-4)
+    calc(var(--polvo-space-4) + 36px + var(--polvo-space-3));
+  min-width: 0;
+}
+.gh-repo__field {
+  max-width: 280px;
+  min-width: 0;
+}
+.gh-repo__others {
+  margin: 0;
+}
+.gh-limits {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 160px));
+  gap: var(--polvo-space-3);
+  align-items: start;
+  padding-top: var(--polvo-space-2);
+}
+.gh-limits > .set-actions {
+  grid-column: 1 / -1;
+}
+.gh-custom {
+  display: grid;
+  gap: var(--polvo-space-2);
+  min-width: 0;
+}
+.gh-custom__open {
+  display: inline-flex;
+  align-items: center;
+  min-height: 34px;
+}
+
+/* ---- recent activity ---- */
+.gh-run {
+  align-items: flex-start;
+}
+.gh-run__what {
+  overflow-wrap: anywhere;
+}
+.gh-run__title {
+  color: var(--polvo-text);
+}
+.gh-run__yours {
+  color: var(--polvo-text);
+  font-weight: var(--polvo-weight-semibold);
+}
+.gh-run__links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--polvo-space-1) var(--polvo-space-4);
+  font-size: var(--polvo-text-sm);
+}
+.gh-run__when {
+  flex: none;
+  font-family: var(--polvo-font-mono);
+  font-size: var(--polvo-text-xs);
+  color: var(--polvo-text-subtle);
+  white-space: nowrap;
+}
+
+.gh-demo {
+  display: grid;
+  gap: var(--polvo-space-3);
+  padding-top: var(--polvo-space-2);
+}
+
+/* ---- a phone: one column, the body starts at the row's edge ---- */
+@media (max-width: 767px) {
+  .gh-repo__body {
+    padding: 0 var(--polvo-space-3) var(--polvo-space-4);
+  }
+  .gh-repo__field {
+    max-width: none;
+  }
+  .gh-limits {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .gh-step {
+    padding-inline-start: var(--polvo-space-5);
+  }
+}
