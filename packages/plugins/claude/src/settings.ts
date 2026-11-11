@@ -4,7 +4,7 @@ import { basename, dirname, join, resolve } from "node:path";
 
 import type { RunRequest } from "@polvo/kernel";
 
-import { memoryDirOf } from "./args.js";
+import { extraDirsOf, memoryDirOf } from "./args.js";
 
 /**
  * Development on the owner's own machine (isolation `none`): runs are the owner, with the real
@@ -125,6 +125,8 @@ export function claudeSettings(req: RunRequest, sandbox: DevSandbox | null): obj
   // entries (only this agent's folder, never the memory root with its `.git`).
   const mem = memoryDirOf(req);
   const memory = mem ? [mem] : [];
+  // The agent's other folders: checkouts like the workdir, with the same entries.
+  const extra = extraDirsOf(req);
   settings.sandbox = {
     enabled: true,
     // No sandbox means no boundary: refuse to run rather than run open.
@@ -136,6 +138,7 @@ export function claudeSettings(req: RunRequest, sandbox: DevSandbox | null): obj
       denyRead: [home, runDir],
       allowRead: unique([
         workdir,
+        ...extra,
         ...memory,
         caches,
         corepackHome(sandbox),
@@ -143,11 +146,12 @@ export function claudeSettings(req: RunRequest, sandbox: DevSandbox | null): obj
         ...HOME_READ.map((p) => join(home, p)),
       ]),
       // The checkout, the agent's memory and the space's own caches; nothing else of the owner's HOME.
-      allowWrite: unique([workdir, ...memory, caches]),
+      allowWrite: unique([workdir, ...extra, ...memory, caches]),
       // A memory folder's git history is polvo's record of it: the agent writes notes, never `.git`.
       denyWrite: [
         runDir,
         join(workdir, ".claude"),
+        ...extra.map((d) => join(d, ".claude")),
         ...memory.flatMap((m) => [join(m, ".claude"), join(m, ".git")]),
       ],
     },

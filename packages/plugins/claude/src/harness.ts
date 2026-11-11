@@ -52,6 +52,8 @@ export const CLAUDE_CAPABILITIES: HarnessCapabilities = {
   // Profile "untrusted" (design §6.1): `buildClaudeArgs` gives file tools only, no skills, no MCP,
   // no shell, no web, `dontAsk`/`acceptEdits` with no prompts, and refuses to resume.
   untrusted: true,
+  // The agent's other folders, one `--add-dir` each with the checkout's rules (`buildClaudeArgs`).
+  extraDirs: true,
 };
 
 /** Hosts the CLI reached through a CONNECT proxy on 2.1.322 with nonessential traffic left on. */

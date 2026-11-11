@@ -276,6 +276,31 @@ describe("claude plugin", () => {
     }
   });
 
+  it("development: an extra folder gets the checkout's sandbox entries", async () => {
+    const home = mkdtempSync(join(tmpdir(), "polvo-fake-home-"));
+    const data = join(home, ".polvo-dev");
+    const dirs = {
+      workdir: join(data, "checkouts", "abcd", "s1"),
+      home: join(data, "agent-home", "abcd"),
+      runDir: join(data, "runs", "r1"),
+    };
+    const web = join(data, "checkouts", "abcd", "s1--w2");
+    for (const d of [...Object.values(dirs), web]) mkdirSync(d, { recursive: true });
+    try {
+      const { p, settings } = await prepared({
+        env: { POLVO_ISOLATION: "none", HOME: home, USER: "dev" },
+        req: { ...dirs, extraDirs: [web] },
+      });
+      const fs = settings.sandbox!.filesystem;
+      expect(fs.allowRead).toContain(web);
+      expect(fs.allowWrite).toEqual([dirs.workdir, web, sandboxCacheRoot(dirs)]);
+      expect(fs.denyWrite).toContain(join(web, ".claude"));
+      expect(p.argv).toEqual(expect.arrayContaining(["--add-dir", web]));
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   it("development: /bin on the build path stays /bin, never / (which re-denies all of HOME)", async () => {
     const { settings } = await prepared({
       env: {
