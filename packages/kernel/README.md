@@ -16,7 +16,7 @@ Contents: [Writing a plugin](#writing-a-plugin) · [Kernel](#kernel) · [Harness
 
 ## Writing a plugin
 
-A plugin is an object. `apps/api` hands the kernel the list at boot; there is no discovery.
+A plugin is an object. `apps/api` hands the kernel the list at boot (`apps/api/src/plugins/registry.ts`); there is no discovery. The guide, with the GitHub plugin as the worked example, is [docs/writing-a-plugin.md](../../docs/writing-a-plugin.md); this section is the contract.
 
 ```ts
 import { definePlugin, defineTool, nodeFromTool } from "@polvo/kernel";
@@ -42,11 +42,14 @@ export const research = definePlugin({
   manifest: {
     id: "research",                           // ^[a-z][a-z0-9-]{1,30}$; "core" is reserved
     name: "Research",
-    version: "1.0.0",
+    version: "1.0.0",                         // semver
+    apiVersion: 1,                            // required: one of KERNEL_API_VERSIONS
+    icon: "magnifying-glass",                 // Phosphor icon name, for the plugins page
     summary: "Web research tools and the daily digest.",
     description: "Longer text for the plugin's page.",
     provides: ["tool_provider", "automation_node", "bundled_content", "ui"],
     defaultEnabled: false,
+    uses: { services: ["budget"], secrets: ["openrouterKey"], hosts: ["openrouter.ai"] },  // advisory, audited
     settings: { fields: [{ key: "openrouterKey", kind: "secret", label: "OpenRouter key", credentialType: "api_key" }] },
   },
   bundle: { skills: [/* data */] },
@@ -72,9 +75,10 @@ What `enable` gets (`SpaceContext`):
 | `space` | `{ id, schemaName, slug, timezone }` |
 | `config` | The plugin's non-secret settings for this space, defaults applied, frozen. A settings save disposes the scope and calls `enable` again; there is no change callback |
 | `secrets` | `has(slot)` and `use(slot, fn)`. The slot is the settings key of a `secret` field. The value exists only inside `fn` |
-| `services` | Services by key: `ctx.services.get(Intake)`. The engine provides the keys in [Service keys](#service-keys) |
-| `events` | The event bus, filtered to this space. A subscription ends with the scope |
+| `services` | Services by key: `ctx.services.get(Intake)`. The engine provides the keys in [Service keys](#service-keys). Scoped: bound to this space (another space's `SpaceRef` throws `foreign_space`), no `provide`, no `approvals.decide`, no `plugin_slots` grants on `tools.invoke`. A key missing from `manifest.uses.services` is audited as `plugin.undeclared_service`, or refused with `POLVO_PLUGIN_STRICT=1` |
+| `events` | The event bus, filtered to this space. A subscription ends with the scope. `emit` takes only the keys in `manifest.uses.emits` |
 | `register` | `harness`, `tool`, `channel`, `node`. Each returns a disposer; the scope disposes it too |
+| `jobs` | Kernel-owned background work: `poller(spec)` and `run(key, fn, { timeoutMs })`. Single-flight, backed off, aware of a machine that slept, stopped with the scope (`runtime/jobs.ts`) |
 | `onDispose` | Cleanup, run in reverse order of registration when the plugin is disabled |
 | `log` | A child logger with the plugin and space ids bound |
 
@@ -118,7 +122,7 @@ await kernel.openSpace(space);             // once per active space, at boot and
 | `enable(spaceId, pluginId)` | Stores `enabled`, runs `enable`. Throws `requirement_disabled` when a required plugin is off. A throwing `enable` is not thrown: read `status` |
 | `disable(spaceId, pluginId)` | Disposes the scope and stores it. Enabled plugins that require this one are disabled first, and stay off when it comes back |
 | `reconfigure(spaceId, pluginId, config)` | Validates against `manifest.settings` (throws `PluginConfigError` with `issues: { key, message }[]`), stores, then rebuilds the scope and those of enabled dependents |
-| `status(spaceId)` | `{ pluginId, enabled, error?, health?, requiredBy: [] }` per plugin |
+| `status(spaceId)` | `{ pluginId, enabled, state, error?, health?, failures?, jobs?, requiredBy: [] }` per plugin. `state` is `off`, `ok`, `degraded` (degraded health, or 3 failures in a row in the failure ledger) or `error` |
 | `health(spaceId, pluginId)` | Runs the plugin's `health` and caches it for `status`. Works for a plugin that is off. Never throws for a plugin failure |
 | `action(spaceId, pluginId, actionId)` | Runs a settings button declared in `manifest.settings.actions` |
 | `registry(spaceId)` | What is registered in the space now (below) |
@@ -684,7 +688,7 @@ Outside a runner: `await runConformance(cases)` or `await runHarnessConformance(
 | `toolConformance(tool, fixtures)` | `input`, `invalidInput?`, `pluginId?`, `context?` (`services`, `secrets`, `run`, `space`), `execute?: false`, `secrets?` | Name, prefix, description, effect; schemas convert to JSON Schema and the input is an object; an outward tool has `confirm`; `confirm` gives an action, a summary and a plain-JSON binding; `estimateCost` and `costMicrousd` are whole numbers; `execute` (with the binding) returns an output that matches the schema; emitted cards are in the closed set; no fixture secret in the output |
 | `channelConformance(channel, fixtures)` | `outbound`, `inbound?()` returning what reached `Intake` | Id and capabilities; `update` exists exactly when `edit` is true; `send` returns an external id; inbound messages match the schema, carry the channel id, have distinct `externalId`s and include one from the owner |
 | `nodeConformance(node, fixtures)` | `config`, `invalidConfig?`, `pluginId?`, `services?`, `space?`, `trigger?`, `run?: false`, `settle?(wait)`, `stimulate?()` | Type, prefix, kind and its methods, ports, policy; schemas convert to JSON Schema and the config is an object; `summarize` is one line; an action's result is valid (output matches, port exists, a `waiting` node has `resume`, and after `settle` it finishes); a trigger arms, fires with a key and a payload that matches `output` after `stimulate`, and stops after dispose |
-| `pluginConformance(plugin, fixtures?)` | `config?`, `secrets?`, `with?` (plugins it requires) | Manifest and bundle are valid; `enable` works and registers exactly the kinds `provides` lists, with the plugin's prefixes; disable removes everything and enable restores it; a second space is independent; `health` answers |
+| `pluginConformance(plugin, fixtures?)` | `config?`, `secrets?`, `with?` (plugins it requires), `actions?` (press every settings button; only with faked fixtures) | Manifest and bundle are valid; `enable` works and registers exactly the kinds `provides` lists, with the plugin's prefixes; disable removes everything and enable restores it; a second space is independent; `health` answers within its deadline; `apiVersion` is known and `uses` is declared; no undeclared service is used; saving the same settings rebuilds the same contributions; nothing leaks (active handles, listeners, scopes, registrations, jobs) across 5 disable, enable and reconfigure cycles |
 
 Helpers for a plugin's own tests: `createToolContext(over)` gives `{ ctx, emitted }` over fakes; `createNodeRunContext(config, over)` gives a `NodeRunContext`; `tempRunRequest(over)` builds a complete `RunRequest` over fresh temp directories (`removeRunDirs(req)` deletes them); `collectRun(handle)` reads a run to its end; `listFiles(dir)` lists a directory for before-and-after checks.
 

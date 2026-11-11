@@ -1,21 +1,39 @@
 # @polvo/plugin-github
 
-PR reviews by a bot account. The plugin provides the building blocks; the per-repo switches on
-`/settings/github` install them as automations (contract: `docs/plans/health-github.contract.md`).
+PR reviews and small fixes by a bot account. The plugin provides the building blocks; the
+per-repo switches on `/settings/github` install them as automations (contract:
+`docs/plans/health-github.contract.md`).
+
+Docs: the owner's guide is [docs/github.md](../../../docs/github.md); the plugin is the worked
+example in [docs/writing-a-plugin.md](../../../docs/writing-a-plugin.md); the threat model and
+limits are in [docs/security.md](../../../docs/security.md).
 
 - **Connection:** the bot account's token in the plugin's `token` secret slot, checked against
   GitHub before it is saved (`GitHubControl.checkCandidate`).
 - **Trigger** `github.pull_request`: polls a repo's open PRs on the kernel poller with ETags, waits
-  for pushes to settle, fires once per head commit (`<repo>#<n>@<sha>`, `overlap: "allow"`), skips
-  polvo's own commits (bot user id, `Polvo-Run:` trailer, `agent/fix-*` branches).
+  for pushes to settle, fires once per head commit (`<repo>#<n>@<sha>`, `overlap: "allow"`), at
+  most `catchUp` PRs per tick. It skips polvo's own heads: `agent/fix-*` branches, or a commit
+  written by the bot's account **and** carrying this install's HMAC mark in its `Polvo-Run:`
+  trailer (`src/mark.ts`; the key is `POLVO_GITHUB_MARK_KEY`, which the host derives from
+  `CREDENTIALS_MASTER_KEY`). A trailer alone, or the bot's id alone, never skips.
 - **Actions:** `github.review` (one COMMENT review from an untrusted, read-only run on the pinned
-  head; Claude only), `github.escalate` (needs-human comment, label and an approval),
-  `github.fix` (gates only; the fix flow is `github-fix`'s, see `src/fix.ts` `fixFlow`),
-  `github.comment`, `github.label`, `github.list_prs`.
+  head; Claude only), `github.escalate` (needs-human comment, label and an approval; approve
+  means "fix it"), `github.fix` (an untrusted edit run on `agent/fix-<pr>-<sha12>`, committed by
+  the host, checked in `Sandbox.exec`, published as a stacked PR into the PR's own branch; a draft
+  without checks in development mode; never for forks), `github.comment`, `github.label`,
+  `github.list_prs`.
 - **Tools:** `github_list_prs`, `github_comment`, `github_label`, `github_review_pr`.
 - **Bundle:** the Reviewer agent and the automations "Review new PRs" and "Review and fix PRs",
   with `{ "$param": … }` slots filled from `githubAutomationParams`.
 - **Tables:** `gh_*` in each space (`@polvo/db/github`, tenant migration 0005).
+
+**Invariant (review R-09):** GitHub runs use `profile: "untrusted"`, which starts no process.
+An untrusted run still runs as the space's pool user, so it must never get a tool that starts a
+process (Bash, Task, an MCP tool). Relaxing that needs slot users for harness runs first.
+
+**What has been run:** the test suite and the round's live check use the fake GitHub below. The
+real GitHub is exercised by the owner's acceptance on their own repository; until that is
+recorded here, treat behaviour against github.com as unverified.
 
 ## Pointing it at a fake GitHub (development only)
 

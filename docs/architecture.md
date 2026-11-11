@@ -59,9 +59,11 @@ built by `apps/api/src/compose.ts`. The harness CLIs are separate processes it s
 | `packages/plugins/cursor` | `@polvo/plugin-cursor` | The Cursor harness. Less tested than Claude Code; its README says exactly what was and was not run ([README](../packages/plugins/cursor/README.md)) |
 | `packages/plugins/slack` | `@polvo/plugin-slack` | Slack: a channel, the `slack_post` tool, a message trigger and a send step. Tested against a fake only ([README](../packages/plugins/slack/README.md)) |
 | `packages/plugins/research` | `@polvo/plugin-research` | A research pipeline: each stage is a tool and an automation step, plus a bundled routine ([README](../packages/plugins/research/README.md)) |
+| `packages/plugins/github` | `@polvo/plugin-github` | Pull-request reviews and small fixes by a bot account: a trigger, review, escalate and fix steps, four tools, the Reviewer agent and two ready-made automations ([README](../packages/plugins/github/README.md), owner's guide: [github.md](github.md)) |
 
 Other folders: `scripts/dev-stack.mjs` (the development stack, see [dev.md](dev.md)) and
-`deploy/homelab` (a setup for a Linux home server; it is written and has never been run).
+`deploy/homelab` (a setup for a Linux home server, plain or behind a reverse proxy such as
+Caddy; its README says what has been run).
 
 ### Who may import whom
 
@@ -86,6 +88,7 @@ Across packages, import the public entry (`@polvo/<pkg>`) only. ESLint refuses
 | 4420 | the API (`POLVO_PORT`) | `POLVO_HOST`, default `127.0.0.1` |
 | 4421 | the MCP tool proxy (`POLVO_MCP_PORT`) | loopback only |
 | 4422 | the egress proxy (`POLVO_EGRESS_PORT`), only with `POLVO_ISOLATION=users` | loopback only |
+| 4423 | the model proxy (`POLVO_MODEL_PROXY_PORT`; off with `POLVO_MODEL_PROXY=off`) | loopback only |
 | 4430 | published pages and previews (`POLVO_PAGES_PORT`) | `POLVO_HOST` |
 
 Postgres 17 with pgvector runs in Docker on `127.0.0.1:5440`.
@@ -103,12 +106,17 @@ then `compose()` builds the process in this order:
 5. The kernel, with three host contributions registered as plugin `core`: the automation step
    types, the page tools and the web tools.
 6. The engine, with delegation added through its extension point. The engine provides the
-   kernel's service keys.
-7. `kernel.load([...])` with the plugins: Claude, Cursor, Slack, Research and the bundles.
-8. The MCP proxy starts (`engine.start()`). Each existing space is opened in the kernel, then the
-   engine, then automations. Pages are reconciled with the database. The scheduler tick starts.
-9. `createApp(deps)` builds the Fastify app, and `start()` makes the API and the pages listener
-   listen.
+   kernel's service keys. The host adds `PluginFailures` (the failure ledger) and
+   `BundledAgents`.
+7. `kernel.load(firstPartyPlugins())`: Claude, Cursor, Slack, Research, GitHub and the bundles,
+   from `apps/api/src/plugins/registry.ts`.
+8. The MCP proxy and the model proxy start (`engine.start()`). The Web Push notifier starts
+   listening, when VAPID keys are set.
+9. Each existing space is opened in the kernel, then the engine, then automations. A space that
+   fails to open is logged, marked degraded and retried on its next request; the other spaces
+   boot. Pages are reconciled with the database. The scheduler tick starts.
+10. `createApp(deps)` builds the Fastify app, and `start()` makes the API and the pages listener
+    listen.
 
 Tests swap parts through `ComposeOptions`: a fake harness in place of Claude and Cursor, the Slack
 plugin pointed at its fake, a clock for the scheduler.
@@ -117,7 +125,9 @@ plugin pointed at its fake, a clock for the scheduler.
 
 Every request passes one guard (`apps/api/src/http/guard.ts`) before any route:
 
-1. The path must be in normal form.
+1. The `Host` header must be the host of `POLVO_PUBLIC_URL` or `POLVO_PAGES_URL`, one in
+   `POLVO_ALLOWED_HOSTS`, or a loopback name. This stops DNS rebinding. The path must be in
+   normal form.
 2. Public paths pass: `/health`, setup, sign-in and sign-out, and static files.
 3. A state-changing request that carries a cookie must come from the app's own origin
    (`POLVO_PUBLIC_URL`), or it is refused as `csrf_forbidden`.
@@ -280,8 +290,9 @@ a page has an opaque origin: no cookies, no storage, no access to the app. The o
 ## Plugins: the extension points
 
 A plugin is an object handed to `kernel.load` at boot. There is no discovery and no plugin code in
-the browser. `enable(ctx)` runs once per space, and everything it registers is removed when the
-plugin is switched off in that space.
+the browser. The host's plugins are listed in one place, `apps/api/src/plugins/registry.ts`; no
+other file in `apps/api/src` imports a plugin package. `enable(ctx)` runs once per space, and
+everything it registers is removed when the plugin is switched off in that space.
 
 | Point | Register with | Example |
 | --- | --- | --- |
@@ -297,13 +308,92 @@ Host code uses the same points under the reserved plugin id `core`: the automati
 the page tools and the web tools are registered that way.
 
 **Service keys** are the seams between packages. The engine provides `Runs`, `Tools`,
-`Approvals`, `Sessions`, `Budget`, `Intake`, `Audit` and `Redact`; everyone else asks the kernel
-for them and never imports the engine.
+`Approvals`, `Sessions`, `Budget`, `Intake`, `Audit`, `Redact`, `ManagedWorkspaces` and
+`Sandbox`; the host adds `BundledAgents` and `PluginFailures`. Everyone else asks the kernel for
+them and never imports the engine.
 
 **Secrets.** A plugin's secret settings are stored as encrypted credentials, never in its config.
 A plugin sees a secret only inside `ctx.secrets.use(slot, fn)`, for the length of that call.
 
-Recipes: [patterns.md](patterns.md). Contracts: [kernel README](../packages/kernel/README.md).
+**How the kernel keeps plugins in line.** Plugins run in the API's process, so none of this is a
+sandbox. It keeps honest code from hurting the app and makes a plugin's reach visible:
+
+- **Contract version.** `manifest.apiVersion` is required, and a version the kernel does not know
+  is refused at load. The manifest and every registration are validated.
+- **Declared use.** `manifest.uses` lists the services, secrets, hosts and events a plugin uses.
+  An undeclared service is written to the audit log (refused with `POLVO_PLUGIN_STRICT=1`);
+  hosts are only shown.
+- **Scoped services.** `ctx.services` is bound to one space (another space's ref throws
+  `foreign_space`), has no `provide`, and its `approvals` cannot decide.
+- **Deadlines.** Every call into a plugin runs under `guard()` (`packages/kernel/src/guard.ts`),
+  with a deadline per kind of call and an abort signal. A hung `enable` releases its lock and is
+  cleaned up.
+- **The failure ledger.** Failures are counted per space and plugin. Three in a row mark the
+  plugin `degraded` on the plugins page, with the last error. It never switches anything off.
+- **Jobs.** `ctx.jobs.poller` and `ctx.jobs.run` are kernel-owned background work: single-flight,
+  backed off on errors, aware of a machine that slept, stopped with the scope.
+- **Conformance.** `pluginConformance` runs against every plugin, including a leak check across
+  repeated disable, enable and reconfigure cycles.
+
+**Facts.** What the plugins page shows about a plugin, also while it is off (abilities, needs,
+contributions, the setup guide, the icon), comes from the plugin object (`plugin.facts`,
+`manifest.icon`).
+
+**Bundled automations per instance.** A bundled automation's config may hold `{ "$param": name }`
+slots. `installInstance` installs one copy per instance (for example per repository), switched
+off, with the slots filled; `updateInstanceParams` and `resetInstance` keep it in step. An
+instance the owner edited is left alone until they reset it.
+
+Guide: [Writing a plugin](writing-a-plugin.md). Recipes: [patterns.md](patterns.md).
+Contracts: [kernel README](../packages/kernel/README.md).
+
+## Untrusted runs
+
+Some runs read content written by strangers: today, the GitHub plugin's reviews and fixes of pull
+requests. They use a separate path through the engine. The threat model and limits are in
+[security.md](security.md).
+
+- **Managed workspaces.** `ManagedWorkspaces.ensure` gives a plugin a workspace of its own
+  (`workspaces.managed_by_plugin`, `managed_key`), network off, cloned with the plugin's own
+  credential. Its DTO carries `managedBy` with the plugin id.
+- **Pinned checkouts.** `Runs.start` with `checkout: { workspaceId, fetchRef, sha, mode }`
+  fetches the ref host-side, checks the commit, and makes a fresh checkout with no remote and no
+  git credentials, without hooks, submodules or LFS. Agent configuration files are removed, and
+  the change is written as data to `.polvo/pr/`. `mode: "edit"` puts it on an `agent/*` branch.
+- **The untrusted profile.** `profile: "untrusted"` (required with a pinned checkout) gives the
+  run read tools only (and edit tools in edit mode): no shell, no web, no app tools, no skills,
+  no memory, never resumed. The harness must declare `capabilities.untrusted`; Claude Code does,
+  Cursor does not.
+- **Committing and publishing.** The agent of an edit run cannot commit, so the host does
+  (`ManagedWorkspaces.commitFix`), with sensitive files left out. `publishFix` pushes the
+  `agent/*` branch, never forced, and refuses CI, hook and package-manager files, `package.json`
+  script changes, sensitive paths, or a head that moved. Then it opens the pull request.
+- **`Sandbox.exec`.** Runs repository commands (a fix's checks) in users mode only: as a slot
+  user from `POLVO_UNTRUSTED_POOL`, in a copy of the committed tree in the slot's own folder, with
+  a fresh HOME, an env built from nothing, no network (or only `POLVO_SANDBOX_REGISTRY` for an
+  install), per-process limits and a timeout. In development mode `Sandbox.available()` says no
+  and nothing runs.
+
+## The model proxy
+
+A harness CLI needs the owner's model credential. Instead of putting it in the child's
+environment, the engine runs a proxy on `127.0.0.1:4423` (`packages/engine/src/egress/model-proxy.ts`).
+Each run gets a per-run token and `ANTHROPIC_BASE_URL` pointing at the proxy; the proxy accepts
+that token only, allows only the harness's declared routes, swaps in the real credential and
+streams the answer. The grant is revoked when the run ends. A harness says what to add through
+`Harness.upstreamAuth()`; a keychain login has nothing to proxy, so it is unchanged.
+`POLVO_MODEL_PROXY=off` turns it off. Detail: [security.md](security.md#s-01-the-model-proxy).
+
+## Notifications (Web Push)
+
+`apps/api/src/push/` sends browser notifications with no third-party library: the encryption of
+RFC 8291 and the VAPID signature of RFC 8292 on `node:crypto`. The notifier listens to two kernel
+events, `approval.requested` and `run.finished`, turns each into a short notice with a link into
+the app (`?space=` picks the space), and sends it to the owner's devices after their switches,
+an "only while away" rule for finished runs, collapsing of repeats and a rate limit. The open app
+reports that it is in view (`POST /api/push/presence`). The service worker `apps/web/public/sw.js`
+shows the notification. Routes are under `/api/push`; subscriptions and switches are landlord
+tables. It is off without `POLVO_VAPID_*` keys. Guide: [notifications.md](notifications.md).
 
 ## Safety layer
 
@@ -314,32 +404,38 @@ Recipes: [patterns.md](patterns.md). Contracts: [kernel README](../packages/kern
 | Budget | `packages/engine/src/budget` | Caps per space, per agent, per run and per automation day, in integer micro-USD. At a cap the run stops and says so |
 | Approvals | `packages/engine/src/approvals` | The row is the truth. The first decision wins, an approval is used at most once, and no answer in time means no |
 | Egress proxy | `packages/engine/src/egress` | With `POLVO_ISOLATION=users`: a CONNECT-only proxy that limits which hosts a run can reach |
-| Audit | `packages/engine/src/audit` | An append-only log of outward actions |
+| Model proxy | `packages/engine/src/egress/model-proxy.ts` | Keeps the model credential out of the run's environment (S-01) |
+| Sandbox | `packages/engine/src/sandbox` | Runs repository commands as a slot user in users mode; refuses in development |
+| Audit | `packages/engine/src/audit` | An append-only log of outward actions, and of plugins' undeclared service use |
 
 **Isolation.** `POLVO_ISOLATION` has two values. `none` is development: agents run as your own OS
 user with your own login, inside the harness's own sandbox. `users` is for a deployed host:
-each space gets its own OS user and network access goes through the egress proxy. Only `none` has
-been run. [dev.md](dev.md) says plainly what development mode does and does not protect.
+each space gets its own OS user from `POLVO_AGENT_POOL`, network access goes through the egress
+proxy, and untrusted commands run as slot users from `POLVO_UNTRUSTED_POOL`. [dev.md](dev.md)
+says plainly what development mode does and does not protect; [security.md](security.md) covers
+both modes and the known limits.
 
 ## Data model
 
 Postgres, through Drizzle. Two levels:
 
-- **Landlord** (`public` schema): BetterAuth's tables, the one-time `bootstrap` claim, `spaces`.
+- **Landlord** (`public` schema): BetterAuth's tables, the one-time `bootstrap` claim, `spaces`,
+  and the Web Push tables `push_subscriptions` and `push_prefs`.
 - **One schema per space** (`space_<32 hex>`): everything else.
 
 | Group | Tables |
 | --- | --- |
 | Settings | `space_settings` |
-| Workspaces | `workspaces` |
+| Workspaces | `workspaces` (a plugin-managed one has `managed_by_plugin` and `managed_key`) |
 | Agents | `agents`, `skills`, `agent_skills`, `agent_credentials`, `delegation_edges` |
 | Secrets and plugins | `credentials` (ciphertext only), `plugin_state` |
 | Conversation | `threads`, `sessions`, `messages`, `runs`, `run_events` |
 | Safety | `approvals`, `audit_log`, `spend`, `permission_rules` |
-| Automations | `automations`, `automation_runs`, `automation_node_runs` |
+| Automations | `automations` (an instance has `source_instance` and `source_params`), `automation_runs`, `automation_node_runs` |
 | Channels | `channel_bindings`, `channel_inbound` |
 | Pages | `pages`, `page_deployments` |
 | Research | the `rs_*` tables |
+| GitHub | `gh_repos`, `gh_prs`, `gh_runs`, `gh_daily`, `gh_identity` |
 
 Money is `bigint` micro-USD everywhere. Closed value sets (run states, end reasons) are exported
 as const arrays, so one list feeds the database check and the TypeScript type.

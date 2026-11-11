@@ -2,6 +2,83 @@
 
 ## Unreleased
 
+### GitHub plugin (new)
+
+- Polvo reviews pull requests as a bot account you own: one comment review per new commit, from
+  a read-only, locked-down run. It never approves, requests changes or merges.
+  [docs/github.md](docs/github.md)
+- **Auto review** and **Auto fix** per repository, with a program picker (Claude Code; Cursor is
+  refused for now), daily limits, and pause per repository or for everything.
+- Auto fix opens a small stacked pull request into the PR's own branch, after the repository's
+  checks pass in a sandbox. In development mode it opens a draft that says checks did not run.
+  Forks get a review only.
+- Findings that need a person arrive as an approval, a `needs-human` comment and label, and a
+  notification. Approve means "fix it".
+- The switches are two ready-made automations you can open, edit, duplicate or reset. Agents get
+  four GitHub tools; anything they post asks you first.
+
+### Notifications (Web Push)
+
+- Settings › Notifications: turn on notifications per device (iPhone: add to the Home Screen
+  first), choose what notifies, see your devices, send a test. [docs/notifications.md](docs/notifications.md)
+- Admins set `POLVO_VAPID_*` once (`polvo vapid-keys`) and keep them. No third-party library.
+
+### Plugin system hardening
+
+- **Breaking for plugin authors:** `manifest.apiVersion` (today `1`) is required, and the
+  manifest is validated with a schema. `manifest.uses` declares services, secrets, hosts and
+  events; undeclared service use is audited (`POLVO_PLUGIN_STRICT=1` refuses it).
+- Every call into a plugin has a deadline and an error boundary. A hung or failing plugin shows
+  as `error` or `degraded` (the failure ledger) instead of taking down the API or a space.
+- Scoped services: bound to one space, no `provide`, no `approvals.decide`. A space that fails to
+  open at boot no longer stops the others.
+- `ctx.jobs`: kernel-owned pollers and one-off jobs, single-flight and aware of sleep.
+- One plugin registry (`apps/api/src/plugins/registry.ts`); the plugins page reads `plugin.facts`
+  and `manifest.icon`. `BundledAgents` service.
+- Bundled automations installed per instance with `$param` slots; triggers may fire with
+  `overlap: "allow"`.
+- Untrusted runs: managed workspaces, pinned checkouts, the untrusted run profile, `commitFix`,
+  `publishFix` and `Sandbox.exec`.
+- The conformance suite checks `apiVersion`, `uses`, deadlines, idempotent reconfigure and leaks,
+  for every plugin. Guide: [docs/writing-a-plugin.md](docs/writing-a-plugin.md).
+
+### Security fixes
+
+From the audit in [docs/reviews/security-review.md](docs/reviews/security-review.md); the design
+is in [docs/security.md](docs/security.md).
+
+- **S-01:** the model credential no longer sits in agents' environments: a local model proxy adds
+  it host-side. `POLVO_MODEL_PROXY=off` restores the old behaviour.
+- **S-02:** Cursor runs refuse repositories with Cursor or Claude permission files; more shells
+  and interpreters are denied.
+- **S-03 (partial):** private run folders and files; a fresh HOME for untrusted runs.
+- **S-04:** a `Host` header check against DNS rebinding (`POLVO_ALLOWED_HOSTS`).
+- **S-05, S-06:** `research_read` follows the run's network setting and connects to the address
+  it vetted; untrusted runs get no app tools.
+- **S-07:** the sign-in rate limit uses the real client address behind a local proxy, plus a
+  per-account limit.
+- **S-08:** commands too long to show in full on an approval card are refused.
+- **S-09:** better-auth 1.7.14, drizzle-orm 0.45.4, @fastify/static 10.1.8.
+- From the round's review: sandboxed checks run in a slot-owned copy, never chowning the checkout
+  (R-01); untrusted HOMEs reachable in users mode (R-02); the loop guard needs the bot's id and an
+  install mark (R-05, R-10); `Sandbox.exec` checks the calling plugin (R-11).
+
+### Refactors
+
+- The tool pipeline split into named steps (H-16); the automation runner's node step extracted
+  (H-19); one graph rule table shared by the validator and the web mock (H-17); one sensitive-path
+  list (H-21).
+- A lint ratchet for complexity, size and empty catches (warnings first). Compose logic moved
+  out of `compose.ts` (H-20). Test hygiene and parallelism that fits an 8-core machine.
+- Report: [docs/reviews/codebase-health.md](docs/reviews/codebase-health.md).
+
+### Deploy
+
+- The homelab setup can run behind Caddy or another reverse proxy, and `deploy.sh release` runs
+  unattended through an askpass helper, with corepack pnpm. Slot users for sandboxed checks,
+  a configurable Postgres port, and an `env.example` that covers every variable.
+  [deploy/homelab/README.md](deploy/homelab/README.md)
+
 ### Docs
 
 Getting the repository ready to publish as open source. No behaviour changed.
@@ -17,6 +94,9 @@ Getting the repository ready to publish as open source. No behaviour changed.
   [patterns](docs/patterns.md), and an index of every doc in [docs/README.md](docs/README.md).
 - `AGENTS.md` and `CLAUDE.md` are now a generic brief for coding agents. Personal references were
   removed from docs and code comments.
+- New guides: [GitHub](docs/github.md), [notifications](docs/notifications.md),
+  [writing a plugin](docs/writing-a-plugin.md) and [security notes](docs/security.md); the
+  architecture, patterns and kernel docs follow the plugin hardening.
 
 ## First version (2026-11-10)
 
