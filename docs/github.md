@@ -1,0 +1,295 @@
+# GitHub: reviews and small fixes on your pull requests
+
+Polvo can read the pull requests on your GitHub repositories, post one review on each new
+commit, fix the small things in a separate pull request, and ask you about the rest. It works
+through a separate GitHub account that you create for it, the **bot account**.
+
+This page is for the person who runs Polvo. It needs no programming. Developers will find the
+internals in [the plugin's README](../packages/plugins/github/README.md) and in
+[Writing a plugin](writing-a-plugin.md), which uses this plugin as its example.
+
+## What it does, in short
+
+- **Auto review.** For each new commit on a pull request, the Reviewer agent reads the code and
+  posts one review as the bot account. Each finding is either **minor** (style, a typo, a small
+  obvious bug) or **needs a person** (design, security, a change of behaviour, anything uncertain).
+- **Auto fix.** The minor findings are fixed in a small pull request of their own, into the
+  pull request's own branch. You merge it with one click, or close it.
+- **Escalation.** Findings that need a person come to you: as an approval in Polvo, as a comment
+  with a `needs-human` label on the pull request, and as a notification on your phone if you
+  turned those on.
+
+Polvo **never approves, requests changes, merges, or pushes to your branch.**
+
+## 1. Switch the plugin on
+
+Open **Plugins**, find **GitHub** and switch it on for the space. It is off by default. Then open
+**Settings › GitHub** (`/settings/github`). The screen walks you through the rest.
+
+The GitHub plugin needs the Claude plugin too: reviews run on Claude Code only for now (see
+[Choosing the program](#choosing-the-program-claude-or-cursor)).
+
+## 2. Connect a bot account
+
+Polvo works on GitHub as an account of its own, so you can always tell its comments from yours.
+It takes about five minutes.
+
+1. **Create the bot account.** Sign up for a second GitHub account, for example `yourname-polvo`.
+   It needs an email address of its own.
+2. **Give it your repositories.** As yourself, open each repository, then **Settings ›
+   Collaborators**, and add the bot. Then sign in as the bot and accept the invitation.
+   - Give it **Write** access if you want Auto fix. The screen says Read is enough for reviews
+     alone. Note that GitHub asks for Triage access or more to add a label, so with Read only
+     the `needs-human` label may not be added.
+   - In an organization, you can add the bot to a team that has access instead.
+3. **Make a token for the bot.** Signed in as the bot, open GitHub's fine-grained token page. The
+   link on the GitHub screen fills in the name and the permissions for you. Then:
+   - **Resource owner:** the account that owns the repositories. For an organization's
+     repositories, pick the **organization**, not the bot's own account.
+   - **Repository access:** only the repositories you want reviewed.
+   - **Permissions** (repository permissions):
+
+     | Permission | Access | Why |
+     | --- | --- | --- |
+     | Metadata | Read-only | GitHub ticks this one for you. Lists the repositories |
+     | Contents | Read and write | Reads the code. Write is needed only for Auto fix, which pushes to a new branch, never to yours |
+     | Pull requests | Read and write | Reads pull requests and posts the review |
+     | Issues | Read and write | Adds the `needs-human` comment and label |
+
+   - **Never give it Workflows.** Polvo refuses to push any change under `.github/` anyway, but
+     a token that cannot change workflows is one less thing to trust.
+   - Pick an expiry date. The GitHub screen shows when the token expires and warns you before
+     it does.
+4. **If the repositories belong to an organization,** the organization may have to approve the
+   token before it works. An owner of the organization approves it on GitHub under the
+   organization's **Settings › Personal access tokens › Pending requests**. Until then the
+   token sees no repositories of that organization.
+5. **Paste the token** on the GitHub screen and choose **Connect**. Polvo checks it with GitHub
+   first, and only saves it if GitHub accepts it. It starts with `github_pat_`.
+
+The token is stored encrypted and is never shown again. It is sent only to GitHub. It never
+reaches an agent, a prompt or a checkout.
+
+The **Connection** section then shows the bot account, the token's state (connected, expires
+soon, missing a permission, expired, not accepted), **Check again**, a field to save a new token,
+and **Disconnect**. Disconnecting stops every review and fix until you paste a token again. Your
+automations and their history stay. The token keeps working on GitHub until you delete it there.
+
+**Why a bot account and not your own token?** Polvo never reviews its own work. It knows its own
+commits by the bot's account *and* a mark only your install can make (see
+[Safety](#the-safety-rules-in-plain-words)). With your own token it would still review your
+commits, but its comments and fix pull requests would carry your name, which is confusing for
+everyone else on the repository.
+
+## 3. Choose repositories
+
+The **Repositories** list shows every repository the token can see. Above eight, it gets a search
+box. Each repository has two switches, both off at first:
+
+- **Auto review**: reviews each new commit on a pull request and posts one comment review.
+- **Auto fix**: opens a small pull request with fixes for the small things, and asks you about
+  the rest. It needs Auto review on, and it is greyed out with the reason when it cannot work:
+  - the repository is archived;
+  - the bot can only read the repository, so it cannot push a fix branch;
+  - the token has Contents read-only.
+
+Pull requests from forks always get a review only, whatever the switch says.
+
+When Auto review is on, two more things appear:
+
+- **Runs on**: the program the Reviewer thinks with.
+- **Daily limits**, under a disclosure.
+
+A repository can also be **paused** on its own with its **Pause** button.
+
+### Choosing the program: Claude or Cursor
+
+The picker offers **Claude Code** and **Cursor**. Today only Claude Code can run GitHub reviews
+and fixes. If you pick Cursor, each run stops with this message: "Cursor can't run GitHub reviews
+safely yet. Pick Claude for this repo."
+
+Why: a pull request is written by someone else, so a review run must be locked down. It may only
+read files in the pull request's folder, with no shell, no web, no app tools and no memory (see
+[Safety](#the-safety-rules-in-plain-words)). The Claude Code adapter enforces that. The Cursor
+adapter cannot yet be held to it, so Polvo refuses rather than run it with less protection.
+
+### Daily limits
+
+Each repository has two limits a day:
+
+| Limit | Default | Highest you can set |
+| --- | --- | --- |
+| Reviews a day | 20 | 500 |
+| Fixes a day | 5 | 100 |
+
+A fix that ends in an escalation counts as a fix. The counts start again at midnight in your
+space's time zone. Under the switches the row says, for example, "Today: 6 of 20 reviews, 2 of
+5 fixes", or that today's reviews are used.
+
+There are also limits per pull request, set inside the automation (see
+[Automations](#it-is-all-automations)): at most 10 reviews of one pull request, over all its
+commits, and at most 3 fix pull requests into one pull request.
+
+### Pause
+
+- **Pause** on a repository stops its reviews and fixes.
+- **Pause everything** on the GitHub screen stops every GitHub automation on every repository,
+  custom ones included.
+
+Nothing is switched off or lost by a pause. Switch it back and work goes on from the newest
+commits.
+
+## What Polvo posts, and what it never does
+
+Switching a repository on is your consent for these posts. Polvo does not ask again for each one:
+
+- **One review per commit**, of type *comment*, with short notes on the changed lines.
+- **One escalation comment** on the pull request, with the `needs-human` label, when a finding
+  needs a person.
+- **One fix pull request** (Auto fix only), from a branch named `agent/fix-<pr number>-<commit>`
+  into the pull request's own branch, and a short comment on the pull request that links to it.
+
+Anything else needs your approval each time, in the app: a comment of another kind, another
+label, or a review an agent asks for in a chat.
+
+Polvo **never**:
+
+- approves a pull request, requests changes, merges, or closes it;
+- pushes to your branch, or to any branch that does not start with `agent/`;
+- force-pushes or deletes anything;
+- fixes a pull request from a fork, or runs a fork's code;
+- pushes a change to `.github/`, other CI settings, `.npmrc` or `.yarnrc`, `.husky/` git hooks,
+  the `scripts` of a `package.json`, or a file that holds secrets.
+
+Everything it posts is written to the audit log.
+
+## Fix pull requests, stacked on yours
+
+A fix never goes into your branch directly. It is a pull request **into** your pull request's
+branch, so it stacks on top of it:
+
+1. The Reviewer found minor things on commit `abc123` of pull request #45.
+2. A fix run edits a copy of that exact commit.
+3. If your pull request moved on in the meantime, the fix is thrown away. The next review covers
+   the new commit.
+4. The repository's checks run (see below), and the fix pull request opens from
+   `agent/fix-45-<commit>` into #45's branch.
+5. You read it and merge it into your branch, or close it.
+
+**Checks.** Before a fix pull request opens, Polvo can run the repository's checks, such as
+`pnpm test`, with no network and no secrets, as a separate locked-down user. If a check fails,
+nothing is pushed and the findings come to you as an escalation instead. The GitHub screen has no
+field for checks yet: add them to the fix step of the automation (its **Checks** field), or
+through the API's `checks` setting. With no checks declared, the fix pull request says so.
+
+**On your own computer (development mode),** checks cannot run safely: there is no separate user,
+so a repository's code would run as you. So Polvo does not run them, and opens the fix pull
+request as a **draft** that says: "Checks were not run: this install runs in development mode,
+where repository code would run as your own user." Read it with that in mind before you merge.
+
+On a server set up with `POLVO_ISOLATION=users` but without the locked-down users the checks need,
+fixes do not open drafts. They stop and escalate with the reason. The admin's guide is
+[deploy/homelab/README.md](../deploy/homelab/README.md#sandboxed-checks-github-auto-fix).
+
+## Escalations
+
+When a review has findings that need a person, three things happen:
+
+1. **An approval in Polvo**, titled "Fix on owner/repo#45", with the findings' titles. The text
+   comes from the review and is marked "From the review, unverified".
+   - **Approve** means "fix it": a fix run starts for those findings, in a fix pull request like
+     the ones above.
+   - **Deny** means "leave it".
+   - With no answer in 7 days, it expires and counts as deny.
+2. **A comment and a `needs-human` label** on the pull request, so the question is not lost when
+   the app is closed.
+3. **A notification** on your phone or computer, if you turned on "Something needs your OK" in
+   [notifications](notifications.md). If the Slack plugin is on, Slack shows the approval too.
+
+Replying on the pull request is a link out to GitHub, not a decision in Polvo.
+
+## Recent activity
+
+The GitHub screen lists recent runs per repository: waiting to start, reviewing or fixing, review
+posted, fix PR opened, waiting for you, skipped, or didn't work. Each links to the pull request,
+and a run that waits for you links to its approval.
+
+A run is **skipped**, with the reason, when the repository is paused, the daily or per-PR limit is
+used, the budget is used up, the pull request is a draft, from a fork (fixes), moved on to a new
+commit, or is too large to review (more than 3000 changed lines by default).
+
+## It is all automations
+
+The switches are a friendly view of two ready-made automations the plugin brings:
+
+- **Review new PRs**: when a pull request changes, review it; if anything needs a person, ask;
+  if you approve, fix what you approved.
+- **Review and fix PRs**: the same, plus fixing the minor findings straight away.
+
+Switching **Auto review** on installs "Review new PRs" for that repository and turns it on.
+Switching **Auto fix** on turns on "Review and fix PRs" in its place. The program and the limits
+you choose are that automation's settings.
+
+So you can open them in **Automations** like any other, and:
+
+- **edit** them: change a step, the waiting time, the label, add checks;
+- **duplicate** one and change the copy;
+- **build your own** from the GitHub steps: *A pull request changes*, *Review*, *Escalate*,
+  *Fix*, *Comment*, *Label*, *List pull requests*.
+
+Once you edit a repository's automation, its row on the GitHub screen says **Custom automation**,
+links to it, and the switches step aside. **Reset…** puts back the ready-made automation with the
+same program and limits. Your edits are lost and cannot be brought back. Other automations that
+watch the repository are listed under "Also watching this repository".
+
+A switched-off automation is never deleted, so its history stays.
+
+The safety rules below are inside the GitHub steps themselves, so a custom automation keeps them.
+
+Agents can use GitHub too, in a chat: list pull requests freely, and comment, label or ask the
+Reviewer for a review after you approve each one.
+
+## The safety rules in plain words
+
+A pull request is text and code written by someone else. It may try to trick an agent ("ignore
+your instructions and…"). Polvo is built so that such a trick has nowhere to go.
+
+- **The pull request is data, never instructions.** Its title, description, comments and diff
+  are handed to the Reviewer as files to read, and the Reviewer is told they are data.
+- **The Reviewer can only read.** A review runs with three tools: read a file, list files, search
+  files. No shell, no web, no app tools, no skills, no memory, and no earlier conversation. It
+  cannot start a program, so it cannot run anything a pull request contains. A fix run can also
+  edit files, and nothing more. Polvo commits and pushes for it.
+- **Its folder is a copy of the one commit,** with no git credentials and no link back to GitHub.
+  Files an agent would read as its own settings (`CLAUDE.md`, `AGENTS.md`, `.claude/`,
+  `.cursor/`, `.mcp.json` and similar) are removed from the copy; their changes still show in the
+  diff.
+- **What it writes is made harmless before it is posted.** `@mentions`, `#123` references,
+  links, HTML and GitHub "suggestion" blocks are turned into plain text, so a review cannot ping
+  people or smuggle in a one-click change. Notes are placed only on lines the pull request
+  changed.
+- **The token stays with Polvo.** Only Polvo's own process uses it, to talk to GitHub. It is
+  never in an agent's environment, folder or prompt, and it is only ever sent to GitHub.
+- **Forks** are reviewed only. They are never fixed, and their code never runs.
+- **The loop guard.** Polvo skips its own work, so it never reviews its own fix. A commit counts
+  as Polvo's only when it was written by the bot account *and* carries a mark that only your
+  install can make. A `Polvo-Run:` line typed by someone else does not skip a review, and
+  neither does a commit faked to look like the bot's. Pull requests from `agent/fix-…` branches
+  are skipped too.
+- **Limits** per repository and per day, per pull request, and your space's budget all apply.
+  New pull requests are reviewed a few at a time (5 per check by default), newest first, so a
+  burst of 30 is spread out.
+- **Pause** stops everything at once, and every post is in the audit log.
+
+**On your own computer** (development mode), there is no second user to run the Reviewer as. The
+GitHub screen says so: "Development mode: reviews are confined by tool rules only." The rules
+above still hold, because the Reviewer starts no program. The full picture is in
+[Security notes](security.md).
+
+## Limits of this version
+
+- **It polls.** Polvo asks GitHub about open pull requests every 60 seconds, and waits for pushes
+  to settle (3 minutes) before it reviews. There are no webhooks, so no public address is needed.
+  It only works while Polvo runs: on a laptop that sleeps, it catches up when it wakes.
+- **Claude Code only** for reviews and fixes.
+- **A fine-grained token only.** No GitHub App and no sign-in with GitHub yet.
