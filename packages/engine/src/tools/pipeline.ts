@@ -12,6 +12,7 @@ import { settleApproval } from "./steps/approval.js";
 import { checkBudget } from "./steps/budget.js";
 import { openCall } from "./steps/context.js";
 import { executeTool } from "./steps/execute.js";
+import { failuresOf } from "./steps/failures.js";
 import { findTool, onSurface } from "./steps/find.js";
 import { checkGrants } from "./steps/grants.js";
 import { recordCall } from "./steps/record.js";
@@ -47,6 +48,14 @@ async function fold<S>(
     if (result !== CONTINUE) return result;
   }
   return CONTINUE;
+}
+
+/** An execution's result goes to the plugin's failure ledger: an error counts, an ok clears. */
+function reportExecution(s: LiveCall, outcome: ToolOutcome): void {
+  const failures = failuresOf(s.deps);
+  if (outcome.status === "error")
+    failures.report(s.space.id, s.pluginId, "tool.execute", new Error(outcome.message));
+  else if (outcome.status === "ok") failures.ok(s.space.id, s.pluginId, "tool.execute");
 }
 
 export function createToolPipeline(deps: ToolPipelineDeps): EngineTools {
@@ -93,6 +102,7 @@ export function createToolPipeline(deps: ToolPipelineDeps): EngineTools {
     const gated = await fold(live, gates);
     if (gated !== CONTINUE) return gated;
     const outcome = await executeTool(live);
+    reportExecution(live, outcome);
     await recordCall(live, outcome);
     if (live.key && outcome.status === "ok") memo.remember(live.key, outcome);
     return outcome;

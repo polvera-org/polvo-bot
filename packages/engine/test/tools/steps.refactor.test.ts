@@ -46,7 +46,12 @@ const echo = defineTool({
 
 function state(over: Partial<CallState> = {}, deps: Partial<ToolPipelineDeps> = {}): CallState {
   return {
-    deps: { redactor, toolTimeoutMs: 1000, ...deps } as ToolPipelineDeps,
+    deps: {
+      redactor,
+      toolTimeoutMs: 1000,
+      services: { maybe: () => undefined },
+      ...deps,
+    } as unknown as ToolPipelineDeps,
     space,
     call: {
       tool: "t_echo",

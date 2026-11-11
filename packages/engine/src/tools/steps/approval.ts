@@ -2,10 +2,12 @@
 // Without an approval id the call asks for one; with one, the approval must be for this action,
 // decided yes, and unused. It is consumed here: an approval authorises one execution.
 import type { Approval, Origin } from "@polvo/kernel";
+import { PluginTimeout, guard } from "@polvo/kernel";
 import { getSpaceSettings } from "@polvo/db";
 
 import { formatMicrousd } from "../../budget/index.js";
 import { inSpace } from "../../core/context.js";
+import { failuresOf } from "./failures.js";
 import type { LiveCall, StepResult } from "./types.js";
 import { AUTOMATION_APPROVAL_TTL_MS, CONTINUE, refused } from "./types.js";
 
@@ -16,16 +18,29 @@ export async function settleApproval(s: LiveCall): Promise<StepResult> {
   return s.call.approvalId ? useApproval(s, s.call.approvalId) : askApproval(s);
 }
 
-/** What the owner is asked: the tool's own `confirm`, or the per-call cap's sentence. */
+/** The tool's `confirm` took longer than its deadline: the call is refused as blocked (H-02). */
+export const CONFIRM_TIMED_OUT = "The tool's check took too long.";
+
+/**
+ * What the owner is asked: the tool's own `confirm`, or the per-call cap's sentence. `confirm` is
+ * plugin code: it runs under `guard`, and a throw or a timeout is reported to the plugin's ledger.
+ * A throw passes through (the pipeline answers it as an error); a timeout becomes `blocked`.
+ */
 async function confirmRequest(s: LiveCall) {
-  const { tool, input, ctx, estimate } = s;
-  return tool.confirm
-    ? await tool.confirm(input, ctx)
-    : {
-        action: tool.title,
-        summary: `This call is estimated at ${formatMicrousd(estimate)}, above the per-call limit.`,
-        binding: input,
-      };
+  const { deps, tool, input, ctx, estimate } = s;
+  if (!tool.confirm)
+    return {
+      action: tool.title,
+      summary: `This call is estimated at ${formatMicrousd(estimate)}, above the per-call limit.`,
+      binding: input,
+    };
+  try {
+    return await guard(s.pluginId, "tool.confirm", () => tool.confirm!(input, ctx));
+  } catch (err) {
+    failuresOf(deps).report(s.space.id, s.pluginId, "tool.confirm", err);
+    if (err instanceof PluginTimeout) return { blocked: CONFIRM_TIMED_OUT };
+    throw err;
+  }
 }
 
 export async function askApproval(s: LiveCall): Promise<StepResult> {

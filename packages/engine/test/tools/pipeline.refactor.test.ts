@@ -2,17 +2,19 @@
 // dependency is a small fake, so the paths the database suite (pipeline.test.ts) covers thinly
 // are pinned here: idempotency replay, a throwing estimate, the execute timeout, the order of the
 // early refusals, the audit row's actor, and the output cut.
-import { describe, expect, it } from "vitest";
-import { defineTool, withSpend } from "@polvo/kernel";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { PluginFailures, defineTool, withSpend } from "@polvo/kernel";
 import type {
   Approval,
   Grants,
   Origin,
+  PluginFailureSink,
   Registry,
   Services,
   SpaceRef,
   ToolDef,
 } from "@polvo/kernel";
+import { createFakePluginFailures } from "@polvo/kernel/testing";
 import { z } from "zod";
 
 import { MAX_TOOL_TEXT, createSecretRedactor, createToolPipeline } from "../../src/index.js";
@@ -35,7 +37,10 @@ interface Fakes {
   approvals: Map<string, Approval>;
 }
 
-function fakes(defs: ToolDef[], over: { budgetOk?: boolean; timeoutMs?: number } = {}): Fakes {
+function fakes(
+  defs: ToolDef[],
+  over: { budgetOk?: boolean; timeoutMs?: number; failures?: PluginFailureSink } = {},
+): Fakes {
   const byName = new Map(defs.map((d) => [d.name, d]));
   const audit: Fakes["audit"] = [];
   const calls = { checkGrant: 0, budget: 0, consume: 0 };
@@ -55,7 +60,10 @@ function fakes(defs: ToolDef[], over: { budgetOk?: boolean; timeoutMs?: number }
   };
   const deps = {
     registry: () => registry,
-    services: { get: () => undefined, maybe: () => undefined } as unknown as Services,
+    services: {
+      get: () => undefined,
+      maybe: (key: unknown) => (key === PluginFailures ? over.failures : undefined),
+    } as unknown as Services,
     approvals: {
       get: (_s: SpaceRef, id: string) => {
         const a = approvals.get(id);
@@ -415,5 +423,86 @@ describe("tool pipeline characterisation (no database)", () => {
     expect(JSON.stringify(out)).toContain("confirm broke");
     expect(JSON.stringify(out)).not.toContain(SECRET);
     expect(f.audit).toEqual([]);
+  });
+});
+
+// R2 (design §5.1): plugin calls in the pipeline run under `guard`, and failures are reported.
+describe("tool pipeline plugin guard and failure reports", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const tool = (over: Partial<ToolDef>): ToolDef =>
+    defineTool({
+      name: "t_g",
+      title: "G",
+      description: "Guarded.",
+      input: z.object({}),
+      output: z.object({}),
+      effect: "read",
+      execute: () => Promise.resolve({ output: {} }),
+      ...over,
+    });
+  const call = (t: ToolDef) => ({ tool: t.name, input: {}, origin: owner, grants: grantAll([t]) });
+
+  it("refuses as blocked when confirm passes its deadline, and reports it", async () => {
+    vi.useFakeTimers();
+    const sink = createFakePluginFailures();
+    const t = tool({ effect: "outward", confirm: () => new Promise(() => {}) });
+    const pending = createToolPipeline(fakes([t], { failures: sink }).deps).invoke(space, call(t));
+    await vi.advanceTimersByTimeAsync(5_001);
+    expect(await pending).toEqual({
+      status: "refused",
+      reason: "blocked",
+      message: "The tool's check took too long.",
+    });
+    expect(sink.events).toEqual([
+      {
+        kind: "report",
+        spaceId: "s1",
+        pluginId: "testkit",
+        op: "tool.confirm",
+        message: expect.stringContaining("timed out") as unknown,
+      },
+    ]);
+  });
+
+  it("reports a confirm or estimate that throws", async () => {
+    const sink = createFakePluginFailures();
+    const c = tool({ effect: "outward", confirm: () => Promise.reject(new Error("c broke")) });
+    const e = tool({
+      name: "t_e",
+      estimateCost: () => {
+        throw new Error("e broke");
+      },
+    });
+    const tools = createToolPipeline(fakes([c, e], { failures: sink }).deps);
+    expect((await tools.invoke(space, call(c))).status).toBe("error");
+    expect((await tools.invoke(space, call(e))).status).toBe("error");
+    expect(sink.events.map((x) => [x.op, x.kind === "report" && x.message])).toEqual([
+      ["tool.confirm", "c broke"],
+      ["tool.estimate", "e broke"],
+    ]);
+  });
+
+  it("reports an execution's error and clears on ok; a refusal reports nothing", async () => {
+    const sink = createFakePluginFailures();
+    const good = tool({});
+    const bad = tool({ name: "t_bad", execute: () => Promise.reject(new Error("x broke")) });
+    const tools = createToolPipeline(fakes([good, bad], { failures: sink }).deps);
+    await tools.invoke(space, call(bad));
+    await tools.invoke(space, call(good));
+    await tools.invoke(space, { ...call(good), grants: { tools: [], credentials: [] } });
+    await tools.invoke(space, { ...call(good), input: 5 });
+    expect(sink.events).toEqual([
+      {
+        kind: "report",
+        spaceId: "s1",
+        pluginId: "testkit",
+        op: "tool.execute",
+        message: "Error: x broke",
+      },
+      { kind: "ok", spaceId: "s1", pluginId: "testkit", op: "tool.execute" },
+    ]);
   });
 });
