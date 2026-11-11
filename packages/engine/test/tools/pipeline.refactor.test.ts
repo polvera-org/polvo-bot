@@ -4,7 +4,15 @@
 // early refusals, the audit row's actor, and the output cut.
 import { describe, expect, it } from "vitest";
 import { defineTool, withSpend } from "@polvo/kernel";
-import type { Approval, Grants, Origin, Registry, Services, SpaceRef, ToolDef } from "@polvo/kernel";
+import type {
+  Approval,
+  Grants,
+  Origin,
+  Registry,
+  Services,
+  SpaceRef,
+  ToolDef,
+} from "@polvo/kernel";
 import { z } from "zod";
 
 import { MAX_TOOL_TEXT, createSecretRedactor, createToolPipeline } from "../../src/index.js";
@@ -13,7 +21,12 @@ import type { ToolPipelineDeps } from "../../src/index.js";
 const SECRET = "ghp_Zx81kQ0pLmN7vB3cR5tY9uW2aS4dF6gH8jK0";
 const space: SpaceRef = { id: "s1", schemaName: "space_s1", slug: "s1", timezone: "UTC" };
 const owner: Origin = { kind: "owner", userId: "u1" };
-const auto: Origin = { kind: "automation", automationId: "a1", automationRunId: "r1", nodeId: "n1" };
+const auto: Origin = {
+  kind: "automation",
+  automationId: "a1",
+  automationRunId: "r1",
+  nodeId: "n1",
+};
 
 interface Fakes {
   deps: ToolPipelineDeps;
@@ -149,7 +162,13 @@ describe("tool pipeline characterisation (no database)", () => {
     expect(refused).toMatchObject({ status: "refused", reason: "grant" });
     // Errors are not remembered.
     for (let i = 0; i < 2; i += 1)
-      await tools.invoke(space, { tool: "t_flaky", input: {}, origin: owner, grants, idempotencyKey: "e" });
+      await tools.invoke(space, {
+        tool: "t_flaky",
+        input: {},
+        origin: owner,
+        grants,
+        idempotencyKey: "e",
+      });
     expect(fails).toBe(2);
   });
 
@@ -209,7 +228,9 @@ describe("tool pipeline characterisation (no database)", () => {
       grants: { tools: ["t_slot"], credentials: "plugin_slots" },
     });
     expect(broke).toMatchObject({ status: "refused", reason: "budget" });
-    expect(broke.status === "refused" && broke.message).toContain("Part of the spend is estimated.");
+    expect(broke.status === "refused" && broke.message).toContain(
+      "Part of the spend is estimated.",
+    );
   });
 
   it("answers a throwing estimate with a redacted error, before the budget and the tool", async () => {
@@ -285,12 +306,15 @@ describe("tool pipeline characterisation (no database)", () => {
       input: z.object({}),
       output: z.object({ s: z.string() }),
       effect: "read",
-      execute: () => Promise.resolve({ output: { s: "a".repeat(MAX_TOOL_TEXT) }, costMicrousd: 12.6 }),
+      execute: () =>
+        Promise.resolve({ output: { s: "a".repeat(MAX_TOOL_TEXT) }, costMicrousd: 12.6 }),
     });
     const f = fakes([spend, long]);
     const tools = createToolPipeline(f.deps);
     const grants = grantAll([spend, long]);
-    expect(await tools.invoke(space, { tool: "t_spend", input: {}, origin: owner, grants })).toEqual({
+    expect(
+      await tools.invoke(space, { tool: "t_spend", input: {}, origin: owner, grants }),
+    ).toEqual({
       status: "error",
       message: "Error: second step",
       costMicrousd: 700,
@@ -326,8 +350,8 @@ describe("tool pipeline characterisation (no database)", () => {
       }) as unknown as Approval;
     f.approvals.set("ap1", approval("ap1", auto));
     f.approvals.set("ap2", approval("ap2", owner));
-    f.approvals.set("ap3", { ...approval("ap3", owner), status: "denied" } as Approval);
-    f.approvals.set("ap4", { ...approval("ap4", owner), tool: "other" } as Approval);
+    f.approvals.set("ap3", { ...approval("ap3", owner), status: "denied" });
+    f.approvals.set("ap4", { ...approval("ap4", owner), tool: "other" });
     const tools = createToolPipeline(f.deps);
     const grants = grantAll([post]);
     const call = { tool: "t_post", input: { text: "hi" }, grants };
