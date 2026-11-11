@@ -97,4 +97,15 @@ describe("claude harness conformance", () => {
 
 describe("claude plugin conformance", () => {
   registerConformance(pluginConformance(claudePlugin), it);
+  // The "Send a test prompt" button, pressed against the fake CLI (R-12): never a real `claude`.
+  // The probe env is built from nothing, so the fake gets no fixture and fails like a broken CLI;
+  // the button must still answer { ok, message } in time.
+  registerConformance(
+    pluginConformance(claudePlugin, {
+      config: { binaryPath: FAKE_CLI_PATH },
+      secrets: { token: TOKEN },
+      actions: true,
+    }),
+    it,
+  );
 });

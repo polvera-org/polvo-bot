@@ -12,6 +12,7 @@ import { finishReview, startReview } from "../src/review.js";
 import { runDto } from "../src/store.js";
 import { buildTools } from "../src/tools.js";
 import {
+  BOT,
   databaseAvailable,
   findingsMessage,
   human,
@@ -119,6 +120,25 @@ describe.skipIf(!available)("escalate, fix and tools", () => {
 
     await w.fakes.approvals.decide(w.space, approval.id, "approve", { userId: "owner", via: "app" });
     expect(await node.resume!(c, asked.wait)).toMatchObject({ status: "succeeded", port: "approved", output: { decision: "approved" } });
+  });
+
+  it("finds its comment by the bot's id too, never a participant's copy of the marker (R-10)", async () => {
+    const review = await setup();
+    const comments = (w.gh.state.repos[REPO]!.comments[1] ??= []);
+    comments.push({
+      id: 9,
+      body: `look here <!-- polvo:escalate review=${review.id} -->`,
+      user: { login: "mallory", id: 66 },
+      html_url: "https://evil.example/c9",
+    });
+    const asked = await nodes.get("github.escalate")!.run!(ctx({ reviewId: review.id }, "github.escalate"));
+    expect(asked).toMatchObject({ status: "waiting" });
+    expect(comments).toHaveLength(2);
+    const mine = comments[1]!;
+    expect(mine.user.id).toBe(BOT.id);
+    const approval = w.fakes.approvals.pending()[0]!;
+    expect(approval.details).toContainEqual({ label: "Comment", value: mine.html_url });
+    expect(JSON.stringify(approval.details)).not.toContain("evil.example");
   });
 
   it("takes denied when nothing needs a person, and when the owner says leave it", async () => {

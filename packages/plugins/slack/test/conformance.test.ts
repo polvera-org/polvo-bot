@@ -19,6 +19,8 @@ describe("plugin conformance", async () => {
     pluginConformance(createSlackPluginForFake(fake), {
       config: { ownerUserId: OWNER },
       secrets: { botToken: app.botToken, appToken: app.appToken },
+      // Its settings buttons, pressed against the fake Slack (R-12).
+      actions: true,
     }),
     it,
   );

@@ -18,7 +18,7 @@ import {
 } from "@polvo/shared";
 
 import { buildEscalation, escalateMarker } from "./markdown.js";
-import { emitRun, pauseOf, redactorOf, withApi, type Scope } from "./scope.js";
+import { botUserId, emitRun, pauseOf, redactorOf, withApi, type Scope } from "./scope.js";
 
 type Ctx = NodeRunContext<GithubEscalateNodeConfig>;
 type Result = NodeResult<GithubEscalateNodeOutput>;
@@ -52,10 +52,15 @@ const denied = (row: GhRun, decision: "denied" | "expired", commentUrl: string |
   summary,
 });
 
+/**
+ * polvo's escalation comment on the PR: the review's marker AND written by the bot's account
+ * (R-10). The marker alone is public (it is in the posted review), so anyone could post it first.
+ */
 async function findComment(s: Scope, row: GhRun): Promise<string | null> {
   const marker = escalateMarker(row.id);
+  const bot = await botUserId(s);
   const comments = await withApi(s, (api) => api.comments(row.fullName, row.prNumber));
-  return comments.find((c) => (c.body ?? "").includes(marker))?.html_url ?? null;
+  return comments.find((c) => c.user?.id === bot && (c.body ?? "").includes(marker))?.html_url ?? null;
 }
 
 /** Posts the comment (once, found again by its marker) and the label. */

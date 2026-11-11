@@ -1,6 +1,7 @@
 {
   "$schema": "https://turbo.build/schema.json",
   "globalPassThroughEnv": ["NODE_ENV", "VITE_*"],
+  "concurrency": "4",
   "tasks": {
     "build": {
       "dependsOn": ["^build"],

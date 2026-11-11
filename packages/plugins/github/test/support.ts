@@ -36,6 +36,7 @@ import {
 } from "@polvo/kernel/testing";
 
 import { githubEnv } from "../src/env.js";
+import { markKeyOf, runMark } from "../src/mark.js";
 import type { Scope } from "../src/scope.js";
 import { spaceStore } from "../src/store.js";
 import { startFakeGithub, type FakeGithub } from "../src/testing/index.js";
@@ -88,6 +89,15 @@ export const BOT = { id: 4242, login: "polvo-bot", avatar_url: "https://avatars.
 export const TOKEN = `github_pat_${"t".repeat(40)}`;
 export const REPO = "acme/app";
 export const sha = (c: string) => c.repeat(40).slice(0, 40);
+/** The install's loop-guard mark key in these tests (the host derives the real one). */
+export const MARK_KEY = "ab".repeat(32);
+
+/** A commit message with a valid polvo trailer for `ledgerId` on `parentSha`, as a fix commit has. */
+export function markedMessage(space: SpaceRef, o: { ledgerId: string; parentSha: string; repo?: string }): string {
+  const key = markKeyOf(MARK_KEY)(space.id)!;
+  const mark = runMark(key, { repo: o.repo ?? REPO, ledgerId: o.ledgerId, parentSha: o.parentSha });
+  return `polvo: fix findings in #1\n\nPolvo-Run: ${o.ledgerId} ${mark}`;
+}
 
 export interface World {
   space: SpaceRef;
@@ -148,7 +158,7 @@ export async function world(db: TestDb, o: { token?: string | null } = {}): Prom
   const scope: Scope = {
     space,
     ctx,
-    deps: { store: spaceStore, now: () => clock.now, env: () => env },
+    deps: { store: spaceStore, now: () => clock.now, env: () => env, markKey: markKeyOf(MARK_KEY) },
     rate: { current: null },
   };
   return {

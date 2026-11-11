@@ -7,6 +7,7 @@ import { Redact, type ScopedServices, type SpaceContext, type SpaceRef } from "@
 import { createGithubApi, isGithubError, type GithubApi, type RateLimit } from "./api.js";
 import { learnFromForbidden, mergeScopes, storedScopes, tokenKindOf, TOKEN_SLOT } from "./connection.js";
 import type { GithubEnv } from "./env.js";
+import { isOwnCommit, runMark, type MarkInput, type MarkKey } from "./mark.js";
 import type { Store } from "./store.js";
 
 declare module "@polvo/kernel" {
@@ -20,6 +21,8 @@ export interface PluginDeps {
   store: Store;
   now: () => Date;
   env: () => GithubEnv;
+  /** The space's loop-guard mark key (`mark.ts`). Absent: no commit counts as polvo's own by mark. */
+  markKey?: MarkKey;
   fetch?: typeof fetch;
 }
 
@@ -87,6 +90,25 @@ export async function botUserId(s: Scope): Promise<number | null> {
   // next check record the rest.
   const me = await withApi(s, (api) => api.user());
   return me.user.id;
+}
+
+/** This space's loop-guard mark key, or null. */
+export const markKeyFor = (s: Scope): Buffer | null => s.deps.markKey?.(s.space.id) ?? null;
+
+/** The mark for a fix commit's trailer, or null when the install has no mark key. */
+export const markOf = (s: Scope, o: MarkInput): string | null => {
+  const key = markKeyFor(s);
+  return key ? runMark(key, o) : null;
+};
+
+/**
+ * Is this head commit polvo's own (R-05)? Only when the bot's account wrote it AND it carries this
+ * install's mark. The fix-branch name is checked by the callers first.
+ */
+export async function ownCommit(s: Scope, repo: string, sha: string, bot: number | null): Promise<boolean> {
+  if (bot === null) return false;
+  const commit = await withApi(s, (api) => api.commit(repo, sha));
+  return isOwnCommit({ key: markKeyFor(s), bot, repo, commit });
 }
 
 /** The global pause (plugin setting) or the repo's own. */

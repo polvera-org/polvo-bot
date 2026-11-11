@@ -372,6 +372,8 @@ describe("first run", () => {
     const user = userEvent.setup();
     stubViewport("phone");
     const { router } = await fresh();
+    // The path changes before the step renders; under load a tab could land on an empty page.
+    await button("Let's start");
     await user.tab();
     expect(screen.getByRole("button", { name: "Let's start" })).toHaveFocus();
     await user.keyboard("{Enter}");

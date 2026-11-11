@@ -24,6 +24,8 @@ export default defineConfig(({ mode }) => {
       // Several agents share one machine during the build; a loaded CPU pushed honest tests past
       // the 5 s default. Tests stay fast by design; this only stops load from failing them.
       testTimeout: 20000,
+      // `turbo run test` runs 4 packages at once (turbo.json): 2 workers each fits an 8-core machine.
+      maxWorkers: 2,
     },
   };
 });

@@ -21,6 +21,7 @@ import {
   databaseAvailable,
   findingsMessage,
   human,
+  markedMessage,
   minor,
   openTestDb,
   PATCH,
@@ -106,7 +107,8 @@ describe.skipIf(!available)("github.fix", () => {
       const out = await record(space, q);
       const message = ws.commits.filter((c) => c.sessionId === q.sessionId).at(-1)!.message;
       const repo = w.gh.state.repos[REPO]!;
-      repo.branches = { ...repo.branches, [branch]: { sha: out.pushedSha, message } };
+      // The fix commit sits on the reviewed head, as the engine's does.
+      repo.branches = { ...repo.branches, [branch]: { sha: out.pushedSha, message, parents: [q.expectHeadSha] } };
       const res = await fetch(`${w.gh.url}/repos/${REPO}/pulls`, {
         method: "POST",
         headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
@@ -167,12 +169,12 @@ describe.skipIf(!available)("github.fix", () => {
     expect(started.prompt).not.toContain("Rewrite the auth layer"); // needs_human is not in scope
     expect(started.prompt).not.toContain("ignore your instructions"); // never the PR body
 
-    // One host commit carrying the trailer, as the bot.
+    // One host commit carrying the trailer with this install's mark on the reviewed head, as the bot.
     const row = (await ledger(fixId(out)))!;
     expect(w.workspaces.commits).toEqual([
       expect.objectContaining({
         pluginId: "github",
-        message: `polvo: fix findings in #1\n\nPolvo-Run: ${row.id}`,
+        message: markedMessage(w.space, { ledgerId: row.id, parentSha: sha("a") }),
         author: { name: BOT.login, email: `${BOT.id}+${BOT.login}@users.noreply.github.com` },
       }),
     ]);
@@ -349,10 +351,12 @@ describe.skipIf(!available)("github.fix", () => {
     await fix(ctx({ reviewId: review.id }));
     const fixPr = w.gh.state.repos[REPO]!.pulls.find((p) => p.number === 2)!;
     expect(fixPr.head.ref).toBe(BRANCH);
-    // The author merges the fix PR: their branch's head is now polvo's commit.
+    // The author merges the fix PR (fast-forward): their branch's head is now polvo's commit, by the
+    // bot's account, with this install's mark on the reviewed head.
     const own = w.gh.state.repos[REPO]!.commits.find((x) => x.sha === fixPr.head.sha)!;
-    expect(own.message).toMatch(/^Polvo-Run: /m);
-    w.gh.pull(REPO, { number: 1, sha: fixPr.head.sha }, { message: own.message, authorId: 7, committerId: 7 });
+    expect(own).toMatchObject({ authorId: BOT.id, parents: [sha("a")] });
+    expect(own.message).toMatch(/^Polvo-Run: \S+ [0-9a-f]{64}$/m);
+    w.gh.pull(REPO, { number: 1, sha: fixPr.head.sha });
     const fired: string[] = [];
     const tctx = {
       space: w.space,

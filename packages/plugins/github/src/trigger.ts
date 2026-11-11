@@ -1,8 +1,9 @@
 // `github.pull_request` (contract §2.1): polls a repo's open PRs through the kernel poller
 // (`ctx.jobs`, G4), with the stored ETag, and fires once per head commit per automation
-// (`<repo>#<n>@<sha>`, `overlap: "allow"`, G9). Polvo's own heads are skipped by the bot's user id,
-// the `Polvo-Run:` trailer and the fix-branch name. After a sleep (or on the first tick) at most
-// `catchUp` PRs fire, newest head first; the rest fire on later ticks.
+// (`<repo>#<n>@<sha>`, `overlap: "allow"`, G9). Polvo's own heads are skipped by the fix-branch
+// name, or by the bot's user id AND this install's mark on the `Polvo-Run:` trailer (`mark.ts`).
+// Every tick (after a sleep too) at most `catchUp` PRs fire, newest head first; the rest fire on
+// later ticks.
 import {
   closeGhPrsExcept,
   getGhRepo,
@@ -22,7 +23,7 @@ import {
 
 import { isGithubError } from "./api.js";
 import { seenOf } from "./review.js";
-import { botUserId, hasToken, withApi, type Scope } from "./scope.js";
+import { botUserId, hasToken, ownCommit, withApi, type Scope } from "./scope.js";
 
 type Outcome = "ok" | "not_modified" | "rate_limited" | "error";
 
@@ -66,14 +67,15 @@ async function refresh(s: Scope, repo: string): Promise<{ etag: string | null } 
   return { etag: answer.etag };
 }
 
-/** The bot's own head? Checked once per head and remembered. */
+/**
+ * The bot's own head? The fix-branch name, or the bot's id AND this install's mark (R-05). Checked
+ * once per head and remembered; not remembered while the bot's id is unknown.
+ */
 async function own(s: Scope, pr: GhPr, bot: number | null): Promise<boolean> {
   if (GITHUB_FIX_BRANCH_RE.test(pr.headRef)) return true;
   if (pr.headOwn !== null) return pr.headOwn;
-  const c = await withApi(s, (api) => api.commit(pr.fullName, pr.headSha));
-  const mine =
-    /^Polvo-Run:/m.test(c.commit.message) ||
-    (bot !== null && (c.author?.id === bot || c.committer?.id === bot));
+  if (bot === null) return false;
+  const mine = await ownCommit(s, pr.fullName, pr.headSha, bot);
   await s.deps.store.run(s.space, (db) => setGhPrHeadOwn(db, pr.fullName, pr.number, pr.headSha, mine));
   return mine;
 }
@@ -116,7 +118,7 @@ export async function pollOnce(
   s: Scope,
   tctx: TriggerContext<GithubPullRequestTriggerConfig>,
   armed: Armed,
-  info: { overdueBy: number },
+  _info: { overdueBy: number },
 ): Promise<void | { nextInMs?: number }> {
   const { config } = tctx;
   const repo = config.repo;
@@ -140,14 +142,17 @@ export async function pollOnce(
   }
   const now = s.deps.now();
   const open = await s.deps.store.run(s.space, (db) => listOpenGhPrs(db, repo));
-  const catchingUp = armed.ticks === 0 || info.overdueBy > 2 * interval;
   armed.ticks++;
-  let candidates = open.filter((pr) => armed.fired.get(pr.number) !== pr.headSha && wanted(pr, config, now));
+  const candidates = open.filter((pr) => armed.fired.get(pr.number) !== pr.headSha && wanted(pr, config, now));
   const bot = candidates.length ? await botUserId(s).catch(() => null) : null;
+  // At most `catchUp` PRs per tick, every tick (R-13): 30 PRs from a dependency bot fire over
+  // several ticks, newest head first, never all at once. The rest stay for the next ticks.
   const firing: GhPr[] = [];
-  for (const pr of candidates) if (!(await own(s, pr, bot))) firing.push(pr);
-  candidates = catchingUp ? firing.slice(0, config.catchUp) : firing;
   for (const pr of candidates) {
+    if (firing.length >= config.catchUp) break;
+    if (!(await own(s, pr, bot))) firing.push(pr);
+  }
+  for (const pr of firing) {
     await tctx.fire({ key: `${repo}#${pr.number}@${pr.headSha}`, payload: payloadOf(pr, now), overlap: "allow" });
     armed.fired.set(pr.number, pr.headSha);
   }
