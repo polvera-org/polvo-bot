@@ -1,11 +1,46 @@
 // A local fake of the GitHub REST endpoints the plugin calls, for tests and the live check
 // (`POLVO_GITHUB_API_BASE`). State is plain data the test edits; every write is recorded. With
 // `gitRoot` it also serves bare repositories over smart HTTP through `git http-backend`, so a
-// managed workspace can clone from it (`POLVO_GITHUB_GIT_BASE`).
-import { spawn } from "node:child_process";
+// managed workspace can clone from it and a fix branch can be pushed to it
+// (`POLVO_GITHUB_GIT_BASE`); `gitPull` and `pushToHead` make real pull requests there.
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+
+/** git with no user or system config, as a fixed author. Throws on failure. */
+function runGit(cwd: string, ...args: string[]): string {
+  const r = spawnSync("git", args, {
+    cwd,
+    encoding: "utf8",
+    env: {
+      PATH: process.env.PATH ?? "/usr/bin:/bin",
+      GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_AUTHOR_NAME: "dev",
+      GIT_AUTHOR_EMAIL: "dev@example.invalid",
+      GIT_COMMITTER_NAME: "dev",
+      GIT_COMMITTER_EMAIL: "dev@example.invalid",
+    },
+  });
+  if (r.status !== 0) throw new Error(`fake GitHub: git ${args[0]} failed: ${r.stderr}`);
+  return r.stdout.trim();
+}
+
+/** Writes the files in a work tree and commits them; answers the new sha. */
+function commitFiles(work: string, files: Record<string, string>, message: string): string {
+  for (const [rel, body] of Object.entries(files)) {
+    const file = join(work, rel);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, body);
+  }
+  runGit(work, "add", "-A");
+  runGit(work, "commit", "-q", "--allow-empty", "-m", message);
+  return runGit(work, "rev-parse", "HEAD");
+}
 
 export interface FakeUser {
   id: number;
@@ -55,6 +90,13 @@ export interface FakeRepo {
   commits: FakeCommit[];
   comments: Record<number, { id: number; body: string; user: { login: string; id: number }; html_url: string }[]>;
   labels: Record<number, string[]>;
+  /**
+   * Branch tips for a repo with no bare repository behind it, so `POST /pulls` can open a PR from a
+   * branch a test says was pushed. With `gitRoot`, the bare repository's refs are read instead.
+   */
+  branches?: Record<string, { sha: string; message: string }>;
+  /** Branches GitHub reports as protected. */
+  protectedBranches?: string[];
 }
 
 export interface FakeWrite {
@@ -75,6 +117,8 @@ export interface FakeGithubState {
   rateRemaining: number;
   /** Fail the next N calls to this path prefix with this status. */
   failNext: { prefix: string; status: number; count: number }[];
+  /** Every push over smart HTTP: the repo and whether the token was accepted. */
+  pushes: { repo: string; token: string | null; accepted: boolean }[];
 }
 
 export interface FakeGithub {
@@ -87,6 +131,19 @@ export interface FakeGithub {
   /** Adds or replaces a PR, with its head commit. */
   pull(fullName: string, p: Partial<FakePull> & { number: number; sha: string }, commit?: Partial<FakeCommit>): FakePull;
   reviews(fullName?: string): FakeWrite[];
+  /** Every `POST /repos/:o/:r/pulls` (fix PRs). */
+  openedPulls(fullName?: string): FakeWrite[];
+  /**
+   * With `gitRoot`: a real PR. Makes the bare repository `<gitRoot>/<owner>/<repo>.git` if needed
+   * (one commit on `base`), commits `files` on the head branch, sets `refs/pull/<n>/head` and
+   * adds the PR, with its patches, to the API.
+   */
+  gitPull(
+    fullName: string,
+    p: { number: number; files: Record<string, string>; title?: string; body?: string; base?: string; headRef?: string; message?: string },
+  ): FakePull;
+  /** With `gitRoot`: the author pushes again to the PR's branch (its head moves). */
+  pushToHead(fullName: string, number: number, files: Record<string, string>, message?: string): FakePull;
   close(): Promise<void>;
 }
 
@@ -113,6 +170,7 @@ async function readBody(req: IncomingMessage): Promise<unknown> {
 
 const NEEDS: { re: RegExp; method?: string; perm: "contents" | "pull_requests" | "issues" | "metadata"; access: "read" | "write" }[] = [
   { re: /\/pulls\/\d+\/reviews$/, method: "POST", perm: "pull_requests", access: "write" },
+  { re: /\/pulls$/, method: "POST", perm: "pull_requests", access: "write" },
   { re: /\/issues\/\d+\/(comments|labels)/, method: "POST", perm: "issues", access: "write" },
   { re: /\/issues\/\d+\/labels\//, method: "DELETE", perm: "issues", access: "write" },
   { re: /\/pulls/, perm: "pull_requests", access: "read" },
@@ -139,7 +197,21 @@ function pullJson(repo: FakeRepo, p: FakePull, url: string) {
 }
 
 export async function startFakeGithub(o: { gitRoot?: string; port?: number } = {}): Promise<FakeGithub> {
-  const state: FakeGithubState = { tokens: {}, repos: {}, requests: [], writes: [], rateRemaining: 5000, failNext: [] };
+  const state: FakeGithubState = { tokens: {}, repos: {}, requests: [], writes: [], rateRemaining: 5000, failNext: [], pushes: [] };
+  /** Push access: the repo says so, else the token's Contents permission. */
+  const canPush = (repo: FakeRepo, t: FakeToken) => repo.push ?? RANK[t.permissions?.contents ?? "write"] >= RANK.write;
+  const bareOf = (fullName: string) => (o.gitRoot ? join(o.gitRoot, `${fullName}.git`) : null);
+  /** A branch tip and its message: the test's record, else the bare repository. */
+  function branchTip(repo: FakeRepo, branch: string): { sha: string; message: string } | null {
+    const known = repo.branches?.[branch];
+    if (known) return known;
+    const bare = bareOf(repo.full_name);
+    if (!bare || !existsSync(bare)) return null;
+    const r = spawnSync("git", ["--git-dir", bare, "log", "-1", "--format=%H%n%B", `refs/heads/${branch}`, "--"], { encoding: "utf8" });
+    if (r.status !== 0) return null;
+    const [sha, ...msg] = r.stdout.split("\n");
+    return sha ? { sha, message: msg.join("\n").trim() } : null;
+  }
   let url = "";
   let nextId = 1000;
 
@@ -208,12 +280,44 @@ export async function startFakeGithub(o: { gitRoot?: string; port?: number } = {
         private: repo.private ?? false,
         default_branch: repo.default_branch ?? "main",
         archived: repo.archived ?? false,
-        permissions: { push: repo.push ?? true },
+        permissions: { push: canPush(repo, t) },
       }, h);
+    const bm = /^\/branches\/(.+)$/.exec(rest);
+    if (bm && method === "GET") {
+      const name = decodeURIComponent(bm[1]!);
+      return send(res, 200, { name, protected: (repo.protectedBranches ?? []).includes(name) }, h);
+    }
+    if (rest === "/pulls" && method === "POST") {
+      const b = (body ?? {}) as { title?: unknown; head?: unknown; base?: unknown; body?: unknown; draft?: unknown };
+      if (typeof b.title !== "string" || typeof b.head !== "string" || typeof b.base !== "string")
+        return send(res, 422, { message: "Validation Failed" }, h);
+      const headRef = b.head.includes(":") ? b.head.split(":")[1]! : b.head;
+      if (repo.pulls.some((p) => p.head.ref === headRef && (p.state ?? "open") === "open"))
+        return send(res, 422, { message: `A pull request already exists for ${headRef}.` }, h);
+      const tip = branchTip(repo, headRef);
+      if (!tip) return send(res, 422, { message: "Validation Failed: head is invalid" }, h);
+      const number = Math.max(0, ...repo.pulls.map((p) => p.number)) + 1;
+      const p: FakePull = {
+        number,
+        title: b.title,
+        body: typeof b.body === "string" ? b.body : "",
+        draft: b.draft === true,
+        user: { login: t.user.login, id: t.user.id },
+        head: { ref: headRef, sha: tip.sha, repo: { full_name: repo.full_name } },
+        base: { ref: b.base },
+        updated_at: now(),
+      };
+      repo.pulls.push(p);
+      if (!repo.commits.some((c) => c.sha === tip.sha))
+        repo.commits.push({ sha: tip.sha, message: tip.message, authorId: t.user.id, committerId: t.user.id });
+      return send(res, 201, pullJson(repo, p, url), h);
+    }
     if (rest === "/pulls" && method === "GET") {
       const st = query.get("state") ?? "open";
+      const head = query.get("head");
       const list = repo.pulls
         .filter((p) => st === "all" || (p.state ?? "open") === st)
+        .filter((p) => !head || `${repo.full_name.split("/")[0]}:${p.head.ref}` === head)
         .map((p) => pullJson(repo, p, url))
         .slice(0, Number(query.get("per_page") ?? "30"));
       const text = JSON.stringify(list);
@@ -290,8 +394,30 @@ export async function startFakeGithub(o: { gitRoot?: string; port?: number } = {
     return send(res, 404, { message: "Not Found" }, h);
   }
 
-  /** Smart HTTP through `git http-backend` (CGI), for clones of `<gitRoot>/<owner>/<repo>.git`. */
+  /**
+   * Smart HTTP through `git http-backend` (CGI), for clones of `<gitRoot>/<owner>/<repo>.git`.
+   * Reads are open. A push needs basic auth whose password is a known token with Contents write.
+   */
   function git(req: IncomingMessage, res: ServerResponse, path: string, query: string): void {
+    if (/service=git-receive-pack/.test(query) || path.endsWith("/git-receive-pack")) {
+      const m = /^\/([^/]+\/[^/]+)\.git\//.exec(path);
+      const repo = m ? state.repos[m[1]!] : undefined;
+      const auth = req.headers.authorization ?? "";
+      const basic = /^Basic (.+)$/i.exec(auth);
+      const password = basic ? Buffer.from(basic[1]!, "base64").toString("utf8").split(":").slice(1).join(":") : null;
+      const t = password ? state.tokens[password] : undefined;
+      if (!t) {
+        res.writeHead(401, { "www-authenticate": 'Basic realm="fake GitHub"' });
+        return void res.end();
+      }
+      const accepted = !!repo && canPush(repo, t);
+      // Only the request that carries the pack counts as a push; the ref advertisement is a read.
+      if (path.endsWith("/git-receive-pack")) state.pushes.push({ repo: m?.[1] ?? "", token: password, accepted });
+      if (!accepted) {
+        res.writeHead(403, { "content-type": "text/plain" });
+        return void res.end("Permission to push denied.");
+      }
+    }
     const cgi = spawn("git", ["http-backend"], {
       env: {
         ...process.env,
@@ -354,33 +480,100 @@ export async function startFakeGithub(o: { gitRoot?: string; port?: number } = {
     return r;
   };
 
+  const addPull: FakeGithub["pull"] = (fullName, p, commit = {}) => {
+    const repo = state.repos[fullName] ?? addRepo(fullName);
+    const { sha, ...rest } = p;
+    const existing = repo.pulls.find((x) => x.number === p.number);
+    const next: FakePull = {
+      title: `PR ${p.number}`,
+      user: { login: "dev", id: 7 },
+      base: { ref: "main" },
+      ...existing,
+      ...rest,
+      head: { ref: `feature-${p.number}`, repo: { full_name: fullName }, ...existing?.head, ...rest.head, sha },
+      updated_at: now(),
+    };
+    repo.pulls = [...repo.pulls.filter((x) => x.number !== p.number), next];
+    if (!repo.commits.some((c) => c.sha === sha))
+      repo.commits.push({ sha, message: "Change things", authorId: 7, committerId: 7, ...commit });
+    return next;
+  };
+
+  /** The bare repository of a repo, made with one commit on `main` when missing. */
+  function needBare(fullName: string): string {
+    const bare = bareOf(fullName);
+    if (!bare) throw new Error("fake GitHub: start it with gitRoot to make real pull requests");
+    if (!state.repos[fullName]) addRepo(fullName);
+    if (existsSync(bare)) return bare;
+    mkdirSync(bare, { recursive: true });
+    runGit(bare, "init", "-q", "--bare", "-b", "main");
+    runGit(bare, "config", "http.receivepack", "true");
+    const work = mkdtempSync(join(tmpdir(), "fake-github-work-"));
+    try {
+      runGit(work, "init", "-q", "-b", "main");
+      commitFiles(work, { "README.md": `# ${fullName}\n` }, "Initial commit");
+      runGit(work, "push", "-q", bare, "HEAD:refs/heads/main");
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
+    return bare;
+  }
+
   return {
     url,
     gitUrl: o.gitRoot ? `${url}/git` : null,
     state,
     repo: addRepo,
-    pull(fullName, p, commit = {}) {
-      const repo = state.repos[fullName] ?? addRepo(fullName);
-      const { sha, ...rest } = p;
-      const existing = repo.pulls.find((x) => x.number === p.number);
-      const next: FakePull = {
-        title: `PR ${p.number}`,
-        user: { login: "dev", id: 7 },
-        base: { ref: "main" },
-        ...existing,
-        ...rest,
-        head: { ref: `feature-${p.number}`, repo: { full_name: fullName }, ...existing?.head, ...rest.head, sha },
-        updated_at: now(),
-      };
-      repo.pulls = [...repo.pulls.filter((x) => x.number !== p.number), next];
-      if (!repo.commits.some((c) => c.sha === sha))
-        repo.commits.push({ sha, message: "Change things", authorId: 7, committerId: 7, ...commit });
-      return next;
-    },
+    pull: addPull,
     reviews(fullName) {
       return state.writes.filter(
         (w) => w.method === "POST" && /\/pulls\/\d+\/reviews$/.test(w.path) && (!fullName || w.path.startsWith(`/repos/${fullName}/`)),
       );
+    },
+    openedPulls(fullName) {
+      return state.writes.filter(
+        (w) => w.method === "POST" && /^\/repos\/[^/]+\/[^/]+\/pulls$/.test(w.path) && (!fullName || w.path === `/repos/${fullName}/pulls`),
+      );
+    },
+    gitPull(fullName, p) {
+      const bare = needBare(fullName);
+      const base = p.base ?? "main";
+      const headRef = p.headRef ?? `feature-${p.number}`;
+      const work = mkdtempSync(join(tmpdir(), "fake-github-work-"));
+      try {
+        runGit(work, "clone", "-q", bare, ".");
+        runGit(work, "checkout", "-q", "-B", headRef, `origin/${base}`);
+        const sha = commitFiles(work, p.files, p.message ?? `Change things in #${p.number}`);
+        runGit(work, "push", "-q", "-f", "origin", `HEAD:refs/heads/${headRef}`);
+        runGit(bare, "update-ref", `refs/pull/${p.number}/head`, sha);
+        const files = Object.keys(p.files).map((filename) => {
+          const diff = runGit(work, "diff", `origin/${base}`, "HEAD", "--", filename);
+          const at = diff.indexOf("\n@@");
+          return { filename, patch: at < 0 ? "" : diff.slice(at + 1) };
+        });
+        return addPull(
+          fullName,
+          { number: p.number, sha, title: p.title ?? `PR ${p.number}`, body: p.body ?? "", base: { ref: base }, head: { ref: headRef, sha, repo: { full_name: fullName } }, files },
+          { message: p.message ?? `Change things in #${p.number}` },
+        );
+      } finally {
+        rmSync(work, { recursive: true, force: true });
+      }
+    },
+    pushToHead(fullName, number, files, message = "Push again") {
+      const bare = needBare(fullName);
+      const pr = state.repos[fullName]?.pulls.find((x) => x.number === number);
+      if (!pr) throw new Error(`fake GitHub: no PR ${fullName}#${number}`);
+      const work = mkdtempSync(join(tmpdir(), "fake-github-work-"));
+      try {
+        runGit(work, "clone", "-q", "--branch", pr.head.ref, bare, ".");
+        const sha = commitFiles(work, files, message);
+        runGit(work, "push", "-q", "origin", `HEAD:refs/heads/${pr.head.ref}`);
+        runGit(bare, "update-ref", `refs/pull/${number}/head`, sha);
+        return addPull(fullName, { number, sha, head: { ...pr.head, sha } }, { message });
+      } finally {
+        rmSync(work, { recursive: true, force: true });
+      }
     },
     close: () =>
       new Promise<void>((resolve, reject) => {
