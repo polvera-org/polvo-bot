@@ -35,6 +35,8 @@ import {
   listThreadSegments,
   markThreadRead,
   moveSessionWorkspaces,
+  deleteSessionWorkspace,
+  getSessionWorkspace,
   settleQueuedMessage,
   startSegment as dbStartSegment,
   updateSession,
@@ -507,6 +509,25 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
       // The extra folders always come along: the question above is about the default folder only,
       // and their work is never lost to a segment change.
       if (from) await moveSessionWorkspaces(db, from.id, created.id);
+      if (!carry && created.workspaceId) {
+        // The new default was an extra folder of the last segment: its checkout, work included,
+        // becomes the default one, so the folder is never there twice.
+        const extra = await getSessionWorkspace(db, created.id, created.workspaceId);
+        if (extra) {
+          await deleteSessionWorkspace(db, created.id, created.workspaceId);
+          if (extra.checkoutPath)
+            return (
+              (await updateSession(db, created.id, {
+                slug: extra.slug,
+                branch: extra.branch,
+                baseSha: extra.baseSha,
+                tipSha: extra.tipSha,
+                checkoutPath: extra.checkoutPath,
+                changes: extra.changes as SessionChanges,
+              })) ?? created
+            );
+        }
+      }
       if (!carry || !from?.checkoutPath) return created;
       const moved = await updateSession(db, created.id, {
         slug: from.slug,

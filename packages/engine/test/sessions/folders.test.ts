@@ -194,20 +194,36 @@ describe.skipIf(!reachable)("extra folders", () => {
   it("/new starts in the agent's default folder as it is now, scratch included", async () => {
     const api = await t.workspace("api-new");
     const agent = await t.agent({ name: "Mover" });
+    await t.db((d) => setAgentWorkspaces(d, agent.id, [api.id], null));
     const ref = await t.engine.threads.open(t.space, agent.id);
-    await say(fake, ref.threadId, "hi", fakeScripts.reply("hi"));
+    const first = await say(fake, ref.threadId, "hi", fakeScripts.reply("hi"));
+    const apiDir = first.req.extraDirs![0]!;
+    writeFileSync(path.join(apiDir, "wip.md"), "keep me\n");
 
     await t.db((d) => updateAgent(d, agent.id, { defaultWorkspaceId: api.id }));
     const moved = await t.engine.threads.command(t.space, ref.threadId, { kind: "new", by: by() });
     if (!moved.ok) throw new Error(`refused: ${moved.reason}`);
-    expect((await t.db((d) => getSession(d, moved.ref.sessionId)))!.workspaceId).toBe(api.id);
-    // Already there: an empty /new stays put.
-    const same = await t.engine.threads.command(t.space, ref.threadId, { kind: "new", by: by() });
-    if (!same.ok) throw new Error(`refused: ${same.reason}`);
-    expect(same.ref.sessionId).toBe(moved.ref.sessionId);
+    // The extra checkout, its work included, becomes the default one: the folder is there once.
+    const now = (await t.db((d) => getSession(d, moved.ref.sessionId)))!;
+    expect(now.workspaceId).toBe(api.id);
+    expect(now.checkoutPath).toBe(apiDir);
+    expect(await t.db((d) => listSessionWorkspaces(d, moved.ref.sessionId))).toEqual([]);
+    const second = await say(fake, ref.threadId, "go on", fakeScripts.reply("ok"));
+    expect(second.req.workdir).toBe(apiDir);
+    expect(second.req.extraDirs ?? []).toEqual([]);
+    expect(existsSync(path.join(apiDir, "wip.md"))).toBe(true);
+    const fresh = await t.engine.sessions.freshness(t.space, moved.ref.sessionId);
+    expect(fresh.map((f) => f.workspaceId)).toEqual([api.id]);
 
     await t.db((d) => updateAgent(d, agent.id, { defaultWorkspaceId: null }));
-    const back = await t.engine.threads.command(t.space, ref.threadId, { kind: "clear", by: by() });
+    // Leaving a folder with unsaved work asks first, as any folder change does.
+    const asked = await t.engine.threads.command(t.space, ref.threadId, { kind: "clear", by: by() });
+    expect(asked).toMatchObject({ ok: false, reason: "unsaved_work" });
+    const back = await t.engine.threads.command(t.space, ref.threadId, {
+      kind: "clear",
+      by: by(),
+      decision: "discard",
+    });
     if (!back.ok) throw new Error(`refused: ${back.reason}`);
     expect((await t.db((d) => getSession(d, back.ref.sessionId)))!.workspaceId).toBeNull();
   });

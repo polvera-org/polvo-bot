@@ -156,8 +156,25 @@ export function listSessionWorkspaces(
   return db
     .select()
     .from(sessionWorkspaces)
-    .where(eq(sessionWorkspaces.sessionId, sessionId))
+    .where(
+      and(
+        eq(sessionWorkspaces.sessionId, sessionId),
+        // An extra is never the session's own default folder (a row left from before it became it).
+        sql`${sessionWorkspaces.workspaceId} is distinct from (select s.workspace_id from sessions s where s.id = ${sessionId})`,
+      ),
+    )
     .orderBy(asc(sessionWorkspaces.createdAt), asc(sessionWorkspaces.workspaceId));
+}
+
+/** Drops one extra-folder row (its checkout became the session's default one). */
+export async function deleteSessionWorkspace(
+  db: TenantDb,
+  sessionId: string,
+  workspaceId: string,
+): Promise<void> {
+  await db
+    .delete(sessionWorkspaces)
+    .where(and(eq(sessionWorkspaces.sessionId, sessionId), eq(sessionWorkspaces.workspaceId, workspaceId)));
 }
 
 export async function getSessionWorkspace(
