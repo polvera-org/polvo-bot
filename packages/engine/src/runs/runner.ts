@@ -10,7 +10,7 @@ import { chown, mkdir, rm } from "node:fs/promises";
 
 import { agentToolGrants, harnessEventSchema, isTerminalRunState, summaryRequest } from "@polvo/kernel";
 import { buildHarnessEnv, createRunWatchdog } from "@polvo/kernel/harness";
-import type { RunWatchdog } from "@polvo/kernel/harness";
+import type { RunNetworkService, RunWatchdog } from "@polvo/kernel/harness";
 import type {
   Disposable,
   EndReason,
@@ -22,6 +22,7 @@ import type {
   Origin,
   RunHandle,
   RunOutcome,
+  RunProfile,
   RunRequest,
   RunService,
   RunState,
@@ -159,6 +160,8 @@ export interface EngineRuns extends RunService {
   outcome(space: SpaceRef, runId: string): Promise<RunOutcome | null>;
   /** True while this process is executing or queueing a run of the session. */
   isActive(sessionId: string): boolean;
+  /** What a host-side tool may ask about a live run (S-05), provided as `RunNetwork`. */
+  runNetwork: RunNetworkService;
   activeRunIds(spaceId?: string): string[];
   /** The hand-over note of a session's conversation, for engine-driven compaction. */
   summarize(space: SpaceRef, sessionId: string): Promise<{ summary: string; fromHarness: boolean }>;
@@ -228,6 +231,9 @@ interface Active {
   lastUsageAt: number;
   lastUsageKey: string;
   rolled: number;
+  /** The run's network policy, once its request is built (S-05: host-side tools ask). */
+  network: "on" | "off" | null;
+  profile: RunProfile;
 }
 
 const STATE_OF_REASON: Record<EndReason, RunState> = {
@@ -583,6 +589,8 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       lastUsageAt: 0,
       lastUsageKey: "",
       rolled: 0,
+      network: null,
+      profile: "standard",
     };
     a.log = new RunLog({
       runId: run.id,
@@ -945,6 +953,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
         .reduce((sum, p) => sum + p.costMicrousd, 0),
     });
     a.runDir = req.runDir;
+    a.network = req.network ? "on" : "off";
     const revokeScope = a.revoke;
     a.revoke = () => {
       revokeScope();
@@ -1548,6 +1557,16 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       });
     },
     outcome,
+    runNetwork: {
+      network(space, runId) {
+        const a = active.get(runId);
+        return a && a.space.id === space.id ? (a.network ?? "off") : null;
+      },
+      profile(space, runId) {
+        const a = active.get(runId);
+        return a && a.space.id === space.id ? a.profile : null;
+      },
+    },
     isActive: (sessionId) => bySession.has(sessionId),
     activeRunIds: (spaceId) =>
       [...active.values()].filter((a) => !spaceId || a.space.id === spaceId).map((a) => a.run.id),

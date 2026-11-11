@@ -17,6 +17,7 @@ import {
   type ToolDef,
   withSpend,
 } from "@polvo/kernel";
+import { RunNetwork } from "@polvo/kernel/harness";
 import { getDossier, latestSignals, listStorySources } from "@polvo/db/research";
 import { z } from "zod";
 
@@ -337,6 +338,51 @@ export function storiesTool(deps: ToolDeps): ToolDef {
   });
 }
 
+/** True when the URL is one the pipeline stored (an item or a story source): no new information. */
+async function isStoredUrl(deps: ToolDeps, ctx: ToolCallContext, url: string): Promise<boolean> {
+  const rows = await deps.store.run(ctx.space, (h) =>
+    h.sql<{ hit: number }>(
+      "select 1 as hit from rs_items where url_canonical = $1 union all select 1 from rs_story_sources where url = $1 limit 1",
+      [url],
+    ),
+  );
+  return rows.length > 0;
+}
+
+export const READ_QUERY_REFUSED =
+  "research_read takes a plain article address. A link with a query string or a fragment is read only when it is one the research pipeline found.";
+export const READ_NETWORK_REFUSED =
+  "This run has network off, so research_read reads only articles the research pipeline found. Ask the owner to switch the workspace's network on to read other pages.";
+export const READ_UNTRUSTED_REFUSED = "research_read is not available to a run on untrusted content.";
+
+/**
+ * Why `research_read` refuses this call, or null (S-05). The fetch runs in the API process, outside
+ * the run's sandbox and its egress policy, so it follows the calling run's rules here:
+ * - a query string or fragment could carry data out, so only a stored URL may have one;
+ * - a run with network off (or unknown) reads only stored URLs;
+ * - an untrusted run never reads.
+ * The pipeline asks `confirm` only of outward tools, so this refuses where the design asked for
+ * an approval card; the owner's way round is the workspace's network switch.
+ */
+export async function readRefusal(deps: ToolDeps, url: string, ctx: ToolCallContext): Promise<string | null> {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return "That is not a web address.";
+  }
+  let stored: boolean | null = null;
+  const storedUrl = async () => (stored ??= await isStoredUrl(deps, ctx, url));
+  if ((parsed.search || parsed.hash) && !(await storedUrl())) return READ_QUERY_REFUSED;
+  if (ctx.run) {
+    const runs = ctx.services.maybe(RunNetwork);
+    if (runs?.profile(ctx.space, ctx.run.runId) === "untrusted") return READ_UNTRUSTED_REFUSED;
+    const network = runs?.network(ctx.space, ctx.run.runId) ?? "off";
+    if (network !== "on" && !(await storedUrl())) return READ_NETWORK_REFUSED;
+  }
+  return null;
+}
+
 export function readTool(deps: ToolDeps): ToolDef {
   return defineTool({
     name: "research_read",
@@ -355,6 +401,9 @@ export function readTool(deps: ToolDeps): ToolDef {
     untrusted: true,
     estimateCost: () => 0,
     async execute(input, ctx) {
+      // S-05: a host-side fetch must not become a way out for a run whose network is off.
+      const refusal = await readRefusal(deps, input.url, ctx);
+      if (refusal) throw new Error(refusal);
       const { reader } = await deps.clients({
         secrets: ctx.secrets,
         config: deps.config,

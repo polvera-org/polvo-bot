@@ -3,6 +3,7 @@
 // "What the API must call" in the README for the order.
 import type { Disposable, Services, SpaceRef } from "@polvo/kernel";
 import { Approvals, Audit, Budget, Intake, Redact, Runs, Sessions, Tools } from "@polvo/kernel";
+import { RunNetwork } from "@polvo/kernel/harness";
 
 import { createApprovals } from "../approvals/index.js";
 import type { EngineApprovals } from "../approvals/index.js";
@@ -206,6 +207,7 @@ export function createEngine(o: EngineOptions): Engine {
         services.provide(Approvals, approvals),
         services.provide(Intake, intake),
         services.provide(Audit, audit),
+        services.provide(RunNetwork, runner.runNetwork),
       ];
       // Hosts were told to provide these two themselves; one that did keeps its own.
       if (!services.maybe(Budget)) handles.push(services.provide(Budget, deps.budget));
