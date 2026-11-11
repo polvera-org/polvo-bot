@@ -167,18 +167,18 @@ Kept per space for an hour (five minutes after a failure); a stale list is answe
 
 Curated (ids checked against the live list of 2026-11-10; prices are API list prices per MTok, Anthropic's from its model table of 2026-11-03; the others are not verified and left unpriced):
 
-| id | tier | context | price in / out |
-| --- | --- | --- | --- |
-| `auto` | balanced | - | unpriced (any model) |
-| `composer-2.5` | fast | - | unpriced |
-| `claude-opus-5-5-high`, `claude-opus-5-5-medium` | deep | 1M | $4 / $20 |
-| `claude-fable-5-thinking-high` | deep | 1M | $10 / $50 |
-| `claude-sonnet-5-5-high` | balanced | - | $2 / $10 |
-| `claude-haiku-5-5-medium` | fast | - | $0.10 / $0.50 (prompts up to 100K) |
-| `gpt-5.6-sol-high` | deep | 1M | unpriced |
-| `gpt-5.3-codex` | balanced | - | unpriced |
-| `grok-4.7-high` | balanced | - | unpriced |
-| `gemini-3.1-pro` | balanced | - | unpriced |
+| id                                               | tier     | context | price in / out                     |
+| ------------------------------------------------ | -------- | ------- | ---------------------------------- |
+| `auto`                                           | balanced | -       | unpriced (any model)               |
+| `composer-2.5`                                   | fast     | -       | unpriced                           |
+| `claude-opus-5-5-high`, `claude-opus-5-5-medium` | deep     | 1M      | $4 / $20                           |
+| `claude-fable-5-thinking-high`                   | deep     | 1M      | $10 / $50                          |
+| `claude-sonnet-5-5-high`                         | balanced | -       | $2 / $10                           |
+| `claude-haiku-5-5-medium`                        | fast     | -       | $0.10 / $0.50 (prompts up to 100K) |
+| `gpt-5.6-sol-high`                               | deep     | 1M      | unpriced                           |
+| `gpt-5.3-codex`                                  | balanced | -       | unpriced                           |
+| `grok-4.7-high`                                  | balanced | -       | unpriced                           |
+| `gemini-3.1-pro`                                 | balanced | -       | unpriced                           |
 
 The settings select offers the curated list (manifest options are static). Agents can name any model of the live list. The router is shown each harness's first 12 models (`@polvo/router` takes at most 50 candidates).
 
