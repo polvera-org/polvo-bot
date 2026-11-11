@@ -160,6 +160,8 @@ export async function createWorld(
     timezone?: string;
     now?: string;
     onTransition?: (t: Transition) => void;
+    /** Passed to `createAutomations`: a short trigger `arm` deadline. */
+    armTimeoutMs?: number;
     /** Leave the space closed, so the test decides when recovery and arming happen. */
     open?: boolean;
     /**
@@ -182,6 +184,7 @@ export async function createWorld(
       log,
       now: clock.now,
       timers: noTimers,
+      ...(o.armTimeoutMs !== undefined ? { armTimeoutMs: o.armTimeoutMs } : {}),
       onTransition: (t) => {
         transitions.push(t);
         onTransition?.(t);

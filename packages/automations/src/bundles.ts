@@ -70,6 +70,61 @@ export function withAgentIds(
   };
 }
 
+/** A config value that is exactly `{ "$param": "<name>" }`: filled from an instance's params (G10). */
+export function isParamSlot(value: unknown): value is { $param: string } {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+  const keys = Object.keys(value);
+  return (
+    keys.length === 1 &&
+    keys[0] === "$param" &&
+    typeof (value as { $param: unknown }).$param === "string"
+  );
+}
+
+/**
+ * Fills every `{ "$param": name }` slot in the nodes' config from `params` (G10). `missing`
+ * names the slots `params` has no value for; they are left as they are, and the caller refuses
+ * the install. Values are copied, so the rendered graph shares nothing with `params`.
+ */
+export function renderParams(
+  graph: AutomationGraph,
+  params: Readonly<Record<string, unknown>>,
+): { graph: AutomationGraph; missing: string[] } {
+  const missing = new Set<string>();
+  const fill = (value: unknown): unknown => {
+    if (isParamSlot(value)) {
+      if (!Object.hasOwn(params, value.$param) || params[value.$param] === undefined) {
+        missing.add(value.$param);
+        return value;
+      }
+      return structuredClone(params[value.$param]);
+    }
+    if (Array.isArray(value)) return value.map(fill);
+    if (value !== null && typeof value === "object")
+      return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, fill(v)]));
+    return value;
+  };
+  return {
+    graph: {
+      nodes: graph.nodes.map((n) => ({ ...n, config: fill(n.config) as Record<string, unknown> })),
+      edges: graph.edges.map((e) => ({ ...e })),
+    },
+    missing: [...missing].sort(),
+  };
+}
+
+/** The longest automation name the owner can save (`automations.ts` `checkInput`). */
+const NAME_MAX = 120;
+
+/**
+ * An instance's name: "Review new PRs · polvera-org/polvo-bot" (G10). Clipped to 120
+ * characters, so the owner can still save the automation under its own name.
+ */
+export function instanceName(entryName: string, instance: string): string {
+  const name = `${entryName} · ${instance}`;
+  return name.length <= NAME_MAX ? name : `${name.slice(0, NAME_MAX - 1)}…`;
+}
+
 export interface BundledEntry {
   pluginId: string;
   entry: BundledAutomation;

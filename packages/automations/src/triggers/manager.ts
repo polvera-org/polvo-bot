@@ -6,7 +6,8 @@
 // starts at most one run however often it is reported: by two ticks, by two processes, or
 // again after a restart (AUTO-6). What is decided at firing time is whether the run starts or
 // is recorded as skipped: `missed` (the slot is too old), `overlap` (a run is still going,
-// AUTO-7) or `budget` (the space's week or the automation's day is used up, AUTO-13).
+// AUTO-7, unless the firing says `overlap: "allow"`, G9) or `budget` (the space's week or the
+// automation's day is used up, AUTO-13).
 import {
   automationSpendSince,
   fireAutomation,
@@ -22,8 +23,11 @@ import {
 } from "@polvo/db";
 import {
   Budget,
+  PluginFailures,
+  PluginTimeout,
   Redact,
   Sessions,
+  guard,
   type Disposable,
   type EventBus,
   type Logger,
@@ -72,6 +76,8 @@ export interface TriggerManagerDeps {
   runner: Runner;
   log: Logger;
   now?: () => Date;
+  /** A plugin's `arm` that takes longer fails (H-02). Default `PLUGIN_DEADLINE_MS["trigger.arm"]`. */
+  armTimeoutMs?: number;
 }
 
 export interface TriggerManager {
@@ -126,28 +132,46 @@ export function createTriggerManager(deps: TriggerManagerDeps): TriggerManager {
   const lock = keyedLock();
   const keyOf = (spaceId: string, automationId: string) => `${spaceId}:${automationId}`;
 
+  const failures = () => deps.services.maybe(PluginFailures);
+
+  /** Disposes a trigger's listener. A hung or throwing disposer is logged, never awaited for long. */
+  async function release(
+    pluginId: string,
+    automationId: string,
+    disposable: Disposable,
+  ): Promise<void> {
+    try {
+      await guard(pluginId, "dispose", () => disposable.dispose());
+    } catch (err) {
+      log.warn({ automationId, error: errorText(err) }, "automations: a trigger failed to disarm");
+    }
+  }
+
   async function disarm(spaceId: string, automationId: string): Promise<void> {
     const key = keyOf(spaceId, automationId);
     armErrors.delete(key);
     const entry = armed.get(key);
     if (!entry) return;
     armed.delete(key);
-    try {
-      await entry.disposable.dispose();
-    } catch (err) {
-      log.warn({ automationId, error: errorText(err) }, "automations: a trigger failed to disarm");
-    }
+    await release(entry.pluginId, automationId, entry.disposable);
   }
 
+  /**
+   * Arms one automation. Never throws: a trigger that cannot arm, throws, or takes longer than
+   * its deadline leaves the automation unarmed with an `armError`, and is reported against its
+   * plugin (H-02). A disposer that arrives after the deadline is disposed at once.
+   */
   async function arm(space: SpaceRef, automation: Automation): Promise<void> {
     const key = keyOf(space.id, automation.id);
     await disarm(space.id, automation.id);
     if (!automation.enabled || automation.deletedAt) return;
-    const lookup = deps.lookup(space.id);
-    const { trigger } = graphFacts(automation.graph, lookup);
-    const registered = trigger ? lookup.nodeType(trigger.type) : undefined;
+    let pluginId: string | undefined;
     try {
-      if (!trigger || !registered?.value.arm)
+      const lookup = deps.lookup(space.id);
+      const { trigger } = graphFacts(automation.graph, lookup);
+      const registered = trigger ? lookup.nodeType(trigger.type) : undefined;
+      const node = registered?.value;
+      if (!trigger || !registered || !node?.arm)
         throw new Error("its trigger is missing or its plugin is switched off");
       const config = registered.value.config.safeParse(trigger.config);
       if (!config.success)
@@ -159,15 +183,33 @@ export function createTriggerManager(deps: TriggerManagerDeps): TriggerManager {
         config: config.data,
         services: deps.services,
         fire: async (e: FireEvent) => {
+          if (typeof e?.key !== "string" || e.key === "")
+            throw new AutomationError("invalid_input", "A trigger fired without a key.");
           await fire(space, automation.id, { ...e, triggerType });
         },
       };
-      const disposable = await registered.value.arm(ctx);
-      armed.set(key, { disposable, pluginId: registered.pluginId, spaceId: space.id });
+      const owner = registered.pluginId;
+      // From here on a failure is the plugin's, and counts against it.
+      pluginId = owner;
+      const disposable = await guard(owner, "trigger.arm", () => node.arm?.(ctx), {
+        ...(deps.armTimeoutMs !== undefined ? { ms: deps.armTimeoutMs } : {}),
+        onLate: (late) => {
+          if (typeof late?.dispose === "function") void release(owner, automation.id, late);
+        },
+      });
+      if (typeof disposable?.dispose !== "function")
+        throw new Error("its trigger did not hand back a way to stop listening");
+      armed.set(key, { disposable, pluginId: owner, spaceId: space.id });
+      failures()?.ok(space.id, owner, "trigger.arm");
     } catch (err) {
-      armErrors.set(key, errorText(err));
+      const text =
+        err instanceof PluginTimeout
+          ? `its trigger did not start listening within ${err.ms >= 1000 ? `${Math.round(err.ms / 1000)} s` : `${err.ms} ms`}`
+          : errorText(err);
+      armErrors.set(key, text);
+      if (pluginId) failures()?.report(space.id, pluginId, "trigger.arm", err);
       log.error(
-        { automationId: automation.id, error: errorText(err) },
+        { automationId: automation.id, error: text },
         "automations: could not arm the trigger",
       );
     }
@@ -195,7 +237,11 @@ export function createTriggerManager(deps: TriggerManagerDeps): TriggerManager {
         const automation = await getAutomation(db, automationId);
         if (!automation || automation.deletedAt) return null;
         if (!automation.enabled && !e.evenIfDisabled) return null;
-        if (!skip && (await listActiveAutomationRuns(db, automationId)).length > 0) {
+        if (
+          !skip &&
+          e.overlap !== "allow" &&
+          (await listActiveAutomationRuns(db, automationId)).length > 0
+        ) {
           if (refuse)
             throw new AutomationError(
               "already_running",
@@ -277,8 +323,13 @@ export function createTriggerManager(deps: TriggerManagerDeps): TriggerManager {
       const enabled = await withSpaceDb(tenantOf(space), (db) =>
         listAutomations(db, { enabledOnly: true }),
       );
-      for (const automation of enabled)
-        await lock(`arm:${keyOf(space.id, automation.id)}`, () => arm(space, automation));
+      // Side by side: one slow or hung trigger does not hold up the others (H-02). Each `arm`
+      // has its own deadline and never throws.
+      await Promise.allSettled(
+        enabled.map((automation) =>
+          lock(`arm:${keyOf(space.id, automation.id)}`, () => arm(space, automation)),
+        ),
+      );
     },
     async closeSpace(spaceId) {
       for (const [key, entry] of [...armed]) {
@@ -300,11 +351,14 @@ export function createTriggerManager(deps: TriggerManagerDeps): TriggerManager {
         listAutomations(db, { enabledOnly: true }),
       );
       const lookup = deps.lookup(space.id);
-      for (const automation of enabled) {
-        const { triggerType } = graphFacts(automation.graph, lookup);
-        if (triggerType.split(".")[0] !== pluginId) continue;
-        await lock(`arm:${keyOf(space.id, automation.id)}`, () => arm(space, automation));
-      }
+      const mine = enabled.filter(
+        (a) => graphFacts(a.graph, lookup).triggerType.split(".")[0] === pluginId,
+      );
+      await Promise.allSettled(
+        mine.map((automation) =>
+          lock(`arm:${keyOf(space.id, automation.id)}`, () => arm(space, automation)),
+        ),
+      );
     },
   };
 }
