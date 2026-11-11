@@ -157,15 +157,20 @@ export function buildCursorArgs(o: {
   return args;
 }
 
+/** `env` with the build path prepended to PATH, when there is one. */
+function envWithBuildPath(
+  buildPath: string[] | undefined,
+  env: Record<string, string>,
+): Record<string, string> {
+  const path = runPath(buildPath ?? [], env.PATH);
+  return path === undefined ? env : { ...env, PATH: path };
+}
+
 export function createCursorHarness(o: CursorHarnessOptions = {}): Harness {
   const binName = o.bin ?? "cursor-agent";
   const features: CursorFeatures = { ...CURSOR_VERIFIED_FEATURES, ...o.features };
   const capabilities = cursorCapabilities(features);
-
-  const withPath = (env: Record<string, string>): Record<string, string> => {
-    const path = runPath(o.buildPath ?? [], env.PATH);
-    return path === undefined ? env : { ...env, PATH: path };
-  };
+  const withPath = (env: Record<string, string>) => envWithBuildPath(o.buildPath, env);
 
   async function authFor(env: Record<string, string>): Promise<CursorAuth> {
     if (hasKeyEnv(env) || !o.auth) return { kind: "none" };

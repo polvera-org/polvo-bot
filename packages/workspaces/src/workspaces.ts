@@ -141,6 +141,23 @@ const MB = 1024 * 1024;
 const MAX_ATTACHMENT_BYTES = 10 * MB;
 const MAX_ATTACHMENTS_PER_MESSAGE = 4;
 const SHA_RE = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
+
+/** Validates a pinned checkout request; returns its `agent/*` branch for `edit`, null for `read`. */
+function checkPinnedInput(o: {
+  fetchRef: string;
+  sha: string;
+  mode: "read" | "edit";
+  branch?: string;
+  baseBranch?: string | null;
+}): string | null {
+  if (!FETCH_REF_RE.test(o.fetchRef)) throw new WorkspaceError("config", "invalid fetch ref");
+  if (!SHA_RE.test(o.sha)) throw new WorkspaceError("config", "invalid sha");
+  const branch = o.mode === "edit" ? (o.branch ?? "") : null;
+  if (branch !== null && !AGENT_BRANCH_RE.test(branch))
+    throw new WorkspaceError("confinement", "not an agent/* branch");
+  if (o.baseBranch) assertBranchName(o.baseBranch);
+  return branch;
+}
 const MESSAGE_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const ARG_CHUNK = 200;
 const DAY_MS = 86_400_000;
@@ -868,12 +885,7 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
       pinRef: string;
       stripped: string[];
     }> {
-      if (!FETCH_REF_RE.test(o.fetchRef)) throw new WorkspaceError("config", "invalid fetch ref");
-      if (!SHA_RE.test(o.sha)) throw new WorkspaceError("config", "invalid sha");
-      const branch = o.mode === "edit" ? (o.branch ?? "") : null;
-      if (branch !== null && !AGENT_BRANCH_RE.test(branch))
-        throw new WorkspaceError("confinement", "not an agent/* branch");
-      if (o.baseBranch) assertBranchName(o.baseBranch);
+      const branch = checkPinnedInput(o);
       const gid = o.gid ?? null;
       const mirror = await mirrorOf(o.mirrorPath);
       await ensureParent(o.checkoutPath, gid);
