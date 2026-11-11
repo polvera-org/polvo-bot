@@ -16,27 +16,17 @@ import { fileURLToPath } from "node:url";
 
 import { createAutomations } from "@polvo/automations";
 import type { Automations, AutomationsDeps } from "@polvo/automations";
-import { bundles, catalog } from "@polvo/bundles";
+import { catalog } from "@polvo/bundles";
 import {
-  agents as agentsTable,
   closePool,
-  createAgent,
   createPool,
-  createSkill,
-  isUniqueViolation,
   listPluginStates,
-  getSpace,
   listSpaces,
   migrateAll,
-  updateSpace,
   savePluginState,
-  setAgentSkills,
-  skills as skillsTable,
   withLandlordDb,
   withSpaceDb,
-  withSpaceTx,
 } from "@polvo/db";
-import type { TenantDb } from "@polvo/db";
 import {
   createBudgetService,
   createCredentialStore,
@@ -48,14 +38,8 @@ import {
   isSensitivePath,
 } from "@polvo/engine";
 import type { EgressProxy, Engine, EngineConfig, RouterCandidate, RouterHook } from "@polvo/engine";
-import {
-  Budget,
-  PluginFailures,
-  Redact,
-  createKernel,
-  noopPluginFailures,
-} from "@polvo/kernel";
-import type { BundledAgent, BundledSkill, Kernel, Plugin, PluginStateStore, SpaceRef } from "@polvo/kernel";
+import { Budget, BundledAgents, PluginFailures, Redact, createKernel } from "@polvo/kernel";
+import type { Kernel, Plugin, PluginStateStore, SpaceRef } from "@polvo/kernel";
 import { buildHarnessEnv } from "@polvo/kernel/harness";
 import {
   createDbPagesRepo,
@@ -67,16 +51,11 @@ import {
   pagesHost,
 } from "@polvo/pages";
 import type { PagesServer, PagesService } from "@polvo/pages";
-import { claudePlugin, createClaudeHarness } from "@polvo/plugin-claude";
-import { createCursorHarness, cursorPlugin } from "@polvo/plugin-cursor";
-import { createResearchPlugin } from "@polvo/plugin-research";
-import { slackPlugin } from "@polvo/plugin-slack";
 import { createAssist, createRouter, routerConfigFromEnv } from "@polvo/router";
 import type { Candidate } from "@polvo/router";
 import type { HarnessCheck } from "@polvo/shared";
 import { webToolsHost, type FetchLike } from "@polvo/web-tools";
 import { createWorkspaces } from "@polvo/workspaces";
-import { and, eq, isNull } from "drizzle-orm";
 import type { DestinationStream, Logger } from "pino";
 
 import { createApp } from "./app.js";
@@ -86,7 +65,9 @@ import type { Auth } from "./auth.js";
 import type { ApiConfig } from "./config.js";
 import type { ApiDeps } from "./deps.js";
 import { createApiLogger } from "./logger.js";
-import { createMarket } from "./market/service.js";
+import { createBundledAgents, createMarket, installPluginBundleDeps } from "./market/service.js";
+import { ensureHarnessUser } from "./ops/harness-user.js";
+import { firstPartyPlugins, harnessesForProbe } from "./plugins/registry.js";
 import { spaceRefOf } from "./routes/instance.js";
 import { webKeys } from "./web-keys.js";
 
@@ -249,7 +230,17 @@ function kernelEnv(env: Env, config: ApiConfig, buildPath: string[]): Record<str
     PATH: env.PATH,
     POLVO_BUILD_PATH: buildPath.join(path.delimiter),
   };
-  for (const k of ["POLVO_CLAUDE_BIN", "POLVO_CURSOR_BIN", "POLVO_SANDBOX_DOMAINS", "POLVO_SLACK_API_BASE", "COREPACK_HOME"])
+  // POLVO_GITHUB_*: host env only (design §6.8), never plugin settings, so a settings edit cannot
+  // redirect the GitHub token; the live check points them at a fake GitHub.
+  for (const k of [
+    "POLVO_CLAUDE_BIN",
+    "POLVO_CURSOR_BIN",
+    "POLVO_SANDBOX_DOMAINS",
+    "POLVO_SLACK_API_BASE",
+    "POLVO_GITHUB_API_BASE",
+    "POLVO_GITHUB_GIT_BASE",
+    "COREPACK_HOME",
+  ])
     if (env[k]?.trim()) out[k] = env[k];
   // Never POLVO_PERMISSION_TOOL=unavailable: the engine always serves `permission`.
   return out;
@@ -306,20 +297,8 @@ function createHarnessProbe(env: Env, config: ApiConfig, buildPath: string[]): A
     const home = mkdtempSync(path.join(tmpdir(), "polvo-probe-"));
     try {
       const probeEnv = buildHarnessEnv({ home });
-      const claude = createClaudeHarness({
-        bin: env.POLVO_CLAUDE_BIN?.trim() || "claude",
-        searchPath: env.PATH,
-        auth: () => Promise.resolve(devLogin ? { kind: "login" as const, ...devLogin } : { kind: "none" as const }),
-        buildPath,
-      });
-      const cursor = createCursorHarness({
-        bin: env.POLVO_CURSOR_BIN?.trim() || "cursor-agent",
-        searchPath: env.PATH,
-        auth: () => Promise.resolve(devLogin ? { kind: "login" as const, ...devLogin } : { kind: "none" as const }),
-        buildPath,
-      });
       const results = await Promise.all(
-        [claude, cursor].map(async (h) => ({ h, health: await h.probe({ env: probeEnv }) })),
+        harnessesForProbe({ env, devLogin, buildPath }).map(async (h) => ({ h, health: await h.probe({ env: probeEnv }) })),
       );
       return results.map(({ h, health }) => ({
         id: h.id,
@@ -343,161 +322,6 @@ function createHarnessProbe(env: Env, config: ApiConfig, buildPath: string[]): A
     cached = { at: Date.now(), value };
     return value;
   };
-}
-
-// ── Agents and skills a plugin's bundled automation needs ─────────────────────────────────────
-
-const slugOf = (name: string): string => {
-  const s = name
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 38);
-  return /^[a-z0-9]/.test(s) && s.length >= 2 ? s : `agent-${s || "x"}`;
-};
-
-/**
- * The marketplace installs from `@polvo/bundles` only. A plugin's own bundle (research's editor
- * and skills) is installed here, from the plugin's registered bundle, with `source_plugin` set to
- * that plugin. Already installed: reused.
- */
-async function installPluginBundleDeps(
-  kernel: Kernel,
-  space: SpaceRef,
-  req: { pluginId: string; agents: string[]; skills: string[] },
-  known: Record<string, string>,
-): Promise<Record<string, string>> {
-  const bundle = kernel
-    .registry(space.id)
-    .bundles()
-    .find((b) => b.pluginId === req.pluginId)?.value;
-  if (!bundle) return known;
-  const agentEntries = new Map((bundle.agents ?? []).map((a) => [a.key, a]));
-  const skillEntries = new Map((bundle.skills ?? []).map((s) => [s.key, s]));
-  const out = { ...known };
-
-  const findSkill = async (db: TenantDb, key: string) =>
-    (
-      await db
-        .select()
-        .from(skillsTable)
-        .where(and(eq(skillsTable.sourcePlugin, req.pluginId), eq(skillsTable.sourceKey, key)))
-    )[0] ?? null;
-  const findAgent = async (db: TenantDb, key: string) =>
-    (
-      await db
-        .select()
-        .from(agentsTable)
-        .where(and(eq(agentsTable.sourcePlugin, req.pluginId), eq(agentsTable.sourceKey, key), isNull(agentsTable.deletedAt)))
-    )[0] ?? null;
-
-  async function skill(db: TenantDb, e: BundledSkill): Promise<string> {
-    const existing = await findSkill(db, e.key);
-    if (existing) return existing.id;
-    const base = (e.key.split("/").pop() ?? e.key).toLowerCase().replace(/[^a-z0-9]+/g, "-");
-    for (let n = 1; n < 20; n++) {
-      try {
-        const row = await createSkill(db, {
-          name: n === 1 ? base : `${base}-${n}`,
-          description: e.description,
-          body: e.body,
-          files: e.files ?? [],
-          sourcePlugin: req.pluginId,
-          sourceKey: e.key,
-          sourceVersion: String(e.version),
-        });
-        return row.id;
-      } catch (err) {
-        if (!isUniqueViolation(err)) throw err;
-      }
-    }
-    throw new Error(`No free name for the skill "${base}".`);
-  }
-
-  async function agent(db: TenantDb, e: BundledAgent): Promise<string> {
-    const existing = await findAgent(db, e.key);
-    if (existing) return existing.id;
-    const skillIds: string[] = [];
-    for (const k of e.skills) {
-      const s = skillEntries.get(k);
-      if (s) skillIds.push(await skill(db, s));
-    }
-    const base = slugOf(e.name);
-    for (let n = 1; n < 20; n++) {
-      try {
-        const row = await createAgent(db, {
-          name: e.name,
-          slug: n === 1 ? base : `${base}-${n}`,
-          description: e.description,
-          instructions: e.instructions,
-          allowedTools: e.tools,
-          avatarSeed: e.avatarSeed,
-          directChat: e.directChat,
-          sourcePlugin: req.pluginId,
-          sourceKey: e.key,
-          sourceVersion: String(e.version),
-        });
-        await setAgentSkills(db, row.id, skillIds);
-        return row.id;
-      } catch (err) {
-        if (!isUniqueViolation(err)) throw err;
-      }
-    }
-    throw new Error(`No free name for the agent "${e.name}".`);
-  }
-
-  await withSpaceTx(tenant(space), async (db) => {
-    for (const k of req.skills) {
-      const e = skillEntries.get(k);
-      if (e) await skill(db, e);
-    }
-    for (const k of req.agents) {
-      if (out[k]) continue;
-      const e = agentEntries.get(k);
-      if (e) out[k] = await agent(db, e);
-    }
-  });
-  return out;
-}
-
-// ── The agent user pool (architecture 14.2) ───────────────────────────────────────────────────
-
-/**
- * With `users` isolation a space needs its own harness uid. A space without one gets the lowest
- * free uid of `POLVO_AGENT_POOL` (gid = uid). A full pool refuses with a sentence that says how to
- * extend it. Race-safe: `harness_uid` is unique, so a lost race retries with the next free uid.
- */
-async function ensureHarnessUser(config: ApiConfig, space: SpaceRef): Promise<void> {
-  if (config.isolation !== "users") return;
-  for (let attempt = 0; attempt < 8; attempt++) {
-    const row = await withLandlordDb((db) => getSpace(db, space.id));
-    if (!row) throw new Error(`The space ${space.slug} does not exist.`);
-    if (row.harnessUid !== null && row.harnessGid !== null) return;
-    if (!config.agentPool)
-      throw new Error(`The space ${space.slug} has no harness user and POLVO_AGENT_POOL is not set: set it to a uid range like 61000-61099.`);
-    const taken = new Set(
-      (await withLandlordDb((db) => listSpaces(db, { includeArchived: true })))
-        .map((s) => s.harnessUid)
-        .filter((u): u is number => u !== null),
-    );
-    let uid: number | null = null;
-    for (let u = config.agentPool.first; u <= config.agentPool.last; u++)
-      if (!taken.has(u)) {
-        uid = u;
-        break;
-      }
-    if (uid === null)
-      throw new Error(
-        `The agent user pool (POLVO_AGENT_POOL=${config.agentPool.first}-${config.agentPool.last}) is full, so the space ${space.slug} cannot get a harness user. Widen the range and create the extra users with deploy/homelab.`,
-      );
-    try {
-      await withLandlordDb((db) => updateSpace(db, space.id, { harnessUid: uid, harnessGid: uid }));
-      return;
-    } catch (err) {
-      if (!isUniqueViolation(err)) throw err;
-    }
-  }
-  throw new Error(`Could not assign a harness user to the space ${space.slug}.`);
 }
 
 // ── The composition ───────────────────────────────────────────────────────────────────────────
@@ -569,6 +393,8 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
       webToolsHost({ keys: webKeys(config, credentials, log), ...(opts.webFetch ? { fetch: opts.webFetch } : {}) }),
     ],
     env: kernelEnv(env, config, buildPath),
+    // Plugin `uses` declarations are audited; POLVO_PLUGIN_STRICT=1 refuses undeclared services.
+    strictPlugins: env.POLVO_PLUGIN_STRICT === "1",
   });
 
   const routerCfg = routerConfigFromEnv({
@@ -609,21 +435,34 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
   // `engine.provide()` may or may not register these (a parallel step adds Budget): never twice.
   if (!kernel.services.maybe(Budget)) kernel.services.provide(Budget, budget);
   if (!kernel.services.maybe(Redact)) kernel.services.provide(Redact, redactor);
-  // A no-op until the failure ledger lands (design §5.1); callers can report from day one.
-  if (!kernel.services.maybe(PluginFailures))
-    kernel.services.provide(PluginFailures, noopPluginFailures());
+  // The kernel's failure ledger: the tool pipeline, the node runner and the intake report into the
+  // same `PluginStatus` the plugins page shows (H-04).
+  if (!kernel.services.maybe(PluginFailures)) kernel.services.provide(PluginFailures, kernel.failures);
+  // A plugin's tool asks for its bundled agent by key (contract G2).
+  if (!kernel.services.maybe(BundledAgents)) kernel.services.provide(BundledAgents, createBundledAgents(kernel));
 
   await kernel.load([
-    ...(opts.harnessPlugins ?? [claudePlugin, cursorPlugin]),
-    opts.slackPlugin ?? slackPlugin,
-    opts.researchPlugin ?? createResearchPlugin(),
-    bundles,
+    ...firstPartyPlugins({
+      ...(opts.harnessPlugins ? { harnesses: opts.harnessPlugins } : {}),
+      ...(opts.slackPlugin ? { slack: opts.slackPlugin } : {}),
+      ...(opts.researchPlugin ? { research: opts.researchPlugin } : {}),
+    }),
     ...(opts.extraPlugins ?? []),
   ]);
   const { mcpUrl } = await engine.start();
 
   const auth = createAuth(pool, config);
   const opened = new Set<string>();
+  /** Opens in progress, so a retry and a request never open one space twice at once. */
+  const opening = new Map<string, Promise<void>>();
+  /** Spaces whose open failed (H-03): kept degraded, retried on their next request. */
+  const degraded = new Map<string, { space: SpaceRef; error: string; since: string }>();
+  /** Undoes a half-done open, so the next try starts clean. Each step ignores "was not open". */
+  const undoOpen = async (spaceId: string) => {
+    await automations.closeSpace(spaceId).catch(() => undefined);
+    await engine.closeSpace(spaceId).catch(() => undefined);
+    await kernel.closeSpace(spaceId).catch(() => undefined);
+  };
   const deps: ApiDeps = {
     config,
     log,
@@ -637,14 +476,26 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
     assist: createAssist({ ...routerCfg, redact }),
     redactor,
     spaces: {
-      async open(space) {
-        if (opened.has(space.id)) return;
-        await ensureHarnessUser(config, space);
-        await kernel.openSpace(space);
-        // `engine.openSpace` runs each extension's recovery (delegation) before its own.
-        await engine.openSpace(space);
-        await automations.openSpace(space);
-        opened.add(space.id);
+      open(space) {
+        if (opened.has(space.id)) return Promise.resolve();
+        const running = opening.get(space.id);
+        if (running) return running;
+        const p = (async () => {
+          try {
+            await ensureHarnessUser(config, space);
+            await kernel.openSpace(space);
+            // `engine.openSpace` runs each extension's recovery (delegation) before its own.
+            await engine.openSpace(space);
+            await automations.openSpace(space);
+          } catch (err) {
+            await undoOpen(space.id);
+            throw err;
+          }
+          opened.add(space.id);
+          if (degraded.delete(space.id)) log.info({ space: space.slug }, "space opened on retry");
+        })().finally(() => opening.delete(space.id));
+        opening.set(space.id, p);
+        return p;
       },
       async close(spaceId) {
         if (!opened.has(spaceId)) return;
@@ -653,6 +504,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
         await engine.closeSpace(spaceId);
         await kernel.closeSpace(spaceId);
       },
+      degraded: () => [...degraded.values()].map((d) => ({ spaceId: d.space.id, error: d.error, since: d.since })),
     },
     harnessProbe: opts.harnessProbe ?? createHarnessProbe(env, config, buildPath),
     version: opts.version ?? API_VERSION,
@@ -660,13 +512,34 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
   };
   market = createMarket(deps);
 
-  // Every active space, recovered, then the scheduler.
+  // Every active space, recovered, then the scheduler. One space that cannot open (a broken
+  // plugin's host part, a recovery that throws) is logged and kept degraded; the rest boot (H-03).
   const active = (await withLandlordDb((db) => listSpaces(db))).map(spaceRefOf);
-  for (const space of active) await deps.spaces.open(space);
+  for (const space of active) {
+    try {
+      await deps.spaces.open(space);
+    } catch (err) {
+      const error = err instanceof Error ? err.message : String(err);
+      degraded.set(space.id, { space, error, since: new Date().toISOString() });
+      log.error({ space: space.slug, err: error }, "space failed to open at boot: degraded, retried on its next request");
+    }
+  }
   await pages.reconcile(active);
   automations.start();
 
   const app = await createApp(deps, { auth, ...(opts.sseHeartbeatMs ? { sseHeartbeatMs: opts.sseHeartbeatMs } : {}) });
+  // A degraded space is retried when a request for it arrives (after the guard has set `req.space`).
+  app.addHook("preHandler", async (req) => {
+    const space = req.space;
+    if (!space || !degraded.has(space.id)) return;
+    try {
+      await deps.spaces.open(space);
+    } catch (err) {
+      const d = degraded.get(space.id);
+      if (d) d.error = err instanceof Error ? err.message : String(err);
+      log.warn({ space: space.slug, err: d?.error }, "degraded space still does not open");
+    }
+  });
 
   // The pages listener accepts the owner's session cookie: same host, another port. Its live-link
   // key is derived from the auth secret, so links survive a restart without a second secret.

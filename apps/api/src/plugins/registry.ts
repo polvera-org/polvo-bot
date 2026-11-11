@@ -1,0 +1,57 @@
+// The one place `apps/api` names its first-party plugins (H-06). Everything else the host shows
+// about a plugin (abilities, needs, contributions while off, setup guide, market listings, icon)
+// comes from the plugin object itself (`plugin.facts`, `manifest.icon`), through the kernel. A
+// new plugin is one entry here; `test/kernel-registry.test.ts` fails if another `src` file imports
+// a plugin package.
+import { bundles } from "@polvo/bundles";
+import type { Harness, Plugin } from "@polvo/kernel";
+import { claudePlugin, createClaudeHarness } from "@polvo/plugin-claude";
+import { createCursorHarness, cursorPlugin } from "@polvo/plugin-cursor";
+import { createResearchPlugin } from "@polvo/plugin-research";
+import { slackPlugin } from "@polvo/plugin-slack";
+
+export interface FirstPartyOverrides {
+  /** Replaces Claude Code and Cursor (tests: the kernel's fake harness). */
+  harnesses?: Plugin[];
+  /** Replaces Slack (tests: one pointed at the plugin's fake). */
+  slack?: Plugin;
+  /** Replaces Research (tests: one over the plugin's fake clients). */
+  research?: Plugin;
+}
+
+/** The plugins this host ships, in load order. `bundles` is the core catalog (the market). */
+export function firstPartyPlugins(o: FirstPartyOverrides = {}): Plugin[] {
+  return [
+    ...(o.harnesses ?? [claudePlugin, cursorPlugin]),
+    o.slack ?? slackPlugin,
+    o.research ?? createResearchPlugin(),
+    bundles,
+  ];
+}
+
+/**
+ * Harnesses for the setup screen's CLI check, which runs before any space exists (so not through
+ * `kernel.health`). Built from the harness plugins' own adapters.
+ */
+export function harnessesForProbe(o: {
+  env: Readonly<Record<string, string | undefined>>;
+  devLogin: { home: string; user: string } | null;
+  buildPath: string[];
+}): Harness[] {
+  const auth = () =>
+    Promise.resolve(o.devLogin ? { kind: "login" as const, ...o.devLogin } : { kind: "none" as const });
+  return [
+    createClaudeHarness({
+      bin: o.env.POLVO_CLAUDE_BIN?.trim() || "claude",
+      searchPath: o.env.PATH,
+      auth,
+      buildPath: o.buildPath,
+    }),
+    createCursorHarness({
+      bin: o.env.POLVO_CURSOR_BIN?.trim() || "cursor-agent",
+      searchPath: o.env.PATH,
+      auth,
+      buildPath: o.buildPath,
+    }),
+  ];
+}

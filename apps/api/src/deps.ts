@@ -47,6 +47,11 @@ export interface ApiDeps {
   spaces: {
     open(space: SpaceRef): Promise<void>;
     close(spaceId: string): Promise<void>;
+    /**
+     * Spaces that failed to open at boot (H-03): the rest of the app runs, and each is retried on
+     * its next request. Absent in hosts that never keep a space degraded (tests).
+     */
+    degraded?(): { spaceId: string; error: string; since: string }[];
   };
   /**
    * What harness CLIs this host has, for the setup screen. There may be no space yet, so this is

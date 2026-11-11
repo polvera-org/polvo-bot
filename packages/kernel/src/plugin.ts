@@ -40,9 +40,17 @@ export interface PluginManifest {
   defaultEnabled?: boolean;
   /** The settings panel, as data (architecture 2.4). */
   settings?: SettingsSchema;
-  /** The kernel contract the plugin was written against, one of `KERNEL_API_VERSIONS`. Optional for now. */
-  apiVersion?: number;
-  /** What the plugin uses from the host. Advisory for now. */
+  /**
+   * The kernel contract the plugin was written against, one of `KERNEL_API_VERSIONS`. Required:
+   * the kernel refuses a plugin written for a contract it does not know (`invalid_manifest`).
+   */
+  apiVersion: number;
+  /**
+   * What the plugin uses from the host. The kernel hands its space scope only the declared
+   * services: an undeclared one is written to the audit log (`plugin.undeclared_service`), or
+   * refused when the host runs with `POLVO_PLUGIN_STRICT=1`. Advisory, not a sandbox: plugins run
+   * in the host process. Absent: nothing is declared, so every service use is audited.
+   */
   uses?: PluginUses;
   /** Phosphor icon name, e.g. "github-logo". */
   icon?: string;
@@ -62,20 +70,47 @@ export interface PluginUses {
   emits?: string[];
 }
 
-/** What the plugins page shows about a plugin, including while it is off. */
+/** What a plugin contributes, as inert data (the plugins page while the plugin is off). */
+export interface PluginContributes {
+  harnesses: {
+    id: string;
+    name: string;
+    models: { id: string; name: string }[];
+    /** False: budgets are estimates. */
+    reportsCost: boolean;
+  }[];
+  channels: { id: string; name: string }[];
+  tools: { name: string; label: string; description: string }[];
+  automationNodes: {
+    type: string;
+    kind: "trigger" | "action";
+    label: string;
+    description: string;
+  }[];
+  /** Bundle entry keys. */
+  bundles: string[];
+}
+
+/** What the plugins page shows about a plugin, including while it is off (H-06). */
 export interface PluginFacts {
+  /** "Your agents can…", in plain words. */
   abilities: string[];
+  /** What the owner must have or do before it works. */
   needs: string[];
-  /** Inert declarations of what it contributes, for the plugins page while it is off. */
-  contributes?(): {
-    harnesses: string[];
-    channels: string[];
-    tools: { name: string; label: string; description: string }[];
-    automationNodes: { type: string; kind: string; label: string; description: string }[];
-    bundles: string[];
-  };
+  /** Inert declarations of what it contributes. Must not touch the network or the database. */
+  contributes?(): PluginContributes;
   /** Validated by apps/api against @polvo/shared `pluginSetupGuideSchema`. */
   setupGuide?(): unknown;
+  /**
+   * Market listings for the plugin's own bundle, in `@polvo/bundles`' `Listing` shape without
+   * `traits` and `suggested`. Absent: the host builds listings from the bundle.
+   */
+  listings?: readonly unknown[];
+  /**
+   * The secret field that Settings › Logins fills when the owner adds a login "for" this plugin
+   * (Slack's bot token). Absent: logins for this plugin are added on its own page only.
+   */
+  loginSlot?: string;
 }
 
 export interface PluginHealth {
@@ -123,12 +158,20 @@ export interface SpaceContext {
   config: Readonly<Record<string, unknown>>;
   /** Secret settings, by field key (architecture 7.5). */
   secrets: PluginSecrets;
-  /** Still the full `Services` type for now; it narrows to `ScopedServices`. */
-  services: Services;
-  /** Already filtered to this space. Subscriptions made here end with the scope. */
+  /**
+   * The host's services as this plugin may use them (design §5.2): bound to this space (another
+   * space's `SpaceRef` throws `foreign_space`), `approvals` without `decide`, `tools.invoke`
+   * without `plugin_slots`. No `provide`: process-wide services belong in `load`.
+   */
+  services: ScopedServices;
+  /**
+   * Already filtered to this space. Subscriptions made here end with the scope, and each handler
+   * runs under the `event` deadline. `emit` takes only the keys in `manifest.uses.emits`, and its
+   * `spaceId` is always this space.
+   */
   events: EventBus;
   register: Registrar;
-  /** Kernel-owned background work for this (space, plugin). Not implemented yet: throws `not_implemented`. */
+  /** Kernel-owned background work for this (space, plugin), stopped with the scope (contract G4). */
   jobs: JobRegistrar;
   log: Logger;
   /** Runs when the plugin is disabled in this space, in reverse order of registration. */

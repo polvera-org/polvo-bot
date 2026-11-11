@@ -216,7 +216,7 @@ function Loaded({ plugin, all }: { plugin: Plugin; all: Plugin[] }) {
       title={plugin.name}
       back="/plugins"
       subtitle={subtitle}
-      media={<PluginIcon id={plugin.id} />}
+      media={<PluginIcon id={plugin.id} icon={plugin.icon} />}
       footer={footer}
     >
       <div className="plugin">

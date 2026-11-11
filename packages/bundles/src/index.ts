@@ -14,6 +14,9 @@ export const bundles: Plugin = definePlugin({
     id: "bundles",
     name: "Starter catalog",
     version: "1.0.0",
+    apiVersion: 1,
+    icon: "storefront",
+    uses: { services: [] },
     summary: "Ready-made agents, skills and routines.",
     description:
       "A small team of ready-made agents (a planner, a builder, a reviewer, a writer, a researcher, a page maker and a tidy-up helper), the skills they use, and a few simple routines. Add the ones you want from the marketplace; each becomes your own copy that you can edit.",

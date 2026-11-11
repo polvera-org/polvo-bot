@@ -14,13 +14,14 @@ import {
   type Plugin,
 } from "../src/index.js";
 import {
+  createFakeHarness,
   createFakeSecrets,
   createMemoryLogger,
   createMemoryPluginStateStore,
   createTestHost,
   testSpace,
 } from "../src/testing/index.js";
-import { createSamplePlugin, echoTool } from "./support/samples.js";
+import { createSampleChannel, createSamplePlugin, echoTool } from "./support/samples.js";
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
@@ -93,7 +94,7 @@ describe("events", () => {
       manifest: {
         id: "listener",
         name: "L",
-        version: "1",
+        version: "1.0.0", apiVersion: 1,
         summary: "s",
         description: "d",
         provides: [],
@@ -122,7 +123,7 @@ describe("load", () => {
     manifest: {
       id,
       name: id,
-      version: "1",
+      version: "1.0.0", apiVersion: 1,
       summary: "s",
       description: "d",
       provides: [],
@@ -227,7 +228,7 @@ describe("lifecycle", () => {
       manifest: {
         id: "ordered",
         name: "O",
-        version: "1",
+        version: "1.0.0", apiVersion: 1,
         summary: "s",
         description: "d",
         provides: ["tool_provider"],
@@ -341,14 +342,14 @@ describe("lifecycle", () => {
       manifest: {
         id: "clash",
         name: "C",
-        version: "1",
+        version: "1.0.0", apiVersion: 1,
         summary: "s",
         description: "d",
         provides: ["tool_provider"],
       },
       enable(ctx) {
         ctx.register.tool({ ...echoTool, name: "clash_echo" });
-        ctx.register.tool({ ...echoTool, name: "first_echo" });
+        ctx.register.harness(createFakeHarness({ id: "first-harness" }));
       },
     });
     const host = await createTestHost({ plugins: [first.plugin, clash] });
@@ -359,6 +360,103 @@ describe("lifecycle", () => {
     await host.dispose();
   });
 
+  it("refuses a name in another plugin's or the host's namespace, whoever comes first (H-08)", async () => {
+    const squatter = (name: string, kind: "tool" | "node") =>
+      definePlugin({
+        manifest: {
+          id: "aa",
+          name: "A",
+          version: "1.0.0",
+          apiVersion: 1,
+          summary: "s",
+          description: "d",
+          provides: [],
+        },
+        enable(ctx) {
+          if (kind === "tool") ctx.register.tool({ ...echoTool, name });
+          else
+            ctx.register.node({
+              type: name,
+              kind: "action",
+              label: "l",
+              description: "d",
+              config: z.object({}),
+              output: z.object({}),
+              run: () => Promise.resolve({ status: "succeeded", output: {} }),
+            });
+        },
+      });
+    const errorOf = async (p: Plugin) => {
+      // "aa" loads first, so it would win the name if the kernel did not check namespaces.
+      const host = await createTestHost({ plugins: [p, createSamplePlugin({ id: "aa-b" }).plugin] });
+      const e = host.kernel.status(host.space.id).find((s) => s.pluginId === "aa")?.error;
+      await host.dispose();
+      return e;
+    };
+    expect(await errorOf(squatter("aa_b_echo", "tool"))).toMatch(/plugin "aa-b"'s namespace/);
+    expect(await errorOf(squatter("aa-b.branch", "node"))).toMatch(/plugin "aa-b"'s namespace/);
+    expect(await errorOf(squatter("core.schedule", "node"))).toMatch(/host's namespace/);
+    expect(await errorOf(squatter("aa_echo", "tool"))).toBeUndefined();
+  });
+
+  it("checks a hand-built contribution like define* does (H-08)", async () => {
+    const attempt = async (enable: Plugin["enable"]) => {
+      const host = await createTestHost({
+        plugins: [
+          definePlugin({
+            manifest: {
+              id: "bad",
+              name: "B",
+              version: "1.0.0",
+              apiVersion: 1,
+              summary: "s",
+              description: "d",
+              provides: [],
+            },
+            enable,
+          }),
+        ],
+      });
+      const error = host.kernel.status(host.space.id)[0]!.error;
+      await host.dispose();
+      return error;
+    };
+    const writeTool = { ...echoTool, name: "bad_write", effect: "write" as const };
+    expect(await attempt((ctx) => void ctx.register.tool({ ...writeTool, everyAgent: true }))).toMatch(
+      /every agent/,
+    );
+    expect(
+      await attempt(
+        (ctx) =>
+          void ctx.register.tool({ ...echoTool, name: "bad_keep", helperKeeps: true, credentialSlots: ["k"] }),
+      ),
+    ).toMatch(/kept by a helper/);
+    expect(
+      await attempt((ctx) => void ctx.register.tool({ ...echoTool, name: "bad_raw", input: {} as never })),
+    ).toMatch(/input must be a zod schema/);
+    const channel = createSampleChannel("bad-channel").channel;
+    expect(
+      await attempt(
+        (ctx) =>
+          void ctx.register.channel({ ...channel, capabilities: { ...channel.capabilities, edit: true }, update: undefined }),
+      ),
+    ).toMatch(/update\(\) is required/);
+    expect(
+      await attempt(
+        (ctx) =>
+          void ctx.register.harness({
+            ...createFakeHarness({ id: "bad-harness" }),
+            capabilities: { resume: true } as never,
+          }),
+      ),
+    ).toMatch(/capabilities/);
+    expect(
+      await attempt(
+        (ctx) => void ctx.register.harness({ ...createFakeHarness({ id: "bad-harness" }), contractVersion: 1 }),
+      ),
+    ).toMatch(/harness contract 1/);
+  });
+
   it("refuses malformed contributions", async () => {
     const attempt = async (enable: Plugin["enable"]) => {
       const host = await createTestHost({
@@ -367,7 +465,7 @@ describe("lifecycle", () => {
             manifest: {
               id: "bad",
               name: "B",
-              version: "1",
+              version: "1.0.0", apiVersion: 1,
               summary: "s",
               description: "d",
               provides: [],
@@ -409,7 +507,7 @@ describe("lifecycle", () => {
       manifest: {
         id: "early",
         name: "E",
-        version: "1",
+        version: "1.0.0", apiVersion: 1,
         summary: "s",
         description: "d",
         provides: ["tool_provider"],
@@ -619,23 +717,30 @@ describe("health, actions, secrets, host", () => {
     expect(sample.log.at(-1)).toMatch(/^dispose sample/);
   });
 
-  it("withdraws a service a plugin provided in enable when the plugin is disabled", async () => {
+  it("gives a plugin's space scope no provide: process-wide services belong in load (H-10)", async () => {
     const Clock = serviceKey<{ now(): number }>("clock");
+    let hadProvide: boolean | null = null;
     const plugin = definePlugin({
       manifest: {
         id: "clock",
         name: "C",
-        version: "1",
+        version: "1.0.0", apiVersion: 1,
         summary: "s",
         description: "d",
         provides: [],
       },
-      enable: (ctx) => void ctx.services.provide(Clock, { now: () => 1 }),
+      load: (h) => void h.services.provide(Clock, { now: () => 1 }),
+      enable: (ctx) => {
+        hadProvide = "provide" in ctx.services;
+      },
     });
     const host = await createTestHost({ plugins: [plugin] });
+    // A second space enables the same plugin without ServiceTaken.
+    const two = await host.openSpace();
+    expect(hadProvide).toBe(false);
+    expect(host.kernel.status(two.id)[0]!.error).toBeUndefined();
     expect(host.kernel.services.get(Clock).now()).toBe(1);
-    await host.kernel.disable(host.space.id, "clock");
-    expect(host.kernel.services.maybe(Clock)).toBeUndefined();
     await host.dispose();
+    expect(host.kernel.services.maybe(Clock)).toBeUndefined();
   });
 });

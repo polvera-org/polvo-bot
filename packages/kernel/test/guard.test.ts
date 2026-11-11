@@ -124,7 +124,7 @@ describe("guard", () => {
 });
 
 describe("kernel-api stubs", () => {
-  it("ctx.jobs throws not_implemented", async () => {
+  it("ctx.jobs is live in an enabled scope", async () => {
     let ctx: SpaceContext | null = null;
     const kernel = createKernel({
       store: createMemoryPluginStateStore(),
@@ -160,12 +160,13 @@ describe("kernel-api stubs", () => {
         return err instanceof KernelError ? err.code : "not a KernelError";
       }
     };
-    expect(codeOf(() => ctx!.jobs.run("k", () => Promise.resolve()))).toBe("not_implemented");
+    // The kernel step implemented ctx.jobs: both calls are live in an enabled scope.
+    expect(codeOf(() => ctx!.jobs.run("k", () => Promise.resolve()))).toBeNull();
     expect(
       codeOf(() =>
         ctx!.jobs.poller({ id: "x", intervalMs: 15_000, tick: () => Promise.resolve() }),
       ),
-    ).toBe("not_implemented");
+    ).toBeNull();
     expect(kernel.status(space.id)).toEqual([
       expect.objectContaining({ pluginId: "jobby", enabled: true, state: "ok" }),
     ]);

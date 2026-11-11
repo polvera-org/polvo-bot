@@ -1,8 +1,14 @@
 // The research plugin: the pipeline stages as tools and automation steps, settings and keys as
 // data, health, a free "try the sources" action, and the bundled digest routine.
-import { definePlugin, type Plugin, type PluginHealth, type SpaceContext } from "@polvo/kernel";
+import {
+  definePlugin,
+  type Plugin,
+  type PluginFacts,
+  type PluginHealth,
+  type SpaceContext,
+} from "@polvo/kernel";
 
-import { bundle } from "./bundle/index.js";
+import { bundle, listings } from "./bundle/index.js";
 import { httpClients } from "./clients/http.js";
 import type { ClientFactory } from "./clients/types.js";
 import { parseConfig, settings, SLOTS } from "./config.js";
@@ -12,6 +18,51 @@ import { spaceStore, type Store } from "./store/db.js";
 import { buildContributions } from "./tools.js";
 
 export const PLUGIN_ID = "research";
+
+/** Never called: the definitions are read for their names and words only. */
+const inert = (): never => {
+  throw new Error("not available while the plugin is switched off");
+};
+
+/** What the plugins page says about Research, also while it is off. */
+export const RESEARCH_FACTS: PluginFacts = {
+  abilities: [
+    "Search the web and read recent news.",
+    "Follow feeds, news and web searches for the topics you choose.",
+    "Write a short, sourced digest of what is new, every morning.",
+  ],
+  needs: [
+    "The topics you follow and the sources to read, below.",
+    "Optional: an OpenRouter key for summaries and dossiers, and a DeepAPI key for web and social searches.",
+  ],
+  contributes() {
+    const c = buildContributions({
+      config: parseConfig({}),
+      clients: inert,
+      store: inert as unknown as Store,
+      now: () => new Date(),
+    });
+    return {
+      harnesses: [],
+      channels: [],
+      tools: c.tools
+        .filter((t) => !t.surface || t.surface.includes("agent"))
+        .map((t) => ({ name: t.name, label: t.title, description: t.description })),
+      automationNodes: c.nodes.map((n) => ({
+        type: n.type,
+        kind: n.kind,
+        label: n.label,
+        description: n.description,
+      })),
+      bundles: [
+        ...(bundle.automations ?? []),
+        ...(bundle.agents ?? []),
+        ...(bundle.skills ?? []),
+      ].map((e) => e.key),
+    };
+  },
+  listings,
+};
 
 export interface ResearchPluginOptions {
   /** Outside services. Default: the real HTTP clients. Tests pass fakes. */
@@ -122,6 +173,14 @@ export function createResearchPlugin(o: ResearchPluginOptions = {}): Plugin {
       id: PLUGIN_ID,
       name: "Research",
       version: "0.1.0",
+      apiVersion: 1,
+      icon: "binoculars",
+      uses: {
+        services: [],
+        secrets: [SLOTS.openrouter, SLOTS.deepapi],
+        // Plus the hosts of the feeds the owner adds.
+        hosts: ["openrouter.ai", "deepapi.co", "news.google.com"],
+      },
       summary: "Reads your sources every day and finds the stories that matter for your topics.",
       description:
         "A research pipeline as automation steps: collect from feeds, news and (with keys) web and social searches; summarise; group into stories; find other outlets; score; and once a day write cited dossiers. Comes with the Research digest routine, installed switched off, and Iris, who writes the digest.",
@@ -129,6 +188,7 @@ export function createResearchPlugin(o: ResearchPluginOptions = {}): Plugin {
       settings,
     },
     bundle,
+    facts: RESEARCH_FACTS,
     enable(ctx) {
       const config = parseConfig(ctx.config);
       const { tools, nodes } = buildContributions({ config, clients, store, now });

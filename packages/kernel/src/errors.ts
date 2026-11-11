@@ -23,6 +23,8 @@ export type KernelErrorCode =
   | "plugin_timeout"
   /** A plugin passed another space's `SpaceRef` to a space-bound service. */
   | "foreign_space"
+  /** A plugin used a service it did not declare in `manifest.uses.services`, in strict mode. */
+  | "undeclared_service"
   /** The contract exists but this build does not implement it yet. */
   | "not_implemented";
 

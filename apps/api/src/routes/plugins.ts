@@ -3,7 +3,7 @@
 // enable and disable. `requiredBy` comes from `@polvo/automations`. What a switched-off plugin
 // would give (abilities, needs, contributions) comes from `../plugins/facts.ts`.
 import { listPluginStates } from "@polvo/db";
-import { validatePluginConfig } from "@polvo/kernel";
+import { guard, validatePluginConfig } from "@polvo/kernel";
 import type { PluginHealth as KernelHealth, PluginManifest as KernelManifest, SecretValue, SpaceRef } from "@polvo/kernel";
 import { pluginActionResultSchema, pluginDtoSchema, pluginPatchInput, pluginSetupGuideSchema } from "@polvo/shared";
 import type { PluginActionResult, PluginDto, PluginDtoOutput, PluginHealth, SettingsField } from "@polvo/shared";
@@ -77,14 +77,16 @@ function healthDto(manifest: KernelManifest, h: KernelHealth, at: string): Plugi
 }
 
 async function contributesOf(deps: ApiDeps, space: SpaceRef, id: string, enabled: boolean): Promise<PluginDto["contributes"]> {
-  if (!enabled) return offContributes(id);
+  if (!enabled) return offContributes(deps.kernel, id);
   const registry = deps.kernel.registry(space.id);
   const harnesses = [];
   for (const h of registry.harnesses().filter((r) => r.pluginId === id)) {
     let models: { id: string; name: string }[] = [];
     try {
-      models = (await h.value.models()).map((m) => ({ id: m.id, name: m.name }));
-    } catch {
+      // Plugin code: a hung model list must not hang the plugins page (H-02).
+      models = (await guard(h.pluginId, "harness.models", () => h.value.models())).map((m) => ({ id: m.id, name: m.name }));
+    } catch (err) {
+      deps.kernel.failures.report(space.id, h.pluginId, "harness.models", err);
       models = [];
     }
     harnesses.push({ id: h.value.id, name: h.value.name, models, reportsCost: h.value.capabilities.cost !== "none" });
@@ -126,7 +128,7 @@ async function pluginDto(deps: ApiDeps, space: SpaceRef, id: string, stored: Map
     status = deps.kernel.status(space.id).find((s) => s.pluginId === id);
   }
   const enabled = status?.enabled ?? false;
-  const facts = factsOf(id);
+  const facts = factsOf(deps.kernel, id);
   const secretKeys = new Set(fieldsOf(manifest).filter((f) => f.kind === "secret").map((f) => f.key));
   const slots = (await deps.credentials.list(space, { pluginId: id }))
     .map((c) => c.slot)
@@ -134,11 +136,20 @@ async function pluginDto(deps: ApiDeps, space: SpaceRef, id: string, stored: Map
   const row = stored.get(id);
   const key = `${space.id}:${id}`;
   const health = status?.health ? healthDto(manifest, status.health, checkedAt.get(key) ?? new Date().toISOString()) : null;
-  const guide = facts?.setupGuide?.();
+  let guide: unknown = null;
+  try {
+    guide = facts?.setupGuide?.() ?? null;
+  } catch (err) {
+    deps.log.warn({ plugin: id, err: err instanceof Error ? err.message : String(err) }, "setup guide failed");
+  }
+  const parsedGuide = guide === null ? null : pluginSetupGuideSchema.safeParse(guide);
+  if (parsedGuide && !parsedGuide.success) deps.log.warn({ plugin: id }, "setup guide does not match the schema: not shown");
   return {
     id: manifest.id,
     name: manifest.name,
     version: manifest.version,
+    apiVersion: manifest.apiVersion,
+    ...(manifest.icon ? { icon: manifest.icon } : {}),
     summary: manifest.summary,
     description: manifest.description,
     provides: manifest.provides,
@@ -147,7 +158,7 @@ async function pluginDto(deps: ApiDeps, space: SpaceRef, id: string, stored: Map
     requires: manifest.requires ?? [],
     contributes: await contributesOf(deps, space, id, enabled),
     settings: { fields: fieldsOf(manifest), actions: (manifest.settings?.actions ?? []).map((a) => ({ ...a })) },
-    setupGuide: guide ? pluginSetupGuideSchema.parse(guide) : null,
+    setupGuide: parsedGuide?.success ? parsedGuide.data : null,
     needsCredentials: [],
     state: {
       pluginId: id,
@@ -162,6 +173,7 @@ async function pluginDto(deps: ApiDeps, space: SpaceRef, id: string, stored: Map
       health,
       requiredBy: await deps.automations.requiredBy(space, id),
       state: status?.state ?? "off",
+      ...(status?.failures ? { failures: status.failures } : {}),
     },
   };
 }

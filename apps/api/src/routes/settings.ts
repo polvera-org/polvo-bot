@@ -16,7 +16,6 @@ import {
 } from "@polvo/db";
 import type { TenantDb, Workspace } from "@polvo/db";
 import type { SecretValue } from "@polvo/kernel";
-import { BOT_TOKEN } from "@polvo/plugin-slack";
 import {
   budgetPatch,
   budgetSchema,
@@ -262,11 +261,12 @@ export function settingsRoutes(app: ZApp, ctx: RouteContext): void {
     const b = req.body;
     const space = spaceOf(req);
     try {
-      if (b.pluginId === "slack") {
-        // The Slack preset is the plugin's bot token: it fills the same slot as Plugins › Slack.
+      // A plugin's login preset (Slack's bot token) fills the same slot as its own plugin page.
+      const loginSlot = b.pluginId !== null ? ctx.deps.kernel.facts(b.pluginId)?.loginSlot : undefined;
+      if (b.pluginId !== null && loginSlot) {
         const slot = await credentials.setSlot(space, {
-          pluginId: "slack",
-          slot: BOT_TOKEN,
+          pluginId: b.pluginId,
+          slot: loginSlot,
           label: b.name,
           secret: { type: "token", value: b.secret },
         });

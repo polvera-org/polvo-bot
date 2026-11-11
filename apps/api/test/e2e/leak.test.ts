@@ -46,6 +46,7 @@ function leakKit(): Plugin {
       id: "leakkit",
       name: "Leak kit",
       version: "1.0.0",
+      apiVersion: 1,
       summary: "Reads a file in the agent's folder.",
       description: "For the SAFE-4 end-to-end test.",
       provides: ["tool_provider"],

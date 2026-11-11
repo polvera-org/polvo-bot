@@ -1,7 +1,7 @@
 // Channel intake (architecture 3.3): what happens to a message a channel plugin received. The
 // plugin does transport only; the owner gate, dedup, rate limit, commands, routing to a thread and
 // the reply are here.
-import { inboundMessageSchema } from "@polvo/kernel";
+import { PluginFailures, guard, inboundMessageSchema } from "@polvo/kernel";
 import type { ChannelIntake, Disposable, InboundMessage, SpaceRef } from "@polvo/kernel";
 import {
   bindChannel,
@@ -64,7 +64,11 @@ export function createIntake(d: {
     msg: Pick<InboundMessage, "channelId" | "conversationKey">,
     text: string,
   ) {
-    const channel = deps.registry(space.id).channel(msg.channelId);
+    const registered = deps
+      .registry(space.id)
+      .channels()
+      .find((c) => c.value.id === msg.channelId);
+    const channel = registered?.value;
     const k = ckey(space.id, msg.channelId, msg.conversationKey);
     let placeId = places.get(k);
     if (!placeId) {
@@ -74,14 +78,20 @@ export function createIntake(d: {
       ).catch(() => null);
       if (stored?.placeId) places.set(k, (placeId = stored.placeId));
     }
-    if (!channel || !placeId) return;
+    if (!channel || !registered || !placeId) return;
+    const failures = deps.services.maybe(PluginFailures);
     try {
-      await channel.send({
-        conversationKey: msg.conversationKey,
-        placeId,
-        text: clip(redactor.redact(text), channel.capabilities.maxTextLen),
-      });
+      // The channel is plugin code: a slow Slack call must not stall the reply path (H-02).
+      await guard(registered.pluginId, "channel.send", () =>
+        channel.send({
+          conversationKey: msg.conversationKey,
+          placeId,
+          text: clip(redactor.redact(text), channel.capabilities.maxTextLen),
+        }),
+      );
+      failures?.ok(space.id, registered.pluginId, "channel.send");
     } catch (err) {
+      failures?.report(space.id, registered.pluginId, "channel.send", err);
       log.warn(
         { channelId: msg.channelId, err: redactor.redactError(err) },
         "channel reply failed",

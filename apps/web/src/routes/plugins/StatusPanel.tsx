@@ -116,10 +116,16 @@ export function StatusPanel({ plugin }: { plugin: Plugin }) {
       : tone === "ok"
         ? "It is switched off, and ready when you are."
         : "It is switched off, and would not work yet.";
+  // Calls into it that failed lately (the kernel's failure ledger), once they add up to degraded.
+  const failures = plugin.status.failures;
+  const failing =
+    failures && (plugin.status.state === "degraded" || failures.degradedSince)
+      ? `${failures.count === 1 ? "1 call" : `${failures.count} calls`} into it failed lately. The last one: ${failures.lastError}`
+      : undefined;
   const lines = checking
     ? []
     : on
-      ? [health.fix]
+      ? [health.fix, failing]
       : [health.message, tone === "ok" ? undefined : health.fix];
 
   // Switched off, nothing has failed and nothing waits on anyone: the mark stays quiet.
@@ -227,7 +233,7 @@ function TryResult({
     return (
       <div className="plugin-try__row">
         <span className="plugin-try__who" aria-hidden>
-          <PluginIcon id={plugin.id} />
+          <PluginIcon id={plugin.id} icon={plugin.icon} />
         </span>
         <div className="plugin-try__said">
           <p className="plugin-try__bubble">
@@ -255,7 +261,7 @@ function TryResult({
     return (
       <div className="plugin-try__row">
         <span className="plugin-try__who" aria-hidden>
-          <PluginIcon id={plugin.id} />
+          <PluginIcon id={plugin.id} icon={plugin.icon} />
         </span>
         <div className="plugin-try__said">
           {result.reply ? <p className="plugin-try__bubble">{result.reply}</p> : null}

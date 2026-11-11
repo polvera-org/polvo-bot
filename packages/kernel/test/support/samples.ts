@@ -114,6 +114,8 @@ export function createSamplePlugin(
       id,
       name: "Sample",
       version: "1.0.0",
+      apiVersion: 1,
+      uses: { services: [] },
       summary: "One of everything.",
       description: "A plugin that contributes to every extension point, for the kernel's tests.",
       provides: ["harness", "tool_provider", "channel", "automation_node", "bundled_content", "ui"],

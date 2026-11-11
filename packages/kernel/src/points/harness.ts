@@ -273,6 +273,31 @@ export interface Harness {
   resume(req: RunRequest): Promise<RunHandle>;
   /** The credential the model proxy adds (S-01). Null: this harness can't use the proxy (e.g. a keychain login). */
   upstreamAuth?(): Promise<UpstreamAuth | null>;
+  /**
+   * The harness contract the adapter implements. When set, the kernel refuses any value other
+   * than `HARNESS_CONTRACT_VERSION` at registration. Absent: the current contract.
+   */
+  contractVersion?: number;
+}
+
+/** A harness's invariants, as sentences (H-08, H-09). */
+export function checkHarness(h: Harness): string[] {
+  const problems: string[] = [];
+  if (typeof h.name !== "string" || !h.name) problems.push("name is required");
+  if (h.contractVersion !== undefined && h.contractVersion !== HARNESS_CONTRACT_VERSION)
+    problems.push(
+      `written for harness contract ${String(h.contractVersion)}, this kernel implements ${HARNESS_CONTRACT_VERSION}`,
+    );
+  const caps = harnessCapabilitiesSchema.safeParse(h.capabilities);
+  if (!caps.success)
+    problems.push(
+      `capabilities: ${caps.error.issues.map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`).join("; ")}`,
+    );
+  if (!Array.isArray(h.modelHosts) || !h.modelHosts.every((x) => typeof x === "string"))
+    problems.push("modelHosts must be a list of host names");
+  for (const fn of ["models", "probe", "prepare", "start", "resume"] as const)
+    if (typeof h[fn] !== "function") problems.push(`${fn}() is required`);
+  return problems;
 }
 
 // ---------------------------------------------------------------------------------------------
