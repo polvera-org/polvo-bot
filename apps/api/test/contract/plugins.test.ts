@@ -39,9 +39,9 @@ describe.skipIf(!reachable)("plugins contract (web client against the composed s
     await m?.stop();
   });
 
-  it("listPlugins: the four real manifests; Claude Code on and ready, signed in", async () => {
+  it("listPlugins: the five real manifests; Claude Code on and ready, signed in", async () => {
     const list = z.array(pluginDtoSchema).parse(await web.listPlugins());
-    expect(list.map((p) => p.id).sort()).toEqual(["claude", "cursor", "research", "slack"]);
+    expect(list.map((p) => p.id).sort()).toEqual(["claude", "cursor", "github", "research", "slack"]);
     const claude = list.find((p) => p.id === "claude")!;
     expect(claude.state.enabled).toBe(true);
     expect(claude.status.health).toMatchObject({ status: "ok" });

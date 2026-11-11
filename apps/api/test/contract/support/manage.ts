@@ -51,12 +51,17 @@ function cleanPath(): string {
   return [...dirs].join(path.delimiter);
 }
 
-export async function startManage(o: { mode: "fake" | "real"; extraPlugins?: Plugin[] }): Promise<Manage> {
+export async function startManage(o: {
+  mode: "fake" | "real";
+  extraPlugins?: Plugin[];
+  /** Extra host env, e.g. `POLVO_GITHUB_API_BASE` pointed at the fake GitHub. */
+  env?: Record<string, string>;
+}): Promise<Manage> {
   const db = await throwawayDb();
   const dataDir = tempDir();
   const pagesPort = await freePort();
   const recordDir = path.join(dataDir, "claude-records");
-  const env: Record<string, string> = { ...stackEnv({ dbUrl: db.url, dataDir, pagesPort }), PATH: cleanPath() };
+  const env: Record<string, string> = { ...stackEnv({ dbUrl: db.url, dataDir, pagesPort }), PATH: cleanPath(), ...o.env };
   let fake: FakeHarness | null = null;
   let harnessPlugins: Plugin[] | undefined;
   if (o.mode === "fake") {
