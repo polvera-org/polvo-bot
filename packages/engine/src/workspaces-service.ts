@@ -28,6 +28,8 @@ export interface ManagedWorkspacesDeps {
   log: Logger;
   /** Contract G8, wired by `publish.ts`. Absent: refused. */
   publishFix?: ManagedWorkspaceService["publishFix"];
+  /** Design §6.9, wired by `publish.ts`. Absent: refused. */
+  fixCheckout?: Pick<ManagedWorkspaceService, "commitFix" | "discardFix">;
 }
 
 const LOOPBACK_HOST = /^(localhost|127(?:\.\d{1,3}){3}|\[::1\]|::1|0\.0\.0\.0)$/i;
@@ -117,6 +119,18 @@ export function createManagedWorkspaces(d: ManagedWorkspacesDeps): ManagedWorksp
       if (!d.publishFix)
         return Promise.reject(new EngineError("unavailable", "Publishing fixes is not available."));
       return d.publishFix(space, q);
+    },
+
+    commitFix(space, q) {
+      if (!d.fixCheckout)
+        return Promise.reject(new EngineError("unavailable", "Committing fixes is not available."));
+      return d.fixCheckout.commitFix(space, q);
+    },
+
+    discardFix(space, q) {
+      if (!d.fixCheckout)
+        return Promise.reject(new EngineError("unavailable", "Discarding fixes is not available."));
+      return d.fixCheckout.discardFix(space, q);
     },
   };
 }
