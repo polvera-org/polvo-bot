@@ -27,6 +27,7 @@ import type {
   RunRequest,
   RunService,
   RunState,
+  UpstreamAuth,
   SpaceRef,
   StartRunInput,
   StartedRun,
@@ -190,6 +191,13 @@ export interface RunnerDeps {
   presence: Presence;
   extensions: Extensions;
   tasks: Tasks;
+  /** S-01: the model proxy. Absent (tests): credentials stay in the run's env. */
+  modelProxy?: {
+    available(): boolean;
+    url(): string;
+    grant(auth: UpstreamAuth, label?: string): string;
+    revoke(token: string): void;
+  };
 }
 
 interface Active {
@@ -890,8 +898,24 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       : config.scratchNetwork
         ? "on"
         : "off";
+    // S-01: the harness's credential stays host-side when it can be proxied; the child gets a
+    // per-run token for the local model proxy instead, revoked with the run's network.
+    let modelProxy: RunRequest["modelProxy"] = null;
+    let closeModel = () => {};
+    const mp = r.modelProxy;
+    if (mp?.available() && x.harness.upstreamAuth) {
+      const upstream = await x.harness.upstreamAuth().catch((err: unknown) => {
+        log.warn({ runId: x.runId, err: redactor.redactError(err) }, "no upstream credential");
+        return null;
+      });
+      if (upstream) {
+        const token = mp.grant(upstream, x.runId);
+        modelProxy = { url: mp.url(), token };
+        closeModel = () => mp.revoke(token);
+      }
+    }
     let proxyUrl: string | undefined;
-    let closeNetwork = () => {};
+    let closeNetwork = closeModel;
     if (deps.egress && config.isolation !== "none") {
       const egress = deps.egress;
       egress.grant(
@@ -899,12 +923,17 @@ export function createRunner(r: RunnerDeps): EngineRuns {
         egressPolicy({
           runId: x.runId,
           network,
-          modelHosts: x.harness.modelHosts,
+          // Through the model proxy, a network-off run needs no model host: a key of the
+          // agent's own then has no route out.
+          modelHosts: modelProxy && network === "off" ? [] : x.harness.modelHosts,
           extraAllow: config.egressAllow,
         }),
       );
       proxyUrl = egress.proxyUrl(x.token);
-      closeNetwork = () => egress.revoke(x.token);
+      closeNetwork = () => {
+        egress.revoke(x.token);
+        closeModel();
+      };
     }
 
     // Untrusted: nothing carried in (no skills, memory or earlier conversation) and no app tools.
@@ -960,6 +989,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       mcp,
       permission: untrusted ? untrusted.mode : "edit",
       ...(untrusted ? { profile: "untrusted" as const } : {}),
+      ...(modelProxy ? { modelProxy } : {}),
       network: network === "on",
       env: buildHarnessEnv({
         home,

@@ -74,6 +74,8 @@ export interface EngineConfig {
   sandboxRegistry?: string[];
   /** The model proxy's port on 127.0.0.1 (S-01). Default 4423. 0: any free port (tests). */
   modelProxyPort?: number;
+  /** `POLVO_MODEL_PROXY=off`: the escape hatch; harness credentials go in the run's env again. */
+  modelProxyOff?: boolean;
 }
 
 /** `first-last`, both positive integers, first <= last. Null for unset; throws on a bad value. */
@@ -130,6 +132,7 @@ export function engineConfigFromEnv(
     sandboxRegistry: (env.POLVO_SANDBOX_REGISTRY ?? "registry.npmjs.org")
       .split(/[\s,]+/)
       .filter(Boolean),
+    modelProxyOff: env.POLVO_MODEL_PROXY?.trim().toLowerCase() === "off",
     ...(env.POLVO_MODEL_PROXY_PORT && Number.isInteger(Number(env.POLVO_MODEL_PROXY_PORT))
       ? { modelProxyPort: Number(env.POLVO_MODEL_PROXY_PORT) }
       : {}),

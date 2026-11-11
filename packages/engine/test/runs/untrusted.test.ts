@@ -152,6 +152,37 @@ describe.skipIf(!reachable)("untrusted runs", () => {
     ).rejects.toMatchObject({ code: "invalid" });
   });
 
+  it("S-01: a proxied harness gets a run token, revoked when the run ends", async () => {
+    const agent = await t.agent({ harness: "fake-safe" });
+    let answer: number | null = null;
+    // The grant is checked from inside the run, then again after it.
+    const probe = (url: string, token: string) =>
+      fetch(`${url}/v1/messages`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}` },
+        body: "{}",
+      }).then((r) => r.status);
+    safe.upstreamAuth = () =>
+      Promise.resolve({
+        baseUrl: "http://127.0.0.1:9", // nothing listens: a granted call gets 502, not 401
+        headers: { "x-api-key": "sk-ant-api03-FAKE" },
+        routes: ["POST /v1/messages"],
+      });
+    safe.script(() => fakeScripts.reply("ok"));
+    try {
+      const started = await t.engine.runs.start(t.space, input(agent.id));
+      await t.done(started.runId);
+      const req = safe.calls.at(-1)!.req;
+      expect(req.modelProxy?.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+      expect(req.modelProxy?.token).toMatch(/^polvo-run-/);
+      expect(JSON.stringify(req.env)).not.toContain("sk-ant-api03-FAKE");
+      answer = await probe(req.modelProxy!.url, req.modelProxy!.token);
+    } finally {
+      delete safe.upstreamAuth;
+    }
+    expect(answer).toBe(401);
+  });
+
   it("edit: Edit permission, the branch made, the checkout kept for publishing", async () => {
     const agent = await t.agent({ harness: "fake-safe" });
     safe.script(fakeScripts.reply("fixed"));

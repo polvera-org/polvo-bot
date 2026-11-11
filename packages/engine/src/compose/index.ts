@@ -29,6 +29,7 @@ import { createIntake } from "../intake/index.js";
 import type { EngineIntake } from "../intake/index.js";
 import { recoverSpace } from "../recovery/index.js";
 import { createManagedWorkspaces } from "../workspaces-service.js";
+import { DEFAULT_MODEL_PROXY_PORT, createModelProxy } from "../egress/model-proxy.js";
 import type { RecoveryReport } from "../recovery/index.js";
 import { createRunner } from "../runs/index.js";
 import type { EngineRuns } from "../runs/index.js";
@@ -132,6 +133,13 @@ export function createEngine(o: EngineOptions): Engine {
     redactor,
     log,
   });
+  const modelProxy = createModelProxy({
+    host: "127.0.0.1",
+    // Tests run many engines at once on port 0; a deployed engine uses the fixed port nft allows.
+    port: config.modelProxyPort ?? (config.mcpPort === 0 ? 0 : DEFAULT_MODEL_PROXY_PORT),
+    log: log.child({ area: "model-proxy" }),
+  });
+  let modelProxyDown = false;
   const workdirs = createWorkdirs({
     spaces,
     workspaces: deps.workspaces,
@@ -162,6 +170,12 @@ export function createEngine(o: EngineOptions): Engine {
     presence,
     extensions,
     tasks,
+    modelProxy: {
+      available: () => !config.modelProxyOff && !modelProxyDown && modelProxy.url() !== "",
+      url: () => modelProxy.url(),
+      grant: (auth, label) => modelProxy.grant(auth, label),
+      revoke: (token) => modelProxy.revoke(token),
+    },
   }) as ReturnType<typeof createRunner> & {
     setThreadStarter(fn: EngineThreads["startRun"]): void;
   };
@@ -240,6 +254,14 @@ export function createEngine(o: EngineOptions): Engine {
     },
     async start() {
       const { url } = await proxy.listen();
+      // S-01. A port that cannot be bound leaves runs on the env credential, as before, loudly.
+      if (!config.modelProxyOff) await modelProxy.start().catch((err: unknown) => {
+        modelProxyDown = true;
+        log.error(
+          { err: redactor.redactError(err) },
+          "the model proxy could not start: harness credentials stay in the run's env",
+        );
+      });
       if (!started) approvals.startSweeper();
       started = true;
       return { mcpUrl: url };
@@ -299,6 +321,7 @@ export function createEngine(o: EngineOptions): Engine {
       await runner.shutdown();
       await tasks.idle();
       await proxy.close();
+      await modelProxy.close();
     },
     async idle() {
       await runner.idle();
