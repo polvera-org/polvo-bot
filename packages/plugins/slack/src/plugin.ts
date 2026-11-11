@@ -15,6 +15,7 @@ import {
   type Channel,
   type NodeType,
   type Plugin,
+  type PluginFacts,
   type PluginHealth,
   type PluginSecrets,
   type SpaceContext,
@@ -40,12 +41,63 @@ import { createHub, type Hub, type HubState, type SocketFactory, type SocketLike
 import { interpret, SLACK_CHANNEL_ID, splitKey } from "./inbound.js";
 import { splitText, toMrkdwn } from "./markdown.js";
 import { memorySentLogs, type SentLogFactory } from "./sent-log.js";
-import { slackSetupGuide, SLACK_APP_TOKEN_SCOPE } from "./setup.js";
+import { slackAppManifest, slackSetupGuide, SLACK_APP_TOKEN_SCOPE } from "./setup.js";
 import { createSlackPostTool, SLACK_POST_MAX } from "./tool.js";
 
 export const SLACK_PLUGIN_ID = "slack";
 /** The reaction put on the owner's message while an agent works on it. */
 export const WORKING_REACTION = "eyes";
+
+/** Never called: the definitions are read for their names and words only. */
+const inert = (): never => {
+  throw new Error("not available while the plugin is switched off");
+};
+
+/** What the plugins page says about Slack, also while it is off. */
+export const SLACK_FACTS: PluginFacts = {
+  abilities: [
+    "Be messaged from Slack, in the same conversation you have here.",
+    "Start an automation when you write in Slack.",
+    "Post to Slack, once you have approved the exact text.",
+  ],
+  needs: [
+    "A Slack app for this space, made from the manifest below, with its two tokens.",
+    "Your Slack member ID, so only you can give orders.",
+  ],
+  contributes() {
+    const tool = createSlackPostTool({ slackFor: inert, sentLog: inert });
+    return {
+      harnesses: [],
+      channels: [{ id: SLACK_CHANNEL_ID, name: "Slack" }],
+      tools: [{ name: tool.name, label: tool.title, description: tool.description }],
+      automationNodes: [
+        {
+          type: "slack.message",
+          kind: "trigger",
+          label: "A Slack message",
+          description:
+            "Starts when you write to the bot in Slack: a direct message, a mention, or any message of yours in a channel it watches.",
+        },
+        {
+          type: "slack.send",
+          kind: "action",
+          label: "Send to Slack",
+          description: "Posts a message in Slack, after you approve the exact text.",
+        },
+      ],
+      bundles: [],
+    };
+  },
+  setupGuide: () => ({
+    ...slackSetupGuide,
+    steps: slackSetupGuide.steps.map((s) => ({ ...s })),
+    scopes: slackSetupGuide.scopes.map((s) => ({ ...s })),
+    events: slackSetupGuide.events.map((e) => ({ ...e })),
+    manifest: slackAppManifest(),
+  }),
+  // Settings › Logins › "Slack" fills the bot token, the same slot as Plugins › Slack.
+  loginSlot: BOT_TOKEN,
+};
 
 export interface SlackPluginOptions {
   /** Web API base. Default: `POLVO_SLACK_API_BASE` from the host env, else Slack. */
@@ -260,6 +312,13 @@ export function createSlackPlugin(opts: SlackPluginOptions = {}): Plugin {
       id: SLACK_PLUGIN_ID,
       name: "Slack",
       version: "1.0.0",
+      apiVersion: 1,
+      icon: "slack-logo",
+      uses: {
+        services: [Redact.id, Audit.id, Intake.id],
+        secrets: [BOT_TOKEN, APP_TOKEN],
+        hosts: ["slack.com", "wss-primary.slack.com"],
+      },
       summary: "Talk to your agents from Slack, and let Slack messages start automations.",
       description:
         "Connects one Slack app to this space. You message the bot from your phone and it is the same conversation as in polvo. A message in a channel you choose can start an automation, and an automation can post to Slack after you approve the exact text. Only you can talk to the bot: messages from anyone else are ignored. " +
@@ -311,6 +370,8 @@ export function createSlackPlugin(opts: SlackPluginOptions = {}): Plugin {
         ],
       },
     },
+
+    facts: SLACK_FACTS,
 
     load(host) {
       const base = opts.apiBase ?? host.env.POLVO_SLACK_API_BASE;

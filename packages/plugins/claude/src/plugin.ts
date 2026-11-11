@@ -19,15 +19,44 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 
-import { definePlugin, type Plugin, type SpaceContext } from "@polvo/kernel";
+import { definePlugin, type Plugin, type PluginFacts, type SpaceContext } from "@polvo/kernel";
 import { buildHarnessEnv } from "@polvo/kernel/harness";
 
 import { authEnv, NOT_SIGNED_IN, type ClaudeAuth } from "./auth.js";
-import { createClaudeHarness, deepCheck, resolveBin } from "./harness.js";
+import { CLAUDE_MODEL_HOSTS, createClaudeHarness, deepCheck, resolveBin } from "./harness.js";
+import { CLAUDE_MODELS } from "./models.js";
 import type { DevSandbox } from "./settings.js";
 
 export const CLAUDE_PLUGIN_ID = "claude";
 const TOKEN_SLOT = "token";
+
+/** What the plugins page says about Claude Code, also while it is off. */
+export const CLAUDE_FACTS: PluginFacts = {
+  abilities: [
+    "Think, write and answer using Claude.",
+    "Read and change the files in the folders you give them.",
+    "Run a short list of safe build commands, and ask you before anything else.",
+    "Use the skills and tools you give them.",
+  ],
+  needs: [
+    "Claude Code installed on this machine.",
+    "A Claude sign-in: signed in on this machine, or a token pasted below.",
+  ],
+  contributes: () => ({
+    harnesses: [
+      {
+        id: "claude",
+        name: "Claude Code",
+        models: CLAUDE_MODELS.map((m) => ({ id: m.id, name: m.name })),
+        reportsCost: true,
+      },
+    ],
+    channels: [],
+    tools: [],
+    automationNodes: [],
+    bundles: [],
+  }),
+};
 
 interface HostSettings {
   devLogin: { home: string; user: string } | null;
@@ -125,6 +154,9 @@ export function createClaudePlugin(): Plugin {
       id: CLAUDE_PLUGIN_ID,
       name: "Claude Code",
       version: "1.0.0",
+      apiVersion: 1,
+      icon: "terminal-window",
+      uses: { services: [], secrets: [TOKEN_SLOT], hosts: CLAUDE_MODEL_HOSTS },
       summary: "Runs agents on Claude Code, Anthropic's coding agent CLI.",
       description:
         "Agents chat, edit files and run commands through the `claude` CLI on this machine. polvo hands each run its instructions, skills and the app's tools, and reads back text, tool calls, cost and context use. Runs never bypass permissions: file edits in the agent's folder are accepted, a short list of build commands is allowed, and anything else is refused.",
@@ -163,6 +195,7 @@ export function createClaudePlugin(): Plugin {
         actions: [{ id: "testPrompt", label: "Send a test prompt" }],
       },
     },
+    facts: CLAUDE_FACTS,
     load(h) {
       host = hostSettings(h.env);
     },

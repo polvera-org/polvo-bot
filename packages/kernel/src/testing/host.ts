@@ -1,7 +1,15 @@
 // A kernel with everything it needs faked, so a plugin's tests start from one call.
 import { randomUUID } from "node:crypto";
 
-import type { Kernel, PluginStateStore, Registry, SpaceRef, StoredPluginState } from "../kernel.js";
+import type {
+  JobClock,
+  Kernel,
+  KernelDeps,
+  PluginStateStore,
+  Registry,
+  SpaceRef,
+  StoredPluginState,
+} from "../kernel.js";
 import type { HostContribution, Plugin } from "../plugin.js";
 import type { SecretValue } from "../points/secrets.js";
 import { createKernel } from "../runtime/kernel.js";
@@ -58,6 +66,12 @@ export interface TestHostOptions {
   enable?: "all" | "defaults" | string[];
   space?: Partial<SpaceRef>;
   env?: Record<string, string | undefined>;
+  /** Short deadlines for hang tests. */
+  deadlines?: KernelDeps["deadlines"];
+  /** A fake clock for `ctx.jobs` (see `createFakeJobClock`). */
+  jobClock?: JobClock;
+  /** Refuse undeclared services instead of auditing them. */
+  strictPlugins?: boolean;
 }
 
 export interface TestHost {
@@ -96,6 +110,9 @@ export async function createTestHost(o: TestHostOptions): Promise<TestHost> {
     secrets: (space, pluginId) => secretsFor(space.id, pluginId),
     ...(o.host ? { host: o.host } : {}),
     ...(o.env ? { env: o.env } : {}),
+    ...(o.deadlines ? { deadlines: o.deadlines } : {}),
+    ...(o.jobClock ? { jobClock: o.jobClock } : {}),
+    ...(o.strictPlugins !== undefined ? { strictPlugins: o.strictPlugins } : {}),
   });
   const fakes = createFakeServices({ into: kernel.services, events: kernel.events });
   await kernel.load(o.plugins);

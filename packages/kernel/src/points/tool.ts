@@ -66,19 +66,43 @@ export interface ToolDef<I extends z.ZodType = z.ZodType, O extends z.ZodType = 
   ): Promise<{ output: z.input<O>; costMicrousd?: number }>;
 }
 
-/** Identity helper that infers the schema types. Validates the name and the outward rule eagerly. */
+/** True for a Zod schema (duck-typed, so two copies of zod still pass). */
+export const isZodType = (v: unknown): boolean =>
+  !!v && typeof v === "object" && typeof (v as { safeParse?: unknown }).safeParse === "function";
+
+/**
+ * Every invariant of a tool definition except its name pattern, as sentences. One rule set for
+ * `defineTool` and the kernel's `register.tool` (H-08): a plugin that builds a `ToolDef` by hand
+ * gets the same checks.
+ */
+export function checkTool(t: ToolDef): string[] {
+  const problems: string[] = [];
+  if (typeof t.title !== "string" || !t.title) problems.push("title is required");
+  if (typeof t.description !== "string" || !t.description)
+    problems.push("description is required");
+  if (!isZodType(t.input)) problems.push("input must be a zod schema");
+  if (!isZodType(t.output)) problems.push("output must be a zod schema");
+  if (!(TOOL_EFFECTS as readonly string[]).includes(t.effect))
+    problems.push(`effect must be one of ${TOOL_EFFECTS.join(", ")}`);
+  if (typeof t.execute !== "function") problems.push("execute() is required");
+  if (t.effect === "outward" && typeof t.confirm !== "function")
+    problems.push("an outward tool must define confirm()");
+  if (t.surface && !t.surface.every((s) => s === "agent" || s === "automation"))
+    problems.push('surface takes "agent" and "automation" only');
+  if (t.everyAgent && (t.effect !== "read" || (t.credentialSlots?.length ?? 0) > 0))
+    problems.push("only a read tool with no credential slots may be granted to every agent");
+  if (t.helperKeeps && (t.credentialSlots?.length ?? 0) > 0)
+    problems.push("a tool with credential slots cannot be kept by a helper");
+  return problems;
+}
+
+/** Identity helper that infers the schema types. Validates the name and every invariant eagerly. */
 export function defineTool<I extends z.ZodType, O extends z.ZodType>(
   t: ToolDef<I, O>,
 ): ToolDef<I, O> {
   if (!TOOL_NAME_RE.test(t.name)) throw new Error(`invalid tool name: ${JSON.stringify(t.name)}`);
-  if (t.effect === "outward" && !t.confirm)
-    throw new Error(`tool ${t.name}: an outward tool must define confirm()`);
-  if (t.everyAgent && (t.effect !== "read" || (t.credentialSlots?.length ?? 0) > 0))
-    throw new Error(
-      `tool ${t.name}: only a read tool with no credential slots may be granted to every agent`,
-    );
-  if (t.helperKeeps && (t.credentialSlots?.length ?? 0) > 0)
-    throw new Error(`tool ${t.name}: a tool with credential slots cannot be kept by a helper`);
+  const problems = checkTool(t);
+  if (problems.length) throw new Error(`tool ${t.name}: ${problems.join("; ")}`);
   return t;
 }
 

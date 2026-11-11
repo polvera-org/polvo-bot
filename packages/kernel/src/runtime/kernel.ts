@@ -1,27 +1,44 @@
 // The plugin runtime (architecture section 2): loads the plugin objects it is handed, keeps one
 // scope per (space, plugin), and answers registry lookups from the scopes that are live.
+//
+// Robustness (design K1–K8): every call into plugin code runs under `guard` (a deadline and an
+// error boundary), failures land in the ledger behind `status`, a lifecycle lock is never held by
+// a hung plugin, `health` and `action` drop results from a scope that changed under them, and a
+// scope's services, events and jobs are scoped to its (space, plugin).
 import { KernelError, PluginConfigError, errorMessage } from "../errors.js";
-import type { Disposable, Kernel, KernelDeps, Registered, Registry, SpaceRef } from "../kernel.js";
+import { PLUGIN_DEADLINE_MS, PluginTimeout, guard, type PluginOp } from "../guard.js";
+import type {
+  Disposable,
+  Kernel,
+  KernelDeps,
+  Registered,
+  Registry,
+  SpaceRef,
+} from "../kernel.js";
+import { validateManifest } from "../manifest.js";
 import {
-  EXTENSION_POINTS,
   HOST_PLUGIN_ID,
-  PLUGIN_ID_RE,
   type HostContext,
   type JobRegistrar,
   type Plugin,
   type PluginHealth,
-  type PluginManifest,
+  type Registrar,
   type SpaceContext,
 } from "../plugin.js";
 import { checkBundle, type Bundle } from "../points/bundle.js";
-import { CHANNEL_ID_RE, type Channel } from "../points/channel.js";
-import { HARNESS_ID_RE, type Harness } from "../points/harness.js";
-import { NODE_TYPE_RE, type NodeType } from "../points/node.js";
-import { TOOL_NAME_RE, type ToolDef } from "../points/tool.js";
-import { resolvePluginConfig, settingsSchemaSchema, validatePluginConfig } from "../points/ui.js";
+import { CHANNEL_ID_RE, checkChannel, type Channel } from "../points/channel.js";
+import { HARNESS_ID_RE, checkHarness, type Harness } from "../points/harness.js";
+import { NODE_TYPE_RE, checkNode, type NodeType } from "../points/node.js";
+import { TOOL_NAME_RE, checkTool, type ToolDef } from "../points/tool.js";
+import { resolvePluginConfig, validatePluginConfig } from "../points/ui.js";
 import type { PluginStatus } from "../types.js";
 import { createEventBus, spaceEvents } from "./events.js";
+import { createFailureLedger } from "./failures.js";
+import { createJobScope, realJobClock, type InflightMap, type JobScope } from "./jobs.js";
+import { scopedServices } from "./scoped-services.js";
 import { createServices, trackedServices } from "./services.js";
+
+export { validateManifest } from "../manifest.js";
 
 interface Scope {
   pluginId: string;
@@ -34,6 +51,8 @@ interface Scope {
   tools: Map<string, ToolDef>;
   channels: Map<string, Channel>;
   nodeTypes: Map<string, NodeType>;
+  /** Null for a throwaway scope (`health` or `action` of a plugin that is off). */
+  jobs: JobScope | null;
   ctx: SpaceContext;
 }
 
@@ -44,6 +63,8 @@ interface Slot {
   enabled: boolean;
   config: Record<string, unknown>;
   scope: Scope | null;
+  /** Bumped on every start and stop: a `health` or `action` result from an older scope is dropped. */
+  gen: number;
   error?: string;
   health?: PluginHealth;
 }
@@ -59,63 +80,40 @@ interface SpaceState {
 const toDisposable = (d: Disposable | (() => void | Promise<void>)): Disposable =>
   typeof d === "function" ? { dispose: d } : d;
 
-/** `ctx.jobs` until the kernel's job runner lands (contract G4). */
-const notImplementedJobs: JobRegistrar = {
-  poller() {
-    throw new KernelError("not_implemented", "ctx.jobs.poller is not available yet");
-  },
-  run() {
-    throw new KernelError("not_implemented", "ctx.jobs.run is not available yet");
-  },
+const notAvailable = (what: string) => () => {
+  throw new KernelError("not_implemented", `${what} is not available outside enable`);
 };
 
-/** The one-word state the plugins page shows, from what the kernel knows today. */
-function pluginState(slot: {
-  enabled: boolean;
-  scope: unknown;
-  error?: string;
-  health?: PluginHealth;
-}): PluginStatus["state"] {
-  if (!slot.enabled) return "off";
-  if (slot.error || !slot.scope || slot.health?.status === "unavailable") return "error";
-  if (slot.health?.status === "degraded") return "degraded";
-  return "ok";
-}
+/** A throwaway scope's registrar: `health` and `action` of a plugin that is off register nothing. */
+const inertRegistrar: Registrar = {
+  harness: notAvailable("register"),
+  tool: notAvailable("register"),
+  channel: notAvailable("register"),
+  node: notAvailable("register"),
+};
+const inertJobs: JobRegistrar = { poller: notAvailable("jobs"), run: notAvailable("jobs") };
 
-export function validateManifest(manifest: PluginManifest): void {
-  const fail = (why: string): never => {
-    throw new KernelError("invalid_manifest", `plugin "${manifest?.id}": ${why}`);
-  };
-  if (!manifest || typeof manifest.id !== "string" || !PLUGIN_ID_RE.test(manifest.id))
-    fail("id must match ^[a-z][a-z0-9-]{1,30}$");
-  if (manifest.id === HOST_PLUGIN_ID) fail(`the id "${HOST_PLUGIN_ID}" is reserved for the host`);
-  for (const field of ["name", "version", "summary", "description"] as const) {
-    if (typeof manifest[field] !== "string" || manifest[field].length === 0)
-      fail(`${field} is required`);
-  }
-  if (!Array.isArray(manifest.provides)) fail("provides must be a list");
-  for (const p of manifest.provides) {
-    if (!(EXTENSION_POINTS as readonly string[]).includes(p))
-      fail(`unknown extension point "${p}"`);
-  }
-  if (manifest.settings) {
-    const parsed = settingsSchemaSchema.safeParse(manifest.settings);
-    if (!parsed.success)
-      fail(
-        `settings: ${parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`,
-      );
-    const keys = manifest.settings.fields.map((f) => f.key);
-    if (new Set(keys).size !== keys.length) fail("settings: duplicate field key");
-    const actions = (manifest.settings.actions ?? []).map((a) => a.id);
-    if (new Set(actions).size !== actions.length) fail("settings: duplicate action id");
-  }
-}
+const seconds = (ms: number) => (ms >= 1000 ? `${Math.round(ms / 100) / 10} s` : `${ms} ms`);
+
+/** "enable timed out after 15 s", or the plugin's own message. */
+const failureText = (op: PluginOp, err: unknown): string =>
+  err instanceof PluginTimeout ? `${op} timed out after ${seconds(err.ms)}` : errorMessage(err);
 
 export function createKernel(deps: KernelDeps): Kernel {
   const { store, log } = deps;
   const hostParts = deps.host ?? [];
   const services = createServices();
   const events = createEventBus(log);
+  const ledger = createFailureLedger({ log });
+  const clock = deps.jobClock ?? realJobClock;
+  const inflight: InflightMap = new Map();
+  const strict = deps.strictPlugins ?? false;
+  const deadline = (op: PluginOp): number | undefined =>
+    deps.deadlines?.[op] ?? PLUGIN_DEADLINE_MS[op] ?? undefined;
+  const guardOpts = (op: PluginOp) => {
+    const ms = deadline(op);
+    return ms === undefined ? {} : { ms };
+  };
 
   const plugins = new Map<string, Plugin>();
   /** Plugin ids, every plugin after the ones it requires. */
@@ -183,13 +181,61 @@ export function createKernel(deps: KernelDeps): Kernel {
       config: slot.config,
     });
 
+  // --- names ---------------------------------------------------------------------------------
+
+  /** The loaded plugin whose namespace a tool name or node type falls in (the longest match). */
+  function namespaceOf(kind: "tool" | "node", name: string): string | null {
+    if (kind === "node") {
+      const ns = name.slice(0, name.indexOf("."));
+      return ns === HOST_PLUGIN_ID || plugins.has(ns) ? ns : null;
+    }
+    let best: string | null = null;
+    for (const id of plugins.keys()) {
+      const prefix = `${id.replaceAll("-", "_")}_`;
+      if (name.startsWith(prefix) && (!best || id.length > best.length)) best = id;
+    }
+    return best;
+  }
+
+  const warnedNames = new Set<string>();
+  /** H-08: a plugin may not register in another plugin's (or the host's) namespace. */
+  function prefixProblem(pluginId: string, kind: "tool" | "node", name: string): string | null {
+    if (pluginId === HOST_PLUGIN_ID) return null;
+    const owner = namespaceOf(kind, name);
+    if (owner === pluginId) return null;
+    const expected = kind === "tool" ? `${pluginId.replaceAll("-", "_")}_` : `${pluginId}.`;
+    if (owner !== null)
+      return `the name is in ${owner === HOST_PLUGIN_ID ? "the host's" : `plugin "${owner}"'s`} namespace; ${kind}s of "${pluginId}" start with "${expected}"`;
+    if (!warnedNames.has(`${pluginId}:${name}`)) {
+      warnedNames.add(`${pluginId}:${name}`);
+      log.warn(
+        { plugin: pluginId, name },
+        `${kind} name does not start with "${expected}" (the conformance suite requires it)`,
+      );
+    }
+    return null;
+  }
+
   // --- scopes --------------------------------------------------------------------------------
 
-  function buildScope(state: SpaceState, pluginId: string, config: Record<string, unknown>): Scope {
+  function buildScope(
+    state: SpaceState,
+    pluginId: string,
+    config: Record<string, unknown>,
+    o: { throwaway?: boolean } = {},
+  ): Scope {
     const { space } = state;
+    const isHost = pluginId === HOST_PLUGIN_ID;
+    const manifest = plugins.get(pluginId)?.manifest;
+    const scopeLog = log.child({ plugin: pluginId, space: space.id });
     const track = (d: Disposable) => {
       scope.disposers.push(d);
     };
+    const closed = () =>
+      new KernelError(
+        "scope_disposed",
+        `plugin "${pluginId}" is not enabled in space "${space.id}" any more`,
+      );
 
     const add = <T>(
       kind: string,
@@ -197,17 +243,14 @@ export function createKernel(deps: KernelDeps): Kernel {
       id: string,
       value: T,
       pattern: RegExp,
-      check?: () => string | null,
+      check: () => string[],
     ): Disposable => {
-      if (scope.disposed)
-        throw new KernelError(
-          "scope_disposed",
-          `plugin "${pluginId}" is not enabled in space "${space.id}" any more`,
-        );
+      if (scope.disposed) throw closed();
       if (typeof id !== "string" || !pattern.test(id))
         throw new KernelError("invalid_registration", `invalid ${kind} id ${JSON.stringify(id)}`);
-      const problem = check?.();
-      if (problem) throw new KernelError("invalid_registration", `${kind} "${id}": ${problem}`);
+      const problems = check();
+      if (problems.length)
+        throw new KernelError("invalid_registration", `${kind} "${id}": ${problems.join("; ")}`);
       // The scope being built is not live yet, so it is checked alongside the live ones.
       const owner = [...scopesOf(state).filter((s) => s.live), scope].find((s) => s[map].has(id));
       if (owner)
@@ -225,6 +268,32 @@ export function createKernel(deps: KernelDeps): Kernel {
       track(d);
       return d;
     };
+    const withPrefix = (kind: "tool" | "node", name: string, rest: () => string[]) => () => {
+      const p = typeof name === "string" ? prefixProblem(pluginId, kind, name) : null;
+      return p ? [p, ...rest()] : rest();
+    };
+
+    const register: Registrar = o.throwaway
+      ? inertRegistrar
+      : {
+          harness: (h) => add("harness", "harnesses", h?.id, h, HARNESS_ID_RE, () => checkHarness(h)),
+          tool: (t) =>
+            add("tool", "tools", t?.name, t, TOOL_NAME_RE, withPrefix("tool", t?.name, () => checkTool(t))),
+          channel: (c) => add("channel", "channels", c?.id, c, CHANNEL_ID_RE, () => checkChannel(c)),
+          node: (n) =>
+            add("node type", "nodeTypes", n?.type, n, NODE_TYPE_RE, withPrefix("node", n?.type, () => checkNode(n))),
+        };
+
+    const jobScope = o.throwaway
+      ? null
+      : createJobScope({
+          spaceId: space.id,
+          pluginId,
+          clock,
+          log: scopeLog,
+          failures: ledger,
+          inflight,
+        });
 
     const scope: Scope = {
       pluginId,
@@ -235,35 +304,35 @@ export function createKernel(deps: KernelDeps): Kernel {
       tools: new Map(),
       channels: new Map(),
       nodeTypes: new Map(),
+      jobs: jobScope,
       ctx: {
         space,
         pluginId,
         config: Object.freeze({ ...config }),
         secrets: deps.secrets(space, pluginId),
-        services: trackedServices(services, track),
-        events: spaceEvents(events, space.id, track),
-        log: log.child({ plugin: pluginId, space: space.id }),
-        register: {
-          harness: (h) => add("harness", "harnesses", h.id, h, HARNESS_ID_RE),
-          tool: (t) =>
-            add("tool", "tools", t.name, t, TOOL_NAME_RE, () =>
-              t.effect === "outward" && !t.confirm ? "an outward tool must define confirm()" : null,
-            ),
-          channel: (c) => add("channel", "channels", c.id, c, CHANNEL_ID_RE),
-          node: (n) =>
-            add("node type", "nodeTypes", n.type, n, NODE_TYPE_RE, () => {
-              if (n.kind === "trigger")
-                return n.arm && !n.run ? null : "a trigger defines arm() and no run()";
-              return n.run && !n.arm ? null : "an action defines run() and no arm()";
+        // The host's own contributions are trusted: the process-wide services, unscoped.
+        services: isHost
+          ? trackedServices(services, track)
+          : scopedServices(services, {
+              space,
+              pluginId,
+              declared: manifest?.uses?.services,
+              strict,
+              log: scopeLog,
             }),
-        },
-        jobs: notImplementedJobs,
+        events: spaceEvents(events, space.id, {
+          pluginId,
+          track,
+          failures: ledger,
+          log,
+          emits: isHost ? null : (manifest?.uses?.emits ?? []),
+          ...(deps.deadlines?.event !== undefined ? { deadlineMs: deps.deadlines.event } : {}),
+        }),
+        log: scopeLog,
+        register,
+        jobs: jobScope?.jobs ?? inertJobs,
         onDispose(d) {
-          if (scope.disposed)
-            throw new KernelError(
-              "scope_disposed",
-              `plugin "${pluginId}" is not enabled in space "${space.id}" any more`,
-            );
+          if (scope.disposed) throw closed();
           track(toDisposable(d));
         },
       },
@@ -271,18 +340,30 @@ export function createKernel(deps: KernelDeps): Kernel {
     return scope;
   }
 
-  /** Reverse registration order. A failing disposer is logged and the rest still run. */
-  async function disposeScope(scope: Scope): Promise<void> {
+  /**
+   * Jobs first (nothing may tick while the rest is torn down), then the disposers in reverse
+   * registration order, each under the `dispose` deadline. A failing or hung disposer is logged
+   * and recorded, and the rest still run.
+   */
+  async function disposeScope(scope: Scope, spaceId: string): Promise<void> {
     if (scope.disposed) return;
     scope.live = false;
     scope.disposed = true;
+    const run = async (fn: () => void | Promise<void>) => {
+      try {
+        await guard(scope.pluginId, "dispose", fn, guardOpts("dispose"));
+      } catch (err) {
+        ledger.report(spaceId, scope.pluginId, "dispose", err);
+        log.error(
+          { plugin: scope.pluginId, space: spaceId, err: failureText("dispose", err) },
+          "disposer failed",
+        );
+      }
+    };
+    if (scope.jobs) await run(() => scope.jobs!.dispose());
     while (scope.disposers.length > 0) {
       const d = scope.disposers.pop()!;
-      try {
-        await d.dispose();
-      } catch (err) {
-        log.error({ plugin: scope.pluginId, err: errorMessage(err) }, "disposer failed");
-      }
+      await run(() => d.dispose());
     }
     scope.harnesses.clear();
     scope.tools.clear();
@@ -290,7 +371,11 @@ export function createKernel(deps: KernelDeps): Kernel {
     scope.nodeTypes.clear();
   }
 
-  /** Builds the scope and runs `enable`. On failure nothing stays registered and the error is recorded. */
+  /**
+   * Builds the scope and runs `enable` under its deadline. On failure or timeout nothing stays
+   * registered, the error is recorded, and the lock is released: a hung `enable` cannot freeze
+   * the space. What a timed-out `enable` registers later is refused (the scope is disposed).
+   */
   async function startPlugin(state: SpaceState, slot: Slot): Promise<boolean> {
     const { manifest } = slot.plugin;
     if (slot.scope) return true;
@@ -309,11 +394,13 @@ export function createKernel(deps: KernelDeps): Kernel {
       manifest.id,
       resolvePluginConfig(manifest.settings, slot.config),
     );
+    slot.gen += 1;
     try {
-      await slot.plugin.enable?.(scope.ctx);
+      await guard(manifest.id, "enable", () => slot.plugin.enable?.(scope.ctx), guardOpts("enable"));
     } catch (err) {
-      await disposeScope(scope);
-      slot.error = errorMessage(err);
+      await disposeScope(scope, state.space.id);
+      slot.error = failureText("enable", err);
+      ledger.report(state.space.id, manifest.id, "enable", err);
       log.error(
         { plugin: manifest.id, space: state.space.id, err: slot.error },
         "plugin enable failed",
@@ -326,10 +413,11 @@ export function createKernel(deps: KernelDeps): Kernel {
     return true;
   }
 
-  async function stopPlugin(slot: Slot): Promise<void> {
+  async function stopPlugin(state: SpaceState, slot: Slot): Promise<void> {
     const scope = slot.scope;
     slot.scope = null;
-    if (scope) await disposeScope(scope);
+    slot.gen += 1;
+    if (scope) await disposeScope(scope, state.space.id);
   }
 
   /** Starts enabled plugins that were waiting on `pluginId`. */
@@ -340,30 +428,50 @@ export function createKernel(deps: KernelDeps): Kernel {
     }
   }
 
-  /** A context for `health` or `action`: the live one, or a throwaway for a plugin that is off. */
+  /**
+   * Runs `health` or `action` under its deadline, on the live context or a throwaway one for a
+   * plugin that is off. `stale` is true when the plugin was started or stopped meanwhile.
+   */
   async function withContext<T>(
     state: SpaceState,
     slot: Slot,
+    op: "health" | "action",
     fn: (ctx: SpaceContext) => Promise<T>,
-  ): Promise<T> {
-    if (slot.scope?.live) return fn(slot.scope.ctx);
+  ): Promise<{ value: T; stale: boolean }> {
+    const gen = slot.gen;
     const { manifest } = slot.plugin;
+    if (slot.scope?.live) {
+      const ctx = slot.scope.ctx;
+      const value = await guard(manifest.id, op, () => fn(ctx), guardOpts(op));
+      return { value, stale: slot.gen !== gen };
+    }
     const scope = buildScope(
       state,
       manifest.id,
       resolvePluginConfig(manifest.settings, slot.config),
+      { throwaway: true },
     );
     try {
-      return await fn(scope.ctx);
+      const value = await guard(manifest.id, op, () => fn(scope.ctx), guardOpts(op));
+      return { value, stale: slot.gen !== gen };
     } finally {
-      await disposeScope(scope);
+      await disposeScope(scope, state.space.id);
     }
   }
 
   async function closeState(state: SpaceState): Promise<void> {
-    for (const id of [...order].reverse()) await stopPlugin(state.slots.get(id)!);
-    if (state.host) await disposeScope(state.host);
+    for (const id of [...order].reverse()) await stopPlugin(state, state.slots.get(id)!);
+    if (state.host) await disposeScope(state.host, state.space.id);
     state.host = null;
+  }
+
+  /** The one-word state the plugins page shows. */
+  function stateOfSlot(spaceId: string, slot: Slot): PluginStatus["state"] {
+    if (!slot.enabled) return "off";
+    if (slot.error || !slot.scope || slot.health?.status === "unavailable") return "error";
+    if (slot.health?.status === "degraded") return "degraded";
+    if (ledger.of(spaceId, slot.plugin.manifest.id)?.degradedSince) return "degraded";
+    return "ok";
   }
 
   // --- registry ------------------------------------------------------------------------------
@@ -404,6 +512,7 @@ export function createKernel(deps: KernelDeps): Kernel {
   const kernel: Kernel = {
     services,
     events,
+    failures: ledger,
 
     async load(list) {
       if (disposed) throw new KernelError("disposed", "the kernel is disposed");
@@ -460,21 +569,32 @@ export function createKernel(deps: KernelDeps): Kernel {
         log,
         env: deps.env ?? {},
       };
-      // A host part that cannot load is a boot failure. A plugin that cannot load is switched off.
+      // A host part that cannot load is a boot failure. A plugin that cannot load (or hangs past
+      // its deadline) is switched off, and boot goes on.
       for (const part of hostParts) await part.load?.(host);
       for (const id of order) {
         const plugin = plugins.get(id)!;
+        if (!plugin.load) continue;
         try {
-          await plugin.load?.({ ...host, log: log.child({ plugin: id }) });
+          await guard(
+            id,
+            "load",
+            () => plugin.load!({ ...host, log: log.child({ plugin: id }) }),
+            guardOpts("load"),
+          );
         } catch (err) {
-          loadErrors.set(id, errorMessage(err));
-          log.error({ plugin: id, err: errorMessage(err) }, "plugin load failed");
+          loadErrors.set(id, failureText("load", err));
+          log.error({ plugin: id, err: failureText("load", err) }, "plugin load failed");
         }
       }
     },
 
     manifests() {
       return [...plugins.values()].map((p) => p.manifest);
+    },
+
+    facts(pluginId) {
+      return plugins.get(pluginId)?.facts;
     },
 
     async openSpace(space) {
@@ -493,6 +613,7 @@ export function createKernel(deps: KernelDeps): Kernel {
               enabled: row ? row.enabled : (plugin.manifest.defaultEnabled ?? false),
               config: row ? row.config : {},
               scope: null,
+              gen: 0,
             };
             state.slots.set(id, slot);
             // First sight of this plugin in this space: the default becomes the stored state.
@@ -518,6 +639,7 @@ export function createKernel(deps: KernelDeps): Kernel {
       const state = stateOf(spaceId);
       await locked(state, () => closeState(state));
       spaces.delete(spaceId);
+      ledger.clear(spaceId);
     },
 
     async enable(spaceId, pluginId) {
@@ -553,9 +675,11 @@ export function createKernel(deps: KernelDeps): Kernel {
           .map((id) => state.slots.get(id)!)
           .filter((s) => s.enabled);
         for (const target of targets) {
-          await stopPlugin(target);
+          await stopPlugin(state, target);
           target.enabled = false;
           delete target.error;
+          delete target.health;
+          ledger.clear(spaceId, target.plugin.manifest.id);
           await save(state, target);
           events.emit("plugin.disabled", { spaceId, pluginId: target.plugin.manifest.id });
         }
@@ -575,8 +699,8 @@ export function createKernel(deps: KernelDeps): Kernel {
           const running = dependentsOf(pluginId)
             .map((id) => state.slots.get(id)!)
             .filter((s) => s.scope);
-          for (const dep of [...running].reverse()) await stopPlugin(dep);
-          await stopPlugin(slot);
+          for (const dep of [...running].reverse()) await stopPlugin(state, dep);
+          await stopPlugin(state, slot);
           await startPlugin(state, slot);
           await startDependents(state, pluginId);
         }
@@ -586,20 +710,28 @@ export function createKernel(deps: KernelDeps): Kernel {
 
     status(spaceId) {
       const state = stateOf(spaceId);
-      return [...state.slots.values()].map((slot): PluginStatus => ({
-        pluginId: slot.plugin.manifest.id,
-        enabled: slot.enabled,
-        ...(slot.error ? { error: slot.error } : {}),
-        ...(slot.health ? { health: slot.health } : {}),
-        requiredBy: [],
-        state: pluginState(slot),
-      }));
+      return [...state.slots.values()].map((slot): PluginStatus => {
+        const id = slot.plugin.manifest.id;
+        const failures = slot.enabled ? ledger.of(spaceId, id) : undefined;
+        const jobs = slot.scope?.jobs?.status();
+        return {
+          pluginId: id,
+          enabled: slot.enabled,
+          ...(slot.error ? { error: slot.error } : {}),
+          ...(slot.health ? { health: slot.health } : {}),
+          requiredBy: [],
+          state: stateOfSlot(spaceId, slot),
+          ...(failures ? { failures } : {}),
+          ...(jobs && jobs.length ? { jobs } : {}),
+        };
+      });
     },
 
     async health(spaceId, pluginId) {
       const state = stateOf(spaceId);
       const slot = slotOf(state, pluginId);
       let health: PluginHealth;
+      let stale = false;
       const loadError = loadErrors.get(pluginId);
       if (loadError) {
         health = { status: "unavailable", message: `load failed: ${loadError}` };
@@ -608,13 +740,20 @@ export function createKernel(deps: KernelDeps): Kernel {
           ? { status: "unavailable", message: slot.error }
           : { status: "ok", message: "" };
       } else {
+        const gen = slot.gen;
         try {
-          health = await withContext(state, slot, (ctx) => slot.plugin.health!(ctx));
+          const r = await withContext(state, slot, "health", (ctx) => slot.plugin.health!(ctx));
+          health = r.value;
+          stale = r.stale;
+          ledger.ok(spaceId, pluginId, "health");
         } catch (err) {
-          health = { status: "unavailable", message: errorMessage(err) };
+          health = { status: "unavailable", message: failureText("health", err) };
+          stale = slot.gen !== gen;
+          if (!stale) ledger.report(spaceId, pluginId, "health", err);
         }
       }
-      slot.health = health;
+      // A result from a scope that was replaced meanwhile describes nothing that exists now.
+      if (!stale && spaces.get(spaceId) === state) slot.health = health;
       return health;
     },
 
@@ -627,14 +766,43 @@ export function createKernel(deps: KernelDeps): Kernel {
       if (!declared || !slot.plugin.action)
         throw new KernelError("unknown_action", `plugin "${pluginId}" has no action "${actionId}"`);
       try {
-        return await withContext(state, slot, (ctx) => slot.plugin.action!(ctx, actionId));
+        const r = await withContext(state, slot, "action", (ctx) =>
+          slot.plugin.action!(ctx, actionId),
+        );
+        if (r.stale)
+          return {
+            ok: false,
+            message: "The plugin restarted while this ran (its settings changed). Try again.",
+          };
+        if (
+          !r.value ||
+          typeof r.value.ok !== "boolean" ||
+          typeof r.value.message !== "string"
+        )
+          return { ok: false, message: "The plugin gave no answer." };
+        return r.value;
       } catch (err) {
-        return { ok: false, message: errorMessage(err) };
+        ledger.report(spaceId, pluginId, "action", err);
+        return { ok: false, message: failureText("action", err) };
       }
     },
 
     registry(spaceId) {
       return registryFor(stateOf(spaceId));
+    },
+
+    diagnostics() {
+      let scopes = 0;
+      let registrations = 0;
+      let jobs = inflight.size;
+      for (const state of spaces.values())
+        for (const s of scopesOf(state)) {
+          if (!s.live) continue;
+          scopes += 1;
+          registrations += s.harnesses.size + s.tools.size + s.channels.size + s.nodeTypes.size;
+          jobs += s.jobs?.status().length ?? 0;
+        }
+      return { listeners: events.listenerCount(), scopes, registrations, jobs };
     },
 
     async dispose() {

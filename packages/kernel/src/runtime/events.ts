@@ -1,15 +1,21 @@
-import { errorMessage } from "../errors.js";
+import { KernelError, errorMessage } from "../errors.js";
+import { guard, type PluginFailureSink } from "../guard.js";
 import type { Disposable, EventBus, KernelEvents } from "../kernel.js";
 import type { Logger } from "../types.js";
 
 type Handler = (e: unknown) => void | Promise<void>;
+
+/** An event bus that can also say how many handlers it holds (the conformance leak check). */
+export interface CountingEventBus extends EventBus {
+  listenerCount(): number;
+}
 
 /**
  * Typed events. `emit` returns at once; each handler runs on the next microtask in its own
  * try/catch, so a throwing or rejecting handler is logged and affects nobody else. There is no
  * ordering between handlers and nothing survives a restart.
  */
-export function createEventBus(log: Logger): EventBus {
+export function createEventBus(log: Logger): CountingEventBus {
   const handlers = new Map<string, Set<Handler>>();
   return {
     on<K extends keyof KernelEvents>(
@@ -45,24 +51,60 @@ export function createEventBus(log: Logger): EventBus {
         });
       }
     },
+    listenerCount() {
+      let n = 0;
+      for (const set of handlers.values()) n += set.size;
+      return n;
+    },
   };
 }
 
-/** A view of the bus for one space: `on` only sees that space's events and joins the scope. */
-export function spaceEvents(
-  bus: EventBus,
-  spaceId: string,
-  track: (d: Disposable) => void,
-): EventBus {
+export interface SpaceEventsOptions {
+  pluginId: string;
+  /** Joins every subscription to the scope. */
+  track: (d: Disposable) => void;
+  /** Where handler failures and timeouts go. */
+  failures: PluginFailureSink;
+  log: Logger;
+  /** The keys `emit` accepts; null: any key (the host). */
+  emits: readonly string[] | null;
+  /** Overrides the `event` deadline (tests). */
+  deadlineMs?: number;
+}
+
+/**
+ * A view of the bus for one (space, plugin) (H-02, H-05): `on` only sees that space's events,
+ * joins the scope, and runs each handler under the `event` deadline with its failures recorded
+ * against the plugin; `emit` takes only declared keys and always carries this space's id.
+ */
+export function spaceEvents(bus: EventBus, spaceId: string, o: SpaceEventsOptions): EventBus {
   return {
     on(type, fn) {
       const d = bus.on(type, (e) => {
         if ((e as { spaceId?: string }).spaceId !== spaceId) return;
-        return fn(e);
+        return guard(o.pluginId, "event", () => fn(e), {
+          ...(o.deadlineMs !== undefined ? { ms: o.deadlineMs } : {}),
+        }).then(
+          () => undefined,
+          (err: unknown) => {
+            o.failures.report(spaceId, o.pluginId, "event", err);
+            o.log.error(
+              { plugin: o.pluginId, space: spaceId, event: type, err: errorMessage(err) },
+              "event handler failed",
+            );
+          },
+        );
       });
-      track(d);
+      o.track(d);
       return d;
     },
-    emit: (type, e) => bus.emit(type, e),
+    emit(type, e) {
+      if (o.emits && !o.emits.includes(type))
+        throw new KernelError(
+          "invalid_registration",
+          `plugin "${o.pluginId}" may not emit "${type}": declare it in manifest.uses.emits`,
+        );
+      bus.emit(type, { ...e, spaceId });
+    },
   };
 }

@@ -80,6 +80,7 @@ function researchPlugin(lab: Lab) {
       id: "research",
       name: "Research",
       version: "1.0.0",
+      apiVersion: 1,
       summary: "The research pipeline.",
       description: "Collects, clusters and scores what happened.",
       provides: ["tool_provider", "automation_node"],

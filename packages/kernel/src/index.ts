@@ -20,6 +20,16 @@ export * from "./points/graph.js";
 export * from "./points/bundle.js";
 export * from "./points/ui.js";
 export * from "./points/secrets.js";
+export { manifestSchema, pluginUsesSchema, SEMVER_RE } from "./manifest.js";
 export { createKernel, validateManifest } from "./runtime/kernel.js";
 export { createServices } from "./runtime/services.js";
 export { createEventBus } from "./runtime/events.js";
+export { DEGRADED_AFTER, FAILURE_WINDOW_MS } from "./runtime/failures.js";
+export { SPACE_BOUND_SERVICES } from "./runtime/scoped-services.js";
+export {
+  CHECK_MS,
+  DISPOSE_WAIT_MS,
+  MIN_NEXT_MS,
+  MIN_POLL_INTERVAL_MS,
+  RUN_TIMEOUT_MS,
+} from "./runtime/jobs.js";

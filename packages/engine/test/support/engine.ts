@@ -109,6 +109,7 @@ export async function startEngine(o: TestEngineOptions): Promise<TestEngine> {
         id: "testkit",
         name: "Test kit",
         version: "1.0.0",
+        apiVersion: 1,
         summary: "The fake harness and test tools.",
         description: "Registers what a test needs.",
         provides: ["harness", "tool_provider", "channel"],

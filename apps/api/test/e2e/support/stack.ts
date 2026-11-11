@@ -102,6 +102,7 @@ export function fakeHarnessPlugin(fake: FakeHarness): Plugin {
       id: "claude",
       name: "Claude Code (fake)",
       version: "1.0.0",
+      apiVersion: 1,
       summary: "The kernel's fake harness, registered as claude.",
       description: "For the end-to-end tests.",
       provides: ["harness"],

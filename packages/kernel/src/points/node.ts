@@ -2,6 +2,7 @@
 // tool or a channel into nodes so a plugin does not write a wrapper per tool.
 import { z } from "zod";
 
+import { guard } from "../guard.js";
 import type { Disposable, Services, SpaceRef } from "../kernel.js";
 import {
   Approvals,
@@ -66,13 +67,34 @@ export interface NodeType<C = unknown, O = unknown> {
   arm?(ctx: TriggerContext<C>): Promise<Disposable>;
 }
 
-/** Identity helper that infers the config and output types. Validates the type name and the kind's methods. */
+const isSchema = (v: unknown): boolean =>
+  !!v && typeof v === "object" && typeof (v as { safeParse?: unknown }).safeParse === "function";
+
+/**
+ * Every invariant of a node type except its name pattern, as sentences. One rule set for
+ * `defineNode` and the kernel's `register.node` (H-08).
+ */
+export function checkNode(n: NodeType): string[] {
+  const problems: string[] = [];
+  if (n.kind === "trigger") {
+    if (typeof n.arm !== "function" || n.run) problems.push("a trigger defines arm() and no run()");
+  } else if (n.kind === "action") {
+    if (typeof n.run !== "function" || n.arm) problems.push("an action defines run() and no arm()");
+  } else problems.push('kind must be "trigger" or "action"');
+  if (typeof n.label !== "string" || !n.label) problems.push("label is required");
+  if (typeof n.description !== "string") problems.push("description is required");
+  if (!isSchema(n.config)) problems.push("config must be a zod schema");
+  if (!isSchema(n.output)) problems.push("output must be a zod schema");
+  if (n.ports !== undefined && (!Array.isArray(n.ports) || n.ports.length === 0))
+    problems.push("ports must be a non-empty list");
+  return problems;
+}
+
+/** Identity helper that infers the config and output types. Validates the type name and every invariant. */
 export function defineNode<C, O>(n: NodeType<C, O>): NodeType<C, O> {
   if (!NODE_TYPE_RE.test(n.type)) throw new Error(`invalid node type: ${JSON.stringify(n.type)}`);
-  if (n.kind === "trigger" && (!n.arm || n.run))
-    throw new Error(`node ${n.type}: a trigger defines arm() and no run()`);
-  if (n.kind === "action" && (!n.run || n.arm))
-    throw new Error(`node ${n.type}: an action defines run() and no arm()`);
+  const problems = checkNode(n);
+  if (problems.length) throw new Error(`node ${n.type}: ${problems.join("; ")}`);
   return n;
 }
 
@@ -357,7 +379,10 @@ export function channelSendNode(
           reason: "error",
         };
       const { channelId: _channelId, ...message } = bound.data;
-      const { externalId } = await channel.send(message);
+      // The channel is plugin code: bounded like every other plugin call (H-02).
+      const { externalId } = await guard(channel.id, "channel.send", () => channel.send(message), {
+        signal: ctx.signal,
+      });
       await ctx.services.maybe(Audit)?.write(ctx.space, {
         actor: { kind: "automation", automationId: ctx.automation.id },
         action: "channel.send",

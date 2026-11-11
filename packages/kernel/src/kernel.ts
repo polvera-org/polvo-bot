@@ -5,7 +5,14 @@ import type { EndReason, Harness, RunState } from "./points/harness.js";
 import type { NodeType } from "./points/node.js";
 import type { PluginSecrets } from "./points/secrets.js";
 import type { ToolDef } from "./points/tool.js";
-import type { HostContribution, Plugin, PluginHealth, PluginManifest } from "./plugin.js";
+import type { PluginFailureSink, PluginOp } from "./guard.js";
+import type {
+  HostContribution,
+  Plugin,
+  PluginFacts,
+  PluginHealth,
+  PluginManifest,
+} from "./plugin.js";
 import type { ApprovalStatus, Logger, PluginStatus } from "./types.js";
 
 export interface Disposable {
@@ -105,9 +112,39 @@ export interface Kernel {
     actionId: string,
   ): Promise<{ ok: boolean; message: string }>;
   registry(spaceId: string): Registry;
+  /** What the plugins page shows about a loaded plugin, from `plugin.facts` (H-06). */
+  facts(pluginId: string): PluginFacts | undefined;
+  /**
+   * The failure ledger (H-04). The host provides it as the `PluginFailures` service, so the tool
+   * pipeline, the node runner and the intake report into the same `status`.
+   */
+  failures: PluginFailureSink;
+  /** Counts for leak checks (the conformance suite): nothing may grow across enable/disable cycles. */
+  diagnostics(): KernelDiagnostics;
   services: Services;
   events: EventBus;
   dispose(): Promise<void>;
+}
+
+export interface KernelDiagnostics {
+  /** Event-bus subscriptions, all spaces. */
+  listeners: number;
+  /** Live scopes (plugins and host), all spaces. */
+  scopes: number;
+  /** Harnesses, tools, channels and node types registered, all spaces. */
+  registrations: number;
+  /** Pollers and one-off jobs running or scheduled, all spaces. */
+  jobs: number;
+}
+
+/** Time and timers for `ctx.jobs`, injectable for tests. */
+export interface JobClock {
+  now(): number;
+  /** The returned handle is passed back to `clearTimeout`. Real timers are `unref`'d. */
+  setTimeout(fn: () => void, ms: number): unknown;
+  clearTimeout(handle: unknown): void;
+  /** In [0, 1). */
+  random(): number;
 }
 
 export interface Registered<T> {
@@ -155,4 +192,13 @@ export interface KernelDeps {
   host?: HostContribution[];
   /** What plugins see as `HostContext.env`. Default: empty. The composition root decides what to pass. */
   env?: Readonly<Record<string, string | undefined>>;
+  /**
+   * Refuse (instead of only auditing) a plugin's use of a service it did not declare in
+   * `manifest.uses.services`. The host sets it from `POLVO_PLUGIN_STRICT=1`.
+   */
+  strictPlugins?: boolean;
+  /** Overrides of `PLUGIN_DEADLINE_MS` (tests use short ones). */
+  deadlines?: Partial<Record<PluginOp, number>>;
+  /** The clock behind `ctx.jobs`. Default: real time, `unref`'d timers. */
+  jobClock?: JobClock;
 }

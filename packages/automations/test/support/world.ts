@@ -117,6 +117,7 @@ export function samplePlugin(o: {
       id: "sample",
       name: "Sample",
       version: "1.0.0",
+      apiVersion: 1,
       summary: "Tools and steps for tests.",
       description: "Tools and steps for tests.",
       provides: ["tool_provider", "automation_node", "bundled_content"],

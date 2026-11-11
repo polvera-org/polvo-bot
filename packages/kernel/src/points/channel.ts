@@ -14,6 +14,27 @@ export interface Channel {
   update?(externalId: string, msg: OutboundMessage): Promise<void>;
 }
 
+/** A channel's invariants, as sentences (H-08): `update` exists exactly when `capabilities.edit`. */
+export function checkChannel(c: Channel): string[] {
+  const problems: string[] = [];
+  if (typeof c.name !== "string" || !c.name) problems.push("name is required");
+  const caps = c.capabilities as Partial<Channel["capabilities"]> | undefined;
+  if (
+    !caps ||
+    typeof caps.threads !== "boolean" ||
+    typeof caps.edit !== "boolean" ||
+    !Number.isInteger(caps.maxTextLen) ||
+    (caps.maxTextLen ?? 0) <= 0
+  )
+    problems.push("capabilities must be { threads, edit, maxTextLen > 0 }");
+  if (typeof c.send !== "function") problems.push("send() is required");
+  if (caps?.edit === true && typeof c.update !== "function")
+    problems.push("capabilities.edit is set, so update() is required");
+  if (caps?.edit === false && c.update !== undefined)
+    problems.push("update() is present, so capabilities.edit must be true");
+  return problems;
+}
+
 export const inboundMessageSchema = z.strictObject({
   channelId: z.string().min(1),
   /** Dedup key (Slack: channel + ts). */
