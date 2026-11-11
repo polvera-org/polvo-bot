@@ -1,0 +1,128 @@
+# ministack execution flow: codebase health, a sturdier plugin system, a security review, and the GitHub plugin.
+# Validate with: node scripts/validate-flow.mjs docs/plans/health-github.flow.yaml
+
+slug: health-github
+name: Codebase health, sturdy plugins, GitHub auto-review
+summary: >-
+  One improvement round. Audit the codebase: abstractions, complexity and patterns. Run a
+  security review. Make the plugin system sturdy. Build a GitHub plugin that the owner switches on
+  per repo: one toggle for automatic PR review, one for automatic fixes of small problems, which
+  hands hard problems to the owner to decide. It ends with the owner's own install reviewing the
+  polvo-bot repo. The plan was written by Nova and reviewed by a Sonnet subagent. The owner only
+  takes part in the final local review.
+phases: [plan, implement, verify, document]
+
+steps:
+  - id: plan
+    phase: plan
+    agent: nova
+    title: "Write the flow and the plan (Nova)"
+    depends_on: []
+    artifacts: [docs/plans/health-github.flow.yaml, docs/plans/health-github.plan.mdx]
+    status: done
+
+  - id: plan-review
+    phase: plan
+    agent: nebula
+    title: "Review the plan for gaps, risk and ordering (Sonnet)"
+    depends_on: [plan]
+    artifacts: []
+    status: todo
+
+  # The two audits read the code and write reports only. They run in parallel.
+  - id: audit-health
+    phase: plan
+    agent: turing
+    title: "Health audit: abstractions, complexity, patterns, plugin system weak spots (Opus)"
+    depends_on: [plan-review]
+    artifacts: [docs/reviews/codebase-health.md]
+    status: todo
+
+  - id: audit-security
+    phase: plan
+    agent: nebula
+    title: "Security review of the whole app, ranked findings (Opus)"
+    depends_on: [plan-review]
+    artifacts: [docs/reviews/security-review.md]
+    status: todo
+
+  - id: design
+    phase: plan
+    agent: turing
+    title: "Design: plugin system hardening, GitHub plugin, who owns which files (Opus)"
+    depends_on: [audit-health, audit-security]
+    artifacts: [docs/plans/health-github.design.md]
+    status: todo
+
+  # Each implement step owns the files the design gives it. Separate worktrees.
+  - id: kernel
+    phase: implement
+    agent: ada
+    title: "Plugin system hardening: kernel, conformance suite, API wiring (Opus)"
+    depends_on: [design]
+    artifacts: [packages/kernel, apps/api/src/compose.ts, apps/api/src/plugins]
+    status: todo
+
+  - id: security-fixes
+    phase: implement
+    agent: ada
+    title: "Fix the critical, high and medium security findings outside the kernel (Opus)"
+    depends_on: [design]
+    artifacts: [apps/api/src, packages/engine, packages/workspaces]
+    status: todo
+
+  - id: refactors
+    phase: implement
+    agent: ada
+    title: "Health refactors: the worst complexity hot spots, behaviour unchanged (Opus)"
+    depends_on: [design]
+    artifacts: [packages/automations, packages/db, apps/web/src]
+    status: todo
+
+  - id: github-plugin
+    phase: implement
+    agent: ada
+    title: "packages/plugins/github: connect, pick repos, poll PRs, review, fix, escalate (Opus)"
+    depends_on: [kernel]
+    artifacts: [packages/plugins/github]
+    status: todo
+
+  - id: github-ui
+    phase: implement
+    agent: ada
+    title: "GitHub settings screen: connect, repo list with two toggles, activity (Opus)"
+    depends_on: [design]
+    artifacts: [apps/web/src/routes/settings, apps/web/src/mock]
+    status: todo
+
+  - id: review
+    phase: verify
+    agent: nebula
+    title: "QA and security review of everything built, including the fixes (Opus)"
+    depends_on: [kernel, security-fixes, refactors, github-plugin, github-ui]
+    artifacts: []
+    status: todo
+
+  - id: live-check
+    phase: verify
+    agent: nova
+    title: "Build, every suite, restart the stack, smoke the GitHub plugin against a test repo (Nova)"
+    depends_on: [review]
+    artifacts: []
+    status: todo
+
+  - id: acceptance
+    phase: verify
+    agent: nova
+    title: "Owner connects GitHub, switches on polvera-org/polvo-bot, reviews locally (human)"
+    depends_on: [live-check]
+    artifacts: []
+    status: todo
+
+  - id: docs
+    phase: document
+    agent: rosetta
+    title: "Docs: GitHub plugin, plugin authoring guide, security notes, changelog (Opus)"
+    depends_on: [live-check]
+    artifacts: [docs, packages/plugins/github/README.md, CHANGELOG.md]
+    status: todo

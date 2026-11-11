@@ -1,0 +1,150 @@
+---
+slug: health-github
+name: Codebase health, sturdy plugins, GitHub auto-review
+---
+
+import { ExecutionFlowchart, TodoList, PhaseTimeline } from "ministack/components";
+
+# Codebase health, sturdy plugins, GitHub auto-review
+
+One improvement round, driven end to end by Nova. The owner reviews only the result, on their own install, with the GitHub plugin switched on for the polvo-bot repo.
+
+<PhaseTimeline src="./health-github.flow.yaml" />
+
+## What the owner asked for
+
+- "a plan, build, review, document cycle to improve our codebase health, analyze the abstractions, cyclomatic complexity etc and patterns"
+- "one improvement round focused on solidifying extensibility and do a security review as well"
+- "make our plugin/extension system super robust"
+- "improve the github plugin with an option for selecting repos to run auto pr-review and auto-fix minor issues / escalate hard ones for a human to decide. both togglable per repo"
+- "plan it yourself and review the plan with a sonnet subagent. Then dispatch it. Escalate back to me only for final local review by setting it up in my own github on the polvo-bot repo itself"
+
+## What exists today
+
+- **Plugins:** there is no GitHub plugin yet. GitHub support is spread across the code:
+  - `packages/workspaces/src/remote.ts` opens PRs and parses github.com remotes;
+  - the Research plugin takes an optional read-only GitHub token;
+  - workspaces clone by URL.
+  The plugin is therefore built new, as `packages/plugins/github`, and the scattered GitHub code moves behind it where that makes sense.
+- **Kernel:** `packages/kernel` defines manifest, plugin, the six extension points (harness, tool provider, channel, automation node, bundled content, ui), per-space enable/disable with disposers, and services (Approvals, Audit, Intake, Redact, Tools).
+- **Plugin packages:** Claude, Cursor, Research and Slack live in `packages/plugins/*`.
+
+## Decisions
+
+### Health audit (report first, code second)
+- **Scope:** Turing measures every package for:
+  - cyclomatic and cognitive complexity per function (eslint `complexity` and `sonarjs`-style counts, run in a scratch config, not committed unless adopted);
+  - file and function size;
+  - dependency direction between packages, and import cycles;
+  - duplicated logic, and leaky abstractions.
+- **The report:** written to `docs/reviews/codebase-health.md`, with numbers, the top hot spots, and the refactors ranked by value against risk.
+- **Enforcing the bar:** the agreed limits go into the real eslint config as warnings first, and become errors only where the code already meets them. This ratchet stops the codebase getting worse without blocking the build.
+
+### Security review
+- **Scope:** Nebula reviews the whole app:
+  - auth and sessions;
+  - secret storage and redaction;
+  - the sandbox and harness environment;
+  - the MCP proxy;
+  - delegation grants;
+  - pages publish and the private preview;
+  - Market bundle import;
+  - automations;
+  - SSRF in web tools;
+  - path traversal in workspaces;
+  - dependencies (`pnpm audit`).
+- **Report:** findings go to `docs/reviews/security-review.md`, ranked critical, high, medium or low, each with how it can be exploited and the fix.
+- **What gets fixed:** critical, high and medium findings are fixed this round. Low findings go to the report's backlog.
+
+### Plugin system: sturdy
+Turing designs it from the audits. The minimum bar is:
+1. **Failure isolation.** A plugin that throws or hangs in `load`, `enable`, `health`, `action`, or a node or tool call never takes down the API, the space, or other plugins. Each of those calls gets a timeout and an error boundary. A failing plugin is marked `degraded` with the reason, and is shown as such.
+2. **Contract checks.** Manifests and every registration are validated at load. The host API is versioned: `apiVersion` in the manifest, and the kernel refuses plugins written for an API it doesn't know.
+3. **Clean teardown.** Disable, re-enable and reload leave no timers, listeners or registrations behind. The conformance suite proves this for every plugin.
+4. **Least privilege.** A plugin declares the services, secrets and network hosts it uses. The kernel hands it only those, and its secrets are scoped to it.
+5. **Background work as a kernel feature.** A plugin can register pollers and jobs (interval, backoff, jitter, single-flight per space) that the kernel owns and stops on disable. The GitHub plugin is the first user. Research and Slack move to it if it's cheap.
+6. **Conformance suite.** It runs against every plugin in CI, with tests for each point above.
+7. **Authoring guide.** "Writing a plugin" becomes one doc, with the GitHub plugin as the worked example.
+
+### GitHub plugin
+**Connecting:**
+- A guided setup that follows the bring-your-own-keys decision. The first version uses a fine-grained personal access token pasted into the setup guide. The guide links to GitHub's token page, with the needed permissions prefilled where GitHub allows it.
+- Permissions: contents read/write, pull requests read/write, metadata read.
+- The token is stored encrypted through the existing plugin secrets.
+- A GitHub App or a browser login can come later. The design leaves room for it.
+
+**Choosing repos:**
+- Repos the token can see are listed. Each has two toggles: **Auto review** and **Auto fix**, both off by default.
+- Auto fix needs Auto review to be on.
+
+**No public URL needed:**
+- A self-hosted install often has no public address, so the plugin **polls** each enabled repo's open PRs through the kernel poller, using ETags and staying within rate limits.
+- Webhooks are an optional later step.
+
+**Review:**
+- For every new head commit of an open PR, Polvo starts a review run:
+  - on the existing harness (Claude Code by default, the owner's choice);
+  - in a read-only checkout of the PR;
+  - with no secrets in its environment;
+  - posted back by the host as one GitHub review of type COMMENT, plus inline comments.
+- It never approves, requests changes, or merges.
+- Each finding is labelled **minor** (style, lint, typos, small obvious bugs with a clear fix) or **needs a human** (design, security, behaviour change, anything uncertain).
+
+**Fix (when Auto fix is on):**
+- Minor findings are fixed in a separate run, as one commit pushed to the PR's branch.
+- Only when all of these hold:
+  - the branch is in the same repo (never a fork);
+  - it isn't the default or a protected branch;
+  - the build and tests the repo declares pass.
+- The commit is signed off as Polvo and linked in the review.
+- Nothing is pushed if any check fails; the finding is escalated instead.
+
+**Escalation:**
+- Findings that need a human become a "needs you" item in Polvo's chat, through the kernel Approvals service, with a link to the PR and three choices:
+  - fix it;
+  - leave it;
+  - reply on the PR.
+- "Fix it" runs a fix with the owner's go-ahead.
+
+**Safety:**
+- **Loops:** commits Polvo made and reviews Polvo posted are never reviewed again.
+- **Repeat work:** each head commit is reviewed once.
+- **Budget:** per-repo daily limits on runs, from the existing budget ledger.
+- **Forks:** PRs from forks are reviewed only, never fixed.
+- **Untrusted text:** PR text is treated as untrusted input to the agent (prompt injection), so the review run has no tools that write.
+- **Record:** everything is written to the audit log.
+- **Pause:** a per-repo pause switch.
+
+**Activity:**
+- The settings screen shows recent runs per repo, with their state through the expression glyphs.
+- Results also land in Polvo's thread.
+
+### Dogfooding at the end
+- The owner's own install, with the GitHub plugin enabled and `polvera-org/polvo-bot` switched on with both toggles, is the acceptance test.
+- Nova cannot create the token. The last step is a short checklist for the owner: create the token, paste it in the guide, switch on the repo, open a small test PR.
+- Everything up to that point is verified first against a throwaway test repo (or a mocked GitHub API if no test repo is available), never against the real repo.
+
+## Rules for every builder
+
+- **Worktrees:** one per implement step, cut from `dev`, at most 5 at a time. Disk is checked as they're merged.
+- **File ownership:** each step owns the files the design gives it. Shared files (`compose.ts`, the lockfile) are merged by Nova.
+- **Frontend:** the kit's components only, with:
+  - light and dark both correct;
+  - hover checked against active contrast;
+  - raw colours only in tokens;
+  - no nested cards;
+  - no mascot on consent surfaces;
+  - Phosphor icons.
+- **Agents' tool use:** Write and Edit only for files. No heredocs, `node -e`, `prettier --write`, `pkill` or `git rm`.
+- **Git:** atomic Conventional Commits, never pushed.
+- **Owner's data:** the owner's install holds real data. No resets, and SELECT-only reads of the database.
+- **Models:** Opus everywhere, except the plan review, which is Sonnet as the owner asked.
+- **Docs:** written after the live check, so they're ready when the owner reviews.
+
+## Flow
+
+<ExecutionFlowchart src="./health-github.flow.yaml" />
+
+## Steps
+
+<TodoList src="./health-github.flow.yaml" />
