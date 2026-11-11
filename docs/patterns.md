@@ -95,11 +95,12 @@ http://localhost:4410 against the in-browser mock, which is the default in devel
 
 ## Add a plugin
 
-**Copy from:** `packages/plugins/slack` for a plugin with a channel, a tool and automation steps;
+**Copy from:** `packages/plugins/github` for a plugin with tools, automation steps, a poller,
+bundled automations per instance and untrusted runs; `packages/plugins/slack` for a channel;
 `packages/plugins/claude` for a harness.
 
-The full contract, with code, is "Writing a plugin" in the
-[kernel README](../packages/kernel/README.md#writing-a-plugin).
+The guide, with the GitHub plugin as the worked example, is [Writing a plugin](writing-a-plugin.md).
+The type contracts are in the [kernel README](../packages/kernel/README.md#writing-a-plugin).
 
 1. **The package.** Create `packages/plugins/<name>/` with a `package.json` named
    `@polvo/plugin-<name>` (copy a neighbour's: `"private": true`,
@@ -110,25 +111,31 @@ The full contract, with code, is "Writing a plugin" in the
    `ctx.services.get(<key>)`.
 3. **The plugin.** In `src/plugin.ts`, export `definePlugin({ manifest, enable, health })`:
    - `manifest.id` is short and lower case; `core` is reserved;
+   - `manifest.apiVersion: 1` is required, and `manifest.uses` declares the services, secrets,
+     hosts and events it uses;
    - `manifest.provides` lists exactly the kinds you register;
    - `manifest.settings.fields` is the settings form, as data. A `secret` field is stored as an
      encrypted credential and read only inside `ctx.secrets.use(slot, fn)`;
    - `enable(ctx)` runs once per space. Keep per-space state in the closure of that call, never
      in module scope. Register with `ctx.register.harness | tool | channel | node` and clean up
      with `ctx.onDispose`;
-   - a setting that is missing must not make `enable` throw. Report it from `health`.
+   - a setting that is missing must not make `enable` throw. Report it from `health`;
+   - background work goes through `ctx.jobs`, never a bare timer.
 4. **Names.** Tool names start with `<plugin id>_` and step types with `<plugin id>.`.
 5. **Tests.** Run `pluginConformance` from `@polvo/kernel/testing`, and the tool, channel, node
    or harness suite for each thing you register (copy
    `packages/plugins/slack/test/conformance.test.ts`). Test against a fake of the outside
    service; never against the real one in the test suite.
-6. **Load it.** Add the package to `apps/api/package.json` and to the list given to
-   `kernel.load([...])` in `apps/api/src/compose.ts`.
-7. **Say what it gives.** The plugins screen explains a plugin before it is switched on. Add its
-   abilities, its needs and what it contributes to `FACTS` in `apps/api/src/plugins/facts.ts`,
-   and a matching entry to the web mock in `apps/web/src/mock/fixtures/plugins.ts`.
+6. **Load it.** Add the package to `apps/api/package.json` and one entry to
+   `firstPartyPlugins()` in `apps/api/src/plugins/registry.ts`, the only file in `apps/api/src`
+   that may import a plugin package.
+7. **Say what it gives.** The plugins screen explains a plugin before it is switched on. Give the
+   plugin `facts` (abilities, needs, `contributes()`, optionally a `setupGuide()`) and a
+   `manifest.icon`, as `GITHUB_FACTS` in `packages/plugins/github/src/plugin.ts` does, and add a
+   matching entry to the web mock in `apps/web/src/mock/fixtures/plugins.ts`.
 8. **Tables.** Plugins do not own migrations. A plugin's tables go in the tenant schema in
-   `packages/db` (the research plugin's are in `src/schema/research.ts`).
+   `packages/db` (the research plugin's are in `src/schema/research.ts`, GitHub's in
+   `src/schema/github.ts`).
 9. **Be honest in the README.** Say what was run against the real service and what was only run
    against a fake. `packages/plugins/cursor/README.md` and `packages/plugins/slack/README.md`
    show the level of detail we want.
