@@ -11,6 +11,7 @@ import {
 } from "../../../api";
 import { Disclosure } from "../../../components/Disclosure";
 import { LinkRow } from "../../../components/LinkRow";
+import { FolderPicker } from "./FolderPicker";
 import type { EditorForm, FormErrors } from "./form";
 
 const AUTO = "Let polvo choose";
@@ -57,25 +58,25 @@ export function AdvancedSection({
   return (
     <Disclosure summary="Advanced" defaultOpen={defaultOpen}>
       <div className="agent-editor__advanced">
-        <RowGroup title="Where it works">
-          <FormField
-            layout="stack"
-            label="Folder"
-            description="A folder or code project the agent may work in. Without one it starts each chat in an empty folder of its own."
-          >
-            {(ids) => (
-              <Select
-                aria-label="Folder"
-                aria-describedby={ids.describedBy}
-                value={form.workspaceId}
-                onChange={(v) => onChange({ workspaceId: v })}
-                options={[
-                  { value: "", label: "No folder" },
-                  ...workspaces.map((w) => ({ value: w.id, label: w.name })),
-                ]}
-              />
-            )}
-          </FormField>
+        <RowGroup
+          title="Where it works"
+          note={
+            harness &&
+            "manyFolders" in harness &&
+            harness.manyFolders === false &&
+            form.extraWorkspaceIds.length > 0
+              ? `${harness.name} works in the default folder only. The other folders are used with a harness that can reach more than one, like Claude Code.`
+              : "Folders or code projects the agent may use. Each chat starts in the default one; the agent picks the folder the conversation is about. With none, it starts each chat in an empty folder of its own."
+          }
+        >
+          <FolderPicker
+            workspaces={workspaces}
+            defaultId={form.workspaceId}
+            extras={form.extraWorkspaceIds}
+            onChange={(workspaceId, extraWorkspaceIds) =>
+              onChange({ workspaceId, extraWorkspaceIds })
+            }
+          />
           <div className="agent-editor__aside">
             <Button variant="ghost" size="sm" onClick={() => onLeaveTo("/settings/workspaces")}>
               Add a folder

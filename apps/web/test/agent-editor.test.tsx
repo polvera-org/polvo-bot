@@ -258,6 +258,57 @@ describe("agent editor: editing", () => {
     );
   });
 
+  it("several folders: ticks them, marks one default, saves both", async () => {
+    const user = userEvent.setup();
+    const muse = { spaceId: SPACE.muse };
+    const { server } = renderApp(`/agents/${AGENT.museReviewer}/edit`, muse);
+    await screen.findByRole("heading", { level: 1, name: "Edit Code Reviewer" });
+    await user.click(screen.getByRole("button", { name: /Advanced/ }));
+    const folders = await screen.findByRole("group", { name: "Folders" });
+    // The saved folder is ticked and the default; no native select for it.
+    expect(within(folders).getByRole("checkbox", { name: "muse-app" })).toBeChecked();
+    expect(within(folders).getByText("Default")).toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "Folder" })).toBeNull();
+
+    await user.click(within(folders).getByRole("checkbox", { name: "muse-docs" }));
+    await user.click(within(folders).getByRole("button", { name: "Make muse-docs the default" }));
+    expect(
+      within(folders).getByRole("button", { name: "Make muse-app the default" }),
+    ).toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: /1 change/ }));
+    const sheet = await screen.findByRole("dialog", { name: "What you changed" });
+    expect(within(sheet).getByText("muse-docs (default) and muse-app")).toBeInTheDocument();
+    await user.click(within(sheet).getByRole("button", { name: "Back to editing" }));
+
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(async () => {
+      const res = await server.fetch(`/api/agents/${AGENT.museReviewer}`, {
+        headers: { "x-space-id": SPACE.muse },
+      });
+      expect(await res.json()).toMatchObject({
+        defaultWorkspaceId: expect.any(String),
+        workspaceIds: [expect.any(String), expect.any(String)],
+      });
+    });
+    const saved = (await (
+      await server.fetch(`/api/agents/${AGENT.museReviewer}`, {
+        headers: { "x-space-id": SPACE.muse },
+      })
+    ).json()) as { defaultWorkspaceId: string; workspaceIds: string[] };
+    expect(saved.workspaceIds[0]).toBe(saved.defaultWorkspaceId);
+  });
+
+  it("says a harness that cannot reach more folders works in the default one only", async () => {
+    const user = userEvent.setup();
+    renderApp(`/agents/${AGENT.museBuilder}/edit`, { spaceId: SPACE.muse });
+    await screen.findByRole("heading", { level: 1, name: "Edit Builder" });
+    await user.click(screen.getByRole("button", { name: /Advanced/ }));
+    const folders = await screen.findByRole("group", { name: "Folders" });
+    expect(screen.queryByText(/works in the default folder only/)).toBeNull();
+    await user.click(within(folders).getByRole("checkbox", { name: "muse-docs" }));
+    expect(await screen.findByText(/Cursor works in the default folder only/)).toBeInTheDocument();
+  });
+
   it("says when an agent came from the marketplace and whether it was edited", async () => {
     const user = userEvent.setup();
     renderApp(`/agents/${AGENT.polResearch}/edit`, polvera);

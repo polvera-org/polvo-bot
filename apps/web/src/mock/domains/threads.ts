@@ -218,6 +218,17 @@ function routineDto(ctx: MockContext, row: ThreadRowX, automation: AutomationRow
 const workspaceName = (ctx: MockContext, id: string | null) =>
   id ? (ctx.db.table<WorkspaceRow>(T.workspaces).get(id)?.name ?? null) : null;
 
+/** The agent's other folders besides `current` (the segment's default), as the real API lists them. */
+function extraFoldersOf(ctx: MockContext, agent: AgentRow, current: string | null) {
+  const out = (agent.workspaceIds ?? [])
+    .filter((id) => id !== current && id !== agent.defaultWorkspaceId)
+    .flatMap((id) => {
+      const name = workspaceName(ctx, id);
+      return name ? [{ workspaceId: id, name }] : [];
+    });
+  return out.length > 0 ? { extraFolders: out } : {};
+}
+
 /** Where the next segment will work, and what it will think with, before its first prompt. */
 function upcoming(row: ThreadRowX, agent: AgentRow) {
   const next = row.next ?? {};
@@ -315,6 +326,7 @@ function agentDto(ctx: MockContext, row: ThreadRowX, agent: AgentRow): ThreadDto
           workspaceId: current.workspaceId,
           workspaceName: workspaceName(ctx, current.workspaceId),
           branch: current.branch,
+          ...extraFoldersOf(ctx, agent, current.workspaceId),
         }
       : {
           index: row.segmentIndex,
@@ -325,6 +337,7 @@ function agentDto(ctx: MockContext, row: ThreadRowX, agent: AgentRow): ThreadDto
           workspaceId: ahead.workspaceId,
           workspaceName: workspaceName(ctx, ahead.workspaceId),
           branch: null,
+          ...extraFoldersOf(ctx, agent, ahead.workspaceId),
         },
     clearedAt: row.clearedAt ?? null,
     createdAt: row.createdAt,

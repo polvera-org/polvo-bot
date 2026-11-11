@@ -165,6 +165,17 @@ function recentWorkOf(ctx: MockContext, agent: AgentRow): AgentProfileDto["recen
     }));
 }
 
+/** The other folders it may use, as the real API answers them (absent with none). */
+function otherFolders(ctx: MockContext, agent: AgentRow) {
+  const others = (agent.workspaceIds ?? [])
+    .filter((id) => id !== agent.defaultWorkspaceId)
+    .flatMap((id) => {
+      const w = ctx.db.table<WorkspaceRow>(T.workspaces).get(id);
+      return w ? [{ id: w.id, name: w.name }] : [];
+    });
+  return others.length > 0 ? { otherWorkspaces: others } : {};
+}
+
 function buildProfile(ctx: MockContext, agent: AgentRow): AgentProfileDto {
   const skillRows = inSpace<SkillRow>(ctx, T.skills);
   const workspace = agent.defaultWorkspaceId
@@ -191,6 +202,7 @@ function buildProfile(ctx: MockContext, agent: AgentRow): AgentProfileDto {
     }),
     access: {
       workspace: workspace ? { id: workspace.id, name: workspace.name } : null,
+      ...otherFolders(ctx, agent),
       // Every agent also has the always-on tools (web search), unlisted, as the real API says.
       tools: [
         ...agent.allowedTools,

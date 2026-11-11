@@ -81,6 +81,22 @@
 .agent-editor__pad {
   padding: var(--polvo-space-3) var(--polvo-space-4);
 }
+/* one folder: its tick on the left, "Default" or "Make default" on the right */
+.agent-editor__folder {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--polvo-space-3);
+  min-height: 48px;
+  padding: var(--polvo-space-1) var(--polvo-space-4);
+}
+.agent-editor__folder > :first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.agent-editor__folder > :last-child:not(:first-child) {
+  flex: none;
+}
 .agent-editor__aside {
   padding: var(--polvo-space-1) var(--polvo-space-3);
 }
