@@ -52,7 +52,7 @@ steps:
     title: "GitHub plugin contract: DTOs, kernel gaps (plugin origin, review agent, counters), so the UI can start early (Opus)"
     depends_on: [plan-review]
     artifacts: [docs/plans/health-github.contract.md, packages/shared/src/github.ts]
-    status: doing
+    status: done
 
   - id: design
     phase: plan
