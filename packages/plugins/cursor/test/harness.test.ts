@@ -1,6 +1,6 @@
 // What the adapter hands the CLI (via the fake CLI's echo), the config it writes, sign-in, probe,
 // and process behaviour (stream, stop, crash, signed out, not installed).
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -97,6 +97,13 @@ describe("what a run gets", () => {
     expect(echo.env.CURSOR_CONFIG_DIR).toBe(join(r.runDir, "cursor-config"));
     expect(echo.env.CURSOR_DATA_DIR).toBe(echo.env.CURSOR_CONFIG_DIR);
     expect(echo.env.HOME).toBe(r.env.HOME);
+  });
+
+  it("the config dir is writable by the run's group: the CLI rewrites cli-config.json there", async () => {
+    const r = req();
+    const prepared = await harness().prepare(r);
+    expect(statSync(join(r.runDir, "cursor-config")).mode & 0o7777).toBe(0o2770);
+    await prepared.cleanup();
   });
 
   it("the developer's login brings HOME, USER and LOGNAME and nothing else", async () => {

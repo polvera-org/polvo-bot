@@ -9,6 +9,11 @@ import type { RunRequest, RunSkill } from "@polvo/kernel";
 
 const FILE_MODE = 0o640;
 const DIR_MODE = 0o750;
+// The CLI writes into its config dir as the run user: it replaces cli-config.json (temp file +
+// rename) on every start and keeps chats, projects/ (trust) and statsig-cache.json there. So the
+// dir is the host's, shared with the run's group and writable by it (setgid keeps new entries in
+// that group). The agent's own Write tool is still denied there (permissions.ts).
+const CONFIG_DIR_MODE = 0o2770;
 
 export interface RunFiles {
   /** CURSOR_CONFIG_DIR and CURSOR_DATA_DIR for the run. */
@@ -24,6 +29,14 @@ async function own(path: string, req: RunRequest, mode: number): Promise<void> {
   await chmod(path, mode);
   if (req.runAs && typeof process.getuid === "function")
     await chown(path, process.getuid(), req.runAs.gid);
+}
+
+/** Owner = the host, group = the run's, then the mode (chown first: it may clear setgid). */
+async function shareWithRun(path: string, req: RunRequest, mode: number): Promise<void> {
+  await mkdir(path, { recursive: true, mode });
+  if (req.runAs && typeof process.getuid === "function")
+    await chown(path, process.getuid(), req.runAs.gid);
+  await chmod(path, mode);
 }
 
 async function writePrivate(path: string, content: string, req: RunRequest): Promise<void> {
@@ -91,12 +104,8 @@ export async function writeRunFiles(
     written: [],
   };
   try {
-    if (o.persistentConfig) {
-      await mkdir(configDir, { recursive: true, mode: DIR_MODE });
-      await own(configDir, req, DIR_MODE);
-    } else {
-      files.written.push(configDir);
-    }
+    if (!o.persistentConfig) files.written.push(configDir);
+    await shareWithRun(configDir, req, CONFIG_DIR_MODE);
     const configFile = join(configDir, "cli-config.json");
     if (o.persistentConfig) files.written.push(configFile);
     await writePrivate(
@@ -132,6 +141,11 @@ export async function writeRunFiles(
   return files;
 }
 
+/**
+ * Best effort: the run user may have left folders the host cannot empty (its umask), and a
+ * cleanup error must not turn a finished run into a failed one.
+ */
 export async function removeRunFiles(files: RunFiles): Promise<void> {
-  for (const p of files.written.splice(0)) await rm(p, { recursive: true, force: true });
+  for (const p of files.written.splice(0))
+    await rm(p, { recursive: true, force: true }).catch(() => undefined);
 }

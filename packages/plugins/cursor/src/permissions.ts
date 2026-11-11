@@ -203,7 +203,7 @@ export interface CursorConfigInput {
   req: RunRequest;
   /** Where the skills were written, or null. Must stay readable. */
   skillsDir: string | null;
-  /** The directory CURSOR_CONFIG_DIR points to: never agent-writable. */
+  /** The directory CURSOR_CONFIG_DIR points to: the CLI writes it, the agent's Write tool never does. */
   configDir: string;
   /** HOME the child sees (the developer's own in development). */
   home: string | null;
