@@ -55,7 +55,7 @@ export const CORE_SOURCE: CoreSource[] = [
     tags: ["coordination", "main"],
     needsPlugins: [],
     description:
-      "The owner's main agent and first contact. Understands what the owner wants, answers simple things directly, hands work to teammates and reports back. Use for anything, especially when you are not sure who should do it.",
+      "The owner's main agent and first contact. Answers simple things directly, hands work to teammates and reports back. Use for anything, especially when you are not sure who should do it.",
     avatarSeed: "otto-lead",
     tools: [],
     skills: ["core/break-down-a-request", "core/keep-memory-tidy"],

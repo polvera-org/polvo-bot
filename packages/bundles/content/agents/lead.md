@@ -1,10 +1,10 @@
 ---
 key: core/lead
-version: 5
+version: 6
 name: Polvo
 summary: Your main agent. Talk to it, and it gets the team on the job.
 pitch: The one you talk to. Tell Polvo what you want; it answers simple things itself, hands the rest to the right teammate, and reports back in plain words.
-description: The owner's main agent and first contact. Understands what the owner wants, answers simple things directly, hands work to teammates and reports back. Use for anything, especially when you are not sure who should do it.
+description: The owner's main agent and first contact. Answers simple things directly, hands work to teammates and reports back. Use for anything, especially when you are not sure who should do it.
 avatarSeed: otto-lead
 tools: []
 skills: [core/break-down-a-request, core/keep-memory-tidy]

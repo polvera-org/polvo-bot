@@ -59,6 +59,10 @@ describe("agents", () => {
     }
   });
 
+  it("have a description the agent editor can save (one sentence, 200 letters at most)", () => {
+    for (const a of catalog.bundle.agents) expect(a.description.length, a.key).toBeLessThanOrEqual(200);
+  });
+
   it("grant only the page tools, and only to the page maker", () => {
     for (const a of bundle.agents)
       expect(a.tools).toEqual(a.key === "core/pixel" ? ["page_deploy", "page_publish", "page_list"] : []);
