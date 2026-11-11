@@ -24,6 +24,7 @@ import {
 import {
   DEFAULT_NODE_POLICY,
   DEFAULT_PORT,
+  PluginFailures,
   Redact,
   type AutomationGraph,
   type GraphNode,
@@ -92,6 +93,8 @@ export interface Job {
   config: unknown;
   attempt: number;
   policy: NodePolicy;
+  /** The plugin that registered the node type (`core` for the built-in steps). */
+  pluginId: string;
 }
 
 export type AnyResult = NodeResult<unknown> & { costMicrousd?: number };
@@ -431,6 +434,21 @@ export function contextOf(
   };
 }
 
+/** The plugin that registered a node's type, from the registry (`core` when it is gone). */
+export const pluginOf = (core: StepCore, space: SpaceRef, node: GraphNode): string =>
+  core.lookup(space.id).nodeType(node.type)?.pluginId ?? "core";
+
+/**
+ * Tells the plugin's failure ledger (H-04) how its node code did: a throw or a timeout is a
+ * failure; a result, even a `failed` one, means the code worked. `core` steps are not counted.
+ */
+function reportNode(core: StepCore, job: Job, op: "node.run" | "node.resume", done: Timed): void {
+  const sink = core.services.maybe(PluginFailures);
+  if (!sink) return;
+  if (done.fault) sink.report(job.space.id, job.pluginId, op, done.fault.error);
+  else sink.ok(job.space.id, job.pluginId, op);
+}
+
 /** A node's `run`, within its policy's timeout, unless the daily cap says no first. */
 export async function runNode(
   core: StepCore,
@@ -445,6 +463,7 @@ export async function runNode(
       job.policy.timeoutMs,
       controller,
     );
+    reportNode(core, job, "node.run", done);
     return done.result;
   } catch (err) {
     return { status: "failed", error: errorText(err), reason: "error" };
@@ -617,6 +636,7 @@ async function startNode(
     config: prepared.config,
     attempt,
     policy,
+    pluginId: pluginOf(p.core, p.space, node),
   });
   return false;
 }
@@ -782,12 +802,14 @@ export async function resumeNode(core: StepCore, space: SpaceRef, w: Waiting): P
       config,
       attempt: w.row.attempt,
       policy: policyOf(core, space, node),
+      pluginId: pluginOf(core, space, node),
     };
     const done = await timed(
       () => type.resume!(contextOf(core, job, controller), w.wait),
       job.policy.timeoutMs,
       controller,
     );
+    reportNode(core, job, "node.resume", done);
     return done.result;
   } catch (err) {
     return { status: "failed", error: errorText(err), reason: "error" };

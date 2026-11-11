@@ -1,7 +1,8 @@
 // Characterisation tests for the runner's node step, written before the H-19 extraction: the
 // paths runner.test.ts covers thinly. A wait on a time, a resume that answers or throws, and a
 // `run` that throws before it returns a promise.
-import { defineNode } from "@polvo/kernel";
+import { PluginFailures, defineNode } from "@polvo/kernel";
+import { createFakePluginFailures } from "@polvo/kernel/testing";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 
@@ -121,5 +122,29 @@ describe.skipIf(!available)("runner node step (characterisation)", () => {
       error: "eager broke",
     });
     expect(d.run.status).toBe("failed");
+  });
+
+  // R3 (design §3.3): a node's code that throws or times out is reported to its plugin's ledger.
+  it("reports a node's throws to its plugin's failure ledger, and a result as ok", async () => {
+    await world();
+    const sink = createFakePluginFailures();
+    w.host.kernel.services.provide(PluginFailures, sink);
+    const eagerId = await create("Eager", chain([manual(), node("e", "sample.eager", {})]));
+    const waitId = await create(
+      "Throw",
+      chain([manual(), node("w", "sample.waiter", { then: "throw", at })]),
+    );
+    await runNow(w.automations, w.space, eagerId);
+    await runNow(w.automations, w.space, waitId);
+    w.clock.set(at);
+    await w.automations.tick();
+    await w.automations.idle();
+    const seen = sink.events.map((e) => [e.kind, e.pluginId, e.op]);
+    expect(seen).toEqual([
+      ["report", "sample", "node.run"],
+      ["ok", "sample", "node.run"],
+      ["report", "sample", "node.resume"],
+    ]);
+    expect(sink.events[0]).toMatchObject({ message: "eager broke" });
   });
 });
