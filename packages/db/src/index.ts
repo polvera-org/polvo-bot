@@ -58,6 +58,7 @@ export {
 export type { TenantSeed } from "./migrate.js";
 
 export * from "./repos/landlord.js";
+export * from "./repos/push.js";
 export * from "./repos/settings.js";
 export * from "./repos/workspaces.js";
 export * from "./repos/agents.js";

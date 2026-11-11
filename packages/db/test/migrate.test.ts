@@ -101,6 +101,8 @@ describe.skipIf(!reachable)("migrations from an empty database", () => {
       "account",
       "bootstrap",
       "invitations",
+      "push_prefs",
+      "push_subscriptions",
       "session",
       "space_members",
       "spaces",
