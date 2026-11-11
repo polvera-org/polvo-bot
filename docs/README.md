@@ -59,7 +59,7 @@ The detail of each part lives next to its code.
 | Slack | [packages/plugins/slack](../packages/plugins/slack/README.md) |
 | Research | [packages/plugins/research](../packages/plugins/research/README.md) |
 | The web app's mock server | [apps/web/src/mock](../apps/web/src/mock/README.md) |
-| A Linux home-server setup (written, never run) | [deploy/homelab](../deploy/homelab/README.md) |
+| A Linux home-server setup, served by `tailscale serve` or behind your own Caddy (written, never run) | [deploy/homelab](../deploy/homelab/README.md) |
 
 Each screen area of the web app also has a `DESIGN.md` in its folder under
 `apps/web/src/routes/`, and each kit component has a `USAGE.md` next to it.
