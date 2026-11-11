@@ -372,18 +372,40 @@ export async function startWorld(o: WorldOptions = {}): Promise<World> {
       git(repo, "commit", "-q", "-m", "init");
       return repo;
     },
+    // Every part is bounded (R-14): under load one part could wait for ever and fail the file's
+    // `afterAll` with every test green. A part that runs late is named on stderr and left behind;
+    // the forced drop of the throwaway database ends whatever it still holds.
     async close() {
-      await app.close();
-      await engine.shutdown();
-      await automations.stop();
-      await kernel.dispose();
-      await pages.cleanup();
-      await closePool();
-      await db.drop();
+      await bounded("app.close", () => app.close());
+      await bounded("engine.shutdown", () => engine.shutdown());
+      await bounded("automations.stop", () => automations.stop());
+      await bounded("kernel.dispose", () => kernel.dispose());
+      await bounded("pages.cleanup", () => pages.cleanup());
+      await bounded("closePool", () => closePool(), 5_000);
+      await bounded("db.drop", () => db.drop(), 15_000);
       rmSync(dataDir, { recursive: true, force: true });
     },
   };
   return world;
+}
+
+/**
+ * Runs one part of a teardown for at most `ms`. Late or failed: says which on stderr, and moves on
+ * (the part keeps running in the background; nothing awaits it again).
+ */
+async function bounded(name: string, fn: () => Promise<unknown>, ms = 6_000): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<"late">((resolve) => {
+    timer = setTimeout(() => resolve("late"), ms);
+  });
+  try {
+    const r = await Promise.race([fn().then(() => "done" as const), late]);
+    if (r === "late") console.warn(`world.close: ${name} still running after ${ms} ms; moving on`);
+  } catch (err) {
+    console.warn(`world.close: ${name} failed: ${err instanceof Error ? err.message : String(err)}`);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** Polls until `fn` answers something truthy. */

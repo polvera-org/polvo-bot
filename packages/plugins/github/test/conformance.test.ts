@@ -1,6 +1,7 @@
 // The kernel's conformance suites for the plugin, its tools and its steps, and the plugin inside a
 // real kernel: `GitHubControl` provided at load, the trigger armed on the kernel poller with a fake
-// clock, catching up after a sleep.
+// clock, catching up after a sleep. The plugin declares no settings button (its token check is
+// `GitHubControl.connection`, run below against the fake), so `actions: true` has nothing to press.
 import {
   createFakeBundledAgents,
   createFakeJobClock,
@@ -11,12 +12,14 @@ import {
   registerConformance,
   toolConformance,
 } from "@polvo/kernel/testing";
+import { getGhRepo } from "@polvo/db/github";
 import { BundledAgents, ManagedWorkspaces, type TriggerContext } from "@polvo/kernel";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 
 import { GitHubControl } from "../src/control.js";
 import { buildNodes } from "../src/nodes.js";
 import { createGithubPlugin } from "../src/plugin.js";
+import { spaceStore } from "../src/store.js";
 import { buildTools } from "../src/tools.js";
 import { startFakeGithub } from "../src/testing/index.js";
 import { BOT, databaseAvailable, openTestDb, REPO, sha, SKIP_MESSAGE, TOKEN } from "./support.js";
@@ -110,19 +113,25 @@ describe.skipIf(!available)("in a kernel", () => {
       },
     };
     const armed = await trigger.arm!(tctx);
-    const settle = async (ms: number) => {
+    // A tick talks to Postgres and the fake over real I/O, so the fake clock cannot wait for it.
+    // Each step moves the clock just past the next tick, then waits in real time for that tick's
+    // last write (the repo's poll row), so no tick is still running when the clock moves again.
+    const lastPoll = async () => (await spaceStore.run(space, (d) => getGhRepo(d, REPO)))?.lastPollAt?.getTime() ?? 0;
+    const tick = async (ms: number) => {
+      const before = await lastPoll();
       await clock.advance(ms);
-      // The tick talks to Postgres and the fake over real I/O: let it land.
-      const before = gh.state.requests.length;
-      for (let i = 0; i < 100 && gh.state.requests.length === before; i++) await new Promise((r) => setTimeout(r, 20));
-      await new Promise((r) => setTimeout(r, 150));
+      await vi.waitFor(async () => expect(await lastPoll()).toBeGreaterThan(before), { timeout: 30_000, interval: 25 });
     };
-    await settle(90_000); // first tick: the PRs are new, nothing settled yet
+    await tick(20_000); // first tick (at 9 s): the PRs are new, nothing settled yet
+    await vi.waitFor(async () => expect((await spaceStore.run(space, (d) => getGhRepo(d, REPO)))?.lastPollOpenPrs).toBe(3), {
+      timeout: 30_000,
+      interval: 25,
+    });
     expect(fired).toHaveLength(0);
     clock.sleep(30 * 60_000); // the laptop slept
-    await settle(20_000);
-    expect(fired).toHaveLength(2); // the catch-up limit
-    await settle(90_000);
+    await tick(70_000);
+    expect(fired).toHaveLength(2); // the per-tick limit
+    await tick(70_000);
     expect(fired).toHaveLength(3);
     await armed.dispose();
   });
