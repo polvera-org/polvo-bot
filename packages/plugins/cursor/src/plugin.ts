@@ -17,13 +17,16 @@ import { buildHarnessEnv } from "@polvo/kernel/harness";
 
 import { authEnv, type AuthLender, type CursorAuth } from "./auth.js";
 import {
+  createCursorCli,
   createCursorHarness,
   CURSOR_LIMITS,
   CURSOR_MODEL_HOSTS,
   cursorLimits,
   deepCheck,
   listLiveModels,
+  readCliVersion,
   resolveBin,
+  type CursorCli,
 } from "./harness.js";
 import { createModelCache, type ModelCache } from "./model-cache.js";
 import { CURSOR_DEFAULT_MODEL, CURSOR_MODELS } from "./models.js";
@@ -133,12 +136,22 @@ export function createCursorPlugin(): Plugin {
         }),
     });
 
+  // One CLI record per space: every probe (health, test prompt) writes the version it read, and the
+  // registered harness reads it for the capabilities that depend on the CLI (`extraDirs`).
+  const clis = new Map<string, CursorCli>();
+  const cliOf = (ctx: SpaceContext): CursorCli => {
+    let cli = clis.get(ctx.space.id);
+    if (!cli) clis.set(ctx.space.id, (cli = createCursorCli()));
+    return cli;
+  };
+
   const harnessFor = (
     ctx: SpaceContext,
     modelCache: ModelCache = modelCaches.get(ctx.space.id) ?? newModelCache(ctx),
   ) =>
     createCursorHarness({
       modelCache,
+      cli: cliOf(ctx),
       bin: binOf(ctx),
       searchPath: host.searchPath,
       auth: authLender(ctx, host),
@@ -222,10 +235,19 @@ export function createCursorPlugin(): Plugin {
     enable(ctx) {
       const cache = newModelCache(ctx);
       modelCaches.set(ctx.space.id, cache);
+      // `enable` runs again on a settings save (maybe a new binary): a fresh CLI record.
+      const cli = createCursorCli();
+      clis.set(ctx.space.id, cli);
       ctx.onDispose(() => {
         if (modelCaches.get(ctx.space.id) === cache) modelCaches.delete(ctx.space.id);
+        if (clis.get(ctx.space.id) === cli) clis.delete(ctx.space.id);
       });
       ctx.register.harness(harnessFor(ctx, cache));
+      // Read the version now, so the capabilities are right before the first health check. A
+      // probe that ran meanwhile wins.
+      void readCliVersion({ bin: binOf(ctx), searchPath: host.searchPath }).then((v) => {
+        if (cli.version === null) cli.version = v;
+      });
     },
     async health(ctx) {
       const harness = harnessFor(ctx);
