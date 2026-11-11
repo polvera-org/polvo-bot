@@ -8,6 +8,85 @@ import tseslint from "typescript-eslint";
 import reactHooks from "eslint-plugin-react-hooks";
 import globals from "globals";
 
+// ---------- health ratchet (docs/reviews/codebase-health.md §3) ----------
+//
+// Nothing may get worse, and the build stays unblocked:
+// - Tier A warns everywhere at the target limits.
+// - Tier B makes a limit an error only where the code already meets it today.
+// When a refactor brings a package under a target, move its glob into Tier B in the same PR.
+// Cognitive complexity has no core eslint rule (it needs eslint-plugin-sonarjs, a new dependency).
+
+const SOURCES = ["apps/*/src/**/*.{ts,tsx}", "packages/**/src/**/*.{ts,tsx}"];
+const MAX_LINES_PER_FUNCTION = { max: 150, skipBlankLines: true, skipComments: true };
+
+/** Tier A: warnings at the target, everywhere. */
+const TARGET = {
+  complexity: ["warn", 20],
+  "max-depth": ["warn", 4],
+  "max-lines-per-function": ["warn", MAX_LINES_PER_FUNCTION],
+  "max-params": ["warn", 5],
+  "max-lines": ["warn", { max: 500, skipBlankLines: true, skipComments: true }],
+  "max-nested-callbacks": ["warn", 4],
+  // H-22: an empty catch says why it is empty, in a comment. Already an error through
+  // js.configs.recommended, and the code meets it, so it stays an error rather than a warning.
+  "no-empty": ["error", { allowEmptyCatch: false }],
+};
+
+const healthRatchet = [
+  { files: SOURCES, rules: TARGET },
+  // Tier B: errors where the code already meets the target.
+  {
+    files: [
+      "packages/{kernel,db,shared,router,web-tools,workspaces,bundles}/src/**/*.ts",
+      "packages/plugins/cursor/src/**/*.ts",
+      "apps/www/src/**/*.{ts,tsx}",
+    ],
+    // The kernel's test fakes (fake services, fake harness) are over the target; Tier A warns.
+    ignores: ["packages/kernel/src/testing/**"],
+    rules: { complexity: ["error", 20] },
+  },
+  {
+    files: [
+      "packages/{db,shared,router,web-tools,bundles,site-kit}/src/**/*.ts",
+      "packages/plugins/{claude,cursor,research}/src/**/*.ts",
+      "apps/www/src/**/*.{ts,tsx}",
+    ],
+    rules: { "max-lines-per-function": ["error", MAX_LINES_PER_FUNCTION] },
+  },
+  {
+    files: [
+      "packages/{bundles,router,shared,site-kit,web-tools,engine,db}/src/**/*.ts",
+      "packages/plugins/*/src/**/*.ts",
+      "apps/www/src/**/*.{ts,tsx}",
+    ],
+    rules: { "max-params": ["error", 5] },
+  },
+  {
+    files: [
+      "apps/**/src/**/*.{ts,tsx}",
+      "packages/{kernel,db,shared,router,web-tools,workspaces,bundles,engine,ui,site-kit}/src/**/*.ts",
+      "packages/plugins/{claude,slack}/src/**/*.ts",
+    ],
+    rules: { "max-depth": ["error", 4] },
+  },
+  {
+    files: [
+      "packages/{bundles,router,web-tools,pages,site-kit}/src/**/*.ts",
+      "packages/plugins/*/src/**/*.ts",
+    ],
+    rules: { "max-lines": ["error", { max: 600, skipBlankLines: true, skipComments: true }] },
+  },
+  // Plugins: no hand-rolled timers once ctx.jobs exists (H-11). Warn for now.
+  {
+    files: ["packages/plugins/*/src/**/*.ts"],
+    rules: {
+      "no-restricted-globals": ["warn", { name: "setInterval", message: "Use ctx.jobs (H-11)." }],
+    },
+  },
+  // Security parsers: exempt until fuzz tests exist (H-25).
+  { files: ["packages/pages/src/{markup,tar,validate}.ts"], rules: { complexity: "off" } },
+];
+
 export default tseslint.config(
   {
     ignores: [
@@ -141,4 +220,6 @@ export default tseslint.config(
       globals: { ...globals.node },
     },
   },
+
+  ...healthRatchet,
 );
