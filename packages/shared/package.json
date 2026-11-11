@@ -8,6 +8,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./automation-graph": {
+      "types": "./dist/automation-graph/index.d.ts",
+      "default": "./dist/automation-graph/index.js"
     }
   },
   "scripts": {

@@ -23,6 +23,12 @@ function playUntil(scene: HTMLElement, step: string, limit = 60) {
   expect(scene.dataset.step).toBe(step);
 }
 
+/**
+ * Scene tests step a fake clock a tenth of a second at a time and re-render on each step. That
+ * is fast alone, but under a parallel `turbo run test` it can pass the 5 s default (H-26).
+ */
+const SCENES = { timeout: 30_000 };
+
 const scene = (container: HTMLElement, selector: string) =>
   container.querySelector<HTMLElement>(selector)!;
 
@@ -215,7 +221,7 @@ describe("landing page", () => {
   });
 });
 
-describe("the first-fold demo", () => {
+describe("the first-fold demo", SCENES, () => {
   it("plays one whole job, from the first message to the result, and starts over", () => {
     fakeClock();
     const { container } = render(<App />);
@@ -311,7 +317,7 @@ describe("the first-fold demo", () => {
   });
 });
 
-describe("the diagrams", () => {
+describe("the diagrams", SCENES, () => {
   it("draws the team as an org picture: you, Polvo, and a curve to each agent", () => {
     const { container } = render(<App />);
     fireEvent.click(screen.getByRole("button", { name: content.CONTROLS.pause }));
@@ -414,7 +420,7 @@ describe("the diagrams", () => {
   });
 });
 
-describe("phone and connections", () => {
+describe("phone and connections", SCENES, () => {
   it("shows a Slack post going out from a phone only after it is allowed", () => {
     fakeClock();
     const { container } = render(<App />);

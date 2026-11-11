@@ -34,6 +34,13 @@ type Router = { state: { location: { pathname: string; search: string } } };
 
 const path = (router: Router) => router.state.location.pathname;
 const h1 = () => screen.findByRole("heading", { level: 1 }, { timeout: 3000 });
+const heading = () => screen.getByRole("heading", { level: 1 });
+/**
+ * Focus moves in an effect after the step renders; under a loaded parallel run that can land a
+ * tick after the content does (H-26). Wait for it instead of asserting at once.
+ */
+const focused = (el: () => HTMLElement) =>
+  waitFor(() => expect(el()).toHaveFocus(), { timeout: 3000 });
 const button = (name: string | RegExp) => screen.findByRole("button", { name }, { timeout: 3000 });
 
 afterEach(() => {
@@ -375,12 +382,12 @@ describe("first run", () => {
     await user.keyboard("correct horse{Enter}");
     // The main agent: its name has focus; Enter keeps the suggestion.
     expect(await h1()).toHaveTextContent("Meet your main agent.");
-    expect(screen.getByLabelText("Name")).toHaveFocus();
+    await focused(() => screen.getByLabelText("Name"));
     await user.keyboard("{Enter}");
     // The team: a step with nothing to type puts focus on its question (script-only focus, so
     // it is a heading, not a tab stop); Space unticks.
     expect(await h1()).toHaveTextContent("Who's on Polvo's team?");
-    expect(await h1()).toHaveFocus();
+    await focused(heading);
     expect(await h1()).toHaveAttribute("tabindex", "-1");
     await user.tab();
     expect(screen.getByRole("checkbox", { name: /Pixel/ })).toHaveFocus();
@@ -392,14 +399,14 @@ describe("first run", () => {
     await user.keyboard("Padaria{Enter}");
     expect(await h1()).toHaveTextContent("This computer is ready");
     // Back, Check again, Continue follow the question.
-    expect(await h1()).toHaveFocus();
+    await focused(heading);
     await user.tab();
     await user.tab();
     await user.tab();
     expect(screen.getByRole("button", { name: "Continue" })).toHaveFocus();
     await user.keyboard("{Enter}");
     expect(await h1()).toHaveTextContent("Polvo is ready to meet you.");
-    expect(await h1()).toHaveFocus();
+    await focused(heading);
     for (let i = 0; i < 6; i++) await user.tab(); // five summary rows, then the message
     expect(screen.getByLabelText("Your first message to Polvo")).toHaveFocus();
     await user.keyboard("{Tab}{Tab}{Tab}");
