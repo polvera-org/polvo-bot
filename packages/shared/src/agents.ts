@@ -177,6 +177,8 @@ export const agentProgramOption = z.object({
   /** Why it is not ready, in plain words. Null when ready. */
   reason: z.string().nullable(),
   models: z.array(z.object({ id: z.string(), name: z.string() })),
+  /** It can be given more than one folder (Claude `--add-dir`). False or absent: the default only. */
+  manyFolders: z.boolean().optional(),
 });
 export type AgentProgramOption = z.infer<typeof agentProgramOption>;
 

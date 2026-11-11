@@ -151,6 +151,7 @@ export async function programOptions(deps: ApiDeps, space: SpaceRef): Promise<Ag
         ready: ok,
         reason: ok ? null : (st?.error ?? health?.message ?? `${h.name} is not ready.`),
         models,
+        manyFolders: h.capabilities.extraDirs === true,
       });
     }
   }

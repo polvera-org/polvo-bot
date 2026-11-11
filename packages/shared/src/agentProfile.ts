@@ -55,6 +55,8 @@ export const agentProfileSchema = z.object({
   access: z.object({
     /** The folder or code project it works in; null = a private scratch folder. */
     workspace: z.object({ id: z.uuid(), name: z.string() }).nullable(),
+    /** The other folders it may use besides `workspace` (its default). Absent = none. */
+    otherWorkspaces: z.array(z.object({ id: z.uuid(), name: z.string() })).optional(),
     /** Tools it may use. `asksFirst`: each use waits for the owner's OK. */
     tools: z.array(
       z.object({
