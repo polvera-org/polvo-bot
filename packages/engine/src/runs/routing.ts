@@ -36,6 +36,26 @@ async function candidatesOf(harnesses: Harness[]): Promise<RouterCandidate[]> {
   return out;
 }
 
+/**
+ * The most models of one harness the router is shown. A harness may list hundreds (Cursor lists
+ * the account's whole catalog) and `@polvo/router` refuses more than 50 candidates in all, so the
+ * router sees each harness's first models: a harness lists its recommended ones first. Manual
+ * picks and agent defaults still check the full list.
+ */
+export const ROUTER_MODELS_PER_HARNESS = 12;
+
+export function routerCandidates(
+  all: RouterCandidate[],
+  perHarness: number = ROUTER_MODELS_PER_HARNESS,
+): RouterCandidate[] {
+  const count = new Map<string, number>();
+  return all.filter((c) => {
+    const n = count.get(c.harness) ?? 0;
+    count.set(c.harness, n + 1);
+    return n < perHarness;
+  });
+}
+
 export async function pickHarness(p: {
   space: SpaceRef;
   registry: Registry;
@@ -108,7 +128,7 @@ export async function pickHarness(p: {
     const answer = await p.router.pick(p.space, {
       prompt: p.redactor.redact(p.prompt),
       agent: { name: p.agent.name, description: p.agent.description },
-      candidates,
+      candidates: routerCandidates(candidates),
       fallback,
       hasAttachments: p.hasAttachments,
     });
