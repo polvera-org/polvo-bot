@@ -10,7 +10,13 @@
     <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#252422" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
-    <link rel="apple-touch-icon" href="/icon.svg" />
+    <!-- iOS: a PNG (Safari ignores an SVG touch icon), opaque, 180 px; the Home Screen app is what
+         may receive notifications on an iPhone. -->
+    <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Polvo" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <title>Polvo</title>
   </head>
   <body>
