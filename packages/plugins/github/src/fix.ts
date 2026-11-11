@@ -489,9 +489,16 @@ async function runChecks(f: Fix, sessionId: string): Promise<Checks> {
   const { s, ctx } = f;
   const commands = ctx.config.checks;
   const sandbox = ctx.services.maybe(Sandbox);
-  const ready = sandbox?.available() ?? { ok: false as const, reason: "no sandbox" };
-  if (!sandbox || !ready.ok) return { kind: "dev_mode" };
+  const ready = sandbox ? sandbox.available() : null;
+  // Only a development install (isolation none) opens a draft without checks (R-07); an isolated
+  // install with no sandbox users is a setup fault and says so.
+  if (ready && !ready.ok && ready.kind === "development") return { kind: "dev_mode" };
   if (commands.length === 0) return { kind: "none" };
+  if (!sandbox || !ready || !ready.ok)
+    return {
+      kind: "failed",
+      message: `The checks could not run: ${ready && !ready.ok ? ready.reason : "this install has no sandbox."} Nothing was pushed.`,
+    };
   const steps = [
     { command: INSTALL_COMMAND, network: "registry" as const, timeoutMs: CHECK_TIMEOUT_MS },
     ...commands.map((command) => ({ command, network: "off" as const, timeoutMs: CHECK_TIMEOUT_MS })),

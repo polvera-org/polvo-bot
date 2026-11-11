@@ -237,6 +237,20 @@ describe.skipIf(!available)("github.fix", () => {
     expect((out as { summary: string }).summary).toContain("draft");
   });
 
+  it("in users mode without sandbox users escalates with the real reason, never 'development mode' (R-07)", async () => {
+    const review = await setup();
+    const reason = "This install has no sandbox users: POLVO_UNTRUSTED_POOL is not set.";
+    w.sandbox.setAvailable({ reason, kind: "not_configured" });
+    const out = await fix(ctx({ reviewId: review.id, checks: ["pnpm test"] }));
+    expect(out).toMatchObject({ port: "not_fixed", output: { state: "escalated", reason: "checks_failed" } });
+    expect((out as { summary: string }).summary).toContain(reason);
+    expect((out as { summary: string }).summary).not.toMatch(/development/);
+    expect(w.sandbox.calls).toHaveLength(0);
+    expect(w.workspaces.published).toHaveLength(0);
+    expect(w.gh.openedPulls()).toHaveLength(0);
+    expect(w.workspaces.discarded).toHaveLength(1);
+  });
+
   it("says so in the PR when the repo declares no checks", async () => {
     const review = await setup();
     await fix(ctx({ reviewId: review.id }));
