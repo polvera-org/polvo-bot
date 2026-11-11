@@ -77,7 +77,7 @@ steps:
     title: "Automations: overlap on fire (G9), per-repo bundled instances (G10), trigger timeouts (Opus)"
     depends_on: [kernel-api]
     artifacts: [packages/automations/src/automations.ts, packages/automations/src/bundles.ts, packages/automations/src/triggers]
-    status: todo
+    status: doing
 
   - id: kernel
     phase: implement
@@ -85,7 +85,7 @@ steps:
     title: "Plugin system hardening: timeouts, isolation, capabilities, apiVersion, registry, conformance (Opus)"
     depends_on: [kernel-api]
     artifacts: [packages/kernel, apps/api/src/compose.ts, apps/api/src/plugins]
-    status: todo
+    status: doing
 
   - id: security-fixes
     phase: implement
@@ -93,7 +93,7 @@ steps:
     title: "Security S-01..S-09, untrusted run profile, pinned checkouts (G3), publishFix (G8) (Opus)"
     depends_on: [kernel-api]
     artifacts: [packages/engine, packages/workspaces, apps/api/src/http, apps/api/src/app.ts]
-    status: todo
+    status: doing
 
   - id: refactors
     phase: implement
@@ -101,7 +101,7 @@ steps:
     title: "Health refactors H-16, H-17, H-19, H-22, H-26 and the lint ratchet, behaviour unchanged (Opus)"
     depends_on: [kernel-api]
     artifacts: [packages/engine/src/tools/pipeline.ts, packages/automations/src/runner, packages/automations/src/graph, eslint.config.js]
-    status: todo
+    status: doing
 
   - id: github-review
     phase: implement
