@@ -22,10 +22,11 @@ const quiet: CommandContext = {
 const names = (input: string) => matchCommands(input).map((c) => c.name);
 
 describe("slash commands", () => {
-  it("has the eight commands, each with one line that says what happens", () => {
+  it("has the nine commands, each with one line that says what happens", () => {
     expect(COMMANDS.map((c) => c.name)).toEqual([
       "/new",
       "/clear",
+      "/compact",
       "/diff",
       "/commit",
       "/discard",
@@ -40,8 +41,10 @@ describe("slash commands", () => {
   });
 
   it("offers commands only while the box holds one word starting with a slash", () => {
-    expect(names("/")).toHaveLength(8);
-    expect(names("/c")).toEqual(["/clear", "/commit"]);
+    expect(names("/")).toHaveLength(9);
+    expect(names("/c")).toEqual(["/clear", "/compact", "/commit"]);
+    // An alias finds its command.
+    expect(names("/compr")).toEqual(["/compact"]);
     expect(names("/ch")).toEqual(["/clear", "/diff", "/commit", "/discard"]);
     expect(names("/DI")).toEqual(["/diff", "/discard"]);
     expect(names("/pull")).toEqual(["/pr"]);
@@ -61,6 +64,8 @@ describe("slash commands", () => {
     });
     // Only /commit takes words after it; anything else with words is a message.
     expect(parseCommand("/new idea for the cover")).toBeNull();
+    expect(parseCommand("/compress")?.command.id).toBe("compact");
+    expect(parseCommand("/compact")?.command.id).toBe("compact");
     expect(parseCommand("/unknown")).toBeNull();
     expect(parseCommand("/usr/bin/env node")).toBeNull();
     expect(parseCommand("see /new")).toBeNull();

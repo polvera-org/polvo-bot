@@ -2,6 +2,7 @@ import { ArrowDownIcon } from "@phosphor-icons/react/dist/csr/ArrowDown";
 import { BrainIcon } from "@phosphor-icons/react/dist/csr/Brain";
 import { DotsThreeIcon } from "@phosphor-icons/react/dist/csr/DotsThree";
 import { EraserIcon } from "@phosphor-icons/react/dist/csr/Eraser";
+import { ArrowsInIcon } from "@phosphor-icons/react/dist/csr/ArrowsIn";
 import { FolderIcon } from "@phosphor-icons/react/dist/csr/Folder";
 import { NotePencilIcon } from "@phosphor-icons/react/dist/csr/NotePencil";
 import { PencilSimpleIcon } from "@phosphor-icons/react/dist/csr/PencilSimple";
@@ -451,8 +452,24 @@ function ThreadFrame({ threadId }: { threadId: string }) {
     }
   };
 
+  /** `/compact`: the server sums up the conversation and opens the next part from the summary. */
+  const compact = async () => {
+    toast({ title: "Compacting the conversation…", variant: "info" });
+    try {
+      await resetThread(threadId, "compact");
+      await refresh().catch(() => undefined);
+      scroll.stick();
+      toast({ title: "Conversation compacted", variant: "success" });
+    } catch (err) {
+      fail(err, "Couldn't compact the conversation. Try again.");
+    }
+  };
+
   const command = (id: CommandId, note: string) => {
     switch (id) {
+      case "compact":
+        void compact();
+        return;
       case "new":
         // Nothing is lost by a new conversation, so it only asks when the server says changes
         // are waiting (and then the dialog opens with the question).
@@ -597,6 +614,18 @@ function ThreadFrame({ threadId }: { threadId: string }) {
               }
             >
               Clear this chat…
+            </MenuItem>
+            <MenuItem
+              icon={<Icon icon={ArrowsInIcon} />}
+              onSelect={() =>
+                fromMenu(
+                  "compact",
+                  blocked ??
+                    (commands.hasConversation ? undefined : "Nothing to compact yet."),
+                )
+              }
+            >
+              Compact the conversation
             </MenuItem>
             <MenuSeparator />
             <MenuItem icon={<Icon icon={BrainIcon} />} onSelect={() => setModelOpen(true)}>

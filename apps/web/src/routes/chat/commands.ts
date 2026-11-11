@@ -5,7 +5,16 @@
  * They run in the app (see `ThreadScreen`): the text is never sent to the agent.
  */
 
-export type CommandId = "new" | "clear" | "diff" | "commit" | "discard" | "pr" | "stop" | "model";
+export type CommandId =
+  | "new"
+  | "clear"
+  | "compact"
+  | "diff"
+  | "commit"
+  | "discard"
+  | "pr"
+  | "stop"
+  | "model";
 
 export interface Command {
   id: CommandId;
@@ -17,6 +26,8 @@ export interface Command {
   description: string;
   /** Text after the command means something ("/commit fixed the dates"). */
   takesNote?: boolean;
+  /** Other names that run it ("/compress" for "/compact"). */
+  aliases?: readonly `/${string}`[];
 }
 
 export const COMMANDS: readonly Command[] = [
@@ -31,6 +42,13 @@ export const COMMANDS: readonly Command[] = [
     name: "/clear",
     label: "Clear this chat",
     description: "Start fresh and hide the earlier messages.",
+  },
+  {
+    id: "compact",
+    name: "/compact",
+    label: "Compact the conversation",
+    description: "Sum up the conversation so far and carry on from the summary. Files stay.",
+    aliases: ["/compress"],
   },
   {
     id: "diff",
@@ -104,6 +122,9 @@ export function commandState(id: CommandId, c: CommandContext): CommandState {
     case "clear":
       if (c.running) return no("Wait until the agent is done, or stop it first.");
       return c.hasHistory ? YES : no("Nothing to clear yet.");
+    case "compact":
+      if (c.running) return no("Wait until the agent is done, or stop it first.");
+      return c.hasConversation ? YES : no("Nothing to compact yet.");
     case "diff":
       return c.hasChanges ? YES : no("No changes waiting.");
     case "commit":
@@ -121,6 +142,8 @@ export function commandState(id: CommandId, c: CommandContext): CommandState {
   }
 }
 
+const namesOf = (c: Command): readonly string[] => [c.name, ...(c.aliases ?? [])];
+
 /**
  * Commands to offer for what is in the box. Only while the text is a single word starting with
  * "/": the moment there is a space or a second line it is a message (or a command with a note).
@@ -131,7 +154,9 @@ export function matchCommands(input: string): Command[] {
   if (!/^\/[a-z]*$/i.test(input)) return [];
   const q = input.slice(1).toLowerCase();
   if (q === "") return [...COMMANDS];
-  const starts = COMMANDS.filter((c) => c.name.slice(1).startsWith(q));
+  const starts = COMMANDS.filter((c) =>
+    namesOf(c).some((n) => n.slice(1).startsWith(q)),
+  );
   if (q.length < 2) return starts;
   const byLabel = COMMANDS.filter(
     (c) =>
@@ -151,7 +176,8 @@ export function matchCommands(input: string): Command[] {
 export function parseCommand(text: string): { command: Command; note: string } | null {
   const m = /^\/([a-z]+)(?:\s+([\s\S]*))?$/i.exec(text.trim());
   if (!m) return null;
-  const command = COMMANDS.find((c) => c.name === `/${m[1]!.toLowerCase()}`);
+  const typed = `/${m[1]!.toLowerCase()}`;
+  const command = COMMANDS.find((c) => namesOf(c).includes(typed));
   if (!command) return null;
   const note = (m[2] ?? "").trim();
   if (note !== "" && !command.takesNote) return null;

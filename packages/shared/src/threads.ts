@@ -171,7 +171,7 @@ const workAnswer = {
  * With unsaved work and no `decision` it answers 409 `conflict` with `UnsavedWorkDetails`; the
  * screen asks, then sends the same call again with the answer.
  */
-export const threadResetInput = z.object({ mode: z.enum(["new", "clear"]), ...workAnswer });
+export const threadResetInput = z.object({ mode: z.enum(["new", "clear", "compact"]), ...workAnswer });
 export type ThreadResetInput = z.infer<typeof threadResetInput>;
 
 /** 409 `conflict` details for `/new`, `/clear` and settings changes: what the unsaved work is. */

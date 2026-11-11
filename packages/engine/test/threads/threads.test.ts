@@ -510,6 +510,32 @@ describe.skipIf(!reachable)("threads and segments", () => {
     expect(s1!.checkoutPath).toBe(carried.workdir);
   });
 
+  it("/compact by hand sums up, keeps unsaved work and the folder, and carries on", async () => {
+    const ws = await t.workspace();
+    const agent = await t.agent({ name: "ByHand", harness: "plain", defaultWorkspaceId: ws.id });
+    const ref = await t.engine.threads.open(t.space, agent.id);
+    // Nothing said yet: nothing to compact, the segment stays.
+    const early = await t.engine.threads.command(t.space, ref.threadId, { kind: "compact", by: by() });
+    expect(early).toMatchObject({ ok: true });
+    expect(await segments(ref.threadId)).toHaveLength(1);
+
+    plain.script([{ writeFile: { path: "wip.md", content: "half\n" } }, ...fakeScripts.reply("ok")]);
+    const first = await say(ref.threadId, "start", undefined, plain);
+    const NOTE = "Working on wip.md; half done.";
+    plain.script(fakeScripts.summary(NOTE));
+    const result = await t.engine.threads.command(t.space, ref.threadId, { kind: "compact", by: by() });
+    if (!result.ok) throw new Error(`refused: ${result.reason}`);
+    expect(result.carried).toBe(true);
+    const [, s1] = await segments(ref.threadId);
+    expect(s1).toMatchObject({ startedReason: "compact", summary: NOTE, harness: "plain" });
+    expect(existsSync(path.join(first.req.workdir, "wip.md"))).toBe(true);
+
+    plain.script(fakeScripts.reply("carried on"));
+    const next = await say(ref.threadId, "go on", undefined, plain);
+    expect(next.req.workdir).toBe(first.req.workdir);
+    expect(next.req.instructions).toContain(NOTE);
+  });
+
   it("serialises commands on one thread", async () => {
     const agent = await t.agent({ name: "Serial" });
     const ref = await t.engine.threads.open(t.space, agent.id);

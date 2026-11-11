@@ -678,6 +678,8 @@ export const routes = [
     const row = threadOf(ctx);
     if (row.kind !== "agent") throw conflict("A routine thread can't be reset");
     const { mode, decision } = parse(threadResetInput, ctx.body);
+    // A compaction keeps the folder whatever its state, as the server does.
+    if (mode === "compact") return dtoOf(ctx, endSegment(ctx, row, "compact"));
     requireRest(ctx, currentSession(ctx, row), decision);
     return dtoOf(ctx, endSegment(ctx, row, mode));
   }),

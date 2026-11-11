@@ -96,7 +96,8 @@ export type CommandResult =
   | { ok: false; reason: "busy"; runId: string | null };
 
 export interface ThreadCommand {
-  kind: "new" | "clear";
+  /** `compact`: summarise the conversation and carry on from the summary, keeping the folder. */
+  kind: "new" | "clear" | "compact";
   decision?: WorkDecision;
   commitMessage?: string;
   by: { userId: string };
@@ -524,6 +525,38 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
     return { ok: true, ref: refOf(thread.id, next), carried: carry && !!next.checkoutPath };
   }
 
+  /** `/compact` by hand. Nothing said yet: nothing to summarise, the segment stays. */
+  async function compactNow(
+    space: SpaceRef,
+    thread: Thread,
+    by: { userId: string },
+  ): Promise<CommandResult> {
+    const { current, busy, said } = await inSpace(space, async (db) => {
+      const s = thread.currentSessionId ? await getSession(db, thread.currentSessionId) : null;
+      return {
+        current: s,
+        busy: s ? await getActiveRun(db, s.id) : null,
+        said: s ? (await listSessionRuns(db, s.id)).length > 0 : false,
+      };
+    });
+    if (busy) return { ok: false, reason: "busy", runId: busy.id };
+    if (current && runs.isActive(current.id)) return { ok: false, reason: "busy", runId: null };
+    if (!current) return nextSegment(space, thread, { reason: "new", by });
+    if (!said) return { ok: true, ref: refOf(thread.id, current), carried: !!current.checkoutPath };
+    presence.setBusy(thread.id, true);
+    try {
+      return (
+        (await compactSegment(space, thread.id, current, by)) ?? {
+          ok: false,
+          reason: "busy",
+          runId: null,
+        }
+      );
+    } finally {
+      presence.setBusy(thread.id, false);
+    }
+  }
+
   async function command(
     space: SpaceRef,
     threadId: string,
@@ -533,6 +566,7 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
     return locks.run(key(space, threadId), async () => {
       const thread = await threadOf(space, threadId);
       if (compacting.has(threadId)) return { ok: false, reason: "busy", runId: null };
+      if (cmd.kind === "compact") return compactNow(space, thread, cmd.by);
       const result = await nextSegment(space, thread, {
         reason: cmd.kind,
         by: cmd.by,
@@ -559,29 +593,40 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
     presence.setBusy(threadId, true);
   }
 
+  /** A new segment seeded with a summary of `session`, same folder and pick. Under the thread lock. */
+  async function compactSegment(
+    space: SpaceRef,
+    threadId: string,
+    session: Session,
+    by?: { userId: string },
+  ): Promise<CommandResult | null> {
+    const { summary } = await runs.summarize(space, session.id);
+    const thread = await threadOf(space, threadId);
+    // Only if the segment is still the current one (a /new may have come first).
+    if (thread.currentSessionId !== session.id) return null;
+    const fresh = (await inSpace(space, (db) => getSession(db, session.id))) ?? session;
+    return nextSegment(space, thread, {
+      reason: "compact",
+      summary,
+      keepWork: true,
+      ...(by ? { by } : {}),
+      ...(fresh.harness
+        ? {
+            pin: {
+              harness: fresh.harness,
+              model: fresh.model,
+              pickedBy: fresh.pickedBy,
+              pickReason: fresh.pickReason,
+            },
+          }
+        : {}),
+    });
+  }
+
   async function compact(space: SpaceRef, threadId: string, session: Session): Promise<void> {
     try {
-      const { summary } = await runs.summarize(space, session.id);
-      const thread = await threadOf(space, threadId);
-      // Only if the segment that filled up is still the current one (a /new may have come first).
-      if (thread.currentSessionId !== session.id) return;
-      const fresh = (await inSpace(space, (db) => getSession(db, session.id))) ?? session;
-      const result = await nextSegment(space, thread, {
-        reason: "compact",
-        summary,
-        keepWork: true,
-        ...(fresh.harness
-          ? {
-              pin: {
-                harness: fresh.harness,
-                model: fresh.model,
-                pickedBy: fresh.pickedBy,
-                pickReason: fresh.pickReason,
-              },
-            }
-          : {}),
-      });
-      if (!result.ok)
+      const result = await compactSegment(space, threadId, session);
+      if (result && !result.ok)
         log.warn({ threadId, reason: result.reason }, "compaction could not open a segment");
     } catch (err) {
       log.error({ threadId, err: redactor.redactError(err) }, "compaction failed");
