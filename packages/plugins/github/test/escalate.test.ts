@@ -1,4 +1,4 @@
-// Escalation (contract §2.4), the fix stub's gates (§2.3) and the tools (§2.5), over a real review
+// Escalation (contract §2.4), the fix's first gates (§2.3) and the tools (§2.5), over a real review
 // row, the fake GitHub and the kernel's fake approvals and tool pipeline.
 import { randomUUID } from "node:crypto";
 
@@ -7,7 +7,6 @@ import type { NodeRunContext, NodeType } from "@polvo/kernel";
 import { createMemoryLogger } from "@polvo/kernel/testing";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
-import { FIX_NOT_BUILT } from "../src/fix.js";
 import { buildNodes } from "../src/nodes.js";
 import { finishReview, startReview } from "../src/review.js";
 import { runDto } from "../src/store.js";
@@ -146,7 +145,7 @@ describe.skipIf(!available)("escalate, fix and tools", () => {
     expect(runDto(row!)).toMatchObject({ kind: "fix", fromFork: true, state: "skipped", reason: "fork" });
   });
 
-  it("fix: nothing to fix, then the seam that github-fix replaces", async () => {
+  it("fix: nothing to fix, and nothing approved without an approved escalation", async () => {
     const review = await setup({ findings: [human()] });
     const fix = nodes.get("github.fix")!;
     expect(await fix.run!(ctx({ reviewId: review.id, agentId: "a1", findings: "minor" }, "github.fix"))).toMatchObject({
@@ -154,8 +153,8 @@ describe.skipIf(!available)("escalate, fix and tools", () => {
     });
     expect(await fix.run!(ctx({ reviewId: review.id, agentId: "a1", findings: "approved" }, "github.fix"))).toMatchObject({
       port: "not_fixed",
-      output: { state: "failed", reason: "harness_error" },
-      summary: FIX_NOT_BUILT,
+      output: { state: "skipped", reason: "nothing_to_fix" },
+      summary: "Nothing was approved for a fix on this review.",
     });
   });
 

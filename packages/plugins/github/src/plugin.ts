@@ -33,6 +33,7 @@ const SERVICES = [
   "redact",
   "bundled-agents",
   "managed-workspaces",
+  "sandbox",
   "tools",
 ];
 
@@ -162,7 +163,7 @@ export function createGithubPlugin(o: GithubPluginOptions = {}): Plugin {
       icon: "github-logo",
       summary: "Reviews your pull requests as a bot account and asks you about what needs a person.",
       description:
-        "Connects a GitHub bot account. Switch on Auto review for a repository and the Reviewer reads each new commit on its pull requests, in a read-only sandbox, and posts one comment review. It never approves, requests changes or merges. Findings that need a person come to you as an approval and a needs-human label. The switches are ready-made automations you can open and edit. Set it up on the GitHub screen at /settings/github.",
+        "Connects a GitHub bot account. Switch on Auto review for a repository and the Reviewer reads each new commit on its pull requests, in a read-only sandbox, and posts one comment review. It never approves, requests changes or merges. With Auto fix on, the small findings are fixed in a separate pull request into the PR's own branch, never a fork's. Findings that need a person come to you as an approval and a needs-human label. The switches are ready-made automations you can open and edit. Set it up on the GitHub screen at /settings/github.",
       provides: ["tool_provider", "automation_node", "bundled_content", "ui"],
       defaultEnabled: false,
       uses: {

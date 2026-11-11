@@ -147,6 +147,79 @@ export function buildReview(o: {
   return { body: parts.join("\n"), comments: inline };
 }
 
+export const fixMarker = (ledgerId: string) => `<!-- polvo:fix run=${ledgerId} -->`;
+
+/** The fix PR's title: host text only. */
+export const fixTitle = (prNumber: number) => `polvo: fix findings in #${prNumber}`;
+
+/** The fix commit's message: host text only, ending with the trailer the loop guard looks for. */
+export const fixCommitMessage = (prNumber: number, ledgerId: string) =>
+  `${fixTitle(prNumber)}\n\nPolvo-Run: ${ledgerId}`;
+
+export const DEV_MODE_CHECKS =
+  "Checks were not run: this install runs in development mode, where repository code would run as your own user.";
+export const NO_CHECKS = "No checks were declared for this repo.";
+
+/** A host or owner value shown as inline code: no backticks inside, one line. */
+const code = (text: string, max = 200) => `\`${clean(text).replace(/[`\n]/g, " ").slice(0, max)}\``;
+
+/** A GitHub web address the host got from GitHub, or null. */
+function webUrl(url: string | null): string | null {
+  if (!url) return null;
+  try {
+    const u = new URL(url);
+    return u.protocol === "https:" || u.protocol === "http:" ? u.toString() : null;
+  } catch {
+    return null; // not a URL: not linked
+  }
+}
+
+/**
+ * The stacked fix PR's body: which findings, a link to the review, what the checks said, and the
+ * run's marker. Finding text is untrusted and escaped like a review's.
+ */
+export function buildFixPr(o: {
+  prNumber: number;
+  reviewUrl: string | null;
+  findings: GithubFinding[];
+  checks: { kind: "passed"; commands: string[] } | { kind: "none" } | { kind: "dev_mode" };
+  ledgerId: string;
+  redact: (s: string) => string;
+}): string {
+  const review = webUrl(o.reviewUrl);
+  const n = o.findings.length;
+  const checks =
+    o.checks.kind === "dev_mode"
+      ? [`**${DEV_MODE_CHECKS}**`]
+      : o.checks.kind === "none"
+        ? [NO_CHECKS]
+        : ["These passed with no network and no secrets:", ...o.checks.commands.map((c) => `- ${code(c)}`)];
+  return [
+    "### polvo fix",
+    "",
+    `Fixes ${n} finding${n === 1 ? "" : "s"} from ${review ? `polvo's [review](${review})` : "polvo's review"} of #${o.prNumber}. This pull request goes into the branch of #${o.prNumber}: merging it adds the fix there.`,
+    "",
+    "**Findings**",
+    ...o.findings.flatMap((f) => findingLines(f, o.redact)),
+    "",
+    "**Checks**",
+    ...checks,
+    "",
+    "_Made by polvo. Review it like any other change._",
+    fixMarker(o.ledgerId),
+  ].join("\n");
+}
+
+/** The reply on the reviewed PR that links its fix PR. */
+export const buildFixReply = (o: { fixPrNumber: number | null; draft: boolean; ledgerId: string }) =>
+  [
+    o.fixPrNumber
+      ? `polvo opened #${o.fixPrNumber}${o.draft ? " as a draft" : ""} with fixes for this review's findings.`
+      : "polvo pushed fixes for this review's findings to a branch; the pull request could not be opened.",
+    "",
+    fixMarker(o.ledgerId),
+  ].join("\n");
+
 /** The escalation comment: the needs-human findings, escaped, with the review's marker. */
 export function buildEscalation(o: {
   findings: GithubFinding[];

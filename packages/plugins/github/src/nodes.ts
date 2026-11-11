@@ -28,7 +28,7 @@ import {
 } from "@polvo/shared";
 
 import { resumeEscalate, runEscalate } from "./escalate.js";
-import { runFix } from "./fix.js";
+import { resumeFix, runFix } from "./fix.js";
 import { finishReview, startReview, type ReviewStep } from "./review.js";
 import type { Scope } from "./scope.js";
 import { armPullRequest } from "./trigger.js";
@@ -194,6 +194,10 @@ export function buildNodes(scopeOf: ScopeOf, tools: Map<string, ToolDef>): NodeT
       run: (ctx) => {
         const s = scopeOf(ctx.space.id);
         return s ? runFix(s, ctx) : Promise.resolve(off);
+      },
+      resume: (ctx, wait) => {
+        const s = scopeOf(ctx.space.id);
+        return s ? resumeFix(s, ctx, wait) : Promise.resolve(off);
       },
     }) as NodeType<never, unknown>,
     nodeFromTool(tool("github_comment"), {
