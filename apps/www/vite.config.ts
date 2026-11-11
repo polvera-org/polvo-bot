@@ -1,9 +1,13 @@
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vitest/config";
 
+import { workspaceSource } from "../../vitest.shared.js";
+
 // Dev ports are fixed per app (www 4400, web 4410, api 4420): fail loudly instead of drifting.
 export default defineConfig({
   plugins: [react()],
+  // Tests read the workspace packages from source (no build needed); dev and build keep `dist/`.
+  ...(process.env.VITEST ? { resolve: { alias: workspaceSource } } : {}),
   server: { port: 4400, strictPort: true },
   preview: { port: 4400, strictPort: true },
   test: {

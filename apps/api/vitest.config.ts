@@ -1,6 +1,9 @@
 import { defineConfig } from "vitest/config";
 
+import { workspaceSource } from "../../vitest.shared.js";
+
 export default defineConfig({
+  resolve: { alias: workspaceSource },
   test: {
     include: ["test/**/*.test.ts"],
     // `test/e2e/**` belongs to the `assemble` step and runs against the composed app; so do the

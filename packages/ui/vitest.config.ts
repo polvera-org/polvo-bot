@@ -1,6 +1,9 @@
 import { defineConfig } from "vitest/config";
 
+import { workspaceSource } from "../../vitest.shared.js";
+
 export default defineConfig({
+  resolve: { alias: workspaceSource },
   test: {
     environment: "jsdom",
     setupFiles: ["./test/setup.ts"],
