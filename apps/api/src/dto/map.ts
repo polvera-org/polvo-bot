@@ -9,6 +9,7 @@ import type {
   Message,
   Run,
   Session,
+  SessionWorkspace,
   Skill,
   Space,
   Thread,
@@ -101,7 +102,7 @@ const edited = (row: { sourceHash: string | null; contentHash: string | null }):
 
 export function agentDto(
   a: Agent,
-  grants: { skillIds: string[]; credentialIds: string[]; traits?: string[] },
+  grants: { skillIds: string[]; credentialIds: string[]; traits?: string[]; extraWorkspaceIds?: string[] },
   source: SourceFacts = { updateAvailable: false },
 ): AgentDto {
   const bundled = a.sourcePlugin !== null;
@@ -115,6 +116,11 @@ export function agentDto(
     harness: a.harness,
     model: a.model,
     defaultWorkspaceId: a.defaultWorkspaceId,
+    // Every folder it may use, the default first (extras without a default are not written).
+    workspaceIds: [
+      ...(a.defaultWorkspaceId ? [a.defaultWorkspaceId] : []),
+      ...(grants.extraWorkspaceIds ?? []).filter((id) => id !== a.defaultWorkspaceId),
+    ],
     allowedTools: a.allowedTools,
     skills: grants.skillIds,
     avatarSeed: a.avatarSeed,
@@ -239,6 +245,8 @@ export function sessionDto(
     workspace: Workspace | null;
     activeRun: Run | null;
     waiting: boolean;
+    /** The session's checkouts of its agent's extra folders, with the folder's name. */
+    folders?: { row: SessionWorkspace; name: string }[];
   },
 ): SessionDto {
   const status: SessionDto["status"] = s.archivedAt
@@ -261,6 +269,17 @@ export function sessionDto(
     changes: s.changes as SessionDto["changes"],
     prUrl: s.prUrl,
     canOpenPr: Boolean(o.workspace?.remoteUrl ?? o.workspace?.cloneUrl),
+    ...(o.folders && o.folders.length > 0
+      ? {
+          folders: o.folders.map(({ row, name }) => ({
+            workspaceId: row.workspaceId,
+            name,
+            branch: row.branch,
+            changes: row.changes as SessionDto["changes"],
+            prUrl: row.prUrl,
+          })),
+        }
+      : {}),
     parentSessionId: s.parentSessionId,
     threadId: s.threadId,
     segmentIndex: s.segmentIndex ?? 0,
@@ -286,6 +305,8 @@ export interface ThreadFacts {
   segment: Session | null;
   /** Where a new segment would start when there is none (the agent's default). */
   defaultWorkspaceId: string | null;
+  /** The agent's extra folders, in order (`workspaces` should hold them). */
+  extraWorkspaceIds?: string[];
   workspaces: Map<string, Workspace>;
   /** Time of the newest owner message, to tell who wrote the preview line. */
   lastOwnerMessageAt: Date | null;
@@ -304,6 +325,13 @@ export function threadDto(f: ThreadFacts): ThreadDto {
     workspaceName: workspaceId ? (f.workspaces.get(workspaceId)?.name ?? null) : null,
     branch: s?.branch ?? null,
   };
+  // What the next run may also reach: the agent's live extra folders, not the default.
+  const extraFolders = (f.extraWorkspaceIds ?? [])
+    .filter((id) => id !== workspaceId)
+    .map((id) => f.workspaces.get(id))
+    .filter((w): w is Workspace => Boolean(w && !w.archivedAt))
+    .map((w) => ({ workspaceId: w.id, name: w.name }));
+  if (extraFolders.length > 0) segment.extraFolders = extraFolders;
   const from: "owner" | "agent" | "routine" =
     t.kind === "routine"
       ? "routine"

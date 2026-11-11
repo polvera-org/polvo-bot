@@ -237,6 +237,17 @@ export async function listAgentWorkspaceIds(db: TenantDb, agentId: string): Prom
   return rows.map((r) => r.id);
 }
 
+/** Every agent's extra folders, by agent id, in order: for lists that show many agents at once. */
+export async function listAllAgentWorkspaceIds(db: TenantDb): Promise<Map<string, string[]>> {
+  const rows = await db
+    .select({ agentId: agentWorkspaces.agentId, workspaceId: agentWorkspaces.workspaceId })
+    .from(agentWorkspaces)
+    .orderBy(asc(agentWorkspaces.agentId), asc(agentWorkspaces.position), asc(agentWorkspaces.workspaceId));
+  const out = new Map<string, string[]>();
+  for (const r of rows) out.set(r.agentId, [...(out.get(r.agentId) ?? []), r.workspaceId]);
+  return out;
+}
+
 /**
  * Replaces the agent's extra folders, in the given order, leaving out its default. Several
  * statements: call inside `withTenantDbTx`. A foreign-key violation (23503) names an unknown id.

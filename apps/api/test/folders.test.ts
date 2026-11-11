@@ -1,0 +1,48 @@
+// The agent's folders from a create or patch body (multi-folder design): the default and the extras.
+import { describe, expect, it } from "vitest";
+
+import { foldersOf } from "../src/routes/agents.js";
+
+const A = "00000000-0000-4000-8000-00000000000a";
+const B = "00000000-0000-4000-8000-00000000000b";
+const C = "00000000-0000-4000-8000-00000000000c";
+
+describe("foldersOf", () => {
+  it("changes nothing when the body names no folder", () => {
+    expect(foldersOf({})).toBeUndefined();
+  });
+
+  it("create: the first folder is the default unless one is named", () => {
+    expect(foldersOf({ defaultWorkspaceId: null, workspaceIds: [A, B] })).toEqual({
+      defaultWorkspaceId: A,
+      extras: [B],
+    });
+    expect(foldersOf({ defaultWorkspaceId: B, workspaceIds: [A, B, A] })).toEqual({
+      defaultWorkspaceId: B,
+      extras: [A],
+    });
+    // A named default that is not listed is still the default.
+    expect(foldersOf({ defaultWorkspaceId: C, workspaceIds: [A] })).toEqual({
+      defaultWorkspaceId: C,
+      extras: [A],
+    });
+    expect(foldersOf({ defaultWorkspaceId: null, workspaceIds: [] })).toEqual({
+      defaultWorkspaceId: null,
+      extras: [],
+    });
+  });
+
+  it("patch: a list keeps the current default when it is listed, else takes the first", () => {
+    const current = { defaultWorkspaceId: B, extraWorkspaceIds: [C] };
+    expect(foldersOf({ workspaceIds: [A, B] }, current)).toEqual({ defaultWorkspaceId: B, extras: [A] });
+    expect(foldersOf({ workspaceIds: [C, A] }, current)).toEqual({ defaultWorkspaceId: C, extras: [A] });
+    expect(foldersOf({ workspaceIds: [] }, current)).toEqual({ defaultWorkspaceId: null, extras: [] });
+  });
+
+  it("patch: only a default replaces it and keeps the extras, never adding the old default", () => {
+    const current = { defaultWorkspaceId: A, extraWorkspaceIds: [B, C] };
+    expect(foldersOf({ defaultWorkspaceId: B }, current)).toEqual({ defaultWorkspaceId: B, extras: [C] });
+    // "No folder" from a one-folder screen: no extras either.
+    expect(foldersOf({ defaultWorkspaceId: null }, current)).toEqual({ defaultWorkspaceId: null, extras: [] });
+  });
+});

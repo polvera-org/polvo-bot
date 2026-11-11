@@ -9,6 +9,7 @@ import {
   pgErrorCode,
   setAgentCredentials,
   setAgentSkills,
+  setAgentWorkspaces,
   setThreadArchived,
   updateAgent,
 } from "@polvo/db";
@@ -45,6 +46,30 @@ export async function loadAgentDto(db: TenantDb, id: string, market: Market): Pr
   const g = await getAgentWithGrants(db, id);
   if (!g || g.agent.deletedAt) return null;
   return agentDto(g.agent, g, { updateAvailable: market.updateAvailable("agent", g.agent) });
+}
+
+/**
+ * The default folder and the extra ones from a create or patch body (design: multi-folder).
+ * `workspaceIds` lists every folder; without a default (null or absent), the current one stays
+ * when it is listed, else the first one becomes it. Only `defaultWorkspaceId`: the extras stay;
+ * only `defaultWorkspaceId: null` means no folder at all.
+ * Undefined: the body changes neither.
+ */
+export function foldersOf(
+  b: { defaultWorkspaceId?: string | null; workspaceIds?: string[] },
+  current: { defaultWorkspaceId: string | null; extraWorkspaceIds: string[] } = { defaultWorkspaceId: null, extraWorkspaceIds: [] },
+): { defaultWorkspaceId: string | null; extras: string[] } | undefined {
+  if (b.workspaceIds === undefined) {
+    if (b.defaultWorkspaceId === undefined) return undefined;
+    const d = b.defaultWorkspaceId;
+    // No default means no folder at all: extras exist only beside a default.
+    if (d === null) return { defaultWorkspaceId: null, extras: [] };
+    return { defaultWorkspaceId: d, extras: current.extraWorkspaceIds.filter((id) => id !== d) };
+  }
+  const ids = [...new Set(b.workspaceIds)];
+  const keep = current.defaultWorkspaceId && ids.includes(current.defaultWorkspaceId) ? current.defaultWorkspaceId : null;
+  const d = b.defaultWorkspaceId ?? (b.defaultWorkspaceId === null ? (ids[0] ?? null) : (keep ?? ids[0] ?? null));
+  return { defaultWorkspaceId: d, extras: ids.filter((id) => id !== d) };
 }
 
 /** A failed help call: no key is 503 `not_configured`; anything else is the model's fault. */
@@ -153,6 +178,7 @@ export function agentRoutes(app: ZApp, ctx: RouteContext): void {
     const instructions = b.traits.length
       ? syncTraits(b.instructions, traitsInInstructions(b.instructions), b.traits)
       : b.instructions;
+    const folders = foldersOf(b) ?? { defaultWorkspaceId: null, extras: [] };
     const id = await grantsOrInvalid(() =>
       inSpaceTx(req, async (db) => {
         const base = b.slug ?? agentSlugOf(b.name);
@@ -171,7 +197,7 @@ export function agentRoutes(app: ZApp, ctx: RouteContext): void {
               allowedTools: b.allowedTools,
               avatarSeed: b.avatarSeed,
               directChat: b.directChat,
-              defaultWorkspaceId: b.defaultWorkspaceId,
+              defaultWorkspaceId: folders.defaultWorkspaceId,
               runCapMicrousd: microusdOrNull(b.perRunLimitUsd),
               weekCapMicrousd: microusdOrNull(b.weeklyLimitUsd),
             });
@@ -183,6 +209,7 @@ export function agentRoutes(app: ZApp, ctx: RouteContext): void {
         if (!created) throw conflict("Pick another name for the agent.");
         await setAgentSkills(db, created.id, b.skills);
         await setAgentCredentials(db, created.id, b.credentialIds);
+        await setAgentWorkspaces(db, created.id, folders.extras, folders.defaultWorkspaceId);
         return created.id;
       }),
     );
@@ -206,13 +233,14 @@ export function agentRoutes(app: ZApp, ctx: RouteContext): void {
         if (!g || g.agent.deletedAt) throw notFound("That agent");
         const text = b.instructions ?? g.agent.instructions;
         const instructions = b.traits !== undefined ? syncTraits(text, traitsInInstructions(text), b.traits) : b.instructions;
+        const folders = foldersOf(b, { defaultWorkspaceId: g.agent.defaultWorkspaceId, extraWorkspaceIds: g.extraWorkspaceIds });
         const patch: DbAgentPatch = {
           ...(b.name !== undefined ? { name: b.name } : {}),
           ...(b.job !== undefined ? { description: b.job } : {}),
           ...(instructions !== undefined && instructions !== g.agent.instructions ? { instructions } : {}),
           ...(b.harness !== undefined ? { harness: b.harness } : {}),
           ...(b.model !== undefined ? { model: b.model } : {}),
-          ...(b.defaultWorkspaceId !== undefined ? { defaultWorkspaceId: b.defaultWorkspaceId } : {}),
+          ...(folders ? { defaultWorkspaceId: folders.defaultWorkspaceId } : {}),
           ...(b.allowedTools !== undefined ? { allowedTools: b.allowedTools } : {}),
           ...(b.avatarSeed !== undefined ? { avatarSeed: b.avatarSeed } : {}),
           ...(b.directChat !== undefined ? { directChat: b.directChat } : {}),
@@ -222,6 +250,7 @@ export function agentRoutes(app: ZApp, ctx: RouteContext): void {
         if (Object.keys(patch).length) await updateAgent(db, g.agent.id, patch);
         if (b.skills !== undefined) await setAgentSkills(db, g.agent.id, b.skills);
         if (b.credentialIds !== undefined) await setAgentCredentials(db, g.agent.id, b.credentialIds);
+        if (folders) await setAgentWorkspaces(db, g.agent.id, folders.extras, folders.defaultWorkspaceId);
         await rehashAgent(db, g.agent.id);
       }),
     );

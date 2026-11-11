@@ -151,6 +151,8 @@ export async function startStack(o: {
   const fake = createFakeHarness({
     id: "claude",
     name: "Claude Code",
+    // As the real Claude plugin: extra folders come as `--add-dir`.
+    capabilities: { extraDirs: true },
     // Runs nobody scripted answer with what they were asked.
     defaultScript: (req) => fakeScripts.reply(`echo: ${req.prompt.split("\n")[0]!.slice(0, 60)}`),
   });

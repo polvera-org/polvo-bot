@@ -28,8 +28,10 @@ default first. Rules on write:
 
 - `workspaceIds` given, `defaultWorkspaceId` null or absent: the first one is the default.
 - `defaultWorkspaceId` given and not in `workspaceIds`: it is added in front.
-- Only `defaultWorkspaceId` given (an old client): the default changes, extras stay (minus the new
-  default).
+- Only `defaultWorkspaceId` given (an old client): it replaces the default, the extras stay (minus
+  the new default). The old default is dropped, not kept as an extra: an old one-folder screen
+  never widens access by switching folders.
+- Only `defaultWorkspaceId: null`: no folder at all. Extras only ever exist beside a default.
 - `workspaceIds: []` with a null default: no folder (scratch), as before.
 
 ## One checkout per folder

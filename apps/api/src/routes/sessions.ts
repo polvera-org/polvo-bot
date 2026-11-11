@@ -1,6 +1,6 @@
 // Sessions: the engine's unit, for delegated work and for git actions on a segment (diff, commit,
 // discard, open a pull request). The web app talks to threads; these stay for the engine view.
-import { createSession, getAgent, getMessage, getRun, getSession, getWorkspace, listSessions, updateSession } from "@polvo/db";
+import { createSession, getAgent, getMessage, getRun, getSession, getSessionWorkspace, getWorkspace, listSessions, updateSession } from "@polvo/db";
 import type { Session } from "@polvo/db";
 import {
   approvalSchema,
@@ -123,15 +123,21 @@ export function sessionRoutes(app: ZApp, ctx: RouteContext): void {
     },
   );
 
-  app.get("/api/sessions/:id/diff", { schema: { params: idParam, response: { 200: sessionDiffSchema } } }, async (req) => {
+  // `?workspaceId=` names one of the session's extra folders; absent, the default one.
+  const folderQuery = z.object({ workspaceId: z.uuid().optional() });
+  app.get("/api/sessions/:id/diff", { schema: { params: idParam, querystring: folderQuery, response: { 200: sessionDiffSchema } } }, async (req) => {
     const space = spaceOf(req);
     const s = await mustSession(req, req.params.id);
-    const d = await engine.sessions.diff(space, s.id);
+    const extra = req.query.workspaceId && req.query.workspaceId !== s.workspaceId ? req.query.workspaceId : null;
+    const d = await engine.sessions.diff(space, s.id, { workspaceId: extra });
     const patches = new Map(d.patches.map((p) => [p.path, p.patch]));
-    const workspace = s.workspaceId ? await inSpace(req, (db) => getWorkspace(db, s.workspaceId!)) : null;
+    const wsId = extra ?? s.workspaceId;
+    const workspace = wsId ? await inSpace(req, (db) => getWorkspace(db, wsId)) : null;
+    const folder = extra ? await inSpace(req, (db) => getSessionWorkspace(db, s.id, extra)) : null;
     return {
       sessionId: s.id,
-      branch: s.branch ?? "",
+      workspaceId: extra,
+      branch: (folder ? folder.branch : s.branch) ?? "",
       base: workspace?.baseBranch ?? "main",
       files: d.stat.files.map((f) => ({
         path: f.path,
@@ -149,7 +155,11 @@ export function sessionRoutes(app: ZApp, ctx: RouteContext): void {
   app.post("/api/sessions/:id/commit", { schema: { params: idParam, body: commitInput, response: { 200: commitResult } } }, async (req) => {
     const space = spaceOf(req);
     const s = await mustSession(req, req.params.id);
-    const r = await engine.sessions.commit(space, s.id, { message: req.body.message, by: { userId: userOf(req).id } });
+    const r = await engine.sessions.commit(space, s.id, {
+      message: req.body.message,
+      by: { userId: userOf(req).id },
+      ...(req.body.workspaceId ? { workspaceId: req.body.workspaceId } : {}),
+    });
     if (!r.sha) throw conflict("There is nothing to commit.");
     const fresh = await mustSession(req, s.id);
     return {
@@ -164,6 +174,7 @@ export function sessionRoutes(app: ZApp, ctx: RouteContext): void {
     const s = await mustSession(req, req.params.id);
     const r = await engine.sessions.discard(space, s.id, {
       ...(req.body?.confirm ? { confirm: true } : {}),
+      ...(req.body?.workspaceId ? { workspaceId: req.body.workspaceId } : {}),
       by: { userId: userOf(req).id },
     });
     if (r.needsConfirm)
@@ -177,6 +188,7 @@ export function sessionRoutes(app: ZApp, ctx: RouteContext): void {
     const { approvalId } = await engine.sessions.requestPr(space, s.id, {
       title: req.body.title,
       ...(req.body.body ? { body: req.body.body } : {}),
+      ...(req.body.workspaceId ? { workspaceId: req.body.workspaceId } : {}),
       by: { userId: userOf(req).id },
     });
     return reply.code(201).send(approvalDto(await engine.approvals.view(space, approvalId)));
