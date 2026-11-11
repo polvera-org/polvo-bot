@@ -4,13 +4,17 @@ import { isoDate, pageOf } from "./common.js";
 
 /**
  * PROVISIONAL (step `contract` of `docs/plans/health-github.flow.yaml`; the full contract, with
- * routes, state rules and kernel gaps, is `docs/plans/health-github.contract.md`).
+ * routes, rules, graphs and kernel gaps, is `docs/plans/health-github.contract.md`).
  *
- * The GitHub plugin (`packages/plugins/github`, id `github`). A bot machine-user's fine-grained
- * token is pasted once; the owner then switches repos on, each with Auto review and Auto fix. The
- * plugin polls open PRs, reviews each new head commit with a harness run in a read-only checkout,
- * fixes minor findings on stacked `agent/fix-<pr>-<sha>` PRs, and escalates the rest through
- * Approvals. Routes live under `/api/plugins/github/…`.
+ * The GitHub plugin (`packages/plugins/github`, id `github`) provides building blocks, not
+ * behaviour: the connection (a bot machine-user's token), automation nodes, tools, and a bundle
+ * with the Reviewer agent and two ready-made automations. Reviewing and fixing PRs are
+ * automations. The per-repo switches on the GitHub screen are a friendly view onto those
+ * automations, installed once per repo. Every safety rule is enforced inside the nodes, so a
+ * custom automation built from them is just as safe.
+ *
+ * This file holds the wire DTOs (`/api/plugins/github/…`) and the node schemas. It depends on
+ * zod only, so the plugin imports the node schemas from here and the web and the API share them.
  */
 
 export const GITHUB_PLUGIN_ID = "github";
@@ -49,7 +53,7 @@ export const GITHUB_TOKEN_STATUSES = [
   "expired",
   /** GitHub refused it (401): revoked, mistyped, or not a token. */
   "invalid",
-  /** Works, but lacks a permission an enabled feature needs (see `missing`). */
+  /** Works, but lacks a permission an enabled automation needs (see `missing`). */
   "insufficient_scopes",
 ] as const;
 export const githubTokenStatus = z.enum(GITHUB_TOKEN_STATUSES);
@@ -58,7 +62,7 @@ export type GithubTokenStatus = z.infer<typeof githubTokenStatus>;
 export const GITHUB_EXPIRING_DAYS = 7;
 
 /** Fine-grained token permissions the plugin uses. */
-export const GITHUB_PERMISSIONS = ["metadata", "contents", "pull_requests"] as const;
+export const GITHUB_PERMISSIONS = ["metadata", "contents", "pull_requests", "issues"] as const;
 export const githubPermission = z.enum(GITHUB_PERMISSIONS);
 export type GithubPermission = z.infer<typeof githubPermission>;
 
@@ -92,7 +96,7 @@ export const githubConnectionSchema = z.object({
   tokenKind: z.enum(["fine_grained", "classic", "unknown"]).nullable(),
   /** What the token was found to have. */
   scopes: z.array(githubScopeSchema),
-  /** What an enabled feature needs and the token lacks (contents write only once Auto fix is on). */
+  /** What an enabled automation needs and the token lacks (contents write once a fix is possible). */
   missing: z.array(githubScopeSchema),
   /** From `github-authentication-token-expiration`. Null: never expires, or not known. */
   expiresAt: isoDate.nullable(),
@@ -113,16 +117,29 @@ export const githubConnectInput = z.object({
 });
 export type GithubConnectInput = z.input<typeof githubConnectInput>;
 
-// --- repos ---------------------------------------------------------------------------------------
+// --- parameters shared by nodes and the repo view ------------------------------------------------
 
 export const GITHUB_HARNESSES = ["claude", "cursor"] as const;
 export const githubHarness = z.enum(GITHUB_HARNESSES);
 export type GithubHarness = z.infer<typeof githubHarness>;
 
-export const GITHUB_DEFAULT_CAPS = { reviewsPerDay: 20, fixesPerDay: 5 } as const;
-export const GITHUB_MAX_CAPS = { reviewsPerDay: 500, fixesPerDay: 100 } as const;
+export const GITHUB_DEFAULT_CAPS = {
+  reviewsPerDay: 20,
+  fixesPerDay: 5,
+  /** Reviews of one PR, over all its head commits. */
+  reviewsPerPr: 10,
+  /** Fix PRs opened into one PR. */
+  fixPrsPerPr: 3,
+} as const;
+/** Hard ceilings, enforced by the node schemas: a custom automation cannot go past them. */
+export const GITHUB_MAX_CAPS = {
+  reviewsPerDay: 500,
+  fixesPerDay: 100,
+  reviewsPerPr: 50,
+  fixPrsPerPr: 10,
+} as const;
 
-/** A check command the owner declares for a repo, run in the sandbox before a fix PR opens. */
+/** A check command, run in the sandbox (no network, no secrets) before a fix PR opens. */
 export const githubCheckCommand = z
   .string()
   .trim()
@@ -130,19 +147,310 @@ export const githubCheckCommand = z
   .max(200)
   .regex(/^[^\n\r\0]+$/);
 
-/** Per-repo settings. Everything is off for a repo the owner has not touched. */
+// --- automation nodes ----------------------------------------------------------------------------
+//
+// Node types, all registered by the plugin in `enable(ctx)` (so they close over `ctx.secrets` and
+// `ctx.jobs`). Config schemas follow `packages/kernel/src/points/node.ts` and the core nodes in
+// `packages/automations/src/nodes`: strict objects, `.meta()` for the editor form. A node has no
+// separate "input": it reads earlier results through `{{trigger.…}}` / `{{nodes.<id>.output.…}}`
+// templates in its config. A whole-string template keeps its JSON type, so `prNumber:
+// "{{trigger.prNumber}}"` arrives as a number. The `…Output` schemas are what templates may
+// reference downstream; the trigger's output is its payload.
+
+export const GITHUB_NODE_TYPES = {
+  pullRequest: "github.pull_request",
+  review: "github.review",
+  fix: "github.fix",
+  escalate: "github.escalate",
+  comment: "github.comment",
+  label: "github.label",
+  listPrs: "github.list_prs",
+} as const;
+
+const repoField = githubFullName.meta({
+  title: "Repository",
+  description: "owner/name, as GitHub shows it.",
+  examples: ["polvera-org/polvo-bot"],
+});
+const prNumberField = z.number().int().positive().meta({
+  title: "Pull request",
+  description: "Its number. Usually {{trigger.prNumber}}.",
+});
+const headShaField = gitSha.meta({
+  title: "Head commit",
+  description: "The commit this step is pinned to. Usually {{trigger.headSha}}.",
+});
+const reviewIdField = z.uuid().meta({
+  title: "Review",
+  description: "The review this step acts on. Usually {{nodes.review.output.reviewId}}.",
+});
+const harnessField = githubHarness.default("claude").meta({
+  title: "Harness",
+  description: "What the Reviewer runs on.",
+  widget: "harness",
+});
+
+export const GITHUB_PR_EVENTS = ["opened", "new_commit", "ready_for_review"] as const;
+
+/** `github.pull_request` (trigger). Polls the repo's open PRs through the kernel poller. */
+export const githubPullRequestTriggerConfig = z.strictObject({
+  repo: repoField,
+  events: z
+    .array(z.enum(GITHUB_PR_EVENTS))
+    .min(1)
+    .default([...GITHUB_PR_EVENTS])
+    .meta({ title: "When", description: "Which changes start a run." }),
+  /** Only PRs into this branch. Absent: any base. */
+  baseBranch: z.string().min(1).max(200).optional().meta({
+    title: "Into branch",
+    description: "Only PRs that target this branch. Leave empty for any.",
+    advanced: true,
+  }),
+  includeDrafts: z.boolean().default(false).meta({ title: "Include drafts", advanced: true }),
+  /** A head commit must have been seen this long before it fires. */
+  debounceMinutes: z.number().int().min(1).max(60).default(3).meta({
+    title: "Wait for pushes to settle (minutes)",
+    advanced: true,
+  }),
+  pollSeconds: z.number().int().min(30).max(3600).default(60).meta({
+    title: "Check every (seconds)",
+    advanced: true,
+  }),
+  /** After a wake-up, at most this many PRs fire from the backlog, newest head first. */
+  catchUp: z.number().int().min(1).max(20).default(5).meta({ title: "Catch-up limit", advanced: true }),
+});
+export type GithubPullRequestTriggerConfig = z.infer<typeof githubPullRequestTriggerConfig>;
+
+/** The trigger's payload, `{{trigger.…}}`. Fired with key `<repo>#<prNumber>@<headSha>`. */
+export const githubPullRequestPayload = z.strictObject({
+  repo: githubFullName,
+  prNumber: z.number().int().positive(),
+  /** Untrusted text. */
+  prTitle: z.string(),
+  prUrl: z.url(),
+  headSha: gitSha,
+  headRef: z.string(),
+  baseRef: z.string(),
+  fromFork: z.boolean(),
+  draft: z.boolean(),
+  authorLogin: z.string(),
+  event: z.enum(GITHUB_PR_EVENTS),
+  seenAt: isoDate,
+});
+export type GithubPullRequestPayload = z.infer<typeof githubPullRequestPayload>;
+
+/** `github.review` (action). Ports: `reviewed`, `skipped`. */
+export const githubReviewNodeConfig = z.strictObject({
+  repo: repoField,
+  prNumber: prNumberField,
+  headSha: headShaField,
+  /** A bundle key (`github/reviewer`) in the bundle; an agent id once installed. */
+  agentId: z.string().min(1).meta({ title: "Reviewer", widget: "agent" }),
+  harness: harnessField,
+  model: z.string().min(1).optional().meta({ title: "Model", widget: "model", advanced: true }),
+  reviewsPerDay: z
+    .number()
+    .int()
+    .min(0)
+    .max(GITHUB_MAX_CAPS.reviewsPerDay)
+    .default(GITHUB_DEFAULT_CAPS.reviewsPerDay)
+    .meta({ title: "Reviews a day for this repository" }),
+  reviewsPerPr: z
+    .number()
+    .int()
+    .min(1)
+    .max(GITHUB_MAX_CAPS.reviewsPerPr)
+    .default(GITHUB_DEFAULT_CAPS.reviewsPerPr)
+    .meta({ title: "Reviews per pull request", advanced: true }),
+  maxDiffLines: z.number().int().min(100).max(20_000).default(3000).meta({
+    title: "Largest diff to review (changed lines)",
+    advanced: true,
+  }),
+});
+export type GithubReviewNodeConfig = z.infer<typeof githubReviewNodeConfig>;
+
+export const GITHUB_REVIEW_PORTS = ["reviewed", "skipped"] as const;
+
+export const githubReviewNodeOutput = z.strictObject({
+  /** The `gh_runs` row; pass it to fix and escalate. */
+  reviewId: z.uuid(),
+  repo: githubFullName,
+  prNumber: z.number().int().positive(),
+  headSha: gitSha,
+  fromFork: z.boolean(),
+  /** `skipped` port only: why. */
+  skipReason: z.string().nullable(),
+  minor: z.number().int().nonnegative(),
+  needsHuman: z.number().int().nonnegative(),
+  reviewUrl: z.url().nullable(),
+  sessionId: z.string().nullable(),
+});
+export type GithubReviewNodeOutput = z.infer<typeof githubReviewNodeOutput>;
+
+export const GITHUB_FIX_SCOPES = ["minor", "approved"] as const;
+
+/** `github.fix` (action). Ports: `fixed`, `not_fixed`. */
+export const githubFixNodeConfig = z.strictObject({
+  reviewId: reviewIdField,
+  /** `minor`: the review's minor findings. `approved`: its needs-human findings, after an approval. */
+  findings: z.enum(GITHUB_FIX_SCOPES).default("minor").meta({ title: "Which findings" }),
+  agentId: z.string().min(1).meta({ title: "Fixer", widget: "agent" }),
+  harness: harnessField,
+  model: z.string().min(1).optional().meta({ title: "Model", widget: "model", advanced: true }),
+  fixesPerDay: z
+    .number()
+    .int()
+    .min(0)
+    .max(GITHUB_MAX_CAPS.fixesPerDay)
+    .default(GITHUB_DEFAULT_CAPS.fixesPerDay)
+    .meta({ title: "Fix runs a day for this repository" }),
+  fixPrsPerPr: z
+    .number()
+    .int()
+    .min(1)
+    .max(GITHUB_MAX_CAPS.fixPrsPerPr)
+    .default(GITHUB_DEFAULT_CAPS.fixPrsPerPr)
+    .meta({ title: "Fix PRs per pull request", advanced: true }),
+  checks: z.array(githubCheckCommand).max(5).default([]).meta({
+    title: "Checks",
+    description:
+      "Commands that must pass, with no network and no secrets, before the fix PR opens. One per line.",
+    widget: "lines",
+  }),
+});
+export type GithubFixNodeConfig = z.infer<typeof githubFixNodeConfig>;
+
+export const GITHUB_FIX_PORTS = ["fixed", "not_fixed"] as const;
+
+export const githubFixNodeOutput = z.strictObject({
+  fixId: z.uuid(),
+  state: z.enum(["fixed", "skipped", "escalated", "failed"]),
+  reason: z.string().nullable(),
+  fixPrUrl: z.url().nullable(),
+  branch: z.string().nullable(),
+});
+export type GithubFixNodeOutput = z.infer<typeof githubFixNodeOutput>;
+
+/** `github.escalate` (action). Posts, labels, asks the owner, waits. Ports: `approved`, `denied`. */
+export const githubEscalateNodeConfig = z.strictObject({
+  reviewId: reviewIdField,
+  label: z
+    .string()
+    .min(1)
+    .max(50)
+    .regex(/^[A-Za-z0-9 ._:-]+$/)
+    .default("needs-human")
+    .meta({ title: "Label", advanced: true }),
+  /** Ping the owner in Slack when the Slack plugin is on. */
+  notifySlack: z.boolean().default(true).meta({ title: "Tell me in Slack" }),
+  waitHours: z.number().int().min(1).max(720).default(168).meta({
+    title: "Wait at most (hours)",
+    description: "After this the approval expires and the path takes denied.",
+    advanced: true,
+  }),
+});
+export type GithubEscalateNodeConfig = z.infer<typeof githubEscalateNodeConfig>;
+
+export const GITHUB_ESCALATE_PORTS = ["approved", "denied"] as const;
+
+export const githubEscalateNodeOutput = z.strictObject({
+  approvalId: z.uuid(),
+  decision: z.enum(["approved", "denied", "expired"]),
+  commentUrl: z.url().nullable(),
+});
+export type GithubEscalateNodeOutput = z.infer<typeof githubEscalateNodeOutput>;
+
+/** `github.comment` and the `github_comment` tool (outward: asks the owner first). */
+export const githubCommentInput = z.strictObject({
+  repo: repoField,
+  prNumber: prNumberField,
+  /** Escaped before posting: no mentions, no markup. */
+  text: z.string().min(1).max(4000).meta({ title: "Comment", widget: "textarea" }),
+});
+export const githubCommentOutput = z.strictObject({ commentUrl: z.url() });
+
+/** `github.label` and the `github_label` tool (outward). */
+export const githubLabelInput = z.strictObject({
+  repo: repoField,
+  prNumber: prNumberField,
+  add: z.array(z.string().min(1).max(50)).max(5).default([]).meta({ title: "Add labels" }),
+  remove: z.array(z.string().min(1).max(50)).max(5).default([]).meta({ title: "Remove labels" }),
+});
+export const githubLabelOutput = z.strictObject({ labels: z.array(z.string()) });
+
+/** `github.list_prs` and the `github_list_prs` tool (read; output is untrusted). */
+export const githubListPrsInput = z.strictObject({
+  repo: repoField,
+  state: z.enum(["open", "closed", "all"]).default("open").meta({ title: "Which" }),
+  limit: z.number().int().min(1).max(50).default(20).meta({ title: "At most", advanced: true }),
+});
+export const githubListPrsOutput = z.strictObject({
+  prs: z.array(
+    z.strictObject({
+      number: z.number().int().positive(),
+      title: z.string(),
+      url: z.url(),
+      headSha: gitSha,
+      draft: z.boolean(),
+      fromFork: z.boolean(),
+      authorLogin: z.string(),
+      updatedAt: isoDate,
+    }),
+  ),
+});
+
+/** The `github_review_pr` tool: a chat agent asks the Reviewer to review one PR (outward). */
+export const githubReviewPrToolInput = z.strictObject({
+  repo: githubFullName,
+  prNumber: z.number().int().positive(),
+  harness: githubHarness.optional(),
+});
+
+// --- bundled automations -------------------------------------------------------------------------
+
+export const GITHUB_BUNDLE_KEYS = {
+  reviewer: "github/reviewer",
+  reviewPrs: "github/review-prs",
+  reviewFixPrs: "github/review-fix-prs",
+} as const;
+
+/** What the switches turn on for a repo. `none`: neither managed automation is enabled. */
+export const GITHUB_PRESETS = ["none", "review", "review_fix"] as const;
+export const githubPreset = z.enum(GITHUB_PRESETS);
+export type GithubPreset = z.infer<typeof githubPreset>;
+
+/**
+ * The parameters of a managed automation, written into its graph at install (`{ "$param": … }`
+ * slots, see the contract). The same names on both bundled automations.
+ */
+export const githubAutomationParams = z.strictObject({
+  repo: githubFullName,
+  harness: githubHarness,
+  reviewsPerDay: z.number().int().min(0).max(GITHUB_MAX_CAPS.reviewsPerDay),
+  fixesPerDay: z.number().int().min(0).max(GITHUB_MAX_CAPS.fixesPerDay),
+  checks: z.array(githubCheckCommand).max(5),
+});
+export type GithubAutomationParams = z.infer<typeof githubAutomationParams>;
+
+// --- repos ---------------------------------------------------------------------------------------
+
+/**
+ * The switches, as the repo row shows them. A view onto the managed automations: `autoReview`
+ * is "a managed GitHub automation is enabled for this repo", `autoFix` is "that automation is
+ * Review and fix PRs". The rest are that automation's parameters, except `paused`, which is the
+ * plugin's own per-repo flag and also stops custom automations on the repo (the trigger checks
+ * it).
+ */
 export const githubRepoSettingsSchema = z.object({
   autoReview: z.boolean(),
-  /** Needs `autoReview`. Never applies to PRs from forks. */
+  /** Needs `autoReview`. Never applies to PRs from forks (the fix node refuses them). */
   autoFix: z.boolean(),
-  /** Stops polling and new runs for this repo; runs in flight finish. */
   paused: z.boolean(),
-  /** The harness review and fix runs use for this repo. */
   harness: githubHarness,
   reviewsPerDay: z.number().int().min(0).max(GITHUB_MAX_CAPS.reviewsPerDay),
   /** Fix runs, not fix PRs: a fix run that escalates counts too. */
   fixesPerDay: z.number().int().min(0).max(GITHUB_MAX_CAPS.fixesPerDay),
-  /** Commands that must pass in the sandbox before a fix PR opens. Empty: the PR says none ran. */
+  /** Checks for fix PRs. Empty: the fix PR says none ran. */
   checks: z.array(githubCheckCommand).max(5),
 });
 export type GithubRepoSettings = z.infer<typeof githubRepoSettingsSchema>;
@@ -157,6 +465,23 @@ export const githubRepoSettingsDefaults: GithubRepoSettings = {
   checks: [],
 };
 
+export const presetOf = (s: Pick<GithubRepoSettings, "autoReview" | "autoFix">): GithubPreset =>
+  !s.autoReview ? "none" : s.autoFix ? "review_fix" : "review";
+
+/** An automation that acts on a repo: a managed one, or one the owner built or duplicated. */
+export const githubRepoAutomationSchema = z.object({
+  automationId: z.uuid(),
+  name: z.string(),
+  enabled: z.boolean(),
+  /** The bundled automation it was installed from, for a managed one. Null for one built by hand. */
+  sourceKey: z.enum([GITHUB_BUNDLE_KEYS.reviewPrs, GITHUB_BUNDLE_KEYS.reviewFixPrs]).nullable(),
+  /** Edited in the automations editor since install (the source's `edited`), or built by hand. */
+  custom: z.boolean(),
+  /** Web path to open it: `/automations/<id>`. */
+  href: z.string(),
+});
+export type GithubRepoAutomation = z.infer<typeof githubRepoAutomationSchema>;
+
 export const GITHUB_POLL_OUTCOMES = ["ok", "not_modified", "rate_limited", "error"] as const;
 
 export const githubPollSchema = z.object({
@@ -169,26 +494,37 @@ export const githubPollSchema = z.object({
 });
 export type GithubPoll = z.infer<typeof githubPollSchema>;
 
-/** One repo as the token sees it, joined with the owner's settings for it. */
+/**
+ * One repo as the token sees it, joined with what acts on it.
+ *
+ * - `view: "switches"`: show the two switches with `settings`. The backing automation (if any) is
+ *   `automation`, a managed, unedited copy.
+ * - `view: "custom"`: the managed automation was edited, so the row shows "Custom automation"
+ *   and links to `automation.href` instead of the switches. `settings` still says what it was.
+ */
 export const githubRepoSchema = z.object({
   fullName: githubFullName,
   private: z.boolean(),
   defaultBranch: z.string(),
-  /** The token can push here (needed for Auto fix). */
+  /** The token can push here (needed for fixes). */
   canPush: z.boolean(),
   /** Archived repos are listed but cannot be switched on. */
   archived: z.boolean(),
+  view: z.enum(["switches", "custom"]),
   settings: githubRepoSettingsSchema,
-  /** The plugin-managed workspace backing this repo. Null until the repo is first switched on. */
+  /** The enabled managed automation for this repo, or the edited one. Null: none enabled. */
+  automation: githubRepoAutomationSchema.nullable(),
+  /** Other enabled automations whose GitHub trigger watches this repo (built or duplicated by the owner). */
+  others: z.array(githubRepoAutomationSchema),
+  /** The plugin-managed workspace backing this repo. Null until a run first needs it. */
   workspaceId: z.uuid().nullable(),
-  /** Null: never polled (switched off, or not yet). */
+  /** The trigger's last poll of this repo, over all automations watching it. */
   lastPoll: githubPollSchema.nullable(),
-  /** Null while not polled (off, paused, or the token is not usable). */
   nextPollAt: isoDate.nullable(),
 });
 export type GithubRepoDto = z.infer<typeof githubRepoSchema>;
 
-/** `GET /api/plugins/github/repos`: switched-on repos first, then by name. */
+/** `GET /api/plugins/github/repos`: repos with an automation first, then by name. */
 export const githubRepoListSchema = z.object({
   items: z.array(githubRepoSchema),
   /** True when the token sees more repos than the list holds (cap 500). */
@@ -198,10 +534,10 @@ export const githubRepoListSchema = z.object({
 export type GithubRepoListDto = z.infer<typeof githubRepoListSchema>;
 
 /**
- * `PATCH /api/plugins/github/repos/:owner/:repo`: the toggles, the harness, the caps and the
- * checks. Rules (also enforced by the server, 400 `validation_error` with `issues`):
- * `autoFix: true` needs `autoReview` true after the patch; turning `autoReview` off turns
- * `autoFix` off too.
+ * `PATCH /api/plugins/github/repos/:owner/:repo`: the switches and the managed automation's
+ * parameters. The server installs, enables, disables or re-parameterises the managed
+ * automations (contract §1.2). `autoFix: true` needs `autoReview` true after the patch;
+ * turning `autoReview` off turns `autoFix` off too. `409` when the repo's automation is custom.
  */
 export const githubRepoPatch = githubRepoSettingsSchema
   .omit({ paused: true })
@@ -217,7 +553,15 @@ export type GithubRepoPatch = z.input<typeof githubRepoPatch>;
 export const githubPauseInput = z.object({ paused: z.boolean() });
 export type GithubPauseInput = z.input<typeof githubPauseInput>;
 
-/** The patch after defaults and the autoFix rule: what the server stores. */
+/**
+ * `POST /api/plugins/github/repos/:owner/:repo/automation/reset`: puts the managed automation
+ * back to its bundled form with the current parameters, dropping the owner's edits. The edits
+ * are lost, so the body must say so.
+ */
+export const githubAutomationResetInput = z.object({ discardEdits: z.literal(true) });
+export type GithubAutomationResetInput = z.input<typeof githubAutomationResetInput>;
+
+/** The patch after defaults and the autoFix rule: what the server applies. */
 export function applyGithubRepoPatch(
   current: GithubRepoSettings,
   patch: z.infer<typeof githubRepoPatch>,
@@ -226,6 +570,15 @@ export function applyGithubRepoPatch(
   if (!next.autoReview) next.autoFix = false;
   return next;
 }
+
+/** The managed automation's parameters for a repo's settings. */
+export const paramsOf = (repo: string, s: GithubRepoSettings): GithubAutomationParams => ({
+  repo,
+  harness: s.harness,
+  reviewsPerDay: s.reviewsPerDay,
+  fixesPerDay: s.fixesPerDay,
+  checks: s.checks,
+});
 
 // --- findings ------------------------------------------------------------------------------------
 
@@ -278,20 +631,21 @@ export const githubFindingsSchema = z.strictObject({
 });
 export type GithubFindings = z.infer<typeof githubFindingsSchema>;
 
-// --- runs ----------------------------------------------------------------------------------------
+// --- runs (the plugin's ledger of reviews and fixes) ---------------------------------------------
 
 export const GITHUB_RUN_KINDS = ["review", "fix"] as const;
 export const githubRunKind = z.enum(GITHUB_RUN_KINDS);
 export type GithubRunKind = z.infer<typeof githubRunKind>;
 
 export const GITHUB_RUN_STATES = [
+  /** Waiting for the engine's run queue. */
   "queued",
   "running",
-  /** Review posted on GitHub with no finding that needs a human, and nothing left to fix. */
+  /** Review posted on GitHub with no finding that needs a human. */
   "posted",
   /** Fix PR opened. */
   "fixed",
-  /** A finding needs the owner: an approval is open and a `needs-human` comment is on the PR. */
+  /** A finding needs the owner: a `needs-human` comment is on the PR (and an approval, if escalated). */
   "escalated",
   "skipped",
   "failed",
@@ -316,9 +670,9 @@ export const GITHUB_RUN_REASONS = {
     "own_commit",
     /** A fix on a PR from a fork: never. */
     "fork",
-    /** This head commit already has a review. */
+    /** This head commit already has a review from this automation. */
     "duplicate",
-    /** The PR moved on (new head, closed, merged) before the run started or while it ran. */
+    /** The PR moved on (new head, closed, merged) before or while the run went. */
     "stale_head",
     "paused",
     "daily_cap",
@@ -326,8 +680,10 @@ export const GITHUB_RUN_REASONS = {
     /** The kernel budget refused the run. */
     "budget",
     "draft",
-    /** Diff over the size the Reviewer is given. */
+    /** Diff over `maxDiffLines`. */
     "too_large",
+    /** No finding of the kind the fix was asked for. */
+    "nothing_to_fix",
   ],
   failed: [
     "checkout_failed",
@@ -354,14 +710,15 @@ export const GITHUB_RUN_REASON_LIST = [
 export const githubRunReason = z.enum(GITHUB_RUN_REASON_LIST);
 export type GithubRunReason = z.infer<typeof githubRunReason>;
 
-export const GITHUB_RUN_TRIGGERS = ["poll", "rerun", "approval"] as const;
+/** What started it: a node in an automation, or a tool a chat agent called. */
+export const GITHUB_RUN_SOURCES = ["automation", "tool"] as const;
 
 export const githubRunSchema = z
   .object({
     id: z.uuid(),
     repo: githubFullName,
     prNumber: z.number().int().positive(),
-    /** As GitHub had it at poll time. Untrusted text: render as plain text only. */
+    /** As GitHub had it. Untrusted text: render as plain text only. */
     prTitle: z.string(),
     prUrl: z.url(),
     /** The pinned head commit this run is about. */
@@ -373,7 +730,8 @@ export const githubRunSchema = z
     reason: githubRunReason.nullable(),
     /** Plain words for the reason or the outcome. */
     message: z.string().nullable(),
-    trigger: z.enum(GITHUB_RUN_TRIGGERS),
+    source: z.enum(GITHUB_RUN_SOURCES),
+    harness: githubHarness,
     findings: z.object({
       minor: z.number().int().nonnegative(),
       needsHuman: z.number().int().nonnegative(),
@@ -385,10 +743,13 @@ export const githubRunSchema = z
       fixPr: z.url().nullable(),
       /** The polvo session holding the harness run's log. */
       sessionId: z.uuid().nullable(),
-      /** The open or decided escalation. */
+      /** The escalation's approval. */
       approvalId: z.uuid().nullable(),
+      /** The automation and its run, when `source` is `automation`. */
+      automationId: z.uuid().nullable(),
+      automationRunId: z.uuid().nullable(),
     }),
-    /** A fix run: the review run it fixes. */
+    /** A fix run: the review it fixes. */
     reviewRunId: z.uuid().nullable(),
     /** A fix run: `agent/fix-<pr>-<sha12>`. */
     fixBranch: z.string().regex(GITHUB_FIX_BRANCH_RE).nullable(),
@@ -424,14 +785,12 @@ export const githubRunListQuery = z.object({
 export type GithubRunListQuery = z.input<typeof githubRunListQuery>;
 
 /**
- * `POST /api/plugins/github/runs`: run again by hand. A review re-runs even when this head was
- * reviewed (the new run counts against the caps). A fix needs Auto fix on and a same-repo PR.
+ * `POST /api/plugins/github/repos/:owner/:repo/pulls/:number/run`: run the repo's managed
+ * automation now for this PR's current head, even if that head was reviewed (it counts against
+ * the caps). Goes through the automation's trigger as a manual firing, so it shows up in the
+ * automation's runs like any other. `409` when no managed automation is enabled for the repo.
  */
-export const githubRerunInput = z.object({
-  repo: githubFullName,
-  prNumber: z.number().int().positive(),
-  kind: githubRunKind.default("review"),
-});
+export const githubRerunInput = z.object({ note: z.string().max(200).optional() });
 export type GithubRerunInput = z.input<typeof githubRerunInput>;
 
 // --- limits --------------------------------------------------------------------------------------
@@ -439,25 +798,12 @@ export type GithubRerunInput = z.input<typeof githubRerunInput>;
 export const githubRepoUsageSchema = z.object({
   repo: githubFullName,
   reviews: z.number().int().nonnegative(),
+  /** The cap of the repo's managed automation. Each node enforces its own configured cap. */
   reviewsPerDay: z.number().int().nonnegative(),
   fixes: z.number().int().nonnegative(),
   fixesPerDay: z.number().int().nonnegative(),
 });
 export type GithubRepoUsage = z.infer<typeof githubRepoUsageSchema>;
-
-/** Plugin-wide caps (manifest settings, `PATCH /api/plugins/github` config). */
-export const GITHUB_PLUGIN_CAP_DEFAULTS = {
-  /** Reviews of one PR, over all its head commits. */
-  reviewsPerPr: 10,
-  /** Fix PRs opened into one PR. */
-  fixPrsPerPr: 3,
-  /** Review and fix runs going at once, in the space. */
-  concurrentRuns: 2,
-  /** A head commit must be this old before it is reviewed. */
-  debounceMinutes: 3,
-  /** After a wake-up: at most this many PRs per repo are queued from the backlog. */
-  catchUpPerRepo: 5,
-} as const;
 
 /** `GET /api/plugins/github/limits`: today's counters against the caps. */
 export const githubLimitsSchema = z.object({
@@ -465,11 +811,6 @@ export const githubLimitsSchema = z.object({
   day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   resetsAt: isoDate,
   repos: z.array(githubRepoUsageSchema),
-  perPr: z.object({
-    reviewsPerPr: z.number().int().positive(),
-    fixPrsPerPr: z.number().int().positive(),
-  }),
-  concurrentRuns: z.number().int().positive(),
   running: z.number().int().nonnegative(),
   queued: z.number().int().nonnegative(),
   /** GitHub's core rate limit for the token, from the last response. Null before the first call. */
@@ -487,7 +828,7 @@ export type GithubLimitsDto = z.infer<typeof githubLimitsSchema>;
 export const githubOverviewSchema = z.object({
   connection: githubConnectionSchema,
   limits: githubLimitsSchema,
-  /** Every repo is paused (`POST /api/plugins/github/pause`). */
+  /** Every GitHub trigger is paused (`POST /api/plugins/github/pause`), custom automations too. */
   paused: z.boolean(),
 });
 export type GithubOverviewDto = z.infer<typeof githubOverviewSchema>;
