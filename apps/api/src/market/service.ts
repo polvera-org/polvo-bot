@@ -32,8 +32,7 @@ import {
   withSpaceTx,
 } from "@polvo/db";
 import type { Agent, Skill, TenantDb } from "@polvo/db";
-import type { Bundle, BundledAutomation, SpaceRef } from "@polvo/kernel";
-import { listings as researchListings } from "@polvo/plugin-research";
+import type { Bundle, BundledAgentService, BundledAutomation, Kernel, SpaceRef } from "@polvo/kernel";
 import type {
   MarketChange,
   MarketContent,
@@ -175,13 +174,20 @@ function coreSource(catalog: Catalog): Source {
   };
 }
 
-/** Listings a plugin package ships for its own bundle. Others get listings built from the bundle. */
-const PLUGIN_LISTINGS: Record<string, readonly Omit<Listing, "traits" | "suggested">[]> = {
-  research: researchListings,
-};
+/** A plugin's own listings (`facts.listings`), in `@polvo/bundles`' shape. */
+type PluginListing = Omit<Listing, "traits" | "suggested">;
+
+/** Listings a plugin ships for its own bundle (`plugin.facts.listings`); none: built from the bundle. */
+function pluginListings(kernel: Pick<Kernel, "facts">, pluginId: string): readonly PluginListing[] {
+  const raw = kernel.facts(pluginId)?.listings ?? [];
+  return raw.filter(
+    (l): l is PluginListing =>
+      !!l && typeof l === "object" && typeof (l as { key?: unknown }).key === "string" && Array.isArray((l as { adds?: unknown }).adds),
+  );
+}
 
 /** A plugin's bundle as a source, with the same install-set rule as `@polvo/bundles`. */
-export function pluginSource(pluginId: string, bundle: Bundle): Source {
+export function pluginSource(pluginId: string, bundle: Bundle, own: readonly PluginListing[] = []): Source {
   const agents = new Map((bundle.agents ?? []).map((a) => [a.key, a]));
   const skills = new Map((bundle.skills ?? []).map((s) => [s.key, s]));
   const automations = new Map((bundle.automations ?? []).map((a) => [a.key, a]));
@@ -205,7 +211,7 @@ export function pluginSource(pluginId: string, bundle: Bundle): Source {
     else addSkill(key);
     return { agents: [...out.agents], skills: [...out.skills], automations: [...out.automations] };
   }
-  const known = new Map((PLUGIN_LISTINGS[pluginId] ?? []).map((l) => [l.key, l]));
+  const known = new Map(own.map((l) => [l.key, l]));
   const listings: Listing[] = [];
   for (const [kind, entries] of [
     ["agent", [...agents.values()]],
@@ -280,7 +286,7 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
       if (b.pluginId === "core" || b.pluginId === MARKET_PLUGIN) continue;
       let s = seen.get(b.pluginId);
       if (!s) {
-        s = pluginSource(b.pluginId, b.value);
+        s = pluginSource(b.pluginId, b.value, pluginListings(deps.kernel, b.pluginId));
         seen.set(b.pluginId, s);
       }
       out.push(s);
@@ -844,4 +850,159 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
     },
   };
   return market;
+}
+
+// ── A plugin's own bundle: agents and skills (H-20, moved from compose) ──────────────────────
+
+/** compose's original slug rule for plugin agents (a leading digit is allowed), kept as it was. */
+const pluginAgentSlug = (name: string): string => {
+  const s = name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 38);
+  return /^[a-z0-9]/.test(s) && s.length >= 2 ? s : `agent-${s || "x"}`;
+};
+
+/**
+ * The marketplace installs from `@polvo/bundles` only. A plugin's own bundle (research's editor
+ * and skills, GitHub's reviewer) is installed here, from the plugin's registered bundle, with
+ * `source_plugin` set to that plugin. Already installed: reused. The plugin must be switched on in
+ * the space (its bundle is registered only then).
+ */
+export async function installPluginBundleDeps(
+  kernel: Pick<Kernel, "registry">,
+  space: SpaceRef,
+  req: { pluginId: string; agents: string[]; skills: string[] },
+  known: Record<string, string>,
+): Promise<Record<string, string>> {
+  const bundle = kernel
+    .registry(space.id)
+    .bundles()
+    .find((b) => b.pluginId === req.pluginId)?.value;
+  if (!bundle) return known;
+  const agentEntries = new Map((bundle.agents ?? []).map((a) => [a.key, a]));
+  const skillEntries = new Map((bundle.skills ?? []).map((s) => [s.key, s]));
+  const out = { ...known };
+
+  const findSkill = async (db: TenantDb, key: string) =>
+    (
+      await db
+        .select()
+        .from(skillsTable)
+        .where(and(eq(skillsTable.sourcePlugin, req.pluginId), eq(skillsTable.sourceKey, key)))
+    )[0] ?? null;
+  const findAgent = async (db: TenantDb, key: string) =>
+    (
+      await db
+        .select()
+        .from(agentsTable)
+        .where(and(eq(agentsTable.sourcePlugin, req.pluginId), eq(agentsTable.sourceKey, key), isNull(agentsTable.deletedAt)))
+    )[0] ?? null;
+
+  async function skill(db: TenantDb, e: BundledSkill): Promise<string> {
+    const existing = await findSkill(db, e.key);
+    if (existing) return existing.id;
+    const base = (e.key.split("/").pop() ?? e.key).toLowerCase().replace(/[^a-z0-9]+/g, "-");
+    for (let n = 1; n < 20; n++) {
+      try {
+        const row = await createSkill(db, {
+          name: n === 1 ? base : `${base}-${n}`,
+          description: e.description,
+          body: e.body,
+          files: e.files ?? [],
+          sourcePlugin: req.pluginId,
+          sourceKey: e.key,
+          sourceVersion: String(e.version),
+        });
+        return row.id;
+      } catch (err) {
+        if (!isUniqueViolation(err)) throw err;
+      }
+    }
+    throw new Error(`No free name for the skill "${base}".`);
+  }
+
+  async function agent(db: TenantDb, e: BundledAgent): Promise<string> {
+    const existing = await findAgent(db, e.key);
+    if (existing) return existing.id;
+    const skillIds: string[] = [];
+    for (const k of e.skills) {
+      const s = skillEntries.get(k);
+      if (s) skillIds.push(await skill(db, s));
+    }
+    const base = pluginAgentSlug(e.name);
+    for (let n = 1; n < 20; n++) {
+      try {
+        const row = await createAgent(db, {
+          name: e.name,
+          slug: n === 1 ? base : `${base}-${n}`,
+          description: e.description,
+          instructions: e.instructions,
+          allowedTools: e.tools,
+          avatarSeed: e.avatarSeed,
+          directChat: e.directChat,
+          sourcePlugin: req.pluginId,
+          sourceKey: e.key,
+          sourceVersion: String(e.version),
+        });
+        await setAgentSkills(db, row.id, skillIds);
+        return row.id;
+      } catch (err) {
+        if (!isUniqueViolation(err)) throw err;
+      }
+    }
+    throw new Error(`No free name for the agent "${e.name}".`);
+  }
+
+  await withSpaceTx(tenant(space), async (db) => {
+    for (const k of req.skills) {
+      const e = skillEntries.get(k);
+      if (e) await skill(db, e);
+    }
+    for (const k of req.agents) {
+      if (out[k]) continue;
+      const e = agentEntries.get(k);
+      if (e) out[k] = await agent(db, e);
+    }
+  });
+  return out;
+}
+
+/**
+ * `BundledAgents` (contract G2): a plugin's tool needs its bundled agent (GitHub's reviewer) but has
+ * no install step, so it asks for it by key. Installs the agent and its skills if missing, returns
+ * its id. Idempotent: an agent already installed from that (plugin, key) is reused, even if the
+ * owner edited it; a deleted one is installed again.
+ */
+export function createBundledAgents(kernel: Pick<Kernel, "registry">): BundledAgentService {
+  /** One install at a time per (space, plugin, key): two first calls must not race to two rows. */
+  const inflight = new Map<string, Promise<{ agentId: string }>>();
+  return {
+    ensure(space, q) {
+      const k = `${space.id}:${q.pluginId}:${q.key}`;
+      const running = inflight.get(k);
+      if (running) return running;
+      const p = (async () => {
+        let bundle: Bundle | undefined;
+        try {
+          bundle = kernel
+            .registry(space.id)
+            .bundles()
+            .find((b) => b.pluginId === q.pluginId)?.value;
+        } catch {
+          bundle = undefined;
+        }
+        if (!bundle) throw new Error(`The plugin "${q.pluginId}" is not switched on in this space, so its agents are not available.`);
+        if (!(bundle.agents ?? []).some((a) => a.key === q.key))
+          throw new Error(`The plugin "${q.pluginId}" ships no agent "${q.key}".`);
+        const ids = await installPluginBundleDeps(kernel, space, { pluginId: q.pluginId, agents: [q.key], skills: [] }, {});
+        const agentId = ids[q.key];
+        if (!agentId) throw new Error(`The agent "${q.key}" could not be installed.`);
+        return { agentId };
+      })().finally(() => inflight.delete(k));
+      inflight.set(k, p);
+      return p;
+    },
+  };
 }

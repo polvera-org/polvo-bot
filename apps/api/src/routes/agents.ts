@@ -13,6 +13,7 @@ import {
   updateAgent,
 } from "@polvo/db";
 import type { AgentPatch as DbAgentPatch, TenantDb } from "@polvo/db";
+import { guard } from "@polvo/kernel";
 import type { SpaceRef } from "@polvo/kernel";
 import type { AssistResult } from "@polvo/router";
 import {
@@ -108,11 +109,13 @@ export async function programOptions(deps: ApiDeps, space: SpaceRef): Promise<Ag
         health = undefined;
       }
     }
-    for (const { value: h } of mine) {
+    for (const { value: h, pluginId } of mine) {
       let models: { id: string; name: string }[] = [];
       try {
-        models = (await h.models()).map((x) => ({ id: x.id, name: x.name }));
-      } catch {
+        // Plugin code: bounded, so a hung model list cannot hang the agent form (H-02).
+        models = (await guard(pluginId, "harness.models", () => h.models())).map((x) => ({ id: x.id, name: x.name }));
+      } catch (err) {
+        deps.kernel.failures.report(space.id, pluginId, "harness.models", err);
         models = [];
       }
       const ok = !st?.error && (health?.status ?? "ok") === "ok";
