@@ -13,8 +13,10 @@ export interface EditorForm {
   traits: string[];
   instructions: string;
   skills: string[];
-  /** Workspace id; "" = none (a scratch folder). */
+  /** The default folder (where each chat starts); "" = none (a scratch folder). */
   workspaceId: string;
+  /** The other folders it may use, in order; never the default. Only with a default. */
+  extraWorkspaceIds: string[];
   /** Harness id; "" = let polvo choose. */
   harness: string;
   /** Model id; "" = let polvo choose. */
@@ -38,6 +40,7 @@ export const blankForm = (): EditorForm => ({
   instructions: "",
   skills: [],
   workspaceId: "",
+  extraWorkspaceIds: [],
   harness: "",
   model: "",
   perRunLimit: "",
@@ -57,6 +60,7 @@ export const formFromAgent = (a: Agent): EditorForm => ({
   instructions: a.instructions,
   skills: a.skills,
   workspaceId: a.defaultWorkspaceId ?? "",
+  extraWorkspaceIds: (a.workspaceIds ?? []).filter((id) => id !== a.defaultWorkspaceId),
   harness: a.harness ?? "",
   model: a.model ?? "",
   perRunLimit: usd(a.perRunLimitUsd),
@@ -82,6 +86,7 @@ export function sameForm(a: EditorForm, b: EditorForm): boolean {
     a.instructions === b.instructions &&
     sameList(a.skills, b.skills) &&
     a.workspaceId === b.workspaceId &&
+    a.extraWorkspaceIds.join("\n") === b.extraWorkspaceIds.join("\n") &&
     a.harness === b.harness &&
     (a.harness === "" || a.model === b.model) &&
     a.perRunLimit.trim() === b.perRunLimit.trim() &&
@@ -136,6 +141,10 @@ function fields(f: EditorForm) {
     harness: f.harness || null,
     model: f.harness ? f.model || null : null,
     defaultWorkspaceId: f.workspaceId || null,
+    // Every folder, the default first; extras only beside a default.
+    workspaceIds: f.workspaceId
+      ? [f.workspaceId, ...f.extraWorkspaceIds.filter((id) => id !== f.workspaceId)]
+      : [],
     allowedTools: f.tools,
     skills: f.skills,
     avatarSeed: seedOf(f),
@@ -199,6 +208,16 @@ export interface Change {
 const list = (ids: string[], name: (id: string) => string) =>
   ids.length === 0 ? "none" : ids.map(name).join(", ");
 
+/** "site (default), api and docs", or "No folder". */
+function foldersText(f: Pick<EditorForm, "workspaceId" | "extraWorkspaceIds">, l: Lookups): string {
+  if (!f.workspaceId) return "No folder";
+  const names = [`${l.workspace(f.workspaceId)}${f.extraWorkspaceIds.length ? " (default)" : ""}`];
+  names.push(...f.extraWorkspaceIds.filter((id) => id !== f.workspaceId).map(l.workspace));
+  return names.length <= 1
+    ? names.join("")
+    : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
 const money = (t: string) =>
   t.trim() === "" ? "the space's limit" : `$${t.trim().replace(/^\$/, "")}`;
 
@@ -225,12 +244,7 @@ export function changeList(base: EditorForm, f: EditorForm, l: Lookups): Change[
   }
   if (!sameList(base.skills, f.skills))
     add("skills", "Skills", list(base.skills, l.skill), list(f.skills, l.skill));
-  add(
-    "workspace",
-    "Works in",
-    base.workspaceId ? l.workspace(base.workspaceId) : "No folder",
-    f.workspaceId ? l.workspace(f.workspaceId) : "No folder",
-  );
+  add("workspace", "Works in", foldersText(base, l), foldersText(f, l));
   add(
     "harness",
     "Thinks with",

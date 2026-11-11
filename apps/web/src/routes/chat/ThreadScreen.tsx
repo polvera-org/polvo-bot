@@ -223,6 +223,8 @@ function ThreadFrame({ threadId }: { threadId: string }) {
     [agent, thread?.title],
   );
   const workspaceName = thread?.segment.workspaceName ?? null;
+  // The other folders the agent can reach besides the default one (its current directory).
+  const extraFolders = thread?.segment.extraFolders ?? [];
   const waitingApprovals = data?.approvals;
 
   // A thread is read when its end has been seen: it is open, the window is in front, and the
@@ -530,7 +532,20 @@ function ThreadFrame({ threadId }: { threadId: string }) {
           {tone === "working" ? <TypingDots label="" /> : null}
           <span className="thread-sub__status">{status}</span>
           {!routine && workspaceName ? (
-            <span className="thread-sub__where"> · in {workspaceName}</span>
+            <span
+              className="thread-sub__where"
+              title={
+                extraFolders.length > 0
+                  ? `Starts in ${workspaceName}. Can also use ${extraFolders.map((f) => f.name).join(", ")}.`
+                  : undefined
+              }
+            >
+              {" "}
+              · in {workspaceName}
+              {extraFolders.length > 0
+                ? ` +${extraFolders.length} ${extraFolders.length === 1 ? "folder" : "folders"}`
+                : ""}
+            </span>
           ) : null}
         </span>
       }

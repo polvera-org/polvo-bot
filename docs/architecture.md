@@ -427,9 +427,9 @@ Postgres, through Drizzle. Two levels:
 | --- | --- |
 | Settings | `space_settings` |
 | Workspaces | `workspaces` (a plugin-managed one has `managed_by_plugin` and `managed_key`) |
-| Agents | `agents`, `skills`, `agent_skills`, `agent_credentials`, `delegation_edges` |
+| Agents | `agents`, `skills`, `agent_skills`, `agent_credentials`, `agent_workspaces` (extra folders), `delegation_edges` |
 | Secrets and plugins | `credentials` (ciphertext only), `plugin_state` |
-| Conversation | `threads`, `sessions`, `messages`, `runs`, `run_events` |
+| Conversation | `threads`, `sessions`, `session_workspaces` (extra checkouts), `messages`, `runs`, `run_events` |
 | Safety | `approvals`, `audit_log`, `spend`, `permission_rules` |
 | Automations | `automations` (an instance has `source_instance` and `source_params`), `automation_runs`, `automation_node_runs` |
 | Channels | `channel_bindings`, `channel_inbound` |

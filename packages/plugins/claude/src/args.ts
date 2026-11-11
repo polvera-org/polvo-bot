@@ -150,6 +150,18 @@ export function memoryDirOf(req: Pick<RunRequest, "workdir" | "memoryDir">): str
   return mem === wd || mem.startsWith(wd + sep) ? null : mem;
 }
 
+/**
+ * The run's extra folders (the session's checkouts of the agent's other workspaces), resolved,
+ * without any inside the workdir. Never for an untrusted run: that is one pinned checkout.
+ */
+export function extraDirsOf(req: Pick<RunRequest, "workdir" | "extraDirs" | "profile">): string[] {
+  if (req.profile === "untrusted") return [];
+  const wd = resolve(req.workdir);
+  return unique(
+    (req.extraDirs ?? []).map((d) => resolve(d)).filter((d) => d !== wd && !d.startsWith(wd + sep)),
+  );
+}
+
 /** Argv after the binary. The prompt is not here (stdin), and neither is any secret. */
 export function buildClaudeArgs(o: ClaudeArgsInput): string[] {
   const { req } = o;
@@ -178,10 +190,14 @@ export function buildClaudeArgs(o: ClaudeArgsInput): string[] {
   // The agent's memory sits outside the checkout, linked in at `.polvo/memory/<agent>`: the CLI
   // checks the link's target, so the real folder gets the same rules as the checkout.
   const mem = untrusted ? null : memoryDirOf(req);
+  // The agent's other folders: each its own checkout, with exactly the checkout's rules.
+  const extra = extraDirsOf(req);
   const allow = unique([
     `Read(/${wd}/**)`,
+    ...extra.map((d) => `Read(/${d}/**)`),
     ...(mem ? [`Read(/${mem}/**)`] : []),
     ...(edit ? [`Edit(/${wd}/**)`] : []),
+    ...(edit ? extra.map((d) => `Edit(/${d}/**)`) : []),
     ...(edit && mem ? [`Edit(/${mem}/**)`] : []),
     ...tools.filter((t) => !SCOPED_TOOLS.includes(t)),
     ...(edit && !untrusted ? DEFAULT_BASH_ALLOW : []),
@@ -192,7 +208,7 @@ export function buildClaudeArgs(o: ClaudeArgsInput): string[] {
     ...DENIED_ALWAYS,
     ...(web ? [] : WEB_TOOLS),
     ...(untrusted ? UNTRUSTED_DENIED : []),
-    ...outsideDenies(req.workdir, mem ? [mem] : []),
+    ...outsideDenies(req.workdir, [...extra, ...(mem ? [mem] : [])]),
     ...runDirDenies(req.runDir),
   ]);
   const routePrompts =
@@ -205,6 +221,8 @@ export function buildClaudeArgs(o: ClaudeArgsInput): string[] {
     "--verbose",
     "--include-partial-messages",
     ...(o.mode === "resume" ? ["--resume", o.conversationId] : ["--session-id", o.conversationId]),
+    // The agent's other folders, reachable besides the cwd.
+    ...extra.flatMap((d) => ["--add-dir", d]),
     // No user, project or local settings: an agent-written .claude/settings.json in the checkout
     // would otherwise widen permissions on the next resume.
     "--setting-sources",

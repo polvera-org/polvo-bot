@@ -41,6 +41,7 @@ export function readDraft(key: string): StoredDraft | null {
       instructions: str(f.instructions, d.instructions),
       skills: strs(f.skills),
       workspaceId: str(f.workspaceId, ""),
+      extraWorkspaceIds: strs(f.extraWorkspaceIds),
       harness: str(f.harness, ""),
       model: str(f.model, ""),
       perRunLimit: str(f.perRunLimit, ""),

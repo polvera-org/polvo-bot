@@ -190,6 +190,7 @@ interface Harness {
 | `contextUsage` | Emits `context` events |
 | `compaction` | `self`: the CLI compacts its own context and the adapter emits `compacted`. `engine`: it does not, and the engine summarises and starts a new conversation ([Threads and compaction](#threads-and-compaction)) |
 | `permissionPrompt?` | Optional. `true`: the CLI sends the prompts it would show a person to the proxy's `permission` tool. `false`: it does not. Absent: the engine infers it from its configuration, as before |
+| `extraDirs?` | Optional. `true`: the adapter gives the run `RunRequest.extraDirs` besides its cwd, with the same rules as the cwd (Claude: `--add-dir`). Absent or `false`: the engine sends none, and the agent works in its default folder only |
 
 **Permission modes.** `edit` (may change files in the workdir) and `read` (may not). v1 runs every chat turn in `edit`; the summary run uses `read`. `edit` maps to the CLI's "accept edits" mode with an explicit tool allowlist, never to a mode that bypasses permissions (direction file, section 3).
 
@@ -199,6 +200,7 @@ interface Harness {
 | --- | --- |
 | `runId`, `prompt`, `attachments` | The prompt goes on stdin where the CLI allows, never on argv if avoidable |
 | `workdir`, `home`, `runDir` | cwd, the space's harness HOME, and a private per-run directory for config files |
+| `extraDirs?` | The session's checkouts of the agent's extra folders, absolute. Only for a harness with `capabilities.extraDirs`; allow each like `workdir` |
 | `conversationId` | Null on the first run of a session (a thread segment) |
 | `model`, `instructions`, `skills` | Where each goes is the adapter's knowledge |
 | `mcp` | `{ name: "polvo", url, token, tools }` or null. The token goes in a private file, never on argv. Tools reach the model as `mcpToolName(name)` = `mcp__polvo__<name>` |

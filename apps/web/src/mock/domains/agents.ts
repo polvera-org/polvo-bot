@@ -32,7 +32,12 @@ async function helperGate(ctx: Parameters<typeof inSpace>[0]) {
 
 function checkRefs(
   ctx: Parameters<typeof inSpace>[0],
-  v: { skills?: string[]; defaultWorkspaceId?: string | null; credentialIds?: string[] },
+  v: {
+    skills?: string[];
+    defaultWorkspaceId?: string | null;
+    workspaceIds?: string[];
+    credentialIds?: string[];
+  },
 ) {
   const logins = new Set(inSpace<CredentialRow>(ctx, T.credentials).map((c) => c.id));
   if (v.credentialIds?.some((id) => !logins.has(id))) throw invalid("Unknown saved login");
@@ -40,6 +45,8 @@ function checkRefs(
   if (v.skills?.some((id) => !skills.has(id))) throw invalid("Unknown skill");
   if (v.defaultWorkspaceId)
     getInSpace<WorkspaceRow>(ctx, T.workspaces, v.defaultWorkspaceId, "Workspace");
+  for (const id of v.workspaceIds ?? [])
+    getInSpace<WorkspaceRow>(ctx, T.workspaces, id, "Workspace");
 }
 
 export const routes = [

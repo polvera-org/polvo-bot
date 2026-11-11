@@ -10,14 +10,16 @@ import {
   appendMessage,
   getAgent,
   getSession,
+  getSessionWorkspace,
   getSpaceSettings,
   getWorkspace,
   listStaleSessions,
   setWorkspaceStatus,
   updateSession,
+  updateSessionWorkspace,
   updateWorkspace,
 } from "@polvo/db";
-import type { Session, Workspace } from "@polvo/db";
+import type { Session, SessionChanges, SessionWorkspace, Workspace } from "@polvo/db";
 import { isWorkspaceError, stripUserInfo } from "@polvo/workspaces";
 import type { CheckoutRef, CheckoutStatus, FilePatch, Workspaces } from "@polvo/workspaces";
 
@@ -28,7 +30,7 @@ import type { SpaceRuntime, Spaces } from "../core/context.js";
 import { EngineError } from "../core/errors.js";
 import type { SecretRedactor } from "../redact/index.js";
 import type { CredentialStore } from "../secrets/index.js";
-import { checkoutRefOf } from "./workdir.js";
+import { checkoutRefOf, extraCheckoutRefOf } from "./workdir.js";
 import type { Workdirs } from "./workdir.js";
 
 export interface SessionStatus {
@@ -96,11 +98,19 @@ function refuseOnHelper(session: Session): void {
 export function createSessionActions(d: SessionActionsDeps) {
   const { spaces, workspaces, approvals, audit, redactor } = d;
 
-  async function load(space: SpaceRef, sessionId: string) {
+  /**
+   * The session and the checkout an action is about: the default folder when `workspaceId` is
+   * absent or the session's own, else the session's checkout of that extra folder (`folder`).
+   */
+  async function load(space: SpaceRef, sessionId: string, workspaceId?: string | null) {
     const rt = await spaces.resolve(space);
     const session = await inSpace(space, (db) => getSession(db, sessionId));
     if (!session) throw new EngineError("not_found", "That chat does not exist.");
-    return { rt, session, ref: checkoutRefOf(spaces, rt, session) };
+    if (!workspaceId || workspaceId === session.workspaceId)
+      return { rt, session, ref: checkoutRefOf(spaces, rt, session), folder: null };
+    const folder = await inSpace(space, (db) => getSessionWorkspace(db, session.id, workspaceId));
+    if (!folder) throw new EngineError("no_checkout", "This chat has no checkout of that folder.");
+    return { rt, session, ref: extraCheckoutRefOf(spaces, rt, folder), folder };
   }
 
   function need(ref: CheckoutRef | null): CheckoutRef {
@@ -116,11 +126,16 @@ export function createSessionActions(d: SessionActionsDeps) {
     });
   };
 
-  async function status(space: SpaceRef, sessionId: string): Promise<SessionStatus> {
-    const { session, ref } = await load(space, sessionId);
-    const base = { branch: session.branch, prUrl: session.prUrl };
-    if (!session.checkoutPath) return { kind: "none", running: false, status: null, ...base };
-    const running = workspaces.isRunning(session.checkoutPath);
+  async function status(
+    space: SpaceRef,
+    sessionId: string,
+    o: { workspaceId?: string | null } = {},
+  ): Promise<SessionStatus> {
+    const { session, ref, folder } = await load(space, sessionId, o.workspaceId);
+    const at = folder ?? session;
+    const base = { branch: at.branch, prUrl: at.prUrl };
+    if (!at.checkoutPath) return { kind: "none", running: false, status: null, ...base };
+    const running = workspaces.isRunning(at.checkoutPath);
     if (!ref) return { kind: "scratch", running, status: null, ...base };
     try {
       return { kind: "checkout", running, status: await workspaces.status(ref), ...base };
@@ -143,8 +158,8 @@ export function createSessionActions(d: SessionActionsDeps) {
   const redactPatch = (p: FilePatch): FilePatch =>
     p.patch === null ? p : { ...p, patch: redactor.redact(p.patch) };
 
-  async function diff(space: SpaceRef, sessionId: string) {
-    const { ref } = await load(space, sessionId);
+  async function diff(space: SpaceRef, sessionId: string, o: { workspaceId?: string | null } = {}) {
+    const { ref } = await load(space, sessionId, o.workspaceId);
     try {
       const c = need(ref);
       return await redactedPatches(c, await workspaces.diff(c));
@@ -153,8 +168,13 @@ export function createSessionActions(d: SessionActionsDeps) {
     }
   }
 
-  async function diffFile(space: SpaceRef, sessionId: string, file: string): Promise<FilePatch> {
-    const { ref } = await load(space, sessionId);
+  async function diffFile(
+    space: SpaceRef,
+    sessionId: string,
+    file: string,
+    o: { workspaceId?: string | null } = {},
+  ): Promise<FilePatch> {
+    const { ref } = await load(space, sessionId, o.workspaceId);
     try {
       const c = need(ref);
       const one = await redactedPatches(c, { patches: [await workspaces.diffFile(c, file)] });
@@ -170,8 +190,14 @@ export function createSessionActions(d: SessionActionsDeps) {
     rt: SpaceRuntime,
     session: Session,
     ref: CheckoutRef,
-    o: { message: string; by: { userId: string } },
+    o: {
+      message: string;
+      by: { userId: string };
+      /** Set when `ref` is the session's checkout of an extra folder: its row is updated instead. */
+      folder?: SessionWorkspace | null;
+    },
   ) {
+    const folder = o.folder ?? null;
     const message = o.message.trim() || `Changes from ${session.title || "a chat"}`;
     let result: Awaited<ReturnType<Workspaces["commit"]>>;
     try {
@@ -184,17 +210,25 @@ export function createSessionActions(d: SessionActionsDeps) {
     }
     if (result.sha) {
       const sha = result.sha;
-      await inSpace(space, (db) =>
-        updateSession(db, session.id, {
-          tipSha: sha,
-          changes: result.skippedFiles.length > 0 ? "uncommitted" : "committed",
-        }),
+      const patch = {
+        tipSha: sha,
+        changes: (result.skippedFiles.length > 0 ? "uncommitted" : "committed") as SessionChanges,
+      };
+      await inSpace<unknown>(space, (db) =>
+        folder
+          ? updateSessionWorkspace(db, session.id, folder.workspaceId, patch)
+          : updateSession(db, session.id, patch),
       );
       await audit.record(space, {
         actor: { kind: "owner", ref: o.by.userId },
         action: "session.commit",
         target: session.id,
-        detail: { sha, branch: ref.branch, files: result.stat.files.length },
+        detail: {
+          sha,
+          branch: ref.branch,
+          files: result.stat.files.length,
+          ...(folder ? { workspaceId: folder.workspaceId } : {}),
+        },
       });
       changed(space, session);
     }
@@ -204,11 +238,11 @@ export function createSessionActions(d: SessionActionsDeps) {
   async function commit(
     space: SpaceRef,
     sessionId: string,
-    o: { message: string; by: { userId: string } },
+    o: { message: string; by: { userId: string }; workspaceId?: string | null },
   ) {
-    const { rt, session, ref } = await load(space, sessionId);
+    const { rt, session, ref, folder } = await load(space, sessionId, o.workspaceId);
     refuseOnHelper(session);
-    return commitRef(space, rt, session, need(ref), o);
+    return commitRef(space, rt, session, need(ref), { ...o, folder });
   }
 
   /** Removes the checkout and its branch. Without `confirm`, unsaved work answers `needsConfirm` (CHAT-26). */
@@ -217,6 +251,8 @@ export function createSessionActions(d: SessionActionsDeps) {
     session: Session,
     ref: CheckoutRef,
     o: { confirm?: boolean; by: { userId: string } },
+    /** Set when `ref` is the session's checkout of an extra folder: its row is updated instead. */
+    folder: SessionWorkspace | null = null,
   ): Promise<{ needsConfirm: boolean }> {
     let result: { needsConfirm: boolean };
     try {
@@ -225,15 +261,18 @@ export function createSessionActions(d: SessionActionsDeps) {
       throw asEngineError(err, redactor);
     }
     if (result.needsConfirm) return result;
-    await inSpace(space, (db) =>
-      updateSession(db, session.id, { checkoutPath: null, changes: "discarded" }),
+    const patch = { checkoutPath: null, changes: "discarded" as const };
+    await inSpace<unknown>(space, (db) =>
+      folder
+        ? updateSessionWorkspace(db, session.id, folder.workspaceId, patch)
+        : updateSession(db, session.id, patch),
     );
     redactor.forgetDotenv(ref.checkoutPath);
     await audit.record(space, {
       actor: { kind: "owner", ref: o.by.userId },
       action: "session.discard",
       target: session.id,
-      detail: { branch: ref.branch },
+      detail: { branch: ref.branch, ...(folder ? { workspaceId: folder.workspaceId } : {}) },
     });
     changed(space, session);
     return result;
@@ -242,11 +281,13 @@ export function createSessionActions(d: SessionActionsDeps) {
   async function discard(
     space: SpaceRef,
     sessionId: string,
-    o: { confirm?: boolean; by: { userId: string } },
+    o: { confirm?: boolean; by: { userId: string }; workspaceId?: string | null },
   ): Promise<{ needsConfirm: boolean }> {
-    const { rt, session, ref } = await load(space, sessionId);
+    const { rt, session, ref, folder } = await load(space, sessionId, o.workspaceId);
     refuseOnHelper(session);
-    if (ref) return discardRef(space, session, ref, o);
+    if (ref) return discardRef(space, session, ref, o, folder);
+    // An extra folder already discarded: nothing left to remove.
+    if (folder) return { needsConfirm: false };
     if (!session.checkoutPath) return { needsConfirm: false };
     // A scratch folder: nothing in git to lose track of, but the files go.
     if (workspaces.isRunning(session.checkoutPath))
@@ -270,12 +311,19 @@ export function createSessionActions(d: SessionActionsDeps) {
   async function requestPr(
     space: SpaceRef,
     sessionId: string,
-    o: { title?: string; body?: string; pushOnly?: boolean; by: { userId: string } },
+    o: {
+      title?: string;
+      body?: string;
+      pushOnly?: boolean;
+      by: { userId: string };
+      workspaceId?: string | null;
+    },
   ): Promise<{ approvalId: string }> {
-    const { session, ref: maybe } = await load(space, sessionId);
+    const { session, ref: maybe, folder } = await load(space, sessionId, o.workspaceId);
     refuseOnHelper(session);
     const ref = need(maybe);
-    const workspace = await inSpace(space, (db) => getWorkspace(db, session.workspaceId!));
+    const workspaceId = folder ? folder.workspaceId : session.workspaceId!;
+    const workspace = await inSpace(space, (db) => getWorkspace(db, workspaceId));
     if (!workspace?.remoteUrl)
       throw new EngineError("refused", "This workspace has no remote to push to.");
     if (!workspace.baseBranch)
@@ -347,7 +395,7 @@ export function createSessionActions(d: SessionActionsDeps) {
       ).then(() => undefined);
     const by = { kind: "owner" as const, ref: approval.decidedBy ?? null };
     try {
-      const { session, ref: maybe } = await load(space, b.sessionId);
+      const { session, ref: maybe, folder } = await load(space, b.sessionId, b.workspaceId);
       const ref = need(maybe);
       const workspace = await inSpace(space, (db) => getWorkspace(db, b.workspaceId));
       if (!workspace) throw new EngineError("refused", "The workspace no longer exists.");
@@ -395,11 +443,14 @@ export function createSessionActions(d: SessionActionsDeps) {
         await afterPush(null);
       }
       const link: string | null = prUrl ?? compare;
-      await inSpace(space, (db) =>
-        updateSession(db, session.id, {
-          ...(prUrl ? { prUrl, changes: "pr_open" as const } : {}),
-          tipSha: b.tipSha,
-        }),
+      const opened = {
+        ...(prUrl ? { prUrl, changes: "pr_open" as const } : {}),
+        tipSha: b.tipSha,
+      };
+      await inSpace<unknown>(space, (db) =>
+        folder
+          ? updateSessionWorkspace(db, session.id, folder.workspaceId, opened)
+          : updateSession(db, session.id, opened),
       );
       await say(
         prUrl

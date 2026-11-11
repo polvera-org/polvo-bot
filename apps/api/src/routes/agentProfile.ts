@@ -186,6 +186,12 @@ async function profileOf(ctx: RouteContext, space: SpaceRef, db: TenantDb, id: s
   const ws = agent.defaultWorkspaceId
     ? (await db.execute<{ id: string; name: string }>(sql`select id, name from workspaces where id = ${agent.defaultWorkspaceId} and archived_at is null`)).rows[0]
     : undefined;
+  // The other folders it may use, in order (`dto.workspaceIds` lists the default first).
+  const others: { id: string; name: string }[] = [];
+  for (const wid of (dto.workspaceIds ?? []).filter((x) => x !== agent.defaultWorkspaceId)) {
+    const row = (await db.execute<{ id: string; name: string }>(sql`select id, name from workspaces where id = ${wid} and archived_at is null`)).rows[0];
+    if (row) others.push({ id: row.id, name: row.name });
+  }
   const program = agent.harness ? facts.programs.find((p) => p.id === agent.harness) : undefined;
   return {
     agentId: id,
@@ -194,6 +200,7 @@ async function profileOf(ctx: RouteContext, space: SpaceRef, db: TenantDb, id: s
     skills: skills.map((s) => ({ id: s.id, name: s.name, summary: s.description })),
     access: {
       workspace: ws ? { id: ws.id, name: ws.name } : null,
+      ...(others.length > 0 ? { otherWorkspaces: others } : {}),
       tools: toolsOf(ctx, space, agent.allowedTools),
       logins,
     },

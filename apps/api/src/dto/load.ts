@@ -9,10 +9,13 @@ import {
   getSession,
   getThread,
   getWorkspace,
+  listAgentWorkspaceIds,
   listAgents,
+  listAllAgentWorkspaceIds,
   listNodeRuns,
   listSessionMessages,
   listSessionRuns,
+  listSessionWorkspaces,
   listThreads,
   listWorkspaces,
   messages as messagesTable,
@@ -63,6 +66,7 @@ export async function loadThreads(db: TenantDb): Promise<ThreadDto[]> {
   );
   const workspaces = new Map((await listWorkspaces(db, { includeArchived: true })).map((w) => [w.id, w]));
   const agents = new Map((await listAgents(db, { includeDeleted: true })).map((a) => [a.id, a]));
+  const extras = await listAllAgentWorkspaceIds(db);
   const sessionIds = items.map((i) => i.thread.currentSessionId).filter((v): v is string => v !== null);
   const segments = sessionIds.length
     ? new Map((await db.select().from(sessionsTable).where(inArray(sessionsTable.id, sessionIds))).map((s) => [s.id, s]))
@@ -77,6 +81,7 @@ export async function loadThreads(db: TenantDb): Promise<ThreadDto[]> {
         title: i.agent?.name ?? i.automation?.name ?? i.thread.title,
         segment: i.thread.currentSessionId ? (segments.get(i.thread.currentSessionId) ?? null) : null,
         defaultWorkspaceId: i.thread.agentId ? (agents.get(i.thread.agentId)?.defaultWorkspaceId ?? null) : null,
+        extraWorkspaceIds: i.thread.agentId ? (extras.get(i.thread.agentId) ?? []) : [],
         workspaces,
         lastOwnerMessageAt: owners.get(i.thread.id) ?? null,
       }),
@@ -88,8 +93,10 @@ export async function loadThread(db: TenantDb, thread: Thread): Promise<ThreadDt
   const agent = thread.agentId ? await getAgent(db, thread.agentId) : null;
   const workspaces = new Map<string, Workspace>();
   const wsId = segment ? segment.workspaceId : (agent?.defaultWorkspaceId ?? null);
-  if (wsId) {
-    const w = await getWorkspace(db, wsId);
+  const extraWorkspaceIds = agent ? await listAgentWorkspaceIds(db, agent.id) : [];
+  for (const id of [wsId, ...extraWorkspaceIds]) {
+    if (!id) continue;
+    const w = await getWorkspace(db, id);
     if (w) workspaces.set(w.id, w);
   }
   let title = agent?.name ?? thread.title;
@@ -104,6 +111,7 @@ export async function loadThread(db: TenantDb, thread: Thread): Promise<ThreadDt
     title,
     segment,
     defaultWorkspaceId: agent?.defaultWorkspaceId ?? null,
+    extraWorkspaceIds,
     workspaces,
     lastOwnerMessageAt: owners.get(thread.id) ?? null,
   });
@@ -117,7 +125,12 @@ export async function loadSessionDto(
 ): Promise<SessionDto> {
   const workspace = session.workspaceId ? await getWorkspace(db, session.workspaceId) : null;
   const activeRun = await getActiveRun(db, session.id);
-  return sessionDto(session, { workspace, activeRun, waiting: pendingSessionIds.has(session.id) });
+  const folders = [];
+  for (const row of await listSessionWorkspaces(db, session.id)) {
+    const w = await getWorkspace(db, row.workspaceId);
+    folders.push({ row, name: w?.name ?? "" });
+  }
+  return sessionDto(session, { workspace, activeRun, waiting: pendingSessionIds.has(session.id), folders });
 }
 
 export async function pendingSessions(engine: Engine, space: SpaceRef): Promise<Set<string>> {

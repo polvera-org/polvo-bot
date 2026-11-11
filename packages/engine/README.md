@@ -422,6 +422,17 @@ Every folder gets `.polvo/memory/<agent-slug>` linked to the agent's memory dire
 run's instructions say where it is. Attachments are saved by `saveAttachment` (image types by
 magic bytes) before the run that refers to them.
 
+**Extra folders** (`agent_workspaces`, [design](../../docs/plans/multi-folder.design.md)). For a
+harness with `capabilities.extraDirs`, `ensure(..., { extras: true })` also makes one checkout per
+extra folder of the agent at `checkouts/<space>/<session>--<workspace>` (same mirror, user, group
+and memory link as the default), recorded in `session_workspaces`, and the run gets them as
+`RunRequest.extraDirs` with a "Folders you can use" line in its instructions. A folder that is not
+ready is skipped with a notice. Not for helper sessions or untrusted runs. Each is leased for the
+run, its `.env` values are redacted, its agent commits are folded at the end, and the network is
+on only when every folder allows it. A new segment takes the rows along. Every session action
+below takes an optional `workspaceId`: absent or the session's own, the default folder; otherwise
+that extra checkout (`no_checkout` when there is none).
+
 Session actions (`engine.sessions`):
 
 | Action                       | Rule                                                                                                                                                                                                                                                                                            |

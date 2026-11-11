@@ -1,0 +1,195 @@
+import { execFileSync } from "node:child_process";
+import { existsSync, writeFileSync } from "node:fs";
+import path from "node:path";
+
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createFakeHarness, fakeScripts } from "@polvo/kernel/testing";
+import type { FakeHarness, FakeStep } from "@polvo/kernel/testing";
+import {
+  getSessionWorkspace,
+  listSessionWorkspaces,
+  setAgentWorkspaces,
+  setWorkspaceStatus,
+  updateWorkspace,
+} from "@polvo/db";
+
+import { owner, startEngine } from "../support/engine.js";
+import type { TestEngine } from "../support/engine.js";
+import { SKIP_MESSAGE, openTestDb, postgresReachable } from "../support/safety-db.js";
+import type { TestDb } from "../support/safety-db.js";
+
+const reachable = await postgresReachable();
+if (!reachable) console.warn(SKIP_MESSAGE);
+
+const gitOut = (cwd: string, ...args: string[]) =>
+  execFileSync("git", args, { cwd, stdio: "pipe" }).toString().trim();
+
+/** Multi-folder design: one checkout per extra folder, given to a harness that can take them. */
+describe.skipIf(!reachable)("extra folders", () => {
+  let db: TestDb;
+  let t: TestEngine;
+  let fake: FakeHarness;
+  let plain: FakeHarness;
+
+  beforeAll(async () => {
+    db = await openTestDb();
+    fake = createFakeHarness({ capabilities: { extraDirs: true } });
+    // A harness that cannot be given more folders (Cursor today).
+    plain = createFakeHarness({ id: "plain", name: "Plain" });
+    t = await startEngine({ space: await db.space(), harnesses: [fake, plain] });
+  });
+  afterAll(async () => {
+    await t?.dispose();
+    await db?.cleanup();
+  });
+
+  const by = () => ({ userId: t.ownerId });
+  async function say(h: FakeHarness, threadId: string, text: string, script: FakeStep[]) {
+    h.script(script);
+    const sent = await t.engine.threads.send(t.space, threadId, { text, origin: owner(t.ownerId) });
+    if (sent.kind !== "started") throw new Error("not started");
+    await t.done(sent.runId);
+    return { ...sent, req: h.runs.find((r) => r.runId === sent.runId)! };
+  }
+
+  it("prepares a checkout per extra folder beside the default, and tells the agent", async () => {
+    const api = await t.workspace("api");
+    const web = await t.workspace("web");
+    const docs = await t.workspace("docs");
+    const agent = await t.agent({ name: "Builder", defaultWorkspaceId: api.id });
+    await t.db((d) => setAgentWorkspaces(d, agent.id, [api.id, web.id, docs.id], api.id));
+    // A folder still being cloned is skipped, not fatal.
+    await t.db((d) => setWorkspaceStatus(d, docs.id, "cloning"));
+    const ref = await t.engine.threads.open(t.space, agent.id);
+    const { req, runId } = await say(fake, ref.threadId, "look", fakeScripts.reply("looked"));
+
+    expect(req.extraDirs).toHaveLength(1);
+    const webDir = req.extraDirs![0]!;
+    // A sibling of the default checkout under the space's own checkouts root.
+    expect(path.dirname(webDir)).toBe(path.dirname(req.workdir));
+    expect(path.basename(webDir)).toBe(`${ref.sessionId}--${web.id}`);
+    expect(existsSync(path.join(webDir, "README.md"))).toBe(true);
+    const row = (await t.db((d) => getSessionWorkspace(d, ref.sessionId, web.id)))!;
+    expect(row).toMatchObject({ checkoutPath: webDir, changes: "none" });
+    expect(row.branch).toMatch(/^agent\/[a-z0-9-]+$/);
+    expect(gitOut(webDir, "rev-parse", "--abbrev-ref", "HEAD")).toBe(row.branch);
+
+    expect(req.instructions).toContain("Folders you can use:");
+    expect(req.instructions).toContain(
+      `"api" (${req.workdir}, the default and your current directory`,
+    );
+    expect(req.instructions).toContain(`"web" (${webDir}, branch ${row.branch})`);
+    expect(req.instructions).toContain("ask the owner");
+    expect(req.instructions).not.toContain('"docs"');
+
+    const notices = (await t.events(runId)).filter((e) => e.type === "notice");
+    expect(notices.map((n) => (n as { message: string }).message)).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining('"docs" is still being cloned'),
+        expect.stringContaining("Also reaches web."),
+      ]),
+    );
+
+    // The next run reuses the same checkout.
+    const again = await say(fake, ref.threadId, "again", fakeScripts.reply("ok"));
+    expect(again.req.extraDirs).toEqual([webDir]);
+  });
+
+  it("acts on one folder at a time: diff, commit and discard by workspaceId", async () => {
+    const api = await t.workspace();
+    const web = await t.workspace();
+    const agent = await t.agent({ name: "Fixer", defaultWorkspaceId: api.id });
+    await t.db((d) => setAgentWorkspaces(d, agent.id, [web.id], api.id));
+    const ref = await t.engine.threads.open(t.space, agent.id);
+    const { req } = await say(fake, ref.threadId, "fix", fakeScripts.reply("fixed"));
+    const webDir = req.extraDirs![0]!;
+    writeFileSync(path.join(webDir, "fix.md"), "in web\n");
+
+    const inWeb = await t.engine.sessions.diff(t.space, ref.sessionId, { workspaceId: web.id });
+    expect(inWeb.stat.files.map((f) => f.path)).toEqual(["fix.md"]);
+    const inApi = await t.engine.sessions.diff(t.space, ref.sessionId);
+    expect(inApi.stat.files).toEqual([]);
+    expect(
+      await t.engine.sessions.status(t.space, ref.sessionId, { workspaceId: web.id }),
+    ).toMatchObject({ kind: "checkout", running: false, status: { clean: false } });
+
+    const committed = await t.engine.sessions.commit(t.space, ref.sessionId, {
+      message: "web fix",
+      by: by(),
+      workspaceId: web.id,
+    });
+    expect(committed.sha).toBeTruthy();
+    expect(await t.db((d) => getSessionWorkspace(d, ref.sessionId, web.id))).toMatchObject({
+      changes: "committed",
+      tipSha: committed.sha,
+    });
+
+    // A folder the session never checked out.
+    const other = await t.workspace();
+    await expect(
+      t.engine.sessions.diff(t.space, ref.sessionId, { workspaceId: other.id }),
+    ).rejects.toMatchObject({ code: "no_checkout" });
+
+    const asked = await t.engine.sessions.discard(t.space, ref.sessionId, {
+      by: by(),
+      workspaceId: web.id,
+    });
+    expect(asked.needsConfirm).toBe(true);
+    await t.engine.sessions.discard(t.space, ref.sessionId, {
+      confirm: true,
+      by: by(),
+      workspaceId: web.id,
+    });
+    expect(existsSync(webDir)).toBe(false);
+    expect(await t.db((d) => getSessionWorkspace(d, ref.sessionId, web.id))).toMatchObject({
+      checkoutPath: null,
+      changes: "discarded",
+    });
+    // The default folder is untouched.
+    expect(existsSync(req.workdir)).toBe(true);
+  });
+
+  it("carries the extra checkouts into the next segment", async () => {
+    const api = await t.workspace();
+    const web = await t.workspace();
+    const agent = await t.agent({ name: "Carrier", defaultWorkspaceId: api.id });
+    await t.db((d) => setAgentWorkspaces(d, agent.id, [web.id], api.id));
+    const ref = await t.engine.threads.open(t.space, agent.id);
+    const first = await say(fake, ref.threadId, "start", fakeScripts.reply("ok"));
+    const webDir = first.req.extraDirs![0]!;
+    writeFileSync(path.join(webDir, "wip.md"), "keep me\n");
+
+    const next = await t.engine.threads.command(t.space, ref.threadId, { kind: "new", by: by() });
+    if (!next.ok) throw new Error(`refused: ${next.reason}`);
+    expect(await t.db((d) => listSessionWorkspaces(d, ref.sessionId))).toEqual([]);
+    const second = await say(fake, ref.threadId, "go on", fakeScripts.reply("ok"));
+    expect(second.req.extraDirs).toEqual([webDir]);
+    expect(existsSync(path.join(webDir, "wip.md"))).toBe(true);
+  });
+
+  it("gives a harness without extraDirs the default folder only", async () => {
+    const api = await t.workspace();
+    const web = await t.workspace();
+    const agent = await t.agent({ name: "Solo", harness: "plain", defaultWorkspaceId: api.id });
+    await t.db((d) => setAgentWorkspaces(d, agent.id, [web.id], api.id));
+    const ref = await t.engine.threads.open(t.space, agent.id);
+    const { req } = await say(plain, ref.threadId, "look", fakeScripts.reply("ok"));
+    expect(req.extraDirs).toBeUndefined();
+    expect(req.instructions).not.toContain("Folders you can use");
+    expect(await t.db((d) => listSessionWorkspaces(d, ref.sessionId))).toEqual([]);
+  });
+
+  it("keeps the network off when any folder the run gets has it off", async () => {
+    const api = await t.workspace();
+    const web = await t.workspace();
+    await t.db((d) => updateWorkspace(d, api.id, { network: "on" }));
+    const agent = await t.agent({ name: "Net", defaultWorkspaceId: api.id });
+    const ref = await t.engine.threads.open(t.space, agent.id);
+    const alone = await say(fake, ref.threadId, "one", fakeScripts.reply("ok"));
+    expect(alone.req.network).toBe(true);
+    await t.db((d) => setAgentWorkspaces(d, agent.id, [web.id], api.id));
+    const both = await say(fake, ref.threadId, "two", fakeScripts.reply("ok"));
+    expect(both.req.extraDirs).toHaveLength(1);
+    expect(both.req.network).toBe(false);
+  });
+});

@@ -4,6 +4,7 @@ import type { TenantDb } from "../pool.js";
 import {
   agentCredentials,
   agentSkills,
+  agentWorkspaces,
   agents,
   delegationEdges,
   skills,
@@ -45,6 +46,8 @@ export interface AgentWithGrants {
   agent: Agent;
   skillIds: string[];
   credentialIds: string[];
+  /** Extra folders, in order; the default is `agent.defaultWorkspaceId`. */
+  extraWorkspaceIds: string[];
 }
 
 /** Unique violation (23505, `agents_slug_live_uq`) on a slug taken by a live agent. */
@@ -84,7 +87,13 @@ export async function getAgentWithGrants(
     .from(agentCredentials)
     .where(eq(agentCredentials.agentId, id))
     .orderBy(asc(agentCredentials.credentialId));
-  return { agent, skillIds: skillRows.map((r) => r.id), credentialIds: credRows.map((r) => r.id) };
+  const extraWorkspaceIds = await listAgentWorkspaceIds(db, id);
+  return {
+    agent,
+    skillIds: skillRows.map((r) => r.id),
+    credentialIds: credRows.map((r) => r.id),
+    extraWorkspaceIds,
+  };
 }
 
 /** Live agents by name. `directChatOnly` = the ones offered in chat. */
@@ -214,6 +223,48 @@ export async function listAgentCredentialIds(db: TenantDb, agentId: string): Pro
 export async function listGrantedCredentialIds(db: TenantDb): Promise<string[]> {
   const rows = await db.selectDistinct({ id: agentCredentials.credentialId }).from(agentCredentials);
   return rows.map((r) => r.id);
+}
+
+// ── Extra folders (agent_workspaces) ───────────────────────────────────────
+
+/** The agent's extra folders, in order. Never the default (`agents.default_workspace_id`). */
+export async function listAgentWorkspaceIds(db: TenantDb, agentId: string): Promise<string[]> {
+  const rows = await db
+    .select({ id: agentWorkspaces.workspaceId })
+    .from(agentWorkspaces)
+    .where(eq(agentWorkspaces.agentId, agentId))
+    .orderBy(asc(agentWorkspaces.position), asc(agentWorkspaces.workspaceId));
+  return rows.map((r) => r.id);
+}
+
+/** Every agent's extra folders, by agent id, in order: for lists that show many agents at once. */
+export async function listAllAgentWorkspaceIds(db: TenantDb): Promise<Map<string, string[]>> {
+  const rows = await db
+    .select({ agentId: agentWorkspaces.agentId, workspaceId: agentWorkspaces.workspaceId })
+    .from(agentWorkspaces)
+    .orderBy(asc(agentWorkspaces.agentId), asc(agentWorkspaces.position), asc(agentWorkspaces.workspaceId));
+  const out = new Map<string, string[]>();
+  for (const r of rows) out.set(r.agentId, [...(out.get(r.agentId) ?? []), r.workspaceId]);
+  return out;
+}
+
+/**
+ * Replaces the agent's extra folders, in the given order, leaving out its default. Several
+ * statements: call inside `withTenantDbTx`. A foreign-key violation (23503) names an unknown id.
+ */
+export async function setAgentWorkspaces(
+  db: TenantDb,
+  agentId: string,
+  workspaceIds: string[],
+  defaultWorkspaceId: string | null,
+): Promise<void> {
+  const unique = [...new Set(workspaceIds)].filter((id) => id !== defaultWorkspaceId);
+  await db.delete(agentWorkspaces).where(eq(agentWorkspaces.agentId, agentId));
+  if (unique.length > 0) {
+    await db
+      .insert(agentWorkspaces)
+      .values(unique.map((workspaceId, position) => ({ agentId, workspaceId, position })));
+  }
 }
 
 // ── Delegation edges (DEL-1..3) ────────────────────────────────────────────

@@ -34,6 +34,24 @@ describe("profile wording", () => {
     ).toEqual(["Can read files in polvera-site."]);
   });
 
+  it("names every folder, and which one each chat starts in", () => {
+    const access: Access = {
+      workspace: { id: "w", name: "site" },
+      otherWorkspaces: [
+        { id: "a", name: "api" },
+        { id: "d", name: "docs" },
+      ],
+      tools: [tool("read_file", "read files")],
+      logins: [],
+    };
+    expect(accessSentences(access)).toEqual([
+      "Can read files in site (where each chat starts), api and docs.",
+    ]);
+    expect(accessSentences({ ...access, tools: [] })).toEqual([
+      "Works in site (where each chat starts), api and docs, folders you gave it.",
+    ]);
+  });
+
   it("puts what needs an OK in its own sentence, and names logins", () => {
     const sentences = accessSentences({
       workspace: null,
@@ -93,7 +111,7 @@ describe("profile wording", () => {
     });
   });
 
-  it("names the program, or says polvo picks", () => {
+  it("names the harness, or says polvo picks", () => {
     expect(thinksWithLine(null)).toContain("Polvo picks");
     expect(
       thinksWithLine({ harness: "claude", harnessName: "Claude Code", model: "s", modelName: "Sonnet" }),

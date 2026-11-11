@@ -45,6 +45,7 @@ import {
   getRun,
   getRunByIdempotencyKey,
   getSession,
+  getSessionWorkspace,
   getWorkspace,
   listAgentCredentialIds,
   listAgentSkills,
@@ -58,6 +59,7 @@ import {
   settleQueuedMessage,
   touchSession,
   updateSession,
+  updateSessionWorkspace,
 } from "@polvo/db";
 import type { Agent, Run, Session, SessionChanges } from "@polvo/db";
 import { attachmentPromptLine, strippedNotice } from "@polvo/workspaces";
@@ -884,16 +886,22 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     if (rt.gid !== null)
       await chown(runDir, process.getuid?.() ?? 0, rt.gid).catch(() => undefined);
 
-    // Untrusted: network off whatever the workspace says (§6.1.4).
+    // Extra folders (the session's checkouts of the agent's other workspaces): only for a harness
+    // that can be given them, never for an untrusted run.
+    const extras = !untrusted && x.harness.capabilities.extraDirs === true ? x.workdir.extras : [];
+    // Untrusted: network off whatever the workspace says (§6.1.4). One process reaches every
+    // folder it is given, so the network is on only when each of them allows it.
     const network: "on" | "off" = untrusted
       ? "off"
-      : x.workdir.workspace
-      ? x.workdir.workspace.network === "on"
-        ? "on"
-        : "off"
-      : config.scratchNetwork
-        ? "on"
-        : "off";
+      : extras.some((e) => e.workspace.network !== "on")
+        ? "off"
+        : x.workdir.workspace
+          ? x.workdir.workspace.network === "on"
+            ? "on"
+            : "off"
+          : config.scratchNetwork
+            ? "on"
+            : "off";
     // S-01: the harness's credential stays host-side when it can be proxied; the child gets a
     // per-run token for the local model proxy instead, revoked with the run's network.
     let modelProxy: RunRequest["modelProxy"] = null;
@@ -961,6 +969,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       workdir: x.workdir.path,
       home,
       memoryDir,
+      ...(extras.length > 0 ? { extraDirs: extras.map((e) => e.path) } : {}),
       runDir,
       conversationId,
       model: x.model,
@@ -969,6 +978,8 @@ export function createRunner(r: RunnerDeps): EngineRuns {
         ownerName: rt.owner.name,
         session: a.session,
         workspace: x.workdir.workspace,
+        workdir: x.workdir.path,
+        extras: extras.map((e) => ({ name: e.workspace.name, path: e.path, branch: e.branch })),
         timezone: space.timezone,
         now: now(),
         hasTools: mcp !== null,
@@ -1001,6 +1012,10 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     };
     return { req, closeNetwork };
   }
+
+  /** " Also reaches api and web.", or nothing without extra folders. */
+  const alsoIn = (w: Workdir): string =>
+    w.extras.length > 0 ? ` Also reaches ${w.extras.map((x) => x.workspace.name).join(", ")}.` : "";
 
   async function execute(a: Active): Promise<void> {
     const { space, rt, run } = a;
@@ -1048,9 +1063,14 @@ export function createRunner(r: RunnerDeps): EngineRuns {
           session: a.session,
           memoryDir: null,
           created: true,
+          extras: [],
+          skipped: [],
         };
       } else {
-        a.workdir = await workdirs.ensure(space, rt, a.session, a.agent);
+        // Extra folders only for a harness that can be given them (Claude `--add-dir`).
+        a.workdir = await workdirs.ensure(space, rt, a.session, a.agent, {
+          extras: harness.capabilities.extraDirs === true,
+        });
       }
       a.session = a.workdir.session;
     } catch (err) {
@@ -1060,8 +1080,20 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     const workdir = a.workdir;
     const shared = !!(parent && a.internal.shareParentWorkdir);
     if (!shared) a.lease = await workspaces.acquireRun(workdir.path);
+    // Every extra checkout is held like the default: commit and discard on it wait for the run.
+    for (const x of workdir.extras) {
+      const release = await workspaces.acquireRun(x.path);
+      const previous = a.lease;
+      a.lease = () => {
+        release();
+        previous?.();
+      };
+    }
     if (a.ending) return;
     await redactor.refreshDotenv(workdir.path).catch(() => undefined);
+    for (const x of workdir.extras)
+      await redactor.refreshDotenv(x.path).catch(() => undefined);
+    for (const message of workdir.skipped) a.log.append({ type: "notice", code: "workspace", message });
 
     a.models = await harness.models().catch(() => []);
     a.contextLimit = a.models.find((m) => m.id === run.model)?.contextWindowTokens ?? null;
@@ -1170,8 +1202,8 @@ export function createRunner(r: RunnerDeps): EngineRuns {
         code: "workspace",
         message:
           workdir.workspace && a.session.branch
-            ? `Working in ${workdir.workspace.name} on branch ${a.session.branch}.`
-            : "Working in a scratch folder, with no workspace.",
+            ? `Working in ${workdir.workspace.name} on branch ${a.session.branch}.${alsoIn(workdir)}`
+            : `Working in a scratch folder, with no workspace.${alsoIn(workdir)}`,
       });
     a.checkpoint = setInterval(() => {
       checkpoint(a).catch((err: unknown) =>
@@ -1478,6 +1510,30 @@ export function createRunner(r: RunnerDeps): EngineRuns {
               : "none";
       } catch (err) {
         fail("could not read the checkout's status")(err);
+      }
+    }
+    // The extra folders, under the same lease: fold the agent's commits, record what changed.
+    for (const x of a.workdir?.extras ?? []) {
+      try {
+        await workspaces.foldAgentCommits(x.checkout);
+        const st = await workspaces.status(x.checkout);
+        const row = await inSpace(space, (db) =>
+          getSessionWorkspace(db, a.session.id, x.workspace.id),
+        );
+        await inSpace(space, (db) =>
+          updateSessionWorkspace(db, a.session.id, x.workspace.id, {
+            tipSha: st.tipSha,
+            changes: !st.clean
+              ? "uncommitted"
+              : row?.changes === "pr_open"
+                ? "pr_open"
+                : st.appCommits > 0
+                  ? "committed"
+                  : "none",
+          }),
+        );
+      } catch (err) {
+        fail(`could not read the extra folder ${x.workspace.name}`)(err);
       }
     }
     if (a.workdir && a.workdir.memoryDir !== null) {

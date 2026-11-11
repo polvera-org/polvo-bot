@@ -2,11 +2,15 @@
 // drives it against the composed server (real Postgres, the kernel's fake harness, random ports).
 // One test per client function or journey; every answer is parsed with the shared schema the
 // screens rely on, and run events with the kernel's own schema.
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+
 import { runEventSchema } from "@polvo/kernel";
 import { fakeScripts } from "@polvo/kernel/testing";
 import {
   INTERNAL_NOTICE_CODES,
   NOTICE_CODES,
+  agentSchema,
   approvalSchema,
   attachmentSchema,
   commitResult,
@@ -404,6 +408,49 @@ describe.skipIf(!reachable)("contract: chat", () => {
     expect(sessionSchema.parse(await web.discardSession(session.id, { confirm: true })).changes).toBe("discarded");
     page = await web.getThreadTranscript(threadId);
     expect(page.session?.changes).toBe("discarded");
+  });
+
+  it("several folders: workspaceIds with one default; diff and commit name the folder", async () => {
+    const ready = async (name: string) => {
+      const ws = await raw.post<{ id: string }>("/api/workspaces", { name, source: { kind: "path", path: gitRepo(dataDir) } });
+      expect(ws.status, ws.text).toBe(201);
+      await until(async () => (await raw.get<{ items: { id: string; status: string }[] }>("/api/workspaces")).json.items.find((w) => w.id === ws.json.id && w.status === "ready"), "workspace ready");
+      return ws.json.id;
+    };
+    const api = await ready("Shop api");
+    const site = await ready("Shop front");
+    const { agentId, threadId } = await agentWithThread("Full stack", { workspaceIds: [api, site] });
+    const read = async () => agentSchema.parse((await raw.get(`/api/agents/${agentId}`)).json);
+    // No default named: the first one is the default.
+    expect(await read()).toMatchObject({ defaultWorkspaceId: api, workspaceIds: [api, site] });
+    // Only the default named (an older client): it replaces the old default, never widens access.
+    await raw.patch(`/api/agents/${agentId}`, { defaultWorkspaceId: site });
+    expect(await read()).toMatchObject({ defaultWorkspaceId: site, workspaceIds: [site] });
+    // A list without the current default: its first one becomes the default.
+    await raw.patch(`/api/agents/${agentId}`, { workspaceIds: [api] });
+    expect(await read()).toMatchObject({ defaultWorkspaceId: api, workspaceIds: [api] });
+    await raw.patch(`/api/agents/${agentId}`, { workspaceIds: [site, api], defaultWorkspaceId: api });
+    expect(await read()).toMatchObject({ defaultWorkspaceId: api, workspaceIds: [api, site] });
+    const unknown = await raw.patch(`/api/agents/${agentId}`, { workspaceIds: [api, "00000000-0000-4000-8000-000000000000"] });
+    expect(unknown.status).toBe(400);
+
+    const thread = threadSchema.parse(await web.getThread(threadId));
+    expect(thread.segment).toMatchObject({ workspaceName: "Shop api", extraFolders: [{ workspaceId: site, name: "Shop front" }] });
+
+    const { sent } = await say(threadId, "Look at both", fakeScripts.reply("Looked."));
+    const req = stack.fake.runs.find((r) => r.runId === sent.run!.id)!;
+    expect(req.extraDirs).toHaveLength(1);
+    writeFileSync(join(req.extraDirs![0]!, "front.md"), "front\n");
+    const sessionId = sent.message.sessionId;
+
+    const diff = sessionDiffSchema.parse((await raw.get(`/api/sessions/${sessionId}/diff?workspaceId=${site}`)).json);
+    expect(diff).toMatchObject({ workspaceId: site, files: [expect.objectContaining({ path: "front.md" })] });
+    expect(sessionDiffSchema.parse(await web.getSessionDiff(sessionId)).files).toEqual([]);
+    const kept = await raw.post(`/api/sessions/${sessionId}/commit`, { message: "Front", workspaceId: site });
+    expect(kept.status, kept.text).toBe(200);
+    const s = commitResult.parse(kept.json).session;
+    expect(s.changes).toBe("none");
+    expect(s.folders).toEqual([expect.objectContaining({ workspaceId: site, name: "Shop front", changes: "committed" })]);
   });
 
   it("/new with unsaved work: 409 asks, the same call with the decision goes through (resetThread)", async () => {

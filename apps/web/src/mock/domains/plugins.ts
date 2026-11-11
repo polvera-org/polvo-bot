@@ -298,6 +298,8 @@ export function programOptions(ctx: MockContext): AgentProgramOption[] {
             ? (dto.status.health?.message ?? `${h.name} is not ready.`)
             : `${m.name} is switched off. Switch it on in Plugins to use it.`,
         models: on ? h.models : [],
+        // As the real plugins: Claude takes more folders (`--add-dir`), Cursor does not.
+        manyFolders: h.id === "claude",
       });
   }
   return out;

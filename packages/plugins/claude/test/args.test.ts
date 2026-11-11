@@ -196,6 +196,42 @@ describe("claude argv", () => {
     expect(values(inside, "--allowedTools").filter((a) => a.includes("/mem"))).toEqual([]);
   });
 
+  it("extra folders: one --add-dir each, with the checkout's read and edit rules", () => {
+    const workdir = "/var/lib/polvo/checkouts/abcd/s1";
+    const web = "/var/lib/polvo/checkouts/abcd/s1--w2";
+    const docs = "/srv/polvo/checkouts/abcd/s1--w3";
+    const r = req({ workdir, extraDirs: [web, docs, web, `${workdir}/inside`] });
+    const args = buildClaudeArgs({ ...base, req: r });
+    const added = args.flatMap((a, i) => (args[i - 1] === "--add-dir" ? [a] : []));
+    // Each once, never the workdir or anything inside it.
+    expect(added).toEqual([web, docs]);
+    const allow = values(args, "--allowedTools");
+    for (const d of [web, docs])
+      expect(allow).toEqual(expect.arrayContaining([`Read(/${d}/**)`, `Edit(/${d}/**)`]));
+    // A folder on another root keeps that root open.
+    expect(values(args, "--disallowedTools")).not.toContain("Read(//srv/**)");
+    // --add-dir takes several values: the next flag must follow it directly.
+    expect(args[args.lastIndexOf("--add-dir") + 2]).toMatch(/^--/);
+
+    const read = values(
+      buildClaudeArgs({ ...base, req: req({ ...r, permission: "read" }) }),
+      "--allowedTools",
+    );
+    expect(read).toContain(`Read(/${web}/**)`);
+    expect(read).not.toContain(`Edit(/${web}/**)`);
+  });
+
+  it("extra folders are never given to an untrusted run, and none means no --add-dir", () => {
+    const untrusted = buildClaudeArgs({
+      ...base,
+      mcpConfigFile: null,
+      req: req({ profile: "untrusted", extraDirs: ["/data/checkouts/x/s1--w2"] }),
+    });
+    expect(untrusted).not.toContain("--add-dir");
+    expect(untrusted.join(" ")).not.toContain("s1--w2");
+    expect(buildClaudeArgs({ ...base, req: req() })).not.toContain("--add-dir");
+  });
+
   it("outside roots are denied unless they hold the workdir", () => {
     const denies = outsideDenies("/Users/someone/work/repo");
     expect(denies).toEqual(

@@ -21,13 +21,22 @@ export function accessSentences(access: AgentProfileData["access"]): string[] {
   const out: string[] = [];
   const reads = access.tools.some((t) => READ_TOOLS.has(t.id));
   const writes = access.tools.some((t) => WRITE_TOOLS.has(t.id));
-  const place = access.workspace ? access.workspace.name : "its own private folder";
+  const extra = (access.otherWorkspaces ?? []).map((w) => w.name);
+  const place = access.workspace
+    ? extra.length > 0
+      ? joinNames([`${access.workspace.name} (where each chat starts)`, ...extra])
+      : access.workspace.name
+    : "its own private folder";
   if (reads || writes) {
     out.push(
       `Can ${writes ? "read and write" : "read"} files in ${place}.`,
     );
   } else if (access.workspace) {
-    out.push(`Works in ${access.workspace.name}, a folder you gave it.`);
+    out.push(
+      extra.length > 0
+        ? `Works in ${place}, folders you gave it.`
+        : `Works in ${access.workspace.name}, a folder you gave it.`,
+    );
   }
   const others = access.tools.filter((t) => !READ_TOOLS.has(t.id) && !WRITE_TOOLS.has(t.id));
   const free = others.filter((t) => !t.asksFirst).map((t) => t.does);
@@ -96,8 +105,8 @@ export function presenceOf(
 
 /** "Thinks with Claude Code · Sonnet", or the router's default. */
 export function thinksWithLine(t: AgentProfileData["thinksWith"]): string {
-  if (!t) return "Polvo picks the program and model for each task.";
-  // "Claude" + "Claude Opus" reads twice; the model's name already says the program.
+  if (!t) return "Polvo picks the harness and model for each task.";
+  // "Claude" + "Claude Opus" reads twice; the model's name already says the harness.
   if (t.modelName && t.modelName.toLowerCase().startsWith(t.harnessName.toLowerCase()))
     return `Thinks with ${t.modelName}.`;
   return `Thinks with ${t.harnessName}${t.modelName ? ` · ${t.modelName}` : ""}.`;
