@@ -69,7 +69,7 @@ steps:
     title: "Additive kernel types, migration 0004, stubs: nothing breaking (Opus)"
     depends_on: [design]
     artifacts: [packages/kernel/src, packages/shared/src, packages/db]
-    status: doing
+    status: done
 
   - id: automations-gaps
     phase: implement
