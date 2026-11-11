@@ -157,7 +157,7 @@ steps:
     title: "Merge to main, push once, deploy to nl-homelab at local.polvo.work behind Caddy (Nova)"
     depends_on: [live-check, docs]
     artifacts: [deploy/homelab]
-    status: doing
+    status: done
 
   - id: plugins-setup
     phase: verify
@@ -165,7 +165,7 @@ steps:
     title: "Owner account, Claude, Slack, GitHub on the homelab; polvo-bot space working on its own repo (Nova)"
     depends_on: [deploy]
     artifacts: []
-    status: todo
+    status: done
 
   - id: acceptance
     phase: verify
