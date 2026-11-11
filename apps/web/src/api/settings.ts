@@ -18,8 +18,9 @@ import type {
 } from "@polvo/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { getActiveSpaceId, setActiveSpaceId } from "../state/activeSpace";
+import { getActiveSpaceId, setActiveSpaceId, useActiveSpaceId } from "../state/activeSpace";
 import { request } from "./client";
+import { spaceKey } from "./queryClient";
 import { useInvalidateSpace, useSpaceQuery } from "./hooks";
 import { isMockTransport } from "./transport";
 
@@ -150,7 +151,20 @@ export const checkWorkspace = (id: string) =>
   request<WorkspaceCheckDto>(`${ws(id)}/check`, { method: "POST" });
 export const useCheckWorkspace = () => useMutation({ mutationFn: checkWorkspace });
 
-export const useWorkspaces = () => useSpaceQuery(["workspaces"], listWorkspaces);
+/** How often the folder list asks again while a folder is still being copied. */
+export const COPYING_POLL_MS = 3_000;
+
+/** The space's folders. While one is still copying, the list asks again until it is done. */
+export function useWorkspaces() {
+  const spaceId = useActiveSpaceId();
+  return useQuery({
+    queryKey: spaceKey(spaceId, "workspaces"),
+    queryFn: listWorkspaces,
+    enabled: spaceId !== null,
+    refetchInterval: (q) =>
+      (q.state.data ?? []).some((w) => w.status === "cloning") ? COPYING_POLL_MS : false,
+  });
+}
 
 export function useCreateWorkspace() {
   const invalidate = useInvalidateSpace();
