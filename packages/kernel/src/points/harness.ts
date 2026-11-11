@@ -78,6 +78,11 @@ export interface HarnessCapabilities {
   permissionPrompt?: boolean;
   /** Implements RunRequest.profile "untrusted" (design §6.1). Absent = false. */
   untrusted?: boolean;
+  /**
+   * Gives the run `RunRequest.extraDirs` besides its cwd (Claude: `--add-dir`). Absent = false:
+   * the engine then gives it the default folder only.
+   */
+  extraDirs?: boolean;
 }
 
 /** The credential the engine's model proxy adds on the host side (S-01). */
@@ -155,6 +160,12 @@ export interface RunRequest {
    * and writes to `workdir` must allow this folder too, or the link points at a denied path.
    */
   memoryDir?: string | null;
+  /**
+   * More folders the run may read and change besides `workdir`: the session's checkouts of the
+   * agent's extra folders (absolute, real paths, all under the space's checkouts root). Set only for
+   * a harness with `capabilities.extraDirs`; an adapter allows each exactly like `workdir`.
+   */
+  extraDirs?: string[];
   /** Private per-run directory for config files. Whatever `prepare` writes there is removed by `cleanup`. */
   runDir: string;
   /** Null on the first run of a session (a thread segment). */
@@ -415,6 +426,7 @@ export const harnessCapabilitiesSchema = z.strictObject({
   compaction: z.enum(["self", "engine"]),
   permissionPrompt: z.boolean().optional(),
   untrusted: z.boolean().optional(),
+  extraDirs: z.boolean().optional(),
 });
 
 export const harnessModelSchema = z.strictObject({
