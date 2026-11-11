@@ -15,6 +15,8 @@ import {
   githubRepoSettingsDefaults,
   githubReviewNodeConfig,
   githubRunSchema,
+  githubTokenProblem,
+  GITHUB_TOKEN_FORMAT_MESSAGE,
   paramsOf,
   presetOf,
   type GithubRunDto,
@@ -155,8 +157,24 @@ describe("github runs", () => {
     expect(githubRunSchema.safeParse(run({ state: "posted", reason: "duplicate" })).success).toBe(false);
   });
 
-  it("a fork PR is never fixed", () => {
+  it("a fork PR is never fixed: its only fix row is skipped/fork", () => {
     expect(githubRunSchema.safeParse(run({ kind: "fix", fromFork: true })).success).toBe(false);
+    expect(
+      githubRunSchema.safeParse(run({ kind: "fix", fromFork: true, state: "fixed" })).success,
+    ).toBe(false);
+    expect(
+      githubRunSchema.safeParse(
+        run({ kind: "fix", fromFork: true, state: "skipped", reason: "fork" }),
+      ).success,
+    ).toBe(true);
+  });
+
+  it("names a pasted text that is not a GitHub token", () => {
+    expect(githubTokenProblem("xoxb-1234567890123456789012")).toBe(GITHUB_TOKEN_FORMAT_MESSAGE);
+    expect(githubTokenProblem("short")).toBe(GITHUB_TOKEN_FORMAT_MESSAGE);
+    expect(githubTokenProblem(42)).toBe(GITHUB_TOKEN_FORMAT_MESSAGE);
+    expect(githubTokenProblem("github_pat_11ABCDEFG0123456789_x")).toBeNull();
+    expect(githubTokenProblem("ghp_0123456789abcdefghij0123")).toBeNull();
   });
 });
 

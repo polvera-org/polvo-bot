@@ -7,6 +7,7 @@ import {
   githubPauseInput,
   githubRepoPatch,
   githubRunListQuery,
+  githubTokenProblem,
   isTerminalGithubRunState,
   paramsOf,
   presetOf,
@@ -349,17 +350,11 @@ export const routes = [
 
   route("POST", `${BASE}/connection`, (ctx) => {
     const state = load(ctx);
-    const parsed = githubConnectInput.safeParse(ctx.body ?? {});
-    const token = parsed.success ? parsed.data.token : "";
-    if (!token.startsWith("github_pat_") && !token.startsWith("ghp_"))
-      throw invalid("Check the token.", {
-        issues: [
-          {
-            key: "token",
-            message: "That doesn't look like a GitHub token. It starts with github_pat_ or ghp_.",
-          },
-        ],
-      });
+    const raw = (ctx.body ?? {}) as { token?: unknown };
+    // The same check and words as the real API (`githubTokenProblem`).
+    const problem = githubTokenProblem(raw.token);
+    if (problem) throw invalid("Check the token.", { issues: [{ key: "token", message: problem }] });
+    const token = githubConnectInput.parse(raw).token;
     // The mock's stand-in for GitHub saying no.
     if (/bad|revoked/i.test(token))
       throw invalid("GitHub didn't accept the token.", {

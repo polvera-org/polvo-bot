@@ -106,7 +106,17 @@ export const githubConnectionSchema = z.object({
 });
 export type GithubConnectionDto = z.infer<typeof githubConnectionSchema>;
 
-/** `POST /api/plugins/github/connection`: checked against GitHub before it is saved. */
+/** The two prefixes GitHub gives personal access tokens. */
+export const GITHUB_TOKEN_PREFIXES = ["github_pat_", "ghp_"] as const;
+/** What the token field says when the text is not a GitHub token (the same shape as a refusal). */
+export const GITHUB_TOKEN_FORMAT_MESSAGE =
+  "That doesn't look like a GitHub token. It starts with github_pat_ or ghp_.";
+
+/**
+ * `POST /api/plugins/github/connection`: checked against GitHub before it is saved. A token that
+ * fails this check, or that GitHub refuses, is answered `400 validation_error` with
+ * `details.issues: [{ key: "token", message }]` (see `githubTokenProblem`), never a bare 400.
+ */
 export const githubConnectInput = z.object({
   token: z
     .string()
@@ -116,6 +126,18 @@ export const githubConnectInput = z.object({
     .regex(/^[A-Za-z0-9_]+$/, "That does not look like a GitHub token."),
 });
 export type GithubConnectInput = z.input<typeof githubConnectInput>;
+
+/**
+ * Why a pasted token cannot be a GitHub token, or null when it might be. The API and the mock
+ * both answer this as the `token` issue, so the field shows the same words either way.
+ */
+export function githubTokenProblem(token: unknown): string | null {
+  const parsed = githubConnectInput.safeParse({ token });
+  if (!parsed.success) return GITHUB_TOKEN_FORMAT_MESSAGE;
+  return GITHUB_TOKEN_PREFIXES.some((p) => parsed.data.token.startsWith(p))
+    ? null
+    : GITHUB_TOKEN_FORMAT_MESSAGE;
+}
 
 // --- parameters shared by nodes and the repo view ------------------------------------------------
 
@@ -767,7 +789,8 @@ export const githubRunSchema = z
         )),
     { message: "That reason does not belong to that state.", path: ["reason"] },
   )
-  .refine((r) => !(r.kind === "fix" && r.fromFork), {
+  // A fix row on a fork PR exists only to say it was refused: `skipped` with reason `fork`.
+  .refine((r) => !(r.kind === "fix" && r.fromFork) || (r.state === "skipped" && r.reason === "fork"), {
     message: "PRs from forks are never fixed.",
     path: ["kind"],
   });

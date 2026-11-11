@@ -885,6 +885,7 @@ export function buildScenario(
         state: "skipped",
         reason: "fork",
         message: "This PR comes from a fork, so it gets a review only.",
+        fromFork: true,
         minutesAgo: 70,
         automationId: botAuto,
         reviewRunId: ghRunId(11),
