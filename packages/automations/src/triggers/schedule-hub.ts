@@ -20,6 +20,12 @@ export interface FireEvent {
   skip?: "missed";
   /** Do not post a note about a skipped firing in the routine's thread. */
   quiet?: boolean;
+  /**
+   * `allow`: this firing starts a run even while other runs of the automation are active, so a
+   * run that waits for days does not use up other firings' keys (contract G9). The key still
+   * makes the firing exactly-once. Default `skip`: recorded as `skipped/overlap`.
+   */
+  overlap?: "skip" | "allow";
 }
 export type FireFn = (e: FireEvent) => Promise<void>;
 

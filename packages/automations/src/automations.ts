@@ -123,6 +123,8 @@ export interface AutomationsDeps {
   ) => Promise<{ agents: Record<string, string> }>;
   /** Test hook, passed to the runner. */
   onTransition?: (t: Transition) => void;
+  /** A trigger's `arm` that takes longer fails. Default `PLUGIN_DEADLINE_MS["trigger.arm"]` (10 s). */
+  armTimeoutMs?: number;
 }
 
 export interface AutomationInput {
@@ -356,6 +358,7 @@ export function createAutomations(deps: AutomationsDeps): Automations {
     runner,
     log,
     now,
+    ...(deps.armTimeoutMs !== undefined ? { armTimeoutMs: deps.armTimeoutMs } : {}),
   });
 
   const emitChanged = (space: SpaceRef, automationId: string): void =>
