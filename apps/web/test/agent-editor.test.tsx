@@ -298,6 +298,36 @@ describe("agent editor: editing", () => {
     expect(saved.workspaceIds[0]).toBe(saved.defaultWorkspaceId);
   });
 
+  it("Scratch is always there and can be the default beside other folders", async () => {
+    const user = userEvent.setup();
+    const muse = { spaceId: SPACE.muse };
+    const { server } = renderApp(`/agents/${AGENT.museReviewer}/edit`, muse);
+    await screen.findByRole("heading", { level: 1, name: "Edit Code Reviewer" });
+    await user.click(screen.getByRole("button", { name: /Advanced/ }));
+    const folders = await screen.findByRole("group", { name: "Folders" });
+    expect(within(folders).getByRole("checkbox", { name: /Scratch/ })).toBeChecked();
+
+    await user.click(within(folders).getByRole("checkbox", { name: "muse-docs" }));
+    await user.click(within(folders).getByRole("button", { name: "Make Scratch the default" }));
+    expect(within(folders).getByRole("checkbox", { name: "muse-app" })).toBeChecked();
+    expect(within(folders).getByRole("checkbox", { name: "muse-docs" })).toBeChecked();
+    await user.click(await screen.findByRole("button", { name: /1 change/ }));
+    const sheet = await screen.findByRole("dialog", { name: "What you changed" });
+    expect(within(sheet).getByText("Scratch (default), muse-app and muse-docs")).toBeInTheDocument();
+    await user.click(within(sheet).getByRole("button", { name: "Back to editing" }));
+
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(async () => {
+      const res = await server.fetch(`/api/agents/${AGENT.museReviewer}`, {
+        headers: { "x-space-id": SPACE.muse },
+      });
+      expect(await res.json()).toMatchObject({
+        defaultWorkspaceId: null,
+        workspaceIds: [expect.any(String), expect.any(String)],
+      });
+    });
+  });
+
   it("says a harness that cannot reach more folders works in the default one only", async () => {
     const user = userEvent.setup();
     renderApp(`/agents/${AGENT.museBuilder}/edit`, { spaceId: SPACE.muse });

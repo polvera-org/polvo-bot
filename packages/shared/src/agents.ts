@@ -30,7 +30,8 @@ const agentFields = {
   defaultWorkspaceId: z.uuid().nullable(),
   /**
    * Every folder the agent may use, default included (first in the DTO). The agent picks among them
-   * from the conversation. Writing it with no default makes the first one the default.
+   * from the conversation. Writing it with no default in the body keeps the current default when
+   * listed, else makes the first one it; a null default is scratch, with every listed folder an extra.
    */
   workspaceIds: z.array(z.uuid()).max(50),
   /** Free list of tool names (validated as strings only for now). */
@@ -64,7 +65,8 @@ export const agentInputSchema = z.object({
   instructions: agentFields.instructions.default(""),
   harness: agentFields.harness.default(null),
   model: agentFields.model.default(null),
-  defaultWorkspaceId: agentFields.defaultWorkspaceId.default(null),
+  /** Absent: the first listed folder, or scratch when none. Null: scratch. */
+  defaultWorkspaceId: agentFields.defaultWorkspaceId.optional(),
   workspaceIds: agentFields.workspaceIds.optional(),
   allowedTools: agentFields.allowedTools.default([]),
   skills: agentFields.skills.default([]),

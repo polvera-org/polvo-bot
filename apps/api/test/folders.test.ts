@@ -13,9 +13,11 @@ describe("foldersOf", () => {
   });
 
   it("create: the first folder is the default unless one is named", () => {
+    expect(foldersOf({ workspaceIds: [A, B] })).toEqual({ defaultWorkspaceId: A, extras: [B] });
+    // A null default is scratch: every listed folder is an extra.
     expect(foldersOf({ defaultWorkspaceId: null, workspaceIds: [A, B] })).toEqual({
-      defaultWorkspaceId: A,
-      extras: [B],
+      defaultWorkspaceId: null,
+      extras: [A, B],
     });
     expect(foldersOf({ defaultWorkspaceId: B, workspaceIds: [A, B, A] })).toEqual({
       defaultWorkspaceId: B,
@@ -37,13 +39,17 @@ describe("foldersOf", () => {
     expect(foldersOf({ workspaceIds: [A, B] }, current)).toEqual({ defaultWorkspaceId: B, extras: [A] });
     expect(foldersOf({ workspaceIds: [C, A] }, current)).toEqual({ defaultWorkspaceId: C, extras: [A] });
     expect(foldersOf({ workspaceIds: [] }, current)).toEqual({ defaultWorkspaceId: null, extras: [] });
+    expect(foldersOf({ defaultWorkspaceId: null, workspaceIds: [A, B] }, current)).toEqual({
+      defaultWorkspaceId: null,
+      extras: [A, B],
+    });
   });
 
   it("patch: only a default replaces it and keeps the extras, never adding the old default", () => {
     const current = { defaultWorkspaceId: A, extraWorkspaceIds: [B, C] };
     expect(foldersOf({ defaultWorkspaceId: B }, current)).toEqual({ defaultWorkspaceId: B, extras: [C] });
-    // "No folder" from a one-folder screen: no extras either.
-    expect(foldersOf({ defaultWorkspaceId: null }, current)).toEqual({ defaultWorkspaceId: null, extras: [] });
+    // Scratch as the default keeps the extras.
+    expect(foldersOf({ defaultWorkspaceId: null }, current)).toEqual({ defaultWorkspaceId: null, extras: [B, C] });
   });
 });
 

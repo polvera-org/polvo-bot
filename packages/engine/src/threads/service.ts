@@ -564,6 +564,26 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
     }
   }
 
+  /**
+   * A fresh conversation (/new, /clear) starts in the agent's default folder as it is now (null:
+   * scratch), not in the folder the last one used. Undefined: it already is there, or no agent.
+   */
+  async function freshFolder(space: SpaceRef, thread: Thread): Promise<string | null | undefined> {
+    const agentId = thread.agentId;
+    if (!agentId) return undefined;
+    return inSpace(space, async (db) => {
+      const agent = await getAgent(db, agentId);
+      if (!agent || agent.deletedAt) return undefined;
+      const current = thread.currentSessionId ? await getSession(db, thread.currentSessionId) : null;
+      const want = agent.defaultWorkspaceId ?? null;
+      if (want) {
+        const ws = await getWorkspace(db, want);
+        if (!ws || ws.archivedAt) return undefined;
+      }
+      return (current?.workspaceId ?? null) === want ? undefined : want;
+    });
+  }
+
   async function command(
     space: SpaceRef,
     threadId: string,
@@ -574,9 +594,11 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
       const thread = await threadOf(space, threadId);
       if (compacting.has(threadId)) return { ok: false, reason: "busy", runId: null };
       if (cmd.kind === "compact") return compactNow(space, thread, cmd.by);
+      const folder = await freshFolder(space, thread);
       const result = await nextSegment(space, thread, {
         reason: cmd.kind,
         by: cmd.by,
+        ...(folder !== undefined ? { workspaceId: folder } : {}),
         ...(cmd.decision ? { decision: cmd.decision } : {}),
         ...(cmd.commitMessage !== undefined ? { commitMessage: cmd.commitMessage } : {}),
       });

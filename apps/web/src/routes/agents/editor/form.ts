@@ -141,10 +141,11 @@ function fields(f: EditorForm) {
     harness: f.harness || null,
     model: f.harness ? f.model || null : null,
     defaultWorkspaceId: f.workspaceId || null,
-    // Every folder, the default first; extras only beside a default.
-    workspaceIds: f.workspaceId
-      ? [f.workspaceId, ...f.extraWorkspaceIds.filter((id) => id !== f.workspaceId)]
-      : [],
+    // Every folder, the default first; a null default is Scratch, the rest still extras.
+    workspaceIds: [
+      ...(f.workspaceId ? [f.workspaceId] : []),
+      ...f.extraWorkspaceIds.filter((id) => id !== f.workspaceId),
+    ],
     allowedTools: f.tools,
     skills: f.skills,
     avatarSeed: seedOf(f),
@@ -208,10 +209,10 @@ export interface Change {
 const list = (ids: string[], name: (id: string) => string) =>
   ids.length === 0 ? "none" : ids.map(name).join(", ");
 
-/** "site (default), api and docs", or "No folder". */
+/** "site (default), api and docs", "Scratch (default) and api", or "Scratch". */
 function foldersText(f: Pick<EditorForm, "workspaceId" | "extraWorkspaceIds">, l: Lookups): string {
-  if (!f.workspaceId) return "No folder";
-  const names = [`${l.workspace(f.workspaceId)}${f.extraWorkspaceIds.length ? " (default)" : ""}`];
+  const first = f.workspaceId ? l.workspace(f.workspaceId) : "Scratch";
+  const names = [`${first}${f.extraWorkspaceIds.length ? " (default)" : ""}`];
   names.push(...f.extraWorkspaceIds.filter((id) => id !== f.workspaceId).map(l.workspace));
   return names.length <= 1
     ? names.join("")

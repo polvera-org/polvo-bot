@@ -66,7 +66,7 @@ export function AdvancedSection({
             harness.manyFolders === false &&
             form.extraWorkspaceIds.length > 0
               ? `${harness.name} works in the default folder only. The other folders are used with a harness that can reach more than one, like Claude Code.`
-              : "Folders or code projects the agent may use. Each chat starts in the default one; the agent picks the folder the conversation is about. With none, it starts each chat in an empty folder of its own."
+              : "Folders or code projects the agent may use. Each chat starts in the default one; the agent picks the folder the conversation is about. Scratch, an empty folder per chat, is always there and is the default until you pick another."
           }
         >
           <FolderPicker

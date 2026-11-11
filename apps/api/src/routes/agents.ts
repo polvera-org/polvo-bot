@@ -50,9 +50,9 @@ export async function loadAgentDto(db: TenantDb, id: string, market: Market): Pr
 
 /**
  * The default folder and the extra ones from a create or patch body (design: multi-folder).
- * `workspaceIds` lists every folder; without a default (null or absent), the current one stays
- * when it is listed, else the first one becomes it. Only `defaultWorkspaceId`: the extras stay;
- * only `defaultWorkspaceId: null` means no folder at all.
+ * A null default is scratch: the agent starts in a scratch folder and every listed folder is an
+ * extra. `workspaceIds` lists every folder; with no default in the body, the current one stays when
+ * it is listed, else the first one becomes it. Only `defaultWorkspaceId`: the extras stay.
  * Undefined: the body changes neither.
  */
 export function foldersOf(
@@ -62,13 +62,11 @@ export function foldersOf(
   if (b.workspaceIds === undefined) {
     if (b.defaultWorkspaceId === undefined) return undefined;
     const d = b.defaultWorkspaceId;
-    // No default means no folder at all: extras exist only beside a default.
-    if (d === null) return { defaultWorkspaceId: null, extras: [] };
     return { defaultWorkspaceId: d, extras: current.extraWorkspaceIds.filter((id) => id !== d) };
   }
   const ids = [...new Set(b.workspaceIds)];
   const keep = current.defaultWorkspaceId && ids.includes(current.defaultWorkspaceId) ? current.defaultWorkspaceId : null;
-  const d = b.defaultWorkspaceId ?? (b.defaultWorkspaceId === null ? (ids[0] ?? null) : (keep ?? ids[0] ?? null));
+  const d = b.defaultWorkspaceId !== undefined ? b.defaultWorkspaceId : (keep ?? ids[0] ?? null);
   return { defaultWorkspaceId: d, extras: ids.filter((id) => id !== d) };
 }
 
