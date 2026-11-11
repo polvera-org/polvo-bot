@@ -5,8 +5,14 @@ import { randomUUID } from "node:crypto";
 import { access } from "node:fs/promises";
 
 import type { Logger, PinnedCheckout, SpaceRef } from "@polvo/kernel";
-import { getWorkspace, updateSession } from "@polvo/db";
-import type { Agent, Session, Workspace } from "@polvo/db";
+import {
+  getWorkspace,
+  listAgentWorkspaceIds,
+  listSessionWorkspaces,
+  updateSession,
+  upsertSessionWorkspace,
+} from "@polvo/db";
+import type { Agent, Session, SessionWorkspace, Workspace } from "@polvo/db";
 import { isWorkspaceError, makeSlug } from "@polvo/workspaces";
 import type { CheckoutRef, GitAuth, Workspaces } from "@polvo/workspaces";
 
@@ -30,6 +36,41 @@ export interface Workdir {
   memoryDir: string | null;
   /** True when this call created the folder. */
   created: boolean;
+  /**
+   * The agent's extra folders this run may also use: one checkout each, beside `path`. Empty for a
+   * helper's session and an untrusted run.
+   */
+  extras: ExtraWorkdir[];
+  /** Extra folders that could not be prepared, as one sentence each for the run's notice. */
+  skipped: string[];
+}
+
+/** A session's checkout of one of its agent's extra folders. */
+export interface ExtraWorkdir {
+  workspace: Workspace;
+  path: string;
+  branch: string;
+  checkout: CheckoutRef;
+}
+
+/** Where a session's checkout of an extra folder lives: a sibling of its default checkout. */
+export const extraCheckoutName = (sessionId: string, workspaceId: string): string =>
+  `${sessionId}--${workspaceId}`;
+
+/** A `session_workspaces` row as `@polvo/workspaces` wants it. Null once discarded. */
+export function extraCheckoutRefOf(
+  spaces: Spaces,
+  rt: SpaceRuntime,
+  row: Pick<SessionWorkspace, "workspaceId" | "checkoutPath" | "branch" | "baseSha">,
+): CheckoutRef | null {
+  if (!row.checkoutPath) return null;
+  return {
+    mirrorPath: spaces.paths(rt).mirror(row.workspaceId),
+    checkoutPath: row.checkoutPath,
+    branch: row.branch,
+    baseSha: row.baseSha,
+    runAs: rt.runAs,
+  };
 }
 
 export interface WorkdirDeps {
@@ -75,18 +116,160 @@ export function createWorkdirs(deps: WorkdirDeps) {
     return { agentSlug: agent.slug, dir };
   }
 
-  /** The session's folder, created if this is its first run. */
+  /**
+   * The session's folders, created if this is their first run: the default one (the cwd), then one
+   * checkout per extra folder of its agent. A broken default fails; a broken extra is skipped.
+   * `extras: false` (the default): the default folder only, for a harness that cannot be given
+   * more, and for callers that need just the cwd.
+   */
   async function ensure(
     space: SpaceRef,
     rt: SpaceRuntime,
     session: Session,
     agent: Agent,
+    o: { extras?: boolean } = {},
   ): Promise<Workdir> {
+    const memory = await memoryOf(rt, agent);
+    const main = await ensureDefault(space, rt, session, agent, memory);
+    if (!o.extras) return { ...main, extras: [], skipped: [] };
+    const { extras, skipped } = await ensureExtras(space, rt, main.session, agent, memory);
+    return { ...main, extras, skipped };
+  }
+
+  /** Refreshes a mirror's base branch; a failed fetch is not fatal (the last known base is used). */
+  async function refreshBase(space: SpaceRef, rt: SpaceRuntime, workspace: Workspace) {
+    const mirrorPath = spaces.paths(rt).mirror(workspace.id);
+    try {
+      if (workspace.cloneCredentialId)
+        await deps.credentials.withGitAuth(space, workspace.cloneCredentialId, (auth) =>
+          workspaces.updateBase({ mirrorPath, auth }),
+        );
+      else await workspaces.updateBase({ mirrorPath });
+    } catch (err) {
+      deps.log.warn(
+        { workspaceId: workspace.id, err: deps.redactor.redactError(err) },
+        "could not refresh the workspace's base",
+      );
+    }
+  }
+
+  /**
+   * One checkout per extra folder the agent has now, beside the default one, in the space's own
+   * checkouts root. A helper's session gets none: it works in its caller's folder.
+   */
+  async function ensureExtras(
+    space: SpaceRef,
+    rt: SpaceRuntime,
+    session: Session,
+    agent: Agent,
+    memory: { agentSlug: string; dir: string },
+  ): Promise<{ extras: ExtraWorkdir[]; skipped: string[] }> {
+    const extras: ExtraWorkdir[] = [];
+    const skipped: string[] = [];
+    if (session.parentSessionId) return { extras, skipped };
+    const ids = (await inSpace(space, (db) => listAgentWorkspaceIds(db, agent.id))).filter(
+      (id) => id !== session.workspaceId,
+    );
+    if (ids.length === 0) return { extras, skipped };
+    const rows = await inSpace(space, (db) => listSessionWorkspaces(db, session.id));
+    const paths = spaces.paths(rt);
+    for (const id of ids) {
+      const workspace = await inSpace(space, (db) => getWorkspace(db, id));
+      if (!workspace || workspace.archivedAt) continue;
+      const row = rows.find((r) => r.workspaceId === id);
+      if (row?.checkoutPath && (await exists(row.checkoutPath))) {
+        await workspaces
+          .linkMemory({
+            path: row.checkoutPath,
+            agentSlug: memory.agentSlug,
+            memoryDir: memory.dir,
+            runAs: rt.runAs,
+          })
+          .catch((err: unknown) =>
+            deps.log.warn({ err: deps.redactor.redactError(err) }, "could not link agent memory"),
+          );
+        const ref = extraCheckoutRefOf(spaces, rt, row)!;
+        extras.push({ workspace, path: row.checkoutPath, branch: row.branch, checkout: ref });
+        continue;
+      }
+      if (workspace.status !== "ready" || !workspace.baseBranch) {
+        skipped.push(
+          workspace.status === "cloning"
+            ? `The folder "${workspace.name}" is still being cloned, so it is not available in this run.`
+            : `The folder "${workspace.name}" is not ready, so it is not available in this run.`,
+        );
+        continue;
+      }
+      await refreshBase(space, rt, workspace);
+      const make = (slug: string) =>
+        workspaces.createCheckout({
+          mirrorPath: paths.mirror(workspace.id),
+          checkoutPath: paths.checkout(extraCheckoutName(session.id, workspace.id)),
+          baseBranch: workspace.baseBranch!,
+          slug,
+          runAs: rt.runAs,
+          gid: rt.gid,
+          memory,
+        });
+      // The default folder's branch name when it is free there, else a fresh one.
+      let slug = session.slug ?? makeSlug(session.title || agent.name);
+      let made: { branch: string; baseSha: string; checkoutPath: string };
+      try {
+        try {
+          made = await make(slug);
+        } catch (err) {
+          if (!isWorkspaceError(err, "conflict")) throw err;
+          slug = makeSlug(session.title || agent.name);
+          made = await make(slug);
+        }
+      } catch (err) {
+        deps.log.warn(
+          { workspaceId: workspace.id, err: deps.redactor.redactError(err) },
+          "could not prepare an extra folder",
+        );
+        skipped.push(
+          `The folder "${workspace.name}" could not be prepared, so it is not available in this run.`,
+        );
+        continue;
+      }
+      await inSpace(space, (db) =>
+        upsertSessionWorkspace(db, {
+          sessionId: session.id,
+          workspaceId: workspace.id,
+          slug,
+          branch: made.branch,
+          baseSha: made.baseSha,
+          checkoutPath: made.checkoutPath,
+        }),
+      );
+      extras.push({
+        workspace,
+        path: made.checkoutPath,
+        branch: made.branch,
+        checkout: {
+          mirrorPath: paths.mirror(workspace.id),
+          checkoutPath: made.checkoutPath,
+          branch: made.branch,
+          baseSha: made.baseSha,
+          runAs: rt.runAs,
+        },
+      });
+    }
+    return { extras, skipped };
+  }
+
+  /** The session's default folder (the cwd), created if this is its first run. */
+  async function ensureDefault(
+    space: SpaceRef,
+    rt: SpaceRuntime,
+    session: Session,
+    agent: Pick<Agent, "name">,
+    memory: { agentSlug: string; dir: string },
+  ): Promise<Omit<Workdir, "extras" | "skipped">> {
     const paths = spaces.paths(rt);
     const workspace = session.workspaceId
       ? await inSpace(space, (db) => getWorkspace(db, session.workspaceId!))
       : null;
-    const memory = await memoryOf(rt, agent);
 
     if (session.checkoutPath && (await exists(session.checkoutPath))) {
       // A carried checkout may belong to a thread whose agent memory link predates it; relinking is idempotent.
@@ -146,20 +329,8 @@ export function createWorkdirs(deps: WorkdirDeps) {
       );
     const mirrorPath = paths.mirror(workspace.id);
 
-    // A fresh checkout starts from the newest base it can get. A failed fetch is not fatal: the
-    // mirror's last known base is used.
-    try {
-      if (workspace.cloneCredentialId)
-        await deps.credentials.withGitAuth(space, workspace.cloneCredentialId, (auth) =>
-          workspaces.updateBase({ mirrorPath, auth }),
-        );
-      else await workspaces.updateBase({ mirrorPath });
-    } catch (err) {
-      deps.log.warn(
-        { workspaceId: workspace.id, err: deps.redactor.redactError(err) },
-        "could not refresh the workspace's base",
-      );
-    }
+    // A fresh checkout starts from the newest base it can get.
+    await refreshBase(space, rt, workspace);
 
     let created: { branch: string; baseSha: string; checkoutPath: string };
     const slug = makeSlug(session.title || agent.name);

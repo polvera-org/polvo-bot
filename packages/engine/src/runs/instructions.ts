@@ -9,6 +9,10 @@ export function runInstructions(p: {
   ownerName: string;
   session: Pick<Session, "branch" | "summary">;
   workspace: Pick<Workspace, "name"> | null;
+  /** The cwd, absolute. Named only when there are extra folders to tell it apart from. */
+  workdir?: string;
+  /** The extra folders this run may also use, beside the cwd. */
+  extras?: readonly { name: string; path: string; branch: string }[];
   timezone: string;
   now: Date;
   hasTools: boolean;
@@ -33,6 +37,8 @@ export function runInstructions(p: {
       "You are working in a scratch folder that is not a git repository. Files you create there are kept for this conversation.",
     );
   }
+  const folders = foldersLine(p);
+  if (folders) lines.push(folders);
   // The link in the checkout points outside it; the real path is the one the harness allows, and
   // file search does not follow links, so the agent is given the real one.
   const memory = p.memoryDir
@@ -99,6 +105,29 @@ export function untrustedInstructions(p: {
  */
 export const OWNER_FACING_LINE =
   "The owner uses this app, not a terminal or file browser. Never tell them to open a file path or to edit settings by internal tool names (such as mcp__… names): give them a link or card the app made, or say plainly what is missing. Never invent a URL, and never type or retype a link from a teammate's report: when the app shows a card (such as a page preview), point the owner to the card.";
+
+/**
+ * With extra folders: every folder the run may use, the default first, and how to pick one. Each
+ * extra is its own checkout on its own `agent/*` branch, under the same rules as the cwd.
+ */
+export function foldersLine(p: {
+  workspace: Pick<Workspace, "name"> | null;
+  session: Pick<Session, "branch">;
+  workdir?: string;
+  extras?: readonly { name: string; path: string; branch: string }[];
+}): string | null {
+  const extras = p.extras ?? [];
+  if (extras.length === 0) return null;
+  const here = p.workdir ? `${p.workdir}, ` : "";
+  const main = p.workspace
+    ? `"${p.workspace.name}" (${here}the default and your current directory${p.session.branch ? `, branch ${p.session.branch}` : ""})`
+    : `a scratch folder (${here}the default and your current directory)`;
+  const others = extras.map((e) => `"${e.name}" (${e.path}, branch ${e.branch})`);
+  return [
+    `Folders you can use: ${[main, ...others].join(", ")}.`,
+    "Work in the folder the conversation is about, using its full path with your file tools; if it is not clear which one, ask the owner before changing anything. The same rules apply in every folder: leave changes uncommitted, do not push, do not switch branches.",
+  ].join(" ");
+}
 
 /** For a run with the page tools: a built page always ends as a private preview. */
 function pagesLine(tools: readonly string[]): string | null {

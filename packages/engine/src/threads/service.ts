@@ -34,6 +34,7 @@ import {
   listSessionRuns,
   listThreadSegments,
   markThreadRead,
+  moveSessionWorkspaces,
   settleQueuedMessage,
   startSegment as dbStartSegment,
   updateSession,
@@ -502,6 +503,9 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
           : {}),
       });
       if (!created) throw new EngineError("not_found", "That thread does not exist.");
+      // The extra folders always come along: the question above is about the default folder only,
+      // and their work is never lost to a segment change.
+      if (from) await moveSessionWorkspaces(db, from.id, created.id);
       if (!carry || !from?.checkoutPath) return created;
       const moved = await updateSession(db, created.id, {
         slug: from.slug,
