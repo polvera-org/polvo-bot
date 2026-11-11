@@ -60,7 +60,7 @@ steps:
     title: "Design: plugin system hardening, GitHub plugin, who owns which files (Opus)"
     depends_on: [audit-health, audit-security, contract]
     artifacts: [docs/plans/health-github.design.md]
-    status: todo
+    status: doing
 
   # Each implement step owns the files the design gives it. Separate worktrees.
   - id: kernel
@@ -109,7 +109,7 @@ steps:
     title: "GitHub settings screen against the contract: connect, repo list with two toggles, activity (Opus)"
     depends_on: [contract]
     artifacts: [apps/web/src/routes/settings, apps/web/src/mock]
-    status: todo
+    status: doing
 
   - id: review
     phase: verify
