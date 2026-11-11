@@ -51,6 +51,9 @@ async function fetchJson<T>(server: MockServer, path: string, init: RequestInit 
 
 describe("automations list", () => {
   it("splits on from off and says when, and how the last run went", async () => {
+    // The mock seeds the last run 4 h before "now": a fixed afternoon keeps it "today" whatever the
+    // real clock says (it failed after local midnight). Only Date is faked; timers stay real.
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 10, 10, 15, 0) });
     renderApp("/automations", polvera);
     expect(await title("Automations")).toBeInTheDocument();
     const p = await inPage();
