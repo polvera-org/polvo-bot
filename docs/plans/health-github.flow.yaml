@@ -127,11 +127,19 @@ steps:
     artifacts: [apps/web/src/routes/settings, apps/web/src/mock]
     status: done
 
+  - id: web-push
+    phase: implement
+    agent: ada
+    title: "Web Push notifications: needs-you, escalations, run done; PWA permission flow (Opus)"
+    depends_on: [design]
+    artifacts: [apps/web/public/sw.js, apps/web/src, apps/api/src, packages/db]
+    status: doing
+
   - id: review
     phase: verify
     agent: nebula
     title: "QA and security review of everything built, including the fixes (Opus)"
-    depends_on: [kernel, automations-gaps, security-fixes, refactors, github-review, github-fix, github-ui]
+    depends_on: [kernel, automations-gaps, security-fixes, refactors, github-review, github-fix, github-ui, web-push]
     artifacts: []
     status: todo
 
@@ -143,11 +151,27 @@ steps:
     artifacts: []
     status: todo
 
+  - id: deploy
+    phase: verify
+    agent: nova
+    title: "Merge to main, push once, deploy to nl-homelab at local.polvo.work behind Caddy (Nova)"
+    depends_on: [live-check, docs]
+    artifacts: [deploy/homelab]
+    status: todo
+
+  - id: plugins-setup
+    phase: verify
+    agent: nova
+    title: "Owner account, Claude, Slack, GitHub on the homelab; polvo-bot space working on its own repo (Nova)"
+    depends_on: [deploy]
+    artifacts: []
+    status: todo
+
   - id: acceptance
     phase: verify
     agent: nova
-    title: "Owner connects GitHub, switches on polvera-org/polvo-bot, reviews locally (human)"
-    depends_on: [live-check]
+    title: "Owner tests the homelab install on the phone: PWA, notifications, GitHub reviews (human)"
+    depends_on: [plugins-setup]
     artifacts: []
     status: todo
 
