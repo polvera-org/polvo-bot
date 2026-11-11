@@ -69,7 +69,14 @@ describe("what a run gets", () => {
   it("print mode, stream-json, no --force; the prompt only on stdin", async () => {
     const r = req({ model: "gpt-5.6-sol-high" });
     const echo = await echoRun(harness(), r);
-    expect(echo.argv).toEqual(["-p", "--output-format", "stream-json", "--model", "gpt-5.6-sol-high"]);
+    expect(echo.argv).toEqual([
+      "-p",
+      "--trust",
+      "--output-format",
+      "stream-json",
+      "--model",
+      "gpt-5.6-sol-high",
+    ]);
     expect(echo.argv.join(" ")).not.toMatch(/--force|--yolo|-f\b/);
     expect(echo.stdin).toContain(r.prompt);
     expect(echo.argv.join(" ")).not.toContain(r.prompt);
@@ -263,7 +270,16 @@ describe("resume", () => {
     const id = sessionOf("resume");
     const h = harness(undefined, { features: { resume: true } });
     const echo = await echoRun(h, req({ conversationId: id, instructions: "Be brief." }), "resume");
-    expect(echo.argv).toEqual(["-p", "--output-format", "stream-json", "--resume", id]);
+    expect(echo.argv).toEqual([
+      "-p",
+      "--trust",
+      "--output-format",
+      "stream-json",
+      "--resume",
+      id,
+      "--model",
+      "auto",
+    ]);
     expect(echo.stdin).not.toContain("Be brief.");
 
     const r = req({ conversationId: id });

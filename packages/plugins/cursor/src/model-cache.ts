@@ -15,6 +15,11 @@ export const MODEL_LIST_WAIT_MS = 8_000;
 export interface ModelCache {
   /** The list: fresh, else stale while a new one is fetched, else curated after a wait. Never rejects. */
   get(): Promise<HarnessModel[]>;
+  /**
+   * Whether the account offers `id`: true or false from a live list, null when only the curated
+   * list is known (the CLI could not list), so nothing is refused on a guess.
+   */
+  known(id: string): Promise<boolean | null>;
   /** Mark the list stale: the next `get` lists again (health checked). */
   invalidate(): void;
 }
@@ -31,7 +36,7 @@ export function createModelCache(o: {
   now?: () => number;
 }): ModelCache {
   const now = o.now ?? Date.now;
-  let entry: { models: HarnessModel[]; until: number } | null = null;
+  let entry: { models: HarnessModel[]; until: number; live: boolean } | null = null;
   let inFlight: Promise<HarnessModel[]> | null = null;
   let generation = 0;
   const copy = (ms: HarnessModel[]) => ms.map((m) => ({ ...m }));
@@ -46,6 +51,7 @@ export function createModelCache(o: {
     if (gen === generation)
       entry = {
         models: copy(models),
+        live: ok,
         until: now() + (ok ? (o.ttlMs ?? MODEL_LIST_TTL_MS) : (o.retryMs ?? MODEL_LIST_RETRY_MS)),
       };
     return models;
@@ -61,20 +67,27 @@ export function createModelCache(o: {
     return inFlight;
   }
 
+  async function get(): Promise<HarnessModel[]> {
+    if (entry && now() < entry.until) return copy(entry.models);
+    const pending = start();
+    if (entry) return copy(entry.models);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const waited = new Promise<HarnessModel[]>((resolve) => {
+      timer = setTimeout(() => resolve(CURSOR_MODELS), o.waitMs ?? MODEL_LIST_WAIT_MS);
+    });
+    try {
+      return copy(await Promise.race([pending, waited]));
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   return {
-    async get() {
-      if (entry && now() < entry.until) return copy(entry.models);
-      const pending = start();
-      if (entry) return copy(entry.models);
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const waited = new Promise<HarnessModel[]>((resolve) => {
-        timer = setTimeout(() => resolve(CURSOR_MODELS), o.waitMs ?? MODEL_LIST_WAIT_MS);
-      });
-      try {
-        return copy(await Promise.race([pending, waited]));
-      } finally {
-        clearTimeout(timer);
-      }
+    get,
+    async known(id) {
+      await get();
+      if (!entry?.live) return null;
+      return entry.models.some((m) => m.id === id);
     },
     invalidate() {
       generation++;

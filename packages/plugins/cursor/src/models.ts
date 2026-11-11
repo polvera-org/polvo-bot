@@ -76,6 +76,17 @@ export const CURSOR_MODELS: HarnessModel[] = [
 export const CURSOR_DEFAULT_MODEL = "auto";
 
 /**
+ * Ids of the 2025 stub that Cursor no longer serves ("NonRetriableError: Provider Error" on
+ * 2026.11.10). A run that names one runs on `auto` instead, with a notice, even when the live list
+ * cannot be read.
+ */
+export const RETIRED_MODELS: ReadonlySet<string> = new Set([
+  "sonnet-4",
+  "sonnet-4-thinking",
+  "gpt-5",
+]);
+
+/**
  * Anthropic list prices for families the curated list does not carry, so their long-tail ids
  * (every effort level is the same model at the same per-token price) are priced too. Source:
  * Anthropic's model table, cached 2026-11-03.
