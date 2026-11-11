@@ -2,7 +2,17 @@
 // them to each other, and returns one object. `apps/api` calls `createEngine` once; see
 // "What the API must call" in the README for the order.
 import type { Disposable, Services, SpaceRef } from "@polvo/kernel";
-import { Approvals, Audit, Budget, Intake, Redact, Runs, Sessions, Tools } from "@polvo/kernel";
+import {
+  Approvals,
+  Audit,
+  Budget,
+  Intake,
+  ManagedWorkspaces,
+  Redact,
+  Runs,
+  Sessions,
+  Tools,
+} from "@polvo/kernel";
 import { RunNetwork } from "@polvo/kernel/harness";
 
 import { createApprovals } from "../approvals/index.js";
@@ -18,6 +28,7 @@ import type { EngineExtension } from "../extension/index.js";
 import { createIntake } from "../intake/index.js";
 import type { EngineIntake } from "../intake/index.js";
 import { recoverSpace } from "../recovery/index.js";
+import { createManagedWorkspaces } from "../workspaces-service.js";
 import type { RecoveryReport } from "../recovery/index.js";
 import { createRunner } from "../runs/index.js";
 import type { EngineRuns } from "../runs/index.js";
@@ -160,6 +171,14 @@ export function createEngine(o: EngineOptions): Engine {
   );
   const sessions = createSessions({ threads, actions, redactor, events });
   const intake = createIntake({ deps, spaces, threads, runs: runner, audit });
+  const managed = createManagedWorkspaces({
+    config,
+    spaces,
+    workspaces: deps.workspaces,
+    actions,
+    redactor,
+    log,
+  });
 
   // An approval is a row; these keep everything that shows one in step with it.
   approvals.setRememberer(
@@ -208,6 +227,7 @@ export function createEngine(o: EngineOptions): Engine {
         services.provide(Intake, intake),
         services.provide(Audit, audit),
         services.provide(RunNetwork, runner.runNetwork),
+        services.provide(ManagedWorkspaces, managed),
       ];
       // Hosts were told to provide these two themselves; one that did keeps its own.
       if (!services.maybe(Budget)) handles.push(services.provide(Budget, deps.budget));

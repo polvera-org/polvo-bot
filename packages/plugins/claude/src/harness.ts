@@ -38,6 +38,9 @@ export const CLAUDE_CAPABILITIES: HarnessCapabilities = {
   toolCallHoldMs: CLAUDE_TOOL_CALL_HOLD_MS,
   contextUsage: true,
   compaction: "self",
+  // Profile "untrusted" (design §6.1): `buildClaudeArgs` gives file tools only, no skills, no MCP,
+  // no shell, no web, `dontAsk`/`acceptEdits` with no prompts, and refuses to resume.
+  untrusted: true,
 };
 
 /** Hosts the CLI reached through a CONNECT proxy on 2.1.322 with nonessential traffic left on. */
@@ -130,9 +133,11 @@ export function createClaudeHarness(o: ClaudeHarnessOptions = {}): Harness {
       await Promise.all(
         Object.values(sandboxCacheDirs(req)).map((d) => mkdir(d, { recursive: true, mode: 0o700 })),
       );
+    // Untrusted (design §6.1): no skills and no app tools are even written.
+    const untrusted = req.profile === "untrusted";
     const files = await writeRunFiles(req, {
-      withSkills: !summary,
-      withMcp: !summary,
+      withSkills: !summary && !untrusted,
+      withMcp: !summary && !untrusted,
       settings: claudeSettings(req, o.sandbox ?? null),
     });
     const args = buildClaudeArgs({

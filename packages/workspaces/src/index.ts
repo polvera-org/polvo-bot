@@ -39,6 +39,8 @@ export {
 } from "./remote.js";
 export type { FetchLike, GitAuth, OpenPrInput, OpenPrResult } from "./remote.js";
 
+export { FETCH_REF_RE, isStrippedConfigPath, strippedNotice, strippedOf } from "./pinned.js";
+
 export { attachmentPromptLine, sniffImage } from "./attachments.js";
 export type { ImageType } from "./attachments.js";
 

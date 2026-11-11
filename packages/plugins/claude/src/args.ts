@@ -10,6 +10,19 @@ export const PERMISSION_TOOL = "permission";
 const READ_TOOLS = ["Read", "Glob", "Grep"];
 const EDIT_TOOLS = ["Read", "Write", "Edit", "Glob", "Grep", "Bash"];
 const WEB_TOOLS = ["WebFetch", "WebSearch"];
+/** Untrusted edit runs (design §6.1.5): file edits, never a shell. */
+const UNTRUSTED_EDIT_TOOLS = ["Edit", "Write"];
+/** Untrusted runs: anything that starts a process, reaches the network or loads instructions. */
+export const UNTRUSTED_DENIED = [
+  "Bash",
+  "BashOutput",
+  "KillShell",
+  "Skill",
+  "SlashCommand",
+  "Task",
+  "NotebookEdit",
+  ...WEB_TOOLS,
+];
 /** Never allowed bare: they get path-scoped rules. Bash goes through its own prefix rules. */
 const SCOPED_TOOLS = ["Read", "Glob", "Grep", "Write", "Edit", "Bash"];
 
@@ -140,40 +153,50 @@ export function memoryDirOf(req: Pick<RunRequest, "workdir" | "memoryDir">): str
 /** Argv after the binary. The prompt is not here (stdin), and neither is any secret. */
 export function buildClaudeArgs(o: ClaudeArgsInput): string[] {
   const { req } = o;
+  // Design §6.1.5: file tools only, nothing carried in, nobody asked. Enforced here, whatever the
+  // request's other fields say.
+  const untrusted = req.profile === "untrusted";
+  if (untrusted && o.mode === "resume")
+    throw new Error("an untrusted run never resumes a conversation");
   const summary = req.purpose === "summary";
   const edit = req.permission === "edit" && !summary;
-  const web = req.network && !summary;
-  const skills = o.pluginDir !== null;
+  const web = req.network && !summary && !untrusted;
+  const skills = o.pluginDir !== null && !untrusted;
+  const mcpConfigFile = untrusted ? null : o.mcpConfigFile;
 
-  const tools = unique([
-    ...(edit ? EDIT_TOOLS : READ_TOOLS),
-    ...(skills ? ["Skill"] : []),
-    ...(web ? WEB_TOOLS : []),
-  ]);
-  const appTools = req.mcp && !summary ? req.mcp.tools.map(mcpToolName) : [];
+  const tools = untrusted
+    ? [...READ_TOOLS, ...(edit ? UNTRUSTED_EDIT_TOOLS : [])]
+    : unique([
+        ...(edit ? EDIT_TOOLS : READ_TOOLS),
+        ...(skills ? ["Skill"] : []),
+        ...(web ? WEB_TOOLS : []),
+      ]);
+  const appTools = req.mcp && !summary && !untrusted ? req.mcp.tools.map(mcpToolName) : [];
   // Reads and edits are allowed in the checkout only (`Read` rules cover Glob and Grep, `Edit`
   // rules cover Write); anywhere else they are refused, or asked through the permission tool.
   const wd = resolve(req.workdir);
   // The agent's memory sits outside the checkout, linked in at `.polvo/memory/<agent>`: the CLI
   // checks the link's target, so the real folder gets the same rules as the checkout.
-  const mem = memoryDirOf(req);
+  const mem = untrusted ? null : memoryDirOf(req);
   const allow = unique([
     `Read(/${wd}/**)`,
     ...(mem ? [`Read(/${mem}/**)`] : []),
     ...(edit ? [`Edit(/${wd}/**)`] : []),
     ...(edit && mem ? [`Edit(/${mem}/**)`] : []),
     ...tools.filter((t) => !SCOPED_TOOLS.includes(t)),
-    ...(edit ? DEFAULT_BASH_ALLOW : []),
+    ...(edit && !untrusted ? DEFAULT_BASH_ALLOW : []),
     ...appTools,
-    ...(edit ? (o.extraAllowedTools ?? []) : []),
+    ...(edit && !untrusted ? (o.extraAllowedTools ?? []) : []),
   ]);
   const deny = unique([
     ...DENIED_ALWAYS,
     ...(web ? [] : WEB_TOOLS),
+    ...(untrusted ? UNTRUSTED_DENIED : []),
     ...outsideDenies(req.workdir, mem ? [mem] : []),
     ...runDirDenies(req.runDir),
   ]);
-  const routePrompts = o.permissionTool && edit && req.mcp !== null && o.mcpConfigFile !== null;
+  const routePrompts =
+    !untrusted && o.permissionTool && edit && req.mcp !== null && mcpConfigFile !== null;
 
   const args = [
     "-p",
@@ -188,7 +211,7 @@ export function buildClaudeArgs(o: ClaudeArgsInput): string[] {
     "",
     ...(o.settingsFile ? ["--settings", o.settingsFile] : []),
     "--strict-mcp-config",
-    ...(o.mcpConfigFile ? ["--mcp-config", o.mcpConfigFile] : []),
+    ...(mcpConfigFile ? ["--mcp-config", mcpConfigFile] : []),
     // edit: file edits in the workdir are accepted. read: `dontAsk` denies anything not allowed
     // below; `plan` (architecture table 4.1) adds plan-file instructions to the prompt and writes
     // under ~/.claude/plans, so it is not used.
@@ -214,6 +237,6 @@ export function buildClaudeArgs(o: ClaudeArgsInput): string[] {
   }
   if (req.model) args.push("--model", req.model);
   if (o.instructionsFile) args.push("--append-system-prompt-file", o.instructionsFile);
-  if (o.pluginDir) args.push("--plugin-dir", o.pluginDir);
+  if (o.pluginDir && !untrusted) args.push("--plugin-dir", o.pluginDir);
   return args;
 }

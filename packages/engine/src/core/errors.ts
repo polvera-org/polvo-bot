@@ -12,7 +12,11 @@ export type EngineErrorCode =
   | "unsaved_work"
   | "not_a_chat"
   | "no_checkout"
-  | "refused";
+  | "refused"
+  /** The run cannot be made safe (design §6.1): refused instead of degraded. */
+  | "unavailable"
+  /** The state moved under the caller, e.g. a pinned ref is no longer at the expected commit. */
+  | "conflict";
 
 export class EngineError extends Error {
   readonly code: EngineErrorCode;

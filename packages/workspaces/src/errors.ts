@@ -23,6 +23,8 @@ export type WorkspaceErrorCode =
   | "config"
   /** The branch, checkout or mirror already exists. */
   | "conflict"
+  /** A pinned ref no longer points at the expected commit. */
+  | "stale"
   /** Not a supported image. */
   | "unsupported";
 

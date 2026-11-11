@@ -15,6 +15,7 @@ import {
   lstat,
   mkdir,
   open,
+  readFile,
   readdir,
   realpath,
   rm,
@@ -40,6 +41,7 @@ import {
   realDir,
   safeRepoRel,
 } from "./paths.js";
+import { FETCH_REF_RE, MAX_STRIPPED, strippedOf } from "./pinned.js";
 import { git, util, type GitCall, type RunAs } from "./proc.js";
 import {
   classifyRemoteUrl,
@@ -244,6 +246,14 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
   const slugOf = (branch: string) => branch.slice("agent/".length);
   const indexFile = (mirror: string, branch: string) =>
     path.join(mirror, "polvo", "index", slugOf(branch));
+  /** Host-owned list of the files stripped from a pinned edit checkout (never snapshotted). */
+  const strippedFile = (mirror: string, branch: string) =>
+    path.join(mirror, "polvo", "stripped", slugOf(branch));
+
+  async function strippedList(mirror: string, branch: string): Promise<string[]> {
+    const raw = await readFile(strippedFile(mirror, branch), "utf8").catch(() => "");
+    return raw.split("\0").filter(Boolean);
+  }
 
   /** Fix group ownership and modes of a host-owned tree the harness group may read but not write. */
   async function shareReadOnly(
@@ -466,6 +476,10 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
         c.runAs,
         POLVO_EXCLUDE_PATHSPECS,
       );
+      // A pinned checkout's stripped agent config stays at its tip version: its removal is ours,
+      // not the agent's change, and an agent's own copy of those files is never taken either.
+      const stripped = await strippedList(mirror, c.branch);
+      if (stripped.length) await restoreToTip(G, tip, stripped, `${index}.tip`);
       const tree = (await G(["write-tree"])).stdout.trim();
       const tipTree = (await G(["rev-parse", `${tip}^{tree}`])).stdout.trim();
       const base = [
@@ -824,6 +838,237 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
       }
     },
 
+    /**
+     * A checkout of content nobody vetted, pinned to one commit (contract G3(b), design §6.2):
+     * 1. `fetchRef` is fetched host-side into the mirror as `refs/polvo/pin/<name>` (credentials at
+     *    command scope only); 2. its tip must equal `sha`, else `stale`; 3. `edit` creates
+     *    `refs/heads/<branch>` at `sha`; 4. a shared clone is checked out as the harness user with
+     *    hooks, submodules and filters off (no global config, so no LFS smudge); 5. the clone's
+     *    `origin` and any `credential.*` are removed; 6. agent configuration is stripped
+     *    (`pinned.ts`) and, for `edit`, recorded so snapshots and commits never see it as deleted.
+     * The PR's diff against `baseBranch` is written to `.polvo/pr/diff.patch` with `meta.json`.
+     */
+    async createPinnedCheckout(o: {
+      mirrorPath: string;
+      checkoutPath: string;
+      fetchRef: string;
+      sha: string;
+      mode: "read" | "edit";
+      /** edit only: `agent/<slug>`. */
+      branch?: string;
+      /** For the diff: the branch the change targets. */
+      baseBranch?: string | null;
+      runAs: RunAs | null;
+      gid?: number | null;
+      auth?: GitAuth;
+    }): Promise<{
+      checkoutPath: string;
+      branch: string | null;
+      baseSha: string;
+      pinRef: string;
+      stripped: string[];
+    }> {
+      if (!FETCH_REF_RE.test(o.fetchRef)) throw new WorkspaceError("config", "invalid fetch ref");
+      if (!SHA_RE.test(o.sha)) throw new WorkspaceError("config", "invalid sha");
+      const branch = o.mode === "edit" ? (o.branch ?? "") : null;
+      if (branch !== null && !AGENT_BRANCH_RE.test(branch))
+        throw new WorkspaceError("confinement", "not an agent/* branch");
+      if (o.baseBranch) assertBranchName(o.baseBranch);
+      const gid = o.gid ?? null;
+      const mirror = await mirrorOf(o.mirrorPath);
+      await ensureParent(o.checkoutPath, gid);
+      const target = await newPath(o.checkoutPath, await dataDir(), "checkout");
+      const pinName = path.basename(target).replace(/[^A-Za-z0-9_-]/g, "-");
+      const pinRef = `refs/polvo/pin/${pinName}`;
+
+      const dropRefs = () =>
+        mirrorLocks.run(mirror, async () => {
+          const lines = [`delete ${pinRef}\n`, ...(branch ? [`delete refs/heads/${branch}\n`] : [])];
+          for (const l of lines)
+            await hostGit(mirror, ["update-ref", "--stdin"], { input: l, ok: [0, 1, 128] });
+        });
+
+      await mirrorLocks.run(mirror, async () => {
+        const url = (await hostGit(mirror, ["config", "--get", "remote.origin.url"])).stdout.trim();
+        const source = (
+          await hostGit(mirror, ["config", "--get", "polvo.source"], { ok: [0, 1] })
+        ).stdout.trim();
+        const local = allowLocal || source === "path";
+        await withRemoteEnv(
+          url,
+          o.auth,
+          { allowLocal: local, knownHostsFile: opts.knownHostsFile, tmpRoot: opts.tmpDir },
+          (extraEnv, protocols) =>
+            hostGit(
+              mirror,
+              [
+                "fetch",
+                "--quiet",
+                "--no-tags",
+                "--no-write-fetch-head",
+                "--no-recurse-submodules",
+                "--",
+                url,
+                `+${o.fetchRef}:${pinRef}`,
+              ],
+              { protocols, extraEnv, timeoutMs: netTimeout, safeDirs: local ? [url] : [] },
+            ),
+        );
+        const r = await hostGit(mirror, ["rev-parse", "--verify", "-q", `${pinRef}^{commit}`], {
+          ok: [0, 1],
+        });
+        if (r.code !== 0 || r.stdout.trim() !== o.sha) {
+          await hostGit(mirror, ["update-ref", "-d", pinRef], { ok: [0, 1, 128] });
+          throw new WorkspaceError("stale", "stale");
+        }
+        if (branch) {
+          const created = await hostGit(mirror, ["update-ref", "--stdin"], {
+            input: `create refs/heads/${branch} ${o.sha}\n`,
+            ok: [0, 1, 128],
+          });
+          if (created.code !== 0)
+            throw new WorkspaceError("conflict", `branch ${branch} already exists`);
+        }
+      });
+
+      try {
+        await git(
+          [
+            "clone",
+            "--shared",
+            "--no-checkout",
+            "--no-recurse-submodules",
+            "--quiet",
+            `--template=${path.join(mirror, "polvo", "template")}`,
+            "--",
+            mirror,
+            target,
+          ],
+          {
+            runAs: o.runAs,
+            protocols: ["file"],
+            safeDirs: [mirror],
+            cwd: path.dirname(target),
+            setprivBin,
+            timeoutMs: 300_000,
+          },
+        );
+        const ref: CheckoutRef = {
+          mirrorPath: mirror,
+          checkoutPath: target,
+          branch: branch ?? "agent/pinned",
+          baseSha: o.sha,
+          runAs: o.runAs,
+        };
+        const { gitDir } = await checkoutGitDir(ref);
+        const G = agentGit(ref, gitDir, mirror);
+        const inTree = { workTree: target, timeoutMs: 300_000 };
+        await G(
+          branch
+            ? ["checkout", "-q", "--no-recurse-submodules", "-b", branch, o.sha]
+            : ["checkout", "-q", "--no-recurse-submodules", "--detach", o.sha],
+          inTree,
+        );
+        await G(["remote", "remove", "origin"], { ok: [0, 2, 128] });
+        const creds = await G(["config", "--local", "--name-only", "--get-regexp", "^credential\\."], {
+          ok: [0, 1],
+        });
+        for (const key of new Set(creds.stdout.split("\n").filter(Boolean)))
+          await G(["config", "--local", "--unset-all", key], { ok: [0, 5] });
+
+        // Strip agent configuration. Paths come from the pinned tree (git refuses `..` and `.git`).
+        const listed = (
+          await hostGit(mirror, ["ls-tree", "-r", "-z", "--name-only", "--full-tree", o.sha])
+        ).stdout.split("\0");
+        const { roots, files } = strippedOf(listed);
+        if (files.length > MAX_STRIPPED)
+          throw new WorkspaceError("toolarge", "too many agent configuration files to strip");
+        for (const part of chunks(roots))
+          await util("/bin/rm", ["-rf", "--", ...part.map((p) => path.join(target, p))], {
+            runAs: o.runAs,
+            setprivBin,
+          });
+        if (branch && files.length) {
+          const file = strippedFile(mirror, branch);
+          await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+          await writeFile(file, files.join("\0") + "\0", { mode: 0o600 });
+        }
+
+        const p = (x: string) => path.join(target, ".polvo", x);
+        await mkdirsAs(
+          [path.join(target, ".polvo"), p("attachments"), p("scratch"), p("pr")],
+          o.runAs,
+          gid,
+        );
+        // The change as data, written by the host into a folder no process has touched yet.
+        let mergeBase: string | null = null;
+        if (o.baseBranch) {
+          const mb = await hostGit(mirror, ["merge-base", `refs/heads/${o.baseBranch}`, o.sha], {
+            ok: [0, 1, 128],
+          });
+          mergeBase = mb.code === 0 ? mb.stdout.trim() : null;
+        }
+        let diff = "";
+        if (mergeBase) {
+          const d = await hostGit(
+            mirror,
+            ["diff", "--no-ext-diff", "--no-textconv", "--no-color", mergeBase, o.sha],
+            { timeoutMs: 300_000 },
+          );
+          diff = d.stdout;
+        }
+        if (Buffer.byteLength(diff) > maxDiffBytes)
+          diff = `${Buffer.from(diff).subarray(0, maxDiffBytes).toString("utf8")}\n[diff truncated]\n`;
+        const meta = {
+          fetchRef: o.fetchRef,
+          sha: o.sha,
+          baseBranch: o.baseBranch ?? null,
+          mergeBase,
+          mode: o.mode,
+          hidden: roots,
+        };
+        const share = async (file: string, body: string) => {
+          await writeFile(file, body, { flag: "wx", mode: 0o644 });
+          if (gid !== null) await chown(file, process.getuid?.() ?? -1, gid);
+        };
+        await share(p("pr/diff.patch"), diff);
+        await share(p("pr/meta.json"), `${JSON.stringify(meta, null, 2)}\n`);
+        return { checkoutPath: target, branch, baseSha: o.sha, pinRef, stripped: roots };
+      } catch (e) {
+        await removeTree(target, o.runAs).catch(() => {});
+        await dropRefs().catch(() => {});
+        if (branch) await rm(strippedFile(mirror, branch), { force: true }).catch(() => {});
+        throw e;
+      }
+    },
+
+    /** Remove a pinned checkout, its pin ref and (when `branch` is given) its branch. */
+    async removePinnedCheckout(o: {
+      mirrorPath: string;
+      checkoutPath: string;
+      pinRef: string;
+      branch?: string | null;
+      runAs: RunAs | null;
+    }): Promise<void> {
+      if (!o.pinRef.startsWith("refs/polvo/pin/") || !FETCH_REF_RE.test(o.pinRef))
+        throw new WorkspaceError("config", "not a pin ref");
+      if (o.branch && !AGENT_BRANCH_RE.test(o.branch))
+        throw new WorkspaceError("confinement", "not an agent/* branch");
+      const mirror = await mirrorOf(o.mirrorPath);
+      await removeTree(path.resolve(o.checkoutPath), o.runAs);
+      await mirrorLocks.run(mirror, async () => {
+        await hostGit(mirror, ["update-ref", "-d", o.pinRef], { ok: [0, 1, 128] });
+        if (o.branch)
+          await hostGit(mirror, ["update-ref", "-d", `refs/heads/${o.branch}`], {
+            ok: [0, 1, 128],
+          });
+      });
+      if (o.branch) {
+        await rm(indexFile(mirror, o.branch), { force: true });
+        await rm(strippedFile(mirror, o.branch), { force: true });
+      }
+    },
+
     /** Working folder for a chat with no workspace (WS-6): the checkout layout without `.git`. */
     async createScratch(o: {
       path: string;
@@ -1119,6 +1364,7 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
           });
         });
         await rm(indexFile(mirror, c.branch), { force: true });
+        await rm(strippedFile(mirror, c.branch), { force: true });
         return { needsConfirm: false };
       });
     },
