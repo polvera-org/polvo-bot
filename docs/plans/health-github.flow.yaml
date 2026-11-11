@@ -27,7 +27,7 @@ steps:
     title: "Review the plan for gaps, risk and ordering (Sonnet)"
     depends_on: [plan]
     artifacts: []
-    status: doing
+    status: done
 
   # The two audits read the code and write reports only. They run in parallel.
   - id: audit-health
@@ -36,7 +36,7 @@ steps:
     title: "Health audit: abstractions, complexity, patterns, plugin system weak spots (Opus)"
     depends_on: [plan-review]
     artifacts: [docs/reviews/codebase-health.md]
-    status: todo
+    status: doing
 
   - id: audit-security
     phase: plan
@@ -44,13 +44,21 @@ steps:
     title: "Security review of the whole app, ranked findings (Opus)"
     depends_on: [plan-review]
     artifacts: [docs/reviews/security-review.md]
-    status: todo
+    status: doing
+
+  - id: contract
+    phase: plan
+    agent: turing
+    title: "GitHub plugin contract: DTOs, kernel gaps (plugin origin, review agent, counters), so the UI can start early (Opus)"
+    depends_on: [plan-review]
+    artifacts: [docs/plans/health-github.contract.md, packages/shared/src/github.ts]
+    status: doing
 
   - id: design
     phase: plan
     agent: turing
     title: "Design: plugin system hardening, GitHub plugin, who owns which files (Opus)"
-    depends_on: [audit-health, audit-security]
+    depends_on: [audit-health, audit-security, contract]
     artifacts: [docs/plans/health-github.design.md]
     status: todo
 
@@ -58,7 +66,7 @@ steps:
   - id: kernel
     phase: implement
     agent: ada
-    title: "Plugin system hardening: kernel, conformance suite, API wiring (Opus)"
+    title: "Plugin system hardening + the kernel gaps from the contract: kernel, conformance suite, API wiring (Opus)"
     depends_on: [design]
     artifacts: [packages/kernel, apps/api/src/compose.ts, apps/api/src/plugins]
     status: todo
@@ -66,32 +74,40 @@ steps:
   - id: security-fixes
     phase: implement
     agent: ada
-    title: "Fix the critical, high and medium security findings outside the kernel (Opus)"
+    title: "Fix the critical, high and medium findings the design assigns here; not compose.ts or apps/api/src/plugins (Opus)"
     depends_on: [design]
-    artifacts: [apps/api/src, packages/engine, packages/workspaces]
+    artifacts: [apps/api/src/routes, apps/api/src/auth.ts, packages/engine, packages/workspaces]
     status: todo
 
   - id: refactors
     phase: implement
     agent: ada
-    title: "Health refactors: the worst complexity hot spots, behaviour unchanged (Opus)"
+    title: "Health refactors the design assigns here, behaviour unchanged; not apps/web/src/routes/settings (Opus)"
     depends_on: [design]
-    artifacts: [packages/automations, packages/db, apps/web/src]
+    artifacts: [packages/automations, packages/db, apps/web/src/routes/chat, apps/web/src/layout]
     status: todo
 
-  - id: github-plugin
+  - id: github-review
     phase: implement
     agent: ada
-    title: "packages/plugins/github: connect, pick repos, poll PRs, review, fix, escalate (Opus)"
+    title: "packages/plugins/github: connect, pick repos, poll PRs, review only, escalate (Opus)"
     depends_on: [kernel]
+    artifacts: [packages/plugins/github]
+    status: todo
+
+  - id: github-fix
+    phase: implement
+    agent: ada
+    title: "Auto fix: stacked agent/fix-* PRs into the PR branch, sandboxed checks, caps (Opus)"
+    depends_on: [github-review, security-fixes]
     artifacts: [packages/plugins/github]
     status: todo
 
   - id: github-ui
     phase: implement
     agent: ada
-    title: "GitHub settings screen: connect, repo list with two toggles, activity (Opus)"
-    depends_on: [design]
+    title: "GitHub settings screen against the contract: connect, repo list with two toggles, activity (Opus)"
+    depends_on: [contract]
     artifacts: [apps/web/src/routes/settings, apps/web/src/mock]
     status: todo
 
@@ -99,7 +115,7 @@ steps:
     phase: verify
     agent: nebula
     title: "QA and security review of everything built, including the fixes (Opus)"
-    depends_on: [kernel, security-fixes, refactors, github-plugin, github-ui]
+    depends_on: [kernel, security-fixes, refactors, github-fix, github-ui]
     artifacts: []
     status: todo
 
