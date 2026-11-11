@@ -26,7 +26,7 @@ import type {
   SpaceDto,
   ThreadDto,
   ThreadSegment,
-  WorkspaceDto,
+  WorkspaceDtoOutput,
 } from "@polvo/shared";
 import { traitsInInstructions } from "@polvo/shared";
 
@@ -54,7 +54,7 @@ export function spaceDto(s: Space, role: "owner" | "member" = "owner"): SpaceDto
   };
 }
 
-export function workspaceDto(w: Workspace): WorkspaceDto {
+export function workspaceDto(w: Workspace): WorkspaceDtoOutput {
   return {
     id: w.id,
     name: w.name,
@@ -64,6 +64,7 @@ export function workspaceDto(w: Workspace): WorkspaceDto {
         : { kind: "path", path: w.sourcePath ?? "" },
     defaultBranch: w.baseBranch ?? "main",
     status: w.status === "ready" || w.status === "cloning" || w.status === "error" ? w.status : "error",
+    managedBy: w.managedByPlugin ?? null,
     createdAt: iso(w.createdAt),
     updatedAt: iso(w.updatedAt),
   };

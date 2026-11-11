@@ -48,7 +48,13 @@ import {
   isSensitivePath,
 } from "@polvo/engine";
 import type { EgressProxy, Engine, EngineConfig, RouterCandidate, RouterHook } from "@polvo/engine";
-import { Budget, Redact, createKernel } from "@polvo/kernel";
+import {
+  Budget,
+  PluginFailures,
+  Redact,
+  createKernel,
+  noopPluginFailures,
+} from "@polvo/kernel";
 import type { BundledAgent, BundledSkill, Kernel, Plugin, PluginStateStore, SpaceRef } from "@polvo/kernel";
 import { buildHarnessEnv } from "@polvo/kernel/harness";
 import {
@@ -603,6 +609,9 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
   // `engine.provide()` may or may not register these (a parallel step adds Budget): never twice.
   if (!kernel.services.maybe(Budget)) kernel.services.provide(Budget, budget);
   if (!kernel.services.maybe(Redact)) kernel.services.provide(Redact, redactor);
+  // A no-op until the failure ledger lands (design §5.1); callers can report from day one.
+  if (!kernel.services.maybe(PluginFailures))
+    kernel.services.provide(PluginFailures, noopPluginFailures());
 
   await kernel.load([
     ...(opts.harnessPlugins ?? [claudePlugin, cursorPlugin]),

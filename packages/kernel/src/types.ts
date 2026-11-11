@@ -1,4 +1,5 @@
 // Small types shared by the contracts (architecture 11.5). Types only; no behaviour.
+import type { PluginOp } from "./guard.js";
 import type { PluginHealth } from "./plugin.js";
 import type { Origin } from "./services.js";
 
@@ -65,6 +66,22 @@ export interface PluginStatus {
   health?: PluginHealth;
   /** Automation ids that use this plugin's nodes. The kernel always returns []; `apps/api` fills it in. */
   requiredBy: string[];
+  /**
+   * `off`: not enabled. `error`: enabled but not running (`error` is set, or health is
+   * `unavailable`). `degraded`: running with degraded health. `ok`: otherwise.
+   */
+  state: "off" | "ok" | "degraded" | "error";
+  /** Recent failures of calls into the plugin (the failure ledger). Absent until there is one. */
+  failures?: {
+    count: number;
+    windowMs: number;
+    lastError: string;
+    lastOp: PluginOp;
+    lastAt: string;
+    degradedSince: string | null;
+  };
+  /** The plugin's kernel jobs in this space. */
+  jobs?: { id: string; lastOkAt: string | null; lastError: string | null; nextAt: string | null }[];
 }
 
 /** Also exported by `packages/workspaces`. */

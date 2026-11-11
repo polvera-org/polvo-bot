@@ -262,9 +262,15 @@ export const workspaces = pgTable(
     status: text("status").notNull().default("cloning"),
     statusDetail: text("status_detail"),
     archivedAt: timestamp("archived_at", { withTimezone: true }),
+    // Set when a plugin owns the workspace (contract G3): one per (plugin, key), e.g. a GitHub repo.
+    managedByPlugin: text("managed_by_plugin"),
+    managedKey: text("managed_key"),
     ...timestamps(),
   },
   (t) => [
+    uniqueIndex("workspaces_managed_uq")
+      .on(t.managedByPlugin, t.managedKey)
+      .where(sql`${t.managedByPlugin} is not null`),
     check("workspaces_source_kind_check", oneOf(t.sourceKind, WORKSPACE_SOURCE_KINDS)),
     check(
       "workspaces_source_check",
@@ -793,6 +799,10 @@ export const automations = pgTable(
     // Null = the space default.
     dailyCapMicrousd: microusd("daily_cap_microusd"),
     ...sourceColumns(),
+    // A bundled automation installed once per instance (contract G10): the instance name (e.g.
+    // a repo) and the params its `$param` slots were filled from. Null: the single copy.
+    sourceInstance: text("source_instance"),
+    sourceParams: jsonb("source_params"),
     lastRunAt: timestamp("last_run_at", { withTimezone: true }),
     lastRunStatus: text("last_run_status"),
     deletedAt: timestamp("deleted_at", { withTimezone: true }),
@@ -808,7 +818,7 @@ export const automations = pgTable(
       .on(t.enabled)
       .where(sql`${t.deletedAt} is null`),
     uniqueIndex("automations_source_uq")
-      .on(t.sourcePlugin, t.sourceKey)
+      .on(t.sourcePlugin, t.sourceKey, sql`coalesce(${t.sourceInstance}, '')`)
       .where(sql`${t.sourcePlugin} is not null and ${t.deletedAt} is null`),
   ],
 );

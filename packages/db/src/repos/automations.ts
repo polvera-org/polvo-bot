@@ -1,4 +1,16 @@
-import { and, arrayContains, asc, desc, eq, gte, inArray, isNull, lte, sql } from "drizzle-orm";
+import {
+  and,
+  arrayContains,
+  asc,
+  desc,
+  eq,
+  gte,
+  inArray,
+  isNotNull,
+  isNull,
+  lte,
+  sql,
+} from "drizzle-orm";
 
 import type { TenantDb } from "../pool.js";
 import { automationNodeRuns, automationRuns, automations } from "../schema/tenant.js";
@@ -28,6 +40,10 @@ export interface AutomationCreate {
   sourceVersion?: string | null;
   sourceHash?: string | null;
   contentHash?: string | null;
+  /** One copy per (sourcePlugin, sourceKey, sourceInstance); null is the single copy (G10). */
+  sourceInstance?: string | null;
+  /** The params the instance's `$param` slots were filled from. */
+  sourceParams?: Record<string, unknown> | null;
 }
 export type AutomationPatch = Partial<Omit<AutomationCreate, "enabled">>;
 
@@ -54,6 +70,29 @@ export function listAutomations(
       ),
     )
     .orderBy(asc(automations.name), asc(automations.id));
+}
+
+/**
+ * Installed instances of a bundled automation (contract G10): rows with a `source_instance`,
+ * not deleted, of `pluginId` (and `key` when given). Ordered by instance.
+ */
+export function listAutomationInstances(
+  db: TenantDb,
+  pluginId: string,
+  key?: string,
+): Promise<Automation[]> {
+  return db
+    .select()
+    .from(automations)
+    .where(
+      and(
+        eq(automations.sourcePlugin, pluginId),
+        key === undefined ? undefined : eq(automations.sourceKey, key),
+        isNotNull(automations.sourceInstance),
+        isNull(automations.deletedAt),
+      ),
+    )
+    .orderBy(asc(automations.sourceKey), asc(automations.sourceInstance));
 }
 
 /** Saving a new `graph` bumps `version` (9.6). */

@@ -7,6 +7,7 @@ import {
   HOST_PLUGIN_ID,
   PLUGIN_ID_RE,
   type HostContext,
+  type JobRegistrar,
   type Plugin,
   type PluginHealth,
   type PluginManifest,
@@ -57,6 +58,29 @@ interface SpaceState {
 
 const toDisposable = (d: Disposable | (() => void | Promise<void>)): Disposable =>
   typeof d === "function" ? { dispose: d } : d;
+
+/** `ctx.jobs` until the kernel's job runner lands (contract G4). */
+const notImplementedJobs: JobRegistrar = {
+  poller() {
+    throw new KernelError("not_implemented", "ctx.jobs.poller is not available yet");
+  },
+  run() {
+    throw new KernelError("not_implemented", "ctx.jobs.run is not available yet");
+  },
+};
+
+/** The one-word state the plugins page shows, from what the kernel knows today. */
+function pluginState(slot: {
+  enabled: boolean;
+  scope: unknown;
+  error?: string;
+  health?: PluginHealth;
+}): PluginStatus["state"] {
+  if (!slot.enabled) return "off";
+  if (slot.error || !slot.scope || slot.health?.status === "unavailable") return "error";
+  if (slot.health?.status === "degraded") return "degraded";
+  return "ok";
+}
 
 export function validateManifest(manifest: PluginManifest): void {
   const fail = (why: string): never => {
@@ -233,6 +257,7 @@ export function createKernel(deps: KernelDeps): Kernel {
               return n.run && !n.arm ? null : "an action defines run() and no arm()";
             }),
         },
+        jobs: notImplementedJobs,
         onDispose(d) {
           if (scope.disposed)
             throw new KernelError(
@@ -567,6 +592,7 @@ export function createKernel(deps: KernelDeps): Kernel {
         ...(slot.error ? { error: slot.error } : {}),
         ...(slot.health ? { health: slot.health } : {}),
         requiredBy: [],
+        state: pluginState(slot),
       }));
     },
 

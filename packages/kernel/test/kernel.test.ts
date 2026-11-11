@@ -278,7 +278,7 @@ describe("lifecycle", () => {
     expect(ids(host.kernel, host.space.id)).toEqual(NOTHING);
     expect(host.registry.harness("sample-harness")).toBeUndefined();
     expect(host.kernel.status(host.space.id)).toEqual([
-      { pluginId: "sample", enabled: false, requiredBy: [] },
+      { pluginId: "sample", enabled: false, requiredBy: [], state: "off" },
     ]);
     expect(host.store.rows.get(host.space.id)?.[0]).toMatchObject({
       pluginId: "sample",

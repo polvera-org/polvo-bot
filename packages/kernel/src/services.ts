@@ -15,6 +15,9 @@ export const Budget = serviceKey<BudgetService>("budget");
 export const Intake = serviceKey<ChannelIntake>("channel-intake");
 export const Audit = serviceKey<AuditLog>("audit");
 export const Redact = serviceKey<Redactor>("redact");
+export const BundledAgents = serviceKey<BundledAgentService>("bundled-agents");
+export const ManagedWorkspaces = serviceKey<ManagedWorkspaceService>("managed-workspaces");
+export const Sandbox = serviceKey<SandboxService>("sandbox");
 
 /** Where a run, a tool call or an approval came from. */
 export type Origin =
@@ -69,6 +72,25 @@ export interface StartRunInput {
   title?: string;
   /** Unique per space; a repeat returns the first result. */
   idempotencyKey?: string;
+  /** Exclusive with threadId, sessionId, workspaceId. Requires profile "untrusted". */
+  checkout?: PinnedCheckout;
+  /** "untrusted": design §6.1 (no exec, no app tools). Requires a harness with capabilities.untrusted. */
+  profile?: RunProfile;
+}
+
+/** `untrusted`: the run reads content nobody vetted (a PR). Default `standard`. */
+export type RunProfile = "standard" | "untrusted";
+
+/** A checkout pinned to an exact commit of a fetched ref (contract G3(b)). */
+export interface PinnedCheckout {
+  workspaceId: string;
+  /** Fetched host-side into the mirror as refs/polvo/pin/<n>. e.g. "refs/pull/42/head". */
+  fetchRef: string;
+  /** Must equal the fetched tip, else EngineError("conflict", "stale"). */
+  sha: string;
+  mode: "read" | "edit";
+  /** edit only; must match AGENT_BRANCH_RE. */
+  branch?: string;
 }
 
 export interface StartedRun {
@@ -242,4 +264,59 @@ export interface Redactor {
   redactJson<T>(value: T): T;
   /** True for files that are hidden from diffs and skipped by commits (SAFE-5). */
   isSensitivePath(path: string): boolean;
+}
+
+// --- bundled agents, managed workspaces, sandbox (contract G2, G3, G8; design §5.1) ---------
+
+export interface BundledAgentService {
+  /** Installs the plugin's bundled agent if missing; returns its id. Idempotent (agents_source_uq). */
+  ensure(space: SpaceRef, q: { pluginId: string; key: string }): Promise<{ agentId: string }>;
+}
+
+export interface ManagedWorkspaceService {
+  /** One workspace per (pluginId, key). Clone and push credentials = the credential row of the plugin's slot. Network off. */
+  ensure(
+    space: SpaceRef,
+    q: { pluginId: string; key: string; name: string; cloneUrl: string; credentialSlot: string },
+  ): Promise<{ workspaceId: string }>;
+  remove(space: SpaceRef, q: { pluginId: string; key: string }): Promise<void>;
+  /**
+   * Contract G8. Refuses (EngineError "refused") on: non-agent/* branch, 0 commits, a change under
+   * .github/**, CI or package-manager hook files, sensitive paths; or head moved (expectHeadSha).
+   */
+  publishFix(
+    space: SpaceRef,
+    q: {
+      sessionId: string;
+      base: string;
+      title: string;
+      body: string;
+      expectHeadSha: string;
+      draft?: boolean;
+    },
+  ): Promise<{ prUrl: string | null; prNumber: number | null; pushedSha: string }>;
+}
+
+export interface SandboxService {
+  /** ok:false on isolation "none": callers must not run repository code. */
+  available(): { ok: true } | { ok: false; reason: string };
+  /**
+   * `/bin/sh -c command` in the session's checkout as an untrusted slot uid, fresh HOME, no secrets.
+   * network "registry": only the package registry hosts (POLVO_SANDBOX_REGISTRY, default registry.npmjs.org).
+   */
+  exec(
+    space: SpaceRef,
+    q: {
+      sessionId: string;
+      command: string;
+      timeoutMs: number;
+      network: "off" | "registry";
+      signal?: AbortSignal;
+    },
+  ): Promise<{
+    exitCode: number | null;
+    timedOut: boolean;
+    /** Redacted, the last 64 KiB. */
+    output: string;
+  }>;
 }

@@ -145,6 +145,10 @@ export const pluginManifestSchema = z.object({
   setupGuide: pluginSetupGuideSchema.nullable().optional(),
   /** @deprecated Keys now live in `settings` (secret fields). Always empty. */
   needsCredentials: z.array(z.string()).default([]),
+  /** The kernel contract version the plugin targets. For display. */
+  apiVersion: z.number().int().optional(),
+  /** Phosphor icon name, e.g. "github-logo". Absent: the page uses a generic icon. */
+  icon: z.string().optional(),
 });
 export type PluginManifest = z.infer<typeof pluginManifestSchema>;
 
@@ -191,8 +195,30 @@ export const pluginStatusSchema = z.object({
   error: z.string().optional(),
   health: pluginHealthSchema.nullable(),
   requiredBy: z.array(z.string()),
+  /** One word for the plugins page: off, ok, degraded (failing now and then) or error. */
+  state: z.enum(["off", "ok", "degraded", "error"]).default("ok"),
+  /** Recent failures of calls into the plugin. Absent when there are none. */
+  failures: z
+    .object({
+      count: z.number().int().nonnegative(),
+      windowMs: z.number().int().nonnegative(),
+      lastError: z.string(),
+      /** What was being called: "health", "tool.execute", "job"… */
+      lastOp: z.string(),
+      lastAt: isoDate,
+      degradedSince: isoDate.nullable(),
+    })
+    .optional(),
 });
-export type PluginStatus = z.infer<typeof pluginStatusSchema>;
+/**
+ * `state` is optional in the type only, so code that builds a status without it (the web mock)
+ * still compiles. The schema always fills it in ("ok") when it parses.
+ */
+export type PluginStatus = Omit<z.infer<typeof pluginStatusSchema>, "state"> & {
+  state?: z.infer<typeof pluginStatusSchema>["state"];
+};
+/** What the API serves: every field present. */
+export type PluginStatusOutput = z.infer<typeof pluginStatusSchema>;
 
 /** `GET /plugins`: manifest joined with this space's state and last health result. */
 export const pluginDtoSchema = pluginManifestSchema.extend({
@@ -200,6 +226,11 @@ export const pluginDtoSchema = pluginManifestSchema.extend({
   status: pluginStatusSchema,
 });
 export type PluginDto = PluginManifest & { state: PluginStateDto; status: PluginStatus };
+/** What the API serves: `status.state` present. */
+export type PluginDtoOutput = PluginManifest & {
+  state: PluginStateDto;
+  status: PluginStatusOutput;
+};
 
 export const pluginPatchInput = z.object({
   enabled: z.boolean().optional(),

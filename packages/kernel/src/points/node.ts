@@ -120,8 +120,12 @@ export interface TriggerContext<C> {
   automation: { id: string; name: string };
   config: C;
   services: Services;
-  /** `key` makes the firing exactly-once: the same key never starts a second run. */
-  fire(e: { key: string; payload: unknown }): Promise<void>;
+  /**
+   * `key` makes the firing exactly-once: the same key never starts a second run.
+   * `overlap: "allow"`: this firing starts even while other runs of the automation are active
+   * (contract G9). Default "skip".
+   */
+  fire(e: { key: string; payload: unknown; overlap?: "skip" | "allow" }): Promise<void>;
 }
 
 // ---------------------------------------------------------------------------------------------
