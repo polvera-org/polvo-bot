@@ -11,12 +11,14 @@ import {
   createNodeRuns,
   deleteAutomation,
   disableAutomationsRequiring,
+  findBundledCopy,
   getAutomation,
   getAutomationRun,
   getLatestAutomationRun,
   isUniqueViolation,
   listActiveAutomationRuns,
   listAgents,
+  listAutomationInstances,
   listAutomationRuns,
   listAutomations,
   listNodeRuns,
@@ -50,6 +52,8 @@ import {
   automationHash,
   bundledAutomations,
   graphDiff,
+  instanceName,
+  renderParams,
   sourceStatus,
   withAgentIds,
   type SourceStatus,
@@ -180,6 +184,29 @@ export interface BundledView {
   installedId: string | null;
 }
 
+/** Which instance of a bundled automation to install, and what fills its `$param` slots (G10). */
+export interface InstanceInput {
+  pluginId: string;
+  /** The bundled automation's key, e.g. `github/review-prs`. */
+  key: string;
+  /** One copy per instance, e.g. a repo's full name. 1 to 200 characters, no outer spaces. */
+  instance: string;
+  /** Values for the entry's `{ "$param": name }` slots. Stored with the copy. */
+  params: Record<string, unknown>;
+}
+
+/** An installed instance of a bundled automation (G10). */
+export interface InstanceView extends AutomationView {
+  instance: string;
+  /** The params its slots were last filled from. */
+  params: Record<string, unknown>;
+  /**
+   * The owner changed it since it was installed, re-parameterised or reset (`source.edited`).
+   * A customised instance is never re-rendered without `resetInstance`.
+   */
+  customised: boolean;
+}
+
 export interface UpdatePreview {
   source: SourceStatus;
   current: { name: string; description: string; graph: AutomationGraph };
@@ -243,12 +270,53 @@ export interface Automations {
   install(space: SpaceRef, pluginId: string, key: string): Promise<AutomationView>;
   /** What replacing an installed copy with its source would change. */
   previewUpdate(space: SpaceRef, automationId: string): Promise<UpdatePreview>;
-  /** Replaces an installed copy with its source. An edited copy needs `force` (PLG-7). */
+  /**
+   * Replaces an installed copy with its source. An edited copy needs `force` (PLG-7). An
+   * instance is re-rendered with its stored params.
+   */
   updateFromSource(
     space: SpaceRef,
     automationId: string,
     o?: { force?: boolean },
   ): Promise<AutomationView>;
+
+  /**
+   * Installs one instance of a bundled automation, switched off, with its `$param` slots filled
+   * from `params` and then its agent keys swapped for ids. It starts unedited. When the instance
+   * exists already (on or off) it is returned unchanged: re-parameterise it with
+   * `updateInstanceParams`. A slot with no value in `params` is `invalid_input` (G10).
+   */
+  installInstance(space: SpaceRef, q: InstanceInput): Promise<InstanceView>;
+  /**
+   * Re-renders an instance from its source with new params, keeping it on or off (switched off
+   * if the result cannot run). Unchanged params write nothing. Throws `edited` when the owner
+   * customised it: they keep their changes until `resetInstance`.
+   */
+  updateInstanceParams(
+    space: SpaceRef,
+    automationId: string,
+    params: Record<string, unknown>,
+  ): Promise<InstanceView>;
+  /** Installed instances of a plugin, on and off, filtered by key and instance. */
+  listInstances(
+    space: SpaceRef,
+    q: { pluginId: string; key?: string; instance?: string },
+  ): Promise<InstanceView[]>;
+  /**
+   * Back to the plugin's version: discards the owner's edits and re-renders from the source
+   * with the stored params, or with `params` when given. Keeps it on or off, unless the result
+   * cannot run.
+   */
+  resetInstance(
+    space: SpaceRef,
+    automationId: string,
+    o?: { params?: Record<string, unknown> },
+  ): Promise<InstanceView>;
+  /**
+   * Switches an automation on (it must be runnable) or off, and re-arms its trigger. Nothing is
+   * ever deleted this way: an instance switched off keeps its history and its edits.
+   */
+  setEnabled(space: SpaceRef, automationId: string, enabled: boolean): Promise<AutomationView>;
   /** Ids of the automations that need this plugin, for `PluginStatus.requiredBy`. */
   requiredBy(space: SpaceRef, pluginId: string): Promise<string[]>;
 
@@ -783,8 +851,26 @@ export function createAutomations(deps: AutomationsDeps): Automations {
     return { agents };
   };
 
-  async function sourceOf(space: SpaceRef, pluginId: string, key: string) {
-    const found = bundledAutomations(kernel().registry(space.id).bundles()).find(
+  /** The space's bundles; none for a closed space. */
+  function bundlesOf(space: SpaceRef): Registered<Bundle>[] {
+    try {
+      return kernel().registry(space.id).bundles();
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * A bundled automation as it would be installed: `$param` slots filled (an instance's params,
+   * or none for the single copy), then agent keys swapped for ids (G10).
+   */
+  async function sourceOf(
+    space: SpaceRef,
+    pluginId: string,
+    key: string,
+    inst: { instance: string; params: Record<string, unknown> } | null = null,
+  ) {
+    const found = bundledAutomations(bundlesOf(space)).find(
       (b) => b.pluginId === pluginId && b.entry.key === key,
     );
     if (!found)
@@ -792,14 +878,22 @@ export function createAutomations(deps: AutomationsDeps): Automations {
         "not_found",
         `The plugin "${pluginId}" offers no automation "${key}" in this space. Is the plugin switched on?`,
       );
+    const rendered = renderParams(found.entry.graph, inst?.params ?? {});
+    if (rendered.missing.length > 0)
+      throw new AutomationError(
+        "invalid_input",
+        inst
+          ? `"${found.entry.name}" for ${inst.instance} needs a value for ${rendered.missing.join(", ")}.`
+          : `"${found.entry.name}" is installed once per instance with its own settings (${rendered.missing.join(", ")}), not on its own.`,
+      );
     const { agents } = await (deps.bundleDeps ?? defaultBundleDeps)(space, {
       pluginId,
       key,
       agents: found.entry.agents ?? [],
       skills: found.entry.skills ?? [],
     });
-    const graph = withAgentIds(found.entry.graph, agents);
-    const name = found.entry.name;
+    const graph = withAgentIds(rendered.graph, agents);
+    const name = inst ? instanceName(found.entry.name, inst.instance) : found.entry.name;
     const description = found.entry.summary;
     return {
       entry: found.entry,
@@ -811,9 +905,7 @@ export function createAutomations(deps: AutomationsDeps): Automations {
   }
 
   const findInstalled = (space: SpaceRef, pluginId: string, key: string) =>
-    withSpaceDb(tenantOf(space), async (db) =>
-      (await listAutomations(db)).find((a) => a.sourcePlugin === pluginId && a.sourceKey === key),
-    );
+    withSpaceDb(tenantOf(space), (db) => findBundledCopy(db, pluginId, key, null));
 
   async function install(space: SpaceRef, pluginId: string, key: string): Promise<AutomationView> {
     const existing = await findInstalled(space, pluginId, key);
@@ -851,7 +943,7 @@ export function createAutomations(deps: AutomationsDeps): Automations {
 
   async function previewUpdate(space: SpaceRef, automationId: string): Promise<UpdatePreview> {
     const automation = await mustGet(space, automationId);
-    const status = sourceStatus(automation, kernel().registry(space.id).bundles());
+    const status = sourceStatus(automation, bundlesOf(space));
     if (!status || status.latestVersion === null)
       throw new AutomationError(
         "not_found",
@@ -859,7 +951,7 @@ export function createAutomations(deps: AutomationsDeps): Automations {
           ? `The plugin "${status.plugin}" is switched off or no longer offers this automation, so there is nothing to update from.`
           : "This automation was made by hand; it has no source to update from.",
       );
-    const source = await sourceOf(space, status.plugin, status.key);
+    const source = await sourceOf(space, status.plugin, status.key, instanceOf(automation));
     return {
       source: status,
       current: {
@@ -884,12 +976,32 @@ export function createAutomations(deps: AutomationsDeps): Automations {
         "edited",
         `"${automation.name}" was changed after it was installed. Updating replaces those changes with the plugin's version. Look at the difference first, then update on purpose.`,
       );
-    const source = await sourceOf(space, preview.source.plugin, preview.source.key);
+    const { saved, env } = await replaceWithSource(space, automation);
+    return viewOf(space, saved, env);
+  }
+
+  /**
+   * Writes the source's current version over an installed copy: the latest bundled graph, an
+   * instance's slots filled from `params` (default: its stored params). The caller has decided
+   * the owner's edits may go.
+   */
+  async function replaceWithSource(
+    space: SpaceRef,
+    automation: Automation,
+    params?: Record<string, unknown>,
+  ): Promise<{ saved: Automation; env: SpaceLookup }> {
+    if (!automation.sourcePlugin || !automation.sourceKey)
+      throw new AutomationError(
+        "not_found",
+        "This automation was made by hand; it has no source to update from.",
+      );
+    const inst = instanceOf(automation, params);
+    const source = await sourceOf(space, automation.sourcePlugin, automation.sourceKey, inst);
     const env = await fullLookup(space);
     const facts = graphFacts(source.graph, env);
     const runnable = isRunnable(validateGraph(source.graph, env));
     const saved = await withSpaceDb(tenantOf(space), async (db) => {
-      let row = await updateAutomation(db, automationId, {
+      let row = await updateAutomation(db, automation.id, {
         name: source.name,
         description: source.description,
         graph: source.graph,
@@ -898,12 +1010,13 @@ export function createAutomations(deps: AutomationsDeps): Automations {
         sourceVersion: String(source.entry.version),
         sourceHash: source.hash,
         contentHash: source.hash,
+        ...(inst ? { sourceParams: inst.params } : {}),
       });
       // An update never leaves something running that can no longer run.
       if (row?.enabled && !runnable)
         row = await setAutomationEnabled(
           db,
-          automationId,
+          automation.id,
           false,
           "Switched off after an update: the new version needs setting up before it can run.",
         );
@@ -913,7 +1026,161 @@ export function createAutomations(deps: AutomationsDeps): Automations {
       throw new AutomationError("not_found", "That automation does not exist in this space.");
     await rearm(space, saved.id);
     emitChanged(space, saved.id);
-    return viewOf(space, saved, env);
+    return { saved, env };
+  }
+
+  // ---------- instances (G10) ----------
+
+  /** Stored params, read defensively: anything but a plain object reads as none. */
+  function paramsOf(automation: Automation): Record<string, unknown> {
+    const p = automation.sourceParams;
+    return p !== null && typeof p === "object" && !Array.isArray(p)
+      ? (p as Record<string, unknown>)
+      : {};
+  }
+
+  /** The instance and params to render a copy with; null for a single copy. */
+  function instanceOf(
+    automation: Automation,
+    params?: Record<string, unknown>,
+  ): { instance: string; params: Record<string, unknown> } | null {
+    if (automation.sourceInstance === null) return null;
+    return { instance: automation.sourceInstance, params: params ?? paramsOf(automation) };
+  }
+
+  function instanceView(space: SpaceRef, automation: Automation, env: SpaceLookup): InstanceView {
+    const view = viewOf(space, automation, env);
+    return {
+      ...view,
+      instance: automation.sourceInstance ?? "",
+      params: paramsOf(automation),
+      customised: view.source?.edited ?? false,
+    };
+  }
+
+  function checkInstance(instance: unknown): asserts instance is string {
+    if (
+      typeof instance !== "string" ||
+      instance.length === 0 ||
+      instance.length > 200 ||
+      instance.trim() !== instance
+    )
+      throw new AutomationError(
+        "invalid_input",
+        "An instance is named by 1 to 200 characters, with no spaces at either end.",
+      );
+  }
+
+  /**
+   * Params as they will be stored: a JSON object, copied through JSON so the rendered graph,
+   * the stored row and the hash all see the same values (undefined dropped, dates as strings).
+   */
+  function paramsFrom(params: unknown): Record<string, unknown> {
+    let copy: unknown;
+    try {
+      copy = params === undefined ? undefined : JSON.parse(JSON.stringify(params));
+    } catch {
+      copy = undefined; // a cycle or a BigInt
+    }
+    if (copy === null || typeof copy !== "object" || Array.isArray(copy))
+      throw new AutomationError(
+        "invalid_input",
+        "An instance's parameters are a JSON object of names and values.",
+      );
+    return copy as Record<string, unknown>;
+  }
+
+  async function mustGetInstance(space: SpaceRef, automationId: string): Promise<Automation> {
+    const automation = await mustGet(space, automationId);
+    if (automation.sourceInstance === null)
+      throw new AutomationError(
+        "invalid_input",
+        `"${automation.name}" is not an instance of a plugin's automation.`,
+      );
+    return automation;
+  }
+
+  async function installInstance(space: SpaceRef, q: InstanceInput): Promise<InstanceView> {
+    checkInstance(q.instance);
+    const params = paramsFrom(q.params);
+    const find = () =>
+      withSpaceDb(tenantOf(space), (db) => findBundledCopy(db, q.pluginId, q.key, q.instance));
+    const existing = await find();
+    if (existing) return instanceView(space, existing, await fullLookup(space));
+    const source = await sourceOf(space, q.pluginId, q.key, { instance: q.instance, params });
+    const env = await fullLookup(space);
+    const facts = graphFacts(source.graph, env);
+    let automation: Automation;
+    try {
+      automation = await withSpaceDb(tenantOf(space), (db) =>
+        createAutomation(db, {
+          name: source.name,
+          description: source.description,
+          // Switched off: installing is not consent to run (design §6.7, AUTO-19).
+          enabled: false,
+          graph: source.graph,
+          triggerType: facts.triggerType,
+          requiresPlugins: facts.requiresPlugins,
+          sourcePlugin: q.pluginId,
+          sourceKey: q.key,
+          sourceVersion: String(source.entry.version),
+          sourceHash: source.hash,
+          contentHash: source.hash,
+          sourceInstance: q.instance,
+          sourceParams: params,
+        }),
+      );
+    } catch (err) {
+      // Two installs at once: the unique index let one through; hand back that one.
+      const raced = isUniqueViolation(err) ? await find() : null;
+      if (!raced) throw err;
+      automation = raced;
+    }
+    emitChanged(space, automation.id);
+    return instanceView(space, automation, env);
+  }
+
+  async function updateInstanceParams(
+    space: SpaceRef,
+    automationId: string,
+    params: Record<string, unknown>,
+  ): Promise<InstanceView> {
+    const next = paramsFrom(params);
+    const automation = await mustGetInstance(space, automationId);
+    if (sourceStatus(automation, bundlesOf(space))?.edited)
+      throw new AutomationError(
+        "edited",
+        `"${automation.name}" was changed by hand, so its settings are no longer the plugin's to change. Edit it in Automations, or reset it to the plugin's version.`,
+      );
+    // Nothing changed: nothing is written, and its trigger keeps listening undisturbed.
+    if (canonicalJson(next) === canonicalJson(paramsOf(automation)))
+      return instanceView(space, automation, await fullLookup(space));
+    const { saved, env } = await replaceWithSource(space, automation, next);
+    return instanceView(space, saved, env);
+  }
+
+  async function resetInstance(
+    space: SpaceRef,
+    automationId: string,
+    o: { params?: Record<string, unknown> } = {},
+  ): Promise<InstanceView> {
+    const params = o.params !== undefined ? paramsFrom(o.params) : undefined;
+    const automation = await mustGetInstance(space, automationId);
+    const { saved, env } = await replaceWithSource(space, automation, params);
+    return instanceView(space, saved, env);
+  }
+
+  async function listInstances(
+    space: SpaceRef,
+    q: { pluginId: string; key?: string; instance?: string },
+  ): Promise<InstanceView[]> {
+    const rows = await withSpaceDb(tenantOf(space), (db) =>
+      listAutomationInstances(db, q.pluginId, q.key),
+    );
+    const env = await fullLookup(space);
+    return rows
+      .filter((a) => q.instance === undefined || a.sourceInstance === q.instance)
+      .map((a) => instanceView(space, a, env));
   }
 
   // ---------- lifecycle ----------
@@ -1021,14 +1288,24 @@ export function createAutomations(deps: AutomationsDeps): Automations {
         name: b.entry.name,
         summary: b.entry.summary,
         tags: b.entry.tags ?? [],
+        // The single copy; instances are listed by `listInstances`.
         installedId:
-          installed.find((a) => a.sourcePlugin === b.pluginId && a.sourceKey === b.entry.key)?.id ??
-          null,
+          installed.find(
+            (a) =>
+              a.sourcePlugin === b.pluginId &&
+              a.sourceKey === b.entry.key &&
+              a.sourceInstance === null,
+          )?.id ?? null,
       }));
     },
     install,
     previewUpdate,
     updateFromSource,
+    installInstance,
+    updateInstanceParams,
+    listInstances,
+    resetInstance,
+    setEnabled: (space, automationId, enabled) => update(space, automationId, { enabled }),
     async requiredBy(space, pluginId) {
       const rows = await withSpaceDb(tenantOf(space), (db) => listAutomations(db));
       return rows.filter((a) => a.requiresPlugins.includes(pluginId)).map((a) => a.id);
