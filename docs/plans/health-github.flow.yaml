@@ -36,7 +36,7 @@ steps:
     title: "Health audit: abstractions, complexity, patterns, plugin system weak spots (Opus)"
     depends_on: [plan-review]
     artifacts: [docs/reviews/codebase-health.md]
-    status: doing
+    status: done
 
   - id: audit-security
     phase: plan
