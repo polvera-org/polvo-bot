@@ -76,6 +76,11 @@ export const isZodType = (v: unknown): boolean =>
  * gets the same checks.
  */
 export function checkTool(t: ToolDef): string[] {
+  return [...checkToolShape(t), ...checkToolGrants(t)];
+}
+
+/** Required fields, schemas and the effect. */
+function checkToolShape(t: ToolDef): string[] {
   const problems: string[] = [];
   if (typeof t.title !== "string" || !t.title) problems.push("title is required");
   if (typeof t.description !== "string" || !t.description)
@@ -85,13 +90,20 @@ export function checkTool(t: ToolDef): string[] {
   if (!(TOOL_EFFECTS as readonly string[]).includes(t.effect))
     problems.push(`effect must be one of ${TOOL_EFFECTS.join(", ")}`);
   if (typeof t.execute !== "function") problems.push("execute() is required");
+  return problems;
+}
+
+/** Confirmation, surfaces and who may be granted the tool. */
+function checkToolGrants(t: ToolDef): string[] {
+  const problems: string[] = [];
+  const hasCredentials = (t.credentialSlots?.length ?? 0) > 0;
   if (t.effect === "outward" && typeof t.confirm !== "function")
     problems.push("an outward tool must define confirm()");
   if (t.surface && !t.surface.every((s) => s === "agent" || s === "automation"))
     problems.push('surface takes "agent" and "automation" only');
-  if (t.everyAgent && (t.effect !== "read" || (t.credentialSlots?.length ?? 0) > 0))
+  if (t.everyAgent && (t.effect !== "read" || hasCredentials))
     problems.push("only a read tool with no credential slots may be granted to every agent");
-  if (t.helperKeeps && (t.credentialSlots?.length ?? 0) > 0)
+  if (t.helperKeeps && hasCredentials)
     problems.push("a tool with credential slots cannot be kept by a helper");
   return problems;
 }
