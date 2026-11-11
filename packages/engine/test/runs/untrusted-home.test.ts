@@ -1,7 +1,7 @@
 // Review R-02: in users mode an untrusted run's HOME must be reachable by the space's pool user,
 // which is not in group polvo. The chowns cannot run on macOS, so they are recorded; the modes are
 // real.
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
+import { chownSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
 import { chmod } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -13,6 +13,10 @@ import { freshUntrustedHome, type HomeOps } from "../../src/runs/untrusted-home.
 let dataDir: string;
 beforeEach(() => {
   dataDir = realpathSync(mkdtempSync(path.join(tmpdir(), "polvo-home-")));
+  // On macOS a new directory takes its parent's group. Under /tmp (what `os.tmpdir()` falls back to
+  // when TMPDIR is unset, e.g. inside turbo) that is `wheel`, and chmod then drops the setgid bit
+  // the test checks. Our own primary group keeps it, as it does on Linux.
+  chownSync(dataDir, process.getuid!(), process.getgid!());
 });
 afterEach(() => rmSync(dataDir, { recursive: true, force: true }));
 

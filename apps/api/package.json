@@ -17,7 +17,7 @@
     "dev": "tsx watch --env-file-if-exists=.env src/main.ts",
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "vitest run && vitest run --config test/e2e/vitest.config.ts",
+    "test": "vitest run",
     "polvo": "tsx src/ops/cli.ts",
     "start": "node --env-file-if-exists=.env dist/main.js",
     "test:e2e": "vitest run --config test/e2e/vitest.config.ts"

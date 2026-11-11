@@ -22,6 +22,11 @@ export interface PluginFixtures {
    * default: a button may reach a real program or API, so only fixtures that fake it opt in.
    */
   actions?: boolean;
+  /**
+   * How long the leak check waits for closing sockets to settle before it calls a leak (default
+   * 6000 ms). Only a test that expects the leak (and so always waits the whole time) shortens it.
+   */
+  leakSettleMs?: number;
 }
 
 const contributions = (registry: Registry, pluginId: string) => ({
@@ -238,7 +243,7 @@ export function pluginConformance(
         // a few seconds. A real leak grows per cycle and never settles.
         const settled = await until(
           () => process.getActiveResourcesInfo().length <= resources,
-          6_000,
+          fixtures.leakSettleMs ?? 6_000,
           25,
         );
         assert.ok(

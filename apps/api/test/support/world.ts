@@ -2,7 +2,7 @@
 // faked: a throwaway database per test file (from TEST_DATABASE_URL, never DATABASE_URL), the
 // real kernel, engine, automations, pages and bundles, and `app.inject` (no port is opened).
 import { execFileSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -35,6 +35,8 @@ import pg from "pg";
 import { z } from "zod";
 
 import { createApp } from "../../src/app.js";
+import { createAuth } from "../../src/auth.js";
+import type { PasswordHasher } from "../../src/auth.js";
 import type { App } from "../../src/app.js";
 import { loadConfig } from "../../src/config.js";
 import type { ApiDeps } from "../../src/deps.js";
@@ -97,6 +99,24 @@ async function throwawayDb(): Promise<{ url: string; drop(): Promise<void> }> {
     },
   };
 }
+
+/**
+ * A salted SHA-256 instead of BetterAuth's scrypt (~65 ms a hash; setup-race alone hashes ~120
+ * times). A wrong password is still refused. The real scrypt runs in the contract and e2e suites,
+ * which build the app with `compose()` / `dist/main.js`.
+ */
+const FAST_PASSWORDS: PasswordHasher = {
+  hash(password) {
+    const salt = randomBytes(8).toString("hex");
+    return Promise.resolve(`${salt}:${createHash("sha256").update(salt + password).digest("hex")}`);
+  },
+  verify({ hash, password }) {
+    const [salt, digest] = hash.split(":");
+    const want = Buffer.from(digest ?? "", "hex");
+    const got = createHash("sha256").update((salt ?? "") + password).digest();
+    return Promise.resolve(want.length === got.length && timingSafeEqual(want, got));
+  },
+};
 
 export const PUBLIC_URL = "http://127.0.0.1:4420";
 export const ORIGIN = new URL(PUBLIC_URL).origin;
@@ -314,7 +334,7 @@ export async function startWorld(o: WorldOptions = {}): Promise<World> {
     hostLabel: "The test runner",
   };
   market = createMarket(deps);
-  const app = await createApp(deps, { sseHeartbeatMs: 50 });
+  const app = await createApp(deps, { sseHeartbeatMs: 50, auth: createAuth(pool, config, { password: FAST_PASSWORDS }) });
   await app.ready();
 
   const world: World = {

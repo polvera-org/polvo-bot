@@ -1,13 +1,20 @@
 import { defineConfig } from "vitest/config";
 
-// The end-to-end suite (step `assemble`): the composed process over real HTTP. Files run one at
-// a time: each boots a whole server, and the database pool of `@polvo/db` is process-wide.
+import { workspaceSource } from "../../../../vitest.shared.js";
+
+// The end-to-end suite (step `assemble`): the composed process over real HTTP, and the contract
+// tests (step `integrate-*`) that boot the same composed process. Files run in parallel: each
+// file has its own throwaway database, temp data dir and random ports, and runs in its own worker
+// process, so the process-wide database pool of `@polvo/db` is never shared between files.
 export default defineConfig({
+  resolve: { alias: workspaceSource },
   test: {
+    name: "api-e2e",
     root: new URL("../..", import.meta.url).pathname,
-    // The contract tests (step `integrate-*`) boot the same composed process.
     include: ["test/e2e/**/*.test.ts", "test/contract/**/*.test.ts"],
-    fileParallelism: false,
+    pool: "forks",
+    // `turbo run test` runs 4 packages at once (turbo.json); each file here boots a whole server.
+    maxWorkers: 3,
     testTimeout: 60_000,
     hookTimeout: 120_000,
   },

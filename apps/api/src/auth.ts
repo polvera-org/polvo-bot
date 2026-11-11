@@ -33,7 +33,22 @@ function cookieAdvanced(production: boolean) {
   };
 }
 
-export function createAuth(pool: pg.Pool, config: Pick<ApiConfig, "publicUrl" | "publicOrigin" | "authSecret" | "production">) {
+/**
+ * How passwords are hashed and checked. Absent (every real host): BetterAuth's scrypt. Only test
+ * code passes one, in code, to skip scrypt's cost on suites that set up many owners; there is no
+ * env var or config key for it, so a deployed process cannot be switched to it.
+ */
+export interface PasswordHasher {
+  hash(password: string): Promise<string>;
+  verify(data: { hash: string; password: string }): Promise<boolean>;
+}
+
+export function createAuth(
+  pool: pg.Pool,
+  config: Pick<ApiConfig, "publicUrl" | "publicOrigin" | "authSecret" | "production">,
+  opts: { password?: PasswordHasher } = {},
+) {
+  if (opts.password && config.production) throw new Error("a custom password hasher is for tests only");
   const db = drizzle(pool, { schema: authSchema });
   return betterAuth({
     database: drizzleAdapter(db, { provider: "pg", schema: authSchema }),
@@ -42,7 +57,12 @@ export function createAuth(pool: pg.Pool, config: Pick<ApiConfig, "publicUrl" | 
     secret: config.authSecret,
     trustedOrigins: [config.publicOrigin],
     logger: { level: "error" },
-    emailAndPassword: { enabled: true, autoSignIn: true, minPasswordLength: 8 },
+    emailAndPassword: {
+      enabled: true,
+      autoSignIn: true,
+      minPasswordLength: 8,
+      ...(opts.password ? { password: opts.password } : {}),
+    },
     advanced: {
       crossSubDomainCookies: { enabled: false },
       // Never `X-Forwarded-For` straight from the request: the client writes it (S-07).

@@ -96,15 +96,37 @@ pnpm turbo run build
 pnpm lint
 pnpm typecheck
 
-# The web app
-pnpm --filter @polvo/web exec vitest run
+# While you work: the tests of the packages you changed (vs dev, committed or not) and of the
+# packages that depend on them. Compare with another ref: TURBO_SCM_BASE=main pnpm test:affected
+TEST_DATABASE_URL=postgres://polvo:polvo@127.0.0.1:5440/polvo_api pnpm test:affected
 
-# The API: unit tests, then end-to-end tests, against a real Postgres
+# One package
+pnpm --filter @polvo/web test
+
+# The API: unit, contract and end-to-end tests in one run, against a real Postgres
 TEST_DATABASE_URL=postgres://polvo:polvo@127.0.0.1:5440/polvo_api pnpm --filter @polvo/api test
 
-# Every package's tests
+# Every package's tests (before a pull request). Packages whose inputs did not change are
+# replayed from turbo's cache.
 pnpm test
 ```
+
+How the test runs are set up, so they stay fast:
+
+- Tests read the workspace packages (`@polvo/*`) from their TypeScript source (`vitest.shared.ts`),
+  so a test run needs no build of its dependencies. Only `@polvo/pages`, `@polvo/site-kit` and
+  `@polvo/api` build first (turbo does it), because part of their tests runs Node outside vitest.
+- Run one package, or `test:affected`, while you iterate. Run the full `pnpm test` once at the
+  end, and never two full runs at the same time on one machine: they share the CPU and the one
+  Postgres, and each makes the other several times slower.
+- Database test files each get their own database or their own spaces, so they run in parallel.
+  Keep it that way: a new database suite makes its own throwaway database or spaces, never
+  shares rows with another file.
+- No real sleeps. A test that waits for time to pass takes a fake clock (`vi.useFakeTimers` or
+  an injected `now`/clock); a test that polls uses a short interval.
+- The end-to-end suite (`apps/api/test/e2e`) is a few smoke paths over the composed server.
+  Detailed cases belong one level down, in the contract suites (`apps/api/test/contract`) or in
+  the package that owns the behaviour.
 
 About the database tests:
 
@@ -120,7 +142,8 @@ About the database tests:
   `polvo` is refused.
 - Without a reachable database, the database suites are skipped and say so. A skipped suite is not
   a passing one: say so in your pull request if you could not run them.
-- Build first. One end-to-end file starts the built `apps/api/dist/main.js`.
+- One end-to-end file starts the built `apps/api/dist/main.js`. `pnpm test` and
+  `pnpm test:affected` build it first; with `pnpm --filter @polvo/api test` run `pnpm build` first.
 
 To run one package: `pnpm --filter @polvo/<name> test`. `pnpm check` runs build, lint, typecheck
 and test in one go.

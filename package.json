@@ -19,6 +19,7 @@
     "build": "turbo run build",
     "typecheck": "turbo run typecheck",
     "test": "turbo run test --continue",
+    "test:affected": "TURBO_SCM_BASE=${TURBO_SCM_BASE:-dev} turbo run test --affected --continue",
     "lint": "NODE_OPTIONS=--max-old-space-size=8192 eslint .",
     "lint:fix": "eslint . --fix",
     "format": "prettier --write \"**/*.{ts,tsx,js,mjs,json,css}\"",
