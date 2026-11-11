@@ -492,7 +492,13 @@ find_pnpm() {
   if command -v pnpm >/dev/null 2>&1; then
     PNPM=(pnpm)
   elif command -v corepack >/dev/null 2>&1; then
-    PNPM=(corepack pnpm)
+    # turbo looks for a `pnpm` binary on PATH, so put corepack's shims in a private folder
+    # for this run instead of `corepack enable` system-wide (which needs root).
+    local shims
+    shims=$(mktemp -d "${TMPDIR:-/tmp}/polvo-corepack.XXXXXX")
+    corepack enable --install-directory "$shims" pnpm
+    export PATH="$shims:$PATH"
+    PNPM=(pnpm)
   else
     die "neither pnpm nor corepack found (Node 22 ships corepack: README.md, Prerequisites)"
   fi
