@@ -6,7 +6,14 @@ import { join } from "node:path";
 
 import { afterAll, describe, expect, it } from "vitest";
 
-import { Runs, Sessions, type Harness, type HarnessEvent, type RunRequest } from "../src/index.js";
+import {
+  Runs,
+  Sessions,
+  definePlugin,
+  type Harness,
+  type HarnessEvent,
+  type RunRequest,
+} from "../src/index.js";
 import {
   ConformanceError,
   channelConformance,
@@ -853,6 +860,57 @@ describe("tool, channel and plugin conformance", () => {
     };
     await expect(runConformance(pluginConformance(lying))).rejects.toThrow(
       /provides 'harness' must match what enable registers/,
+    );
+  });
+
+  it("catches a plugin that leaks a timer, reaches an undeclared service, or declares no uses (K11)", async () => {
+    const timers: NodeJS.Timeout[] = [];
+    const sloppy = definePlugin({
+      manifest: {
+        id: "sloppy",
+        name: "Sloppy",
+        version: "1.0.0",
+        apiVersion: 1,
+        summary: "Leaks.",
+        description: "Leaks a timer on every enable and reads Runs without declaring it.",
+        provides: [],
+      },
+      enable(ctx) {
+        ctx.services.maybe(Runs);
+        timers.push(setInterval(() => undefined, 60_000));
+      },
+    });
+    let message = "";
+    try {
+      await runConformance(pluginConformance(sloppy));
+    } catch (err) {
+      message = (err as ConformanceError).message;
+    } finally {
+      timers.forEach(clearInterval);
+    }
+    expect(message).toMatch(/manifest.uses is required/);
+    expect(message).toMatch(/undeclared services: runs/);
+    expect(message).toMatch(/active resources grew/);
+  }, 30_000);
+
+  it("presses every button when the fixture opts in, and flags one that answers nothing", async () => {
+    const mute = definePlugin({
+      manifest: {
+        id: "mute",
+        name: "Mute",
+        version: "1.0.0",
+        apiVersion: 1,
+        summary: "A button that says nothing.",
+        description: "Its button answers with an empty message.",
+        provides: ["ui"],
+        uses: { services: [] },
+        settings: { fields: [], actions: [{ id: "try", label: "Try it" }] },
+      },
+      action: () => Promise.resolve({ ok: true, message: "" }),
+    });
+    await expect(runConformance(pluginConformance(mute))).resolves.toBeTruthy();
+    await expect(runConformance(pluginConformance(mute, { actions: true }))).rejects.toThrow(
+      /an empty message tells the owner nothing/,
     );
   });
 });

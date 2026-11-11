@@ -8,6 +8,8 @@ import { errorMessage } from "../../errors.js";
 export interface ConformanceCase {
   name: string;
   run(): Promise<void>;
+  /** A test-runner timeout for a slow case (the leak check). Absent: the runner's default. */
+  timeoutMs?: number;
 }
 
 export class ConformanceError extends Error {
@@ -41,17 +43,22 @@ export async function runConformance(cases: ConformanceCase[]): Promise<{ passed
 /** Registers each case with a test runner's `it` (or `test`). */
 export function registerConformance(
   cases: ConformanceCase[],
-  it: (name: string, fn: () => Promise<void>) => unknown,
+  it: (name: string, fn: () => Promise<void>, timeoutMs?: number) => unknown,
 ): void {
-  for (const c of cases) it(c.name, () => c.run());
+  for (const c of cases) it(c.name, () => c.run(), c.timeoutMs);
 }
 
 /** A case whose `run` always answers with a promise, also when the check throws synchronously. */
-export const check = (name: string, run: () => Promise<void>): ConformanceCase => ({
+export const check = (
+  name: string,
+  run: () => Promise<void>,
+  timeoutMs?: number,
+): ConformanceCase => ({
   name,
   run: async () => {
     await run();
   },
+  ...(timeoutMs !== undefined ? { timeoutMs } : {}),
 });
 
 /** Waits until `ready()` holds. False at the timeout. */
