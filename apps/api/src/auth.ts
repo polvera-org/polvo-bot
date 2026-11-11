@@ -45,6 +45,8 @@ export function createAuth(pool: pg.Pool, config: Pick<ApiConfig, "publicUrl" | 
     emailAndPassword: { enabled: true, autoSignIn: true, minPasswordLength: 8 },
     advanced: {
       crossSubDomainCookies: { enabled: false },
+      // Never `X-Forwarded-For` straight from the request: the client writes it (S-07).
+      ipAddress: { ipAddressHeaders: [CLIENT_IP_HEADER] },
       ...cookieAdvanced(config.production),
     },
     session: { expiresIn: 60 * 60 * 24 * SESSION_DAYS, updateAge: 60 * 60 * 24 },
@@ -72,12 +74,27 @@ export function createAuth(pool: pg.Pool, config: Pick<ApiConfig, "publicUrl" | 
 
 export type Auth = ReturnType<typeof createAuth>;
 
+/**
+ * The header BetterAuth reads the client address from (S-07). Only the API sets it, from
+ * Fastify's `req.ip` (which trusts `X-Forwarded-For` from a loopback proxy only); a value the
+ * client sent is always dropped by {@link toHeaders}.
+ */
+export const CLIENT_IP_HEADER = "x-polvo-client-ip";
+
 /** Node's incoming headers as a fetch `Headers`, for BetterAuth's server API. */
 export function toHeaders(raw: Record<string, string | string[] | undefined>): Headers {
   const headers = new Headers();
   for (const [k, v] of Object.entries(raw)) {
+    if (k.toLowerCase() === CLIENT_IP_HEADER) continue;
     if (typeof v === "string") headers.set(k, v);
     else if (Array.isArray(v)) for (const item of v) headers.append(k, item);
   }
+  return headers;
+}
+
+/** {@link toHeaders} plus the client address Fastify resolved, for BetterAuth's limiter. */
+export function authHeaders(req: { headers: Record<string, string | string[] | undefined>; ip: string }): Headers {
+  const headers = toHeaders(req.headers);
+  if (req.ip) headers.set(CLIENT_IP_HEADER, req.ip);
   return headers;
 }

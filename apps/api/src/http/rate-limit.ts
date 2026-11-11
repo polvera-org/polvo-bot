@@ -8,6 +8,56 @@ export interface RateLimiter {
   hit(key: string, now?: number): RateHit;
 }
 
+/** Failed password checks one account takes in {@link ACCOUNT_FAILURE_WINDOW_MS}, from any address. */
+export const ACCOUNT_FAILURE_LIMIT = 20;
+export const ACCOUNT_FAILURE_WINDOW_MS = 15 * 60_000;
+
+export interface FailureLimiter {
+  /** Not ok while `key` has `limit` failures in the current window. Counts nothing. */
+  check(key: string, now?: number): RateHit;
+  /** Counts one failure for `key`. */
+  fail(key: string, now?: number): void;
+  /** Forgets `key` (a success). */
+  reset(key: string): void;
+}
+
+/**
+ * Failures per key, whatever the address (S-07): a guesser rotating addresses still meets the
+ * account's own limit. Only failures count, so the owner typing the right password is never
+ * slowed by someone else's tries, except while the account is locked for the window.
+ */
+export function createFailureLimiter(o: { limit: number; windowMs: number; maxKeys?: number }): FailureLimiter {
+  const windows = new Map<string, { start: number; count: number }>();
+  const maxKeys = o.maxKeys ?? 10_000;
+  return {
+    check(key, now = Date.now()) {
+      if (o.limit <= 0) return { ok: true };
+      const w = windows.get(key);
+      if (!w || now - w.start >= o.windowMs || w.count < o.limit) return { ok: true };
+      return { ok: false, retryAfterS: Math.max(1, Math.ceil((w.start + o.windowMs - now) / 1000)) };
+    },
+    fail(key, now = Date.now()) {
+      if (o.limit <= 0) return;
+      let w = windows.get(key);
+      if (!w || now - w.start >= o.windowMs) {
+        if (!w && windows.size >= maxKeys) {
+          for (const [k, old] of windows) if (now - old.start >= o.windowMs) windows.delete(k);
+          for (const k of windows.keys()) {
+            if (windows.size < maxKeys) break;
+            windows.delete(k);
+          }
+        }
+        w = { start: now, count: 0 };
+        windows.set(key, w);
+      }
+      w.count += 1;
+    },
+    reset(key) {
+      windows.delete(key);
+    },
+  };
+}
+
 export function createRateLimiter(o: { limit: number; windowMs: number; maxKeys?: number }): RateLimiter {
   const windows = new Map<string, { start: number; count: number }>();
   const maxKeys = o.maxKeys ?? 10_000;

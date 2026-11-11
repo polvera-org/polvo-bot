@@ -52,8 +52,39 @@ function outside(workdir: string, target: string): boolean {
   return rel.startsWith("..") || path.isAbsolute(rel);
 }
 
+/**
+ * The most an approval card shows in full (S-08). A request whose command, URL, query or input
+ * is longer is refused before a card is made: the owner must see everything they approve.
+ */
+export const MAX_APPROVAL_CHARS = 2000;
+
 const READ_TOOLS = /^(read|glob|grep|ls|notebookread)$/i;
 const WRITE_TOOLS = /^(write|edit|multiedit|notebookedit)$/i;
+
+/** Why a request cannot be shown on a card in full, or null when it can. */
+export function tooLongForCard(toolName: string, input: Record<string, unknown>): string | null {
+  const command = str(input.command);
+  if (command)
+    return command.length > MAX_APPROVAL_CHARS
+      ? `This command is ${command.length} characters long, more than the ${MAX_APPROVAL_CHARS} an approval card shows in full. Write it to a script file in the folder and run that instead.`
+      : null;
+  for (const key of ["url", "query"] as const) {
+    const v = str(input[key]);
+    if (v && v.length > MAX_APPROVAL_CHARS)
+      return `This ${key} is ${v.length} characters long, more than the ${MAX_APPROVAL_CHARS} an approval card shows in full. Use a shorter one.`;
+  }
+  const file = str(input.file_path) ?? str(input.notebook_path) ?? str(input.path);
+  if (file && file.length > MAX_APPROVAL_CHARS)
+    return `This path is longer than the ${MAX_APPROVAL_CHARS} characters an approval card shows in full.`;
+  // Anything else is shown as its JSON: the whole of it must fit, unless it is a file tool
+  // whose card names only the file (the change itself is the tool's own business).
+  if (!(file && (READ_TOOLS.test(toolName) || WRITE_TOOLS.test(toolName)))) {
+    const json = JSON.stringify(input);
+    if (json.length > MAX_APPROVAL_CHARS)
+      return `This request is ${json.length} characters long, more than the ${MAX_APPROVAL_CHARS} an approval card shows in full. Split it into smaller steps.`;
+  }
+  return null;
+}
 
 /** The card: what the agent wants to do and where, in plain words. */
 export function describePermission(
@@ -72,7 +103,8 @@ export function describePermission(
       action: "Run a command",
       summary: `${agentName} wants to run: ${clip(command, 300)}`,
       details: [
-        { label: "Command", value: clip(command, 4000) },
+        // Never cut: `ask` refuses anything longer than MAX_APPROVAL_CHARS before a card exists.
+        { label: "Command", value: command },
         ...(str(input.description)
           ? [{ label: "Why", value: clip(String(input.description), 500) }]
           : []),
@@ -94,20 +126,20 @@ export function describePermission(
     return {
       action: "Fetch a page",
       summary: `${agentName} wants to fetch ${clip(url, 300)}`,
-      details: [{ label: "URL", value: clip(url, 2000) }],
+      details: [{ label: "URL", value: url }],
     };
   if (query && /search/i.test(toolName))
     return {
       action: "Search the web",
       summary: `${agentName} wants to search the web for "${clip(query, 200)}"`,
-      details: [{ label: "Query", value: clip(query, 1000) }],
+      details: [{ label: "Query", value: query }],
     };
   return {
     action: `Use ${toolName}`,
     summary: file
       ? `${agentName} wants to use ${toolName} on ${file}${where}`
       : `${agentName} wants to use ${toolName}`,
-    details: [{ label: "Input", value: clip(JSON.stringify(input), 2000) }],
+    details: [{ label: "Input", value: JSON.stringify(input) }],
   };
 }
 
@@ -144,6 +176,8 @@ export function createPermissionTool(deps: PermissionDeps) {
     if (rulesAllow(known, { workspaceId: scope.workspaceId, toolName, subject }, ruleChain(scope)))
       return allow(input);
     if (scope.signal.aborted) return deny("The run is ending.");
+    const tooLong = tooLongForCard(toolName, input);
+    if (tooLong) return deny(tooLong);
 
     const settings = await inSpace(scope.space, (db) => getSpaceSettings(db));
     // The hold limit is the approval's lifetime: past it the CLI would give up on the call.

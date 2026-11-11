@@ -91,7 +91,9 @@ export async function createApp(deps: ApiDeps, opts: CreateAppOptions = {}): Pro
     loggerInstance: deps.log as FastifyBaseLogger,
     routerOptions: { ...API_ROUTER_OPTIONS },
     bodyLimit: 1024 * 1024,
-    trustProxy: deps.config.isolation === "users",
+    // Only the local hop (`tailscale serve` on the homelab) may set the client address; a
+    // client-written `X-Forwarded-For` from anywhere else is ignored (S-07).
+    trustProxy: deps.config.isolation === "users" ? "127.0.0.1" : false,
     requestIdHeader: false,
     genReqId: (req) => {
       const sent = req.headers["x-request-id"];
@@ -123,7 +125,10 @@ export async function createApp(deps: ApiDeps, opts: CreateAppOptions = {}): Pro
     }
   });
 
-  app.addHook("onRequest", createGuard(auth, { publicOrigin: deps.config.publicOrigin }));
+  app.addHook(
+    "onRequest",
+    createGuard(auth, { publicOrigin: deps.config.publicOrigin, allowedHosts: deps.config.allowedHosts ?? [] }),
+  );
   app.addHook("onSend", async (req, reply) => {
     void reply.header("x-request-id", req.id);
   });
