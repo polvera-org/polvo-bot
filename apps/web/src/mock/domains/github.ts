@@ -408,10 +408,11 @@ export const routes = [
     const r = repoOf(state, ctx);
     const m = managedOf(ctx, r);
     if (m.custom) throw conflict(CUSTOM);
-    if (r.archived)
-      throw conflict("This repository is archived on GitHub, so nothing can run on it.");
     const patch = parse(githubRepoPatch, ctx.body);
     const next = applyGithubRepoPatch(settingsOf(r, m), patch);
+    // As the real API: switching off stays possible on an archived repo.
+    if (r.archived && next.autoReview)
+      throw conflict("This repository is archived on GitHub, so nothing can run on it.");
     if (
       next.autoFix &&
       (!r.canPush || state.connection.missing.some((s) => s.permission === "contents"))
