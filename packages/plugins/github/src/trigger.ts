@@ -2,8 +2,8 @@
 // (`ctx.jobs`, G4), with the stored ETag, and fires once per head commit per automation
 // (`<repo>#<n>@<sha>`, `overlap: "allow"`, G9). Polvo's own heads are skipped by the fix-branch
 // name, or by the bot's user id AND this install's mark on the `Polvo-Run:` trailer (`mark.ts`).
-// After a sleep (or on the first tick) at most `catchUp` PRs fire, newest head first; the rest
-// fire on later ticks.
+// Every tick (after a sleep too) at most `catchUp` PRs fire, newest head first; the rest fire on
+// later ticks.
 import {
   closeGhPrsExcept,
   getGhRepo,
@@ -118,7 +118,7 @@ export async function pollOnce(
   s: Scope,
   tctx: TriggerContext<GithubPullRequestTriggerConfig>,
   armed: Armed,
-  info: { overdueBy: number },
+  _info: { overdueBy: number },
 ): Promise<void | { nextInMs?: number }> {
   const { config } = tctx;
   const repo = config.repo;
@@ -142,14 +142,17 @@ export async function pollOnce(
   }
   const now = s.deps.now();
   const open = await s.deps.store.run(s.space, (db) => listOpenGhPrs(db, repo));
-  const catchingUp = armed.ticks === 0 || info.overdueBy > 2 * interval;
   armed.ticks++;
-  let candidates = open.filter((pr) => armed.fired.get(pr.number) !== pr.headSha && wanted(pr, config, now));
+  const candidates = open.filter((pr) => armed.fired.get(pr.number) !== pr.headSha && wanted(pr, config, now));
   const bot = candidates.length ? await botUserId(s).catch(() => null) : null;
+  // At most `catchUp` PRs per tick, every tick (R-13): 30 PRs from a dependency bot fire over
+  // several ticks, newest head first, never all at once. The rest stay for the next ticks.
   const firing: GhPr[] = [];
-  for (const pr of candidates) if (!(await own(s, pr, bot))) firing.push(pr);
-  candidates = catchingUp ? firing.slice(0, config.catchUp) : firing;
   for (const pr of candidates) {
+    if (firing.length >= config.catchUp) break;
+    if (!(await own(s, pr, bot))) firing.push(pr);
+  }
+  for (const pr of firing) {
     await tctx.fire({ key: `${repo}#${pr.number}@${pr.headSha}`, payload: payloadOf(pr, now), overlap: "allow" });
     armed.fired.set(pr.number, pr.headSha);
   }

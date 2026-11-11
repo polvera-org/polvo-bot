@@ -133,6 +133,22 @@ describe.skipIf(!available)("github.pull_request", () => {
     expect(drafts.fired.map((f) => f.key)).toEqual([`${REPO}#6@${sha("6")}`]);
   });
 
+  it("never fires more than the per-tick limit, every tick, not only after a sleep (R-13)", async () => {
+    w = await world(db);
+    for (const n of [21, 22, 23, 24, 25]) w.gh.pull(REPO, { number: n, sha: sha(String(n % 10)) });
+    const t = trigger({ catchUp: 2 });
+    await t.poll(); // first tick: seen, still settling
+    later(61_000);
+    await t.poll(0); // an ordinary tick, not a catch-up
+    expect(t.fired.map((f) => f.key)).toEqual([`${REPO}#25@${sha("5")}`, `${REPO}#24@${sha("4")}`]);
+    later(61_000);
+    await t.poll(0);
+    expect(t.fired).toHaveLength(4);
+    later(61_000);
+    await t.poll(0);
+    expect(new Set(t.fired.map((f) => f.key)).size).toBe(5);
+  });
+
   it("does nothing while paused, globally or for the repo, or without a token", async () => {
     w = await world(db);
     w.gh.pull(REPO, { number: 1, sha: sha("a") });
