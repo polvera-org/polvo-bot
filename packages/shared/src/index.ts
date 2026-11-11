@@ -25,3 +25,4 @@ export * from "./team.js";
 export * from "./automations.js";
 export * from "./pages.js";
 export * from "./settings.js";
+export * from "./github.js";
