@@ -229,6 +229,19 @@ This overrides the earlier sections wherever they disagree.
   - escaped output.
 - **The contract** adds node schemas (each node's config, input and output) and the bundled automation graphs. The repo DTO shows which automation backs each repo, and whether it is custom.
 
+## Nova's calls on the design's open points (the owner is away; to be confirmed in the final review)
+
+1. **Posting without asking each time:** accepted.
+   - Turning a repo on counts as consent for COMMENT reviews, `needs-human` comments and labels, and stacked fix PRs.
+   - Anything else still needs an approval.
+2. **Auto fix on the owner's own computer** (development mode, where checks can't run in a sandbox): fix PRs open as **drafts** that say the checks weren't run.
+3. **Cursor:**
+   - The per-repo picker keeps it, as the owner chose.
+   - GitHub runs need `capabilities.untrusted`, so Cursor is refused with a clear message until it can be limited safely.
+   - `security-fixes` adds that capability for Cursor only if it can be held to files only, with repo config files stripped (S-02).
+4. **Backup:** the database is backed up before acceptance.
+5. **Bot token:** contents read/write, pull requests read/write, issues write. Never `workflows`.
+
 ## Rules for every builder
 
 - **Worktrees:** one per implement step, cut from `dev`, at most 5 at a time. Disk is checked as they're merged.
