@@ -1,7 +1,13 @@
-// The product end to end, through the composed process over real HTTP: setup, chat with SSE,
-// permission approvals, /new with unsaved work, skills reaching a run, delegation, pages built
-// and published, automations by hand and on schedule, the marketplace, the research plugin, and
-// Slack. Harness and Slack are fakes; everything else is the real composition.
+// The product end to end, through the composed process over real HTTP: a few smoke paths only.
+// Setup and sign-in, a chat that streams to the end, a permission approval, one automation run,
+// and a plugin switched on (Slack) carrying a message both ways. Harness and Slack are fakes;
+// everything else is the real composition.
+//
+// The detailed cases live one level down, in the contract suites (test/contract), which boot the
+// same composed server: /new with unsaved work, delegation (chat.test.ts), skills reaching a run
+// (skills.test.ts), pages built, published and served to the owner only (pages.test.ts),
+// schedules on a fake clock (automations.test.ts), a marketplace set (market.test.ts) and the
+// research plugin's routine and editor (plugins.test.ts).
 import { fakeScripts } from "@polvo/kernel/testing";
 import { createFakeSlack, createSlackPluginForFake } from "@polvo/plugin-slack/testing";
 import type { FakeSlack } from "@polvo/plugin-slack/testing";
@@ -12,7 +18,6 @@ import {
   SKIP_MESSAGE,
   dbReachable,
   finished,
-  gitRepo,
   removeDir,
   send,
   setupOwner,
@@ -28,15 +33,12 @@ import type { Stack } from "./support/stack.js";
 const reachable = await dbReachable();
 if (!reachable) console.warn(SKIP_MESSAGE);
 
-const SITE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Hello</title></head><body><h1>Hello from the e2e page</h1></body></html>`;
-
 describe.skipIf(!reachable)("the composed product", () => {
   let db: Awaited<ReturnType<typeof throwawayDb>>;
   let dataDir: string;
   let stack: Stack;
   let slack: FakeSlack;
   let slackApp: ReturnType<FakeSlack["addApp"]>;
-  const clock = { offsetMs: 0 };
   let c: Client;
   let pixelId: string;
 
@@ -45,7 +47,7 @@ describe.skipIf(!reachable)("the composed product", () => {
     dataDir = tempDir();
     slack = await createFakeSlack();
     slackApp = slack.addApp();
-    stack = await startStack({ dbUrl: db.url, dataDir, slackPlugin: createSlackPluginForFake(slack), clock });
+    stack = await startStack({ dbUrl: db.url, dataDir, slackPlugin: createSlackPluginForFake(slack) });
     c = new Client(stack.urls.api);
   });
   afterAll(async () => {
@@ -115,92 +117,6 @@ describe.skipIf(!reachable)("the composed product", () => {
     expect(JSON.stringify(answer)).toContain('"behavior":"allow"');
   });
 
-  it("/new with unsaved work asks, commits on the answer and opens a new segment", async () => {
-    const repo = gitRepo(dataDir);
-    const ws = await c.post<{ id: string; status: string }>("/api/workspaces", { name: "Repo", source: { kind: "path", path: repo } });
-    expect(ws.status, ws.text).toBe(201);
-    await until(async () => (await c.get<{ items: { id: string; status: string }[] }>("/api/workspaces")).json.items.find((w) => w.id === ws.json.id && w.status === "ready"), "workspace ready");
-    const agentId = await createAgent("Coder", { defaultWorkspaceId: ws.json.id });
-    const thread = await threadOf(c, agentId);
-    stack.fake.script([{ writeFile: { path: "notes.md", content: "new work\n" } }, ...fakeScripts.reply("Wrote notes")]);
-    const { runId, sessionId } = await send(c, thread, "Write notes");
-    await finished(c, runId);
-
-    const ask = await c.post<{ error: { details: { reason: string; files: number } } }>(`/api/threads/${thread}/reset`, { mode: "new" });
-    expect(ask.status).toBe(409);
-    expect(ask.json.error.details).toMatchObject({ reason: "unsaved_work", files: 1 });
-    const done = await c.post<{ segment: { index: number } }>(`/api/threads/${thread}/reset`, { mode: "new", decision: "commit", commitMessage: "Save notes" });
-    expect(done.status, done.text).toBe(200);
-    expect(done.json.segment.index).toBe(1);
-    const before = await c.get<{ session: { changes: string } }>(`/api/sessions/${sessionId}`);
-    expect(before.json.session.changes).toBe("committed");
-  });
-
-  it("a skill made in the app and attached to a new agent reaches the run", async () => {
-    const skill = await c.post<{ id: string }>("/api/skills", {
-      name: "house-rules",
-      description: "Use this when answering the owner.",
-      body: "# House rules\n\nAlways sign with SENTINEL-4242.",
-    });
-    expect(skill.status, skill.text).toBe(201);
-    const agentId = await createAgent("Ruled", { skills: [skill.json.id] });
-    const thread = await threadOf(c, agentId);
-    const { runId } = await send(c, thread, "Hello");
-    await finished(c, runId);
-    const launch = stack.fake.runs.at(-1)!;
-    expect(JSON.stringify(launch.skills)).toContain("SENTINEL-4242");
-    expect(JSON.stringify(launch.skills)).toContain("house-rules");
-  });
-
-  it("delegates to another agent over a line", async () => {
-    const lead = await createAgent("Lead");
-    const helper = await createAgent("Helper", { job: "Answers questions for the lead." });
-    expect((await c.post("/api/team/edges", { fromAgentId: lead, toAgentId: helper })).status).toBe(201);
-    const thread = await threadOf(c, lead);
-    stack.fake.script(fakeScripts.delegation(helper, "Find the answer", "Lead is done."));
-    stack.fake.script(fakeScripts.reply("The helper found 42."));
-    const { runId } = await send(c, thread, "Ask the helper");
-    expect((await finished(c, runId)).status).toBe("succeeded");
-    const { frames } = await c.stream(runId);
-    const started = frames.find((f) => f.event === "delegation.started");
-    const ended = frames.find((f) => f.event === "delegation.finished");
-    expect(started?.data).toMatchObject({ toAgentId: helper });
-    expect(ended?.data).toMatchObject({ state: "succeeded" });
-    expect(String(ended?.data.summary)).toContain("42");
-  });
-
-  it("builds and publishes a page with approval; the pages listener serves it to the owner only", async () => {
-    const thread = await threadOf(c, pixelId);
-    stack.fake.script([
-      { writeFile: { path: ".polvo/out/site/index.html", content: SITE } },
-      { callTool: { name: "page_deploy", input: { name: "hello", title: "Hello" } } },
-      { callTool: { name: "page_publish", input: { name: "hello" } } },
-      ...fakeScripts.reply("It is live."),
-    ]);
-    const { runId } = await send(c, thread, "Build and publish a hello page");
-    const approval = await until(async () => {
-      const list = await c.get<{ items: { id: string; runId: string | null; action: string }[] }>("/api/approvals?status=pending");
-      return list.json.items.find((a) => a.runId === runId);
-    }, "the publish approval");
-    expect((await c.post(`/api/approvals/${approval.id}/decision`, { decision: "approve" })).status).toBe(200);
-    expect((await finished(c, runId)).status).toBe("succeeded");
-
-    const pages = await c.get<{ pages: { name: string; status: string; liveUrl: string | null }[] }>("/api/pages");
-    const page = pages.json.pages.find((p) => p.name === "hello");
-    expect(page?.status).toBe("live");
-    expect(page?.liveUrl).toMatch(new RegExp(`^http://127\\.0\\.0\\.1:${stack.pagesPort}/`));
-
-    // Without the session cookie: refused.
-    const anon = await fetch(page!.liveUrl!, { redirect: "manual" });
-    expect(anon.status).toBe(401);
-    // With it: a redirect to a signed link, then the page.
-    const entry = await fetch(page!.liveUrl!, { redirect: "manual", headers: { cookie: c.cookie } });
-    expect(entry.status).toBe(302);
-    const html = await fetch(new URL(entry.headers.get("location")!, page!.liveUrl!), { redirect: "manual" });
-    expect(html.status).toBe(200);
-    expect(await html.text()).toContain("Hello from the e2e page");
-  });
-
   it("an automation: press run → ask an agent → send me the answer, lands in the routine's thread", async () => {
     const agentId = await createAgent("Answerer");
     stack.fake.script(fakeScripts.reply("The answer is blue."));
@@ -232,62 +148,6 @@ describe.skipIf(!reachable)("the composed product", () => {
     }, "the routine thread");
     const page = await c.get<{ items: { kind: string; message?: { text: string } }[] }>(`/api/threads/${routine.id}/messages`);
     expect(page.json.items.some((i) => i.message?.text.includes("The answer is blue."))).toBe(true);
-  });
-
-  it("a schedule fires when the (fake) clock reaches its slot", async () => {
-    const created = await c.post<{ id: string }>("/api/automations", {
-      name: "Hourly note",
-      enabled: true,
-      nodes: [
-        { id: "every", type: "core.schedule", kind: "trigger", label: "Every hour", config: { at: "every 1h" }, position: { x: 0, y: 0 } },
-        { id: "tell", type: "core.send_message", kind: "action", label: "Note", config: { text: "Tick at {{trigger.scheduledFor}}" }, position: { x: 200, y: 0 } },
-      ],
-      edges: [{ id: "e1", source: "every", target: "tell" }],
-    });
-    expect(created.status, created.text).toBe(201);
-    const id = created.json.id;
-    // Nothing yet; then jump to one minute past the next full hour.
-    expect((await c.get<{ items: unknown[] }>(`/api/automations/${id}/runs`)).json.items).toHaveLength(0);
-    const now = Date.now();
-    const nextHour = Math.ceil((now + 1) / 3_600_000) * 3_600_000;
-    clock.offsetMs = nextHour + 60_000 - now;
-    await stack.composed.automations.tick();
-    const runs = await until(async () => {
-      const r = await c.get<{ items: { trigger: string; status: string }[] }>(`/api/automations/${id}/runs`);
-      return r.json.items.find((x) => x.status === "succeeded") ? r.json.items : null;
-    }, "the scheduled run");
-    expect(runs[0]!.trigger).toBe("schedule");
-    clock.offsetMs = 0;
-    expect((await c.patch(`/api/automations/${id}`, { enabled: false })).status).toBe(200);
-  });
-
-  it("installs a marketplace set: the routine with its agent and skills, switched off", async () => {
-    const res = await c.post<{ added: { kind: string; name: string }[] }>(`/api/market/${encodeURIComponent("core/morning-summary")}/install`);
-    expect(res.status, res.text).toBe(201);
-    const kinds = res.json.added.map((a) => a.kind);
-    expect(kinds).toEqual(expect.arrayContaining(["automation", "agent", "skill"]));
-    const autos = await c.get<{ items: { name: string; enabled: boolean; isBundled?: boolean }[] }>("/api/automations");
-    const installed = autos.json.items.filter((a) => /morning/i.test(a.name));
-    expect(installed.length).toBe(1);
-    expect(installed[0]!.enabled).toBe(false);
-    const agents = await c.get<{ items: { name: string }[] }>("/api/agents");
-    expect(agents.json.items.map((a) => a.name)).toContain("Juno");
-  });
-
-  it("switching the research plugin on installs its editor and its routine, switched off", async () => {
-    const on = await c.patch("/api/plugins/research", { enabled: true });
-    expect(on.status, on.text).toBe(200);
-    const routine = await until(async () => {
-      const autos = await c.get<{ items: { name: string; enabled: boolean; runnable?: boolean }[] }>("/api/automations");
-      return autos.json.items.find((a) => /research|digest/i.test(a.name));
-    }, "the research routine");
-    expect(routine.enabled).toBe(false);
-    const agents = await c.get<{ items: { name: string }[] }>("/api/agents");
-    expect(agents.json.items.map((a) => a.name)).toContain("Iris");
-    // The editor was resolved to a real agent id: the routine has no unknown-agent issue.
-    const full = await c.get<{ items: { name: string; issues?: { code: string; message: string }[] }[] }>("/api/automations");
-    const issues = full.json.items.find((a) => a.name === routine.name)?.issues ?? [];
-    expect(issues.filter((i) => /agent/i.test(i.message) && i.code === "invalid_config")).toEqual([]);
   });
 
   it("a Slack message from the owner reaches an agent and the reply is posted back", async () => {

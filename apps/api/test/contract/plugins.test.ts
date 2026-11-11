@@ -138,6 +138,14 @@ describe.skipIf(!reachable)("plugins contract (web client against the composed s
     expect(market.find((e) => e.id === "research/editor")).toMatchObject({ pluginId: "research", installed: true });
     // The routine depends on the plugin: the screen asks before switching it off.
     await until(async () => (await byId("research")).status.requiredBy.length > 0, "the routine to count as relying on it");
+    // Moved from the e2e product suite: the routine is installed switched off, its editor agent
+    // (Iris) came with it, and the routine's agent step points at that real agent.
+    const autos = await m.c.get<{ items: { name: string; enabled: boolean; issues?: { code: string; message: string }[] }[] }>("/api/automations");
+    const routine = autos.json.items.find((a) => /research|digest/i.test(a.name))!;
+    expect(routine.enabled).toBe(false);
+    expect((routine.issues ?? []).filter((i) => /agent/i.test(i.message) && i.code === "invalid_config")).toEqual([]);
+    const agents = await m.c.get<{ items: { name: string }[] }>("/api/agents");
+    expect(agents.json.items.map((a) => a.name)).toContain("Iris");
     // Off again: its entries leave the marketplace.
     await web.updatePlugin("research", { enabled: false });
     const after = z.array(marketEntrySchema).parse((await m.c.get<{ items: unknown[] }>("/api/market")).json.items);

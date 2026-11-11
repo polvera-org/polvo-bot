@@ -108,6 +108,20 @@ describe.skipIf(!reachable)("market contract (web client against the composed se
     expect(removed.entry.installed).toBe(false);
   });
 
+  // Moved from the e2e product suite: the morning summary set, by its id.
+  it("a set by id (core/morning-summary): the routine switched off, with its agent and skills", async () => {
+    const r = marketInstallResult.parse(await web.installMarketEntry("core/morning-summary"));
+    expect(r.added.map((a) => a.kind)).toEqual(expect.arrayContaining(["automation", "agent", "skill"]));
+    const autos = (await m.c.get<{ items: { name: string; enabled: boolean }[] }>("/api/automations")).json.items;
+    const installed = autos.filter((a) => /morning/i.test(a.name));
+    expect(installed).toHaveLength(1);
+    expect(installed[0]!.enabled).toBe(false);
+    expect(z.array(agentSchema).parse(await agents.listAgents()).map((a) => a.name)).toContain("Juno");
+    // Undone whole (agent and skills too), so the later tests see the catalog as before.
+    await web.undoMarketInstall("core/morning-summary", r.added.map((a) => a.id));
+    expect((await list()).find((x) => x.id === "core/morning-summary")!.installed).toBe(false);
+  });
+
   it("updateMarketEntry: update available on an older copy; keep a copy of mine, then take the new one", async () => {
     const e = (await list()).find((x) => x.kind === "agent")!;
     const r = marketInstallResult.parse(await web.installMarketEntry(e.id));
