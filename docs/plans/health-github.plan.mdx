@@ -189,6 +189,46 @@ Also taken from the review:
    - All data is kept.
    - Before migrating the owner's install, back up the `polvo` database (`pg_dump` from the `polvo-pg` container to a file outside the repo).
 
+## Owner direction: automations, not hard-coded behaviour (2026-11-10)
+
+In the owner's words: "Github periodic review/fix should be done through automations rather than hardcoded behavior. The plugin will install the github connection and some pre-made automations, but users can always create their own automations and custom behavior. That's the vision".
+
+This overrides the earlier sections wherever they disagree.
+
+### The plugin provides building blocks
+- **The connection:** the token, set up through the setup guide.
+- **Automation nodes:**
+  - **Triggers:**
+    - `github.pull_request`: opened, new head commit, or ready for review. It polls through the automations trigger manager and the kernel poller, with debounce and one run per head commit.
+    - `github.schedule_scan` or similar, if a schedule-plus-list pattern reads better. The design picks.
+  - **Actions:**
+    - `github.review` runs the Reviewer agent on the chosen harness and posts a COMMENT review. It outputs structured findings.
+    - `github.fix` opens a stacked fix PR.
+    - `github.escalate` raises an approval, adds a `needs-human` comment and label, and pings Slack if that plugin is on.
+    - Plus `github.comment`, `github.label` and `github.list_prs`, as the design sees fit.
+- **Tools:** for agents. The same operations through the tool-provider point, so a chat agent can review a PR on request.
+- **A bundle:** the Reviewer agent and ready-made automations:
+  1. **"Review new PRs":** trigger, then review, then escalate the needs-human findings.
+  2. **"Review and fix PRs":** trigger, then review, then fix the minor findings, then escalate the rest.
+
+### Per-repo toggles are automations
+- The repo list's **Auto review** and **Auto fix** switches are a friendly view onto the installed ready-made automations, configured for that repo:
+  - Auto review on means the "Review new PRs" automation is enabled for that repo;
+  - Auto fix on means the "Review and fix PRs" automation replaces it.
+  - The harness picker and the caps are parameters of those automations.
+- Users can open the automation and edit it in the normal automations editor, duplicate it, or build their own from the GitHub nodes.
+- When a repo's automation has been customised, the repo row says "Custom automation" and links to it, instead of showing the plain switches.
+
+### What moves where
+- **No poller in the plugin's own code.** Polling lives in the trigger node, run by the automations runner, which owns lifecycle and stops it on disable. The kernel poller/job API from the hardening step is what the trigger node is built on. The hardening step builds it for exactly that.
+- **The safety rules are unchanged, enforced inside the nodes,** so custom automations are safe too:
+  - forks never fixed;
+  - loops blocked by the bot's user ID;
+  - per-repo caps;
+  - sandboxed, read-only review runs;
+  - escaped output.
+- **The contract** adds node schemas (each node's config, input and output) and the bundled automation graphs. The repo DTO shows which automation backs each repo, and whether it is custom.
+
 ## Rules for every builder
 
 - **Worktrees:** one per implement step, cut from `dev`, at most 5 at a time. Disk is checked as they're merged.
