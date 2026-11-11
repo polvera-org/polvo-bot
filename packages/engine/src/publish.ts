@@ -109,8 +109,13 @@ export function createFixCheckout(
           await inSpace(space, (db) =>
             updateSession(db, session.id, { tipSha: sha, changes: "committed" }),
           );
+          return { sha, files: out.stat.files.length };
         }
-        return { sha: out.sha, files: out.stat.files.length };
+        // Nothing new, but an earlier call (before a restart) may have committed already.
+        const branch = await d.workspaces.branchChanges(ref);
+        return branch.tip === ref.baseSha
+          ? { sha: null, files: 0 }
+          : { sha: branch.tip, files: branch.files.length };
       } catch (err) {
         if (isWorkspaceError(err))
           throw new EngineError("refused", d.redactor.redact(err.message), { reason: err.code });

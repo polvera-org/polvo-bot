@@ -299,7 +299,8 @@ export interface ManagedWorkspaceService {
    * The agent of an untrusted edit run cannot commit (it has no shell), so the host commits its
    * work: the working tree of the session's pinned edit checkout becomes ONE commit on its agent/*
    * branch (anything the agent committed is folded in), with `message`. Sensitive files are left
-   * out. The session's workspace must be managed by `pluginId`. `sha: null`: nothing changed.
+   * out. The session's workspace must be managed by `pluginId`. `sha: null`: nothing changed. A
+   * repeat with nothing new answers the branch's existing fix commit.
    */
   commitFix(
     space: SpaceRef,

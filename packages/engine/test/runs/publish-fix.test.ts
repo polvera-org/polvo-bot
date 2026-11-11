@@ -171,6 +171,8 @@ describe.skipIf(!reachable)("publishFix", () => {
       author: { name: "polvo-bot", email: "4242+polvo-bot@users.noreply.github.com" },
     });
     expect(out).toMatchObject({ sha: expect.stringMatching(/^[0-9a-f]{40}$/), files: 1 });
+    // Again (a resume after a restart): the same commit, not "nothing changed".
+    expect(await svc.commitFix(t.space, { ...q, message: "again" })).toEqual({ sha: out.sha, files: 1 });
     const pub = await svc.publishFix(t.space, { sessionId: started.sessionId, base: "pr", title: "Fix", body: "b", expectHeadSha: prSha });
     expect(pub.pushedSha).toBe(out.sha);
     const msg = git(remote, "log", "-1", "--format=%B%n%ae", "refs/heads/agent/fix-1-def");
