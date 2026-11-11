@@ -110,6 +110,8 @@ export interface GitHubControlService {
   prepareRerun(space: SpaceRef, fullName: string, prNumber: number): Promise<GithubPullRequestPayload | null>;
   /** `POLVO_ISOLATION=none`. */
   devMode(): boolean;
+  /** The hosts the token may go to: the saved credential's allowed hosts. */
+  hosts(): string[];
 }
 
 export const GitHubControl = serviceKey<GitHubControlService>("github-control");
@@ -159,6 +161,7 @@ export function createControl(scopes: Map<string, Scope>, deps: Pick<PluginDeps,
 
   return {
     devMode,
+    hosts: () => [...deps.env().allowedHosts],
     async connection(space, o) {
       const s = scope(space);
       if (!(await hasToken(s))) return missingConnection();
