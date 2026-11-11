@@ -109,7 +109,7 @@ steps:
     title: "packages/plugins/github: connect, pick repos, poll PRs, review only, escalate (Opus)"
     depends_on: [kernel, automations-gaps, security-fixes]
     artifacts: [packages/plugins/github, apps/api/src/routes/github.ts]
-    status: todo
+    status: doing
 
   - id: github-fix
     phase: implement
