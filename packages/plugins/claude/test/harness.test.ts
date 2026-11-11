@@ -171,7 +171,8 @@ describe("per-run files", () => {
     const at = (flag: string) => p.argv[p.argv.indexOf(flag) + 1]!;
     const mcp = at("--mcp-config");
     expect(mcp.startsWith(r.runDir)).toBe(true);
-    expect(statSync(mcp).mode & 0o777).toBe(0o640);
+    // S-03: the run user's alone.
+    expect(statSync(mcp).mode & 0o777).toBe(0o600);
     expect(JSON.parse(readFileSync(mcp, "utf8"))).toEqual({
       mcpServers: {
         polvo: {

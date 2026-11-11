@@ -6,7 +6,8 @@
 // what was waiting, fold the agent's commits under the checkout lease, write the report and the
 // terminal status, store the cost, release everything.
 import { randomBytes, randomUUID } from "node:crypto";
-import { chown, mkdir, rm } from "node:fs/promises";
+import { chmod, chown, mkdir, rm } from "node:fs/promises";
+import path from "node:path";
 
 import { agentToolGrants, harnessEventSchema, isTerminalRunState, summaryRequest } from "@polvo/kernel";
 import { buildHarnessEnv, createRunWatchdog } from "@polvo/kernel/harness";
@@ -301,6 +302,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
   let hooks: RunHooks = {};
   let running = 0;
   let shuttingDown = false;
+  let warnedDevUntrusted = false;
 
   // --- starting -----------------------------------------------------------------------------
 
@@ -435,6 +437,12 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     if (!workspace || workspace.archivedAt || workspace.status !== "ready")
       throw new EngineError("workspace_unavailable", "That workspace is not ready.");
     const rt = await spaces.resolve(space);
+    if (config.isolation === "none" && !warnedDevUntrusted) {
+      warnedDevUntrusted = true;
+      log.warn(
+        "development mode: untrusted runs share your user and HOME; they are confined by tool rules only",
+      );
+    }
     const pinned = await workdirs.createPinned(space, rt, workspace, pin);
     let session: Session | null = null;
     try {
@@ -827,6 +835,17 @@ export function createRunner(r: RunnerDeps): EngineRuns {
 
   // --- executing ----------------------------------------------------------------------------
 
+  const untrustedHome = (runId: string) => path.join(config.dataDir, "untrusted", runId, "home");
+
+  async function freshHome(rt: SpaceRuntime, runId: string): Promise<string> {
+    const home = untrustedHome(runId);
+    await rm(path.dirname(home), { recursive: true, force: true });
+    await mkdir(home, { recursive: true, mode: 0o2770 });
+    await chmod(home, 0o2770);
+    if (rt.gid !== null) await chown(home, process.getuid?.() ?? 0, rt.gid);
+    return home;
+  }
+
   async function buildRequest(
     a: Pick<Active, "space" | "rt" | "session" | "agent">,
     x: {
@@ -846,9 +865,18 @@ export function createRunner(r: RunnerDeps): EngineRuns {
   ): Promise<{ req: RunRequest; closeNetwork: () => void }> {
     const { space, rt } = a;
     const untrusted = x.untrusted ?? null;
-    const home = await spaces.ensureHome(rt);
+    // S-03: an untrusted run (users mode) gets a HOME of its own, empty, removed at its end: no
+    // tool cache, login or history of the space's other runs. In development the CLI's login
+    // lives in the real HOME, so isolation rests on the profile alone (§6.4).
+    const home =
+      untrusted && config.isolation === "users"
+        ? await freshHome(rt, x.runId)
+        : await spaces.ensureHome(rt);
     const runDir = spaces.paths(rt).runDir(x.runId);
-    await mkdir(runDir, { recursive: true, mode: 0o750 });
+    // S-03: the harness group may enter the run folder but not list it; the files in it are the
+    // run user's alone (the harness writes them 0600).
+    await mkdir(runDir, { recursive: true, mode: 0o710 });
+    await chmod(runDir, 0o710);
     if (rt.gid !== null)
       await chown(runDir, process.getuid?.() ?? 0, rt.gid).catch(() => undefined);
 
@@ -1513,6 +1541,14 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       await workdirs
         .removePinned(a.rt, pinned, false)
         .catch(fail("could not remove an untrusted run's checkout"));
+    if (pinned && config.isolation === "users") {
+      // What the run user wrote there goes as that user; then the host's own folders.
+      const dir = path.dirname(untrustedHome(run.id));
+      await workspaces
+        .removeDirectory({ path: untrustedHome(run.id), runAs: a.rt.runAs })
+        .then(() => rm(dir, { recursive: true, force: true }))
+        .catch(fail("could not remove an untrusted run's HOME"));
+    }
     if (a.workdir) await redactor.refreshDotenv(a.workdir.path).catch(() => undefined);
     if (a.runDir) await rm(a.runDir, { recursive: true, force: true }).catch(() => undefined);
     hub.close(run.id);

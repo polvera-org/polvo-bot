@@ -152,6 +152,17 @@ export function loadConfig(env: Env): ApiConfig {
   } else if (isolation === "users" && rawIsolation === "users") {
     problems.push("POLVO_AGENT_POOL is missing: the uid range of the agent users, like 61000-61099.");
   }
+  // S-03: untrusted slots (design §6.4) must be uids of their own.
+  const rawUntrusted = str("POLVO_UNTRUSTED_POOL");
+  if (rawUntrusted) {
+    const m = /^(\d+)-(\d+)$/.exec(rawUntrusted);
+    const first = m ? Number(m[1]) : NaN;
+    const last = m ? Number(m[2]) : NaN;
+    if (!m || first > last)
+      problems.push(`POLVO_UNTRUSTED_POOL must look like 62000-62003 (got "${rawUntrusted}").`);
+    else if (agentPool && first <= agentPool.last && last >= agentPool.first)
+      problems.push("POLVO_UNTRUSTED_POOL must not overlap POLVO_AGENT_POOL.");
+  }
 
   const egressAllow = (str("POLVO_EGRESS_ALLOW") ?? "")
     .split(",")
