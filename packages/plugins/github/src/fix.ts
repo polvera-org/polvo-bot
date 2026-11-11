@@ -492,19 +492,23 @@ async function runChecks(f: Fix, sessionId: string): Promise<Checks> {
   const ready = sandbox?.available() ?? { ok: false as const, reason: "no sandbox" };
   if (!sandbox || !ready.ok) return { kind: "dev_mode" };
   if (commands.length === 0) return { kind: "none" };
-  const run = (command: string, network: "off" | "registry") =>
-    sandbox.exec(s.space, { sessionId, command, timeoutMs: CHECK_TIMEOUT_MS, network, signal: ctx.signal });
-  const failed = (what: string, r: { exitCode: number | null; timedOut: boolean }) => ({
-    kind: "failed" as const,
-    message: `${what} ${r.timedOut ? "took longer than 10 minutes" : `failed (exit ${r.exitCode ?? "none"})`}; nothing was pushed.`,
-  });
+  const steps = [
+    { command: INSTALL_COMMAND, network: "registry" as const, timeoutMs: CHECK_TIMEOUT_MS },
+    ...commands.map((command) => ({ command, network: "off" as const, timeoutMs: CHECK_TIMEOUT_MS })),
+  ];
   try {
-    const install = await run(INSTALL_COMMAND, "registry");
-    if (install.timedOut || install.exitCode !== 0) return failed("Installing dependencies", install);
-    for (const command of commands) {
-      const r = await run(command, "off");
-      if (r.timedOut || r.exitCode !== 0) return failed(`The check \`${command.slice(0, 120)}\``, r);
-    }
+    // One batch: the install's node_modules carry to the checks, in the sandbox's own copy.
+    const out = await sandbox.exec(s.space, { pluginId: PLUGIN_ID, sessionId, steps, signal: ctx.signal });
+    for (const [i, r] of out.steps.entries())
+      if (r.timedOut || r.exitCode !== 0) {
+        const what = i === 0 ? "Installing dependencies" : `The check \`${r.command.slice(0, 120)}\``;
+        return {
+          kind: "failed",
+          message: `${what} ${r.timedOut ? "took longer than 10 minutes" : `failed (exit ${r.exitCode ?? "none"})`}; nothing was pushed.`,
+        };
+      }
+    if (out.steps.length < steps.length)
+      return { kind: "failed", message: "The checks did not finish; nothing was pushed." };
   } catch (err) {
     return { kind: "failed", message: `The checks could not run: ${errorText(err)}` };
   }

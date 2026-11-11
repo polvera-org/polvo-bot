@@ -188,9 +188,13 @@ describe.skipIf(!reachable)("publishFix", () => {
 
   it("Sandbox is not available in development mode, and refuses to run", async () => {
     const sb = t.kernel.services.get(Sandbox);
-    expect(sb.available()).toMatchObject({ ok: false });
+    expect(sb.available()).toMatchObject({ ok: false, kind: "development" });
     await expect(
-      sb.exec(t.space, { sessionId: "00000000-0000-4000-8000-000000000000", command: "id", timeoutMs: 1000, network: "off" }),
+      sb.exec(t.space, {
+        pluginId: "github",
+        sessionId: "00000000-0000-4000-8000-000000000000",
+        steps: [{ command: "id", timeoutMs: 1000, network: "off" }],
+      }),
     ).rejects.toMatchObject({ code: "unavailable" });
   });
 });

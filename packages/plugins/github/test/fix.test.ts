@@ -182,6 +182,8 @@ describe.skipIf(!available)("github.fix", () => {
       ["pnpm test", "off", 600_000],
       ["pnpm lint", "off", 600_000],
     ]);
+    // One batch, for the fix's own session, as the plugin that manages it (R-11).
+    expect(w.sandbox.calls.every((x) => x.pluginId === "github" && x.sessionId === row.sessionId)).toBe(true);
     // The stacked PR into the PR's own branch, escaped, linking the review.
     const opened = w.gh.openedPulls(REPO);
     expect(opened).toHaveLength(1);
