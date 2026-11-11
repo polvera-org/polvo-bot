@@ -15,7 +15,20 @@ export type CursorAuth =
   | { kind: "login"; home: string; user: string }
   | { kind: "none" };
 
-export const hasKeyEnv = (env: Record<string, string>): boolean => Boolean(env[API_KEY_ENV]);
+/**
+ * How the harness gets a run's sign-in: lent to `fn` for the length of the call, never returned.
+ * A stored key lives only inside `ctx.secrets.use`, whose guard refuses a callback result that
+ * carries it; so spawning the child and probing the CLI run inside `fn`.
+ */
+export type AuthLender = <T>(fn: (auth: CursorAuth) => Promise<T>) => Promise<T>;
+
+/** A lender of a fixed sign-in: a development login, none, or a key in tests. */
+export const fixedAuth =
+  (auth: CursorAuth): AuthLender =>
+  (fn) =>
+    fn(auth);
+
+export const hasKeyEnv =(env: Record<string, string>): boolean => Boolean(env[API_KEY_ENV]);
 
 /** The variables `auth` adds to the child env. Only HOME, USER, LOGNAME or the key. */
 export function authEnv(auth: CursorAuth): Record<string, string> {

@@ -22,6 +22,7 @@ import {
   NOT_SIGNED_IN,
   parseSignedIn,
   SIGNED_OUT_STDERR,
+  type AuthLender,
   type CursorAuth,
 } from "./auth.js";
 import { removeRunFiles, writeRunFiles } from "./files.js";
@@ -97,8 +98,11 @@ export interface CursorHarnessOptions {
   /** The binary: an absolute path, or a name looked up on the run's PATH, then on `searchPath`. */
   bin?: string;
   searchPath?: string;
-  /** How runs sign in, asked once per run. Skipped when `req.env` already carries a key. */
-  auth?: () => Promise<CursorAuth>;
+  /**
+   * Lends how runs sign in, once per run, for the length of one call (see `AuthLender`). Skipped
+   * when `req.env` already carries a key.
+   */
+  auth?: AuthLender;
   /** Extra commands edit runs may use, as Shell(...) bodies such as `make` or `cargo:build*`. */
   extraShellAllow?: string[];
   /** Development (`POLVO_ISOLATION=none`): no shell sandbox, so a shorter command list. */
@@ -172,15 +176,23 @@ export function createCursorHarness(o: CursorHarnessOptions = {}): Harness {
   const capabilities = cursorCapabilities(features);
   const withPath = (env: Record<string, string>) => envWithBuildPath(o.buildPath, env);
 
-  async function authFor(env: Record<string, string>): Promise<CursorAuth> {
-    if (hasKeyEnv(env) || !o.auth) return { kind: "none" };
-    return o.auth();
+  /** Runs `fn` with the sign-in `env` needs: none when it carries a key already. */
+  function withAuthFor<T>(
+    env: Record<string, string>,
+    fn: (auth: CursorAuth) => Promise<T>,
+  ): Promise<T> {
+    if (hasKeyEnv(env) || !o.auth) return fn({ kind: "none" });
+    return o.auth(fn);
   }
 
-  async function prepare(req: RunRequest): Promise<PreparedRun> {
+  // Returns the child env: with a stored key that is the credential, and a guarded secret store
+  // refuses it. The engine never calls this; it uses start/resume, which spawn inside the loan.
+  const prepare = (req: RunRequest): Promise<PreparedRun> =>
+    withAuthFor(req.env, (auth) => prepareWith(req, auth));
+
+  async function prepareWith(req: RunRequest, auth: CursorAuth): Promise<PreparedRun> {
     const summary = req.purpose === "summary";
     const mode = req.conversationId ? "resume" : "start";
-    const auth = await authFor(req.env);
     const childEnv = { ...req.env, ...authEnv(auth) };
     const bin = resolveBin(binName, [req.env.PATH, o.searchPath]);
     // S-02: cursor-agent merges allow rules from these files. Refused before anything is written.
@@ -230,35 +242,45 @@ export function createCursorHarness(o: CursorHarnessOptions = {}): Harness {
       if (!req.conversationId) return failedHandle("cannot resume: no conversation id");
     }
     const r: RunRequest = mode === "start" ? { ...req, conversationId: null } : req;
-    let prepared: PreparedRun;
+    // The child is spawned inside the loan: a stored key reaches its env without ever being
+    // returned. The handle that comes back holds no credential.
     try {
-      prepared = await prepare(r);
+      return await withAuthFor(r.env, async (auth) => {
+        let prepared: PreparedRun;
+        try {
+          prepared = await prepareWith(r, auth);
+        } catch (err) {
+          return failedHandle(
+            `cursor: could not prepare the run (${err instanceof Error ? err.message : String(err)})`,
+          );
+        }
+        const state = createStreamState({
+          conversationId: r.conversationId,
+          workdir: req.workdir,
+          partialOutput: features.partialOutput,
+        });
+        const initial: HarnessEvent[] = r.conversationId
+          ? [{ kind: "conversation", id: r.conversationId }]
+          : [];
+        return runHarnessProcess({
+          req,
+          prepared,
+          name: "cursor-agent",
+          initial,
+          map: (message) => mapCursorMessage(message, state),
+          flush: (exit) => {
+            const out = flushStream(state);
+            if (!state.gotResult && SIGNED_OUT_STDERR.test(exit.stderrTail))
+              out.push({ kind: "error", message: NOT_SIGNED_IN, fatal: false });
+            return out;
+          },
+        });
+      });
     } catch (err) {
       return failedHandle(
-        `cursor: could not prepare the run (${err instanceof Error ? err.message : String(err)})`,
+        `cursor: could not read the sign-in (${err instanceof Error ? err.message : String(err)})`,
       );
     }
-    const state = createStreamState({
-      conversationId: r.conversationId,
-      workdir: req.workdir,
-      partialOutput: features.partialOutput,
-    });
-    const initial: HarnessEvent[] = r.conversationId
-      ? [{ kind: "conversation", id: r.conversationId }]
-      : [];
-    return runHarnessProcess({
-      req,
-      prepared,
-      name: "cursor-agent",
-      initial,
-      map: (message) => mapCursorMessage(message, state),
-      flush: (exit) => {
-        const out = flushStream(state);
-        if (!state.gotResult && SIGNED_OUT_STDERR.test(exit.stderrTail))
-          out.push({ kind: "error", message: NOT_SIGNED_IN, fatal: false });
-        return out;
-      },
-    });
   }
 
   async function probe(opts: {
@@ -271,47 +293,10 @@ export function createCursorHarness(o: CursorHarnessOptions = {}): Harness {
         status: "unavailable",
         message: `The Cursor CLI (${opts.binary ?? binName}) was not found. Install it (https://cursor.com/cli) or set its path in the plugin settings.`,
       };
-    let auth: CursorAuth;
-    try {
-      auth = await authFor(opts.env);
-    } catch {
-      auth = { kind: "none" };
-    }
-    // The CLI creates or repairs cli-config.json in its config dir on start: point it at a
-    // throwaway directory so a probe never touches ~/.cursor.
-    const configDir = await mkdtemp(join(tmpdir(), "polvo-cursor-probe-"));
-    try {
-      return await probeWith(bin, {
-        ...opts.env,
-        ...authEnv(auth),
-        CURSOR_CONFIG_DIR: configDir,
-        CURSOR_DATA_DIR: configDir,
-      });
-    } finally {
-      await rm(configDir, { recursive: true, force: true });
-    }
-  }
-
-  async function probeWith(bin: string, env: Record<string, string>): Promise<HarnessHealth> {
-    const version = await execCapture(bin, ["--version"], { env, timeoutMs: 15_000 });
-    if (!version.ok)
-      return { status: "unavailable", message: `The Cursor CLI did not start (${version.error}).` };
-    const v = parseVersion(version.stdout);
-    const named = v ? `Cursor Agent ${v}` : "Cursor Agent";
-    const withVersion = (h: HarnessHealth): HarnessHealth => (v ? { ...h, version: v } : h);
-    if (hasKeyEnv(env))
-      return withVersion({
-        status: "ok",
-        message: `${named}, with an API key. The key is checked on the first run.`,
-      });
-    // `status` reads the stored tokens only (2025.09.12). Its output is parsed, never shown.
-    const status = await execCapture(bin, ["status"], { env, timeoutMs: 15_000 });
-    if (parseSignedIn(status.stdout) === true)
-      return withVersion({
-        status: "ok",
-        message: `${named}, signed in with the account of the user running polvo.`,
-      });
-    return withVersion({ status: "unavailable", message: NOT_SIGNED_IN });
+    return probeInLoan(
+      (fn) => withAuthFor(opts.env, fn),
+      (auth) => probeAs(bin, opts.env, auth),
+    );
   }
 
   return {
@@ -325,6 +310,71 @@ export function createCursorHarness(o: CursorHarnessOptions = {}): Harness {
     start: (req) => run(req, "start"),
     resume: (req) => run(req, "resume"),
   };
+}
+
+/**
+ * Runs the probe's checks inside the sign-in loan, so only the health (no credential) comes back.
+ * A sign-in that cannot be read is probed as none. Never throws.
+ */
+async function probeInLoan(
+  lend: AuthLender,
+  check: (auth: CursorAuth) => Promise<HarnessHealth>,
+): Promise<HarnessHealth> {
+  let lent = false;
+  try {
+    return await lend((auth) => {
+      lent = true;
+      return check(auth);
+    });
+  } catch (err) {
+    if (!lent) return check({ kind: "none" });
+    return {
+      status: "unavailable",
+      message: `The Cursor check failed (${err instanceof Error ? err.message : String(err)}).`,
+    };
+  }
+}
+
+async function probeAs(
+  bin: string,
+  env: Record<string, string>,
+  auth: CursorAuth,
+): Promise<HarnessHealth> {
+  // The CLI creates or repairs cli-config.json in its config dir on start: point it at a
+  // throwaway directory so a probe never touches ~/.cursor.
+  const configDir = await mkdtemp(join(tmpdir(), "polvo-cursor-probe-"));
+  try {
+    return await probeWith(bin, {
+      ...env,
+      ...authEnv(auth),
+      CURSOR_CONFIG_DIR: configDir,
+      CURSOR_DATA_DIR: configDir,
+    });
+  } finally {
+    await rm(configDir, { recursive: true, force: true });
+  }
+}
+
+async function probeWith(bin: string, env: Record<string, string>): Promise<HarnessHealth> {
+  const version = await execCapture(bin, ["--version"], { env, timeoutMs: 15_000 });
+  if (!version.ok)
+    return { status: "unavailable", message: `The Cursor CLI did not start (${version.error}).` };
+  const v = parseVersion(version.stdout);
+  const named = v ? `Cursor Agent ${v}` : "Cursor Agent";
+  const withVersion = (h: HarnessHealth): HarnessHealth => (v ? { ...h, version: v } : h);
+  if (hasKeyEnv(env))
+    return withVersion({
+      status: "ok",
+      message: `${named}, with an API key. The key is checked on the first run.`,
+    });
+  // `status` reads the stored tokens only (2025.09.12). Its output is parsed, never shown.
+  const status = await execCapture(bin, ["status"], { env, timeoutMs: 15_000 });
+  if (parseSignedIn(status.stdout) === true)
+    return withVersion({
+      status: "ok",
+      message: `${named}, signed in with the account of the user running polvo.`,
+    });
+  return withVersion({ status: "unavailable", message: NOT_SIGNED_IN });
 }
 
 export interface DeepCheckResult {

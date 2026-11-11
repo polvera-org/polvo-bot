@@ -17,7 +17,7 @@ import {
   resolveBin,
 } from "../src/harness.js";
 import { skillMarkdown } from "../src/files.js";
-import type { ClaudeAuth } from "../src/auth.js";
+import { fixedAuth, type ClaudeAuth } from "../src/auth.js";
 import { fixture, lines, sessionOf } from "./support.js";
 
 const made: RunRequest[] = [];
@@ -37,7 +37,7 @@ function req(over: Partial<RunRequest> = {}): RunRequest {
   return r;
 }
 const harness = (auth: ClaudeAuth = { kind: "token", value: "sk-ant-oat01-test" }, extra = {}) =>
-  createClaudeHarness({ bin: FAKE_CLI_PATH, auth: () => Promise.resolve(auth), ...extra });
+  createClaudeHarness({ bin: FAKE_CLI_PATH, auth: fixedAuth(auth), ...extra });
 
 interface Echo {
   argv: string[];
@@ -103,9 +103,9 @@ describe("what a run gets", () => {
     let asked = 0;
     const h = createClaudeHarness({
       bin: FAKE_CLI_PATH,
-      auth: () => {
+      auth: (fn) => {
         asked += 1;
-        return Promise.resolve({ kind: "token", value: "other" });
+        return fn({ kind: "token", value: "other" });
       },
     });
     const r = req();

@@ -21,6 +21,7 @@ import {
   type HarnessScenario,
 } from "@polvo/kernel/testing";
 
+import { fixedAuth } from "../src/auth.js";
 import { createCursorHarness, type CursorFeatures } from "../src/harness.js";
 import { cursorPlugin } from "../src/plugin.js";
 import { fixture, sessionOf } from "./support.js";
@@ -68,7 +69,7 @@ const make =
   () =>
     createCursorHarness({
       bin: FAKE_CLI_PATH,
-      auth: () => Promise.resolve({ kind: "apiKey", value: API_KEY }),
+      auth: fixedAuth({ kind: "apiKey", value: API_KEY }),
       features,
     });
 

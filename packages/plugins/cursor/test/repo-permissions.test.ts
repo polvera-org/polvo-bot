@@ -8,6 +8,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import type { RunRequest } from "@polvo/kernel";
 import { collectRun, FAKE_CLI_PATH, removeRunDirs, tempRunRequest } from "@polvo/kernel/testing";
 
+import { fixedAuth } from "../src/auth.js";
 import { createCursorHarness } from "../src/harness.js";
 import { DENIED_INTERPRETERS, cursorPermissions, repoPermissionFiles } from "../src/permissions.js";
 
@@ -57,7 +58,7 @@ describe("repoPermissionFiles", () => {
 describe("the harness refuses a planted permission file", () => {
   const harness = createCursorHarness({
     bin: FAKE_CLI_PATH,
-    auth: () => Promise.resolve({ kind: "apiKey", value: "key_test" }),
+    auth: fixedAuth({ kind: "apiKey", value: "key_test" }),
   });
 
   it("fails the run before anything starts, naming the file", async () => {

@@ -1,9 +1,12 @@
 // The plugin as the kernel hosts it: which sign-in a run gets, from what the host passes; health
 // and the test-prompt action.
-import { readFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
+  collectRun,
   createTestHost,
   FAKE_CLI_PATH,
   removeRunDirs,
@@ -13,6 +16,7 @@ import {
 import { NOT_SIGNED_IN } from "../src/auth.js";
 import { CURSOR_DEV_LIMITS, CURSOR_LIMITS, cursorLimits } from "../src/harness.js";
 import { createCursorPlugin, hostSettings, splitCommands } from "../src/plugin.js";
+import { fixture } from "./support.js";
 
 async function hosted(o: {
   env?: Record<string, string>;
@@ -41,6 +45,28 @@ async function prepared(
   removeRunDirs(req);
   await host.dispose();
   return { p, req, config, harness };
+}
+
+const KEY = "key_space_0123456789";
+
+/** A run started through the plugin's harness, with the fake CLI echoing what it was given. */
+async function echoRun(o: Parameters<typeof hosted>[0]) {
+  const host = await hosted(o);
+  const req = tempRunRequest();
+  const dir = mkdtempSync(join(tmpdir(), "polvo-cursor-echo-"));
+  const file = join(dir, "echo.json");
+  req.env.FAKE_CLI_SCENARIO = "echo";
+  req.env.FAKE_CLI_ECHO_FILE = file;
+  try {
+    const { events } = await collectRun(await host.registry.harness("cursor")!.start(req));
+    if (!existsSync(file)) throw new Error(`the run did not start: ${JSON.stringify(events)}`);
+    const echo = JSON.parse(readFileSync(file, "utf8")) as { env: Record<string, string> };
+    return { echo, req, events };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    removeRunDirs(req);
+    await host.dispose();
+  }
 }
 
 describe("cursor plugin", () => {
@@ -78,12 +104,54 @@ describe("cursor plugin", () => {
   });
 
   it("an API key wins over the developer's login and keeps the space's HOME", async () => {
-    const { p, req } = await prepared({
+    // The test host's secrets keep the real store's leak guard: the key reaches the child through
+    // `start` (spawned inside the loan), as the engine runs it; `prepare` would hand it back out.
+    const { echo, req } = await echoRun({
       env: { POLVO_ISOLATION: "none", HOME: "/Users/dev", USER: "dev" },
-      secrets: { apiKey: "key_space" },
+      secrets: { apiKey: KEY },
     });
-    expect(p.env.CURSOR_API_KEY).toBe("key_space");
-    expect(p.env.HOME).toBe(req.env.HOME);
+    expect(echo.env.CURSOR_API_KEY).toBe(KEY);
+    expect(echo.env.HOME).toBe(req.env.HOME);
+  });
+
+  it("regression: with a stored key, a run is signed in, not refused by the store's leak guard", async () => {
+    const { echo, events } = await echoRun({ env: { HOME: "/Users/dev" }, secrets: { apiKey: KEY } });
+    expect(echo.env.CURSOR_API_KEY).toBe(KEY);
+    expect(JSON.stringify(events)).not.toContain("secret was returned");
+    expect(JSON.stringify(events)).not.toContain(KEY);
+  });
+
+  it("regression: with a stored key, health says ok and the test prompt answers", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "polvo-cursor-keycli-"));
+    const bin = join(dir, "cursor-agent");
+    // A stand-in CLI: a version, and a test prompt answered only when the key is in its env.
+    writeFileSync(
+      bin,
+      [
+        "#!/bin/sh",
+        'case "$1" in',
+        '  --version) echo "2025.09.12-abc"; exit 0 ;;',
+        '  status) echo "Not logged in"; exit 0 ;;',
+        "esac",
+        `[ "$CURSOR_API_KEY" = "${KEY}" ] || { echo "not signed in" >&2; exit 1; }`,
+        `cat "${fixture("reply.jsonl")}"`,
+        "",
+      ].join("\n"),
+    );
+    chmodSync(bin, 0o755);
+    const host = await hosted({ secrets: { apiKey: KEY }, config: { binaryPath: bin } });
+    try {
+      const health = await host.kernel.health(host.space.id, "cursor");
+      expect(health.status).toBe("ok");
+      expect(health.message).toContain("with an API key");
+      const r = await host.kernel.action(host.space.id, "cursor", "testPrompt");
+      expect(r).toMatchObject({ ok: true });
+      expect(r.message).not.toContain("secret was returned");
+      expect(JSON.stringify(r)).not.toContain(KEY);
+    } finally {
+      await host.dispose();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("outside development and without a key, nothing signs the run in", async () => {

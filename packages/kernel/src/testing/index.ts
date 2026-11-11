@@ -3,7 +3,7 @@
 // network, no test-runner dependency.
 
 export { createMemoryLogger, type LogEntry, type MemoryLogger } from "./logger.js";
-export { createFakeSecrets, type FakeSecrets } from "./fake-secrets.js";
+export { createFakeSecrets, FakeSecretLeakError, type FakeSecrets } from "./fake-secrets.js";
 export {
   createMemoryPluginStateStore,
   createTestHost,

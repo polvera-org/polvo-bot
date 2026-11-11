@@ -3,16 +3,23 @@ import { describe, expect, it } from "vitest";
 
 import { FAKE_CLI_PATH, removeRunDirs, tempRunRequest } from "@polvo/kernel/testing";
 
-import { OAUTH_BETA, upstreamAuthOf } from "../src/auth.js";
+import { fixedAuth, OAUTH_BETA, upstreamAuthOf } from "../src/auth.js";
 import { createClaudeHarness } from "../src/harness.js";
 
 const FAKE_OAUTH = "sk-ant-oat01-FAKEFAKEFAKE";
 const FAKE_KEY = "sk-ant-api03-FAKEFAKEFAKE";
 
-describe("upstreamAuth", () => {
+describe("withUpstreamAuth", () => {
   it("an OAuth token from `claude setup-token` goes as a bearer with the OAuth beta", async () => {
-    const h = createClaudeHarness({ auth: () => Promise.resolve({ kind: "token", value: FAKE_OAUTH }) });
-    expect(await h.upstreamAuth!()).toEqual({
+    const h = createClaudeHarness({ auth: fixedAuth({ kind: "token", value: FAKE_OAUTH }) });
+    let lent: unknown = null;
+    expect(
+      await h.withUpstreamAuth!((u) => {
+        lent = u;
+        return "polvo-run-x";
+      }),
+    ).toBe("polvo-run-x");
+    expect(lent).toEqual({
       baseUrl: "https://api.anthropic.com",
       headers: { authorization: `Bearer ${FAKE_OAUTH}`, "anthropic-beta": OAUTH_BETA },
       routes: ["POST /v1/messages", "POST /v1/messages/count_tokens"],
@@ -26,7 +33,15 @@ describe("upstreamAuth", () => {
   it("a keychain login, or nothing, cannot be proxied", async () => {
     expect(upstreamAuthOf({ kind: "login", home: "/Users/x", user: "x" })).toBeNull();
     expect(upstreamAuthOf({ kind: "none" })).toBeNull();
-    expect(await createClaudeHarness({}).upstreamAuth!()).toBeNull();
+    const never = () => {
+      throw new Error("nothing to lend");
+    };
+    expect(await createClaudeHarness({}).withUpstreamAuth!(never)).toBeNull();
+    expect(
+      await createClaudeHarness({
+        auth: fixedAuth({ kind: "login", home: "/Users/x", user: "x" }),
+      }).withUpstreamAuth!(never),
+    ).toBeNull();
   });
 });
 
@@ -34,7 +49,7 @@ describe("a proxied run's env", () => {
   it("has the proxy URL and run token, and no Claude credential at all", async () => {
     const h = createClaudeHarness({
       bin: FAKE_CLI_PATH,
-      auth: () => Promise.resolve({ kind: "token", value: FAKE_OAUTH }),
+      auth: fixedAuth({ kind: "token", value: FAKE_OAUTH }),
     });
     const r = tempRunRequest({
       modelProxy: { url: "http://127.0.0.1:4423", token: "polvo-run-abc" },
@@ -61,7 +76,7 @@ describe("a proxied run's env", () => {
   it("without the proxy, the token goes in the env as before", async () => {
     const h = createClaudeHarness({
       bin: FAKE_CLI_PATH,
-      auth: () => Promise.resolve({ kind: "token", value: FAKE_OAUTH }),
+      auth: fixedAuth({ kind: "token", value: FAKE_OAUTH }),
     });
     const r = tempRunRequest();
     try {

@@ -1,16 +1,28 @@
 // The plugin as the kernel hosts it: which sign-in a run gets, from what the host passes.
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { describe, expect, it } from "vitest";
 
+import type { SecretValue } from "@polvo/kernel";
 import {
+  collectRun,
   createTestHost,
   FAKE_CLI_PATH,
   removeRunDirs,
   tempRunRequest,
 } from "@polvo/kernel/testing";
 
+import { OAUTH_BETA } from "../src/auth.js";
 import { createClaudePlugin } from "../src/plugin.js";
 import { sandboxCacheEnv, sandboxCacheRoot } from "../src/settings.js";
 import { FIXTURES } from "./support.js";
@@ -46,6 +58,39 @@ async function prepared(o: {
   removeRunDirs(req);
   await host.dispose();
   return { p, req, settings };
+}
+
+const TOKEN = "sk-ant-oat01-from-settings";
+
+/** A run started through the plugin's harness, with the fake CLI echoing what it was given. */
+async function echoRun(o: {
+  env?: Record<string, string>;
+  secrets?: Record<string, SecretValue | string>;
+  req?: Parameters<typeof tempRunRequest>[0];
+}) {
+  const host = await createTestHost({
+    plugins: [createClaudePlugin()],
+    env: o.env ?? {},
+    secrets: { claude: o.secrets ?? {} },
+    config: { claude: { binaryPath: FAKE_CLI_PATH } },
+  });
+  const req = tempRunRequest(o.req);
+  const dir = mkdtempSync(join(tmpdir(), "polvo-claude-echo-"));
+  const file = join(dir, "echo.json");
+  req.env.FAKE_CLI_SCENARIO = "echo";
+  req.env.FAKE_CLI_ECHO_FILE = file;
+  try {
+    const { events } = await collectRun(await host.registry.harness("claude")!.start(req));
+    const echo = existsSync(file)
+      ? (JSON.parse(readFileSync(file, "utf8")) as { argv: string[]; env: Record<string, string> })
+      : null;
+    if (!echo) throw new Error(`the run did not start: ${JSON.stringify(events)}`);
+    return { echo, req, events };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    removeRunDirs(req);
+    await host.dispose();
+  }
 }
 
 const flag = (argv: string[], f: string) => argv[argv.indexOf(f) + 1];
@@ -280,13 +325,15 @@ describe("claude plugin", () => {
   });
 
   it("a token in the settings wins, and HOME stays the space's", async () => {
-    const { p, req } = await prepared({
+    // The test host's secrets keep the real store's leak guard, so this run goes through `start`
+    // (spawned inside the loan), as the engine does; `prepare` would hand the token back out.
+    const { echo, req } = await echoRun({
       env: { POLVO_ISOLATION: "none", HOME: "/Users/dev", USER: "dev" },
-      secrets: { token: "sk-ant-oat01-from-settings" },
+      secrets: { token: TOKEN },
     });
-    expect(p.env.CLAUDE_CODE_OAUTH_TOKEN).toBe("sk-ant-oat01-from-settings");
-    expect(p.env.HOME).toBe(req.env.HOME);
-    expect(p.argv.join(" ")).not.toContain("sk-ant-oat01-from-settings");
+    expect(echo.env.CLAUDE_CODE_OAUTH_TOKEN).toBe(TOKEN);
+    expect(echo.env.HOME).toBe(req.env.HOME);
+    expect(echo.argv.join(" ")).not.toContain(TOKEN);
   });
 
   it("isolated (homelab) without a token: no login is borrowed", async () => {
@@ -349,6 +396,120 @@ describe("claude plugin", () => {
     expect(r.ok).toBe(false);
     expect(r.message).toContain("claude setup-token");
     await host.dispose();
+  });
+});
+
+// Regression: on the first homelab deploy the token in the `token` secret was returned out of
+// `secrets.use`, the real store refused it ("a secret was returned from the callback..."), and
+// every run, the health and the test prompt said "not signed in". The test host's secrets now keep
+// that guard, so these fail the same way if the token is ever handed back out again.
+describe("claude plugin with a stored token, against the guarded secret store", () => {
+  /** A stand-in `claude`: a version, and a test prompt answered only when the token is in its env. */
+  function tokenCli(): { bin: string; dir: string } {
+    const dir = mkdtempSync(join(tmpdir(), "polvo-claude-tokencli-"));
+    const bin = join(dir, "claude");
+    writeFileSync(
+      bin,
+      [
+        "#!/bin/sh",
+        'case "$1" in',
+        '  --version) echo "2.1.322 (Claude Code)"; exit 0 ;;',
+        "  auth) echo '{\"loggedIn\": false}'; exit 0 ;;",
+        "esac",
+        `[ "$CLAUDE_CODE_OAUTH_TOKEN" = "${TOKEN}" ] || { echo "not signed in" >&2; exit 1; }`,
+        `cat "${join(FIXTURES, "deep-check-ok.jsonl")}"`,
+        "",
+      ].join("\n"),
+    );
+    chmodSync(bin, 0o755);
+    return { bin, dir };
+  }
+
+  const hostWith = (bin: string, token: SecretValue | string = { type: "token", value: TOKEN }) =>
+    createTestHost({
+      plugins: [createClaudePlugin()],
+      env: { HOME: "/Users/dev", USER: "dev" },
+      secrets: { claude: { token } },
+      config: { claude: { binaryPath: bin } },
+    });
+
+  it("a run without the model proxy gets the token in its env (sign-in is `token`, not `none`)", async () => {
+    const { echo, events } = await echoRun({
+      env: { HOME: "/Users/dev", USER: "dev" },
+      secrets: { token: { type: "token", value: TOKEN } },
+    });
+    expect(echo.env.CLAUDE_CODE_OAUTH_TOKEN).toBe(TOKEN);
+    expect(JSON.stringify(events)).not.toContain(TOKEN);
+  });
+
+  it("a proxied run: the grant gets the token's headers, only the run token comes back", async () => {
+    const host = await hostWith(FAKE_CLI_PATH);
+    try {
+      const h = host.registry.harness("claude")!;
+      let headers: Record<string, string> = {};
+      const token = await h.withUpstreamAuth!((u) => {
+        headers = { ...u.headers };
+        return "polvo-run-abc";
+      });
+      expect(token).toBe("polvo-run-abc");
+      expect(headers).toEqual({ authorization: `Bearer ${TOKEN}`, "anthropic-beta": OAUTH_BETA });
+    } finally {
+      await host.dispose();
+    }
+  });
+
+  it("a grant that returns the credential itself is refused", async () => {
+    const host = await hostWith(FAKE_CLI_PATH);
+    try {
+      const h = host.registry.harness("claude")!;
+      await expect(h.withUpstreamAuth!((u) => u)).rejects.toMatchObject({ code: "secret_leak" });
+    } finally {
+      await host.dispose();
+    }
+  });
+
+  it("health says signed in with a token", async () => {
+    const { bin, dir } = tokenCli();
+    const host = await hostWith(bin);
+    try {
+      const health = await host.kernel.health(host.space.id, "claude");
+      expect(health.status).toBe("ok");
+      expect(health.message).toContain("with a token");
+      expect(JSON.stringify(health)).not.toContain(TOKEN);
+    } finally {
+      await host.dispose();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("health is the same when the model proxy is on (POLVO_MODEL_PROXY unset or on)", async () => {
+    const { bin, dir } = tokenCli();
+    const host = await createTestHost({
+      plugins: [createClaudePlugin()],
+      env: { HOME: "/Users/dev", USER: "dev", POLVO_MODEL_PROXY: "on" },
+      secrets: { claude: { token: TOKEN } },
+      config: { claude: { binaryPath: bin } },
+    });
+    try {
+      expect((await host.kernel.health(host.space.id, "claude")).status).toBe("ok");
+    } finally {
+      await host.dispose();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("the test prompt runs signed in with the token", async () => {
+    const { bin, dir } = tokenCli();
+    const host = await hostWith(bin);
+    try {
+      const r = await host.kernel.action(host.space.id, "claude", "testPrompt");
+      expect(r).toMatchObject({ ok: true });
+      expect(r.message).not.toContain("secret was returned");
+      expect(JSON.stringify(r)).not.toContain(TOKEN);
+    } finally {
+      await host.dispose();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

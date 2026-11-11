@@ -17,7 +17,21 @@ export type ClaudeAuth =
   | { kind: "login"; home: string; user: string }
   | { kind: "none" };
 
-export const hasTokenEnv = (env: Record<string, string>): boolean =>
+/**
+ * How the harness gets a run's sign-in: lent to `fn` for the length of the call, never returned.
+ * A stored token lives only inside `ctx.secrets.use`, whose guard refuses a callback result that
+ * carries it; so the work that needs the token (spawning the child, building the proxy grant,
+ * probing the CLI) runs inside `fn`, and only its token-free result comes back.
+ */
+export type AuthLender = <T>(fn: (auth: ClaudeAuth) => Promise<T>) => Promise<T>;
+
+/** A lender of a fixed sign-in: a development login, none, or a token in tests. */
+export const fixedAuth =
+  (auth: ClaudeAuth): AuthLender =>
+  (fn) =>
+    fn(auth);
+
+export const hasTokenEnv =(env: Record<string, string>): boolean =>
   Boolean(env[TOKEN_ENV] || env[API_KEY_ENV]);
 
 /** The variables `auth` adds to the child env. Only HOME, USER, LOGNAME or one credential. */
