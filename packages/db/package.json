@@ -28,12 +28,12 @@
     "db:generate:tenant": "drizzle-kit generate --config=drizzle-tenant.config.ts && node scripts/strip-public-schema.mjs"
   },
   "dependencies": {
-    "drizzle-orm": "0.38.4",
+    "drizzle-orm": "0.45.4",
     "pg": "8.22.0"
   },
   "devDependencies": {
     "@types/pg": "8.20.0",
-    "drizzle-kit": "0.30.6",
+    "drizzle-kit": "0.31.11",
     "tsx": "^4.19.0",
     "vitest": "^3.2.0"
   }
