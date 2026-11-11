@@ -1,0 +1,242 @@
+import { sql, type SQL } from "drizzle-orm";
+import {
+  bigint,
+  boolean,
+  check,
+  date,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  primaryKey,
+  real,
+  smallint,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+  type AnyPgColumn,
+} from "drizzle-orm/pg-core";
+
+/**
+ * The GitHub plugin's own tables (contract G7), per space, with a `gh_` prefix. Applied with the
+ * tenant migrations (`drizzle-tenant.config.ts`, tenant 0005). The token itself is never here: it
+ * lives in `credentials` (the plugin's `token` slot). Queries are in `../repos/github.ts`, exported
+ * as `@polvo/db/github` for `packages/plugins/github`.
+ *
+ * The state and reason lists mirror `@polvo/shared`'s `GITHUB_RUN_*` (this package does not import
+ * shared); `packages/plugins/github/test/store.test.ts` checks that they agree.
+ */
+
+const ts = (name: string) => timestamp(name, { withTimezone: true });
+const oneOf = (col: AnyPgColumn, values: readonly string[]): SQL =>
+  sql`${col} in (${sql.raw(values.map((v) => `'${v}'`).join(", "))})`;
+
+export const GH_RUN_KINDS = ["review", "fix"] as const;
+export const GH_RUN_STATES = [
+  "queued",
+  "running",
+  "posted",
+  "fixed",
+  "escalated",
+  "skipped",
+  "failed",
+] as const;
+/** `manual`: a re-run the owner asked for; shown as `automation`, exempt from the duplicate rule. */
+export const GH_RUN_SOURCES = ["automation", "tool", "manual"] as const;
+export const GH_RUN_REASONS = {
+  skipped: [
+    "own_commit",
+    "fork",
+    "duplicate",
+    "stale_head",
+    "paused",
+    "daily_cap",
+    "pr_cap",
+    "budget",
+    "draft",
+    "too_large",
+    "nothing_to_fix",
+  ],
+  failed: [
+    "checkout_failed",
+    "harness_error",
+    "invalid_output",
+    "post_failed",
+    "push_failed",
+    "token_problem",
+  ],
+  escalated: ["needs_human", "checks_failed", "fix_refused"],
+} as const;
+export const GH_POLL_OUTCOMES = ["ok", "not_modified", "rate_limited", "error"] as const;
+
+/** One row per repository a GitHub trigger watches, shared by every automation on it. */
+export const ghRepos = pgTable(
+  "gh_repos",
+  {
+    fullName: text("full_name").primaryKey(),
+    /** The per-repo pause: every GitHub trigger and node on the repo does nothing while set. */
+    paused: boolean("paused").notNull().default(false),
+    /** The plugin-managed workspace, once a run needed it. */
+    workspaceId: uuid("workspace_id"),
+    /** Of the last `GET /pulls?state=open` answer. */
+    etag: text("etag"),
+    lastPollAt: ts("last_poll_at"),
+    lastPollOutcome: text("last_poll_outcome"),
+    lastPollMessage: text("last_poll_message"),
+    lastPollOpenPrs: integer("last_poll_open_prs"),
+    nextPollAt: ts("next_poll_at"),
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    check(
+      "gh_repos_outcome_check",
+      sql`${t.lastPollOutcome} is null or ${oneOf(t.lastPollOutcome, GH_POLL_OUTCOMES)}`,
+    ),
+  ],
+);
+
+/** The open pull requests last seen, with the counters the caps read. */
+export const ghPrs = pgTable(
+  "gh_prs",
+  {
+    fullName: text("full_name").notNull(),
+    number: integer("number").notNull(),
+    headSha: text("head_sha").notNull(),
+    headRef: text("head_ref").notNull(),
+    baseRef: text("base_ref").notNull(),
+    fromFork: boolean("from_fork").notNull(),
+    draft: boolean("draft").notNull(),
+    /** Untrusted text, as GitHub had it. */
+    title: text("title").notNull(),
+    url: text("url").notNull(),
+    authorLogin: text("author_login").notNull(),
+    /** What last changed: `opened`, `new_commit` or `ready_for_review`. */
+    event: text("event").notNull(),
+    /** When this head was first seen: the debounce counts from here. */
+    firstSeenHeadAt: ts("first_seen_head_at").notNull(),
+    /** The head commit is the bot's own (user id or trailer). Null: not checked for this head. */
+    headOwn: boolean("head_own"),
+    /** Reviews of this PR, all heads, all automations. */
+    reviews: integer("reviews").notNull().default(0),
+    fixPrs: integer("fix_prs").notNull().default(0),
+    /** A manual re-run was asked for this head: the next review of it is not a duplicate. */
+    rerunSha: text("rerun_sha"),
+    closedAt: ts("closed_at"),
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.fullName, t.number] }),
+    check("gh_prs_counts_check", sql`${t.reviews} >= 0 and ${t.fixPrs} >= 0`),
+  ],
+);
+
+const reasonCheck = (state: AnyPgColumn, reason: AnyPgColumn): SQL =>
+  sql.join(
+    [
+      sql`${reason} is null`,
+      ...Object.entries(GH_RUN_REASONS).map(
+        ([s, list]) => sql`(${state} = ${sql.raw(`'${s}'`)} and ${oneOf(reason, list)})`,
+      ),
+    ],
+    sql` or `,
+  );
+
+/** The ledger of reviews and fixes, from every source (contract §6). Terminal rows never change. */
+export const ghRuns = pgTable(
+  "gh_runs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    kind: text("kind").notNull(),
+    state: text("state").notNull(),
+    reason: text("reason"),
+    message: text("message"),
+    source: text("source").notNull(),
+    harness: text("harness").notNull(),
+    fullName: text("full_name").notNull(),
+    prNumber: integer("pr_number").notNull(),
+    prTitle: text("pr_title").notNull(),
+    prUrl: text("pr_url").notNull(),
+    headSha: text("head_sha").notNull(),
+    fromFork: boolean("from_fork").notNull(),
+    minor: integer("minor").notNull().default(0),
+    needsHuman: integer("needs_human").notNull().default(0),
+    reviewUrl: text("review_url"),
+    fixPrUrl: text("fix_pr_url"),
+    fixBranch: text("fix_branch"),
+    sessionId: uuid("session_id"),
+    runId: uuid("run_id"),
+    approvalId: uuid("approval_id"),
+    automationId: uuid("automation_id"),
+    automationRunId: uuid("automation_run_id"),
+    nodeId: text("node_id"),
+    reviewRunId: uuid("review_run_id"),
+    /** The parsed, validated findings of a review (`githubFindingsSchema`). */
+    findings: jsonb("findings"),
+    costUsd: real("cost_usd"),
+    createdAt: ts("created_at").notNull().defaultNow(),
+    startedAt: ts("started_at"),
+    finishedAt: ts("finished_at"),
+  },
+  (t) => [
+    check("gh_runs_kind_check", oneOf(t.kind, GH_RUN_KINDS)),
+    check("gh_runs_state_check", oneOf(t.state, GH_RUN_STATES)),
+    check("gh_runs_source_check", oneOf(t.source, GH_RUN_SOURCES)),
+    check("gh_runs_reason_check", reasonCheck(t.state, t.reason)),
+    check("gh_runs_counts_check", sql`${t.minor} >= 0 and ${t.needsHuman} >= 0`),
+    /**
+     * One review per head per automation; skipped and failed rows and manual re-runs aside (a
+     * refused harness or a failed run must not block the next try). Fixes are not covered: one
+     * review may get a fix of its minor findings and, later, one of the approved ones.
+     */
+    uniqueIndex("gh_runs_once_uq")
+      .on(t.automationId, t.fullName, t.prNumber, t.headSha, t.kind)
+      .where(
+        sql`${t.source} = 'automation' and ${t.state} not in ('skipped', 'failed') and ${t.kind} = 'review'`,
+      ),
+    /** A node writes one row per automation run, however often it is retried or resumed. */
+    uniqueIndex("gh_runs_node_uq")
+      .on(t.automationRunId, t.nodeId, t.kind)
+      .where(sql`${t.automationRunId} is not null`),
+    index("gh_runs_created_idx").on(t.createdAt, t.id),
+    index("gh_runs_pr_idx").on(t.fullName, t.prNumber),
+  ],
+);
+
+/** Per-repo daily counters, shared by every automation and tool on the repo. */
+export const ghDaily = pgTable(
+  "gh_daily",
+  {
+    fullName: text("full_name").notNull(),
+    /** In the space's time zone. */
+    day: date("day", { mode: "string" }).notNull(),
+    reviews: integer("reviews").notNull().default(0),
+    fixes: integer("fixes").notNull().default(0),
+  },
+  (t) => [
+    primaryKey({ columns: [t.fullName, t.day] }),
+    check("gh_daily_counts_check", sql`${t.reviews} >= 0 and ${t.fixes} >= 0`),
+  ],
+);
+
+/** The bot account behind the token, as last checked. A singleton. Never the token. */
+export const ghIdentity = pgTable(
+  "gh_identity",
+  {
+    id: smallint("id").primaryKey().default(1),
+    userId: bigint("user_id", { mode: "number" }),
+    login: text("login"),
+    avatarUrl: text("avatar_url"),
+    tokenKind: text("token_kind"),
+    expiresAt: ts("expires_at"),
+    /** `[{ permission, access }]`, as learned from GitHub's answers. */
+    scopes: jsonb("scopes")
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    /** The last check's token status and its sentence. */
+    status: text("status"),
+    message: text("message"),
+    checkedAt: ts("checked_at"),
+  },
+  (t) => [check("gh_identity_singleton_check", sql`${t.id} = 1`)],
+);

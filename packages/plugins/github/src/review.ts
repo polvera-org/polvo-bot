@@ -1,0 +1,425 @@
+// The review routine (contract §2.2), shared by the `github.review` node and the
+// `github_review_pr` tool: the gate in order, the untrusted run on a pinned read checkout (G3),
+// then the findings parsed, escaped and posted as ONE COMMENT review. Every outcome is a ledger row.
+import {
+  findGhRunForHead,
+  findGhRunOfNode,
+  getGhDaily,
+  getGhPr,
+  getGhRun,
+  insertGhRun,
+  seeGhPr,
+  setGhPrRerun,
+  takeGhQuota,
+  updateGhRun,
+  upsertGhRepo,
+  type GhRun,
+} from "@polvo/db/github";
+import { isUniqueViolation } from "@polvo/db";
+import {
+  Audit,
+  Budget,
+  ManagedWorkspaces,
+  Runs,
+  type Origin,
+  type ScopedServices as Services,
+} from "@polvo/kernel";
+import {
+  GITHUB_FIX_BRANCH_RE,
+  type GithubFindings,
+  type GithubHarness,
+  type GithubRunReason,
+} from "@polvo/shared";
+
+import { isGithubError, type GhPull } from "./api.js";
+import { cloneUrlOf } from "./env.js";
+import { countFindings, parseFindings } from "./findings.js";
+import { buildReview, diffIndex, POLVO_MARKER_RE } from "./markdown.js";
+import { reviewPrompt } from "./prompt.js";
+import { botUserId, emitRun, pauseOf, redactorOf, withApi, type Scope } from "./scope.js";
+import { dayOf } from "./store.js";
+
+export const PLUGIN_ID = "github";
+/** Design §10.8: GitHub runs need a harness that implements the untrusted profile. */
+export const UNTRUSTED_HARNESSES: readonly GithubHarness[] = ["claude"];
+export const CURSOR_REFUSED =
+  "Cursor can't run GitHub reviews safely yet. Pick Claude for this repo.";
+/** What a review is assumed to cost when the budget is asked (micro-USD). */
+export const REVIEW_ESTIMATE_MICROUSD = 300_000;
+const ZERO_SHA = "0".repeat(40);
+
+export interface ReviewRequest {
+  repo: string;
+  prNumber: number;
+  /** Pinned head. Null (a tool): the PR's current head. */
+  headSha: string | null;
+  agentId: string;
+  harness: GithubHarness;
+  model?: string;
+  reviewsPerDay: number;
+  reviewsPerPr: number;
+  maxDiffLines: number;
+  origin: Origin;
+  idempotencyKey: string;
+  /** The trigger fired on a draft (its `includeDrafts` was on). */
+  allowDraft: boolean;
+  /** What the trigger said, used when the PR cannot be read. */
+  hint?: { title: string; url: string; fromFork: boolean };
+}
+
+export type ReviewStep = { kind: "waiting"; row: GhRun } | { kind: "done"; row: GhRun };
+
+const automationOf = (o: Origin) => (o.kind === "automation" ? o : null);
+
+function message(reason: GithubRunReason, o: { day?: number; pr?: number } = {}): string {
+  switch (reason) {
+    case "paused":
+      return "GitHub runs are paused.";
+    case "stale_head":
+      return "The pull request moved on before the review ran.";
+    case "draft":
+      return "The pull request is a draft.";
+    case "own_commit":
+      return "The head commit is polvo's own, so it isn't reviewed again.";
+    case "duplicate":
+      return "This commit already has a review from this automation.";
+    case "pr_cap":
+      return `This pull request had its ${o.pr ?? 0} reviews.`;
+    case "daily_cap":
+      return `Today's ${o.day ?? 0} reviews for this repo are used. More tomorrow.`;
+    case "too_large":
+      return "The change is too large to review.";
+    case "budget":
+      return "The budget for this agent or the space is used up.";
+    default:
+      return reason;
+  }
+}
+
+interface Ctx {
+  s: Scope;
+  services: Services;
+  req: ReviewRequest;
+  pull: GhPull | null;
+}
+
+/** The ledger row's fixed fields, from the PR when it was read. */
+function baseRow(c: Ctx, source: "automation" | "tool" | "manual") {
+  const a = automationOf(c.req.origin);
+  const p = c.pull;
+  return {
+    kind: "review",
+    source,
+    harness: c.req.harness,
+    fullName: c.req.repo,
+    prNumber: c.req.prNumber,
+    prTitle: p?.title ?? c.req.hint?.title ?? "",
+    prUrl: p?.html_url ?? c.req.hint?.url ?? `${c.s.deps.env().gitBase}/${c.req.repo}/pull/${c.req.prNumber}`,
+    headSha: (c.req.headSha ?? p?.head.sha ?? ZERO_SHA).toLowerCase(),
+    fromFork: p ? isFork(p) : (c.req.hint?.fromFork ?? false),
+    automationId: a?.automationId ?? null,
+    automationRunId: a?.automationRunId ?? null,
+    nodeId: a?.nodeId ?? null,
+  };
+}
+
+export const isFork = (p: GhPull) => !p.head.repo || p.head.repo.full_name !== p.base.repo?.full_name;
+
+async function record(c: Ctx, row: Parameters<typeof insertGhRun>[1]): Promise<GhRun> {
+  const saved = await c.s.deps.store.run(c.s.space, (db) => insertGhRun(db, row));
+  emitRun(c.s, saved);
+  return saved;
+}
+
+async function settle(c: Ctx, id: string, patch: Parameters<typeof updateGhRun>[2]): Promise<GhRun> {
+  const row = await c.s.deps.store.run(c.s.space, async (db) => (await updateGhRun(db, id, patch)) ?? (await getGhRun(db, id)));
+  if (!row) throw new Error("The review's ledger row is gone.");
+  emitRun(c.s, row);
+  return row;
+}
+
+const end = (c: Ctx, state: "skipped" | "failed", reason: GithubRunReason, text: string) =>
+  record(c, { ...baseRow(c, "automation"), source: automationOf(c.req.origin) ? "automation" : "tool", state, reason, message: text, finishedAt: c.s.deps.now() }).then(
+    (row): ReviewStep => ({ kind: "done", row }),
+  );
+
+/** A row this node wrote in an earlier attempt of the same automation run. */
+async function earlier(c: Ctx): Promise<GhRun | null> {
+  const a = automationOf(c.req.origin);
+  if (!a) return null;
+  return c.s.deps.store.run(c.s.space, (db) =>
+    findGhRunOfNode(db, { automationRunId: a.automationRunId, nodeId: a.nodeId, kind: "review" }),
+  );
+}
+
+async function ownHead(c: Ctx, pull: GhPull): Promise<boolean> {
+  if (GITHUB_FIX_BRANCH_RE.test(pull.head.ref)) return true;
+  const bot = await botUserId(c.s);
+  if (bot !== null && pull.user?.id === bot) return true;
+  const commit = await withApi(c.s, (api) => api.commit(c.req.repo, pull.head.sha));
+  if (/^Polvo-Run:/m.test(commit.commit.message)) return true;
+  return bot !== null && (commit.author?.id === bot || commit.committer?.id === bot);
+}
+
+/** Gates 4 to 8. Null: go on. `source` may become `manual` (an owner's re-run). */
+async function counters(c: Ctx, pull: GhPull): Promise<{ stop: ReviewStep } | { source: "automation" | "tool" | "manual" }> {
+  const { s, req } = c;
+  const a = automationOf(req.origin);
+  let source: "automation" | "tool" | "manual" = a ? "automation" : "tool";
+  const sha = pull.head.sha.toLowerCase();
+  const day = dayOf(s.deps.now(), s.space.timezone);
+  const { dup, pr, daily } = await s.deps.store.run(s.space, async (db) => ({
+    dup: a
+      ? await findGhRunForHead(db, { automationId: a.automationId, fullName: req.repo, prNumber: req.prNumber, headSha: sha, kind: "review" })
+      : null,
+    pr: await getGhPr(db, req.repo, req.prNumber),
+    daily: await getGhDaily(db, req.repo, day),
+  }));
+  if (dup) {
+    if (pr?.rerunSha !== sha) return { stop: await end(c, "skipped", "duplicate", message("duplicate")) };
+    source = "manual";
+    await s.deps.store.run(s.space, (db) => setGhPrRerun(db, req.repo, req.prNumber, null));
+  }
+  if ((pr?.reviews ?? 0) >= req.reviewsPerPr)
+    return { stop: await end(c, "skipped", "pr_cap", message("pr_cap", { pr: req.reviewsPerPr })) };
+  if (daily.reviews >= req.reviewsPerDay)
+    return { stop: await end(c, "skipped", "daily_cap", message("daily_cap", { day: req.reviewsPerDay })) };
+  if ((pull.additions ?? 0) + (pull.deletions ?? 0) > req.maxDiffLines)
+    return { stop: await end(c, "skipped", "too_large", message("too_large")) };
+  const budget = await c.services.get(Budget).check(s.space, { agentId: req.agentId, estimateMicrousd: REVIEW_ESTIMATE_MICROUSD });
+  if (!budget.ok) return { stop: await end(c, "skipped", "budget", message("budget")) };
+  return { source };
+}
+
+/** Reads the PR, or ends the review with why it cannot. */
+async function readPull(c: Ctx): Promise<GhPull | ReviewStep> {
+  try {
+    return await withApi(c.s, (api) => api.pull(c.req.repo, c.req.prNumber));
+  } catch (err) {
+    if (isGithubError(err) && err.kind === "not_found")
+      return end(c, "skipped", "stale_head", "The pull request is gone, or the token cannot see it.");
+    if (isGithubError(err) && (err.kind === "unauthorized" || err.kind === "forbidden"))
+      return end(c, "failed", "token_problem", err.message);
+    if (err instanceof Error && err.name === "NoToken") return end(c, "failed", "token_problem", err.message);
+    throw err;
+  }
+}
+
+/** Gates 0 to 8, then the run. */
+export async function startReview(s: Scope, services: Services, req: ReviewRequest): Promise<ReviewStep> {
+  const c: Ctx = { s, services, req, pull: null };
+  const prior = await earlier(c);
+  if (prior) {
+    if (prior.runId || isTerminal(prior)) return step(prior);
+    // Claimed but never started (the process stopped in between): end it rather than wait forever.
+    return step(await settle(c, prior.id, { state: "failed", reason: "checkout_failed", message: "The review was interrupted before it started.", finishedAt: s.deps.now() }));
+  }
+  if (!UNTRUSTED_HARNESSES.includes(req.harness)) return end(c, "failed", "harness_error", CURSOR_REFUSED);
+  if (await pauseOf(s, req.repo)) return end(c, "skipped", "paused", message("paused"));
+  const read = await readPull(c);
+  if (!("number" in read)) return read;
+  const pull = read;
+  c.pull = pull;
+  await s.deps.store.run(s.space, (db) => seeGhPr(db, seenOf(req.repo, pull), s.deps.now()));
+  if (pull.state !== "open" || (req.headSha && pull.head.sha.toLowerCase() !== req.headSha.toLowerCase()))
+    return end(c, "skipped", "stale_head", message("stale_head"));
+  if (pull.draft && !req.allowDraft && automationOf(req.origin)) return end(c, "skipped", "draft", message("draft"));
+  if (await ownHead(c, pull)) return end(c, "skipped", "own_commit", message("own_commit"));
+  const gate = await counters(c, pull);
+  if ("stop" in gate) return gate.stop;
+  return launch(c, pull, gate.source);
+}
+
+const isTerminal = (r: GhRun) => !["queued", "running"].includes(r.state);
+const step = (row: GhRun): ReviewStep => (isTerminal(row) ? { kind: "done", row } : { kind: "waiting", row });
+
+export function seenOf(repo: string, p: GhPull) {
+  return {
+    fullName: repo,
+    number: p.number,
+    headSha: p.head.sha.toLowerCase(),
+    headRef: p.head.ref,
+    baseRef: p.base.ref,
+    fromFork: isFork(p),
+    draft: p.draft,
+    title: p.title,
+    url: p.html_url,
+    authorLogin: p.user?.login ?? "",
+  };
+}
+
+/** Claims the head, takes the quota, pins the checkout and starts the untrusted run. */
+async function launch(c: Ctx, pull: GhPull, source: "automation" | "tool" | "manual"): Promise<ReviewStep> {
+  const { s, req } = c;
+  let row: GhRun;
+  try {
+    row = await record(c, { ...baseRow(c, source), headSha: pull.head.sha.toLowerCase(), state: "queued" });
+  } catch (err) {
+    if (isUniqueViolation(err)) return end(c, "skipped", "duplicate", message("duplicate"));
+    throw err;
+  }
+  const refused = await s.deps.store
+    .tx(s.space, async (db) => {
+      const r = await takeGhQuota(db, {
+        fullName: req.repo,
+        prNumber: req.prNumber,
+        day: dayOf(s.deps.now(), s.space.timezone),
+        kind: "review",
+        perDay: req.reviewsPerDay,
+        perPr: req.reviewsPerPr,
+      });
+      if (r) throw new QuotaRefused(r);
+      return null;
+    })
+    .catch((err: unknown) => {
+      if (err instanceof QuotaRefused) return err.reason;
+      throw err;
+    });
+  if (refused)
+    return step(await settle(c, row.id, { state: "skipped", reason: refused, message: message(refused, { day: req.reviewsPerDay, pr: req.reviewsPerPr }), finishedAt: s.deps.now() }));
+  return run(c, pull, row);
+}
+
+class QuotaRefused extends Error {
+  constructor(readonly reason: "daily_cap" | "pr_cap") {
+    super(reason);
+  }
+}
+
+async function run(c: Ctx, pull: GhPull, row: GhRun): Promise<ReviewStep> {
+  const { s, req, services } = c;
+  const fail = (reason: GithubRunReason, text: string, state: "failed" | "skipped" = "failed") =>
+    settle(c, row.id, { state, reason, message: text, finishedAt: s.deps.now() }).then(step);
+  let workspaceId: string;
+  try {
+    ({ workspaceId } = await services.get(ManagedWorkspaces).ensure(s.space, {
+      pluginId: PLUGIN_ID,
+      key: req.repo,
+      name: req.repo,
+      cloneUrl: cloneUrlOf(s.deps.env(), req.repo),
+      credentialSlot: "token",
+    }));
+    await s.deps.store.run(s.space, (db) => upsertGhRepo(db, req.repo, { workspaceId }));
+  } catch (err) {
+    return fail("checkout_failed", `The repository could not be prepared: ${errorText(err)}`);
+  }
+  const bot = await botUserId(s).catch(() => null);
+  const comments = await withApi(s, (api) => api.comments(req.repo, req.prNumber)).catch(() => []);
+  const prompt = reviewPrompt({
+    repo: req.repo,
+    prNumber: req.prNumber,
+    headSha: row.headSha,
+    baseRef: pull.base.ref,
+    headRef: pull.head.ref,
+    fromFork: row.fromFork,
+    title: pull.title,
+    body: pull.body ?? "",
+    author: pull.user?.login ?? "",
+    comments: comments
+      .filter((k) => k.user?.id !== bot && !POLVO_MARKER_RE.test(k.body ?? ""))
+      .map((k) => ({ author: k.user?.login ?? "", body: k.body ?? "" })),
+  });
+  try {
+    const started = await services.get(Runs).start(s.space, {
+      agentId: req.agentId,
+      prompt,
+      origin: req.origin,
+      harness: req.harness,
+      ...(req.model ? { model: req.model } : {}),
+      title: `Review ${req.repo}#${req.prNumber}`,
+      idempotencyKey: `${req.idempotencyKey}:github-review`,
+      checkout: { workspaceId, fetchRef: `refs/pull/${req.prNumber}/head`, sha: row.headSha, mode: "read" },
+      profile: "untrusted",
+    });
+    return step(await settle(c, row.id, { state: "running", runId: started.runId, sessionId: started.sessionId, startedAt: s.deps.now() }));
+  } catch (err) {
+    const code = (err as { code?: string }).code;
+    if (code === "conflict" && /stale/i.test(errorText(err))) return fail("stale_head", message("stale_head"), "skipped");
+    if (code === "unavailable" || code === "harness_unavailable") return fail("harness_error", errorText(err));
+    return fail("checkout_failed", errorText(err));
+  }
+}
+
+export const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err)).slice(0, 300);
+
+/** After the run: parse, post, settle. `waiting` while the run is still going. */
+export async function finishReview(s: Scope, services: Services, rowId: string): Promise<ReviewStep> {
+  const row = await s.deps.store.run(s.space, (db) => getGhRun(db, rowId));
+  if (!row) throw new Error("The review's ledger row is gone.");
+  if (isTerminal(row) || !row.runId) return step(row);
+  const outcome = await services.get(Runs).wait(s.space, row.runId, { timeoutMs: 0 });
+  if (!outcome) return { kind: "waiting", row };
+  const c: Ctx = { s, services, req: requestOf(row), pull: null };
+  const cost = outcome.costMicrousd / 1e6;
+  const done = (patch: Parameters<typeof updateGhRun>[2]) =>
+    settle(c, row.id, { costUsd: cost, finishedAt: s.deps.now(), ...patch }).then(step);
+  if (outcome.state !== "succeeded")
+    return done({ state: "failed", reason: "harness_error", message: `The review run ended ${outcome.state}${outcome.endReason ? ` (${outcome.endReason})` : ""}.` });
+  const parsed = parseFindings(outcome.summary);
+  if (!parsed.ok) return done({ state: "failed", reason: "invalid_output", message: parsed.error });
+  const counts = countFindings(parsed.findings);
+  const kept = { findings: parsed.findings, minor: counts.minor, needsHuman: counts.needsHuman };
+  if (await pauseOf(s, row.fullName)) return done({ ...kept, state: "skipped", reason: "paused", message: "Paused before the review was posted." });
+  return post(c, row, { ...kept, done });
+}
+
+function requestOf(row: GhRun): ReviewRequest {
+  return {
+    repo: row.fullName,
+    prNumber: row.prNumber,
+    headSha: row.headSha,
+    agentId: "",
+    harness: row.harness === "cursor" ? "cursor" : "claude",
+    reviewsPerDay: 0,
+    reviewsPerPr: 0,
+    maxDiffLines: 0,
+    origin: row.automationId && row.automationRunId && row.nodeId
+      ? { kind: "automation", automationId: row.automationId, automationRunId: row.automationRunId, nodeId: row.nodeId }
+      : { kind: "owner", userId: "" },
+    idempotencyKey: row.id,
+    allowDraft: true,
+  };
+}
+
+async function post(
+  c: Ctx,
+  row: GhRun,
+  o: {
+    findings: GithubFindings;
+    minor: number;
+    needsHuman: number;
+    done: (patch: Parameters<typeof updateGhRun>[2]) => Promise<ReviewStep>;
+  },
+): Promise<ReviewStep> {
+  const { s, services } = c;
+  const kept = { findings: o.findings, minor: o.minor, needsHuman: o.needsHuman };
+  try {
+    const pull = await withApi(s, (api) => api.pull(row.fullName, row.prNumber));
+    if (pull.state !== "open" || pull.head.sha.toLowerCase() !== row.headSha)
+      return o.done({ ...kept, state: "skipped", reason: "stale_head", message: "The pull request moved on while the review ran; nothing was posted." });
+    const files = await withApi(s, (api) => api.pullFiles(row.fullName, row.prNumber));
+    const built = buildReview({ findings: o.findings, diff: diffIndex(files), ledgerId: row.id, redact: redactorOf(services) });
+    const posted = await withApi(s, (api) => api.review(row.fullName, row.prNumber, { commitId: row.headSha, ...built }));
+    const escalated = o.needsHuman > 0;
+    const result = await o.done({
+      ...kept,
+      state: escalated ? "escalated" : "posted",
+      reason: escalated ? "needs_human" : null,
+      message: escalated
+        ? `${o.needsHuman} finding${o.needsHuman === 1 ? " needs" : "s need"} a person.`
+        : o.minor ? `${o.minor} small thing${o.minor === 1 ? "" : "s"}.` : "Looks good. Nothing to add.",
+      reviewUrl: posted.html_url,
+    });
+    await services.maybe(Audit)?.write(s.space, {
+      actor: row.automationId ? { kind: "automation", automationId: row.automationId } : { kind: "system" },
+      action: "github.review.post",
+      target: `${row.fullName}#${row.prNumber}`,
+      detail: { repo: row.fullName, pr: row.prNumber, sha: row.headSha, ledgerId: row.id, automationRunId: row.automationRunId },
+    });
+    return result;
+  } catch (err) {
+    if (isGithubError(err) && (err.kind === "unauthorized" || err.kind === "forbidden"))
+      return o.done({ ...kept, state: "failed", reason: "token_problem", message: err.message });
+    return o.done({ ...kept, state: "failed", reason: "post_failed", message: errorText(err) });
+  }
+}

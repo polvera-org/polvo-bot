@@ -36,6 +36,13 @@
       "when": 1794358050167,
       "tag": "0004_plugin_instances",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1794364264542,
+      "tag": "0005_github",
+      "breakpoints": true
     }
   ]
 }

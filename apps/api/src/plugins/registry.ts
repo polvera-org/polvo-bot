@@ -7,8 +7,23 @@ import { bundles } from "@polvo/bundles";
 import type { Harness, Plugin } from "@polvo/kernel";
 import { claudePlugin, createClaudeHarness } from "@polvo/plugin-claude";
 import { createCursorHarness, cursorPlugin } from "@polvo/plugin-cursor";
+import { createGithubPlugin } from "@polvo/plugin-github";
 import { createResearchPlugin } from "@polvo/plugin-research";
 import { slackPlugin } from "@polvo/plugin-slack";
+
+/**
+ * The GitHub plugin's process-wide service, for `routes/github.ts` (contract §1). Re-exported here
+ * so no other file imports a plugin package.
+ */
+export {
+  GitHubControl,
+  GitHubOff,
+  NoToken,
+  isGithubError,
+  missingConnection,
+  type GitHubControlService,
+  type GithubSeenRepo,
+} from "@polvo/plugin-github";
 
 export interface FirstPartyOverrides {
   /** Replaces Claude Code and Cursor (tests: the kernel's fake harness). */
@@ -25,6 +40,8 @@ export function firstPartyPlugins(o: FirstPartyOverrides = {}): Plugin[] {
     ...(o.harnesses ?? [claudePlugin, cursorPlugin]),
     o.slack ?? slackPlugin,
     o.research ?? createResearchPlugin(),
+    // GitHub reads POLVO_GITHUB_API_BASE / _GIT_BASE from the host env at load (tests: the fake).
+    createGithubPlugin(),
     bundles,
   ];
 }

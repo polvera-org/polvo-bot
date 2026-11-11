@@ -1,0 +1,165 @@
+// Everything polvo posts on GitHub is built here (contract §5). Agent-sourced text goes through
+// `toGithubMarkdown` after redaction, so it cannot mention anyone, link an issue, autolink a URL,
+// open a code fence (no `suggestion` block) or carry HTML. Structure (headings, lists, markers) is
+// added by the host after escaping.
+import type { GithubFinding, GithubFindings } from "@polvo/shared";
+
+const ZWSP = "​";
+const URL_RE = /\bhttps?:\/\/[^\s<>"'`]+/gi;
+const META = /[\\`*_{}[\]()#+\-.!|<>~]/g;
+
+/** Control characters except newline and tab; line endings normalised. */
+function clean(text: string): string {
+  return (
+    text
+      .replace(/\r\n?/g, "\n")
+      // eslint-disable-next-line no-control-regex
+      .replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f‎‏‪-‮⁦-⁩]/g, "")
+  );
+}
+
+function escapeText(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(META, (c) => `\\${c}`)
+    .replace(/@/g, `@${ZWSP}`)
+    .replace(/\\#(?=\d)/g, `\\#${ZWSP}`)
+    .replace(/\b(GH)\\-(?=\d)/gi, `$1\\-${ZWSP}`);
+}
+
+/** A URL as inline code: shown, never autolinked. */
+const codeUrl = (url: string) => `\`${url.replace(/`/g, "%60")}\``;
+
+/**
+ * Agent or PR text as inert GitHub markdown (contract §5). `max` caps the length of the input.
+ * Pass already-redacted text: this does not know the space's secrets.
+ */
+export function toGithubMarkdown(text: string, max = 4000): string {
+  const t = clean(text).slice(0, max);
+  let out = "";
+  let at = 0;
+  for (const m of t.matchAll(URL_RE)) {
+    out += escapeText(t.slice(at, m.index));
+    out += codeUrl(m[0]);
+    at = m.index + m[0].length;
+  }
+  out += escapeText(t.slice(at));
+  return out;
+}
+
+/** One line of untrusted text, for a heading or a list item. */
+export const inlineText = (text: string, max = 200): string =>
+  toGithubMarkdown(text.replace(/\s+/g, " ").trim(), max);
+
+// ── the diff ─────────────────────────────────────────────────────────────────
+
+/** Lines of the head version (RIGHT side) that a unified patch shows: added and context lines. */
+export function rightLines(patch: string | undefined): Set<number> {
+  const out = new Set<number>();
+  if (!patch) return out;
+  let line = 0;
+  let inHunk = false;
+  for (const raw of patch.split("\n")) {
+    const h = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(raw);
+    if (h) {
+      line = Number(h[1]);
+      inHunk = true;
+      continue;
+    }
+    if (!inHunk) continue;
+    if (raw.startsWith("-")) continue;
+    if (raw.startsWith("\\")) continue; // "\ No newline at end of file"
+    out.add(line);
+    line++;
+  }
+  return out;
+}
+
+/** Path → commentable lines, from `GET /pulls/:n/files`. */
+export function diffIndex(files: { filename: string; patch?: string }[]): Map<string, Set<number>> {
+  return new Map(files.map((f) => [f.filename, rightLines(f.patch)]));
+}
+
+// ── what gets posted ────────────────────────────────────────────────────────
+
+export const reviewMarker = (ledgerId: string) => `<!-- polvo:review run=${ledgerId} -->`;
+export const escalateMarker = (reviewId: string) => `<!-- polvo:escalate review=${reviewId} -->`;
+/** Any polvo marker: comments and reviews carrying one are polvo's own and are never fed back. */
+export const POLVO_MARKER_RE = /<!-- polvo:[a-z]+ [a-z]+=[0-9a-f-]{36} -->/;
+
+const SEVERITY = { minor: "Minor", needs_human: "Needs a person" } as const;
+
+function where(f: GithubFinding): string {
+  if (!f.path) return "";
+  return ` (${inlineText(f.path, 400)}${f.line ? `, line ${f.line}` : ""})`;
+}
+
+function findingLines(f: GithubFinding, redact: (s: string) => string): string[] {
+  const lines = [`- **${inlineText(redact(f.title), 120)}**${where(f)} · ${f.category}`];
+  lines.push(`  ${toGithubMarkdown(redact(f.body), 2000).replace(/\n/g, "\n  ")}`);
+  if (f.fix) lines.push(`  Fix: ${toGithubMarkdown(redact(f.fix), 1000).replace(/\n/g, "\n  ")}`);
+  return lines;
+}
+
+export interface BuiltReview {
+  body: string;
+  comments: { path: string; line: number; side: "RIGHT"; body: string }[];
+}
+
+/**
+ * One COMMENT review: inline comments for findings whose path and line are in the diff, the rest
+ * in the body, which ends with the run's marker.
+ */
+export function buildReview(o: {
+  findings: GithubFindings;
+  diff: Map<string, Set<number>>;
+  ledgerId: string;
+  redact: (s: string) => string;
+}): BuiltReview {
+  const { findings, diff, redact } = o;
+  const inline: BuiltReview["comments"] = [];
+  const rest: GithubFinding[] = [];
+  for (const f of findings.findings) {
+    if (f.path && f.line && diff.get(f.path)?.has(f.line)) {
+      const body = [
+        `**${SEVERITY[f.severity]} · ${f.category}:** ${inlineText(redact(f.title), 120)}`,
+        "",
+        toGithubMarkdown(redact(f.body), 2000),
+        ...(f.fix ? ["", `Fix: ${toGithubMarkdown(redact(f.fix), 1000)}`] : []),
+      ].join("\n");
+      inline.push({ path: f.path, line: f.line, side: "RIGHT", body });
+    } else rest.push(f);
+  }
+  const counts = (s: GithubFinding["severity"]) => findings.findings.filter((f) => f.severity === s).length;
+  const parts = [
+    "### polvo review",
+    "",
+    findings.summary ? toGithubMarkdown(redact(findings.summary), 1500) : "No summary.",
+    "",
+    `Minor: ${counts("minor")} · Needs a person: ${counts("needs_human")}`,
+  ];
+  for (const sev of ["needs_human", "minor"] as const) {
+    const list = rest.filter((f) => f.severity === sev);
+    if (!list.length) continue;
+    parts.push("", `**${SEVERITY[sev]}**`, ...list.flatMap((f) => findingLines(f, redact)));
+  }
+  parts.push("", "_Posted by polvo. Its findings are an agent's reading, not a verdict._", reviewMarker(o.ledgerId));
+  return { body: parts.join("\n"), comments: inline };
+}
+
+/** The escalation comment: the needs-human findings, escaped, with the review's marker. */
+export function buildEscalation(o: {
+  findings: GithubFinding[];
+  reviewId: string;
+  redact: (s: string) => string;
+}): string {
+  return [
+    "### Needs a person",
+    "",
+    "polvo's review found things it should not decide alone. The owner has been asked.",
+    "",
+    ...o.findings.flatMap((f) => findingLines(f, o.redact)),
+    "",
+    escalateMarker(o.reviewId),
+  ].join("\n");
+}

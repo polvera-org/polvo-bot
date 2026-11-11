@@ -1,0 +1,168 @@
+// `github.pull_request` (contract §2.1): polls a repo's open PRs through the kernel poller
+// (`ctx.jobs`, G4), with the stored ETag, and fires once per head commit per automation
+// (`<repo>#<n>@<sha>`, `overlap: "allow"`, G9). Polvo's own heads are skipped by the bot's user id,
+// the `Polvo-Run:` trailer and the fix-branch name. After a sleep (or on the first tick) at most
+// `catchUp` PRs fire, newest head first; the rest fire on later ticks.
+import {
+  closeGhPrsExcept,
+  getGhRepo,
+  listOpenGhPrs,
+  seeGhPr,
+  setGhPrHeadOwn,
+  upsertGhRepo,
+  type GhPr,
+} from "@polvo/db/github";
+import type { Disposable, TriggerContext } from "@polvo/kernel";
+import {
+  GITHUB_FIX_BRANCH_RE,
+  githubPullRequestPayload,
+  type GithubPullRequestPayload,
+  type GithubPullRequestTriggerConfig,
+} from "@polvo/shared";
+
+import { isGithubError } from "./api.js";
+import { seenOf } from "./review.js";
+import { botUserId, hasToken, withApi, type Scope } from "./scope.js";
+
+type Outcome = "ok" | "not_modified" | "rate_limited" | "error";
+
+export const POLL_BACKOFF = { baseMs: 60_000, maxMs: 30 * 60_000 };
+export const POLL_JITTER = 0.3;
+
+interface Armed {
+  /** The head each PR last fired with, for this automation (the trigger key makes it exactly-once anyway). */
+  fired: Map<number, string>;
+  ticks: number;
+}
+
+async function note(
+  s: Scope,
+  repo: string,
+  o: { outcome: Outcome; message: string | null; openPrs?: number; nextInMs: number; etag?: string | null },
+): Promise<void> {
+  const now = s.deps.now();
+  await s.deps.store.run(s.space, (db) =>
+    upsertGhRepo(db, repo, {
+      lastPollAt: now,
+      lastPollOutcome: o.outcome,
+      lastPollMessage: o.message,
+      nextPollAt: new Date(now.getTime() + o.nextInMs),
+      ...(o.openPrs !== undefined ? { lastPollOpenPrs: o.openPrs } : {}),
+      ...(o.etag !== undefined ? { etag: o.etag } : {}),
+    }),
+  );
+}
+
+/** Refreshes the stored open PRs from GitHub. Null when GitHub said nothing changed (304). */
+async function refresh(s: Scope, repo: string): Promise<{ etag: string | null } | null> {
+  const row = await s.deps.store.run(s.space, (db) => getGhRepo(db, repo));
+  const answer = await withApi(s, (api) => api.openPulls(repo, row?.etag ?? null));
+  if (!answer) return null;
+  const now = s.deps.now();
+  await s.deps.store.tx(s.space, async (db) => {
+    for (const p of answer.pulls) await seeGhPr(db, seenOf(repo, p), now);
+    await closeGhPrsExcept(db, repo, answer.pulls.map((p) => p.number), now);
+  });
+  return { etag: answer.etag };
+}
+
+/** The bot's own head? Checked once per head and remembered. */
+async function own(s: Scope, pr: GhPr, bot: number | null): Promise<boolean> {
+  if (GITHUB_FIX_BRANCH_RE.test(pr.headRef)) return true;
+  if (pr.headOwn !== null) return pr.headOwn;
+  const c = await withApi(s, (api) => api.commit(pr.fullName, pr.headSha));
+  const mine =
+    /^Polvo-Run:/m.test(c.commit.message) ||
+    (bot !== null && (c.author?.id === bot || c.committer?.id === bot));
+  await s.deps.store.run(s.space, (db) => setGhPrHeadOwn(db, pr.fullName, pr.number, pr.headSha, mine));
+  return mine;
+}
+
+function wanted(pr: GhPr, config: GithubPullRequestTriggerConfig, now: Date): boolean {
+  if (!(config.events as readonly string[]).includes(pr.event)) return false;
+  if (config.baseBranch && pr.baseRef !== config.baseBranch) return false;
+  if (pr.draft && !config.includeDrafts) return false;
+  return now.getTime() - pr.firstSeenHeadAt.getTime() >= config.debounceMinutes * 60_000;
+}
+
+export function payloadOf(pr: GhPr, seenAt: Date): GithubPullRequestPayload {
+  return githubPullRequestPayload.parse({
+    repo: pr.fullName,
+    prNumber: pr.number,
+    prTitle: pr.title,
+    prUrl: pr.url,
+    headSha: pr.headSha,
+    headRef: pr.headRef,
+    baseRef: pr.baseRef,
+    fromFork: pr.fromFork,
+    draft: pr.draft,
+    authorLogin: pr.authorLogin,
+    event: pr.event,
+    seenAt: seenAt.toISOString(),
+  });
+}
+
+/** Why the tick cannot poll, or null. */
+async function blocked(s: Scope, repo: string): Promise<string | null> {
+  if (s.ctx.config.paused === true) return "Paused for every repository.";
+  const row = await s.deps.store.run(s.space, (db) => getGhRepo(db, repo));
+  if (row?.paused) return "Paused for this repository.";
+  if (!(await hasToken(s))) return "No GitHub token. Connect the bot account in Settings › GitHub.";
+  return null;
+}
+
+/** One poll of one repo for one automation. */
+export async function pollOnce(
+  s: Scope,
+  tctx: TriggerContext<GithubPullRequestTriggerConfig>,
+  armed: Armed,
+  info: { overdueBy: number },
+): Promise<void | { nextInMs?: number }> {
+  const { config } = tctx;
+  const repo = config.repo;
+  const interval = config.pollSeconds * 1000;
+  const why = await blocked(s, repo);
+  if (why) return note(s, repo, { outcome: "error", message: why, nextInMs: interval });
+  let outcome: Outcome = "ok";
+  try {
+    const fresh = await refresh(s, repo);
+    if (fresh) await note(s, repo, { outcome: "ok", message: null, nextInMs: interval, etag: fresh.etag });
+    else outcome = "not_modified";
+  } catch (err) {
+    if (isGithubError(err) && err.kind === "rate_limited") {
+      const wait = Math.max(interval, (err.resetAt?.getTime() ?? 0) - s.deps.now().getTime());
+      await note(s, repo, { outcome: "rate_limited", message: err.message, nextInMs: wait });
+      return { nextInMs: wait };
+    }
+    const message = err instanceof Error ? err.message : String(err);
+    await note(s, repo, { outcome: "error", message: message.slice(0, 300), nextInMs: interval });
+    throw err; // the kernel backs off and counts the failure
+  }
+  const now = s.deps.now();
+  const open = await s.deps.store.run(s.space, (db) => listOpenGhPrs(db, repo));
+  const catchingUp = armed.ticks === 0 || info.overdueBy > 2 * interval;
+  armed.ticks++;
+  let candidates = open.filter((pr) => armed.fired.get(pr.number) !== pr.headSha && wanted(pr, config, now));
+  const bot = candidates.length ? await botUserId(s).catch(() => null) : null;
+  const firing: GhPr[] = [];
+  for (const pr of candidates) if (!(await own(s, pr, bot))) firing.push(pr);
+  candidates = catchingUp ? firing.slice(0, config.catchUp) : firing;
+  for (const pr of candidates) {
+    await tctx.fire({ key: `${repo}#${pr.number}@${pr.headSha}`, payload: payloadOf(pr, now), overlap: "allow" });
+    armed.fired.set(pr.number, pr.headSha);
+  }
+  await note(s, repo, { outcome, message: null, openPrs: open.length, nextInMs: interval });
+}
+
+/** `arm`: one kernel poller per automation, disposed by the trigger manager or the scope. */
+export function armPullRequest(s: Scope, tctx: TriggerContext<GithubPullRequestTriggerConfig>): Disposable {
+  const armed: Armed = { fired: new Map(), ticks: 0 };
+  return s.ctx.jobs.poller({
+    id: `pr:${tctx.automation.id}`,
+    intervalMs: tctx.config.pollSeconds * 1000,
+    jitter: POLL_JITTER,
+    backoff: POLL_BACKOFF,
+    timeoutMs: Math.max(30_000, Math.min(tctx.config.pollSeconds * 1000, 120_000)),
+    tick: (_signal, info) => pollOnce(s, tctx, armed, info),
+  });
+}

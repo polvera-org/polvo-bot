@@ -68,6 +68,9 @@ importers:
       '@polvo/plugin-cursor':
         specifier: workspace:*
         version: link:../../packages/plugins/cursor
+      '@polvo/plugin-github':
+        specifier: workspace:*
+        version: link:../../packages/plugins/github
       '@polvo/plugin-research':
         specifier: workspace:*
         version: link:../../packages/plugins/research
@@ -358,6 +361,28 @@ importers:
         specifier: workspace:*
         version: link:../../kernel
     devDependencies:
+      vitest:
+        specifier: ^3.2.0
+        version: 3.2.7(@types/debug@4.1.13)(@types/node@22.20.5)(jsdom@26.1.0)(tsx@4.23.15)(yaml@2.9.1)
+
+  packages/plugins/github:
+    dependencies:
+      '@polvo/db':
+        specifier: workspace:*
+        version: link:../../db
+      '@polvo/kernel':
+        specifier: workspace:*
+        version: link:../../kernel
+      '@polvo/shared':
+        specifier: workspace:*
+        version: link:../../shared
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@polvo/automations':
+        specifier: workspace:*
+        version: link:../../automations
       vitest:
         specifier: ^3.2.0
         version: 3.2.7(@types/debug@4.1.13)(@types/node@22.20.5)(jsdom@26.1.0)(tsx@4.23.15)(yaml@2.9.1)

@@ -1,0 +1,235 @@
+// The connection (contract §1.1): the bot account's token, checked against GitHub, as the screen
+// shows it. The token is never stored here; `gh_identity` keeps who it belongs to and what was
+// learned about it.
+import type { GhIdentity } from "@polvo/db/github";
+import {
+  GITHUB_EXPIRING_DAYS,
+  GITHUB_PERMISSIONS,
+  githubConnectionSchema,
+  githubScopeSchema,
+  type GithubConnectionDto,
+  type GithubPermission,
+  type GithubScope,
+  type GithubTokenStatus,
+} from "@polvo/shared";
+import { z } from "zod";
+
+import { isGithubError, type GithubApi } from "./api.js";
+
+export const TOKEN_SLOT = "token";
+
+/** GitHub's new fine-grained token page, prefilled where GitHub takes URL parameters. */
+export const TOKEN_PAGE_URL =
+  "https://github.com/settings/personal-access-tokens/new?name=polvo-bot&description=polvo+reviews+and+fixes&contents=write&pull_requests=write&issues=write&metadata=read";
+
+/** Cached checks are this fresh at most (contract §1.1). */
+export const RECHECK_MS = 10 * 60_000;
+
+export const DEV_MODE_NOTE = "Development mode: reviews are confined by tool rules only.";
+
+export type TokenKind = GithubConnectionDto["tokenKind"];
+
+export function tokenKindOf(token: string): NonNullable<TokenKind> {
+  if (token.startsWith("github_pat_")) return "fine_grained";
+  if (token.startsWith("ghp_")) return "classic";
+  return "unknown";
+}
+
+/** `github-authentication-token-expiration`: "2026-12-01 00:00:00 UTC" or "… -0800". */
+export function parseExpiry(h: string | null | undefined): Date | null {
+  if (!h) return null;
+  const m = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2}) ?(UTC|[+-]\d{4})?$/.exec(h.trim());
+  if (!m) return null;
+  const zone = !m[3] || m[3] === "UTC" ? "Z" : `${m[3].slice(0, 3)}:${m[3].slice(3)}`;
+  const d = new Date(`${m[1]}T${m[2]}${zone}`);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+/** What a 403's `x-accepted-github-permissions` says the token lacks. */
+export function learnFromForbidden(header: string | null): GithubScope[] {
+  if (!header) return [];
+  const out: GithubScope[] = [];
+  for (const part of header.split(/[;,]/)) {
+    const [perm, level] = part.trim().split("=");
+    const p = githubScopeSchema.shape.permission.safeParse(perm);
+    if (!p.success) continue;
+    out.push({ permission: p.data, access: level === "write" ? "read" : "none" });
+  }
+  return out;
+}
+
+const scopesSchema = z.array(githubScopeSchema);
+export const storedScopes = (v: unknown): GithubScope[] => {
+  const p = scopesSchema.safeParse(v);
+  return p.success ? p.data : [];
+};
+
+/** Learned scopes over the old ones: the latest word on each permission wins. */
+export function mergeScopes(old: GithubScope[], learned: GithubScope[]): GithubScope[] {
+  const map = new Map(old.map((s) => [s.permission, s.access]));
+  for (const s of learned) map.set(s.permission, s.access);
+  return [...map].map(([permission, access]) => ({ permission, access }));
+}
+
+function scopesFor(kind: TokenKind, oauthScopes: string | null, learned: GithubScope[]): GithubScope[] {
+  const classic = (oauthScopes ?? "").split(",").map((s) => s.trim());
+  const known = new Map(learned.map((s) => [s.permission, s.access]));
+  return GITHUB_PERMISSIONS.map((permission: GithubPermission) => {
+    const l = known.get(permission);
+    if (l) return { permission, access: l };
+    if (permission === "metadata") return { permission, access: "read" as const };
+    if (kind === "classic" && classic.includes("repo")) return { permission, access: "write" as const };
+    return { permission, access: "unknown" as const };
+  });
+}
+
+const RANK = { none: 0, unknown: 1, read: 1, write: 2 } as const;
+/** What is needed and known to be lacking. `unknown` is not counted as lacking. */
+export function missingOf(scopes: GithubScope[], needs: GithubScope[]): GithubScope[] {
+  return needs.filter((n) => {
+    const have = scopes.find((s) => s.permission === n.permission)?.access ?? "unknown";
+    return have !== "unknown" && RANK[have] < RANK[n.access];
+  });
+}
+
+const days = (ms: number) => Math.max(0, Math.ceil(ms / 86_400_000));
+
+interface Facts {
+  status: "ok" | "invalid";
+  login: string | null;
+  userId: number | null;
+  avatarUrl: string | null;
+  tokenKind: TokenKind;
+  expiresAt: Date | null;
+  scopes: GithubScope[];
+  checkedAt: Date;
+}
+
+/** The DTO from what is known, at `now`, for what enabled automations need. */
+export function connectionDto(f: Facts, o: { now: Date; needs: GithubScope[]; devMode: boolean }): GithubConnectionDto {
+  const base = {
+    login: f.status === "invalid" ? null : f.login,
+    userId: f.status === "invalid" ? null : f.userId,
+    avatarUrl: f.status === "invalid" ? null : safeUrl(f.avatarUrl),
+    tokenKind: f.tokenKind,
+    scopes: f.status === "invalid" ? [] : f.scopes,
+    expiresAt: f.expiresAt ? f.expiresAt.toISOString() : null,
+    tokenPageUrl: TOKEN_PAGE_URL,
+    checkedAt: f.checkedAt.toISOString(),
+  };
+  const missing = f.status === "invalid" ? [] : missingOf(f.scopes, o.needs);
+  const left = f.expiresAt ? f.expiresAt.getTime() - o.now.getTime() : null;
+  const who = `Connected as ${f.login ?? "the bot account"}.`;
+  const expiry =
+    left === null ? " The token never expires." : ` The token expires in ${days(left)} day${days(left) === 1 ? "" : "s"}.`;
+  let status: GithubTokenStatus = "ok";
+  let message = `${who}${expiry}`;
+  let fix: string | undefined;
+  if (f.status === "invalid") {
+    status = "invalid";
+    message = "GitHub didn't accept this token.";
+    fix = "Copy it again, or make a new one on GitHub's token page.";
+  } else if (left !== null && left <= 0) {
+    status = "expired";
+    message = `The token ran out on ${f.expiresAt!.toISOString().slice(0, 10)}.`;
+    fix = "Make a new token and paste it here.";
+  } else if (missing.length) {
+    status = "insufficient_scopes";
+    message = `${who} The token lacks ${missing.map((m) => `${m.permission.replace("_", " ")}: ${m.access}`).join(", ")}.`;
+    fix = "On GitHub, give the token Contents: Read and write, then check again.";
+  } else if (left !== null && left <= GITHUB_EXPIRING_DAYS * 86_400_000) {
+    status = "expiring";
+    fix = "Make a new token before then and paste it here.";
+  }
+  if (!fix && o.devMode) fix = DEV_MODE_NOTE;
+  return githubConnectionSchema.parse({ ...base, status, message, ...(fix ? { fix } : {}), missing });
+}
+
+function safeUrl(u: string | null): string | null {
+  if (!u) return null;
+  try {
+    return new URL(u).protocol === "https:" || new URL(u).protocol === "http:" ? u : null;
+  } catch {
+    return null; // not a URL: no avatar
+  }
+}
+
+export const missingConnection = (): GithubConnectionDto =>
+  githubConnectionSchema.parse({
+    status: "missing",
+    message: "No token yet.",
+    fix: "Paste the bot account's token to connect.",
+    login: null,
+    userId: null,
+    avatarUrl: null,
+    tokenKind: null,
+    scopes: [],
+    missing: [],
+    expiresAt: null,
+    tokenPageUrl: TOKEN_PAGE_URL,
+    checkedAt: null,
+  });
+
+/** Asks GitHub who the token belongs to. Network trouble throws; a refusal is `invalid`. */
+export async function checkToken(
+  api: GithubApi,
+  token: string,
+  o: { now: Date; learned: GithubScope[] },
+): Promise<Facts> {
+  const tokenKind = tokenKindOf(token);
+  try {
+    const me = await api.user();
+    return {
+      status: "ok",
+      login: me.user.login,
+      userId: me.user.id,
+      avatarUrl: me.user.avatar_url ?? null,
+      tokenKind,
+      expiresAt: parseExpiry(me.expiration),
+      scopes: scopesFor(tokenKind, me.oauthScopes, o.learned),
+      checkedAt: o.now,
+    };
+  } catch (err) {
+    if (isGithubError(err) && (err.kind === "unauthorized" || err.kind === "forbidden"))
+      return {
+        status: "invalid",
+        login: null,
+        userId: null,
+        avatarUrl: null,
+        tokenKind,
+        expiresAt: null,
+        scopes: [],
+        checkedAt: o.now,
+      };
+    throw err;
+  }
+}
+
+/** Facts back from the stored identity row. */
+export function factsOf(row: GhIdentity): Facts {
+  return {
+    status: row.status === "invalid" ? "invalid" : "ok",
+    login: row.login,
+    userId: row.userId,
+    avatarUrl: row.avatarUrl,
+    tokenKind: (row.tokenKind as TokenKind) ?? null,
+    expiresAt: row.expiresAt,
+    scopes: storedScopes(row.scopes),
+    checkedAt: row.checkedAt ?? new Date(0),
+  };
+}
+
+/** The identity row for facts. */
+export const identityOf = (f: Facts) => ({
+  userId: f.userId,
+  login: f.login,
+  avatarUrl: f.avatarUrl,
+  tokenKind: f.tokenKind,
+  expiresAt: f.expiresAt,
+  scopes: f.scopes,
+  status: f.status,
+  message: null,
+  checkedAt: f.checkedAt,
+});
+
+export type ConnectionFacts = Facts;

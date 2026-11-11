@@ -33,6 +33,7 @@
     "@polvo/pages": "workspace:*",
     "@polvo/plugin-claude": "workspace:*",
     "@polvo/plugin-cursor": "workspace:*",
+    "@polvo/plugin-github": "workspace:*",
     "@polvo/plugin-research": "workspace:*",
     "@polvo/plugin-slack": "workspace:*",
     "@polvo/router": "workspace:*",
