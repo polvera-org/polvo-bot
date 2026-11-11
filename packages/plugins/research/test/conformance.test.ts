@@ -36,7 +36,8 @@ const plugin = createResearchPlugin({ clients: fx.clients });
 
 describe("plugin conformance", () => {
   registerConformance(
-    pluginConformance(plugin, { config: SETTINGS, secrets: { [SLOTS.openrouter]: KEY_VALUE } }),
+    // `actions`: "Try the sources", pressed against the fixture clients (R-12).
+    pluginConformance(plugin, { config: SETTINGS, secrets: { [SLOTS.openrouter]: KEY_VALUE }, actions: true }),
     it,
   );
   registerConformance(pluginConformance(createResearchPlugin({ clients: fx.clients })), it); // no settings, no keys

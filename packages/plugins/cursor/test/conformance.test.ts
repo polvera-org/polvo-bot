@@ -119,4 +119,15 @@ describe("cursor harness conformance, with resume and partial output switched on
 
 describe("cursor plugin conformance", () => {
   registerConformance(pluginConformance(cursorPlugin), it);
+  // The "Send a test prompt" button, pressed against the fake CLI (R-12): never a real
+  // `cursor-agent`. The probe env is built from nothing, so the fake gets no fixture and answers
+  // as an unhealthy CLI would; the button must still answer { ok, message } in time.
+  registerConformance(
+    pluginConformance(cursorPlugin, {
+      config: { binaryPath: FAKE_CLI_PATH },
+      secrets: { apiKey: API_KEY },
+      actions: true,
+    }),
+    it,
+  );
 });
