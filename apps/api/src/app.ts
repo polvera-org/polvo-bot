@@ -29,6 +29,7 @@ import { accountRoutes } from "./routes/account.js";
 import { agentProfileRoutes } from "./routes/agentProfile.js";
 import { agentRoutes } from "./routes/agents.js";
 import { automationRoutes } from "./routes/automations.js";
+import { githubRoutes } from "./routes/github.js";
 import { instanceRoutes } from "./routes/instance.js";
 import { marketRoutes } from "./routes/market.js";
 import { pluginRoutes } from "./routes/plugins.js";
@@ -153,6 +154,7 @@ export async function createApp(deps: ApiDeps, opts: CreateAppOptions = {}): Pro
   pluginRoutes(z, ctx);
   marketRoutes(z, ctx);
   automationRoutes(z, ctx);
+  githubRoutes(z, ctx);
 
   // Pages: the package's own routes, with its own error handler, under the guard.
   await app.register(pagesRoutes, {
