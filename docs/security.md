@@ -1,0 +1,143 @@
+# Security notes
+
+How Polvo protects your keys and your machine, what is enforced in code, what is only declared,
+and what is known not to be covered yet. To report a problem, see [SECURITY.md](../SECURITY.md).
+
+The detailed audits are in [docs/reviews/security-review.md](reviews/security-review.md)
+(findings S-01 to S-20) and [docs/reviews/health-github-review.md](reviews/health-github-review.md)
+(findings R-01 to R-20). This page is the summary a developer or an admin needs.
+
+## The two modes
+
+Everything below depends on `POLVO_ISOLATION`:
+
+- **`none` (development, your Mac).** Agents run as your own OS user, with your own Claude login,
+  inside the harness's own sandbox. There is no second user and no network filter.
+  [dev.md](dev.md) says plainly what this does and does not protect.
+- **`users` (a deployed host).** Each space's agents run as their own OS user from
+  `POLVO_AGENT_POOL`, network access goes through the egress proxy, and repository code (fix
+  checks) runs as separate slot users from `POLVO_UNTRUSTED_POOL`. The setup is
+  [deploy/homelab](../deploy/homelab/README.md). Its users-mode paths are covered by tests that
+  are skipped on macOS; check that README for what has been run on Linux.
+
+## Threat model: agents on untrusted pull requests
+
+The GitHub plugin points an agent at text and code written by strangers. We assume:
+
+- **The attacker** is anyone who can open a pull request or comment on one, including from a
+  fork. They control the diff, every file in it, the title, the description and the comments.
+- **Their goals:** read the owner's Claude token or GitHub token; make Polvo act on GitHub beyond
+  a comment (approve, merge, push to a real branch, change CI workflows); ping or spam people
+  through Polvo's account; reach another space's files; run their code on the host; or get Polvo
+  stuck reviewing its own output.
+- **What we trust:** the owner, the host process and its plugins, the harness binaries, and
+  GitHub's API.
+
+The main control is simple: **an untrusted run starts no process.** Everything else is defence in
+depth.
+
+### Enforced in code
+
+| Control | Where | What it stops |
+| --- | --- | --- |
+| **Untrusted run profile.** `profile: "untrusted"` gives the agent Read, Glob and Grep (plus Edit and Write for a fix) confined to the checkout. No Bash, no web tools, no MCP app tools, no skills, no memory, no resume. Network off | `packages/engine/src/runs/runner.ts` (`startUntrusted`), `packages/plugins/claude/src/args.ts` (`buildClaudeArgs` throws on resume and emits no shell or MCP tool) | Running PR code; reading `process.env` or `/proc`; reaching the network or the host's tools |
+| **Harness capability check.** The engine refuses an untrusted run unless the harness declares `capabilities.untrusted`. The GitHub nodes and the `github_review_pr` tool refuse Cursor before that | engine runner; `packages/plugins/github/src/review.ts`, `fix.ts`, `tools.ts` | A harness that cannot be held to the profile |
+| **Pinned checkout.** The host fetches `refs/pull/<n>/head`, checks it is exactly the reviewed commit, clones without hooks, submodules or LFS, removes `origin` and every `credential.*`, and strips agent config (`CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `.mcp.json`, `.cursorrules`, `.cursorignore`, and `.claude/`, `.cursor/`, `.polvo/` at any depth) | `packages/workspaces/src/workspaces.ts`, `pinned.ts` | Repository files posing as the agent's own settings, hooks or MCP servers; git credentials in the folder |
+| **The PR as data.** The diff and the PR's metadata are host-written files (`.polvo/pr/`); the prompt is host-built and says they are data | `packages/plugins/github/src/prompt.ts` | Instructions in the PR being read as orders (reduced, not removed: see limits) |
+| **Escaped output.** Findings are parsed as structured JSON, redacted, then made inert: `@mentions`, `#n` and `GH-n` references, URLs, HTML, code fences, `suggestion` blocks, control and bidi characters. Inline notes only on lines in the diff | `packages/plugins/github/src/markdown.ts` (`toGithubMarkdown`), `findings.ts` | Pinging people, one-click suggested changes, markup tricks |
+| **Narrow posts.** Reviews are always `COMMENT`. Fixes only open a PR from `agent/fix-<pr>-<sha12>` into that PR's own head branch, never from a fork. Nothing in the plugin can approve, merge, close, force-push or delete. Other comments and labels go through `outward` tools with an approval | `review.ts`, `fix.ts`, `tools.ts` | Polvo acting beyond the owner's consent |
+| **Push guard.** `publishFix` pushes only `agent/*` branches, never forced, and refuses CI configuration (`.github/`, `.gitlab-ci.yml`, `.circleci/` and others), git hook and package-manager files (`.husky/`, `.npmrc`, `.yarnrc*`), `package.json` `scripts` changes, sensitive paths, and a PR head that moved | `packages/engine/src/publish.ts` (`fixRefusal`), `packages/workspaces/src/paths.ts` | A fix that edits workflows or install scripts, or lands on a moved branch |
+| **Forks.** Reviewed only, refused twice in the fix flow, and their checks never run | `fix.ts` | Running a stranger's code with the bot's push rights |
+| **Loop guard.** A head is Polvo's own only if the bot account wrote it **and** its `Polvo-Run:` trailer carries an HMAC only this install can make (key derived from `CREDENTIALS_MASTER_KEY`, per space). `agent/fix-*` heads are skipped. Escalation comments are matched by the bot's id and marker | `packages/plugins/github/src/mark.ts`, `trigger.ts`, `escalate.ts` | Endless self-review; anyone skipping review by typing a trailer; the owner's own commits being silenced (R-05, R-10) |
+| **The GitHub token stays host-side.** Stored encrypted with `allowedHosts` of GitHub's hosts plus the configured bases; the plugin's client refuses any other host. Used only by the host's API client and by git at command scope. `POLVO_GITHUB_API_BASE` and `POLVO_GITHUB_GIT_BASE` are host env, never settings | `packages/plugins/github/src/env.ts`, `api.ts`, `scope.ts` | The token in a checkout, env, prompt or on a redirected host |
+| **Loopback http only for a fake GitHub,** and only when `POLVO_GITHUB_GIT_BASE` is itself loopback http and `NODE_ENV` is not `production`. `deploy.sh install` refuses http or loopback GitHub bases | `packages/workspaces/src/remote.ts` | Clear-text git in production |
+| **Caps and pause.** Per-repo daily caps and per-PR caps, checked and counted in one transaction, with schema ceilings; a per-tick limit on new PRs; global and per-repo pause checked at every tick and every node | `packages/shared/src/github.ts`, `trigger.ts`, `review.ts`, `fix.ts` | Cost and noise from a burst of PRs |
+| **Consent cannot be manufactured.** Bundle and instance installs land switched off, and no agent tool creates or enables an automation | `packages/automations/src/automations.ts` | An agent turning on posting by itself |
+| **Sandboxed checks** (users mode). A slot uid, a copy of the committed tree in the slot's own folder (the checkout is never chowned), a HOME of its own, an env built from nothing, network off (registry only for the install), `prlimit`, a timeout that kills the process group, and every slot process killed before and after. The session's workspace must belong to the calling plugin | `packages/engine/src/sandbox/` | PR code reaching other spaces' files or the network (R-01, R-04, R-08, R-11) |
+
+### Advisory: declared, recorded, not enforced
+
+- **Plugin `uses`.** A plugin declares the services, secrets, hosts and events it uses. Undeclared
+  service use is written to the audit log (or refused with `POLVO_PLUGIN_STRICT=1`), and
+  undeclared event keys cannot be emitted. Declared **hosts are not enforced** at all.
+- **The PR is data.** Telling a model that text is data lowers the odds it obeys it. It is not a
+  guarantee. That is why the profile, not the prompt, carries the weight.
+
+### Plugins are trusted code
+
+Plugins run in the API's Node process. The kernel guards every call with a deadline and an error
+boundary, scopes services to one space, and records failures, so a broken plugin cannot take the
+app down. None of that stops a malicious plugin: it could import `node:fs` or open a socket.
+Install only plugins you would run as the `polvo` user. See [Writing a plugin](writing-a-plugin.md).
+
+## S-01: the model proxy
+
+**The problem.** A harness CLI needs the owner's Claude credential. In the child's environment,
+any process the agent starts can read it.
+
+**The fix.** The engine runs a small proxy on `127.0.0.1:4423` (`POLVO_MODEL_PROXY_PORT` to
+change it; `packages/engine/src/egress/model-proxy.ts`). For each run:
+
+1. The engine asks the harness for its upstream credential (`Harness.upstreamAuth()`).
+2. It registers a grant under a fresh per-run token, and gives the CLI only
+   `ANTHROPIC_BASE_URL=http://127.0.0.1:4423` and `ANTHROPIC_AUTH_TOKEN=<run token>`. No
+   `CLAUDE_CODE_OAUTH_TOKEN`, no `ANTHROPIC_API_KEY`.
+3. The proxy accepts only that run token, forwards only `POST /v1/messages` and
+   `POST /v1/messages/count_tokens`, drops the client's credential headers, adds the real ones
+   (`x-api-key` for an API key; `authorization: Bearer` plus the OAuth beta header for a setup
+   token), streams the answer, caps request bodies at 32 MiB, and logs no body or header value.
+4. The grant is revoked when the run's network closes.
+
+With the proxy in use and the run's network off, the model hosts leave the run's egress policy,
+so a key the agent brought itself has no route out. On the homelab the nftables rules let pool
+users reach port 4423.
+
+**When it does not apply.** A development login through the macOS keychain has no credential to
+proxy (`upstreamAuth` returns null), so the CLI uses its own login, as before. If the proxy fails
+to start, runs fall back the same way.
+
+**The fallback.** `POLVO_MODEL_PROXY=off` turns the proxy off, and the credential goes back into
+the run's environment: S-01 is then open again for standard runs. Untrusted runs stay safe
+either way, because they start no process that could read the environment. On the homelab,
+check one chat prompt and the Claude plugin's "Run a test prompt" after each release. If either
+fails, set `POLVO_MODEL_PROXY=off`, restart, and report which route or status failed.
+
+## Other fixes this round
+
+| Finding | What changed |
+| --- | --- |
+| S-02 Cursor | The host refuses a Cursor run when the checkout or a parent holds `.cursor/*.json` or `.claude/settings*.json`. More shells and interpreters are on Cursor's deny list (a denylist, not a boundary). Cursor does not get the untrusted capability |
+| S-03 Shared identity | Run folders `0710` and run files `0600`, owned by the run's user. An untrusted run gets a fresh HOME. Partial: see limits |
+| S-04 Host header | Every request's `Host` must be the public URL's, the pages URL's, one in `POLVO_ALLOWED_HOSTS`, or a loopback name. The pages listener checks it too |
+| S-05 Host-side network tools | Untrusted runs get no app tools. `research_read` refuses query strings unless the URL is stored, refuses untrusted runs, and reads only stored URLs when the run's network is off |
+| S-06 DNS rebinding | `research_read` connects to the address it vetted |
+| S-07 Rate-limit key | In users mode the API trusts `X-Forwarded-For` from loopback only; sign-in limits use the real client address; failures are also limited per account. This holds behind Caddy on the same machine |
+| S-08 Truncated approval | A command longer than 2000 characters is refused before an approval card exists, and cards show values in full |
+| S-09 Dependencies | better-auth 1.7.14, drizzle-orm 0.45.4, @fastify/static 10.1.8 |
+
+## Known limits
+
+- **S-03 is partial (R-09).** An untrusted review or fix run still runs as the space's pool user,
+  not a slot user. That is safe only because the untrusted profile starts no process and reads
+  are confined by the harness's allow rules. **Invariant: an untrusted run never gets a tool
+  that starts a process** (Bash, Task, an MCP tool). Relaxing that reopens S-03 in full. Leasing
+  slot users for harness runs is planned.
+- **Cursor has no untrusted capability.** It cannot be held to read-only, no-shell runs, and has
+  no model proxy. GitHub runs refuse it. It stays available for your own work.
+- **Development mode.** On `POLVO_ISOLATION=none` there is no second user. Reviews rest on the
+  untrusted profile alone, and fix checks are not run: fix PRs open as drafts that say so.
+- **The proxy's OAuth path** has not been checked against the real API at the time of writing
+  (R-03). Hence the after-release check and the `POLVO_MODEL_PROXY=off` fallback above.
+- **No cgroup per sandboxed check.** Limits are per process (`prlimit`) under the service's own
+  `MemoryMax`.
+- **Prompt injection still changes what the Reviewer says.** It can make a review wrong or
+  noisy. It cannot make Polvo post anything but an escaped comment review, a marked escalation,
+  or a fix PR into the PR's branch.
+- **`search_web` and `ask_web`** can still send question text from a network-off standard run to
+  Tavily and Perplexity. An accepted risk, documented in [web-tools.md](web-tools.md).
+- **Open nits from the review:** the service worker's link check (R-16), Web Push following
+  redirects (R-17), `POLVO_GITHUB_*` not refused at boot when not `https` in production (R-18;
+  `deploy.sh install` refuses them), and the review diff taken against the mirror's base, which
+  may be older than GitHub's (R-19).
+- **Low findings S-10 to S-20** are in the security review's backlog. S-19 (CI security checks)
+  is the most urgent now that agents open pull requests.
