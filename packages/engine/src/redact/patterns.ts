@@ -58,27 +58,8 @@ export const SENSITIVE_KEYS: ReadonlySet<string> = new Set([
 export const isSensitiveKey = (key: string): boolean =>
   SENSITIVE_KEYS.has(key.toLowerCase().replace(/[_-]/g, ""));
 
-const SENSITIVE_BASENAME: readonly RegExp[] = [
-  /^\.env/,
-  /\.pem$/,
-  /\.key$/,
-  /\.p12$/,
-  /\.pfx$/,
-  /^id_(?:rsa|dsa|ecdsa|ed25519)(?:_sk)?$/,
-  /^\.netrc$/,
-  /^\.npmrc$/,
-  /^\.pgpass$/,
-  /^\.git-credentials$/,
-  // Not `credentials.ts`: source files are not secrets.
-  /^credentials(?:\.(?:json|ya?ml|ini|toml|txt|csv))?$/,
-  /^service[-_]?account.*\.json$/,
-];
-const SENSITIVE_DIR = new Set([".ssh", ".gnupg", ".aws"]);
-
-/** True for files whose content is never shown in a diff or committed (SAFE-5). Path only. */
-export function isSensitivePath(path: string): boolean {
-  const parts = String(path).replaceAll("\\", "/").split("/").filter(Boolean);
-  const name = parts.at(-1) ?? "";
-  if (parts.slice(0, -1).some((p) => SENSITIVE_DIR.has(p))) return true;
-  return SENSITIVE_BASENAME.some((re) => re.test(name));
-}
+/**
+ * True for files whose content is never shown in a diff or committed (SAFE-5). Path only.
+ * H-21: one list, owned by `@polvo/workspaces`, which already applied it to every diff and commit.
+ */
+export { isSensitivePath } from "@polvo/workspaces";
