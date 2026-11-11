@@ -101,7 +101,7 @@ steps:
     title: "Health refactors H-16, H-17, H-19, H-22, H-26 and the lint ratchet, behaviour unchanged (Opus)"
     depends_on: [kernel-api]
     artifacts: [packages/engine/src/tools/pipeline.ts, packages/automations/src/runner, packages/automations/src/graph, eslint.config.js]
-    status: doing
+    status: done
 
   - id: github-review
     phase: implement
