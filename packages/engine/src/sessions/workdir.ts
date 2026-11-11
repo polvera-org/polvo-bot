@@ -154,7 +154,7 @@ export function createWorkdirs(deps: WorkdirDeps) {
   }
 
   /**
-   * One checkout per extra folder the agent has now, beside the default one, in the space's own
+   * One checkout per folder the agent has now that is not the session's own, beside it, in the space's own
    * checkouts root. A helper's session gets none: it works in its caller's folder.
    */
   async function ensureExtras(
@@ -167,9 +167,12 @@ export function createWorkdirs(deps: WorkdirDeps) {
     const extras: ExtraWorkdir[] = [];
     const skipped: string[] = [];
     if (session.parentSessionId) return { extras, skipped };
-    const ids = (await inSpace(space, (db) => listAgentWorkspaceIds(db, agent.id))).filter(
-      (id) => id !== session.workspaceId,
-    );
+    // The agent's default counts too: a session that began before it was set (a scratch one) or
+    // on another folder still reaches it, as an extra, without moving its cwd.
+    const listed = await inSpace(space, (db) => listAgentWorkspaceIds(db, agent.id));
+    const ids = [
+      ...new Set([...(agent.defaultWorkspaceId ? [agent.defaultWorkspaceId] : []), ...listed]),
+    ].filter((id) => id !== session.workspaceId);
     if (ids.length === 0) return { extras, skipped };
     const rows = await inSpace(space, (db) => listSessionWorkspaces(db, session.id));
     const paths = spaces.paths(rt);

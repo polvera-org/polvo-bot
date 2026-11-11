@@ -10,6 +10,7 @@ import {
   listSessionWorkspaces,
   setAgentWorkspaces,
   setWorkspaceStatus,
+  updateAgent,
   updateWorkspace,
 } from "@polvo/db";
 
@@ -165,6 +166,27 @@ describe.skipIf(!reachable)("extra folders", () => {
     const second = await say(fake, ref.threadId, "go on", fakeScripts.reply("ok"));
     expect(second.req.extraDirs).toEqual([webDir]);
     expect(existsSync(path.join(webDir, "wip.md"))).toBe(true);
+  });
+
+  it("a session begun before the agent had folders reaches them all, its cwd unchanged", async () => {
+    const api = await t.workspace("api-late");
+    const web = await t.workspace("web-late");
+    const agent = await t.agent({ name: "Latecomer" });
+    const ref = await t.engine.threads.open(t.space, agent.id);
+    const first = await say(fake, ref.threadId, "hi", fakeScripts.reply("hi"));
+    expect(first.req.extraDirs ?? []).toHaveLength(0);
+
+    await t.db(async (d) => {
+      await updateAgent(d, agent.id, { defaultWorkspaceId: api.id });
+      await setAgentWorkspaces(d, agent.id, [api.id, web.id], api.id);
+    });
+    const { req } = await say(fake, ref.threadId, "now?", fakeScripts.reply("yes"));
+    expect(req.workdir).toBe(first.req.workdir);
+    expect(req.extraDirs!.map((d) => path.basename(d)).sort()).toEqual(
+      [`${ref.sessionId}--${api.id}`, `${ref.sessionId}--${web.id}`].sort(),
+    );
+    expect(req.instructions).toContain(`"api-late" (`);
+    expect(req.instructions).toContain(`"web-late" (`);
   });
 
   it("gives a harness without extraDirs the default folder only", async () => {
