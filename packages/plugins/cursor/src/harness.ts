@@ -3,7 +3,7 @@
 import { accessSync, constants } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, join, relative, sep } from "node:path";
 
 import type {
   Harness,
@@ -26,7 +26,7 @@ import {
 } from "./auth.js";
 import { removeRunFiles, writeRunFiles } from "./files.js";
 import { CURSOR_MODELS } from "./models.js";
-import { cursorCliConfig } from "./permissions.js";
+import { cursorCliConfig, repoPermissionFiles, repoPermissionsRefused } from "./permissions.js";
 import { composePrompt } from "./prompt.js";
 import { createStreamState, flushStream, mapCursorMessage } from "./stream.js";
 
@@ -68,6 +68,11 @@ export function cursorCapabilities(f: CursorFeatures): HarnessCapabilities {
     toolCallHoldMs: CURSOR_TOOL_CALL_HOLD_MS,
     contextUsage: false,
     compaction: "engine",
+    // Not for untrusted content (design §6.5, S-02). Cursor's reads cannot be confined to the
+    // checkout: a deny beats any allow, so the root that holds the checkout (all of /Users in
+    // development) stays readable, and what it read could leave in the review text. Its rules are
+    // read from its bundle, not seen in a run, and app tools (and so a model proxy) don't work.
+    untrusted: false,
   };
 }
 
@@ -173,6 +178,17 @@ export function createCursorHarness(o: CursorHarnessOptions = {}): Harness {
     const auth = await authFor(req.env);
     const childEnv = { ...req.env, ...authEnv(auth) };
     const bin = resolveBin(binName, [req.env.PATH, o.searchPath]);
+    // S-02: cursor-agent merges allow rules from these files. Refused before anything is written.
+    const planted = await repoPermissionFiles(
+      req.workdir,
+      [childEnv.HOME, req.home].filter((h): h is string => Boolean(h)),
+    );
+    if (planted.length)
+      throw new Error(
+        repoPermissionsRefused(
+          planted.map((f) => (f.startsWith(req.workdir + sep) ? relative(req.workdir, f) : f)),
+        ),
+      );
     const files = await writeRunFiles(req, {
       persistentConfig: features.resume,
       withSkills: !summary,

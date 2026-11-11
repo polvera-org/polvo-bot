@@ -18,7 +18,8 @@
 //   or a structure the CLI cannot parse needs approval: refused. Shell(cmd) matches the first word
 //   or a prefix "cmd "; Shell(cmd:args) globs the arguments. `*` is the only wildcard (any text).
 // - MCP tools always need approval without --force: refused. So app tools cannot work.
-import { resolve, sep } from "node:path";
+import { lstat, readdir } from "node:fs/promises";
+import { dirname, join, resolve, sep } from "node:path";
 
 import type { RunRequest } from "@polvo/kernel";
 
@@ -32,7 +33,7 @@ export const DEFAULT_SHELL_ALLOW = [
   "npm",
   "npx",
   "pnpm",
-  "node",
+  // No `node`: interpreters are denied (S-02), and a deny beats an allow.
   "polvo-site",
   "git:status*",
   "git:diff*",
@@ -68,6 +69,27 @@ const DENIED_GIT =
     " ",
   );
 
+/**
+ * Interpreters and shells (S-02): an allow for any of them from anywhere (the owner's settings, a
+ * file the CLI merges) would run arbitrary code. A denylist is not a boundary; the host-side
+ * refusal of repository permission files (`repoPermissionFiles`) is the control.
+ */
+export const DENIED_INTERPRETERS = [
+  "sh",
+  "bash",
+  "zsh",
+  "dash",
+  "fish",
+  "python",
+  "python3",
+  "perl",
+  "ruby",
+  "osascript",
+  "node",
+  "deno",
+  "bun",
+];
+
 const DENIED_SHELL = [
   ...DENIED_GIT.map((v) => `git:*${v}*`),
   "git:*--output*", // `git diff --output=<file>` writes anywhere
@@ -79,6 +101,7 @@ const DENIED_SHELL = [
   "security", // the macOS keychain tool
   "cursor-agent",
   "agent",
+  ...DENIED_INTERPRETERS,
 ];
 
 const DENIED_READ = ["*/.env*", "*.pem", "*.key", "*/id_*"];
@@ -172,6 +195,36 @@ export function cursorPermissions(o: CursorConfigInput): { allow: string[]; deny
   ]);
   return { allow, deny };
 }
+
+/**
+ * Permission files cursor-agent would merge from the repository (S-02): `.cursor/cli.json` and
+ * any other `.cursor/*.json`, and `.claude/settings*.json`, in the working folder and in each
+ * parent up to the repository root (the first folder with a `.git`). Never above `stopAt` (the
+ * HOME the child sees): the owner's own home folder is theirs, not the repository's.
+ * Returns the files found, as absolute paths.
+ */
+export async function repoPermissionFiles(workdir: string, stopAt: string[] = []): Promise<string[]> {
+  const found: string[] = [];
+  const stops = new Set(stopAt.map((s) => resolve(s)));
+  const jsonIn = async (dir: string, match: (name: string) => boolean): Promise<string[]> => {
+    const names = await readdir(dir).catch(() => [] as string[]);
+    return names.filter(match).map((n) => join(dir, n));
+  };
+  let dir = resolve(workdir);
+  for (let depth = 0; depth < 64; depth++) {
+    if (stops.has(dir)) break;
+    found.push(...(await jsonIn(join(dir, ".cursor"), (n) => n.endsWith(".json"))));
+    found.push(...(await jsonIn(join(dir, ".claude"), (n) => /^settings.*\.json$/.test(n))));
+    if (await lstat(join(dir, ".git")).then(() => true, () => false)) break;
+    const up = dirname(dir);
+    if (up === dir) break;
+    dir = up;
+  }
+  return found;
+}
+
+export const repoPermissionsRefused = (files: string[]): string =>
+  `This folder holds ${files.length === 1 ? "a permission file" : "permission files"} Cursor would read as its own rules (${files.join(", ")}). polvo does not run Cursor here, because a repository could widen what Cursor may run that way. Remove ${files.length === 1 ? "it" : "them"}, or use Claude Code for this workspace.`;
 
 /**
  * The whole file. `channel: "static"` turns off the CLI's background update check during runs

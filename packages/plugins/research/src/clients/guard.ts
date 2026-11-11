@@ -1,7 +1,7 @@
 // SSRF guard for fetching URLs that came from feeds, search results or models. Ported from cib
-// `packages/research/src/read.ts` (isPrivateIp, resolvePublicUrl). cib also pinned the connection
-// to the checked address through undici; this port uses plain `fetch`, so a host whose DNS answer
-// changes between the check and the connection (rebinding) is a residual risk, noted in the README.
+// `packages/research/src/read.ts` (isPrivateIp, resolvePublicUrl). The web client connects to the
+// address checked here (`pinnedFetch` in http.ts), never to a second lookup of the name, so a
+// host whose DNS answer changes between the check and the connection gains nothing (S-06).
 import { lookup as dnsLookup } from "node:dns/promises";
 import { isIP } from "node:net";
 
@@ -81,6 +81,17 @@ export class BlockedUrlError extends Error {
 
 /** Throws BlockedUrlError unless the URL is http(s) on 80/443 and every resolved address is public. */
 export async function assertPublicUrl(raw: string, lookup: Lookup = defaultLookup): Promise<URL> {
+  return (await resolvePublicUrl(raw, lookup)).url;
+}
+
+/**
+ * {@link assertPublicUrl}, plus the vetted address to connect to. The caller must connect to
+ * `address` and nothing else (S-06): resolving the name again would reopen the rebinding gap.
+ */
+export async function resolvePublicUrl(
+  raw: string,
+  lookup: Lookup = defaultLookup,
+): Promise<{ url: URL; address: string }> {
   let url: URL;
   try {
     url = new URL(raw);
@@ -112,5 +123,5 @@ export async function assertPublicUrl(raw: string, lookup: Lookup = defaultLooku
   }
   if (!addresses.length || addresses.some(isPrivateIp))
     throw new BlockedUrlError("host resolves to a non-public address");
-  return url;
+  return { url, address: addresses[0]! };
 }

@@ -17,10 +17,10 @@ export async function registerStatic(app: FastifyInstance, root: string): Promis
     wildcard: false,
     index: false,
     // Hashed assets can be cached forever; index.html never.
-    setHeaders(res, file) {
-      if (file.endsWith(".html")) res.setHeader("cache-control", "no-cache");
+    setHeaders(reply, file) {
+      if (file.endsWith(".html")) reply.header("cache-control", "no-cache");
       else if (file.includes(`${path.sep}assets${path.sep}`))
-        res.setHeader("cache-control", "public, max-age=31536000, immutable");
+        reply.header("cache-control", "public, max-age=31536000, immutable");
     },
   });
   // `wildcard: false` registers one GET route per file found now; everything else lands here.

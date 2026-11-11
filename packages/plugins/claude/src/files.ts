@@ -5,7 +5,7 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 
 import type { RunRequest, RunSkill } from "@polvo/kernel";
 
-const FILE_MODE = 0o640;
+const FILE_MODE = 0o600;
 const DIR_MODE = 0o750;
 
 /** The plugin name; skills appear to the model as `polvo:<name>`. */
@@ -20,11 +20,15 @@ export interface RunFiles {
   written: string[];
 }
 
-/** Group = the harness user's group, so a dropped-privilege child can read; others nothing. */
+/**
+ * S-03: a file is the run user's alone (0600, owner = the harness uid), so neither the group nor
+ * another uid of the space's group (an untrusted slot) reads the MCP token or the settings. The
+ * host still removes it: the folders stay the host's, group-readable only (0750).
+ */
 async function own(path: string, req: RunRequest, mode: number): Promise<void> {
   await chmod(path, mode);
   if (req.runAs && typeof process.getuid === "function")
-    await chown(path, process.getuid(), req.runAs.gid);
+    await chown(path, mode === FILE_MODE ? req.runAs.uid : process.getuid(), req.runAs.gid);
 }
 
 async function writePrivate(path: string, content: string, req: RunRequest): Promise<void> {

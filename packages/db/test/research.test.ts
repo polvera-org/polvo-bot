@@ -96,7 +96,7 @@ describe.skipIf(!reachable)("research tables (@polvo/db/research)", () => {
         });
         await finishResearchRun(db, r.id, { status: "ok" });
       }),
-    ).rejects.toThrow(/rs_runs_job_slot_ok/);
+    ).rejects.toMatchObject({ cause: { constraint: "rs_runs_job_slot_ok" } });
 
     expect(await withSpaceDb(S, (db) => claimDossierDay(db, "2026-11-10"))).toBe(true);
     expect(await withSpaceDb(S, (db) => claimDossierDay(db, "2026-11-10"))).toBe(false);

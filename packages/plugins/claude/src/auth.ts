@@ -34,5 +34,44 @@ export function authEnv(auth: ClaudeAuth): Record<string, string> {
   }
 }
 
+/** The Anthropic API the model proxy forwards to. */
+export const ANTHROPIC_API_BASE = "https://api.anthropic.com";
+/** The only routes a run needs (design §6.3). */
+export const CLAUDE_PROXY_ROUTES = ["POST /v1/messages", "POST /v1/messages/count_tokens"];
+/** Sent with an OAuth token (what the CLI itself sends with CLAUDE_CODE_OAUTH_TOKEN). */
+export const OAUTH_BETA = "oauth-2025-04-20";
+
+/**
+ * S-01: the headers the engine's model proxy adds host-side. An API key (`sk-ant-api…`) goes as
+ * `x-api-key`; anything else stored as a token (`sk-ant-oat01-…` from `claude setup-token`) as an
+ * OAuth bearer with its beta header. A keychain login cannot be proxied: null.
+ */
+export function upstreamAuthOf(auth: ClaudeAuth): {
+  baseUrl: string;
+  headers: Record<string, string>;
+  routes: string[];
+} | null {
+  if (auth.kind !== "token" || !auth.value) return null;
+  const headers: Record<string, string> = auth.value.startsWith("sk-ant-api")
+    ? { "x-api-key": auth.value }
+    : { authorization: `Bearer ${auth.value}`, "anthropic-beta": OAUTH_BETA };
+  return { baseUrl: ANTHROPIC_API_BASE, headers, routes: [...CLAUDE_PROXY_ROUTES] };
+}
+
+/**
+ * The child env for a run whose model traffic goes through the proxy: its URL and the per-run
+ * token, never the real credential. Nonessential traffic (telemetry, update checks) is off, and
+ * loopback skips the egress proxy.
+ */
+export function proxyEnv(proxy: { url: string; token: string }): Record<string, string> {
+  return {
+    ANTHROPIC_BASE_URL: proxy.url,
+    ANTHROPIC_AUTH_TOKEN: proxy.token,
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+    NO_PROXY: "127.0.0.1,localhost",
+    no_proxy: "127.0.0.1,localhost",
+  };
+}
+
 export const NOT_SIGNED_IN =
   "Claude Code is not signed in. Run `claude setup-token` and paste the token in the Claude Code plugin settings.";

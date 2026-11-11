@@ -61,6 +61,32 @@ export interface EngineConfig {
   scratchNetwork: boolean;
   /** Messages a channel may deliver per minute before the rest are dropped. */
   intakePerMinute: number;
+  /**
+   * `POLVO_GITHUB_GIT_BASE` (fake GitHub in tests): the only loopback git base a managed workspace
+   * may clone from. Host env only, never a plugin setting.
+   */
+  githubGitBase?: string | null;
+  /** `POLVO_GITHUB_API_BASE`: where `publishFix` opens pull requests. Default api.github.com. */
+  githubApiBase?: string | null;
+  /** `POLVO_UNTRUSTED_POOL` (`first-last` uids): slots for untrusted runs and sandboxed checks. */
+  untrustedPool?: { first: number; last: number } | null;
+  /** `POLVO_SANDBOX_REGISTRY`: hosts a sandboxed install may reach. Default registry.npmjs.org. */
+  sandboxRegistry?: string[];
+  /** The model proxy's port on 127.0.0.1 (S-01). Default 4423. 0: any free port (tests). */
+  modelProxyPort?: number;
+  /** `POLVO_MODEL_PROXY=off`: the escape hatch; harness credentials go in the run's env again. */
+  modelProxyOff?: boolean;
+}
+
+/** `first-last`, both positive integers, first <= last. Null for unset; throws on a bad value. */
+export function parseUidPool(raw: string | undefined, name: string): { first: number; last: number } | null {
+  if (!raw?.trim()) return null;
+  const m = /^\s*(\d+)\s*-\s*(\d+)\s*$/.exec(raw);
+  const first = m ? Number(m[1]) : NaN;
+  const last = m ? Number(m[2]) : NaN;
+  if (!m || !(first > 0) || last < first)
+    throw new Error(`${name} must be "first-last" uids, for example 61000-61003`);
+  return { first, last };
 }
 
 export const DEFAULT_ENGINE_CONFIG: Omit<EngineConfig, "dataDir"> = {
@@ -100,6 +126,16 @@ export function engineConfigFromEnv(
     maxRuns: Number.isInteger(maxRuns) && maxRuns > 0 ? maxRuns : DEFAULT_ENGINE_CONFIG.maxRuns,
     egressAllow: (env.POLVO_EGRESS_ALLOW ?? "").split(/[\s,]+/).filter(Boolean),
     harnessUser: isolation === "none" ? (env.USER ?? null) : null,
+    githubGitBase: env.POLVO_GITHUB_GIT_BASE?.trim() || null,
+    githubApiBase: env.POLVO_GITHUB_API_BASE?.trim() || null,
+    untrustedPool: parseUidPool(env.POLVO_UNTRUSTED_POOL, "POLVO_UNTRUSTED_POOL"),
+    sandboxRegistry: (env.POLVO_SANDBOX_REGISTRY ?? "registry.npmjs.org")
+      .split(/[\s,]+/)
+      .filter(Boolean),
+    modelProxyOff: env.POLVO_MODEL_PROXY?.trim().toLowerCase() === "off",
+    ...(env.POLVO_MODEL_PROXY_PORT && Number.isInteger(Number(env.POLVO_MODEL_PROXY_PORT))
+      ? { modelProxyPort: Number(env.POLVO_MODEL_PROXY_PORT) }
+      : {}),
     ...over,
     dataDir,
   };

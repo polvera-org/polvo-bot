@@ -9,12 +9,17 @@ import type { FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 
 import type { RouteContext, ZApp } from "../app.js";
-import { toHeaders } from "../auth.js";
+import { authHeaders } from "../auth.js";
 import { DEFAULT_AUTH_RATE_LIMIT } from "../config.js";
 import { userOf } from "../http/context.js";
 import type { AuthUser } from "../http/context.js";
 import { ApiError, notFound } from "../http/errors.js";
-import { createRateLimiter } from "../http/rate-limit.js";
+import {
+  ACCOUNT_FAILURE_LIMIT,
+  ACCOUNT_FAILURE_WINDOW_MS,
+  createFailureLimiter,
+  createRateLimiter,
+} from "../http/rate-limit.js";
 import { deleteInstall, deleteSpace } from "../purge.js";
 
 const idParam = z.object({ id: z.uuid() });
@@ -27,10 +32,17 @@ export function accountRoutes(app: ZApp, ctx: RouteContext): void {
   const none = { space: "none" } as const;
   const limiter = createRateLimiter({ limit: deps.config.authRateLimit ?? DEFAULT_AUTH_RATE_LIMIT, windowMs: 60_000 });
 
+  // Wrong passwords per signed-in user, whatever the address (S-07).
+  const failures = createFailureLimiter({
+    limit: deps.config.authRateLimit === 0 ? 0 : ACCOUNT_FAILURE_LIMIT,
+    windowMs: ACCOUNT_FAILURE_WINDOW_MS,
+  });
+
   const limitTries = (req: FastifyRequest, reply: FastifyReply): void => {
     const hit = limiter.hit(`delete ${req.ip}`);
-    if (hit.ok) return;
-    void reply.header("retry-after", String(hit.retryAfterS));
+    const user = req.authUser ? failures.check(req.authUser.id) : ({ ok: true } as const);
+    if (hit.ok && user.ok) return;
+    void reply.header("retry-after", String(hit.ok ? (user.ok ? 1 : user.retryAfterS) : hit.retryAfterS));
     throw new ApiError("rate_limited", TOO_MANY_TRIES);
   };
 
@@ -52,8 +64,9 @@ export function accountRoutes(app: ZApp, ctx: RouteContext): void {
   /** BetterAuth checks the password against the session's own user. */
   const checkPassword = async (req: FastifyRequest, password: string): Promise<void> => {
     try {
-      await auth.api.verifyPassword({ body: { password }, headers: toHeaders(req.headers) });
+      await auth.api.verifyPassword({ body: { password }, headers: authHeaders(req) });
     } catch {
+      if (req.authUser) failures.fail(req.authUser.id);
       throw new ApiError("forbidden", WRONG_PASSWORD, { reason: "password" });
     }
   };
@@ -88,7 +101,7 @@ export function accountRoutes(app: ZApp, ctx: RouteContext): void {
       const leftovers = await deleteInstall(deps, req.log);
       // The session row went with the account; this clears the browser's cookies.
       try {
-        const res = await auth.api.signOut({ headers: toHeaders(req.headers), asResponse: true });
+        const res = await auth.api.signOut({ headers: authHeaders(req), asResponse: true });
         const cookies = res.headers.getSetCookie();
         if (cookies.length) void reply.header("set-cookie", cookies);
       } catch {

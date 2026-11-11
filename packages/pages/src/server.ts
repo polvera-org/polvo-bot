@@ -44,6 +44,39 @@ export interface PagesServerOptions {
   appUrl?: string;
   /** Seconds a resolved live page is cached. Default 5. */
   cacheSeconds?: number;
+  /**
+   * Host names the `Host` header may carry (DNS rebinding, S-04). Loopback names are always
+   * allowed. Default: the host of `appUrl` (same host, another port); with neither, any host.
+   */
+  allowedHosts?: readonly string[];
+}
+
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
+
+/** The host name of a `Host` header, lower case, port dropped; null when it is not one. */
+export function hostNameOf(header: string | undefined): string | null {
+  if (!header) return null;
+  const h = header.trim().toLowerCase();
+  if (h.startsWith("[")) {
+    const end = h.indexOf("]");
+    if (end < 0) return null;
+    const rest = h.slice(end + 1);
+    if (rest !== "" && !/^:\d{1,5}$/.test(rest)) return null;
+    return h.slice(0, end + 1);
+  }
+  const m = /^([a-z0-9.-]+)(?::\d{1,5})?$/.exec(h);
+  return m ? m[1]!.replace(/\.$/, "") : null;
+}
+
+/**
+ * True when the `Host` header names this server: a loopback literal (any port) or one of
+ * `allowed`. A rebinding page sends its own name, which is never in the list.
+ */
+export function isAllowedHost(header: string | undefined, allowed: readonly string[]): boolean {
+  const name = hostNameOf(header);
+  if (name === null) return false;
+  if (LOOPBACK_HOSTS.has(name) || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(name)) return true;
+  return allowed.some((a) => a.toLowerCase() === name);
 }
 
 export const SECURITY_HEADERS: Readonly<Record<string, string>> = {
@@ -95,6 +128,14 @@ export function createPagesHandler(o: PagesServerOptions): (req: IncomingMessage
   const secret = o.secret ?? randomBytes(32);
   const ttl = (o.cacheSeconds ?? 5) * 1000;
   const cache = new Map<string, Resolved | null>();
+  let allowedHosts: readonly string[] | null = o.allowedHosts ?? null;
+  if (!allowedHosts && o.appUrl) {
+    try {
+      allowedHosts = [new URL(o.appUrl).hostname.toLowerCase()];
+    } catch {
+      allowedHosts = [];
+    }
+  }
   const signIn = o.appUrl ? `<a href="${escapeHtml(o.appUrl)}" target="_blank" rel="noreferrer">Sign in to polvo</a>, then open the link again.` : "Sign in to polvo, then open the link again.";
 
   /** `fresh` skips the short cache (the entry URL, where a stale answer would mint a token). */
@@ -163,6 +204,8 @@ export function createPagesHandler(o: PagesServerOptions): (req: IncomingMessage
   return async (req, res) => {
     const head = req.method === "HEAD";
     try {
+      if (allowedHosts && !isAllowedHost(req.headers.host, allowedHosts))
+        return message(res, 421, "Wrong address", "This server does not answer for that address.", head);
       if (req.method !== "GET" && !head) {
         res.writeHead(405, { ...SECURITY_HEADERS, allow: "GET, HEAD" });
         return void res.end();

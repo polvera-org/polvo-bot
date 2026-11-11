@@ -53,6 +53,12 @@ export interface ApiConfig {
   setupTokenRequired: boolean;
   /** `POLVO_AUTH_RATE_LIMIT`: sign-in and setup tries per client address per minute, default 10; 0 turns it off. */
   authRateLimit?: number;
+  /**
+   * Host names a request's `Host` header may carry (S-04, DNS rebinding): the hosts of
+   * `POLVO_PUBLIC_URL` and `POLVO_PAGES_URL`, plus `POLVO_ALLOWED_HOSTS`. Loopback names are
+   * always allowed on top. Unset (hand-built configs in tests): only loopback names.
+   */
+  allowedHosts?: string[];
 }
 
 export class ConfigError extends Error {
@@ -146,11 +152,39 @@ export function loadConfig(env: Env): ApiConfig {
   } else if (isolation === "users" && rawIsolation === "users") {
     problems.push("POLVO_AGENT_POOL is missing: the uid range of the agent users, like 61000-61099.");
   }
+  // S-03: untrusted slots (design §6.4) must be uids of their own.
+  const rawUntrusted = str("POLVO_UNTRUSTED_POOL");
+  if (rawUntrusted) {
+    const m = /^(\d+)-(\d+)$/.exec(rawUntrusted);
+    const first = m ? Number(m[1]) : NaN;
+    const last = m ? Number(m[2]) : NaN;
+    if (!m || first > last)
+      problems.push(`POLVO_UNTRUSTED_POOL must look like 62000-62003 (got "${rawUntrusted}").`);
+    else if (agentPool && first <= agentPool.last && last >= agentPool.first)
+      problems.push("POLVO_UNTRUSTED_POOL must not overlap POLVO_AGENT_POOL.");
+  }
 
   const egressAllow = (str("POLVO_EGRESS_ALLOW") ?? "")
     .split(",")
     .map((h) => h.trim())
     .filter(Boolean);
+
+  const allowedHosts = new Set<string>();
+  for (const u of [publicUrl, pagesUrl]) {
+    if (!u) continue;
+    try {
+      allowedHosts.add(new URL(u).hostname.toLowerCase());
+    } catch {
+      // Reported above.
+    }
+  }
+  for (const h of (str("POLVO_ALLOWED_HOSTS") ?? "").split(",")) {
+    const name = h.trim().toLowerCase();
+    if (!name) continue;
+    if (!/^[a-z0-9.-]+$|^\[[0-9a-f:.]+\]$/.test(name))
+      problems.push(`POLVO_ALLOWED_HOSTS holds "${name}", which is not a host name (no scheme, port or path).`);
+    else allowedHosts.add(name);
+  }
 
   if (problems.length) throw new ConfigError(problems);
   return {
@@ -177,5 +211,6 @@ export function loadConfig(env: Env): ApiConfig {
     logLevel: str("POLVO_LOG_LEVEL") ?? "info",
     setupTokenRequired: !(isolation === "none" && isLoopbackHost(host)),
     authRateLimit: int("POLVO_AUTH_RATE_LIMIT", DEFAULT_AUTH_RATE_LIMIT, 0, 10_000),
+    allowedHosts: [...allowedHosts],
   };
 }

@@ -547,6 +547,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
     service: pages,
     secret: createHmac("sha256", config.authSecret).update("polvo-pages-live-links").digest(),
     appUrl: config.publicUrl,
+    allowedHosts: config.allowedHosts ?? [],
     async verifySession(req) {
       try {
         const s = await auth.api.getSession({ headers: toHeaders(req.headers) });

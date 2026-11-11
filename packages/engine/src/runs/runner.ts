@@ -6,11 +6,12 @@
 // what was waiting, fold the agent's commits under the checkout lease, write the report and the
 // terminal status, store the cost, release everything.
 import { randomBytes, randomUUID } from "node:crypto";
-import { chown, mkdir, rm } from "node:fs/promises";
+import { chmod, chown, mkdir, rm } from "node:fs/promises";
+import path from "node:path";
 
 import { agentToolGrants, harnessEventSchema, isTerminalRunState, summaryRequest } from "@polvo/kernel";
 import { buildHarnessEnv, createRunWatchdog } from "@polvo/kernel/harness";
-import type { RunWatchdog } from "@polvo/kernel/harness";
+import type { RunNetworkService, RunWatchdog } from "@polvo/kernel/harness";
 import type {
   Disposable,
   EndReason,
@@ -22,9 +23,11 @@ import type {
   Origin,
   RunHandle,
   RunOutcome,
+  RunProfile,
   RunRequest,
   RunService,
   RunState,
+  UpstreamAuth,
   SpaceRef,
   StartRunInput,
   StartedRun,
@@ -42,6 +45,7 @@ import {
   getRun,
   getRunByIdempotencyKey,
   getSession,
+  getWorkspace,
   listAgentCredentialIds,
   listAgentSkills,
   listSessionMessages,
@@ -56,7 +60,7 @@ import {
   updateSession,
 } from "@polvo/db";
 import type { Agent, Run, Session, SessionChanges } from "@polvo/db";
-import { attachmentPromptLine } from "@polvo/workspaces";
+import { attachmentPromptLine, strippedNotice } from "@polvo/workspaces";
 
 import type { EngineApprovals } from "../approvals/index.js";
 import type { EngineAudit } from "../audit/index.js";
@@ -76,12 +80,13 @@ import { egressPolicy } from "../egress/index.js";
 import { RunLog } from "../events/index.js";
 import type { EventHub } from "../events/index.js";
 import type { Extensions } from "../extension/index.js";
-import type { Workdir, Workdirs } from "../sessions/workdir.js";
+import { checkoutRefOf } from "../sessions/workdir.js";
+import type { PinnedWorkdir, Workdir, Workdirs } from "../sessions/workdir.js";
 import type { Presence } from "../threads/presence.js";
 import { PERMISSION_TOOL } from "../tools/permission.js";
 import type { ToolProxy } from "../tools/proxy.js";
 import type { RunScope, ScopeRegistry } from "../tools/scope.js";
-import { runInstructions } from "./instructions.js";
+import { runInstructions, untrustedInstructions } from "./instructions.js";
 import { pickHarness } from "./routing.js";
 
 /** How a run ends. `error` is shown to the owner; it is redacted before it is stored. */
@@ -119,6 +124,8 @@ export interface InternalStart {
   messageId?: string;
   /** The agent, for a session that has none of its own (a segment of a routine's thread). */
   agentId?: string;
+  /** Profile "untrusted" (design §6.1): the pinned checkout `start` made for this run. */
+  untrusted?: { pinned: PinnedWorkdir };
 }
 
 export interface FinishedRun {
@@ -159,6 +166,8 @@ export interface EngineRuns extends RunService {
   outcome(space: SpaceRef, runId: string): Promise<RunOutcome | null>;
   /** True while this process is executing or queueing a run of the session. */
   isActive(sessionId: string): boolean;
+  /** What a host-side tool may ask about a live run (S-05), provided as `RunNetwork`. */
+  runNetwork: RunNetworkService;
   activeRunIds(spaceId?: string): string[];
   /** The hand-over note of a session's conversation, for engine-driven compaction. */
   summarize(space: SpaceRef, sessionId: string): Promise<{ summary: string; fromHarness: boolean }>;
@@ -182,6 +191,13 @@ export interface RunnerDeps {
   presence: Presence;
   extensions: Extensions;
   tasks: Tasks;
+  /** S-01: the model proxy. Absent (tests): credentials stay in the run's env. */
+  modelProxy?: {
+    available(): boolean;
+    url(): string;
+    grant(auth: UpstreamAuth, label?: string): string;
+    revoke(token: string): void;
+  };
 }
 
 interface Active {
@@ -228,6 +244,9 @@ interface Active {
   lastUsageAt: number;
   lastUsageKey: string;
   rolled: number;
+  /** The run's network policy, once its request is built (S-05: host-side tools ask). */
+  network: "on" | "off" | null;
+  profile: RunProfile;
 }
 
 const STATE_OF_REASON: Record<EndReason, RunState> = {
@@ -291,6 +310,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
   let hooks: RunHooks = {};
   let running = 0;
   let shuttingDown = false;
+  let warnedDevUntrusted = false;
 
   // --- starting -----------------------------------------------------------------------------
 
@@ -324,6 +344,8 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       ...(input.model ? { model: input.model } : {}),
       ...(input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : {}),
     };
+    if (input.checkout || (input.profile ?? "standard") !== "standard")
+      return startUntrusted(space, input, internal, p);
     if (input.threadId) {
       if (!threadStarter)
         throw new EngineError("invalid", "Threads are not available in this engine.");
@@ -378,6 +400,100 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       );
     });
     return startInSession(space, session, p, internal);
+  }
+
+  /**
+   * Profile "untrusted" (design §6.1, enforced here and in the harness, never by a prompt): a
+   * harness that implements it, a fresh pinned checkout, a session of its own that takes no
+   * second run. Refuses rather than degrades. A refused start leaves nothing behind.
+   */
+  async function startUntrusted(
+    space: SpaceRef,
+    input: StartRunInput,
+    internal: InternalStart,
+    p: Parameters<typeof startInSession>[2],
+  ): Promise<StartedRun> {
+    if (input.profile !== "untrusted")
+      throw new EngineError("invalid", 'A pinned checkout needs the run profile "untrusted".');
+    const pin = input.checkout;
+    if (!pin)
+      throw new EngineError("invalid", 'An "untrusted" run needs a pinned checkout to work in.');
+    if (input.threadId || input.sessionId || input.workspaceId !== undefined)
+      throw new EngineError(
+        "invalid",
+        "A pinned checkout cannot be combined with a thread, a session or a workspace.",
+      );
+    if (internal.parent || internal.shareParentWorkdir || internal.grants)
+      throw new EngineError("unavailable", "An untrusted run cannot be delegated.");
+    if (pin.mode !== "read" && pin.mode !== "edit")
+      throw new EngineError("invalid", "A pinned checkout is read or edit.");
+    const agent = await inSpace(space, (db) => getAgent(db, input.agentId));
+    if (!agent || agent.deletedAt)
+      throw new EngineError("agent_unavailable", "That agent does not exist.");
+    if (agent.pausedAt) throw pausedError(agent.name);
+    const harnessId = input.harness ?? agent.harness;
+    const harness = harnessId ? deps.registry(space.id).harness(harnessId) : undefined;
+    if (!harness || harness.capabilities.untrusted !== true)
+      throw new EngineError(
+        "unavailable",
+        harness
+          ? `${harness.name} cannot run on unvetted content safely yet. Pick Claude for this.`
+          : "Pick a harness that can run on unvetted content (Claude) for this.",
+        { reason: "harness_not_untrusted" },
+      );
+    const workspace = await inSpace(space, (db) => getWorkspace(db, pin.workspaceId));
+    if (!workspace || workspace.archivedAt || workspace.status !== "ready")
+      throw new EngineError("workspace_unavailable", "That workspace is not ready.");
+    const rt = await spaces.resolve(space);
+    if (config.isolation === "none" && !warnedDevUntrusted) {
+      warnedDevUntrusted = true;
+      log.warn(
+        "development mode: untrusted runs share your user and HOME; they are confined by tool rules only",
+      );
+    }
+    const pinned = await workdirs.createPinned(space, rt, workspace, pin);
+    let session: Session | null = null;
+    try {
+      session = await inSpace(space, async (db) => {
+        const created = await createSession(db, {
+          kind: input.origin.kind === "automation" ? "routine" : "chat",
+          agentId: agent.id,
+          title: input.title ?? firstLine(input.prompt, 80),
+          workspaceId: workspace.id,
+          parentSessionId: null,
+          rootSessionId: null,
+          depth: 0,
+          originKind: input.origin.kind,
+          originRef: input.origin,
+          automationId: input.origin.kind === "automation" ? input.origin.automationId : null,
+        });
+        return (
+          (await updateSession(db, created.id, {
+            slug: pinned.branch ? pinned.branch.slice("agent/".length) : null,
+            branch: pinned.branch,
+            baseSha: pinned.baseSha,
+            tipSha: pinned.baseSha,
+            checkoutPath: pinned.checkoutPath,
+            changes: "none",
+          })) ?? created
+        );
+      });
+      return await startInSession(
+        space,
+        session,
+        { ...p, harness: harness.id },
+        { ...internal, untrusted: { pinned } },
+      );
+    } catch (err) {
+      await workdirs.removePinned(rt, pinned, false).catch(() => undefined);
+      if (session) {
+        const id = session.id;
+        await inSpace(space, (db) =>
+          updateSession(db, id, { endedAt: new Date(), checkoutPath: null }),
+        ).catch(() => undefined);
+      }
+      throw err;
+    }
   }
 
   let threadStarter:
@@ -467,6 +583,10 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       );
     }
 
+    const untrusted = internal.untrusted ?? null;
+    if (untrusted && registry.harness(harnessId)?.capabilities.untrusted !== true)
+      throw new EngineError("unavailable", "This harness cannot run on unvetted content safely.");
+
     const grants: Grants =
       internal.grants ??
       (await inSpace(space, async (db) => ({
@@ -509,7 +629,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
           credentials: grants.credentials === "plugin_slots" ? [] : grants.credentials,
         },
         limits,
-        permission: "edit",
+        permission: untrusted ? untrusted.pinned.mode : "edit",
         idempotencyKey: p.idempotencyKey ?? null,
         origin: p.origin.kind,
       });
@@ -583,6 +703,8 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       lastUsageAt: 0,
       lastUsageKey: "",
       rolled: 0,
+      network: null,
+      profile: untrusted ? "untrusted" : "standard",
     };
     a.log = new RunLog({
       runId: run.id,
@@ -721,6 +843,17 @@ export function createRunner(r: RunnerDeps): EngineRuns {
 
   // --- executing ----------------------------------------------------------------------------
 
+  const untrustedHome = (runId: string) => path.join(config.dataDir, "untrusted", runId, "home");
+
+  async function freshHome(rt: SpaceRuntime, runId: string): Promise<string> {
+    const home = untrustedHome(runId);
+    await rm(path.dirname(home), { recursive: true, force: true });
+    await mkdir(home, { recursive: true, mode: 0o2770 });
+    await chmod(home, 0o2770);
+    if (rt.gid !== null) await chown(home, process.getuid?.() ?? 0, rt.gid);
+    return home;
+  }
+
   async function buildRequest(
     a: Pick<Active, "space" | "rt" | "session" | "agent">,
     x: {
@@ -734,24 +867,55 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       mcp: RunRequest["mcp"];
       token: string;
       priorCostMicrousd: number;
+      /** Profile "untrusted" (design §6.1): set for a run in a pinned checkout. */
+      untrusted?: PinnedWorkdir | null;
     },
   ): Promise<{ req: RunRequest; closeNetwork: () => void }> {
     const { space, rt } = a;
-    const home = await spaces.ensureHome(rt);
+    const untrusted = x.untrusted ?? null;
+    // S-03: an untrusted run (users mode) gets a HOME of its own, empty, removed at its end: no
+    // tool cache, login or history of the space's other runs. In development the CLI's login
+    // lives in the real HOME, so isolation rests on the profile alone (§6.4).
+    const home =
+      untrusted && config.isolation === "users"
+        ? await freshHome(rt, x.runId)
+        : await spaces.ensureHome(rt);
     const runDir = spaces.paths(rt).runDir(x.runId);
-    await mkdir(runDir, { recursive: true, mode: 0o750 });
+    // S-03: the harness group may enter the run folder but not list it; the files in it are the
+    // run user's alone (the harness writes them 0600).
+    await mkdir(runDir, { recursive: true, mode: 0o710 });
+    await chmod(runDir, 0o710);
     if (rt.gid !== null)
       await chown(runDir, process.getuid?.() ?? 0, rt.gid).catch(() => undefined);
 
-    const network: "on" | "off" = x.workdir.workspace
+    // Untrusted: network off whatever the workspace says (§6.1.4).
+    const network: "on" | "off" = untrusted
+      ? "off"
+      : x.workdir.workspace
       ? x.workdir.workspace.network === "on"
         ? "on"
         : "off"
       : config.scratchNetwork
         ? "on"
         : "off";
+    // S-01: the harness's credential stays host-side when it can be proxied; the child gets a
+    // per-run token for the local model proxy instead, revoked with the run's network.
+    let modelProxy: RunRequest["modelProxy"] = null;
+    let closeModel = () => {};
+    const mp = r.modelProxy;
+    if (mp?.available() && x.harness.upstreamAuth) {
+      const upstream = await x.harness.upstreamAuth().catch((err: unknown) => {
+        log.warn({ runId: x.runId, err: redactor.redactError(err) }, "no upstream credential");
+        return null;
+      });
+      if (upstream) {
+        const token = mp.grant(upstream, x.runId);
+        modelProxy = { url: mp.url(), token };
+        closeModel = () => mp.revoke(token);
+      }
+    }
     let proxyUrl: string | undefined;
-    let closeNetwork = () => {};
+    let closeNetwork = closeModel;
     if (deps.egress && config.isolation !== "none") {
       const egress = deps.egress;
       egress.grant(
@@ -759,40 +923,59 @@ export function createRunner(r: RunnerDeps): EngineRuns {
         egressPolicy({
           runId: x.runId,
           network,
-          modelHosts: x.harness.modelHosts,
+          // Through the model proxy, a network-off run needs no model host: a key of the
+          // agent's own then has no route out.
+          modelHosts: modelProxy && network === "off" ? [] : x.harness.modelHosts,
           extraAllow: config.egressAllow,
         }),
       );
       proxyUrl = egress.proxyUrl(x.token);
-      closeNetwork = () => egress.revoke(x.token);
+      closeNetwork = () => {
+        egress.revoke(x.token);
+        closeModel();
+      };
     }
 
-    const skills = await inSpace(space, (db) => listAgentSkills(db, a.agent.id));
-    const conversationId = x.harness.capabilities.resume ? a.session.conversationId : null;
+    // Untrusted: nothing carried in (no skills, memory or earlier conversation) and no app tools.
+    const skills = untrusted ? [] : await inSpace(space, (db) => listAgentSkills(db, a.agent.id));
+    const mcp = untrusted ? null : x.mcp;
+    const memoryDir = untrusted ? null : x.workdir.memoryDir;
+    const conversationId =
+      !untrusted && x.harness.capabilities.resume ? a.session.conversationId : null;
     const prompt =
       x.attachments.length > 0
         ? `${x.prompt}\n\n${attachmentPromptLine(x.attachments.map((f) => f.path))}`
         : x.prompt;
+    const instructions = untrusted
+      ? untrustedInstructions({
+          agent: a.agent,
+          ownerName: rt.owner.name,
+          timezone: space.timezone,
+          now: now(),
+          mode: untrusted.mode,
+          hiddenLine: strippedNotice(untrusted.stripped),
+        })
+      : null;
     const req: RunRequest = {
       runId: x.runId,
       prompt,
       attachments: x.attachments,
       workdir: x.workdir.path,
       home,
-      memoryDir: x.workdir.memoryDir,
+      memoryDir,
       runDir,
       conversationId,
       model: x.model,
-      instructions: runInstructions({
+      instructions: instructions ?? runInstructions({
         agent: a.agent,
         ownerName: rt.owner.name,
         session: a.session,
         workspace: x.workdir.workspace,
         timezone: space.timezone,
         now: now(),
-        hasTools: x.mcp !== null,
-        memoryDir: x.workdir.memoryDir,
-        tools: x.mcp?.tools ?? [],
+        hasTools: mcp !== null,
+        memoryDir,
+        tools: mcp?.tools ?? [],
         carrySummary: conversationId === null,
       }),
       skills: skills.map((s) => ({
@@ -803,8 +986,10 @@ export function createRunner(r: RunnerDeps): EngineRuns {
           ? { files: s.files as { path: string; content: string }[] }
           : {}),
       })),
-      mcp: x.mcp,
-      permission: "edit",
+      mcp,
+      permission: untrusted ? untrusted.mode : "edit",
+      ...(untrusted ? { profile: "untrusted" as const } : {}),
+      ...(modelProxy ? { modelProxy } : {}),
       network: network === "on",
       env: buildHarnessEnv({
         home,
@@ -847,8 +1032,28 @@ export function createRunner(r: RunnerDeps): EngineRuns {
         error: describeRefusal(plan, space.timezone),
       });
 
+    const untrusted = a.internal.untrusted?.pinned ?? null;
+    if (untrusted && harness.capabilities.untrusted !== true)
+      return end(a, {
+        state: "failed",
+        endReason: "error",
+        error: "This harness cannot run on unvetted content safely.",
+      });
     try {
-      a.workdir = await workdirs.ensure(space, rt, a.session, a.agent);
+      if (untrusted) {
+        // The pinned folder `start` made: no memory link, no workdir reuse (§6.1.3).
+        const workspace = await inSpace(space, (db) => getWorkspace(db, a.session.workspaceId!));
+        a.workdir = {
+          path: untrusted.checkoutPath,
+          checkout: checkoutRefOf(spaces, rt, a.session),
+          workspace,
+          session: a.session,
+          memoryDir: null,
+          created: true,
+        };
+      } else {
+        a.workdir = await workdirs.ensure(space, rt, a.session, a.agent);
+      }
       a.session = a.workdir.session;
     } catch (err) {
       return end(a, { state: "failed", endReason: "error", error: redactor.redactError(err) });
@@ -924,9 +1129,10 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     a.scope = scope;
     a.revoke = () => issued.revoke();
 
-    const toolNames = harness.capabilities.tools
-      ? (await proxy.toolNames(scope)).filter((n) => n !== PERMISSION_TOOL)
-      : [];
+    const toolNames =
+      harness.capabilities.tools && !untrusted
+        ? (await proxy.toolNames(scope)).filter((n) => n !== PERMISSION_TOOL)
+        : [];
     const prior = await inSpace(space, (db) => listSessionRuns(db, a.session.id));
     const { req, closeNetwork } = await buildRequest(a, {
       runId: run.id,
@@ -936,15 +1142,18 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       attachments: a.internal.attachments ?? [],
       model: run.model,
       capMicrousd: plan.capMicrousd,
-      mcp: harness.capabilities.tools
-        ? { name: "polvo", url: proxy.url(), token: issued.token, tools: toolNames }
-        : null,
+      mcp:
+        harness.capabilities.tools && !untrusted
+          ? { name: "polvo", url: proxy.url(), token: issued.token, tools: toolNames }
+          : null,
+      untrusted,
       token: issued.token,
       priorCostMicrousd: prior
         .filter((p) => p.id !== run.id)
         .reduce((sum, p) => sum + p.costMicrousd, 0),
     });
     a.runDir = req.runDir;
+    a.network = req.network ? "on" : "off";
     const revokeScope = a.revoke;
     a.revoke = () => {
       revokeScope();
@@ -1273,7 +1482,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
         fail("could not read the checkout's status")(err);
       }
     }
-    if (a.workdir) {
+    if (a.workdir && a.workdir.memoryDir !== null) {
       await workspaces
         .commitMemory({
           root: spaces.paths(a.rt).memoryRoot,
@@ -1344,10 +1553,32 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       fail("could not store the run's end")(err);
       return run;
     });
+    // Untrusted: the session takes no second run, and a read checkout goes now. An edit checkout
+    // stays for the caller's checks and `publishFix` (design §6.9); discarding it removes it.
+    const pinned = a.internal.untrusted?.pinned ?? null;
+    if (pinned)
+      await inSpace(space, (db) =>
+        updateSession(db, a.session.id, {
+          endedAt: new Date(),
+          ...(pinned.mode === "read" ? { checkoutPath: null, changes: "none" as const } : {}),
+        }),
+      ).catch(fail("could not close an untrusted run's session"));
     const session =
       (await inSpace(space, (db) => getSession(db, a.session.id)).catch(() => null)) ?? a.session;
 
     a.lease?.();
+    if (pinned?.mode === "read")
+      await workdirs
+        .removePinned(a.rt, pinned, false)
+        .catch(fail("could not remove an untrusted run's checkout"));
+    if (pinned && config.isolation === "users") {
+      // What the run user wrote there goes as that user; then the host's own folders.
+      const dir = path.dirname(untrustedHome(run.id));
+      await workspaces
+        .removeDirectory({ path: untrustedHome(run.id), runAs: a.rt.runAs })
+        .then(() => rm(dir, { recursive: true, force: true }))
+        .catch(fail("could not remove an untrusted run's HOME"));
+    }
     if (a.workdir) await redactor.refreshDotenv(a.workdir.path).catch(() => undefined);
     if (a.runDir) await rm(a.runDir, { recursive: true, force: true }).catch(() => undefined);
     hub.close(run.id);
@@ -1548,6 +1779,16 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       });
     },
     outcome,
+    runNetwork: {
+      network(space, runId) {
+        const a = active.get(runId);
+        return a && a.space.id === space.id ? (a.network ?? "off") : null;
+      },
+      profile(space, runId) {
+        const a = active.get(runId);
+        return a && a.space.id === space.id ? a.profile : null;
+      },
+    },
     isActive: (sessionId) => bySession.has(sessionId),
     activeRunIds: (spaceId) =>
       [...active.values()].filter((a) => !spaceId || a.space.id === spaceId).map((a) => a.run.id),

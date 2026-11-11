@@ -69,6 +69,8 @@ export const excludeLiteral = (p: string): string => `:(exclude,literal)${p}`;
 
 // ---- sensitive files (SAFE-5): listed in diffs, never shown, never committed --------------------
 
+// H-21: the one sensitive-path list. The engine's redactor re-exports this function, so diffs,
+// commits, the redactor and publishing all hide the same files.
 const SENSITIVE_NAME_RES = [
   /^\.env/i,
   /\.(pem|key|p12|pfx)$/i,
@@ -76,12 +78,20 @@ const SENSITIVE_NAME_RES = [
   /^\.netrc$/i,
   /^\.npmrc$/i,
   /^\.pypirc$/i,
-  /^credentials/i,
+  /^\.pgpass$/i,
+  /^\.git-credentials$/i,
+  // `credentials`, `credentials.json`, `credentials.env`; not `credentials.ts`: source is no secret.
+  /^credentials(?!.*\.(?:[cm]?[jt]sx?|py|go|rs|rb|java|kt|swift|php|cs|md)$)/i,
+  /^service[-_]?account.*\.json$/i,
 ];
+/** Folders whose every file is a secret. */
+const SENSITIVE_DIRS = new Set([".ssh", ".gnupg", ".aws"]);
 
-/** True for a path whose name marks it as a secret (`.env*`, keys, `.netrc`, `credentials*`). */
+/** True for a file whose content is never shown in a diff or committed (SAFE-5). Path only. */
 export function isSensitivePath(p: string): boolean {
-  const name = path.posix.basename(String(p).replaceAll("\\", "/"));
+  const parts = String(p).replaceAll("\\", "/").split("/").filter(Boolean);
+  const name = parts.at(-1) ?? "";
+  if (parts.slice(0, -1).some((d) => SENSITIVE_DIRS.has(d.toLowerCase()))) return true;
   return SENSITIVE_NAME_RES.some((re) => re.test(name));
 }
 

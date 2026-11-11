@@ -11,6 +11,12 @@ export {
 } from "./policy.js";
 export type { EgressPolicy, PolicyVerdict } from "./policy.js";
 export { createEgressProxy } from "./proxy.js";
+export {
+  DEFAULT_MODEL_PROXY_PORT,
+  MODEL_PROXY_MAX_BODY,
+  createModelProxy,
+} from "./model-proxy.js";
+export type { ModelProxy, ModelProxyOptions } from "./model-proxy.js";
 export type {
   EgressDecision,
   EgressProxy,

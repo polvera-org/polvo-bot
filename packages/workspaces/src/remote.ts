@@ -219,6 +219,10 @@ export interface OpenPrInput {
   body: string;
   /** GitHub token with pull-request write access. Null returns the compare URL only. */
   token: string | null;
+  /** Open as a draft (contract G8). */
+  draft?: boolean;
+  /** The repository, when the remote URL is not a github.com one (a GitHub API stand-in). */
+  repo?: { owner: string; repo: string };
 }
 
 export interface OpenPrResult {
@@ -238,7 +242,7 @@ export async function openPr(
   o: { apiBase: string; fetch: FetchLike; timeoutMs?: number },
 ): Promise<OpenPrResult> {
   assertPushable(i.branch, i.base);
-  const gh = parseGithubRemote(i.remoteUrl);
+  const gh = i.repo ?? parseGithubRemote(i.remoteUrl);
   if (!gh) return { url: null, compareUrl: null, number: null };
   const fallback: OpenPrResult = {
     url: null,
@@ -269,6 +273,7 @@ export async function openPr(
         head: i.branch,
         base: i.base,
         body: i.body.slice(0, 60_000),
+        ...(i.draft ? { draft: true } : {}),
       }),
       signal,
     });

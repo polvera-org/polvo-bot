@@ -3,10 +3,11 @@
 // `x-space-id` rule. Dex's bearer tokens and `?access_token=` are dropped (one cookie client).
 import { enterEmptyTenant, landlordQ, setTenant } from "@polvo/db";
 import type { SpaceRef } from "@polvo/kernel";
+import { isAllowedHost } from "@polvo/pages";
 import type { FastifyReply, FastifyRequest } from "fastify";
 
 import type { Auth } from "../auth.js";
-import { toHeaders } from "../auth.js";
+import { authHeaders } from "../auth.js";
 import { errorBody } from "./errors.js";
 
 /**
@@ -73,12 +74,21 @@ interface SpaceRow {
 /** Same answer for a missing, malformed, unknown or foreign space: no existence leak. */
 export const SPACE_FORBIDDEN = "No access to this space.";
 
-export function createGuard(auth: Auth, opts: { publicOrigin: string }) {
+export const WRONG_HOST = "This server does not answer for that address.";
+
+export function createGuard(auth: Auth, opts: { publicOrigin: string; allowedHosts?: readonly string[] }) {
+  const allowedHosts = opts.allowedHosts ?? [];
   return async function guard(request: FastifyRequest, reply: FastifyReply): Promise<void> {
     // Before any await: AsyncLocalStorage.enterWith reaches the handler only from here.
     enterEmptyTenant();
     request.authUser = null;
     request.space = null;
+
+    // DNS rebinding (S-04): a page that rebinds its own name to this machine still sends that
+    // name as Host. Only our own names (and loopback literals) are answered, on every path.
+    if (!isAllowedHost(request.headers.host, allowedHosts)) {
+      return void (await reply.code(403).send(errorBody("forbidden", WRONG_HOST)));
+    }
 
     const rawUrl = request.raw.url ?? request.url;
     if (!isNormalizedRequestPath(rawUrl)) {
@@ -104,7 +114,7 @@ export function createGuard(auth: Auth, opts: { publicOrigin: string }) {
 
     if (isPublicPath(path)) return;
 
-    const result = await auth.api.getSession({ headers: toHeaders(request.headers) });
+    const result = await auth.api.getSession({ headers: authHeaders(request) });
     if (!result) {
       return void (await reply.code(401).send(errorBody("unauthenticated", "Sign in first.")));
     }

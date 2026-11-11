@@ -2,6 +2,10 @@
 // `packages/research/src/openrouter.ts` and `read.ts`. None of this runs in the tests: there are no
 // keys for these services on the development machine, so it is unverified against the live APIs
 // (README, "What is verified").
+import { request as httpRequest } from "node:http";
+import { request as httpsRequest } from "node:https";
+import { isIP } from "node:net";
+import { Readable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import type { PluginSecrets } from "@polvo/kernel";
@@ -10,7 +14,7 @@ import { openRouterCitations, readCapped } from "@polvo/web-tools";
 import { SLOTS, type ResearchConfig } from "../config.js";
 import { decodeEntities, stripHtml } from "../text/html.js";
 import { localEmbed, EMBED_DIM } from "../text/vec.js";
-import { assertPublicUrl, type Lookup } from "./guard.js";
+import { resolvePublicUrl, type Lookup } from "./guard.js";
 import {
   ClientError,
   type ChatClient,
@@ -32,19 +36,77 @@ const DEEPAPI = "https://deepapi.co";
 
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
-/** GET with redirects followed by hand, each hop checked against private addresses. */
+/**
+ * One GET to `url`, connected to `address` and nowhere else (S-06): the name is never looked up
+ * again, so a rebinding answer cannot move the connection. TLS still checks the certificate
+ * against the URL's host name. The body is asked for uncompressed.
+ */
+export function pinnedFetch(
+  url: URL,
+  address: string,
+  init: { headers: Record<string, string>; signal?: AbortSignal },
+): Promise<Response> {
+  const family = isIP(address) === 6 ? 6 : 4;
+  const lookup = (
+    _host: string,
+    opts: { all?: boolean } | undefined,
+    cb: (...args: unknown[]) => void,
+  ): void => {
+    if (opts?.all) cb(null, [{ address, family }]);
+    else cb(null, address, family);
+  };
+  const send = url.protocol === "https:" ? httpsRequest : httpRequest;
+  return new Promise((resolve, reject) => {
+    const req = send(
+      url,
+      {
+        method: "GET",
+        headers: { ...init.headers, "Accept-Encoding": "identity" },
+        lookup: lookup as never,
+        ...(init.signal ? { signal: init.signal } : {}),
+      },
+      (res) => {
+        const headers = new Headers();
+        for (const [k, v] of Object.entries(res.headers)) {
+          if (v === undefined) continue;
+          if (Array.isArray(v)) for (const item of v) headers.append(k, item);
+          else headers.set(k, String(v));
+        }
+        const status = res.statusCode ?? 502;
+        const empty = status === 204 || status === 304 || status < 200;
+        try {
+          resolve(
+            new Response(empty ? null : (Readable.toWeb(res) as ReadableStream<Uint8Array>), {
+              status: status < 200 || status > 599 ? 502 : status,
+              headers,
+            }),
+          );
+        } catch (err) {
+          res.destroy();
+          reject(err instanceof Error ? err : new Error(String(err)));
+        }
+        if (empty) res.resume();
+      },
+    );
+    req.on("error", reject);
+    req.end();
+  });
+}
+
+/**
+ * GET with redirects followed by hand, each hop checked against private addresses and connected
+ * to the address that was checked. `fetch` (tests) replaces the pinned connection.
+ */
 export function createWebClient(o: { fetch?: FetchImpl; lookup?: Lookup } = {}): WebClient {
-  const doFetch = o.fetch ?? fetch;
   return {
     async get(url, { signal, accept, maxBytes }) {
       let current = url;
       for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-        await assertPublicUrl(current, o.lookup);
-        const res = await doFetch(current, {
-          headers: { "User-Agent": USER_AGENT, Accept: accept ?? "*/*" },
-          redirect: "manual",
-          signal,
-        });
+        const vetted = await resolvePublicUrl(current, o.lookup);
+        const headers = { "User-Agent": USER_AGENT, Accept: accept ?? "*/*" };
+        const res = o.fetch
+          ? await o.fetch(current, { headers, redirect: "manual", signal })
+          : await pinnedFetch(vetted.url, vetted.address, { headers, signal });
         const location = res.headers.get("location");
         if (res.status >= 300 && res.status < 400 && location) {
           await res.body?.cancel().catch(() => undefined);

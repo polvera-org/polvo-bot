@@ -41,11 +41,16 @@ import type { FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 
 import type { RouteContext, ZApp } from "../app.js";
-import { toHeaders } from "../auth.js";
+import { authHeaders } from "../auth.js";
 import { DEFAULT_AUTH_RATE_LIMIT } from "../config.js";
 import { spaceOf, userOf } from "../http/context.js";
 import { ApiError, errorBody } from "../http/errors.js";
-import { createRateLimiter } from "../http/rate-limit.js";
+import {
+  ACCOUNT_FAILURE_LIMIT,
+  ACCOUNT_FAILURE_WINDOW_MS,
+  createFailureLimiter,
+  createRateLimiter,
+} from "../http/rate-limit.js";
 import { liveEdges, rehashAgent } from "../market/service.js";
 
 /** An unfinished claim older than this (the sign-up crashed) may be taken over. */
@@ -57,6 +62,21 @@ const SIGN_IN_FAILED = "That email and password don't match.";
 export const SETUP_RECHECK_MIN_MS = 5_000;
 
 const TOO_MANY_TRIES = "Too many tries from this address. Wait a minute and try again.";
+
+const ACCOUNT_LOCKED = "Too many wrong passwords for this account. Wait a few minutes and try again.";
+
+const accountKey = (email: string): string => email.trim().toLowerCase();
+
+/** The email of a BetterAuth sign-in body, if it is JSON with one. */
+function emailOf(body: string | undefined): string | null {
+  if (!body) return null;
+  try {
+    const parsed = JSON.parse(body) as { email?: unknown };
+    return typeof parsed.email === "string" && parsed.email ? parsed.email : null;
+  } catch {
+    return null;
+  }
+}
 
 /** Copies BetterAuth's cookies onto the reply. */
 function forwardCookies(res: Response, reply: FastifyReply): void {
@@ -182,6 +202,17 @@ export function instanceRoutes(app: ZApp, ctx: RouteContext): void {
     void reply.header("retry-after", String(hit.retryAfterS));
     throw new ApiError("rate_limited", TOO_MANY_TRIES);
   };
+  // Failed sign-ins per account, whatever the address (S-07).
+  const accountFailures = createFailureLimiter({
+    limit: deps.config.authRateLimit === 0 ? 0 : ACCOUNT_FAILURE_LIMIT,
+    windowMs: ACCOUNT_FAILURE_WINDOW_MS,
+  });
+  const limitAccount = (email: string, reply: FastifyReply): void => {
+    const hit = accountFailures.check(accountKey(email));
+    if (hit.ok) return;
+    void reply.header("retry-after", String(hit.retryAfterS));
+    throw new ApiError("rate_limited", ACCOUNT_LOCKED);
+  };
   let lastRecheck = 0;
 
   app.get("/health", { config: none, schema: { response: { 200: healthSchema, 503: healthSchema } } }, async (_req, reply) => {
@@ -269,7 +300,7 @@ export function instanceRoutes(app: ZApp, ctx: RouteContext): void {
       try {
         res = await auth.api.signUpEmail({
           body: { name: input.name, email: input.email, password: input.password },
-          headers: toHeaders(req.headers),
+          headers: authHeaders(req),
           asResponse: true,
         });
       } catch (err) {
@@ -335,19 +366,26 @@ export function instanceRoutes(app: ZApp, ctx: RouteContext): void {
     { config: none, schema: { body: signInInput, response: { 200: z.object({ user: userSchema }) } } },
     async (req, reply) => {
       limitTries("sign-in", req, reply);
+      const email = req.body.email;
+      limitAccount(email, reply);
+      const failed = (): ApiError => {
+        accountFailures.fail(accountKey(email));
+        return new ApiError("unauthenticated", SIGN_IN_FAILED);
+      };
       let res: Response;
       try {
         res = await auth.api.signInEmail({
-          body: { email: req.body.email, password: req.body.password },
-          headers: toHeaders(req.headers),
+          body: { email, password: req.body.password },
+          headers: authHeaders(req),
           asResponse: true,
         });
       } catch {
-        throw new ApiError("unauthenticated", SIGN_IN_FAILED);
+        throw failed();
       }
-      if (!res.ok) throw new ApiError("unauthenticated", SIGN_IN_FAILED);
+      if (!res.ok) throw failed();
       const body = (await res.json()) as { user?: { id: string; name: string; email: string } };
-      if (!body.user) throw new ApiError("unauthenticated", SIGN_IN_FAILED);
+      if (!body.user) throw failed();
+      accountFailures.reset(accountKey(email));
       forwardCookies(res, reply);
       return { user: { id: body.user.id, name: body.user.name, email: body.user.email } };
     },
@@ -355,7 +393,7 @@ export function instanceRoutes(app: ZApp, ctx: RouteContext): void {
 
   app.post("/api/auth/sign-out", { config: none }, async (req, reply) => {
     try {
-      const res = await auth.api.signOut({ headers: toHeaders(req.headers), asResponse: true });
+      const res = await auth.api.signOut({ headers: authHeaders(req), asResponse: true });
       forwardCookies(res, reply);
     } catch {
       // Not signed in: signing out is still done.
@@ -375,12 +413,21 @@ export function instanceRoutes(app: ZApp, ctx: RouteContext): void {
         const path = req.url.split("?")[0] ?? "";
         if (path.startsWith("/api/auth/sign-up"))
           return reply.code(403).send(errorBody("forbidden", "This app has an owner already. Sign in instead."));
-        if (req.method === "POST" && path.startsWith("/api/auth/sign-in")) limitTries("sign-in", req, reply);
-        const url = new URL(req.url, deps.config.publicUrl);
+        const signIn = req.method === "POST" && path.startsWith("/api/auth/sign-in");
         const body = typeof req.body === "string" && req.body.length ? req.body : undefined;
+        const email = signIn ? emailOf(body) : null;
+        if (signIn) {
+          limitTries("sign-in", req, reply);
+          if (email) limitAccount(email, reply);
+        }
+        const url = new URL(req.url, deps.config.publicUrl);
         const res = await auth.handler(
-          new Request(url, { method: req.method, headers: toHeaders(req.headers), ...(body ? { body } : {}) }),
+          new Request(url, { method: req.method, headers: authHeaders(req), ...(body ? { body } : {}) }),
         );
+        if (email) {
+          if (res.ok) accountFailures.reset(accountKey(email));
+          else accountFailures.fail(accountKey(email));
+        }
         void reply.code(res.status);
         res.headers.forEach((value, key) => {
           if (key !== "set-cookie" && key !== "content-length") void reply.header(key, value);

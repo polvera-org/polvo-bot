@@ -6,7 +6,8 @@
 # polvo-firewall.service loads it; polvo-api.service refuses to start while the table is missing.
 #
 # What it does: any packet sent by a process running as a pool uid is accepted only when it goes
-# out on loopback to TCP 4421 (the MCP tool proxy) or 4422 (the egress proxy). Everything else
+# out on loopback to TCP 4421 (the MCP tool proxy), 4422 (the egress proxy) or 4423 (the model
+# API proxy, which adds the Claude credential host-side: S-01). Everything else
 # from those uids is rejected: the internet, the LAN, the tailnet, DNS, Postgres (5432), the API
 # (4420), the pages listener (4430), any other local port, UDP and ICMP.
 # Traffic of every other user (polvo, root, Docker, you) is not touched: policy accept.
@@ -28,7 +29,7 @@ delete table inet polvo
 
 table inet polvo {
 	chain harness_out {
-		oifname "lo" tcp dport { 4421, 4422 } accept
+		oifname "lo" tcp dport { 4421, 4422, 4423 } accept
 		counter reject with icmpx type admin-prohibited
 	}
 

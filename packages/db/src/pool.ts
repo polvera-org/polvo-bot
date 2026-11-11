@@ -237,16 +237,29 @@ export function withLandlordDbTx<T>(
   return withLandlordTx((client) => fn(landlordDrizzle(client), client));
 }
 
+/**
+ * The driver's error behind `err`. drizzle-orm ≥ 0.44 wraps a failed query in a
+ * `DrizzleQueryError` whose `cause` is pg's own error, so the code sits one or more levels down.
+ */
+function pgError(err: unknown): { code: string; constraint?: unknown } | undefined {
+  let cur: unknown = err;
+  for (let depth = 0; depth < 5 && typeof cur === "object" && cur !== null; depth++) {
+    const { code, cause } = cur as { code?: unknown; cause?: unknown };
+    if (typeof code === "string") return cur as { code: string; constraint?: unknown };
+    cur = cause;
+  }
+  return undefined;
+}
+
 /** Postgres error code of a thrown error, if any (e.g. `23505` unique violation). */
 export function pgErrorCode(err: unknown): string | undefined {
-  if (typeof err !== "object" || err === null) return undefined;
-  const { code } = err as { code?: unknown };
-  return typeof code === "string" ? code : undefined;
+  return pgError(err)?.code;
 }
 
 /** True for a unique violation; `constraint` narrows it to one index or constraint name. */
 export function isUniqueViolation(err: unknown, constraint?: string): boolean {
-  if (pgErrorCode(err) !== "23505") return false;
+  const pg = pgError(err);
+  if (pg?.code !== "23505") return false;
   if (constraint === undefined) return true;
-  return (err as { constraint?: unknown }).constraint === constraint;
+  return pg.constraint === constraint;
 }

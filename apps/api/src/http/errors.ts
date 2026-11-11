@@ -62,6 +62,8 @@ const ENGINE_CODES: Record<EngineErrorCode, ErrorCode> = {
   not_a_chat: "conflict",
   no_checkout: "conflict",
   refused: "conflict",
+  unavailable: "conflict",
+  conflict: "conflict",
 };
 
 const KERNEL_CODES: Partial<Record<KernelErrorCode, ErrorCode>> = {

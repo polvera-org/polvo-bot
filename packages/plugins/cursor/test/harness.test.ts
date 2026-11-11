@@ -155,8 +155,11 @@ describe("permissions", () => {
     );
     const homelab = await echoRun(harness(), req());
     expect(homelab.config.permissions.allow).toEqual(
-      expect.arrayContaining(["Shell(node)", "Shell(npm)", "Shell(npx)", "Shell(pnpm)"]),
+      expect.arrayContaining(["Shell(npm)", "Shell(npx)", "Shell(pnpm)"]),
     );
+    // S-02: interpreters are denied everywhere, so `node` is not offered either.
+    expect(homelab.config.permissions.allow).not.toContain("Shell(node)");
+    expect(homelab.config.permissions.deny).toContain("Shell(node)");
   });
 
   it("edit: a short shell allowlist, no Write allow (Cursor's own default is narrower), updates off", async () => {

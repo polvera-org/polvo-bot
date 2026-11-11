@@ -16,7 +16,16 @@ import type {
 import { execCapture, failedHandle, runHarnessProcess } from "@polvo/kernel/harness";
 
 import { buildClaudeArgs } from "./args.js";
-import { authEnv, hasTokenEnv, NOT_SIGNED_IN, type ClaudeAuth } from "./auth.js";
+import {
+  API_KEY_ENV,
+  authEnv,
+  hasTokenEnv,
+  NOT_SIGNED_IN,
+  proxyEnv,
+  TOKEN_ENV,
+  upstreamAuthOf,
+  type ClaudeAuth,
+} from "./auth.js";
 import { removeRunFiles, writeRunFiles } from "./files.js";
 import { claudeSettings, sandboxCacheDirs, sandboxCacheEnv, type DevSandbox } from "./settings.js";
 import { CLAUDE_MODELS } from "./models.js";
@@ -38,6 +47,9 @@ export const CLAUDE_CAPABILITIES: HarnessCapabilities = {
   toolCallHoldMs: CLAUDE_TOOL_CALL_HOLD_MS,
   contextUsage: true,
   compaction: "self",
+  // Profile "untrusted" (design §6.1): `buildClaudeArgs` gives file tools only, no skills, no MCP,
+  // no shell, no web, `dontAsk`/`acceptEdits` with no prompts, and refuses to resume.
+  untrusted: true,
 };
 
 /** Hosts the CLI reached through a CONNECT proxy on 2.1.322 with nonessential traffic left on. */
@@ -122,7 +134,9 @@ export function createClaudeHarness(o: ClaudeHarnessOptions = {}): Harness {
   async function prepareWith(req: RunRequest, conversationId: string): Promise<PreparedRun> {
     const summary = req.purpose === "summary";
     const mode = req.conversationId ? "resume" : "start";
-    const auth = await authFor(req.env);
+    // S-01: through the model proxy the child holds a per-run token only, never the credential.
+    const proxied = req.modelProxy ?? null;
+    const auth: ClaudeAuth = proxied ? { kind: "none" } : await authFor(req.env);
     const bin = resolveBin(binName, [req.env.PATH, o.searchPath]);
     // Development: the space's own package caches, the only writable place besides the checkout.
     const cacheEnv = o.sandbox ? sandboxCacheEnv(req, o.sandbox) : {};
@@ -130,9 +144,11 @@ export function createClaudeHarness(o: ClaudeHarnessOptions = {}): Harness {
       await Promise.all(
         Object.values(sandboxCacheDirs(req)).map((d) => mkdir(d, { recursive: true, mode: 0o700 })),
       );
+    // Untrusted (design §6.1): no skills and no app tools are even written.
+    const untrusted = req.profile === "untrusted";
     const files = await writeRunFiles(req, {
-      withSkills: !summary,
-      withMcp: !summary,
+      withSkills: !summary && !untrusted,
+      withMcp: !summary && !untrusted,
       settings: claudeSettings(req, o.sandbox ?? null),
     });
     const args = buildClaudeArgs({
@@ -149,7 +165,16 @@ export function createClaudeHarness(o: ClaudeHarnessOptions = {}): Harness {
     return {
       argv: [bin, ...args],
       stdin: promptWithAttachments(req),
-      env: withPath({ ...CLAUDE_ADAPTER_ENV, ...req.env, ...cacheEnv, ...authEnv(auth) }),
+      env: withPath(
+        proxied
+          ? {
+              ...CLAUDE_ADAPTER_ENV,
+              ...withoutCredentials(req.env),
+              ...cacheEnv,
+              ...proxyEnv(proxied),
+            }
+          : { ...CLAUDE_ADAPTER_ENV, ...req.env, ...cacheEnv, ...authEnv(auth) },
+      ),
       cleanup: () => removeRunFiles(files),
     };
   }
@@ -236,7 +261,17 @@ export function createClaudeHarness(o: ClaudeHarnessOptions = {}): Harness {
     prepare: (req) => prepareWith(req, req.conversationId ?? uuid()),
     start: (req) => run(req, "start"),
     resume: (req) => run(req, "resume"),
+    // S-01: a stored token or API key is proxied; a keychain login (development) is not.
+    upstreamAuth: async () => (o.auth ? upstreamAuthOf(await o.auth()) : null),
   };
+}
+
+/** The run env without any Claude credential variable (the proxy carries it instead). */
+function withoutCredentials(env: Record<string, string>): Record<string, string> {
+  const out = { ...env };
+  for (const k of [TOKEN_ENV, API_KEY_ENV, "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"])
+    delete out[k];
+  return out;
 }
 
 /** `loggedIn` from `claude auth status --json`, which prints one JSON object, maybe over several lines. */

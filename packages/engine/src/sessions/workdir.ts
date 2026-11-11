@@ -1,13 +1,14 @@
 // Where a session's runs happen: a checkout of its workspace on branch `agent/<slug>`, or a
 // scratch folder when the session has no workspace (WS-6). Created on the session's first run
 // and kept until the owner discards it; a new thread segment may carry it over.
+import { randomUUID } from "node:crypto";
 import { access } from "node:fs/promises";
 
-import type { Logger, SpaceRef } from "@polvo/kernel";
+import type { Logger, PinnedCheckout, SpaceRef } from "@polvo/kernel";
 import { getWorkspace, updateSession } from "@polvo/db";
 import type { Agent, Session, Workspace } from "@polvo/db";
 import { isWorkspaceError, makeSlug } from "@polvo/workspaces";
-import type { CheckoutRef, Workspaces } from "@polvo/workspaces";
+import type { CheckoutRef, GitAuth, Workspaces } from "@polvo/workspaces";
 
 import { inSpace } from "../core/context.js";
 import type { SpaceRuntime, Spaces } from "../core/context.js";
@@ -22,8 +23,11 @@ export interface Workdir {
   checkout: CheckoutRef | null;
   workspace: Workspace | null;
   session: Session;
-  /** The agent's memory folder (real path, outside `path`), linked in at `.polvo/memory/<agent>`. */
-  memoryDir: string;
+  /**
+   * The agent's memory folder (real path, outside `path`), linked in at `.polvo/memory/<agent>`.
+   * Null for an untrusted run: nothing is carried in (design §6.1.3).
+   */
+  memoryDir: string | null;
   /** True when this call created the folder. */
   created: boolean;
 }
@@ -198,7 +202,75 @@ export function createWorkdirs(deps: WorkdirDeps) {
     };
   }
 
-  return { ensure, memoryOf };
+  /**
+   * A checkout of content nobody vetted, pinned to one commit (contract G3(b), design §6.2), in a
+   * fresh folder of its own. No memory link. `stale` when the ref moved, as EngineError "conflict".
+   */
+  async function createPinned(
+    space: SpaceRef,
+    rt: SpaceRuntime,
+    workspace: Workspace,
+    pin: PinnedCheckout,
+  ): Promise<PinnedWorkdir> {
+    if (pin.mode === "edit" && !pin.branch)
+      throw new EngineError("invalid", "An edit checkout needs its agent/* branch.");
+    const mirrorPath = spaces.paths(rt).mirror(workspace.id);
+    const create = (auth?: GitAuth) =>
+      workspaces.createPinnedCheckout({
+        mirrorPath,
+        checkoutPath: spaces.paths(rt).checkout(`pin-${randomUUID()}`),
+        fetchRef: pin.fetchRef,
+        sha: pin.sha,
+        mode: pin.mode,
+        ...(pin.mode === "edit" && pin.branch ? { branch: pin.branch } : {}),
+        baseBranch: workspace.baseBranch,
+        runAs: rt.runAs,
+        gid: rt.gid,
+        ...(auth ? { auth } : {}),
+      });
+    try {
+      const made = workspace.cloneCredentialId
+        ? await deps.credentials.withGitAuth(space, workspace.cloneCredentialId, create)
+        : await create();
+      return { ...made, mirrorPath, mode: pin.mode };
+    } catch (err) {
+      if (isWorkspaceError(err, "stale"))
+        throw new EngineError("conflict", "stale", { reason: "stale" });
+      if (isWorkspaceError(err, "conflict"))
+        throw new EngineError("conflict", deps.redactor.redact(err.message));
+      if (isWorkspaceError(err))
+        throw new EngineError(
+          "workspace_unavailable",
+          `Could not prepare a pinned folder in "${workspace.name}": ${deps.redactor.redact(err.message)}`,
+        );
+      throw err;
+    }
+  }
+
+  /** Remove a pinned checkout; `keepBranch` leaves an edit branch for publishing. */
+  async function removePinned(rt: SpaceRuntime, p: PinnedWorkdir, keepBranch: boolean) {
+    await workspaces.removePinnedCheckout({
+      mirrorPath: p.mirrorPath,
+      checkoutPath: p.checkoutPath,
+      pinRef: p.pinRef,
+      branch: keepBranch ? null : p.branch,
+      runAs: rt.runAs,
+    });
+  }
+
+  return { ensure, memoryOf, createPinned, removePinned };
+}
+
+export interface PinnedWorkdir {
+  checkoutPath: string;
+  mirrorPath: string;
+  /** Null for a read checkout (detached at the sha). */
+  branch: string | null;
+  baseSha: string;
+  pinRef: string;
+  /** Paths stripped from the folder (folders once), for the agent's notice. */
+  stripped: string[];
+  mode: "read" | "edit";
 }
 
 export type Workdirs = ReturnType<typeof createWorkdirs>;
