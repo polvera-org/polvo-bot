@@ -23,6 +23,8 @@ export interface ProcessRunOptions {
   map(message: Record<string, unknown>): HarnessEvent[];
   /** After stdout is drained and before the stream closes: trailing events (a held text message). */
   flush?(exit: ProcExit): HarnessEvent[];
+  /** A stdout line that is not a JSON object (a CLI printing a plain error). Never shown as is. */
+  rawLine?(line: string): void;
   spawnFn?: SpawnFn;
 }
 
@@ -55,7 +57,10 @@ export function runHarnessProcess(o: ProcessRunOptions): RunHandle {
     ...(o.spawnFn ? { spawnFn: o.spawnFn } : {}),
     onLine(line) {
       const message = parseJsonLine(line);
-      if (!message) return;
+      if (!message) {
+        o.rawLine?.(line);
+        return;
+      }
       try {
         emit(o.map(message));
       } catch (err) {

@@ -487,6 +487,28 @@ describe("a process adapter built on runHarnessProcess", () => {
     expect(listFiles(req.runDir)).toEqual([]);
   });
 
+  it("hands stdout lines that are not JSON objects to rawLine, and maps the rest", async () => {
+    const { runHarnessProcess } = await import("../src/harness/index.js");
+    const req = request("reply");
+    req.env.FAKE_CLI_SCENARIO = "junk";
+    const prepared = await harness.prepare(req);
+    const raw: string[] = [];
+    let mapped = 0;
+    const handle = runHarnessProcess({
+      req,
+      prepared,
+      name: "sample",
+      map: () => {
+        mapped++;
+        return [];
+      },
+      rawLine: (line) => raw.push(line),
+    });
+    await collectRun(handle);
+    expect(raw).toContain("not json at all");
+    expect(mapped).toBeGreaterThan(0);
+  });
+
   it("failedHandle is one fatal error and a finished exit", async () => {
     const { events, exit } = await collectRun(failedHandle("nope"));
     expect(events).toEqual([{ kind: "error", message: "nope", fatal: true }]);
