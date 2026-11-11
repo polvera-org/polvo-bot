@@ -182,3 +182,12 @@ steps:
     depends_on: [live-check]
     artifacts: [docs, packages/plugins/github/README.md, CHANGELOG.md]
     status: todo
+
+  # Owner, 2026-11-11: "Once build and deploy are done let's do the test speed improvements. And let's keep e2e light".
+  - id: test-speed
+    phase: document
+    agent: ada
+    title: "Test speed: vitest projects, template DB, parallel contract files, fake timers, source aliases, affected-only runs, light e2e (Opus)"
+    depends_on: [plugins-setup]
+    artifacts: [vitest.workspace.ts, turbo.json, apps/api/test, packages]
+    status: todo
