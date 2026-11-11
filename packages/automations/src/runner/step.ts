@@ -1,20 +1,13 @@
-// One node's step through a run (H-19): the plan transaction that starts nodes, the node policy,
-// the timeout around a node's own work, storing its result, the retry policy, and resuming a
-// waiting node. Everything here works on what it is given: the runner (./runner.ts) keeps the
-// process state (locks, in-flight handles, timers) and calls in.
+// One node's step through a run (H-19): the node policy, a node's config, the timeout around a
+// node's own work, storing its result and the retry policy. The plan transaction that starts
+// nodes is in ./plan-run.ts, and resuming and recovery in ./resume.ts. Everything here works on
+// what it is given: the runner (./runner.ts) keeps the process state (locks, in-flight handles,
+// timers) and calls in.
 import {
   automationSpendSince,
   addAutomationRunCost,
-  cancelApprovals,
-  createNodeRuns,
-  finishAutomationRun,
   getAutomation,
-  getAutomationRun,
-  getNodeRun,
   getSpaceSettings,
-  listNodeRuns,
-  lockAutomationRun,
-  startAutomationRun,
   updateNodeRun,
   withSpaceDb,
   type AutomationNodeRun,
@@ -35,12 +28,10 @@ import {
   type NodeType,
   type Services,
   type SpaceRef,
-  type WaitRef,
 } from "@polvo/kernel";
 
 import { errorText } from "../errors.js";
 import {
-  TemplateError,
   isWholeTemplate,
   resolveConfig,
   setAt,
@@ -48,11 +39,9 @@ import {
   valueAt,
   type TemplateScope,
 } from "../graph/templates.js";
-import { nodeName, readGraph } from "../graph/validate.js";
 import { budgetMessage } from "../nodes/actions.js";
 import { extrasOf, type SpaceLookup } from "../nodes/extras.js";
 import { dayStart } from "../schedule/slots.js";
-import { planStep, type NodeSnapshot, type RunCloseState } from "./plan.js";
 import type { Transition } from "./runner.js";
 
 export const OUTPUT_LIMIT_BYTES = 64 * 1024;
@@ -113,7 +102,7 @@ export const tenantOf = (space: SpaceRef) => ({ spaceId: space.id, schemaName: s
 
 export class ConfigProblem extends Error {}
 
-const redactJson = <T>(core: StepCore, value: T): T =>
+export const redactJson = <T>(core: StepCore, value: T): T =>
   core.services.maybe(Redact)?.redactJson(value) ?? value;
 const redactText = (core: StepCore, text: string): string =>
   core.services.maybe(Redact)?.redact(text) ?? text;
@@ -442,7 +431,12 @@ export const pluginOf = (core: StepCore, space: SpaceRef, node: GraphNode): stri
  * Tells the plugin's failure ledger (H-04) how its node code did: a throw or a timeout is a
  * failure; a result, even a `failed` one, means the code worked. `core` steps are not counted.
  */
-function reportNode(core: StepCore, job: Job, op: "node.run" | "node.resume", done: Timed): void {
+export function reportNode(
+  core: StepCore,
+  job: Job,
+  op: "node.run" | "node.resume",
+  done: Timed,
+): void {
   const sink = core.services.maybe(PluginFailures);
   if (!sink) return;
   if (done.fault) sink.report(job.space.id, job.pluginId, op, done.fault.error);
@@ -468,388 +462,4 @@ export async function runNode(
   } catch (err) {
     return { status: "failed", error: errorText(err), reason: "error" };
   }
-}
-
-// ---------- the plan transaction ----------
-
-/** One plan transaction's working state. */
-interface PlanPass {
-  core: StepCore;
-  db: TenantDb;
-  space: SpaceRef;
-  run: AutomationRun;
-  automationName: string;
-  graph: AutomationGraph;
-  trigger: GraphNode | null;
-  at: Date;
-  transitions: Transition[];
-  jobs: Job[];
-}
-
-/** A queued run starts: its node rows are made and the trigger node succeeds with the payload. */
-async function beginRun(p: PlanPass): Promise<void> {
-  const runId = p.run.id;
-  p.run = (await startAutomationRun(p.db, runId)) ?? p.run;
-  await createNodeRuns(
-    p.db,
-    runId,
-    p.graph.nodes.map((n) => n.id),
-  );
-  if (p.trigger)
-    await updateNodeRun(
-      p.db,
-      runId,
-      p.trigger.id,
-      {
-        status: "succeeded",
-        attempt: 1,
-        output: p.run.triggerPayload,
-        startedAt: p.at,
-        finishedAt: p.at,
-      },
-      ["pending"],
-    );
-  p.transitions.push({ kind: "run.started", runId });
-}
-
-async function skipNodes(
-  p: PlanPass,
-  ids: string[],
-  byId: Map<string, AutomationNodeRun>,
-): Promise<void> {
-  const runId = p.run.id;
-  for (const id of ids) {
-    const done = await updateNodeRun(p.db, runId, id, { status: "skipped", finishedAt: p.at }, [
-      "pending",
-    ]);
-    if (!done) continue;
-    p.transitions.push({ kind: "node.skipped", runId, nodeId: id });
-    // A step starting in this same pass may refer to it: "was skipped", not "no result yet".
-    const row = byId.get(id);
-    if (row) row.status = "skipped";
-  }
-}
-
-/** The node's resolved config, or why it cannot start (a type that is gone, a bad reference). */
-function prepareNode(
-  p: PlanPass,
-  node: GraphNode,
-  type: NodeType | undefined,
-  rows: AutomationNodeRun[],
-): { config: unknown } | { problem: string } {
-  if (!type)
-    return {
-      problem: `The step type "${node.type}" is no longer available. Its plugin may have been switched off.`,
-    };
-  if (type.kind !== "action" || !type.run)
-    return { problem: `"${node.type}" is a trigger and cannot run as a step.` };
-  try {
-    return { config: resolveNodeConfig(node, type, scopeOf(p.run, p.automationName, rows, p.at)) };
-  } catch (err) {
-    if (err instanceof TemplateError || err instanceof ConfigProblem)
-      return { problem: err.message };
-    throw err;
-  }
-}
-
-/** A node that cannot even start fails for good. True when that was written. */
-async function failToStart(
-  p: PlanPass,
-  start: { node: GraphNode; row: AutomationNodeRun; type: NodeType | undefined },
-  policy: NodePolicy,
-  problem: string,
-): Promise<boolean> {
-  const { node, row, type } = start;
-  const attempt = row.attempt + 1;
-  const failed = await retryOrFail(
-    p.core,
-    p.db,
-    { ...row, attempt },
-    {
-      policy,
-      error: `${nodeName(node, type)} could not start. ${problem}`,
-      reason: "error",
-      from: ["pending"],
-      retry: false,
-    },
-  );
-  if (!failed) return false;
-  await updateNodeRun(p.db, p.run.id, node.id, { attempt, startedAt: p.at });
-  p.transitions.push({
-    kind: "node.settled",
-    runId: p.run.id,
-    nodeId: node.id,
-    attempt,
-    status: "failed",
-  });
-  return true;
-}
-
-/** Marks one ready node `running` and queues its job. True when it failed to start instead. */
-async function startNode(
-  p: PlanPass,
-  id: string,
-  rows: AutomationNodeRun[],
-  byId: Map<string, AutomationNodeRun>,
-): Promise<boolean> {
-  const runId = p.run.id;
-  const node = p.graph.nodes.find((n) => n.id === id)!;
-  const row = byId.get(id)!;
-  const type = typeOf(p.core, p.space, node);
-  const policy = policyOf(p.core, p.space, node);
-  const prepared = prepareNode(p, node, type, rows);
-  // `prepareNode` always names a problem when the type is gone; `!type` narrows it for below.
-  if ("problem" in prepared || !type)
-    return failToStart(
-      p,
-      { node, row, type },
-      policy,
-      "problem" in prepared ? prepared.problem : "",
-    );
-  const attempt = row.attempt + 1;
-  const started = await updateNodeRun(
-    p.db,
-    runId,
-    id,
-    {
-      status: "running",
-      attempt,
-      input: redactJson(p.core, prepared.config),
-      startedAt: p.at,
-      finishedAt: null,
-      error: null,
-      errorReason: null,
-      nextAttemptAt: null,
-      waitKind: null,
-      waitRef: null,
-    },
-    ["pending"],
-  );
-  if (!started) return false;
-  p.transitions.push({ kind: "node.started", runId, nodeId: id, attempt });
-  p.jobs.push({
-    space: p.space,
-    run: p.run,
-    automationName: p.automationName,
-    node,
-    type,
-    config: prepared.config,
-    attempt,
-    policy,
-    pluginId: pluginOf(p.core, p.space, node),
-  });
-  return false;
-}
-
-const snapshotOf = (rows: AutomationNodeRun[]) =>
-  new Map<string, NodeSnapshot>(
-    rows.map((r) => [
-      r.nodeId,
-      {
-        status: r.status as NodeSnapshot["status"],
-        port: r.port,
-        nextAttemptAt: r.nextAttemptAt,
-      },
-    ]),
-  );
-
-/**
- * Skips and starts what the plan says. A node that cannot even start (a reference with no value,
- * a type that is gone) fails inside the step, which can skip others or end the run: plan again
- * until it settles.
- */
-async function planRounds(
-  p: PlanPass,
-): Promise<{ nextWakeAt: Date | null; close: RunCloseState | null }> {
-  let nextWakeAt: Date | null = null;
-  let close: RunCloseState | null = null;
-  for (let round = 0; round <= p.graph.nodes.length + 1; round++) {
-    const rows = await listNodeRuns(p.db, p.run.id);
-    const byId = new Map(rows.map((r) => [r.nodeId, r]));
-    const decided = planStep(p.graph, snapshotOf(rows), {
-      now: p.at,
-      maxParallel: p.core.maxParallel,
-      onFailure: (id) => {
-        const node = p.graph.nodes.find((n) => n.id === id);
-        return node ? policyOf(p.core, p.space, node).onFailure : "stop";
-      },
-      triggerId: p.trigger?.id ?? null,
-    });
-    await skipNodes(p, decided.skip, byId);
-    let failedHere = false;
-    for (const id of decided.start) if (await startNode(p, id, rows, byId)) failedHere = true;
-    nextWakeAt = decided.nextWakeAt;
-    close = decided.close;
-    if (!failedHere) break;
-  }
-  return { nextWakeAt, close };
-}
-
-/** Closes the run. Nothing of a finished run may stay answerable: its approvals are cancelled. */
-async function closeRun(p: PlanPass, close: RunCloseState): Promise<string[]> {
-  const runId = p.run.id;
-  const closed = await finishAutomationRun(p.db, runId, close);
-  if (!closed) return [];
-  p.run = closed;
-  const cancelled = (await cancelApprovals(p.db, { automationRunId: runId })).map((a) => a.id);
-  p.transitions.push({ kind: "run.closed", runId, status: close });
-  return cancelled;
-}
-
-/**
- * One plan transaction, with the run row locked: decide what to skip and what to start, mark
- * those nodes `running`, or close the run. Null when the run is not active.
- */
-export async function planRun(
-  core: StepCore,
-  db: TenantDb,
-  space: SpaceRef,
-  runId: string,
-): Promise<Step | null> {
-  const run = await lockAutomationRun(db, runId);
-  if (!run || !ACTIVE.includes(run.status)) return null;
-  const automation = await getAutomation(db, run.automationId);
-  const graph = readGraph(run.graph);
-  const p: PlanPass = {
-    core,
-    db,
-    space,
-    run,
-    automationName: automation?.name ?? "Automation",
-    graph,
-    trigger: triggerOf(core, space, graph),
-    at: core.now(),
-    transitions: [],
-    jobs: [],
-  };
-  if (run.status === "queued") await beginRun(p);
-  const { nextWakeAt, close } = await planRounds(p);
-  const cancelledApprovals = close && p.jobs.length === 0 ? await closeRun(p, close) : [];
-  return {
-    run: p.run,
-    automationName: p.automationName,
-    transitions: p.transitions,
-    jobs: p.jobs,
-    nextWakeAt,
-    cancelledApprovals,
-  };
-}
-
-// ---------- waiting nodes ----------
-
-/** A waiting node as it stands, with what it waits for. */
-export interface Waiting {
-  run: AutomationRun;
-  rows: AutomationNodeRun[];
-  automationName: string;
-  row: AutomationNodeRun;
-  wait: WaitRef;
-}
-
-/** The node's row when it is still waiting in an active run, else null. */
-export async function loadWaiting(
-  space: SpaceRef,
-  runId: string,
-  nodeId: string,
-): Promise<Waiting | null> {
-  const loaded = await withSpaceDb(tenantOf(space), async (db) => {
-    const run = await getAutomationRun(db, runId);
-    if (!run || !ACTIVE.includes(run.status)) return null;
-    const rows = await listNodeRuns(db, runId);
-    const automation = await getAutomation(db, run.automationId);
-    return { run, rows, automationName: automation?.name ?? "Automation" };
-  });
-  const row = loaded?.rows.find((r) => r.nodeId === nodeId);
-  if (!loaded || !row || row.status !== "waiting" || !row.waitKind || !row.waitRef) return null;
-  return { ...loaded, row, wait: { kind: row.waitKind, ref: row.waitRef } as WaitRef };
-}
-
-/** When a wait on a time is not due yet: that time. Otherwise null (check it now). */
-export function dueLater(wait: WaitRef, now: Date): Date | null {
-  if (wait.kind !== "until") return null;
-  const due = new Date(wait.ref);
-  return !Number.isNaN(due.getTime()) && due.getTime() > now.getTime() ? due : null;
-}
-
-/** True when a resume answered the same wait again: nothing changed. */
-export const stillWaiting = (result: AnyResult, wait: WaitRef): boolean =>
-  result.status === "waiting" && result.wait.kind === wait.kind && result.wait.ref === wait.ref;
-
-/** A waiting node's `resume`, within its policy's timeout. Never throws. */
-export async function resumeNode(core: StepCore, space: SpaceRef, w: Waiting): Promise<AnyResult> {
-  const node = readGraph(w.run.graph).nodes.find((n) => n.id === w.row.nodeId);
-  const type = node ? typeOf(core, space, node) : undefined;
-  if (!node || !type?.resume)
-    return {
-      status: "failed",
-      error: `The step type "${node?.type ?? w.row.nodeId}" is no longer available, so this step cannot continue.`,
-      reason: "error",
-    };
-  const controller = new AbortController();
-  try {
-    // `{{now}}` reads the same on every wake-up: the time the attempt started.
-    const config = resolveNodeConfig(
-      node,
-      type,
-      scopeOf(w.run, w.automationName, w.rows, w.row.startedAt ?? core.now()),
-    );
-    const job: Job = {
-      space,
-      run: w.run,
-      automationName: w.automationName,
-      node,
-      type,
-      config,
-      attempt: w.row.attempt,
-      policy: policyOf(core, space, node),
-      pluginId: pluginOf(core, space, node),
-    };
-    const done = await timed(
-      () => type.resume!(contextOf(core, job, controller), w.wait),
-      job.policy.timeoutMs,
-      controller,
-    );
-    reportNode(core, job, "node.resume", done);
-    return done.result;
-  } catch (err) {
-    return { status: "failed", error: errorText(err), reason: "error" };
-  }
-}
-
-// ---------- recovery ----------
-
-/**
- * A node left `running` by a dead worker becomes a failed attempt with reason `restart`, inside
- * the caller's transaction. Null when the run or the row moved on.
- */
-export async function failOrphan(
-  core: StepCore,
-  db: TenantDb,
-  space: SpaceRef,
-  orphan: AutomationNodeRun,
-): Promise<{
-  run: AutomationRun;
-  status: "pending" | "failed";
-  nextAttemptAt: Date | null;
-} | null> {
-  const run = await lockAutomationRun(db, orphan.automationRunId);
-  if (!run || !ACTIVE.includes(run.status)) return null;
-  const row = await getNodeRun(db, orphan.automationRunId, orphan.nodeId);
-  if (!row || row.status !== "running" || row.attempt !== orphan.attempt) return null;
-  const node = readGraph(run.graph).nodes.find((n) => n.id === orphan.nodeId);
-  const lookup = core.lookup(space.id);
-  const type = node ? lookup.nodeType(node.type)?.value : undefined;
-  const repeatable =
-    node && type ? (extrasOf(type).repeatable?.(node.config, lookup) ?? false) : false;
-  const failed = await retryOrFail(core, db, row, {
-    policy: node ? policyOf(core, space, node) : DEFAULT_NODE_POLICY,
-    error: repeatable
-      ? "The app stopped while this step was running. It is safe to repeat, so it runs again."
-      : "The app stopped while this step was running, so it is not known whether it finished.",
-    reason: "restart",
-    from: ["running"],
-    retry: true,
-    repeatable,
-  });
-  return failed ? { run, ...failed } : null;
 }

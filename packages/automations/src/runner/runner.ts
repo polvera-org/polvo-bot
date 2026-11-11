@@ -11,8 +11,9 @@
 // there leaves the node `running`; `tick()` finds it and records a failed attempt with reason
 // `restart`, which then goes through the retry policy like any other failure (AUTO-12).
 //
-// The step itself (plan, the node policy, timeouts, storing a result, retries, resuming) is in
-// ./step.ts (H-19). This file holds the process state and the order things happen in.
+// The step itself is in ./step.ts (node policy, timeouts, storing a result, retries),
+// ./plan-run.ts (the plan transaction) and ./resume.ts (waiting nodes, recovery) (H-19). This
+// file holds the process state and the order things happen in.
 import {
   cancelApprovals,
   finishAutomationRun,
@@ -43,16 +44,12 @@ import { AutomationError, errorText } from "../errors.js";
 import { readGraph } from "../graph/validate.js";
 import type { SpaceLookup } from "../nodes/extras.js";
 import { MAX_PARALLEL } from "./plan.js";
+import { planRun } from "./plan-run.js";
+import { dueLater, failOrphan, loadWaiting, resumeNode, stillWaiting } from "./resume.js";
 import {
   ACTIVE,
   applyResult,
-  dueLater,
-  failOrphan,
-  loadWaiting,
-  planRun,
-  resumeNode,
   runNode,
-  stillWaiting,
   tenantOf,
   type AnyResult,
   type Job,
