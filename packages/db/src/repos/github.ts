@@ -224,7 +224,7 @@ export async function findGhRunForHead(
         eq(ghRuns.headSha, q.headSha),
         eq(ghRuns.kind, q.kind),
         eq(ghRuns.source, "automation"),
-        sql`${ghRuns.state} <> 'skipped'`,
+        sql`${ghRuns.state} not in ('skipped', 'failed')`,
       ),
     )
     .limit(1);

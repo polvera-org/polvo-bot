@@ -89,6 +89,8 @@ describe.skipIf(!reachable)("tenant 0005: github tables", () => {
       const first = await insertGhRun(db, run({ headSha: SHA_B }));
       await expect(insertGhRun(db, run({ headSha: SHA_B }))).rejects.toThrow();
       await insertGhRun(db, run({ headSha: SHA_B, state: "skipped", reason: "duplicate" }));
+      // A refused or failed try does not hold the head: the next try may run.
+      await insertGhRun(db, run({ headSha: SHA_B, state: "failed", reason: "harness_error" }));
       await insertGhRun(db, run({ headSha: SHA_B, source: "manual" }));
       // Fixes are not once-per-head: the minor fix and the approved fix of one review both land.
       await insertGhRun(db, run({ headSha: SHA_B, kind: "fix", state: "failed", reason: "harness_error" }));

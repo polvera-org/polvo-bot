@@ -96,7 +96,7 @@ CREATE TABLE "gh_runs" (
 	CONSTRAINT "gh_runs_counts_check" CHECK ("gh_runs"."minor" >= 0 and "gh_runs"."needs_human" >= 0)
 );
 --> statement-breakpoint
-CREATE UNIQUE INDEX "gh_runs_once_uq" ON "gh_runs" USING btree ("automation_id","full_name","pr_number","head_sha","kind") WHERE "gh_runs"."source" = 'automation' and "gh_runs"."state" <> 'skipped' and "gh_runs"."kind" = 'review';--> statement-breakpoint
+CREATE UNIQUE INDEX "gh_runs_once_uq" ON "gh_runs" USING btree ("automation_id","full_name","pr_number","head_sha","kind") WHERE "gh_runs"."source" = 'automation' and "gh_runs"."state" not in ('skipped', 'failed') and "gh_runs"."kind" = 'review';--> statement-breakpoint
 CREATE UNIQUE INDEX "gh_runs_node_uq" ON "gh_runs" USING btree ("automation_run_id","node_id","kind") WHERE "gh_runs"."automation_run_id" is not null;--> statement-breakpoint
 CREATE INDEX "gh_runs_created_idx" ON "gh_runs" USING btree ("created_at","id");--> statement-breakpoint
 CREATE INDEX "gh_runs_pr_idx" ON "gh_runs" USING btree ("full_name","pr_number");

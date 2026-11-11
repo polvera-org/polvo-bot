@@ -6340,7 +6340,7 @@
             }
           ],
           "isUnique": true,
-          "where": "\"gh_runs\".\"source\" = 'automation' and \"gh_runs\".\"state\" <> 'skipped' and \"gh_runs\".\"kind\" = 'review'",
+          "where": "\"gh_runs\".\"source\" = 'automation' and \"gh_runs\".\"state\" not in ('skipped', 'failed') and \"gh_runs\".\"kind\" = 'review'",
           "concurrently": false,
           "method": "btree",
           "with": {}
