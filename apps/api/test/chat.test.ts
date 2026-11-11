@@ -233,7 +233,12 @@ describe.skipIf(!reachable)("chat", () => {
       return list.find((a) => a.runId === sent.run!.id);
     }, "the approval");
     expect(pending).toMatchObject({ kind: "tool", status: "pending", action: "Post", details: [{ label: "Text", value: "hello world" }] });
-    expect(threadSchema.parse((await call("GET", `/api/threads/${thread.id}`)).json()).state).toBe("waiting_approval");
+    // The approval row lands a moment before the thread's state flips: under load a read in
+    // between saw "working", and the run left waiting made the next test's `engine.idle()` hang.
+    await until(
+      async () => threadSchema.parse((await call("GET", `/api/threads/${thread.id}`)).json()).state === "waiting_approval",
+      "the thread waiting on the approval",
+    );
 
     const first = await call("POST", `/api/approvals/${pending.id}/decision`, { decision: "approve" });
     expect(first.statusCode).toBe(200);
