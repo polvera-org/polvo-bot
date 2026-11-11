@@ -58,6 +58,10 @@ We especially want to hear about:
   agent leak a secret or take an outward action without approval. Injection that only changes what
   an agent *says* is expected behaviour of language models and is not a vulnerability by itself.
 - **Budgets.** A way to spend past a limit the owner set.
+- **Untrusted pull requests.** With the GitHub plugin: pull request content that makes Polvo read
+  outside the checkout, start a process, reach the network, post anything other than an escaped
+  comment review, a marked escalation or a stacked fix PR, push outside `agent/*`, or skip
+  reviewing someone else's commit.
 
 ## Out of scope
 
@@ -74,10 +78,22 @@ We especially want to hear about:
   ordinary issues.
 - The accepted risks written down in the docs, such as data that can leave through a web search
   query ([docs/web-tools.md](docs/web-tools.md)).
+- **Plugin declarations.** A plugin's `uses` is advisory by design: plugins run in the host
+  process. A plugin reaching past it is not a vulnerability by itself. A way for an agent or a
+  pull request to do so is in scope.
+
+## How it is built
+
+[docs/security.md](docs/security.md) explains the design: the two isolation modes, the threat
+model for agents on untrusted pull requests, what is enforced in code and what is only declared,
+the model proxy that keeps the model credential out of agents' environments (and its
+`POLVO_MODEL_PROXY=off` fallback), and the known limits. The audits behind it are in
+[docs/reviews](docs/reviews/).
 
 ## What has and has not been tested
 
-So you know where to look: the only setup that has been run is development mode on macOS. The
-setup for a Linux server with per-space OS users and an egress filter (`deploy/homelab`,
-`POLVO_ISOLATION=users`) is written and has never been run. The Cursor harness and the Slack
-plugin are less tested than the Claude Code harness; their READMEs say exactly what was verified.
+So you know where to look: development mode on macOS is the setup that has been run the most.
+The setup for a Linux server with per-space OS users and an egress filter (`deploy/homelab`,
+`POLVO_ISOLATION=users`) has tests that are skipped on macOS; its README says what has been run.
+The Cursor harness and the Slack plugin are less tested than the Claude Code harness, and the
+GitHub plugin is tested against a fake GitHub; their READMEs say exactly what was verified.
