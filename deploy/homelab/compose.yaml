@@ -4,8 +4,12 @@
 # Installed by `deploy.sh install` as /opt/polvo/stack/compose.yaml and started by
 # polvo-db.service (`docker compose up -d --wait db`). README.md section "Postgres" explains it.
 #
-# - Listens on 127.0.0.1:5432 only. Nothing on the LAN or the tailnet can reach it, and the
-#   nftables table in polvo.nft stops the harness users from reaching it over loopback.
+# - Listens on 127.0.0.1:${POLVO_PG_PORT} only (default 5432). Nothing on the LAN or the tailnet
+#   can reach it, and the nftables table in polvo.nft stops the harness users from reaching it
+#   over loopback. The port comes from /opt/polvo/stack/.env, which `deploy.sh install` renders
+#   from POLVO_PG_PORT in /etc/polvo/polvo.env; Compose reads that .env by itself because it sits
+#   beside this file, so polvo-db, polvo-backup and polvo-restore all agree. Set POLVO_PG_PORT
+#   when another Postgres already holds 5432, and DATABASE_URL to the same port.
 # - The password comes from /etc/polvo/postgres.env (root-only, never committed; see
 #   postgres.env.example). POSTGRES_USER and POSTGRES_DB are not secret.
 # - The data lives in the Docker volume `polvo_pgdata`, declared `external` so that no compose
@@ -25,7 +29,7 @@ services:
     env_file:
       - /etc/polvo/postgres.env # POSTGRES_PASSWORD=<generated>; root:root 0600
     ports:
-      - "127.0.0.1:5432:5432" # loopback only; change the host side here and in DATABASE_URL together
+      - "127.0.0.1:${POLVO_PG_PORT:-5432}:5432" # loopback only; POLVO_PG_PORT and DATABASE_URL change together
     volumes:
       - pgdata:/var/lib/postgresql/data
     shm_size: 256mb

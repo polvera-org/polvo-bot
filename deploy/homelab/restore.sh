@@ -60,6 +60,8 @@ done
 [[ $EUID -eq 0 ]] || die "run as root (sudo polvo-restore ...)"
 [[ -r $COMPOSE_FILE ]] || die "$COMPOSE_FILE missing (run deploy.sh install first)"
 command -v docker >/dev/null || die "docker not found"
+# Through `compose exec`, never the host port: POLVO_PG_PORT (the .env beside the compose file)
+# does not matter here.
 compose() { docker compose -f "$COMPOSE_FILE" "$@"; }
 psql_admin() { compose exec -T db psql -U polvo -d postgres -v ON_ERROR_STOP=1 -q; }
 
@@ -104,7 +106,8 @@ The current database and data directory are kept, not deleted. Changes made sinc
 was taken are no longer what the app shows.
 
 EOF
-[[ -r /dev/tty ]] || die "needs a terminal to confirm"
+# On purpose there is no --yes: a restore replaces what the app shows. ssh -t gives a terminal.
+{ : </dev/tty; } 2>/dev/null || die "needs a terminal to confirm (ssh -t)"
 printf 'Type "restore" to continue: ' >/dev/tty
 read -r answer </dev/tty
 [[ $answer == restore ]] || die "cancelled; nothing was changed"

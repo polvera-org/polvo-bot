@@ -2,15 +2,20 @@
 # polvo: egress filter for the harness user pool (architecture 7.4, wall 3; 14.2 "Firewall").
 #
 # TEMPLATE. `deploy.sh install` replaces @POOL_FIRST@ and @POOL_LAST@ with the range in
-# POLVO_AGENT_POOL, checks the result with `nft -c -f`, and writes /etc/polvo/polvo.nft.
-# polvo-firewall.service loads it; polvo-api.service refuses to start while the table is missing.
+# POLVO_AGENT_POOL, and @UNTRUSTED_FIRST@/@UNTRUSTED_LAST@ with POLVO_UNTRUSTED_POOL (lines with
+# those two are removed when it is empty), checks the result with `nft -c -f`, and writes
+# /etc/polvo/polvo.nft. polvo-firewall.service loads it; polvo-api.service refuses to start while
+# the table is missing.
 #
 # What it does: any packet sent by a process running as a pool uid is accepted only when it goes
 # out on loopback to TCP 4421 (the MCP tool proxy), 4422 (the egress proxy) or 4423 (the model
-# API proxy, which adds the Claude credential host-side: S-01). Everything else
-# from those uids is rejected: the internet, the LAN, the tailnet, DNS, Postgres (5432), the API
-# (4420), the pages listener (4430), any other local port, UDP and ICMP.
-# Traffic of every other user (polvo, root, Docker, you) is not touched: policy accept.
+# API proxy, which adds the Claude credential host-side: S-01). A sandbox slot uid (Auto fix's
+# checks, S-03) may reach 4422 only, and the egress proxy lets it reach the package registry when
+# the command asked for it. Everything else from those uids is rejected: the internet, the LAN,
+# the tailnet, DNS, Postgres (whatever POLVO_PG_PORT is), the API (4420), the pages listener
+# (4430), any other local port (other projects on this machine included), UDP and ICMP.
+# It is an allowlist, so a new port anywhere on the machine is closed to them without an edit.
+# Traffic of every other user (polvo, root, Docker, Caddy, you) is not touched: policy accept.
 #
 # Why reject and not drop: a refused connection fails at once with a clear error in the run's
 # transcript instead of hanging until a timeout.
@@ -22,7 +27,7 @@
 # tables (Docker's, ufw's) accept. `nftables.service` restarting flushes every table; the unit
 # is PartOf=nftables.service, so it is reloaded right after.
 #
-# Inspect:  sudo nft list table inet polvo     (the counter shows rejected packets)
+# Inspect:  sudo nft list table inet polvo     (the counters show rejected packets)
 
 table inet polvo
 delete table inet polvo
@@ -33,8 +38,14 @@ table inet polvo {
 		counter reject with icmpx type admin-prohibited
 	}
 
+	chain untrusted_out {
+		oifname "lo" tcp dport 4422 accept
+		counter reject with icmpx type admin-prohibited
+	}
+
 	chain output {
 		type filter hook output priority filter; policy accept;
 		meta skuid @POOL_FIRST@-@POOL_LAST@ jump harness_out
+		meta skuid @UNTRUSTED_FIRST@-@UNTRUSTED_LAST@ jump untrusted_out
 	}
 }

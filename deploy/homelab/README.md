@@ -1,7 +1,8 @@
 # polvo-bot on a home machine
 
 How to run polvo-bot v1 on one Linux PC at home, reachable from your phone and laptop over
-Tailscale with HTTPS. Nothing here uses a cloud.
+Tailscale with HTTPS. HTTPS comes either from `tailscale serve` (section 8) or from a reverse
+proxy you already run, such as Caddy (section 8b). Nothing here uses a cloud.
 
 **Status: written, never run.** Every file in this folder was written and checked by reading,
 with `bash -n` and `shellcheck` on the scripts and `docker compose config` on the compose file.
@@ -16,26 +17,32 @@ Placeholders used below. Replace them with your own values, never commit them:
 | `<admin>` | Your own login user on the machine, a member of `sudo` |
 | `<machine>` | The machine's name in your tailnet |
 | `<tailnet>` | Your tailnet's DNS name, so the app is at `https://<machine>.<tailnet>.ts.net` |
+| `<domain>` | Behind your own proxy (8b): the app's name; pages are at `pages.<domain>` |
 | `<git-ref>` | The tag, branch or commit to deploy |
 | `<repo-url>` | Where you clone polvo-bot from |
 
 ## 1. What runs where
 
 ```
-phone / laptop ── HTTPS on the tailnet ──▶ tailscale serve
+phone / laptop ── HTTPS on the tailnet ──▶ tailscale serve (section 8)
                                             :443  → 127.0.0.1:4420   app and API
                                             :8443 → 127.0.0.1:4430   published pages
+                                       or ▶ your Caddy (section 8b)
+                                            <domain>       → 127.0.0.1:4420
+                                            pages.<domain> → 127.0.0.1:4430
 polvo-api.service   one Node 22 process, user `polvo`
   127.0.0.1:4420 app + API     127.0.0.1:4430 pages
-  127.0.0.1:4421 MCP tool proxy   127.0.0.1:4422 egress proxy
+  127.0.0.1:4421 MCP tool proxy   127.0.0.1:4422 egress proxy   127.0.0.1:4423 model proxy
   └─ harness children (claude, cursor-agent), one per run,
      as the space's pool user polvo-agent-NN, through /usr/bin/setpriv
-polvo-db.service    Postgres 17 + pgvector in Docker, 127.0.0.1:5432
-polvo-firewall.service   nftables: pool users may only reach 4421 and 4422 on loopback
+  └─ sandboxed checks (GitHub Auto fix) as a slot user polvo-untrusted-NN
+polvo-db.service    Postgres 17 + pgvector in Docker, 127.0.0.1:POLVO_PG_PORT (default 5432)
+polvo-firewall.service   nftables: pool users may only reach 4421, 4422 and 4423 on loopback;
+                         slot users only 4422
 polvo-backup.timer  nightly dump + data archive into /var/backups/polvo
 ```
 
-Nothing listens on the LAN or the tailnet except `tailscaled` (and your SSH server).
+Nothing listens on the LAN or the tailnet except `tailscaled` or your proxy (and your SSH server).
 
 **What goes where**
 
@@ -44,6 +51,7 @@ Nothing listens on the LAN or the tailnet except `tailscaled` (and your SSH serv
 | `/opt/polvo/releases/<sha12>/` | `<admin>`, read-only to others | Built code, one folder per release |
 | `/opt/polvo/current` | root | Symlink to the active release; the units run from here |
 | `/opt/polvo/stack/compose.yaml` | root | Postgres |
+| `/opt/polvo/stack/.env` | root 0644 | `POLVO_PG_PORT`, rendered by `install` from `polvo.env` |
 | `/etc/polvo/polvo.env` | root:polvo 0640 | App configuration and secrets (`env.example`) |
 | `/etc/polvo/postgres.env` | root:root 0600 | Postgres password (`postgres.env.example`) |
 | `/etc/polvo/polvo.nft` | root 0644 | Egress filter, rendered from `polvo.nft` |
@@ -91,25 +99,31 @@ sudo bash /tmp/nodesource_setup.sh
 sudo apt-get install -y nodejs
 node --version                       # v22.x
 
-# pnpm through corepack (ships with Node 22); the repo pins the exact pnpm version.
-sudo corepack enable
-pnpm --version
+# pnpm: not needed globally. `deploy.sh release` runs `corepack pnpm` when there is no `pnpm` on
+# PATH (corepack ships with Node 22; the repo's packageManager field pins the exact version, and
+# the download question is turned off). Optional, so agents' shell commands find a `pnpm` too:
+#   sudo corepack enable                 # puts pnpm shims next to /usr/bin/node
+corepack --version
 
 # Docker Engine with the compose plugin, for Postgres only. Docker's own apt repository:
 # https://docs.docker.com/engine/install/ (Ubuntu or Debian page). Then:
 docker compose version               # v2.x
 # Do not add <admin> or polvo to the docker group: it is root-equivalent. The scripts use sudo.
 
-# Tailscale, joined to your tailnet.
+# Tailscale, joined to your tailnet (skip if the machine is already on it).
 curl -fsSL https://tailscale.com/install.sh -o /tmp/tailscale-install.sh
 sudo sh /tmp/tailscale-install.sh
 sudo tailscale up
 
 # Claude Code, installed system-wide so every pool user can run the same binary.
-# npm's global prefix with NodeSource is /usr, so this gives /usr/bin/claude.
+# npm's global prefix with NodeSource is /usr, so this gives /usr/bin/claude; other setups put it
+# in /usr/local/bin/claude. Either works: set POLVO_CLAUDE_BIN in polvo.env to what
+# `command -v claude` prints. NOT a per-user install (~/.local/bin/claude, or a /usr/local/bin
+# symlink into a HOME): the service runs with ProtectHome=yes and cannot see /home or /root.
+# `deploy.sh install` resolves the path and refuses one under a HOME.
 # Prefer the version packages/plugins/claude/README.md was checked against.
 sudo npm install -g @anthropic-ai/claude-code
-/usr/bin/claude --version
+command -v claude && readlink -f "$(command -v claude)" && claude --version
 
 # The kernel setting packages/workspaces relies on (default 1 on Ubuntu and Debian; check it).
 sysctl fs.protected_hardlinks        # must print 1
@@ -161,13 +175,18 @@ sudoedit /etc/polvo/polvo.env
 In `polvo.env`, fill in (each line in `env.example` says what it is):
 
 - `DATABASE_URL`: the Postgres password in place of `<POSTGRES_PASSWORD>`.
-- `POLVO_PUBLIC_URL` and `POLVO_PAGES_URL`: your `<machine>.<tailnet>.ts.net` name
-  (`tailscale status --self` or the admin console shows it).
+- `POLVO_PG_PORT`: 5432 unless something already listens there (`sudo ss -tlnp | grep 543`);
+  then a free port, and the same port in `DATABASE_URL`. `install` checks both.
+- `POLVO_PUBLIC_URL` and `POLVO_PAGES_URL`: with `tailscale serve`, your
+  `<machine>.<tailnet>.ts.net` name (`tailscale status --self` shows it) and the same name on
+  `:8443`; behind Caddy, `https://<domain>` and `https://pages.<domain>` (section 8b).
 - `BETTER_AUTH_SECRET`: `openssl rand -hex 32`.
 - `CREDENTIALS_MASTER_KEY`: `openssl rand -hex 32`.
 - `POLVO_SETUP_TOKEN`: `openssl rand -hex 16`.
-- Leave `POLVO_ISOLATION=users`, `POLVO_AGENT_POOL=61001-61008` and `POLVO_DATA_DIR=/var/lib/polvo`
-  unless you have a reason.
+- `POLVO_CLAUDE_BIN`: what `command -v claude` prints (section 2).
+- Leave `POLVO_ISOLATION=users`, `POLVO_AGENT_POOL=61001-61008`, `POLVO_UNTRUSTED_POOL=62001-62004`
+  and `POLVO_DATA_DIR=/var/lib/polvo` unless you have a reason. Never set `POLVO_GITHUB_API_BASE`
+  or `POLVO_GITHUB_GIT_BASE` (test values; `install` refuses loopback ones).
 
 **Copy `/etc/polvo/polvo.env` somewhere safe off the machine now** (a password manager). Without
 `CREDENTIALS_MASTER_KEY`, a backup restores everything except the saved secrets, and you would
@@ -184,13 +203,20 @@ It prints what it will make sure of and asks once. Then, creating only what is m
 
 - the `polvo` user and group, and the pool users `polvo-agent-01..08` (uids and gids 61001 to
   61008), with `polvo` added to each pool group;
-- the directories in section 1 with their owners and modes (top level only, never recursive);
-- `/etc/polvo/polvo.nft` for that uid range, checked with `nft -c` before it is written;
+- the sandbox slot users `polvo-untrusted-01..04` (62001 to 62004, from `POLVO_UNTRUSTED_POOL`),
+  in no group of `polvo`'s and with `polvo` in none of theirs;
+- the directories in section 1 with their owners and modes (top level only, never recursive),
+  plus `untrusted/slot-<uid>/` (0711) above each slot's HOME;
+- `/etc/polvo/polvo.nft` for those uid ranges, checked with `nft -c` before it is written;
 - the units in `/etc/systemd/system/`, `/usr/local/sbin/polvo-backup` and `polvo-restore`,
-  `/opt/polvo/stack/compose.yaml`;
+  `/opt/polvo/stack/compose.yaml` and `/opt/polvo/stack/.env` (the Postgres port);
 - the Docker volume `polvo_pgdata`;
 - then it enables and starts `polvo-firewall`, `polvo-db` (pulls the Postgres image and waits
   until it is healthy) and `polvo-backup.timer`, and enables `polvo-api` without starting it.
+
+Before changing anything it checks `polvo.env`: the pool ranges, that `DATABASE_URL` uses
+`POLVO_PG_PORT` and that no other program holds that port, that `POLVO_CLAUDE_BIN` is an
+executable the service can see, and that no fake-GitHub base is set.
 
 A file that already exists but differs is shown as a diff and replaced only if you say yes.
 Rerunning `install` is safe and is how unit or firewall changes from a new release are applied.
@@ -220,9 +246,10 @@ sudo chown root:polvo /etc/polvo/polvo.env && sudo chmod 0640 /etc/polvo/polvo.e
    --bounding-set=-all`, so the child holds no capability and, with `NoNewPrivileges`, can never
    gain one. The unit file explains each capability.
 3. *Filtered egress.* `polvo.nft` rejects every packet from the pool uids except TCP to
-   127.0.0.1 ports 4421 (tool proxy) and 4422 (egress proxy). The egress proxy then allows only
-   the model's hosts, plus `POLVO_EGRESS_ALLOW`, or any public host when a workspace has network
-   on. `polvo-api` refuses to start if the table is not loaded.
+   127.0.0.1 ports 4421 (tool proxy), 4422 (egress proxy) and 4423 (model proxy, which adds the
+   Claude token host-side). The egress proxy then allows only the model's hosts, plus
+   `POLVO_EGRESS_ALLOW`, or any public host when a workspace has network on. Slot uids get 4422
+   only. `polvo-api` refuses to start if the table is not loaded.
 
 **There is no sudoers file, on purpose.** The engine drops privileges with `setpriv` and the
 capabilities above (`packages/kernel/src/harness/proc.ts`, `packages/workspaces/src/proc.ts`).
@@ -240,7 +267,8 @@ deploy/homelab/deploy.sh release <git-ref>
 As `<admin>`, not root: it refuses to run as root, because building runs package scripts. It:
 
 1. exports `<git-ref>` to `/opt/polvo/releases/<sha12>/`, runs `pnpm install --frozen-lockfile`
-   and `pnpm build` (needs internet; takes a few minutes);
+   and `pnpm build` (`corepack pnpm` when there is no global pnpm; needs internet; takes a few
+   minutes);
 2. dumps the database (`polvo-backup --db-only --label pre-<sha12>`);
 3. points `/opt/polvo/current` at the new folder (sudo);
 4. restarts `polvo-api` (sudo). The unit runs `polvo migrate` first, then
@@ -253,6 +281,25 @@ deploy/homelab/deploy.sh status
 curl -s http://127.0.0.1:4420/health  # {"status":"ok",...}
 ```
 
+### Running it unattended
+
+Everything that asks goes through one yes/no question, and `--yes` answers it. Nothing else
+waits for input: pnpm runs with `CI=true`, corepack's download question is off, and `git fetch`
+fails instead of asking for credentials. Over SSH with no terminal:
+
+```sh
+# install runs as root; sudo -S reads the password from stdin.
+ssh <admin>@<machine> 'cd ~/src/polvo-bot && sudo -S deploy/homelab/deploy.sh install --yes' <<<"$PW"
+
+# release runs as <admin> and calls sudo itself (symlink, backup, restart). Without a terminal,
+# sudo uses the askpass helper in this folder; release checks sudo works before it builds.
+ssh <admin>@<machine> 'read -r POLVO_SUDO_PW; export POLVO_SUDO_PW;
+  cd ~/src/polvo-bot && SUDO_ASKPASS=$PWD/deploy/homelab/askpass.sh deploy/homelab/deploy.sh release <git-ref> --yes' <<<"$PW"
+```
+
+`askpass.sh` holds no password: it prints `POLVO_SUDO_PW` from its caller's environment, which
+only `<admin>` and root can read. `polvo-restore` has no `--yes` on purpose; run it with `ssh -t`.
+
 ## 7. Check the isolation
 
 ```sh
@@ -262,7 +309,8 @@ sudo deploy/homelab/deploy.sh verify
 Read-only. It checks that the firewall table is loaded; that `polvo` can start a child as
 `polvo-agent-01` the way the app does and the child ends with uid 61001 and every capability
 set at 0 (the check architecture 14.2 asks for); that the pool user cannot reach the internet,
-the API port or Postgres, but can reach ports 4421 and 4422; that it cannot read
+the API port or Postgres (on `POLVO_PG_PORT`), but can reach ports 4421, 4422 and 4423; that a
+slot user reaches none of the internet, Postgres, 4421 or 4423; that the pool user cannot read
 `/etc/polvo/polvo.env` or list the data directory; and that every polvo port listens on
 127.0.0.1 only. Every line should say PASS. Do not go on with a FAIL.
 
@@ -284,9 +332,90 @@ internet). To remove a mapping: `sudo tailscale serve --https=443 off`.
 
 Why HTTPS matters: the web app installs as an app on your phone (PWA) only over HTTPS.
 
-**Without Tailscale** (architecture 14.1): keep `POLVO_HOST=127.0.0.1`, put your own TLS reverse
-proxy (Caddy, nginx) in front of ports 4420 and 4430 on two origins, and set `POLVO_PUBLIC_URL`
-and `POLVO_PAGES_URL` to the addresses it serves. Not covered further here.
+If a proxy of yours already owns port 443 on the tailnet address, skip this section and use 8b.
+
+## 8b. Serving behind Caddy (or another proxy)
+
+Use this instead of section 8 when the machine already runs a reverse proxy that owns 443, for
+example a Caddy that serves several apps by host name. polvo then gets two names of its own:
+`<domain>` for the app and `pages.<domain>` for published pages (a separate origin on purpose).
+
+**1. DNS.** `<domain>` and `*.<domain>` resolve to the address the proxy listens on (a tailnet
+IP is fine: only tailnet devices reach it). The certificate comes by DNS-01, which works for
+names that resolve only inside the tailnet.
+
+**2. polvo.env.**
+
+```sh
+POLVO_PUBLIC_URL=https://<domain>
+POLVO_PAGES_URL=https://pages.<domain>
+POLVO_HOST=127.0.0.1           # unchanged: the proxy connects over loopback
+POLVO_ALLOWED_HOSTS=           # empty: the two hosts above are allowed already
+```
+
+What the app expects from the proxy, all of it Caddy's default behaviour:
+
+- **Host passed through.** The API and the pages listener answer only to the host names of
+  `POLVO_PUBLIC_URL` and `POLVO_PAGES_URL` plus loopback (S-04, DNS rebinding), and refuse any
+  other `Host` with 403 "This server does not answer for that address". Never rewrite `Host`
+  to the upstream address. A proxy that must send another name: add it to `POLVO_ALLOWED_HOSTS`.
+- **Forwarded headers from loopback.** The API trusts `X-Forwarded-For` only from 127.0.0.1
+  (Fastify `trustProxy`, S-07), for the sign-in rate limit's client address. The proxy must reach
+  4420 and 4430 at 127.0.0.1, which a host-network container or a host service does.
+- **No buffering.** The app streams events (SSE). Caddy flushes `text/event-stream` at once; do
+  not put `encode` (compression) in front of polvo.
+- **HTTPS at the browser.** Cookies are `__Host-` and `Secure`, and the CSRF check compares the
+  `Origin` header with `POLVO_PUBLIC_URL`, so the browser must use exactly `https://<domain>`.
+
+**3. The Caddy site block.** `caddy/polvo.caddy` is ready to paste: `<domain>, *.<domain>`
+bound to `<bind-ip>`, DNS-01 through Cloudflare with the token in the env var `<token-env>`,
+`<domain>` → 127.0.0.1:4420, `pages.<domain>` → 127.0.0.1:4430, every other name → 404. It needs
+a Caddy built with the `caddy-dns/cloudflare` module. Render it and append it to your Caddyfile:
+
+```sh
+sed -e 's/<domain>/polvo.example.org/g' -e 's/<bind-ip>/100.x.y.z/g' \
+    -e 's/<token-env>/CF_API_TOKEN_POLVO/g' deploy/homelab/caddy/polvo.caddy > /tmp/polvo.caddy
+grep -n '<' /tmp/polvo.caddy                  # no placeholder left: prints nothing
+```
+
+The token: a Cloudflare API token with Zone › DNS › Edit on `<domain>`'s zone, in Caddy's
+environment under `<token-env>`. A separate variable from any token you already use, because a
+token scoped to one zone cannot answer the challenge for another. Caddy reads its environment at
+start, so a new variable needs the container recreated, not only a config reload.
+
+For a Caddy in Docker with its config in `/opt/stacks/caddy` (adjust the paths and the container
+name, `docker ps` shows it):
+
+```sh
+cd /opt/stacks/caddy
+sudo cp Caddyfile Caddyfile.bak.$(date +%s)
+sudoedit .env                                 # add: CF_API_TOKEN_POLVO=<token>
+grep -n 'env_file\|CF_API_TOKEN' compose.y*ml # the new variable must reach the container:
+                                              # env_file: .env passes it; an explicit
+                                              # environment: list needs a line for it
+sudo tee -a Caddyfile </tmp/polvo.caddy >/dev/null   # appends: a file bind mount sees it
+# Validate BEFORE restarting: a Caddyfile that does not load takes every site down.
+# --env-file gives the check the new token the running container does not have yet.
+sudo docker exec --env-file .env <caddy-container> caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+#   fails: sudo cp Caddyfile.bak.<time> Caddyfile, fix, try again
+docker compose up -d --force-recreate         # new env; a few seconds of downtime for every
+                                              # site this Caddy serves
+docker logs --since 5m <caddy-container> 2>&1 | grep -i 'polvo\|<domain>\|error'   # certificates obtained
+```
+
+Without a new variable (the token was already there), validate and then reload in place, with no
+downtime: `docker exec <caddy-container> caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile`.
+
+**4. Check.**
+
+```sh
+curl -sI https://<domain>/health              # 200, from a tailnet device
+curl -sI https://pages.<domain>/              # an answer from the pages listener, not 404 from Caddy
+curl -sI https://other.<domain>/              # 404 from Caddy
+```
+
+nginx or another proxy: the same three rules (Host through, connect over 127.0.0.1, no
+buffering of `text/event-stream`), two server names, two upstreams.
 
 ## 9. First-run setup
 
@@ -336,11 +465,11 @@ interfere.
 **Verify:**
 
 ```sh
-sudo ss -tlnp                                # 4420 4421 4422 4430 5432 only on 127.0.0.1
+sudo ss -tlnp                                # 4420-4423, 4430 and POLVO_PG_PORT only on 127.0.0.1
 sudo deploy/homelab/deploy.sh verify         # the same, plus the isolation checks
 # From another LAN device (not on the tailnet), these must fail:
 #   curl -m 3 http://<machine LAN IP>:4420/health
-#   nc -zv -w 3 <machine LAN IP> 5432
+#   nc -zv -w 3 <machine LAN IP> <POLVO_PG_PORT>
 ```
 
 `tailscaled` answers on the tailnet address for ports 443 and 8443; depending on its mode it may
@@ -472,8 +601,14 @@ Set `POLVO_LOG_LEVEL=debug` in `polvo.env` and restart for more detail.
 | A space cannot be opened: "no harness user" | The space has no pool user, or all are taken | Grow `POLVO_AGENT_POOL`, `sudo deploy.sh install`, restart `polvo-api` |
 | Agent cannot use its HOME | `CAP_CHOWN` removed from the unit, or `agent-home/<space>` owned by polvo | `sudo ls -l /var/lib/polvo/agent-home`; it must belong to the pool user |
 | Phone says certificate error or no HTTPS | HTTPS certificates not enabled in the tailnet | Admin console › DNS › HTTPS; `tailscale serve status` |
-| Sign-in loops or "csrf_forbidden" | `POLVO_PUBLIC_URL` does not match the address in the browser | Use exactly `https://<machine>.<tailnet>.ts.net`, no port, no trailing path |
-| `polvo-db` fails to start | Docker down, port 5432 taken by another Postgres | `systemctl status docker`; change the host port in `compose.yaml` and `DATABASE_URL` |
+| Sign-in loops or "csrf_forbidden" | `POLVO_PUBLIC_URL` does not match the address in the browser | Use exactly the address you open (`https://<machine>.<tailnet>.ts.net` or `https://<domain>`), no port, no trailing path |
+| 403 "This server does not answer for that address" | The proxy sends a `Host` that is not the host of `POLVO_PUBLIC_URL`/`POLVO_PAGES_URL` | Pass `Host` through unchanged (section 8b), or add the name to `POLVO_ALLOWED_HOSTS` |
+| Caddy answers but no certificate | DNS-01 token missing in Caddy's env, or scoped to another zone | `docker logs <caddy-container>`; the `<token-env>` variable needs DNS edit on `<domain>`'s zone, and a recreated container |
+| `install` stops: "port N is taken" | Another Postgres holds `POLVO_PG_PORT` | Pick a free port for `POLVO_PG_PORT` and the same in `DATABASE_URL`, rerun install |
+| `polvo-db` fails to start | Docker down, or the port was taken after install | `systemctl status docker`; `sudo ss -tlnp 'sport = :<POLVO_PG_PORT>'` |
+| `install` stops: "POLVO_CLAUDE_BIN resolves to /home/..." | Claude Code installed per user | `sudo npm install -g @anthropic-ai/claude-code`, set `POLVO_CLAUDE_BIN` to it |
+| `release` stops: "no terminal for the sudo password" | Run over SSH without a terminal | `SUDO_ASKPASS` (section 6, "Running it unattended") |
+| Auto fix says checks cannot run | `POLVO_UNTRUSTED_POOL` empty, or its users missing | Set it, `sudo deploy.sh install`, restart `polvo-api` |
 | Disk fills | Backups, release folders, checkouts | `sudo du -sh /var/backups/polvo /opt/polvo/releases /var/lib/polvo/*`; lower the keep counts |
 | OOM kills inside the unit | More runs than memory | Lower `POLVO_MAX_RUNS`, or raise `MemoryMax` in the unit |
 | New pool users have no effect | `polvo` joined the groups but the process predates it | `sudo systemctl restart polvo-api` |
@@ -531,7 +666,8 @@ READMEs as they are. Where they differ, these files follow the code.
 
 1. The entry is `apps/api/dist/main.js`, produced by `pnpm build` at the repo root; it listens
    on `POLVO_HOST:POLVO_PORT` (4420), the pages listener on 127.0.0.1:4430, the MCP proxy on
-   127.0.0.1:4421 and the egress proxy on 127.0.0.1:4422, never on another interface.
+   127.0.0.1:4421, the egress proxy on 127.0.0.1:4422 and the model proxy on 127.0.0.1:4423,
+   never on another interface.
 2. `apps/api/bin/polvo.mjs migrate` keeps working from the built output (`dist/ops/cli.js`).
 3. On SIGTERM it ends runs and exits within 30 s (`TimeoutStopSec`); on a fatal boot error it
    exits non-zero.
@@ -566,3 +702,9 @@ READMEs as they are. Where they differ, these files follow the code.
   `plugin-claude` on macOS through a proxy, not behind this firewall).
 - `ProtectProc=invisible` and `PrivateTmp=yes` with the harness CLIs.
 - Shared clones across OS users (`packages/workspaces`, "to check on the homelab").
+- Sandboxed checks as a slot user: the engine chowns the session's checkout to the slot uid,
+  but the checkout's parent (`checkouts/<space>/`, the space's group, no access for others) may
+  still stop the slot from entering it. If Auto fix's checks fail with "Permission denied" on
+  the checkout, that is the cause; it needs an engine fix, not a deploy one.
+- The Caddy block (8b) was checked with `caddy adapt --validate` on stock Caddy without the
+  Cloudflare line; the `dns cloudflare` part is checked only by your own `caddy validate`.

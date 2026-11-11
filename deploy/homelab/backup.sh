@@ -61,6 +61,9 @@ for n in KEEP_DB KEEP_DATA; do
   [[ ${!n} =~ ^[1-9][0-9]*$ ]] || die "POLVO_BACKUP_$n must be a whole number of at least 1"
 done
 
+# The dump goes through `compose exec`, never the host port, so POLVO_PG_PORT does not matter
+# here; Compose still reads the .env beside the compose file, so it sees the same service as
+# polvo-db.service and never wants to recreate it.
 compose() { docker compose -f "$COMPOSE_FILE" "$@"; }
 
 # Keep the newest $3 files matching $2 in directory $1 (names sort by time), delete the rest.
