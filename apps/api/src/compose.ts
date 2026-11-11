@@ -55,7 +55,7 @@ import { createAssist, createRouter, routerConfigFromEnv } from "@polvo/router";
 import type { Candidate } from "@polvo/router";
 import type { HarnessCheck } from "@polvo/shared";
 import { webToolsHost, type FetchLike } from "@polvo/web-tools";
-import { createWorkspaces } from "@polvo/workspaces";
+import { createWorkspaces, loopbackGitBaseFromEnv } from "@polvo/workspaces";
 import type { DestinationStream, Logger } from "pino";
 
 import { createApp } from "./app.js";
@@ -347,7 +347,14 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
 
   const credentials = createCredentialStore({ masterKey: config.credentialsMasterKey, redactor });
   const budget = createBudgetService();
-  const workspaces = createWorkspaces({ dataDir, isSensitivePath, knownHostsFile: path.join(dataDir, "known_hosts") });
+  // Plain http only to a loopback fake GitHub (POLVO_GITHUB_GIT_BASE), never in production.
+  const loopbackGitBase = loopbackGitBaseFromEnv(env);
+  const workspaces = createWorkspaces({
+    dataDir,
+    isSensitivePath,
+    knownHostsFile: path.join(dataDir, "known_hosts"),
+    ...(loopbackGitBase ? { allowLoopbackHttp: { base: loopbackGitBase } } : {}),
+  });
   let egress: EgressProxy | null = null;
   if (config.isolation === "users") {
     egress = createEgressProxy({ port: ports.egress, log: log.child({ area: "egress" }) });

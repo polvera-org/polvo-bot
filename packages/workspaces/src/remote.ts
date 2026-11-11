@@ -18,12 +18,67 @@ export type GitAuth =
     }
   | { kind: "token"; username: string; token: string };
 
-export type RemoteKind = "file" | "https" | "ssh";
+export type RemoteKind = "file" | "https" | "ssh" | "http";
 
 const SCP_RE = /^([A-Za-z0-9._-]+@)?([A-Za-z0-9.-]+):(?!\/\/)(.+)$/;
 
+/**
+ * Plain http to a loopback literal, checked on the raw string (no user-info, no shorthand like
+ * `127.1`, no other host): `127.0.0.1`, `[::1]` or `localhost`, an optional port, then a path.
+ */
+const LOOPBACK_HTTP_RE = /^http:\/\/(?:127\.0\.0\.1|\[::1\]|localhost)(?::\d{1,5})?(?:\/|$)/i;
+
+/** True for an `http://` URL whose host is a loopback literal and that carries no credentials. */
+export function isLoopbackHttpUrl(url: string): boolean {
+  if (typeof url !== "string" || !LOOPBACK_HTTP_RE.test(url) || /[\0\s]/.test(url)) return false;
+  try {
+    const u = new URL(url);
+    return u.protocol === "http:" && !u.username && !u.password;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The loopback http git base dev and test setups may clone from (a fake GitHub), or null. Only when
+ * `POLVO_GITHUB_GIT_BASE` is itself a loopback http URL and `NODE_ENV` is not "production".
+ */
+export function loopbackGitBaseFromEnv(
+  env: Readonly<Record<string, string | undefined>>,
+): string | null {
+  if (env.NODE_ENV === "production") return null;
+  const base = env.POLVO_GITHUB_GIT_BASE?.trim().replace(/\/+$/, "");
+  return base && isLoopbackHttpUrl(base) ? base : null;
+}
+
+/** An `http://` remote under `allowLoopbackHttp`: no credentials, and a loopback literal host. */
+function checkLoopbackHttp(url: string): "http" {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    throw new WorkspaceError("config", "unsupported remote URL");
+  }
+  if (u.username || u.password) {
+    throw new WorkspaceError(
+      "config",
+      "credentials must not be part of the URL; store a credential instead",
+    );
+  }
+  if (!isLoopbackHttpUrl(url))
+    throw new WorkspaceError("config", "plain http is allowed only to a loopback host");
+  return "http";
+}
+
 /** Classify a remote URL. Refuses option-like URLs, credentials in URLs and unknown transports. */
-export function classifyRemoteUrl(url: string, o: { allowLocal: boolean }): RemoteKind {
+export function classifyRemoteUrl(
+  url: string,
+  o: {
+    allowLocal: boolean;
+    /** Accept `http://` to a loopback literal (dev and test fake GitHub only). Default false. */
+    allowLoopbackHttp?: boolean;
+  },
+): RemoteKind {
   if (
     typeof url !== "string" ||
     !url ||
@@ -53,6 +108,7 @@ export function classifyRemoteUrl(url: string, o: { allowLocal: boolean }): Remo
     }
     return "https";
   }
+  if (o.allowLoopbackHttp && /^http:\/\//i.test(url)) return checkLoopbackHttp(url);
   if (/^ssh:\/\//i.test(url)) {
     let u: URL;
     try {
@@ -103,16 +159,26 @@ const shQuote = (s: string): string => `'${s.replaceAll("'", `'\\''`)}'`;
 export async function withRemoteEnv<T>(
   url: string,
   auth: GitAuth | undefined,
-  o: { allowLocal: boolean; knownHostsFile?: string; tmpRoot?: string },
+  o: {
+    allowLocal: boolean;
+    /** See `classifyRemoteUrl`. Adds `http` to this call's protocols only for a loopback remote. */
+    allowLoopbackHttp?: boolean;
+    knownHostsFile?: string;
+    tmpRoot?: string;
+  },
   fn: (extraEnv: Record<string, string>, protocols: Protocol[]) => Promise<T>,
 ): Promise<T> {
-  const kind = classifyRemoteUrl(url, { allowLocal: o.allowLocal });
+  const kind = classifyRemoteUrl(url, {
+    allowLocal: o.allowLocal,
+    allowLoopbackHttp: Boolean(o.allowLoopbackHttp),
+  });
   if (kind === "file") return fn({}, ["file"]);
   if (!auth) return fn({}, [kind]);
   const dir = await mkdtemp(path.join(o.tmpRoot ?? tmpdir(), "polvo-git-auth-"));
   try {
     if (auth.kind === "token") {
-      if (kind !== "https")
+      // http is only ever classified for a loopback literal with the option set.
+      if (kind !== "https" && kind !== "http")
         throw new WorkspaceError("config", "a token credential needs an https URL");
       const askpass = path.join(dir, "askpass.sh");
       await writeFile(
@@ -126,7 +192,7 @@ export async function withRemoteEnv<T>(
           POLVO_GIT_USERNAME: auth.username,
           POLVO_GIT_TOKEN: auth.token,
         },
-        ["https"],
+        [kind],
       );
     }
     if (kind !== "ssh")

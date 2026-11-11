@@ -44,6 +44,11 @@ It knows two tokens, `github_pat_fake_valid_token_0001` (every permission) and
 With `FAKE_GITHUB_GIT_ROOT` set to a folder of bare repos (`<root>/acme/app.git`) it also serves
 them over smart HTTP through `git http-backend`, so a managed workspace can clone.
 
+Plain `http://` remotes are refused everywhere except here: when `POLVO_GITHUB_GIT_BASE` is an
+`http://` URL to a loopback literal (`127.0.0.1`, `[::1]` or `localhost`) and `NODE_ENV` is not
+`production`, the API lets workspaces clone, fetch and push, with a token credential, under that
+base only. No other http remote is ever allowed.
+
 ## Tests
 
 ```sh
