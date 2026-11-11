@@ -12,6 +12,7 @@ import type pg from "pg";
 import type { Logger } from "pino";
 
 import type { ApiConfig } from "./config.js";
+import type { PushNotifier } from "./push/index.js";
 
 export type Assist = ReturnType<typeof createAssist>;
 
@@ -62,4 +63,9 @@ export interface ApiDeps {
   version: string;
   /** Where the server runs, in plain words, for Settings › About. Default "This computer". */
   hostLabel?: string;
+  /**
+   * Web Push (`src/push`): listens to the kernel's events and sends to the owner's devices.
+   * Absent (hosts that never send, some tests): `/api/push` says push is off.
+   */
+  push?: PushNotifier;
 }
