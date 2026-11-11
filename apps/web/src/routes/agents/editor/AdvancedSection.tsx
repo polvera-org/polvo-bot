@@ -17,7 +17,7 @@ const AUTO = "Let polvo choose";
 
 /**
  * Advanced, closed unless asked for. Every row has a default that works and one line of help.
- * Anything about the program the agent thinks with, models, tools or logins lives only here.
+ * Anything about the harness the agent runs on, models, tools or logins lives only here.
  */
 export function AdvancedSection({
   form,
@@ -42,7 +42,7 @@ export function AdvancedSection({
   const budget = useBudget().data;
   const options = useAgentEditorOptions().data;
   const tools = options?.tools ?? [];
-  // Programs as this machine has them (switched on, installed, signed in), from the editor's
+  // Harnesses as this machine has them (switched on, installed, signed in), from the editor's
   // options; the space's harness list is the fallback while those load.
   const programs =
     options?.programs && options.programs.length > 0
@@ -85,16 +85,16 @@ export function AdvancedSection({
 
         <RowGroup title="What it thinks with">
           <FormField
-            label="Program"
+            label="Harness"
             description={
               harness && !harness.ready && harness.reason
                 ? harness.reason
-                : "The program the agent thinks with (Claude Code, Cursor). Leave it and polvo picks the right one for each job."
+                : "The harness the agent runs on (Claude Code, Cursor). Leave it and polvo picks the right one for each job."
             }
           >
             {(ids) => (
               <Select
-                aria-label="Program"
+                aria-label="Harness"
                 aria-describedby={ids.describedBy}
                 value={form.harness}
                 onChange={(v) => onChange({ harness: v, model: "" })}

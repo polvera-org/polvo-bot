@@ -60,7 +60,7 @@ describe("agent editor: new agent", () => {
     expect(await screen.findByText(/already have an agent with that name/)).toBeInTheDocument();
   });
 
-  it("keeps Advanced closed, and shows the program and tools only inside it", async () => {
+  it("keeps Advanced closed, and shows the harness and tools only inside it", async () => {
     const user = userEvent.setup();
     renderApp("/agents/new", polvera);
     await screen.findByRole("textbox", { name: "Name" });
@@ -69,6 +69,9 @@ describe("agent editor: new agent", () => {
     await user.click(screen.getByRole("button", { name: /Advanced/ }));
     expect(await screen.findByText("What it thinks with")).toBeInTheDocument();
     expect(screen.getAllByText("Let polvo choose").length).toBeGreaterThan(0);
+    // The owner's word for Claude Code or Cursor is "harness", not "program".
+    expect(screen.getByText("Harness")).toBeInTheDocument();
+    expect(screen.queryByText("Program")).toBeNull();
     expect(await screen.findByText("Read files")).toBeInTheDocument();
   });
 

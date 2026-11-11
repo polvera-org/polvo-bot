@@ -93,7 +93,7 @@ describe("profile wording", () => {
     });
   });
 
-  it("names the program, or says polvo picks", () => {
+  it("names the harness, or says polvo picks", () => {
     expect(thinksWithLine(null)).toContain("Polvo picks");
     expect(
       thinksWithLine({ harness: "claude", harnessName: "Claude Code", model: "s", modelName: "Sonnet" }),
