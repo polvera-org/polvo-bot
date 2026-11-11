@@ -1,0 +1,356 @@
+import {
+  githubConnectionSchema,
+  githubLimitsSchema,
+  githubOverviewSchema,
+  githubRepoListSchema,
+  githubRepoSchema,
+  githubRunPageSchema,
+  type GithubConnectionDto,
+  type GithubRepoDto,
+  type GithubRunDto,
+} from "@polvo/shared";
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it } from "vitest";
+
+import type { MockServer } from "../src/mock";
+import { GITHUB_SCENARIOS } from "../src/mock/fixtures/github";
+import { SPACE } from "../src/mock/fixtures/ids";
+import { GITHUB_DEMO_STATES } from "../src/routes/settings/GithubSettings";
+import {
+  approvalHref,
+  autoFixBlocked,
+  checkLimit,
+  filterRepos,
+  findingsText,
+  runFace,
+  runLabel,
+  runTone,
+  tokenState,
+  tokenWorks,
+  usageText,
+} from "../src/routes/settings/githubWords";
+import { renderApp } from "./helpers";
+
+const polvera = { spaceId: SPACE.polvera };
+const BOT = "polvera-org/polvo-bot";
+const SITE = "polvera-org/site";
+const DOTFILES = "nicolas/dotfiles";
+
+const api = (server: MockServer, path: string, init: RequestInit = {}, space = SPACE.polvera) =>
+  server.fetch(`/api/plugins/github${path}`, {
+    ...init,
+    headers: { "x-space-id": space, "content-type": "application/json" },
+  });
+const post = (server: MockServer, path: string, body: unknown, method = "POST") =>
+  api(server, path, { method, body: JSON.stringify(body) });
+const pretend = (server: MockServer, scenario: string) => post(server, "/demo", { scenario });
+
+const faces = (el: ParentNode) => el.querySelectorAll(".polvo-agent-avatar, .polvo-character");
+const repoGroup = (name: string) => screen.findByRole("group", { name });
+
+const connection = (over: Partial<GithubConnectionDto>): GithubConnectionDto => ({
+  status: "ok",
+  message: "",
+  login: "polvo-bot",
+  userId: 1,
+  avatarUrl: null,
+  tokenKind: "fine_grained",
+  scopes: [],
+  missing: [],
+  expiresAt: null,
+  tokenPageUrl: "https://github.com/settings/personal-access-tokens/new",
+  checkedAt: null,
+  ...over,
+});
+
+const repo = (over: Partial<GithubRepoDto["settings"]>, rest: Partial<GithubRepoDto> = {}) => ({
+  canPush: true,
+  archived: false,
+  settings: {
+    autoReview: false,
+    autoFix: false,
+    paused: false,
+    harness: "claude" as const,
+    reviewsPerDay: 20,
+    fixesPerDay: 5,
+    checks: [],
+    ...over,
+  },
+  ...rest,
+});
+
+describe("github settings: the rules and the words", () => {
+  it("says each token state in words with one tone", () => {
+    const now = Date.parse("2026-11-10T12:00:00Z");
+    expect(tokenState(connection({ status: "ok" }))).toEqual({ tone: "done", label: "Connected" });
+    expect(
+      tokenState(connection({ status: "expiring", expiresAt: "2026-11-13T11:00:00Z" }), now),
+    ).toEqual({ tone: "needs", label: "Expires in 3 days" });
+    expect(tokenState(connection({ status: "insufficient_scopes" })).tone).toBe("needs");
+    expect(tokenState(connection({ status: "expired" }))).toEqual({
+      tone: "failed",
+      label: "Expired",
+    });
+    expect(tokenState(connection({ status: "invalid" })).label).toBe("Not accepted");
+    expect(tokenState(connection({ status: "missing" })).tone).toBe("quiet");
+    expect(tokenWorks(connection({ status: "expiring" }))).toBe(true);
+    expect(tokenWorks(connection({ status: "expired" }))).toBe(false);
+  });
+
+  it("keeps Auto fix off until Auto review is on and the bot can push", () => {
+    expect(autoFixBlocked(repo({ autoReview: false }))).toBe("Turn on Auto review first.");
+    expect(autoFixBlocked(repo({ autoReview: true }, { canPush: false }))).toMatch(/only read/);
+    expect(
+      autoFixBlocked(
+        repo({ autoReview: true }),
+        connection({ missing: [{ permission: "contents", access: "write" }] }),
+      ),
+    ).toMatch(/Contents: Read and write/);
+    expect(autoFixBlocked(repo({ autoReview: true }, { archived: true }))).toMatch(/archived/);
+    expect(autoFixBlocked(repo({ autoReview: true }))).toBeNull();
+  });
+
+  it("maps a run's state to the Reviewer's face, a tone and words", () => {
+    expect(runFace("running")).toBe("working");
+    expect(runFace("queued")).toBe("working");
+    expect(runFace("posted")).toBe("done");
+    expect(runFace("fixed")).toBe("done");
+    expect(runFace("escalated")).toBe("needs-you");
+    expect(runFace("failed")).toBe("failed");
+    expect(runFace("skipped")).toBe("idle");
+    expect(runTone("escalated")).toBe("needs");
+    expect(runLabel({ kind: "fix", state: "fixed" })).toBe("Fix PR opened");
+    expect(runLabel({ kind: "review", state: "escalated" })).toBe("Waiting for you");
+    expect(findingsText({ minor: 2, needsHuman: 1 })).toBe("2 small things, 1 for you");
+    expect(findingsText({ minor: 0, needsHuman: 0 })).toBeNull();
+  });
+
+  it("points an escalated run at its automation run", () => {
+    const r = {
+      state: "escalated",
+      links: { automationId: "a", automationRunId: "r" },
+    } as unknown as GithubRunDto;
+    expect(approvalHref(r)).toBe("/automations/a/runs/r");
+    expect(approvalHref({ ...r, state: "posted" })).toBeNull();
+  });
+
+  it("finds repos by every word, checks limits and says when one is used up", () => {
+    const list = [{ fullName: "polvera-org/site" }, { fullName: "nicolas/dotfiles" }];
+    expect(filterRepos(list, "  ")).toHaveLength(2);
+    expect(filterRepos(list, "POLVERA site")).toEqual([{ fullName: "polvera-org/site" }]);
+    expect(checkLimit("20", "reviewsPerDay")).toEqual({ value: 20 });
+    expect(checkLimit("501", "reviewsPerDay")).toHaveProperty("error");
+    expect(checkLimit("2.5", "fixesPerDay")).toHaveProperty("error");
+    expect(checkLimit("", "fixesPerDay")).toHaveProperty("error");
+    const u = { repo: BOT, reviews: 20, reviewsPerDay: 20, fixes: 1, fixesPerDay: 5 };
+    expect(usageText(u)).toEqual({ text: "Today's 20 reviews are used. More tomorrow.", full: true });
+    expect(usageText({ ...u, reviews: 3 })?.full).toBe(false);
+  });
+
+  it("offers the mock's scenarios, word for word", () => {
+    expect(GITHUB_DEMO_STATES.map((s) => [s.id, s.label])).toEqual(
+      GITHUB_SCENARIOS.map((s) => [s.id, s.label]),
+    );
+  });
+});
+
+describe("github settings: the mock speaks the contract", () => {
+  it("answers every scenario in the shared shapes", async () => {
+    const { server } = renderApp("/", polvera);
+    for (const { id } of GITHUB_SCENARIOS) {
+      expect((await pretend(server, id)).status).toBe(200);
+      const overview = githubOverviewSchema.parse(await (await api(server, "/overview")).json());
+      githubLimitsSchema.parse(await (await api(server, "/limits")).json());
+      githubRunPageSchema.parse(await (await api(server, "/runs?limit=100")).json());
+      const repos = await api(server, "/repos");
+      if (tokenWorks(overview.connection)) githubRepoListSchema.parse(await repos.json());
+      else expect(repos.status).toBe(409);
+    }
+  });
+
+  it("refuses Auto fix without Auto review, and switches a custom repo only through reset", async () => {
+    const { server } = renderApp("/", polvera);
+    const bad = await post(server, `/repos/${DOTFILES}`, { autoReview: false, autoFix: true }, "PATCH");
+    expect(bad.status).toBe(400);
+    // Review off takes fix off with it.
+    const off = githubRepoSchema.parse(
+      await (await post(server, `/repos/${BOT}`, { autoReview: false }, "PATCH")).json(),
+    );
+    expect(off.settings).toMatchObject({ autoReview: false, autoFix: false });
+    expect(off.automation).toBeNull();
+    // The bot can only read dotfiles: fix is refused even with review on.
+    expect((await post(server, `/repos/${DOTFILES}`, { autoReview: true }, "PATCH")).status).toBe(200);
+    expect((await post(server, `/repos/${DOTFILES}`, { autoFix: true }, "PATCH")).status).toBe(409);
+    // site's automation was edited by hand.
+    expect((await post(server, `/repos/${SITE}`, { autoReview: false }, "PATCH")).status).toBe(409);
+    expect((await post(server, `/repos/${SITE}/automation/reset`, {})).status).toBe(400);
+    const reset = githubRepoSchema.parse(
+      await (await post(server, `/repos/${SITE}/automation/reset`, { discardEdits: true })).json(),
+    );
+    expect(reset.view).toBe("switches");
+  });
+
+  it("checks a token before saving it", async () => {
+    const { server } = renderApp("/", polvera);
+    await pretend(server, "no_token");
+    const wrong = await post(server, "/connection", { token: "xoxb-1234567890123456789012" });
+    expect(wrong.status).toBe(400);
+    expect((await wrong.json()).error.details.issues[0].key).toBe("token");
+    const ok = await post(server, "/connection", { token: "github_pat_11ABCDEFG0123456789_x" });
+    expect(githubConnectionSchema.parse(await ok.json()).status).toBe("ok");
+  });
+
+  it("asks for the plugin to be switched on first", async () => {
+    const { server } = renderApp("/", polvera);
+    expect((await api(server, "/overview", {}, SPACE.caci)).status).toBe(409);
+  });
+});
+
+describe("github settings: the screen", () => {
+  it("is reachable from Settings while the plugin is on", async () => {
+    const user = userEvent.setup();
+    const { router } = renderApp("/settings", polvera);
+    await user.click(await screen.findByRole("link", { name: /^GitHub/ }));
+    expect(router.state.location.pathname).toBe("/settings/github");
+    expect(await screen.findByRole("heading", { level: 1, name: "GitHub" })).toBeInTheDocument();
+  });
+
+  it("shows the bot, the repos and the toggle rules", async () => {
+    const user = userEvent.setup();
+    renderApp("/settings/github", polvera);
+    expect(await screen.findByText("polvo-bot")).toBeInTheDocument();
+    const bot = await repoGroup(BOT);
+    expect(within(bot).getByRole("switch", { name: `Auto review for ${BOT}` })).toBeChecked();
+    expect(within(bot).getByRole("switch", { name: `Auto fix for ${BOT}` })).toBeChecked();
+    expect(within(bot).getByLabelText("Private")).toBeInTheDocument();
+    expect(within(bot).getByText(/forks get a review only/)).toBeInTheDocument();
+
+    const dot = await repoGroup(DOTFILES);
+    const fix = within(dot).getByRole("switch", { name: `Auto fix for ${DOTFILES}` });
+    expect(fix).toBeDisabled();
+    expect(within(dot).getByText("Turn on Auto review first.")).toBeInTheDocument();
+    await user.click(within(dot).getByRole("switch", { name: `Auto review for ${DOTFILES}` }));
+    await waitFor(() =>
+      expect(
+        within(dot).getByRole("switch", { name: `Auto review for ${DOTFILES}` }),
+      ).toBeChecked(),
+    );
+    // Review is on now, but the bot can only read this repo.
+    expect(await within(dot).findByText(/can only read this repository/)).toBeInTheDocument();
+    expect(within(dot).getByRole("switch", { name: `Auto fix for ${DOTFILES}` })).toBeDisabled();
+    // The program picker is the kit's, never a native select.
+    expect(within(dot).getByRole("combobox", { name: `Runs on for ${DOTFILES}` })).toBeInTheDocument();
+    expect(document.querySelector("select")).toBeNull();
+  });
+
+  it("shows a custom automation with links instead of switches, and resets it after asking", async () => {
+    const user = userEvent.setup();
+    renderApp("/settings/github", polvera);
+    const site = await repoGroup(SITE);
+    expect(within(site).getByText("Custom automation")).toBeInTheDocument();
+    expect(within(site).queryByRole("switch")).toBeNull();
+    const open = within(site).getByRole("link", { name: "Open it in Automations" });
+    expect(open.getAttribute("href")).toMatch(/^\/automations\/[0-9a-f-]{36}$/);
+    expect(within(site).getByRole("link", { name: "Label docs PRs" })).toBeInTheDocument();
+
+    await user.click(within(site).getByRole("button", { name: "Reset…" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent(/edits .* are lost/);
+    expect(faces(dialog)).toHaveLength(0);
+    await user.click(within(dialog).getByRole("button", { name: "Reset and lose my edits" }));
+    expect(
+      await within(site).findByRole("switch", { name: `Auto review for ${SITE}` }),
+    ).toBeChecked();
+  });
+
+  it("walks through setting up a token, with no face on it", async () => {
+    const user = userEvent.setup();
+    renderApp("/settings/github", polvera);
+    await screen.findByText("polvo-bot");
+    await user.click(screen.getByRole("button", { name: "Demo states" }));
+    await user.click(screen.getByRole("button", { name: "Not connected" }));
+    const section = await screen.findByRole("region", { name: "Connect a bot account" });
+    expect(faces(section)).toHaveLength(0);
+    expect(
+      within(section).getByRole("link", { name: /Open GitHub's token page/ }).getAttribute("href"),
+    ).toMatch(/^https:\/\/github\.com\//);
+    expect(within(section).getByText("Contents")).toBeInTheDocument();
+    await user.type(within(section).getByLabelText("Bot account token"), "nope-not-a-token-at-all");
+    await user.click(within(section).getByRole("button", { name: "Connect" }));
+    expect(await within(section).findByText(/doesn't look like a GitHub token/)).toBeInTheDocument();
+    const field = within(section).getByLabelText("Bot account token");
+    await user.clear(field);
+    await user.type(field, "github_pat_11ABCDEFG0123456789_x");
+    await user.click(within(section).getByRole("button", { name: "Connect" }));
+    expect(await repoGroup(BOT)).toBeInTheDocument();
+  });
+
+  it("says when the token expires soon, ran out or misses a permission", async () => {
+    const user = userEvent.setup();
+    renderApp("/settings/github", polvera);
+    await screen.findByText("polvo-bot");
+    await user.click(screen.getByRole("button", { name: "Demo states" }));
+    await user.click(screen.getByRole("button", { name: "Token expires soon" }));
+    expect(await screen.findByText("Expires in 3 days")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Token misses a permission" }));
+    expect(await screen.findByText("Missing a permission")).toBeInTheDocument();
+    expect(await screen.findByText(/set Contents to Read and write/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Token expired" }));
+    expect(await screen.findByText("Expired")).toBeInTheDocument();
+    // With no working token the repos go, and the paste field is there at once.
+    await waitFor(() => expect(screen.queryByRole("group", { name: BOT })).toBeNull());
+    expect(screen.getByLabelText("Bot account token")).toBeInTheDocument();
+  });
+
+  it("disconnects after asking, with no face on the question", async () => {
+    const user = userEvent.setup();
+    renderApp("/settings/github", polvera);
+    await user.click(await screen.findByRole("button", { name: "Disconnect…" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(faces(dialog)).toHaveLength(0);
+    await user.click(within(dialog).getByRole("button", { name: "Disconnect" }));
+    expect(await screen.findByRole("region", { name: "Connect a bot account" })).toBeInTheDocument();
+  });
+
+  it("says an escalated run waits for you and where to answer", async () => {
+    const user = userEvent.setup();
+    renderApp("/settings/github", polvera);
+    await screen.findByText("polvo-bot");
+    await user.click(screen.getByRole("button", { name: "Demo states" }));
+    await user.click(screen.getByRole("button", { name: "A run needs you" }));
+    const answer = await screen.findByRole("link", { name: "Answer it in the automation's run" });
+    expect(answer.getAttribute("href")).toMatch(/^\/automations\/[0-9a-f-]{36}\/runs\/[0-9a-f-]{36}$/);
+    expect(screen.getAllByText("2 small things, 1 for you").length).toBeGreaterThan(0);
+  });
+
+  it("says when a daily limit is reached", async () => {
+    const user = userEvent.setup();
+    renderApp("/settings/github", polvera);
+    await screen.findByText("polvo-bot");
+    await user.click(screen.getByRole("button", { name: "Demo states" }));
+    await user.click(screen.getByRole("button", { name: "Daily limit reached" }));
+    const bot = await repoGroup(BOT);
+    expect(await within(bot).findByText("Today's 20 reviews are used. More tomorrow.")).toBeInTheDocument();
+  });
+
+  it("searches when there are many repos, and pages the activity", async () => {
+    const user = userEvent.setup();
+    renderApp("/settings/github", polvera);
+    await screen.findByText("polvo-bot");
+    expect(screen.queryByRole("searchbox", { name: "Find a repository" })).toBeNull();
+    await user.click(await screen.findByRole("button", { name: "Show older" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Show older" })).toBeNull());
+    await user.click(screen.getByRole("button", { name: "Demo states" }));
+    await user.click(screen.getByRole("button", { name: "Connected, 14 repos" }));
+    const search = await screen.findByRole("searchbox", { name: "Find a repository" });
+    await user.type(search, "talks");
+    await waitFor(() => expect(screen.queryByRole("group", { name: BOT })).toBeNull());
+    expect(screen.getByRole("group", { name: "nicolas/talks" })).toBeInTheDocument();
+  });
+
+  it("asks to switch the plugin on where it is off", async () => {
+    renderApp("/settings/github", { spaceId: SPACE.caci });
+    expect(await screen.findByText("The GitHub plugin is switched off")).toBeInTheDocument();
+  });
+});

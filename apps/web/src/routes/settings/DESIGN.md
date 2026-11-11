@@ -20,6 +20,7 @@ section is a real URL, and each page stays short enough for a phone.
 | `/settings/workspaces` ("Folders": the word "workspace" is never shown) | one sentence on what a folder is, then the list | Add a folder | git branch, clone address under "Advanced"; the git words appear only in that disclosure |
 | `/settings/credentials` | a reassurance line, then the model-routing row, then keys by what they are for | Add a key | which sites it may be used on (Advanced) |
 | `/settings/budgets` | what was spent this month, as one calm bar and a list of who spent it | Edit the limits through rows | per-job limit |
+| `/settings/github` (row under "Connected services" while the plugin is on) | the bot account and its token's state; before a token, a four-step setup guide and the paste field | none in the bar; each row acts on itself | daily limits under a disclosure per repo; "Demo states" on the mock only |
 | `/settings/about` | who is signed in | none; Sign out is a quiet row | the programs list is a group, not a table; "Danger zone" last: delete this space, delete account (each a dialog that lists what goes, then asks for `sudo delete <space name>` and the password) |
 
 ## Direction A
@@ -57,6 +58,30 @@ a row is printed on the row with no tile behind it. Icons are Phosphor through t
 Checked against the glossary: "Keys & logins" (not credentials); "A folder of work an agent can
 open: usually a project's code" (not repository); "programs" for harnesses (with the names
 Claude Code and Cursor); "space" glossed on its screen. No token counts anywhere. No "tenant".
+
+## GitHub (`/settings/github`)
+
+The plugin's own screen, for a non-engineer (contract: `docs/plans/health-github.contract.md`).
+Top to bottom: the connection, the repositories, recent activity, "Pause everything".
+
+- **Connection.** Before a token: four numbered steps printed on the page (bot account, add it to
+  the repos, a fine-grained token with the four permissions listed and a link to GitHub's page,
+  paste it). After: the bot's login and avatar, the token's state as a `StatusPill` (done,
+  lime for expiring or a missing permission, flame for expired or not accepted) with GitHub's
+  message and the fix, Check again, a "Paste a new token" disclosure (open by itself when the
+  token no longer works) and Disconnect (a plain ink confirm: nothing is deleted). The paste
+  field, the disconnect and the reset dialogs are consent surfaces: no face anywhere on them.
+- **Repositories.** One row each, printed on the group: the Reviewer's face shows the last run's
+  state (sleeping while paused), the name with a lock for private, the last activity and today's
+  use against the limits (lime words when a limit is reached). Under it the two switches (Auto
+  fix stays off with the reason until Auto review is on and the bot can push), the program
+  picker (the kit's `Select`), and the daily limits under a disclosure. A repo whose automation
+  was edited shows "Custom automation" with a link to it and Reset… (a flame-edged confirm: the
+  edits cannot be brought back) instead of the switches. A search box appears above 8 repos.
+- **Recent activity.** The Reviewer's face per run, the state in words, the findings, plain-text
+  PR title, links out. An escalated run says it waits for you and links to the automation run
+  where the yes or no lives. "Show older" pages by cursor. It refreshes every 2 s while a run is
+  going, every 30 s otherwise, and not at all in a hidden tab.
 
 ## Moments of delight
 

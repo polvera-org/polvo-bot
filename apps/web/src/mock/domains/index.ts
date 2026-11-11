@@ -4,6 +4,7 @@ import { routes as agentProfile } from "./agentProfile";
 import { freshInstall, routes as auth } from "./auth";
 import { routes as automations } from "./automations";
 import { routes as chat } from "./chat";
+import { routes as github } from "./github";
 import { routes as market } from "./market";
 import { routes as pages } from "./pages";
 import { routes as plugins } from "./plugins";
@@ -29,6 +30,7 @@ export const allRoutes: MockRoute[] = [
   ...automations,
   ...pages,
   ...plugins,
+  ...github,
   ...market,
   ...settings,
   // Mock-only: Settings → General → Reset demo data. Back to a fresh install, so the first run

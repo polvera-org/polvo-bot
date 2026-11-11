@@ -15,6 +15,7 @@ import {
   type PluginRuntimeRow,
   type PluginScenario,
 } from "../fixtures/plugins";
+import { connectionFor, isGithubScenario } from "../fixtures/github";
 import { HttpError, invalid, notFound, parse, route, type MockContext } from "../http";
 import { T, type AgentRow, type AutomationRow, type PluginStateRow } from "../types";
 import { installEntry } from "./market";
@@ -210,6 +211,28 @@ function healthOf(
       detail: { workspace: "caci-co" },
       checks: [...base, check("connected", "Connected to Slack", "ok", "In the caci-co workspace")],
     };
+  }
+  if (m.id === "github") {
+    // The scenario follows the GitHub screen (connect, disconnect, Demo states there).
+    const c = connectionFor(isGithubScenario(rt.scenario) ? rt.scenario : "no_token", Date.now());
+    const token = check(
+      "token",
+      "Bot account token",
+      c.status === "ok" ? "ok" : c.status === "missing" ? "unknown" : "problem",
+      c.login ? `Signed in as ${c.login}` : undefined,
+    );
+    if (c.status === "missing")
+      return {
+        status: "unavailable",
+        message: "GitHub is not connected yet.",
+        fix: "Open Settings, then GitHub, and follow the steps to connect a bot account.",
+        checks: [token],
+      };
+    if (c.status === "expired" || c.status === "invalid")
+      return { status: "unavailable", message: c.message, fix: c.fix, checks: [token] };
+    if (c.status !== "ok")
+      return { status: "degraded", message: c.message, fix: c.fix, checks: [token] };
+    return { status: "ok", message: c.message, checks: [token] };
   }
   // research
   const hasKey = rt.secretsSet.includes("sonarKey");

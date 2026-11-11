@@ -23,6 +23,7 @@ import {
 import { bundledAgents, bundledAutomations } from "../fixtures/automations-bundled";
 import { fullEditorCatalog } from "../fixtures/automations-catalog";
 import { researchDigestBundle } from "../fixtures/automations";
+import { githubNodeTypes } from "../fixtures/github";
 import { AUTOMATION, OWNER } from "../fixtures/ids";
 import { coreNodeTypes, pluginManifests } from "../fixtures/plugins";
 import { HttpError, invalid, notFound, parse, route, type MockContext } from "../http";
@@ -67,7 +68,10 @@ export function catalogFor(ctx: MockContext): EditorCatalog {
         pluginName: m.name,
         reason: `Switch ${m.name} on in Settings, under Plugins, to use its steps.`,
       })),
-    nodeTypes: fullEditorCatalog.nodeTypes.filter((n) => has(n.pluginId)),
+    // GitHub's step types come from the shared schemas (`fixtures/github.ts`), not the generator.
+    nodeTypes: [...fullEditorCatalog.nodeTypes, ...githubNodeTypes()].filter((n) =>
+      has(n.pluginId),
+    ),
     tools,
     presets: fullEditorCatalog.presets.filter(
       (p) => p.type !== "core.call_tool" || tools.some((t) => t.name === p.config.tool),
