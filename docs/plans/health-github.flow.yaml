@@ -85,7 +85,7 @@ steps:
     title: "Plugin system hardening: timeouts, isolation, capabilities, apiVersion, registry, conformance (Opus)"
     depends_on: [kernel-api]
     artifacts: [packages/kernel, apps/api/src/compose.ts, apps/api/src/plugins]
-    status: doing
+    status: done
 
   - id: security-fixes
     phase: implement
