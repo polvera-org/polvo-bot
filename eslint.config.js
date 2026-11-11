@@ -214,7 +214,7 @@ export default tseslint.config(
 
   // Config files, tests and tooling sit outside the build tsconfigs: skip type-aware rules.
   {
-    files: ["**/*.config.{ts,js,mjs}", "**/*.mjs"],
+    files: ["**/*.config.{ts,js,mjs}", "**/*.mjs", "vitest.shared.ts"],
     extends: [tseslint.configs.disableTypeChecked],
     languageOptions: {
       globals: { ...globals.node },
