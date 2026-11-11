@@ -149,7 +149,7 @@ steps:
     title: "Build, every suite, restart the stack, smoke the GitHub plugin against a test repo (Nova)"
     depends_on: [review]
     artifacts: []
-    status: doing
+    status: done
 
   - id: deploy
     phase: verify
@@ -181,7 +181,7 @@ steps:
     title: "Docs: GitHub plugin, plugin authoring guide, security notes, changelog (Opus)"
     depends_on: [live-check]
     artifacts: [docs, packages/plugins/github/README.md, CHANGELOG.md]
-    status: doing
+    status: done
 
   # Owner, 2026-11-11: "Once build and deploy are done let's do the test speed improvements. And let's keep e2e light".
   - id: test-speed
