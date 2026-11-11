@@ -882,7 +882,8 @@ describe("tool, channel and plugin conformance", () => {
     });
     let message = "";
     try {
-      await runConformance(pluginConformance(sloppy));
+      // The leak never settles, so the check always waits its whole settle time: keep it short.
+      await runConformance(pluginConformance(sloppy, { leakSettleMs: 300 }));
     } catch (err) {
       message = (err as ConformanceError).message;
     } finally {
