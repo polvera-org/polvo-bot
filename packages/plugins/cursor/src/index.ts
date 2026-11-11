@@ -11,6 +11,8 @@ export {
   createCursorHarness,
   cursorCapabilities,
   deepCheck,
+  listLiveModels,
+  CURSOR_LIST_MODELS_TIMEOUT_MS,
   parseVersion,
   resolveBin,
   runPath,
@@ -45,7 +47,21 @@ export {
 } from "./permissions.js";
 export { configDirFor, skillDirName, skillMarkdown } from "./files.js";
 export { composePrompt } from "./prompt.js";
-export { CURSOR_DEFAULT_MODEL, CURSOR_MODELS } from "./models.js";
+export {
+  CURSOR_DEFAULT_MODEL,
+  CURSOR_MODELS,
+  guessTier,
+  mergeModels,
+  modelFamily,
+  parseModelList,
+} from "./models.js";
+export {
+  createModelCache,
+  MODEL_LIST_RETRY_MS,
+  MODEL_LIST_TTL_MS,
+  MODEL_LIST_WAIT_MS,
+  type ModelCache,
+} from "./model-cache.js";
 export {
   closeOpenTools,
   createStreamState,

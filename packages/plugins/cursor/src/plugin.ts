@@ -22,8 +22,10 @@ import {
   CURSOR_MODEL_HOSTS,
   cursorLimits,
   deepCheck,
+  listLiveModels,
   resolveBin,
 } from "./harness.js";
+import { createModelCache, type ModelCache } from "./model-cache.js";
 import { CURSOR_DEFAULT_MODEL, CURSOR_MODELS } from "./models.js";
 
 export const CURSOR_PLUGIN_ID = "cursor";
@@ -117,8 +119,26 @@ export function createCursorPlugin(): Plugin {
       ? ctx.config.binaryPath
       : host.defaultBin;
 
-  const harnessFor = (ctx: SpaceContext) =>
+  // One live model list per space. `enable` runs again on a settings save (a new scope), which
+  // starts a fresh list; a health check marks it stale and lists again in the background.
+  const modelCaches = new Map<string, ModelCache>();
+  const newModelCache = (ctx: SpaceContext): ModelCache =>
+    createModelCache({
+      load: () =>
+        listLiveModels({
+          bin: binOf(ctx),
+          searchPath: host.searchPath,
+          buildPath: host.buildPath,
+          lend: authLender(ctx, host),
+        }),
+    });
+
+  const harnessFor = (
+    ctx: SpaceContext,
+    modelCache: ModelCache = modelCaches.get(ctx.space.id) ?? newModelCache(ctx),
+  ) =>
     createCursorHarness({
+      modelCache,
       bin: binOf(ctx),
       searchPath: host.searchPath,
       auth: authLender(ctx, host),
@@ -175,7 +195,7 @@ export function createCursorPlugin(): Plugin {
             key: "defaultModel",
             kind: "select",
             label: "Default model",
-            help: `Used when an agent names no model. Empty: ${CURSOR_DEFAULT_MODEL}.`,
+            help: `Used when an agent names no model. Empty: Cursor's own pick (${CURSOR_DEFAULT_MODEL}). Agents can name any model your Cursor account offers.`,
             options: CURSOR_MODELS.map((m) => ({ value: m.id, label: m.name })),
           },
           {
@@ -200,11 +220,22 @@ export function createCursorPlugin(): Plugin {
       host = hostSettings(h.env);
     },
     enable(ctx) {
-      ctx.register.harness(harnessFor(ctx));
+      const cache = newModelCache(ctx);
+      modelCaches.set(ctx.space.id, cache);
+      ctx.onDispose(() => {
+        if (modelCaches.get(ctx.space.id) === cache) modelCaches.delete(ctx.space.id);
+      });
+      ctx.register.harness(harnessFor(ctx, cache));
     },
     async health(ctx) {
       const harness = harnessFor(ctx);
       const health = await withProbeEnv((env) => harness.probe({ env }));
+      // A sign-in or CLI update may change what the account offers.
+      const cache = modelCaches.get(ctx.space.id);
+      if (cache && health.status === "ok") {
+        cache.invalidate();
+        void cache.get();
+      }
       return {
         status: health.status,
         message: health.message,

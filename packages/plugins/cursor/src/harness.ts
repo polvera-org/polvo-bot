@@ -10,11 +10,17 @@ import type {
   HarnessCapabilities,
   HarnessEvent,
   HarnessHealth,
+  HarnessModel,
   PreparedRun,
   RunHandle,
   RunRequest,
 } from "@polvo/kernel";
-import { execCapture, failedHandle, runHarnessProcess } from "@polvo/kernel/harness";
+import {
+  buildHarnessEnv,
+  execCapture,
+  failedHandle,
+  runHarnessProcess,
+} from "@polvo/kernel/harness";
 
 import {
   authEnv,
@@ -26,7 +32,8 @@ import {
   type CursorAuth,
 } from "./auth.js";
 import { removeRunFiles, writeRunFiles } from "./files.js";
-import { CURSOR_MODELS } from "./models.js";
+import { createModelCache, type ModelCache } from "./model-cache.js";
+import { mergeModels, parseModelList } from "./models.js";
 import { cursorCliConfig, repoPermissionFiles, repoPermissionsRefused } from "./permissions.js";
 import { composePrompt } from "./prompt.js";
 import { createStreamState, flushStream, mapCursorMessage } from "./stream.js";
@@ -113,7 +120,15 @@ export interface CursorHarnessOptions {
   defaultModel?: string | null;
   /** Defaults to CURSOR_VERIFIED_FEATURES. Only a verification run may say more. */
   features?: Partial<CursorFeatures>;
+  /**
+   * Where `models()` keeps the live list. The plugin passes one per space, so a health check can
+   * refresh it; without it the harness keeps its own.
+   */
+  modelCache?: ModelCache;
 }
+
+/** How long `cursor-agent --list-models` may take before the curated list is used. */
+export const CURSOR_LIST_MODELS_TIMEOUT_MS = 20_000;
 
 function isExecutable(path: string): boolean {
   try {
@@ -283,6 +298,18 @@ export function createCursorHarness(o: CursorHarnessOptions = {}): Harness {
     }
   }
 
+  const modelCache =
+    o.modelCache ??
+    createModelCache({
+      load: () =>
+        listLiveModels({
+          bin: binName,
+          searchPath: o.searchPath,
+          buildPath: o.buildPath,
+          lend: (fn) => withAuthFor({}, fn),
+        }),
+    });
+
   async function probe(opts: {
     binary?: string;
     env: Record<string, string>;
@@ -304,12 +331,57 @@ export function createCursorHarness(o: CursorHarnessOptions = {}): Harness {
     name: "Cursor",
     capabilities,
     modelHosts: CURSOR_MODEL_HOSTS,
-    models: () => Promise.resolve(CURSOR_MODELS.map((m) => ({ ...m }))),
+    models: () => modelCache.get(),
     probe,
     prepare,
     start: (req) => run(req, "start"),
     resume: (req) => run(req, "resume"),
   };
+}
+
+/**
+ * The account's models from `cursor-agent --list-models`, merged with the curated metadata; null
+ * when the CLI cannot list (missing, too old: 2025.09.12 answers "unknown option", signed out,
+ * offline, timed out). Spawned inside the sign-in loan like a run, with a throwaway HOME and config
+ * dir; only parsed ids and names come back out of the loan, never the key.
+ */
+export async function listLiveModels(o: {
+  bin: string;
+  searchPath?: string | undefined;
+  lend: AuthLender;
+  buildPath?: string[] | undefined;
+  timeoutMs?: number;
+}): Promise<HarnessModel[] | null> {
+  const home = await mkdtemp(join(tmpdir(), "polvo-cursor-models-"));
+  try {
+    const base = buildHarnessEnv({ home });
+    const bin = resolveBin(o.bin, [base.PATH, o.searchPath]);
+    if (!bin.includes("/") || !isExecutable(bin)) return null;
+    const live = await o.lend(async (auth) => {
+      const env = {
+        ...base,
+        ...authEnv(auth),
+        CURSOR_CONFIG_DIR: home,
+        CURSOR_DATA_DIR: home,
+      };
+      const out = await execCapture(bin, ["--list-models"], {
+        env: envWithBuildPath(o.buildPath, env),
+        cwd: home,
+        timeoutMs: o.timeoutMs ?? CURSOR_LIST_MODELS_TIMEOUT_MS,
+      });
+      if (!out.ok) return [];
+      const key = auth.kind === "apiKey" ? auth.value : null;
+      // A CLI that echoed the key would have it refused by the store's guard; drop such lines here.
+      return parseModelList(out.stdout).filter(
+        (m) => !key || (!m.id.includes(key) && !m.name.includes(key)),
+      );
+    });
+    return live.length ? mergeModels(live) : null;
+  } catch {
+    return null;
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
 }
 
 /**
