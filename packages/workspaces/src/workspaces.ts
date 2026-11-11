@@ -1446,8 +1446,77 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
     },
 
     /** Open the PR on GitHub, or return the compare URL when there is no token. */
-    async openPr(i: OpenPrInput): Promise<OpenPrResult> {
-      return openPrRequest(i, { apiBase, fetch: fetchImpl });
+    async openPr(i: OpenPrInput, o: { apiBase?: string | null } = {}): Promise<OpenPrResult> {
+      return openPrRequest(i, { apiBase: o.apiBase ?? apiBase, fetch: fetchImpl });
+    },
+
+    /**
+     * What the branch changes against its base, for a publish gate (contract G8): the files, and
+     * the `package.json` files whose `scripts` differ (a script runs on install or test).
+     */
+    async branchChanges(c: CheckoutRef): Promise<{
+      tip: string;
+      files: string[];
+      packageScriptsChanged: string[];
+    }> {
+      checkRef(c);
+      const mirror = await mirrorOf(c.mirrorPath);
+      const tip = await tipOf(mirror, c);
+      const files = (
+        await hostGit(mirror, [
+          "diff",
+          "--name-only",
+          "-z",
+          "--no-renames",
+          "--no-ext-diff",
+          c.baseSha,
+          tip,
+        ])
+      ).stdout
+        .split("\0")
+        .filter(Boolean);
+      const scriptsAt = async (rev: string, file: string): Promise<string> => {
+        const r = await hostGit(mirror, ["cat-file", "blob", `${rev}:${file}`], { ok: [0, 128] });
+        if (r.code !== 0) return "null";
+        try {
+          const parsed = JSON.parse(r.stdout) as { scripts?: unknown };
+          return JSON.stringify(parsed?.scripts ?? null);
+        } catch {
+          return "unparsable";
+        }
+      };
+      const packageScriptsChanged: string[] = [];
+      for (const f of files.filter((p) => p === "package.json" || p.endsWith("/package.json"))) {
+        const [before, after] = [await scriptsAt(c.baseSha, f), await scriptsAt(tip, f)];
+        if (before !== after || after === "unparsable") packageScriptsChanged.push(f);
+      }
+      return { tip, files, packageScriptsChanged };
+    },
+
+    /** The sha of `refs/heads/<branch>` on the remote, or null when it does not exist. */
+    async remoteHead(o: {
+      mirrorPath: string;
+      remoteUrl: string;
+      branch: string;
+      auth?: GitAuth;
+    }): Promise<string | null> {
+      assertBranchName(o.branch);
+      classifyRemoteUrl(o.remoteUrl, { allowLocal });
+      const mirror = await mirrorOf(o.mirrorPath);
+      const r = await withRemoteEnv(
+        o.remoteUrl,
+        o.auth,
+        { allowLocal, knownHostsFile: opts.knownHostsFile, tmpRoot: opts.tmpDir },
+        (extraEnv, protocols) =>
+          hostGit(mirror, ["ls-remote", "--heads", "--", o.remoteUrl, `refs/heads/${o.branch}`], {
+            protocols,
+            extraEnv,
+            timeoutMs: netTimeout,
+            safeDirs: protocols.includes("file") ? [o.remoteUrl] : [],
+          }),
+      );
+      const line = r.stdout.split("\n").find((l) => l.endsWith(`\trefs/heads/${o.branch}`));
+      return line ? line.split("\t")[0]!.trim() : null;
     },
 
     // -- concurrency (6.6) --

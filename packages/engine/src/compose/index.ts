@@ -10,6 +10,7 @@ import {
   ManagedWorkspaces,
   Redact,
   Runs,
+  Sandbox,
   Sessions,
   Tools,
 } from "@polvo/kernel";
@@ -29,6 +30,8 @@ import { createIntake } from "../intake/index.js";
 import type { EngineIntake } from "../intake/index.js";
 import { recoverSpace } from "../recovery/index.js";
 import { createManagedWorkspaces } from "../workspaces-service.js";
+import { createPublishFix } from "../publish.js";
+import { createSandbox } from "../sandbox/index.js";
 import { DEFAULT_MODEL_PROXY_PORT, createModelProxy } from "../egress/model-proxy.js";
 import type { RecoveryReport } from "../recovery/index.js";
 import { createRunner } from "../runs/index.js";
@@ -192,6 +195,21 @@ export function createEngine(o: EngineOptions): Engine {
     actions,
     redactor,
     log,
+    publishFix: createPublishFix({
+      config,
+      spaces,
+      workspaces: deps.workspaces,
+      credentials: deps.credentials,
+      redactor,
+    }),
+  });
+  const sandbox = createSandbox({
+    config,
+    spaces,
+    workspaces: deps.workspaces,
+    redactor,
+    egress: deps.egress ?? null,
+    log: log.child({ area: "sandbox" }),
   });
 
   // An approval is a row; these keep everything that shows one in step with it.
@@ -242,6 +260,7 @@ export function createEngine(o: EngineOptions): Engine {
         services.provide(Audit, audit),
         services.provide(RunNetwork, runner.runNetwork),
         services.provide(ManagedWorkspaces, managed),
+        services.provide(Sandbox, sandbox),
       ];
       // Hosts were told to provide these two themselves; one that did keeps its own.
       if (!services.maybe(Budget)) handles.push(services.provide(Budget, deps.budget));
