@@ -381,7 +381,7 @@ environment, the engine runs a proxy on `127.0.0.1:4423` (`packages/engine/src/e
 Each run gets a per-run token and `ANTHROPIC_BASE_URL` pointing at the proxy; the proxy accepts
 that token only, allows only the harness's declared routes, swaps in the real credential and
 streams the answer. The grant is revoked when the run ends. A harness says what to add through
-`Harness.upstreamAuth()`; a keychain login has nothing to proxy, so it is unchanged.
+`Harness.withUpstreamAuth(fn)`, which lends the credential to the grant rather than returning it; a keychain login has nothing to proxy, so it is unchanged.
 `POLVO_MODEL_PROXY=off` turns it off. Detail: [security.md](security.md#s-01-the-model-proxy).
 
 ## Notifications (Web Push)
