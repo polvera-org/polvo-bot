@@ -18,7 +18,13 @@ export type KernelErrorCode =
   | "scope_disposed"
   | "invalid_config"
   | "unknown_action"
-  | "disposed";
+  | "disposed"
+  /** A plugin call ran past its deadline (`guard`, see `PluginTimeout`). */
+  | "plugin_timeout"
+  /** A plugin passed another space's `SpaceRef` to a space-bound service. */
+  | "foreign_space"
+  /** The contract exists but this build does not implement it yet. */
+  | "not_implemented";
 
 export class KernelError extends Error {
   readonly code: KernelErrorCode;

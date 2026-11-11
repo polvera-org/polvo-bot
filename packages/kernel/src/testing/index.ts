@@ -27,6 +27,15 @@ export {
   type FakeSessions,
   type FakeTools,
 } from "./fake-services.js";
+export { createFakeSandbox, type FakeSandbox } from "./fake-sandbox.js";
+export {
+  createFakeBundledAgents,
+  createFakeManagedWorkspaces,
+  type FakeBundledAgents,
+  type FakeManagedWorkspace,
+  type FakeManagedWorkspaces,
+} from "./fake-managed-workspaces.js";
+export { createFakePluginFailures, type FakePluginFailures } from "./fake-plugin-failures.js";
 export {
   FAKE_CAPABILITIES,
   FAKE_CLI_PATH,

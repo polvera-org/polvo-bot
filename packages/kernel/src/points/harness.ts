@@ -2,6 +2,8 @@
 // section 2). A harness plugin implements `Harness` and registers it in `enable`.
 import { z } from "zod";
 
+import type { RunProfile } from "../services.js";
+
 export const HARNESS_CONTRACT_VERSION = 2;
 
 export const RUN_STATES = [
@@ -74,6 +76,18 @@ export interface HarnessCapabilities {
    * infers it from its own configuration.
    */
   permissionPrompt?: boolean;
+  /** Implements RunRequest.profile "untrusted" (design §6.1). Absent = false. */
+  untrusted?: boolean;
+}
+
+/** The credential the engine's model proxy adds on the host side (S-01). */
+export interface UpstreamAuth {
+  /** e.g. https://api.anthropic.com */
+  baseUrl: string;
+  /** Added host-side by the model proxy; never in the child env. */
+  headers: Record<string, string>;
+  /** "POST /v1/messages" style allowlist. */
+  routes: string[];
 }
 
 export interface HarnessModel {
@@ -166,6 +180,10 @@ export interface RunRequest {
    * `summaryRequest`). Adapters may skip skills and tools for it. Default `turn`.
    */
   purpose?: "turn" | "summary";
+  /** Default "standard". "untrusted": design §6.1; only for a harness with `capabilities.untrusted`. */
+  profile?: RunProfile;
+  /** Set when the engine proxies the model API for this run: the adapter points the CLI at it. */
+  modelProxy?: { url: string; token: string } | null;
 }
 
 export interface PreparedRun {
@@ -253,6 +271,8 @@ export interface Harness {
   start(req: RunRequest): Promise<RunHandle>;
   /** `req.conversationId` is set. Rejects if `!capabilities.resume`. */
   resume(req: RunRequest): Promise<RunHandle>;
+  /** The credential the model proxy adds (S-01). Null: this harness can't use the proxy (e.g. a keychain login). */
+  upstreamAuth?(): Promise<UpstreamAuth | null>;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -364,6 +384,7 @@ export const harnessCapabilitiesSchema = z.strictObject({
   contextUsage: z.boolean(),
   compaction: z.enum(["self", "engine"]),
   permissionPrompt: z.boolean().optional(),
+  untrusted: z.boolean().optional(),
 });
 
 export const harnessModelSchema = z.strictObject({

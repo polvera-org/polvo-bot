@@ -1,0 +1,85 @@
+// In-memory `ManagedWorkspaces` and `BundledAgents` (contract G2, G3, G8). `ensure` is
+// idempotent per (space, pluginId, key), like the unique index it stands in for. `publishFix`
+// records the call and answers with a made-up PR, or throws what `refuseNext` was given.
+import { randomUUID } from "node:crypto";
+
+import type { BundledAgentService, ManagedWorkspaceService } from "../services.js";
+
+type EnsureQuery = Parameters<ManagedWorkspaceService["ensure"]>[1];
+type PublishQuery = Parameters<ManagedWorkspaceService["publishFix"]>[1];
+
+export interface FakeManagedWorkspace extends EnsureQuery {
+  spaceId: string;
+  workspaceId: string;
+}
+
+export interface FakeManagedWorkspaces extends ManagedWorkspaceService {
+  /** Live managed workspaces. */
+  workspaces: FakeManagedWorkspace[];
+  /** Every `publishFix`, in order. */
+  published: ({ spaceId: string } & PublishQuery)[];
+  /** The next `publishFix` throws this instead of publishing. */
+  refuseNext(err: Error): void;
+}
+
+export function createFakeManagedWorkspaces(): FakeManagedWorkspaces {
+  const workspaces: FakeManagedWorkspace[] = [];
+  const published: FakeManagedWorkspaces["published"] = [];
+  let refusal: Error | null = null;
+  const find = (spaceId: string, pluginId: string, key: string) =>
+    workspaces.findIndex((w) => w.spaceId === spaceId && w.pluginId === pluginId && w.key === key);
+  return {
+    workspaces,
+    published,
+    refuseNext(err) {
+      refusal = err;
+    },
+    ensure(space, q) {
+      const at = find(space.id, q.pluginId, q.key);
+      if (at >= 0) return Promise.resolve({ workspaceId: workspaces[at]!.workspaceId });
+      const row = { ...q, spaceId: space.id, workspaceId: randomUUID() };
+      workspaces.push(row);
+      return Promise.resolve({ workspaceId: row.workspaceId });
+    },
+    remove(space, q) {
+      const at = find(space.id, q.pluginId, q.key);
+      if (at >= 0) workspaces.splice(at, 1);
+      return Promise.resolve();
+    },
+    publishFix(space, q) {
+      if (refusal) {
+        const err = refusal;
+        refusal = null;
+        return Promise.reject(err);
+      }
+      published.push({ spaceId: space.id, ...q });
+      const prNumber = 1000 + published.length;
+      return Promise.resolve({
+        prUrl: `https://example.invalid/pull/${prNumber}`,
+        prNumber,
+        pushedSha: randomUUID().replaceAll("-", "").padEnd(40, "0").slice(0, 40),
+      });
+    },
+  };
+}
+
+export interface FakeBundledAgents extends BundledAgentService {
+  /** Installed agents by `<spaceId>:<pluginId>/<key>`. */
+  agents: Map<string, string>;
+}
+
+export function createFakeBundledAgents(): FakeBundledAgents {
+  const agents = new Map<string, string>();
+  return {
+    agents,
+    ensure(space, q) {
+      const k = `${space.id}:${q.pluginId}/${q.key}`;
+      let agentId = agents.get(k);
+      if (!agentId) {
+        agentId = randomUUID();
+        agents.set(k, agentId);
+      }
+      return Promise.resolve({ agentId });
+    },
+  };
+}

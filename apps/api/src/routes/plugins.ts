@@ -6,7 +6,7 @@ import { listPluginStates } from "@polvo/db";
 import { validatePluginConfig } from "@polvo/kernel";
 import type { PluginHealth as KernelHealth, PluginManifest as KernelManifest, SecretValue, SpaceRef } from "@polvo/kernel";
 import { pluginActionResultSchema, pluginDtoSchema, pluginPatchInput, pluginSetupGuideSchema } from "@polvo/shared";
-import type { PluginActionResult, PluginDto, PluginHealth, SettingsField } from "@polvo/shared";
+import type { PluginActionResult, PluginDto, PluginDtoOutput, PluginHealth, SettingsField } from "@polvo/shared";
 import { z } from "zod";
 
 import type { RouteContext, ZApp } from "../app.js";
@@ -116,7 +116,7 @@ async function checkNow(deps: ApiDeps, space: SpaceRef, id: string): Promise<voi
   checkedAt.set(`${space.id}:${id}`, new Date().toISOString());
 }
 
-async function pluginDto(deps: ApiDeps, space: SpaceRef, id: string, stored: Map<string, { enabledAt: Date | null; config: unknown }>): Promise<PluginDto> {
+async function pluginDto(deps: ApiDeps, space: SpaceRef, id: string, stored: Map<string, { enabledAt: Date | null; config: unknown }>): Promise<PluginDtoOutput> {
   const manifest = deps.kernel.manifests().find((m) => m.id === id);
   if (!manifest) throw notFound("That plugin");
   let status = deps.kernel.status(space.id).find((s) => s.pluginId === id);
@@ -161,6 +161,7 @@ async function pluginDto(deps: ApiDeps, space: SpaceRef, id: string, stored: Map
       ...(status?.error ? { error: status.error } : {}),
       health,
       requiredBy: await deps.automations.requiredBy(space, id),
+      state: status?.state ?? "off",
     },
   };
 }
@@ -185,7 +186,7 @@ export function pluginRoutes(app: ZApp, ctx: RouteContext): void {
   app.get("/api/plugins", { schema: { response: { 200: z.object({ items: z.array(pluginDtoSchema) }) } } }, async (req) => {
     const space = spaceOf(req);
     const stored = await stateMap(req);
-    const items: PluginDto[] = [];
+    const items: PluginDtoOutput[] = [];
     // The core catalog ships as the plugin `bundles`; on the plugins page it is the marketplace row.
     for (const m of deps.kernel.manifests())
       if (m.id !== MARKET_PLUGIN) items.push(await pluginDto(deps, space, m.id, stored));

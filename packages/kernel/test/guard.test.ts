@@ -1,0 +1,239 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  KernelError,
+  PLUGIN_DEADLINE_MS,
+  PLUGIN_OPS,
+  PluginTimeout,
+  createKernel,
+  definePlugin,
+  guard,
+  noopPluginFailures,
+  type SpaceContext,
+} from "../src/index.js";
+import {
+  createFakeBundledAgents,
+  createFakeManagedWorkspaces,
+  createFakePluginFailures,
+  createFakeSandbox,
+  createFakeSecrets,
+  createMemoryLogger,
+  createMemoryPluginStateStore,
+  testSpace,
+} from "../src/testing/index.js";
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+describe("guard", () => {
+  it("has a deadline entry for every op", () => {
+    for (const op of PLUGIN_OPS) expect(PLUGIN_DEADLINE_MS).toHaveProperty(op);
+  });
+
+  it("returns the value of a call that finishes in time", async () => {
+    await expect(guard("p", "health", () => 7)).resolves.toBe(7);
+    await expect(guard("p", "health", () => Promise.resolve(8), { ms: 50 })).resolves.toBe(8);
+  });
+
+  it("rejects PluginTimeout at the deadline and aborts the signal", async () => {
+    let seen: AbortSignal | null = null;
+    const err = await guard(
+      "slow",
+      "action",
+      (signal) => {
+        seen = signal;
+        return new Promise<never>(() => undefined);
+      },
+      { ms: 20 },
+    ).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(PluginTimeout);
+    expect(err).toBeInstanceOf(KernelError);
+    expect(err).toMatchObject({ code: "plugin_timeout", pluginId: "slow", op: "action", ms: 20 });
+    expect(seen!.aborted).toBe(true);
+    expect(seen!.reason).toBe(err);
+  });
+
+  it("hands a late value to onLate", async () => {
+    const late: string[] = [];
+    const p = guard("p", "enable", () => sleep(40).then(() => "scope"), {
+      ms: 10,
+      onLate: (v) => late.push(v),
+    });
+    await expect(p).rejects.toBeInstanceOf(PluginTimeout);
+    expect(late).toEqual([]);
+    await sleep(60);
+    expect(late).toEqual(["scope"]);
+  });
+
+  it("drops a late rejection", async () => {
+    const p = guard("p", "enable", () => sleep(30).then(() => Promise.reject(new Error("x"))), {
+      ms: 5,
+    });
+    await expect(p).rejects.toBeInstanceOf(PluginTimeout);
+    await sleep(50);
+  });
+
+  it("follows an external abort", async () => {
+    const ctl = new AbortController();
+    let inner: AbortSignal | null = null;
+    const p = guard(
+      "p",
+      "tool.execute",
+      (signal) => {
+        inner = signal;
+        return new Promise<never>(() => undefined);
+      },
+      { signal: ctl.signal },
+    );
+    const reason = new Error("stop");
+    ctl.abort(reason);
+    await expect(p).rejects.toBe(reason);
+    expect(inner!.aborted).toBe(true);
+  });
+
+  it("rejects at once when the external signal is already aborted, without calling fn", async () => {
+    const ctl = new AbortController();
+    ctl.abort(new Error("gone"));
+    let called = false;
+    await expect(
+      guard(
+        "p",
+        "job",
+        () => {
+          called = true;
+        },
+        { signal: ctl.signal },
+      ),
+    ).rejects.toThrow("gone");
+    expect(called).toBe(false);
+  });
+
+  it("passes errors through unchanged, thrown or rejected", async () => {
+    const boom = new Error("boom");
+    await expect(
+      guard("p", "health", () => {
+        throw boom;
+      }),
+    ).rejects.toBe(boom);
+    await expect(guard("p", "health", () => Promise.reject(boom))).rejects.toBe(boom);
+  });
+
+  it("has no deadline for an op whose default is null", async () => {
+    expect(PLUGIN_DEADLINE_MS["node.run"]).toBeNull();
+    await expect(guard("p", "node.run", () => sleep(20).then(() => 1))).resolves.toBe(1);
+  });
+});
+
+describe("kernel-api stubs", () => {
+  it("ctx.jobs throws not_implemented", async () => {
+    let ctx: SpaceContext | null = null;
+    const kernel = createKernel({
+      store: createMemoryPluginStateStore(),
+      log: createMemoryLogger(),
+      secrets: () => createFakeSecrets(),
+    });
+    await kernel.load([
+      definePlugin({
+        manifest: {
+          id: "jobby",
+          name: "Jobby",
+          version: "1.0.0",
+          summary: "s",
+          description: "d",
+          provides: [],
+          defaultEnabled: true,
+          apiVersion: 1,
+          icon: "gear",
+          uses: { services: [] },
+        },
+        enable(c) {
+          ctx = c;
+        },
+      }),
+    ]);
+    const space = testSpace();
+    await kernel.openSpace(space);
+    const codeOf = (fn: () => unknown): string | null => {
+      try {
+        fn();
+        return null;
+      } catch (err) {
+        return err instanceof KernelError ? err.code : "not a KernelError";
+      }
+    };
+    expect(codeOf(() => ctx!.jobs.run("k", () => Promise.resolve()))).toBe("not_implemented");
+    expect(
+      codeOf(() =>
+        ctx!.jobs.poller({ id: "x", intervalMs: 15_000, tick: () => Promise.resolve() }),
+      ),
+    ).toBe("not_implemented");
+    expect(kernel.status(space.id)).toEqual([
+      expect.objectContaining({ pluginId: "jobby", enabled: true, state: "ok" }),
+    ]);
+    await kernel.disable(space.id, "jobby");
+    expect(kernel.status(space.id)[0]!.state).toBe("off");
+    await kernel.dispose();
+  });
+
+  it("the no-op failure sink never throws", () => {
+    const sink = noopPluginFailures();
+    expect(() => sink.report("s", "p", "health", new Error("x"))).not.toThrow();
+    expect(() => sink.ok("s", "p", "health")).not.toThrow();
+  });
+
+  it("fakes behave", async () => {
+    const space = testSpace();
+    const failures = createFakePluginFailures();
+    failures.report(space.id, "core", "event", "ignored");
+    failures.report(space.id, "p", "event", new Error("bad"));
+    failures.ok(space.id, "p", "event");
+    expect(failures.events).toEqual([
+      { kind: "report", spaceId: space.id, pluginId: "p", op: "event", message: "bad" },
+      { kind: "ok", spaceId: space.id, pluginId: "p", op: "event" },
+    ]);
+
+    const sandbox = createFakeSandbox({ available: "development mode" });
+    expect(sandbox.available()).toEqual({ ok: false, reason: "development mode" });
+    sandbox.setAvailable(true);
+    expect(sandbox.available()).toEqual({ ok: true });
+    await expect(
+      sandbox.exec(space, { sessionId: "s1", command: "pnpm test", timeoutMs: 1, network: "off" }),
+    ).resolves.toEqual({ exitCode: 0, timedOut: false, output: "" });
+    expect(sandbox.calls).toHaveLength(1);
+
+    const managed = createFakeManagedWorkspaces();
+    const q = {
+      pluginId: "github",
+      key: "o/r",
+      name: "o/r",
+      cloneUrl: "https://x/o/r.git",
+      credentialSlot: "token",
+    };
+    const a = await managed.ensure(space, q);
+    expect(await managed.ensure(space, q)).toEqual(a);
+    const fix = await managed.publishFix(space, {
+      sessionId: "s1",
+      base: "feat",
+      title: "t",
+      body: "b",
+      expectHeadSha: "abc",
+      draft: true,
+    });
+    expect(fix.pushedSha).toHaveLength(40);
+    managed.refuseNext(new Error("refused"));
+    await expect(
+      managed.publishFix(space, {
+        sessionId: "s1",
+        base: "feat",
+        title: "t",
+        body: "b",
+        expectHeadSha: "abc",
+      }),
+    ).rejects.toThrow("refused");
+    await managed.remove(space, q);
+    expect(managed.workspaces).toEqual([]);
+
+    const agents = createFakeBundledAgents();
+    const r1 = await agents.ensure(space, { pluginId: "github", key: "github/reviewer" });
+    expect(await agents.ensure(space, { pluginId: "github", key: "github/reviewer" })).toEqual(r1);
+  });
+});
