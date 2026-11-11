@@ -15,6 +15,7 @@ import {
 import {
   BundledAgents,
   ManagedWorkspaces,
+  Sandbox,
   type Disposable,
   type JobRegistrar,
   type SpaceContext,
@@ -23,11 +24,13 @@ import {
 import {
   createFakeBundledAgents,
   createFakeManagedWorkspaces,
+  createFakeSandbox,
   createFakeSecrets,
   createFakeServices,
   createMemoryLogger,
   type FakeBundledAgents,
   type FakeManagedWorkspaces,
+  type FakeSandbox,
   type FakeSecrets,
   type FakeServices,
 } from "@polvo/kernel/testing";
@@ -91,6 +94,8 @@ export interface World {
   gh: FakeGithub;
   fakes: FakeServices;
   workspaces: FakeManagedWorkspaces;
+  /** Available (users mode) unless a test says otherwise. */
+  sandbox: FakeSandbox;
   agents: FakeBundledAgents;
   secrets: FakeSecrets;
   scope: Scope;
@@ -113,6 +118,8 @@ export async function world(db: TestDb, o: { token?: string | null } = {}): Prom
   const agents = createFakeBundledAgents();
   fakes.services.provide(ManagedWorkspaces, workspaces);
   fakes.services.provide(BundledAgents, agents);
+  const sandbox = createFakeSandbox();
+  fakes.services.provide(Sandbox, sandbox);
   const secrets = createFakeSecrets(o.token === null ? {} : { token: o.token ?? TOKEN });
   const clock = { now: new Date("2026-11-10T09:00:00Z") };
   const config: Record<string, unknown> = {};
@@ -149,6 +156,7 @@ export async function world(db: TestDb, o: { token?: string | null } = {}): Prom
     gh,
     fakes,
     workspaces,
+    sandbox,
     agents,
     secrets,
     scope,

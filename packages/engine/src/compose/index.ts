@@ -30,7 +30,7 @@ import { createIntake } from "../intake/index.js";
 import type { EngineIntake } from "../intake/index.js";
 import { recoverSpace } from "../recovery/index.js";
 import { createManagedWorkspaces } from "../workspaces-service.js";
-import { createPublishFix } from "../publish.js";
+import { createFixCheckout, createPublishFix } from "../publish.js";
 import { createSandbox } from "../sandbox/index.js";
 import { DEFAULT_MODEL_PROXY_PORT, createModelProxy } from "../egress/model-proxy.js";
 import type { RecoveryReport } from "../recovery/index.js";
@@ -188,6 +188,13 @@ export function createEngine(o: EngineOptions): Engine {
   );
   const sessions = createSessions({ threads, actions, redactor, events });
   const intake = createIntake({ deps, spaces, threads, runs: runner, audit });
+  const publishDeps = {
+    config,
+    spaces,
+    workspaces: deps.workspaces,
+    credentials: deps.credentials,
+    redactor,
+  };
   const managed = createManagedWorkspaces({
     config,
     spaces,
@@ -195,13 +202,8 @@ export function createEngine(o: EngineOptions): Engine {
     actions,
     redactor,
     log,
-    publishFix: createPublishFix({
-      config,
-      spaces,
-      workspaces: deps.workspaces,
-      credentials: deps.credentials,
-      redactor,
-    }),
+    publishFix: createPublishFix(publishDeps),
+    fixCheckout: createFixCheckout(publishDeps),
   });
   const sandbox = createSandbox({
     config,

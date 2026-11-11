@@ -436,7 +436,7 @@ The node writes the ledger, `gh_runs`, which the screen shows. The automations r
 ```
 
 - **Terminal rows** never change.
-- **Reasons belong to states:** `reason` belongs to its state's list in `GITHUB_RUN_REASONS`, and the schema enforces it. A fork fix row cannot exist, because the schema refuses it.
+- **Reasons belong to states:** `reason` belongs to its state's list in `GITHUB_RUN_REASONS`, and the schema enforces it. A fix row on a fork PR exists only to say it was refused: the schema accepts it as `skipped` with reason `fork` and refuses any other state.
 - **After a restart** the automations runner resumes waiting nodes (`resume`) as it does for `core.prompt_agent`. The ledger is settled there.
 
 ---

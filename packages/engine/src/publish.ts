@@ -1,6 +1,8 @@
 // Contract G8, design §6.9: publishing an agent's fix of an unvetted change. Host-side only: the
 // push uses the workspace's push credential at command scope, never forced, and only after the
 // gate below passes and the target branch's head is still the commit the fix was made on.
+import path from "node:path";
+
 import type { ManagedWorkspaceService, SpaceRef } from "@polvo/kernel";
 import { getSession, getWorkspace, updateSession } from "@polvo/db";
 import { AGENT_BRANCH_RE, isWorkspaceError } from "@polvo/workspaces";
@@ -59,6 +61,90 @@ const repoOf = (key: string | null): { owner: string; repo: string } | undefined
   const m = key ? /^([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)$/.exec(key) : null;
   return m ? { owner: m[1]!, repo: m[2]! } : undefined;
 };
+
+/** The pin ref `createPinnedCheckout` made for a checkout folder (named after the folder). */
+export const pinRefOf = (checkoutPath: string) =>
+  `refs/polvo/pin/${path.basename(checkoutPath).replace(/[^A-Za-z0-9_-]/g, "-")}`;
+
+/**
+ * The host's side of an untrusted edit run (design §6.9): commit what the agent left in its
+ * pinned checkout, and throw the checkout away. Only for a session in a workspace the calling
+ * plugin manages, on an agent/* branch.
+ */
+export function createFixCheckout(
+  d: PublishDeps,
+): Pick<ManagedWorkspaceService, "commitFix" | "discardFix"> {
+  async function load(space: SpaceRef, q: { pluginId: string; sessionId: string }) {
+    const session = await inSpace(space, (db) => getSession(db, q.sessionId));
+    if (!session) throw new EngineError("not_found", "That session does not exist.");
+    const workspace = session.workspaceId
+      ? await inSpace(space, (db) => getWorkspace(db, session.workspaceId!))
+      : null;
+    if (!workspace || workspace.managedByPlugin !== q.pluginId)
+      throw new EngineError("refused", "That session is not in a workspace this plugin manages.", {
+        reason: "not_managed",
+      });
+    if (!session.branch || !AGENT_BRANCH_RE.test(session.branch))
+      throw new EngineError("refused", "That session is not on an agent/* branch.", {
+        reason: "not_agent_branch",
+      });
+    const rt = await d.spaces.resolve(space);
+    return { session, rt, ref: checkoutRefOf(d.spaces, rt, session) };
+  }
+
+  return {
+    async commitFix(space, q) {
+      const { session, rt, ref } = await load(space, q);
+      if (!ref) throw new EngineError("no_checkout", "That session has no checkout.");
+      if (d.workspaces.isRunning(ref.checkoutPath))
+        throw new EngineError("busy", "A run holds the checkout; commit after it ends.");
+      try {
+        await d.workspaces.foldAgentCommits(ref);
+        const out = await d.workspaces.commit(ref, {
+          message: q.message,
+          author: q.author ?? { name: rt.owner.name, email: rt.owner.email },
+        });
+        if (out.sha) {
+          const sha = out.sha;
+          await inSpace(space, (db) =>
+            updateSession(db, session.id, { tipSha: sha, changes: "committed" }),
+          );
+          return { sha, files: out.stat.files.length };
+        }
+        // Nothing new, but an earlier call (before a restart) may have committed already.
+        const branch = await d.workspaces.branchChanges(ref);
+        return branch.tip === ref.baseSha
+          ? { sha: null, files: 0 }
+          : { sha: branch.tip, files: branch.files.length };
+      } catch (err) {
+        if (isWorkspaceError(err))
+          throw new EngineError("refused", d.redactor.redact(err.message), { reason: err.code });
+        throw err;
+      }
+    },
+
+    async discardFix(space, q) {
+      const { session, rt } = await load(space, q);
+      if (!session.workspaceId || !session.checkoutPath) return;
+      if (d.workspaces.isRunning(session.checkoutPath))
+        throw new EngineError("busy", "A run holds the checkout; discard it after it ends.");
+      await d.workspaces.removePinnedCheckout({
+        mirrorPath: d.spaces.paths(rt).mirror(session.workspaceId),
+        checkoutPath: session.checkoutPath,
+        pinRef: pinRefOf(session.checkoutPath),
+        branch: session.branch,
+        runAs: rt.runAs,
+      });
+      await inSpace(space, (db) =>
+        updateSession(db, session.id, {
+          checkoutPath: null,
+          ...(session.changes === "pr_open" ? {} : { changes: "discarded" as const }),
+        }),
+      );
+      d.redactor.forgetDotenv(session.checkoutPath);
+    },
+  };
+}
 
 export function createPublishFix(d: PublishDeps): ManagedWorkspaceService["publishFix"] {
   return async (space: SpaceRef, q) => {

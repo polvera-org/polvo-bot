@@ -21,12 +21,19 @@ export { bundle, KEYS, reviewer, reviewFixPrs, reviewFixPrsGraph, reviewPrs, rev
 export { buildNodes, reviewOutput, reviewResult, type ScopeOf } from "./nodes.js";
 export { buildTools, REVIEW_TOOL_WAIT_MS } from "./tools.js";
 export { CURSOR_REFUSED, PLUGIN_ID, UNTRUSTED_HARNESSES, finishReview, startReview, type ReviewRequest } from "./review.js";
-export { FIX_NOT_BUILT, findingsInScope, fixFlow, runFix } from "./fix.js";
+export { CHECK_TIMEOUT_MS, findingsInScope, INSTALL_COMMAND, resumeFix, runFix } from "./fix.js";
 export { approvalCard, resumeEscalate, runEscalate } from "./escalate.js";
 export { armPullRequest, payloadOf, pollOnce, POLL_BACKOFF, POLL_JITTER } from "./trigger.js";
 export {
   buildEscalation,
+  buildFixPr,
+  buildFixReply,
   buildReview,
+  DEV_MODE_CHECKS,
+  fixCommitMessage,
+  fixMarker,
+  fixTitle,
+  NO_CHECKS,
   diffIndex,
   escalateMarker,
   inlineText,
@@ -36,7 +43,7 @@ export {
   toGithubMarkdown,
 } from "./markdown.js";
 export { countFindings, parseFindings } from "./findings.js";
-export { FINDINGS_FORMAT, reviewPrompt } from "./prompt.js";
+export { FINDINGS_FORMAT, fixPrompt, reviewPrompt } from "./prompt.js";
 export { createGithubApi, GithubError, isGithubError, type GithubApi } from "./api.js";
 export { cloneUrlOf, githubEnv, DEFAULT_API_BASE, DEFAULT_GIT_BASE, type GithubEnv } from "./env.js";
 export {

@@ -230,6 +230,12 @@ describe("kernel-api stubs", () => {
         expectHeadSha: "abc",
       }),
     ).rejects.toThrow("refused");
+    managed.commitNext({ sha: null, files: 0 });
+    expect(await managed.commitFix(space, { pluginId: "github", sessionId: "s1", message: "m" })).toEqual({ sha: null, files: 0 });
+    expect((await managed.commitFix(space, { pluginId: "github", sessionId: "s1", message: "m" })).sha).toHaveLength(40);
+    await managed.discardFix(space, { pluginId: "github", sessionId: "s1" });
+    expect(managed.commits).toHaveLength(2);
+    expect(managed.discarded).toEqual([{ spaceId: space.id, pluginId: "github", sessionId: "s1" }]);
     await managed.remove(space, q);
     expect(managed.workspaces).toEqual([]);
 

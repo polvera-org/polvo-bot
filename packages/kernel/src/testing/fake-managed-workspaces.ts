@@ -1,6 +1,7 @@
 // In-memory `ManagedWorkspaces` and `BundledAgents` (contract G2, G3, G8). `ensure` is
 // idempotent per (space, pluginId, key), like the unique index it stands in for. `publishFix`
 // records the call and answers with a made-up PR, or throws what `refuseNext` was given.
+// `commitFix` and `discardFix` record the call; `commitNext` sets what the next commit answers.
 import { randomUUID } from "node:crypto";
 
 import type { BundledAgentService, ManagedWorkspaceService } from "../services.js";
@@ -20,12 +21,26 @@ export interface FakeManagedWorkspaces extends ManagedWorkspaceService {
   published: ({ spaceId: string } & PublishQuery)[];
   /** The next `publishFix` throws this instead of publishing. */
   refuseNext(err: Error): void;
+  /** Every `commitFix`, in order. */
+  commits: ({ spaceId: string } & CommitQuery)[];
+  /** Every `discardFix`, in order. */
+  discarded: ({ spaceId: string } & DiscardQuery)[];
+  /** What the next `commitFix` answers. Default: a made-up sha and one file. */
+  commitNext(result: { sha: string | null; files: number }): void;
 }
+
+type CommitQuery = Parameters<ManagedWorkspaceService["commitFix"]>[1];
+type DiscardQuery = Parameters<ManagedWorkspaceService["discardFix"]>[1];
+
+const fakeSha = () => randomUUID().replaceAll("-", "").padEnd(40, "0").slice(0, 40);
 
 export function createFakeManagedWorkspaces(): FakeManagedWorkspaces {
   const workspaces: FakeManagedWorkspace[] = [];
   const published: FakeManagedWorkspaces["published"] = [];
+  const commits: FakeManagedWorkspaces["commits"] = [];
+  const discarded: FakeManagedWorkspaces["discarded"] = [];
   let refusal: Error | null = null;
+  let nextCommit: { sha: string | null; files: number } | null = null;
   const find = (spaceId: string, pluginId: string, key: string) =>
     workspaces.findIndex((w) => w.spaceId === spaceId && w.pluginId === pluginId && w.key === key);
   return {
@@ -57,8 +72,23 @@ export function createFakeManagedWorkspaces(): FakeManagedWorkspaces {
       return Promise.resolve({
         prUrl: `https://example.invalid/pull/${prNumber}`,
         prNumber,
-        pushedSha: randomUUID().replaceAll("-", "").padEnd(40, "0").slice(0, 40),
+        pushedSha: fakeSha(),
       });
+    },
+    commits,
+    discarded,
+    commitNext(result) {
+      nextCommit = result;
+    },
+    commitFix(space, q) {
+      commits.push({ spaceId: space.id, ...q });
+      const out = nextCommit ?? { sha: fakeSha(), files: 1 };
+      nextCommit = null;
+      return Promise.resolve(out);
+    },
+    discardFix(space, q) {
+      discarded.push({ spaceId: space.id, ...q });
+      return Promise.resolve();
     },
   };
 }

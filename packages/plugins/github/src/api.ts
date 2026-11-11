@@ -89,6 +89,7 @@ const comment = z.object({
   user: z.object({ login: z.string(), id: z.number() }).nullable(),
 });
 const review = z.object({ id: z.number(), html_url: z.string() });
+const branch = z.object({ name: z.string(), protected: z.boolean().default(false) });
 const label = z.object({ name: z.string() });
 
 export type GhUser = z.infer<typeof user>;
@@ -255,6 +256,13 @@ export function createGithubApi(o: GithubApiOptions) {
         what: "the repository list",
       }),
     repo: async (fullName: string) => (await json("GET", repoPath(fullName), repo, { what: fullName })).data,
+    /** A branch: whether GitHub protects it. */
+    branch: async (fullName: string, name: string) =>
+      (
+        await json("GET", `${repoPath(fullName)}/branches/${enc(name)}`, branch, {
+          what: `the branch ${name} of ${fullName}`,
+        })
+      ).data,
     /** Open PRs, conditional on the stored ETag: `null` on 304. */
     async openPulls(fullName: string, etag: string | null) {
       const a = await call("GET", `${repoPath(fullName)}/pulls?state=open&per_page=100&sort=updated&direction=desc`, {

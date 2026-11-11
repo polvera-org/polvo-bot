@@ -2,7 +2,7 @@
 // files and a moved head; otherwise it pushes (never forced) and asks for a PR. Sandbox is off in
 // development mode.
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -138,6 +138,52 @@ describe.skipIf(!reachable)("publishFix", () => {
     expect(git(remote, "rev-parse", "refs/heads/pr")).toBe(prSha);
     // Not a github.com remote and no API: no PR link, nothing invented.
     expect(out.prUrl).toBeNull();
+  });
+
+  it("commitFix makes one host commit of the agent's edits; discardFix removes the checkout", async () => {
+    const agent = await t.agent({ harness: "fake-safe" });
+    fake.script(fakeScripts.reply("fixed"));
+    const started = await t.engine.runs.start(t.space, {
+      agentId: agent.id,
+      prompt: "Fix it.",
+      origin: owner(t.ownerId),
+      harness: "fake-safe",
+      profile: "untrusted",
+      checkout: { workspaceId: ws.id, fetchRef: "refs/pull/1/head", sha: prSha, mode: "edit", branch: "agent/fix-1-def" },
+    });
+    await t.done(started.runId);
+    const svc = t.kernel.services.get(ManagedWorkspaces);
+    const q = { pluginId: "github", sessionId: started.sessionId };
+    // Not a workspace the plugin manages: refused.
+    await expect(svc.commitFix(t.space, { ...q, message: "m" })).rejects.toMatchObject({
+      code: "refused",
+      detail: { reason: "not_managed" },
+    });
+    await t.db((d) =>
+      d.execute(`update workspaces set managed_by_plugin = 'github', managed_key = 'acme/app' where id = '${ws.id}'`),
+    );
+    const session = (await t.db((d) => getSession(d, started.sessionId)))!;
+    expect(await svc.commitFix(t.space, { ...q, message: "nothing" })).toEqual({ sha: null, files: 0 });
+    writeFileSync(path.join(session.checkoutPath!, "fixed.txt"), "fixed\n");
+    const out = await svc.commitFix(t.space, {
+      ...q,
+      message: "polvo: fix findings in #1\n\nPolvo-Run: 11111111-1111-4111-8111-111111111111",
+      author: { name: "polvo-bot", email: "4242+polvo-bot@users.noreply.github.com" },
+    });
+    expect(out).toMatchObject({ sha: expect.stringMatching(/^[0-9a-f]{40}$/), files: 1 });
+    // Again (a resume after a restart): the same commit, not "nothing changed".
+    expect(await svc.commitFix(t.space, { ...q, message: "again" })).toEqual({ sha: out.sha, files: 1 });
+    const pub = await svc.publishFix(t.space, { sessionId: started.sessionId, base: "pr", title: "Fix", body: "b", expectHeadSha: prSha });
+    expect(pub.pushedSha).toBe(out.sha);
+    const msg = git(remote, "log", "-1", "--format=%B%n%ae", "refs/heads/agent/fix-1-def");
+    expect(msg).toContain("Polvo-Run: 11111111-1111-4111-8111-111111111111");
+    expect(msg).toContain("4242+polvo-bot@users.noreply.github.com");
+    expect(git(remote, "rev-list", "--count", `${prSha}..refs/heads/agent/fix-1-def`)).toBe("1");
+
+    await svc.discardFix(t.space, q);
+    expect(existsSync(session.checkoutPath!)).toBe(false);
+    expect((await t.db((d) => getSession(d, started.sessionId)))!.checkoutPath).toBeNull();
+    await svc.discardFix(t.space, q); // idempotent
   });
 
   it("Sandbox is not available in development mode, and refuses to run", async () => {

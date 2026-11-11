@@ -295,6 +295,29 @@ export interface ManagedWorkspaceService {
       draft?: boolean;
     },
   ): Promise<{ prUrl: string | null; prNumber: number | null; pushedSha: string }>;
+  /**
+   * The agent of an untrusted edit run cannot commit (it has no shell), so the host commits its
+   * work: the working tree of the session's pinned edit checkout becomes ONE commit on its agent/*
+   * branch (anything the agent committed is folded in), with `message`. Sensitive files are left
+   * out. The session's workspace must be managed by `pluginId`. `sha: null`: nothing changed. A
+   * repeat with nothing new answers the branch's existing fix commit.
+   */
+  commitFix(
+    space: SpaceRef,
+    q: {
+      pluginId: string;
+      sessionId: string;
+      message: string;
+      /** Default: the space owner. */
+      author?: { name: string; email: string };
+    },
+  ): Promise<{ sha: string | null; files: number }>;
+  /**
+   * Removes the pinned edit checkout of the session, its pin ref and its local agent/* branch:
+   * after `publishFix`, or to throw a fix away. Idempotent. The workspace must be managed by
+   * `pluginId`.
+   */
+  discardFix(space: SpaceRef, q: { pluginId: string; sessionId: string }): Promise<void>;
 }
 
 export interface SandboxService {
