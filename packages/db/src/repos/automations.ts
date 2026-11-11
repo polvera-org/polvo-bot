@@ -95,6 +95,32 @@ export function listAutomationInstances(
     .orderBy(asc(automations.sourceKey), asc(automations.sourceInstance));
 }
 
+/**
+ * The installed copy of a bundled automation, not deleted: the single copy when `instance` is
+ * null, else that instance (contract G10). The unique index allows at most one.
+ */
+export async function findBundledCopy(
+  db: TenantDb,
+  pluginId: string,
+  key: string,
+  instance: string | null,
+): Promise<Automation | null> {
+  const [row] = await db
+    .select()
+    .from(automations)
+    .where(
+      and(
+        eq(automations.sourcePlugin, pluginId),
+        eq(automations.sourceKey, key),
+        instance === null
+          ? isNull(automations.sourceInstance)
+          : eq(automations.sourceInstance, instance),
+        isNull(automations.deletedAt),
+      ),
+    );
+  return row ?? null;
+}
+
 /** Saving a new `graph` bumps `version` (9.6). */
 export async function updateAutomation(
   db: TenantDb,
