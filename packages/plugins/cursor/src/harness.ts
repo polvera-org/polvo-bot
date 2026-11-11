@@ -136,10 +136,11 @@ export const cursorLimits = (development: boolean): string =>
   development ? CURSOR_DEV_LIMITS : CURSOR_LIMITS;
 
 /**
- * Hosts the CLI talks to, from the 2025.09.12 bundle: the agent backend and the repository
- * indexing backend. Not yet observed through a logging proxy.
+ * Hosts the CLI talks to. Seen through a logging proxy on 2026.11.10 (one `-p` run): api2.cursor.sh
+ * (auth, models, config) and agentn.global.api5.cursor.sh (the agent stream; the name looks
+ * regional, hence the wildcard). repo42.cursor.sh is the indexing backend, from the 2025 bundle.
  */
-export const CURSOR_MODEL_HOSTS = ["api2.cursor.sh", "repo42.cursor.sh"];
+export const CURSOR_MODEL_HOSTS = ["api2.cursor.sh", "*.api5.cursor.sh", "repo42.cursor.sh"];
 
 export interface CursorHarnessOptions {
   /** The binary: an absolute path, or a name looked up on the run's PATH, then on `searchPath`. */
