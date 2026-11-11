@@ -63,6 +63,21 @@ export const sessionSchema = z.object({
   prUrl: z.string().nullable(),
   /** The workspace has a remote the app may push to, so "Open a pull request" can be offered. */
   canOpenPr: z.boolean(),
+  /**
+   * The session's checkouts of its agent's extra folders, beside the default one (`workspaceId`).
+   * Session actions take `workspaceId` to act on one of them. Absent = none.
+   */
+  folders: z
+    .array(
+      z.object({
+        workspaceId: z.uuid(),
+        name: z.string(),
+        branch: z.string(),
+        changes: sessionChanges,
+        prUrl: z.string().nullable(),
+      }),
+    )
+    .optional(),
   /** Parent session when this one was started by a delegation. */
   parentSessionId: z.uuid().nullable(),
   /** The thread this session is a segment of. Null for delegated work (see `parentSessionId`). */
@@ -260,6 +275,8 @@ export type DiffFile = z.infer<typeof diffFileSchema>;
 
 export const sessionDiffSchema = z.object({
   sessionId: z.uuid(),
+  /** The folder this diff is about: null = the default one. */
+  workspaceId: z.uuid().nullable().optional(),
   branch: z.string(),
   base: z.string(),
   files: z.array(diffFileSchema),
@@ -268,13 +285,21 @@ export const sessionDiffSchema = z.object({
 });
 export type SessionDiff = z.infer<typeof sessionDiffSchema>;
 
-export const commitInput = z.object({ message: z.string().trim().min(1).max(2000) });
+/** Which folder a session action is about: absent = the default one (the session's `workspaceId`). */
+const folderField = { workspaceId: z.uuid().optional() };
+
+export const commitInput = z.object({
+  message: z.string().trim().min(1).max(2000),
+  ...folderField,
+});
 
 /**
  * `POST /sessions/:id/discard`. Discarding also drops commits made in the app; then the first call
  * answers 409 with `details.reason = "needs_confirm"` and the screen repeats it with `confirm`.
  */
-export const discardInput = z.object({ confirm: z.boolean().optional() }).optional();
+export const discardInput = z
+  .object({ confirm: z.boolean().optional(), ...folderField })
+  .optional();
 export type DiscardInput = z.input<typeof discardInput>;
 export type CommitInput = z.infer<typeof commitInput>;
 
@@ -289,6 +314,7 @@ export type CommitResult = z.infer<typeof commitResult>;
 export const pullRequestInput = z.object({
   title: z.string().trim().min(1).max(200),
   body: z.string().max(20_000).optional(),
+  ...folderField,
 });
 export type PullRequestInput = z.infer<typeof pullRequestInput>;
 

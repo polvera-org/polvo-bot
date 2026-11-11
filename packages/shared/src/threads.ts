@@ -58,6 +58,12 @@ export const threadSegmentSchema = z.object({
   workspaceName: z.string().nullable(),
   /** `agent/<slug>`; null without a workspace or before the first prompt. */
   branch: z.string().nullable(),
+  /**
+   * The other folders the agent can reach in this segment, besides `workspaceName` (the default,
+   * its current directory). Absent or empty: the default only. A harness that cannot be given more
+   * folders (Cursor) works in the default one only.
+   */
+  extraFolders: z.array(z.object({ workspaceId: z.uuid(), name: z.string() })).optional(),
 });
 export type ThreadSegment = z.infer<typeof threadSegmentSchema>;
 

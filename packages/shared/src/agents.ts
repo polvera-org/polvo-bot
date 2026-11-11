@@ -23,8 +23,16 @@ const agentFields = {
   harness: z.string().trim().min(1).max(64).nullable(),
   /** Model id within the harness. Null = the router decides. */
   model: z.string().trim().min(1).max(200).nullable(),
-  /** Workspace a new session with this agent starts in. Null = per-space scratch dir. Provisional. */
+  /**
+   * The default folder: where a new session with this agent starts (its current directory). Null =
+   * per-space scratch dir. Provisional.
+   */
   defaultWorkspaceId: z.uuid().nullable(),
+  /**
+   * Every folder the agent may use, default included (first in the DTO). The agent picks among them
+   * from the conversation. Writing it with no default makes the first one the default.
+   */
+  workspaceIds: z.array(z.uuid()).max(50),
   /** Free list of tool names (validated as strings only for now). */
   allowedTools: z.array(z.string().trim().min(1).max(100)).max(200),
   /** Skill ids attached to the agent. */
@@ -57,6 +65,7 @@ export const agentInputSchema = z.object({
   harness: agentFields.harness.default(null),
   model: agentFields.model.default(null),
   defaultWorkspaceId: agentFields.defaultWorkspaceId.default(null),
+  workspaceIds: agentFields.workspaceIds.optional(),
   allowedTools: agentFields.allowedTools.default([]),
   skills: agentFields.skills.default([]),
   avatarSeed: agentFields.avatarSeed.optional().transform((v) => v ?? null),
@@ -86,6 +95,8 @@ export const agentSchema = z.object({
   harness: z.string().nullable(),
   model: z.string().nullable(),
   defaultWorkspaceId: z.uuid().nullable(),
+  /** Every folder the agent may use, the default first. Absent on rows built before it: `[default]`. */
+  workspaceIds: z.array(z.uuid()).optional(),
   allowedTools: z.array(z.string()),
   skills: z.array(z.uuid()),
   avatarSeed: z.string().nullable(),
