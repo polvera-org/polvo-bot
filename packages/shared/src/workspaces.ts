@@ -26,6 +26,8 @@ export const workspaceSchema = z.object({
   status: z.enum(["ready", "cloning", "missing", "error"]),
   /** The plugin id that manages it (a GitHub repo's checkout). Null: the owner's own. Shown read-only. */
   managedBy: z.string().nullable().default(null),
+  /** Clones, fetches and pushes with a stored login (the GitHub plugin's token for a GitHub folder). */
+  signedIn: z.boolean().default(false),
   createdAt: isoDate,
   updatedAt: isoDate,
 });
@@ -33,8 +35,9 @@ export const workspaceSchema = z.object({
  * `managedBy` is optional in the type only, so code that builds a DTO without it (the web mock)
  * still compiles. The schema always fills it in (null) when it parses.
  */
-export type WorkspaceDto = Omit<z.infer<typeof workspaceSchema>, "managedBy"> & {
+export type WorkspaceDto = Omit<z.infer<typeof workspaceSchema>, "managedBy" | "signedIn"> & {
   managedBy?: string | null;
+  signedIn?: boolean;
 };
 /** What the API serves: every field present. */
 export type WorkspaceDtoOutput = z.infer<typeof workspaceSchema>;

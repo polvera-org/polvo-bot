@@ -12,7 +12,9 @@ import {
   getSession,
   getSessionWorkspace,
   getSpaceSettings,
+  getCredentialBySlot,
   getWorkspace,
+  listSessionWorkspaces,
   listStaleSessions,
   setWorkspaceStatus,
   updateSession,
@@ -65,7 +67,64 @@ export interface SessionActionsDeps {
   redactor: SecretRedactor;
   events: EventBus;
   log: Logger;
+  /** The fake GitHub's git base in tests (`POLVO_GITHUB_GIT_BASE`); github.com otherwise. */
+  githubGitBase?: string | null;
 }
+
+/** One folder of a chat, against its base branch (`GET /sessions/:id/freshness`). */
+export interface FolderFreshness {
+  workspaceId: string;
+  name: string;
+  baseBranch: string;
+  /** Commits the base gained since this chat's copy was made or synced. Null: could not tell. */
+  behind: number | null;
+}
+
+export type SyncResult =
+  | { status: "synced" | "current"; behind: 0 }
+  | { status: "unsaved" | "kept_changes" | "diverged"; behind: number | null };
+
+/** The GitHub plugin's token slot: what a github.com folder clones, fetches and pushes with. */
+export const GITHUB_PLUGIN_ID = "github";
+export const GITHUB_TOKEN_SLOT = "token";
+
+/** A clone URL on GitHub (or on the configured fake in tests). */
+export function isGithubUrl(url: string, gitBase?: string | null): boolean {
+  if (gitBase && (url === gitBase || url.startsWith(gitBase.endsWith("/") ? gitBase : `${gitBase}/`)))
+    return true;
+  try {
+    const u = new URL(url);
+    return u.protocol === "https:" && u.hostname.toLowerCase() === "github.com";
+  } catch {
+    return false;
+  }
+}
+
+/** "owner/repo" of a GitHub clone URL, for messages. */
+const repoNameOf = (url: string): string =>
+  url.replace(/^[a-z]+:\/\/[^/]+\//i, "").replace(/\.git$/, "") || url;
+
+/**
+ * A clone that GitHub refused, in the owner's words: what to do, not git's output. Anything
+ * else keeps git's (redacted) words.
+ */
+export function cloneProblem(
+  workspace: Pick<Workspace, "cloneUrl" | "cloneCredentialId" | "sourceKind">,
+  detail: string,
+  gitBase?: string | null,
+): string {
+  const url = workspace.cloneUrl;
+  if (workspace.sourceKind !== "clone" || !url || !isGithubUrl(url, gitBase)) return detail;
+  const refused = /authentication|could not read username|not found|403|401|terminal prompts disabled|repository .* does not exist/i;
+  if (!refused.test(detail)) return detail;
+  const repo = repoNameOf(url);
+  return workspace.cloneCredentialId
+    ? `Your GitHub token can't read ${repo}. In GitHub, give the token access to this repository (Contents: read and write), then try again.`
+    : `polvo can't read ${repo}. If it is private, connect GitHub first (Plugins → GitHub), then add the folder again.`;
+}
+
+/** How long a folder's base counts as fresh before the next look asks GitHub again. */
+const FETCH_TTL_MS = 60_000;
 
 /** Turns a `@polvo/workspaces` refusal into the engine's typed error. Other errors pass through. */
 export function asEngineError(err: unknown, redactor: SecretRedactor): unknown {
@@ -97,6 +156,8 @@ function refuseOnHelper(session: Session): void {
 
 export function createSessionActions(d: SessionActionsDeps) {
   const { spaces, workspaces, approvals, audit, redactor } = d;
+  /** workspace id → when its base was last fetched. */
+  const fetchedAt = new Map<string, number>();
 
   /**
    * The session and the checkout an action is about: the default folder when `workspaceId` is
@@ -557,13 +618,126 @@ export function createSessionActions(d: SessionActionsDeps) {
     } catch (err) {
       const detail = redactor.redactError(asEngineError(err, redactor));
       d.log.warn({ workspaceId, err: detail }, "workspace clone failed");
-      return inSpace(space, (db) => setWorkspaceStatus(db, workspace.id, "error", detail));
+      return inSpace(space, (db) =>
+        setWorkspaceStatus(db, workspace.id, "error", cloneProblem(workspace, detail, d.githubGitBase)),
+      );
     }
+  }
+
+  /** The GitHub token's credential id for a GitHub clone URL, when the plugin has one. */
+  async function gitCredentialFor(space: SpaceRef, cloneUrl: string): Promise<string | null> {
+    if (!isGithubUrl(cloneUrl, d.githubGitBase)) return null;
+    return inSpace(
+      space,
+      async (db) => (await getCredentialBySlot(db, GITHUB_PLUGIN_ID, GITHUB_TOKEN_SLOT))?.id ?? null,
+    );
+  }
+
+  /** Fetches a folder's base from where it came from, at most once a minute unless `force`. */
+  async function fetchBase(space: SpaceRef, rt: SpaceRuntime, workspace: Workspace, force = false) {
+    const last = fetchedAt.get(workspace.id) ?? 0;
+    if (!force && Date.now() - last < FETCH_TTL_MS) return;
+    const mirrorPath = spaces.paths(rt).mirror(workspace.id);
+    try {
+      if (workspace.cloneCredentialId)
+        await d.credentials.withGitAuth(space, workspace.cloneCredentialId, (auth) =>
+          workspaces.updateBase({ mirrorPath, auth }),
+        );
+      else await workspaces.updateBase({ mirrorPath });
+      fetchedAt.set(workspace.id, Date.now());
+    } catch (err) {
+      d.log.warn(
+        { workspaceId: workspace.id, err: redactor.redactError(err) },
+        "could not fetch the folder's base",
+      );
+    }
+  }
+
+  /** The chat's folders that are git checkouts, the default first. */
+  async function foldersOf(space: SpaceRef, session: Session) {
+    const rows = await inSpace(space, (db) => listSessionWorkspaces(db, session.id));
+    const out: { workspaceId: string; baseSha: string }[] = [];
+    if (session.workspaceId && session.checkoutPath && session.baseSha)
+      out.push({ workspaceId: session.workspaceId, baseSha: session.baseSha });
+    for (const r of rows) if (r.checkoutPath) out.push({ workspaceId: r.workspaceId, baseSha: r.baseSha });
+    return out;
+  }
+
+  async function freshness(space: SpaceRef, sessionId: string): Promise<FolderFreshness[]> {
+    const rt = await spaces.resolve(space);
+    const session = await inSpace(space, (db) => getSession(db, sessionId));
+    if (!session) throw new EngineError("not_found", "That chat does not exist.");
+    const items: FolderFreshness[] = [];
+    for (const f of await foldersOf(space, session)) {
+      const workspace = await inSpace(space, (db) => getWorkspace(db, f.workspaceId));
+      if (!workspace || workspace.archivedAt || !workspace.baseBranch) continue;
+      await fetchBase(space, rt, workspace);
+      const behind = await workspaces
+        .behind({
+          mirrorPath: spaces.paths(rt).mirror(workspace.id),
+          baseBranch: workspace.baseBranch,
+          baseSha: f.baseSha,
+        })
+        .catch(() => null);
+      items.push({ workspaceId: workspace.id, name: workspace.name, baseBranch: workspace.baseBranch, behind });
+    }
+    return items;
+  }
+
+  /** "Fetch and sync" one folder of a chat: never while a run uses it, never over unsaved work. */
+  async function sync(
+    space: SpaceRef,
+    sessionId: string,
+    o: { workspaceId?: string | null; by: { userId: string } },
+  ): Promise<SyncResult> {
+    const { rt, session, ref: maybe, folder } = await load(space, sessionId, o.workspaceId);
+    const ref = need(maybe);
+    const workspaceId = folder ? folder.workspaceId : session.workspaceId!;
+    const workspace = await inSpace(space, (db) => getWorkspace(db, workspaceId));
+    if (!workspace?.baseBranch) throw new EngineError("no_checkout", "That folder has no base branch.");
+    if (workspaces.isRunning(ref.checkoutPath))
+      throw new EngineError("busy", "A run is active in this chat. Stop it or wait for it to finish.");
+    await fetchBase(space, rt, workspace, true);
+    let res: Awaited<ReturnType<Workspaces["syncToBase"]>>;
+    try {
+      res = await workspaces.syncToBase(ref, workspace.baseBranch);
+    } catch (err) {
+      throw asEngineError(err, redactor);
+    }
+    if (res.status !== "synced" && res.status !== "current") {
+      const behind = await workspaces
+        .behind({
+          mirrorPath: spaces.paths(rt).mirror(workspace.id),
+          baseBranch: workspace.baseBranch,
+          baseSha: ref.baseSha,
+        })
+        .catch(() => null);
+      return { status: res.status, behind };
+    }
+    if (res.status === "synced") {
+      const patch = { baseSha: res.baseSha, tipSha: res.baseSha };
+      await inSpace<unknown>(space, (db) =>
+        folder
+          ? updateSessionWorkspace(db, session.id, folder.workspaceId, patch)
+          : updateSession(db, session.id, patch),
+      );
+      await audit.record(space, {
+        actor: { kind: "owner", ref: o.by.userId },
+        action: "session.sync",
+        target: session.id,
+        detail: { branch: ref.branch, baseSha: res.baseSha, workspaceId },
+      });
+      changed(space, session);
+    }
+    return { status: res.status, behind: 0 };
   }
 
   return {
     load,
     status,
+    freshness,
+    sync,
+    gitCredentialFor,
     diff,
     diffFile,
     commit,

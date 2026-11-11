@@ -210,6 +210,13 @@ describe.skipIf(!reachable)("github contract (web client against the composed se
     z.array(githubRunSchema).parse(fired.json);
   });
 
+  it("a folder added from GitHub uses the token; one from elsewhere does not", async () => {
+    const gh1 = (await m.c.call("POST", "/api/workspaces", { name: "app-from-github", source: { kind: "clone", url: `${gh.url}/git/${APP}.git` } })).json as { signedIn: boolean };
+    expect(gh1.signedIn).toBe(true);
+    const other = (await m.c.call("POST", "/api/workspaces", { name: "app-elsewhere", source: { kind: "clone", url: "https://example.com/acme/app.git" } })).json as { signedIn: boolean };
+    expect(other.signedIn).toBe(false);
+  });
+
   it("disconnect: the repo list refuses again; the automations stay", async () => {
     githubConnectionSchema.parse(await web.disconnectGithub());
     expect((await refusal(web.listGithubRepos())).status).toBe(409);

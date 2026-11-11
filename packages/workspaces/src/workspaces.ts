@@ -772,6 +772,23 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
       });
     },
 
+    /**
+     * How many commits the base branch has gained since `baseSha` (what a checkout started from),
+     * as the mirror knows it: call `updateBase` first for GitHub's view. Null when either is unknown.
+     */
+    async behind(o: { mirrorPath: string; baseBranch: string; baseSha: string }): Promise<number | null> {
+      assertBranchName(o.baseBranch);
+      const mirror = await mirrorOf(o.mirrorPath);
+      const r = await hostGit(
+        mirror,
+        ["rev-list", "--count", `${o.baseSha}..refs/heads/${o.baseBranch}`],
+        { ok: [0, 128] },
+      );
+      if (r.code !== 0) return null;
+      const n = Number(r.stdout.trim());
+      return Number.isFinite(n) ? n : null;
+    },
+
     async removeMirror(mirrorPath: string): Promise<void> {
       const mirror = await mirrorOf(mirrorPath);
       await mirrorLocks.run(mirror, async () => {
@@ -1400,6 +1417,49 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
         await rm(indexFile(mirror, c.branch), { force: true });
         await rm(strippedFile(mirror, c.branch), { force: true });
         return { needsConfirm: false };
+      });
+    },
+
+    /**
+     * "Fetch and sync": moves a checkout that holds nothing of its own (clean, no app commits) to
+     * the base branch's tip in the mirror, files included. Never merges or rebases: with unsaved
+     * changes or kept commits it answers why and changes nothing.
+     */
+    async syncToBase(
+      c: CheckoutRef,
+      baseBranch: string,
+    ): Promise<
+      | { status: "synced" | "current"; baseSha: string }
+      | { status: "unsaved" | "kept_changes" | "diverged"; baseSha: string }
+    > {
+      checkRef(c);
+      assertBranchName(baseBranch);
+      return checkoutLocks.action(lockKey(c.checkoutPath), async () => {
+        const mirror = await mirrorOf(c.mirrorPath);
+        const s = await status(c);
+        if (!s.clean) return { status: "unsaved" as const, baseSha: c.baseSha };
+        if (s.appCommits > 0) return { status: "kept_changes" as const, baseSha: c.baseSha };
+        const next = (
+          await hostGit(mirror, ["rev-parse", "--verify", "-q", `refs/heads/${baseBranch}^{commit}`], {
+            ok: [0, 1],
+          })
+        ).stdout.trim();
+        if (!next) throw new WorkspaceError("base", `base branch "${baseBranch}" not found`);
+        const tip = s.tipSha;
+        if (next === tip) return { status: "current" as const, baseSha: next };
+        // A base that was rewritten (force-pushed) is not a fast-forward: leave it to the owner.
+        const ff = await hostGit(mirror, ["merge-base", "--is-ancestor", tip, next], { ok: [0, 1] });
+        if (ff.code !== 0) return { status: "diverged" as const, baseSha: c.baseSha };
+        await mirrorLocks.run(mirror, () =>
+          hostGit(mirror, ["update-ref", `refs/heads/${c.branch}`, next, tip]),
+        );
+        const { checkout, gitDir } = await checkoutGitDir(c);
+        const G = agentGit(c, gitDir, mirror);
+        // Two-tree read: the files move from the old tip to the new one; a clean tree has nothing to lose.
+        await G(["read-tree", "-m", "-u", tip, next], { workTree: checkout, cwd: checkout });
+        await G(["update-ref", `refs/heads/${c.branch}`, next]);
+        await G(["symbolic-ref", "HEAD", `refs/heads/${c.branch}`]);
+        return { status: "synced" as const, baseSha: next };
       });
     },
 

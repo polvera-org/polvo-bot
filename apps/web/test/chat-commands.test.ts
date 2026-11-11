@@ -168,3 +168,15 @@ describe("words", () => {
     expect(changesHeadline([f(true)])).toBe("Changed a private file");
   });
 });
+
+describe("folder sync words", async () => {
+  const { behindWords, syncWords } = await import("../src/routes/chat/FolderSync");
+  it("says how far behind, and what a sync that moved nothing means", () => {
+    expect(behindWords({ name: "polvo-bot", baseBranch: "dev", behind: 12 })).toBe("polvo-bot is 12 commits behind dev");
+    expect(behindWords({ name: "api", baseBranch: "main", behind: 1 })).toBe("api is 1 commit behind main");
+    expect(syncWords("api", { status: "synced", behind: 0 })).toEqual({ title: "api is up to date", ok: true });
+    expect(syncWords("api", { status: "unsaved", behind: 2 }).title).toMatch(/Keep or discard/);
+    expect(syncWords("api", { status: "kept_changes", behind: 2 }).title).toMatch(/pull request/);
+    expect(syncWords("api", { status: "diverged", behind: null }).title).toMatch(/rewritten/);
+  });
+});

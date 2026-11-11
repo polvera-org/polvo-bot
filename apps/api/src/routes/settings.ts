@@ -190,6 +190,8 @@ export function settingsRoutes(app: ZApp, ctx: RouteContext): void {
         }
       }
     }
+    // A GitHub folder clones, fetches and pushes with the GitHub plugin's token, when there is one.
+    const credentialId = b.source.kind === "clone" ? await engine.sessions.gitCredentialFor(space, b.source.url) : null;
     let row;
     try {
       row = await inSpace(req, (db) =>
@@ -197,7 +199,13 @@ export function settingsRoutes(app: ZApp, ctx: RouteContext): void {
           db,
           b.source.kind === "path"
             ? { name: b.name, sourceKind: "path", sourcePath: sourcePath ?? b.source.path, baseBranch: b.defaultBranch }
-            : { name: b.name, sourceKind: "clone", cloneUrl: b.source.url, baseBranch: b.defaultBranch },
+            : {
+                name: b.name,
+                sourceKind: "clone",
+                cloneUrl: b.source.url,
+                baseBranch: b.defaultBranch,
+                ...(credentialId ? { cloneCredentialId: credentialId, pushCredentialId: credentialId } : {}),
+              },
         ),
       );
     } catch (err) {

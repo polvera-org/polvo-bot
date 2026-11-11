@@ -14,6 +14,8 @@ import type {
   SessionDiff,
   SessionDto,
   SessionPatchInput,
+  SessionFreshness,
+  SessionSyncResult,
 } from "@polvo/shared";
 import { useMutation } from "@tanstack/react-query";
 
@@ -57,6 +59,14 @@ export const cancelRun = (runId: string) =>
   request<RunDto>(`/runs/${encodeURIComponent(runId)}/cancel`, { method: "POST" });
 
 export const getSessionDiff = (id: string) => request<SessionDiff>(`${s(id)}/diff`);
+/** Each git folder of the chat against its base branch (the server fetches at most once a minute). */
+export const getSessionFreshness = (id: string) => request<SessionFreshness>(`${s(id)}/freshness`);
+/** Fetch the base and move a clean copy of one folder to it. Absent `workspaceId`: the default folder. */
+export const syncSession = (id: string, workspaceId?: string) =>
+  request<SessionSyncResult>(`${s(id)}/sync`, {
+    method: "POST",
+    body: workspaceId ? { workspaceId } : {},
+  });
 /** Keep the changes. Private files are left out; `skipped` names them. */
 export const commitSession = (id: string, message: string) =>
   request<CommitResult>(`${s(id)}/commit`, { method: "POST", body: { message } });

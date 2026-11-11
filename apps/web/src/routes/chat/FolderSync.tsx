@@ -1,0 +1,89 @@
+import { ArrowsClockwiseIcon } from "@phosphor-icons/react/dist/csr/ArrowsClockwise";
+import type { FolderFreshness, SessionSyncResult } from "@polvo/shared";
+import { Button, Icon, useToast } from "@polvo/ui";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+
+import { errorMessage } from "../../api";
+import { getSessionFreshness, syncSession } from "../../api/chat";
+import { spaceKey } from "../../api/queryClient";
+import { useActiveSpaceId } from "../../state/activeSpace";
+
+/** How often the hint asks again while the chat is open. */
+const FRESHNESS_MS = 60_000;
+
+/** "polvo-bot is 12 commits behind dev". */
+export function behindWords(f: Pick<FolderFreshness, "name" | "baseBranch" | "behind">): string {
+  const n = f.behind ?? 0;
+  return `${f.name} is ${n} ${n === 1 ? "commit" : "commits"} behind ${f.baseBranch}`;
+}
+
+/** What a sync that moved nothing means, in a sentence the owner can act on. */
+export function syncWords(name: string, r: SessionSyncResult): { title: string; ok: boolean } {
+  switch (r.status) {
+    case "synced":
+    case "current":
+      return { title: `${name} is up to date`, ok: true };
+    case "unsaved":
+      return { title: `Keep or discard the changes in ${name} first, then sync.`, ok: false };
+    case "kept_changes":
+      return {
+        title: `${name} has kept changes that are not sent yet. Open a pull request or discard them, then sync.`,
+        ok: false,
+      };
+    case "diverged":
+      return {
+        title: `The base of ${name} was rewritten. Start a new conversation to work from it.`,
+        ok: false,
+      };
+  }
+}
+
+/**
+ * A quiet line above the composer while a folder's copy is behind its base branch, with
+ * "Fetch and sync". Nothing shows when every folder is current or the chat has no git folder.
+ */
+export function FolderSync({ sessionId, busy }: { sessionId: string | null; busy: boolean }) {
+  const spaceId = useActiveSpaceId();
+  const qc = useQueryClient();
+  const { toast } = useToast();
+  const key = spaceKey(spaceId, "sessions", sessionId ?? "", "freshness");
+  const fresh = useQuery({
+    queryKey: key,
+    queryFn: () => getSessionFreshness(sessionId!),
+    enabled: spaceId !== null && sessionId !== null,
+    refetchInterval: FRESHNESS_MS,
+    staleTime: FRESHNESS_MS / 2,
+    retry: false,
+  });
+  const sync = useMutation({
+    mutationFn: (f: FolderFreshness) => syncSession(sessionId!, f.workspaceId),
+    onSuccess: (r, f) => {
+      const words = syncWords(f.name, r);
+      toast({ title: words.title, variant: words.ok ? "success" : "info" });
+      void qc.invalidateQueries({ queryKey: key });
+    },
+    onError: (err) => toast({ title: errorMessage(err, "Couldn't sync. Try again."), variant: "danger" }),
+  });
+  const behind = (fresh.data?.items ?? []).filter((f) => (f.behind ?? 0) > 0);
+  if (!sessionId || behind.length === 0) return null;
+  return (
+    <div className="folder-sync" role="status">
+      {behind.map((f) => (
+        <div key={f.workspaceId} className="folder-sync__row">
+          <span className="folder-sync__words">{behindWords(f)}</span>
+          <Button
+            variant="ghost"
+            size="sm"
+            leadingIcon={<Icon icon={ArrowsClockwiseIcon} />}
+            loading={sync.isPending && sync.variables?.workspaceId === f.workspaceId}
+            disabled={busy || sync.isPending}
+            title={busy ? "Wait until the agent is done." : undefined}
+            onClick={() => sync.mutate(f)}
+          >
+            Fetch and sync
+          </Button>
+        </div>
+      ))}
+    </div>
+  );
+}

@@ -572,6 +572,10 @@ export const routes = [
 
   route("POST", "/sessions/:id/messages", (ctx) => sendPrompt(ctx, sessionOf(ctx), ctx.body), 201),
 
+  /** The demo's folders are always current: nothing to sync. */
+  route("GET", "/sessions/:id/freshness", () => ({ items: [] })),
+  route("POST", "/sessions/:id/sync", () => ({ status: "current", behind: 0 })),
+
   route("GET", "/sessions/:id/diff", (ctx) => {
     const session = sessionOf(ctx);
     const diff = ctx.db.table<DiffRow>(T.diffs).get(session.id);

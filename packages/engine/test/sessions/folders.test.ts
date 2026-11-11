@@ -190,6 +190,42 @@ describe.skipIf(!reachable)("extra folders", () => {
     expect(req.instructions).toContain(`- "web-late": `);
   });
 
+  it("says how far each folder is behind its base, and syncs a clean one", async () => {
+    const api = await t.workspace("api-sync");
+    const web = await t.workspace("web-sync");
+    const agent = await t.agent({ name: "Syncer", defaultWorkspaceId: api.id });
+    await t.db((d) => setAgentWorkspaces(d, agent.id, [api.id, web.id], api.id));
+    const ref = await t.engine.threads.open(t.space, agent.id);
+    const { req } = await say(fake, ref.threadId, "look", fakeScripts.reply("looked"));
+    const fresh = () => t.engine.sessions.freshness(t.space, ref.sessionId);
+    expect((await fresh()).map((f) => [f.name, f.behind])).toEqual([
+      ["api-sync", 0],
+      ["web-sync", 0],
+    ]);
+
+    // Someone pushes to web's base.
+    const source = web.sourcePath!;
+    writeFileSync(path.join(source, "NEW.md"), "new\n");
+    gitOut(source, "add", "-A");
+    gitOut(source, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "new");
+    const by = { userId: t.ownerId };
+    // The minute-long cache is skipped by a sync, which always fetches.
+    const synced = await t.engine.sessions.sync(t.space, ref.sessionId, { workspaceId: web.id, by });
+    expect(synced).toEqual({ status: "synced", behind: 0 });
+    const webDir = req.extraDirs![0]!;
+    expect(existsSync(path.join(webDir, "NEW.md"))).toBe(true);
+    expect((await fresh()).find((f) => f.name === "web-sync")?.behind).toBe(0);
+
+    // Unsaved work in the default folder: nothing moves.
+    writeFileSync(path.join(api.sourcePath!, "MORE.md"), "more\n");
+    gitOut(api.sourcePath!, "add", "-A");
+    gitOut(api.sourcePath!, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "more");
+    writeFileSync(path.join(req.workdir, "draft.md"), "mine\n");
+    const refused = await t.engine.sessions.sync(t.space, ref.sessionId, { by });
+    expect(refused).toEqual({ status: "unsaved", behind: 1 });
+    expect(existsSync(path.join(req.workdir, "MORE.md"))).toBe(false);
+  });
+
   it("gives a harness without extraDirs the default folder only", async () => {
     const api = await t.workspace();
     const web = await t.workspace();

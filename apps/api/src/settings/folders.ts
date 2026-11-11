@@ -91,7 +91,10 @@ export function problemOf(w: { sourceKind: string; sourcePath: string | null; cl
     return {
       ok: false,
       message: `Couldn't copy it from ${w.cloneUrl ?? "that address"}.`,
-      fix: "Check the address and your connection, or remove this workspace.",
+      // GitHub's refusals were put in the owner's words when the clone failed (engine `cloneProblem`).
+      fix: /^(Your GitHub token can't read|polvo can't read)/.test(detail)
+        ? detail
+        : "Check the address and your connection, or remove this workspace.",
     };
   if (/not a git repository/i.test(detail)) return notGit;
   if (/not readable by the service|permission/i.test(detail))

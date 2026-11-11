@@ -141,6 +141,7 @@ export function listStaleSessions(db: TenantDb, before: Date): Promise<Session[]
 export type SessionWorkspace = typeof sessionWorkspaces.$inferSelect;
 
 export type SessionWorkspacePatch = Partial<{
+  baseSha: string;
   tipSha: string | null;
   checkoutPath: string | null;
   changes: SessionChanges;

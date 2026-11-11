@@ -74,7 +74,7 @@ export interface WebClient {
   uploadAttachment(id: string, file: File): Promise<AttachmentDto>;
   resetThread(
     id: string,
-    mode: "new" | "clear",
+    mode: "new" | "clear" | "compact",
     answer?: { decision: WorkDecision; commitMessage?: string },
   ): Promise<ThreadDto>;
   unsavedWorkOf(err: unknown): UnsavedWorkDetails | null;

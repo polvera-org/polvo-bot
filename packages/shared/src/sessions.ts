@@ -285,6 +285,32 @@ export const sessionDiffSchema = z.object({
 });
 export type SessionDiff = z.infer<typeof sessionDiffSchema>;
 
+/** `GET /sessions/:id/freshness`: each git folder of the chat against its base, fetched at most once a minute. */
+export const folderFreshnessSchema = z.object({
+  workspaceId: z.uuid(),
+  name: z.string(),
+  baseBranch: z.string(),
+  /** Commits the base gained since this chat's copy was made or synced. Null: could not tell. */
+  behind: z.number().int().nonnegative().nullable(),
+});
+export type FolderFreshness = z.infer<typeof folderFreshnessSchema>;
+export const sessionFreshnessSchema = z.object({ items: z.array(folderFreshnessSchema) });
+export type SessionFreshness = z.infer<typeof sessionFreshnessSchema>;
+
+/** `POST /sessions/:id/sync`: fetch the base and move a clean copy to it. Absent: the default folder. */
+export const sessionSyncInput = z.object({ workspaceId: z.uuid().optional() });
+export type SessionSyncInput = z.infer<typeof sessionSyncInput>;
+/**
+ * `synced` / `current`: up to date. `unsaved`: changes nobody kept or discarded. `kept_changes`:
+ * kept changes not sent yet (open a pull request, or discard). `diverged`: the base was rewritten.
+ * Nothing moves in the last three.
+ */
+export const sessionSyncResultSchema = z.object({
+  status: z.enum(["synced", "current", "unsaved", "kept_changes", "diverged"]),
+  behind: z.number().int().nonnegative().nullable(),
+});
+export type SessionSyncResult = z.infer<typeof sessionSyncResultSchema>;
+
 /** Which folder a session action is about: absent = the default one (the session's `workspaceId`). */
 const folderField = { workspaceId: z.uuid().optional() };
 

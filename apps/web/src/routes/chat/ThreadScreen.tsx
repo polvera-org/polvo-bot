@@ -75,6 +75,7 @@ import { startersFor } from "./starters";
 import { useLiveRun } from "./useLiveRun";
 import { useThreadHistory } from "./useThreadHistory";
 import { useThreadScroll } from "./useThreadScroll";
+import { FolderSync } from "./FolderSync";
 import { thinksWith } from "./words";
 
 import "./chat.css";
@@ -722,6 +723,10 @@ function ThreadFrame({ threadId }: { threadId: string }) {
                   </Button>
                 </div>
               ) : null}
+              <FolderSync
+                sessionId={thread.segment.sessionId}
+                busy={running || compactingNow}
+              />
               <Composer
                 autoFocus
                 threadId={threadId}

@@ -118,6 +118,41 @@ describe("mirrors", () => {
   });
 });
 
+describe("fetch and sync", () => {
+  test("counts what the base gained, moves a clean checkout to it, refuses unsaved work", async () => {
+    const c = await newCheckout(f);
+    const ref = { ...c };
+    writeFileSync(path.join(f.owner, "SYNC.md"), "one\n");
+    sh(f.owner, "add", "-A");
+    sh(f.owner, "commit", "-q", "-m", "sync one");
+    await f.ws.updateBase({ mirrorPath: c.mirrorPath });
+    expect(await f.ws.behind({ mirrorPath: c.mirrorPath, baseBranch: "main", baseSha: c.baseSha })).toBe(1);
+
+    // Unsaved work: nothing moves.
+    writeFileSync(path.join(c.checkoutPath, "draft.md"), "mine\n");
+    expect(await f.ws.syncToBase(ref, "main")).toMatchObject({ status: "unsaved", baseSha: c.baseSha });
+    expect(existsSync(path.join(c.checkoutPath, "SYNC.md"))).toBe(false);
+
+    // Clean: the files and the branch move to the base's tip.
+    await f.ws.discard(ref, { force: false }).catch(() => undefined);
+    const fresh = await newCheckout(f);
+    const tip = sh(fresh.mirrorPath, "rev-parse", "main");
+    writeFileSync(path.join(f.owner, "SYNC2.md"), "two\n");
+    sh(f.owner, "add", "-A");
+    sh(f.owner, "commit", "-q", "-m", "sync two");
+    await f.ws.updateBase({ mirrorPath: fresh.mirrorPath });
+    const next = sh(f.owner, "rev-parse", "main");
+    expect(await f.ws.behind({ mirrorPath: fresh.mirrorPath, baseBranch: "main", baseSha: tip })).toBe(1);
+    const synced = await f.ws.syncToBase({ ...fresh }, "main");
+    expect(synced).toEqual({ status: "synced", baseSha: next });
+    expect(readFileSync(path.join(fresh.checkoutPath, "SYNC2.md"), "utf8")).toBe("two\n");
+    expect(sh(fresh.mirrorPath, "rev-parse", fresh.branch)).toBe(next);
+    const after = { ...fresh, baseSha: next };
+    expect(await f.ws.isClean(after)).toBe(true);
+    expect(await f.ws.syncToBase(after, "main")).toEqual({ status: "current", baseSha: next });
+  });
+});
+
 describe("checkouts", () => {
   test("borrows objects from the mirror, on agent/<slug>, with the app's layout", async () => {
     const memoryDir = path.join(f.data, "memory", "space1", "ada");

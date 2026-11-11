@@ -20,6 +20,9 @@ export type EngineSessions = SessionService &
     | "listStale"
     | "saveAttachment"
     | "prepareWorkspace"
+    | "freshness"
+    | "sync"
+    | "gitCredentialFor"
   >;
 
 const authorRow = (
@@ -81,5 +84,8 @@ export function createSessions(d: {
     listStale: actions.listStale,
     saveAttachment: actions.saveAttachment,
     prepareWorkspace: actions.prepareWorkspace,
+    freshness: actions.freshness,
+    sync: actions.sync,
+    gitCredentialFor: actions.gitCredentialFor,
   };
 }

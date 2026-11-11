@@ -12,6 +12,9 @@ import {
   pullRequestInput,
   sessionCreateInput,
   sessionDiffSchema,
+  sessionFreshnessSchema,
+  sessionSyncInput,
+  sessionSyncResultSchema,
   sessionPatchInput,
   sessionSchema,
 } from "@polvo/shared";
@@ -125,6 +128,17 @@ export function sessionRoutes(app: ZApp, ctx: RouteContext): void {
 
   // `?workspaceId=` names one of the session's extra folders; absent, the default one.
   const folderQuery = z.object({ workspaceId: z.uuid().optional() });
+
+  app.get("/api/sessions/:id/freshness", { schema: { params: idParam, response: { 200: sessionFreshnessSchema } } }, async (req) => {
+    const s = await mustSession(req, req.params.id);
+    return { items: await engine.sessions.freshness(spaceOf(req), s.id) };
+  });
+
+  app.post("/api/sessions/:id/sync", { schema: { params: idParam, body: sessionSyncInput, response: { 200: sessionSyncResultSchema } } }, async (req) => {
+    const s = await mustSession(req, req.params.id);
+    const extra = req.body.workspaceId && req.body.workspaceId !== s.workspaceId ? req.body.workspaceId : null;
+    return engine.sessions.sync(spaceOf(req), s.id, { workspaceId: extra, by: { userId: userOf(req).id } });
+  });
   app.get("/api/sessions/:id/diff", { schema: { params: idParam, querystring: folderQuery, response: { 200: sessionDiffSchema } } }, async (req) => {
     const space = spaceOf(req);
     const s = await mustSession(req, req.params.id);

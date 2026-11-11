@@ -160,6 +160,7 @@ export function createEngine(o: EngineOptions): Engine {
     redactor,
     events,
     log,
+    githubGitBase: config.githubGitBase ?? null,
   });
   const runner = createRunner({
     deps,

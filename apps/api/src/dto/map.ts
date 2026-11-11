@@ -66,6 +66,7 @@ export function workspaceDto(w: Workspace): WorkspaceDtoOutput {
     defaultBranch: w.baseBranch ?? "main",
     status: w.status === "ready" || w.status === "cloning" || w.status === "error" ? w.status : "error",
     managedBy: w.managedByPlugin ?? null,
+    signedIn: w.cloneCredentialId !== null,
     createdAt: iso(w.createdAt),
     updatedAt: iso(w.updatedAt),
   };

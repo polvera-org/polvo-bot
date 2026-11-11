@@ -12,12 +12,16 @@ import {
   MenuItem,
   RowGroup,
   SegmentedControl,
+  Select,
   Sheet,
   FormField,
   FormStack,
   useToast,
 } from "@polvo/ui";
 import { useState, type FormEvent } from "react";
+import { Link } from "react-router";
+
+import { useGithubRepos } from "../../api/github";
 
 import {
   errorMessage,
@@ -40,7 +44,8 @@ const SENTENCE = "A folder or code project an agent may work in.";
 /** Where the workspace comes from, in words an owner would use. */
 export function whereFrom(w: Workspace): string {
   if (w.source.kind === "path") return `A folder on this computer: ${w.source.path}`;
-  return `Copied from ${w.source.url.replace(/^https?:\/\//, "").replace(/\.git$/, "")}`;
+  const from = `Copied from ${w.source.url.replace(/^https?:\/\//, "").replace(/\.git$/, "")}`;
+  return w.signedIn ? `${from} · uses your GitHub connection` : from;
 }
 
 /** Who works in it: the agents whose starting folder it is. */
@@ -228,22 +233,30 @@ export function suggestName(where: string): string {
   return slug(tail);
 }
 
-type Mode = "empty" | "folder";
+type Mode = "empty" | "folder" | "github";
+
+/** The clone address of a repo the GitHub token can see. */
+export const githubCloneUrl = (fullName: string) => `https://github.com/${fullName}.git`;
 
 function AddWorkspaceSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
   const create = useCreateWorkspace();
   const { toast } = useToast();
   const [mode, setMode] = useState<Mode>("empty");
+  const [repo, setRepo] = useState("");
+  const repos = useGithubRepos(open && mode === "github");
   const [name, setName] = useState("");
   const [folder, setFolder] = useState("");
   const [url, setUrl] = useState("");
   const [branch, setBranch] = useState("main");
   const [tried, setTried] = useState(false);
 
-  const fromGit = url.trim() !== "";
-  const suggested = fromGit ? suggestName(url) : mode === "folder" ? suggestName(folder) : "";
+  const fromGithub = mode === "github";
+  const fromGit = fromGithub || url.trim() !== "";
+  const cloneUrl = fromGithub ? (repo ? githubCloneUrl(repo) : "") : url.trim();
+  const suggested = fromGit ? suggestName(cloneUrl) : mode === "folder" ? suggestName(folder) : "";
   const finalName = name.trim() || suggested;
   const folderMissing = !fromGit && mode === "folder" && folder.trim() === "";
+  const repoMissing = fromGithub && repo === "";
   const nameMissing = finalName === "";
 
   const close = () => {
@@ -252,6 +265,7 @@ function AddWorkspaceSheet({ open, onClose }: { open: boolean; onClose: () => vo
     setUrl("");
     setBranch("main");
     setMode("empty");
+    setRepo("");
     setTried(false);
     onClose();
   };
@@ -259,9 +273,9 @@ function AddWorkspaceSheet({ open, onClose }: { open: boolean; onClose: () => vo
   function submit(e?: FormEvent) {
     e?.preventDefault();
     setTried(true);
-    if (folderMissing || nameMissing) return;
+    if (folderMissing || nameMissing || repoMissing) return;
     const source = fromGit
-      ? ({ kind: "clone", url: url.trim() } as const)
+      ? ({ kind: "clone", url: cloneUrl } as const)
       : mode === "folder"
         ? ({ kind: "path", path: folder.trim() } as const)
         : ({ kind: "path", path: `~/polvo-workspaces/${slug(finalName) || "workspace"}` } as const);
@@ -303,20 +317,45 @@ function AddWorkspaceSheet({ open, onClose }: { open: boolean; onClose: () => vo
       }
     >
       <FormStack onSubmit={submit}>
-        {fromGit ? null : (
+        {fromGit && !fromGithub ? null : (
           <>
             <FormField label="Where does the work live?">
               <SegmentedControl
                 aria-label="Where does the work live?"
                 value={mode}
-                onValueChange={(v) => setMode(v === "folder" ? "folder" : "empty")}
+                onValueChange={(v) => setMode(v === "folder" || v === "github" ? v : "empty")}
                 options={[
                   { value: "empty", label: "A new empty folder" },
                   { value: "folder", label: "A folder I have" },
+                  { value: "github", label: "From GitHub" },
                 ]}
               />
             </FormField>
-            {mode === "folder" ? (
+            {mode === "github" ? (
+              repos.isError ? (
+                <p className="set-lede">
+                  Connect GitHub first: polvo uses that connection to copy the repository, keep it
+                  up to date and send your changes. <Link to="/settings/github">Open GitHub settings</Link>
+                </p>
+              ) : (
+                <Select
+                  label="Repository"
+                  hint="polvo copies it, keeps it up to date and sends changes with your GitHub connection."
+                  placeholder={repos.isPending ? "Loading your repositories…" : "Pick a repository"}
+                  disabled={repos.isPending}
+                  value={repo}
+                  error={tried && repoMissing ? "Pick a repository." : undefined}
+                  options={(repos.data?.items ?? [])
+                    .filter((r) => !r.archived)
+                    .map((r) => ({ value: r.fullName, label: r.private ? `${r.fullName} · private` : r.fullName }))}
+                  onChange={(v) => {
+                    setRepo(v);
+                    const found = repos.data?.items.find((r) => r.fullName === v);
+                    if (found) setBranch(found.defaultBranch);
+                  }}
+                />
+              )
+            ) : mode === "folder" ? (
               <Input
                 label="Folder"
                 hint="Where it is on this computer, like ~/work/website."
@@ -340,8 +379,9 @@ function AddWorkspaceSheet({ open, onClose }: { open: boolean; onClose: () => vo
           error={tried && nameMissing ? "Give it a name." : undefined}
           onChange={(e) => setName(e.target.value)}
         />
-        <Disclosure summary="Advanced" defaultOpen={fromGit}>
+        <Disclosure summary="Advanced" defaultOpen={fromGit && !fromGithub}>
           <div className="stack">
+            {fromGithub ? null : (
             <Input
               label="Copy from a git address"
               hint="If the project lives on GitHub or similar, paste its git address and polvo copies it. Leave empty otherwise."
@@ -349,6 +389,7 @@ function AddWorkspaceSheet({ open, onClose }: { open: boolean; onClose: () => vo
               value={url}
               onChange={(e) => setUrl(e.target.value)}
             />
+            )}
             <Input
               label="Branch to start from"
               hint="Almost always “main”."
