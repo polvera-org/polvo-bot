@@ -78,8 +78,10 @@ any process the agent starts can read it.
 **The fix.** The engine runs a small proxy on `127.0.0.1:4423` (`POLVO_MODEL_PROXY_PORT` to
 change it; `packages/engine/src/egress/model-proxy.ts`). For each run:
 
-1. The engine asks the harness for its upstream credential (`Harness.upstreamAuth()`).
-2. It registers a grant under a fresh per-run token, and gives the CLI only
+1. The harness lends its upstream credential to the proxy's grant
+   (`Harness.withUpstreamAuth(fn)`), from inside the secret store's callback. Only the per-run
+   token comes back out; the store refuses a callback result that carries the secret.
+2. The proxy registers a grant under a fresh per-run token, and the engine gives the CLI only
    `ANTHROPIC_BASE_URL=http://127.0.0.1:4423` and `ANTHROPIC_AUTH_TOKEN=<run token>`. No
    `CLAUDE_CODE_OAUTH_TOKEN`, no `ANTHROPIC_API_KEY`.
 3. The proxy accepts only that run token, forwards only `POST /v1/messages` and
@@ -93,7 +95,7 @@ so a key the agent brought itself has no route out. On the homelab the nftables 
 users reach port 4423.
 
 **When it does not apply.** A development login through the macOS keychain has no credential to
-proxy (`upstreamAuth` returns null), so the CLI uses its own login, as before. If the proxy fails
+proxy (`withUpstreamAuth` returns null), so the CLI uses its own login, as before. If the proxy fails
 to start, runs fall back the same way.
 
 **The fallback.** `POLVO_MODEL_PROXY=off` turns the proxy off, and the credential goes back into

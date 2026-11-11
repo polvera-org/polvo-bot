@@ -9,7 +9,7 @@ import type { RunRequest } from "@polvo/kernel";
 import { buildHarnessEnv } from "@polvo/kernel/harness";
 import { collectRun, FAKE_CLI_PATH, removeRunDirs, tempRunRequest } from "@polvo/kernel/testing";
 
-import { NOT_SIGNED_IN, parseSignedIn, type CursorAuth } from "../src/auth.js";
+import { fixedAuth, NOT_SIGNED_IN, parseSignedIn, type CursorAuth } from "../src/auth.js";
 import { createCursorHarness, parseVersion, type CursorFeatures } from "../src/harness.js";
 import { cursorPermissions } from "../src/permissions.js";
 import { fixture, sessionOf } from "./support.js";
@@ -38,7 +38,7 @@ const harness = (
     defaultModel?: string;
     development?: boolean;
   } = {},
-) => createCursorHarness({ bin: FAKE_CLI_PATH, auth: () => Promise.resolve(auth), ...extra });
+) => createCursorHarness({ bin: FAKE_CLI_PATH, auth: fixedAuth(auth), ...extra });
 
 interface Echo {
   argv: string[];
@@ -330,7 +330,7 @@ describe("process behaviour", () => {
     const r = req();
     const h = createCursorHarness({
       bin: "/nonexistent/cursor-agent",
-      auth: () => Promise.resolve({ kind: "none" }),
+      auth: fixedAuth({ kind: "none" }),
     });
     const { events } = await collectRun(await h.start(r));
     expect(events).toEqual([expect.objectContaining({ kind: "error", fatal: true })]);

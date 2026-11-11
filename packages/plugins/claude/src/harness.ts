@@ -12,6 +12,7 @@ import type {
   PreparedRun,
   RunHandle,
   RunRequest,
+  UpstreamAuth,
 } from "@polvo/kernel";
 import { execCapture, failedHandle, runHarnessProcess } from "@polvo/kernel/harness";
 
@@ -24,6 +25,7 @@ import {
   proxyEnv,
   TOKEN_ENV,
   upstreamAuthOf,
+  type AuthLender,
   type ClaudeAuth,
 } from "./auth.js";
 import { removeRunFiles, writeRunFiles } from "./files.js";
@@ -71,8 +73,11 @@ export interface ClaudeHarnessOptions {
   bin?: string;
   /** Extra directories to find a bare `bin` in (the host's PATH). Not given to the child. */
   searchPath?: string;
-  /** How runs sign in, asked once per run. Skipped when `req.env` already carries a credential. */
-  auth?: () => Promise<ClaudeAuth>;
+  /**
+   * Lends how runs sign in, once per run, for the length of one call (see `AuthLender`). Skipped
+   * when `req.env` already carries a credential.
+   */
+  auth?: AuthLender;
   /** Capability flag: send prompts for the harness's own tools to `mcp__polvo__permission`. */
   permissionTool?: boolean;
   /** Extra permission rules for edit runs, e.g. `Bash(make:*)`. */
@@ -126,17 +131,28 @@ export function createClaudeHarness(o: ClaudeHarnessOptions = {}): Harness {
     return path === undefined ? env : { ...env, PATH: path };
   };
 
-  async function authFor(env: Record<string, string>): Promise<ClaudeAuth> {
-    if (hasTokenEnv(env) || !o.auth) return { kind: "none" };
-    return o.auth();
+  /** Runs `fn` with the sign-in `env` needs: none when it carries a credential already. */
+  function withAuthFor<T>(
+    env: Record<string, string>,
+    fn: (auth: ClaudeAuth) => Promise<T>,
+  ): Promise<T> {
+    if (hasTokenEnv(env) || !o.auth) return fn({ kind: "none" });
+    return o.auth(fn);
   }
 
-  async function prepareWith(req: RunRequest, conversationId: string): Promise<PreparedRun> {
+  /** A run's sign-in: none through the model proxy (S-01), which carries the credential instead. */
+  const withRunAuth = <T>(req: RunRequest, fn: (auth: ClaudeAuth) => Promise<T>): Promise<T> =>
+    req.modelProxy ? fn({ kind: "none" }) : withAuthFor(req.env, fn);
+
+  async function prepareWith(
+    req: RunRequest,
+    conversationId: string,
+    auth: ClaudeAuth,
+  ): Promise<PreparedRun> {
     const summary = req.purpose === "summary";
     const mode = req.conversationId ? "resume" : "start";
     // S-01: through the model proxy the child holds a per-run token only, never the credential.
     const proxied = req.modelProxy ?? null;
-    const auth: ClaudeAuth = proxied ? { kind: "none" } : await authFor(req.env);
     const bin = resolveBin(binName, [req.env.PATH, o.searchPath]);
     // Development: the space's own package caches, the only writable place besides the checkout.
     const cacheEnv = o.sandbox ? sandboxCacheEnv(req, o.sandbox) : {};
@@ -184,29 +200,39 @@ export function createClaudeHarness(o: ClaudeHarnessOptions = {}): Harness {
       return failedHandle("cannot resume: no conversation id");
     const conversationId = mode === "resume" ? req.conversationId! : uuid();
     const r: RunRequest = mode === "start" ? { ...req, conversationId: null } : req;
-    let prepared: PreparedRun;
+    // The child is spawned inside the loan: a stored token reaches its env (proxy off) without
+    // ever being returned. The handle that comes back holds no credential.
     try {
-      prepared = await prepareWith(r, conversationId);
+      return await withRunAuth(r, async (auth) => {
+        let prepared: PreparedRun;
+        try {
+          prepared = await prepareWith(r, conversationId, auth);
+        } catch (err) {
+          return failedHandle(
+            `claude: could not prepare the run (${err instanceof Error ? err.message : String(err)})`,
+          );
+        }
+        const state = createStreamState({
+          conversationId,
+          workdir: req.workdir,
+          priorCostMicrousd: req.priorCostMicrousd,
+          model: req.model,
+        });
+        return runHarnessProcess({
+          req,
+          prepared,
+          name: "claude",
+          // Known before the first byte (--session-id / --resume), so the engine can store it at once.
+          initial: [{ kind: "conversation", id: conversationId }],
+          map: (message) => mapClaudeMessage(message, state),
+          flush: () => closeOpenTools(state),
+        });
+      });
     } catch (err) {
       return failedHandle(
-        `claude: could not prepare the run (${err instanceof Error ? err.message : String(err)})`,
+        `claude: could not read the sign-in (${err instanceof Error ? err.message : String(err)})`,
       );
     }
-    const state = createStreamState({
-      conversationId,
-      workdir: req.workdir,
-      priorCostMicrousd: req.priorCostMicrousd,
-      model: req.model,
-    });
-    return runHarnessProcess({
-      req,
-      prepared,
-      name: "claude",
-      // Known before the first byte (--session-id / --resume), so the engine can store it at once.
-      initial: [{ kind: "conversation", id: conversationId }],
-      map: (message) => mapClaudeMessage(message, state),
-      flush: () => closeOpenTools(state),
-    });
   }
 
   async function probe(opts: {
@@ -219,35 +245,10 @@ export function createClaudeHarness(o: ClaudeHarnessOptions = {}): Harness {
         status: "unavailable",
         message: `The Claude Code CLI (${opts.binary ?? binName}) was not found. Install it (https://claude.com/claude-code) or set its path in the plugin settings.`,
       };
-    let auth: ClaudeAuth;
-    try {
-      auth = await authFor(opts.env);
-    } catch {
-      auth = { kind: "none" };
-    }
-    const env = { ...CLAUDE_ADAPTER_ENV, ...opts.env, ...authEnv(auth) };
-    const version = await execCapture(bin, ["--version"], { env, timeoutMs: 15_000 });
-    if (!version.ok)
-      return {
-        status: "unavailable",
-        message: `The Claude Code CLI did not start (${version.error}).`,
-      };
-    const v = /\d+\.\d+\.\d+/.exec(version.stdout)?.[0];
-    const named = v ? `Claude Code ${v}` : "Claude Code";
-    const withVersion = (h: HarnessHealth): HarnessHealth => (v ? { ...h, version: v } : h);
-    if (hasTokenEnv(env))
-      return withVersion({
-        status: "ok",
-        message: `${named}, with a token. The token is checked on the first run.`,
-      });
-    // `auth status` prints the account's email and organisation: only `loggedIn` is read.
-    const status = await execCapture(bin, ["auth", "status", "--json"], { env, timeoutMs: 15_000 });
-    if (parseLoggedIn(status.stdout) === true)
-      return withVersion({
-        status: "ok",
-        message: `${named}, signed in with the account of the user running polvo.`,
-      });
-    return withVersion({ status: "unavailable", message: NOT_SIGNED_IN });
+    return probeInLoan(
+      (fn) => withAuthFor(opts.env, fn),
+      (auth) => checkCli(bin, opts.env, auth),
+    );
   }
 
   return {
@@ -258,12 +259,78 @@ export function createClaudeHarness(o: ClaudeHarnessOptions = {}): Harness {
     modelHosts: CLAUDE_MODEL_HOSTS,
     models: () => Promise.resolve(CLAUDE_MODELS.map((m) => ({ ...m }))),
     probe,
-    prepare: (req) => prepareWith(req, req.conversationId ?? uuid()),
+    // Returns the child env: with a stored token and no proxy that is the credential, and a
+    // guarded secret store refuses it. The engine never calls this; it uses start/resume, which
+    // spawn inside the loan.
+    prepare: (req) =>
+      withRunAuth(req, (auth) => prepareWith(req, req.conversationId ?? uuid(), auth)),
     start: (req) => run(req, "start"),
     resume: (req) => run(req, "resume"),
-    // S-01: a stored token or API key is proxied; a keychain login (development) is not.
-    upstreamAuth: async () => (o.auth ? upstreamAuthOf(await o.auth()) : null),
+    // S-01: a stored token or API key is proxied; a keychain login (development) is not. The
+    // credential is lent to the engine's grant inside the loan; only the run token comes back.
+    withUpstreamAuth: async <T>(fn: (auth: UpstreamAuth) => T | Promise<T>): Promise<T | null> => {
+      const lend = o.auth;
+      if (!lend) return null;
+      return lend(async (auth) => {
+        const upstream = upstreamAuthOf(auth);
+        return upstream ? await fn(upstream) : null;
+      });
+    },
   };
+}
+
+/**
+ * Runs the probe's checks inside the sign-in loan, so only the health (no credential) comes back.
+ * A sign-in that cannot be read is probed as none. Never throws.
+ */
+async function probeInLoan(
+  lend: AuthLender,
+  check: (auth: ClaudeAuth) => Promise<HarnessHealth>,
+): Promise<HarnessHealth> {
+  let lent = false;
+  try {
+    return await lend((auth) => {
+      lent = true;
+      return check(auth);
+    });
+  } catch (err) {
+    if (!lent) return check({ kind: "none" });
+    return {
+      status: "unavailable",
+      message: `The Claude Code check failed (${err instanceof Error ? err.message : String(err)}).`,
+    };
+  }
+}
+
+/** `--version`, then whether the CLI is signed in: by a token in its env, or its own login. */
+async function checkCli(
+  bin: string,
+  probeEnv: Record<string, string>,
+  auth: ClaudeAuth,
+): Promise<HarnessHealth> {
+  const env = { ...CLAUDE_ADAPTER_ENV, ...probeEnv, ...authEnv(auth) };
+  const version = await execCapture(bin, ["--version"], { env, timeoutMs: 15_000 });
+  if (!version.ok)
+    return {
+      status: "unavailable",
+      message: `The Claude Code CLI did not start (${version.error}).`,
+    };
+  const v = /\d+\.\d+\.\d+/.exec(version.stdout)?.[0];
+  const named = v ? `Claude Code ${v}` : "Claude Code";
+  const withVersion = (h: HarnessHealth): HarnessHealth => (v ? { ...h, version: v } : h);
+  if (hasTokenEnv(env))
+    return withVersion({
+      status: "ok",
+      message: `${named}, with a token. The token is checked on the first run.`,
+    });
+  // `auth status` prints the account's email and organisation: only `loggedIn` is read.
+  const status = await execCapture(bin, ["auth", "status", "--json"], { env, timeoutMs: 15_000 });
+  if (parseLoggedIn(status.stdout) === true)
+    return withVersion({
+      status: "ok",
+      message: `${named}, signed in with the account of the user running polvo.`,
+    });
+  return withVersion({ status: "unavailable", message: NOT_SIGNED_IN });
 }
 
 /** The run env without any Claude credential variable (the proxy carries it instead). */

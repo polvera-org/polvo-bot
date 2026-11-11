@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createFakeHarness, fakeScripts } from "@polvo/kernel/testing";
+import { createFakeHarness, createFakeSecrets, fakeScripts } from "@polvo/kernel/testing";
 import type { FakeHarness } from "@polvo/kernel/testing";
 import { getSession } from "@polvo/db";
 import type { Workspace } from "@polvo/db";
@@ -162,12 +162,16 @@ describe.skipIf(!reachable)("untrusted runs", () => {
         headers: { authorization: `Bearer ${token}` },
         body: "{}",
       }).then((r) => r.status);
-    safe.upstreamAuth = () =>
-      Promise.resolve({
-        baseUrl: "http://127.0.0.1:9", // nothing listens: a granted call gets 502, not 401
-        headers: { "x-api-key": "sk-ant-api03-FAKE" },
-        routes: ["POST /v1/messages"],
-      });
+    // Lent from inside a (guarded) secrets callback, as a real harness plugin does.
+    const secrets = createFakeSecrets({ token: "sk-ant-api03-FAKE" });
+    safe.withUpstreamAuth = (fn) =>
+      secrets.use("token", async (s) =>
+        fn({
+          baseUrl: "http://127.0.0.1:9", // nothing listens: a granted call gets 502, not 401
+          headers: { "x-api-key": "value" in s ? s.value : "" },
+          routes: ["POST /v1/messages"],
+        }),
+      );
     safe.script(() => fakeScripts.reply("ok"));
     try {
       const started = await t.engine.runs.start(t.space, input(agent.id));
@@ -178,7 +182,7 @@ describe.skipIf(!reachable)("untrusted runs", () => {
       expect(JSON.stringify(req.env)).not.toContain("sk-ant-api03-FAKE");
       answer = await probe(req.modelProxy!.url, req.modelProxy!.token);
     } finally {
-      delete safe.upstreamAuth;
+      delete safe.withUpstreamAuth;
     }
     expect(answer).toBe(401);
   });

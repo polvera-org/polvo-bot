@@ -17,6 +17,7 @@ import {
   type HarnessScenario,
 } from "@polvo/kernel/testing";
 
+import { fixedAuth } from "../src/auth.js";
 import { createClaudeHarness } from "../src/harness.js";
 import { claudePlugin } from "../src/plugin.js";
 import { fixture, sessionOf } from "./support.js";
@@ -78,7 +79,7 @@ describe("claude harness conformance", () => {
       () =>
         createClaudeHarness({
           bin: FAKE_CLI_PATH,
-          auth: () => Promise.resolve({ kind: "token", value: TOKEN }),
+          auth: fixedAuth({ kind: "token", value: TOKEN }),
         }),
       {
         request,

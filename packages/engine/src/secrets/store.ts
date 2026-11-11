@@ -7,7 +7,14 @@
 //   Nothing here returns a secret, and a callback that returns its own secret is refused.
 // - Metadata reads never select ciphertext (the db repos guarantee it).
 // - Every write refreshes the redactor's copy of the space's secret values.
-import type { Grants, PluginSecrets, SecretValue, SpaceRef } from "@polvo/kernel";
+import {
+  carriesSecret,
+  SECRET_LEAK_MIN_LENGTH,
+  type Grants,
+  type PluginSecrets,
+  type SecretValue,
+  type SpaceRef,
+} from "@polvo/kernel";
 import {
   createCredential,
   deleteCredential,
@@ -141,7 +148,7 @@ export function createCredentialStore(opts: CredentialStoreOptions): CredentialS
       : opts.masterKey
         ? Buffer.from(opts.masterKey)
         : null;
-  const leakMin = opts.leakCheckMinLength ?? 6;
+  const leakMin = opts.leakCheckMinLength ?? SECRET_LEAK_MIN_LENGTH;
 
   const key = (): Buffer => {
     if (!masterKey) throw new CredentialsNotConfiguredError();
@@ -205,18 +212,8 @@ export function createCredentialStore(opts: CredentialStoreOptions): CredentialS
 
   /** Refuses a callback result that carries the secret it was given. */
   const guard = <T>(result: T, strings: string[]): T => {
-    const needles = strings.filter((s) => s.length >= leakMin);
-    if (needles.length === 0 || result === undefined || result === null) return result;
-    let hay: string | undefined;
-    if (typeof result === "string") hay = result;
-    else if (typeof result === "object" && !Buffer.isBuffer(result)) {
-      try {
-        hay = JSON.stringify(result);
-      } catch {
-        hay = undefined; // not serializable: cannot reach a prompt or an event as is
-      }
-    }
-    if (hay !== undefined && needles.some((n) => hay.includes(n))) throw new SecretLeakError();
+    // The kernel's check, so the test fakes refuse exactly what this store refuses.
+    if (carriesSecret(result, strings, leakMin)) throw new SecretLeakError();
     return result;
   };
 

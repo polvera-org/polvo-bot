@@ -22,7 +22,7 @@ import { delimiter, join } from "node:path";
 import { definePlugin, type Plugin, type PluginFacts, type SpaceContext } from "@polvo/kernel";
 import { buildHarnessEnv } from "@polvo/kernel/harness";
 
-import { authEnv, NOT_SIGNED_IN, type ClaudeAuth } from "./auth.js";
+import { authEnv, NOT_SIGNED_IN, type AuthLender, type ClaudeAuth } from "./auth.js";
 import { CLAUDE_MODEL_HOSTS, createClaudeHarness, deepCheck, resolveBin } from "./harness.js";
 import { CLAUDE_MODELS } from "./models.js";
 import type { DevSandbox } from "./settings.js";
@@ -107,17 +107,20 @@ const splitRules = (v: unknown): string[] =>
         .filter(Boolean)
     : [];
 
-/** Token secret first; then the developer's own login; else nothing (the run reports not signed in). */
-function authResolver(ctx: SpaceContext, host: HostSettings): () => Promise<ClaudeAuth> {
-  return async () => {
-    if (await ctx.secrets.has(TOKEN_SLOT)) {
-      const value = await ctx.secrets.use(TOKEN_SLOT, (s) =>
-        Promise.resolve("value" in s ? s.value : "password" in s ? s.password : ""),
-      );
-      if (value) return { kind: "token", value };
-    }
-    if (host.devLogin) return { kind: "login", ...host.devLogin };
-    return { kind: "none" };
+/**
+ * Token secret first; then the developer's own login; else nothing (the run reports not signed
+ * in). The token is lent: `fn` runs inside `ctx.secrets.use`, so the store's leak guard checks
+ * what `fn` returns, and the token is never handed back out of the callback.
+ */
+function authLender(ctx: SpaceContext, host: HostSettings): AuthLender {
+  const fallback: ClaudeAuth = host.devLogin ? { kind: "login", ...host.devLogin } : { kind: "none" };
+  return async (fn) => {
+    if (await ctx.secrets.has(TOKEN_SLOT))
+      return ctx.secrets.use(TOKEN_SLOT, (s) => {
+        const value = "value" in s ? s.value : "password" in s ? s.password : "";
+        return fn(value ? { kind: "token", value } : fallback);
+      });
+    return fn(fallback);
   };
 }
 
@@ -131,7 +134,7 @@ export function createClaudePlugin(): Plugin {
           ? ctx.config.binaryPath
           : host.defaultBin,
       searchPath: host.searchPath,
-      auth: authResolver(ctx, host),
+      auth: authLender(ctx, host),
       // The setting can turn it on; the host's default turns it on in development.
       permissionTool: ctx.config.permissionTool === true || host.permissionToolDefault,
       extraAllowedTools: splitRules(ctx.config.extraAllowedTools),
@@ -218,9 +221,12 @@ export function createClaudePlugin(): Plugin {
           ? ctx.config.binaryPath
           : host.defaultBin;
       const bin = resolveBin(configured, [host.searchPath]);
-      const auth = await authResolver(ctx, host)();
-      if (auth.kind === "none") return { ok: false, message: NOT_SIGNED_IN };
-      return withProbeEnv((env) => deepCheck({ bin, env: { ...env, ...authEnv(auth) } }));
+      // The test prompt runs inside the loan; only its ok/message comes back.
+      return authLender(ctx, host)((auth) =>
+        auth.kind === "none"
+          ? Promise.resolve({ ok: false, message: NOT_SIGNED_IN })
+          : withProbeEnv((env) => deepCheck({ bin, env: { ...env, ...authEnv(auth) } })),
+      );
     },
   });
 }

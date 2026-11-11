@@ -5,8 +5,8 @@
 // a plugin package.
 import { bundles } from "@polvo/bundles";
 import type { Harness, Plugin } from "@polvo/kernel";
-import { claudePlugin, createClaudeHarness } from "@polvo/plugin-claude";
-import { createCursorHarness, cursorPlugin } from "@polvo/plugin-cursor";
+import { claudePlugin, createClaudeHarness, fixedAuth as fixedClaudeAuth } from "@polvo/plugin-claude";
+import { createCursorHarness, cursorPlugin, fixedAuth as fixedCursorAuth } from "@polvo/plugin-cursor";
 import { createGithubPlugin } from "@polvo/plugin-github";
 import { createResearchPlugin } from "@polvo/plugin-research";
 import { slackPlugin } from "@polvo/plugin-slack";
@@ -55,19 +55,18 @@ export function harnessesForProbe(o: {
   devLogin: { home: string; user: string } | null;
   buildPath: string[];
 }): Harness[] {
-  const auth = () =>
-    Promise.resolve(o.devLogin ? { kind: "login" as const, ...o.devLogin } : { kind: "none" as const });
+  const signIn = o.devLogin ? { kind: "login" as const, ...o.devLogin } : { kind: "none" as const };
   return [
     createClaudeHarness({
       bin: o.env.POLVO_CLAUDE_BIN?.trim() || "claude",
       searchPath: o.env.PATH,
-      auth,
+      auth: fixedClaudeAuth(signIn),
       buildPath: o.buildPath,
     }),
     createCursorHarness({
       bin: o.env.POLVO_CURSOR_BIN?.trim() || "cursor-agent",
       searchPath: o.env.PATH,
-      auth,
+      auth: fixedCursorAuth(signIn),
       buildPath: o.buildPath,
     }),
   ];

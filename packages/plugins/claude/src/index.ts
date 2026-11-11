@@ -23,7 +23,14 @@ export {
   PERMISSION_TOOL,
   type ClaudeArgsInput,
 } from "./args.js";
-export { authEnv, API_KEY_ENV, TOKEN_ENV, type ClaudeAuth } from "./auth.js";
+export {
+  authEnv,
+  API_KEY_ENV,
+  fixedAuth,
+  TOKEN_ENV,
+  type AuthLender,
+  type ClaudeAuth,
+} from "./auth.js";
 export { mcpConfigJson, skillDirName, skillMarkdown, SKILLS_PLUGIN_NAME } from "./files.js";
 export {
   CLAUDE_DEFAULT_MODEL,

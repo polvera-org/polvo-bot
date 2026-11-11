@@ -15,7 +15,7 @@ import { delimiter, join } from "node:path";
 import { definePlugin, type Plugin, type PluginFacts, type SpaceContext } from "@polvo/kernel";
 import { buildHarnessEnv } from "@polvo/kernel/harness";
 
-import { authEnv, type CursorAuth } from "./auth.js";
+import { authEnv, type AuthLender, type CursorAuth } from "./auth.js";
 import {
   createCursorHarness,
   CURSOR_LIMITS,
@@ -92,17 +92,20 @@ export function splitCommands(v: unknown): string[] {
     : [];
 }
 
-/** API key first; then the developer's own login; else nothing (the run reports not signed in). */
-function authResolver(ctx: SpaceContext, host: HostSettings): () => Promise<CursorAuth> {
-  return async () => {
-    if (await ctx.secrets.has(API_KEY_SLOT)) {
-      const value = await ctx.secrets.use(API_KEY_SLOT, (s) =>
-        Promise.resolve("value" in s ? s.value : "password" in s ? s.password : ""),
-      );
-      if (value) return { kind: "apiKey", value };
-    }
-    if (host.devLogin) return { kind: "login", ...host.devLogin };
-    return { kind: "none" };
+/**
+ * API key first; then the developer's own login; else nothing (the run reports not signed in).
+ * The key is lent: `fn` runs inside `ctx.secrets.use`, so the store's leak guard checks what `fn`
+ * returns, and the key is never handed back out of the callback.
+ */
+function authLender(ctx: SpaceContext, host: HostSettings): AuthLender {
+  const fallback: CursorAuth = host.devLogin ? { kind: "login", ...host.devLogin } : { kind: "none" };
+  return async (fn) => {
+    if (await ctx.secrets.has(API_KEY_SLOT))
+      return ctx.secrets.use(API_KEY_SLOT, (s) => {
+        const value = "value" in s ? s.value : "password" in s ? s.password : "";
+        return fn(value ? { kind: "apiKey", value } : fallback);
+      });
+    return fn(fallback);
   };
 }
 
@@ -118,7 +121,7 @@ export function createCursorPlugin(): Plugin {
     createCursorHarness({
       bin: binOf(ctx),
       searchPath: host.searchPath,
-      auth: authResolver(ctx, host),
+      auth: authLender(ctx, host),
       extraShellAllow: splitCommands(ctx.config.extraAllowedCommands),
       development: host.development,
       defaultModel:
@@ -217,8 +220,10 @@ export function createCursorPlugin(): Plugin {
       const health = await withProbeEnv((env) => harness.probe({ env }));
       if (health.status !== "ok") return { ok: false, message: health.message };
       const bin = resolveBin(binOf(ctx), [host.searchPath]);
-      const auth = await authResolver(ctx, host)();
-      return withProbeEnv((env) => deepCheck({ bin, env: { ...env, ...authEnv(auth) } }));
+      // The test prompt runs inside the loan; only its ok/message comes back.
+      return authLender(ctx, host)((auth) =>
+        withProbeEnv((env) => deepCheck({ bin, env: { ...env, ...authEnv(auth) } })),
+      );
     },
   });
 }

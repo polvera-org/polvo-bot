@@ -271,8 +271,13 @@ export interface Harness {
   start(req: RunRequest): Promise<RunHandle>;
   /** `req.conversationId` is set. Rejects if `!capabilities.resume`. */
   resume(req: RunRequest): Promise<RunHandle>;
-  /** The credential the model proxy adds (S-01). Null: this harness can't use the proxy (e.g. a keychain login). */
-  upstreamAuth?(): Promise<UpstreamAuth | null>;
+  /**
+   * Lends the credential the model proxy adds (S-01) to `fn` (the engine's `ModelProxy.grant`)
+   * and returns what `fn` returns. Null, without calling `fn`: this harness can't use the proxy
+   * (e.g. a keychain login). A lender, not a getter: a stored secret is decrypted only inside
+   * `PluginSecrets.use`, whose guard refuses a result that carries it, so `fn` must not return it.
+   */
+  withUpstreamAuth?<T>(fn: (auth: UpstreamAuth) => T | Promise<T>): Promise<T | null>;
   /**
    * The harness contract the adapter implements. When set, the kernel refuses any value other
    * than `HARNESS_CONTRACT_VERSION` at registration. Absent: the current contract.

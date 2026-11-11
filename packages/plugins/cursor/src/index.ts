@@ -25,7 +25,15 @@ export {
   type CursorHarnessOptions,
   type DeepCheckResult,
 } from "./harness.js";
-export { authEnv, parseSignedIn, API_KEY_ENV, NOT_SIGNED_IN, type CursorAuth } from "./auth.js";
+export {
+  authEnv,
+  fixedAuth,
+  parseSignedIn,
+  API_KEY_ENV,
+  NOT_SIGNED_IN,
+  type AuthLender,
+  type CursorAuth,
+} from "./auth.js";
 export {
   cursorCliConfig,
   cursorPermissions,

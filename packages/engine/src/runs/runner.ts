@@ -899,13 +899,15 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     let modelProxy: RunRequest["modelProxy"] = null;
     let closeModel = () => {};
     const mp = r.modelProxy;
-    if (mp?.available() && x.harness.upstreamAuth) {
-      const upstream = await x.harness.upstreamAuth().catch((err: unknown) => {
-        log.warn({ runId: x.runId, err: redactor.redactError(err) }, "no upstream credential");
-        return null;
-      });
-      if (upstream) {
-        const token = mp.grant(upstream, x.runId);
+    if (mp?.available() && x.harness.withUpstreamAuth) {
+      // The harness lends its credential to the grant: only the per-run token comes back.
+      const token = await x.harness
+        .withUpstreamAuth((upstream) => mp.grant(upstream, x.runId))
+        .catch((err: unknown) => {
+          log.warn({ runId: x.runId, err: redactor.redactError(err) }, "no upstream credential");
+          return null;
+        });
+      if (token) {
         modelProxy = { url: mp.url(), token };
         closeModel = () => mp.revoke(token);
       }
