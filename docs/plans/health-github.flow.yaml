@@ -93,7 +93,7 @@ steps:
     title: "Security S-01..S-09, untrusted run profile, pinned checkouts (G3), publishFix (G8) (Opus)"
     depends_on: [kernel-api]
     artifacts: [packages/engine, packages/workspaces, apps/api/src/http, apps/api/src/app.ts]
-    status: doing
+    status: done
 
   - id: refactors
     phase: implement
