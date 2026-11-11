@@ -43,7 +43,7 @@ import { cloneUrlOf } from "./env.js";
 import { buildFixPr, buildFixReply, DEV_MODE_CHECKS, fixCommitMessage, fixTitle } from "./markdown.js";
 import { fixPrompt } from "./prompt.js";
 import { CURSOR_REFUSED, errorText, isFork, PLUGIN_ID, UNTRUSTED_HARNESSES } from "./review.js";
-import { emitRun, pauseOf, redactorOf, withApi, type Scope } from "./scope.js";
+import { emitRun, markOf, pauseOf, redactorOf, withApi, type Scope } from "./scope.js";
 import { dayOf } from "./store.js";
 
 type Ctx = NodeRunContext<GithubFixNodeConfig>;
@@ -415,7 +415,8 @@ async function finish(
     committed = await managed.commitFix(s.space, {
       pluginId: PLUGIN_ID,
       sessionId,
-      message: fixCommitMessage(review.prNumber, row.id),
+      // The mark binds the trailer to this install, this run and the reviewed head (R-05).
+      message: fixCommitMessage(review.prNumber, row.id, markOf(s, { repo: review.fullName, ledgerId: row.id, parentSha: review.headSha })),
       ...(identity?.userId && identity.login
         ? { author: { name: identity.login, email: `${identity.userId}+${identity.login}@users.noreply.github.com` } }
         : {}),

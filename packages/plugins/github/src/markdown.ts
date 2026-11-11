@@ -152,9 +152,12 @@ export const fixMarker = (ledgerId: string) => `<!-- polvo:fix run=${ledgerId} -
 /** The fix PR's title: host text only. */
 export const fixTitle = (prNumber: number) => `polvo: fix findings in #${prNumber}`;
 
-/** The fix commit's message: host text only, ending with the trailer the loop guard looks for. */
-export const fixCommitMessage = (prNumber: number, ledgerId: string) =>
-  `${fixTitle(prNumber)}\n\nPolvo-Run: ${ledgerId}`;
+/**
+ * The fix commit's message: host text only, ending with the trailer the loop guard looks for. The
+ * trailer counts only with this install's `mark` (`mark.ts`) and the bot's account as author.
+ */
+export const fixCommitMessage = (prNumber: number, ledgerId: string, mark: string | null = null) =>
+  `${fixTitle(prNumber)}\n\nPolvo-Run: ${ledgerId}${mark ? ` ${mark}` : ""}`;
 
 export const DEV_MODE_CHECKS =
   "Checks were not run: this install runs in development mode, where repository code would run as your own user.";

@@ -8,7 +8,7 @@
 //
 // Nothing here is a fake. Tests inject fakes through `ComposeOptions` (a harness plugin in place of
 // Claude and Cursor, the Slack plugin pointed at its fake, a clock for the scheduler).
-import { createHmac } from "node:crypto";
+import { createHmac, hkdfSync } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -246,8 +246,16 @@ function kernelEnv(env: Env, config: ApiConfig, buildPath: string[]): Record<str
     "COREPACK_HOME",
   ])
     if (env[k]?.trim()) out[k] = env[k];
+  // The GitHub plugin's loop-guard mark key (review R-05): HKDF-SHA256 of the credentials master
+  // key, like the per-space credential keys, under its own label. Plugins never see the master key.
+  if (config.credentialsMasterKey) out.POLVO_GITHUB_MARK_KEY = githubMarkKey(config.credentialsMasterKey);
   // Never POLVO_PERMISSION_TOOL=unavailable: the engine always serves `permission`.
   return out;
+}
+
+function githubMarkKey(masterKeyHex: string): string {
+  const ikm = Buffer.from(masterKeyHex, "hex");
+  return Buffer.from(hkdfSync("sha256", ikm, Buffer.alloc(0), "polvo/github/run-mark/v1", 32)).toString("hex");
 }
 
 // ── Router hook ───────────────────────────────────────────────────────────────────────────────

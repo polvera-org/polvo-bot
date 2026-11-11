@@ -14,7 +14,16 @@ import { createGithubApi } from "../src/api.js";
 import { connectionDto, parseExpiry, tokenKindOf } from "../src/connection.js";
 import { githubEnv } from "../src/env.js";
 import { countFindings, parseFindings } from "../src/findings.js";
-import { buildEscalation, buildReview, diffIndex, POLVO_MARKER_RE, rightLines, toGithubMarkdown } from "../src/markdown.js";
+import { isOwnCommit, markKeyOf, runMark } from "../src/mark.js";
+import {
+  buildEscalation,
+  buildReview,
+  diffIndex,
+  fixCommitMessage,
+  POLVO_MARKER_RE,
+  rightLines,
+  toGithubMarkdown,
+} from "../src/markdown.js";
 import { reviewPrompt } from "../src/prompt.js";
 import { dayOf, nextMidnight, runDto } from "../src/store.js";
 
@@ -256,5 +265,42 @@ describe("store", () => {
       finishedAt: null,
     } satisfies GhRun;
     expect(runDto(row)).toMatchObject({ kind: "fix", state: "skipped", reason: "fork", source: "automation" });
+  });
+});
+
+describe("the loop guard's mark (R-05)", () => {
+  const SPACE = "99999999-9999-4999-8999-999999999999";
+  const BOT = 4242;
+  const parent = "e".repeat(40);
+  const keys = markKeyOf("cd".repeat(32));
+  const key = keys(SPACE)!;
+  const commit = (o: { message: string; author?: number; parents?: string[] }) => ({
+    sha: "1".repeat(40),
+    commit: { message: o.message },
+    author: o.author ? { id: o.author } : null,
+    committer: null,
+    parents: (o.parents ?? [parent]).map((sha) => ({ sha })),
+  });
+  const message = (k: Buffer, repo = "acme/app", p = parent) =>
+    fixCommitMessage(1, ID, runMark(k, { repo, ledgerId: ID, parentSha: p }));
+
+  it("counts only the bot's account with this install's mark on this repo and parent", () => {
+    const own = (c: ReturnType<typeof commit>, k: Buffer | null = key) => isOwnCommit({ key: k, bot: BOT, repo: "acme/app", commit: c });
+    expect(own(commit({ message: message(key), author: BOT }))).toBe(true);
+    expect(own(commit({ message: message(key), author: 7 }))).toBe(false); // someone else's author
+    expect(own(commit({ message: fixCommitMessage(1, ID), author: BOT }))).toBe(false); // no mark
+    expect(own(commit({ message: message(key), author: BOT, parents: ["f".repeat(40)] }))).toBe(false); // moved
+    expect(own(commit({ message: message(key), author: BOT, parents: [parent, "f".repeat(40)] }))).toBe(false); // a merge
+    expect(own(commit({ message: message(key, "acme/other"), author: BOT }))).toBe(false); // another repo
+    expect(own(commit({ message: message(keys("another-space")!), author: BOT }))).toBe(false); // another space
+    expect(own(commit({ message: message(markKeyOf("ef".repeat(32))(SPACE)!), author: BOT }))).toBe(false); // another install
+    expect(own(commit({ message: message(key), author: BOT }), null)).toBe(false); // no key on this install
+    expect(isOwnCommit({ key, bot: null, repo: "acme/app", commit: commit({ message: message(key), author: BOT }) })).toBe(false);
+  });
+
+  it("has no key without a well-formed install key", () => {
+    expect(markKeyOf(undefined)(SPACE)).toBeNull();
+    expect(markKeyOf("short")(SPACE)).toBeNull();
+    expect(keys(SPACE)!.equals(key)).toBe(true);
   });
 });

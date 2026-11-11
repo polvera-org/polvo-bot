@@ -78,6 +78,8 @@ export interface FakeCommit {
   message: string;
   authorId?: number | null;
   committerId?: number | null;
+  /** Parent shas, as GitHub lists them. */
+  parents?: string[];
 }
 
 export interface FakeRepo {
@@ -94,7 +96,7 @@ export interface FakeRepo {
    * Branch tips for a repo with no bare repository behind it, so `POST /pulls` can open a PR from a
    * branch a test says was pushed. With `gitRoot`, the bare repository's refs are read instead.
    */
-  branches?: Record<string, { sha: string; message: string }>;
+  branches?: Record<string, { sha: string; message: string; parents?: string[] }>;
   /** Branches GitHub reports as protected. */
   protectedBranches?: string[];
 }
@@ -202,15 +204,15 @@ export async function startFakeGithub(o: { gitRoot?: string; port?: number } = {
   const canPush = (repo: FakeRepo, t: FakeToken) => repo.push ?? RANK[t.permissions?.contents ?? "write"] >= RANK.write;
   const bareOf = (fullName: string) => (o.gitRoot ? join(o.gitRoot, `${fullName}.git`) : null);
   /** A branch tip and its message: the test's record, else the bare repository. */
-  function branchTip(repo: FakeRepo, branch: string): { sha: string; message: string } | null {
+  function branchTip(repo: FakeRepo, branch: string): { sha: string; message: string; parents?: string[] } | null {
     const known = repo.branches?.[branch];
     if (known) return known;
     const bare = bareOf(repo.full_name);
     if (!bare || !existsSync(bare)) return null;
-    const r = spawnSync("git", ["--git-dir", bare, "log", "-1", "--format=%H%n%B", `refs/heads/${branch}`, "--"], { encoding: "utf8" });
+    const r = spawnSync("git", ["--git-dir", bare, "log", "-1", "--format=%H%n%P%n%B", `refs/heads/${branch}`, "--"], { encoding: "utf8" });
     if (r.status !== 0) return null;
-    const [sha, ...msg] = r.stdout.split("\n");
-    return sha ? { sha, message: msg.join("\n").trim() } : null;
+    const [sha, parents, ...msg] = r.stdout.split("\n");
+    return sha ? { sha, message: msg.join("\n").trim(), parents: (parents ?? "").split(" ").filter(Boolean) } : null;
   }
   let url = "";
   let nextId = 1000;
@@ -309,7 +311,13 @@ export async function startFakeGithub(o: { gitRoot?: string; port?: number } = {
       };
       repo.pulls.push(p);
       if (!repo.commits.some((c) => c.sha === tip.sha))
-        repo.commits.push({ sha: tip.sha, message: tip.message, authorId: t.user.id, committerId: t.user.id });
+        repo.commits.push({
+          sha: tip.sha,
+          message: tip.message,
+          authorId: t.user.id,
+          committerId: t.user.id,
+          ...(tip.parents ? { parents: tip.parents } : {}),
+        });
       return send(res, 201, pullJson(repo, p, url), h);
     }
     if (rest === "/pulls" && method === "GET") {
@@ -355,6 +363,7 @@ export async function startFakeGithub(o: { gitRoot?: string; port?: number } = {
         commit: { message: c.message },
         author: c.authorId ? { id: c.authorId } : null,
         committer: c.committerId ? { id: c.committerId } : null,
+        parents: (c.parents ?? []).map((p) => ({ sha: p })),
       }, h);
     }
     pm = /^\/issues\/(\d+)\/comments$/.exec(rest);

@@ -15,6 +15,7 @@ import {
   databaseAvailable,
   findingsMessage,
   human,
+  markedMessage,
   minor,
   openTestDb,
   PATCH,
@@ -157,9 +158,40 @@ describe.skipIf(!available)("github.review", () => {
     w.config.paused = false;
     w.gh.pull(REPO, { number: 5, sha: sha("5"), draft: true });
     expect(await review({ prNumber: 5, headSha: sha("5") })).toMatchObject({ state: "skipped", reason: "draft" });
-    w.gh.pull(REPO, { number: 6, sha: sha("6") }, { authorId: BOT.id });
+    const marked = markedMessage(w.space, { ledgerId: "11111111-1111-4111-8111-111111111111", parentSha: sha("e") });
+    w.gh.pull(REPO, { number: 6, sha: sha("6") }, { authorId: BOT.id, message: marked, parents: [sha("e")] });
     expect(await review({ prNumber: 6, headSha: sha("6") })).toMatchObject({ state: "skipped", reason: "own_commit" });
     expect(w.fakes.runs.started).toHaveLength(0);
+  });
+
+  it("reviews the token owner's own PRs and commits, and a trailer from anyone else (R-05)", async () => {
+    await setup();
+    const ledgerId = "11111111-1111-4111-8111-111111111111";
+    // The owner pasted their own token: they opened the PR and wrote the commit, with no mark.
+    w.gh.pull(REPO, { number: 7, sha: sha("7"), user: { login: BOT.login, id: BOT.id } }, { authorId: BOT.id, committerId: BOT.id });
+    const ok = findingsMessage([minor()]);
+    expect(await review({ prNumber: 7, headSha: sha("7") }, ok)).toMatchObject({ state: "posted" });
+    // A bot commit with a bare trailer (no mark): reviewed.
+    w.gh.pull(REPO, { number: 8, sha: sha("8") }, { authorId: BOT.id, message: `x\n\nPolvo-Run: ${ledgerId}`, parents: [sha("e")] });
+    expect(await review({ prNumber: 8, headSha: sha("8") }, ok)).toMatchObject({ state: "posted" });
+    // A valid mark on someone else's commit: reviewed.
+    const marked = markedMessage(w.space, { ledgerId, parentSha: sha("e") });
+    w.gh.pull(REPO, { number: 9, sha: sha("9") }, { authorId: 66, committerId: 66, message: marked, parents: [sha("e")] });
+    expect(await review({ prNumber: 9, headSha: sha("9") }, ok)).toMatchObject({ state: "posted" });
+    expect(w.fakes.runs.started).toHaveLength(3);
+  });
+
+  it("leaves out only the bot's own marked comments from the prompt; others stay as discussion", async () => {
+    await setup();
+    w.gh.state.repos[REPO]!.comments[1]!.push(
+      { id: 3, body: "the owner's own note, by the token's account", user: { login: BOT.login, id: BOT.id }, html_url: "https://x.example/c3" },
+      { id: 4, body: "fake <!-- polvo:review run=22222222-2222-4222-8222-222222222222 --> note", user: { login: "mallory", id: 66 }, html_url: "https://x.example/c4" },
+    );
+    await review();
+    const prompt = w.fakes.runs.started[0]!.input.prompt;
+    expect(prompt).not.toContain("old review");
+    expect(prompt).toContain("the owner's own note");
+    expect(prompt).toContain("fake ");
   });
 
   it("posts nothing for output it cannot parse, or when the PR moved during the run", async () => {

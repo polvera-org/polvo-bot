@@ -36,7 +36,7 @@ import { cloneUrlOf } from "./env.js";
 import { countFindings, parseFindings } from "./findings.js";
 import { buildReview, diffIndex, POLVO_MARKER_RE } from "./markdown.js";
 import { reviewPrompt } from "./prompt.js";
-import { botUserId, emitRun, pauseOf, redactorOf, withApi, type Scope } from "./scope.js";
+import { botUserId, emitRun, ownCommit, pauseOf, redactorOf, withApi, type Scope } from "./scope.js";
 import { dayOf } from "./store.js";
 
 export const PLUGIN_ID = "github";
@@ -152,13 +152,13 @@ async function earlier(c: Ctx): Promise<GhRun | null> {
   );
 }
 
+/**
+ * polvo's own head (R-05): the fix-branch name, or the bot's id AND this install's mark. Who opened
+ * the PR does not count: with the owner's own token, the owner's PRs are still reviewed.
+ */
 async function ownHead(c: Ctx, pull: GhPull): Promise<boolean> {
   if (GITHUB_FIX_BRANCH_RE.test(pull.head.ref)) return true;
-  const bot = await botUserId(c.s);
-  if (bot !== null && pull.user?.id === bot) return true;
-  const commit = await withApi(c.s, (api) => api.commit(c.req.repo, pull.head.sha));
-  if (/^Polvo-Run:/m.test(commit.commit.message)) return true;
-  return bot !== null && (commit.author?.id === bot || commit.committer?.id === bot);
+  return ownCommit(c.s, c.req.repo, pull.head.sha, await botUserId(c.s));
 }
 
 /** Gates 4 to 8. Null: go on. `source` may become `manual` (an owner's re-run). */
@@ -315,8 +315,10 @@ async function run(c: Ctx, pull: GhPull, row: GhRun): Promise<ReviewStep> {
     title: pull.title,
     body: pull.body ?? "",
     author: pull.user?.login ?? "",
+    // polvo's own comments (the bot's id AND a marker, R-05) are never fed back. An owner token's
+    // own comments, and a marker posted by anyone else, are the PR's discussion like any other.
     comments: comments
-      .filter((k) => k.user?.id !== bot && !POLVO_MARKER_RE.test(k.body ?? ""))
+      .filter((k) => !(bot !== null && k.user?.id === bot && POLVO_MARKER_RE.test(k.body ?? "")))
       .map((k) => ({ author: k.user?.login ?? "", body: k.body ?? "" })),
   });
   try {

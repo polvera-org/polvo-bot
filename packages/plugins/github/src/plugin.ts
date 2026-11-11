@@ -17,6 +17,7 @@ import { bundle, KEYS } from "./bundle.js";
 import { connectionDto, factsOf, TOKEN_PAGE_URL, TOKEN_SLOT } from "./connection.js";
 import { createControl, GitHubControl } from "./control.js";
 import { githubEnv, type GithubEnv } from "./env.js";
+import { MARK_KEY_ENV, markKeyOf, type MarkKey } from "./mark.js";
 import { buildNodes, type ScopeOf } from "./nodes.js";
 import { errorText } from "./review.js";
 import { hasToken, type PluginDeps, type Scope } from "./scope.js";
@@ -114,15 +115,19 @@ export interface GithubPluginOptions {
   now?: () => Date;
   fetch?: typeof fetch;
   store?: Store;
+  /** The install's loop-guard mark key (64 hex). Default: `POLVO_GITHUB_MARK_KEY` from the host env. */
+  markKey?: string;
 }
 
 export function createGithubPlugin(o: GithubPluginOptions = {}): Plugin {
   const scopes = new Map<string, Scope>();
   let env: GithubEnv = githubEnv({}, { ...(o.apiBase ? { apiBase: o.apiBase } : {}), ...(o.gitBase ? { gitBase: o.gitBase } : {}) });
+  let markKey: MarkKey = markKeyOf(o.markKey);
   const deps: PluginDeps = {
     store: o.store ?? spaceStore,
     now: o.now ?? (() => new Date()),
     env: () => env,
+    markKey: (spaceId) => markKey(spaceId),
     ...(o.fetch ? { fetch: o.fetch } : {}),
   };
   const scopeOf: ScopeOf = (spaceId) => scopes.get(spaceId) ?? null;
@@ -196,6 +201,7 @@ export function createGithubPlugin(o: GithubPluginOptions = {}): Plugin {
     facts: GITHUB_FACTS,
     load(host) {
       env = githubEnv(host.env, { ...(o.apiBase ? { apiBase: o.apiBase } : {}), ...(o.gitBase ? { gitBase: o.gitBase } : {}) });
+      markKey = markKeyOf(o.markKey ?? host.env[MARK_KEY_ENV]);
       host.services.provide(GitHubControl, createControl(scopes, deps));
     },
     async enable(ctx) {

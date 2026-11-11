@@ -81,6 +81,7 @@ const commit = z.object({
   commit: z.object({ message: z.string() }),
   author: z.object({ id: z.number() }).nullable().optional(),
   committer: z.object({ id: z.number() }).nullable().optional(),
+  parents: z.array(z.object({ sha: z.string() })).optional(),
 });
 const comment = z.object({
   id: z.number(),
