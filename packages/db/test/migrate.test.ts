@@ -44,7 +44,7 @@ if (!reachable) console.warn(`\n[@polvo/db] ${SKIP_MESSAGE}\n`);
 describe.skipIf(!reachable)("migrations from an empty database", () => {
   const base = new URL(BASE_URL ?? "postgres://invalid/x");
   const dbName = `${base.pathname.slice(1)}_mig_${randomBytes(4).toString("hex")}`;
-  const url = withDatabase(BASE_URL ?? "", dbName);
+  const url = withDatabase(BASE_URL ?? "postgres://invalid/x", dbName);
   let A: TenantContext;
   let B: TenantContext;
 
