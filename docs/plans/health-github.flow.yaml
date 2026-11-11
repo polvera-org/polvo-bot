@@ -27,7 +27,7 @@ steps:
     title: "Review the plan for gaps, risk and ordering (Sonnet)"
     depends_on: [plan]
     artifacts: []
-    status: todo
+    status: doing
 
   # The two audits read the code and write reports only. They run in parallel.
   - id: audit-health
