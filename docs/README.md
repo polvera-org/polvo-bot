@@ -13,8 +13,9 @@ Every doc in the repository, grouped by who it is for. New here? Start with the
 | [Memory and the sandbox](memory-and-sandbox.md) | Where an agent's memory lives and how the sandbox lets it in |
 | [Pages](pages.md) | How agents build small websites: build, private preview, publish with your OK |
 | [The Market](market.md) | Ready-made agents, skills and automations, and how updates keep your names and looks |
+| [GitHub](github.md) | Pull-request reviews and small fixes by a bot account: the token, repos, Auto review and Auto fix, limits, pause, escalations, what it never does, the safety rules |
+| [Notifications](notifications.md) | Notifications on your phone or computer: turning them on (iPhone: Home Screen first), what notifies, the test; for admins, the VAPID keys |
 | [Deleting data](deleting-data.md) | Deleting a space or the whole account, and what is left behind |
-
 ## Working on Polvo
 
 | Doc | What it covers |
@@ -23,6 +24,8 @@ Every doc in the repository, grouped by who it is for. New here? Start with the
 | [Architecture](architecture.md) | The apps and packages, how a message becomes a run, the event stream, the harness contract, the tool proxy, delegation, automations, pages, plugins, the data model |
 | [Coding standards](coding-standards.md) | TypeScript, module layout, naming, errors, tests, routes, migrations, the DTO contract, the frontend rules, interface copy, secrets |
 | [Patterns](patterns.md) | Recipes: add an API route, a web screen, a plugin, an automation step, a bundled agent or skill, an MCP tool |
+| [Writing a plugin](writing-a-plugin.md) | The plugin guide, with GitHub as the example: manifest, `apiVersion`, `uses`, the registry, deadlines and the failure ledger, `ctx.jobs`, nodes and per-instance automations, tools and `confirm`, bundled agents, untrusted runs, conformance |
+| [Security notes](security.md) | The two isolation modes, the threat model for agents on untrusted pull requests, enforced versus advisory controls, the model proxy, known limits |
 | [Design system](design-system.md) | Direction A in short: tokens, the four colours, no nested cards, icons, the character engine |
 | [Brief for coding agents](../AGENTS.md) | The rules for a coding agent working in this repository |
 
@@ -58,11 +61,19 @@ The detail of each part lives next to its code.
 | Cursor harness | [packages/plugins/cursor](../packages/plugins/cursor/README.md) |
 | Slack | [packages/plugins/slack](../packages/plugins/slack/README.md) |
 | Research | [packages/plugins/research](../packages/plugins/research/README.md) |
+| GitHub | [packages/plugins/github](../packages/plugins/github/README.md) |
 | The web app's mock server | [apps/web/src/mock](../apps/web/src/mock/README.md) |
 | A Linux home-server setup, served by `tailscale serve` or behind your own Caddy (written, never run) | [deploy/homelab](../deploy/homelab/README.md) |
 
 Each screen area of the web app also has a `DESIGN.md` in its folder under
 `apps/web/src/routes/`, and each kit component has a `USAGE.md` next to it.
+
+## Reviews
+
+`reviews/` holds the audits: the [codebase health audit](reviews/codebase-health.md) (H-xx), the
+[security review](reviews/security-review.md) (S-xx) and the
+[review of the health-github round](reviews/health-github-review.md) (R-xx). They are dated
+snapshots; [security.md](security.md) and the changelog say what was fixed since.
 
 ## Build history
 
