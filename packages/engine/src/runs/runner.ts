@@ -87,6 +87,7 @@ import { PERMISSION_TOOL } from "../tools/permission.js";
 import type { ToolProxy } from "../tools/proxy.js";
 import type { RunScope, ScopeRegistry } from "../tools/scope.js";
 import { runInstructions, untrustedInstructions } from "./instructions.js";
+import { freshUntrustedHome, untrustedHomeOf } from "./untrusted-home.js";
 import { pickHarness } from "./routing.js";
 
 /** How a run ends. `error` is shown to the owner; it is redacted before it is stored. */
@@ -843,16 +844,11 @@ export function createRunner(r: RunnerDeps): EngineRuns {
 
   // --- executing ----------------------------------------------------------------------------
 
-  const untrustedHome = (runId: string) => path.join(config.dataDir, "untrusted", runId, "home");
+  const untrustedHome = (runId: string) => untrustedHomeOf(config.dataDir, runId);
 
-  async function freshHome(rt: SpaceRuntime, runId: string): Promise<string> {
-    const home = untrustedHome(runId);
-    await rm(path.dirname(home), { recursive: true, force: true });
-    await mkdir(home, { recursive: true, mode: 0o2770 });
-    await chmod(home, 0o2770);
-    if (rt.gid !== null) await chown(home, process.getuid?.() ?? 0, rt.gid);
-    return home;
-  }
+  // R-02: <runId>/ carries the space's group too, else the pool user cannot reach its HOME.
+  const freshHome = (rt: SpaceRuntime, runId: string): Promise<string> =>
+    freshUntrustedHome(config.dataDir, runId, rt.gid);
 
   async function buildRequest(
     a: Pick<Active, "space" | "rt" | "session" | "agent">,

@@ -1,0 +1,337 @@
+// Review R-01, R-04, R-07, R-08, R-11 (design §6.9). Users mode cannot run on macOS, so the slot's
+// ownership logic runs here with the privilege drop swapped for a recorder: every command still
+// runs for real (git archive, tar, the wipe, the steps), as the test's own user, and the test
+// checks WHO each one would have run as. The symlink fixture shows that nothing the host does
+// follows a link out of the slot: the files outside, and the checkout itself, are left as they were.
+import { execFileSync } from "node:child_process";
+import {
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { chmod, lstat, mkdir, rename, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { SandboxStep, SpaceRef } from "@polvo/kernel";
+import { createMemoryLogger } from "@polvo/kernel/testing";
+import type { RunAs } from "@polvo/workspaces";
+
+import { createSandbox, slotPaths, type SandboxSession, type SlotOps } from "../../src/sandbox/index.js";
+import { sandboxEnv, sandboxPath, shimDir } from "../../src/sandbox/slot.js";
+import type { EgressProxy } from "../../src/egress/index.js";
+
+const SPACE: SpaceRef = { id: "11111111-1111-4111-8111-111111111111", schemaName: "space_abc", slug: "a", timezone: "UTC" };
+const OTHER_SPACE: SpaceRef = { id: "22222222-2222-4222-8222-222222222222", schemaName: "space_def", slug: "b", timezone: "UTC" };
+const SPACE_UID: RunAs = { uid: 61001, gid: 61001 };
+const SLOT = 62001;
+
+interface Recorded {
+  argv: string[];
+  as: RunAs | null;
+  limits: boolean;
+}
+
+function recordingOps(o: { kill?: () => boolean } = {}) {
+  const commands: Recorded[] = [];
+  const lchowns: { path: string; uid: number; gid: number }[] = [];
+  const kills: number[] = [];
+  const ops: SlotOps = {
+    command(argv, as, limits) {
+      commands.push({ argv, as, limits });
+      return { bin: argv[0]!, args: argv.slice(1) };
+    },
+    lstat: (p) => lstat(p).catch(() => null),
+    mkdir: async (p, mode) => {
+      await mkdir(p, { mode });
+    },
+    chmod: (p, mode) => chmod(p, mode),
+    lchown: (p, uid, gid) => Promise.resolve(void lchowns.push({ path: p, uid, gid })),
+    writeFile: (p, data, mode) => writeFile(p, data, { mode, flag: "wx" }),
+    rename: (a, b) => rename(a, b),
+    killUid: (uid) => {
+      kills.push(uid);
+      return Promise.resolve(o.kill ? o.kill() : true);
+    },
+    selfUid: process.getuid!(),
+  };
+  return { ops, commands, lchowns, kills };
+}
+
+function fakeEgress() {
+  const grants: string[] = [];
+  const revoked: string[] = [];
+  const egress = {
+    grant(token: string) {
+      grants.push(token);
+      return { [Symbol.dispose]() {} };
+    },
+    revoke: (token: string) => void revoked.push(token),
+    proxyUrl: (token: string) => `http://polvo:${token}@127.0.0.1:4422`,
+  } as unknown as EgressProxy;
+  return { egress, grants, revoked };
+}
+
+const git = (cwd: string, ...args: string[]) =>
+  execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...args], {
+    cwd,
+    stdio: "pipe",
+    env: { PATH: process.env.PATH ?? "/usr/bin:/bin", GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" },
+  }).toString();
+
+/** Every path under `root` with its type, mode, size and content: what "unchanged" means here. */
+function snapshot(root: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  const walk = (p: string) => {
+    const st = lstatSync(p);
+    const rel = path.relative(root, p) || ".";
+    if (st.isSymbolicLink()) out[rel] = `link ${st.mode.toString(8)}`;
+    else if (st.isDirectory()) {
+      out[rel] = `dir ${st.mode.toString(8)}`;
+      for (const e of readdirSync(p)) walk(path.join(p, e));
+    } else out[rel] = `file ${st.mode.toString(8)} ${readFileSync(p, "utf8")}`;
+  };
+  walk(root);
+  return out;
+}
+
+let root: string;
+let dataDir: string;
+let outside: string;
+let checkout: string;
+
+beforeEach(() => {
+  root = realpathSync(mkdtempSync(path.join(tmpdir(), "polvo-sandbox-")));
+  dataDir = path.join(root, "data");
+  mkdirSync(path.join(dataDir, "untrusted"), { recursive: true, mode: 0o711 });
+  // What a slot must never reach: another space's files.
+  outside = path.join(root, "outside");
+  mkdirSync(path.join(outside, "victim"), { recursive: true });
+  // Read-only, so a wipe's `chmod -R u+rwX` that followed a link would show in the snapshot.
+  writeFileSync(path.join(outside, "secret.txt"), "secret\n", { mode: 0o400 });
+  writeFileSync(path.join(outside, "victim", "memory.md"), "memory\n", { mode: 0o440 });
+  // The session's checkout: a PR that commits symlinks out of the tree.
+  checkout = path.join(root, "checkout");
+  mkdirSync(path.join(checkout, "docs"), { recursive: true });
+  git(checkout, "init", "-q", "-b", "agent/fix-1");
+  writeFileSync(path.join(checkout, "package.json"), '{"name":"x"}\n');
+  symlinkSync(outside, path.join(checkout, "docs", "x"));
+  symlinkSync(path.join(outside, "secret.txt"), path.join(checkout, "secret-link"));
+  git(checkout, "add", "-A");
+  git(checkout, "commit", "-q", "-m", "pr");
+});
+afterEach(() => {
+  rmSync(root, { recursive: true, force: true });
+});
+
+function sandbox(
+  o: {
+    ops?: SlotOps;
+    session?: SandboxSession | null;
+    pool?: { first: number; last: number } | null;
+    isolation?: "users" | "none";
+    egress?: EgressProxy;
+  } = {},
+) {
+  const session = o.session === undefined ? { checkoutPath: checkout, managedByPlugin: "github" } : o.session;
+  return createSandbox({
+    config: {
+      isolation: o.isolation ?? "users",
+      untrustedPool: o.pool === undefined ? { first: SLOT, last: SLOT } : o.pool,
+      sandboxRegistry: ["registry.npmjs.org"],
+      dataDir,
+    },
+    spaces: { resolve: () => Promise.resolve({ runAs: SPACE_UID }) },
+    workspaces: { isRunning: () => false },
+    redactor: { redact: (s: string) => s.replaceAll("hunter2", "[REDACTED]") },
+    egress: o.egress ?? null,
+    log: createMemoryLogger(),
+    session: () => Promise.resolve(session),
+    ops: o.ops ?? recordingOps().ops,
+  });
+}
+
+const step = (command: string, network: "off" | "registry" = "off", timeoutMs = 20_000): SandboxStep => ({
+  command,
+  network,
+  timeoutMs,
+});
+
+describe("Sandbox.available (R-07)", () => {
+  it("says development only for isolation none, and not_configured for users mode without a pool", () => {
+    expect(sandbox({ isolation: "none" }).available()).toMatchObject({ ok: false, kind: "development" });
+    const missing = sandbox({ pool: null }).available();
+    expect(missing).toMatchObject({ ok: false, kind: "not_configured" });
+    expect(missing.ok === false && missing.reason).toMatch(/POLVO_UNTRUSTED_POOL/);
+    expect(missing.ok === false && missing.reason).not.toMatch(/development/);
+    expect(sandbox().available()).toEqual({ ok: true });
+  });
+});
+
+describe("Sandbox.exec plugin check (R-11)", () => {
+  it("refuses a session whose workspace another plugin manages, or none does, before leasing a slot", async () => {
+    for (const managedByPlugin of ["slack", null]) {
+      const rec = recordingOps();
+      const sb = sandbox({ ops: rec.ops, session: { checkoutPath: checkout, managedByPlugin } });
+      await expect(sb.exec(SPACE, { pluginId: "github", sessionId: "s", steps: [step("true")] })).rejects.toMatchObject({
+        code: "refused",
+        detail: { reason: "not_managed" },
+      });
+      expect(rec.commands).toHaveLength(0);
+      expect(rec.kills).toHaveLength(0);
+    }
+    const sb = sandbox({ session: null });
+    await expect(sb.exec(SPACE, { pluginId: "github", sessionId: "s", steps: [step("true")] })).rejects.toMatchObject({
+      code: "not_found",
+    });
+  });
+});
+
+describe("Sandbox.exec in a slot-owned copy (R-01, R-04, R-08)", () => {
+  it("copies the committed tree, never touches the checkout or anything a link points at", async () => {
+    const rec = recordingOps();
+    const eg = fakeEgress();
+    const sb = sandbox({ ops: rec.ops, egress: eg.egress });
+    const p = slotPaths(dataDir, SLOT);
+    const before = { outside: snapshot(outside), checkout: snapshot(checkout) };
+    // An uncommitted edit stays out of the copy: the checks run on what gets pushed.
+    writeFileSync(path.join(checkout, "dirty.txt"), "not committed\n");
+    const beforeDirty = snapshot(checkout);
+
+    const out = await sb.exec(SPACE, {
+      pluginId: "github",
+      sessionId: "s",
+      steps: [
+        step(
+          [
+            // The PR's links arrive as links, and the check plants more, in the copy and in HOME.
+            "test -L docs/x && test -L secret-link",
+            `ln -s ${outside}/victim planted-dir`,
+            `ln -s ${outside}/secret.txt planted-file`,
+            `ln -s ${outside} "$HOME/escape"`,
+            'mkdir -p node_modules/.bin "$HOME/.cache/pnpm" && echo installed > node_modules/marker',
+            'echo "proxy=${HTTPS_PROXY:+set} pwd=$(pwd) tmp=$TMPDIR home=$HOME" && test ! -e dirty.txt',
+            "echo token hunter2",
+          ].join(" && "),
+          "registry",
+        ),
+        step('test -f node_modules/marker && echo "second proxy=${HTTPS_PROXY:-none}"'),
+        step("exit 3"),
+        step("echo never"),
+      ],
+    });
+
+    // Results: the batch carries the install to the next step and stops at the first failure.
+    expect(out.steps.map((s) => [s.command.slice(0, 20), s.exitCode, s.timedOut])).toEqual([
+      [expect.any(String), 0, false],
+      [expect.any(String), 0, false],
+      ["exit 3", 3, false],
+    ]);
+    expect(out.steps[0]!.output).toContain(`proxy=set pwd=${p.work} tmp=${p.tmp} home=${p.home}`);
+    expect(out.steps[0]!.output).toContain("token [REDACTED]");
+    expect(out.steps[1]!.output).toContain("second proxy=none");
+
+    // R-01: nothing outside the copy changed, and the checkout is exactly as it was.
+    expect(snapshot(outside)).toEqual(before.outside);
+    expect(snapshot(checkout)).toEqual(beforeDirty);
+    expect(before.checkout["dirty.txt"]).toBeUndefined();
+    // The host chowned only the two empty folders it made, to the slot, never a link or the checkout.
+    expect(rec.lchowns).toEqual([
+      { path: p.home, uid: SLOT, gid: SLOT },
+      { path: p.work, uid: SLOT, gid: SLOT },
+    ]);
+    // Who each command ran as: the archive as the space, everything in the slot as the slot.
+    const label = (c: Recorded) => (c.argv.includes("archive") ? "archive" : c.argv[0] === "tar" ? "extract" : c.argv[3]);
+    const who = rec.commands.map((c) => [path.basename(c.argv[0]!), label(c), c.as?.uid ?? null, c.limits]);
+    expect(who[0]).toEqual(["sh", "polvo-wipe", SLOT, false]); // prepare: wipe as the slot
+    expect(who[1]).toEqual(["git", "archive", SPACE_UID.uid, false]);
+    expect(who[2]).toEqual(["tar", "extract", SLOT, true]);
+    expect(who.slice(3, 6).map((w) => [w[1], w[2], w[3]])).toEqual([
+      ["polvo-sandbox", SLOT, true],
+      ["polvo-sandbox", SLOT, true],
+      ["polvo-sandbox", SLOT, true],
+    ]);
+    expect(who[6]).toEqual(["sh", "polvo-wipe", SLOT, false]);
+    expect(rec.commands.every((c) => c.as !== null)).toBe(true);
+    // R-08: every process of the slot is killed before, after each step, and at the end.
+    expect(rec.kills).toEqual([SLOT, SLOT, SLOT, SLOT, SLOT]);
+    // The slot is empty again, its folders still real directories of mode 0700.
+    for (const d of [p.home, p.work]) {
+      expect(lstatSync(d).isDirectory()).toBe(true);
+      expect(readdirSync(d)).toEqual([]);
+      expect(statSync(d).mode & 0o777).toBe(0o700);
+    }
+    // Registry only for the install step, with a random token, revoked after it.
+    expect(eg.grants).toHaveLength(1);
+    expect(eg.grants[0]).toMatch(/^sandbox-[0-9a-f]{32}$/);
+    expect(eg.revoked).toEqual(expect.arrayContaining(eg.grants));
+  });
+
+  it("gives the next batch (another space's) nothing of the last one", async () => {
+    const sb = sandbox();
+    await sb.exec(SPACE, {
+      pluginId: "github",
+      sessionId: "s",
+      steps: [step('echo left > "$HOME/marker" && echo left > extra && mkdir -p locked && chmod 000 locked')],
+    });
+    const out = await sb.exec(OTHER_SPACE, {
+      pluginId: "github",
+      sessionId: "s2",
+      steps: [step('test ! -e "$HOME/marker" && test ! -e extra && test ! -e locked && test -f package.json')],
+    });
+    expect(out.steps[0]!.exitCode).toBe(0);
+  });
+
+  it("kills a step that runs past its timeout", async () => {
+    const out = await sandbox().exec(SPACE, { pluginId: "github", sessionId: "s", steps: [step("sleep 30", "off", 1000)] });
+    expect(out.steps[0]).toMatchObject({ timedOut: true });
+  });
+
+  it("refuses a slot folder that is a link, and changes nothing through it", async () => {
+    const rec = recordingOps();
+    symlinkSync(outside, path.join(dataDir, "untrusted", `slot-${SLOT}`));
+    const before = snapshot(outside);
+    await expect(
+      sandbox({ ops: rec.ops }).exec(SPACE, { pluginId: "github", sessionId: "s", steps: [step("true")] }),
+    ).rejects.toMatchObject({ code: "unavailable" });
+    expect(rec.lchowns).toEqual([]);
+    expect(rec.commands.some((c) => c.argv.includes("archive"))).toBe(false);
+    expect(snapshot(outside)).toEqual(before);
+  });
+
+  it("puts a slot that cannot be cleaned out of use (R-08)", async () => {
+    let alive = true;
+    const rec = recordingOps({ kill: () => alive });
+    const sb = sandbox({ ops: rec.ops });
+    alive = true;
+    await sb.exec(SPACE, { pluginId: "github", sessionId: "s", steps: [step("true")] });
+    alive = false; // a process of the slot survives every kill
+    await sb.exec(SPACE, { pluginId: "github", sessionId: "s", steps: [step("true")] }).catch(() => undefined);
+    await expect(sb.exec(SPACE, { pluginId: "github", sessionId: "s", steps: [step("true")] })).rejects.toMatchObject({
+      code: "unavailable",
+    });
+  });
+
+  it("writes the pnpm shim last on the PATH (R-04)", async () => {
+    await sandbox().exec(SPACE, { pluginId: "github", sessionId: "s", steps: [step("true")] });
+    const shim = path.join(shimDir(dataDir), "pnpm");
+    expect(statSync(shim).mode & 0o777).toBe(0o755);
+    expect(readFileSync(shim, "utf8")).toContain("exec corepack pnpm");
+    expect(statSync(shimDir(dataDir)).mode & 0o777).toBe(0o755);
+    const dirs = sandboxPath(dataDir, "/opt/node/bin").split(":");
+    expect(dirs).toEqual(["/usr/local/bin", "/usr/bin", "/bin", "/opt/node/bin", shimDir(dataDir)]);
+    expect(sandboxPath(dataDir, "/usr/bin").split(":")).toEqual(["/usr/local/bin", "/usr/bin", "/bin", shimDir(dataDir)]);
+    const env = sandboxEnv(dataDir, slotPaths(dataDir, SLOT));
+    expect(env).toMatchObject({ COREPACK_ENABLE_DOWNLOAD_PROMPT: "0", COREPACK_ENABLE_AUTO_PIN: "0" });
+    expect(env.COREPACK_HOME!.startsWith(slotPaths(dataDir, SLOT).home)).toBe(true);
+    expect(Object.keys(env).some((k) => /TOKEN|KEY|SECRET|DATABASE/.test(k))).toBe(false);
+  });
+});

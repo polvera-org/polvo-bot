@@ -1,29 +1,36 @@
-// In-memory `Sandbox` (design §5.1, §6.9). Nothing is executed: `exec` records the call and
-// answers from a handler, so a caller's check flow can be tested without running repository code.
+// In-memory `Sandbox` (design §5.1, §6.9). Nothing is executed: `exec` records each step and
+// answers it from a handler, so a caller's check flow can be tested without running repository
+// code. Like the real one, a batch stops after the first step that fails or times out.
 import type { SpaceRef } from "../kernel.js";
-import type { SandboxService } from "../services.js";
+import type { SandboxService, SandboxStep, SandboxUnavailable } from "../services.js";
 
 type ExecQuery = Parameters<SandboxService["exec"]>[1];
-type ExecResult = Awaited<ReturnType<SandboxService["exec"]>>;
+/** One step, as the handler sees it. */
+export type FakeSandboxStep = SandboxStep & Pick<ExecQuery, "pluginId" | "sessionId" | "signal">;
+type StepAnswer = { exitCode: number | null; timedOut: boolean; output: string };
+type Availability = true | string | Omit<SandboxUnavailable, "ok">;
 
 export interface FakeSandbox extends SandboxService {
-  /** Every `exec`, in order. */
-  calls: ({ spaceId: string } & Omit<ExecQuery, "signal">)[];
-  /** Switches `available()`; a string makes it unavailable with that reason. */
-  setAvailable(v: true | string): void;
-  /** Replaces the answer for later calls. */
-  onExec(fn: (space: SpaceRef, q: ExecQuery) => ExecResult | Promise<ExecResult>): void;
+  /** Every step run, in order. */
+  calls: ({ spaceId: string } & Omit<FakeSandboxStep, "signal">)[];
+  /**
+   * Switches `available()`. A string makes it unavailable with that reason, as in development
+   * mode; `{ reason, kind }` picks the kind.
+   */
+  setAvailable(v: Availability): void;
+  /** Replaces the answer for later steps. */
+  onExec(fn: (space: SpaceRef, q: FakeSandboxStep) => StepAnswer | Promise<StepAnswer>): void;
 }
 
 export function createFakeSandbox(
   o: {
     /** Default true. A string: unavailable, with that reason (like development mode). */
-    available?: true | string;
-    exec?: (space: SpaceRef, q: ExecQuery) => ExecResult | Promise<ExecResult>;
+    available?: Availability;
+    exec?: (space: SpaceRef, q: FakeSandboxStep) => StepAnswer | Promise<StepAnswer>;
   } = {},
 ): FakeSandbox {
-  let available: true | string = o.available ?? true;
-  let handler = o.exec ?? ((): ExecResult => ({ exitCode: 0, timedOut: false, output: "" }));
+  let available: Availability = o.available ?? true;
+  let handler = o.exec ?? ((): StepAnswer => ({ exitCode: 0, timedOut: false, output: "" }));
   const calls: FakeSandbox["calls"] = [];
   return {
     calls,
@@ -34,12 +41,20 @@ export function createFakeSandbox(
       handler = fn;
     },
     available() {
-      return available === true ? { ok: true } : { ok: false, reason: available };
+      if (available === true) return { ok: true };
+      if (typeof available === "string") return { ok: false, reason: available, kind: "development" };
+      return { ok: false, ...available };
     },
     async exec(space, q) {
-      const { signal: _signal, ...rest } = q;
-      calls.push({ spaceId: space.id, ...rest });
-      return handler(space, q);
+      const steps = [];
+      for (const s of q.steps) {
+        const step: FakeSandboxStep = { pluginId: q.pluginId, sessionId: q.sessionId, ...s };
+        calls.push({ spaceId: space.id, ...step });
+        const r = await handler(space, { ...step, ...(q.signal ? { signal: q.signal } : {}) });
+        steps.push({ command: s.command, ...r });
+        if (r.timedOut || r.exitCode !== 0) break;
+      }
+      return { steps };
     },
   };
 }

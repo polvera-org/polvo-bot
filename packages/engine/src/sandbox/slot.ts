@@ -1,0 +1,396 @@
+// The host side of one sandbox slot (contract G8, design §6.9; review R-01, R-04, R-08).
+//
+// The rule: the host process (user `polvo`, which holds CAP_CHOWN and CAP_KILL) never walks,
+// chowns or deletes anything a slot or a repository controls. Everything inside the slot's own
+// folders is done AS the slot uid, which owns nothing else, so a planted symlink can only lead it
+// to files it could already write. The host only ever creates and chowns two empty folders it has
+// just made itself, in a parent no one else can write.
+//
+// Layout, under DATA/untrusted/ (polvo:polvo 0711, made by `deploy.sh install`):
+//   bin/            polvo 0755: the `pnpm` shim (corepack) every slot finds last on its PATH
+//   slot-<uid>/     polvo 0711: the slot may enter, never list or create
+//     home/         <uid>:<uid> 0700: HOME, TMPDIR, the corepack and pnpm caches
+//     work/         <uid>:<uid> 0700: the copy of the committed tree the commands run in
+//
+// The copy: `git archive <HEAD>` of the session's checkout, run as the SPACE's uid (who may read
+// it), piped into `tar -x` run as the SLOT uid. No chown of the checkout, no walk, no link
+// followed by a privileged process; the checkout that gets committed is never written.
+import { spawn } from "node:child_process";
+import type { Stats } from "node:fs";
+import { chmod, lchown, lstat, mkdir, rename, writeFile } from "node:fs/promises";
+import path from "node:path";
+
+import { buildGitEnv, privilegedCommand, type RunAs } from "@polvo/workspaces";
+
+export const SANDBOX_OUTPUT_BYTES = 64 * 1024;
+export const PRLIMIT = "/usr/bin/prlimit";
+/**
+ * Per-process caps for everything the slot runs (R-04). No `--as`: Node reserves far more address
+ * space than it uses (the V8 cage, WebAssembly guard regions in undici's parser), so an address
+ * space cap aborts ordinary `pnpm`, `tsc` and `vitest`. RLIMIT_DATA counts only private writable
+ * memory actually mapped, so it caps what a process really takes. `--nproc` is per uid, and the
+ * slot's uid is leased to one batch at a time. A cgroup (MemoryMax for the whole batch) would be
+ * better, but the API runs as an unprivileged user that cannot create systemd scopes.
+ */
+export const SLOT_LIMITS = [
+  "--nproc=512",
+  "--data=4294967296",
+  "--fsize=1073741824",
+  "--nofile=4096",
+] as const;
+/** V8 then fails with a clean heap error before RLIMIT_DATA fails a malloc. */
+const NODE_HEAP_MB = 3072;
+const BASE_PATH = ["/usr/local/bin", "/usr/bin", "/bin"];
+const COPY_TIMEOUT_MS = 5 * 60_000;
+const HOUSEKEEPING_TIMEOUT_MS = 2 * 60_000;
+
+/** `cd` to the copy and make TMPDIR as the slot, then the command. Fixed text; the command is $3. */
+const STEP_SCRIPT = 'cd -- "$1" || exit 125; mkdir -p -- "$2" || exit 125; exec /bin/sh -c "$3"';
+/**
+ * Empties the slot's folders, as the slot. `chmod -R` and `find` never follow a link met in the
+ * walk, and each folder itself must be a real directory. A folder the slot cannot empty fails
+ * the wipe (the slot is then quarantined, never reused).
+ */
+const WIPE_SCRIPT = [
+  'for d in "$@"; do',
+  '  if [ -L "$d" ] || [ ! -d "$d" ]; then exit 2; fi',
+  // No `--`: BSD chmod refuses it, and the paths are always absolute.
+  '  case "$d" in /*) ;; *) exit 2 ;; esac',
+  '  chmod -R u+rwX "$d" 2>/dev/null',
+  '  find "$d" -mindepth 1 -delete || exit 1',
+  '  chmod 0700 "$d" || exit 1',
+  "done",
+].join("\n");
+/**
+ * Kills every process of the slot's uid, as that uid (R-08). `kill -9 -1` reaches every process
+ * the caller may signal except itself, so a double fork or `setsid` does not escape it. It fails
+ * once nothing is left, which is the success case here. The API cannot see the slot's processes
+ * (ProtectProc=invisible), so the slot looks for itself.
+ */
+const KILL_SCRIPT = "i=0; while [ $i -lt 20 ]; do kill -9 -1 2>/dev/null || exit 0; i=$((i+1)); sleep 0.1; done; exit 1";
+
+const SHIM = `#!/bin/sh
+# polvo sandbox: pnpm through corepack, for slots on a host without a global pnpm.
+# Last on the sandbox PATH, so an installed pnpm (sudo corepack enable) wins. Written by polvo-api.
+if ! command -v corepack >/dev/null 2>&1; then
+  echo "polvo sandbox: no pnpm and no corepack on this host (deploy/homelab/README.md, Sandboxed checks)" >&2
+  exit 127
+fi
+exec corepack pnpm "$@"
+`;
+
+export interface SlotPaths {
+  dir: string;
+  home: string;
+  work: string;
+  tmp: string;
+}
+
+export const slotPaths = (dataDir: string, uid: number): SlotPaths => {
+  const dir = path.join(dataDir, "untrusted", `slot-${uid}`);
+  const home = path.join(dir, "home");
+  return { dir, home, work: path.join(dir, "work"), tmp: path.join(home, ".tmp") };
+};
+
+export const shimDir = (dataDir: string) => path.join(dataDir, "untrusted", "bin");
+
+/** System bins, Node's own folder (corepack, npm), then the shim folder. */
+export function sandboxPath(dataDir: string, nodeBin = path.dirname(process.execPath)): string {
+  const dirs = [...BASE_PATH];
+  if (!dirs.includes(nodeBin)) dirs.push(nodeBin);
+  dirs.push(shimDir(dataDir));
+  return dirs.join(":");
+}
+
+/** The whole env of a step, built from nothing: no secret, no host variable. */
+export function sandboxEnv(dataDir: string, p: SlotPaths, nodeBin?: string): Record<string, string> {
+  return {
+    PATH: sandboxPath(dataDir, nodeBin),
+    HOME: p.home,
+    TMPDIR: p.tmp,
+    LANG: "C.UTF-8",
+    CI: "1",
+    npm_config_ignore_scripts: "true",
+    COREPACK_HOME: path.join(p.home, ".cache", "corepack"),
+    COREPACK_ENABLE_DOWNLOAD_PROMPT: "0",
+    // Never let corepack write a packageManager field into the repo's package.json.
+    COREPACK_ENABLE_AUTO_PIN: "0",
+    NODE_OPTIONS: `--max-old-space-size=${NODE_HEAP_MB}`,
+  };
+}
+
+/** What the host does. Injectable so the ownership logic is tested on any OS. */
+export interface SlotOps {
+  /** The command line that runs `argv` as `as` (null: the API's own user), under SLOT_LIMITS when `limits`. */
+  command(argv: string[], as: RunAs | null, limits: boolean): { bin: string; args: string[] };
+  lstat(p: string): Promise<Stats | null>;
+  /** One level, never recursive. */
+  mkdir(p: string, mode: number): Promise<void>;
+  chmod(p: string, mode: number): Promise<void>;
+  /** Never follows a link. Only ever called on a folder the host has just made. */
+  lchown(p: string, uid: number, gid: number): Promise<void>;
+  writeFile(p: string, data: string, mode: number): Promise<void>;
+  rename(from: string, to: string): Promise<void>;
+  /** Kills every process of `uid`, as `uid`. True when none is left. */
+  killUid(uid: number): Promise<boolean>;
+  /** The API's own uid: the owner the host expects of the folders it keeps. */
+  selfUid: number;
+}
+
+export function defaultSlotOps(): SlotOps {
+  const command: SlotOps["command"] = (argv, as, limits) => {
+    const [bin, ...args] = limits ? [PRLIMIT, ...SLOT_LIMITS, "--", ...argv] : argv;
+    return privilegedCommand(bin!, args, as);
+  };
+  return {
+    command,
+    lstat: (p) => lstat(p).catch(() => null),
+    mkdir: async (p, mode) => {
+      await mkdir(p, { mode });
+    },
+    chmod: (p, mode) => chmod(p, mode),
+    lchown: (p, uid, gid) => lchown(p, uid, gid),
+    writeFile: (p, data, mode) => writeFile(p, data, { mode, flag: "wx" }),
+    rename: (a, b) => rename(a, b),
+    async killUid(uid) {
+      // Always through setpriv, whatever `command` a caller swapped in: as the API's own user this
+      // would kill the API itself.
+      if (uid === 0 || uid === process.getuid?.()) throw new Error("refusing to kill as the API's own uid");
+      const cmd = privilegedCommand("/bin/sh", ["-c", KILL_SCRIPT], { uid, gid: uid });
+      const r = await run(cmd, { cwd: "/", env: { PATH: BASE_PATH.join(":") }, timeoutMs: 30_000 });
+      return r.code === 0;
+    },
+    selfUid: process.getuid?.() ?? 0,
+  };
+}
+
+// --- processes ---------------------------------------------------------------------------------
+
+/** Keeps the last `max` bytes. */
+export function tail(max: number) {
+  let chunks: Buffer[] = [];
+  let size = 0;
+  return {
+    push(b: Buffer) {
+      chunks.push(b);
+      size += b.length;
+      while (chunks.length > 1 && size - chunks[0]!.length >= max) size -= chunks.shift()!.length;
+    },
+    text(): string {
+      const all = Buffer.concat(chunks);
+      chunks = [];
+      size = 0;
+      return all.subarray(Math.max(0, all.length - max)).toString("utf8");
+    },
+  };
+}
+
+interface RunResult {
+  code: number | null;
+  timedOut: boolean;
+  output: string;
+}
+
+/** Spawns in its own process group; the group is killed on timeout, abort and exit. */
+function run(
+  cmd: { bin: string; args: string[] },
+  o: { cwd: string; env: Record<string, string>; timeoutMs: number; signal?: AbortSignal; max?: number },
+): Promise<RunResult> {
+  const out = tail(o.max ?? 16 * 1024);
+  let timedOut = false;
+  return new Promise((resolve) => {
+    const child = spawn(cmd.bin, cmd.args, { cwd: o.cwd, env: o.env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+    const killGroup = () => {
+      try {
+        if (child.pid) process.kill(-child.pid, "SIGKILL");
+      } catch {
+        // already gone
+      }
+    };
+    const timer = setTimeout(() => {
+      timedOut = true;
+      killGroup();
+    }, Math.max(1000, o.timeoutMs));
+    const onAbort = () => killGroup();
+    if (o.signal?.aborted) killGroup();
+    o.signal?.addEventListener("abort", onAbort, { once: true });
+    child.stdout.on("data", (b: Buffer) => out.push(b));
+    child.stderr.on("data", (b: Buffer) => out.push(b));
+    let settled = false;
+    const done = (code: number | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      o.signal?.removeEventListener("abort", onAbort);
+      killGroup(); // anything it left in its group
+      resolve({ code, timedOut, output: out.text() });
+    };
+    child.on("error", (e: NodeJS.ErrnoException) => {
+      out.push(Buffer.from(`\nspawn failed: ${e.code ?? e.message}`));
+      done(null);
+    });
+    child.on("close", (code) => done(code));
+  });
+}
+
+// --- the slot's folders -----------------------------------------------------------------------
+
+export class SlotError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "SlotError";
+  }
+}
+
+/** A folder the host keeps: made if missing, else it must be a real directory the host owns. */
+async function ensureHostDir(ops: SlotOps, p: string, mode: number): Promise<void> {
+  let st = await ops.lstat(p);
+  if (!st) {
+    await ops.mkdir(p, mode).catch((e: NodeJS.ErrnoException) => {
+      if (e.code !== "EEXIST") throw e;
+    });
+    st = await ops.lstat(p);
+  }
+  if (!st || st.isSymbolicLink() || !st.isDirectory()) throw new SlotError(`${p} is not a directory`);
+  if (st.uid !== ops.selfUid) throw new SlotError(`${p} is owned by uid ${st.uid}, not the API's user`);
+  await ops.chmod(p, mode);
+}
+
+/**
+ * A folder the slot owns: made empty and handed over if missing. If it exists it must be a real
+ * directory owned by the slot (or by the host, from an interrupted hand-over); its contents are
+ * the wipe's business, as the slot.
+ */
+async function ensureSlotDir(ops: SlotOps, p: string, uid: number): Promise<void> {
+  let st = await ops.lstat(p);
+  if (!st) {
+    await ops.mkdir(p, 0o700);
+    st = await ops.lstat(p);
+    if (!st || st.isSymbolicLink() || !st.isDirectory()) throw new SlotError(`${p} vanished`);
+    await ops.lchown(p, uid, uid);
+    return;
+  }
+  if (st.isSymbolicLink() || !st.isDirectory()) throw new SlotError(`${p} is not a directory`);
+  if (st.uid === ops.selfUid) {
+    await ops.chmod(p, 0o700);
+    await ops.lchown(p, uid, uid);
+    return;
+  }
+  if (st.uid !== uid) throw new SlotError(`${p} is owned by uid ${st.uid}, not the slot ${uid}`);
+}
+
+/** The `pnpm` shim, rewritten atomically when it differs. */
+export async function ensureShim(ops: SlotOps, dataDir: string): Promise<void> {
+  const dir = shimDir(dataDir);
+  await ensureHostDir(ops, path.dirname(dir), 0o711);
+  await ensureHostDir(ops, dir, 0o755);
+  const tmp = path.join(dir, `.pnpm-${process.pid}-${Date.now()}`);
+  await ops.writeFile(tmp, SHIM, 0o755);
+  await ops.rename(tmp, path.join(dir, "pnpm"));
+}
+
+const housekeeping = (p: SlotPaths) => ({
+  cwd: p.dir,
+  env: { PATH: BASE_PATH.join(":"), LC_ALL: "C" },
+  timeoutMs: HOUSEKEEPING_TIMEOUT_MS,
+});
+
+/** Kills what the slot left and empties its folders, as the slot. False: the slot is not clean. */
+export async function cleanSlot(ops: SlotOps, p: SlotPaths, uid: number): Promise<boolean> {
+  const slot: RunAs = { uid, gid: uid };
+  if (!(await ops.killUid(uid).catch(() => false))) return false;
+  const r = await run(ops.command(["/bin/sh", "-c", WIPE_SCRIPT, "polvo-wipe", p.home, p.work], slot, false), housekeeping(p));
+  return r.code === 0;
+}
+
+/** Makes the slot's folders and cleans them. Throws SlotError when the slot cannot be made clean. */
+export async function prepareSlot(ops: SlotOps, dataDir: string, uid: number): Promise<SlotPaths> {
+  const p = slotPaths(dataDir, uid);
+  await ensureHostDir(ops, path.dirname(p.dir), 0o711);
+  await ensureHostDir(ops, p.dir, 0o711);
+  await ensureSlotDir(ops, p.home, uid);
+  await ensureSlotDir(ops, p.work, uid);
+  if (!(await cleanSlot(ops, p, uid))) throw new SlotError(`slot ${uid} could not be cleaned`);
+  return p;
+}
+
+/**
+ * `git archive` of `rev` from `gitDir`, as `sourceAs`, extracted into the slot's work folder as
+ * the slot. Throws SlotError with the tail of either side's output.
+ */
+export async function copyCommitted(
+  ops: SlotOps,
+  o: { gitDir: string; rev: string; sourceAs: RunAs | null; p: SlotPaths; uid: number; signal?: AbortSignal },
+): Promise<void> {
+  const slot: RunAs = { uid: o.uid, gid: o.uid };
+  const archive = ops.command(
+    ["git", "--no-pager", `--git-dir=${o.gitDir}`, "archive", "--format=tar", o.rev],
+    o.sourceAs,
+    false,
+  );
+  const extract = ops.command(["tar", "-x", "-f", "-", "-C", o.p.work, "--no-same-owner"], slot, true);
+  const gitEnv = buildGitEnv({ safeDirs: [o.gitDir, path.dirname(o.gitDir)] });
+  const tarEnv = { PATH: BASE_PATH.join(":"), LC_ALL: "C", HOME: o.p.home };
+
+  const errs = { git: tail(4096), tar: tail(4096) };
+  const result = await new Promise<{ git: number | null; tar: number | null; timedOut: boolean }>((resolve) => {
+    const g = spawn(archive.bin, archive.args, { cwd: "/", env: gitEnv, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+    const t = spawn(extract.bin, extract.args, { cwd: o.p.dir, env: tarEnv, detached: true, stdio: ["pipe", "ignore", "pipe"] });
+    let timedOut = false;
+    const codes: { git?: number | null; tar?: number | null } = {};
+    const kill = () => {
+      for (const c of [g, t])
+        try {
+          if (c.pid) process.kill(-c.pid, "SIGKILL");
+        } catch {
+          // gone
+        }
+    };
+    const timer = setTimeout(() => {
+      timedOut = true;
+      kill();
+    }, COPY_TIMEOUT_MS);
+    const onAbort = () => kill();
+    o.signal?.addEventListener("abort", onAbort, { once: true });
+    const settle = () => {
+      if (!("git" in codes) || !("tar" in codes)) return;
+      clearTimeout(timer);
+      o.signal?.removeEventListener("abort", onAbort);
+      resolve({ git: codes.git ?? null, tar: codes.tar ?? null, timedOut });
+    };
+    g.stderr.on("data", (b: Buffer) => errs.git.push(b));
+    t.stderr.on("data", (b: Buffer) => errs.tar.push(b));
+    t.stdin.on("error", () => undefined); // tar gone: git sees EPIPE and fails too
+    g.stdout.pipe(t.stdin);
+    g.on("error", () => ((codes.git = null), t.stdin.end(), settle()));
+    t.on("error", () => ((codes.tar = null), settle()));
+    g.on("close", (c) => ((codes.git = c), settle()));
+    t.on("close", (c) => ((codes.tar = c), settle()));
+  });
+  if (result.timedOut) throw new SlotError("copying the checkout took longer than 5 minutes");
+  if (o.signal?.aborted) throw new SlotError("aborted");
+  if (result.git !== 0) throw new SlotError(`git archive failed (exit ${result.git}): ${errs.git.text().trim()}`);
+  if (result.tar !== 0) throw new SlotError(`extracting the copy failed (exit ${result.tar}): ${errs.tar.text().trim()}`);
+}
+
+/** One step, as the slot, in the copy, under SLOT_LIMITS. */
+export function runStep(
+  ops: SlotOps,
+  o: {
+    p: SlotPaths;
+    uid: number;
+    command: string;
+    env: Record<string, string>;
+    timeoutMs: number;
+    signal?: AbortSignal;
+  },
+): Promise<RunResult> {
+  const argv = ["/bin/sh", "-c", STEP_SCRIPT, "polvo-sandbox", o.p.work, o.p.tmp, o.command];
+  return run(ops.command(argv, { uid: o.uid, gid: o.uid }, true), {
+    cwd: o.p.dir,
+    env: o.env,
+    timeoutMs: o.timeoutMs,
+    max: SANDBOX_OUTPUT_BYTES,
+    ...(o.signal ? { signal: o.signal } : {}),
+  });
+}

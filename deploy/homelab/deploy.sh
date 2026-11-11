@@ -8,7 +8,7 @@
 #                                             Your admin user, NOT root (uses sudo for 4 steps).
 #   ./deploy.sh rollback [--yes]              switch back to the release before the current one.
 #   ./deploy.sh status                        which release runs, unit states, health.
-#   sudo ./deploy.sh verify                   read-only checks: isolation, firewall, listeners.
+#   sudo ./deploy.sh verify                   checks: isolation, firewall, listeners (read-only but a probe folder).
 #
 # Promises: idempotent (running a command twice leaves the same state); prints what it will do
 # before doing it; asks before replacing a changed file, restarting the app, or deleting old
@@ -330,7 +330,8 @@ EOF
   done < <(pool_users)
 
   # Sandbox slot users (POLVO_UNTRUSTED_POOL). polvo joins none of their groups: the engine
-  # chowns what a slot needs (CAP_CHOWN) and takes it back after.
+  # hands each slot two empty folders of its own (CAP_CHOWN) and copies the code in as the slot;
+  # it never chowns a checkout.
   if ((ufirst)); then
     log "sandbox user pool ($ufirst-$ulast)"
     for ((uid = ufirst; uid <= ulast; uid++)); do
@@ -348,10 +349,12 @@ EOF
   ensure_dir "$DATA" polvo:polvo 0711
   local d
   for d in repos checkouts scratch memory agent-home runs untrusted; do ensure_dir "$DATA/$d" polvo:polvo 0711; done
-  # Each slot's HOME is untrusted/slot-<uid>/home, made 0700 by the engine and wiped around every
-  # command. The slot must traverse the two levels above it, which the engine would create 0700.
+  # Each slot's HOME and work folder are untrusted/slot-<uid>/{home,work}, made 0700 by the
+  # engine and emptied around every batch. The slot traverses the levels above them; bin/ holds
+  # the engine's pnpm shim, read by every slot.
   if ((ufirst)); then
     for ((uid = ufirst; uid <= ulast; uid++)); do ensure_dir "$DATA/untrusted/slot-$uid" polvo:polvo 0711; done
+    ensure_dir "$DATA/untrusted/bin" polvo:polvo 0755
   fi
   for d in pages policy; do ensure_dir "$DATA/$d" polvo:polvo 0700; done
   ensure_dir "$BACKUPS" root:root 0700
@@ -757,9 +760,47 @@ cmd_verify() {
     if as_pool "$suid" bash -c "exec 3<>/dev/tcp/127.0.0.1/$pgport" 2>/dev/null; then fail "$slot_user reached Postgres"; else pass "$slot_user cannot reach Postgres"; fi
     if as_pool "$suid" bash -c 'exec 3<>/dev/tcp/127.0.0.1/4421' 2>/dev/null; then fail "$slot_user reached the MCP proxy (4421)"; else pass "$slot_user cannot reach the MCP proxy"; fi
     if as_pool "$suid" bash -c 'exec 3<>/dev/tcp/127.0.0.1/4423' 2>/dev/null; then fail "$slot_user reached the model proxy (4423)"; else pass "$slot_user cannot reach the model proxy"; fi
+
+    # Its own folders, and nothing of a space's (review R-01, R-04).
+    local sdir="$DATA/untrusted/slot-$suid" sd
+    if as_pool "$suid" test -x "$sdir"; then pass "$slot_user can enter $sdir"; else fail "$slot_user cannot enter $sdir (rerun install)"; fi
+    for sd in home work; do
+      if [[ ! -e $sdir/$sd ]]; then
+        note "$sdir/$sd does not exist yet (the engine makes it at the first sandboxed check)"
+      elif as_pool "$suid" test -w "$sdir/$sd"; then pass "$slot_user can write its $sd/"; else fail "$slot_user cannot write $sdir/$sd (owner $(stat -c %U "$sdir/$sd"))"; fi
+    done
+    if as_pool "$suid" ls "$DATA/checkouts" >/dev/null 2>&1; then fail "$slot_user can list $DATA/checkouts"; else pass "$slot_user cannot list the checkouts"; fi
+    # pnpm as the sandbox finds it: a global one, or corepack behind the engine's shim (R-04).
+    if as_pool "$suid" env -i PATH="/usr/local/bin:/usr/bin:/bin:$DATA/untrusted/bin" HOME=/nonexistent \
+      sh -c 'command -v pnpm >/dev/null || command -v corepack >/dev/null'; then
+      pass "pnpm or corepack resolves on the sandbox PATH for $slot_user"
+    else fail "neither pnpm nor corepack on the sandbox PATH: Node 22 from NodeSource ships corepack (README.md, Sandboxed checks)"; fi
+    if [[ -x /usr/bin/prlimit ]]; then pass "/usr/bin/prlimit exists (sandbox limits)"; else fail "/usr/bin/prlimit is missing (util-linux)"; fi
+    # Nothing of a finished batch lives on (R-08). A fix running right now shows up here too.
+    local left=0 su
+    while read -r su; do
+      if pgrep -u "$su" >/dev/null 2>&1; then
+        left=1
+        fail "$su has processes left (pgrep -u $su), unless a fix is running right now"
+      fi
+    done < <(untrusted_users)
+    ((left)) || pass "no sandbox slot user has a process left"
   elif [[ -n $(env_get POLVO_UNTRUSTED_POOL) ]]; then
     fail "POLVO_UNTRUSTED_POOL is set but no polvo-untrusted-NN user exists (rerun install)"
   fi
+
+  # An untrusted run's HOME (GitHub review), made exactly the way the engine makes it: the pool
+  # user must reach and write it (review R-02). The probe folder is removed again.
+  local probe pgid
+  pgid=$(id -g "$first_user")
+  probe="$DATA/untrusted/verify-probe-$$"
+  rm -rf -- "$probe"
+  if install -d -o polvo -g "$pgid" -m 0710 "$probe" && install -d -o polvo -g "$pgid" -m 2770 "$probe/home"; then
+    if as_pool "$uid" sh -c 'test -w "$1" && : >"$1/.claude.json"' sh "$probe/home" 2>/dev/null; then
+      pass "$first_user can write an untrusted run's HOME (untrusted/<run>/home)"
+    else fail "$first_user cannot write an untrusted run's HOME: $DATA/untrusted must be 0711 (rerun install)"; fi
+  else fail "could not make a probe HOME under $DATA/untrusted"; fi
+  rm -rf -- "$probe"
 
   # Files the pool user must not read.
   if as_pool "$uid" cat "$ENV_FILE" >/dev/null 2>&1; then fail "$first_user can read $ENV_FILE"; else pass "$first_user cannot read $ENV_FILE"; fi

@@ -70,6 +70,12 @@ app creates everything per space:
   memory/<space>/<agent>/                polvo:<space group> 2770   agent memory (its .git is polvo-only)
   agent-home/<space>/                    <pool user> 0700           harness HOME, conversation stores
   runs/<run>/                            polvo:<space group> 0750   per-run files, removed at run end
+  untrusted/                             polvo:polvo 0711
+    <run>/                               polvo:<space group> 0710   an untrusted run's HOME parent
+      home/                              polvo:<space group> 2770   its HOME, removed at run end
+    bin/                                 polvo 0755                 the `pnpm` shim for slots (engine)
+    slot-<uid>/                          polvo:polvo 0711           one per sandbox slot (install)
+      home/  work/                       <slot user> 0700           HOME and the copy checks run in
   pages/                                 polvo 0700                 published pages
   policy/                                polvo 0700                 permission rules
 ```
@@ -206,7 +212,8 @@ It prints what it will make sure of and asks once. Then, creating only what is m
 - the sandbox slot users `polvo-untrusted-01..04` (62001 to 62004, from `POLVO_UNTRUSTED_POOL`),
   in no group of `polvo`'s and with `polvo` in none of theirs;
 - the directories in section 1 with their owners and modes (top level only, never recursive),
-  plus `untrusted/slot-<uid>/` (0711) above each slot's HOME;
+  plus `untrusted/slot-<uid>/` (0711) above each slot's HOME and work folder, and
+  `untrusted/bin/` (0755) for the engine's `pnpm` shim;
 - `/etc/polvo/polvo.nft` for those uid ranges, checked with `nft -c` before it is written;
 - the units in `/etc/systemd/system/`, `/usr/local/sbin/polvo-backup` and `polvo-restore`,
   `/opt/polvo/stack/compose.yaml` and `/opt/polvo/stack/.env` (the Postgres port);
@@ -306,13 +313,53 @@ only `<admin>` and root can read. `polvo-restore` has no `--yes` on purpose; run
 sudo deploy/homelab/deploy.sh verify
 ```
 
-Read-only. It checks that the firewall table is loaded; that `polvo` can start a child as
+Read-only, apart from one probe folder under `untrusted/` that it removes again. It checks that the firewall table is loaded; that `polvo` can start a child as
 `polvo-agent-01` the way the app does and the child ends with uid 61001 and every capability
 set at 0 (the check architecture 14.2 asks for); that the pool user cannot reach the internet,
 the API port or Postgres (on `POLVO_PG_PORT`), but can reach ports 4421, 4422 and 4423; that a
 slot user reaches none of the internet, Postgres, 4421 or 4423; that the pool user cannot read
 `/etc/polvo/polvo.env` or list the data directory; and that every polvo port listens on
-127.0.0.1 only. Every line should say PASS. Do not go on with a FAIL.
+127.0.0.1 only. For the untrusted paths it also checks that a pool user can write an untrusted
+run's HOME made the way the engine makes it (review R-02); that a slot user can reach and write
+its own `home/` and `work/` but cannot list `checkouts/`; that `pnpm` or `corepack` resolves on
+the sandbox PATH and `/usr/bin/prlimit` exists (R-04); and that no slot user has a process
+left (R-08). Every line should say PASS. Do not go on with a FAIL.
+
+### Sandboxed checks (GitHub Auto fix)
+
+How `Sandbox.exec` runs a fix's checks (review R-01, R-04, R-08; `packages/engine/src/sandbox`):
+
+- A slot user (`polvo-untrusted-NN`) is leased for the whole batch: the install, then each check.
+- The checks never run in the agent's checkout. `git archive HEAD` of the checkout runs as the
+  space's pool user and is extracted by `tar` running as the slot, into
+  `untrusted/slot-<uid>/work/`. The host chowns nothing but the slot's two empty folders, so a
+  symlink in a pull request cannot hand the slot anything outside its own folder. The checks
+  see the committed fix, without `.git`.
+- PATH is `/usr/local/bin:/usr/bin:/bin`, then Node's folder, then `untrusted/bin/`, where the
+  engine writes a `pnpm` shim that runs `corepack pnpm`. A global pnpm (`sudo corepack enable`)
+  wins over the shim. Corepack keeps its download in the slot's HOME (`COREPACK_HOME`), never
+  asks, and never pins `packageManager` into the repo. Corepack fetches pnpm in the install step,
+  the only one with registry access.
+- Limits per process (`prlimit`): 512 processes for the uid, 4 GiB of data memory
+  (`RLIMIT_DATA`), 1 GiB per file, 4096 open files, and `NODE_OPTIONS=--max-old-space-size=3072`.
+  There is no address-space cap (`--as`): Node reserves far more address space than it uses and
+  aborts under one. There is no cgroup either: `polvo` cannot create systemd scopes. The unit's
+  own `MemoryMax` is the ceiling for everything.
+- Before and after every batch, and after every step, every process of the slot uid is killed
+  (`kill -9 -1` run as the slot), and its `home/` and `work/` are emptied as the slot. A slot that
+  cannot be emptied is never leased again until `polvo-api` restarts, and the journal says so.
+
+**After the first deploy with Auto fix wanted**, before switching it on:
+
+1. `sudo deploy/homelab/deploy.sh verify`: every sandbox line PASS.
+2. Switch on Auto fix for one test repository with `checks` set (for example `pnpm test`),
+   open a small PR with a minor finding, and let one fix run.
+3. The fix PR body says the checks passed. If it escalates with `checks_failed`, its summary
+   names the step and exit code; `journalctl -u polvo-api | grep sandbox` shows slot problems.
+   Exit 127 on the install: no pnpm and no corepack. A `Permission denied` now points at a slot
+   folder, not at the checkout.
+4. `pgrep -u 62001,62002,62003,62004` prints nothing, and
+   `sudo find /var/lib/polvo/untrusted/slot-* -mindepth 2 | head` prints nothing.
 
 ## 8. HTTPS over Tailscale
 
@@ -608,7 +655,10 @@ Set `POLVO_LOG_LEVEL=debug` in `polvo.env` and restart for more detail.
 | `polvo-db` fails to start | Docker down, or the port was taken after install | `systemctl status docker`; `sudo ss -tlnp 'sport = :<POLVO_PG_PORT>'` |
 | `install` stops: "POLVO_CLAUDE_BIN resolves to /home/..." | Claude Code installed per user | `sudo npm install -g @anthropic-ai/claude-code`, set `POLVO_CLAUDE_BIN` to it |
 | `release` stops: "no terminal for the sudo password" | Run over SSH without a terminal | `SUDO_ASKPASS` (section 6, "Running it unattended") |
-| Auto fix says checks cannot run | `POLVO_UNTRUSTED_POOL` empty, or its users missing | Set it, `sudo deploy.sh install`, restart `polvo-api` |
+| Auto fix says checks cannot run: "no sandbox users" | `POLVO_UNTRUSTED_POOL` empty, or its users missing | Set it, `sudo deploy.sh install`, restart `polvo-api` |
+| Auto fix: "every sandbox slot is out of use" | A slot's processes survived every kill, or its folders could not be emptied | `pgrep -u <slot uid>`, `sudo ls -la /var/lib/polvo/untrusted/slot-<uid>/`; clean up, restart `polvo-api` |
+| Auto fix: install exits 127 | No `pnpm` and no `corepack` on the box | Node 22 from NodeSource ships `corepack`; or `sudo corepack enable` (Sandboxed checks) |
+| Untrusted (GitHub review) runs fail at start in users mode | The run's HOME cannot be reached by the pool user | `sudo deploy.sh verify` ("pool user can write an untrusted HOME") |
 | Disk fills | Backups, release folders, checkouts | `sudo du -sh /var/backups/polvo /opt/polvo/releases /var/lib/polvo/*`; lower the keep counts |
 | OOM kills inside the unit | More runs than memory | Lower `POLVO_MAX_RUNS`, or raise `MemoryMax` in the unit |
 | New pool users have no effect | `polvo` joined the groups but the process predates it | `sudo systemctl restart polvo-api` |
@@ -702,9 +752,7 @@ READMEs as they are. Where they differ, these files follow the code.
   `plugin-claude` on macOS through a proxy, not behind this firewall).
 - `ProtectProc=invisible` and `PrivateTmp=yes` with the harness CLIs.
 - Shared clones across OS users (`packages/workspaces`, "to check on the homelab").
-- Sandboxed checks as a slot user: the engine chowns the session's checkout to the slot uid,
-  but the checkout's parent (`checkouts/<space>/`, the space's group, no access for others) may
-  still stop the slot from entering it. If Auto fix's checks fail with "Permission denied" on
-  the checkout, that is the cause; it needs an engine fix, not a deploy one.
+- Sandboxed checks (GitHub Auto fix) as a slot user. See **Sandboxed checks** below; one real
+  install and check must run through it on the box before Auto fix is switched on.
 - The Caddy block (8b) was checked with `caddy adapt --validate` on stock Caddy without the
   Cloudflare line; the `dns cloudflare` part is checked only by your own `caddy validate`.

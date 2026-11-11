@@ -1,193 +1,233 @@
 // Contract G8, design §6.9: `Sandbox.exec` runs repository code (a fix's checks) away from
 // everything the space owns. Users mode only: a slot uid from POLVO_UNTRUSTED_POOL (never a space's
-// uid), a HOME of its own wiped before and after, an env built from nothing, no network or only
-// the package registry, prlimit caps, and a timeout that kills the whole process group. Output is
-// redacted and only its last 64 KiB kept. In development (`isolation=none`) there is no second
-// uid, so `available()` says no and nothing runs.
-import { spawn } from "node:child_process";
-import { chown, lstat, mkdir, readdir, rm } from "node:fs/promises";
+// uid), leased for one batch of steps. The steps run in a COPY of the session's committed tree in
+// the slot's own folder, never in the checkout (R-01: no chown of anything the repository
+// controls), with a HOME of its own, an env built from nothing, no network or only the package
+// registry, rlimits, and a timeout that kills the process group. Before and after each batch,
+// every process of the slot uid is killed and its folders are emptied, as the slot (R-08); a slot
+// that cannot be cleaned is never leased again. Output is redacted and only its last 64 KiB kept.
+// In development (`isolation=none`) there is no second uid, so `available()` says no and nothing
+// runs. See `slot.ts` for the folder layout and the reasons.
+import { randomBytes } from "node:crypto";
 import path from "node:path";
 
-import type { Logger, SandboxService, SpaceRef } from "@polvo/kernel";
-import { getSession } from "@polvo/db";
-import { privilegedCommand } from "@polvo/workspaces";
-import type { RunAs, Workspaces } from "@polvo/workspaces";
+import type { Logger, SandboxService, SandboxStep, SandboxStepResult, SpaceRef } from "@polvo/kernel";
+import { getSession, getWorkspace } from "@polvo/db";
+import type { Workspaces } from "@polvo/workspaces";
 
 import { inSpace } from "../core/context.js";
-import type { EngineConfig, SpaceRuntime, Spaces } from "../core/context.js";
+import type { EngineConfig, SpaceRuntime } from "../core/context.js";
 import { EngineError } from "../core/errors.js";
 import { egressPolicy } from "../egress/index.js";
 import type { EgressProxy } from "../egress/index.js";
 import type { SecretRedactor } from "../redact/index.js";
+import {
+  cleanSlot,
+  copyCommitted,
+  defaultSlotOps,
+  ensureShim,
+  prepareSlot,
+  runStep,
+  sandboxEnv,
+  slotPaths,
+  SlotError,
+  type SlotOps,
+  type SlotPaths,
+} from "./slot.js";
 
-export const SANDBOX_OUTPUT_BYTES = 64 * 1024;
-const PATH = "/usr/local/bin:/usr/bin:/bin";
-const PRLIMIT = "/usr/bin/prlimit";
+export { SANDBOX_OUTPUT_BYTES, SLOT_LIMITS, defaultSlotOps, slotPaths, type SlotOps } from "./slot.js";
 
-export interface SandboxDeps {
-  config: EngineConfig;
-  spaces: Spaces;
-  workspaces: Workspaces;
-  redactor: SecretRedactor;
-  egress?: EgressProxy | null;
-  log: Logger;
+export const MAX_SANDBOX_STEPS = 20;
+
+/** What `exec` needs to know about the session. */
+export interface SandboxSession {
+  checkoutPath: string | null;
+  /** `workspaces.managed_by_plugin` of the session's workspace; null when none or unmanaged. */
+  managedByPlugin: string | null;
 }
 
-/** Slot uids of the untrusted pool, leased one command at a time; waiters queue. */
+export interface SandboxDeps {
+  config: Pick<EngineConfig, "isolation" | "untrustedPool" | "sandboxRegistry" | "dataDir">;
+  spaces: { resolve(space: SpaceRef): Promise<Pick<SpaceRuntime, "runAs">> };
+  workspaces: Pick<Workspaces, "isRunning">;
+  redactor: Pick<SecretRedactor, "redact">;
+  egress?: EgressProxy | null;
+  log: Logger;
+  /** Default: the database. */
+  session?: (space: SpaceRef, sessionId: string) => Promise<SandboxSession | null>;
+  /** Default: the real host (setpriv, prlimit, node:fs). */
+  ops?: SlotOps;
+}
+
+/** Slot uids of the untrusted pool, leased one batch at a time; waiters queue. */
 export class SlotPool {
   private free: number[];
-  private waiting: ((uid: number) => void)[] = [];
+  private waiting: { resolve: (uid: number) => void; reject: (e: Error) => void }[] = [];
+  private readonly quarantined = new Set<number>();
+  private readonly size: number;
   constructor(first: number, last: number) {
     this.free = Array.from({ length: last - first + 1 }, (_, i) => first + i);
+    this.size = this.free.length;
   }
   async lease(): Promise<number> {
+    if (this.quarantined.size >= this.size) throw noSlots();
     const uid = this.free.shift();
     if (uid !== undefined) return uid;
-    return new Promise((resolve) => this.waiting.push(resolve));
+    return new Promise((resolve, reject) => this.waiting.push({ resolve, reject }));
   }
   release(uid: number): void {
     const next = this.waiting.shift();
-    if (next) next(uid);
+    if (next) next.resolve(uid);
     else this.free.push(uid);
+  }
+  /** Never leased again (until a restart): it could not be cleaned. */
+  quarantine(uid: number): void {
+    this.quarantined.add(uid);
+    if (this.quarantined.size >= this.size) for (const w of this.waiting.splice(0)) w.reject(noSlots());
+  }
+  get quarantinedUids(): number[] {
+    return [...this.quarantined];
   }
 }
 
-/** Keeps the last `max` bytes. */
-function tail(max: number) {
-  let chunks: Buffer[] = [];
-  let size = 0;
-  return {
-    push(b: Buffer) {
-      chunks.push(b);
-      size += b.length;
-      while (size - chunks[0]!.length >= max) size -= chunks.shift()!.length;
-    },
-    text(): string {
-      const all = Buffer.concat(chunks);
-      chunks = [];
-      return all.subarray(Math.max(0, all.length - max)).toString("utf8");
-    },
-  };
-}
+const noSlots = () =>
+  new EngineError(
+    "unavailable",
+    "Every sandbox slot is out of use because one could not be cleaned. Check `pgrep -u <slot uid>` on the host, then restart polvo-api.",
+  );
 
-async function chownTree(root: string, uid: number, gid: number): Promise<void> {
-  const walk = async (p: string): Promise<void> => {
-    const st = await lstat(p);
-    await chown(p, uid, gid).catch(() => undefined);
-    if (st.isDirectory() && !st.isSymbolicLink())
-      for (const e of await readdir(p)) await walk(path.join(p, e));
-  };
-  await walk(root);
+function dbSession(space: SpaceRef, sessionId: string): Promise<SandboxSession | null> {
+  return inSpace(space, async (db) => {
+    const session = await getSession(db, sessionId);
+    if (!session) return null;
+    const ws = session.workspaceId ? await getWorkspace(db, session.workspaceId) : null;
+    return { checkoutPath: session.checkoutPath, managedByPlugin: ws?.managedByPlugin ?? null };
+  });
 }
 
 export function createSandbox(d: SandboxDeps): SandboxService {
   const { config } = d;
+  const ops = d.ops ?? defaultSlotOps();
+  const lookup = d.session ?? dbSession;
   const pool = config.untrustedPool
     ? new SlotPool(config.untrustedPool.first, config.untrustedPool.last)
     : null;
 
-  function available(): { ok: true } | { ok: false; reason: string } {
+  const available: SandboxService["available"] = () => {
     if (config.isolation === "none")
       return {
         ok: false,
+        kind: "development",
         reason:
           "This install runs in development mode, where repository code would run as your own user.",
       };
     if (!pool)
       return {
         ok: false,
+        kind: "not_configured",
         reason:
-          "POLVO_UNTRUSTED_POOL is not set. Add a uid range for sandboxed checks (for example 62001-62004) and rerun deploy.sh install.",
+          "This install has no sandbox users: POLVO_UNTRUSTED_POOL is not set. Add a uid range for sandboxed checks (for example 62001-62004), rerun deploy.sh install and restart polvo-api.",
       };
     return { ok: true };
+  };
+
+  function checkSteps(steps: readonly SandboxStep[]) {
+    if (!steps?.length || steps.length > MAX_SANDBOX_STEPS)
+      throw new EngineError("invalid", `Give 1 to ${MAX_SANDBOX_STEPS} steps.`);
+    for (const s of steps)
+      if (typeof s.command !== "string" || !s.command.trim() || !["off", "registry"].includes(s.network))
+        throw new EngineError("invalid", "Each step needs a command and a network of off or registry.");
+  }
+
+  /** R-11: only the plugin that manages the session's workspace may run code against it. */
+  async function checkSession(space: SpaceRef, q: { pluginId: string; sessionId: string }): Promise<string> {
+    const session = await lookup(space, q.sessionId);
+    if (!session) throw new EngineError("not_found", "That session does not exist.");
+    if (!q.pluginId || session.managedByPlugin !== q.pluginId)
+      throw new EngineError("refused", "That session is not in a workspace this plugin manages.", {
+        reason: "not_managed",
+      });
+    if (!session.checkoutPath) throw new EngineError("no_checkout", "That session has no checkout to run in.");
+    if (d.workspaces.isRunning(session.checkoutPath)) throw new EngineError("busy", "A run holds the checkout.");
+    const gitDir = path.join(session.checkoutPath, ".git");
+    const st = await ops.lstat(gitDir);
+    if (!st || st.isSymbolicLink() || !st.isDirectory())
+      throw new EngineError("refused", "That checkout has no repository of its own to copy.", { reason: "no_git_dir" });
+    return gitDir;
+  }
+
+  async function step(
+    p: SlotPaths,
+    uid: number,
+    s: SandboxStep,
+    env: Record<string, string>,
+    signal: AbortSignal | undefined,
+  ): Promise<SandboxStepResult> {
+    // A random token per step: the proxy URL carries it, and pool users can reach the proxy too.
+    const token = `sandbox-${randomBytes(16).toString("hex")}`;
+    const stepEnv = { ...env };
+    if (s.network === "registry" && d.egress) {
+      d.egress.grant(
+        token,
+        egressPolicy({
+          runId: token,
+          network: "off",
+          modelHosts: [],
+          extraAllow: config.sandboxRegistry ?? ["registry.npmjs.org"],
+        }),
+      );
+      const proxy = d.egress.proxyUrl(token);
+      Object.assign(stepEnv, { HTTPS_PROXY: proxy, HTTP_PROXY: proxy, https_proxy: proxy, http_proxy: proxy });
+    }
+    try {
+      const r = await runStep(ops, { p, uid, command: s.command, env: stepEnv, timeoutMs: s.timeoutMs, ...(signal ? { signal } : {}) });
+      return { command: s.command, exitCode: r.code, timedOut: r.timedOut, output: d.redactor.redact(r.output) };
+    } finally {
+      d.egress?.revoke(token);
+      // Nothing of a step survives into the next one (R-08).
+      await ops.killUid(uid).catch(() => false);
+    }
   }
 
   return {
     available,
 
-    async exec(space: SpaceRef, q) {
+    async exec(space, q) {
       const ok = available();
       if (!ok.ok) throw new EngineError("unavailable", ok.reason);
-      const session = await inSpace(space, (db) => getSession(db, q.sessionId));
-      if (!session?.checkoutPath)
-        throw new EngineError("no_checkout", "That session has no checkout to run in.");
-      if (d.workspaces.isRunning(session.checkoutPath))
-        throw new EngineError("busy", "A run holds the checkout.");
-      const rt: SpaceRuntime = await d.spaces.resolve(space);
-      const checkout = session.checkoutPath;
+      checkSteps(q.steps);
+      const gitDir = await checkSession(space, q);
+      const rt = await d.spaces.resolve(space);
+      const signal = q.signal ? { signal: q.signal } : {};
+
       const uid = await pool!.lease();
-      const slot: RunAs = { uid, gid: uid };
-      const home = path.join(config.dataDir, "untrusted", `slot-${uid}`, "home");
-      const token = `sandbox-${q.sessionId}-${uid}`;
-      const wipe = async () => {
-        await d.workspaces.removeDirectory({ path: home, runAs: slot }).catch(() => undefined);
-        await rm(home, { recursive: true, force: true }).catch(() => undefined);
-      };
+      let p: SlotPaths = slotPaths(config.dataDir, uid);
+      const results: SandboxStepResult[] = [];
       try {
-        await wipe();
-        await mkdir(home, { recursive: true, mode: 0o700 });
-        await chown(home, uid, uid);
-        await chownTree(checkout, uid, uid);
-        const env: Record<string, string> = {
-          PATH,
-          HOME: home,
-          CI: "1",
-          npm_config_ignore_scripts: "true",
-          LANG: "C.UTF-8",
-        };
-        if (q.network === "registry" && d.egress) {
-          d.egress.grant(
-            token,
-            egressPolicy({
-              runId: token,
-              network: "off",
-              modelHosts: [],
-              extraAllow: config.sandboxRegistry ?? ["registry.npmjs.org"],
-            }),
-          );
-          const proxy = d.egress.proxyUrl(token);
-          Object.assign(env, { HTTPS_PROXY: proxy, HTTP_PROXY: proxy, https_proxy: proxy, http_proxy: proxy });
+        await ensureShim(ops, config.dataDir);
+        p = await prepareSlot(ops, config.dataDir, uid);
+        await copyCommitted(ops, { gitDir, rev: "HEAD", sourceAs: rt.runAs, p, uid, ...signal });
+        const env = sandboxEnv(config.dataDir, p);
+        for (const s of q.steps) {
+          if (q.signal?.aborted) break;
+          const r = await step(p, uid, s, env, q.signal);
+          results.push(r);
+          if (r.timedOut || r.exitCode !== 0) break;
         }
-        const limits = ["--nproc=512", "--as=4294967296", "--fsize=1073741824", "--nofile=4096"];
-        const cmd = privilegedCommand(PRLIMIT, [...limits, "--", "/bin/sh", "-c", q.command], slot);
-        const out = tail(SANDBOX_OUTPUT_BYTES);
-        let timedOut = false;
-        const exitCode = await new Promise<number | null>((resolve) => {
-          const child = spawn(cmd.bin, cmd.args, {
-            cwd: checkout,
-            env,
-            detached: true,
-            stdio: ["ignore", "pipe", "pipe"],
-          });
-          const killGroup = () => {
-            try {
-              if (child.pid) process.kill(-child.pid, "SIGKILL");
-            } catch {
-              // already gone
-            }
-          };
-          const timer = setTimeout(() => {
-            timedOut = true;
-            killGroup();
-          }, Math.max(1000, q.timeoutMs));
-          const onAbort = () => killGroup();
-          q.signal?.addEventListener("abort", onAbort, { once: true });
-          child.stdout.on("data", (b: Buffer) => out.push(b));
-          child.stderr.on("data", (b: Buffer) => out.push(b));
-          child.on("error", () => resolve(null));
-          child.on("close", (code) => {
-            clearTimeout(timer);
-            q.signal?.removeEventListener("abort", onAbort);
-            killGroup(); // anything it left in its group
-            resolve(code);
-          });
-        });
-        return { exitCode, timedOut, output: d.redactor.redact(out.text()) };
+        return { steps: results };
+      } catch (err) {
+        if (err instanceof SlotError) {
+          d.log.warn({ uid, err: err.message }, "sandbox: could not prepare the slot");
+          throw new EngineError("unavailable", `The sandbox could not be prepared: ${d.redactor.redact(err.message)}`);
+        }
+        throw err;
       } finally {
-        d.egress?.revoke(token);
-        if (rt.runAs) await chownTree(checkout, rt.runAs.uid, rt.gid ?? rt.runAs.gid).catch(() => undefined);
-        await wipe();
-        pool!.release(uid);
+        const clean = await cleanSlot(ops, p, uid).catch(() => false);
+        if (clean) pool!.release(uid);
+        else {
+          pool!.quarantine(uid);
+          d.log.error({ uid }, "sandbox: a slot could not be cleaned; it is out of use until polvo-api restarts");
+        }
       }
     },
   };

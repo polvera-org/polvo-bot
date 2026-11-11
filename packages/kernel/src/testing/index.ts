@@ -27,7 +27,7 @@ export {
   type FakeSessions,
   type FakeTools,
 } from "./fake-services.js";
-export { createFakeSandbox, type FakeSandbox } from "./fake-sandbox.js";
+export { createFakeSandbox, type FakeSandbox, type FakeSandboxStep } from "./fake-sandbox.js";
 export {
   createFakeBundledAgents,
   createFakeManagedWorkspaces,

@@ -320,26 +320,47 @@ export interface ManagedWorkspaceService {
   discardFix(space: SpaceRef, q: { pluginId: string; sessionId: string }): Promise<void>;
 }
 
+/** One command of a `Sandbox.exec` batch. */
+export interface SandboxStep {
+  command: string;
+  /** "registry": only the package registry hosts (POLVO_SANDBOX_REGISTRY, default registry.npmjs.org). */
+  network: "off" | "registry";
+  timeoutMs: number;
+}
+
+export interface SandboxStepResult {
+  command: string;
+  exitCode: number | null;
+  timedOut: boolean;
+  /** Redacted, the last 64 KiB. */
+  output: string;
+}
+
+/**
+ * Why the sandbox cannot run: `development` is `POLVO_ISOLATION=none` (no second uid exists, by
+ * design); `not_configured` is an isolated install without slot users (POLVO_UNTRUSTED_POOL unset),
+ * which is a setup fault, never "development mode".
+ */
+export type SandboxUnavailable = { ok: false; reason: string; kind: "development" | "not_configured" };
+
 export interface SandboxService {
-  /** ok:false on isolation "none": callers must not run repository code. */
-  available(): { ok: true } | { ok: false; reason: string };
+  /** ok:false: callers must not run repository code. */
+  available(): { ok: true } | SandboxUnavailable;
   /**
-   * `/bin/sh -c command` in the session's checkout as an untrusted slot uid, fresh HOME, no secrets.
-   * network "registry": only the package registry hosts (POLVO_SANDBOX_REGISTRY, default registry.npmjs.org).
+   * Runs `steps` in order, each `/bin/sh -c command`, in a COPY of the committed tree (HEAD) of the
+   * session's checkout, as one untrusted slot uid with a HOME and work folder of its own, no
+   * secrets. The original checkout is never written or chowned. The copy, HOME and installed
+   * dependencies carry from one step to the next and are wiped when the batch ends; nothing of
+   * the slot uid outlives the batch. Stops after the first step that fails or times out; `steps`
+   * holds the results of the steps that ran. The session's workspace must be managed by `pluginId`.
    */
   exec(
     space: SpaceRef,
     q: {
+      pluginId: string;
       sessionId: string;
-      command: string;
-      timeoutMs: number;
-      network: "off" | "registry";
+      steps: SandboxStep[];
       signal?: AbortSignal;
     },
-  ): Promise<{
-    exitCode: number | null;
-    timedOut: boolean;
-    /** Redacted, the last 64 KiB. */
-    output: string;
-  }>;
+  ): Promise<{ steps: SandboxStepResult[] }>;
 }

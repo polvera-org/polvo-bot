@@ -6,8 +6,8 @@
 //   `plugin.undeclared_service` per (scope, key), and the real service is still returned; with
 //   `strict` it throws `undeclared_service` instead.
 // - Space-bound services check that a `SpaceRef` first argument is the scope's own space, else
-//   `foreign_space`. `managed-workspaces` and `bundled-agents` also check that `pluginId` is the
-//   plugin's own.
+//   `foreign_space`. `managed-workspaces`, `bundled-agents` and `sandbox` also check that
+//   `pluginId` is the plugin's own.
 // - `approvals` has `request`, `get` and `wait`: no `decide`.
 // - `tools.invoke` refuses `plugin_slots` and any origin that is not an automation's.
 // - No `provide`: process-wide services belong in `load`.
@@ -35,7 +35,7 @@ export const SPACE_BOUND_SERVICES = [
 const SYNC_METHODS = new Set(["listen", "available"]);
 
 /** Services whose second argument names a plugin, which must be the caller. */
-const OWN_PLUGIN_SERVICES = new Set(["managed-workspaces", "bundled-agents"]);
+const OWN_PLUGIN_SERVICES = new Set(["managed-workspaces", "bundled-agents", "sandbox"]);
 
 export interface ScopedServicesOptions {
   space: SpaceRef;

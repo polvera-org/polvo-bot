@@ -9,13 +9,14 @@ import {
   definePlugin,
   KernelError,
   Runs,
+  Sandbox,
   Tools,
   type Plugin,
   type PluginManifest,
   type SpaceContext,
   validateManifest,
 } from "../src/index.js";
-import { createTestHost, type TestHost } from "../src/testing/index.js";
+import { createFakeSandbox, createTestHost, type TestHost } from "../src/testing/index.js";
 import { createSamplePlugin, echoTool } from "./support/samples.js";
 
 const DEADLINES = { load: 40, enable: 40, dispose: 40, health: 40, action: 40, event: 40 };
@@ -357,6 +358,21 @@ describe("scoped services (H-05, design §5.2)", () => {
         grants: { tools: ["x"], credentials: [] },
       }),
     ).rejects.toThrow(/only for an automation/);
+  });
+
+  it("runs the sandbox for the calling plugin only (R-11)", async () => {
+    const { host, ctx } = await scoped(["sandbox"]);
+    const fake = createFakeSandbox();
+    host.kernel.services.provide(Sandbox, fake);
+    const sandbox = ctx.services.get(Sandbox);
+    const steps = [{ command: "true", network: "off" as const, timeoutMs: 1000 }];
+    await expect(sandbox.exec(host.space, { pluginId: "github", sessionId: "s", steps })).rejects.toMatchObject({
+      code: "foreign_space",
+    });
+    expect(fake.calls).toHaveLength(0);
+    await expect(sandbox.exec(host.space, { pluginId: "scoped", sessionId: "s", steps })).resolves.toEqual({
+      steps: [{ command: "true", exitCode: 0, timedOut: false, output: "" }],
+    });
   });
 
   it("audits an undeclared service once, and refuses it in strict mode", async () => {
