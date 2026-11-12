@@ -44,7 +44,7 @@ export function AgentProfile() {
   const [confirming, setConfirming] = useState(false);
 
   const a = agent.data;
-  const thread = threads?.find((t) => t.kind === "agent" && t.agentId === agentId);
+  const thread = threads?.find((t) => t.kind === "agent" && t.agentId === agentId && t.isDefault !== false);
   const readiness = profile.data?.readiness;
   const paused = profile.data?.paused ?? false;
   const presence = presenceOf(thread, readiness);

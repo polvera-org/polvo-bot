@@ -1,0 +1,229 @@
+/* ---- a lead's children in the conversation ---- */
+
+/* the hand-off row, with a mark instead of a face for what was merged or sent to review */
+.handoff.child-card[data-state="done"] {
+  border-left-color: var(--polvo-border-strong);
+}
+.handoff.child-card[data-state="needs"] {
+  border-left-color: var(--polvo-lime-line);
+}
+.child-card__mark {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  color: var(--polvo-text-muted);
+}
+.child-card__mark--needs {
+  color: var(--polvo-lime-text);
+}
+.child-card__meta {
+  font-family: var(--polvo-font-mono);
+  font-size: var(--polvo-text-xs);
+  color: var(--polvo-text-muted);
+  overflow-wrap: anywhere;
+}
+
+/* news about the children: printed in the scroll, a quiet label and a line per child */
+.child-note {
+  display: grid;
+  gap: var(--polvo-space-1);
+  width: 100%;
+  max-width: 34rem;
+  padding-left: var(--polvo-space-3);
+  border-left: 2px solid var(--polvo-border);
+}
+.child-note__head {
+  margin: 0;
+}
+.child-note__list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.child-note__row {
+  display: flex;
+  align-items: center;
+  gap: var(--polvo-space-3);
+  min-height: 48px;
+  padding: var(--polvo-space-1) var(--polvo-space-2);
+  margin-inline: calc(-1 * var(--polvo-space-2));
+  color: var(--polvo-text);
+  text-decoration: none;
+  border-radius: var(--polvo-radius-md);
+}
+.child-note__row:hover {
+  background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
+}
+.child-note__row:active {
+  background-image: linear-gradient(var(--polvo-active-overlay), var(--polvo-active-overlay));
+}
+.child-note__row:focus-visible {
+  outline: 2px solid var(--polvo-focus-ring);
+  outline-offset: 2px;
+}
+.child-note__text {
+  display: grid;
+  flex: 1 1 auto;
+  gap: 2px;
+  min-width: 0;
+}
+.child-note__line {
+  font-weight: var(--polvo-weight-semibold);
+  overflow-wrap: anywhere;
+}
+.child-note__summary {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: var(--polvo-text-sm);
+  color: var(--polvo-text-muted);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+.child-note__row .polvo-status {
+  flex: none;
+}
+
+/* ---- the children strip, above the message box of a lead's chat ---- */
+
+.children-strip {
+  display: grid;
+  border-top: 1px solid var(--polvo-border);
+}
+.children-strip__summary.polvo-button {
+  justify-content: flex-start;
+  gap: var(--polvo-space-2);
+  width: 100%;
+  min-height: 44px;
+  height: auto;
+  padding: var(--polvo-space-2) var(--polvo-page-gutter);
+  font-weight: var(--polvo-weight-semibold);
+  white-space: normal;
+  text-align: left;
+  border-radius: 0;
+}
+.children-strip__words {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.children-strip__caret {
+  flex: none;
+  color: var(--polvo-text-subtle);
+}
+.children-strip__summary[aria-expanded="true"] .children-strip__caret {
+  transform: rotate(180deg);
+}
+.children-strip__rows {
+  display: grid;
+  max-height: min(40dvh, 22rem);
+  margin: 0;
+  padding: 0 var(--polvo-page-gutter) var(--polvo-space-2);
+  overflow-y: auto;
+  list-style: none;
+}
+.child-row {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--polvo-space-1) var(--polvo-space-3);
+  padding: var(--polvo-space-2) 0;
+  border-top: 1px solid var(--polvo-border);
+}
+.child-row:first-child {
+  border-top: none;
+}
+.child-row--closed {
+  opacity: 0.6;
+}
+.child-row__main {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.child-row__title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--polvo-space-2);
+  font-weight: var(--polvo-weight-semibold);
+}
+.child-row__name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.child-row__agent {
+  font-size: var(--polvo-text-sm);
+  font-weight: var(--polvo-weight-regular);
+  color: var(--polvo-text-muted);
+}
+.child-row__facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--polvo-space-3);
+  margin: 0;
+  font-family: var(--polvo-font-mono);
+  font-size: var(--polvo-text-xs);
+  font-variant-numeric: var(--polvo-numeric);
+  color: var(--polvo-text-muted);
+}
+.child-row__facts > span {
+  overflow-wrap: anywhere;
+}
+.child-row__fact--warn {
+  color: var(--polvo-text);
+  font-weight: var(--polvo-weight-semibold);
+}
+.child-row__status {
+  grid-column: 2 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--polvo-space-1) var(--polvo-space-2);
+}
+.child-row__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--polvo-space-1);
+  margin-left: auto;
+}
+.child-row__link {
+  color: var(--polvo-text);
+  font-size: var(--polvo-text-sm);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  border-radius: var(--polvo-radius-sm);
+}
+.child-row__link:focus-visible {
+  outline: 2px solid var(--polvo-focus-ring);
+  outline-offset: 2px;
+}
+
+/* ---- one agent's chats ---- */
+
+.agent-chats {
+  display: grid;
+  gap: var(--polvo-space-3);
+}
+.agent-chats > .polvo-segmented {
+  justify-self: start;
+}
+.agent-chats__more {
+  display: flex;
+  justify-content: center;
+}
+
+/* a child's chat says whose it is, under the name */
+.thread-sub__parent {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  border-radius: var(--polvo-radius-sm);
+}
+.thread-sub__parent:focus-visible {
+  outline: 2px solid var(--polvo-focus-ring);
+  outline-offset: 2px;
+}

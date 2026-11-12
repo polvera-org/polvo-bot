@@ -268,7 +268,7 @@ export function EditorForm({ agent }: { agent?: Agent }) {
       const made = await createAgent.mutateAsync(toCreateInput({ ...form, instructions }));
       const threadId = made.directChat
         ? ((await listThreads().catch(() => [])).find(
-            (t) => t.kind === "agent" && t.agentId === made.id,
+            (t) => t.kind === "agent" && t.agentId === made.id && t.isDefault !== false,
           )?.id ?? null)
         : null;
       clearDraft(key);

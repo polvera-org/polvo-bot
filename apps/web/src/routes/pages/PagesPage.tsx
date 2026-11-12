@@ -103,7 +103,7 @@ function NoPages() {
   const threads = useThreads();
   const builders = pageBuilders(agents.data ?? [], skills.data ?? []);
   const builder = builders[0] ?? null;
-  const thread = builder ? (threads.data ?? []).find((t) => t.agentId === builder.id) : undefined;
+  const thread = builder ? (threads.data ?? []).find((t) => t.agentId === builder.id && t.isDefault !== false) : undefined;
   const skill = (skills.data ?? []).find(isPageSkill);
 
   const ask = () => {

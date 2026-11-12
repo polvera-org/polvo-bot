@@ -258,3 +258,99 @@ a.link {
   width: 100%;
   text-align: left;
 }
+
+/* Review's count in the dock is lime (your turn), held on the paper by its rim */
+.dock-item--needs .polvo-count-badge {
+  color: var(--polvo-on-lime);
+  background-color: var(--polvo-lime);
+  box-shadow: 0 0 0 1.5px var(--polvo-lime-line);
+}
+
+/* ---- an agent and its other chats ---- */
+
+.roster-agent {
+  position: relative;
+  list-style: none;
+}
+.roster-agent__rows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+/* room on the agent's row for the caret, which sits beside the row, not inside its link */
+.roster-agent--expandable > .roster-agent__rows > .polvo-chat-row:first-child {
+  padding-right: calc(var(--polvo-space-3) + var(--polvo-control-h-sm));
+}
+.roster-agent__toggle {
+  position: absolute;
+  top: 34px;
+  right: var(--polvo-space-1);
+  z-index: 1;
+  color: var(--polvo-text-subtle);
+  transform: translateY(-50%);
+}
+.roster-agent__toggle .polvo-glyph {
+  transition: transform var(--polvo-duration-base) var(--polvo-ease-standard, ease);
+}
+.roster-agent__toggle.is-open .polvo-glyph {
+  transform: rotate(180deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .roster-agent__toggle .polvo-glyph {
+    transition: none;
+  }
+}
+/* the other chats: printed under the agent, indented to its name, no face of their own */
+.roster-chat.polvo-chat-row {
+  min-height: 48px;
+  padding-block: var(--polvo-space-1);
+  padding-left: calc(var(--polvo-space-3) + 44px + var(--polvo-space-3) - 28px);
+}
+.roster-chat .polvo-chat-row__avatar {
+  width: 28px;
+  height: 28px;
+  color: var(--polvo-text-subtle);
+}
+.roster-chat .polvo-chat-row__name {
+  font-size: var(--polvo-text-sm);
+}
+.roster-agent__more {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--polvo-space-1);
+  padding: 0 var(--polvo-space-2) var(--polvo-space-2) calc(var(--polvo-space-3) + 44px);
+}
+
+/* ---- run slots: quiet pips at the top of the list ---- */
+
+.slot-meter {
+  display: flex;
+  align-items: center;
+  gap: var(--polvo-space-2);
+  padding: var(--polvo-space-1) var(--polvo-space-3) var(--polvo-space-2);
+  font-family: var(--polvo-font-mono);
+  font-size: var(--polvo-text-xs);
+  letter-spacing: var(--polvo-tracking-label);
+  text-transform: uppercase;
+  color: var(--polvo-text-subtle);
+}
+.slot-meter__pips {
+  display: inline-flex;
+  gap: 3px;
+}
+.slot-meter__pip {
+  width: 10px;
+  height: 6px;
+  border: 1px solid var(--polvo-border-strong);
+  border-radius: var(--polvo-radius-full);
+}
+.slot-meter__pip.is-on {
+  background-color: var(--polvo-sky);
+  border-color: var(--polvo-sky);
+}
+.slot-meter--full .slot-meter__words {
+  color: var(--polvo-text-muted);
+}

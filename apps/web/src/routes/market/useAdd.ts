@@ -96,7 +96,7 @@ export function useSayHello(): (agentId: string) => Promise<void> {
     async (agentId: string) => {
       try {
         const threads = await listThreads();
-        const t = threads.find((x) => x.kind === "agent" && x.agentId === agentId);
+        const t = threads.find((x) => x.kind === "agent" && x.agentId === agentId && x.isDefault !== false);
         if (t) void navigate(`/chat/${t.id}`);
         else void navigate(recordPath("agent", agentId));
       } catch {
