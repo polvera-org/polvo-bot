@@ -13,7 +13,7 @@ import { checkoutRefOf } from "../../src/sessions/workdir.js";
 import { SKIP_MESSAGE, openTestDb, postgresReachable } from "../support/safety-db.js";
 import type { TestDb } from "../support/safety-db.js";
 import { until } from "../support/engine.js";
-import { outputOf, reply, spawnStep, startCrew, toolStep } from "./support.js";
+import { gated, outputOf, reply, spawnStep, startCrew, toolStep } from "./support.js";
 import type { Crew } from "./support.js";
 
 const reachable = await postgresReachable();
@@ -122,16 +122,24 @@ describe.skipIf(!reachable)("orchestration hooks", () => {
     const lead = await t.lead();
     const kid = await t.member("Kid");
     await t.line(lead, kid);
-    t.script(lead, [
-      spawnStep({ agent: kid.name, task: "write a file", title: "writer" }),
-      { sleepMs: 800 },
-      toolStep("children", {}),
-      ...reply(),
-    ]);
-    t.script(kid, [
-      { writeFile: { path: "out.txt", content: "one\ntwo\n" } },
-      ...reply("wrote it"),
-    ]);
+    // The lead lists its children once the kid wrote its file.
+    let wrote = false;
+    t.script(
+      lead,
+      gated(
+        [spawnStep({ agent: kid.name, task: "write a file", title: "writer" })],
+        () => wrote,
+        [toolStep("children", {}), ...reply()],
+      ),
+    );
+    t.script(
+      kid,
+      gated(
+        [{ writeFile: { path: "out.txt", content: "one\ntwo\n" } }],
+        () => void (wrote = true),
+        reply("wrote it"),
+      ),
+    );
     const sent = await t.ask(lead);
     await t.done(sent.runId);
     await t.settle();

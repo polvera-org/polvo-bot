@@ -4,14 +4,22 @@ import { existsSync } from "node:fs";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { fakeScripts } from "@polvo/kernel/testing";
-import type { FakeScript, FakeStep } from "@polvo/kernel/testing";
 import { getChild, getSession, getThread, listSessionRuns, storeChildReport } from "@polvo/db";
 import type { Message } from "@polvo/db";
 
 import { SKIP_MESSAGE, openTestDb, postgresReachable } from "../support/safety-db.js";
 import type { TestDb } from "../support/safety-db.js";
 import { until } from "../support/engine.js";
-import { gitIn, outputOf, refusalOf, reply, spawnStep, startCrew, toolStep } from "./support.js";
+import {
+  gated,
+  gitIn,
+  outputOf,
+  refusalOf,
+  reply,
+  spawnStep,
+  startCrew,
+  toolStep,
+} from "./support.js";
 import type { Crew } from "./support.js";
 
 const reachable = await postgresReachable();
@@ -40,10 +48,16 @@ describe.skipIf(!reachable)("reports", () => {
     const lead = await t.lead();
     const kid = await t.member("Kid");
     await t.line(lead, kid);
-    t.script(lead, [
-      spawnStep({ agent: kid.name, task: "fix the bug", title: "bugfix" }),
-      ...fakeScripts.slow(1500),
-    ]);
+    // The lead keeps working until the test lets it end.
+    let leadGo = false;
+    t.script(
+      lead,
+      gated(
+        [spawnStep({ agent: kid.name, task: "fix the bug", title: "bugfix" })],
+        () => leadGo,
+        fakeScripts.slow(200),
+      ),
+    );
     t.script(kid, reply("Fixed the bug in a.ts."));
     const sent = await t.ask(lead);
     const child = await t.childOf(sent.threadId, "bugfix");
@@ -55,6 +69,7 @@ describe.skipIf(!reachable)("reports", () => {
     expect(stored.deliveredAt).toBeNull();
     expect(reportsIn(await t.messages(sent.threadId))).toHaveLength(0);
 
+    leadGo = true;
     await t.done(sent.runId);
     await t.settle();
     const delivered = reportsIn(await t.messages(sent.threadId));
@@ -128,7 +143,14 @@ describe.skipIf(!reachable)("reports", () => {
       toolStep("message_child", { child: "long", text: "Also update the README." }),
       ...reply(),
     ]);
-    t.script(kid, fakeScripts.slow(800, 50, "first part done"));
+    // The kid's first run is still working when the lead's message_child has answered.
+    t.script(
+      kid,
+      gated(
+        () => t.results("message_child", (i) => i.child === "long").length > 0,
+        fakeScripts.slow(200, 50, "first part done"),
+      ),
+    );
     t.script(kid, reply("README updated too."));
     const sent = await t.ask(lead);
     await t.done(sent.runId);
@@ -156,24 +178,34 @@ describe.skipIf(!reachable)("reports", () => {
     const lead = await t.lead();
     const kid = await t.member("Kid");
     await t.line(lead, kid);
-    t.script(lead, [
-      spawnStep({ agent: kid.name, task: "hang a", title: "keep" }),
-      spawnStep({ agent: kid.name, task: "hang b", title: "drop" }),
-      { sleepMs: 600 },
-      toolStep("stop_child", { child: "keep" }),
-      toolStep("stop_child", { child: "drop", discard: true }),
-      toolStep("stop_child", { child: "drop" }),
-      toolStep("message_child", { child: "nobody", text: "hi" }),
-      ...reply(),
-    ]);
-    t.script(kid, [
-      { writeFile: { path: "work.txt", content: "half done\n" } },
-      ...fakeScripts.hang(),
-    ]);
-    t.script(kid, [
-      { writeFile: { path: "work.txt", content: "half done\n" } },
-      ...fakeScripts.hang(),
-    ]);
+    // The lead stops them once both wrote their file and work on.
+    let written = 0;
+    t.script(
+      lead,
+      gated(
+        [
+          spawnStep({ agent: kid.name, task: "hang a", title: "keep" }),
+          spawnStep({ agent: kid.name, task: "hang b", title: "drop" }),
+        ],
+        () => written === 2,
+        [
+          toolStep("stop_child", { child: "keep" }),
+          toolStep("stop_child", { child: "drop", discard: true }),
+          toolStep("stop_child", { child: "drop" }),
+          toolStep("message_child", { child: "nobody", text: "hi" }),
+          ...reply(),
+        ],
+      ),
+    );
+    for (let i = 0; i < 2; i++)
+      t.script(
+        kid,
+        gated(
+          [{ writeFile: { path: "work.txt", content: "half done\n" } }],
+          () => void (written += 1),
+          fakeScripts.hang(),
+        ),
+      );
     const sent = await t.ask(lead);
     await t.done(sent.runId, 40_000);
     await t.settle();
@@ -250,14 +282,6 @@ describe.skipIf(!reachable)("reports: the batch window", () => {
     await db?.cleanup();
   });
 
-  /** A script that idles until `open()` says go, then replies `text`. */
-  const gated = (open: () => boolean, text: string): FakeScript =>
-    () =>
-      (function* () {
-        while (!open()) yield { sleepMs: 10 } as FakeStep;
-        yield* reply(text);
-      })() as unknown as FakeStep[];
-
   it("puts two reports that arrive within the batch window into one message", async () => {
     const lead = await t.lead();
     const a = await t.member("Ann");
@@ -269,8 +293,8 @@ describe.skipIf(!reachable)("reports: the batch window", () => {
       ...reply("both started"),
     ]);
     let go = false;
-    t.script(a, gated(() => go, "a is done"));
-    t.script(b, gated(() => go, "b is done"));
+    t.script(a, gated(() => go, reply("a is done")));
+    t.script(b, gated(() => go, reply("b is done")));
 
     // Notice the lead's own idle delivery (it reads the lead's queue on its way).
     const threads = t.engine.threads;

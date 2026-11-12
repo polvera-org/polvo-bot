@@ -168,6 +168,21 @@ export function toolStep(name: string, input: Record<string, unknown>): FakeStep
 
 export const reply = (text = "ok"): FakeStep[] => fakeScripts.reply(text);
 
+/**
+ * A script in parts, read lazily by the fake: step lists are played; a function is called when the
+ * run reaches it, and the run waits there while it returns `false` (a gate the test opens).
+ * Returning nothing goes on at once: a test flag for "this much happened". No wall-clock race.
+ */
+export function gated(...parts: (FakeStep[] | (() => boolean | void))[]): FakeScript {
+  return () =>
+    (function* () {
+      for (const part of parts) {
+        if (typeof part === "function") while (part() === false) yield { sleepMs: 10 } as FakeStep;
+        else yield* part;
+      }
+    })() as unknown as FakeStep[];
+}
+
 export const refusalOf = (r: FakeToolResult | undefined) =>
   r?.payload as { status: string; reason: string; message: string };
 
