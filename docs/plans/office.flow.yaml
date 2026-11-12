@@ -123,7 +123,7 @@ steps:
     title: "Fix what the review found (Opus)"
     depends_on: [review]
     artifacts: []
-    status: doing
+    status: done
 
   - id: full-run
     phase: verify
@@ -131,7 +131,7 @@ steps:
     title: "One full run: build, lint, typecheck, every test; merge into dev and main (Nova)"
     depends_on: [fixes]
     artifacts: []
-    status: todo
+    status: doing
 
   - id: release
     phase: verify
