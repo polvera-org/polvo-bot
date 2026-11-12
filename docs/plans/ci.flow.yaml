@@ -98,7 +98,7 @@ steps:
     title: "Merge into dev and push dev (161 commits, one CI run); when green, fast-forward and push main with deploys still off; lock the Actions settings to pinned, allowed actions (Nova)"
     depends_on: [fixes]
     artifacts: []
-    status: doing
+    status: done
     notes: "ci.design.md 8, steps 1 to 4. Needs the owner's go for the push itself."
 
   - id: ci-live
@@ -107,7 +107,7 @@ steps:
     title: "Get the first runs green on GitHub's Linux runner through a PR into dev; measure cold, warm and PR minutes and write them into the design; tune lint memory and test concurrency if needed (Opus)"
     depends_on: [first-push]
     artifacts: [docs/plans/ci.design.md]
-    status: todo
+    status: done
     notes: "The suite has not run in CI on Linux before. Fix tests, never add retries."
 
   - id: owner-test
@@ -132,4 +132,4 @@ steps:
       - docs/README.md
       - CHANGELOG.md
       - .github/PULL_REQUEST_TEMPLATE.md
-    status: todo
+    status: doing
