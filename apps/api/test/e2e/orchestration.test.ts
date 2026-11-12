@@ -474,7 +474,8 @@ describe.skipIf(!reachable)("orchestration end to end", () => {
     await until(async () => (await childRow(kids.beta)).state === "running", "beta to run");
     const d = await until(async () => {
       const row = await childRow(kids.delta);
-      return row.state === "reported" ? row : null;
+      // The state is written a moment before the report is stored and its window opens.
+      return row.state === "reported" && batch.pending() === 1 ? row : null;
     }, "delta to report");
     // Delta's report is stored and waits in its batch window (never fired) when the process goes
     // down; stopping drops the window, so only start-up can deliver it.

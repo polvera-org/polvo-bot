@@ -532,6 +532,8 @@ async function ownerMergeLocked(
 ): Promise<MergeOutcome> {
   if (isClosed(child)) throw new EngineError("closed", sentences.closed(child.title));
   if (isScratch(child)) throw refusalError(await noFolder(space, child));
+  if (child.state === "done")
+    throw refusalError(refuse("nothing_to_merge", sentences.nothingToMerge(child.title)));
   if (isBusy(child)) throw new EngineError("child_busy", sentences.childBusy(child.title));
   const copies = await copiesOf(ctx, space, child);
 
@@ -599,6 +601,7 @@ export function refusalError(r: OrchestrationRefusal): EngineError {
     case "lead_moved":
     case "needs_repository":
     case "no_folder":
+    case "nothing_to_merge":
       return new EngineError("conflict", r.message, { reason: r.reason });
     default:
       return new EngineError("unavailable", r.message, { reason: r.reason });

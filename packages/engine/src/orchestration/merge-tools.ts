@@ -263,6 +263,8 @@ async function mergeLocked(
   // Refusals before anything changes.
   if (isClosed(child)) return refuse("closed", sentences.closed(child.title));
   if (isScratch(child)) return noFolder(space, child);
+  if (child.state === "done")
+    return refuse("nothing_to_merge", sentences.nothingToMerge(child.title));
   if (isBusy(child)) return refuse("child_busy", sentences.mergeBusy(child.title));
   if (child.state === "in_review") return refuse("in_review", sentences.inReview);
   const copies = await copiesOf(ctx, space, child);

@@ -14,7 +14,7 @@ import type { CheckResult, Child, ChildKind, ChildState } from "@polvo/db";
 
 import { formatMicrousd } from "../budget/index.js";
 import { inSpace } from "../core/context.js";
-import { copiesOf, isClosed, stateOf } from "./service.js";
+import { copiesOf, isClosed, isScratch, stateOf } from "./service.js";
 import type { Ctx } from "./service.js";
 
 export interface ChildView {
@@ -35,6 +35,10 @@ export interface ChildView {
   files: number;
   additions: number;
   deletions: number;
+  /** Commits beyond where the child started. With `files` (uncommitted only) 0, nothing changed. */
+  commits: number;
+  /** The child's folder has a remote the app may push to: a pull request can be opened. */
+  canOpenPr: boolean;
   /** Commits on the lead's branch (stacked) or the base branch (independent) that the child lacks. */
   behind: number;
   checks: CheckResult;
@@ -96,6 +100,7 @@ export async function viewOf(ctx: Ctx, space: SpaceRef, child: Child): Promise<C
   let files = 0;
   let additions = 0;
   let deletions = 0;
+  let commits = 0;
   let tip = childSession.tipSha ?? childSession.baseSha ?? null;
   if (!closed && childRef) {
     try {
@@ -104,6 +109,7 @@ export async function viewOf(ctx: Ctx, space: SpaceRef, child: Child): Promise<C
         files = s.status.stat.files.length;
         additions = s.status.stat.ins;
         deletions = s.status.stat.del;
+        commits = s.status.appCommits;
         tip = s.status.tipSha;
       }
     } catch {
@@ -144,6 +150,9 @@ export async function viewOf(ctx: Ctx, space: SpaceRef, child: Child): Promise<C
     files,
     additions,
     deletions,
+    commits,
+    // The same rule as the session's own pull request (`requestPr` refuses without a remote).
+    canOpenPr: !isScratch(child) && !!facts.workspace?.remoteUrl,
     behind,
     checks: child.checks as CheckResult,
     checksStale: child.checks !== "not_run" && child.checksSha !== tip,
@@ -190,6 +199,11 @@ function noteOf(v: ChildView): string | undefined {
       return "a merge or sync found conflicts: finish them and call merge_child or sync_child again";
     case "done":
       return "done: its report is the result, there is nothing to merge";
+    case "reported":
+      // A child that reported before an unchanged copy meant `done` (it changed nothing).
+      return v.files === 0 && v.commits === 0
+        ? "it changed nothing: its report is the result, there is nothing to merge"
+        : undefined;
     default:
       return undefined;
   }
