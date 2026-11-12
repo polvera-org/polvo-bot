@@ -1,5 +1,5 @@
 // The lead's tools of this step (design 11.4): `spawn`, `children`, `message_child`, `stop_child`.
-// `sync_child`, `merge_child` and `run_checks` are `merge-review`'s (`merge.ts`, `mergeTools`).
+// `sync_child`, `merge_child` and `run_checks` are in `merge-tools.ts` (`mergeTools`).
 //
 // Every tool is offered and callable only in a lead's own chat (design 11.2: `leadOf`); every call
 // that changes something runs inside `leadLocks` of the lead chat.
