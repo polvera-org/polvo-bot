@@ -21,6 +21,7 @@ import type { Agent, AgentCreate, Child, Message, Workspace } from "@polvo/db";
 
 import { createOrchestration } from "../../src/index.js";
 import type { EngineConfig, Orchestration, OrchestrationConfig } from "../../src/index.js";
+import { TEAM_TOOLS } from "../delegation/support.js";
 import { owner, startEngine, until } from "../support/engine.js";
 import type { TestEngine } from "../support/engine.js";
 
@@ -73,6 +74,7 @@ export async function startCrew(o: CrewOptions): Promise<Crew> {
   const t = await startEngine({
     space: o.space,
     harnesses: [fake],
+    tools: TEAM_TOOLS,
     config: { holdMs: 5000, ...o.config },
     ...(o.dataDir ? { dataDir: o.dataDir } : {}),
   });
@@ -99,7 +101,8 @@ export async function startCrew(o: CrewOptions): Promise<Crew> {
     fake,
     ws,
     member,
-    lead: (name = "Lead", over: Partial<AgentCreate> = {}) => member(name, { canLead: true, ...over }),
+    lead: (name = "Lead", over: Partial<AgentCreate> = {}) =>
+      member(name, { canLead: true, ...over }),
     async line(from: Agent, ...to: Agent[]) {
       await t.db(async (d) => {
         for (const agent of to) await addDelegationEdge(d, from.id, agent.id);
@@ -176,4 +179,6 @@ export const childByThread = (t: TestEngine, threadId: string) =>
 
 /** A git command in a repository the test owns (a mirror, read only). */
 export const gitIn = (dir: string, ...args: string[]): string =>
-  execFileSync("git", ["--git-dir", dir, ...args], { stdio: "pipe" }).toString().trim();
+  execFileSync("git", ["--git-dir", dir, ...args], { stdio: "pipe" })
+    .toString()
+    .trim();

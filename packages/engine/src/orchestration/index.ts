@@ -79,6 +79,7 @@ export function createOrchestration(
     eventLocks: new KeyedMutex(),
     flushLocks: new KeyedMutex(),
     tasks: new Tasks(),
+    stopping: new Set(),
     reports: null as unknown as Reports,
     mergeApproved: (space, leadThreadId) => mergeApproved(ctx, space, leadThreadId),
   };
@@ -147,7 +148,10 @@ export function createOrchestration(
     },
     async merge(space, childId, o) {
       const r = await ownerMerge(ctx, space, childId, o);
-      return { child: await viewOf(ctx, space, await mustChild(space, r.childId)), outcome: r.outcome };
+      return {
+        child: await viewOf(ctx, space, await mustChild(space, r.childId)),
+        outcome: r.outcome,
+      };
     },
     review: createReviewService(ctx),
     async idle() {

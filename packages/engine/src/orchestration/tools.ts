@@ -201,7 +201,10 @@ export function spawnTools(ctx: Ctx): HostTool[] {
           if (isEngineError(err, "agent_unavailable"))
             return refuse("agent_paused", ctx.deps.redactor.redact(err.message));
           if (isEngineError(err))
-            return refuse("unavailable", sentences.unavailable(ctx.deps.redactor.redact(err.message)));
+            return refuse(
+              "unavailable",
+              sentences.unavailable(ctx.deps.redactor.redact(err.message)),
+            );
           throw err;
         }
       });

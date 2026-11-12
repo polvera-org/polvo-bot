@@ -10,15 +10,7 @@ import { checkoutRefOf } from "../../src/sessions/workdir.js";
 import { EngineError } from "../../src/index.js";
 import { SKIP_MESSAGE, openTestDb, postgresReachable } from "../support/safety-db.js";
 import type { TestDb } from "../support/safety-db.js";
-import {
-  gitIn,
-  ofType,
-  outputOf,
-  refusalOf,
-  reply,
-  spawnStep,
-  startCrew,
-} from "./support.js";
+import { gitIn, ofType, outputOf, refusalOf, reply, spawnStep, startCrew } from "./support.js";
 import type { Crew } from "./support.js";
 
 const reachable = await postgresReachable();
@@ -61,7 +53,10 @@ describe.skipIf(!reachable)("spawn", () => {
     const plain = await t.member("Plain");
     const kid = await t.member("Kid");
     await t.line(plain, kid);
-    t.script(plain, [spawnStep({ agent: kid.name, task: "not allowed", title: "no-lead" }), ...reply()]);
+    t.script(plain, [
+      spawnStep({ agent: kid.name, task: "not allowed", title: "no-lead" }),
+      ...reply(),
+    ]);
     const sent = await t.ask(plain);
     await t.done(sent.runId);
     const r = t.results("spawn", (i) => i.title === "no-lead")[0]!;
@@ -74,8 +69,14 @@ describe.skipIf(!reachable)("spawn", () => {
     const kid = await t.lead("Kid lead");
     await t.line(lead, kid);
     await t.line(kid, lead);
-    t.script(lead, [spawnStep({ agent: kid.name, task: "try to go deeper", title: "deep" }), ...reply()]);
-    t.script(kid, [spawnStep({ agent: lead.name, task: "grandchild", title: "grand" }), ...reply("tried")]);
+    t.script(lead, [
+      spawnStep({ agent: kid.name, task: "try to go deeper", title: "deep" }),
+      ...reply(),
+    ]);
+    t.script(kid, [
+      spawnStep({ agent: lead.name, task: "grandchild", title: "grand" }),
+      ...reply("tried"),
+    ]);
     const sent = await t.ask(lead);
     await t.done(sent.runId);
     const child = await t.childOf(sent.threadId, "deep");
@@ -97,8 +98,15 @@ describe.skipIf(!reachable)("spawn", () => {
     t.script(kid, reply("I read the notes."));
     const sent = await t.ask(lead);
     await t.done(sent.runId);
-    const out = outputOf<Spawned>(t.results("spawn", (i) => i.task === "Read the notes\nand more")[0]);
-    expect(out).toMatchObject({ agent: kid.name, title: "Read the notes", kind: "stacked", state: "queued" });
+    const out = outputOf<Spawned>(
+      t.results("spawn", (i) => i.task === "Read the notes\nand more")[0],
+    );
+    expect(out).toMatchObject({
+      agent: kid.name,
+      title: "Read the notes",
+      kind: "stacked",
+      state: "queued",
+    });
 
     const child = await t.childOf(sent.threadId, "Read the notes");
     expect(child.kind).toBe("stacked");
@@ -215,9 +223,15 @@ describe.skipIf(!reachable)("spawn", () => {
     ]);
     const sent = await t.ask(lead);
     await t.done(sent.runId);
-    expect(refusalOf(t.results("spawn", (i) => i.task === "stranger")[0]).reason).toBe("not_on_team");
-    expect(refusalOf(t.results("spawn", (i) => i.task === "nobody")[0]).reason).toBe("unknown_agent");
-    expect(refusalOf(t.results("spawn", (i) => i.task === "elsewhere")[0]).reason).toBe("unknown_folder");
+    expect(refusalOf(t.results("spawn", (i) => i.task === "stranger")[0]).reason).toBe(
+      "not_on_team",
+    );
+    expect(refusalOf(t.results("spawn", (i) => i.task === "nobody")[0]).reason).toBe(
+      "unknown_agent",
+    );
+    expect(refusalOf(t.results("spawn", (i) => i.task === "elsewhere")[0]).reason).toBe(
+      "unknown_folder",
+    );
 
     const scratch = await t.lead("Scratch lead", { defaultWorkspaceId: null });
     t.script(scratch, [spawnStep({ agent: scratch.name, task: "from scratch" }), ...reply()]);

@@ -48,7 +48,8 @@ export function createReports(ctx: Ctx): Reports {
     const to = stateAfter(run);
     // Only a busy child reports: one that was stopped by its lead, or closed, has nothing to say.
     const moved = await inSpace(space, (d) => setChildState(d, child.id, to, { from: BUSY }));
-    if (!moved) return;
+    const quiet = ctx.stopping.delete(child.childThreadId);
+    if (!moved || quiet) return;
     await inSpace(space, (d) => storeChildReport(d, child.id, cut(reportText(run.outcome))));
     schedule(space, child.parentThreadId);
   }
@@ -82,9 +83,11 @@ export function createReports(ctx: Ctx): Reports {
 
   async function deliver(space: SpaceRef, leadThreadId: string): Promise<void> {
     // 1. Approved merges first (`merge-review`).
-    await ctx.mergeApproved(space, leadThreadId).catch((err: unknown) =>
-      log.error({ leadThreadId, err: deps.redactor.redactError(err) }, "approved merges failed"),
-    );
+    await ctx
+      .mergeApproved(space, leadThreadId)
+      .catch((err: unknown) =>
+        log.error({ leadThreadId, err: deps.redactor.redactError(err) }, "approved merges failed"),
+      );
 
     // 2. A lead chat that cannot take a message.
     const lead = await inSpace(space, async (d) => {

@@ -143,7 +143,8 @@ async function spawnLocked(
     if (!folder || folder.archivedAt)
       return refuse("unknown_folder", sentences.unknownFolder("your folder", []));
   }
-  if (folder.status !== "ready") return refuse("folder_not_ready", sentences.folderNotReady(folder.name));
+  if (folder.status !== "ready")
+    return refuse("folder_not_ready", sentences.folderNotReady(folder.name));
   if (input.base === "lead" && folder.id !== leadFolder)
     return refuse("stacked_unavailable", sentences.stackedUnavailable);
   const kind: ChildKind =
@@ -152,10 +153,7 @@ async function spawnLocked(
   // 5. The child's budget: a run of its own agent (design 2.6).
   const plan = await deps.budget.planRun(space, { agentId: target.id });
   if (!plan.ok)
-    return refuse(
-      "budget",
-      sentences.budget(target.name, describeRefusal(plan, space.timezone)),
-    );
+    return refuse("budget", sentences.budget(target.name, describeRefusal(plan, space.timezone)));
 
   // 7. The title (before step 6: the lead's commit message names it).
   const title = input.title?.trim() || firstLine(input.task, TITLE_FROM_TASK) || "Child";
@@ -166,7 +164,11 @@ async function spawnLocked(
     const leadRef = checkoutRefOf(ctx.spaces, rt, leadSession);
     if (!leadRef) return refuse("needs_repository", sentences.noCopy);
     const pending = await workspaces.pendingMerge(leadRef).catch(() => null);
-    if (pending) return refuse("merge_in_progress", sentences.mergeInProgress(await whoseBranch(space, leadThreadId, pending.from)));
+    if (pending)
+      return refuse(
+        "merge_in_progress",
+        sentences.mergeInProgress(await whoseBranch(space, leadThreadId, pending.from)),
+      );
     const lease = engine.runs.leaseOf(scope.runId);
     if (!lease) return refuse("unavailable", sentences.noLease);
     if (hctx.signal.aborted) return refuse("unavailable", sentences.runEnding);
@@ -295,11 +297,7 @@ async function abandon(ctx: Ctx, space: SpaceRef, child: Child, wd: Workdir): Pr
 }
 
 /** The title of the lead's child on `branch`, or the branch itself. */
-async function whoseBranch(
-  space: SpaceRef,
-  leadThreadId: string,
-  branch: string,
-): Promise<string> {
+async function whoseBranch(space: SpaceRef, leadThreadId: string, branch: string): Promise<string> {
   const found = await inSpace(space, async (d) => {
     for (const c of await listChildren(d, leadThreadId)) {
       const s = await ensureCurrentSegment(d, c.childThreadId);

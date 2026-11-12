@@ -34,9 +34,7 @@ export async function recoverSpace(ctx: Ctx, space: SpaceRef): Promise<Orchestra
   // Busy children: the run that made them busy died with the process.
   const busy = await inSpace(space, (d) => listChildrenInStates(d, BUSY_CHILD_STATES));
   for (const child of busy) {
-    const moved = await inSpace(space, (d) =>
-      setChildState(d, child.id, "failed", { from: BUSY }),
-    );
+    const moved = await inSpace(space, (d) => setChildState(d, child.id, "failed", { from: BUSY }));
     if (!moved) continue;
     const text = child.lastRunId ? RESTART_REPORT : RESTART_BEFORE_TASK;
     await inSpace(space, (d) => storeChildReport(d, child.id, text, { append: true }));
@@ -65,7 +63,10 @@ export async function recoverSpace(ctx: Ctx, space: SpaceRef): Promise<Orchestra
     orphans.push(thread.id);
   }
   if (failed.length || orphans.length)
-    log.info({ spaceId: space.id, failed: failed.length, orphans: orphans.length }, "children recovered");
+    log.info(
+      { spaceId: space.id, failed: failed.length, orphans: orphans.length },
+      "children recovered",
+    );
   return { failed, orphans };
 }
 
@@ -73,11 +74,13 @@ export async function recoverSpace(ctx: Ctx, space: SpaceRef): Promise<Orchestra
 export async function spaceOpened(ctx: Ctx, space: SpaceRef): Promise<void> {
   const leads = await inSpace(space, (d) => listLeadThreadIds(d));
   for (const leadThreadId of leads) {
-    await ctx.reports.flush(space, leadThreadId).catch((err: unknown) =>
-      ctx.log.error(
-        { leadThreadId, err: ctx.deps.redactor.redactError(err) },
-        "could not deliver children's reports at start-up",
-      ),
-    );
+    await ctx.reports
+      .flush(space, leadThreadId)
+      .catch((err: unknown) =>
+        ctx.log.error(
+          { leadThreadId, err: ctx.deps.redactor.redactError(err) },
+          "could not deliver children's reports at start-up",
+        ),
+      );
   }
 }

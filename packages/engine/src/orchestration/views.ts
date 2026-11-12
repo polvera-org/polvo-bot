@@ -117,7 +117,11 @@ export async function viewOf(ctx: Ctx, space: SpaceRef, child: Child): Promise<C
   if (!closed && childRef && into) {
     try {
       behind = (
-        await workspaces.divergence({ mirrorPath: childRef.mirrorPath, from: childRef.branch, into })
+        await workspaces.divergence({
+          mirrorPath: childRef.mirrorPath,
+          from: childRef.branch,
+          into,
+        })
       ).behind;
     } catch {
       behind = 0;

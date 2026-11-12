@@ -83,6 +83,11 @@ export interface Ctx {
   flushLocks: KeyedMutex;
   /** Background work of this extension. `idle()` waits for it. */
   tasks: Tasks;
+  /**
+   * Child chats whose run is being stopped by `stopChild`. Their end changes the state (row 7) but
+   * stores no report: whoever stopped the child knows. Cleared by that end or by the next run.
+   */
+  stopping: Set<string>;
   reports: Reports;
   /** `merge-review` (stub here): merges the lead's approved review items. `flush` step 1. */
   mergeApproved(space: SpaceRef, leadThreadId: string): Promise<void>;
@@ -224,6 +229,7 @@ export function listen(ctx: Ctx): Disposable[] {
       ctx.tasks.spawn(
         () =>
           onChild(space, e.threadId!, async (child) => {
+            ctx.stopping.delete(child.childThreadId);
             if (child.lastRunId === e.runId) return;
             await inSpace(space, (d) =>
               setChildState(d, child.id, "queued", {
@@ -337,6 +343,7 @@ export async function stopChild(
   const { childSession } = await copiesOf(ctx, space, child);
   const runId = await activeRunOf(ctx, space, childSession);
   if (runId) {
+    ctx.stopping.add(threadId);
     await engine.runs.stop(space, runId, o.by);
     await engine.runs.wait(space, runId, { timeoutMs: STOP_WAIT_MS });
     const ended = !engine.runs.isActive(childSession.id);
