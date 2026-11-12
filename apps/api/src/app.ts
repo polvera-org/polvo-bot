@@ -34,6 +34,7 @@ import { reviewRoutes } from "./routes/review.js";
 import { githubRoutes } from "./routes/github.js";
 import { instanceRoutes } from "./routes/instance.js";
 import { marketRoutes } from "./routes/market.js";
+import { officeRoutes } from "./routes/office.js";
 import { pluginRoutes } from "./routes/plugins.js";
 import { pushRoutes } from "./routes/push.js";
 import { runRoutes } from "./routes/runs.js";
@@ -155,6 +156,7 @@ export async function createApp(deps: ApiDeps, opts: CreateAppOptions = {}): Pro
   agentProfileRoutes(z, ctx);
   skillRoutes(z, ctx);
   teamRoutes(z, ctx);
+  officeRoutes(z, ctx);
   settingsRoutes(z, ctx);
   pluginRoutes(z, ctx);
   marketRoutes(z, ctx);
