@@ -166,7 +166,7 @@ steps:
       - packages/engine/src/compose
       - packages/kernel/src
       - packages/engine/test/orchestration
-    status: doing
+    status: done
 
   - id: web-wire-chats
     phase: implement
@@ -193,7 +193,7 @@ steps:
       - apps/api/src/routes/review.ts
       - packages/engine/test/orchestration
       - apps/api/test/review.test.ts
-    status: todo
+    status: doing
 
   - id: lead-prompt
     phase: implement
@@ -206,7 +206,7 @@ steps:
       - packages/bundles/src
       - apps/api/src/routes/agents.ts
       - packages/engine/test/runs
-    status: todo
+    status: doing
 
   - id: web-wire-orch
     phase: implement
