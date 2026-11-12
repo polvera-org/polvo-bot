@@ -28,7 +28,11 @@ export function reviewDto(v: ReviewView): ReviewItemDto {
 export function reviewRoutes(app: ZApp, ctx: RouteContext): void {
   const service = (): Orchestration => {
     const o = ctx.deps.kernel.services.maybe(OrchestrationService);
-    if (!o) throw new ApiError("service_unavailable", "The review queue is not available on this server.");
+    if (!o)
+      throw new ApiError(
+        "service_unavailable",
+        "The review queue is not available on this server.",
+      );
     return o;
   };
 
@@ -41,7 +45,13 @@ export function reviewRoutes(app: ZApp, ctx: RouteContext): void {
 
   app.post(
     "/api/review/:id/decision",
-    { schema: { params: idParam, body: reviewDecisionInput, response: { 200: reviewDecisionResult } } },
+    {
+      schema: {
+        params: idParam,
+        body: reviewDecisionInput,
+        response: { 200: reviewDecisionResult },
+      },
+    },
     async (req) => {
       const orch = service();
       const r = await orch.review.decide(spaceOf(req), req.params.id, {

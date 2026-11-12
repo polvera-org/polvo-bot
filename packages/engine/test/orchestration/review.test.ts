@@ -286,7 +286,10 @@ describe.skipIf(!reachable)("the owner's merge button", () => {
       text: "keep going",
       origin: owner(t.ownerId),
     });
-    await until(async () => (await childRow(t, g.child.id))?.state === "running", "the child to run");
+    await until(
+      async () => (await childRow(t, g.child.id))?.state === "running",
+      "the child to run",
+    );
     await expect(t.orch.merge(t.space, g.child.id, { by: by(t) })).rejects.toMatchObject({
       code: "child_busy",
     });
@@ -305,7 +308,7 @@ describe.skipIf(!reachable)("an independent child", () => {
     t = await startCrew({ space: await db.space(), orchestration: { reportBatchMs: 50 } });
     // A fake GitHub: the push goes to a bare repository on disk, the pull request is "opened".
     const ws = t.engine.internals.deps.workspaces;
-    const real = ws.openPr;
+    const real = ws.openPr.bind(ws);
     ws.openPr = (i) =>
       Promise.resolve({
         url: `https://github.com/acme/repo/pull/${i.branch.length}`,
@@ -348,7 +351,10 @@ describe.skipIf(!reachable)("an independent child", () => {
 
     const [approval] = await pendingOf(f);
     expect(approval).toBeDefined();
-    await t.engine.approvals.decide(t.space, approval!.id, "approve", { userId: t.ownerId, via: "app" });
+    await t.engine.approvals.decide(t.space, approval!.id, "approve", {
+      userId: t.ownerId,
+      via: "app",
+    });
     const row = await until(async () => {
       const c = await childRow(t, f.child.id);
       return c?.state === "pr_open" ? c : null;
@@ -377,7 +383,10 @@ describe.skipIf(!reachable)("an independent child", () => {
   it("goes back to reported when the owner denies the pull request", async () => {
     const { f } = await independent();
     const [approval] = await pendingOf(f);
-    await t.engine.approvals.decide(t.space, approval!.id, "deny", { userId: t.ownerId, via: "app" });
+    await t.engine.approvals.decide(t.space, approval!.id, "deny", {
+      userId: t.ownerId,
+      via: "app",
+    });
     const row = await until(async () => {
       const c = await childRow(t, f.child.id);
       return c?.state === "reported" ? c : null;
@@ -418,8 +427,16 @@ describe.skipIf(!reachable)("an approved merge across a restart", () => {
     before.orch.dispose();
     before.crash();
 
-    t = await startCrew({ space, dataDir: before.dataDir, ws: before.ws, orchestration: { reportBatchMs: 50 } });
-    await until(async () => (await childRow(t, f.child.id))?.state === "merged", "the merge after the restart");
+    t = await startCrew({
+      space,
+      dataDir: before.dataDir,
+      ws: before.ws,
+      orchestration: { reportBatchMs: 50 },
+    });
+    await until(
+      async () => (await childRow(t, f.child.id))?.state === "merged",
+      "the merge after the restart",
+    );
     await t.settle();
     expect(read(f.leadDir, "big.txt")).toBe(lines(1001));
     expect((await t.db((d) => getReviewItem(d, item.id)))!.state).toBe("done");

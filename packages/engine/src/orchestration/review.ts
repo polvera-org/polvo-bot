@@ -184,7 +184,10 @@ export function createReviewService(ctx: Ctx): ReviewService {
           await ctx.reports.note(
             space,
             row,
-            [`The owner rejected the merge of ${now.title}.`, note ? `The owner's note: ${note}` : null]
+            [
+              `The owner rejected the merge of ${now.title}.`,
+              note ? `The owner's note: ${note}` : null,
+            ]
               .filter(Boolean)
               .join(" "),
           );
@@ -214,7 +217,10 @@ export function createReviewService(ctx: Ctx): ReviewService {
             message: `Work of ${now.title}`,
           });
           if (!closed.ok)
-            ctx.log.warn({ childId: now.id, reason: closed.reason }, "a ticked-off child stays open");
+            ctx.log.warn(
+              { childId: now.id, reason: closed.reason },
+              "a ticked-off child stays open",
+            );
           return null;
         }
       }

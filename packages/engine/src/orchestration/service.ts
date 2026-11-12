@@ -233,9 +233,7 @@ export function listen(ctx: Ctx): Disposable[] {
             // Design 12.5: an approval holds only while the child stays as it was measured. A run
             // of the child (the owner wrote to it) withdraws its merge item. Before the check
             // below: `onSlot` may have recorded this run first.
-            const item = await inSpace(space, (d) =>
-              getLiveReviewItem(d, child.id, "child_merge"),
-            );
+            const item = await inSpace(space, (d) => getLiveReviewItem(d, child.id, "child_merge"));
             if (item) {
               const withdrawn = await inSpace(space, (d) =>
                 setReviewState(d, item.id, "done", {

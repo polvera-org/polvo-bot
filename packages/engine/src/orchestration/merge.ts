@@ -25,7 +25,7 @@ import {
 } from "@polvo/db";
 import type { Child, ChildState, ReviewItem, Session, SpaceSettings } from "@polvo/db";
 import { isWorkspaceError } from "@polvo/workspaces";
-import type { MergeStat, TrialMerge } from "@polvo/workspaces";
+import type { CheckoutRef, MergeStat, TrialMerge } from "@polvo/workspaces";
 
 import { inSpace } from "../core/context.js";
 import type { SpaceRuntime } from "../core/context.js";
@@ -184,10 +184,15 @@ export async function requestReview(
   ctx: Ctx,
   space: SpaceRef,
   child: Child,
-  t: TrialMerge,
-  reasons: MergeReason[],
-  o: { log?: RunLog; state?: "open" | "approved"; decidedBy?: string } = {},
+  o: {
+    t: TrialMerge;
+    reasons: MergeReason[];
+    log?: RunLog;
+    state?: "open" | "approved";
+    decidedBy?: string;
+  },
 ): Promise<{ item: ReviewItem; child: Child }> {
+  const { t, reasons } = o;
   const lines = t.stat.additions + t.stat.deletions;
   const item = await inSpace(space, (d) =>
     createReviewItem(d, {
@@ -226,6 +231,36 @@ export async function requestReview(
 }
 
 /**
+ * Removes a merged child's copy and branch. False when a run holds the copy (`busy`): the owner
+ * wrote to the child, and its copy must stay.
+ */
+async function removeMergedCopy(
+  ctx: Ctx,
+  child: Child,
+  childRef: CheckoutRef,
+  leadRef: CheckoutRef,
+): Promise<boolean> {
+  try {
+    await ctx.workspaces.removeChild(childRef, { mergedInto: leadRef.branch });
+    return true;
+  } catch (err) {
+    if (isBusyError(err)) return false;
+    // The branch could not go (it should be in the lead's branch now): keep it, drop the copy.
+    ctx.log.warn(
+      { childId: child.id, err: ctx.deps.redactor.redactError(err) },
+      "a merged child's branch was kept",
+    );
+  }
+  try {
+    await ctx.workspaces.removeChild(childRef, { keepBranch: true });
+    return true;
+  } catch (err) {
+    if (isBusyError(err)) return false;
+    throw err;
+  }
+}
+
+/**
  * After a merge (design 12.2 step 9): the lead's segment has the merge, the child's copy and branch
  * go, its chat is archived and the child is `merged` and closed. When the owner wrote to the child
  * during the merge (a run of it is active, also while queued, or `removeChild` says `busy`), the
@@ -236,10 +271,10 @@ export async function closeMerged(
   space: SpaceRef,
   child: Child,
   copies: Copies,
-  sha: string,
-  o: { log?: RunLog; stat?: MergeStat },
+  o: { sha: string; log?: RunLog; stat?: MergeStat },
 ): Promise<{ child: Child; closed: boolean }> {
   const { leadSession, childSession, leadRef, childRef } = copies;
+  const { sha } = o;
   await inSpace(space, (d) =>
     updateSession(d, leadSession.id, { tipSha: sha, changes: "committed" }),
   );
@@ -256,26 +291,7 @@ export async function closeMerged(
     });
 
   let kept = ctx.engine.runs.isActive(childSession.id);
-  if (!kept && childRef && leadRef) {
-    try {
-      await ctx.workspaces.removeChild(childRef, { mergedInto: leadRef.branch });
-    } catch (err) {
-      if (isBusyError(err)) kept = true;
-      else {
-        // The branch could not go (it should be in the lead's branch now): keep it, drop the copy.
-        ctx.log.warn(
-          { childId: child.id, err: ctx.deps.redactor.redactError(err) },
-          "a merged child's branch was kept",
-        );
-        try {
-          await ctx.workspaces.removeChild(childRef, { keepBranch: true });
-        } catch (again) {
-          if (isBusyError(again)) kept = true;
-          else throw again;
-        }
-      }
-    }
-  }
+  if (!kept && childRef && leadRef) kept = !(await removeMergedCopy(ctx, child, childRef, leadRef));
   if (kept) {
     const row = await patchChild(ctx, space, child, { mergedSha: sha });
     merged();
@@ -309,7 +325,11 @@ export async function closeMerged(
  * Merges the lead's children whose review item the owner approved, oldest first. Called by `flush`
  * step 1 (inside `flushLocks`); takes `leadLocks` of the lead.
  */
-export async function mergeApproved(ctx: Ctx, space: SpaceRef, leadThreadId: string): Promise<void> {
+export async function mergeApproved(
+  ctx: Ctx,
+  space: SpaceRef,
+  leadThreadId: string,
+): Promise<void> {
   await ctx.leadLocks.run(leadThreadId, () => mergeApprovedLocked(ctx, space, leadThreadId));
 }
 
@@ -425,14 +445,18 @@ async function mergeOne(ctx: Ctx, space: SpaceRef, item: ReviewItem): Promise<Me
       ).sha;
     } catch (err) {
       // A run of the lead started just now, or a tip moved: the item stays approved.
-      if (isWorkspaceError(err, "busy") || isWorkspaceError(err, "stale") || isWorkspaceError(err, "refused"))
+      if (
+        isWorkspaceError(err, "busy") ||
+        isWorkspaceError(err, "stale") ||
+        isWorkspaceError(err, "refused")
+      )
         return "queued";
       throw err;
     }
   }
 
   // 5. Close the child, tell the lead.
-  const closed = await closeMerged(ctx, space, child, copies, sha, { stat: t.stat });
+  const closed = await closeMerged(ctx, space, child, copies, { sha, stat: t.stat });
   await finish(null);
   await ctx.reports.note(
     space,
@@ -546,10 +570,12 @@ async function ownerMergeLocked(
   const { settings } = await leadFacts(ctx, space, child);
   const reasons = mergeReasons(t.stat, limitsOf(settings));
   if (reasons.length > 0) {
-    await requestReview(ctx, space, child, t, [...reasons, "owner"]);
+    await requestReview(ctx, space, child, { t, reasons: [...reasons, "owner"] });
     return "in_review";
   }
-  const made = await requestReview(ctx, space, child, t, ["owner"], {
+  const made = await requestReview(ctx, space, child, {
+    t,
+    reasons: ["owner"],
     state: "approved",
     decidedBy: o.by.userId,
   });

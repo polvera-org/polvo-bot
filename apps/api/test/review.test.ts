@@ -77,10 +77,14 @@ describe.skipIf(!reachable)("review routes", () => {
       ...fakeScripts.reply("started"),
     ]);
     w.harness.script([...steps, ...fakeScripts.reply(`${title} done`)]);
-    const sent = await call("POST", `/api/threads/${leadThreadId}/messages`, { text: `Start ${title}` });
+    const sent = await call("POST", `/api/threads/${leadThreadId}/messages`, {
+      text: `Start ${title}`,
+    });
     expect(sent.statusCode).toBe(201);
     const found = await until(async () => {
-      const r = childListSchema.parse((await call("GET", `/api/threads/${leadThreadId}/children`)).json());
+      const r = childListSchema.parse(
+        (await call("GET", `/api/threads/${leadThreadId}/children`)).json(),
+      );
       return r.items.find((c) => c.title === title && c.state === "reported") ?? null;
     }, `${title} to report`);
     await settle();
@@ -94,7 +98,10 @@ describe.skipIf(!reachable)("review routes", () => {
     cookie = s.cookie;
     space = s.spaceId;
     ref = await w.spaceRef(space);
-    const ws = await call("POST", "/api/workspaces", { name: "Repo", source: { kind: "path", path: w.gitRepo() } });
+    const ws = await call("POST", "/api/workspaces", {
+      name: "Repo",
+      source: { kind: "path", path: w.gitRepo() },
+    });
     expect(ws.statusCode).toBe(201);
     const a = await call("POST", "/api/agents", {
       name: "Lead",
@@ -179,16 +186,25 @@ describe.skipIf(!reachable)("review routes", () => {
 
   it("answers 404 for an unknown item or child, and the queue needs a signed-in owner", async () => {
     const id = "00000000-0000-4000-8000-000000000000";
-    expect((await call("POST", `/api/review/${id}/decision`, { decision: "approve" })).statusCode).toBe(404);
+    expect(
+      (await call("POST", `/api/review/${id}/decision`, { decision: "approve" })).statusCode,
+    ).toBe(404);
     expect((await call("POST", `/api/children/${id}/merge`)).statusCode).toBe(404);
-    const anon = await w.call("POST", `/api/review/${id}/decision`, { space, body: { decision: "approve" } });
+    const anon = await w.call("POST", `/api/review/${id}/decision`, {
+      space,
+      body: { decision: "approve" },
+    });
     expect(anon.statusCode).toBe(401);
     expect((await w.call("GET", "/api/review", { space })).statusCode).toBe(401);
   });
 
   it("a review item notifies the owner; a child's run does not", async () => {
-    const ci = await child("ci", [{ writeFile: { path: ".github/workflows/ci.yml", content: "on: push\n" } }]);
-    const pressed = childMergeResult.parse((await call("POST", `/api/children/${ci.id}/merge`)).json());
+    const ci = await child("ci", [
+      { writeFile: { path: ".github/workflows/ci.yml", content: "on: push\n" } },
+    ]);
+    const pressed = childMergeResult.parse(
+      (await call("POST", `/api/children/${ci.id}/merge`)).json(),
+    );
     expect(pressed.outcome).toBe("in_review");
     const source = createNoticeSource({ engine: w.engine });
     const found = await source.review!({
@@ -198,7 +214,11 @@ describe.skipIf(!reachable)("review routes", () => {
       leadThreadId,
     });
     expect(found).toMatchObject({
-      notice: { title: "Review needed", body: "ci: Changes CI configuration", url: `/review?space=${space}` },
+      notice: {
+        title: "Review needed",
+        body: "ci: Changes CI configuration",
+        url: `/review?space=${space}`,
+      },
     });
     expect(found!.userIds).toHaveLength(1);
 
@@ -206,7 +226,8 @@ describe.skipIf(!reachable)("review routes", () => {
     const row = rows.find((c) => c.id === ci.id)!;
     const quiet = await source.run({
       spaceId: space,
-      sessionId: (await withSpaceDb(tenant(), (db) => ensureCurrentSegment(db, row.childThreadId))).id,
+      sessionId: (await withSpaceDb(tenant(), (db) => ensureCurrentSegment(db, row.childThreadId)))
+        .id,
       threadId: row.childThreadId,
       runId: row.lastRunId!,
       state: "succeeded",
@@ -222,7 +243,11 @@ describe.skipIf(!reachable)("review routes", () => {
     expect(r.statusCode).toBe(200);
     expect(reviewDecisionResult.parse(r.json())).toMatchObject({
       outcome: null,
-      item: { state: "rejected", note: "No CI changes from children.", child: { state: "rejected" } },
+      item: {
+        state: "rejected",
+        note: "No CI changes from children.",
+        child: { state: "rejected" },
+      },
     });
   });
 });

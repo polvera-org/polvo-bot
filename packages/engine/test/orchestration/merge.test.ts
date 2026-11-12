@@ -50,9 +50,9 @@ describe.skipIf(!reachable)("merge_child and sync_child", () => {
     await db?.cleanup();
   });
 
-  const merged = (f: Family) => outputOf<MergeChildOutput>(lastResult(t, "merge_child", f.child.id));
-  const refused = (f: Family, tool = "merge_child") =>
-    refusalOf(lastResult(t, tool, f.child.id));
+  const merged = (f: Family) =>
+    outputOf<MergeChildOutput>(lastResult(t, "merge_child", f.child.id));
+  const refused = (f: Family, tool = "merge_child") => refusalOf(lastResult(t, tool, f.child.id));
   const branchExists = (f: Family, branch: string) => {
     try {
       gitIn(f.mirror, "rev-parse", "--verify", "-q", `refs/heads/${branch}`);
@@ -73,7 +73,9 @@ describe.skipIf(!reachable)("merge_child and sync_child", () => {
     // The lead's folder and branch have it, as a merge commit with the child as second parent.
     expect(read(f.leadDir, "feature.txt")).toBe("hello\n");
     expect(gitIn(f.mirror, "rev-parse", `refs/heads/${f.leadBranch}`)).toBe(out.sha);
-    expect(gitIn(f.mirror, "rev-list", "--parents", "-n", "1", out.sha!).split(" ")).toHaveLength(3);
+    expect(gitIn(f.mirror, "rev-list", "--parents", "-n", "1", out.sha!).split(" ")).toHaveLength(
+      3,
+    );
     // The child is closed: copy and branch gone, chat archived.
     const row = (await childRow(t, f.child.id))!;
     expect(row).toMatchObject({ state: "merged", mergedSha: out.sha });
@@ -147,7 +149,9 @@ describe.skipIf(!reachable)("merge_child and sync_child", () => {
   });
 
   it("a renamed large file that is half rewritten cannot slip under the line limit", async () => {
-    const f = await family(t, { leadSteps: [{ writeFile: { path: "big.txt", content: lines(800) } }] });
+    const f = await family(t, {
+      leadSteps: [{ writeFile: { path: "big.txt", content: lines(800) } }],
+    });
     expect(read(f.childDir, "big.txt")).toBe(lines(800));
     // Moved and half rewritten: with rename detection this is ~800 changed lines.
     rmSync(path.join(f.childDir, "big.txt"));
@@ -259,7 +263,12 @@ describe.skipIf(!reachable)("merge_child and sync_child", () => {
       put(
         path.dirname(pending(branch)),
         path.basename(pending(branch)),
-        JSON.stringify({ from: f.childBranch, fromTip: f.child.baseSha, paths: ["README.md"], written: false }),
+        JSON.stringify({
+          from: f.childBranch,
+          fromTip: f.child.baseSha,
+          paths: ["README.md"],
+          written: false,
+        }),
       );
     };
     write(f.leadBranch);
@@ -359,7 +368,14 @@ describe.skipIf(!reachable)("run_checks", () => {
     const realEnv = runs.envOf.bind(runs);
     runs.envOf = (id) => {
       const e = realEnv(id);
-      return e ? { ...e, HTTPS_PROXY: "http://token@127.0.0.1:9", http_proxy: "http://token@127.0.0.1:9", NO_PROXY: "x" } : e;
+      return e
+        ? {
+            ...e,
+            HTTPS_PROXY: "http://token@127.0.0.1:9",
+            http_proxy: "http://token@127.0.0.1:9",
+            NO_PROXY: "x",
+          }
+        : e;
     };
     type Out = { result: string; sha: string | null; dirty: boolean; detail: string };
     const checked = (match: (i: Record<string, unknown>) => boolean) =>
@@ -374,7 +390,9 @@ describe.skipIf(!reachable)("run_checks", () => {
       const failed = checked((i) => i.child === f.child.id);
       expect(failed.result).toBe("failed");
       const env = readFileSync(dump, "utf8");
-      expect(env).not.toMatch(/^(HTTPS_PROXY|HTTP_PROXY|https_proxy|http_proxy|NO_PROXY|no_proxy)=/m);
+      expect(env).not.toMatch(
+        /^(HTTPS_PROXY|HTTP_PROXY|https_proxy|http_proxy|NO_PROXY|no_proxy)=/m,
+      );
       let row = (await childRow(t, f.child.id))!;
       expect(row).toMatchObject({ checks: "failed", checksSha: failed.sha });
 

@@ -67,9 +67,7 @@ export const syncChildInput = z.object({ child: childField });
 export type SyncChildInput = z.infer<typeof syncChildInput>;
 
 export const runChecksInput = z.object({
-  child: childField
-    .optional()
-    .describe("A child to check. Leave it out to check your own folder."),
+  child: childField.optional().describe("A child to check. Leave it out to check your own folder."),
 });
 export type RunChecksInput = z.infer<typeof runChecksInput>;
 
@@ -331,7 +329,7 @@ async function mergeLocked(
     const base = { files: t.stat.files, lines, checks: checksAt(child, t.fromTip) };
 
     // 5. Nothing to bring in.
-    if (t.upToDate) return merged(ctx, space, child, copies, t, t.intoTip, hctx, base);
+    if (t.upToDate) return merged(ctx, { child, copies, t, sha: t.intoTip, hctx, base });
 
     // 6. What keeps it from being merged without the owner.
     const reasons = mergeReasons(t.stat, limitsOf(settings));
@@ -348,7 +346,11 @@ async function mergeLocked(
           conflicts: t.conflicts,
           ...(reasons.length ? { reasons } : {}),
         };
-        return { ok: true, output: out, summary: `${child.title}: ${t.conflicts.length} conflicts` };
+        return {
+          ok: true,
+          output: out,
+          summary: `${child.title}: ${t.conflicts.length} conflicts`,
+        };
       }
       if (reasons.length > 0)
         return refuse("needs_review", sentences.needsReview(reasonsInWords(reasons)));
@@ -368,7 +370,8 @@ async function mergeLocked(
       child = await moveChild(space, child, "conflicts", MERGEABLE);
       const out: MergeChildOutput = {
         state: stateOf(child),
-        message: "The markers are in your folder. Fix them, then call merge_child for this child again.",
+        message:
+          "The markers are in your folder. Fix them, then call merge_child for this child again.",
         ...base,
         conflicts: t.conflicts,
         here: true,
@@ -378,7 +381,7 @@ async function mergeLocked(
 
     // 8. Clean: to the owner, or merged now.
     if (reasons.length > 0) {
-      const r = await requestReview(ctx, space, child, t, reasons, { log: scope.log });
+      const r = await requestReview(ctx, space, child, { t, reasons, log: scope.log });
       const out: MergeChildOutput = {
         state: stateOf(r.child),
         message: `This merge waits for the owner's review (${reasonsInWords(reasons)}). You are woken when it is decided.`,
@@ -407,22 +410,25 @@ async function mergeLocked(
       if (isWorkspaceError(err, "stale") || isWorkspaceError(err, "refused")) continue;
       return refuse("unavailable", redact(err));
     }
-    return merged(ctx, space, child, copies, t, sha, hctx, base);
+    return merged(ctx, { child, copies, t, sha, hctx, base });
   }
   return refuse("lead_changed", sentences.leadChanged);
 }
 
 async function merged(
   ctx: Ctx,
-  space: SpaceRef,
-  child: Child,
-  copies: Copies,
-  t: TrialMerge,
-  sha: string,
-  hctx: HostToolContext,
-  base: Pick<MergeChildOutput, "files" | "lines" | "checks">,
+  o: {
+    child: Child;
+    copies: Copies;
+    t: TrialMerge;
+    sha: string;
+    hctx: HostToolContext;
+    base: Pick<MergeChildOutput, "files" | "lines" | "checks">;
+  },
 ): Promise<HostToolResult> {
-  const r = await closeMerged(ctx, space, child, copies, sha, {
+  const { child, copies, t, sha, hctx, base } = o;
+  const r = await closeMerged(ctx, hctx.scope.space, child, copies, {
+    sha,
     log: hctx.scope.log,
     stat: t.stat,
   });
@@ -517,7 +523,11 @@ async function syncLocked(
   const behind = async () =>
     (
       await ctx.workspaces
-        .divergence({ mirrorPath: childRef.mirrorPath, from: childRef.branch, into: leadRef.branch })
+        .divergence({
+          mirrorPath: childRef.mirrorPath,
+          from: childRef.branch,
+          into: leadRef.branch,
+        })
         .catch(() => ({ behind: 0 }))
     ).behind;
 
@@ -547,8 +557,7 @@ async function syncLocked(
       state: stateOf(child),
       conflicts: took.conflicts,
       behind: await behind(),
-      message:
-        "Now tell the child with message_child to fix the conflict markers in these files.",
+      message: "Now tell the child with message_child to fix the conflict markers in these files.",
     };
     return { ok: true, output: out, summary: `${child.title}: ${took.conflicts.length} conflicts` };
   } catch (err) {

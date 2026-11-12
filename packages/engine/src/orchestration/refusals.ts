@@ -117,8 +117,7 @@ export const sentences = {
     `A restart interrupted taking the conflicts of ${title} into your folder. Some files may hold its changes or conflict markers. Check them, fix or undo them, then call merge_child again.`,
   syncInterrupted: (title: string) =>
     `A restart interrupted the last sync of ${title}. Its copy may hold some of your work and some conflict markers. Tell it to check its files, then call sync_child again.`,
-  syncPending:
-    "This child already has the lead's work with conflict markers. Tell it to fix them.",
+  syncPending: "This child already has the lead's work with conflict markers. Tell it to fix them.",
   markersLeftHere: (paths: string) =>
     `Conflict markers are still in your folder, in: ${paths}. Fix them, then call merge_child again.`,
   markersLeftChild: (paths: string) =>
