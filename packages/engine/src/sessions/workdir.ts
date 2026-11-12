@@ -431,7 +431,9 @@ export function createWorkdirs(deps: WorkdirDeps) {
         sha: pin.sha,
         mode: pin.mode,
         ...(pin.mode === "edit" && pin.branch ? { branch: pin.branch } : {}),
-        baseBranch: workspace.baseBranch,
+        // A pull request's own base, not the folder's: they differ when the PR targets another
+        // branch than the repository's default (the review of polvo-bot#1 saw "main" for "dev").
+        baseBranch: pin.baseRef || workspace.baseBranch,
         runAs: rt.runAs,
         gid: rt.gid,
         ...(auth ? { auth } : {}),

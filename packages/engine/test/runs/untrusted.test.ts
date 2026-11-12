@@ -1,7 +1,7 @@
 // Design §6.1 and contract G3(b): the untrusted profile is enforced by the engine. It refuses
 // instead of degrading, gives the harness nothing to carry in, and leaves nothing behind.
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -126,6 +126,43 @@ describe.skipIf(!reachable)("untrusted runs", () => {
       t.engine.runs.start(t.space, input(agent.id, { harness: "fake-unsafe" })),
     ).rejects.toMatchObject({ code: "unavailable" });
     expect(unsafe.calls).toHaveLength(0);
+  });
+
+  it("diffs a PR against its own base ref, not the folder's (office plan, decision 16)", async () => {
+    // polvo-bot#1 targeted `dev`; the review's meta.json said `main`.
+    const src = ws.sourcePath!;
+    git(src, "checkout", "-q", "-b", "dev", "main");
+    writeFileSync(path.join(src, "dev.md"), "on dev\n");
+    git(src, "add", "-A");
+    git(src, "commit", "-q", "-m", "dev");
+    git(src, "checkout", "-q", "-b", "pr-dev");
+    writeFileSync(path.join(src, "feature.md"), "the change\n");
+    git(src, "add", "-A");
+    git(src, "commit", "-q", "-m", "feature");
+    const sha = git(src, "rev-parse", "HEAD");
+    git(src, "update-ref", "refs/pull/2/head", sha);
+    git(src, "checkout", "-q", "main");
+
+    const agent = await t.agent({ harness: "fake-safe" });
+    let seen: { meta: unknown; diff: string } | null = null;
+    safe.script((req) => {
+      const pr = path.join(req.workdir, ".polvo", "pr");
+      seen = {
+        meta: JSON.parse(readFileSync(path.join(pr, "meta.json"), "utf8")),
+        diff: readFileSync(path.join(pr, "diff.patch"), "utf8"),
+      };
+      return fakeScripts.reply("reviewed");
+    });
+    const started = await t.engine.runs.start(
+      t.space,
+      input(agent.id, {
+        checkout: { workspaceId: ws.id, fetchRef: "refs/pull/2/head", sha, mode: "read", baseRef: "dev" },
+      }),
+    );
+    await t.done(started.runId);
+    expect(seen!.meta).toMatchObject({ baseBranch: "dev", mergeBase: git(src, "rev-parse", "dev") });
+    expect(seen!.diff).toContain("+the change");
+    expect(seen!.diff).not.toContain("on dev");
   });
 
   it("refuses a stale sha as conflict", async () => {

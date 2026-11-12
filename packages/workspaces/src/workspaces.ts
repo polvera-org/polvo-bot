@@ -1129,6 +1129,31 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
           await hostGit(mirror, ["update-ref", "-d", pinRef], { ok: [0, 1, 128] });
           throw new WorkspaceError("stale", "stale");
         }
+        // The base the change targets, as the remote has it now, so the diff starts where the PR
+        // does. Best effort, like "update base": a base the remote lacks keeps the mirror's copy.
+        if (o.baseBranch && !AGENT_BRANCH_RE.test(o.baseBranch))
+          await withRemoteEnv(url, o.auth, remoteOpts(url, local), (extraEnv, protocols) =>
+            hostGit(
+              mirror,
+              [
+                "fetch",
+                "--quiet",
+                "--no-tags",
+                "--no-write-fetch-head",
+                "--no-recurse-submodules",
+                "--",
+                url,
+                `+refs/heads/${o.baseBranch}:refs/heads/${o.baseBranch}`,
+              ],
+              {
+                protocols,
+                extraEnv,
+                timeoutMs: netTimeout,
+                safeDirs: local ? [url] : [],
+                ok: [0, 1, 128],
+              },
+            ),
+          ).catch(() => undefined);
         if (branch) {
           const created = await hostGit(mirror, ["update-ref", "--stdin"], {
             input: `create refs/heads/${branch} ${o.sha}\n`,
