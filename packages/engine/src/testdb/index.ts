@@ -77,11 +77,20 @@ function withDatabase(url: string, database: string): string {
   return u.toString();
 }
 
-/** One value that tells two servers apart: the cluster's id, else the postmaster's start time. */
-async function identity(url: string, query: string): Promise<string> {
+/** Queries that tell two servers apart, each returning one column `v`. */
+export const IDENTITY_QUERIES = {
+  cluster: "select system_identifier::text as v from pg_control_system()",
+  started: "select pg_postmaster_start_time()::text as v",
+} as const;
+
+/** One value that tells two servers apart. Throws when the query returns no value, so an empty
+ * answer can never make two servers look the same. */
+export async function serverIdentity(url: string, query: string): Promise<string> {
   return withClient(url, async (c) => {
-    const r = await c.query<{ v: string }>(`${query} as v`);
-    return String(r.rows[0]?.v);
+    const r = await c.query<{ v: string | null }>(query);
+    const v = r.rows[0]?.v;
+    if (v === undefined || v === null || v === "") throw new Error("no server identity");
+    return String(v);
   });
 }
 
@@ -187,12 +196,12 @@ export function createTestDatabases(d: TestDatabasesDeps): TestDatabases {
       if (sameServerAddress(d.adminUrl, d.liveUrl)) throw new Error(LIVE_SERVER_MESSAGE);
       let same: boolean;
       try {
-        const q = "select system_identifier::text from pg_control_system()";
-        same = (await identity(d.adminUrl, q)) === (await identity(d.liveUrl, q));
+        const q = IDENTITY_QUERIES.cluster;
+        same = (await serverIdentity(d.adminUrl, q)) === (await serverIdentity(d.liveUrl, q));
       } catch {
         // The live database's user may not be allowed to call pg_control_system().
-        const q = "select pg_postmaster_start_time()::text";
-        same = (await identity(d.adminUrl, q)) === (await identity(d.liveUrl, q));
+        const q = IDENTITY_QUERIES.started;
+        same = (await serverIdentity(d.adminUrl, q)) === (await serverIdentity(d.liveUrl, q));
       }
       if (same) throw new Error(LIVE_SERVER_MESSAGE);
       await prepareTemplate();

@@ -11,8 +11,10 @@ import pg from "pg";
 
 import { createSecretRedactor } from "../../src/index.js";
 import {
+  IDENTITY_QUERIES,
   LIVE_SERVER_MESSAGE,
   createTestDatabases,
+  serverIdentity,
   sameServerAddress,
   testDatabaseEnv,
   testDbName,
@@ -118,6 +120,15 @@ describe.skipIf(!reachable)("test databases on a test server", () => {
       log: silent,
     });
     await expect(other.start()).rejects.toThrow(LIVE_SERVER_MESSAGE);
+  });
+
+  it("reads a real identity from a server, never an empty one (release 2026-11-12)", async () => {
+    // The first version read `undefined` for both servers, so two separate servers looked the same.
+    const cluster = await serverIdentity(adminUrl, IDENTITY_QUERIES.cluster);
+    expect(cluster).toMatch(/^-?\d+$/);
+    const started = await serverIdentity(adminUrl, IDENTITY_QUERIES.started);
+    expect(started).toMatch(/^\d{4}-\d{2}-\d{2} /);
+    await expect(serverIdentity(adminUrl, "select null::text as v")).rejects.toThrow("no server identity");
   });
 
   it("gives a slot its own role and database, on the test server, never the live one", async () => {
