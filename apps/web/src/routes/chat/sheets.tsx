@@ -30,7 +30,7 @@ import {
   type WorkDecision,
 } from "../../api";
 import { markdownToPlain } from "../../lib/plainText";
-import { useAnswerApproval } from "./cards";
+import { FactValue, useAnswerApproval } from "./cards";
 import { fileVerb, plural, splitPath } from "./words";
 
 /* ---- changes, file by file ---- */
@@ -131,7 +131,7 @@ export function ChangesSheet({
               Discard…
             </Button>
             <Button variant="primary" loading={keeping} onClick={onKeep}>
-              Keep changes
+              {keeping ? "Writing the message…" : "Keep changes"}
             </Button>
           </>
         ) : undefined
@@ -214,7 +214,7 @@ export function ApprovalSheet({
         {(approval?.details ?? []).map((d) => (
           <div key={d.label}>
             <dt>{d.label}</dt>
-            <dd>{d.value}</dd>
+            <FactValue label={d.label} value={d.value} />
           </div>
         ))}
       </dl>

@@ -270,6 +270,49 @@ describe("cards in the conversation", () => {
     expect(screen.getByRole("link", { name: /See it on GitHub/ })).toBeInTheDocument();
   });
 
+  it("changes: Keep and a pull request say they are writing, and a second click sends nothing", async () => {
+    const u = user();
+    const { server } = shop();
+    await say(u, "Fix the date format in the footer");
+    await idle();
+    const card = await within(lastTurn()).findByTestId("changes-card");
+
+    // The server is asking the agent for the text: hold the answer until the test lets it go.
+    const real = server.fetch;
+    const sent: string[] = [];
+    const held: Record<string, () => void> = {};
+    server.fetch = async (url, init) => {
+      const kind = /\/sessions\/[^/]+\/(commit|pr)$/.exec(String(url))?.[1];
+      if (kind && init?.method === "POST") {
+        sent.push(kind);
+        await new Promise<void>((resolve) => (held[kind] = resolve));
+      }
+      return real(url, init);
+    };
+
+    await u.click(within(card).getByRole("button", { name: "Keep changes" }));
+    const writing = await within(card).findByRole("button", { name: "Writing the message…" });
+    expect(writing).toHaveAttribute("aria-busy", "true");
+    await u.click(writing);
+    expect(sent).toEqual(["commit"]);
+    held.commit!();
+    expect(await screen.findByText("Changes kept")).toBeInTheDocument();
+
+    const kept = () => within(within(lastTurn()).getByTestId("changes-card"));
+    await u.click(await kept().findByRole("button", { name: "Open a pull request" }));
+    const describing = await kept().findByRole("button", { name: "Writing the description…" });
+    await u.click(describing);
+    expect(sent).toEqual(["commit", "pr"]);
+    held.pr!();
+    const ask = await screen.findByRole("dialog", { name: "Needs your OK: Open a pull request" });
+    // The whole description, lines kept, in a region that scrolls: what is approved goes out.
+    const description = within(ask).getByRole("region", { name: "Description" });
+    expect(description.textContent).toContain("## Checks done\n\n- Folder check");
+    expect(description.textContent).toContain('Opened by polvo from the chat "Spring sale"');
+    expect(description).toHaveClass("polvo-scroll");
+    server.fetch = real;
+  });
+
   it("changes: discarding asks first; a pull request left undecided waits in the chat", async () => {
     const u = user();
     shop();

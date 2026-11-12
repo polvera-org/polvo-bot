@@ -21,6 +21,7 @@ import {
   Markdown,
   Menu,
   MenuItem,
+  ScrollArea,
   StatusPill,
   useToast,
   type StatusTone,
@@ -34,6 +35,7 @@ import {
   needsDiscardConfirm,
   useCommitSession,
   useDecideApproval,
+  useSessionActionPending,
   useDiscardSession,
   useLiveAutomationRun,
   useRefreshThread,
@@ -112,6 +114,30 @@ function ChatCard({
   );
 }
 
+/** A fact long enough to have lines of its own (a pull request's description). */
+const isLongFact = (value: string) => value.includes("\n") || value.length > 240;
+
+/**
+ * One fact's value. A long one, like a pull request's whole description, is shown in full as
+ * written (its lines kept) and scrolls in place: what is approved is exactly what goes out.
+ */
+export function FactValue({ label, value }: { label: string; value: string }) {
+  if (!isLongFact(value)) return <dd>{value}</dd>;
+  return (
+    <dd>
+      <ScrollArea
+        maxHeight={260}
+        className="chat-facts__long"
+        tabIndex={0}
+        role="region"
+        aria-label={label}
+      >
+        {value}
+      </ScrollArea>
+    </dd>
+  );
+}
+
 function Details({ details }: { details: readonly ApprovalDetail[] }) {
   if (details.length === 0) return null;
   return (
@@ -119,7 +145,7 @@ function Details({ details }: { details: readonly ApprovalDetail[] }) {
       {details.map((d) => (
         <div key={d.label}>
           <dt>{d.label}</dt>
-          <dd>{d.value}</dd>
+          <FactValue label={d.label} value={d.value} />
         </div>
       ))}
     </dl>
@@ -325,6 +351,9 @@ export function ChangesCard({ run, actionable }: { run: RunView; actionable: boo
   const env = useChatEnv();
   const { toast } = useToast();
   const commit = useCommitSession();
+  // Every Keep and pull request button, here and in the sheet: one request at a time.
+  const keeping = useSessionActionPending("commit");
+  const prPending = useSessionActionPending("pr");
   const [confirming, setConfirming] = useState(false);
   const files = run.report?.files ?? [];
   if (files.length === 0) return null;
@@ -332,7 +361,7 @@ export function ChangesCard({ run, actionable }: { run: RunView; actionable: boo
   const state = actionable && session ? session.changes : "none";
 
   const keep = () => {
-    if (!session) return;
+    if (!session || keeping) return;
     commit.mutate(
       // No message: the server writes one for reviewers. The run's summary is a reply to the owner.
       { id: session.id },
@@ -391,9 +420,10 @@ export function ChangesCard({ run, actionable }: { run: RunView; actionable: boo
             <Button
               size="sm"
               leadingIcon={<Icon icon={GitPullRequestIcon} />}
+              loading={prPending}
               onClick={env.requestPr}
             >
-              Open a pull request
+              {prPending ? "Writing the description…" : "Open a pull request"}
             </Button>
           ) : state === "pr_open" && session?.prUrl ? (
             <a
@@ -420,8 +450,8 @@ export function ChangesCard({ run, actionable }: { run: RunView; actionable: boo
       title={`${head}. Keep them?`}
       actions={
         <>
-          <Button variant="primary" loading={commit.isPending} onClick={keep}>
-            Keep changes
+          <Button variant="primary" loading={keeping} onClick={keep}>
+            {keeping ? "Writing the message…" : "Keep changes"}
           </Button>
           <Button onClick={() => env.openChanges?.()}>View changes</Button>
           <Menu
@@ -435,8 +465,12 @@ export function ChangesCard({ run, actionable }: { run: RunView; actionable: boo
             )}
           >
             {session?.canOpenPr && env.requestPr ? (
-              <MenuItem icon={<Icon icon={GitPullRequestIcon} />} onSelect={env.requestPr}>
-                Open a pull request…
+              <MenuItem
+                icon={<Icon icon={GitPullRequestIcon} />}
+                disabled={prPending}
+                onSelect={env.requestPr}
+              >
+                {prPending ? "Writing the description…" : "Open a pull request…"}
               </MenuItem>
             ) : null}
             <MenuItem
