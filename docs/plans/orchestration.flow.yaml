@@ -78,7 +78,7 @@ steps:
       - packages/plugins/slack/src
       - packages/engine/test/threads
       - apps/api/test/chat.test.ts
-    status: doing
+    status: done
 
   - id: git-primitives
     phase: implement
@@ -166,7 +166,7 @@ steps:
       - packages/engine/src/compose
       - packages/kernel/src
       - packages/engine/test/orchestration
-    status: todo
+    status: doing
 
   - id: web-wire-chats
     phase: implement
