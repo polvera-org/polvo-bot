@@ -73,7 +73,7 @@ steps:
       - packages/pages/test/helpers.ts
       - apps/api/test/support/world.ts
       - apps/api/test/e2e/support/stack.ts
-    status: doing
+    status: done
     notes: "ci.design.md 4. Re-check every action SHA against its tag when building. Test only the packages whose helpers changed, each once with POLVO_REQUIRE_TEST_DB=1 and Postgres up, and once with it set and Postgres unreachable (must fail, not skip)."
 
   - id: review
@@ -82,7 +82,7 @@ steps:
     title: "QA and security review before anything is pushed: no secret reachable from a PR run, script injection in the workflow, pinned actions, least-privilege permissions, DB tests cannot skip (Opus)"
     depends_on: [ci-workflow]
     artifacts: [docs/reviews/ci-review.md]
-    status: todo
+    status: doing
 
   - id: fixes
     phase: verify
