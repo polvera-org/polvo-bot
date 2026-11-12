@@ -221,6 +221,8 @@ export function buildClaudeArgs(o: ClaudeArgsInput): string[] {
     "--verbose",
     "--include-partial-messages",
     ...(o.mode === "resume" ? ["--resume", o.conversationId] : ["--session-id", o.conversationId]),
+    // A fork resumes a copy: what this run adds never reaches the original conversation.
+    ...(o.mode === "resume" && req.fork ? ["--fork-session"] : []),
     // The agent's other folders, reachable besides the cwd.
     ...extra.flatMap((d) => ["--add-dir", d]),
     // No user, project or local settings: an agent-written .claude/settings.json in the checkout

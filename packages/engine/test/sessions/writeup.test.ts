@@ -326,7 +326,12 @@ describe.skipIf(!reachable)("writeups in the engine", () => {
     // The agent answers the writeup ask with a reply again: the plain writeup is used.
     fake.script(fakeScripts.reply(INCIDENT));
     const kept = await t.engine.sessions.commit(t.space, ref.sessionId, { by: by() });
-    expect(lastAsk()).toMatchObject({ mode: "resume", req: { purpose: "summary", permission: "read" } });
+    expect(lastAsk()).toMatchObject({
+      mode: "resume",
+      req: { purpose: "summary", permission: "read", fork: true },
+    });
+    // Capped at 90 s (M4).
+    expect(lastAsk().req.limits.timeoutMs).toBeLessThanOrEqual(90_000);
     expect(lastAsk().req.prompt).toMatch(/reviewers/);
     expect(kept.message).toBe("chore: update src/greeting.ts\n\nFiles:\n- src/greeting.ts");
     expect(gitOut(dir, "log", "-1", "--format=%s")).toBe("chore: update src/greeting.ts");
@@ -447,5 +452,51 @@ describe.skipIf(!reachable)("writeups in the engine", () => {
       () => gitOut(remote, "rev-parse", "refs/heads/polvo/add-greeting-card-2") === c2.sha,
       "the second push",
     );
+  });
+
+  it("the writeup ask runs on a fork and does not hold the chat; no fork, no ask (M4)", async () => {
+    const ws = await t.workspace();
+    const agent = await t.agent({ name: "Quill", defaultWorkspaceId: ws.id });
+    const ref = await t.engine.threads.open(t.space, agent.id);
+    await say(ref.threadId, "greet", [
+      { writeFile: { path: "src/greeting.ts", content: "export const hi = 1;\n" } },
+      ...fakeScripts.reply("ok"),
+    ]);
+
+    // The ask waits on a gate; meanwhile the owner writes, and that run starts and ends at once.
+    let open = false;
+    fake.script(() =>
+      (function* () {
+        while (!open) yield { sleepMs: 10 } as FakeStep;
+        yield* fakeScripts.reply(JSON.stringify(GOOD));
+      })() as unknown as FakeStep[],
+    );
+    const calls = fake.calls.length;
+    const keeping = t.engine.sessions.commit(t.space, ref.sessionId, { by: by() });
+    await until(() => fake.calls.length > calls, "the ask");
+    const ask = fake.calls.at(-1)!;
+    expect(ask.req.fork).toBe(true);
+    const meanwhile = await say(ref.threadId, "are you there?", fakeScripts.reply("yes"));
+    expect(meanwhile.req.fork).toBeUndefined();
+    // The chat's conversation is the original, not the ask's fork.
+    expect(meanwhile.req.conversationId).toBe(ask.req.conversationId);
+    open = true;
+    expect((await keeping).message.split("\n")[0]).toBe(GOOD.commit.subject);
+
+    // A harness that cannot fork is not asked: the plain writeup, and no run.
+    await say(ref.threadId, "more", [
+      { writeFile: { path: "src/greeting.ts", content: "export const hi = 2;\n" } },
+      ...fakeScripts.reply("ok"),
+    ]);
+    const caps = fake.capabilities as { fork?: boolean };
+    caps.fork = false;
+    try {
+      const before = fake.calls.length;
+      const plain = await t.engine.sessions.commit(t.space, ref.sessionId, { by: by() });
+      expect(fake.calls.length).toBe(before);
+      expect(plain.message.split("\n")[0]).toBe("chore: update src/greeting.ts");
+    } finally {
+      caps.fork = true;
+    }
   });
 });

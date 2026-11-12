@@ -83,6 +83,11 @@ export interface HarnessCapabilities {
    * the engine then gives it the default folder only.
    */
   extraDirs?: boolean;
+  /**
+   * Resumes a copy of a conversation (`RunRequest.fork`, Claude: `--fork-session`): the run sees
+   * the conversation so far, and whatever it adds is not part of the original. Absent = false.
+   */
+  fork?: boolean;
 }
 
 /** The credential the engine's model proxy adds on the host side (S-01). */
@@ -191,6 +196,12 @@ export interface RunRequest {
    * `summaryRequest`). Adapters may skip skills and tools for it. Default `turn`.
    */
   purpose?: "turn" | "summary";
+  /**
+   * Resume only, and only for a harness with `capabilities.fork`: continue a copy of the
+   * conversation, so the original is left as it was. Used for short asks mid-conversation (a
+   * writeup) that must not show up in the agent's next real turn.
+   */
+  fork?: boolean;
   /** Default "standard". "untrusted": design §6.1; only for a harness with `capabilities.untrusted`. */
   profile?: RunProfile;
   /** Set when the engine proxies the model API for this run: the adapter points the CLI at it. */
@@ -427,6 +438,7 @@ export const harnessCapabilitiesSchema = z.strictObject({
   permissionPrompt: z.boolean().optional(),
   untrusted: z.boolean().optional(),
   extraDirs: z.boolean().optional(),
+  fork: z.boolean().optional(),
 });
 
 export const harnessModelSchema = z.strictObject({

@@ -54,6 +54,8 @@ export const CLAUDE_CAPABILITIES: HarnessCapabilities = {
   untrusted: true,
   // The agent's other folders, one `--add-dir` each with the checkout's rules (`buildClaudeArgs`).
   extraDirs: true,
+  // `--resume <id> --fork-session` (RunRequest.fork): a copy of the conversation, the original untouched.
+  fork: true,
 };
 
 /** Hosts the CLI reached through a CONNECT proxy on 2.1.322 with nonessential traffic left on. */
@@ -214,8 +216,10 @@ export function createClaudeHarness(o: ClaudeHarnessOptions = {}): Harness {
             `claude: could not prepare the run (${err instanceof Error ? err.message : String(err)})`,
           );
         }
+        // A fork gets a new conversation id from the CLI (system/init): it is reported from there.
+        const forked = mode === "resume" && req.fork === true;
         const state = createStreamState({
-          conversationId,
+          conversationId: forked ? null : conversationId,
           workdir: req.workdir,
           priorCostMicrousd: req.priorCostMicrousd,
           model: req.model,
@@ -225,7 +229,7 @@ export function createClaudeHarness(o: ClaudeHarnessOptions = {}): Harness {
           prepared,
           name: "claude",
           // Known before the first byte (--session-id / --resume), so the engine can store it at once.
-          initial: [{ kind: "conversation", id: conversationId }],
+          initial: forked ? [] : [{ kind: "conversation", id: conversationId }],
           map: (message) => mapClaudeMessage(message, state),
           flush: () => closeOpenTools(state),
         });
