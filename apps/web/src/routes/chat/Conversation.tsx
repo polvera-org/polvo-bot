@@ -272,7 +272,7 @@ const Turn = memo(function Turn({ row, newest, actionable }: TurnProps) {
         {run.report && run.report.files.length > 0 ? (
           <ChangesCard run={run} actionable={actionable} />
         ) : null}
-        <EndCard run={run} prompt={row.prompt.text} canAct={newest} />
+        <EndCard run={run} prompt={row.prompt?.text ?? ""} canAct={newest} />
         {run.status === "cancelled" && run.steps.length === 0 ? (
           <p className="chat-quiet">You stopped this.</p>
         ) : null}
@@ -315,7 +315,7 @@ export function Conversation({
     .find(
       (r) =>
         r.kind === "turn" &&
-        r.prompt.sessionId === env.session?.id &&
+        r.sessionId === env.session?.id &&
         (r.run.report?.files.length ?? 0) > 0,
     );
   return (

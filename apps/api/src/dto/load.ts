@@ -272,7 +272,16 @@ export async function loadTranscript(
       // News for a lead (a child's report, a review decision): a card when it parses, else a message.
       const note = childNoteCardSchema.safeParse(m.card);
       if (note.success) {
-        items.push({ kind: "child_note", id: m.id, at: iso(m.createdAt), segmentIndex, text: m.text, note: note.data });
+        items.push({
+          kind: "child_note",
+          id: m.id,
+          at: iso(m.createdAt),
+          segmentIndex,
+          text: m.text,
+          note: note.data,
+          // The lead's answer lives in the run the note woke: without it the answer is never drawn.
+          runId: m.runId ?? null,
+        });
         continue;
       }
     }

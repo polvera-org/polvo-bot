@@ -406,7 +406,8 @@ describe.skipIf(!reachable)("chat", () => {
     if (bad.kind !== "started") throw new Error("not started");
     await finished(bad.runId);
     const page = (await call("GET", `/api/threads/${main.id}/messages`)).json<{ items: { kind: string; id: string; text?: string; note?: unknown }[] }>();
-    expect(page.items.find((i) => i.id === sent.messageId)).toMatchObject({ kind: "child_note", text: "A child reported.", note });
+    // It names the run it woke, so the lead's answer is drawn under the card.
+    expect(page.items.find((i) => i.id === sent.messageId)).toMatchObject({ kind: "child_note", text: "A child reported.", note, runId: sent.runId });
     expect(page.items.find((i) => i.id === bad.messageId)).toMatchObject({ kind: "message" });
     // The child chat is not in the sidebar and its DTO says it is a child.
     const c = threadSchema.parse((await call("GET", `/api/threads/${child.threadId}`)).json());

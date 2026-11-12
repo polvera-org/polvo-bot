@@ -143,6 +143,41 @@ describe("the timeline", () => {
     ]);
   });
 
+  it("draws the lead's answer under the children's note that woke it, between notes", () => {
+    const note = (n: number, runId: string | null): ThreadItem => ({
+      kind: "child_note",
+      id: `n${n}`,
+      at: at(n),
+      segmentIndex: 0,
+      text: `note ${n}`,
+      note: { kind: "child_note", entries: [] },
+      runId,
+    });
+    const rows = buildTimeline({
+      history: base([message(1, { runId: "r1" }), note(2, "r2"), note(3, null), note(4, "r4")], {
+        runs: {
+          r1: { id: "r1", status: "succeeded", sessionId: "s" } as RunDto,
+          r2: { id: "r2", status: "succeeded", sessionId: "s" } as RunDto,
+          r4: { id: "r4", status: "running", sessionId: "s" } as RunDto,
+        },
+        events: { r2: [{ runId: "r2", seq: 1, at: at(2), type: "run.status", status: "succeeded" }] as RunEvent[] },
+      }),
+      live: { ...newRunView("r4", "running"), lastSeq: 1 },
+    });
+    expect(rows.map((r) => r.kind)).toEqual(["day", "message", "turn", "note", "turn", "note", "note", "turn"]);
+    const turns = rows.flatMap((r) => (r.kind === "turn" ? [r] : []));
+    expect(turns.map((t) => t.run.runId)).toEqual(["r1", "r2", "r4"]);
+    expect(turns.map((t) => t.prompt?.id ?? null)).toEqual(["m1", null, null]);
+    expect(turns.map((t) => t.sessionId)).toEqual(["s", "s", "s"]);
+    expect(turns[2]?.live).toBe(true);
+  });
+
+  it("always draws the run in flight, even when no item claims it", () => {
+    const live = { ...newRunView("r9", "running"), lastSeq: 1 };
+    const rows = buildTimeline({ history: base([message(1)]), live });
+    expect(rows.at(-1)).toMatchObject({ kind: "turn", live: true, prompt: null });
+  });
+
   it("puts each run's turn right after its prompt; the live run is drawn from the stream", () => {
     const live = { ...newRunView("r2", "running"), lastSeq: 3 };
     const rows = buildTimeline({
@@ -156,7 +191,7 @@ describe("the timeline", () => {
     const turns = rows.flatMap((r) => (r.kind === "turn" ? [r] : []));
     expect(turns.map((t) => t.live)).toEqual([false, true]);
     expect(turns[1]?.run).toBe(live);
-    expect(turns[0]?.prompt.id).toBe("m1");
+    expect(turns[0]?.prompt?.id).toBe("m1");
     // A message waiting its turn has no turn, and does not join the bubble before it.
     expect(rows.at(-1)).toMatchObject({ kind: "message", first: true, last: true });
     expect(queuedMessages(base([message(1), message(3, { status: "queued" })])).map((m) => m.id)).toEqual(["m3"]);

@@ -130,8 +130,10 @@ export type Row =
       at: string;
       run: RunView;
       live: boolean;
-      /** The message that started the run. */
-      prompt: MessageDto;
+      /** The message that started the run; null for a run news about children woke. */
+      prompt: MessageDto | null;
+      /** The conversation the run belongs to (whose changes it can keep). */
+      sessionId: string | null;
     }
   | { kind: "routine"; id: string; at: string; run: AutomationRunDto; summary: string | null }
   | { kind: "note"; id: string; at: string; note: ChildNoteCard };
@@ -177,6 +179,35 @@ export function buildTimeline({ history, live }: TimelineInput): Row[] {
     }
   };
 
+  // Every run is drawn once: under the message or the note that started it, or, failing that, at
+  // its place in time, so the agent's answer is never lost (news about children wakes the lead
+  // with no message of the owner's).
+  const drawn = new Set<string>();
+  const turnOf = (runId: string, at: string, prompt: MessageDto | null): Row | null => {
+    if (drawn.has(runId)) return null;
+    const run = history.runs[runId];
+    const view =
+      live?.runId === runId
+        ? live
+        : history.events[runId]
+          ? replayOnce(runId, history.events[runId])
+          : run
+            ? // Known but not replayable yet (it just started): an empty turn in its real state.
+              newRunView(run.id, run.status)
+            : null;
+    if (!view) return null;
+    drawn.add(runId);
+    return {
+      kind: "turn",
+      id: `turn:${runId}`,
+      at: view.startedAt ?? at,
+      run: view,
+      live: live?.runId === runId,
+      prompt,
+      sessionId: prompt?.sessionId ?? run?.sessionId ?? null,
+    };
+  };
+
   for (const item of history.items) {
     pushDay(item.at);
     if (item.kind === "divider") {
@@ -196,30 +227,20 @@ export function buildTimeline({ history, live }: TimelineInput): Row[] {
     // News about a lead's children (a report, a review decision): one card, a line per child.
     if (item.kind === "child_note") {
       rows.push({ kind: "note", id: item.id, at: item.at, note: item.note });
+      const woke = item.runId ? turnOf(item.runId, item.at, null) : null;
+      if (woke) rows.push(woke);
       continue;
     }
     const { message } = item;
     rows.push({ kind: "message", id: item.id, at: item.at, message, first: true, last: true });
-    if (!message.runId) continue;
-    const run = history.runs[message.runId];
-    const view =
-      live?.runId === message.runId
-        ? live
-        : history.events[message.runId]
-          ? replayOnce(message.runId, history.events[message.runId]!)
-          : run
-            ? // Known but not replayable yet (it just started): an empty turn in its real state.
-              newRunView(run.id, run.status)
-            : null;
-    if (!view) continue;
-    rows.push({
-      kind: "turn",
-      id: `turn:${message.runId}`,
-      at: view.startedAt ?? item.at,
-      run: view,
-      live: live?.runId === message.runId,
-      prompt: message,
-    });
+    const turn = message.runId ? turnOf(message.runId, item.at, message) : null;
+    if (turn) rows.push(turn);
+  }
+
+  // The run in flight is always on screen, even when no item above claims it yet.
+  if (live && !drawn.has(live.runId)) {
+    const turn = turnOf(live.runId, live.startedAt ?? new Date().toISOString(), null);
+    if (turn) rows.push(turn);
   }
 
   // Group neighbouring bubbles from the same author.

@@ -157,7 +157,13 @@ export type ThreadItem =
     })
   | (ThreadItemBase & { kind: "routine_run"; run: AutomationRunDto; summary: string | null })
   /** A host message in a lead's chat about its children (a report, a review decision, a pull request). */
-  | (ThreadItemBase & { kind: "child_note"; text: string; note: ChildNoteCard });
+  | (ThreadItemBase & {
+      kind: "child_note";
+      text: string;
+      note: ChildNoteCard;
+      /** The lead's run the note woke, when it started one: its answer is drawn under the card. */
+      runId?: string | null;
+    });
 
 /** Items per page of `GET /threads/:id/messages` when `limit` is not given. */
 export const THREAD_PAGE_SIZE = 40;
