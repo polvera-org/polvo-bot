@@ -3,7 +3,7 @@
 # Validate with: node <ministack>/scripts/validate-flow.mjs docs/plans/office.flow.yaml
 
 slug: office
-name: "Office: folderless children and the live team view"
+name: "Office: folderless children, the live team view, PRs that read well"
 summary: >-
   A lead can spawn children that need no repository (research, writing to chat), so they run in
   parallel like coding children. A new /office page draws the team picture live: which agents
@@ -72,6 +72,23 @@ steps:
       - apps/web/test
     status: todo
 
+  - id: pr-writeup
+    phase: implement
+    agent: ada
+    title: "Commits and PRs that read well: the chat's agent writes a Conventional Commit message, a descriptive branch name and a PR description (what, why, checks done, context for a reviewer); never its chat reply. The PR review's meta.json gets the PR's real base branch (Opus)"
+    depends_on: [plan-approval]
+    artifacts:
+      - packages/engine/src/sessions/actions.ts
+      - packages/engine/src/sessions/writeup.ts
+      - packages/engine/src/runs/runner.ts
+      - packages/engine/src/sessions/workdir.ts
+      - packages/workspaces/src/workspaces.ts
+      - packages/plugins/github/src
+      - apps/web/src/routes/chat/cards.tsx
+      - apps/web/src/routes/chat/ThreadScreen.tsx
+      - packages/engine/test/sessions
+    status: todo
+
   - id: proto-look
     phase: implement
     agent: nicolas
@@ -95,8 +112,8 @@ steps:
   - id: review
     phase: verify
     agent: nebula
-    title: "QA and security review: a scratch child cannot reach a folder, merge or push; /office shows only this space's agents; acceptance criteria (Opus)"
-    depends_on: [scratch-children, office-wire]
+    title: "QA and security review: a scratch child cannot reach a folder, merge or push; /office shows only this space's agents; the writeup is data, cannot inject into git or GitHub; acceptance criteria (Opus)"
+    depends_on: [scratch-children, office-wire, pr-writeup]
     artifacts: [docs/reviews/office-review.md]
     status: todo
 
@@ -136,7 +153,7 @@ steps:
   - id: docs
     phase: document
     agent: rosetta
-    title: "Docs: scratch children in docs/orchestration.md, the /office page, the changelog (Sonnet)"
+    title: "Docs: scratch children in docs/orchestration.md, the /office page, commit and PR writeups, the changelog (Sonnet)"
     depends_on: [full-run]
     artifacts:
       - docs/orchestration.md

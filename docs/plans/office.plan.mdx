@@ -1,13 +1,13 @@
 ---
 slug: office
-name: "Office: folderless children and the live team view"
+name: "Office: folderless children, the live team view, PRs that read well"
 ---
 
 import { ExecutionFlowchart, TodoList, PhaseTimeline } from "ministack/components";
 
-# Office: folderless children and the live team view
+# Office: folderless children, the live team view, PRs that read well
 
-A lead can only run children in parallel when each gets a copy of a repository, so research and writing still go one helper at a time. This round adds children with no folder, and an /office page that shows the team live: who is running, how many runs of each at once, and who each one works for.
+A lead can only run children in parallel when each gets a copy of a repository, so research and writing still go one helper at a time. This round adds children with no folder, and an /office page that shows the team live: who is running, how many runs of each at once, and who each one works for. It also makes the commits and pull requests Polvo opens read like a careful engineer wrote them, and fixes the base branch the PR review sees.
 
 <PhaseTimeline src="./office.flow.yaml" />
 
@@ -17,6 +17,8 @@ A lead can only run children in parallel when each gets a copy of a repository, 
 - "Let's add a /office view that shows exactly this same component [the team picture] where we can see live which agents are running, and a counter of how many replicas of that agent are running."
 - "We could also update the wording if there are multiple agents delegating to a same agent to say: working for: agent a, agent b."
 - "This view should be accessible by clicking the 0 of 6 running indicator above the agents list in the sidebar, and we should change that to be text-only: OVERVIEW - X OUT OF Y RUNNING with OVERVIEW being styled clearly as a link."
+- "PRs created through polvo should also get a generated branch name that's more descriptive and a description that explains in a couple sentences what the PR is and what it's for, which checks were already done and some technical context for a reviewer."
+- Polvo's PR review on polvo-bot#1 found two real problems, confirmed by the owner: the commit message was the agent's chat reply ("Quill's part is done, but Scout's part was refused…"), and the review's `.polvo/pr/meta.json` said `baseBranch: main` while the PR targets `dev`. Its third finding (an HTML page beside the Markdown docs) is intended: the owner wants HTML as a more visual second docs surface, even if it repeats the Markdown for now.
 
 ## What exists today
 
@@ -27,6 +29,11 @@ Checked on `dev` at `97f84e0`.
 - **Live children count against the limit** while their state is not `merged` or `rejected` (`BUSY_CHILD_STATES`).
 - **The team picture** is `apps/web/src/routes/team/TeamPicture.tsx`, fed by `buildTeam` and `memberNow` in `model.ts`. "for Polvo" comes from `team.workingFor(id)`, which returns one asker. `inUse` on a line comes from `linesInUse` in `apps/api/src/routes/team.ts`: active runs joined to their `parent_run_id`.
 - **The sidebar meter** is `apps/web/src/layout/SlotMeter.tsx` ("3 of 4 running · 2 waiting" with pips), from `GET /api/instance/capacity` (`useCapacity`).
+
+- **The commit message is the chat reply.** "Keep" in a run card commits with `run.report?.summary` (`apps/web/src/routes/chat/cards.tsx:337`), which is the agent's last answer to the owner.
+- **The PR is bare.** "Open pull request" sends the title `Changes from ${agent}` and no body (`ThreadScreen.tsx:334`, `requestPr` in `packages/engine/src/sessions/actions.ts`). The remote branch is the local one, `agent/<slug>`.
+- **The review's base branch is the folder's, not the PR's.** `createPinned` (`packages/engine/src/sessions/workdir.ts`) passes `workspace.baseBranch` to `createPinnedCheckout`, which writes it to `meta.json` and diffs against it.
+- **A way to ask the chat's own agent for text already exists:** `runs.summarize` (`packages/engine/src/runs/runner.ts`) resumes the harness conversation for a short answer, with a transcript fallback.
 
 ## Decisions
 
@@ -42,6 +49,13 @@ Nova's, taken for the owner to approve with the plan.
 8. **Who a run works for**: the agent of its parent run (a handed-off run), or, for a child chat, the agent of the lead's chat (`threads.parent_thread_id`). A child's line counts as in use on /team too.
 9. **The sidebar line** is text only: "OVERVIEW · 3 OUT OF 6 RUNNING", plus " · 2 WAITING" when runs wait. OVERVIEW is a link to /office, styled as a link (underline, link color, hover and focus states). The pips go.
 10. **Live**: /office polls `GET /api/office` every 2 seconds while the page is open and the tab is visible. No new event stream.
+
+11. **The chat's own agent writes the writeup**, the same way `runs.summarize` does: one short resumed run that answers in JSON. It knows what it changed and what it ran. Fields: `commit` (a Conventional Commit subject, at most 72 characters, plus an optional body), `branch` (a short kebab slug), `prTitle`, `prBody`. Without a resumable harness, a plain fallback built from the changed files.
+12. **The PR body has four parts**: what the change is and what it is for (two or three sentences), checks already done (the folder check result recorded by `run_checks`, plus the tests the agent says it ran, labeled as its own account), technical context for a reviewer, and a footer naming the chat and agent.
+13. **The remote branch is `polvo/<slug>`**, with a short suffix when the name is taken. The local branch stays `agent/<slug>`, so the confinement rules do not change.
+14. **The writeup is data.** Validated with zod, trimmed, control characters stripped. It never reaches a shell; git gets it through arguments, GitHub through the API body. If it fails validation, the fallback is used.
+15. **The approval card shows the writeup** (branch, title, the start of the body) before the owner approves, as it shows the title today. "Keep" commits with the writeup's message, not the reply.
+16. **The PR review checkout uses the PR's own base** (`pr.baseRef`) for the diff and `meta.json`.
 
 ## The contract
 
@@ -73,6 +87,9 @@ Kinds, state, migration, spawn, merge/sync refusals, `message_child` from `done`
 
 ### office-proto (Opus)
 On mock data. `/office` route with `handle: { focus: true }`, a mock office fixture with several runs of one agent and one agent working for two others. TeamPicture gets a read-only mode (no drag, tap opens the default chat) and the counter. `model.ts` gets the list wording. `SlotMeter.tsx` becomes the text line with the link. Our own components only, both themes, phone width. No Playwright.
+
+### pr-writeup (Opus)
+`packages/engine/src/sessions/writeup.ts`: `writeup(space, sessionId)` built on the summarize path in `runner.ts`. Used by "Keep" (commit message) and `requestPr` (branch, title, body). The client stops sending `run.report.summary` and `Changes from …`; the server decides. `workspaces.push` learns a remote branch name different from the local one. The pinned PR checkout takes the PR's base ref from the github plugin. Tests: a reply-like answer never becomes a commit message, a bad JSON answer falls back, the remote branch name collision, `meta.json` has the PR's base.
 
 ### proto-look (owner)
 Light, dark and phone. Says what to change.
