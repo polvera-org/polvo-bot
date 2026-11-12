@@ -1076,6 +1076,8 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
       branch?: string;
       /** For the diff: the branch the change targets. */
       baseBranch?: string | null;
+      /** Written to `meta.json` as `baseNote`: why the diff is against another base than asked. */
+      baseNote?: string;
       runAs: RunAs | null;
       gid?: number | null;
       auth?: GitAuth;
@@ -1263,6 +1265,7 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
           fetchRef: o.fetchRef,
           sha: o.sha,
           baseBranch: o.baseBranch ?? null,
+          ...(o.baseNote ? { baseNote: o.baseNote } : {}),
           mergeBase,
           mode: o.mode,
           hidden: roots,

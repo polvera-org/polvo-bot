@@ -14,7 +14,7 @@ import {
   upsertSessionWorkspace,
 } from "@polvo/db";
 import type { Agent, Session, SessionWorkspace, Workspace } from "@polvo/db";
-import { isWorkspaceError, makeSlug } from "@polvo/workspaces";
+import { isBranchName, isWorkspaceError, makeSlug } from "@polvo/workspaces";
 import type { CheckoutRef, GitAuth, Workspaces } from "@polvo/workspaces";
 
 import { inSpace } from "../core/context.js";
@@ -423,6 +423,12 @@ export function createWorkdirs(deps: WorkdirDeps) {
     if (pin.mode === "edit" && !pin.branch)
       throw new EngineError("invalid", "An edit checkout needs its agent/* branch.");
     const mirrorPath = spaces.paths(rt).mirror(workspace.id);
+    // A base name git allows but our check refuses (rare) would fail the whole review: the diff is
+    // made against the folder's base instead, and meta.json says so (review m5).
+    const usable = !pin.baseRef || isBranchName(pin.baseRef);
+    const baseNote = usable
+      ? undefined
+      : `The pull request's base branch name could not be used, so the diff is against the folder's base branch${workspace.baseBranch ? ` (${workspace.baseBranch})` : ""} instead. It may include changes that are not part of this pull request.`;
     const create = (auth?: GitAuth) =>
       workspaces.createPinnedCheckout({
         mirrorPath,
@@ -433,7 +439,8 @@ export function createWorkdirs(deps: WorkdirDeps) {
         ...(pin.mode === "edit" && pin.branch ? { branch: pin.branch } : {}),
         // A pull request's own base, not the folder's: they differ when the PR targets another
         // branch than the repository's default (the review of polvo-bot#1 saw "main" for "dev").
-        baseBranch: pin.baseRef || workspace.baseBranch,
+        baseBranch: (usable && pin.baseRef) || workspace.baseBranch,
+        ...(baseNote ? { baseNote } : {}),
         runAs: rt.runAs,
         gid: rt.gid,
         ...(auth ? { auth } : {}),
