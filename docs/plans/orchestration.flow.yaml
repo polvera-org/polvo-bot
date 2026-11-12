@@ -261,7 +261,7 @@ steps:
     title: "Release to the homelab: fresh database, test Postgres and firewall rule, measure the machine and set POLVO_MAX_RUNS, then a real lead spawning two children on polvo-bot (Nova)"
     depends_on: [full-run]
     artifacts: []
-    status: doing
+    status: done
 
   - id: owner-test
     phase: verify
@@ -269,7 +269,7 @@ steps:
     title: "Owner runs a real parallel job from the phone and the browser (human)"
     depends_on: [release]
     artifacts: []
-    status: todo
+    status: doing
 
   # ---- document -------------------------------------------------------------------------------------
   - id: docs
@@ -285,4 +285,4 @@ steps:
       - packages/workspaces/README.md
       - deploy/homelab/README.md
       - CHANGELOG.md
-    status: doing
+    status: done
