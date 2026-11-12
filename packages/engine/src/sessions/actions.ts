@@ -23,7 +23,7 @@ import {
 } from "@polvo/db";
 import type { Session, SessionChanges, SessionWorkspace, Workspace } from "@polvo/db";
 import { isWorkspaceError, stripUserInfo } from "@polvo/workspaces";
-import type { CheckoutRef, CheckoutStatus, FilePatch, Workspaces } from "@polvo/workspaces";
+import type { CheckoutRef, CheckoutStatus, FilePatch, Release, Workspaces } from "@polvo/workspaces";
 
 import type { ApprovalView, EngineApprovals } from "../approvals/index.js";
 import type { EngineAudit } from "../audit/index.js";
@@ -256,16 +256,25 @@ export function createSessionActions(d: SessionActionsDeps) {
       by: { userId: string };
       /** Set when `ref` is the session's checkout of an extra folder: its row is updated instead. */
       folder?: SessionWorkspace | null;
+      /**
+       * The calling run's lease of this copy (orchestration design 2.1): a host tool commits the
+       * lead's work while the lead's run holds the copy. Without it a run's lock answers `busy`.
+       */
+      lease?: Release;
     },
   ) {
     const folder = o.folder ?? null;
     const message = o.message.trim() || `Changes from ${session.title || "a chat"}`;
     let result: Awaited<ReturnType<Workspaces["commit"]>>;
     try {
-      result = await workspaces.commit(ref, {
-        message,
-        author: { name: rt.owner.name, email: rt.owner.email },
-      });
+      result = await workspaces.commit(
+        ref,
+        {
+          message,
+          author: { name: rt.owner.name, email: rt.owner.email },
+        },
+        o.lease ? { lease: o.lease } : undefined,
+      );
     } catch (err) {
       throw asEngineError(err, redactor);
     }
