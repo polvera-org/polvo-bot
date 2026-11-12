@@ -28,7 +28,7 @@ set. Errors are `WorkspaceError` with a `code` (`confinement`, `notfound`, `busy
 
 | Function | What it does |
 | --- | --- |
-| `createCheckout({ mirrorPath, checkoutPath, baseBranch, slug, runAs, gid?, memory? })` | Creates `agent/<slug>` in the mirror at the base tip, then, as the harness user, `git clone --shared --no-checkout` + `checkout -b`. Lays out `.polvo/{attachments,scratch,memory}` and links memory. Returns `{ branch, baseSha, checkoutPath }`. |
+| `createCheckout({ mirrorPath, checkoutPath, baseBranch, slug, runAs, gid?, memory?, from? })` | Creates `agent/<slug>` in the mirror at the base tip, then, as the harness user, `git clone --shared --no-checkout` + `checkout -b`. Lays out `.polvo/{attachments,scratch,memory}` and links memory. Returns `{ branch, baseSha, checkoutPath }`. With `from: { branch }` (an `agent/` branch of the same mirror, else `refused`; missing: `notfound`) the new branch starts at that branch's tip, and `baseSha` is that tip: a child cut from its lead. |
 | `createScratch({ path, gid, runAs?, memory? })` | Scratch folder for a chat with no workspace: same layout, no `.git` (WS-6). |
 | `linkMemory({ path, agentSlug, memoryDir, runAs })` | (Re)create `.polvo/memory/<agent>` in a checkout or scratch folder. |
 | `isClean(ref)` | The working tree equals the branch tip (ignoring `.polvo/`) and nothing was skipped. |
@@ -47,9 +47,9 @@ set. Errors are `WorkspaceError` with a `code` (`confinement`, `notfound`, `busy
 | `hasUnsavedWork(ref)` | Uncommitted changes or app commits on the branch. |
 | `diff(ref)` | `{ stat, patches, skipped, truncated }` against the branch tip. Sensitive files listed with `hidden: true`, no patch. Patches capped per file (`maxPatchBytes`), per diff (`maxDiffBytes`) and by count (`maxPatchFiles`). |
 | `diffFile(ref, path)` | One file's patch. Sensitive paths are refused. |
-| `commit(ref, { message, author, committer? })` | Commits the tree minus sensitive files onto the branch in the mirror, as the owner, then moves the checkout to the new commit as the harness user. `{ sha \| null, stat, skipped, skippedFiles, checkoutSynced }`. |
-| `foldAgentCommits(ref)` | At run end: HEAD back on the app's tip, the agent's commits become uncommitted changes (CHAT-25). `{ folded, commits }`. |
-| `discard(ref, { force? })` | Without `force`, `{ needsConfirm: true }` when there is unsaved work. Otherwise removes the checkout and the mirror branch. |
+| `commit(ref, { message, author, committer? }, { lease? })` | Commits the tree minus sensitive files onto the branch in the mirror, as the owner, then moves the checkout to the new commit as the harness user. `{ sha \| null, stat, skipped, skippedFiles, checkoutSynced }`. With the holding run's `lease` it runs during that run. |
+| `foldAgentCommits(ref)` | At run end: HEAD back on the app's tip, the agent's commits become uncommitted changes (CHAT-25). Waits first for leased actions on the checkout. `{ folded, commits }`. |
+| `discard(ref, { force? })` | Without `force`, `{ needsConfirm: true }` when there is unsaved work. Otherwise removes the checkout, the mirror branch and a pending merge. |
 | `push(ref, { remoteUrl, auth?, baseBranch? })` | Push `agent/<slug>` from the mirror: no `+`, never the base, nothing when there are no app commits, never CI configuration. |
 | `openPr({ remoteUrl, base, branch, title, body, token })` | GitHub REST PR, or the existing one on 422, or the compare URL. `compareUrl` is null for non-GitHub remotes. |
 
@@ -57,13 +57,48 @@ set. Errors are `WorkspaceError` with a `code` (`confinement`, `notfound`, `busy
 
 | Function | What it does |
 | --- | --- |
-| `acquireRun(checkoutPath)` | Hold a checkout for one harness process; returns `release()`. Waits for an action in progress. |
+| `acquireRun(checkoutPath)` | Hold a checkout for one harness process; returns `release()`, the run's **lease**. Waits for an action in progress. |
 | `isRunning(checkoutPath)` | A run holds or waits for the checkout. |
 
-`commit`, `discard`, `carryCheckout` and `push` throw `busy` while a run holds the checkout and are
-serialized with each other. `status`, `diff` and `diffFile` only read and are allowed during a run.
-Mirror operations take one mutex per mirror; memory commits one per memory repository.
-`KeyedMutex` and `CheckoutLocks` are exported.
+`commit`, `discard`, `carryCheckout`, `push`, `mergeInto`, `takeConflicts`, `finishMerge` and
+`removeChild` throw `busy` while a run holds the checkout and are serialized with each other.
+`status`, `diff` and `diffFile` only read and are allowed during a run. Mirror operations take one
+mutex per mirror; memory commits one per memory repository. `KeyedMutex` and `CheckoutLocks` are
+exported.
+
+**The lease** (orchestration design 2.1, 7.1). `commit`, `mergeInto`, `takeConflicts` and
+`finishMerge` take an optional last argument `{ lease }`: with the function `acquireRun` returned
+to the run that holds the checkout, they run during that run (a host tool call of the run);
+any other lease throws `busy`. Leased actions are serialized per checkout by a second mutex and
+re-check the holder once they have it. Calling the lease clears the holder at once (no new leased
+action starts; one queued throws `busy`), then releases the checkout only after the leased action
+in flight finished; `isRunning` stays true until then. `CheckoutLocks.action(key, fn, { lease })`
+and `CheckoutLocks.settle(key)` (resolves when no leased action runs or waits) are the building
+blocks. `discard`, `push`, `syncToBase`, `carryCheckout` and `removeChild` take no lease: they are
+never called inside a run.
+
+### Merges between chats (orchestration design 7)
+
+Branch names must be `agent/*` (else `refused`); a missing branch is `notfound`. The host runs git
+against the mirror, and changes a copy's files and `.git` only with plumbing as the harness user.
+
+| Function | What it does |
+| --- | --- |
+| `tryMerge({ mirrorPath, from, into })` | Trial merge with `git merge-tree --write-tree`. Changes nothing (no ref, no copy). `{ upToDate, clean, conflicts, tree, mergeBase, fromTip, intoTip, stat }`; `conflicts` sorted. `stat` is `from` against the merge base with `--no-renames`: `{ files, additions, deletions, paths, packageScriptsChanged }`. A rename counts as a deletion plus an addition (both paths, every line); a binary file is a file with 0 lines. |
+| `divergence({ mirrorPath, from, into })` | `{ ahead, behind }`: commits `from` has that `into` lacks, and the reverse. `into` may also be the base branch. |
+| `mergeInto({ from, into: CheckoutRef, message, author, expect? }, { lease? })` | Inside the copy's lock: the copy's HEAD must be its branch tip (`refused`, "commit this copy first"); `expect` tips that moved: `stale`; not clean: `conflict` with the paths; up to date: returns the tip. Then moves the copy's files first (`read-tree -m -u`, as the harness user; an unsaved edit in the way: `refused`, nothing changed), then a merge commit (always two parents) and `update-ref` guarded by the old tip, then the copy's HEAD. `{ sha, fromTip, checkoutSynced }`. Serves a child into its lead and a lead into its child (sync). |
+| `takeConflicts({ from, into }, { lease? })` | Writes a conflicted merge into the copy as unsaved changes, with markers. Records the pending merge in `<mirror>/polvo/merge/<slug>` first with `written: false`, moves the files, resets the copy's index to HEAD, then marks it `written: true`. No ref changes. Refuses (`refused`) when a merge is already pending or nothing conflicts. `{ conflicts, fromTip }`. |
+| `pendingMerge(ref)` | The pending merge (`{ from, fromTip, paths, written }`) or null. Takes no lock. `written: false` means an interrupted `takeConflicts`; an unreadable file reads as one. |
+| `dropPendingMerge(ref)` | Deletes the pending merge (for an interrupted one). Takes no lock. |
+| `finishMerge(into, { message, author }, { lease? })` | No pending merge: `notfound`; `written: false`: `stale`. A conflicted path still holding a line that starts with `<<<<<<< ` or `>>>>>>> `: `conflict` naming the paths (read with `lstat`, never through a symlink; binary and non-regular files skipped). Else commits the copy as `commit` does, with the pending `fromTip` as second parent, also when the tree is unchanged, and deletes the pending merge. `{ sha, checkoutSynced }`. |
+| `removeChild(ref, { keepBranch: true } \| { mergedInto })` | Inside the copy's lock, no lease (`busy` during a run): removes the copy, its host index and its pending merge. Without `keepBranch`, the branch must be contained in `mergedInto` (else `refused`, and nothing is removed), then it is deleted. |
+| `assertGit(min?)` | `{ version }`, or `unsupported` below `min` (default 2.38.0): `Polvo needs git 2.38 or newer (found X). Merging children uses "git merge-tree --write-tree".` Also exported as a function, with the pure `checkGitVersion(output, min?)`. |
+
+A normal `commit` while a merge is pending has one parent; the merge can still be finished later.
+Before moving a copy's files the host refreshes the copy's index (`update-index -q --refresh`, as
+the harness user): after a host commit its entries carry no stat data and `read-tree` would call
+every such file changed. Like `read-tree -u`, the refresh may run a clean filter the agent
+configured in its own `.git/config`, as the harness user only.
 
 ### Memory (6.4) and attachments (6.7)
 
