@@ -1,0 +1,144 @@
+# ministack execution flow: office. Children without a folder run in parallel too, and an
+# /office page shows the team live: who is running, how many copies of each, and for whom.
+# Validate with: node <ministack>/scripts/validate-flow.mjs docs/plans/office.flow.yaml
+
+slug: office
+name: "Office: folderless children and the live team view"
+summary: >-
+  A lead can spawn children that need no repository (research, writing to chat), so they run in
+  parallel like coding children. A new /office page draws the team picture live: which agents
+  are running, how many runs of each at once, and who each is working for. The sidebar meter
+  becomes "OVERVIEW · X OUT OF Y RUNNING", with OVERVIEW a link to /office. The model for each
+  step is in its title.
+created: "2026-11-12"
+phases: [plan, implement, verify, document]
+
+steps:
+  # ---- plan ---------------------------------------------------------------------------------------
+  - id: plan
+    phase: plan
+    agent: nova
+    title: "Write the flow and the plan (Nova)"
+    depends_on: []
+    artifacts: [docs/plans/office.flow.yaml, docs/plans/office.plan.mdx]
+    status: done
+
+  - id: plan-approval
+    phase: plan
+    agent: nicolas
+    title: "Owner approves the plan in the browser (human)"
+    depends_on: [plan]
+    artifacts: []
+    status: doing
+
+  # ---- implement, wave 1: three builders in parallel, no shared files -----------------------------
+  - id: scratch-children
+    phase: implement
+    agent: ada
+    title: "Folderless children: a third child kind 'scratch' with no copy; spawn takes folder 'none' and makes one when the lead has no folder; merge and sync refuse, the report is the result; the lead's guide says when to use it (Opus)"
+    depends_on: [plan-approval]
+    artifacts:
+      - packages/shared/src/orchestration.ts
+      - packages/db/src/schema/tenant.ts
+      - packages/db/drizzle/tenant
+      - packages/engine/src/orchestration
+      - packages/engine/test/orchestration
+    status: todo
+
+  - id: office-api
+    phase: implement
+    agent: ada
+    title: "Live team API: GET /api/office with each agent's running and waiting runs and who they work for (handed-off runs and spawned children); team lines count a spawned child as in use (Opus)"
+    depends_on: [plan-approval]
+    artifacts:
+      - packages/shared/src/office.ts
+      - apps/api/src/routes/office.ts
+      - apps/api/src/routes/team.ts
+      - apps/api/test/office.test.ts
+    status: todo
+
+  - id: office-proto
+    phase: implement
+    agent: ada
+    title: "Web prototype on mock data: /office page with the team picture read-only, a run counter on each octopus, 'for Polvo, Juno' under a name, and the sidebar line 'OVERVIEW · X OUT OF Y RUNNING' (Opus)"
+    depends_on: [plan-approval]
+    artifacts:
+      - apps/web/src/routes/office
+      - apps/web/src/routes/team/model.ts
+      - apps/web/src/routes/team/TeamPicture.tsx
+      - apps/web/src/routes/team/team.css
+      - apps/web/src/layout/SlotMeter.tsx
+      - apps/web/src/mock
+      - apps/web/test
+    status: todo
+
+  - id: proto-look
+    phase: implement
+    agent: nicolas
+    title: "Owner looks at /office and the sidebar line in the browser, light, dark and phone, and says what to change (human)"
+    depends_on: [office-proto]
+    artifacts: []
+    status: todo
+
+  # ---- implement, wave 2 ----------------------------------------------------------------------------
+  - id: office-wire
+    phase: implement
+    agent: ada
+    title: "Wire /office to the real API, refreshed every 2 seconds while the page is open and the tab is visible (Opus)"
+    depends_on: [proto-look, office-api]
+    artifacts:
+      - apps/web/src/api
+      - apps/web/src/routes/office
+    status: todo
+
+  # ---- verify ---------------------------------------------------------------------------------------
+  - id: review
+    phase: verify
+    agent: nebula
+    title: "QA and security review: a scratch child cannot reach a folder, merge or push; /office shows only this space's agents; acceptance criteria (Opus)"
+    depends_on: [scratch-children, office-wire]
+    artifacts: [docs/reviews/office-review.md]
+    status: todo
+
+  - id: fixes
+    phase: verify
+    agent: ada
+    title: "Fix what the review found (Opus)"
+    depends_on: [review]
+    artifacts: []
+    status: todo
+
+  - id: full-run
+    phase: verify
+    agent: nova
+    title: "One full run: build, lint, typecheck, every test; merge into dev and main (Nova)"
+    depends_on: [fixes]
+    artifacts: []
+    status: todo
+
+  - id: release
+    phase: verify
+    agent: nova
+    title: "Release to the homelab and check /api/office answers (Nova)"
+    depends_on: [full-run]
+    artifacts: []
+    status: todo
+
+  - id: owner-test
+    phase: verify
+    agent: nicolas
+    title: "Owner asks Polvo for Quill and Scout in parallel and watches /office (human)"
+    depends_on: [release]
+    artifacts: []
+    status: todo
+
+  # ---- document -------------------------------------------------------------------------------------
+  - id: docs
+    phase: document
+    agent: rosetta
+    title: "Docs: scratch children in docs/orchestration.md, the /office page, the changelog (Sonnet)"
+    depends_on: [full-run]
+    artifacts:
+      - docs/orchestration.md
+      - CHANGELOG.md
+    status: todo

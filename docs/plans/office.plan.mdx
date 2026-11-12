@@ -1,0 +1,93 @@
+---
+slug: office
+name: "Office: folderless children and the live team view"
+---
+
+import { ExecutionFlowchart, TodoList, PhaseTimeline } from "ministack/components";
+
+# Office: folderless children and the live team view
+
+A lead can only run children in parallel when each gets a copy of a repository, so research and writing still go one helper at a time. This round adds children with no folder, and an /office page that shows the team live: who is running, how many runs of each at once, and who each one works for.
+
+<PhaseTimeline src="./office.flow.yaml" />
+
+## What the owner asked for
+
+- "Yes, let helpers without a folder run in parallel too."
+- "Let's add a /office view that shows exactly this same component [the team picture] where we can see live which agents are running, and a counter of how many replicas of that agent are running."
+- "We could also update the wording if there are multiple agents delegating to a same agent to say: working for: agent a, agent b."
+- "This view should be accessible by clicking the 0 of 6 running indicator above the agents list in the sidebar, and we should change that to be text-only: OVERVIEW - X OUT OF Y RUNNING with OVERVIEW being styled clearly as a link."
+
+## What exists today
+
+Checked on `dev` at `97f84e0`.
+
+- **Spawn needs a repository.** `packages/engine/src/orchestration/spawn.ts` refuses with `needs_repository` ("You are in Scratch. Pass folder with a repository folder.") when the lead's chat has no folder. Child kinds are `stacked` and `independent` (`CHILD_KINDS` in `packages/shared/src/orchestration.ts` and `packages/db/src/schema/tenant.ts`, check `children_kind_check`).
+- **A chat with no folder already works**: its segment runs in a scratch folder (`paths.scratch(session.id)`, `packages/engine/src/sessions/workdir.ts`).
+- **Live children count against the limit** while their state is not `merged` or `rejected` (`BUSY_CHILD_STATES`).
+- **The team picture** is `apps/web/src/routes/team/TeamPicture.tsx`, fed by `buildTeam` and `memberNow` in `model.ts`. "for Polvo" comes from `team.workingFor(id)`, which returns one asker. `inUse` on a line comes from `linesInUse` in `apps/api/src/routes/team.ts`: active runs joined to their `parent_run_id`.
+- **The sidebar meter** is `apps/web/src/layout/SlotMeter.tsx` ("3 of 4 running · 2 waiting" with pips), from `GET /api/instance/capacity` (`useCapacity`).
+
+## Decisions
+
+Nova's, taken for the owner to approve with the plan.
+
+1. **A third child kind, `scratch`.** No copy, no branch, no merge. The child runs in its own scratch folder like any chat without a folder. Its report is the result.
+2. **When a child is `scratch`**: the lead passes `folder: "none"`, or the lead's chat has no folder and passes none (this replaces the `needs_repository` refusal). A lead with a folder still gets `stacked` by default.
+3. **A new child state, `done`**, for a scratch child whose run ended with an answer. `done` is not busy, so it frees its place under the limit. `message_child` on a `done` child sends it back to work. `merge_child` and `sync_child` refuse a scratch child with a plain sentence ("Quill's work has no folder: its report is the result."). `stop_child` still stops one that is running.
+4. **What a scratch child may use**: the lead's grants intersected with the child agent's own, as today, minus folder access. It never gets the lead's folder.
+5. **/office is read-only.** The same picture as /team, no dragging, no editing lines. A tap opens that agent's default chat. A line glows while a run on it is active.
+6. **The run counter** sits by the octopus when an agent has 2 or more runs at once ("×3"). With one run the word under the name is enough. The owner can change this at the prototype look.
+7. **"Working for" lists everyone.** The word under the name becomes "for Polvo, Juno", or "for Polvo, Juno +2" past two. A run the owner started counts as "you" ("for you, Polvo"). Alone, an owner's run still says "Working". The same wording goes on /team, since both use `model.ts`.
+8. **Who a run works for**: the agent of its parent run (a handed-off run), or, for a child chat, the agent of the lead's chat (`threads.parent_thread_id`). A child's line counts as in use on /team too.
+9. **The sidebar line** is text only: "OVERVIEW · 3 OUT OF 6 RUNNING", plus " · 2 WAITING" when runs wait. OVERVIEW is a link to /office, styled as a link (underline, link color, hover and focus states). The pips go.
+10. **Live**: /office polls `GET /api/office` every 2 seconds while the page is open and the tab is visible. No new event stream.
+
+## The contract
+
+```ts
+// packages/shared/src/office.ts
+export const officeAgentSchema = z.object({
+  agentId: z.string(),
+  running: z.number().int().nonnegative(), // runs in a slot now
+  waiting: z.number().int().nonnegative(), // runs queued for a slot
+  workingFor: z.array(z.object({ kind: z.enum(["owner", "agent"]), agentId: z.string().nullable(), name: z.string() })),
+});
+export const officeSchema = z.object({
+  agents: z.array(officeAgentSchema), // only agents with running or waiting runs
+  capacity: capacitySchema,           // the same numbers as /api/instance/capacity
+});
+```
+
+`GET /api/office`: the caller's space only, the same auth as `/api/team/edges`. One query over active runs (`status in ('queued','running')`), grouped by agent.
+
+`spawn` input: `folder` also takes `"none"`. Child kind `scratch`, child state `done`, a tenant migration `0010` for both check constraints.
+
+## Step briefs
+
+### scratch-children (Opus)
+Kinds, state, migration, spawn, merge/sync refusals, `message_child` from `done`, recovery after a restart (a scratch child has no copy to look for), the lead guide (`guide.ts`): use `folder: "none"` for research, writing and anything that does not change a repository. Tests in `packages/engine/test/orchestration`: spawn two scratch children from a lead with no folder, both run at once, both report, both end `done` and free their places.
+
+### office-api (Opus)
+`packages/shared/src/office.ts`, `apps/api/src/routes/office.ts`, and `linesInUse` in `team.ts` counting a child chat's runs as using the lead's line. Test the counts and the "working for" list, including two askers and an owner's run.
+
+### office-proto (Opus)
+On mock data. `/office` route with `handle: { focus: true }`, a mock office fixture with several runs of one agent and one agent working for two others. TeamPicture gets a read-only mode (no drag, tap opens the default chat) and the counter. `model.ts` gets the list wording. `SlotMeter.tsx` becomes the text line with the link. Our own components only, both themes, phone width. No Playwright.
+
+### proto-look (owner)
+Light, dark and phone. Says what to change.
+
+### office-wire (Opus)
+`useOffice()` in `apps/web/src/api`, 2 second poll while visible, mock switch kept.
+
+## Risks and open questions
+
+- **A scratch child still holds a run slot.** Six slots on the homelab, one kept for the owner and leads, so about five children at once.
+- **Folder access for helpers stays as it is.** Today a helper with no folder of its own works in the lead's folder. A scratch child never does. Nothing else changes.
+- **Release** follows the last round's rule: after the full run, merge to `dev` and `main` and release to the homelab, if the owner approves this plan with that.
+
+<ExecutionFlowchart src="./office.flow.yaml" />
+
+## Work
+
+<TodoList src="./office.flow.yaml" />
