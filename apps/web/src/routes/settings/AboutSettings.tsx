@@ -25,6 +25,7 @@ import {
   type HarnessCheck,
 } from "../../api";
 import { PageScaffold } from "../../components/PageScaffold";
+import { hardReload, RUNNING_BUILD, shortBuild } from "../../lib/update";
 import { DangerZone } from "./DangerZone";
 import "./settings.css";
 
@@ -58,6 +59,7 @@ export function AboutSettings() {
   const reset = useResetDemoData();
   const { toast } = useToast();
   const [confirmReset, setConfirmReset] = useState(false);
+  const [reloading, setReloading] = useState(false);
   const programs = setup.data ?? [];
 
   return (
@@ -88,6 +90,26 @@ export function AboutSettings() {
             <p className="set-lede">{safetyText(about.data)}</p>
           </div>
         )}
+      </RowGroup>
+
+      <RowGroup
+        title="This app"
+        note="If this device still shows an old copy of polvo, Reload now throws it away and loads the newest."
+        aside={
+          <Button
+            size="sm"
+            variant="ghost"
+            loading={reloading}
+            onClick={() => {
+              setReloading(true);
+              void hardReload();
+            }}
+          >
+            Reload now
+          </Button>
+        }
+      >
+        <NavRow label="Version" value={shortBuild(RUNNING_BUILD)} />
       </RowGroup>
 
       <RowGroup
