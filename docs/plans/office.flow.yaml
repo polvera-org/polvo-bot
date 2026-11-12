@@ -43,7 +43,7 @@ steps:
       - packages/db/drizzle/tenant
       - packages/engine/src/orchestration
       - packages/engine/test/orchestration
-    status: doing
+    status: done
 
   - id: office-api
     phase: implement
