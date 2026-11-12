@@ -131,6 +131,11 @@ export const POLVO_EXCLUDE_PATHSPECS = [
 
 export const SLUG_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 export const AGENT_BRANCH_RE = /^agent\/[a-z0-9]+(-[a-z0-9]+)*$/;
+/**
+ * The name an agent branch gets on the remote when a writeup named it: `polvo/<slug>`. The local
+ * branch stays `agent/<slug>`, so the confinement rules never see this name.
+ */
+export const POLVO_REMOTE_BRANCH_RE = /^polvo\/[a-z0-9]+(-[a-z0-9]+)*$/;
 const MAX_SLUG_LENGTH = 40;
 
 /** Lowercase ascii [a-z0-9-] from free text. Never empty, never a leading or trailing '-'. */

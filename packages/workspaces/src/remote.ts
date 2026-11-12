@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { WorkspaceError } from "./errors.js";
-import { AGENT_BRANCH_RE } from "./paths.js";
+import { AGENT_BRANCH_RE, POLVO_REMOTE_BRANCH_RE, assertBranchName } from "./paths.js";
 import type { Protocol } from "./proc.js";
 
 export type GitAuth =
@@ -245,10 +245,31 @@ export function assertPushable(branch: string, baseBranch?: string): void {
   }
 }
 
-/** Refspec for one push: the same name on both sides, no `+`, so never a force push. */
-export function pushRefspec(branch: string, baseBranch?: string): string {
+/**
+ * The guard on the name a push lands on: the agent branch's own name, or a `polvo/<slug>` name
+ * (at most 60 characters), and never the base branch.
+ */
+export function assertRemoteBranch(name: string, baseBranch?: string): void {
+  const ok =
+    (AGENT_BRANCH_RE.test(name) || (POLVO_REMOTE_BRANCH_RE.test(name) && name.length <= 60)) &&
+    name !== baseBranch;
+  if (!ok)
+    throw new WorkspaceError(
+      "refused",
+      `refusing to push to "${name}": only agent/* or polvo/* branches can be pushed`,
+    );
+  assertBranchName(name);
+}
+
+/**
+ * Refspec for one push: the local agent branch onto the same name, or onto `remoteBranch`. No `+`,
+ * so never a force push.
+ */
+export function pushRefspec(branch: string, baseBranch?: string, remoteBranch?: string): string {
   assertPushable(branch, baseBranch);
-  return `refs/heads/${branch}:refs/heads/${branch}`;
+  const to = remoteBranch ?? branch;
+  assertRemoteBranch(to, baseBranch);
+  return `refs/heads/${branch}:refs/heads/${to}`;
 }
 
 // ---- GitHub ----------------------------------------------------------------------------------------
@@ -307,7 +328,7 @@ export async function openPr(
   i: OpenPrInput,
   o: { apiBase: string; fetch: FetchLike; timeoutMs?: number },
 ): Promise<OpenPrResult> {
-  assertPushable(i.branch, i.base);
+  assertRemoteBranch(i.branch, i.base);
   const gh = i.repo ?? parseGithubRemote(i.remoteUrl);
   if (!gh) return { url: null, compareUrl: null, number: null };
   const fallback: OpenPrResult = {
