@@ -79,6 +79,11 @@ export interface EngineConfig {
   modelProxyPort?: number;
   /** `POLVO_MODEL_PROXY=off`: the escape hatch; harness credentials go in the run's env again. */
   modelProxyOff?: boolean;
+  /**
+   * `POLVO_TEST_PG_URL`: a superuser of a SEPARATE Postgres for the runs' test databases (design
+   * 10.1). Null: the feature is off and no run gets `POLVO_TEST_DATABASE_URL`.
+   */
+  testPgUrl: string | null;
 }
 
 /** `first-last`, both positive integers, first <= last. Null for unset; throws on a bad value. */
@@ -112,6 +117,7 @@ export const DEFAULT_ENGINE_CONFIG: Omit<EngineConfig, "dataDir"> = {
   harnessPath: null,
   scratchNetwork: false,
   intakePerMinute: 30,
+  testPgUrl: null,
 };
 
 /** The engine's settings from the host env. `POLVO_ISOLATION=none` must be set explicitly (architecture 7.4). */
@@ -137,6 +143,7 @@ export function engineConfigFromEnv(
       .split(/[\s,]+/)
       .filter(Boolean),
     modelProxyOff: env.POLVO_MODEL_PROXY?.trim().toLowerCase() === "off",
+    testPgUrl: env.POLVO_TEST_PG_URL?.trim() || null,
     ...(env.POLVO_MODEL_PROXY_PORT && Number.isInteger(Number(env.POLVO_MODEL_PROXY_PORT))
       ? { modelProxyPort: Number(env.POLVO_MODEL_PROXY_PORT) }
       : {}),

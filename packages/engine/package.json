@@ -19,10 +19,12 @@
     "@polvo/db": "workspace:*",
     "@polvo/kernel": "workspace:*",
     "@polvo/workspaces": "workspace:*",
+    "pg": "8.22.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
+    "@types/pg": "8.20.0",
     "vitest": "^3.2.0"
   }
 }
