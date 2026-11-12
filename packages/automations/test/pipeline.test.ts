@@ -195,8 +195,12 @@ describe.skipIf(!available)("the research pipeline as an automation", () => {
     // Seven stage steps, each once; the six of the main line strictly in order.
     expect(lab.calls).toHaveLength(7);
     expect(lab.calls.map((c) => c.stage).filter((s) => s !== "markets")).toEqual([...STAGES]);
-    // Markets ran beside them: it started before the line finished.
-    expect(lab.calls.findIndex((c) => c.stage === "markets")).toBeLessThan(2);
+    // Markets ran beside them: it started before the line's last stage (where exactly in between
+    // depends on the machine's scheduling; a 2-CPU runner starts it third, a laptop second).
+    const lastStage = STAGES[STAGES.length - 1];
+    expect(lab.calls.findIndex((c) => c.stage === "markets")).toBeLessThan(
+      lab.calls.findIndex((c) => c.stage === lastStage),
+    );
     // Every later stage worked on the research run the first one opened.
     for (const c of lab.calls.filter((x) => !["collect", "markets"].includes(x.stage)))
       expect(c.researchRunId).toBe("rr-2031-03-03");
