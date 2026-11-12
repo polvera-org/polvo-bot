@@ -63,7 +63,7 @@ steps:
       - packages/shared/src/review.ts
       - packages/shared/src/workspaces.ts
       - packages/shared/src/agents.ts
-    status: doing
+    status: done
 
   # ---- implement, wave 1: five builders in parallel, no shared files -------------------------------
   - id: chats-core
@@ -78,7 +78,7 @@ steps:
       - packages/plugins/slack/src
       - packages/engine/test/threads
       - apps/api/test/chat.test.ts
-    status: todo
+    status: doing
 
   - id: git-primitives
     phase: implement
@@ -90,7 +90,7 @@ steps:
       - packages/workspaces/src/merge.ts
       - packages/workspaces/test
       - packages/workspaces/README.md
-    status: todo
+    status: doing
 
   - id: run-slots
     phase: implement
@@ -103,7 +103,7 @@ steps:
       - packages/engine/src/core/context.ts
       - apps/api/src/config.ts
       - packages/engine/test/runs
-    status: todo
+    status: doing
 
   - id: check-command
     phase: implement
@@ -130,7 +130,7 @@ steps:
       - apps/web/src/routes/agents/editor
       - apps/web/src/mock
       - apps/web/test
-    status: todo
+    status: doing
 
   - id: proto-look
     phase: implement
