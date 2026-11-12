@@ -36,7 +36,7 @@ steps:
     title: "Design: data model, tool contracts, run events, restart rules, slot priority, who owns which files (Fable)"
     depends_on: [plan-approval]
     artifacts: [docs/plans/orchestration.design.md]
-    status: doing
+    status: done
 
   - id: design-review
     phase: plan
@@ -44,7 +44,7 @@ steps:
     title: "Review the design for gaps, races and ways around the merge limits (Opus)"
     depends_on: [design]
     artifacts: []
-    status: todo
+    status: done
 
   # ---- implement: the base every builder stands on (one step, so migrations never collide) -----------
   - id: schema
@@ -63,7 +63,7 @@ steps:
       - packages/shared/src/review.ts
       - packages/shared/src/workspaces.ts
       - packages/shared/src/agents.ts
-    status: todo
+    status: doing
 
   # ---- implement, wave 1: five builders in parallel, no shared files -------------------------------
   - id: chats-core

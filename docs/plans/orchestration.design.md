@@ -2823,3 +2823,7 @@ and `packages/engine/src/compose`); section 14 wins, as the header says.
 - The slot port rule lets one space's agents reach another space's test servers on the homelab
   (16.2). Fine while every space is yours.
 
+
+## Nova's decision after design-review
+
+- **Slack DM answers go top-level.** In a DM, the bot posts its answer as a normal DM message, not in a thread under the owner's message. So top-level DM messages and answers all live in the agent's default chat, and a thread exists only when a person starts one by replying in a thread; that thread is its own chat (M8 stays). In channels, answers stay in threads as today. Owner: `chats-core` (it owns `packages/plugins/slack/src`). Test: a top-level DM → answer posted with no `thread_ts`; a reply inside a DM thread → a new chat with `origin = 'channel'` and the thread's `origin_key`.
