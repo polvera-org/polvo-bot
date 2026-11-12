@@ -15,8 +15,9 @@ import { Tasks } from "../core/util.js";
 import { helperKeeps, intersectGrants, ownGrants } from "../delegation/grants.js";
 import type { EngineExtension } from "../extension/index.js";
 import { leadGuide } from "./guide.js";
-import { mergeApproved, mergeTools, ownerMerge } from "./merge.js";
+import { listenMerge, mergeApproved, ownerMerge } from "./merge.js";
 import type { MergeOutcome } from "./merge.js";
+import { mergeTools } from "./merge-tools.js";
 import { recoverSpace, spaceOpened } from "./recovery.js";
 import { createReports } from "./reports.js";
 import { createReviewService } from "./review.js";
@@ -45,13 +46,18 @@ export interface Orchestration {
     childId: string,
     o: { discard?: boolean; by: { userId: string } },
   ): Promise<ChildView>;
-  /** `merge-review`. */
+  /**
+   * The owner's merge button (design 12.5). Applies the same limits as `merge_child`: over a
+   * limit it opens a review item and answers `in_review`. Throws `not_found`, `closed`,
+   * `child_busy`, `not_open`, and `conflict` with `detail.reason` `lead_moved` or
+   * `needs_repository`. Call only from the owner's route.
+   */
   merge(
     space: SpaceRef,
     childId: string,
     o: { by: { userId: string } },
   ): Promise<{ child: ChildView; outcome: MergeOutcome }>;
-  /** `merge-review`. */
+  /** The owner's review queue. `decide` is called only from the owner's route. */
   review: ReviewService;
   /** For tests: resolves when no batch timer is pending and no delivery is in flight. */
   idle(): Promise<void>;
@@ -84,7 +90,7 @@ export function createOrchestration(
     mergeApproved: (space, leadThreadId) => mergeApproved(ctx, space, leadThreadId),
   };
   ctx.reports = createReports(ctx);
-  const handles = listen(ctx);
+  const handles = [...listen(ctx), ...listenMerge(ctx)];
 
   const extension: EngineExtension = {
     name: "orchestration",
@@ -166,7 +172,11 @@ export function createOrchestration(
 
 export type { ChildLine, ChildView } from "./views.js";
 export type { MergeOutcome } from "./merge.js";
-export type { ReviewService, ReviewView } from "./review.js";
+export type { ReviewDecision, ReviewService, ReviewView } from "./review.js";
+export { MERGE_REASONS, mergeReasons } from "./limits.js";
+export type { MergeLimits, MergeReason } from "./limits.js";
+export { mergeChildInput, runChecksInput, syncChildInput } from "./merge-tools.js";
+export type { MergeChildInput, MergeChildOutput, RunChecksInput, SyncChildInput } from "./merge-tools.js";
 export type { Ctx, OrchestrationConfig, Reports } from "./service.js";
 export { DEFAULT_ORCHESTRATION_CONFIG, closeChild, stopChild } from "./service.js";
 export { ORCHESTRATION_REFUSALS } from "./refusals.js";
