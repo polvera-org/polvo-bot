@@ -3,7 +3,7 @@
 //
 // Every tool is offered and callable only in a lead's own chat (design 11.2: `leadOf`); every call
 // that changes something runs inside `leadLocks` of the lead chat.
-import { getAgent, getThread, listDelegates } from "@polvo/db";
+import { countLiveChildren, getAgent, getSpaceSettings, getThread, listDelegates } from "@polvo/db";
 import type { ChildState } from "@polvo/db";
 import { z } from "zod";
 
@@ -173,6 +173,15 @@ export function spawnTools(ctx: Ctx): HostTool[] {
         if ("ok" in child) return child;
         if (isClosed(child)) return refuse("closed", sentences.closed(child.title));
         if (child.state === "in_review") return refuse("in_review", sentences.inReview);
+        // A done child holds no place under the limit; waking it takes one back (review M3).
+        if (child.state === "done") {
+          const { max, live } = await inSpace(space, async (d) => ({
+            max: (await getSpaceSettings(d)).maxChildren,
+            live: await countLiveChildren(d, leadThreadId),
+          }));
+          if (max <= 0) return refuse("limit", sentences.spawningOff);
+          if (live >= max) return refuse("limit", sentences.limit(live));
+        }
         const agent = await inSpace(space, async (d) => {
           const thread = await getThread(d, child.childThreadId);
           return thread?.agentId ? getAgent(d, thread.agentId) : null;
