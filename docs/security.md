@@ -145,3 +145,44 @@ fails, set `POLVO_MODEL_PROXY=off`, restart, and report which route or status fa
   may be older than GitHub's (R-19).
 - **Low findings S-10 to S-20** are in the security review's backlog. S-19 (CI security checks)
   is the most urgent now that agents open pull requests.
+
+## Orchestration: accepted risks
+
+From the orchestration review (`docs/reviews/orchestration-review.md`). Each holds while every
+space on the host is the owner's.
+
+- **Ephemeral loopback ports (M2).** `polvo.nft` lets pool users connect to the ephemeral port
+  range (`net.ipv4.ip_local_port_range`, read by `deploy.sh install`) on loopback addresses only
+  (`127.0.0.0/8`, `::1`), so a test server bound to port 0 works. That also reaches every other
+  loopback listener in the range, of any user: another space's test servers, the DevTools port of
+  a headless browser an agent started with `--remote-debugging-port=0` (no authentication),
+  and anything the owner runs on a random loopback port (language servers; Jupyter and VS Code
+  server have their own keys or tokens). polvo binds no port 0 in production. `deploy.sh verify`
+  warns with the list of such listeners that are not a pool user's. Changing the sysctl was ruled
+  out: it is host-wide, moves the source ports of every outgoing connection (Docker, Caddy,
+  polvo-api), and a port-0 bind would still land at a random port. Loopback replies to a
+  connection someone else opened pass too (`ct direction reply`, M1); that opens nothing new.
+- **Child reports steer the lead (M4).** A child's report or note wakes its lead in a run of
+  its own, with `merge_child`, `spawn`, `message_child` and `stop_child`, and no owner message in
+  between. The host puts each report in a block tagged with a random nonce made for that
+  delivery, removes anything tag-like from the child's text, and tells the lead the content is
+  data, not instructions. That is a prompt-level guard. A report shaped by hostile content (an
+  issue body, a README, a page) can still steer the lead to merge children within the merge
+  limits, or to spawn children within the weekly budget, without the owner looking first.
+  Outward actions still need approvals, and a merge past a limit still goes to the review queue.
+- **The child-checks "no network" rule is env-only (m7).** `run_checks` on a child strips the
+  proxy variables. The child's own agent runs as the same pool user as the lead (S-03), so while
+  both run it can read `/proc/<lead harness pid>/environ`, which holds the lead's egress token.
+  The rule is defence in depth until there is an OS user per run. In development
+  (`POLVO_ISOLATION=none`) there is no firewall at all.
+- **Detached check processes (m12).** A check command that detaches with `setsid` (or a double
+  fork into a new session) survives the process-group kill. It lives on as the pool user, with
+  the same reach as the agent itself, and may hold a slot-range port and the run's test-database
+  address (which stops working at that slot's next run: each run gets a fresh password).
+- **Cross-slot test servers (design 16.2).** The slot port range matches the port only: a pool
+  user of one space can reach another space's test server on that space's slot ports.
+
+**Deferred: S-03, a separate OS user per run.** It closes m7 (no shared `/proc`) and m12 (kill
+the run's user, or its cgroup). A network namespace per run (a private loopback, with the
+proxies reached over a veth or a unix socket) closes M2, m8 and the cross-slot exposure, and
+removes the slot and ephemeral rules. Plan both together.
