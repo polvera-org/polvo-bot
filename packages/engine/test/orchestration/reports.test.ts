@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { fakeScripts } from "@polvo/kernel/testing";
+import type { FakeScript, FakeStep } from "@polvo/kernel/testing";
 import { getChild, getSession, getThread, listSessionRuns, storeChildReport } from "@polvo/db";
 import type { Message } from "@polvo/db";
 
@@ -81,30 +82,6 @@ describe.skipIf(!reachable)("reports", () => {
     const runs = await t.db((d) => listSessionRuns(d, sent.sessionId));
     expect(runs).toHaveLength(2);
     expect(runs[1]!.origin).toBe("delegation");
-  });
-
-  it("puts two reports that arrive within the batch window into one message", async () => {
-    const lead = await t.lead();
-    const a = await t.member("Ann");
-    const b = await t.member("Bob");
-    await t.line(lead, a, b);
-    t.script(lead, [
-      spawnStep({ agent: a.name, task: "part a", title: "part a" }),
-      spawnStep({ agent: b.name, task: "part b", title: "part b" }),
-      ...reply("both started"),
-    ]);
-    // Both finish well after the lead (so its own idle delivers nothing yet) and close together:
-    // B starts a spawn later than A, so it works a little less.
-    t.script(a, fakeScripts.slow(1500, 50, "a is done"));
-    t.script(b, fakeScripts.slow(1300, 50, "b is done"));
-    const sent = await t.ask(lead);
-    await t.done(sent.runId);
-    await t.settle();
-    const delivered = reportsIn(await t.messages(sent.threadId));
-    expect(delivered).toHaveLength(1);
-    expect(delivered[0]!.text).toContain("a is done");
-    expect(delivered[0]!.text).toContain("b is done");
-    expect((delivered[0]!.card as { entries: unknown[] }).entries).toHaveLength(2);
   });
 
   it("keeps a report that lands while a delivery is being sent, and sends it next", async () => {
@@ -240,5 +217,95 @@ describe.skipIf(!reachable)("reports", () => {
     expect(existsSync(keptSession!.checkoutPath!)).toBe(true);
     // The lead stopped them itself: it is not woken with news about it.
     expect(reportsIn(await t.messages(sent.threadId))).toHaveLength(0);
+  });
+});
+
+// The batch window without wall time (review m10): the test holds the batch timer and fires it
+// itself, once both reports are stored. The children start their reply only after the lead's own
+// idle delivery has run, so that delivery cannot take one report alone.
+describe.skipIf(!reachable)("reports: the batch window", () => {
+  let db: TestDb;
+  let t: Crew;
+  const fired: (() => void)[] = [];
+
+  beforeAll(async () => {
+    db = await openTestDb();
+    t = await startCrew({
+      space: await db.space(),
+      orchestration: {
+        timer: (fn) => {
+          fired.push(fn);
+          return {
+            cancel: () => {
+              const i = fired.indexOf(fn);
+              if (i >= 0) fired.splice(i, 1);
+            },
+          };
+        },
+      },
+    });
+  });
+  afterAll(async () => {
+    await t?.dispose();
+    await db?.cleanup();
+  });
+
+  /** A script that idles until `open()` says go, then replies `text`. */
+  const gated = (open: () => boolean, text: string): FakeScript =>
+    () =>
+      (function* () {
+        while (!open()) yield { sleepMs: 10 } as FakeStep;
+        yield* reply(text);
+      })() as unknown as FakeStep[];
+
+  it("puts two reports that arrive within the batch window into one message", async () => {
+    const lead = await t.lead();
+    const a = await t.member("Ann");
+    const b = await t.member("Bob");
+    await t.line(lead, a, b);
+    t.script(lead, [
+      spawnStep({ agent: a.name, task: "part a", title: "part a" }),
+      spawnStep({ agent: b.name, task: "part b", title: "part b" }),
+      ...reply("both started"),
+    ]);
+    let go = false;
+    t.script(a, gated(() => go, "a is done"));
+    t.script(b, gated(() => go, "b is done"));
+
+    // Notice the lead's own idle delivery (it reads the lead's queue on its way).
+    const threads = t.engine.threads;
+    const realQueued = threads.queued.bind(threads);
+    let leadFlushed = false;
+    let leadThreadId = "";
+    threads.queued = async (space, threadId) => {
+      if (threadId === leadThreadId) leadFlushed = true;
+      return realQueued(space, threadId);
+    };
+    try {
+      const sent = await t.ask(lead);
+      leadThreadId = sent.threadId;
+      await t.engine.runs.wait(t.space, sent.runId, { timeoutMs: 15_000 });
+      await until(async () => leadFlushed || undefined, "the lead's own idle delivery");
+      await t.orch.idle();
+      expect(reportsIn(await t.messages(sent.threadId))).toHaveLength(0);
+
+      go = true;
+      const ca = await t.childOf(sent.threadId, "part a");
+      const cb = await t.childOf(sent.threadId, "part b");
+      for (const c of [ca, cb])
+        await until(async () => (await t.db((d) => getChild(d, c.id)))?.reportedAt, "a report");
+      expect(fired).toHaveLength(1);
+      expect(reportsIn(await t.messages(sent.threadId))).toHaveLength(0);
+
+      fired.shift()!();
+      await t.settle();
+      const delivered = reportsIn(await t.messages(sent.threadId));
+      expect(delivered).toHaveLength(1);
+      expect(delivered[0]!.text).toContain("a is done");
+      expect(delivered[0]!.text).toContain("b is done");
+      expect((delivered[0]!.card as { entries: unknown[] }).entries).toHaveLength(2);
+    } finally {
+      threads.queued = realQueued;
+    }
   });
 });

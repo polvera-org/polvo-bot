@@ -41,6 +41,8 @@ export interface OrchestrationConfig {
   reportBatchMs: number;
   /** A stored report is cut to this many characters. Default 8000. */
   reportMaxChars: number;
+  /** Starts a lead's batch timer. Default `setTimeout` (unref'd); a test passes a manual one. */
+  timer?: (fn: () => void, ms: number) => { cancel(): void };
 }
 
 export const DEFAULT_ORCHESTRATION_CONFIG: OrchestrationConfig = {

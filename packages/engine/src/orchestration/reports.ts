@@ -36,9 +36,16 @@ export function batchKey(rows: Pick<Child, "id" | "reportedAt">[]): string {
   return `orch:report:${createHash("sha256").update(flat).digest("hex").slice(0, 32)}`;
 }
 
+function realTimer(fn: () => void, ms: number): { cancel(): void } {
+  const t = setTimeout(fn, ms);
+  t.unref?.();
+  return { cancel: () => clearTimeout(t) };
+}
+
 export function createReports(ctx: Ctx): Reports {
   const { engine, deps, flushLocks, log } = ctx;
-  const timers = new Map<string, NodeJS.Timeout>();
+  const timers = new Map<string, { cancel(): void }>();
+  const startTimer = ctx.config.timer ?? realTimer;
   let delivering = 0;
   let disposed = false;
 
@@ -61,14 +68,13 @@ export function createReports(ctx: Ctx): Reports {
 
   function schedule(space: SpaceRef, leadThreadId: string): void {
     if (disposed || timers.has(leadThreadId)) return;
-    const timer = setTimeout(() => {
+    const timer = startTimer(() => {
       timers.delete(leadThreadId);
       ctx.tasks.spawn(
         () => flush(space, leadThreadId),
         (err) => log.error({ err: deps.redactor.redactError(err) }, "a report delivery failed"),
       );
     }, ctx.config.reportBatchMs);
-    timer.unref?.();
     timers.set(leadThreadId, timer);
   }
 
@@ -190,7 +196,7 @@ export function createReports(ctx: Ctx): Reports {
     },
     dispose() {
       disposed = true;
-      for (const t of timers.values()) clearTimeout(t);
+      for (const t of timers.values()) t.cancel();
       timers.clear();
     },
   };
