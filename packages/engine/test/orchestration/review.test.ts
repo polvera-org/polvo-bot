@@ -360,7 +360,10 @@ describe.skipIf(!reachable)("an independent child", () => {
       return c?.state === "pr_open" ? c : null;
     }, "the pull request");
     expect(row.prUrl).toMatch(/^https:\/\/github\.com\/acme\/repo\/pull\//);
-    expect(gitIn(remote, "rev-parse", `refs/heads/${f.childBranch}`)).toMatch(/^[0-9a-f]{40}$/);
+    // The child's branch lands as polvo/<slug of its title>; agent/* stays local (office plan, 13).
+    expect(gitIn(remote, "for-each-ref", "--format=%(refname:short)", "refs/heads")).toMatch(
+      /^polvo\/[a-z0-9-]+$/,
+    );
     const item = await until(
       () => t.db((d) => getLiveReviewItem(d, f.child.id, "pull_request")),
       "the pull request item",

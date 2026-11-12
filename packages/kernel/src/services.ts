@@ -91,6 +91,11 @@ export interface PinnedCheckout {
   mode: "read" | "edit";
   /** edit only; must match AGENT_BRANCH_RE. */
   branch?: string;
+  /**
+   * The branch the change targets, e.g. a pull request's base ref. The checkout's diff and
+   * `.polvo/pr/meta.json` are against it. Absent: the workspace's base branch.
+   */
+  baseRef?: string;
 }
 
 export interface StartedRun {

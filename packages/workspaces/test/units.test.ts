@@ -7,6 +7,7 @@ import {
   CheckoutLocks,
   KeyedMutex,
   assertPushable,
+  assertRemoteBranch,
   attachmentPromptLine,
   buildGitEnv,
   ciConfigPaths,
@@ -124,6 +125,27 @@ describe("pure helpers", () => {
       expect(() => assertPushable(b)).toThrow();
     }
     expect(() => assertPushable("agent/x", "agent/x")).toThrow();
+  });
+
+  test("a push may land on a polvo/* name, never on anything else", () => {
+    expect(pushRefspec("agent/fix-abc123", "main", "polvo/fix-login")).toBe(
+      "refs/heads/agent/fix-abc123:refs/heads/polvo/fix-login",
+    );
+    for (const to of [
+      "main",
+      "dev",
+      "polvo/",
+      "polvo/a/b",
+      "polvo/Fix",
+      "polvo/x:refs/heads/main",
+      "+polvo/x",
+      "refs/heads/polvo/x",
+      `polvo/${"a".repeat(60)}`,
+    ])
+      expect(() => pushRefspec("agent/fix-abc123", "main", to)).toThrow();
+    expect(() => assertRemoteBranch("polvo/x", "polvo/x")).toThrow();
+    // The local name is still checked: a polvo/* name never makes another local branch pushable.
+    expect(() => pushRefspec("main", "dev", "polvo/x")).toThrow();
   });
 
   test("remote URLs", () => {

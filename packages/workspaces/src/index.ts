@@ -24,6 +24,7 @@ export type { RunAs } from "./proc.js";
 export {
   AGENT_BRANCH_RE,
   POLVO_EXCLUDES,
+  POLVO_REMOTE_BRANCH_RE,
   assertSlug,
   ciConfigPaths,
   isSensitivePath,
@@ -33,6 +34,7 @@ export {
 
 export {
   assertPushable,
+  assertRemoteBranch,
   classifyRemoteUrl,
   compareUrl,
   isLoopbackHttpUrl,

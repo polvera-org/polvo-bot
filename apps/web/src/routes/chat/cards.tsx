@@ -334,7 +334,8 @@ export function ChangesCard({ run, actionable }: { run: RunView; actionable: boo
   const keep = () => {
     if (!session) return;
     commit.mutate(
-      { id: session.id, message: run.report?.summary || "Changes from chat" },
+      // No message: the server writes one for reviewers. The run's summary is a reply to the owner.
+      { id: session.id },
       {
         onSuccess: (res) =>
           toast({

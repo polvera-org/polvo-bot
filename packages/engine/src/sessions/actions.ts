@@ -14,6 +14,7 @@ import {
   getSpaceSettings,
   getCredentialBySlot,
   getWorkspace,
+  listAudit,
   listSessionWorkspaces,
   listStaleSessions,
   setWorkspaceStatus,
@@ -32,8 +33,17 @@ import type { SpaceRuntime, Spaces } from "../core/context.js";
 import { EngineError } from "../core/errors.js";
 import type { SecretRedactor } from "../redact/index.js";
 import type { CredentialStore } from "../secrets/index.js";
+import { CHECKS_AUDIT_ACTION } from "../checks/index.js";
 import { checkoutRefOf, extraCheckoutRefOf } from "./workdir.js";
 import type { Workdirs } from "./workdir.js";
+import {
+  bodyPreview,
+  branchSlug,
+  commitMessageOf,
+  composePrBody,
+  createWriteups,
+} from "./writeup.js";
+import type { ChecksNote, Writeup, WriteupDeps, WriteupFacts } from "./writeup.js";
 
 export interface SessionStatus {
   /** `none`: no run has happened yet, so there is no folder. */
@@ -49,7 +59,13 @@ export interface PrBinding {
   kind: "pr" | "push";
   sessionId: string;
   workspaceId: string;
+  /** The local `agent/*` branch: what the card's commit is checked against. */
   branch: string;
+  /**
+   * Where it lands on the remote: `polvo/<slug>` (decision 13), or the local name for a branch
+   * pushed under it before. Absent on approvals made before this field: the local name.
+   */
+  remoteBranch?: string;
   tipSha: string;
   remoteUrl: string;
   base: string;
@@ -79,6 +95,11 @@ export interface SessionActionsDeps {
   log: Logger;
   /** The fake GitHub's git base in tests (`POLVO_GITHUB_GIT_BASE`); github.com otherwise. */
   githubGitBase?: string | null;
+  /**
+   * `runs.ask`, for writeups written by the chat's own agent. Absent: the plain writeup from the
+   * changed files.
+   */
+  ask?: WriteupDeps["ask"];
 }
 
 /** One folder of a chat, against its base branch (`GET /sessions/:id/freshness`). */
@@ -166,8 +187,93 @@ function refuseOnHelper(session: Session): void {
 
 export function createSessionActions(d: SessionActionsDeps) {
   const { spaces, workspaces, approvals, audit, redactor } = d;
+  const writeups = createWriteups({ ...(d.ask ? { ask: d.ask } : {}), redactor });
   /** workspace id → when its base was last fetched. */
   const fetchedAt = new Map<string, number>();
+
+  /**
+   * The writeup of this copy's work (decisions 11, 14). The agent is asked only when nothing holds
+   * the copy: a run's lock would make the ask wait for the whole run.
+   */
+  async function writeupOf(
+    space: SpaceRef,
+    session: Session,
+    ref: CheckoutRef,
+    o: Pick<WriteupFacts, "kind" | "files" | "baseBranch"> & { lease?: Release | undefined },
+  ): Promise<{ writeup: Writeup; agentName: string }> {
+    const agent = session.agentId
+      ? await inSpace(space, (db) => getAgent(db, session.agentId!)).catch(() => null)
+      : null;
+    const facts: WriteupFacts = {
+      ...o,
+      chatTitle: session.title ?? "",
+      agentName: agent?.name ?? "",
+    };
+    const free = !o.lease && !workspaces.isRunning(ref.checkoutPath);
+    const writeup = free
+      ? await writeups.writeup(space, session.id, facts)
+      : writeups.plain(facts);
+    return { writeup, agentName: facts.agentName };
+  }
+
+  /** The newest folder check recorded for the session by `run_checks`. */
+  async function checksOf(space: SpaceRef, sessionId: string): Promise<ChecksNote | null> {
+    const rows = await inSpace(space, (db) => listAudit(db, { target: sessionId })).catch(
+      () => [],
+    );
+    const row = rows.find((r) => r.action === CHECKS_AUDIT_ACTION);
+    if (!row) return null;
+    const x = row.detail as { result?: unknown; sha?: unknown; detail?: unknown };
+    if (x.result !== "passed" && x.result !== "failed") return null;
+    return {
+      result: x.result,
+      sha: typeof x.sha === "string" ? x.sha : null,
+      detail: typeof x.detail === "string" ? x.detail : "",
+    };
+  }
+
+  /**
+   * The remote name of a branch going out (decision 13). A branch pushed before keeps the name it
+   * has there, so the same pull request is updated: the recorded `polvo/*` name, or its own name
+   * when it was pushed before remote names existed. Otherwise `polvo/<slug>`, with `-2`, `-3`, `-4`
+   * or the short commit when the remote already has that name for another commit.
+   */
+  async function remoteNameFor(
+    space: SpaceRef,
+    workspace: Workspace,
+    ref: CheckoutRef,
+    o: { slug: string; tipSha: string; pushedBefore: boolean },
+  ): Promise<string> {
+    const recorded = await workspaces.remoteBranchOf(ref).catch(() => null);
+    if (recorded) return recorded;
+    if (o.pushedBefore) return ref.branch;
+    const base = `polvo/${o.slug}`;
+    const candidates = [base, `${base}-2`, `${base}-3`, `${base}-4`, `${base}-${o.tipSha.slice(0, 7)}`];
+    const headOf = async (branch: string): Promise<string | null> => {
+      const look = (auth?: Parameters<Workspaces["remoteHead"]>[0]["auth"]) =>
+        workspaces.remoteHead({
+          mirrorPath: ref.mirrorPath,
+          remoteUrl: workspace.remoteUrl!,
+          branch,
+          ...(auth ? { auth } : {}),
+        });
+      return workspace.pushCredentialId
+        ? d.credentials.withGitAuth(space, workspace.pushCredentialId, look)
+        : look();
+    };
+    for (const name of candidates) {
+      let head: string | null;
+      try {
+        head = await headOf(name);
+      } catch (err) {
+        // The remote cannot be asked now: the push itself refuses a name that is taken (no force).
+        d.log.warn({ err: redactor.redactError(err) }, "could not look up a remote branch name");
+        return name;
+      }
+      if (head === null || head === o.tipSha) return name;
+    }
+    return candidates[candidates.length - 1]!;
+  }
   const published = new Set<(space: SpaceRef, info: PublishedInfo) => void | Promise<void>>();
 
   /** Called at the end of `executeApproved`, whether it worked or not. A throw is logged. */
@@ -274,14 +380,18 @@ export function createSessionActions(d: SessionActionsDeps) {
     }
   }
 
-  /** Commits the working tree as the owner. `sha: null`: there was nothing to commit. */
+  /**
+   * Commits the working tree as the owner. `sha: null`: there was nothing to commit. An empty
+   * `message` gets the writeup's (decision 15): written by the chat's agent for reviewers, never
+   * its reply to the owner.
+   */
   async function commitRef(
     space: SpaceRef,
     rt: SpaceRuntime,
     session: Session,
     ref: CheckoutRef,
     o: {
-      message: string;
+      message?: string;
       by: { userId: string };
       /** Set when `ref` is the session's checkout of an extra folder: its row is updated instead. */
       folder?: SessionWorkspace | null;
@@ -293,9 +403,31 @@ export function createSessionActions(d: SessionActionsDeps) {
     },
   ) {
     const folder = o.folder ?? null;
-    const message = o.message.trim() || `Changes from ${session.title || "a chat"}`;
+    let message = (o.message ?? "").trim();
     let result: Awaited<ReturnType<Workspaces["commit"]>>;
     try {
+      if (!message) {
+        const st = await workspaces.status(ref);
+        // Nothing to save: no run for a message nobody reads; `commit` answers sha null.
+        const files = st.stat.files.map((f) => f.path);
+        const workspace =
+          files.length > 0
+            ? await inSpace(space, (db) => getWorkspace(db, folder?.workspaceId ?? session.workspaceId!))
+            : null;
+        message =
+          files.length > 0
+            ? commitMessageOf(
+                (
+                  await writeupOf(space, session, ref, {
+                    kind: "commit",
+                    files,
+                    baseBranch: workspace?.baseBranch ?? null,
+                    lease: o.lease,
+                  })
+                ).writeup,
+              )
+            : "chore: save changes";
+      }
       result = await workspaces.commit(
         ref,
         {
@@ -331,13 +463,13 @@ export function createSessionActions(d: SessionActionsDeps) {
       });
       changed(space, session);
     }
-    return result;
+    return { ...result, message };
   }
 
   async function commit(
     space: SpaceRef,
     sessionId: string,
-    o: { message: string; by: { userId: string }; workspaceId?: string | null },
+    o: { message?: string; by: { userId: string }; workspaceId?: string | null },
   ) {
     const { rt, session, ref, folder } = await load(space, sessionId, o.workspaceId);
     refuseOnHelper(session);
@@ -440,16 +572,54 @@ export function createSessionActions(d: SessionActionsDeps) {
     if (st.appCommits === 0) throw new EngineError("refused", "There is nothing to push yet.");
     const settings = await inSpace(space, (db) => getSpaceSettings(db));
     const remote = stripUserInfo(workspace.remoteUrl);
+    const at = folder ?? session;
+
+    // The writeup (decisions 11-15): asked before the card, so the owner approves what goes out.
+    // An explicit title and body (an owner's, or a lead's for its child) win; then no run is needed.
+    const title = o.title?.trim() || null;
+    const recorded = await workspaces.remoteBranchOf(ref).catch(() => null);
+    const pushedBefore = !!at.prUrl;
+    const needsText = !o.pushOnly && (!title || o.body === undefined);
+    const needsName = !recorded && !pushedBefore && !title;
+    let written: { writeup: Writeup; agentName: string } | null = null;
+    if (needsText || needsName) {
+      const files = await workspaces
+        .branchChanges(ref)
+        .then((c) => c.files)
+        .catch(() => [] as string[]);
+      written = await writeupOf(space, session, ref, {
+        kind: "pr",
+        files,
+        baseBranch: workspace.baseBranch,
+      });
+    }
+    const slug = (title ? branchSlug(title) : null) ?? written?.writeup.branch ?? "changes";
+    const remoteBranch = await remoteNameFor(space, workspace, ref, {
+      slug,
+      tipSha: st.tipSha,
+      pushedBefore,
+    });
+    const body =
+      o.body ??
+      (written
+        ? composePrBody(written.writeup, {
+            checks: await checksOf(space, session.id),
+            tipSha: st.tipSha,
+            chatTitle: session.title ?? "",
+            agentName: written.agentName,
+          })
+        : "");
     const binding: PrBinding = {
       kind: o.pushOnly ? "push" : "pr",
       sessionId: session.id,
       workspaceId: workspace.id,
       branch: ref.branch,
+      remoteBranch,
       tipSha: st.tipSha,
       remoteUrl: workspace.remoteUrl,
       base: workspace.baseBranch,
-      title: (o.title ?? session.title ?? ref.branch).trim() || ref.branch,
-      body: o.body ?? "",
+      title: title || written?.writeup.prTitle || session.title?.trim() || remoteBranch,
+      body,
     };
     return approvals.request(space, {
       origin: { kind: "session_action", sessionId: session.id, action: "pr" },
@@ -457,14 +627,19 @@ export function createSessionActions(d: SessionActionsDeps) {
       ...(session.agentId ? { agentId: session.agentId } : {}),
       action: o.pushOnly ? "Push branch" : "Open pull request",
       summary: o.pushOnly
-        ? `Push ${ref.branch} to ${remote}.`
-        : `Push ${ref.branch} to ${remote} and open a pull request into ${workspace.baseBranch}.`,
+        ? `Push ${remoteBranch} to ${remote}.`
+        : `Push ${remoteBranch} to ${remote} and open a pull request into ${workspace.baseBranch}.`,
       details: [
-        { label: "Branch", value: ref.branch },
+        { label: "Branch", value: remoteBranch },
         { label: "Remote", value: remote },
         { label: "Commit", value: st.tipSha.slice(0, 12) },
         { label: "Commits", value: String(st.appCommits) },
-        ...(o.pushOnly ? [] : [{ label: "Title", value: binding.title }]),
+        ...(o.pushOnly
+          ? []
+          : [
+              { label: "Title", value: binding.title },
+              ...(body ? [{ label: "Description", value: bodyPreview(body) }] : []),
+            ]),
       ],
       binding,
       expiresInMs: settings.chatApprovalMinutes * 60_000,
@@ -517,10 +692,12 @@ export function createSessionActions(d: SessionActionsDeps) {
         );
         return;
       }
+      const remoteBranch = b.remoteBranch ?? b.branch;
       const push = (auth?: Parameters<Workspaces["push"]>[1]["auth"]) =>
         workspaces.push(ref, {
           remoteUrl: b.remoteUrl,
           baseBranch: b.base,
+          remoteBranch,
           ...(auth ? { auth } : {}),
         });
       let prUrl: string | null = null;
@@ -530,7 +707,7 @@ export function createSessionActions(d: SessionActionsDeps) {
         const pr = await workspaces.openPr({
           remoteUrl: b.remoteUrl,
           base: b.base,
-          branch: b.branch,
+          branch: remoteBranch,
           title: b.title,
           body: b.body,
           token,
@@ -561,19 +738,19 @@ export function createSessionActions(d: SessionActionsDeps) {
       );
       await say(
         prUrl
-          ? `Opened a pull request for ${b.branch}.`
+          ? `Opened a pull request for ${remoteBranch}.`
           : b.kind === "pr"
-            ? `Pushed ${b.branch}. Open the pull request from the link.`
-            : `Pushed ${b.branch}.`,
+            ? `Pushed ${remoteBranch}. Open the pull request from the link.`
+            : `Pushed ${remoteBranch}.`,
         link
-          ? { kind: "link", title: prUrl ? b.title : `Compare ${b.branch}`, url: link }
+          ? { kind: "link", title: prUrl ? b.title : `Compare ${remoteBranch}`, url: link }
           : undefined,
       );
       await audit.record(space, {
         actor: by,
         action: b.kind === "pr" ? "session.pr" : "session.push",
         target: b.sessionId,
-        detail: { approvalId: approval.id, branch: b.branch, sha: b.tipSha, prUrl },
+        detail: { approvalId: approval.id, branch: b.branch, remoteBranch, sha: b.tipSha, prUrl },
       });
       changed(space, session);
     } catch (err) {

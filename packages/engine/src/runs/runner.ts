@@ -9,7 +9,13 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { chmod, chown, mkdir, rm } from "node:fs/promises";
 import path from "node:path";
 
-import { agentToolGrants, harnessEventSchema, isTerminalRunState, summaryRequest } from "@polvo/kernel";
+import {
+  SUMMARY_PROMPT,
+  agentToolGrants,
+  harnessEventSchema,
+  isTerminalRunState,
+  summaryRequest,
+} from "@polvo/kernel";
 import { buildHarnessEnv, createRunWatchdog } from "@polvo/kernel/harness";
 import type { RunNetworkService, RunWatchdog } from "@polvo/kernel/harness";
 import type {
@@ -177,6 +183,12 @@ export interface EngineRuns extends RunService {
   activeRunIds(spaceId?: string): string[];
   /** The hand-over note of a session's conversation, for engine-driven compaction. */
   summarize(space: SpaceRef, sessionId: string): Promise<{ summary: string; fromHarness: boolean }>;
+  /**
+   * A short answer from the session's own agent, in its own conversation (no tools, no edits):
+   * the raw result text, not redacted. Null when it cannot be asked or the run failed. `ref` names
+   * the spend row, e.g. `writeup:<sessionId>`.
+   */
+  ask(space: SpaceRef, sessionId: string, o: { prompt: string; ref: string }): Promise<string | null>;
   onFinished(fn: (run: FinishedRun) => void | Promise<void>): Disposable;
   setHooks(hooks: RunHooks): void;
   /** Refuses new runs, ends the active ones with `shutdown`, waits up to `shutdownWaitMs`. */
@@ -1929,19 +1941,34 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     space: SpaceRef,
     sessionId: string,
   ): Promise<{ summary: string; fromHarness: boolean }> {
+    const text = await askSession(space, sessionId, {
+      prompt: SUMMARY_PROMPT,
+      ref: `summary:${sessionId}`,
+    });
+    const summary = text ? redactor.redact(clip(text, MAX_SUMMARY)) : "";
+    return summary
+      ? { summary, fromHarness: true }
+      : { summary: await transcriptSummary(space, sessionId), fromHarness: false };
+  }
+
+  /**
+   * One short resumed run of the session's own conversation that answers `prompt` (no tools, no
+   * edits, read permission). Null when it cannot be asked (no resumable harness or conversation,
+   * no budget, a run holds the folder) or the run failed; the caller has its own fallback.
+   */
+  async function askSession(
+    space: SpaceRef,
+    sessionId: string,
+    o: { prompt: string; ref: string },
+  ): Promise<string | null> {
     const rt = await spaces.resolve(space);
     const session = await inSpace(space, (db) => getSession(db, sessionId));
     if (!session) throw new EngineError("not_found", "That session does not exist.");
-    const fallback = async () => ({
-      summary: await transcriptSummary(space, sessionId),
-      fromHarness: false,
-    });
     const harness = session.harness ? deps.registry(space.id).harness(session.harness) : undefined;
     const agent = session.agentId
       ? await inSpace(space, (db) => getAgent(db, session.agentId!))
       : null;
-    if (!harness || !agent || !harness.capabilities.resume || !session.conversationId)
-      return fallback();
+    if (!harness || !agent || !harness.capabilities.resume || !session.conversationId) return null;
 
     const runId = randomUUID();
     const token = randomBytes(32).toString("hex");
@@ -1950,7 +1977,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     let runDir: string | null = null;
     try {
       const plan = await budget.planRun(space, { agentId: agent.id });
-      if (!plan.ok) return await fallback();
+      if (!plan.ok) return null;
       const workdir = await workdirs.ensure(space, rt, session, agent);
       lease = await workspaces.acquireRun(workdir.path);
       const built = await buildRequest(
@@ -1970,7 +1997,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       );
       closeNetwork = built.closeNetwork;
       runDir = built.req.runDir;
-      const req = summaryRequest(built.req);
+      const req = { ...summaryRequest(built.req), prompt: o.prompt };
       const models = await harness.models().catch(() => []);
       const estimator = createCostEstimator({ models, model: session.model });
       estimator.seed(req.prompt);
@@ -1999,14 +2026,13 @@ export function createRunner(r: RunnerDeps): EngineRuns {
           kind: "assist",
           microusd: snap.costMicrousd,
           estimated: snap.estimated,
-          ref: `summary:${session.id}`,
+          ref: o.ref,
           agentId: agent.id,
         });
-      const summary = redactor.redact(clip((text ?? "").trim(), MAX_SUMMARY));
-      return summary ? { summary, fromHarness: true } : await fallback();
+      return (text ?? "").trim() || null;
     } catch (err) {
-      log.warn({ sessionId, err: redactor.redactError(err) }, "summary run failed");
-      return fallback();
+      log.warn({ sessionId, ref: o.ref, err: redactor.redactError(err) }, "a short ask run failed");
+      return null;
     } finally {
       closeNetwork();
       lease?.();
@@ -2069,6 +2095,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     activeRunIds: (spaceId) =>
       [...active.values()].filter((a) => !spaceId || a.space.id === spaceId).map((a) => a.run.id),
     summarize,
+    ask: askSession,
     onFinished(fn) {
       finished.add(fn);
       return { dispose: () => void finished.delete(fn) };

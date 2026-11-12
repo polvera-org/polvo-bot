@@ -13,6 +13,7 @@ import { getSession, getWorkspace } from "@polvo/db";
 import { privilegedCommand } from "@polvo/workspaces";
 import type { Release } from "@polvo/workspaces";
 
+import type { EngineAudit } from "../audit/index.js";
 import { inSpace } from "../core/context.js";
 import type { EngineDeps, Spaces } from "../core/context.js";
 import { EngineError } from "../core/errors.js";
@@ -54,7 +55,12 @@ export interface ChecksDeps {
   isActive(sessionId: string): boolean;
   /** Default: `POLVO_CHECK_TIMEOUT_MS` from the environment, else 20 minutes. */
   timeoutMs?: number;
+  /** Where a result that ran is recorded (`session.checks`). Absent: not recorded. */
+  audit?: Pick<EngineAudit, "record">;
 }
+
+/** The audit action of a recorded check result; its target is the session id. */
+export const CHECKS_AUDIT_ACTION = "session.checks";
 
 /** Lines of output kept for `tail`. */
 export const CHECK_TAIL_LINES = 200;
@@ -286,5 +292,25 @@ export function createChecks(d: ChecksDeps): Checks {
     }
   }
 
-  return { run };
+  /**
+   * A result that ran is recorded in the audit log (`session.checks`, target: the session), so a
+   * pull request's writeup can say which checks its commit passed.
+   */
+  async function runAndRecord(
+    space: SpaceRef,
+    sessionId: string,
+    o: { env: Record<string, string>; signal?: AbortSignal; lease?: Release },
+  ): Promise<CheckOutcome> {
+    const out = await run(space, sessionId, o);
+    if (out.result !== "not_run" && d.audit)
+      await d.audit.record(space, {
+        actor: { kind: "system" },
+        action: CHECKS_AUDIT_ACTION,
+        target: sessionId,
+        detail: { result: out.result, sha: out.sha, dirty: out.dirty, detail: out.detail },
+      });
+    return out;
+  }
+
+  return { run: runAndRecord };
 }

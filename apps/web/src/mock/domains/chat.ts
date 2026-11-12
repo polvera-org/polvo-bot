@@ -594,7 +594,11 @@ export const routes = [
       .update(session.id, { changes: "committed", updatedAt: ctx.now() });
     return {
       session: strip(next ?? session),
-      commit: { sha: fakeSha(ctx.uuid()), message },
+      // Absent: the server writes it for reviewers (a Conventional Commit), never the chat reply.
+      commit: {
+        sha: fakeSha(ctx.uuid()),
+        message: message ?? "feat(site): add the spring sale hero\n\nShows the sale dates above the fold.",
+      },
       // Private files are never committed; the owner is told which were left out.
       skipped: (diff?.files ?? []).filter((f) => f.hidden).map((f) => f.path),
     };
@@ -625,7 +629,12 @@ export const routes = [
       requireChanges(session, ["uncommitted", "committed"]);
       if (!session.canOpenPr)
         throw conflict("This folder has nowhere to send a pull request to");
-      const { title } = parse(pullRequestInput, ctx.body);
+      const input = parse(pullRequestInput, ctx.body);
+      // Without a title the server's writeup names the PR, its `polvo/*` branch and its body.
+      const title = input.title ?? "Add the spring sale hero";
+      const description =
+        input.body ??
+        "## What and why Adds a hero with the sale dates above the fold, so visitors see the offer first. ## Checks done - Folder check: passed on this commit…";
       const ws = ctx.db.table<WorkspaceRow>(T.workspaces).get(session.workspaceId ?? "");
       const now = ctx.now();
       const row = ctx.db.table<ApprovalRow>(APPROVALS).insert({
@@ -637,6 +646,8 @@ export const routes = [
         summary: `Send these changes to ${ws?.name ?? "the project"} for review. Nothing is merged.`,
         details: [
           { label: "Title", value: title },
+          { label: "Branch", value: "polvo/spring-sale-hero" },
+          { label: "Description", value: description.slice(0, 300) },
           { label: "From", value: session.branch ?? "agent branch" },
           { label: "Into", value: ws?.defaultBranch ?? "main" },
           ...(ws?.source.kind === "clone" ? [{ label: "Project", value: ws.source.url }] : []),

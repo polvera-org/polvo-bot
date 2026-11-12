@@ -31,6 +31,7 @@ import {
   AGENT_BRANCH_RE,
   POLVO_EXCLUDES,
   POLVO_EXCLUDE_PATHSPECS,
+  POLVO_REMOTE_BRANCH_RE,
   assertBranchName,
   assertSlug,
   ciConfigPaths,
@@ -303,6 +304,9 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
   /** Host-owned list of the files stripped from a pinned edit checkout (never snapshotted). */
   const strippedFile = (mirror: string, branch: string) =>
     path.join(mirror, "polvo", "stripped", slugOf(branch));
+  /** Host-owned note of the remote name an agent branch was pushed to, when it is not its own. */
+  const remoteNameFile = (mirror: string, branch: string) =>
+    path.join(mirror, "polvo", "remote", slugOf(branch));
 
   async function strippedList(mirror: string, branch: string): Promise<string[]> {
     const raw = await readFile(strippedFile(mirror, branch), "utf8").catch(() => "");
@@ -1129,6 +1133,31 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
           await hostGit(mirror, ["update-ref", "-d", pinRef], { ok: [0, 1, 128] });
           throw new WorkspaceError("stale", "stale");
         }
+        // The base the change targets, as the remote has it now, so the diff starts where the PR
+        // does. Best effort, like "update base": a base the remote lacks keeps the mirror's copy.
+        if (o.baseBranch && !AGENT_BRANCH_RE.test(o.baseBranch))
+          await withRemoteEnv(url, o.auth, remoteOpts(url, local), (extraEnv, protocols) =>
+            hostGit(
+              mirror,
+              [
+                "fetch",
+                "--quiet",
+                "--no-tags",
+                "--no-write-fetch-head",
+                "--no-recurse-submodules",
+                "--",
+                url,
+                `+refs/heads/${o.baseBranch}:refs/heads/${o.baseBranch}`,
+              ],
+              {
+                protocols,
+                extraEnv,
+                timeoutMs: netTimeout,
+                safeDirs: local ? [url] : [],
+                ok: [0, 1, 128],
+              },
+            ),
+          ).catch(() => undefined);
         if (branch) {
           const created = await hostGit(mirror, ["update-ref", "--stdin"], {
             input: `create refs/heads/${branch} ${o.sha}\n`,
@@ -1498,6 +1527,7 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
         await rm(indexFile(mirror, c.branch), { force: true });
         await rm(strippedFile(mirror, c.branch), { force: true });
         await rm(pendingMergeFile(mirror, c.branch), { force: true });
+        await rm(remoteNameFile(mirror, c.branch), { force: true });
         return { needsConfirm: false };
       });
     },
@@ -1571,12 +1601,18 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
      * Push the branch from the mirror (CHAT-27). Only agent/*, never the base, never forced, never
      * with CI configuration changes. Credentials are used for this call only.
      */
+    /**
+     * Push the agent branch. `remoteBranch` (an `agent/*` or `polvo/*` name) is where it lands on
+     * the remote; the local name is what the confinement checks look at. A different remote name is
+     * remembered for the branch (`remoteBranchOf`), so a later push updates the same pull request.
+     */
     async push(
       c: CheckoutRef,
-      o: { remoteUrl: string; auth?: GitAuth; baseBranch?: string },
-    ): Promise<{ sha: string }> {
+      o: { remoteUrl: string; auth?: GitAuth; baseBranch?: string; remoteBranch?: string },
+    ): Promise<{ sha: string; remoteBranch: string }> {
       checkRef(c);
-      const refspec = pushRefspec(c.branch, o.baseBranch);
+      const remoteBranch = o.remoteBranch ?? c.branch;
+      const refspec = pushRefspec(c.branch, o.baseBranch, remoteBranch);
       classifyRemoteUrl(o.remoteUrl, { allowLocal, allowLoopbackHttp: allowHttp(o.remoteUrl) });
       return checkoutLocks.action(lockKey(c.checkoutPath), async () => {
         const mirror = await mirrorOf(c.mirrorPath);
@@ -1622,9 +1658,26 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
                 safeDirs: protocols.includes("file") ? [o.remoteUrl] : [],
               }),
           );
-          return { sha };
+          if (remoteBranch !== c.branch) {
+            const file = remoteNameFile(mirror, c.branch);
+            await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+            await writeFile(file, `${remoteBranch}\n`, { mode: 0o600 });
+          }
+          return { sha, remoteBranch };
         });
       });
+    },
+
+    /**
+     * The `polvo/*` name this agent branch was pushed to before, or null when it never was (or was
+     * pushed under its own name). A recorded name that no longer passes the guard is ignored.
+     */
+    async remoteBranchOf(c: CheckoutRef): Promise<string | null> {
+      checkRef(c);
+      const mirror = await mirrorOf(c.mirrorPath);
+      const raw = await readFile(remoteNameFile(mirror, c.branch), "utf8").catch(() => "");
+      const name = raw.trim();
+      return POLVO_REMOTE_BRANCH_RE.test(name) && name.length <= 60 ? name : null;
     },
 
     /** Open the PR on GitHub, or return the compare URL when there is no token. */

@@ -265,11 +265,8 @@ function useSettings(thread: Thread, onDone: () => void) {
       onAnswer={(decision) =>
         asking &&
         apply(
-          {
-            ...asking.body,
-            decision,
-            ...(decision === "commit" ? { commitMessage: KEEP_MESSAGE } : {}),
-          },
+          // A commit's message is written by the server.
+          { ...asking.body, decision },
           asking.done,
         )
       }
@@ -416,9 +413,6 @@ export function WorkspaceSheet({
 
 /** How the owner answered "what about the unsaved work?"; `plain` = there was nothing to ask. */
 export type ResetAnswer = WorkDecision | "plain";
-
-/** The commit message used when the owner keeps changes on the way to something else. */
-export const KEEP_MESSAGE = "Changes from chat";
 
 /** "3 files changed (+12 −4)", and the steps kept in the app that discarding would drop. */
 function unsavedFacts(u: UnsavedWorkDetails): string {

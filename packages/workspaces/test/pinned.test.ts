@@ -141,4 +141,36 @@ describe("createPinnedCheckout", () => {
     await f.ws.removePinnedCheckout({ mirrorPath, checkoutPath: r.checkoutPath, pinRef: r.pinRef, branch, runAs: null });
     expect(sh(mirrorPath, "for-each-ref", `refs/heads/${branch}`)).toBe("");
   });
+
+  test("a PR into another branch than the default is diffed against that branch, fetched fresh", async () => {
+    // `dev` appears on the remote after the mirror was made; the PR builds on it (polvo-bot#1).
+    sh(f.owner, "checkout", "-q", "-b", "dev", "main");
+    put(f.owner, "dev.txt", "only on dev\n");
+    sh(f.owner, "add", "-A");
+    sh(f.owner, "commit", "-q", "-m", "dev");
+    sh(f.owner, "push", "-q", f.remote, "dev:refs/heads/dev");
+    sh(f.owner, "checkout", "-q", "-b", "pr2");
+    put(f.owner, "src/two.ts", "export const two = 2;\n");
+    sh(f.owner, "add", "-A");
+    sh(f.owner, "commit", "-q", "-m", "pr2");
+    const pr2 = sh(f.owner, "rev-parse", "HEAD");
+    sh(f.owner, "checkout", "-q", "main");
+    sh(f.owner, "push", "-q", f.remote, `${pr2}:refs/pull/2/head`);
+
+    const r = await f.ws.createPinnedCheckout({
+      mirrorPath,
+      checkoutPath: target(),
+      fetchRef: "refs/pull/2/head",
+      sha: pr2,
+      mode: "read",
+      baseBranch: "dev",
+      runAs: null,
+    });
+    const meta = JSON.parse(readFileSync(path.join(r.checkoutPath, ".polvo", "pr", "meta.json"), "utf8"));
+    expect(meta).toMatchObject({ baseBranch: "dev", mergeBase: sh(f.remote, "rev-parse", "dev") });
+    const diff = readFileSync(path.join(r.checkoutPath, ".polvo", "pr", "diff.patch"), "utf8");
+    expect(diff).toContain("+export const two = 2;");
+    expect(diff).not.toContain("only on dev");
+    await f.ws.removePinnedCheckout({ mirrorPath, checkoutPath: r.checkoutPath, pinRef: r.pinRef, runAs: null });
+  });
 });
