@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { DeployRejected, PagesError, prunable, type PagesRepo, type PublishBinding } from "../src/index.js";
 import { createTestPages, type TestPages } from "../src/testing.js";
-import { checkoutWithSite, openDb, removeDir, siteFiles } from "./helpers.js";
+import { DB_SKIPPED, checkoutWithSite, openDb, removeDir, siteFiles } from "./helpers.js";
 
 type Backend = { name: string; setup(): Promise<{ repo?: PagesRepo; space(): Promise<SpaceRef>; close(): Promise<void> } | null> };
 
@@ -50,7 +50,7 @@ for (const backend of backends) {
       return pages.service.publish(space, asked.binding);
     }
 
-    it.skipIf(!(process.env.TEST_DATABASE_URL ?? process.env.POLVO_TEST_DATABASE_URL) &&backend.name === "postgres")("deploys immutable versions with a preview link", async () => {
+    it.skipIf(DB_SKIPPED && backend.name === "postgres")("deploys immutable versions with a preview link", async () => {
       if (skip()) return;
       const a = await deploy("hello", "v1");
       const b = await deploy("hello", "v2");
@@ -69,7 +69,7 @@ for (const backend of backends) {
       expect(await pages.service.resolvePreview(token)).toEqual({ spaceId: space.id, pageId: a.page.id, deploymentId: a.deployment.id });
     });
 
-    it.skipIf(!(process.env.TEST_DATABASE_URL ?? process.env.POLVO_TEST_DATABASE_URL) &&backend.name === "postgres")("refuses invalid output and writes nothing", async () => {
+    it.skipIf(DB_SKIPPED && backend.name === "postgres")("refuses invalid output and writes nothing", async () => {
       if (skip()) return;
       const before = await pages.service.list(space);
       const dir = await checkoutWithSite({ ...siteFiles(), "evil.html": `<html><body><iframe src="x"></iframe></body></html>` });
@@ -82,7 +82,7 @@ for (const backend of backends) {
       await expect(pages.service.deploy(space, { name: "Bad Name", source: { kind: "directory", base: dir, dir: "x" } })).rejects.toThrow(PagesError);
     });
 
-    it.skipIf(!(process.env.TEST_DATABASE_URL ?? process.env.POLVO_TEST_DATABASE_URL) &&backend.name === "postgres")("publishes, rolls back and unpublishes by moving the pointer", async () => {
+    it.skipIf(DB_SKIPPED && backend.name === "postgres")("publishes, rolls back and unpublishes by moving the pointer", async () => {
       if (skip()) return;
       const v1 = await deploy("roll", "v1");
       const v2 = await deploy("roll", "v2");
@@ -119,7 +119,7 @@ for (const backend of backends) {
       expect((await pages.service.get(space, "roll")).deployments).toHaveLength(2);
     });
 
-    it.skipIf(!(process.env.TEST_DATABASE_URL ?? process.env.POLVO_TEST_DATABASE_URL) &&backend.name === "postgres")("acts on the approved binding only", async () => {
+    it.skipIf(DB_SKIPPED && backend.name === "postgres")("acts on the approved binding only", async () => {
       if (skip()) return;
       const v1 = await deploy("bound", "v1");
       const asked = await pages.service.describePublish(space, { name: "bound" });
@@ -137,7 +137,7 @@ for (const backend of backends) {
       expect((await pages.service.get(space, "bound")).page.status).toBe("draft");
     });
 
-    it.skipIf(!(process.env.TEST_DATABASE_URL ?? process.env.POLVO_TEST_DATABASE_URL) &&backend.name === "postgres")("allocates distinct versions under concurrent deploys", async () => {
+    it.skipIf(DB_SKIPPED && backend.name === "postgres")("allocates distinct versions under concurrent deploys", async () => {
       if (skip()) return;
       const results = await Promise.all(Array.from({ length: 6 }, (_, i) => deploy("busy", `c${i}`)));
       expect(results.map((r) => r.deployment.version).sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6]);
@@ -145,7 +145,7 @@ for (const backend of backends) {
       expect(ids.sort()).toEqual(results.map((r) => r.deployment.id).sort());
     });
 
-    it.skipIf(!(process.env.TEST_DATABASE_URL ?? process.env.POLVO_TEST_DATABASE_URL) &&backend.name === "postgres")("keeps the pointer and the database in step under concurrent publishes", async () => {
+    it.skipIf(DB_SKIPPED && backend.name === "postgres")("keeps the pointer and the database in step under concurrent publishes", async () => {
       if (skip()) return;
       const deps = [await deploy("race", "r1"), await deploy("race", "r2"), await deploy("race", "r3")];
       const bindings = [];
@@ -160,7 +160,7 @@ for (const backend of backends) {
       expect(await pages.service.store.current({ spaceId: space.id, pageId: deps[0]!.page.id })).toBe(liveId);
     });
 
-    it.skipIf(!(process.env.TEST_DATABASE_URL ?? process.env.POLVO_TEST_DATABASE_URL) &&backend.name === "postgres")("reconcile makes the links match the database", async () => {
+    it.skipIf(DB_SKIPPED && backend.name === "postgres")("reconcile makes the links match the database", async () => {
       if (skip()) return;
       const v1 = await deploy("recon", "v1");
       await publish("recon");
@@ -171,7 +171,7 @@ for (const backend of backends) {
       expect(await pages.service.store.current(key)).toBe(v1.deployment.id);
     });
 
-    it.skipIf(!(process.env.TEST_DATABASE_URL ?? process.env.POLVO_TEST_DATABASE_URL) &&backend.name === "postgres")("issues fresh previews and deletes pages", async () => {
+    it.skipIf(DB_SKIPPED && backend.name === "postgres")("issues fresh previews and deletes pages", async () => {
       if (skip()) return;
       const v1 = await deploy("prev", "v1");
       const old = v1.previewUrl.split("/_p/")[1]!.replace("/", "");

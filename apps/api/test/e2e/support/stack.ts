@@ -18,6 +18,7 @@ import pg from "pg";
 import { compose } from "../../../src/compose.js";
 import type { ComposeOptions, Composed, Listening } from "../../../src/compose.js";
 import { loadConfig } from "../../../src/config.js";
+import { reachableOrFail, skipOrFail } from "../../../../../vitest.shared.js";
 
 export const TEST_URL = process.env.TEST_DATABASE_URL ?? process.env.POLVO_TEST_DATABASE_URL;
 export const SKIP_MESSAGE =
@@ -26,19 +27,23 @@ export const SKIP_MESSAGE =
 /** The web app's origin as the tests claim it (CSRF): nothing listens there. */
 export const ORIGIN = "http://localhost:4410";
 
+/**
+ * True when TEST_DATABASE_URL is set and reachable. Refuses the `polvo` database. With
+ * `POLVO_REQUIRE_TEST_DB=1`, throws instead of `false`.
+ */
 export async function dbReachable(): Promise<boolean> {
-  if (!TEST_URL) return false;
-  if (new URL(TEST_URL).pathname.slice(1) === "polvo")
+  if (!TEST_URL) return skipOrFail(SKIP_MESSAGE);
+  const url = TEST_URL;
+  if (new URL(url).pathname.slice(1) === "polvo")
     throw new Error('TEST_DATABASE_URL points at "polvo", which tests must never use');
-  const c = new pg.Client({ connectionString: TEST_URL, connectionTimeoutMillis: 2000 });
-  try {
-    await c.connect();
-    return true;
-  } catch {
-    return false;
-  } finally {
-    await c.end().catch(() => undefined);
-  }
+  return reachableOrFail(async () => {
+    const c = new pg.Client({ connectionString: url, connectionTimeoutMillis: 2000 });
+    try {
+      await c.connect();
+    } finally {
+      await c.end().catch(() => undefined);
+    }
+  }, SKIP_MESSAGE);
 }
 
 /** A database of its own, empty (compose migrates it); dropped by `drop`. */

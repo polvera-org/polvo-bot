@@ -43,6 +43,7 @@ import type { ApiDeps } from "../../src/deps.js";
 import { createApiLogger } from "../../src/logger.js";
 import { createMarket } from "../../src/market/service.js";
 import { webKeys } from "../../src/web-keys.js";
+import { reachableOrFail, skipOrFail } from "../../../../vitest.shared.js";
 
 /** What `search_web` and `ask_web` sent out (a fake fetch: never the real APIs). */
 export const webCalls: { url: string; authorization: string | null; body: unknown }[] = [];
@@ -63,21 +64,24 @@ export const TEST_URL = process.env.TEST_DATABASE_URL ?? process.env.POLVO_TEST_
 export const SKIP_MESSAGE =
   "Postgres not reachable: set TEST_DATABASE_URL (e.g. postgres://polvo:polvo@127.0.0.1:5440/polvo_api). API tests skipped.";
 
-/** True when TEST_DATABASE_URL is set and reachable. Refuses the `polvo` database. */
+/**
+ * True when TEST_DATABASE_URL is set and reachable. Refuses the `polvo` database. With
+ * `POLVO_REQUIRE_TEST_DB=1`, throws instead of `false`.
+ */
 export async function dbReachable(): Promise<boolean> {
-  if (!TEST_URL) return false;
-  if (new URL(TEST_URL).pathname.slice(1) === "polvo")
+  if (!TEST_URL) return skipOrFail(SKIP_MESSAGE);
+  const url = TEST_URL;
+  if (new URL(url).pathname.slice(1) === "polvo")
     throw new Error('TEST_DATABASE_URL points at "polvo", which tests must never use');
-  const c = new pg.Client({ connectionString: TEST_URL, connectionTimeoutMillis: 2000 });
-  try {
-    await c.connect();
-    await c.query("select 1");
-    return true;
-  } catch {
-    return false;
-  } finally {
-    await c.end().catch(() => undefined);
-  }
+  return reachableOrFail(async () => {
+    const c = new pg.Client({ connectionString: url, connectionTimeoutMillis: 2000 });
+    try {
+      await c.connect();
+      await c.query("select 1");
+    } finally {
+      await c.end().catch(() => undefined);
+    }
+  }, SKIP_MESSAGE);
 }
 
 /** A database of its own for one test file, migrated; dropped by the returned function. */

@@ -40,13 +40,16 @@ import { markKeyOf, runMark } from "../src/mark.js";
 import type { Scope } from "../src/scope.js";
 import { spaceStore } from "../src/store.js";
 import { startFakeGithub, type FakeGithub } from "../src/testing/index.js";
+import { skipOrFail } from "../../../../vitest.shared.js";
 
 export const BASE_URL = process.env.TEST_DATABASE_URL ?? process.env.POLVO_TEST_DATABASE_URL;
 export const SKIP_MESSAGE =
   "Postgres not reachable: set TEST_DATABASE_URL (e.g. postgres://polvo:polvo@127.0.0.1:5440/polvo_api). GitHub database tests skipped.";
 
+/** True when TEST_DATABASE_URL is set. With `POLVO_REQUIRE_TEST_DB=1`, throws instead of `false`;
+ * an unreachable database then fails in `openTestDb`. */
 export function databaseAvailable(): boolean {
-  if (!BASE_URL) return false;
+  if (!BASE_URL) return skipOrFail(SKIP_MESSAGE);
   if (new URL(BASE_URL).pathname.slice(1) === "polvo")
     throw new Error('TEST_DATABASE_URL points at "polvo", which tests must never use');
   return true;
