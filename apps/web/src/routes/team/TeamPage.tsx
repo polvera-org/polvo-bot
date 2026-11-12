@@ -68,7 +68,9 @@ export function TeamPage() {
   const edges = useEdges();
   const suggestion = useTeamSuggestion();
   // Who runs right now, and for whom: also runs in a child chat, which the lines alone miss.
-  const office = useOffice().data;
+  // When it cannot be read, the lines and the chats say what they know; no stale runs.
+  const officeQuery = useOffice();
+  const office = officeQuery.isError ? undefined : officeQuery.data;
   const phone = useIsPhone();
   const navigate = useNavigate();
   const invalidate = useInvalidateSpace();

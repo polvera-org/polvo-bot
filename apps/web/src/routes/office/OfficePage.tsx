@@ -18,6 +18,9 @@ import "./office.css";
 /** "5 of 6 running · 2 waiting", or nothing until the numbers are in. */
 export const officeLine = (c: CapacityDto | undefined): string | null => (c ? slotWords(c) : null);
 
+/** The header line while `GET /api/office` fails. The poll keeps trying. */
+export const OFFICE_UNREAD = "Can't see who is working right now · trying again";
+
 /**
  * Route `/office`: the team live. The same picture as `/team`, read-only: who is running now, how
  * many runs of each at once ("×3"), who each works for, and the lines in use glowing. A tap opens
@@ -31,11 +34,14 @@ export function OfficePage() {
   const chatOf = useMainChatOf();
   const navigate = useNavigate();
 
+  // When the office cannot be read, the team is still drawn, with no live state: an answer from
+  // before the failure would claim runs that may have ended since.
+  const now = office.isError ? undefined : office.data;
   const team = useMemo(
-    () => (agents.data && edges.data ? buildTeam(agents.data, edges.data, office.data) : null),
-    [agents.data, edges.data, office.data],
+    () => (agents.data && edges.data ? buildTeam(agents.data, edges.data, now) : null),
+    [agents.data, edges.data, now],
   );
-  const line = officeLine(office.data?.capacity);
+  const line = office.isError ? OFFICE_UNREAD : officeLine(now?.capacity);
 
   return (
     <PageScaffold
@@ -43,7 +49,11 @@ export function OfficePage() {
       back="/"
       width="wide"
       description={
-        <span className="office-page__line" role="status" data-testid="office-line">
+        <span
+          className={`office-page__line${office.isError ? " office-page__line--unread" : ""}`}
+          role="status"
+          data-testid="office-line"
+        >
           {line ?? " "}
         </span>
       }

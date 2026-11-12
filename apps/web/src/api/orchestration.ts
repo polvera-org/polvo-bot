@@ -95,10 +95,13 @@ export function useMergeChild() {
   });
 }
 
-/** The slot meter's numbers. Host-level, so not keyed by space. */
+/** The slot meter's cache key. Host-level, so not keyed by space. The office writes to it too. */
+export const CAPACITY_KEY = ["capacity"] as const;
+
+/** The slot meter's numbers. */
 export const useCapacity = () =>
   useQuery({
-    queryKey: ["capacity"],
+    queryKey: CAPACITY_KEY,
     queryFn: getCapacity,
     refetchInterval: CAPACITY_REFRESH_MS,
   });

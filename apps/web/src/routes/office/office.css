@@ -17,3 +17,8 @@
   text-transform: uppercase;
   color: var(--polvo-text-muted);
 }
+/* The office could not be read: the same quiet line, in sentence case, saying so. */
+.office-page__line--unread {
+  text-transform: none;
+  letter-spacing: normal;
+}

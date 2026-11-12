@@ -1,7 +1,11 @@
-import { isTerminalRunState, type CapacityDto } from "@polvo/shared";
+import {
+  isTerminalRunState,
+  type CapacityDto,
+  type OfficeAgentDto,
+  type OfficeAsker,
+  type OfficeDto,
+} from "@polvo/shared";
 
-import type { OfficeAgentDto, OfficeAsker, OfficeDto } from "../../api/office";
-import { OWNER } from "../fixtures/ids";
 import { route, type MockContext } from "../http";
 import { T, type AgentRow, type RunRow, type SessionRow, type ThreadRow } from "../types";
 import { mustBeSignedIn } from "./auth";
@@ -63,12 +67,13 @@ function liveRuns(ctx: MockContext): Tally[] {
       workingFor: [],
     };
     if (run.status === "queued") t.waiting++;
-    else {
-      t.running++;
-      t.workingFor.push(
-        askerId ? { kind: "agent", agentId: askerId } : { kind: "owner", agentId: null },
-      );
-    }
+    else t.running++;
+    // Like the API, a waiting run names who it is for too; each asker once.
+    const asker: StoredAsker = askerId
+      ? { kind: "agent", agentId: askerId }
+      : { kind: "owner", agentId: null };
+    if (!t.workingFor.some((w) => w.kind === asker.kind && w.agentId === asker.agentId))
+      t.workingFor.push(asker);
     out.set(session.agentId, t);
   }
   return [...out.values()];
@@ -93,6 +98,13 @@ function merge(fixed: readonly Tally[], live: readonly Tally[]): Tally[] {
   return [...out.values()];
 }
 
+/** The API names the owner "you" (`apps/api/src/routes/office.ts`). */
+const OWNER_ASKER: OfficeAsker = { kind: "owner", agentId: null, name: "you" };
+
+/** As the API orders them: the owner first, then agents by name. */
+const byAsker = (x: OfficeAsker, y: OfficeAsker) =>
+  (x.kind === "owner" ? 0 : 1) - (y.kind === "owner" ? 0 : 1) || x.name.localeCompare(y.name);
+
 function read(ctx: MockContext): OfficeDto {
   const names = new Map(inSpace<AgentRow>(ctx, T.agents).map((a) => [a.id, a.name]));
   const row = ctx.db.table<OfficeRow>(OFFICE).get(ctx.space());
@@ -101,14 +113,17 @@ function read(ctx: MockContext): OfficeDto {
     .filter((a) => names.has(a.agentId) && a.running + a.waiting > 0)
     .map((a) => ({
       ...a,
-      workingFor: a.workingFor.flatMap((w): OfficeAsker[] =>
-        w.kind === "owner"
-          ? [{ kind: "owner" as const, agentId: null, name: OWNER.name }]
-          : names.has(w.agentId)
-            ? [{ kind: "agent" as const, agentId: w.agentId, name: names.get(w.agentId)! }]
-            : [],
-      ),
-    }));
+      workingFor: a.workingFor
+        .flatMap((w): OfficeAsker[] =>
+          w.kind === "owner"
+            ? [OWNER_ASKER]
+            : names.has(w.agentId)
+              ? [{ kind: "agent" as const, agentId: w.agentId, name: names.get(w.agentId)! }]
+              : [],
+        )
+        .sort(byAsker),
+    }))
+    .sort((x, y) => x.agentId.localeCompare(y.agentId));
   return { agents, capacity: capacity(ctx) };
 }
 

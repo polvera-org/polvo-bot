@@ -1,8 +1,11 @@
+import { officeSchema } from "@polvo/shared";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
-import type { Agent, DelegationEdge, OfficeDto } from "../src/api";
+import { OFFICE_REFRESH_MS, type Agent, type DelegationEdge, type OfficeDto } from "../src/api";
+import { spaceKey } from "../src/api/queryClient";
+import { OFFICE_UNREAD } from "../src/routes/office/OfficePage";
 import type { MockServer } from "../src/mock";
 import { OFFICE, type OfficeRow } from "../src/mock/domains/office";
 import { CHILD_CHAT } from "../src/mock/fixtures/orchestration";
@@ -276,5 +279,121 @@ describe("team: runs in a child chat", () => {
     expect(researcher).toHaveTextContent("for Lesson Writer");
     expect(researcher).toHaveAccessibleName(/Working for Lesson Writer right now\./);
     expect(document.querySelectorAll(".team-line[data-busy]").length).toBeGreaterThan(0);
+  });
+});
+
+// ---- the wire: the API's answer, the mock's, a failure, the poll --------------------------------
+
+/**
+ * `GET /api/office` as `apps/api/src/routes/office.ts` sends it: agents by id, the owner as
+ * "you" first then askers by name, waiting runs naming who they are for too, and a routine's run
+ * counted but listed for nobody (Bram).
+ */
+const SERVER_BODY = JSON.stringify({
+  agents: [
+    {
+      agentId: id(1),
+      running: 1,
+      waiting: 0,
+      workingFor: [{ kind: "owner", agentId: null, name: "you" }],
+    },
+    {
+      agentId: id(3),
+      running: 2,
+      waiting: 1,
+      workingFor: [
+        { kind: "owner", agentId: null, name: "you" },
+        { kind: "agent", agentId: id(2), name: "Juno" },
+        { kind: "agent", agentId: id(1), name: "Polvo" },
+      ],
+    },
+    {
+      agentId: id(4),
+      running: 0,
+      waiting: 1,
+      workingFor: [{ kind: "agent", agentId: id(1), name: "Polvo" }],
+    },
+    { agentId: id(5), running: 1, waiting: 0, workingFor: [] },
+  ],
+  capacity: { max: 6, running: 4, queued: 2 },
+});
+
+const getOfficeFrom = async (server: MockServer): Promise<unknown> =>
+  (await server.fetch("/api/office", { headers: { "x-space-id": SPACE.polvera } })).json();
+
+describe("office: the wire", () => {
+  it("parses the server's answer with the shared schema, and the screen reads it", () => {
+    const office: OfficeDto = officeSchema.parse(JSON.parse(SERVER_BODY));
+    const t = buildTeam([1, 2, 3, 4, 5].map(agent), [edge(1, 3), edge(2, 3), edge(1, 4)], office);
+    expect(t.workingFor(id(3)).map((a) => a.name)).toEqual(["you", "Juno", "Polvo"]);
+    expect(t.runsOf(id(3))).toEqual({ running: 2, waiting: 1 });
+    expect(t.inUse(id(1), id(3))).toBe(true);
+    // Scout only waits: its line is not in use yet and it works for nobody yet.
+    expect(t.inUse(id(1), id(4))).toBe(false);
+    expect(memberNow(t, t.byId.get(id(4))!)).toMatchObject({ word: "Waiting" });
+    // A routine's run: working, for nobody named.
+    expect(memberNow(t, t.byId.get(id(5))!)).toMatchObject({ state: "working", word: "Working" });
+    expect(t.runsOf(id(2))).toEqual({ running: 0, waiting: 0 });
+  });
+
+  it("the schema refuses drift: another owner shape or capacity names", () => {
+    const body = JSON.parse(SERVER_BODY) as { agents: unknown[]; capacity: unknown };
+    expect(
+      officeSchema.safeParse({
+        ...body,
+        agents: [{ agentId: id(1), running: 1, waiting: 0, workingFor: [{ kind: "you" }] }],
+      }).success,
+    ).toBe(false);
+    expect(
+      officeSchema.safeParse({ ...body, capacity: { slots: 6, busy: 4, waiting: 2 } }).success,
+    ).toBe(false);
+  });
+
+  it("the mock answers the same shape, ordered and named as the API does", async () => {
+    const server = startMockServer({ resume: false });
+    const office = officeSchema.parse(await getOfficeFrom(server));
+    const ids = office.agents.map((a) => a.agentId);
+    expect(ids).toEqual([...ids].sort());
+    const lesson = office.agents.find((a) => a.agentId === AGENT.polLesson)!;
+    expect(lesson.workingFor[0]).toEqual({ kind: "owner", agentId: null, name: "you" });
+    const reviewer = office.agents.find((a) => a.agentId === AGENT.polReview)!;
+    const names = reviewer.workingFor.map((w) => w.name);
+    expect(names).toEqual([...names].sort((a, b) => a.localeCompare(b)));
+  });
+
+  it("when the office cannot be read, the team is still drawn with a quiet note", async () => {
+    const { server } = renderApp("/office", { ...polvera, resume: false });
+    const real = server.fetch;
+    vi.spyOn(server, "fetch").mockImplementation((url, init) =>
+      String(url).includes("/office")
+        ? Promise.resolve(
+            new Response(JSON.stringify({ error: { code: "internal", message: "down" } }), {
+              status: 500,
+              headers: { "content-type": "application/json" },
+            }),
+          )
+        : real(url, init),
+    );
+    await waitFor(() => expect(screen.getByTestId("office-line")).toHaveTextContent(OFFICE_UNREAD));
+    const reviewer = await member("Reviewer");
+    // No live counts from the office: no "×3".
+    expect(within(reviewer).queryByTestId("run-count")).toBeNull();
+    expect(await member("Zine Editor")).toBeInTheDocument();
+  });
+
+  it("polls every 2 s, not in the background, on one key shared by every screen", async () => {
+    const { queryClient } = renderApp("/office", { ...polvera, resume: false });
+    await member("Reviewer");
+    const queries = queryClient
+      .getQueryCache()
+      .findAll({ queryKey: spaceKey(SPACE.polvera, "office") });
+    expect(queries).toHaveLength(1);
+    const options = queries[0]!.observers[0]!.options;
+    expect(options.refetchInterval).toBe(OFFICE_REFRESH_MS);
+    expect(options.refetchIntervalInBackground).toBe(false);
+    // The sidebar's numbers come along with each answer.
+    expect(queryClient.getQueryData(["capacity"])).toEqual(
+      (queries[0]!.state.data as OfficeDto).capacity,
+    );
   });
 });
