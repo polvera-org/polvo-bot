@@ -263,7 +263,7 @@ describe.skipIf(!reachable)("the engine gives each run its slot's test database"
     const asked: number[] = [];
     // Slots 0 and 1 of this engine map to 60 and 61 on the shared server.
     const injected: TestDatabases = {
-      start: async () => undefined,
+      start: () => Promise.resolve(),
       prepare: (slot) => {
         asked.push(slot);
         return real.prepare(slot + 60);
@@ -293,11 +293,9 @@ describe.skipIf(!reachable)("the engine gives each run its slot's test database"
 
   it("starts the run with a notice when the database cannot be prepared", async () => {
     const failing: TestDatabases = {
-      start: async () => undefined,
-      prepare: async () => {
-        throw new Error("test server down");
-      },
-      stop: async () => undefined,
+      start: () => Promise.resolve(),
+      prepare: () => Promise.reject(new Error("test server down")),
+      stop: () => Promise.resolve(),
     };
     const fake = createFakeHarness({ defaultScript: () => fakeScripts.reply("done") });
     const t = await startEngine({ space: await db.space(), harnesses: [fake] });
