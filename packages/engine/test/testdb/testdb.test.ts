@@ -192,8 +192,8 @@ describe.skipIf(!reachable)("test databases on a test server", () => {
   it("serialises prepares of one slot: the last one's address is the one that works", async () => {
     const results = await Promise.all([dbs.prepare(54), dbs.prepare(54), dbs.prepare(54)]);
     expect(new Set(results.map((r) => r.url)).size).toBe(3);
-    expect(await connectError(results[2]!.url)).toBeNull();
-    expect(await connectError(results[0]!.url)).toBe("28P01");
+    expect(await connectError(results[2].url)).toBeNull();
+    expect(await connectError(results[0].url)).toBe("28P01");
   });
 
   it("closes CONNECT on databases a slot's role makes, for every other slot's role (review m5)", async () => {

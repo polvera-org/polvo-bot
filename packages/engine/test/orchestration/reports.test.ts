@@ -285,7 +285,7 @@ describe.skipIf(!reachable)("reports: the batch window", () => {
       const sent = await t.ask(lead);
       leadThreadId = sent.threadId;
       await t.engine.runs.wait(t.space, sent.runId, { timeoutMs: 15_000 });
-      await until(async () => leadFlushed || undefined, "the lead's own idle delivery");
+      await until(() => leadFlushed || undefined, "the lead's own idle delivery");
       await t.orch.idle();
       expect(reportsIn(await t.messages(sent.threadId))).toHaveLength(0);
 
