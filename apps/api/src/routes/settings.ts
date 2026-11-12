@@ -37,7 +37,7 @@ import type { FastifyRequest } from "fastify";
 import { z } from "zod";
 
 import type { RouteContext, ZApp } from "../app.js";
-import { credentialDto, microusd, workspaceDto } from "../dto/map.js";
+import { credentialDto, microusd, spaceSettingsDto, workspaceDto } from "../dto/map.js";
 import { inSpace, spaceOf } from "../http/context.js";
 import { conflict, invalid, notFound } from "../http/errors.js";
 import { checkOk, expandHome, folderProblem, githubHttpsUrl, isNewFolderPath, makeEmptyProject, problemOf } from "../settings/folders.js";
@@ -145,21 +145,22 @@ export function settingsRoutes(app: ZApp, ctx: RouteContext): void {
 
   // ── The space's own settings: the time zone schedules read in ─────────────
 
-  app.get("/api/space/settings", { schema: { response: { 200: spaceSettingsSchema } } }, (req) => ({
-    timezone: spaceOf(req).timezone,
-  }));
+  app.get("/api/space/settings", { schema: { response: { 200: spaceSettingsSchema } } }, async (req) =>
+    spaceSettingsDto(spaceOf(req).timezone, await inSpace(req, getSpaceSettings)),
+  );
 
   app.patch("/api/space/settings", { schema: { body: spaceSettingsPatch, response: { 200: spaceSettingsSchema } } }, async (req) => {
     const space = spaceOf(req);
     const tz = req.body.timezone;
-    if (tz === undefined || tz === space.timezone) return { timezone: space.timezone };
+    if (tz === undefined || tz === space.timezone)
+      return spaceSettingsDto(space.timezone, await inSpace(req, getSpaceSettings));
     await inSpace(req, (db) => checkTimezone(db, tz));
     const row = await withLandlordDb((db) => updateSpace(db, space.id, { timezone: tz }));
     if (!row) throw notFound("That space");
     // Schedules are armed with the zone they were opened in: arm them again in the new one.
     await ctx.deps.automations.closeSpace(space.id);
     await ctx.deps.automations.openSpace(spaceRefOf(row));
-    return { timezone: row.timezone };
+    return spaceSettingsDto(row.timezone, await inSpace(req, getSpaceSettings));
   });
 
   // ── Programs on this machine (Settings › About), for a signed-in owner ────

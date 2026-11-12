@@ -453,27 +453,27 @@ describe.skipIf(!reachable)("contract: chat", () => {
     expect(s.folders).toEqual([expect.objectContaining({ workspaceId: site, name: "Shop front", changes: "committed" })]);
   });
 
-  it("/new with unsaved work: 409 asks, the same call with the decision goes through (resetThread)", async () => {
+  it("/clear with unsaved work: 409 asks, the same call with the decision goes through (resetThread)", async () => {
     const repo = gitRepo(dataDir);
     const ws = await raw.post<{ id: string }>("/api/workspaces", { name: "Notes", source: { kind: "path", path: repo } });
     await until(async () => (await raw.get<{ items: { id: string; status: string }[] }>("/api/workspaces")).json.items.find((w) => w.id === ws.json.id && w.status === "ready"), "workspace ready");
     const { threadId } = await agentWithThread("Writer", { defaultWorkspaceId: ws.json.id });
     const { sent } = await say(threadId, "Write notes", [{ writeFile: { path: "notes.md", content: "notes\n" } }, ...fakeScripts.reply("Wrote notes")]);
 
-    const asked = await web.resetThread(threadId, "new").catch((e: unknown) => e);
+    const asked = await web.resetThread(threadId, "clear").catch((e: unknown) => e);
     expect(asked).toMatchObject({ status: 409, code: "conflict" });
     const unsaved = web.unsavedWorkOf(asked);
     expect(unsaved).toMatchObject({ reason: "unsaved_work", files: 1, options: expect.arrayContaining(["commit", "discard"]) });
 
-    const done = threadSchema.parse(await web.resetThread(threadId, "new", { decision: "commit", commitMessage: "Save notes" }));
+    const done = threadSchema.parse(await web.resetThread(threadId, "clear", { decision: "commit", commitMessage: "Save notes" }));
     expect(done.segment.index).toBe(1);
     const old = await web.getSession(sent.message.sessionId);
     expect(sessionSchema.parse(old.session).changes).toBe("committed");
 
-    // The next message opens the new conversation under a "new" divider.
+    // The next message opens the new conversation; what came before is hidden (`/new` is gone).
     await say(threadId, "Fresh start", fakeScripts.reply("Hello again."));
     const page = parsePage(await web.getThreadTranscript(threadId));
-    expect(page.items.map((i) => (i.kind === "divider" ? `divider:${i.reason}` : i.kind))).toEqual(["message", "divider:new", "message"]);
+    expect(page.items.map((i) => (i.kind === "divider" ? `divider:${i.reason}` : i.kind))).toEqual(["message"]);
   });
 
   it("Works in / Thinks with (updateThreadSettings): a model change applies; a workspace change asks about unsaved work", async () => {
@@ -537,10 +537,10 @@ describe.skipIf(!reachable)("contract: chat", () => {
     expect(page.items).toEqual([]);
   });
 
-  it("/new while a run is going is refused as busy", async () => {
+  it("/clear while a run is going is refused as busy", async () => {
     const { threadId } = await agentWithThread("Busy");
     const { runId, approval } = await askingRun(threadId);
-    const err = await web.resetThread(threadId, "new").catch((e: unknown) => e);
+    const err = await web.resetThread(threadId, "clear").catch((e: unknown) => e);
     expect(err).toMatchObject({ status: 409, details: { reason: "busy" } });
     expect(web.unsavedWorkOf(err)).toBeNull();
     await web.decideApproval(approval.id, "approve");

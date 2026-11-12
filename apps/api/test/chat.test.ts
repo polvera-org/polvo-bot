@@ -196,7 +196,7 @@ describe.skipIf(!reachable)("chat", () => {
     expect(img.rawPayload.equals(PNG)).toBe(true);
   });
 
-  it("asks before /new throws away unsaved work, then commits it", async () => {
+  it("asks before /clear throws away unsaved work, then commits it", async () => {
     const repo = w.gitRepo();
     const ws = await call("POST", "/api/workspaces", { name: "Repo", source: { kind: "path", path: repo } });
     expect(ws.statusCode).toBe(201);
@@ -207,13 +207,13 @@ describe.skipIf(!reachable)("chat", () => {
     const sent = messageCreateResult.parse((await call("POST", `/api/threads/${thread.id}/messages`, { text: "Write notes" })).json());
     await finished(sent.run!.id);
 
-    const ask = await call("POST", `/api/threads/${thread.id}/reset`, { mode: "new" });
+    const ask = await call("POST", `/api/threads/${thread.id}/reset`, { mode: "clear" });
     expect(ask.statusCode).toBe(409);
     expect(ask.json()).toMatchObject({
       error: { code: "conflict", details: { reason: "unsaved_work", files: 1, options: expect.arrayContaining(["commit", "discard"]) as unknown } },
     });
 
-    const done = await call("POST", `/api/threads/${thread.id}/reset`, { mode: "new", decision: "commit", commitMessage: "Save notes" });
+    const done = await call("POST", `/api/threads/${thread.id}/reset`, { mode: "clear", decision: "commit", commitMessage: "Save notes" });
     expect(done.statusCode).toBe(200);
     const t = threadSchema.parse(done.json());
     expect(t.segment.index).toBe(1);

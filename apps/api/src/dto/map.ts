@@ -12,11 +12,12 @@ import type {
   SessionWorkspace,
   Skill,
   Space,
+  SpaceSettings,
   Thread,
   Workspace,
 } from "@polvo/db";
 import type {
-  AgentDto,
+  AgentDtoOutput,
   ApprovalDto,
   AttachmentDto,
   CredentialDto,
@@ -25,7 +26,9 @@ import type {
   SessionDto,
   SkillDto,
   SpaceDto,
+  SpaceSettingsDtoOutput,
   ThreadDto,
+  ThreadDtoOutput,
   ThreadSegment,
   WorkspaceDtoOutput,
 } from "@polvo/shared";
@@ -67,6 +70,7 @@ export function workspaceDto(w: Workspace): WorkspaceDtoOutput {
     status: w.status === "ready" || w.status === "cloning" || w.status === "error" ? w.status : "error",
     managedBy: w.managedByPlugin ?? null,
     signedIn: w.cloneCredentialId !== null,
+    checkCommand: w.checkCommand ?? null,
     createdAt: iso(w.createdAt),
     updatedAt: iso(w.updatedAt),
   };
@@ -105,7 +109,7 @@ export function agentDto(
   a: Agent,
   grants: { skillIds: string[]; credentialIds: string[]; traits?: string[]; extraWorkspaceIds?: string[] },
   source: SourceFacts = { updateAvailable: false },
-): AgentDto {
+): AgentDtoOutput {
   const bundled = a.sourcePlugin !== null;
   const isEdited = bundled && edited(a);
   return {
@@ -131,6 +135,7 @@ export function agentDto(
     credentialIds: grants.credentialIds,
     perRunLimitUsd: usdOrNull(a.runCapMicrousd),
     weeklyLimitUsd: usdOrNull(a.weekCapMicrousd),
+    canLead: a.canLead,
     isBundled: bundled,
     bundledVersion: a.sourceVersion,
     updateAvailable: bundled && !isEdited && source.updateAvailable,
@@ -312,9 +317,16 @@ export interface ThreadFacts {
   workspaces: Map<string, Workspace>;
   /** Time of the newest owner message, to tell who wrote the preview line. */
   lastOwnerMessageAt: Date | null;
+  /** A child chat: its `children` row. */
+  child?: { id: string; kind: "stacked" | "independent"; state: NonNullable<ThreadDtoOutput["child"]>["state"] } | null;
+  /** A default chat: how many other chats the agent has (not archived, not children). */
+  otherChats?: number;
 }
 
-export function threadDto(f: ThreadFacts): ThreadDto {
+/** A chat that is not an agent's default one, with no title of its own yet. */
+export const UNTITLED_CHAT = "New chat";
+
+export function threadDto(f: ThreadFacts): ThreadDtoOutput {
   const { thread: t, segment: s } = f;
   const workspaceId = s ? s.workspaceId : f.defaultWorkspaceId;
   const segment: ThreadSegment = {
@@ -345,7 +357,8 @@ export function threadDto(f: ThreadFacts): ThreadDto {
     kind: t.kind === "routine" ? "routine" : "agent",
     agentId: t.agentId,
     automationId: t.automationId,
-    title: f.title || t.title,
+    // A default chat (and a routine) is named after its agent (routine); another chat by its own title.
+    title: t.kind === "agent" && !t.isDefault ? t.title || UNTITLED_CHAT : f.title || t.title,
     lastMessage:
       t.lastMessageAt && t.lastMessagePreview
         ? { text: t.lastMessagePreview, at: iso(t.lastMessageAt), from }
@@ -357,6 +370,23 @@ export function threadDto(f: ThreadFacts): ThreadDto {
     clearedAt: t.clearedBefore !== null ? iso(t.updatedAt) : null,
     createdAt: iso(t.createdAt),
     updatedAt: iso(t.lastActivityAt),
+    isDefault: t.isDefault,
+    origin: t.origin === "channel" || t.origin === "child" ? t.origin : "owner",
+    parentThreadId: t.parentThreadId,
+    archived: t.archivedAt !== null,
+    child: f.child ?? null,
+    otherChats: t.isDefault ? (f.otherChats ?? 0) : 0,
+  };
+}
+
+/** `GET` and `PATCH /api/space/settings`: the space's time zone and its orchestration limits. */
+export function spaceSettingsDto(timezone: string, s: SpaceSettings): SpaceSettingsDtoOutput {
+  return {
+    timezone,
+    mergeMaxLines: s.mergeMaxLines,
+    mergeMaxFiles: s.mergeMaxFiles,
+    mergeMaxConflictFiles: s.mergeMaxConflictFiles,
+    maxChildren: s.maxChildren,
   };
 }
 

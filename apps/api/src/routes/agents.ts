@@ -28,7 +28,7 @@ import {
   syncTraits,
   traitsInInstructions,
 } from "@polvo/shared";
-import type { AgentDto, AgentEditorOptions, AgentProgramOption } from "@polvo/shared";
+import type { AgentDtoOutput as AgentDto, AgentEditorOptions, AgentProgramOption } from "@polvo/shared";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
 

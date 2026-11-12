@@ -33,7 +33,7 @@ import type {
   RunEvent,
   SessionDetail,
   SessionDto,
-  ThreadDto,
+  ThreadDtoOutput as ThreadDto,
   ThreadItem,
   ThreadTranscript,
 } from "@polvo/shared";
