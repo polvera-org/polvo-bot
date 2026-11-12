@@ -193,7 +193,7 @@ export function createEngine(o: EngineOptions): Engine {
   }) as ReturnType<typeof createRunner> & {
     setThreadStarter(fn: EngineThreads["startRun"]): void;
   };
-  const threads = createThreads({ deps, spaces, runs: runner, actions, presence });
+  const threads = createThreads({ deps, spaces, runs: runner, actions, presence, tasks });
   runner.setThreadStarter((space, threadId, input, internal) =>
     threads.startRun(space, threadId, input, internal),
   );

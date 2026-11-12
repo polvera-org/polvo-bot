@@ -6,6 +6,7 @@ import { access } from "node:fs/promises";
 
 import type { Logger, PinnedCheckout, SpaceRef } from "@polvo/kernel";
 import {
+  getThread,
   getWorkspace,
   listAgentWorkspaceIds,
   listSessionWorkspaces,
@@ -120,20 +121,38 @@ export function createWorkdirs(deps: WorkdirDeps) {
    * The session's folders, created if this is their first run: the default one (the cwd), then one
    * checkout per extra folder of its agent. A broken default fails; a broken extra is skipped.
    * `extras: false` (the default): the default folder only, for a harness that cannot be given
-   * more, and for callers that need just the cwd.
+   * more, and for callers that need just the cwd. `from` (orchestration's `spawn`, a stacked
+   * child): a new copy starts at the tip of that `agent/` branch instead of the base branch.
+   *
+   * A child chat (orchestration) works in one folder: it gets no extra folders, and when its copy
+   * is gone it is refused instead of given a fresh copy from the base branch, which would drop its
+   * branch and its stacking without a word.
    */
   async function ensure(
     space: SpaceRef,
     rt: SpaceRuntime,
     session: Session,
     agent: Agent,
-    o: { extras?: boolean } = {},
+    o: { extras?: boolean; from?: { branch: string } } = {},
   ): Promise<Workdir> {
     const memory = await memoryOf(rt, agent);
-    const main = await ensureDefault(space, rt, session, agent, memory);
-    if (!o.extras) return { ...main, extras: [], skipped: [] };
+    const child = await isChildChat(space, session);
+    const main = await ensureDefault(space, rt, session, agent, {
+      memory,
+      child,
+      ...(o.from ? { from: o.from } : {}),
+    });
+    if (!o.extras || child) return { ...main, extras: [], skipped: [] };
     const { extras, skipped } = await ensureExtras(space, rt, main.session, agent, memory);
     return { ...main, extras, skipped };
+  }
+
+  /** True when the session is a segment of a child chat (a chat with a lead). */
+  async function isChildChat(space: SpaceRef, session: Session): Promise<boolean> {
+    const threadId = session.threadId;
+    if (!threadId) return false;
+    const thread = await inSpace(space, (db) => getThread(db, threadId));
+    return Boolean(thread?.parentThreadId);
   }
 
   /** Refreshes a mirror's base branch; a failed fetch is not fatal (the last known base is used). */
@@ -267,8 +286,13 @@ export function createWorkdirs(deps: WorkdirDeps) {
     rt: SpaceRuntime,
     session: Session,
     agent: Pick<Agent, "name">,
-    memory: { agentSlug: string; dir: string },
+    o: {
+      memory: { agentSlug: string; dir: string };
+      child?: boolean;
+      from?: { branch: string };
+    },
   ): Promise<Omit<Workdir, "extras" | "skipped">> {
+    const { memory } = o;
     const paths = spaces.paths(rt);
     const workspace = session.workspaceId
       ? await inSpace(space, (db) => getWorkspace(db, session.workspaceId!))
@@ -295,6 +319,14 @@ export function createWorkdirs(deps: WorkdirDeps) {
         created: false,
       };
     }
+
+    // A child's copy that is gone: its work is on its branch, and a fresh copy from the base
+    // branch would leave that branch behind (orchestration design 11.4, review m9).
+    if (o.child && session.workspaceId && session.branch)
+      throw new EngineError(
+        "workspace_unavailable",
+        `This child's copy is gone. Its work is on the branch ${session.branch}.`,
+      );
 
     if (!session.workspaceId) {
       const { path } = await workspaces.createScratch({
@@ -332,8 +364,9 @@ export function createWorkdirs(deps: WorkdirDeps) {
       );
     const mirrorPath = paths.mirror(workspace.id);
 
-    // A fresh checkout starts from the newest base it can get.
-    await refreshBase(space, rt, workspace);
+    // A fresh checkout starts from the newest base it can get. One cut from another chat's branch
+    // starts at that branch's tip, which the base does not move.
+    if (!o.from) await refreshBase(space, rt, workspace);
 
     let created: { branch: string; baseSha: string; checkoutPath: string };
     const slug = makeSlug(session.title || agent.name);
@@ -346,6 +379,7 @@ export function createWorkdirs(deps: WorkdirDeps) {
         runAs: rt.runAs,
         gid: rt.gid,
         memory,
+        ...(o.from ? { from: o.from } : {}),
       });
     } catch (err) {
       if (isWorkspaceError(err))
