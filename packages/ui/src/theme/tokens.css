@@ -237,6 +237,9 @@
     /* side-by-side panel on 1200–1359px screens, so the list column keeps room */
     --polvo-panel-w-compact: 360px;
     --polvo-row-h: 56px;
+    /* Room above a top bar: the status bar's safe area. On touch screens a little more, because
+       iOS Safari frosts a band below the status bar and would blur the bar's top half. */
+    --polvo-top-edge: max(var(--polvo-space-1), env(safe-area-inset-top));
 
     /* typography. Figtree speaks, DM Mono counts.
        sans    = Figtree: everything said in words, headings included (800, tight);
@@ -362,6 +365,13 @@
         contrast(0.9);
       --polvo-map-marker-shadow: rgb(0 0 0 / 0.6);
       --polvo-map-attribution-bg: rgb(37 36 34 / 0.86);
+    }
+  }
+
+  /* touch screens: clear the frosted band under the status bar (see --polvo-top-edge) */
+  @media (pointer: coarse) {
+    :root {
+      --polvo-top-edge: calc(env(safe-area-inset-top) + var(--polvo-space-3));
     }
   }
 

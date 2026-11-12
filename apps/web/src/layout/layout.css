@@ -126,7 +126,7 @@ a.link {
   gap: var(--polvo-space-1);
   min-height: 56px;
   padding: var(--polvo-space-1) var(--polvo-space-2);
-  padding-top: max(var(--polvo-space-1), env(safe-area-inset-top));
+  padding-top: var(--polvo-top-edge);
   border-bottom: 1px solid var(--polvo-border);
 }
 .roster__scroll {
