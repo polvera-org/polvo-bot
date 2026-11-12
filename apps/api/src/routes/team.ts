@@ -40,13 +40,20 @@ const lineKey = (l: DelegationLine) => `${l.fromAgentId}>${l.toAgentId}`;
 
 /**
  * Lines a helper is working on right now: a run that has not ended, handed over by a run of the
- * asking agent (`parent_run_id`). Keyed `from>to`.
+ * asking agent (`parent_run_id`), or running in a child chat a lead started (the lead's chat is the
+ * child chat's `parent_thread_id`). Keyed `from>to`.
  */
 async function linesInUse(db: TenantDb): Promise<Set<string>> {
   const r = await db.execute<{ from_id: string; to_id: string }>(sql`
-    select distinct p.agent_id as from_id, c.agent_id as to_id
+    select p.agent_id as from_id, c.agent_id as to_id
     from runs c join runs p on p.id = c.parent_run_id
-    where c.status in ('queued', 'running') and c.agent_id is not null and p.agent_id is not null`);
+    where c.status in ('queued', 'running') and c.agent_id is not null and p.agent_id is not null
+    union
+    select lt.agent_id as from_id, c.agent_id as to_id
+    from runs c
+    join threads ct on ct.id = c.thread_id
+    join threads lt on lt.id = ct.parent_thread_id
+    where c.status in ('queued', 'running') and lt.agent_id is not null`);
   return new Set(r.rows.map((x) => `${x.from_id}>${x.to_id}`));
 }
 
