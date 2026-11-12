@@ -1,6 +1,7 @@
 // The composition root of the engine: builds every area from the injected dependencies, wires
 // them to each other, and returns one object. `apps/api` calls `createEngine` once; see
 // "What the API must call" in the README for the order.
+import { getDatabaseUrl } from "@polvo/db";
 import type { Disposable, Services, SpaceRef } from "@polvo/kernel";
 import {
   Approvals,
@@ -35,6 +36,8 @@ import { createSandbox } from "../sandbox/index.js";
 import { DEFAULT_MODEL_PROXY_PORT, createModelProxy } from "../egress/model-proxy.js";
 import type { RecoveryReport } from "../recovery/index.js";
 import { createRunner } from "../runs/index.js";
+import { createTestDatabases, testDatabaseEnv } from "../testdb/index.js";
+import type { TestDatabases } from "../testdb/index.js";
 import type { EngineRuns } from "../runs/index.js";
 import { createSessionActions, createSessions, createWorkdirs } from "../sessions/index.js";
 import type { EngineSessions, SessionActions, Workdirs } from "../sessions/index.js";
@@ -198,6 +201,18 @@ export function createEngine(o: EngineOptions): Engine {
     threads.startRun(space, threadId, input, internal),
   );
   const sessions = createSessions({ threads, actions, redactor, events });
+  // Design 10.1: a test database per run slot, only with `POLVO_TEST_PG_URL`. Made at `start`,
+  // where the live address is known; runs get nothing until it started.
+  let testDatabases: TestDatabases | null = null;
+  let testDatabasesReady = false;
+  if (config.testPgUrl)
+    runner.addEnvProvider(
+      testDatabaseEnv(
+        { prepare: (slot) => testDatabases!.prepare(slot) },
+        redactor,
+        () => testDatabasesReady,
+      ),
+    );
   const intake = createIntake({ deps, spaces, threads, runs: runner, audit });
   const publishDeps = {
     config,
@@ -286,6 +301,17 @@ export function createEngine(o: EngineOptions): Engine {
       };
     },
     async start() {
+      if (config.testPgUrl && !testDatabasesReady) {
+        testDatabases ??= createTestDatabases({
+          adminUrl: config.testPgUrl,
+          liveUrl: getDatabaseUrl(),
+          redactor,
+          log: log.child({ area: "testdb" }),
+        });
+        // Fails the start: a test server that is the live one must never be used.
+        await testDatabases.start();
+        testDatabasesReady = true;
+      }
       const { url } = await proxy.listen();
       // S-01. A port that cannot be bound leaves runs on the env credential, as before, loudly.
       if (!config.modelProxyOff) await modelProxy.start().catch((err: unknown) => {
@@ -368,6 +394,8 @@ export function createEngine(o: EngineOptions): Engine {
       await tasks.idle();
       await proxy.close();
       await modelProxy.close();
+      testDatabasesReady = false;
+      await testDatabases?.stop();
     },
     async idle() {
       await runner.idle();

@@ -22,7 +22,7 @@ import { user } from "../src/schema/landlord.js";
  * and `cleanup()` drops what the file created. The `polvo` database is refused outright.
  */
 
-export const BASE_URL = process.env.TEST_DATABASE_URL;
+export const BASE_URL = process.env.TEST_DATABASE_URL ?? process.env.POLVO_TEST_DATABASE_URL;
 
 /** The development install's own database; tests must never touch it. */
 const FORBIDDEN_DATABASES = new Set(["polvo"]);

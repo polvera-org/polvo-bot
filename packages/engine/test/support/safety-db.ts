@@ -16,7 +16,7 @@ import {
   withLandlordDb,
 } from "@polvo/db";
 
-export const TEST_URL = process.env.TEST_DATABASE_URL;
+export const TEST_URL = process.env.TEST_DATABASE_URL ?? process.env.POLVO_TEST_DATABASE_URL;
 
 export const SKIP_MESSAGE =
   "Postgres not reachable: set TEST_DATABASE_URL (e.g. postgres://polvo:polvo@127.0.0.1:5440/polvo_engine_safety). DB tests skipped.";

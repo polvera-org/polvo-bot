@@ -40,7 +40,7 @@ import type { ChatAnswer } from "../src/clients/fake.js";
 import { spaceStore } from "../src/store/db.js";
 import { buildContributions } from "../src/tools.js";
 
-export const BASE_URL = process.env.TEST_DATABASE_URL;
+export const BASE_URL = process.env.TEST_DATABASE_URL ?? process.env.POLVO_TEST_DATABASE_URL;
 export const SKIP_MESSAGE =
   "Postgres not reachable: set TEST_DATABASE_URL (e.g. postgres://polvo:polvo@127.0.0.1:5440/polvo_plugin_research). Database tests skipped.";
 

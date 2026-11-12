@@ -1,0 +1,215 @@
+// A throwaway test database per run slot (design 10.1), on a SEPARATE Postgres
+// (`POLVO_TEST_PG_URL`), never the live one. Each slot has its own login role and database, both
+// named `polvo_t<slot>`; a slot's role is not a superuser and cannot connect to another slot's
+// database. Everything the slot's last run left is dropped before the next run gets the address.
+import { randomBytes } from "node:crypto";
+
+import type { Logger } from "@polvo/kernel";
+import pg from "pg";
+
+import type { EnvProvider } from "../runs/index.js";
+import type { SecretRedactor } from "../redact/index.js";
+
+export interface TestDatabases {
+  /** Throws when the test server is the live one. Prepares template1. Call once at start. */
+  start(): Promise<void>;
+  /** Drops what the slot's last run left, makes the slot's role and database, returns the address. */
+  prepare(slot: number): Promise<{ url: string }>;
+  stop(): Promise<void>;
+}
+
+export interface TestDatabasesDeps {
+  /** `POLVO_TEST_PG_URL`: a superuser of the test server. */
+  adminUrl: string;
+  /** `DATABASE_URL`: the live database. Only compared against, never handed out. */
+  liveUrl: string;
+  redactor: SecretRedactor;
+  log: Logger;
+}
+
+export const LIVE_SERVER_MESSAGE =
+  "POLVO_TEST_PG_URL points at the live database server. It must be a separate Postgres.";
+
+/** Slots go up to `POLVO_MAX_RUNS`, at most 64. */
+const MAX_SLOT = 63;
+const CONNECT_TIMEOUT_MS = 5_000;
+const REDACTOR_SOURCE = "test-databases";
+
+/** The role and database name of a slot. */
+export const testDbName = (slot: number): string => `polvo_t${slot}`;
+
+/** Host (lower case, no brackets) and port (default 5432) of a Postgres URL. */
+export function serverOf(url: string): { host: string; port: number } {
+  const u = new URL(url);
+  return {
+    host: u.hostname.toLowerCase().replace(/^\[|\]$/g, ""),
+    port: u.port ? Number(u.port) : 5432,
+  };
+}
+
+/** True when the two URLs name the same host and port (design 10.1, `start` step 1). */
+export function sameServerAddress(a: string, b: string): boolean {
+  const x = serverOf(a);
+  const y = serverOf(b);
+  return x.host === y.host && x.port === y.port;
+}
+
+const ident = (name: string): string => `"${name.replace(/"/g, '""')}"`;
+
+async function withClient<T>(url: string, fn: (c: pg.Client) => Promise<T>): Promise<T> {
+  const c = new pg.Client({ connectionString: url, connectionTimeoutMillis: CONNECT_TIMEOUT_MS });
+  await c.connect();
+  try {
+    return await fn(c);
+  } finally {
+    await c.end().catch(() => undefined);
+  }
+}
+
+/** `url` with another database name. */
+function withDatabase(url: string, database: string): string {
+  const u = new URL(url);
+  u.pathname = `/${database}`;
+  return u.toString();
+}
+
+/** One value that tells two servers apart: the cluster's id, else the postmaster's start time. */
+async function identity(url: string, query: string): Promise<string> {
+  return withClient(url, async (c) => {
+    const r = await c.query<{ v: string }>(`${query} as v`);
+    return String(r.rows[0]?.v);
+  });
+}
+
+export function createTestDatabases(d: TestDatabasesDeps): TestDatabases {
+  const passwords = new Map<number, string>();
+  const chains = new Map<number, Promise<unknown>>();
+  /** The test server's `pg_postmaster_start_time()` when template1 was prepared. */
+  let templateFor: string | null = null;
+  let started = false;
+  let stopped = false;
+
+  // The admin password is never handed out, but a driver error may quote the URL.
+  const adminPassword = decodeURIComponent(new URL(d.adminUrl).password);
+  const registerSecrets = () =>
+    d.redactor.setSource(REDACTOR_SOURCE, [adminPassword, ...passwords.values()].filter(Boolean));
+  registerSecrets();
+
+  async function prepareTemplate(): Promise<void> {
+    await withClient(withDatabase(d.adminUrl, "template1"), async (c) => {
+      // Every database made afterwards has them, so a slot's role need not be a superuser.
+      await c.query("create extension if not exists vector");
+      await c.query("create extension if not exists pgcrypto");
+    });
+  }
+
+  async function startTimeOf(c: pg.Client): Promise<string> {
+    const r = await c.query<{ t: string }>("select pg_postmaster_start_time()::text as t");
+    return r.rows[0]!.t;
+  }
+
+  async function provision(slot: number): Promise<{ url: string }> {
+    const name = testDbName(slot);
+    let password = passwords.get(slot);
+    if (!password) {
+      password = randomBytes(24).toString("hex");
+      passwords.set(slot, password);
+      registerSecrets();
+    }
+    await withClient(d.adminUrl, async (c) => {
+      // The test server restarted since start (tmpfs: empty again): template1 needs its
+      // extensions back before the slot's database is copied from it.
+      if (templateFor !== null) {
+        const now = await startTimeOf(c);
+        if (now !== templateFor) {
+          await prepareTemplate();
+          templateFor = now;
+        }
+      }
+      const owned = await c.query<{ datname: string }>(
+        "select d.datname from pg_database d join pg_roles r on r.oid = d.datdba where r.rolname = $1",
+        [name],
+      );
+      for (const row of owned.rows)
+        await c.query(`drop database if exists ${ident(row.datname)} with (force)`);
+      const exists = await c.query("select 1 from pg_roles where rolname = $1", [name]);
+      const attrs = `login createdb nosuperuser nocreaterole noreplication nobypassrls password ${c.escapeLiteral(password!)}`;
+      await c.query(`${exists.rowCount ? "alter" : "create"} role ${ident(name)} ${attrs}`);
+      await c.query(`create database ${ident(name)} owner ${ident(name)}`);
+      // By default every role may connect to every database: another slot's role must not.
+      await c.query(`revoke all on database ${ident(name)} from public`);
+    });
+    const u = new URL(d.adminUrl);
+    u.username = name;
+    u.password = password;
+    u.pathname = `/${name}`;
+    return { url: u.toString() };
+  }
+
+  return {
+    async start() {
+      if (sameServerAddress(d.adminUrl, d.liveUrl)) throw new Error(LIVE_SERVER_MESSAGE);
+      let same: boolean;
+      try {
+        const q = "select system_identifier::text from pg_control_system()";
+        same = (await identity(d.adminUrl, q)) === (await identity(d.liveUrl, q));
+      } catch {
+        // The live database's user may not be allowed to call pg_control_system().
+        const q = "select pg_postmaster_start_time()::text";
+        same = (await identity(d.adminUrl, q)) === (await identity(d.liveUrl, q));
+      }
+      if (same) throw new Error(LIVE_SERVER_MESSAGE);
+      await prepareTemplate();
+      templateFor = await withClient(d.adminUrl, startTimeOf);
+      started = true;
+      d.log.info({ server: serverOf(d.adminUrl) }, "test databases ready");
+    },
+
+    prepare(slot) {
+      if (stopped) return Promise.reject(new Error("test databases are stopped"));
+      if (!Number.isInteger(slot) || slot < 0 || slot > MAX_SLOT)
+        return Promise.reject(new Error(`no such slot: ${slot}`));
+      // Never hand out an address on the live server, even if `start` was skipped.
+      if (sameServerAddress(d.adminUrl, d.liveUrl)) return Promise.reject(new Error(LIVE_SERVER_MESSAGE));
+      // Serialised per slot.
+      const next = (chains.get(slot) ?? Promise.resolve())
+        .catch(() => undefined)
+        .then(() => provision(slot));
+      chains.set(slot, next);
+      return next;
+    },
+
+    async stop() {
+      stopped = true;
+      await Promise.allSettled([...chains.values()]);
+      chains.clear();
+      if (started) d.log.info({}, "test databases stopped");
+    },
+  };
+}
+
+/**
+ * The env provider of design 10.1: `POLVO_TEST_DATABASE_URL` for the run's slot. When `prepare`
+ * throws, the run's log gets a `test_db_unavailable` notice and the run starts without it.
+ * `ready()` false (the engine has not started the test databases): nothing.
+ */
+export function testDatabaseEnv(
+  dbs: Pick<TestDatabases, "prepare">,
+  redactor: SecretRedactor,
+  ready: () => boolean = () => true,
+): EnvProvider {
+  return async (ctx): Promise<Record<string, string>> => {
+    if (!ready()) return {};
+    try {
+      const { url } = await dbs.prepare(ctx.slot);
+      return { POLVO_TEST_DATABASE_URL: url };
+    } catch (err) {
+      ctx.log.append({
+        type: "notice",
+        code: "test_db_unavailable",
+        message: `No test database for this run: ${redactor.redactError(err)}`,
+      });
+      return {};
+    }
+  };
+}

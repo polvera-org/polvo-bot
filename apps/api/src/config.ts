@@ -39,6 +39,12 @@ export interface ApiConfig {
   routerFallback: string | null;
   /** `POLVO_MAX_RUNS`, default 4. */
   maxRuns: number;
+  /**
+   * `POLVO_TEST_PG_URL`: a superuser of a SEPARATE Postgres where each run gets its own test
+   * database (design 10.1). Never on the host and port of `DATABASE_URL`. Null: off. The engine
+   * reads the same variable (`engineConfigFromEnv`).
+   */
+  testPgUrl?: string | null;
   /** `POLVO_ISOLATION`: `users` on the homelab, `none` only in development. Must be set. */
   isolation: Isolation;
   /** `POLVO_AGENT_POOL`: the OS user pool range, `first-last` uids. Null with isolation `none`. */
@@ -193,6 +199,25 @@ export function loadConfig(env: Env): ApiConfig {
     else allowedHosts.add(name);
   }
 
+  const testPgUrl = str("POLVO_TEST_PG_URL");
+  if (testPgUrl) {
+    const at = (u: string): string | null => {
+      try {
+        const p = new URL(u);
+        if (!/^postgres(ql)?:$/.test(p.protocol)) return null;
+        return `${p.hostname.toLowerCase()}:${p.port || "5432"}`;
+      } catch {
+        return null;
+      }
+    };
+    const test = at(testPgUrl);
+    if (!test) problems.push("POLVO_TEST_PG_URL must be a postgres:// URL.");
+    else if (test === at(databaseUrl))
+      problems.push(
+        "POLVO_TEST_PG_URL points at the host and port of DATABASE_URL. It must be a separate Postgres.",
+      );
+  }
+
   const vapid = vapidFrom(str, problems);
 
   if (problems.length) throw new ConfigError(problems);
@@ -212,6 +237,7 @@ export function loadConfig(env: Env): ApiConfig {
     routerModel: str("POLVO_ROUTER_MODEL"),
     routerFallback: str("POLVO_ROUTER_FALLBACK"),
     maxRuns: int("POLVO_MAX_RUNS", 4, 1, 64),
+    testPgUrl,
     isolation,
     agentPool,
     egressAllow,

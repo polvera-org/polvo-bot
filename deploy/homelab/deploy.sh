@@ -18,7 +18,8 @@
 # Layout it manages (README.md, "What goes where"):
 #   /opt/polvo/releases/<sha12>/   built code, owned by the admin user, read-only to polvo
 #   /opt/polvo/current             symlink to the active release (units run from here)
-#   /opt/polvo/stack/compose.yaml  Postgres; /opt/polvo/stack/.env holds POLVO_PG_PORT (rendered)
+#   /opt/polvo/stack/compose.yaml  Postgres and the test Postgres; /opt/polvo/stack/.env (rendered,
+#                                  root-only) holds their ports and the test server's password
 #   /etc/polvo/                    polvo.env, postgres.env (you write them), polvo.nft (rendered)
 #
 # Unattended (over SSH, no terminal): pass --yes. `install` runs under `sudo -S`. `release` calls
@@ -150,11 +151,11 @@ wait_health() {
   return 1
 }
 
-# install_file <src> <dest> <mode> [owner:group]: copy when missing; when different, show the
-# diff and ask. Same content: nothing happens.
+# install_file <src> <dest> <mode> [owner:group] [secret]: copy when missing; when different, show
+# the diff and ask. Same content: nothing happens. With "secret" the diff is never shown.
 CHANGED=0
 install_file() {
-  local src=$1 dest=$2 mode=$3 owner=${4:-root:root}
+  local src=$1 dest=$2 mode=$3 owner=${4:-root:root} secret=${5:-}
   if [[ -f $dest ]] && cmp -s "$src" "$dest"; then
     chmod "$mode" "$dest"
     chown "$owner" "$dest"
@@ -162,7 +163,11 @@ install_file() {
     return 0
   fi
   if [[ -f $dest ]]; then
-    diff -u "$dest" "$src" || true
+    if [[ -n $secret ]]; then
+      log "  $dest differs from the rendered one (it holds a secret: no diff shown)"
+    else
+      diff -u "$dest" "$src" || true
+    fi
     confirm "replace $dest with the version above?" || {
       warn "kept the old $dest"
       return 0
@@ -244,6 +249,38 @@ cmd_install() {
     die "port $pgport is taken by something other than polvo-db (sudo ss -tlnp 'sport = :$pgport'); set POLVO_PG_PORT to a free port and DATABASE_URL to match"
   fi
 
+  # Run slots (design 8.1, 10.3): POLVO_MAX_RUNS slots of 100 ports each from 20000. polvo.nft
+  # opens exactly that range on loopback to the pool users.
+  local maxruns run_first=20000 run_last
+  maxruns=$(env_get POLVO_MAX_RUNS)
+  maxruns=${maxruns:-4}
+  if [[ ! $maxruns =~ ^[0-9]+$ ]] || ((maxruns < 1 || maxruns > 64)); then
+    die "POLVO_MAX_RUNS must be a whole number from 1 to 64 (got \"$maxruns\")"
+  fi
+  run_last=$((run_first + 100 * maxruns - 1))
+
+  # The test Postgres (design 10.3): optional, never the live one.
+  local testurl testport="" testpw=""
+  testurl=$(env_get POLVO_TEST_PG_URL)
+  if [[ -n $testurl ]]; then
+    testport=$(env_get POLVO_TEST_PG_PORT)
+    testport=${testport:-5442}
+    testpw=$(env_get POLVO_TEST_PG_PASSWORD)
+    if [[ ! $testport =~ ^[0-9]+$ ]] || ((testport < 1024 || testport > 65535)); then
+      die "POLVO_TEST_PG_PORT must be a port from 1024 to 65535 (got \"$testport\")"
+    fi
+    ((testport != pgport)) || die "POLVO_TEST_PG_PORT must differ from POLVO_PG_PORT: the test server is never the live one"
+    ((testport < run_first || testport > run_last)) || die "POLVO_TEST_PG_PORT must lie outside the run slots' ports $run_first-$run_last"
+    [[ $testpw =~ ^[A-Za-z0-9]{16,}$ ]] || die "POLVO_TEST_PG_PASSWORD must be at least 16 letters or digits (openssl rand -hex 24)"
+    [[ $testurl == "postgres://postgres:$testpw@127.0.0.1:$testport/"* ]] ||
+      die "POLVO_TEST_PG_URL must be postgres://postgres:<POLVO_TEST_PG_PASSWORD>@127.0.0.1:$testport/postgres (env.example)"
+    if ss -H -tln "sport = :$testport" | grep -q . && ! docker ps --filter name=^polvo-test-db$ --format '{{.Ports}}' | grep -q ":$testport->"; then
+      die "port $testport is taken by something other than polvo-test-db (sudo ss -tlnp 'sport = :$testport'); set POLVO_TEST_PG_PORT to a free port and POLVO_TEST_PG_URL to match"
+    fi
+  else
+    warn "POLVO_TEST_PG_URL is empty: runs get no test database (env.example)"
+  fi
+
   # The Claude Code binary every pool user runs. ProtectHome=yes hides /home and /root from the
   # service, so a binary (or symlink target) there exists for you and not for polvo-api.
   local claude_bin claude_real
@@ -285,11 +322,13 @@ install will make sure that (only what is missing or different changes):
       $DATA polvo:polvo 0711, its repos checkouts scratch memory agent-home runs untrusted 0711,
       pages policy 0700; $BACKUPS root:root 0700; $ETC root:polvo 0750;
       $PREFIX root 0755, $RELEASES $admin 0755, $STACK root 0755
-  - $ETC/polvo.nft is rendered from polvo.nft for those uid ranges (checked with nft -c)
+  - $ETC/polvo.nft is rendered from polvo.nft for those uid ranges (checked with nft -c); pool
+    users may also reach loopback ports $run_first-$run_last (run slots, POLVO_MAX_RUNS=$maxruns)$( [[ -n $testurl ]] && echo " and $testport (test Postgres)")
   - units in $UNIT_DIR: ${UNITS[*]}
   - /usr/local/sbin/polvo-backup and polvo-restore, $STACK/compose.yaml,
-    $STACK_ENV (Postgres on 127.0.0.1:$pgport)
+    $STACK_ENV (root-only: Postgres on 127.0.0.1:$pgport$( [[ -n $testurl ]] && echo ", test Postgres on 127.0.0.1:$testport and its password"))
   - the Docker volume $PG_VOLUME exists (created empty if missing, never removed)
+  - $( [[ -n $testurl ]] && echo "the test Postgres (container polvo-test-db, data in memory) is started" || echo "no test Postgres (POLVO_TEST_PG_URL empty)")
   - polvo-firewall, polvo-db and polvo-backup.timer are enabled and started;
     polvo-api is enabled (started by 'deploy.sh release')
 Changed files are shown as a diff and replaced only if you agree.
@@ -375,8 +414,11 @@ EOF
   trap "rm -f '$rendered' '$stackenv'" EXIT
   local untrusted_sed=(-e '/@UNTRUSTED_/d')
   ((ufirst)) && untrusted_sed=(-e "s/@UNTRUSTED_FIRST@/$ufirst/g" -e "s/@UNTRUSTED_LAST@/$ulast/g")
-  sed -e "s/@POOL_FIRST@/$first/g" -e "s/@POOL_LAST@/$last/g" "${untrusted_sed[@]}" "$HERE/polvo.nft" >"$rendered"
-  grep -q '@POOL_\|@UNTRUSTED_' "$rendered" && die "polvo.nft: a placeholder was left unreplaced"
+  local testpg_sed=(-e '/@TEST_PG_PORT@/d')
+  [[ -n $testurl ]] && testpg_sed=(-e "s/@TEST_PG_PORT@/$testport/g")
+  sed -e "s/@POOL_FIRST@/$first/g" -e "s/@POOL_LAST@/$last/g" "${untrusted_sed[@]}" "${testpg_sed[@]}" \
+    -e "s/@RUN_PORT_FIRST@/$run_first/g" -e "s/@RUN_PORT_LAST@/$run_last/g" "$HERE/polvo.nft" >"$rendered"
+  grep -q '@POOL_\|@UNTRUSTED_\|@TEST_PG_PORT@\|@RUN_PORT_' "$rendered" && die "polvo.nft: a placeholder was left unreplaced"
   nft -c -f "$rendered" || die "nft rejected the rendered table; nothing loaded"
   CHANGED=0
   install_file "$rendered" "$ETC/polvo.nft" 0644
@@ -391,11 +433,17 @@ EOF
   install_file "$HERE/compose.yaml" "$STACK/compose.yaml" 0644
   # Compose reads .env beside compose.yaml for ${POLVO_PG_PORT}: polvo-db, polvo-backup and
   # polvo-restore all run `docker compose -f $STACK/compose.yaml`, so they all see the same port.
-  printf '# Rendered by deploy.sh install from POLVO_PG_PORT in %s. Edit that, not this.\nPOLVO_PG_PORT=%s\n' \
+  # It also holds the test Postgres's port and superuser password, so it is root-only (0600):
+  # every compose command here runs as root.
+  printf '# Rendered by deploy.sh install from %s. Edit that, not this.\nPOLVO_PG_PORT=%s\n' \
     "$ENV_FILE" "$pgport" >"$stackenv"
+  [[ -n $testurl ]] && printf 'POLVO_TEST_PG_PORT=%s\nPOLVO_TEST_PG_PASSWORD=%s\n' "$testport" "$testpw" >>"$stackenv"
+  local pg_before=""
+  [[ -f $STACK_ENV ]] && pg_before=$(sed -n 's/^POLVO_PG_PORT=//p' "$STACK_ENV")
   CHANGED=0
-  install_file "$stackenv" "$STACK_ENV" 0644
-  local pg_changed=$CHANGED
+  install_file "$stackenv" "$STACK_ENV" 0600 root:root secret
+  local pg_changed=0 testpg_changed=$CHANGED
+  [[ $CHANGED -eq 1 && $pg_before != "$pgport" ]] && pg_changed=1
 
   # ── Postgres volume: create when missing, never anything else ──
   log "database volume"
@@ -425,6 +473,19 @@ EOF
     systemctl start polvo-db.service
   fi
   log "  polvo-db active (Postgres healthy on 127.0.0.1:$pgport)"
+  # The test Postgres: `up` creates it, or recreates it when its port or password changed (its
+  # data is in memory anyway). Docker's restart policy brings it back after a reboot; polvo-api
+  # makes template1 and the slots' roles again by itself.
+  if [[ -n $testurl ]]; then
+    docker compose -f "$STACK/compose.yaml" up -d --wait test-db ||
+      die "the test Postgres did not become healthy: journalctl CONTAINER_NAME=polvo-test-db -n 50"
+    log "  polvo-test-db active (test Postgres healthy on 127.0.0.1:$testport)"
+    if [[ $testpg_changed -eq 1 ]] && systemctl is-active --quiet polvo-api.service; then
+      warn "the test Postgres's port or password changed: restart polvo-api once polvo.env matches (POLVO_TEST_PG_URL)"
+    fi
+  elif docker ps -a --filter name=^polvo-test-db$ --format '{{.Names}}' | grep -q .; then
+    warn "POLVO_TEST_PG_URL is empty but the container polvo-test-db exists; stop it with: sudo docker compose -f $STACK/compose.yaml stop test-db"
+  fi
   systemctl start polvo-backup.timer
   log "  polvo-backup.timer active"
 
@@ -747,6 +808,31 @@ cmd_verify() {
   if as_pool "$uid" bash -c "exec 3<>/dev/tcp/127.0.0.1/$pgport" 2>/dev/null; then
     fail "$first_user reached Postgres on 127.0.0.1:$pgport"
   else pass "$first_user cannot reach Postgres (127.0.0.1:$pgport)"; fi
+
+  # The test Postgres and the run slots' ports (design 10.3, C12).
+  local testport maxruns run_last listening
+  testport=$(env_get POLVO_TEST_PG_PORT)
+  testport=${testport:-5442}
+  if [[ -n $(env_get POLVO_TEST_PG_URL) ]]; then
+    if as_pool "$uid" bash -c "exec 3<>/dev/tcp/127.0.0.1/$testport" 2>/dev/null; then
+      pass "$first_user reaches the test Postgres (127.0.0.1:$testport)"
+    else fail "$first_user cannot reach the test Postgres on 127.0.0.1:$testport (container polvo-test-db running? rerun install)"; fi
+  else
+    note "POLVO_TEST_PG_URL is empty: the test Postgres check was skipped"
+  fi
+  maxruns=$(env_get POLVO_MAX_RUNS)
+  [[ $maxruns =~ ^[0-9]+$ ]] || maxruns=4
+  run_last=$((20000 + 100 * maxruns - 1))
+  if nft list chain inet polvo harness_out 2>/dev/null | grep -q "oifname \"lo\" tcp dport 20000-$run_last accept"; then
+    pass "the run slots' rule opens loopback 20000-$run_last to the pool (POLVO_MAX_RUNS=$maxruns)"
+  else fail "the loaded table has no rule for loopback 20000-$run_last: rerun install after changing POLVO_MAX_RUNS"; fi
+  # The rule must expose nothing that is already there: no listener in the range. A run's own
+  # test server may legitimately listen there while it runs.
+  listening=$(ss -H -tln | awk -v last="$run_last" '{ n = split($4, a, ":"); p = a[n] + 0; if (p >= 20000 && p <= last) print "      " $4 }')
+  if [[ -z $listening ]]; then pass "nothing listens on a port of the run slots' range (20000-$run_last)"; else
+    fail "something listens in the run slots' range 20000-$run_last (fine only if a run's own test server is up right now):"
+    printf '%s\n' "$listening"
+  fi
   if systemctl is-active --quiet polvo-api; then
     if as_pool "$uid" bash -c 'exec 3<>/dev/tcp/127.0.0.1/4421' 2>/dev/null; then pass "$first_user reaches the MCP proxy (4421)"; else fail "$first_user cannot reach the MCP proxy on 127.0.0.1:4421"; fi
     if as_pool "$uid" bash -c 'exec 3<>/dev/tcp/127.0.0.1/4422' 2>/dev/null; then pass "$first_user reaches the egress proxy (4422)"; else fail "$first_user cannot reach the egress proxy on 127.0.0.1:4422"; fi
@@ -764,6 +850,7 @@ cmd_verify() {
     suid=$(id -u "$slot_user")
     if as_pool "$suid" curl -sS --max-time 5 -o /dev/null http://1.1.1.1/ 2>/dev/null; then fail "$slot_user reached http://1.1.1.1 directly"; else pass "$slot_user cannot reach the internet directly"; fi
     if as_pool "$suid" bash -c "exec 3<>/dev/tcp/127.0.0.1/$pgport" 2>/dev/null; then fail "$slot_user reached Postgres"; else pass "$slot_user cannot reach Postgres"; fi
+    if as_pool "$suid" bash -c "exec 3<>/dev/tcp/127.0.0.1/$testport" 2>/dev/null; then fail "$slot_user reached the test Postgres ($testport)"; else pass "$slot_user cannot reach the test Postgres"; fi
     if as_pool "$suid" bash -c 'exec 3<>/dev/tcp/127.0.0.1/4421' 2>/dev/null; then fail "$slot_user reached the MCP proxy (4421)"; else pass "$slot_user cannot reach the MCP proxy"; fi
     if as_pool "$suid" bash -c 'exec 3<>/dev/tcp/127.0.0.1/4423' 2>/dev/null; then fail "$slot_user reached the model proxy (4423)"; else pass "$slot_user cannot reach the model proxy"; fi
 
@@ -825,9 +912,9 @@ cmd_verify() {
   local ports_re
   ports_re=$(
     IFS='|'
-    printf ':(%s)$' "${APP_PORTS[*]}|$pgport"
+    printf ':(%s)$' "${APP_PORTS[*]}|$pgport|$testport"
   )
-  note "polvo's own ports (${APP_PORTS[*]} $pgport) must all be on 127.0.0.1:"
+  note "polvo's own ports (${APP_PORTS[*]} $pgport $testport) must all be on 127.0.0.1:"
   ss -H -tlnp | awk -v re="$ports_re" '$4 ~ re { print "      " $4 }' || true
   if ss -H -tln | awk -v re="$ports_re" '$4 ~ re && $4 !~ /^127\.0\.0\.1:/ { bad=1 } END { exit bad ? 0 : 1 }'; then
     fail "one of polvo's ports listens beyond 127.0.0.1"

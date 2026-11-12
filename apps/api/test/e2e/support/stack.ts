@@ -19,7 +19,7 @@ import { compose } from "../../../src/compose.js";
 import type { ComposeOptions, Composed, Listening } from "../../../src/compose.js";
 import { loadConfig } from "../../../src/config.js";
 
-export const TEST_URL = process.env.TEST_DATABASE_URL;
+export const TEST_URL = process.env.TEST_DATABASE_URL ?? process.env.POLVO_TEST_DATABASE_URL;
 export const SKIP_MESSAGE =
   "Postgres not reachable: set TEST_DATABASE_URL (e.g. postgres://polvo:polvo@127.0.0.1:5440/polvo_assemble). E2E tests skipped.";
 
