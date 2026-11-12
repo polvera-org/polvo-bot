@@ -101,6 +101,11 @@
     position: relative;
     pointer-events: none;
   }
+  /* A link or button inside the heading (the "Started by …" link in a child's chat) is its own
+     target: it takes the click instead of passing it to the big button underneath. */
+  .polvo-screen__heading--interactive :is(a[href], button):not(.polvo-screen__heading-action) {
+    pointer-events: auto;
+  }
   .polvo-screen__heading--interactive:hover {
     background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
   }
