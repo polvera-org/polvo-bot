@@ -103,7 +103,7 @@ steps:
       - packages/engine/src/core/context.ts
       - apps/api/src/config.ts
       - packages/engine/test/runs
-    status: doing
+    status: done
 
   - id: check-command
     phase: implement
@@ -153,7 +153,7 @@ steps:
       - deploy/homelab/polvo.nft
       - deploy/homelab/env.example
       - deploy/homelab/deploy.sh
-    status: todo
+    status: doing
 
   - id: spawn
     phase: implement
