@@ -154,7 +154,7 @@ function SkillPage({ skill }: { skill: Skill }) {
   };
 
   const tryWith = (agent: Agent) => {
-    const t = threads.find((x) => x.kind === "agent" && x.agentId === agent.id);
+    const t = threads.find((x) => x.kind === "agent" && x.agentId === agent.id && x.isDefault !== false);
     void navigate(t ? `/chat/${t.id}` : `/agents/${agent.id}`);
   };
   const onTry = () => {

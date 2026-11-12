@@ -1,4 +1,8 @@
+import { CaretDownIcon } from "@phosphor-icons/react/dist/csr/CaretDown";
+import { ChatCircleIcon } from "@phosphor-icons/react/dist/csr/ChatCircle";
 import { HandPalmIcon } from "@phosphor-icons/react/dist/csr/HandPalm";
+import { ListBulletsIcon } from "@phosphor-icons/react/dist/csr/ListBullets";
+import { NotePencilIcon } from "@phosphor-icons/react/dist/csr/NotePencil";
 import {
   AgentAvatar,
   Banner,
@@ -7,18 +11,22 @@ import {
   ChatRow,
   EmptyState,
   Icon,
+  IconButton,
   SkeletonList,
+  useToast,
   type ChatRowProps,
 } from "@polvo/ui";
+import { useState } from "react";
 import { useHref, useLinkClickHandler, useLocation, useNavigate } from "react-router";
 
-import { useAgents, useThreads, type Agent, type Thread } from "../api";
+import { errorMessage, useAgents, useCreateThread, useThreads, type Agent, type Thread } from "../api";
 import { useAgentStatus } from "../api/agentProfile";
 import { RoutineMark } from "../components/RoutineMark";
 import { agentSeed } from "../lib/agents";
 import { chatTime } from "../lib/dates";
 import { markdownToPlain } from "../lib/plainText";
 import { subjectOf } from "./places";
+import { SlotMeter } from "./SlotMeter";
 import { askingElsewhere, faceOfThread } from "./status";
 
 /** What a thread's row says, from its state. One line: state replaces the last message. */
@@ -75,10 +83,47 @@ export function rowStatus(
     };
   }
   return {
-    preview: thread.kind === "routine" ? "No runs yet" : agent?.job || "Say hello",
+    preview:
+      thread.kind === "routine"
+        ? "No runs yet"
+        : thread.isDefault === false
+          ? "Nothing said yet"
+          : agent?.job || "Say hello",
     spoken: null,
     ...pausedWords,
   };
+}
+
+/**
+ * The agent's row while one of its other chats is busy and its main one is not: the row still
+ * says so, also when it is closed (the dot of the plan: lime when one waits on you, sky dots
+ * while one works).
+ */
+export function agentRowStatus(
+  main: Thread,
+  others: readonly Thread[],
+  agent: Agent | undefined,
+  paused = false,
+): ReturnType<typeof rowStatus> {
+  const own = rowStatus(main, agent, paused);
+  if (main.agentDeleted || main.state !== "idle") return own;
+  const asking = others.find((t) => t.state === "waiting_approval");
+  if (asking)
+    return {
+      preview: `Needs your OK in ${asking.title}`,
+      tone: "warning",
+      attention: true,
+      spoken: `needs your OK in ${asking.title}`,
+    };
+  const working = others.find((t) => t.state === "working" || t.state === "compacting");
+  if (working)
+    return {
+      preview: `Working in ${working.title}…`,
+      tone: "accent",
+      typing: true,
+      spoken: `working in ${working.title}`,
+    };
+  return own;
 }
 
 function ThreadRow({
@@ -86,17 +131,25 @@ function ThreadRow({
   agent,
   selected,
   paused = false,
+  others = [],
+  className,
 }: {
   thread: Thread;
   agent: Agent | undefined;
   selected: boolean;
   /** The owner paused this agent. */
   paused?: boolean;
+  /** The agent's other chats in the list: their state shows on its row. */
+  others?: readonly Thread[];
+  className?: string;
 }) {
   const to = `/chat/${thread.id}`;
   const href = useHref(to);
   const onClick = useLinkClickHandler<HTMLElement>(to);
-  const { spoken, ...status } = rowStatus(thread, agent, paused);
+  const sub = thread.isDefault === false;
+  const { spoken, ...status } = sub
+    ? rowStatus(thread, agent, paused)
+    : agentRowStatus(thread, others, agent, paused);
   const unread = thread.unreadCount;
   const label = [thread.title, spoken, unread > 0 ? `${unread} new` : null]
     .filter(Boolean)
@@ -104,9 +157,12 @@ function ThreadRow({
   return (
     <ChatRow
       {...status}
+      className={className}
       name={thread.title}
       avatar={
-        thread.kind === "agent" ? (
+        sub ? (
+          <Icon icon={ChatCircleIcon} size={18} className="roster-chat__mark" />
+        ) : thread.kind === "agent" ? (
           <AgentAvatar
             seed={agentSeed(agent ?? { name: thread.title, avatarSeed: null })}
             size={44}
@@ -124,7 +180,136 @@ function ThreadRow({
       href={href}
       onClick={onClick}
       actionLabel={label}
+      data-testid={sub ? "chat-row" : undefined}
     />
+  );
+}
+
+/** Which agents are open in the list, kept per agent in this browser. */
+const OPEN_KEY = "polvo.roster.open";
+
+function readOpen(): Set<string> {
+  try {
+    const raw = localStorage.getItem(OPEN_KEY);
+    const ids: unknown = raw ? JSON.parse(raw) : [];
+    return new Set(Array.isArray(ids) ? ids.filter((x): x is string => typeof x === "string") : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function useOpenAgents(): [Set<string>, (agentId: string, open: boolean) => void] {
+  const [open, setOpen] = useState(readOpen);
+  const toggle = (agentId: string, on: boolean) =>
+    setOpen((now) => {
+      const next = new Set(now);
+      if (on) next.add(agentId);
+      else next.delete(agentId);
+      try {
+        localStorage.setItem(OPEN_KEY, JSON.stringify([...next]));
+      } catch {
+        // Private window or storage off: it stays open for this visit only.
+      }
+      return next;
+    });
+  return [open, toggle];
+}
+
+/**
+ * One agent in the list: its row opens its default chat. The caret beside it opens the latest
+ * five other chats, "New chat" and, when there are more, "All chats". Closed by default.
+ */
+function AgentGroup({
+  main,
+  others,
+  agent,
+  paused,
+  open,
+  onToggle,
+  selectedId,
+  agentSelected,
+}: {
+  main: Thread;
+  others: Thread[];
+  agent: Agent | undefined;
+  paused: boolean;
+  open: boolean;
+  onToggle: (open: boolean) => void;
+  selectedId: string | undefined;
+  agentSelected: boolean;
+}) {
+  const navigate = useNavigate();
+  const create = useCreateThread();
+  const { toast } = useToast();
+  const agentId = main.agentId ?? "";
+  const more = (main.otherChats ?? others.length) > others.length;
+  const listId = `roster-chats-${main.id}`;
+  const newChat = () =>
+    create.mutate(
+      { agentId },
+      {
+        onSuccess: (t) => void navigate(`/chat/${t.id}`),
+        onError: (err) => toast({ title: errorMessage(err, "Couldn't start a chat."), variant: "danger" }),
+      },
+    );
+  const canExpand = !main.agentDeleted && agentId !== "";
+  return (
+    <li className={`roster-agent${canExpand ? " roster-agent--expandable" : ""}`} data-testid="roster-agent">
+      <ul className="roster-agent__rows" role="list">
+        <ThreadRow
+          thread={main}
+          agent={agent}
+          selected={main.id === selectedId || agentSelected}
+          paused={paused}
+          others={others}
+        />
+        {/* Closed, the chat on screen still shows under its agent so the list says where you are. */}
+        {(open ? others : others.filter((t) => t.id === selectedId)).map((t) => (
+          <ThreadRow
+            key={t.id}
+            thread={t}
+            agent={agent}
+            selected={t.id === selectedId}
+            paused={paused}
+            className="roster-chat"
+          />
+        ))}
+      </ul>
+      {canExpand ? (
+        <IconButton
+          size="sm"
+          className={`roster-agent__toggle${open ? " is-open" : ""}`}
+          icon={<Icon icon={CaretDownIcon} size={16} />}
+          aria-label={`${main.title}: ${open ? "hide" : "show"} other chats`}
+          aria-expanded={open}
+          aria-controls={open ? listId : undefined}
+          onClick={() => onToggle(!open)}
+        />
+      ) : null}
+      {open && canExpand ? (
+        <div className="roster-agent__more" id={listId}>
+          <Button
+            variant="ghost"
+            size="sm"
+            leadingIcon={<Icon icon={NotePencilIcon} size={16} />}
+            loading={create.isPending}
+            onClick={newChat}
+          >
+            New chat
+          </Button>
+          {more ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              leadingIcon={<Icon icon={ListBulletsIcon} size={16} />}
+              onClick={() => void navigate(`/chats/${agentId}`)}
+            >
+              All chats
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+    </li>
   );
 }
 
@@ -155,7 +340,7 @@ function NeedsYou({ asking }: { asking: readonly Thread[] }) {
 /**
  * The chat list: one row per agent you can talk to, then the routines that report back. It is the
  * app's home and, on wide screens, always in view, so you see who is working while you do
- * something else.
+ * something else. An agent's row opens its default chat; its other chats fold under it.
  */
 export function Roster() {
   const threads = useThreads();
@@ -164,6 +349,7 @@ export function Roster() {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const subject = subjectOf(pathname);
+  const [open, setOpen] = useOpenAgents();
 
   if (threads.isPending) return <SkeletonList label="Loading chats" rows={5} />;
   if (threads.isError) {
@@ -183,13 +369,17 @@ export function Roster() {
   const byId = new Map((agents.data ?? []).map((a) => [a.id, a]));
   const paused = new Set((statuses.data ?? []).filter((s) => s.paused).map((s) => s.agentId));
   // Agents that only take work from other agents have no row; you reach them through their boss.
-  const people = threads.data.filter(
-    (t) => t.kind === "agent" && (t.agentId ? byId.get(t.agentId)?.directChat !== false : true),
-  );
+  const visible = (t: Thread) =>
+    t.kind === "agent" && (t.agentId ? byId.get(t.agentId)?.directChat !== false : true);
+  const people = threads.data.filter((t) => visible(t) && t.isDefault !== false);
+  const othersOf = new Map<string, Thread[]>();
+  for (const t of threads.data) {
+    if (!visible(t) || t.isDefault !== false || t.archived || t.parentThreadId) continue;
+    othersOf.set(t.agentId ?? "", [...(othersOf.get(t.agentId ?? "") ?? []), t]);
+  }
   const routines = threads.data.filter((t) => t.kind === "routine");
   const isSelected = (t: Thread) =>
     t.id === subject.threadId ||
-    (t.kind === "agent" && t.agentId !== null && t.agentId === subject.agentId) ||
     (t.automationId !== null && t.automationId === subject.automationId);
 
   if (people.length === 0 && routines.length === 0) {
@@ -208,20 +398,29 @@ export function Roster() {
     );
   }
 
+  const agentThreads = threads.data.filter(visible);
   return (
     <>
-      <NeedsYou asking={askingElsewhere([...people, ...routines], subject.threadId)} />
+      <SlotMeter />
+      <NeedsYou asking={askingElsewhere([...agentThreads, ...routines], subject.threadId)} />
       {people.length > 0 ? (
         <ChatList aria-label="Agents">
-          {people.map((t) => (
-            <ThreadRow
-              key={t.id}
-              thread={t}
-              agent={t.agentId ? byId.get(t.agentId) : undefined}
-              selected={isSelected(t)}
-              paused={t.agentId !== null && paused.has(t.agentId)}
-            />
-          ))}
+          {people.map((t) => {
+            const agentId = t.agentId ?? "";
+            return (
+              <AgentGroup
+                key={t.id}
+                main={t}
+                others={othersOf.get(agentId) ?? []}
+                agent={byId.get(agentId)}
+                paused={agentId !== "" && paused.has(agentId)}
+                open={open.has(agentId)}
+                onToggle={(on) => setOpen(agentId, on)}
+                selectedId={subject.threadId}
+                agentSelected={agentId !== "" && agentId === subject.agentId}
+              />
+            );
+          })}
         </ChatList>
       ) : null}
       {routines.length > 0 ? (

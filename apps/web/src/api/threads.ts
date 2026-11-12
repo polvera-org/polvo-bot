@@ -1,7 +1,9 @@
 import {
   ATTACHMENT_MEDIA_TYPES,
   MAX_ATTACHMENT_BYTES,
+  type AgentThreadsPage,
   type AttachmentDto,
+  type ThreadCreateInput,
   type MessageCreateResult,
   type ThreadDto,
   type ThreadItem,
@@ -12,7 +14,7 @@ import {
   type WorkDecision,
   unsavedWorkDetails,
 } from "@polvo/shared";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect } from "react";
 
 import { useActiveSpaceId } from "../state/activeSpace";
@@ -114,6 +116,66 @@ export function unsavedWorkOf(err: unknown): UnsavedWorkDetails | null {
   return parsed.success ? parsed.data : null;
 }
 export const markThreadRead = (id: string) => request<Thread>(`${t(id)}/read`, { method: "POST" });
+
+/* ---- many chats per agent ---- */
+
+const agentThreads = (agentId: string) => `/agents/${encodeURIComponent(agentId)}/threads`;
+
+/** One page of an agent's chats, newest first. `archived`: the archived ones instead. */
+export const listAgentThreads = (
+  agentId: string,
+  q: { archived?: boolean; children?: boolean; before?: string; limit?: number } = {},
+) =>
+  request<AgentThreadsPage>(agentThreads(agentId), {
+    query: {
+      archived: q.archived === undefined ? undefined : String(q.archived),
+      children: q.children === undefined ? undefined : String(q.children),
+      before: q.before,
+      limit: q.limit,
+    },
+  });
+/** A new chat with the agent, besides its default one. */
+export const createThread = (agentId: string, body: ThreadCreateInput = {}) =>
+  request<Thread>(agentThreads(agentId), { method: "POST", body });
+
+/** Chats of one agent per page on the "All chats" screen. */
+export const AGENT_THREADS_PAGE = 20;
+
+/** An agent's chats, a page at a time ("Show more" calls `fetchNextPage`). */
+export function useAgentThreads(agentId: string, archived: boolean) {
+  const spaceId = useActiveSpaceId();
+  return useInfiniteQuery({
+    queryKey: spaceKey(spaceId, "threads", "agent", agentId, { archived }),
+    queryFn: ({ pageParam }) =>
+      listAgentThreads(agentId, {
+        archived,
+        limit: AGENT_THREADS_PAGE,
+        ...(pageParam ? { before: pageParam } : {}),
+      }),
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) => last.nextCursor,
+    enabled: spaceId !== null && agentId !== "",
+  });
+}
+
+export function useCreateThread() {
+  const invalidate = useInvalidateSpace();
+  return useMutation({
+    mutationFn: ({ agentId, title }: { agentId: string; title?: string }) =>
+      createThread(agentId, title ? { title } : {}),
+    onSuccess: () => invalidate("threads"),
+  });
+}
+
+/** Rename or archive a chat that is not an agent's default one. */
+export function useEditThread() {
+  const invalidate = useInvalidateSpace();
+  return useMutation({
+    mutationFn: ({ id, ...body }: { id: string; title?: string; archived?: boolean }) =>
+      updateThreadSettings(id, body),
+    onSuccess: () => invalidate("threads"),
+  });
+}
 
 /** How often the chat list asks again, so "working" and unread badges stay live without a socket. */
 export const THREADS_REFRESH_MS = 4000;

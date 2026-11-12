@@ -27,6 +27,8 @@ export interface EditorForm {
   tools: string[];
   credentialIds: string[];
   directChat: boolean;
+  /** May start helper chats (children) and merge their work. */
+  canLead: boolean;
 }
 
 /** What a new agent may use unless the owner says otherwise: look and search, nothing that writes. */
@@ -48,6 +50,7 @@ export const blankForm = (): EditorForm => ({
   tools: [...DEFAULT_TOOLS],
   credentialIds: [],
   directChat: true,
+  canLead: false,
 });
 
 const usd = (n: number | null | undefined) => (n == null ? "" : String(n));
@@ -68,6 +71,7 @@ export const formFromAgent = (a: Agent): EditorForm => ({
   tools: a.allowedTools,
   credentialIds: a.credentialIds ?? [],
   directChat: a.directChat,
+  canLead: a.canLead ?? false,
 });
 
 /** The seed the avatar is drawn from, and the one saved. */
@@ -93,7 +97,8 @@ export function sameForm(a: EditorForm, b: EditorForm): boolean {
     a.weeklyLimit.trim() === b.weeklyLimit.trim() &&
     sameList(a.tools, b.tools) &&
     sameList(a.credentialIds, b.credentialIds) &&
-    a.directChat === b.directChat
+    a.directChat === b.directChat &&
+    a.canLead === b.canLead
   );
 }
 
@@ -150,6 +155,7 @@ function fields(f: EditorForm) {
     skills: f.skills,
     avatarSeed: seedOf(f),
     directChat: f.directChat,
+    canLead: f.canLead,
     traits: f.traits,
     credentialIds: f.credentialIds,
     perRunLimitUsd: parseUsd(f.perRunLimit) ?? null,
@@ -270,6 +276,12 @@ export function changeList(base: EditorForm, f: EditorForm, l: Lookups): Change[
     "In your chats",
     base.directChat ? "Yes" : "No, only other agents ask it",
     f.directChat ? "Yes" : "No, only other agents ask it",
+  );
+  add(
+    "canLead",
+    "Can lead",
+    base.canLead ? "Yes, starts helpers and merges their work" : "No",
+    f.canLead ? "Yes, starts helpers and merges their work" : "No",
   );
   return out;
 }

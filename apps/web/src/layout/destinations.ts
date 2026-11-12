@@ -1,5 +1,6 @@
 import { BellIcon } from "@phosphor-icons/react/dist/csr/Bell";
 import { FoldersIcon } from "@phosphor-icons/react/dist/csr/Folders";
+import { GitMergeIcon } from "@phosphor-icons/react/dist/csr/GitMerge";
 import { InfoIcon } from "@phosphor-icons/react/dist/csr/Info";
 import { KeyIcon } from "@phosphor-icons/react/dist/csr/Key";
 import { PuzzlePieceIcon } from "@phosphor-icons/react/dist/csr/PuzzlePiece";
@@ -58,6 +59,13 @@ export const SETTINGS_GROUPS: readonly DestinationGroup[] = [
         gloss: "Which agents may hand work to which",
         icon: house(TreeStructureIcon),
         keywords: "team hierarchy delegate delegation org chart",
+      },
+      {
+        to: "/settings/leads",
+        label: "Leads and merging",
+        gloss: "How many helpers a lead may start, and what it may merge on its own",
+        icon: house(GitMergeIcon),
+        keywords: "lead orchestration children spawn merge limit review lines files conflicts",
       },
     ],
   },

@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
 import type { MockServer } from "../src/mock";
-import { AGENT, SPACE } from "../src/mock/fixtures/ids";
+import { AGENT, SPACE, WORKSPACE } from "../src/mock/fixtures/ids";
 import { lastUsed, purposeOf, whoMayUse } from "../src/routes/settings/CredentialsSettings";
 import { monthlyOf, standing, weeklyOf } from "../src/routes/settings/BudgetSettings";
 import { safetyText } from "../src/routes/settings/AboutSettings";
@@ -110,6 +110,10 @@ describe("settings: the mock speaks the settings contract", () => {
     const { server } = renderApp("/", polvera);
     expect(await (await api(server, "/space/settings")).json()).toEqual({
       timezone: "America/Sao_Paulo",
+      mergeMaxLines: 1000,
+      mergeMaxFiles: 25,
+      mergeMaxConflictFiles: 5,
+      maxChildren: 5,
     });
     const ok = await api(server, "/space/settings", {
       method: "PATCH",
@@ -121,6 +125,35 @@ describe("settings: the mock speaks the settings contract", () => {
       body: JSON.stringify({ timezone: "Mars/Olympus" }),
     });
     expect(bad.status).toBe(400);
+  });
+
+  it("keeps the four lead limits, and refuses one out of bounds", async () => {
+    const { server } = renderApp("/", polvera);
+    const ok = await api(server, "/space/settings", {
+      method: "PATCH",
+      body: JSON.stringify({ mergeMaxLines: 400, maxChildren: 2 }),
+    });
+    expect(await ok.json()).toMatchObject({ mergeMaxLines: 400, maxChildren: 2, mergeMaxFiles: 25 });
+    const bad = await api(server, "/space/settings", {
+      method: "PATCH",
+      body: JSON.stringify({ maxChildren: -1 }),
+    });
+    expect(bad.status).toBe(400);
+  });
+
+  it("saves a folder's check command, and an empty one as none", async () => {
+    const { server } = renderApp("/", polvera);
+    const id = WORKSPACE.polBook;
+    const set = await api(server, `/workspaces/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ checkCommand: "pnpm test" }),
+    });
+    expect((await set.json()).checkCommand).toBe("pnpm test");
+    const cleared = await api(server, `/workspaces/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ checkCommand: "" }),
+    });
+    expect((await cleared.json()).checkCommand).toBeNull();
   });
 
   it("checks a workspace, and archives a space but never the last", async () => {

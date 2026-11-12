@@ -1,5 +1,6 @@
 import type {
   AutomationRunDto,
+  ChildNoteCard,
   CompactionNumbers,
   MessageDto,
   RunDto,
@@ -132,7 +133,8 @@ export type Row =
       /** The message that started the run. */
       prompt: MessageDto;
     }
-  | { kind: "routine"; id: string; at: string; run: AutomationRunDto; summary: string | null };
+  | { kind: "routine"; id: string; at: string; run: AutomationRunDto; summary: string | null }
+  | { kind: "note"; id: string; at: string; note: ChildNoteCard };
 
 /** Messages from the same side this close together read as one thought. */
 export const GROUP_WINDOW_MS = 5 * 60_000;
@@ -191,8 +193,11 @@ export function buildTimeline({ history, live }: TimelineInput): Row[] {
       rows.push({ kind: "routine", id: item.id, at: item.at, run: item.run, summary: item.summary });
       continue;
     }
-    // A note about a lead's children: drawn once the orchestration screens land (web-wire-orch).
-    if (item.kind === "child_note") continue;
+    // News about a lead's children (a report, a review decision): one card, a line per child.
+    if (item.kind === "child_note") {
+      rows.push({ kind: "note", id: item.id, at: item.at, note: item.note });
+      continue;
+    }
     const { message } = item;
     rows.push({ kind: "message", id: item.id, at: item.at, message, first: true, last: true });
     if (!message.runId) continue;

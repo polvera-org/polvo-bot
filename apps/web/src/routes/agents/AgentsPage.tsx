@@ -53,7 +53,7 @@ export function AgentsPage() {
               <Tile
                 agent={a}
                 status={statuses?.find((s) => s.agentId === a.id)}
-                state={threads?.find((t) => t.kind === "agent" && t.agentId === a.id)?.state}
+                state={threads?.find((t) => t.kind === "agent" && t.agentId === a.id && t.isDefault !== false)?.state}
               />
             </li>
           );

@@ -1,0 +1,248 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+
+import { AGENT, SPACE, threadOf } from "../src/mock/fixtures/ids";
+import { CHAT, CHILD, CHILD_CHAT } from "../src/mock/fixtures/orchestration";
+import { user } from "./chat-helpers";
+import { renderApp } from "./helpers";
+
+const polvera = { spaceId: SPACE.polvera };
+const roster = () => screen.findByRole("complementary", { name: "Chats" });
+
+/** A JSON call to the mock, as the app makes it, in the polvera space. */
+function api(server: ReturnType<typeof renderApp>["server"], path: string, init: RequestInit = {}) {
+  return server.fetch(`/api${path}`, {
+    ...init,
+    headers: { "x-space-id": SPACE.polvera, "content-type": "application/json" },
+  });
+}
+
+describe("the chat list: chats grouped per agent", () => {
+  it("is collapsed by default; opening an agent shows its latest five chats, New chat and All chats", async () => {
+    const u = user();
+    const { router } = renderApp("/", polvera);
+    const list = await roster();
+    const toggle = await within(list).findByRole("button", { name: "Zine Editor: show other chats" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(within(list).queryByRole("link", { name: /Cover ideas for issue 3/ })).toBeNull();
+
+    await u.click(toggle);
+    expect(
+      within(list).getByRole("button", { name: "Zine Editor: hide other chats" }),
+    ).toHaveAttribute("aria-expanded", "true");
+    const group = toggle.closest<HTMLElement>("[data-testid=roster-agent]")!;
+    // Six open chats besides the main one (and one archived): the newest five show.
+    expect(within(group).getAllByTestId("chat-row")).toHaveLength(5);
+    expect(within(group).getByRole("button", { name: "New chat" })).toBeInTheDocument();
+    await u.click(within(group).getByRole("button", { name: "All chats" }));
+    expect(router.state.location.pathname).toBe(`/chats/${AGENT.polZine}`);
+  });
+
+  it("the agent's row opens its main chat", async () => {
+    const u = user();
+    const { router } = renderApp("/", polvera);
+    const list = await roster();
+    await u.click(await within(list).findByRole("link", { name: /^Zine Editor/ }));
+    expect(router.state.location.pathname).toBe(`/chat/${threadOf(AGENT.polZine)}`);
+  });
+
+  it("shows how many run slots are in use, and how many runs wait", async () => {
+    renderApp("/", polvera);
+    const meter = await screen.findByTestId("slot-meter");
+    expect(meter).toHaveTextContent("4 of 4 running · 3 waiting");
+  });
+});
+
+describe("one agent's chats", () => {
+  it("lists them with the main chat first, keeps the archived apart, and starts a new one", async () => {
+    const u = user();
+    const { router } = renderApp(`/chats/${AGENT.polZine}`, polvera);
+    await screen.findByRole("heading", { level: 1, name: "Chats with Zine Editor" });
+    const rows = await screen.findAllByTestId("agent-chat");
+    expect(rows).toHaveLength(7);
+    expect(rows[0]).toHaveTextContent("(main chat)");
+    // The main chat has no options: it can be neither renamed nor archived.
+    expect(within(rows[0]!).queryByRole("button", { name: /options/ })).toBeNull();
+
+    await u.click(screen.getByRole("radio", { name: "Archived" }));
+    await waitFor(() => expect(screen.getAllByTestId("agent-chat")).toHaveLength(1));
+    expect(screen.getByTestId("agent-chat")).toHaveTextContent("Old tagline brainstorm");
+
+    await u.click(screen.getByRole("button", { name: "New chat" }));
+    await waitFor(() => expect(router.state.location.pathname).toMatch(/^\/chat\//));
+    expect(await screen.findByText("Say hello to Zine Editor")).toBeInTheDocument();
+  });
+
+  it("the mock refuses to archive or rename a main chat", async () => {
+    const { server } = renderApp("/", polvera);
+    const res = await api(server, `/threads/${threadOf(AGENT.polZine)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ archived: true }),
+    });
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as { error: { details?: { reason?: string } } }).error.details?.reason).toBe("default_chat");
+  });
+});
+
+describe("a lead's chat and its children", () => {
+  it("sums the children up above the box, and opens to a row each with what it changed", async () => {
+    const u = user();
+    // `resume: false`: the working child stays at work, as the fixture left it.
+    renderApp(`/chat/${CHAT.leadSprint}`, { ...polvera, resume: false });
+    const strip = await screen.findByTestId("children-strip", {}, { timeout: 3000 });
+    const summary = within(strip).getByRole("button", { expanded: false });
+    expect(summary).toHaveTextContent(/^6 children: /);
+    expect(summary).toHaveTextContent(/1 working/);
+    expect(summary).toHaveTextContent(/1 queued/);
+    expect(summary).toHaveTextContent(/1 with conflicts/);
+    await u.click(summary);
+    const rows = within(strip).getAllByTestId("child-row");
+    expect(rows).toHaveLength(6);
+    const byTitle = (t: string) => rows.find((r) => r.textContent?.includes(t))!;
+    // Working: can be stopped, not merged.
+    const running = byTitle("Check the sources in chapter 3");
+    expect(within(running).getByRole("button", { name: "Stop" })).toBeInTheDocument();
+    expect(within(running).queryByRole("button", { name: "Merge" })).toBeNull();
+    // Reported: the owner can merge it from here.
+    expect(
+      within(byTitle("Proofread chapter 4")).getByRole("button", { name: "Merge" }),
+    ).toBeInTheDocument();
+    // Over the limit: waits in the review queue, and says so.
+    expect(
+      within(byTitle("Restructure chapter 2")).getByRole("link", { name: "Open the review" }),
+    ).toHaveAttribute("href", "/review");
+    // Conflicts: how far behind it is, in the facts.
+    expect(byTitle("Rewrite the glossary")).toHaveTextContent(/behind/);
+  });
+
+  it("stopping a working child stops it", async () => {
+    const u = user();
+    // `resume: false`: the working child stays at work, as the fixture left it.
+    renderApp(`/chat/${CHAT.leadSprint}`, { ...polvera, resume: false });
+    const strip = await screen.findByTestId("children-strip", {}, { timeout: 3000 });
+    await u.click(within(strip).getByRole("button", { expanded: false }));
+    const running = within(strip)
+      .getAllByTestId("child-row")
+      .find((r) => r.textContent?.includes("Check the sources in chapter 3"))!;
+    await u.click(within(running).getByRole("button", { name: "Stop" }));
+    expect(await screen.findByText("Stopped Check the sources in chapter 3.")).toBeInTheDocument();
+  });
+
+  it("prints the lead's news about its children in the conversation", async () => {
+    renderApp(`/chat/${CHAT.leadSprint}`, polvera);
+    expect((await screen.findAllByTestId("child-note", {}, { timeout: 3000 })).length).toBeGreaterThan(0);
+    expect(screen.getAllByTestId("child-started-card").length).toBeGreaterThan(0);
+  });
+
+  it("a child's chat links back to the chat that started it, and a queued one says its place", async () => {
+    renderApp(`/chat/${CHILD_CHAT.queued}`, polvera);
+    const parent = await screen.findByTestId("parent-link", {}, { timeout: 3000 });
+    expect(parent).toHaveTextContent(/Started by .*Chapter 4 sprint/);
+    expect(within(parent).getByRole("link")).toHaveAttribute("href", `/chat/${CHAT.leadSprint}`);
+    expect((await screen.findAllByText(/Queued, 2 ahead/)).length).toBeGreaterThan(0);
+    // A child's chat has no children strip of its own.
+    expect(screen.queryByTestId("children-strip")).toBeNull();
+  });
+
+  it("the mock will not merge a child that is still working", async () => {
+    const { server } = renderApp("/", polvera);
+    const res = await api(server, `/children/${CHILD.running}/merge`, { method: "POST" });
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as { error: { details?: { reason?: string } } }).error.details?.reason).toBe("child_busy");
+  });
+});
+
+describe("the review queue", () => {
+  it("counts what waits in the dock and lists each item with why it is there", async () => {
+    renderApp("/review", polvera);
+    await screen.findByRole("heading", { level: 1, name: "Review" });
+    const items = await screen.findAllByTestId("review-item");
+    expect(items).toHaveLength(3);
+    const byTitle = (t: string) => items.find((i) => i.textContent?.includes(t))!;
+    expect(byTitle("Restructure chapter 2")).toHaveTextContent(/past the limit of 1,000/);
+    expect(byTitle("Add a link check to the book build")).toHaveTextContent(/\(CI\)/);
+    expect(byTitle("Add a link check to the book build")).toHaveTextContent(
+      "Changes the scripts in package.json",
+    );
+    expect(within(byTitle("Restructure chapter 2")).getByTestId("review-size")).toHaveTextContent(
+      /1,430 lines/,
+    );
+    const dock = screen.getByRole("navigation", { name: "Main" });
+    await waitFor(() => expect(within(dock).getByRole("link", { name: /Review/ })).toHaveTextContent("3"));
+  });
+
+  it("send back needs a note; approve merges and the item leaves the queue", async () => {
+    const u = user();
+    renderApp("/review", polvera);
+    const items = await screen.findAllByTestId("review-item");
+    const over = items.find((i) => i.textContent?.includes("Restructure chapter 2"))!;
+    await u.click(within(over).getByRole("button", { name: "Send back…" }));
+    const dialog = await screen.findByRole("dialog", { name: /Send "Restructure chapter 2" back\?/ });
+    await u.click(within(dialog).getByRole("button", { name: "Send back" }));
+    expect(within(dialog).getByText("Write what should change. The child reads it.")).toBeInTheDocument();
+    await u.type(within(dialog).getByLabelText("What should change?"), "Split it in two.");
+    await u.click(within(dialog).getByRole("button", { name: "Send back" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(screen.getAllByTestId("review-item")).toHaveLength(2));
+
+    const sensitive = screen
+      .getAllByTestId("review-item")
+      .find((i) => i.textContent?.includes("Add a link check to the book build"))!;
+    await u.click(within(sensitive).getByRole("button", { name: "Approve and merge" }));
+    await waitFor(() =>
+      expect(
+        screen
+          .queryAllByTestId("review-item")
+          .some((i) => i.textContent?.includes("Add a link check") && !/Approved/.test(i.textContent)),
+      ).toBe(false),
+    );
+  });
+});
+
+describe("settings for leads", () => {
+  it("shows the four numbers and saves a change", async () => {
+    const u = user();
+    renderApp("/settings/leads", polvera);
+    const helpers = await screen.findByLabelText("Helpers per lead chat");
+    expect(helpers).toHaveValue("5");
+    expect(screen.getByLabelText("Most changed lines a lead merges on its own")).toHaveValue("1000");
+    expect(screen.getByLabelText("Most changed files a lead merges on its own")).toHaveValue("25");
+    expect(screen.getByLabelText("Most conflicted files a lead fixes itself")).toHaveValue("5");
+    await u.clear(helpers);
+    await u.type(helpers, "x");
+    expect(await screen.findByText("Use a whole number, like 5.")).toBeInTheDocument();
+    await u.clear(helpers);
+    await u.type(helpers, "3");
+    await u.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(await screen.findByText("Saved")).toBeInTheDocument();
+  });
+
+  it("a folder shows its check command and edits it", async () => {
+    const u = user();
+    renderApp("/settings/workspaces", polvera);
+    const lines = await screen.findAllByTestId("check-command");
+    expect(lines.some((l) => l.textContent === "Checks before merging: pnpm turbo run typecheck test")).toBe(
+      true,
+    );
+    await u.click(screen.getByRole("button", { name: "More for book" }));
+    await u.click(await screen.findByRole("menuitem", { name: "Check command…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Checks for book" });
+    const field = within(dialog).getByLabelText("Check command");
+    expect(field).toHaveValue("pnpm turbo run typecheck test");
+    await u.clear(field);
+    await u.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(
+        screen.getAllByTestId("check-command").filter((l) => l.textContent === "No checks before merging"),
+      ).toHaveLength(screen.getAllByTestId("check-command").length),
+    );
+  });
+
+  it("the agent editor has a Can lead switch, on for a lead", async () => {
+    const u = user();
+    renderApp(`/agents/${AGENT.polLesson}/edit`, polvera);
+    await screen.findByRole("heading", { level: 1, name: /^Edit / });
+    await u.click(await screen.findByRole("button", { name: /Advanced/ }));
+    expect(await screen.findByRole("switch", { name: /Can lead/ })).toBeChecked();
+  });
+});

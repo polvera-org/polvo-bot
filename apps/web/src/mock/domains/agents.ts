@@ -90,6 +90,10 @@ export const routes = [
       const now = ctx.now();
       const row: AgentRow = {
         ...v,
+        // Absent: the first listed folder, or Scratch when none (`agentInputSchema`).
+        defaultWorkspaceId:
+          v.defaultWorkspaceId === undefined ? (v.workspaceIds?.[0] ?? null) : v.defaultWorkspaceId,
+        canLead: v.canLead ?? false,
         id: ctx.uuid(),
         spaceId: ctx.space(),
         slug,

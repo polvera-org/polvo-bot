@@ -1,4 +1,6 @@
+import { ArchiveIcon } from "@phosphor-icons/react/dist/csr/Archive";
 import { ArrowDownIcon } from "@phosphor-icons/react/dist/csr/ArrowDown";
+import { ListBulletsIcon } from "@phosphor-icons/react/dist/csr/ListBullets";
 import { BrainIcon } from "@phosphor-icons/react/dist/csr/Brain";
 import { DotsThreeIcon } from "@phosphor-icons/react/dist/csr/DotsThree";
 import { EraserIcon } from "@phosphor-icons/react/dist/csr/Eraser";
@@ -24,7 +26,7 @@ import {
   type AgentAvatarState,
 } from "@polvo/ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate, useParams } from "react-router";
+import { Link, useNavigate, useParams } from "react-router";
 
 import {
   cancelRun,
@@ -41,8 +43,11 @@ import {
   useRemoveQueuedMessage,
   useRequestPullRequest,
   useRunAutomation,
+  useCreateThread,
+  useEditThread,
   useSendThreadMessage,
   useSkills,
+  useThread,
   type Agent,
   type Approval,
   type Thread,
@@ -55,6 +60,8 @@ import { lookOf, UNKNOWN_AGENT, useAgentLook } from "../../lib/agents";
 import { skillTitle } from "../../lib/skills";
 import { usePageVisible } from "../../lib/visible";
 import { ApprovalCard, DiscardChanges } from "./cards";
+import { ChildrenStrip } from "./ChildrenStrip";
+import { RenameChat } from "./RenameChat";
 import type { CommandContext, CommandId } from "./commands";
 import { Composer } from "./Composer";
 import { Conversation } from "./Conversation";
@@ -213,6 +220,9 @@ function ThreadFrame({ threadId }: { threadId: string }) {
   const [workspaceOpen, setWorkspaceOpen] = useState(false);
   const [prApproval, setPrApproval] = useState<Approval | null>(null);
   const [seed, setSeed] = useState<{ text: string; nonce: number } | null>(null);
+  const [renaming, setRenaming] = useState(false);
+  const createChat = useCreateThread();
+  const editChat = useEditThread();
 
   const rows = useMemo(() => (history ? buildTimeline({ history, live }) : []), [history, live]);
   const ids = useMemo(() => rows.map((r) => r.id), [rows]);
@@ -229,6 +239,14 @@ function ThreadFrame({ threadId }: { threadId: string }) {
   const look = useMemo(
     () => (agent ? lookOf(agent) : { ...UNKNOWN_AGENT, name: thread?.title ?? "an agent" }),
     [agent, thread?.title],
+  );
+  // A child chat: the lead's chat it belongs to, whose agent asked for the work.
+  const parent = useThread(thread?.parentThreadId ?? "").data;
+  const parentAgentId = parent?.agentId ?? null;
+  const asker = useMemo(
+    () => (parentAgentId ? agentLook(parentAgentId) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [parentAgentId, agents],
   );
   const workspaceName = thread?.segment.workspaceName ?? null;
   // The other folders the agent can reach besides the default one (its current directory).
@@ -326,7 +344,7 @@ function ThreadFrame({ threadId }: { threadId: string }) {
     () => ({
       threadId,
       agent: look,
-      asker: null,
+      asker,
       lookOf: agentLook,
       session,
       workspaceName,
@@ -343,6 +361,7 @@ function ThreadFrame({ threadId }: { threadId: string }) {
     [
       threadId,
       look,
+      asker,
       session,
       workspaceName,
       harnesses,
@@ -384,7 +403,7 @@ function ThreadFrame({ threadId }: { threadId: string }) {
   /** The agent was deleted: its thread stays to read, and takes nothing new. */
   const gone = thread.agentDeleted === true;
   const empty = !rows.some(
-    (r) => r.kind === "message" || r.kind === "turn" || r.kind === "routine",
+    (r) => r.kind === "message" || r.kind === "turn" || r.kind === "routine" || r.kind === "note",
   );
   const hasChanges = session?.changes === "uncommitted";
   const commands: CommandContext = {
@@ -427,12 +446,12 @@ function ThreadFrame({ threadId }: { threadId: string }) {
   };
 
   /**
-   * `/new` and `/clear`. The server settles waiting changes itself: without an answer it refuses
-   * with 409 `unsaved_work`, the dialog asks, and the same call goes again with the decision.
+   * `/clear`. The server settles waiting changes itself: without an answer it refuses with 409
+   * `unsaved_work`, the dialog asks, and the same call goes again with the decision. (`/new` is
+   * gone: another conversation is another chat, `newChat`.)
    */
   const reset = async (mode: ResetMode, answer: ResetAnswer) => {
-    // `/new` is gone from the server: another conversation is a new chat (web-proto).
-    if (mode === "new") return;
+    if (mode !== "clear") return;
     setResetBusy(answer);
     try {
       await resetThread(
@@ -446,9 +465,7 @@ function ThreadFrame({ threadId }: { threadId: string }) {
       scroll.stick();
       setResetMode(null);
       setUnsaved(null);
-      if (mode === "clear") toast({ title: "Chat cleared", variant: "success" });
-      else if (answer === "commit")
-        toast({ title: "Changes kept. New conversation.", variant: "success" });
+      toast({ title: "Chat cleared", variant: "success" });
     } catch (err) {
       const question = unsavedWorkOf(err);
       if (question && answer === "plain") {
@@ -480,9 +497,6 @@ function ThreadFrame({ threadId }: { threadId: string }) {
     switch (id) {
       case "compact":
         void compact();
-        return;
-      case "new":
-        // `/new` is gone from the server: another conversation is a new chat (web-proto).
         return;
       case "clear":
         setUnsaved(null);
@@ -520,6 +534,33 @@ function ThreadFrame({ threadId }: { threadId: string }) {
     : running
       ? "Wait until the agent is done, or stop it first."
       : undefined;
+
+  // Many chats per agent: the default chat is the agent's; the others have a title of their own,
+  // and a child chat belongs to the lead chat that started it.
+  const isMain = thread.isDefault !== false;
+  const isChild = thread.origin === "child" || thread.parentThreadId != null;
+  const archived = thread.archived === true;
+  const newChat = () => {
+    if (!thread.agentId) return;
+    createChat.mutate(
+      { agentId: thread.agentId },
+      {
+        onSuccess: (t) => void navigate(`/chat/${t.id}`),
+        onError: (err) => fail(err, "Couldn't start a chat. Try again."),
+      },
+    );
+  };
+  const setArchived = (on: boolean) =>
+    editChat.mutate(
+      { id: threadId, archived: on },
+      {
+        onSuccess: () => {
+          toast({ title: on ? "Chat archived" : "Chat back in your list", variant: "success" });
+          void refresh().catch(() => undefined);
+        },
+        onError: (err) => fail(err, on ? "Couldn't archive it." : "Couldn't bring it back."),
+      },
+    );
 
   const profile = routine
     ? `/automations/${thread.automationId ?? ""}`
@@ -560,6 +601,16 @@ function ThreadFrame({ threadId }: { threadId: string }) {
       title={thread.title}
       subtitle={
         <span className={`thread-sub thread-sub--${tone}`} data-tone={tone}>
+          {isChild && parent ? (
+            <span className="thread-sub__where" data-testid="parent-link">
+              <Link className="thread-sub__parent" to={`/chat/${parent.id}`}>
+                Started by {parent.isDefault === false ? `${asker?.name ?? "the lead"} in ${parent.title}` : parent.title}
+              </Link>
+              {" · "}
+            </span>
+          ) : !isMain && !routine ? (
+            <span className="thread-sub__where">{look.name} · </span>
+          ) : null}
           {tone === "working" ? <TypingDots label="" /> : null}
           <span className="thread-sub__status">{status}</span>
           {!routine && workspaceName ? (
@@ -602,6 +653,14 @@ function ThreadFrame({ threadId }: { threadId: string }) {
       }}
       actions={
         routine || gone ? null : (
+          <>
+          <IconButton
+            icon={<Icon icon={NotePencilIcon} />}
+            aria-label={`New chat with ${look.name}`}
+            title="New chat"
+            disabled={createChat.isPending}
+            onClick={newChat}
+          />
           <Menu
             aria-label="Chat options"
             placement="bottom-end"
@@ -609,18 +668,35 @@ function ThreadFrame({ threadId }: { threadId: string }) {
               <IconButton {...p} icon={<Icon icon={DotsThreeIcon} />} aria-label="Chat options" />
             )}
           >
-            <MenuItem
-              icon={<Icon icon={NotePencilIcon} />}
-              onSelect={() =>
-                fromMenu(
-                  "new",
-                  blocked ??
-                    (commands.hasConversation ? undefined : "This conversation is already new."),
-                )
-              }
-            >
-              New conversation
+            <MenuItem icon={<Icon icon={NotePencilIcon} />} onSelect={newChat}>
+              New chat
             </MenuItem>
+            <MenuItem
+              icon={<Icon icon={ListBulletsIcon} />}
+              onSelect={() => void navigate(`/chats/${thread.agentId ?? ""}`)}
+            >
+              All chats with {look.name}
+            </MenuItem>
+            {isMain ? null : (
+              <MenuItem icon={<Icon icon={PencilSimpleIcon} />} onSelect={() => setRenaming(true)}>
+                Rename this chat…
+              </MenuItem>
+            )}
+            {isMain || isChild ? null : (
+              <MenuItem
+                icon={<Icon icon={ArchiveIcon} />}
+                onSelect={() =>
+                  archived
+                    ? setArchived(false)
+                    : running
+                      ? toast({ title: "Wait until the agent is done, or stop it first.", variant: "info" })
+                      : setArchived(true)
+                }
+              >
+                {archived ? "Bring back from the archive" : "Archive this chat"}
+              </MenuItem>
+            )}
+            <MenuSeparator />
             <MenuItem
               icon={<Icon icon={EraserIcon} />}
               onSelect={() =>
@@ -656,9 +732,10 @@ function ThreadFrame({ threadId }: { threadId: string }) {
               icon={<Icon icon={PencilSimpleIcon} />}
               onSelect={() => void navigate(`${profile}/edit`)}
             >
-              Edit {thread.title}
+              Edit {look.name}
             </MenuItem>
           </Menu>
+          </>
         )
       }
       padded={false}
@@ -681,6 +758,19 @@ function ThreadFrame({ threadId }: { threadId: string }) {
               <p className="thread-actions__note">
                 {thread.title} was deleted. This chat stays here to read, but takes no new messages.
               </p>
+            </div>
+          ) : archived ? (
+            <div className="thread-actions" data-testid="thread-archived">
+              <p className="thread-actions__note">
+                {isChild
+                  ? "This child's work is done and its chat is archived. It stays here to read."
+                  : "This chat is archived. It stays here to read; bring it back to write in it again."}
+              </p>
+              {isChild ? null : (
+                <Button loading={editChat.isPending} onClick={() => setArchived(false)}>
+                  Bring it back
+                </Button>
+              )}
             </div>
           ) : routine ? (
             <div className="thread-actions">
@@ -727,6 +817,8 @@ function ThreadFrame({ threadId }: { threadId: string }) {
                 sessionId={thread.segment.sessionId}
                 busy={running || compactingNow}
               />
+              {/* A lead's chat: its children, one line above the box. A child never has any. */}
+              {isChild ? null : <ChildrenStrip threadId={threadId} />}
               <Composer
                 autoFocus
                 threadId={threadId}
@@ -849,6 +941,26 @@ function ThreadFrame({ threadId }: { threadId: string }) {
       />
       <ApprovalSheet approval={prApproval} onClose={() => setPrApproval(null)} />
       <ModelSheet open={modelOpen} onClose={() => setModelOpen(false)} thread={thread} />
+      {isMain ? null : (
+        <RenameChat
+          open={renaming}
+          title={thread.title}
+          busy={editChat.isPending}
+          onClose={() => setRenaming(false)}
+          onRename={(title) =>
+            editChat.mutate(
+              { id: threadId, title },
+              {
+                onSuccess: () => {
+                  setRenaming(false);
+                  void refresh().catch(() => undefined);
+                },
+                onError: (err) => fail(err, "Couldn't rename it. Try again."),
+              },
+            )
+          }
+        />
+      )}
       <WorkspaceSheet
         open={workspaceOpen}
         onClose={() => setWorkspaceOpen(false)}

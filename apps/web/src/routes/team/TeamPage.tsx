@@ -92,7 +92,7 @@ export function TeamPage() {
   // the list draw it on the octopus and say it in a word.
   const liveOf = useCallback<LiveOf>(
     (id) => {
-      const thread = threads?.find((t) => t.kind === "agent" && t.agentId === id);
+      const thread = threads?.find((t) => t.kind === "agent" && t.agentId === id && t.isDefault !== false);
       const readiness = statuses?.find((s) => s.agentId === id)?.readiness;
       if (!thread && !readiness) return undefined;
       const { avatar, line } = presenceOf(thread, readiness);

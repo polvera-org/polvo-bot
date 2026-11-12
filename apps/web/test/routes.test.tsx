@@ -24,14 +24,14 @@ async function expectView(path: string, heading?: string | RegExp) {
   );
   expect(h1s.length).toBeGreaterThan(0);
   expect(screen.queryByText("This view couldn't load.")).toBeNull();
-  // The frame is there: the chat list and the dock with its four places.
+  // The frame is there: the chat list and the dock with its five places.
   expect(screen.getByRole("complementary", { name: "Chats" })).toBeInTheDocument();
   const dock = screen.getByRole("navigation", { name: "Main" });
   expect(
     within(dock)
       .getAllByRole("link")
       .map((l) => l.getAttribute("href")),
-  ).toEqual(["/", "/automations", "/pages", "/settings"]);
+  ).toEqual(["/", "/review", "/automations", "/pages", "/settings"]);
 }
 
 const agent = AGENT.polZine;
@@ -83,6 +83,11 @@ describe("route smoke tests (mock transport)", () => {
   it("settings: keys & logins", () => expectView("/settings/credentials", "Keys & logins"));
   it("settings: budget", () => expectView("/settings/budgets", "Budget"));
   it("settings: about", () => expectView("/settings/about", "About"));
+
+  // web-proto (orchestration)
+  it("review", () => expectView("/review", "Review"));
+  it("one agent's chats", () => expectView(`/chats/${agent}`, "Chats with Zine Editor"));
+  it("settings: leads", () => expectView("/settings/leads", "Leads and merging"));
 
   it("unknown path keeps the frame and offers the way home", () =>
     expectView("/nope", "Not found"));

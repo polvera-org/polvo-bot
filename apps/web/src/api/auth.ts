@@ -152,7 +152,7 @@ export function useCompleteSetup() {
       let sent: boolean | null = null;
       if (res.agentId) {
         try {
-          threadId = (await listThreads()).find((t) => t.agentId === res.agentId)?.id ?? null;
+          threadId = (await listThreads()).find((t) => t.agentId === res.agentId && t.isDefault !== false)?.id ?? null;
         } catch {
           threadId = null;
         }

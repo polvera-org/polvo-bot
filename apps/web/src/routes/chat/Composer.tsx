@@ -19,7 +19,9 @@ import { useIsPhone } from "../../lib/viewport";
 import {
   COMMANDS,
   commandState,
+  isRetiredNew,
   matchCommands,
+  NEW_HINT,
   parseCommand,
   type Command,
   type CommandContext,
@@ -95,9 +97,13 @@ export function Composer({
   const file = useRef<HTMLInputElement>(null);
   const listId = useId();
 
+  /** The retired `/new` was typed: say what replaced it until the box changes again. */
+  const [newHint, setNewHint] = useState(false);
+
   const change = (next: string) => {
     setText(next);
     setDismissed(false);
+    if (next !== "") setNewHint(false);
     setActive(0);
     writeDraft(threadId, next);
   };
@@ -131,6 +137,11 @@ export function Composer({
 
   const submit = async () => {
     if (locked) return;
+    if (isRetiredNew(text) && pictures.length === 0) {
+      change("");
+      setNewHint(true);
+      return;
+    }
     const parsed = parseCommand(text);
     if (parsed && pictures.length === 0) {
       run(parsed.command, parsed.note);
@@ -350,6 +361,10 @@ export function Composer({
       {locked ? (
         <p className="composer__hint" role="status">
           {locked}
+        </p>
+      ) : newHint ? (
+        <p className="composer__hint" role="status" data-testid="new-hint">
+          {NEW_HINT}
         </p>
       ) : running ? (
         <p className="composer__hint">

@@ -328,7 +328,7 @@ export function EditorForm({ skill }: { skill?: Skill }) {
 
   const openChat = async (agentId: string) => {
     const threads = await listThreads().catch(() => []);
-    const t = threads.find((x) => x.kind === "agent" && x.agentId === agentId);
+    const t = threads.find((x) => x.kind === "agent" && x.agentId === agentId && x.isDefault !== false);
     void navigate(t ? `/chat/${t.id}` : `/agents/${agentId}`, { replace: true });
   };
 

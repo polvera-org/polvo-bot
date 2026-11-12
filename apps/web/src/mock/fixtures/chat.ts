@@ -20,6 +20,10 @@ interface PastPrompt {
    * its approval card. Only on the last prompt of a session.
    */
   live?: "working" | "approval";
+  /** The run's script, written out by hand (a lead's run that starts children). */
+  steps?: Step[];
+  /** Leave the run waiting for a slot, with this many queued runs ahead of it. */
+  queuedAhead?: number;
 }
 
 interface PastSession {
@@ -42,13 +46,17 @@ interface PastSession {
   /** Why this segment began (segments after the first). Default: `/new`. */
   reason?: SegmentReason;
   delegate?: { agentId: string; name: string; childSessionId: string; childRunId: string };
+  /** The chat this segment belongs to. Default: the agent's default chat. */
+  threadId?: string;
+  /** Who wrote the prompts. Default: the owner, or another agent for delegated work. */
+  author?: MessageRow["author"];
   prompts: PastPrompt[];
 }
 
-const sid = (n: number) => fid(K.session, n);
+export const sid = (n: number) => fid(K.session, n);
 /** Run and message ids of a fixture session: room for a thousand prompts each. */
-const rid = (n: number, i: number) => fid(K.run, n * 1000 + i);
-const mid = (n: number, i: number) => fid(K.message, n * 1000 + i);
+export const rid = (n: number, i: number) => fid(K.run, n * 1000 + i);
+export const mid = (n: number, i: number) => fid(K.message, n * 1000 + i);
 
 export interface ChatSeed {
   sessions: SessionRow[];
@@ -82,14 +90,14 @@ function pauseOnApproval(runId: string, steps: Step[], startAt: string) {
   };
 }
 
-function past(s: PastSession, out: ChatSeed): void {
+export function past(s: PastSession, out: ChatSeed): void {
   let counter = 0;
   const id = () => fid(K.misc, s.n * 100_000 + ++counter);
   const created = ago(0, 0, s.prompts[0]?.minutesAgo ?? 0);
   let last = created;
   let changes = s.changes ?? "none";
   let status: SessionRow["status"] = "idle";
-  const threadId = s.segment === undefined ? null : threadOf(s.agentId);
+  const threadId = s.segment === undefined ? null : (s.threadId ?? threadOf(s.agentId));
   s.prompts.forEach((p, i) => {
     const runId = rid(s.n, i);
     const at = ago(0, 0, p.minutesAgo);
@@ -97,7 +105,7 @@ function past(s: PastSession, out: ChatSeed): void {
       id: mid(s.n, i),
       spaceId: s.spaceId,
       sessionId: sid(s.n),
-      author: s.parentSessionId ? "agent" : "owner",
+      author: s.author ?? (s.parentSessionId ? "agent" : "owner"),
       status: "sent",
       runId,
       text: p.text,
@@ -140,7 +148,22 @@ function past(s: PastSession, out: ChatSeed): void {
 
     let events: RunEvent[];
     let runStatus: RunRow["status"] = "succeeded";
-    if (p.live === "working") {
+    if (p.queuedAhead !== undefined) {
+      // Waiting for a slot: nothing has started, and the run says how many go first.
+      events = materialize(
+        runId,
+        [...preamble.slice(0, 1), { delay: 200, body: { type: "run.queue", ahead: p.queuedAhead } }],
+        { startAt: at },
+      );
+      runStatus = "queued";
+      status = "running";
+      last = at;
+    } else if (p.steps) {
+      events = materialize(runId, [...preamble, ...p.steps], { startAt: at });
+      const end = events[events.length - 1];
+      if (end?.type === "run.status") runStatus = end.status;
+      last = end?.at ?? at;
+    } else if (p.live === "working") {
       const long = buildLongScript({ prompt: p.text, seed: runId, id });
       events = materialize(runId, [...preamble, ...long.steps.slice(0, long.played)], {
         startAt: at,
@@ -214,7 +237,7 @@ function past(s: PastSession, out: ChatSeed): void {
         if (!s.changes) changes = "uncommitted";
       }
     }
-    const finished = runStatus !== "running";
+    const finished = runStatus !== "running" && runStatus !== "queued";
     const usage = [...events].reverse().find((e) => e.type === "usage");
     out.runs.push({
       id: runId,

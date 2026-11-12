@@ -3,7 +3,9 @@ import { describe, expect, it } from "vitest";
 import {
   COMMANDS,
   commandState,
+  isRetiredNew,
   matchCommands,
+  NEW_HINT,
   parseCommand,
   type CommandContext,
 } from "../src/routes/chat/commands";
@@ -22,9 +24,9 @@ const quiet: CommandContext = {
 const names = (input: string) => matchCommands(input).map((c) => c.name);
 
 describe("slash commands", () => {
-  it("has the nine commands, each with one line that says what happens", () => {
+  it("has the eight commands, each with one line that says what happens", () => {
+    // `/new` is gone: another conversation is another chat (New chat).
     expect(COMMANDS.map((c) => c.name)).toEqual([
-      "/new",
       "/clear",
       "/compact",
       "/diff",
@@ -41,7 +43,8 @@ describe("slash commands", () => {
   });
 
   it("offers commands only while the box holds one word starting with a slash", () => {
-    expect(names("/")).toHaveLength(9);
+    expect(names("/")).toHaveLength(8);
+    expect(names("/new")).toEqual([]);
     expect(names("/c")).toEqual(["/clear", "/compact", "/commit"]);
     // An alias finds its command.
     expect(names("/compr")).toEqual(["/compact"]);
@@ -56,7 +59,11 @@ describe("slash commands", () => {
   });
 
   it("tells a command from a message that merely starts with a slash", () => {
-    expect(parseCommand("/new")?.command.id).toBe("new");
+    // The retired `/new` is no command: the box shows a hint instead of sending it.
+    expect(parseCommand("/new")).toBeNull();
+    expect(isRetiredNew(" /NEW ")).toBe(true);
+    expect(isRetiredNew("/new idea for the cover")).toBe(false);
+    expect(NEW_HINT).toBe("Use New chat to start another conversation. /clear resets this one.");
     expect(parseCommand("  /CLEAR  ")?.command.id).toBe("clear");
     expect(parseCommand("/commit fixed the dates")).toMatchObject({
       command: { id: "commit" },
@@ -72,9 +79,11 @@ describe("slash commands", () => {
   });
 
   it("says why a command cannot run right now", () => {
-    expect(commandState("new", quiet).enabled).toBe(true);
-    expect(commandState("new", { ...quiet, running: true })).toMatchObject({ enabled: false });
-    expect(commandState("new", { ...quiet, hasConversation: false }).why).toMatch(/already new/);
+    expect(commandState("compact", quiet).enabled).toBe(true);
+    expect(commandState("compact", { ...quiet, running: true })).toMatchObject({ enabled: false });
+    expect(commandState("compact", { ...quiet, hasConversation: false }).why).toMatch(
+      /Nothing to compact/,
+    );
     expect(commandState("clear", { ...quiet, hasHistory: false }).enabled).toBe(false);
     expect(commandState("stop", quiet).why).toBe("Nothing is running.");
     expect(commandState("stop", { ...quiet, running: true }).enabled).toBe(true);

@@ -1,4 +1,7 @@
 import {
+  agentThreadsQuery,
+  threadCreateInput,
+  type AgentThreadsPage,
   attachmentCreateInput,
   isTerminalRunState,
   MAX_ATTACHMENT_BYTES,
@@ -42,8 +45,9 @@ import {
   sendPrompt,
   type AttachmentRow,
 } from "./chat";
+import { childOfThread, notesOf, openChildren } from "./orchestration";
 import { enabledPlugins } from "./plugins";
-import { inSpace } from "./util";
+import { getInSpace, inSpace } from "./util";
 
 /**
  * Threads: the one conversation with each agent, and the place each routine posts its runs.
@@ -98,9 +102,14 @@ export function ensureThreads(ctx: MockContext): ThreadRowX[] {
     createdAt,
   });
   for (const agent of agents.values()) {
-    if (rows.some((t) => t.agentId === agent.id)) continue;
+    if (rows.some((t) => t.agentId === agent.id && isDefaultChat(t))) continue;
     rows.push(
-      table.insert({ ...blank("agent", agent.createdAt), agentId: agent.id, automationId: null }),
+      table.insert({
+        ...blank("agent", agent.createdAt),
+        agentId: agent.id,
+        automationId: null,
+        isDefault: true,
+      }),
     );
   }
   for (const automation of automations.values()) {
@@ -115,6 +124,9 @@ export function ensureThreads(ctx: MockContext): ThreadRowX[] {
   }
   return rows;
 }
+
+/** Rows saved before many chats per agent were an agent's one chat: its default. */
+export const isDefaultChat = (t: ThreadRow): boolean => t.kind === "agent" && t.isDefault !== false;
 
 function threadOf(ctx: MockContext): ThreadRowX {
   const row = ensureThreads(ctx).find((t) => t.id === ctx.params.id);
@@ -307,7 +319,7 @@ function agentDto(ctx: MockContext, row: ThreadRowX, agent: AgentRow): ThreadDto
     kind: "agent",
     agentId: agent.id,
     automationId: null,
-    title: agent.name,
+    title: isDefaultChat(row) ? agent.name : row.title?.trim() || "New chat",
     lastMessage,
     unreadCount: runs.filter(
       (r) =>
@@ -342,6 +354,31 @@ function agentDto(ctx: MockContext, row: ThreadRowX, agent: AgentRow): ThreadDto
     clearedAt: row.clearedAt ?? null,
     createdAt: row.createdAt,
     updatedAt: updatedAt ?? row.createdAt,
+    ...manyChats(ctx, row),
+  };
+}
+
+/** The fields of many chats per agent: where the chat came from, its child, its siblings. */
+function manyChats(ctx: MockContext, row: ThreadRowX) {
+  const isDefault = isDefaultChat(row);
+  return {
+    isDefault,
+    origin: row.origin ?? "owner",
+    parentThreadId: row.parentThreadId ?? null,
+    archived: row.archived === true,
+    child: row.origin === "child" ? childOfThread(ctx, row.id) : null,
+    otherChats: isDefault
+      ? ctx.db
+          .table<ThreadRowX>(T.threads)
+          .where(
+            (t) =>
+              t.agentId === row.agentId &&
+              t.kind === "agent" &&
+              !isDefaultChat(t) &&
+              t.archived !== true &&
+              t.origin !== "child",
+          ).length
+      : 0,
   };
 }
 
@@ -389,6 +426,18 @@ function allItems(ctx: MockContext, row: ThreadRowX): ThreadItem[] {
   for (const mark of row.marks) {
     // A divider above the first visible segment would divide nothing.
     if (mark.segmentIndex > row.visibleFrom) items.push({ kind: "divider", ...mark });
+  }
+  // News about a lead's children: a host message, drawn as a card of its own.
+  for (const n of notesOf(ctx, row.id)) {
+    if (n.segmentIndex < row.visibleFrom) continue;
+    items.push({
+      kind: "child_note",
+      id: n.id,
+      at: n.at,
+      segmentIndex: n.segmentIndex,
+      text: n.text,
+      note: n.note,
+    });
   }
   return items.sort((a, b) => sortKey(a).localeCompare(sortKey(b)));
 }
@@ -585,13 +634,95 @@ async function shrink(dataUrl: string): Promise<{ url: string; width: number | n
   return { url: canvas.toDataURL("image/jpeg", 0.82), width: canvas.width, height: canvas.height };
 }
 
+/** How many other chats per agent the sidebar list carries. */
+const SIDEBAR_CHATS = 5;
+
+/** A chat the owner opened (or a channel made): not a default chat, not a child, not archived. */
+const isOtherChat = (t: ThreadRowX) =>
+  t.kind === "agent" && !isDefaultChat(t) && t.origin !== "child" && t.archived !== true;
+
+/** `<updatedAt>|<id>` of a chat: the agent chat list's cursor. */
+const cursorOf = (t: ThreadDto) => `${t.updatedAt}|${t.id}`;
+
+/** An archived chat stays readable and takes nothing new (409 `archived`). */
+function liveThread(row: ThreadRowX): void {
+  if (row.archived === true)
+    throw new HttpError("conflict", "This chat is archived.", { reason: "archived" });
+}
+
 export const routes = [
-  route("GET", "/threads", (ctx) => ({
-    items: ensureThreads(ctx)
-      .map((row) => toDto(ctx, row))
-      .filter((t): t is ThreadDto => t !== null)
-      .sort(byActivity),
-  })),
+  /**
+   * The sidebar: every default chat and routine, and per agent its five newest other chats
+   * (not archived, not children). Newest activity first.
+   */
+  route("GET", "/threads", (ctx) => {
+    const rows = ensureThreads(ctx);
+    const dtos = (list: ThreadRowX[]) =>
+      list.map((row) => toDto(ctx, row)).filter((t): t is ThreadDto => t !== null);
+    const main = dtos(rows.filter((t) => t.kind === "routine" || isDefaultChat(t)));
+    const others = new Map<string, ThreadDto[]>();
+    for (const t of dtos(rows.filter(isOtherChat)).sort(byActivity)) {
+      const list = others.get(t.agentId ?? "") ?? [];
+      if (list.length < SIDEBAR_CHATS) list.push(t);
+      others.set(t.agentId ?? "", list);
+    }
+    return { items: [...main, ...[...others.values()].flat()].sort(byActivity) };
+  }),
+
+  /** One agent's chats, newest first, a page at a time. `archived=true`: the archived ones. */
+  route("GET", "/agents/:id/threads", (ctx) => {
+    const agent = getInSpace<AgentRow>(ctx, T.agents, ctx.params.id ?? "", "Agent");
+    const q = agentThreadsQuery.parse(Object.fromEntries(ctx.query));
+    const all = ensureThreads(ctx)
+      .filter(
+        (t) =>
+          t.kind === "agent" &&
+          t.agentId === agent.id &&
+          (t.archived === true) === q.archived &&
+          (q.children || t.origin !== "child"),
+      )
+      .map((row) => dtoOf(ctx, row))
+      .sort((a, b) => cursorOf(b).localeCompare(cursorOf(a)));
+    const start = q.before === undefined ? all : all.filter((t) => cursorOf(t) < q.before!);
+    const page = start.slice(0, q.limit);
+    const last = page.at(-1);
+    return {
+      items: page,
+      nextCursor: last && start.length > page.length ? cursorOf(last) : null,
+    } satisfies AgentThreadsPage;
+  }),
+
+  /** A new chat with the agent. Its first message opens its first segment. */
+  route(
+    "POST",
+    "/agents/:id/threads",
+    (ctx) => {
+      const agent = getInSpace<AgentRow>(ctx, T.agents, ctx.params.id ?? "", "Agent");
+      const v = parse(threadCreateInput, ctx.body ?? {});
+      ensureThreads(ctx);
+      const now = ctx.now();
+      const row = ctx.db.table<ThreadRowX>(T.threads).insert({
+        id: ctx.uuid(),
+        spaceId: agent.spaceId,
+        kind: "agent",
+        agentId: agent.id,
+        automationId: null,
+        currentSessionId: null,
+        segmentIndex: 0,
+        visibleFrom: 0,
+        readAt: now,
+        marks: [],
+        createdAt: now,
+        isDefault: false,
+        title: v.title ?? null,
+        origin: "owner",
+        parentThreadId: null,
+        archived: false,
+      });
+      return dtoOf(ctx, row);
+    },
+    201,
+  ),
 
   route("GET", "/threads/:id", (ctx) => dtoOf(ctx, threadOf(ctx))),
 
@@ -603,6 +734,7 @@ export const routes = [
     (ctx) => {
       const row = threadOf(ctx);
       if (row.kind !== "agent") throw conflict("A routine thread only shows its runs");
+      liveThread(row);
       const agent = ctx.db.table<AgentRow>(T.agents).get(row.agentId ?? "");
       if (!agent) throw notFound("Agent");
       let session = currentSession(ctx, row);
@@ -695,13 +827,35 @@ export const routes = [
     if (row.kind !== "agent") throw conflict("A routine thread has no settings here");
     const agent = ctx.db.table<AgentRow>(T.agents).get(row.agentId ?? "");
     if (!agent) throw notFound("Agent");
-    const v = parse(threadSettingsInput, ctx.body);
+    const { title, archived, ...v } = parse(threadSettingsInput, ctx.body);
+    const table = ctx.db.table<ThreadRowX>(T.threads);
+    if (title !== undefined || archived !== undefined) {
+      // A chat's own name and whether it is archived. Never for a default chat.
+      const refuse = (reason: string, message: string) =>
+        new HttpError("conflict", message, { reason });
+      if (isDefaultChat(row))
+        throw refuse("default_chat", "An agent's main chat keeps its name and is never archived.");
+      if (archived !== undefined && archived !== (row.archived === true)) {
+        if (row.origin === "child")
+          throw refuse("child_chat", "A child's chat is archived when its lead merges or stops it.");
+        if (archived && openChildren(ctx, row.id).length > 0)
+          throw refuse("lead_chat", "Stop or merge this chat's children first.");
+        const current = currentSession(ctx, row);
+        if (archived && current && activeRun(ctx, current.id))
+          throw refuse("busy", "It is still working. Stop it or wait, then archive it.");
+      }
+      table.update(row.id, {
+        ...(title !== undefined ? { title } : {}),
+        ...(archived !== undefined ? { archived } : {}),
+      });
+      if (Object.values(v).every((x) => x === undefined))
+        return dtoOf(ctx, table.get(row.id) ?? row);
+    }
     if (v.harness && !enabledPlugins(ctx).has(v.harness))
       throw invalid("That program is not switched on in this space");
     if (v.workspaceId && !ctx.db.table<WorkspaceRow>(T.workspaces).get(v.workspaceId))
       throw notFound("Workspace");
     const current = currentSession(ctx, row);
-    const table = ctx.db.table<ThreadRowX>(T.threads);
     if (!current) {
       // Nothing said yet in this segment: remember the choice for its first prompt.
       const { decision: _decision, commitMessage: _message, ...choice } = v;

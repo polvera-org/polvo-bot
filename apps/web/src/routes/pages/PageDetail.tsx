@@ -98,7 +98,7 @@ function useMaker(page: Page, data: PageGet) {
   const agent = byId(made?.agentId) ?? pageBuilders(agents, skills)[0] ?? null;
   const thread = agent
     ? ((agent.id === made?.agentId ? made.threadId : null) ??
-      threads.find((t) => t.agentId === agent.id)?.id ??
+      threads.find((t) => t.agentId === agent.id && t.isDefault !== false)?.id ??
       null)
     : null;
   return { agents, agent, thread };

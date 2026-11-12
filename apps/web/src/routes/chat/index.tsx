@@ -1,5 +1,6 @@
 import type { RouteObject } from "react-router";
 
+import { AgentChats } from "./AgentChats";
 import { Home } from "./Home";
 import { ThreadScreen } from "./ThreadScreen";
 import { WorkScreen } from "./WorkScreen";
@@ -11,5 +12,6 @@ import { WorkScreen } from "./WorkScreen";
 export const chatRoutes: RouteObject[] = [
   { index: true, element: <Home /> },
   { path: "chat/:threadId", element: <ThreadScreen /> },
+  { path: "chats/:agentId", element: <AgentChats /> },
   { path: "chat/:threadId/work/:sessionId", element: <WorkScreen /> },
 ];

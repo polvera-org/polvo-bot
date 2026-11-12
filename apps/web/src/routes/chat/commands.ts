@@ -6,7 +6,6 @@
  */
 
 export type CommandId =
-  | "new"
   | "clear"
   | "compact"
   | "diff"
@@ -30,13 +29,16 @@ export interface Command {
   aliases?: readonly `/${string}`[];
 }
 
+/**
+ * `/new` is gone: another conversation is another chat ("New chat" in the header). Typed anyway,
+ * it shows this and sends nothing.
+ */
+export const NEW_HINT = "Use New chat to start another conversation. /clear resets this one.";
+
+/** The retired `/new`, typed alone. With words after it, it is an ordinary message. */
+export const isRetiredNew = (text: string): boolean => /^\/new$/i.test(text.trim());
+
 export const COMMANDS: readonly Command[] = [
-  {
-    id: "new",
-    name: "/new",
-    label: "New conversation",
-    description: "Start fresh. Earlier messages stay above a line.",
-  },
   {
     id: "clear",
     name: "/clear",
@@ -116,9 +118,6 @@ const YES: CommandState = { enabled: true };
 
 export function commandState(id: CommandId, c: CommandContext): CommandState {
   switch (id) {
-    case "new":
-      if (c.running) return no("Wait until the agent is done, or stop it first.");
-      return c.hasConversation ? YES : no("This conversation is already new.");
     case "clear":
       if (c.running) return no("Wait until the agent is done, or stop it first.");
       return c.hasHistory ? YES : no("Nothing to clear yet.");
@@ -170,8 +169,8 @@ export function matchCommands(input: string): Command[] {
 }
 
 /**
- * Is this text a command? "/new", "/commit a note". A command that takes no note must be typed
- * alone: "/new idea for the cover" is a message.
+ * Is this text a command? "/clear", "/commit a note". A command that takes no note must be typed
+ * alone: "/clear the cover idea" is a message.
  */
 export function parseCommand(text: string): { command: Command; note: string } | null {
   const m = /^\/([a-z]+)(?:\s+([\s\S]*))?$/i.exec(text.trim());
