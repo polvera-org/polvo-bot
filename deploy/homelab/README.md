@@ -654,6 +654,11 @@ only; the current and previous ones are always kept).
 
 Running `release` again with the same ref is safe: it reuses the build and restarts.
 
+**Deploys stay manual.** GitHub runs CI on pull requests and on pushes to `dev` and `main`
+([CONTRIBUTING.md](../../CONTRIBUTING.md#continuous-integration)), but nothing deploys from it:
+that is the owner's choice, because the tailnet is shared with other machines and no CI runner
+joins it. After a merge into `main`, run `deploy/homelab/deploy.sh release main` on the homelab.
+
 ### Upgrading to the leads-and-children release
 
 This release adds settings, a container and firewall rules, so the order matters. `install` uses

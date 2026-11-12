@@ -146,6 +146,28 @@ fails, set `POLVO_MODEL_PROXY=off`, restart, and report which route or status fa
 - **Low findings S-10 to S-20** are in the security review's backlog. S-19 (CI security checks)
   is the most urgent now that agents open pull requests.
 
+## CI threat model
+
+The workflow is `.github/workflows/ci.yml`. It assumes the author of a pull request is hostile
+(for example an agent that read hostile text). Review: [reviews/ci-review.md](reviews/ci-review.md).
+
+- **No secrets.** The workflow names none and asks for no identity token; there is no deploy
+  step. A run holds one read-only `GITHUB_TOKEN` (`contents: read`) for this repository, and
+  checkout does not leave it in `.git/config`.
+- **No `pull_request_target`, `workflow_run` or `issue_comment`**: none of the events that run
+  with the base branch's rights on someone else's input.
+- **Pinned.** Every action is pinned by full commit SHA and the Postgres image by digest.
+  Dependabot proposes updates monthly, in one PR into `dev`.
+- **Caches are scoped by ref.** A PR's turbo and pnpm caches belong to its own merge ref, so
+  `dev` and `main` cannot restore a cache a PR wrote.
+- **A same-repo PR runs its own `ci.yml`**, including any `permissions:` it asks for. What stops
+  an agent PR from rewriting CI is that **Polvo's GitHub token must not have the Workflows
+  permission** (the engine also refuses `.github/` in a fix). Keep it that way.
+- **A PR can still make CI pass by weakening a check** (scripts, `turbo.json`, vitest configs,
+  test helpers). CI lists those files in the job summary with a warning, before any PR code runs;
+  the review, Polvo's and the owner's, is the control.
+- **No branch protection** on the Free plan: a red PR can still be merged.
+
 ## Orchestration: accepted risks
 
 How leads and children work: [orchestration.md](orchestration.md). From the orchestration review (`docs/reviews/orchestration-review.md`). Each holds while every

@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### CI on GitHub (new)
+
+- **CI** (`.github/workflows/ci.yml`): one job, `check`, runs install, build, lint, typecheck and
+  test against Postgres 17 with pgvector. Pull requests into `dev` and `main` run the affected
+  packages (the full suite when files outside `apps/` and `packages/` change); pushes to `dev` and
+  `main` run everything; docs-only changes skip it. A first step lists changed build, test and CI
+  files on a PR. No secrets, read-only token. Dependabot updates the pinned actions monthly.
+  Deploys stay manual. [CONTRIBUTING.md](CONTRIBUTING.md#continuous-integration),
+  [docs/security.md](docs/security.md#ci-threat-model)
+- `POLVO_REQUIRE_TEST_DB` (`1`, `true` or `yes`): database test suites fail instead of skipping
+  when Postgres does not answer. CI sets it.
+- `LINT_HEAP_MB` sets `pnpm lint`'s heap (default 8192).
+- Turbo hashes `tsconfig.base.json`, `vitest.shared.ts` and the design prototype read by a `@polvo/ui` test.
+
 ### Leads and children (new)
 
 - A lead agent splits a job into **children**: chats of their own that work in parallel, in the

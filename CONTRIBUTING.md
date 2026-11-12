@@ -140,8 +140,11 @@ About the database tests:
 - They never touch your real data. Each test file creates its own throwaway database next to the
   one you named and drops it afterwards. A `TEST_DATABASE_URL` that points at the database
   `polvo` is refused.
-- Without a reachable database, the database suites are skipped and say so. A skipped suite is not
-  a passing one: say so in your pull request if you could not run them.
+- Without `TEST_DATABASE_URL`, or with a database that does not answer, the database suites are
+  skipped and say so. A skipped suite is not a passing one: say so in your pull request if you
+  could not run them. Set `POLVO_REQUIRE_TEST_DB=1` (`true` and `yes` work too) to make a missing
+  database a failure instead; CI does. Any other value is an error, so a typo cannot bring the
+  skips back.
 - One end-to-end file starts the built `apps/api/dist/main.js`. `pnpm test` and
   `pnpm test:affected` build it first; with `pnpm --filter @polvo/api test` run `pnpm build` first.
 
@@ -151,6 +154,73 @@ and test in one go.
 There is no browser automation in this repository, and we do not want any added. Screens are
 reviewed by a person. If you change something visual, look at it yourself in light and in dark, at
 phone width and wide, and say in the pull request what you looked at.
+
+## Continuous integration
+
+GitHub Actions runs one job, `check`, from [`.github/workflows/ci.yml`](.github/workflows/ci.yml):
+install, build, lint, typecheck and test, against Postgres 17 with pgvector. Deploys are not part
+of it; they stay manual ([deploy/homelab/README.md](deploy/homelab/README.md)).
+
+**When it runs**
+
+| Event | What runs |
+| --- | --- |
+| Pull request into `dev` or `main` | `check (affected)`: only the packages the PR touches and what depends on them. The full suite when the PR changes any file outside `apps/` and `packages/` (root `package.json`, lockfile, `.nvmrc`, `turbo.json`, `.github/`, `scripts/`, `docs/design/`): turbo's `--affected` does not see those. The job summary says which scope ran and why |
+| Push to `dev` or `main` | `check`: the full suite, with turbo's cache |
+| Docs only | Nothing. Markdown at the repository root and everything under `docs/` except `docs/design/` skip CI. Markdown under `apps/` and `packages/` (skills, agents, `USAGE.md`, `AGENT_GUIDE.md`) still runs: it ships and has tests |
+
+Also skipped: draft PRs, and the `dev` to `main` PR (its head commit already has `dev`'s push
+run). A new commit on a PR cancels that PR's earlier run; pushes to `dev` and `main` are never
+cancelled. There are no retries: a failing test fails the run. Lint, typecheck and test all run
+even when one of them fails, so one round shows every failure.
+
+**Postgres.** The job starts a `pgvector/pgvector:0.8.0-pg17` container (pinned by digest) on
+`127.0.0.1:5440`, with the same server flags as the homelab's test database, and sets
+`TEST_DATABASE_URL` and `POLVO_REQUIRE_TEST_DB=1`. With that variable a database suite whose
+Postgres does not answer (it retries for 15 seconds) fails instead of skipping, so a slow
+database cannot turn into a green run with half the suites gone. Locally, without
+`TEST_DATABASE_URL`, those suites skip.
+
+**Lint memory.** `pnpm lint` reads `LINT_HEAP_MB` (default 8192, so nothing changes on your
+machine). CI sets 6144 because the runner has 8 GB shared with Postgres, and writes lint's peak
+memory to the job summary.
+
+**Files a person should look at.** On a PR, the first step lists the files the PR changes that
+decide how checks run: `.github/`, `deploy/`, `scripts/`, every `package.json`, `turbo.json` and
+`tsconfig*.json`, the lockfile and workspace files, `.nvmrc`, vitest and eslint configs, test
+setup and support files. It writes them to the job summary under "This PR changes how checks run"
+and adds a warning. It runs before any of the PR's code and never fails the run. A PR can make
+CI pass by weakening a check, so read those files before you merge.
+
+**Reproduce CI locally**
+
+```sh
+docker run -d --name polvo-ci-pg -p 127.0.0.1:5441:5432 \
+  -e POSTGRES_USER=polvo -e POSTGRES_PASSWORD=polvo -e POSTGRES_DB=polvo_ci \
+  pgvector/pgvector:0.8.0-pg17
+docker exec polvo-ci-pg psql -U polvo -d polvo_ci -c 'CREATE EXTENSION IF NOT EXISTS vector'
+
+export TEST_DATABASE_URL=postgres://polvo:polvo@127.0.0.1:5441/polvo_ci
+export POLVO_REQUIRE_TEST_DB=1
+pnpm install --frozen-lockfile
+pnpm turbo run build --concurrency=2         # add --affected for a PR's scope
+LINT_HEAP_MB=6144 pnpm lint
+pnpm turbo run typecheck --concurrency=2
+pnpm turbo run test --continue --concurrency=1
+```
+
+(Port 5441 here so it does not collide with `polvo-pg` on 5440; CI uses 5440 on its own machine.)
+
+**Times and minutes.** Measured on GitHub on 2026-11-12, on the runner (`ubuntu-24.04`, 2 vCPU):
+the first run, with a cold cache, took about 15 minutes. A warm push to `dev` took 8 minutes:
+lint 2.5, tests 3.7. Free private repositories get 2,000 minutes a month, and each job is rounded
+up to a whole minute, so roughly 250 warm runs. When the minutes run out, runs do not start.
+Treat these numbers as a snapshot: they move with the suite.
+
+**No branch protection.** This repository is private on GitHub's Free plan, which has no branch
+protection or required checks. Nothing stops the merge button on a red PR, so "do not merge red"
+is a habit. Polvo's own PR review sits beside the checks: it posts a comment review, CI posts a
+status on the same commit, and you read both.
 
 ## Pull request checklist
 

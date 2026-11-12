@@ -125,6 +125,39 @@ tests build what they need first: one file starts the built `apps/api/dist/main.
 Every test command, and how to create the scratch database, is in "Tests" in
 [CONTRIBUTING.md](../CONTRIBUTING.md).
 
+## CI on GitHub
+
+[`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs one job, `check` (install, build,
+lint, typecheck, test) on `ubuntu-24.04`, against Postgres 17 with pgvector. The full guide is
+"Continuous integration" in [CONTRIBUTING.md](../CONTRIBUTING.md#continuous-integration); in short:
+
+- **PRs into `dev` or `main`:** the affected packages only (`check (affected)`), or the full suite
+  when the PR changes any file outside `apps/` and `packages/`. **Pushes to `dev` and `main`:** the
+  full suite, with turbo's cache. **Docs only** (root Markdown, `docs/` except `docs/design/`):
+  CI does not run. Drafts and the `dev` to `main` PR are skipped.
+- **Postgres in CI** is a `pgvector/pgvector:0.8.0-pg17` container on `127.0.0.1:5440`, with
+  `TEST_DATABASE_URL` and `POLVO_REQUIRE_TEST_DB=1`. Locally the database suites skip when
+  `TEST_DATABASE_URL` is unset or Postgres does not answer; with `POLVO_REQUIRE_TEST_DB`
+  (`1`, `true` or `yes`) they fail instead. That is the one difference you want when you
+  reproduce CI.
+- **`LINT_HEAP_MB`** sets lint's heap in MiB: 8192 by default, 6144 in CI (8 GB runner shared with
+  Postgres).
+- **Reproduce it:** start a scratch Postgres with pgvector, export the two variables, then
+  `pnpm install --frozen-lockfile`, `pnpm turbo run build --concurrency=2`,
+  `LINT_HEAP_MB=6144 pnpm lint`, `pnpm turbo run typecheck --concurrency=2`,
+  `pnpm turbo run test --continue --concurrency=1`. The exact lines are in CONTRIBUTING.md.
+- **Files a person should look at:** on a PR, a first step lists changed build, test, deploy and CI
+  files (`.github/`, `deploy/`, `scripts/`, `package.json`, `turbo.json`, vitest and eslint
+  configs, lockfile, test support files) in the job summary with a warning. It never fails the
+  run. Read those files before merging.
+- **Time and cost** (measured 2026-11-12, 2 vCPU runner): first run, cold cache, about 15 minutes;
+  warm push to `dev`, 8 minutes (lint 2.5, tests 3.7). 2,000 free minutes a month, each job
+  rounded up.
+- **No branch protection** on the Free plan: "do not merge red" is a habit. Polvo's PR review and
+  the CI status both show on the PR.
+
+Deploys are not automated. See [deploy/homelab/README.md](../deploy/homelab/README.md).
+
 ## Where to go next
 
 - [architecture.md](architecture.md): how the parts fit.
