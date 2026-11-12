@@ -15,8 +15,8 @@ import {
 
 import { inSpace } from "../core/context.js";
 import { checkoutRefOf } from "../sessions/workdir.js";
-import { RESTART_BEFORE_TASK, RESTART_REPORT } from "./prompts.js";
-import { BUSY } from "./service.js";
+import { RESTART_BEFORE_TASK, RESTART_REPORT, RESTART_REPORT_SCRATCH } from "./prompts.js";
+import { BUSY, isScratch } from "./service.js";
 import type { Ctx } from "./service.js";
 
 export interface OrchestrationRecovery {
@@ -36,12 +36,18 @@ export async function recoverSpace(ctx: Ctx, space: SpaceRef): Promise<Orchestra
   for (const child of busy) {
     const moved = await inSpace(space, (d) => setChildState(d, child.id, "failed", { from: BUSY }));
     if (!moved) continue;
-    const text = child.lastRunId ? RESTART_REPORT : RESTART_BEFORE_TASK;
+    // A scratch child has no copy to look in: what it did so far is in its chat.
+    const text = !child.lastRunId
+      ? RESTART_BEFORE_TASK
+      : isScratch(child)
+        ? RESTART_REPORT_SCRATCH
+        : RESTART_REPORT;
     await inSpace(space, (d) => storeChildReport(d, child.id, text, { append: true }));
     failed.push(child.id);
   }
 
-  // Child chats with no row: `spawn` never returned, so no lead is told.
+  // Child chats with no row: `spawn` never returned, so no lead is told. A scratch one has no
+  // copy (`checkoutRefOf` is null for a session with no folder): it is only archived.
   const rt = await ctx.spaces.resolve(space);
   for (const thread of await inSpace(space, (d) => listOrphanChildThreads(d))) {
     const segment = await inSpace(space, (d) => getCurrentSegment(d, thread.id));

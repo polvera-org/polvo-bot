@@ -36,7 +36,7 @@ import { mergeReasons } from "./limits.js";
 import type { MergeLimits, MergeReason } from "./limits.js";
 import { refuse, sentences } from "./refusals.js";
 import type { OrchestrationRefusal } from "./refusals.js";
-import { copiesOf, isBusy, isClosed, stateOf } from "./service.js";
+import { copiesOf, isBusy, isClosed, isScratch, noFolder, stateOf } from "./service.js";
 import type { Copies, Ctx } from "./service.js";
 
 /** What a merge did (the values of the shared `MERGE_OUTCOMES`). */
@@ -527,6 +527,7 @@ async function ownerMergeLocked(
   o: { by: { userId: string } },
 ): Promise<MergeOutcome> {
   if (isClosed(child)) throw new EngineError("closed", sentences.closed(child.title));
+  if (isScratch(child)) throw refusalError(await noFolder(space, child));
   if (isBusy(child)) throw new EngineError("child_busy", sentences.childBusy(child.title));
   const copies = await copiesOf(ctx, space, child);
 
@@ -593,6 +594,7 @@ export function refusalError(r: OrchestrationRefusal): EngineError {
       return new EngineError("conflict", r.message, { reason: "in_review" });
     case "lead_moved":
     case "needs_repository":
+    case "no_folder":
       return new EngineError("conflict", r.message, { reason: r.reason });
     default:
       return new EngineError("unavailable", r.message, { reason: r.reason });

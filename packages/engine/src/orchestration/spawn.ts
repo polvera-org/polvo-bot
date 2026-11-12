@@ -110,11 +110,16 @@ async function spawnLocked(
   if (max <= 0) return refuse("limit", sentences.spawningOff);
   if (facts.live >= max) return refuse("limit", sentences.limit(facts.live));
 
-  // 4. The folder and the kind.
+  // 4. The folder and the kind. No folder (`folder: "none"`, or a lead in Scratch that names
+  // none): a scratch child, with no copy, no branch and no merge. Its report is the result.
   const { leadSession } = facts;
   const leadFolder = leadSession.workspaceId ?? null;
-  let folder: Workspace | null;
-  if (input.folder) {
+  const scratch = isNone(input.folder) || (!input.folder && !leadFolder);
+  if (scratch && input.base) return refuse("needs_repository", sentences.scratchBase);
+  let folder: Workspace | null = null;
+  if (scratch) {
+    // Nothing to look up: the child gets a scratch folder of its own when its run starts.
+  } else if (input.folder) {
     const asked = input.folder.trim().toLowerCase();
     const usable = await inSpace(space, async (d) => {
       const extra = await listAgentWorkspaceIds(d, lead.agent.id);
@@ -138,17 +143,19 @@ async function spawnLocked(
         ),
       );
   } else {
-    if (!leadFolder) return refuse("needs_repository", sentences.scratch);
-    folder = await inSpace(space, (d) => getWorkspace(d, leadFolder));
+    folder = await inSpace(space, (d) => getWorkspace(d, leadFolder!));
     if (!folder || folder.archivedAt)
       return refuse("unknown_folder", sentences.unknownFolder("your folder", []));
   }
-  if (folder.status !== "ready")
+  if (folder && folder.status !== "ready")
     return refuse("folder_not_ready", sentences.folderNotReady(folder.name));
-  if (input.base === "lead" && folder.id !== leadFolder)
+  if (folder && input.base === "lead" && folder.id !== leadFolder)
     return refuse("stacked_unavailable", sentences.stackedUnavailable);
-  const kind: ChildKind =
-    input.base === "branch" || folder.id !== leadFolder ? "independent" : "stacked";
+  const kind: ChildKind = !folder
+    ? "scratch"
+    : input.base === "branch" || folder.id !== leadFolder
+      ? "independent"
+      : "stacked";
 
   // 5. The child's budget: a run of its own agent (design 2.6).
   const plan = await deps.budget.planRun(space, { agentId: target.id });
@@ -200,7 +207,8 @@ async function spawnLocked(
       title,
       origin: "child",
       parentThreadId: leadThreadId,
-      workspaceId: folder.id,
+      // Null, not left out: a chat left without one would start in its agent's default folder.
+      workspaceId: folder?.id ?? null,
     });
   } catch (err) {
     if (isEngineError(err, "agent_unavailable"))
@@ -245,6 +253,7 @@ async function spawnLocked(
         leadAgent: lead.agent.name,
         leadChat: chatTitle(lead.thread, lead.agent.name),
         branch,
+        scratch: kind === "scratch",
         task: input.task,
         ...(input.context ? { context: input.context } : {}),
       }),
@@ -295,6 +304,9 @@ async function abandon(ctx: Ctx, space: SpaceRef, child: Child, wd: Workdir): Pr
     setChildState(d, child.id, "failed", { patch: { closedAt: new Date() } }),
   ).catch(failed("could not close an abandoned child"));
 }
+
+/** `folder: "none"` (any case): a child with no folder. */
+const isNone = (folder: string | undefined): boolean => folder?.trim().toLowerCase() === "none";
 
 /** The title of the lead's child on `branch`, or the branch itself. */
 async function whoseBranch(space: SpaceRef, leadThreadId: string, branch: string): Promise<string> {

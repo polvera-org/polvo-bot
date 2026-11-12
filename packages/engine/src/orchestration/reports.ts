@@ -66,7 +66,7 @@ export function createReports(ctx: Ctx): Reports {
   const cut = (text: string) => clip(deps.redactor.redact(text), ctx.config.reportMaxChars);
 
   async function stored(space: SpaceRef, child: Child, run: Parameters<Reports["stored"]>[2]) {
-    const to = stateAfter(run);
+    const to = stateAfter(run, child);
     // Only a busy child reports: one that was stopped by its lead, or closed, has nothing to say.
     const moved = await inSpace(space, (d) => setChildState(d, child.id, to, { from: BUSY }));
     const quiet = ctx.stopping.delete(child.childThreadId);

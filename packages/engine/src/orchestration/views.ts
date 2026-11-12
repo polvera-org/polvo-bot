@@ -188,6 +188,8 @@ function noteOf(v: ChildView): string | undefined {
       return "the owner is reviewing it";
     case "conflicts":
       return "a merge or sync found conflicts: finish them and call merge_child or sync_child again";
+    case "done":
+      return "done: its report is the result, there is nothing to merge";
     default:
       return undefined;
   }

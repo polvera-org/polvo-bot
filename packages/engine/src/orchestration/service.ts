@@ -103,6 +103,17 @@ export const BUSY: readonly ChildState[] = BUSY_CHILD_STATES;
 export const stateOf = (c: Pick<Child, "state">): ChildState => c.state as ChildState;
 export const isBusy = (c: Pick<Child, "state">): boolean => BUSY.includes(stateOf(c));
 export const isClosed = (c: Pick<Child, "closedAt">): boolean => c.closedAt !== null;
+/** A child with no folder: no copy, no branch, no merge. Its report is the result. */
+export const isScratch = (c: Pick<Child, "kind">): boolean => c.kind === "scratch";
+
+/** The refusal of a merge, a sync or checks for a scratch child, naming its agent. */
+export async function noFolder(space: SpaceRef, child: Child): Promise<OrchestrationRefusal> {
+  const name = await inSpace(space, async (d) => {
+    const thread = await getThread(d, child.childThreadId);
+    return thread?.agentId ? ((await getAgent(d, thread.agentId))?.name ?? null) : null;
+  }).catch(() => null);
+  return refuse("no_folder", sentences.noFolder(name || child.title));
+}
 
 // --- who may lead (design 11.2) ----------------------------------------------------------------
 
@@ -327,10 +338,16 @@ export function listen(ctx: Ctx): Disposable[] {
   return handles;
 }
 
-/** The state a finished run leaves a busy child in (rows 6 to 8). */
-export function stateAfter(run: Pick<FinishedRun, "outcome">): ChildState {
+/**
+ * The state a finished run leaves a busy child in (rows 6 to 8). A scratch child that answered is
+ * `done`: it has nothing to merge, and it frees its place under the limit.
+ */
+export function stateAfter(
+  run: Pick<FinishedRun, "outcome">,
+  child: Pick<Child, "kind">,
+): ChildState {
   const { state, endReason } = run.outcome;
-  if (state === "succeeded") return "reported";
+  if (state === "succeeded") return isScratch(child) ? "done" : "reported";
   if (state === "cancelled" && (endReason === "user" || endReason === "parent")) return "stopped";
   return "failed";
 }

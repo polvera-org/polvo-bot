@@ -21,7 +21,7 @@ interface Spawned {
   chat: string;
   agent: string;
   title: string;
-  kind: "stacked" | "independent";
+  kind: "stacked" | "independent" | "scratch";
   branch: string | null;
   state: string;
 }
@@ -212,7 +212,7 @@ describe.skipIf(!reachable)("spawn", () => {
     }
   });
 
-  it("refuses agents off the team, unknown agents, and a lead in Scratch", async () => {
+  it("refuses agents off the team and unknown agents", async () => {
     const lead = await t.lead();
     const stranger = await t.member("Stranger");
     t.script(lead, [
@@ -231,14 +231,6 @@ describe.skipIf(!reachable)("spawn", () => {
     );
     expect(refusalOf(t.results("spawn", (i) => i.task === "elsewhere")[0]).reason).toBe(
       "unknown_folder",
-    );
-
-    const scratch = await t.lead("Scratch lead", { defaultWorkspaceId: null });
-    t.script(scratch, [spawnStep({ agent: scratch.name, task: "from scratch" }), ...reply()]);
-    const s2 = await t.ask(scratch);
-    await t.done(s2.runId);
-    expect(refusalOf(t.results("spawn", (i) => i.task === "from scratch")[0]).reason).toBe(
-      "needs_repository",
     );
   });
 

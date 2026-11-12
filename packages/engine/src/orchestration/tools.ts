@@ -66,7 +66,7 @@ export const spawnInput = z.object({
     .max(200)
     .optional()
     .describe(
-      "Another of your folders, by name or id. Default: your own folder. A child in another folder starts from its base branch.",
+      'Another of your folders, by name or id, or "none" for a child with no folder (research, writing, anything that does not change a repository). Default: your own folder, or "none" when you have none. A child in another folder starts from its base branch.',
     ),
 });
 export type SpawnInput = z.infer<typeof spawnInput>;
@@ -96,7 +96,7 @@ export const stopChildInput = z.object({
 export type StopChildInput = z.infer<typeof stopChildInput>;
 
 const HOW =
-  "A child is a chat of its own with its own copy of the folder. It works in the background; you are woken with its report when it is done. Do not wait for it.";
+  'A child is a chat of its own with its own copy of the folder, or with no folder (folder: "none"), when its report is the result. It works in the background; you are woken with its report when it is done. Do not wait for it.';
 
 /** The agents a lead may spawn: itself and its team. */
 async function spawnable(scope: RunScope) {
@@ -119,7 +119,7 @@ export function spawnTools(ctx: Ctx): HostTool[] {
 
   const spawn: HostTool = {
     name: "spawn",
-    description: `Starts a child: another agent (or you) works on a task in a copy of your folder. ${HOW}`,
+    description: `Starts a child: another agent (or you) works on a task in a copy of your folder, or with no folder. ${HOW}`,
     input: spawnInput,
     available,
     async describe(scope) {
@@ -130,7 +130,7 @@ export function spawnTools(ctx: Ctx): HostTool[] {
           return `- ${a.name} (${a.slug})${a.id === scope.agentId ? " (you)" : ""}${what ? `: ${what}` : ""}`;
         })
         .join("\n");
-      return `Starts a child that works on a task in a copy of your folder. You can spawn:\n${list}\n${HOW}`;
+      return `Starts a child that works on a task in a copy of your folder, or with no folder. You can spawn:\n${list}\n${HOW}`;
     },
     summarize: (input) => `Spawning: ${firstLine((input as SpawnInput).task, 80)}`,
     call: (input, hctx) => spawnCall(ctx, input as SpawnInput, hctx),
@@ -159,7 +159,7 @@ export function spawnTools(ctx: Ctx): HostTool[] {
   const messageChild: HostTool = {
     name: "message_child",
     description:
-      "Sends a message to one of your children. If it is working, it reads the message after its current run.",
+      'Sends a message to one of your children. If it is working, it reads the message after its current run. A "done" child goes back to work on it.',
     input: messageChildInput,
     available,
     summarize: (input) => `Message to ${(input as MessageChildInput).child}`,

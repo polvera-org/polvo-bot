@@ -36,7 +36,16 @@ import {
 } from "./merge.js";
 import { refuse, sentences } from "./refusals.js";
 import type { OrchestrationRefusal } from "./refusals.js";
-import { childOf, copiesOf, isBusy, isClosed, leadOf, stateOf } from "./service.js";
+import {
+  childOf,
+  copiesOf,
+  isBusy,
+  isClosed,
+  isScratch,
+  leadOf,
+  noFolder,
+  stateOf,
+} from "./service.js";
 import type { Copies, Ctx } from "./service.js";
 
 const childField = z
@@ -98,7 +107,7 @@ export function mergeTools(ctx: Ctx): HostTool[] {
   const mergeChild: HostTool = {
     name: "merge_child",
     description:
-      "Merges a child's work into your branch, and closes the child. A change past the space's limits (size, CI, migrations, sensitive files...) goes to the owner's review queue instead; you are told when it is decided. An independent child gets a pull request, which the owner approves.",
+      "Merges a child's work into your branch, and closes the child. A change past the space's limits (size, CI, migrations, sensitive files...) goes to the owner's review queue instead; you are told when it is decided. An independent child gets a pull request, which the owner approves. A child with no folder has nothing to merge: its report is the result.",
     input: mergeChildInput,
     available,
     summarize: (input) => `Merging ${(input as MergeChildInput).child}`,
@@ -158,6 +167,7 @@ export function mergeTools(ctx: Ctx): HostTool[] {
         const child = await childOf(scope.space, lead.thread.id, input.child!);
         if ("ok" in child) return child;
         if (isClosed(child)) return refuse("closed", sentences.closed(child.title));
+        if (isScratch(child)) return noFolder(scope.space, child);
         if (isBusy(child)) return refuse("child_busy", sentences.mergeBusy(child.title));
         const copies = await copiesOf(ctx, scope.space, child);
         try {
@@ -250,6 +260,7 @@ async function mergeLocked(
 
   // Refusals before anything changes.
   if (isClosed(child)) return refuse("closed", sentences.closed(child.title));
+  if (isScratch(child)) return noFolder(space, child);
   if (isBusy(child)) return refuse("child_busy", sentences.mergeBusy(child.title));
   if (child.state === "in_review") return refuse("in_review", sentences.inReview);
   const copies = await copiesOf(ctx, space, child);
@@ -505,6 +516,7 @@ async function syncLocked(
   if ("ok" in found) return found;
   let child: Child = found;
   if (isClosed(child)) return refuse("closed", sentences.closed(child.title));
+  if (isScratch(child)) return noFolder(space, child);
   if (isBusy(child)) return refuse("child_busy", sentences.mergeBusy(child.title));
   if (child.state === "in_review") return refuse("in_review", sentences.inReview);
   if (child.kind === "independent") return refuse("independent", sentences.independent);
