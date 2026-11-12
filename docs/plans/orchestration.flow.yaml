@@ -130,7 +130,7 @@ steps:
       - apps/web/src/routes/agents/editor
       - apps/web/src/mock
       - apps/web/test
-    status: doing
+    status: done
 
   - id: proto-look
     phase: implement
@@ -138,7 +138,7 @@ steps:
     title: "Owner looks at the prototype in the browser, light and dark, and says what to change (human)"
     depends_on: [web-proto]
     artifacts: []
-    status: todo
+    status: doing
 
   # ---- implement, wave 2 ----------------------------------------------------------------------------
   - id: test-db
