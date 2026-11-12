@@ -227,3 +227,31 @@ line in the design.
   only caches tasks that passed. `CI`-only env vars are not needed by any test (no
   `process.env.CI` in `apps/` or `packages/`).
 - `pnpm audit` runs on pushes only, `continue-on-error`.
+
+## Fixes
+
+Builder: Ada, 2026-11-12, on `feat/ci`. Decisions by Nova. Not yet re-reviewed or run on GitHub.
+
+| Finding | Fix | Commit |
+| --- | --- | --- |
+| M1 | Path filter is `["**", "!*.md", "!*.mdx", "!LICENSE", "!docs/**", "docs/design/**"]`: only root Markdown and `docs/` skip; Markdown under `apps/` and `packages/` runs. The only file outside a package that a test reads is `docs/design/moodboard-a/polvo-engine.js` (checked with grep over every test for paths leaving the package), so `docs/design/**` stays in | `2311fb0` |
+| M2 | New "Scope" step right after checkout: on a PR, `git diff --name-only origin/$BASE_REF...HEAD` (base through `env:`); any path outside `apps/` and `packages/` other than root Markdown, `LICENSE` and non-design `docs/` runs everything. A failed diff also runs everything. Writes `AFFECTED` to `$GITHUB_ENV` and the reason to the summary. Job name stays `check (affected)` on PRs (the design names it); the summary says which scope ran | `2311fb0` |
+| M3 | Step moved right after checkout, before install. Pathspecs (glob magic): `.github/**`, `deploy/**`, `scripts/**`, every `package.json`, `turbo.json` and `tsconfig*.json`, lockfile, `pnpm-workspace.yaml`, `.npmrc`, `.nvmrc`, `vitest.shared.ts`, vitest configs, `**/test/setup.ts`, `**/test/**/support/**`, `support.ts`, `helpers.ts`, `helpers/**`, `**/src/testing/**`, eslint config. Summary + warning only; never fails. Run locally against this branch: lists `apps/api/test/e2e/support/stack.ts` and `packages/kernel/src/testing/fake-harness.ts`, which the old list missed | `2311fb0` |
+| M4 | `pnpm lint` reads `LINT_HEAP_MB` (default 8192, laptop unchanged); CI sets 6144. The Lint step wraps `/usr/bin/time -v` and writes peak RSS to the summary (falls back to a plain run if the binary is missing) | `395cb88`, `2311fb0` |
+| m1 | Before save, delete `.turbo/cache` files whose mtime is over 7 days (the cache archive keeps the original write time). Chosen over the access-time marker: no reliance on `relatime`, and an `--affected` PR run does not drop entries for packages it did not touch. Cost: a task still hit after 7 days is rebuilt once a week | `2311fb0` |
+| m2 | `push` to `main` added, full suite. Cold the first time; `main` is the default branch, so its caches are then readable by `dev` and PR runs | `2311fb0` |
+| m3 | Concurrency group is per PR for PRs and per run (`run_id`) for pushes, so dev and main runs are never cancelled or dropped while pending; superseded PR runs still are | `2311fb0` |
+| m4 | `timeout-minutes: 50` | `2311fb0` |
+| m5 | `testDbRequired()` accepts `1`/`true`/`yes`, any case; `0`/`false`/`no`/empty mean off; anything else throws. Test: `packages/db/test/require-test-db.test.ts` (19 cases) | `ef24676` |
+| m6 | `@polvo/ui#test` in `turbo.json` with `inputs: ["$TURBO_DEFAULT$", "$TURBO_ROOT$/docs/design/moodboard-a/polvo-engine.js"]`, same `dependsOn`/`env` as `test`. Checked with `--dry=json`: the file is in the task's inputs, and the package's own files still are | `c3c3112` |
+| m7 | Not changed. Dependabot reads its config from `main` only; it starts working once `main` has `.github/dependabot.yml` | — |
+| m8 | Not changed: the finding does not hold. `createPool` (`packages/db/src/pool.ts`) defaults `connectionTimeoutMillis` to 5000, so `openDb` already fails fast | — |
+| m9 | Not changed. The 300-file path-filter limit is noted in the header of `ci.yml` | — |
+
+Also: every step now runs under `bash -e -o pipefail` (`defaults.run.shell: bash`).
+
+Validated: both YAML files parse (`yaml` 2.9.1); every `uses:` is pinned to a 40-character SHA;
+shellcheck (style level) is clean on all 11 `run:` blocks; the "Files a person should look at"
+and "Scope" scripts run locally against this branch, and the scope classifier was tried on
+docs-only, package-only and mixed file lists. Not run: the workflow on GitHub, `actionlint`
+(not installed), `/usr/bin/time` availability on the runner.
