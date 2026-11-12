@@ -12,7 +12,7 @@ import type { KernelEvents } from "@polvo/kernel";
 import type { MergeChildOutput } from "../../src/index.js";
 import { SKIP_MESSAGE, openTestDb, postgresReachable } from "../support/safety-db.js";
 import type { TestDb } from "../support/safety-db.js";
-import { owner } from "../support/engine.js";
+import { owner, until } from "../support/engine.js";
 import {
   childRow,
   family,
@@ -435,6 +435,44 @@ describe.skipIf(!reachable)("run_checks", () => {
       });
     } finally {
       runs.envOf = realEnv;
+      await t.db((d) => updateWorkspace(d, t.ws.id, { checkCommand: null }));
+    }
+  });
+
+  it("keeps no result when the owner woke the child while its check ran (review m6)", async () => {
+    const started = path.join(t.dataDir, "m6-started");
+    const go = path.join(t.dataDir, "m6-go");
+    // The command waits for the test, so the owner's message lands while it runs.
+    await t.db((d) =>
+      updateWorkspace(d, t.ws.id, {
+        checkCommand: `: > '${started}'; while [ ! -f '${go}' ]; do sleep 0.05; done`,
+      }),
+    );
+    try {
+      const f = await family(t);
+      t.script(f.lead, [toolStep("run_checks", { child: f.child.id }), ...reply()]);
+      const sent = await t.ask(f.lead);
+      await until(() => existsSync(started), "the check to start");
+      t.script(f.kid, reply("woken by the owner"));
+      const woke = await t.engine.threads.send(t.space, f.child.childThreadId, {
+        text: "one more thing",
+        origin: owner(t.ownerId),
+      });
+      if (woke.kind !== "started") throw new Error("expected the child's run to start");
+      await t.engine.runs.wait(t.space, woke.runId, { timeoutMs: 15_000 });
+      put(path.dirname(go), path.basename(go), "");
+      await t.done(sent.runId);
+      await t.settle();
+      const out = t.results("run_checks", (i) => i.child === f.child.id).at(-1)!.payload as {
+        result: string;
+        sha: string | null;
+        detail: string;
+      };
+      expect(out).toMatchObject({ result: "not_run", sha: null });
+      expect(out.detail).toContain("changed while its checks ran");
+      expect((await childRow(t, f.child.id))!).toMatchObject({ checks: "not_run", checksSha: null });
+    } finally {
+      put(path.dirname(go), path.basename(go), "");
       await t.db((d) => updateWorkspace(d, t.ws.id, { checkCommand: null }));
     }
   });

@@ -9,7 +9,7 @@ import type { SpaceRef } from "@polvo/kernel";
 import { ensureCurrentSegment, getChild, listChildren, updateSession } from "@polvo/db";
 import type { Child, ChildState } from "@polvo/db";
 import { isWorkspaceError } from "@polvo/workspaces";
-import type { TrialMerge } from "@polvo/workspaces";
+import type { CheckoutRef, TrialMerge } from "@polvo/workspaces";
 import { z } from "zod";
 
 import { CHILD_CHECKS_NOTE, childCheckEnv, createChecks } from "../checks/index.js";
@@ -166,18 +166,28 @@ export function mergeTools(ctx: Ctx): HostTool[] {
           if (isBusyError(err)) return refuse("child_busy", sentences.mergeBusy(child.title));
           return refuse("unavailable", redactOf(ctx)(err));
         }
-        return { child, sessionId: copies.childSession.id };
+        return { child, sessionId: copies.childSession.id, ref: copies.childRef };
       });
       if ("ok" in ready) return ready;
-      const out = await checks.run(scope.space, ready.sessionId, {
+      let out = await checks.run(scope.space, ready.sessionId, {
         env: childCheckEnv(env),
         signal: hctx.signal,
       });
       if (out.result !== "not_run")
-        await ctx.leadLocks.run(lead.thread.id, async () => {
+        out = await ctx.leadLocks.run(lead.thread.id, async () => {
           const fresh = await inSpace(scope.space, (d) => getChild(d, ready.child.id));
-          if (fresh && !isClosed(fresh))
-            await patchChild(ctx, scope.space, fresh, { checks: out.result, checksSha: out.sha });
+          if (!fresh || isClosed(fresh)) return out;
+          // The check holds no lock on the child's copy (review m6): when the owner woke the child
+          // or its copy moved meanwhile, the result says nothing about one commit.
+          if (await childMoved(ctx, ready, fresh, out.sha))
+            return {
+              ...out,
+              result: "not_run" as const,
+              sha: null,
+              detail: sentences.childMovedDuringChecks,
+            };
+          await patchChild(ctx, scope.space, fresh, { checks: out.result, checksSha: out.sha });
+          return out;
         });
       return checksResult(out, `Checks of ${ready.child.title}`);
     },
@@ -198,6 +208,26 @@ function checksResult(out: CheckOutcome, what: string): HostToolResult {
     },
     summary: `${what}: ${out.result.replace("_", " ")}`,
   };
+}
+
+/**
+ * True when the child's copy may have changed while its check ran: a run started (or is running)
+ * in its chat, or the copy's tip is no longer the commit the check ran on, or the copy is gone.
+ */
+async function childMoved(
+  ctx: Ctx,
+  before: { child: Child; sessionId: string; ref: CheckoutRef | null },
+  fresh: Child,
+  sha: string | null,
+): Promise<boolean> {
+  if (ctx.engine.runs.isActive(before.sessionId) || isBusy(fresh)) return true;
+  if ((fresh.lastRunId ?? null) !== (before.child.lastRunId ?? null)) return true;
+  if (!before.ref || !sha) return true;
+  try {
+    return (await ctx.workspaces.status(before.ref)).tipSha !== sha;
+  } catch {
+    return true;
+  }
 }
 
 /** The checks recorded for exactly this commit of the child, else `not_run`. */
