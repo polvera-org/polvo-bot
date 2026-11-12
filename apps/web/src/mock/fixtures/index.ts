@@ -5,6 +5,8 @@ import { automationRuns, automations } from "./automations";
 import { chat } from "./chat";
 import { ORCH } from "../domains/orchestration";
 import { marketInstalls } from "./market";
+import { OFFICE } from "../domains/office";
+import { office } from "./office";
 import { orchestration } from "./orchestration";
 import { pages } from "./pages";
 import { pluginStates } from "./plugins";
@@ -46,6 +48,7 @@ export function seed(): Seed {
     [ORCH.reviews]: o.reviews,
     [ORCH.notes]: o.notes,
     [ORCH.capacity]: o.capacity,
+    [OFFICE]: office(),
     [T.sessions]: c.sessions,
     [T.messages]: c.messages,
     [T.runs]: c.runs,

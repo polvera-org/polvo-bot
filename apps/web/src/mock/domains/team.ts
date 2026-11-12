@@ -21,6 +21,7 @@ import {
   type RunRow,
   type SessionRow,
 } from "../types";
+import { OFFICE, type OfficeRow } from "./office";
 import { getInSpace, inSpace, slugify } from "./util";
 
 /**
@@ -40,7 +41,7 @@ const lineKey = (l: DelegationLine) => `${l.fromAgentId}>${l.toAgentId}`;
 
 /**
  * Lines a helper is working on right now: a run that has not ended, in a session handed over by
- * another agent's session (`parentSessionId`). Plus the demo's pretend ones.
+ * another agent's session (`parentSessionId`). Plus the demo's pretend ones, and the office's.
  */
 function linesInUse(ctx: MockContext): Set<string> {
   const space = ctx.space();
@@ -52,6 +53,10 @@ function linesInUse(ctx: MockContext): Set<string> {
     const parent = child?.parentSessionId ? sessions.get(child.parentSessionId) : undefined;
     if (child && parent) busy.add(`${parent.agentId}>${child.agentId}`);
   }
+  // The office's pretend runs hold their lines too, as real runs would.
+  for (const a of ctx.db.table<OfficeRow>(OFFICE).get(space)?.agents ?? [])
+    if (a.running > 0)
+      for (const w of a.workingFor) if (w.kind === "agent") busy.add(`${w.agentId}>${a.agentId}`);
   const now = ctx.now();
   for (const b of inSpace<BusyRow>(ctx, BUSY))
     if (b.until > now) busy.add(lineKey(b));
@@ -269,6 +274,8 @@ export const routes = [
       return { until };
     }
     ctx.db.table<BusyRow>(BUSY).removeWhere((b) => b.spaceId === space);
+    // The office's pretend runs too (`fixtures/office.ts`).
+    ctx.db.table<OfficeRow>(OFFICE).remove(space);
     return { calm: true };
   }),
 ];
