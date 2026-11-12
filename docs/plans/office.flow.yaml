@@ -115,7 +115,7 @@ steps:
     title: "QA and security review: a scratch child cannot reach a folder, merge or push; /office shows only this space's agents; the writeup is data, cannot inject into git or GitHub; acceptance criteria (Opus)"
     depends_on: [scratch-children, office-wire, pr-writeup]
     artifacts: [docs/reviews/office-review.md]
-    status: doing
+    status: done
 
   - id: fixes
     phase: verify
@@ -123,7 +123,7 @@ steps:
     title: "Fix what the review found (Opus)"
     depends_on: [review]
     artifacts: []
-    status: todo
+    status: doing
 
   - id: full-run
     phase: verify
