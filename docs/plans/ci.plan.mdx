@@ -1,0 +1,83 @@
+---
+slug: ci
+name: "CI on GitHub and deploy on merge to main"
+---
+
+import { ExecutionFlowchart, TodoList, PhaseTimeline } from "ministack/components";
+
+# CI on GitHub and deploy on merge to main
+
+The next feature is built from Polvo itself: its agents open pull requests into `dev`, Polvo reviews them, the owner merges from his phone. This round adds what is missing around that: checks on GitHub for every pull request and for `dev`, and a deploy to the homelab when `main` moves. The design is in [ci.design.md](./ci.design.md).
+
+<PhaseTimeline src="./ci.flow.yaml" />
+
+## What the owner asked for
+
+- "I'll try to do the next feature e2e from polvo itself, so also setup some CI on github and a deploy action when we merge to main, there's a community ssh-action for github that you can probably use to deploy, there's also a tailscale github action that's official. Figure it out, set up on polvo-bot."
+
+## What exists today
+
+Checked on 2026-11-12.
+
+- **No workflows.** `.github/` holds only the issue and PR templates. The security review listed this as S-19.
+- **GitHub is 161 commits behind.** Local `main` and `dev` are both at `30ffd52`; `origin` has neither of the last two rounds. Both fast-forward.
+- **The plan is GitHub Free, the repo private.** No branch protection, no environment secrets, 2,000 Actions minutes a month.
+- **Deploys are by hand.** A git bundle goes to the homelab, then `deploy/homelab/deploy.sh release <ref> --yes` as the admin user, with the sudo password piped through `SUDO_ASKPASS`. The homelab cannot fetch the private repo.
+- **Database tests skip silently** without `TEST_DATABASE_URL`, or when Postgres does not answer within 2 seconds.
+- **Polvo's token cannot change workflows** (no Workflows permission, and the engine refuses `.github/`).
+
+## Decisions
+
+Turing's, with reasons in the design. The owner pre-approved building; five questions still go to him (below).
+
+1. **One CI job, `check`**: install, build, lint, typecheck, test, with Postgres 17 and pgvector. Lint, typecheck and test all report even when one fails.
+2. **Cheap runs**: turbo's cache kept between runs, affected-only on pull requests, docs-only changes skipped, superseded runs cancelled, drafts skipped.
+3. **Database tests cannot skip in CI**: `POLVO_REQUIRE_TEST_DB=1` makes an unreachable Postgres a failure.
+4. **No test retries.** A failing test fails the run.
+5. **A red `main` never deploys.** The deploy needs a green full check for the exact commit, and reuses one when it exists. The merge button itself cannot be blocked on this plan.
+6. **GitHub's runner joins the tailnet**; no runner on the homelab.
+7. **No Tailscale secret.** The runner logs in with GitHub's OIDC token, and Tailscale accepts it only for `deploy.yml` on `main` of this repo. This replaces the environment-scoped secrets the plan does not have.
+8. **Plain `ssh` with a pinned host key**, not `appleboy/ssh-action`: that action downloads a binary at run time, so pinning it pins nothing.
+9. **A new user, `polvo-deploy`**, builds and switches releases. sshd forces one command for it: a root-owned wrapper that takes a verb and a commit id.
+10. **sudo without a password for five exact commands**, for that user only.
+11. **The homelab fetches from GitHub itself** with a read-only deploy key and refuses a commit that is not on `main`.
+12. **Unattended manners**: wait up to 15 minutes for working agents; put the previous code back when the new release is unhealthy; stop when a release changes system files.
+13. **Deploys start switched off.** The first push cannot deploy.
+14. **Actions pinned by commit SHA**, and only the ones we use are allowed.
+
+## What a hostile pull request can and cannot do
+
+- **Cannot** read a deploy secret, get an OIDC token, join the tailnet, reach the homelab, change a workflow, or poison a cache that `main` uses.
+- **Can** make CI pass without testing, by changing a `package.json` script or a test config. CI lists such files with a warning; the review is the control.
+- **Can** use up Actions minutes, within a 35-minute timeout and Polvo's own caps.
+- Once merged to `main`, code runs on the homelab as `polvo-deploy` (build) and `polvo` (the app). It no longer builds as the owner's admin account.
+
+## The owner's part
+
+About ten minutes in the Tailscale admin console (exact text in the design, section 9.1):
+
+1. Access controls: add `tag:ci`, a `hosts` entry for the homelab, a rule that lets `tag:ci` open port 22 on it, and the test. If a rule has `"src": ["*"]`, change it to `autogroup:member`, or the CI node gets the whole tailnet.
+2. Trust credentials › Credential › OpenID Connect: issuer GitHub, the subject and claims from the design, scope Auth Keys › Write, tag `tag:ci`. Send Nova the client ID and the audience (not secrets).
+3. Say go for the first push.
+
+## Open questions
+
+1. Agents working when a deploy arrives: wait 15 minutes then stop (designed), or restart anyway?
+2. Unhealthy after the switch: put the previous code back automatically, never the database (designed). OK?
+3. Stay on Free and private? GitHub Team (8 USD a month for two users) or a public repo would give branch protection, environment secrets and more minutes.
+4. Dependabot for the pinned actions, monthly, one PR?
+5. Should a high-severity `pnpm audit` finding fail the run? Designed: it only warns.
+
+## Risks
+
+- **Minutes.** The suite took 4.9 minutes on 8 cores; the runner has far fewer. The estimates in the design are guesses until `ci-live` measures them.
+- **First run on Linux in CI.** Expect failures that never showed on the Mac.
+- **The sshd drop-in.** A bad sshd config locks everyone out. `setup.sh` tests the config, compares the admin's effective settings before and after, reloads instead of restarting, and Nova keeps a second session open.
+- **Tailscale SSH.** If it is on for the homelab, the forced command is never read. `homelab-probe` checks first.
+- **New action majors.** `actions/checkout` v7, `setup-node` v7 and `cache` v6 are recent; only their inputs were read. The builder reads the release notes and checks each SHA again.
+
+<ExecutionFlowchart src="./ci.flow.yaml" />
+
+## Work
+
+<TodoList src="./ci.flow.yaml" />

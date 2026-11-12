@@ -1,0 +1,135 @@
+# ministack execution flow: ci. Checks on GitHub for every pull request and for dev, and a deploy
+# to the homelab when main moves, over Tailscale, through one forced command.
+# Validate with: node <ministack>/scripts/validate-flow.mjs docs/plans/ci.flow.yaml
+
+slug: ci
+name: "CI on GitHub and deploy on merge to main"
+summary: >-
+  One CI job (build, lint, typecheck, tests against Postgres with pgvector) runs on pull requests
+  into dev and main and on pushes to dev, kept cheap with turbo's cache and affected-only runs.
+  A push to main deploys to the homelab: the runner joins the tailnet as tag:ci with GitHub's OIDC
+  token (no Tailscale secret), and one SSH key can run one root-owned wrapper as a new user,
+  polvo-deploy. The wrapper only takes commits that are on main, and puts the old code back when
+  the new one is unhealthy. Deploys stay switched off until the owner's Tailscale setup and a dry
+  run are done. The model for each step is in its title.
+created: "2026-11-12"
+phases: [plan, implement, verify, document]
+
+steps:
+  # ---- plan ---------------------------------------------------------------------------------------
+  - id: plan
+    phase: plan
+    agent: nova
+    title: "Frame the request and the facts: branch model, plan limits, how the homelab is deployed today (Nova)"
+    depends_on: []
+    artifacts: []
+    status: done
+
+  - id: design
+    phase: plan
+    agent: turing
+    title: "Design CI, the deploy path, the homelab's least-privilege side, the threat model and the owner's checklist (Fable)"
+    depends_on: [plan]
+    artifacts:
+      - docs/plans/ci.design.md
+      - docs/plans/ci.flow.yaml
+      - docs/plans/ci.plan.mdx
+    status: done
+
+  - id: design-approval
+    phase: plan
+    agent: nicolas
+    title: "Owner approves the design (human)"
+    depends_on: [design]
+    artifacts: []
+    status: done
+    notes: "Pre-approved: the owner gave the go-ahead to build before the design was written. The five open questions in ci.design.md section 10 still go to him; the design's defaults apply until he answers."
+
+  # ---- implement, wave 1 ----------------------------------------------------------------------------
+  - id: homelab-probe
+    phase: implement
+    agent: nova
+    title: "Read-only checks on the homelab over SSH: Tailscale SSH off, sudo 1.9.10+, sshd drop-ins, release owner, tools, GitHub reachable; note the host key and tailnet address (Nova)"
+    depends_on: [design-approval]
+    artifacts: []
+    status: done
+    notes: "ci.design.md 6.1. A failed check picks a fallback from 6.6 before homelab-scripts starts. Changes nothing on the machine."
+
+  - id: ci-workflow
+    phase: implement
+    agent: ada
+    title: "The CI workflow: one job with Postgres 17 + pgvector, turbo cache, affected-only on PRs, path filter, pinned actions; POLVO_REQUIRE_TEST_DB in the eight test helpers; turbo globalDependencies; Dependabot for actions (Opus)"
+    depends_on: [design-approval]
+    artifacts:
+      - .github/workflows/ci.yml
+      - .github/dependabot.yml
+      - turbo.json
+      - vitest.shared.ts
+      - packages/db/test/helpers.ts
+      - packages/engine/test/support/safety-db.ts
+      - packages/automations/test/support/db.ts
+      - packages/plugins/github/test/support.ts
+      - packages/plugins/research/test/support.ts
+      - packages/pages/test/helpers.ts
+      - apps/api/test/support/world.ts
+      - apps/api/test/e2e/support/stack.ts
+    status: done
+    notes: "ci.design.md 4. Re-check every action SHA against its tag when building. Test only the packages whose helpers changed, each once with POLVO_REQUIRE_TEST_DB=1 and Postgres up, and once with it set and Postgres unreachable (must fail, not skip)."
+
+  - id: review
+    phase: verify
+    agent: nebula
+    title: "QA and security review before anything is pushed: no secret reachable from a PR run, script injection in the workflow, pinned actions, least-privilege permissions, DB tests cannot skip (Opus)"
+    depends_on: [ci-workflow]
+    artifacts: [docs/reviews/ci-review.md]
+    status: done
+
+  - id: fixes
+    phase: verify
+    agent: ada
+    title: "Fix what the review found (Opus)"
+    depends_on: [review]
+    artifacts: []
+    status: done
+
+  - id: first-push
+    phase: verify
+    agent: nova
+    title: "Merge into dev and push dev (161 commits, one CI run); when green, fast-forward and push main with deploys still off; lock the Actions settings to pinned, allowed actions (Nova)"
+    depends_on: [fixes]
+    artifacts: []
+    status: doing
+    notes: "ci.design.md 8, steps 1 to 4. Needs the owner's go for the push itself."
+
+  - id: ci-live
+    phase: verify
+    agent: ada
+    title: "Get the first runs green on GitHub's Linux runner through a PR into dev; measure cold, warm and PR minutes and write them into the design; tune lint memory and test concurrency if needed (Opus)"
+    depends_on: [first-push]
+    artifacts: [docs/plans/ci.design.md]
+    status: todo
+    notes: "The suite has not run in CI on Linux before. Fix tests, never add retries."
+
+  - id: owner-test
+    phase: verify
+    agent: nicolas
+    title: "Owner builds a feature through Polvo: its PR into dev gets the checks; he merges dev into main and deploys the homelab by hand (human)"
+    depends_on: [ci-live]
+    artifacts: []
+    status: todo
+
+  # ---- document -------------------------------------------------------------------------------------
+  - id: docs
+    phase: document
+    agent: rosetta
+    title: "Docs: CI in CONTRIBUTING and docs/dev.md, the CI threat model in docs/security.md, deploys stay manual (homelab README), the changelog (Sonnet)"
+    depends_on: [ci-live]
+    artifacts:
+      - deploy/homelab/README.md
+      - CONTRIBUTING.md
+      - docs/dev.md
+      - docs/security.md
+      - docs/README.md
+      - CHANGELOG.md
+      - .github/PULL_REQUEST_TEMPLATE.md
+    status: todo

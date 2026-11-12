@@ -7,6 +7,7 @@ import { closePool, createPool, destroySpace, landlordQ, migrateLandlord, provis
 import type { SpaceRef } from "@polvo/kernel";
 
 import { createDbPagesRepo, type PagesRepo } from "../src/index.js";
+import { skipOrFail, testDbRequired } from "../../../vitest.shared.js";
 
 export const INDEX_HTML =
   `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">` +
@@ -60,10 +61,20 @@ export const removeDir = (dir: string) => rm(dir, { recursive: true, force: true
 // --- Postgres -----------------------------------------------------------------------------
 
 export const DB_URL = process.env.TEST_DATABASE_URL ?? process.env.POLVO_TEST_DATABASE_URL;
+export const SKIP_MESSAGE =
+  "Postgres not reachable: set TEST_DATABASE_URL (e.g. postgres://polvo:polvo@127.0.0.1:5440/polvo_pages). Pages database tests skipped.";
+/** The Postgres cases skip: no test database, and `POLVO_REQUIRE_TEST_DB` is not set. */
+export const DB_SKIPPED = !DB_URL && !testDbRequired();
 
-/** Postgres for tests: `TEST_DATABASE_URL` only, never the `polvo` database. */
+/**
+ * Postgres for tests: `TEST_DATABASE_URL` only, never the `polvo` database. `null` (skip) when it
+ * is not set, or a throw with `POLVO_REQUIRE_TEST_DB=1`; an unreachable database fails here.
+ */
 export async function openDb(): Promise<{ repo: PagesRepo; space(): Promise<SpaceRef>; close(): Promise<void> } | null> {
-  if (!DB_URL) return null;
+  if (!DB_URL) {
+    skipOrFail(SKIP_MESSAGE);
+    return null;
+  }
   if (new URL(DB_URL).pathname.slice(1) === "polvo") throw new Error("TEST_DATABASE_URL must not be the polvo database");
   await closePool();
   createPool(DB_URL, { max: 6 });

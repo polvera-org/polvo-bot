@@ -13,11 +13,13 @@ import {
 } from "../src/index.js";
 import type { Space, TenantContext } from "../src/index.js";
 import { user } from "../src/schema/landlord.js";
+import { reachableOrFail, skipOrFail } from "../../../vitest.shared.js";
 
 /**
  * Test database access. Tests run against a real Postgres named by `TEST_DATABASE_URL` only
  * (never `DATABASE_URL`, which may be a real install); without it, or when it does not
- * answer, DB suites are skipped and say so. Each test file shares that database: the
+ * answer, DB suites are skipped and say so (with `POLVO_REQUIRE_TEST_DB=1`, as in CI, they
+ * fail instead). Each test file shares that database: the
  * landlord is migrated under an advisory lock, every space a test creates has a random id,
  * and `cleanup()` drops what the file created. The `polvo` database is refused outright.
  */
@@ -27,22 +29,23 @@ export const BASE_URL = process.env.TEST_DATABASE_URL ?? process.env.POLVO_TEST_
 /** The development install's own database; tests must never touch it. */
 const FORBIDDEN_DATABASES = new Set(["polvo"]);
 
+/** True when the test database answers. With `POLVO_REQUIRE_TEST_DB=1`, throws instead of `false`. */
 export async function postgresReachable(): Promise<boolean> {
-  if (!BASE_URL) return false;
-  const name = new URL(BASE_URL).pathname.slice(1);
+  if (!BASE_URL) return skipOrFail(SKIP_MESSAGE);
+  const url = BASE_URL;
+  const name = new URL(url).pathname.slice(1);
   if (FORBIDDEN_DATABASES.has(name)) {
     throw new Error(`TEST_DATABASE_URL points at "${name}", which tests must never use`);
   }
-  const c = new pg.Client({ connectionString: BASE_URL, connectionTimeoutMillis: 2000 });
-  try {
-    await c.connect();
-    await c.query("SELECT 1");
-    return true;
-  } catch {
-    return false;
-  } finally {
-    await c.end().catch(() => undefined);
-  }
+  return reachableOrFail(async () => {
+    const c = new pg.Client({ connectionString: url, connectionTimeoutMillis: 2000 });
+    try {
+      await c.connect();
+      await c.query("SELECT 1");
+    } finally {
+      await c.end().catch(() => undefined);
+    }
+  }, SKIP_MESSAGE);
 }
 
 export const SKIP_MESSAGE =

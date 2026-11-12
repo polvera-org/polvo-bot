@@ -1,0 +1,234 @@
+# CI: one job, `check`. Install, build, lint, typecheck and test against Postgres 17 + pgvector.
+# Design: docs/plans/ci.design.md, section 4. Review and fixes: docs/reviews/ci-review.md.
+#
+# - PRs into dev and main run only what the PR affects (turbo --affected), from a warm turbo cache,
+#   unless the PR touches anything outside apps/ and packages/ (root configs, lockfile, .nvmrc,
+#   .github/, docs/design/, scripts/): then they run everything.
+# - Pushes to dev and main run everything, cached. main moves rarely; its runs are never cancelled.
+# - Nothing here names a secret or asks for an identity token: a PR's run holds a read-only token for
+#   this repo and nothing else. No pull_request_target, workflow_run or issue_comment.
+# - Every action is pinned by full commit SHA (Dependabot proposes updates monthly).
+#
+# Known limits, accepted: GitHub's path filter looks at the first 300 changed files only (a larger
+# PR whose first 300 are docs may not run), and Dependabot reads its config from main only.
+name: CI
+
+on:
+  pull_request:
+    branches: [dev, main]
+    types: [opened, synchronize, reopened, ready_for_review]
+    # Markdown at the root and everything under docs/ skip CI. docs/design/** stays in: a UI test
+    # reads a file from it. Markdown under apps/ and packages/ always runs: skills, agents, USAGE.md
+    # and AGENT_GUIDE.md ship and have tests.
+    paths: ["**", "!*.md", "!*.mdx", "!LICENSE", "!docs/**", "docs/design/**"]
+  push:
+    branches: [dev, main]
+    paths: ["**", "!*.md", "!*.mdx", "!LICENSE", "!docs/**", "docs/design/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  # A new commit on a PR replaces the PR's run before it. Pushes get a group of their own, so a run
+  # on dev or main is never cancelled (nor dropped while waiting) by a later push.
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('push-{0}', github.run_id) }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    # A PR's run is named apart from a push's; the job summary says whether it ran affected or full.
+    name: ${{ github.event_name == 'pull_request' && 'check (affected)' || 'check' }}
+    # Not drafts. Not the dev → main PR: its head commit already carries dev's push run.
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.pull_request.draft == false && github.head_ref != 'dev')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    permissions:
+      contents: read
+    defaults:
+      run:
+        # Explicit bash: -e and -o pipefail in every step.
+        shell: bash
+    env:
+      CI: "true"
+      TURBO_TELEMETRY_DISABLED: "1"
+      TEST_DATABASE_URL: postgres://polvo:polvo@127.0.0.1:5440/polvo_ci
+      # Database suites fail instead of skipping when Postgres does not answer (design 4.3).
+      POLVO_REQUIRE_TEST_DB: "1"
+      TURBO_SCM_BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # --affected and the diffs below need the merge base
+          persist-credentials: false # the token never sits in .git/config beside PR code
+
+      # Before anything runs the PR's code (install scripts, builds, tests), so the PR cannot
+      # silence it. Writes to the job summary and a warning; never fails the run.
+      - name: Files a person should look at
+        if: ${{ github.event_name == 'pull_request' }}
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if ! git diff --name-only "origin/${BASE_REF}...HEAD" -- \
+            ':(glob).github/**' ':(glob)deploy/**' ':(glob)scripts/**' \
+            ':(glob)**/package.json' pnpm-lock.yaml pnpm-workspace.yaml .npmrc .nvmrc \
+            ':(glob)**/turbo.json' ':(glob)**/tsconfig*.json' \
+            vitest.shared.ts ':(glob)**/vitest.config.*' ':(glob)**/vitest.*.ts' ':(glob)**/test/setup.ts' \
+            ':(glob)**/eslint.config.*' \
+            ':(glob)**/test/**/support/**' ':(glob)**/test/**/support.ts' \
+            ':(glob)**/test/**/helpers.ts' ':(glob)**/test/**/helpers/**' ':(glob)**/src/testing/**' \
+            > "$RUNNER_TEMP/touched.txt"; then
+            echo "::warning::Could not list the files this PR changes; read its build, test and CI files by hand."
+            exit 0
+          fi
+          if [ -s "$RUNNER_TEMP/touched.txt" ]; then
+            { echo "### This PR changes how checks run"; sed 's/^/- /' "$RUNNER_TEMP/touched.txt"; } >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning::This PR changes build, test, deploy or CI configuration. Read those files before merging."
+          fi
+
+      # Affected or full. A PR runs full when it touches anything outside apps/ and packages/ other
+      # than the Markdown and docs the path filter skips: turbo's --affected does not see root
+      # package.json, .nvmrc or docs/design/ changes as affecting the packages. If the diff cannot
+      # be computed, full.
+      - name: Scope
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          affected=""
+          reason="push: everything"
+          if [ "$EVENT" = pull_request ]; then
+            if changed=$(git diff --name-only "origin/${BASE_REF}...HEAD"); then
+              outside=$(printf '%s\n' "$changed" | awk '
+                /^$/ { next }
+                /^(apps|packages)\// { next }
+                /^docs\/design\// { print; next }
+                /^docs\// { next }
+                /^[^\/]+\.mdx?$/ { next }
+                $0 == "LICENSE" { next }
+                { print }')
+              if [ -z "$outside" ]; then
+                affected="--affected"
+                reason="PR: only apps/ and packages/ changed, affected packages only"
+              else
+                reason="PR: files outside apps/ and packages/ changed, everything"
+                printf '%s\n' "$outside" | sed 's/^/- /' > "$RUNNER_TEMP/outside.txt"
+              fi
+            else
+              reason="PR: diff against origin/${BASE_REF} failed, everything"
+            fi
+          fi
+          echo "AFFECTED=$affected" >> "$GITHUB_ENV"
+          echo "Scope: $reason"
+          {
+            echo "### Scope"
+            echo "$reason"
+            if [ -s "$RUNNER_TEMP/outside.txt" ]; then head -n 20 "$RUNNER_TEMP/outside.txt"; fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1 (reads packageManager)
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: Install
+        timeout-minutes: 10
+        run: pnpm install --frozen-lockfile
+
+      - name: Runner
+        # For the minutes table in the design (section 4.6).
+        run: |
+          {
+            echo "### Runner"
+            echo "- CPUs: $(nproc)"
+            echo "- Memory: $(free -g | awk '/^Mem:/ {print $2}') GiB"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Restore turbo cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .turbo/cache
+          key: turbo-${{ runner.os }}-${{ github.sha }}
+          restore-keys: turbo-${{ runner.os }}-
+
+      - name: Postgres 17 with pgvector
+        # Not a `services:` container: those cannot pass server flags, and the suites want the
+        # same flags as the homelab's test database (its compose file, service test-db).
+        timeout-minutes: 5
+        run: |
+          docker run -d --name polvo-ci-pg -p 127.0.0.1:5440:5432 \
+            -e POSTGRES_USER=polvo -e POSTGRES_PASSWORD=polvo -e POSTGRES_DB=polvo_ci \
+            --tmpfs /var/lib/postgresql/data:size=2g --shm-size=1g \
+            pgvector/pgvector:0.8.0-pg17@sha256:40b404964359299eefdd5f8518facf1886c562848cf4de13b6eaf91cb70c2b87 \
+            postgres -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_connections=300
+          # Over TCP: the image's first-start server listens on the socket only, so this is true
+          # for the real server and not for the one that initialises the data directory.
+          ready=no
+          for _ in $(seq 1 30); do
+            if docker exec polvo-ci-pg pg_isready -q -h 127.0.0.1 -U polvo -d polvo_ci; then ready=yes; break; fi
+            sleep 2
+          done
+          if [ "$ready" != yes ]; then
+            docker logs polvo-ci-pg
+            echo "::error::Postgres did not start"
+            exit 1
+          fi
+          docker exec -e PGPASSWORD=polvo polvo-ci-pg psql -h 127.0.0.1 -U polvo -d polvo_ci \
+            -v ON_ERROR_STOP=1 -c 'CREATE EXTENSION IF NOT EXISTS vector' -c 'SELECT extversion FROM pg_extension WHERE extname = $$vector$$'
+
+      # Lint, typecheck and test all run when one of them fails, so one round shows every failure.
+      - name: Build
+        id: build
+        run: pnpm turbo run build --concurrency=2 ${AFFECTED:+"$AFFECTED"}
+      - name: Lint
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        env:
+          # The runner has 8 GB shared with Postgres; the laptop default (8192) would let lint take
+          # all of it. Peak memory goes to the job summary to size this from real numbers.
+          LINT_HEAP_MB: "6144"
+        run: |
+          status=0
+          if [ -x /usr/bin/time ]; then
+            /usr/bin/time -v -o "$RUNNER_TEMP/lint-time.txt" pnpm lint || status=$?
+            rss_kb=$(awk -F': ' '/Maximum resident set size/ {print $2}' "$RUNNER_TEMP/lint-time.txt" || true)
+            peak="$(( ${rss_kb:-0} / 1024 )) MiB"
+          else
+            pnpm lint || status=$?
+            peak="not recorded (/usr/bin/time is missing)"
+          fi
+          {
+            echo "### Lint memory"
+            echo "- Peak RSS: $peak (heap cap ${LINT_HEAP_MB} MiB)"
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+      - name: Typecheck
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: pnpm turbo run typecheck --concurrency=2 ${AFFECTED:+"$AFFECTED"}
+      - name: Test
+        # One package at a time: timing tests see less load. No retries, anywhere.
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: pnpm turbo run test --continue --concurrency=1 ${AFFECTED:+"$AFFECTED"}
+
+      - name: Prune turbo cache
+        # Each save carries what it restored, so without this the cache only grows. Entries keep the
+        # time they were first written (the cache archive preserves it): anything older than 7 days
+        # goes, and a task that is still hit after that is rebuilt once a week.
+        if: ${{ !cancelled() && steps.build.outcome != 'skipped' }}
+        run: |
+          if [ -d .turbo/cache ]; then
+            find .turbo/cache -type f -mtime +7 -delete
+            echo "- Turbo cache: $(du -sh .turbo/cache | cut -f1) after pruning" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Save turbo cache
+        # Saved even when a check failed: turbo only caches tasks that passed.
+        if: ${{ !cancelled() && steps.build.outcome != 'skipped' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .turbo/cache
+          key: turbo-${{ runner.os }}-${{ github.sha }}
+
+      - name: Known vulnerabilities (report only, never fails the run)
+        if: ${{ !cancelled() && github.event_name == 'push' }}
+        continue-on-error: true
+        run: pnpm audit --prod --audit-level=high
