@@ -253,7 +253,7 @@ steps:
     title: "One full run: build, lint, typecheck, every test; merge into dev and main (Nova)"
     depends_on: [fixes]
     artifacts: []
-    status: doing
+    status: done
 
   - id: release
     phase: verify
@@ -261,7 +261,7 @@ steps:
     title: "Release to the homelab: fresh database, test Postgres and firewall rule, measure the machine and set POLVO_MAX_RUNS, then a real lead spawning two children on polvo-bot (Nova)"
     depends_on: [full-run]
     artifacts: []
-    status: todo
+    status: doing
 
   - id: owner-test
     phase: verify
@@ -285,4 +285,4 @@ steps:
       - packages/workspaces/README.md
       - deploy/homelab/README.md
       - CHANGELOG.md
-    status: todo
+    status: doing
