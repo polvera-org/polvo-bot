@@ -174,6 +174,8 @@ export function createEngine(o: EngineOptions): Engine {
     events,
     log,
     githubGitBase: config.githubGitBase ?? null,
+    // Writeups ask the chat's own agent (decision 11). The runner is made below; asked later.
+    ask: (space, sessionId, o) => runner.ask(space, sessionId, o),
   });
   const runner = createRunner({
     deps,

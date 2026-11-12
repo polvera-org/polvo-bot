@@ -194,7 +194,9 @@ describe.skipIf(!reachable)("sessions", () => {
       origin: { kind: "session_action", sessionId: ref.sessionId, action: "pr" },
       binding: { kind: "push", branch, tipSha: c1.sha, remoteUrl: remote, base: "main" },
     });
-    expect(card.summary).toContain(branch);
+    // Without a title the agent is asked; its answer here ("done") fails, so the chat's title names it.
+    expect(card.summary).toContain("polvo/pusher");
+    expect(card.binding).toMatchObject({ remoteBranch: "polvo/pusher" });
     expect(
       (await t.engine.approvals.list(t.space, { status: "pending", threadId: ref.threadId })).map(
         (a) => a.id,
@@ -245,11 +247,12 @@ describe.skipIf(!reachable)("sessions", () => {
       userId: t.ownerId,
       via: "app",
     });
+    // It lands on a readable name (office plan, decision 13); the local branch stays agent/*.
     await until(
-      async () => (await messages()).some((m) => m.text.startsWith(`Pushed ${branch}`)),
+      async () => (await messages()).some((m) => m.text.startsWith("Pushed polvo/add-the-feature")),
       "the push",
     );
-    expect(remoteBranches(remote)).toBe(`${branch} ${c2.sha}`);
+    expect(remoteBranches(remote)).toBe(`polvo/add-the-feature ${c2.sha}`);
     expect((await t.engine.approvals.get(t.space, third.approvalId)).consumedAt).toBeTruthy();
     const audit = await t.db((d) => listAudit(d, { target: ref.sessionId }));
     expect(audit.filter((a) => a.action === "session.pr")).toHaveLength(1);

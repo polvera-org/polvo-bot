@@ -93,6 +93,7 @@ export function mergeTools(ctx: Ctx): HostTool[] {
     redactor: ctx.deps.redactor,
     log: ctx.log,
     isActive: (sessionId) => ctx.engine.runs.isActive(sessionId),
+    audit: ctx.engine.audit,
   });
 
   const mergeChild: HostTool = {
