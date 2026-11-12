@@ -219,7 +219,7 @@ steps:
       - apps/web/src/routes/review
       - apps/web/src/routes/settings
       - apps/web/src/routes/agents/editor
-    status: doing
+    status: done
 
   - id: e2e
     phase: implement
