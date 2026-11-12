@@ -443,6 +443,17 @@ export async function closeChild(
       return refuse("unavailable", `${child.title} could not be closed: ${why}`);
     }
     await inSpace(space, (d) => updateSession(d, childSession.id, { checkoutPath: null }));
+  } else if (isScratch(child) && childSession.checkoutPath && !childSession.workspaceId) {
+    // A scratch child's folder holds no branch: its report is the result, so the files go (m4).
+    if (ctx.workspaces.isRunning(childSession.checkoutPath))
+      return refuse("child_busy", sentences.childBusy(child.title));
+    try {
+      await ctx.workspaces.removeDirectory({ path: childSession.checkoutPath, runAs: rt.runAs });
+    } catch (err) {
+      const why = ctx.deps.redactor.redact(err instanceof Error ? err.message : String(err));
+      return refuse("unavailable", `${child.title} could not be closed: ${why}`);
+    }
+    await inSpace(space, (d) => updateSession(d, childSession.id, { checkoutPath: null }));
   }
   try {
     await ctx.engine.threads.archive(space, child.childThreadId, { host: true });

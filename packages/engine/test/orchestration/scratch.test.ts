@@ -2,6 +2,8 @@
 // of their own, end `done` when they answer (which frees their place under the limit), and their
 // report is the result. A lead with no folder spawns only these; a lead with one asks with
 // `folder: "none"`.
+import { existsSync } from "node:fs";
+
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { fakeScripts } from "@polvo/kernel/testing";
 import type { FakeStep } from "@polvo/kernel/testing";
@@ -221,6 +223,27 @@ describe.skipIf(!reachable)("scratch children", () => {
       .map((m) => m.text)
       .join("\n");
     expect(text).toContain("second answer");
+  });
+
+  it("dropping a done scratch child removes its scratch folder (m4)", async () => {
+    const { lead, a } = await scratchTeam();
+    t.script(a, [{ writeFile: { path: "notes.md", content: "draft\n" } }, ...reply("notes written")]);
+    t.script(lead, [spawnStep({ agent: a.name, task: "Write notes", title: "notes" }), ...reply()]);
+    const sent = await t.ask(lead);
+    await t.done(sent.runId);
+    const child = await t.childOf(sent.threadId, "notes");
+    await settledAs(child.id, "done");
+    await t.settle();
+    const before = await segmentOf(child.childThreadId);
+    expect(before.checkoutPath).toBeTruthy();
+    expect(existsSync(before.checkoutPath!)).toBe(true);
+
+    await leadRun(t, lead, [toolStep("stop_child", { child: child.id, discard: true })]);
+    expect(lastResult(t, "stop_child", child.id)!.ok).toBe(true);
+    const row = (await childRow(t, child.id))!;
+    expect(row.closedAt).not.toBeNull();
+    expect(existsSync(before.checkoutPath!)).toBe(false);
+    expect((await segmentOf(child.childThreadId)).checkoutPath).toBeNull();
   });
 
   it("message_child refuses to wake a done child when the lead is at its limit (M3)", async () => {
