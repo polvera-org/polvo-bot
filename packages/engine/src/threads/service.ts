@@ -1,16 +1,20 @@
-// Threads and segments (direction 2). The owner has one thread per agent, and it never ends: a
-// thread is an ordered list of segments, and a segment is one session (one harness conversation,
-// one checkout, one pinned harness and model).
+// Threads (chats) and segments (direction 2). An agent has one default chat, which never ends,
+// and any number of other chats: opened by the owner (New chat), made by a channel conversation
+// (a Slack thread), or started by a lead's `spawn` (a child chat). A chat is an ordered list of
+// segments, and a segment is one session (one harness conversation, one checkout, one pinned
+// harness and model).
 //
-//   first message       -> the thread and its first segment are created
+//   first message       -> the default chat and its first segment are created
+//   New chat            -> `create`: another chat with its first segment
 //   a message           -> starts or resumes a run in the current segment; queued if one is active
-//   /new, /clear        -> a new segment; unsaved work must be decided first (commit or discard)
+//   /clear              -> a new segment; unsaved work must be decided first (commit or discard)
 //   workspace change    -> a new segment in the other workspace
 //   context nearly full -> the harness compacts itself, or the engine summarises and opens a
 //                          new segment seeded with the summary; the owner does nothing
 //
 // Everything that changes a thread runs under that thread's mutex, in arrival order.
 import type {
+  Disposable,
   Origin,
   SpaceRef,
   StartRunInput,
@@ -20,16 +24,18 @@ import type {
 } from "@polvo/kernel";
 import {
   appendMessage,
+  createThread,
   ensureCurrentSegment,
   getActiveRun,
   getAgent,
   getCurrentSegment,
-  getOrCreateAgentThread,
+  getOrCreateDefaultThread,
   getOrCreateRoutineThread,
   getRunByIdempotencyKey,
   getSession,
   getThread,
   getWorkspace,
+  listChildren,
   listQueuedMessages,
   listSessionRuns,
   listThreadSegments,
@@ -37,6 +43,8 @@ import {
   moveSessionWorkspaces,
   deleteSessionWorkspace,
   getSessionWorkspace,
+  setThreadArchived,
+  setThreadTitle,
   settleQueuedMessage,
   startSegment as dbStartSegment,
   updateSession,
@@ -54,7 +62,7 @@ import { KeyedMutex, isWorkspaceError } from "@polvo/workspaces";
 import { inSpace, tenantOf } from "../core/context.js";
 import type { EngineDeps, Spaces } from "../core/context.js";
 import { EngineError, isEngineError, pausedError } from "../core/errors.js";
-import { deferred } from "../core/util.js";
+import { Tasks, deferred } from "../core/util.js";
 import type { Deferred } from "../core/util.js";
 import type { EngineRuns, FinishedRun, InternalStart } from "../runs/index.js";
 import type { SessionActions } from "../sessions/actions.js";
@@ -98,18 +106,60 @@ export type CommandResult =
   | { ok: false; reason: "busy"; runId: string | null };
 
 export interface ThreadCommand {
-  /** `compact`: summarise the conversation and carry on from the summary, keeping the folder. */
-  kind: "new" | "clear" | "compact";
+  /**
+   * `clear`: a fresh conversation (earlier messages hidden). `compact`: summarise the
+   * conversation and carry on from the summary, keeping the folder. (`new` is gone: another
+   * conversation is another chat, `create`.)
+   */
+  kind: "clear" | "compact";
   decision?: WorkDecision;
   commitMessage?: string;
   by: { userId: string };
 }
 
+/** Options of `EngineThreads.create`. */
+export interface ChatCreate {
+  title?: string;
+  /** Default "owner". */
+  origin?: "owner" | "channel" | "child";
+  /** `<channelId>:<conversationKey>`. Required for "channel", refused otherwise. */
+  originKey?: string;
+  /** The lead's chat. Required for "child", refused otherwise. */
+  parentThreadId?: string;
+  /** The first segment's folder. Omitted: the agent's default folder. Null: Scratch. */
+  workspaceId?: string | null;
+}
+
 export interface EngineThreads {
-  /** The owner's thread with this agent and its current segment, created on first use. */
+  /** The agent's DEFAULT chat and its current segment, created on first use. */
   open(space: SpaceRef, agentId: string): Promise<ThreadRef>;
   /** The thread of an automation's runs and its current segment, created on first use. */
   openRoutine(space: SpaceRef, automationId: string): Promise<ThreadRef>;
+  /**
+   * A new chat that is not the default one, with its first segment. Throws `not_found` for an
+   * unknown agent, `agent_deleted`, `agent_unavailable` (paused), `workspace_unavailable`,
+   * `invalid` for origin fields that do not fit, and the database's unique violation when a
+   * channel chat with the same `originKey` exists (`threads_origin_key_uq`).
+   */
+  create(space: SpaceRef, agentId: string, o?: ChatCreate): Promise<ThreadRef>;
+  /** Throws `default_chat` for a default chat (it is named after its agent). */
+  rename(space: SpaceRef, threadId: string, title: string): Promise<void>;
+  /**
+   * Throws EngineError "default_chat" for a default chat, "busy" when the chat has an active run,
+   * "child_chat" for a child chat unless `o.host` is true (orchestration archives its own children),
+   * "lead_chat" for a chat with children that are not closed. Archiving an archived chat does nothing.
+   */
+  archive(space: SpaceRef, threadId: string, o?: { host?: boolean }): Promise<void>;
+  /** Throws "child_chat" for a child chat, "agent_deleted" when the agent is gone. */
+  unarchive(space: SpaceRef, threadId: string): Promise<void>;
+  /**
+   * Called after a run of a chat ended and no waiting message was started after it. At that moment
+   * the chat has no active run. Not called when the run ended with reason `shutdown`. Each
+   * listener starts while the chat's mutex is held and is not awaited: a listener that takes its
+   * own lock before its first `await` gets it before the chat's next run can start.
+   */
+  onIdle(fn: (run: FinishedRun) => void | Promise<void>): Disposable;
+  /** Throws `archived` for an archived chat. */
   send(
     space: SpaceRef,
     threadId: string,
@@ -121,6 +171,8 @@ export interface EngineThreads {
       /** A pick by hand for a segment that has not run yet (CHAT-7). */
       harness?: string;
       model?: string;
+      /** Stored in `messages.card` of the message this call creates. */
+      card?: Record<string, unknown>;
     },
   ): Promise<SendResult>;
   command(space: SpaceRef, threadId: string, cmd: ThreadCommand): Promise<CommandResult>;
@@ -150,8 +202,16 @@ export interface EngineThreads {
   markRead(space: SpaceRef, threadId: string): Promise<void>;
   /** Messages waiting in the thread, oldest first. */
   queued(space: SpaceRef, threadId: string): Promise<Message[]>;
-  /** Starts the oldest waiting message now (after a restart nothing starts by itself). Null: nothing to send, or a run is active. */
-  sendQueued(space: SpaceRef, threadId: string): Promise<SendResult | null>;
+  /**
+   * Starts the oldest waiting message now (after a restart nothing starts by itself). With
+   * `messageId`, starts that waiting message and no other. Null: nothing to send (or that message
+   * is not waiting), or a run is active.
+   */
+  sendQueued(
+    space: SpaceRef,
+    threadId: string,
+    o?: { messageId?: string },
+  ): Promise<SendResult | null>;
   removeQueued(space: SpaceRef, threadId: string, messageId: string): Promise<boolean>;
   /** True while the engine is summarising the thread into a new segment. */
   isCompacting(threadId: string): boolean;
@@ -163,6 +223,25 @@ export interface ThreadsDeps {
   runs: EngineRuns;
   actions: SessionActions;
   presence: Presence;
+  /**
+   * The engine's background tasks, so shutdown and `idle()` wait for `onIdle` listeners. Omitted
+   * (tests, or a compose that does not pass it yet): a set of its own.
+   */
+  tasks?: Tasks;
+}
+
+/** The author row the runner would write for this origin (runner `authorOf`). */
+function authorOf(origin: Origin): { kind: "owner" | "automation" | "system" | "channel"; ref: string } {
+  switch (origin.kind) {
+    case "owner":
+      return { kind: "owner", ref: origin.userId };
+    case "channel":
+      return { kind: "channel", ref: origin.channelId };
+    case "automation":
+      return { kind: "automation", ref: origin.automationId };
+    case "delegation":
+      return { kind: "system", ref: origin.parentRunId };
+  }
 }
 
 const DB_REASON: Record<StartSegmentInput["reason"], DbSegmentReason> = {
@@ -182,6 +261,8 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
   const compacting = new Map<string, Deferred<void>>();
   /** Messages queued while this process was up. Only these start by themselves (architecture 5.5). */
   const liveQueued = new Set<string>();
+  const tasks = t.tasks ?? new Tasks();
+  const idleListeners = new Set<(run: FinishedRun) => void | Promise<void>>();
 
   const refOf = (threadId: string, s: Session): ThreadRef => ({
     threadId,
@@ -243,9 +324,12 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
             ? { kind: "channel", ref: msg.origin.channelId }
             : msg.origin.kind === "owner"
               ? { kind: "owner", ref: msg.origin.userId }
-              : { kind: "system" },
+              : msg.origin.kind === "delegation"
+                ? { kind: "system", ref: msg.origin.parentRunId }
+                : { kind: "system" },
         text: msg.text,
         attachments: msg.attachments ?? [],
+        ...(msg.card ? { card: msg.card } : {}),
         status: "queued",
         idempotencyKey: msg.idempotencyKey ? `run:${msg.idempotencyKey}` : null,
       }),
@@ -260,6 +344,7 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
     const thread = await threadOf(space, threadId);
     if (thread.kind !== "agent")
       throw new EngineError("not_a_chat", "A routine's thread cannot be written to.");
+    if (thread.archivedAt) throw new EngineError("archived", "This chat is archived.");
     // A paused agent's chat takes no message, not even one to wait in line (the run start refuses too).
     const agentId = thread.agentId;
     const agent = agentId ? await inSpace(space, (db) => getAgent(db, agentId)) : null;
@@ -292,6 +377,23 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
         return { segment: s, busy: await getActiveRun(db, s.id) };
       });
       if (busy || compacting.has(threadId)) return enqueue(space, threadId, segment, msg);
+      // A card rides on the message row: store it first (inside the mutex), and hand its id to
+      // the runner, which then writes no message of its own. A retry finds the same row.
+      let messageId: string | undefined;
+      if (msg.card) {
+        const card = msg.card;
+        const { message } = await inSpace(space, (db) =>
+          appendMessage(db, {
+            sessionId: segment.id,
+            author: authorOf(msg.origin),
+            text: msg.text,
+            attachments: msg.attachments ?? [],
+            card,
+            idempotencyKey: msg.idempotencyKey ? `run:${msg.idempotencyKey}` : null,
+          }),
+        );
+        messageId = message.id;
+      }
       const started = await runs.startInSession(
         space,
         segment,
@@ -302,7 +404,10 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
           ...(msg.model ? { model: msg.model } : {}),
           ...(msg.idempotencyKey ? { idempotencyKey: msg.idempotencyKey } : {}),
         },
-        msg.attachments?.length ? { attachments: msg.attachments } : {},
+        {
+          ...(msg.attachments?.length ? { attachments: msg.attachments } : {}),
+          ...(messageId ? { messageId } : {}),
+        },
       );
       return {
         kind: "started",
@@ -341,11 +446,15 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
       return { segment: s, busy: await getActiveRun(db, s.id) };
     });
     if (busy || compacting.has(threadId)) return null;
+    // After a restart the origin is rebuilt from the row. A host message (author `system`) stays
+    // a host message: it must not become the owner's.
     const origin: Origin =
       queuedOrigins.get(next.id) ??
       (next.authorKind === "channel" && next.authorRef
         ? { kind: "channel", channelId: next.authorRef, conversationKey: "" }
-        : { kind: "owner", userId: next.authorRef ?? rt.owner.userId });
+        : next.authorKind === "system"
+          ? { kind: "delegation", parentRunId: next.authorRef ?? "" }
+          : { kind: "owner", userId: next.authorRef ?? rt.owner.userId });
     const attachments = (Array.isArray(next.attachments) ? next.attachments : []) as {
       path: string;
       mime: string;
@@ -586,7 +695,7 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
   }
 
   /**
-   * A fresh conversation (/new, /clear) starts in the agent's default folder as it is now (null:
+   * A fresh conversation (/clear) starts in the agent's default folder as it is now (null:
    * scratch), not in the folder the last one used. Undefined: it already is there, or no agent.
    */
   async function freshFolder(space: SpaceRef, thread: Thread): Promise<string | null | undefined> {
@@ -615,6 +724,9 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
       const thread = await threadOf(space, threadId);
       if (compacting.has(threadId)) return { ok: false, reason: "busy", runId: null };
       if (cmd.kind === "compact") return compactNow(space, thread, cmd.by);
+      // A child chat keeps its copy: /clear carries the folder as a compaction does.
+      if (thread.parentThreadId)
+        return nextSegment(space, thread, { reason: cmd.kind, by: cmd.by, keepWork: true });
       const folder = await freshFolder(space, thread);
       const result = await nextSegment(space, thread, {
         reason: cmd.kind,
@@ -700,11 +812,21 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
         }
       }
       if (info.outcome.endReason === "shutdown") return;
+      let next: SendResult | null = null;
       try {
-        await startNext(space, threadId, (m) => liveQueued.has(m.id));
+        next = await startNext(space, threadId, (m) => liveQueued.has(m.id));
       } catch (err) {
         log.error({ threadId, err: redactor.redactError(err) }, "could not start a queued message");
       }
+      if (next) return;
+      // Started while the mutex is held, not awaited: each listener runs up to its first await
+      // before the chat's next run can start.
+      for (const fn of [...idleListeners])
+        tasks.spawn(
+          async () => fn(info),
+          (err) =>
+            log.error({ threadId, err: redactor.redactError(err) }, "an idle listener failed"),
+        );
     });
   }
 
@@ -754,14 +876,135 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
     });
   }
 
+  // --- many chats ---------------------------------------------------------------------------
+
+  async function create(space: SpaceRef, agentId: string, o: ChatCreate = {}): Promise<ThreadRef> {
+    const origin = o.origin ?? "owner";
+    if ((origin === "channel") !== Boolean(o.originKey))
+      throw new EngineError("invalid", "A conversation key is given for a chat a channel made, and only then.");
+    if ((origin === "child") !== Boolean(o.parentThreadId))
+      throw new EngineError("invalid", "A lead's chat is given for a child chat, and only then.");
+    const title = (o.title ?? "").trim().slice(0, 120);
+    const workspaceId = o.workspaceId;
+    const thread = await withSpaceTx(tenantOf(space), async (db) => {
+      const agent = await getAgent(db, agentId);
+      if (!agent) throw new EngineError("not_found", "That agent does not exist.");
+      if (agent.deletedAt) throw new EngineError("agent_deleted", "This agent was deleted.");
+      if (agent.pausedAt) throw pausedError(agent.name);
+      if (workspaceId) {
+        const ws = await getWorkspace(db, workspaceId);
+        if (!ws || ws.archivedAt)
+          throw new EngineError("workspace_unavailable", "That workspace does not exist.");
+      }
+      if (o.parentThreadId) {
+        const parent = await getThread(db, o.parentThreadId);
+        if (!parent || parent.kind !== "agent")
+          throw new EngineError("not_found", "That lead chat does not exist.");
+      }
+      const row = await createThread(db, {
+        agentId,
+        title,
+        origin,
+        originKey: o.originKey ?? null,
+        parentThreadId: o.parentThreadId ?? null,
+      });
+      const segment = await ensureCurrentSegment(
+        db,
+        row.id,
+        workspaceId !== undefined ? { workspaceId } : {},
+      );
+      return refOf(row.id, segment);
+    });
+    presence.changed(space, thread.threadId);
+    return thread;
+  }
+
+  async function rename(space: SpaceRef, threadId: string, title: string): Promise<void> {
+    const clean = title.trim();
+    if (!clean || clean.length > 120)
+      throw new EngineError("invalid", "A chat's title has 1 to 120 characters.");
+    await locks.run(key(space, threadId), async () => {
+      const thread = await threadOf(space, threadId);
+      if (thread.kind !== "agent")
+        throw new EngineError("not_a_chat", "A routine's thread is named after its routine.");
+      if (thread.isDefault)
+        throw new EngineError("default_chat", "The agent's main chat is named after the agent.");
+      await inSpace(space, (db) => setThreadTitle(db, threadId, clean));
+    });
+    presence.changed(space, threadId);
+  }
+
+  async function archive(
+    space: SpaceRef,
+    threadId: string,
+    o: { host?: boolean } = {},
+  ): Promise<void> {
+    if (compacting.has(threadId))
+      throw new EngineError("busy", "This chat is being summarised. Try again in a moment.");
+    const done = await locks.run(key(space, threadId), async () => {
+      const thread = await threadOf(space, threadId);
+      if (thread.archivedAt) return false;
+      if (thread.kind !== "agent")
+        throw new EngineError("not_a_chat", "A routine's thread cannot be archived.");
+      if (thread.isDefault)
+        throw new EngineError("default_chat", "The agent's main chat cannot be archived.");
+      if (thread.parentThreadId && !o.host)
+        throw new EngineError(
+          "child_chat",
+          "A child chat is closed by its lead: stop or merge it from the lead's chat.",
+        );
+      const { open, active, current } = await inSpace(space, async (db) => {
+        const s = await getCurrentSegment(db, threadId);
+        return {
+          open: await listChildren(db, threadId, { open: true }),
+          active: s ? await getActiveRun(db, s.id) : null,
+          current: s,
+        };
+      });
+      if (open.length > 0)
+        throw new EngineError("lead_chat", "Stop or merge this chat's children first.");
+      if (active || compacting.has(threadId) || (current && runs.isActive(current.id)))
+        throw new EngineError("busy", "The agent is working in this chat. Stop it first.", {
+          runId: active?.id ?? null,
+        });
+      await inSpace(space, (db) => setThreadArchived(db, threadId, true));
+      return true;
+    });
+    if (done) presence.changed(space, threadId);
+  }
+
+  async function unarchive(space: SpaceRef, threadId: string): Promise<void> {
+    const done = await locks.run(key(space, threadId), async () => {
+      const thread = await threadOf(space, threadId);
+      if (!thread.archivedAt) return false;
+      if (thread.parentThreadId)
+        throw new EngineError("child_chat", "A child chat is closed by its lead and stays archived.");
+      const agentId = thread.agentId;
+      const agent = agentId ? await inSpace(space, (db) => getAgent(db, agentId)) : null;
+      if (thread.kind === "agent" && (!agent || agent.deletedAt))
+        throw new EngineError("agent_deleted", "This agent was deleted. Its chat stays archived.");
+      await inSpace(space, (db) => setThreadArchived(db, threadId, false));
+      return true;
+    });
+    if (done) presence.changed(space, threadId);
+  }
+
   return {
     async open(space, agentId) {
-      const thread = await inSpace(space, (db) => getOrCreateAgentThread(db, agentId));
+      const thread = await inSpace(space, (db) => getOrCreateDefaultThread(db, agentId));
       return currentRef(space, thread.id);
     },
     async openRoutine(space, automationId) {
       const thread = await inSpace(space, (db) => getOrCreateRoutineThread(db, automationId));
       return currentRef(space, thread.id);
+    },
+    create,
+    rename,
+    archive,
+    unarchive,
+    onIdle(fn) {
+      idleListeners.add(fn);
+      return { dispose: () => void idleListeners.delete(fn) };
     },
     send,
     command,
@@ -769,6 +1012,8 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
       if (compacting.has(threadId)) return Promise.resolve(BUSY);
       return locks.run(key(space, threadId), async () => {
         const thread = await threadOf(space, threadId);
+        if (thread.parentThreadId)
+          throw new EngineError("child_chat", "A child chat keeps the folder it was started in.");
         if (compacting.has(threadId)) return { ok: false, reason: "busy", runId: null };
         const current = await inSpace(space, (db) => ensureCurrentSegment(db, threadId));
         if ((current.workspaceId ?? null) === workspaceId)
@@ -876,8 +1121,11 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
       presence.changed(space, threadId);
     },
     queued: queuedIn,
-    sendQueued(space, threadId) {
-      return locks.run(key(space, threadId), () => startNext(space, threadId, () => true));
+    sendQueued(space, threadId, o = {}) {
+      const only = o.messageId;
+      return locks.run(key(space, threadId), () =>
+        startNext(space, threadId, only ? (m) => m.id === only : () => true),
+      );
     },
     removeQueued(space, threadId, messageId) {
       return locks.run(key(space, threadId), async () => {

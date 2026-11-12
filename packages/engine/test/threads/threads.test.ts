@@ -170,7 +170,7 @@ describe.skipIf(!reachable)("threads and segments", () => {
     ]);
     // A command waits its turn too: it is refused while the run is active.
     expect(
-      await t.engine.threads.command(t.space, ref.threadId, { kind: "new", by: by() }),
+      await t.engine.threads.command(t.space, ref.threadId, { kind: "clear", by: by() }),
     ).toMatchObject({
       ok: false,
       reason: "busy",
@@ -191,23 +191,20 @@ describe.skipIf(!reachable)("threads and segments", () => {
     expect((await thread(ref.threadId))?.lastMessagePreview).toBe("three");
   });
 
-  it("/new with a clean folder opens a segment, keeps the folder, and starts a fresh conversation", async () => {
+  it("a new segment (the kernel's startSegment) with a clean folder keeps the folder and starts a fresh conversation", async () => {
     const ws = await t.workspace();
     const agent = await t.agent({ name: "Clean", defaultWorkspaceId: ws.id });
     const ref = await t.engine.threads.open(t.space, agent.id);
     const first = await say(ref.threadId, "look around", fakeScripts.reply("looked"));
     expect(existsSync(path.join(first.req.workdir, "README.md"))).toBe(true);
 
-    const result = await t.engine.threads.command(t.space, ref.threadId, { kind: "new", by: by() });
-    if (!result.ok) throw new Error(`refused: ${result.reason}`);
-    expect(result).toMatchObject({
-      carried: true,
-      ref: { threadId: ref.threadId, segmentIndex: 1 },
-    });
-    expect(result.ref.sessionId).not.toBe(ref.sessionId);
-    // /new twice in a row does not pile up empty segments.
-    const again = await t.engine.threads.command(t.space, ref.threadId, { kind: "new", by: by() });
-    expect(again).toMatchObject({ ok: true, ref: result.ref });
+    const sessions = t.kernel.services.get(Sessions);
+    const next = await sessions.startSegment(t.space, ref.threadId, { reason: "new" });
+    const result = { ref: next };
+    expect(next).toMatchObject({ threadId: ref.threadId, segmentIndex: 1 });
+    expect(next.sessionId).not.toBe(ref.sessionId);
+    // Twice in a row does not pile up empty segments.
+    expect(await sessions.startSegment(t.space, ref.threadId, { reason: "new" })).toEqual(next);
 
     const second = await say(ref.threadId, "start over", fakeScripts.reply("fresh"));
     expect(second).toMatchObject({ sessionId: result.ref.sessionId, segmentIndex: 1 });
@@ -237,7 +234,7 @@ describe.skipIf(!reachable)("threads and segments", () => {
     expect(await texts(ref.threadId)).toEqual(["look around", "start over", "more"]);
   });
 
-  it("/new with unsaved work refuses until the owner commits or discards", async () => {
+  it("/clear with unsaved work refuses until the owner commits or discards", async () => {
     const ws = await t.workspace();
     const agent = await t.agent({ name: "Dirty", defaultWorkspaceId: ws.id });
     const ref = await t.engine.threads.open(t.space, agent.id);
@@ -245,7 +242,7 @@ describe.skipIf(!reachable)("threads and segments", () => {
     const dir = first.req.workdir;
 
     const refused = await t.engine.threads.command(t.space, ref.threadId, {
-      kind: "new",
+      kind: "clear",
       by: by(),
     });
     expect(refused).toMatchObject({
@@ -264,14 +261,14 @@ describe.skipIf(!reachable)("threads and segments", () => {
     // "Carry" is not an answer to unsaved work.
     expect(
       await t.engine.threads.command(t.space, ref.threadId, {
-        kind: "new",
+        kind: "clear",
         decision: "carry",
         by: by(),
       }),
     ).toMatchObject({ ok: false, reason: "unsaved_work" });
 
     const committed = await t.engine.threads.command(t.space, ref.threadId, {
-      kind: "new",
+      kind: "clear",
       decision: "commit",
       commitMessage: "Add notes",
       by: by(),
@@ -285,13 +282,13 @@ describe.skipIf(!reachable)("threads and segments", () => {
     const second = await say(ref.threadId, "write more", writes("scratch.md", "x\n"));
     expect(second.req.workdir).toBe(dir);
     expect(
-      await t.engine.threads.command(t.space, ref.threadId, { kind: "new", by: by() }),
+      await t.engine.threads.command(t.space, ref.threadId, { kind: "clear", by: by() }),
     ).toMatchObject({
       ok: false,
       reason: "unsaved_work",
     });
     const discarded = await t.engine.threads.command(t.space, ref.threadId, {
-      kind: "new",
+      kind: "clear",
       decision: "discard",
       by: by(),
     });
@@ -442,7 +439,7 @@ describe.skipIf(!reachable)("threads and segments", () => {
     });
     expect(during.kind).toBe("queued");
     expect(
-      await t.engine.threads.command(t.space, ref.threadId, { kind: "new", by: by() }),
+      await t.engine.threads.command(t.space, ref.threadId, { kind: "clear", by: by() }),
     ).toMatchObject({
       ok: false,
       reason: "busy",
@@ -543,7 +540,7 @@ describe.skipIf(!reachable)("threads and segments", () => {
     const results = await Promise.all(
       Array.from({ length: 6 }, (_, i) =>
         t.engine.threads.command(t.space, ref.threadId, {
-          kind: i % 2 ? "clear" : "new",
+          kind: i % 2 ? "clear" : "compact",
           by: by(),
         }),
       ),
