@@ -9,14 +9,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 
-import {
-  memberNow,
-  summary,
-  type LiveOf,
-  type Member,
-  type MemberNow,
-  type Team,
-} from "./model";
+import { memberNow, summary, type LiveOf, type Member, type MemberNow, type Team } from "./model";
 import type { Joined } from "./useTeamEdit";
 
 /** The word under a name, in the kit's status look: lime for your turn, flame for a failure. */
@@ -155,12 +148,16 @@ function Packet({ path }: { path: string }) {
  *
  * Tap (or Enter) opens the agent. On a wide screen with a mouse, dragging from one agent onto
  * another lets the first ask the second: an accelerator, never the only way.
+ *
+ * `readOnly` (the office): no dragging, nothing to change; a tap only opens. An agent with two
+ * or more runs at once prints how many by its octopus ("×3").
  */
 export function TeamPicture({
   team,
   liveOf,
-  focusId,
-  joined,
+  focusId = null,
+  joined = null,
+  readOnly = false,
   onOpen,
   onConnect,
 }: {
@@ -168,10 +165,12 @@ export function TeamPicture({
   /** What each agent is doing right now, when the app knows. */
   liveOf?: LiveOf;
   /** The agent whose sheet is open: its lines stay lit. */
-  focusId: string | null;
-  joined: Joined | null;
+  focusId?: string | null;
+  joined?: Joined | null;
+  /** Look, don't touch: no drag to connect. */
+  readOnly?: boolean;
   onOpen: (id: string) => void;
-  onConnect: (fromId: string, toId: string) => void;
+  onConnect?: (fromId: string, toId: string) => void;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const motion = usePolvoMotion();
@@ -217,7 +216,7 @@ export function TeamPicture({
   };
 
   function onPointerDown(e: ReactPointerEvent<HTMLButtonElement>, id: string) {
-    if (e.pointerType !== "mouse" || e.button !== 0) return;
+    if (readOnly || !onConnect || e.pointerType !== "mouse" || e.button !== 0) return;
     dragStart.current = { id, ...local(e), moved: false };
     const move = (ev: PointerEvent) => {
       const s = dragStart.current;
@@ -237,7 +236,7 @@ export function TeamPicture({
       if (!s?.moved) return;
       swallowClick.current = true;
       const to = agentUnder(ev);
-      if (to && to !== s.id) onConnect(s.id, to);
+      if (to && to !== s.id) onConnect?.(s.id, to);
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
@@ -263,6 +262,7 @@ export function TeamPicture({
       ref={box}
       style={{ height: l.height }}
       data-narrow={l.narrow || undefined}
+      data-read-only={readOnly || undefined}
       data-dragging={drag ? "" : undefined}
     >
       <svg
@@ -319,6 +319,7 @@ export function TeamPicture({
       {[...spots.values()].map(({ member: m, x, y, size, width: w, lead }) => {
         const live = liveOf?.(m.id);
         const now = memberNow(team, m, live);
+        const running = team.runsOf(m.id)?.running ?? 0;
         const happy =
           joined !== null && (joined.fromId === m.id || joined.toId === m.id) ? "happy" : undefined;
         return (
@@ -332,8 +333,8 @@ export function TeamPicture({
             data-state={now.state}
             data-selected={focusId === m.id || undefined}
             data-target={drag?.over === m.id || undefined}
-            aria-label={`${m.name}. ${summary(team, m, live)}`}
-            onPointerDown={(e) => onPointerDown(e, m.id)}
+            aria-label={`${m.name}. ${running >= 2 ? `${running} runs at once. ` : ""}${summary(team, m, live)}`}
+            onPointerDown={readOnly ? undefined : (e) => onPointerDown(e, m.id)}
             onPointerEnter={() => setHover(m.id)}
             onPointerLeave={() => setHover((h) => (h === m.id ? null : h))}
             onFocus={() => setHover(m.id)}
@@ -347,6 +348,17 @@ export function TeamPicture({
             }}
           >
             <AgentAvatar seed={m.seed} size={size} state={now.state} mood={happy} />
+            {running >= 2 ? (
+              // Printed by the octopus, in the label's mono: how many of it run at once.
+              <span
+                className="team-member__count"
+                style={{ top: size * 0.12, left: `calc(50% + ${Math.round(size * 0.42)}px)` }}
+                data-testid="run-count"
+                aria-hidden="true"
+              >
+                ×{running}
+              </span>
+            ) : null}
             <span className="team-member__name">{m.name}</span>
             {now.word ? (
               // The avatar already wears the state's glyph: words alone under the name.

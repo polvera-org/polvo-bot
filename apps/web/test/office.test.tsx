@@ -1,0 +1,280 @@
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+
+import type { Agent, DelegationEdge, OfficeDto } from "../src/api";
+import type { MockServer } from "../src/mock";
+import { OFFICE, type OfficeRow } from "../src/mock/domains/office";
+import { CHILD_CHAT } from "../src/mock/fixtures/orchestration";
+import { AGENT, SPACE, threadOf } from "../src/mock/fixtures/ids";
+import { T, type RunRow, type SessionRow, type ThreadRow } from "../src/mock/types";
+import { buildTeam, forSentence, forWord, memberNow, type Asker } from "../src/routes/team/model";
+import { TeamPicture } from "../src/routes/team/TeamPicture";
+import { setActiveSpaceId } from "../src/state/activeSpace";
+import { mountApp, renderApp, startMockServer } from "./helpers";
+
+const polvera = { spaceId: SPACE.polvera };
+
+// ---- the model: who an agent works for, in words ----------------------------------------------
+
+const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const NAMES = ["", "Polvo", "Juno", "Quill", "Scout", "Bram", "Noor"];
+const agent = (n: number): Agent =>
+  ({
+    id: id(n),
+    name: NAMES[n]!,
+    slug: NAMES[n]!.toLowerCase(),
+    job: "",
+    avatarSeed: null,
+    directChat: true,
+  }) as Agent;
+const edge = (a: number, b: number, inUse = false): DelegationEdge => ({
+  id: `e-${a}-${b}`,
+  fromAgentId: id(a),
+  toAgentId: id(b),
+  createdAt: "2026-01-01T00:00:00.000Z",
+  inUse,
+});
+const ag = (n: number): Asker => ({ kind: "agent", id: id(n), name: NAMES[n]! });
+const you: Asker = { kind: "owner", id: null, name: "you" };
+const capacity = { max: 6, running: 3, queued: 2 };
+
+describe("office: the words", () => {
+  it("lists who an agent works for: one, two, more, and you", () => {
+    expect(forWord([ag(1)])).toBe("for Polvo");
+    expect(forWord([ag(1), ag(2)])).toBe("for Polvo, Juno");
+    expect(forWord([ag(1), ag(2), ag(4)])).toBe("for Polvo, Juno +1");
+    expect(forWord([ag(1), ag(2), ag(4), ag(5)])).toBe("for Polvo, Juno +2");
+    expect(forWord([you, ag(1)])).toBe("for you, Polvo");
+    // Alone, a run you started says only "Working".
+    expect(forWord([you])).toBeNull();
+    expect(forWord([])).toBeNull();
+    expect(forSentence([ag(1), ag(2)])).toBe("Working for Polvo and Juno right now.");
+    expect(forSentence([you, ag(1), ag(2)])).toBe("Working for you, Polvo and Juno right now.");
+  });
+
+  it("reads the office: several askers, you first, the lines they use lit", () => {
+    const office: OfficeDto = {
+      capacity,
+      agents: [
+        {
+          agentId: id(3),
+          running: 3,
+          waiting: 1,
+          workingFor: [
+            { kind: "agent", agentId: id(2), name: "Juno" },
+            { kind: "agent", agentId: id(1), name: "Polvo" },
+            { kind: "owner", agentId: null, name: "Sam" },
+          ],
+        },
+        {
+          agentId: id(1),
+          running: 1,
+          waiting: 0,
+          workingFor: [{ kind: "owner", agentId: null, name: "Sam" }],
+        },
+        { agentId: id(4), running: 0, waiting: 2, workingFor: [] },
+      ],
+    };
+    const t = buildTeam([1, 2, 3, 4].map(agent), [edge(1, 3), edge(2, 3), edge(1, 4)], office);
+    expect(t.workingFor(id(3)).map((a) => a.name)).toEqual(["you", "Juno", "Polvo"]);
+    expect(t.inUse(id(1), id(3))).toBe(true);
+    expect(t.inUse(id(2), id(3))).toBe(true);
+    expect(t.inUse(id(1), id(4))).toBe(false);
+    expect(t.runsOf(id(3))).toEqual({ running: 3, waiting: 1 });
+
+    const quill = memberNow(t, t.byId.get(id(3))!);
+    expect(quill).toMatchObject({ state: "working", word: "for you, Juno +1", tone: "working" });
+    expect(quill.sentence).toBe(
+      "Working for you, Juno and Polvo right now. 1 more waits for a free place.",
+    );
+    expect(memberNow(t, t.byId.get(id(1))!)).toMatchObject({ state: "working", word: "Working" });
+    // Your own run that needs your OK says so, not "Working".
+    expect(
+      memberNow(t, t.byId.get(id(1))!, { state: "needs-you", line: "Needs your OK" }).word,
+    ).toBe("Needs you");
+    expect(memberNow(t, t.byId.get(id(4))!)).toMatchObject({
+      word: "Waiting",
+      tone: "quiet",
+      sentence: "2 runs wait for a free place.",
+    });
+  });
+
+  it("a run in a child chat counts: the lead's line lights and the helper works for it", () => {
+    // The edge alone knows nothing (`inUse: false`); the office says Scout runs for Polvo.
+    const office: OfficeDto = {
+      capacity,
+      agents: [
+        {
+          agentId: id(4),
+          running: 1,
+          waiting: 0,
+          workingFor: [{ kind: "agent", agentId: id(1), name: "Polvo" }],
+        },
+      ],
+    };
+    const t = buildTeam([agent(1), agent(4)], [edge(1, 4)], office);
+    expect(t.inUse(id(1), id(4))).toBe(true);
+    expect(memberNow(t, t.byId.get(id(4))!)).toMatchObject({
+      state: "working",
+      word: "for Polvo",
+    });
+  });
+});
+
+// ---- the picture, read-only ---------------------------------------------------------------------
+
+function picture(office: OfficeDto, onOpen = vi.fn(), onConnect = vi.fn()) {
+  const t = buildTeam([1, 3, 4].map(agent), [edge(1, 3), edge(1, 4)], office);
+  render(<TeamPicture team={t} readOnly onOpen={onOpen} onConnect={onConnect} />);
+  return { onOpen, onConnect };
+}
+const member = (name: string) => screen.findByRole("button", { name: new RegExp(`^${name}\\.`) });
+
+describe("office: the picture", () => {
+  const office: OfficeDto = {
+    capacity,
+    agents: [
+      {
+        agentId: id(3),
+        running: 3,
+        waiting: 0,
+        workingFor: [{ kind: "agent", agentId: id(1), name: "Polvo" }],
+      },
+      {
+        agentId: id(4),
+        running: 1,
+        waiting: 0,
+        workingFor: [{ kind: "agent", agentId: id(1), name: "Polvo" }],
+      },
+    ],
+  };
+
+  it("prints how many runs at once only from two", async () => {
+    picture(office);
+    const quill = await member("Quill");
+    expect(within(quill).getByTestId("run-count")).toHaveTextContent("×3");
+    expect(quill).toHaveAccessibleName(/^Quill\. 3 runs at once\./);
+    expect(within(await member("Scout")).queryByTestId("run-count")).toBeNull();
+    expect(within(await member("Polvo")).queryByTestId("run-count")).toBeNull();
+  });
+
+  it("lights the lines in use", () => {
+    picture(office);
+    expect(document.querySelectorAll(".team-line[data-busy]")).toHaveLength(2);
+  });
+
+  it("is read-only: a drag connects nothing, a tap opens", async () => {
+    const user = userEvent.setup();
+    const { onOpen, onConnect } = picture(office);
+    const scout = await member("Scout");
+    const quill = await member("Quill");
+    await user.pointer([
+      { keys: "[MouseLeft>]", target: scout, coords: { clientX: 10, clientY: 10 } },
+      { target: quill, coords: { clientX: 200, clientY: 10 } },
+      { keys: "[/MouseLeft]", target: quill, coords: { clientX: 200, clientY: 10 } },
+    ]);
+    expect(onConnect).not.toHaveBeenCalled();
+    expect(document.querySelector(".team-picture")).toHaveAttribute("data-read-only");
+    onOpen.mockClear();
+    await user.click(scout);
+    expect(onOpen).toHaveBeenCalledWith(id(4));
+  });
+});
+
+// ---- the sidebar line ---------------------------------------------------------------------------
+
+describe("office: the sidebar line", () => {
+  it("is text only, with Overview a link to the office", async () => {
+    const { router } = renderApp("/", polvera);
+    const meter = await screen.findByTestId("slot-meter");
+    expect(meter).toHaveTextContent("Overview · 5 out of 6 running · 2 waiting");
+    expect(meter.querySelector(".slot-meter__pip")).toBeNull();
+    expect(within(meter).getByRole("status")).toHaveAccessibleName(
+      "Run slots: 5 out of 6 running · 2 waiting",
+    );
+    await userEvent.setup().click(within(meter).getByRole("link", { name: "Overview" }));
+    expect(router.state.location.pathname).toBe("/office");
+  });
+
+  it("leaves out waiting when nothing waits", async () => {
+    const { server } = renderApp("/", polvera);
+    server.db.table<{ id: string }>("capacity").update("capacity", { queued: 0 } as never);
+    const meter = await screen.findByTestId("slot-meter");
+    await waitFor(() => expect(meter).toHaveTextContent("Overview · 5 out of 6 running"));
+    expect(meter).not.toHaveTextContent("waiting");
+  });
+
+  it("marks the link while the office is open", async () => {
+    renderApp("/office", polvera);
+    const meter = await screen.findByTestId("slot-meter");
+    expect(within(meter).getByRole("link", { name: "Overview" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+  });
+});
+
+// ---- the page, on the mock ----------------------------------------------------------------------
+
+/** End every run of `agentId` except those in `keep` (thread ids), so only those stay live. */
+function onlyRunsIn(server: MockServer, agentId: string, keep: string[]) {
+  const threads = server.db.table<ThreadRow>(T.threads).where(() => true);
+  const kept = new Set(threads.filter((t) => keep.includes(t.id)).map((t) => t.currentSessionId));
+  const sessions = server.db
+    .table<SessionRow>(T.sessions)
+    .where((s) => s.agentId === agentId && !kept.has(s.id));
+  const ids = new Set(sessions.map((s) => s.id));
+  const runs = server.db.table<RunRow>(T.runs);
+  for (const r of runs.where(
+    (x) => ids.has(x.sessionId) && (x.status === "running" || x.status === "queued"),
+  ))
+    runs.update(r.id, { status: "succeeded" });
+}
+
+describe("office: the page", () => {
+  it("draws the team live, read-only, under the machine's line", async () => {
+    renderApp("/office", { ...polvera, resume: false });
+    expect(await screen.findByRole("heading", { level: 1, name: "Office" })).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByTestId("office-line")).toHaveTextContent("5 of 6 running · 2 waiting"),
+    );
+    const reviewer = await member("Reviewer");
+    await waitFor(() => expect(within(reviewer).getByTestId("run-count")).toHaveTextContent("×3"));
+    expect(reviewer).toHaveTextContent("for Lesson Writer, Researcher");
+    expect(reviewer).toHaveAttribute("data-state", "working");
+    expect(await member("Zine Editor")).toHaveTextContent("Waiting");
+    // Nothing to change here: no helper to add, no sheet.
+    expect(screen.queryByRole("button", { name: "Add a helper" })).toBeNull();
+  });
+
+  it("a tap opens that agent's main chat", async () => {
+    const user = userEvent.setup();
+    const { router } = renderApp("/office", { ...polvera, resume: false });
+    await user.click(await member("Zine Editor"));
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe(`/chat/${threadOf(AGENT.polZine)}`),
+    );
+  });
+
+  it("works at phone width", async () => {
+    renderApp("/office", { ...polvera, viewport: "phone", resume: false });
+    expect(await member("Reviewer")).toBeInTheDocument();
+  });
+});
+
+describe("team: runs in a child chat", () => {
+  it("an agent whose only run is in a child chat works for the lead, on /team too", async () => {
+    // No pretend runs, and Researcher's only run is the child chat Lesson Writer spawned.
+    const server = startMockServer({ resume: false });
+    server.db.table<OfficeRow>(OFFICE).remove(SPACE.polvera);
+    onlyRunsIn(server, AGENT.polResearch, [CHILD_CHAT.running]);
+    setActiveSpaceId(SPACE.polvera);
+    mountApp("/team");
+    const researcher = await member("Researcher");
+    await waitFor(() => expect(researcher).toHaveAttribute("data-state", "working"));
+    expect(researcher).toHaveTextContent("for Lesson Writer");
+    expect(researcher).toHaveAccessibleName(/Working for Lesson Writer right now\./);
+    expect(document.querySelectorAll(".team-line[data-busy]").length).toBeGreaterThan(0);
+  });
+});

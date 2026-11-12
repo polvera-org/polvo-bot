@@ -170,6 +170,22 @@
 .team-member .polvo-agent-avatar {
   pointer-events: none;
 }
+/* How many runs of this agent go at once ("×3"): printed by the octopus in the label's mono, sky
+   like the work in motion. No pill, no box. */
+.team-member__count {
+  position: absolute;
+  font-family: var(--polvo-font-mono);
+  font-size: 13px;
+  line-height: 1;
+  font-weight: var(--polvo-weight-semibold);
+  letter-spacing: var(--polvo-tracking-label);
+  color: var(--polvo-sky-text);
+  pointer-events: none;
+  white-space: nowrap;
+}
+.team-picture[data-narrow] .team-member__count {
+  font-size: 11.5px;
+}
 .team-member__name {
   display: -webkit-box;
   max-width: 100%;
