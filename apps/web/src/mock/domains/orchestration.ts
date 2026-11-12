@@ -14,6 +14,7 @@ import {
 
 import { HttpError, notFound, parse, route, type MockContext } from "../http";
 import { strip, T, type Scoped, type SessionRow, type ThreadRow } from "../types";
+import { mustBeSignedIn } from "./auth";
 import { activeRun, sendPrompt } from "./chat";
 import { orchestrationLimits } from "./settings";
 import { getInSpace, inSpace } from "./util";
@@ -312,8 +313,9 @@ export const routes = [
     }
   }),
 
-  /** Host-level: the machine's run slots. */
+  /** Host-level: the machine's run slots. Any signed-in user, no space (design 8.7). */
   route("GET", "/instance/capacity", (ctx): CapacityDto => {
+    mustBeSignedIn(ctx);
     const row = ctx.db.table<CapacityRow>(ORCH.capacity).get("capacity");
     return { max: row?.max ?? 4, running: row?.running ?? 0, queued: row?.queued ?? 0 };
   }),

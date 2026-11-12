@@ -7,9 +7,10 @@ import { useInvalidateSpace } from "./hooks";
 import { spaceKey } from "./queryClient";
 
 /**
- * Orchestration: a lead chat's children and the machine's run slots. PROVISIONAL (web-proto, on
- * the mock): routes and shapes are those of `docs/plans/orchestration.design.md` sections 4.2,
- * 11 and 12.6; `web-wire-orch` checks them against the real API.
+ * Orchestration: a lead chat's children and the machine's run slots. The capacity call is wired to
+ * the real API (web-wire-chats). The children calls are still PROVISIONAL (web-proto, on the mock):
+ * routes and shapes are those of `docs/plans/orchestration.design.md` sections 4.2, 11 and 12.6;
+ * `web-wire-orch` checks them against the real API.
  */
 export type Child = ChildDto;
 export type { CapacityDto, ChildMergeResult };
@@ -24,8 +25,11 @@ export const stopChild = (id: string, discard = false) =>
 /** Merge a child into its lead's branch, or open its review item when it is over a limit. */
 export const mergeChild = (id: string) =>
   request<ChildMergeResult>(`${child(id)}/merge`, { method: "POST" });
-/** Host-level: how many runs the machine runs at once, and how many go and wait now. */
-export const getCapacity = () => request<CapacityDto>("/instance/capacity");
+/**
+ * Host-level: how many runs the machine runs at once, and how many wait now. Any signed-in user,
+ * no space (`GET /api/instance/capacity`, design 8.7), so no `x-space-id`.
+ */
+export const getCapacity = () => request<CapacityDto>("/instance/capacity", { space: false });
 
 /** How often a lead's children are read again while any of them is not closed. */
 export const CHILDREN_REFRESH_MS = 3000;

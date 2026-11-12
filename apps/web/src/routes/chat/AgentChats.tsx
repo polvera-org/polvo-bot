@@ -28,6 +28,7 @@ import {
   useAgentThreads,
   useCreateThread,
   useEditThread,
+  useThreads,
   type Thread,
 } from "../../api";
 import { PageScaffold } from "../../components/PageScaffold";
@@ -55,12 +56,17 @@ export function AgentChats() {
   const navigate = useNavigate();
   const { toast } = useToast();
   const [renaming, setRenaming] = useState<Thread | null>(null);
-  // Newest first, but the main chat leads: it is the one the agent's row opens.
+  // Newest first, but the main chat leads: it is the one the agent's row opens. The server pages
+  // by activity, so a quiet main chat may sit on a later page: it is taken from the chat list
+  // (which always carries it) and kept out of the pages so it never shows twice.
+  const threads = useThreads();
   const all = chats.data?.pages.flatMap((p) => p.items) ?? [];
-  const list = [
-    ...all.filter((t) => t.isDefault !== false),
-    ...all.filter((t) => t.isDefault === false),
-  ];
+  const main =
+    shown === "open"
+      ? (threads.data?.find((t) => t.agentId === agentId && t.isDefault !== false && !t.archived) ??
+        all.find((t) => t.isDefault !== false))
+      : undefined;
+  const list = [...(main ? [main] : []), ...all.filter((t) => t.isDefault === false)];
   const fail = (err: unknown, fallback: string) =>
     toast({ title: errorMessage(err, fallback), variant: "danger" });
 
@@ -154,9 +160,12 @@ export function AgentChats() {
                           />
                         )}
                       >
-                        <MenuItem icon={<Icon icon={PencilSimpleIcon} />} onSelect={() => setRenaming(t)}>
-                          Rename…
-                        </MenuItem>
+                        {/* An archived chat takes no changes (409 `archived`): bring it back first. */}
+                        {t.archived ? null : (
+                          <MenuItem icon={<Icon icon={PencilSimpleIcon} />} onSelect={() => setRenaming(t)}>
+                            Rename…
+                          </MenuItem>
+                        )}
                         {t.archived ? (
                           <MenuItem
                             icon={<Icon icon={ArrowCounterClockwiseIcon} />}

@@ -99,9 +99,10 @@ export interface WorkAnswer {
 }
 
 /**
- * `/new` (keep the earlier messages above a divider) or `/clear` (hide them too). With unsaved
+ * `/clear` (hide the earlier messages and start fresh) or `compact`. `/new` is gone: another
+ * conversation is another chat (`createThread`); the server answers `"new"` with 400. With unsaved
  * work and no `answer` it fails with 409: read it with `unsavedWorkOf`, ask, and call again with
- * the answer.
+ * the answer. An archived chat answers 409 `archived`.
  */
 export const resetThread = (id: string, mode: ThreadResetInput["mode"], answer?: WorkAnswer) =>
   request<Thread>(`${t(id)}/reset`, { method: "POST", body: { mode, ...answer } });
@@ -141,10 +142,15 @@ export const createThread = (agentId: string, body: ThreadCreateInput = {}) =>
 /** Chats of one agent per page on the "All chats" screen. */
 export const AGENT_THREADS_PAGE = 20;
 
-/** An agent's chats, a page at a time ("Show more" calls `fetchNextPage`). */
+/**
+ * An agent's chats, a page at a time ("Show more" calls `fetchNextPage`). Read again as often as
+ * the chat list, so a chat that starts working or gets a message shows it here too. `nextCursor`
+ * is the server's `<lastActivityAt ISO>|<id>`: passed back untouched as `before`.
+ */
 export function useAgentThreads(agentId: string, archived: boolean) {
   const spaceId = useActiveSpaceId();
   return useInfiniteQuery({
+    refetchInterval: THREADS_REFRESH_MS,
     queryKey: spaceKey(spaceId, "threads", "agent", agentId, { archived }),
     queryFn: ({ pageParam }) =>
       listAgentThreads(agentId, {

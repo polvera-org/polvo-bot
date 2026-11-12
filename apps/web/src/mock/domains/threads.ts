@@ -641,13 +641,18 @@ const SIDEBAR_CHATS = 5;
 const isOtherChat = (t: ThreadRowX) =>
   t.kind === "agent" && !isDefaultChat(t) && t.origin !== "child" && t.archived !== true;
 
-/** `<updatedAt>|<id>` of a chat: the agent chat list's cursor. */
+/**
+ * `<updatedAt>|<id>` of a chat: the agent chat list's cursor. The DTO's `updatedAt` is the real
+ * API's `lastActivityAt`, so this is the same `<lastActivityAt ISO>|<id>` the server pages by.
+ */
 const cursorOf = (t: ThreadDto) => `${t.updatedAt}|${t.id}`;
 
-/** An archived chat stays readable and takes nothing new (409 `archived`). */
+/** An archived chat stays readable and takes nothing new (409 `archived`), as on the server. */
 function liveThread(row: ThreadRowX): void {
   if (row.archived === true)
-    throw new HttpError("conflict", "This chat is archived.", { reason: "archived" });
+    throw new HttpError("conflict", "This chat is archived. Unarchive it to write in it.", {
+      reason: "archived",
+    });
 }
 
 export const routes = [
@@ -672,7 +677,9 @@ export const routes = [
   /** One agent's chats, newest first, a page at a time. `archived=true`: the archived ones. */
   route("GET", "/agents/:id/threads", (ctx) => {
     const agent = getInSpace<AgentRow>(ctx, T.agents, ctx.params.id ?? "", "Agent");
-    const q = agentThreadsQuery.parse(Object.fromEntries(ctx.query));
+    const q = parse(agentThreadsQuery, Object.fromEntries(ctx.query));
+    if (q.before !== undefined && !/^[^|]+\|[^|]+$/.test(q.before))
+      throw invalid("That page cursor is not valid.");
     const all = ensureThreads(ctx)
       .filter(
         (t) =>
@@ -762,6 +769,7 @@ export const routes = [
   /** Take back a message that is still waiting its turn. */
   route("DELETE", "/threads/:id/messages/:messageId", (ctx) => {
     const row = threadOf(ctx);
+    liveThread(row);
     const messages = ctx.db.table<MessageRow>(T.messages);
     const message = messages.get(ctx.params.messageId ?? "");
     const session = message
@@ -783,6 +791,7 @@ export const routes = [
     async (ctx): Promise<AttachmentDto> => {
       const row = threadOf(ctx);
       if (row.kind !== "agent") throw conflict("A routine thread takes no messages");
+      liveThread(row);
       const v = parse(attachmentCreateInput, ctx.body);
       const sizeBytes = dataUrlBytes(v.dataUrl);
       if (sizeBytes > MAX_ATTACHMENT_BYTES) throw invalid("That picture is larger than 10 MB");
@@ -810,6 +819,7 @@ export const routes = [
   route("POST", "/threads/:id/reset", (ctx) => {
     const row = threadOf(ctx);
     if (row.kind !== "agent") throw conflict("A routine thread can't be reset");
+    liveThread(row);
     const { mode, decision } = parse(threadResetInput, ctx.body);
     // A compaction keeps the folder whatever its state, as the server does.
     if (mode === "compact") return dtoOf(ctx, endSegment(ctx, row, "compact"));
@@ -830,26 +840,35 @@ export const routes = [
     const { title, archived, ...v } = parse(threadSettingsInput, ctx.body);
     const table = ctx.db.table<ThreadRowX>(T.threads);
     if (title !== undefined || archived !== undefined) {
-      // A chat's own name and whether it is archived. Never for a default chat.
+      // A chat's own name and whether it is archived, in the real API's order: unarchive first,
+      // then the changes (refused while archived), archive last. Never for a default chat.
       const refuse = (reason: string, message: string) =>
         new HttpError("conflict", message, { reason });
       if (isDefaultChat(row))
         throw refuse("default_chat", "An agent's main chat keeps its name and is never archived.");
-      if (archived !== undefined && archived !== (row.archived === true)) {
+      if (archived === false && row.archived === true) {
+        if (row.origin === "child")
+          throw refuse("child_chat", "A child chat is closed by its lead and stays archived.");
+        table.update(row.id, { archived: false });
+      }
+      const changes = title !== undefined || Object.values(v).some((x) => x !== undefined);
+      if (changes && table.get(row.id)?.archived === true)
+        throw refuse("archived", "This chat is archived. Unarchive it to change it.");
+      if (title !== undefined) table.update(row.id, { title });
+      if (archived === true && row.archived !== true) {
         if (row.origin === "child")
           throw refuse("child_chat", "A child's chat is archived when its lead merges or stops it.");
-        if (archived && openChildren(ctx, row.id).length > 0)
+        if (openChildren(ctx, row.id).length > 0)
           throw refuse("lead_chat", "Stop or merge this chat's children first.");
         const current = currentSession(ctx, row);
-        if (archived && current && activeRun(ctx, current.id))
+        if (current && activeRun(ctx, current.id))
           throw refuse("busy", "It is still working. Stop it or wait, then archive it.");
+        table.update(row.id, { archived: true });
       }
-      table.update(row.id, {
-        ...(title !== undefined ? { title } : {}),
-        ...(archived !== undefined ? { archived } : {}),
-      });
       if (Object.values(v).every((x) => x === undefined))
         return dtoOf(ctx, table.get(row.id) ?? row);
+    } else if (row.archived === true) {
+      liveThread(row);
     }
     if (v.harness && !enabledPlugins(ctx).has(v.harness))
       throw invalid("That program is not switched on in this space");

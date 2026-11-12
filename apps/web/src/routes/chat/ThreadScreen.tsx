@@ -677,7 +677,8 @@ function ThreadFrame({ threadId }: { threadId: string }) {
             >
               All chats with {look.name}
             </MenuItem>
-            {isMain ? null : (
+            {/* The server refuses a default chat (`default_chat`) and an archived one (`archived`). */}
+            {isMain || archived ? null : (
               <MenuItem icon={<Icon icon={PencilSimpleIcon} />} onSelect={() => setRenaming(true)}>
                 Rename this chat…
               </MenuItem>
@@ -697,34 +698,43 @@ function ThreadFrame({ threadId }: { threadId: string }) {
               </MenuItem>
             )}
             <MenuSeparator />
-            <MenuItem
-              icon={<Icon icon={EraserIcon} />}
-              onSelect={() =>
-                fromMenu("clear", blocked ?? (empty ? "Nothing to clear yet." : undefined))
-              }
-            >
-              Clear this chat…
-            </MenuItem>
-            <MenuItem
-              icon={<Icon icon={ArrowsInIcon} />}
-              onSelect={() =>
-                fromMenu(
-                  "compact",
-                  blocked ??
-                    (commands.hasConversation ? undefined : "Nothing to compact yet."),
-                )
-              }
-            >
-              Compact the conversation
-            </MenuItem>
-            <MenuSeparator />
-            <MenuItem icon={<Icon icon={BrainIcon} />} onSelect={() => setModelOpen(true)}>
-              Thinks with…
-            </MenuItem>
-            <MenuItem icon={<Icon icon={FolderIcon} />} onSelect={() => setWorkspaceOpen(true)}>
-              Works in…
-            </MenuItem>
-            <MenuSeparator />
+            {/* An archived chat is read-only on the server (409 `archived`): nothing to change. */}
+            {archived ? null : (
+              <MenuItem
+                icon={<Icon icon={EraserIcon} />}
+                onSelect={() =>
+                  fromMenu("clear", blocked ?? (empty ? "Nothing to clear yet." : undefined))
+                }
+              >
+                Clear this chat…
+              </MenuItem>
+            )}
+            {archived ? null : (
+              <MenuItem
+                icon={<Icon icon={ArrowsInIcon} />}
+                onSelect={() =>
+                  fromMenu(
+                    "compact",
+                    blocked ??
+                      (commands.hasConversation ? undefined : "Nothing to compact yet."),
+                  )
+                }
+              >
+                Compact the conversation
+              </MenuItem>
+            )}
+            {archived ? null : <MenuSeparator />}
+            {archived ? null : (
+              <MenuItem icon={<Icon icon={BrainIcon} />} onSelect={() => setModelOpen(true)}>
+                Thinks with…
+              </MenuItem>
+            )}
+            {archived ? null : (
+              <MenuItem icon={<Icon icon={FolderIcon} />} onSelect={() => setWorkspaceOpen(true)}>
+                Works in…
+              </MenuItem>
+            )}
+            {archived ? null : <MenuSeparator />}
             <MenuItem icon={<Icon icon={UserIcon} />} onSelect={() => void navigate(profile)}>
               View profile
             </MenuItem>
