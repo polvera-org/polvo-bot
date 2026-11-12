@@ -47,6 +47,12 @@ async function query<T extends pg.QueryResultRow>(url: string, sql: string, para
   }
 }
 
+function withDatabase(url: string, database: string): string {
+  const u = new URL(url);
+  u.pathname = `/${database}`;
+  return u.toString();
+}
+
 async function connectError(url: string): Promise<string | null> {
   try {
     await query(url, "select 1");
@@ -162,7 +168,14 @@ describe.skipIf(!reachable)("test databases on a test server", () => {
     lingering.on("error", () => undefined);
 
     const second = await dbs.prepare(53);
-    expect(new URL(second.url).password).toBe(new URL(first.url).password);
+    // A new password each run (review m4): the last run's address no longer works, and its
+    // lingering session was ended.
+    expect(new URL(second.url).password).not.toBe(new URL(first.url).password);
+    expect(await connectError(first.url)).toBe("28P01"); // invalid_password
+    await expect(lingering.query("select 1")).rejects.toThrow();
+    // Both passwords stay masked: the old run's transcript may still quote its address.
+    expect(redactor.redact(first.url)).not.toContain(new URL(first.url).password);
+    expect(redactor.redact(second.url)).not.toContain(new URL(second.url).password);
     const tables = await query<{ n: string }>(
       second.url,
       "select count(*)::text as n from pg_tables where schemaname = 'public'",
@@ -176,10 +189,22 @@ describe.skipIf(!reachable)("test databases on a test server", () => {
     await lingering.end().catch(() => undefined);
   });
 
-  it("serialises prepares of one slot", async () => {
+  it("serialises prepares of one slot: the last one's address is the one that works", async () => {
     const results = await Promise.all([dbs.prepare(54), dbs.prepare(54), dbs.prepare(54)]);
-    expect(new Set(results.map((r) => r.url)).size).toBe(1);
-    expect(await connectError(results[0]!.url)).toBeNull();
+    expect(new Set(results.map((r) => r.url)).size).toBe(3);
+    expect(await connectError(results[2]!.url)).toBeNull();
+    expect(await connectError(results[0]!.url)).toBe("28P01");
+  });
+
+  it("closes CONNECT on databases a slot's role makes, for every other slot's role (review m5)", async () => {
+    const a = await dbs.prepare(55);
+    await query(a.url, 'create database "polvo_t55_extra"');
+    // The owner re-opens it on purpose: the next prepare closes it again.
+    await query(withDatabase(a.url, "polvo_t55_extra"), 'grant connect on database "polvo_t55_extra" to public');
+    const b = await dbs.prepare(60);
+    expect(await connectError(withDatabase(b.url, "polvo_t55_extra"))).toBe("42501");
+    // Its owner still connects.
+    expect(await connectError(withDatabase(a.url, "polvo_t55_extra"))).toBeNull();
   });
 
   it("refuses a slot out of range", async () => {

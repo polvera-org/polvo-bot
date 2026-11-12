@@ -34,6 +34,10 @@ export const LIVE_SERVER_MESSAGE =
 const MAX_SLOT = 63;
 const CONNECT_TIMEOUT_MS = 5_000;
 const REDACTOR_SOURCE = "test-databases";
+/** Passwords per slot the redactor keeps masking after the slot moved on. */
+const KEEP_PASSWORDS = 4;
+/** How often the CONNECT sweep runs while started. */
+const SWEEP_MS = 60_000;
 
 /** The role and database name of a slot. */
 export const testDbName = (slot: number): string => `polvo_t${slot}`;
@@ -82,17 +86,19 @@ async function identity(url: string, query: string): Promise<string> {
 }
 
 export function createTestDatabases(d: TestDatabasesDeps): TestDatabases {
-  const passwords = new Map<number, string>();
+  /** Per slot, its recent passwords, newest last (the redactor keeps masking an old run's). */
+  const passwords = new Map<number, string[]>();
   const chains = new Map<number, Promise<unknown>>();
   /** The test server's `pg_postmaster_start_time()` when template1 was prepared. */
   let templateFor: string | null = null;
   let started = false;
   let stopped = false;
+  let sweeper: NodeJS.Timeout | null = null;
 
   // The admin password is never handed out, but a driver error may quote the URL.
   const adminPassword = decodeURIComponent(new URL(d.adminUrl).password);
   const registerSecrets = () =>
-    d.redactor.setSource(REDACTOR_SOURCE, [adminPassword, ...passwords.values()].filter(Boolean));
+    d.redactor.setSource(REDACTOR_SOURCE, [adminPassword, ...[...passwords.values()].flat()].filter(Boolean));
   registerSecrets();
 
   async function prepareTemplate(): Promise<void> {
@@ -103,6 +109,31 @@ export function createTestDatabases(d: TestDatabasesDeps): TestDatabases {
     });
   }
 
+  /**
+   * Revokes CONNECT from PUBLIC on every database a slot role owns (review m5). Postgres has no
+   * default privilege for databases, so one a run makes (`create database`, or a later `grant`
+   * by its owner) is open to every other slot's role until this runs: at each prepare and every
+   * SWEEP_MS while started.
+   */
+  async function closeSlotDatabases(c: pg.Client): Promise<void> {
+    const open = await c.query<{ datname: string }>(
+      `select d.datname from pg_database d join pg_roles r on r.oid = d.datdba
+        where r.rolname ~ '^polvo_t[0-9]+$'
+          and (d.datacl is null
+               or exists (select 1 from aclexplode(d.datacl) a
+                           where a.grantee = 0 and a.privilege_type = 'CONNECT'))`,
+    );
+    for (const row of open.rows)
+      await c.query(`revoke all on database ${ident(row.datname)} from public`);
+  }
+
+  async function sweep(): Promise<void> {
+    if (stopped || !started) return;
+    await withClient(d.adminUrl, closeSlotDatabases).catch((err: unknown) =>
+      d.log.warn({ err: d.redactor.redactError(err) }, "test databases: the CONNECT sweep failed"),
+    );
+  }
+
   async function startTimeOf(c: pg.Client): Promise<string> {
     const r = await c.query<{ t: string }>("select pg_postmaster_start_time()::text as t");
     return r.rows[0]!.t;
@@ -110,12 +141,11 @@ export function createTestDatabases(d: TestDatabasesDeps): TestDatabases {
 
   async function provision(slot: number): Promise<{ url: string }> {
     const name = testDbName(slot);
-    let password = passwords.get(slot);
-    if (!password) {
-      password = randomBytes(24).toString("hex");
-      passwords.set(slot, password);
-      registerSecrets();
-    }
+    // A fresh password for every run (review m4): a process the slot's last run left behind, or
+    // that run's copy of the address, cannot reach the next run's data.
+    const password = randomBytes(24).toString("hex");
+    passwords.set(slot, [...(passwords.get(slot) ?? []), password].slice(-KEEP_PASSWORDS));
+    registerSecrets();
     await withClient(d.adminUrl, async (c) => {
       // The test server restarted since start (tmpfs: empty again): template1 needs its
       // extensions back before the slot's database is copied from it.
@@ -126,18 +156,24 @@ export function createTestDatabases(d: TestDatabasesDeps): TestDatabases {
           templateFor = now;
         }
       }
+      const exists = await c.query("select 1 from pg_roles where rolname = $1", [name]);
+      const attrs = `login createdb nosuperuser nocreaterole noreplication nobypassrls password ${c.escapeLiteral(password)}`;
+      await c.query(`${exists.rowCount ? "alter" : "create"} role ${ident(name)} ${attrs}`);
+      // The new password is set: end every session the role still has, on any database.
+      await c.query(
+        "select pg_terminate_backend(pid) from pg_stat_activity where usename = $1 and pid <> pg_backend_pid()",
+        [name],
+      );
       const owned = await c.query<{ datname: string }>(
         "select d.datname from pg_database d join pg_roles r on r.oid = d.datdba where r.rolname = $1",
         [name],
       );
       for (const row of owned.rows)
         await c.query(`drop database if exists ${ident(row.datname)} with (force)`);
-      const exists = await c.query("select 1 from pg_roles where rolname = $1", [name]);
-      const attrs = `login createdb nosuperuser nocreaterole noreplication nobypassrls password ${c.escapeLiteral(password!)}`;
-      await c.query(`${exists.rowCount ? "alter" : "create"} role ${ident(name)} ${attrs}`);
       await c.query(`create database ${ident(name)} owner ${ident(name)}`);
       // By default every role may connect to every database: another slot's role must not.
       await c.query(`revoke all on database ${ident(name)} from public`);
+      await closeSlotDatabases(c);
     });
     const u = new URL(d.adminUrl);
     u.username = name;
@@ -162,6 +198,8 @@ export function createTestDatabases(d: TestDatabasesDeps): TestDatabases {
       await prepareTemplate();
       templateFor = await withClient(d.adminUrl, startTimeOf);
       started = true;
+      sweeper = setInterval(() => void sweep(), SWEEP_MS);
+      sweeper.unref?.();
       d.log.info({ server: serverOf(d.adminUrl) }, "test databases ready");
     },
 
@@ -181,6 +219,8 @@ export function createTestDatabases(d: TestDatabasesDeps): TestDatabases {
 
     async stop() {
       stopped = true;
+      if (sweeper) clearInterval(sweeper);
+      sweeper = null;
       await Promise.allSettled([...chains.values()]);
       chains.clear();
       if (started) d.log.info({}, "test databases stopped");
