@@ -198,6 +198,8 @@ export function agentRoutes(app: ZApp, ctx: RouteContext): void {
               defaultWorkspaceId: folders.defaultWorkspaceId,
               runCapMicrousd: microusdOrNull(b.perRunLimitUsd),
               weekCapMicrousd: microusdOrNull(b.weeklyLimitUsd),
+              // The owner's own act (design 12.5): only this route, the patch and setup write it.
+              ...(b.canLead !== undefined ? { canLead: b.canLead } : {}),
             });
           } catch (err) {
             if (!isUniqueViolation(err) || b.slug) throw err;
@@ -244,6 +246,7 @@ export function agentRoutes(app: ZApp, ctx: RouteContext): void {
           ...(b.directChat !== undefined ? { directChat: b.directChat } : {}),
           ...(b.perRunLimitUsd !== undefined ? { runCapMicrousd: microusdOrNull(b.perRunLimitUsd) } : {}),
           ...(b.weeklyLimitUsd !== undefined ? { weekCapMicrousd: microusdOrNull(b.weeklyLimitUsd) } : {}),
+          ...(b.canLead !== undefined ? { canLead: b.canLead } : {}),
         };
         if (Object.keys(patch).length) await updateAgent(db, g.agent.id, patch);
         if (b.skills !== undefined) await setAgentSkills(db, g.agent.id, b.skills);
