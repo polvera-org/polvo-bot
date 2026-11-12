@@ -1694,6 +1694,11 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
       return checkoutLocks.acquireRun(lockKey(checkoutPath));
     },
 
+    /** The run holding `lease` is ending: no leased action starts on this checkout any more. */
+    revokeLease(checkoutPath: string, lease: Release): void {
+      checkoutLocks.revoke(lockKey(checkoutPath), lease);
+    },
+
     isRunning(checkoutPath: string): boolean {
       return checkoutLocks.isRunning(lockKey(checkoutPath));
     },

@@ -90,6 +90,15 @@ export class CheckoutLocks {
     return lease;
   }
 
+  /**
+   * The run is ending (orchestration review m1): no leased action may start from now on, though
+   * the checkout stays held until the lease is called. A leased action already past its check
+   * finishes; `settle` waits for it. A different holder (a later run) is left alone.
+   */
+  revoke(key: string, lease: Release): void {
+    if (this.holders.get(key) === lease) this.holders.delete(key);
+  }
+
   isRunning(key: string): boolean {
     return (this.runs.get(key) ?? 0) > 0;
   }

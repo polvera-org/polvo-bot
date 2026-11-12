@@ -1655,6 +1655,9 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     a.watchdog?.stop();
     if (a.checkpoint) clearInterval(a.checkpoint);
     a.abort.abort();
+    // A tool call past its own `ending()` check cannot start a leased action (a merge) from here
+    // on, so nothing moves the copy's files while the fold below runs (orchestration review m1).
+    if (a.mainLease && a.workdir) workspaces.revokeLease(a.workdir.path, a.mainLease);
 
     if (a.scope) {
       const scope = a.scope;

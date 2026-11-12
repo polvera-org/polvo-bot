@@ -42,6 +42,38 @@ describe("CheckoutLocks with a lease", () => {
     expect(await l.action("c", () => Promise.resolve(6))).toBe(6);
   });
 
+  test("revoke: no leased action starts once the run is ending, though the checkout stays held (review m1)", async () => {
+    const l = new CheckoutLocks();
+    const lease = await l.acquireRun("c");
+    const g = gate();
+    const inFlight = l.action("c", () => g.p.then(() => "merged"), { lease });
+    await tick(); // past its holder check, inside the action
+    // Queued behind the one in flight: it re-checks the holder when its turn comes.
+    const queued = l.action("c", () => Promise.resolve("late"), { lease });
+    l.revoke("c", lease);
+    await expect(l.action("c", () => Promise.resolve("new"), { lease })).rejects.toMatchObject({
+      code: "busy",
+    });
+    // The checkout is still the run's: no plain action either.
+    await expect(l.action("c", () => Promise.resolve("plain"))).rejects.toMatchObject({
+      code: "busy",
+    });
+    let settled = false;
+    const s = l.settle("c").then(() => (settled = true));
+    await tick();
+    expect(settled).toBe(false);
+    g.open();
+    expect(await inFlight).toBe("merged");
+    await expect(queued).rejects.toMatchObject({ code: "busy" });
+    await s;
+    // Revoking another lease, or twice, changes nothing; the lease still frees the checkout.
+    l.revoke("c", () => {});
+    l.revoke("c", lease);
+    lease();
+    await tick();
+    expect(l.isRunning("c")).toBe(false);
+  });
+
   test("two leased actions of one run do not overlap", async () => {
     const l = new CheckoutLocks();
     const lease = await l.acquireRun("c");
