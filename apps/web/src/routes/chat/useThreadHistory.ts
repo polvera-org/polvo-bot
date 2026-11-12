@@ -1,6 +1,6 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
-import { getThreadTranscript, useThreadTranscript } from "../../api";
+import { getThreadTranscript, useInvalidateSpace, useThreadTranscript } from "../../api";
 import { mergeOlder, mergeTail, type History } from "./history";
 
 export interface ThreadHistory {
@@ -36,6 +36,23 @@ export function useThreadHistory(threadId: string): ThreadHistory {
     setHeld(mergeTail(held, page));
   }
   const history = held;
+
+  // News about a lead's children came in (a report, a decision, a pull request): its children
+  // and the review queue (the dock's count) are read again now, not at their next poll.
+  const invalidate = useInvalidateSpace();
+  // `undefined`: no page yet. The first page's note is not news: what it says is already read.
+  const newestNote = page
+    ? (page.items.findLast((i) => i.kind === "child_note")?.id ?? null)
+    : undefined;
+  const seenNote = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    if (newestNote === undefined || newestNote === seenNote.current) return;
+    const first = seenNote.current === undefined;
+    seenNote.current = newestNote;
+    if (first || newestNote === null) return;
+    void invalidate("children");
+    void invalidate("review");
+  }, [newestNote, invalidate]);
   const cursor = history?.prevCursor ?? null;
 
   const loadOlder = useCallback(() => {

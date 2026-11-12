@@ -1,7 +1,7 @@
 import type { RunEvent } from "@polvo/shared";
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 
-import { subscribeRun, type RunDto } from "../../api";
+import { subscribeRun, useInvalidateSpace, type RunDto } from "../../api";
 import { applyRunEvent, isRunning, newRunView, type RunView } from "./run";
 
 type Action =
@@ -26,6 +26,16 @@ const TOUCHES_THREAD: ReadonlySet<RunEvent["type"]> = new Set([
   "approval.resolved",
   "delegation.started",
   "report",
+]);
+
+/**
+ * Events of a lead about its children: the children strip and the review queue (and the dock's
+ * count) are read again at once instead of at their next poll.
+ */
+const TOUCHES_CHILDREN: ReadonlySet<RunEvent["type"]> = new Set([
+  "child.started",
+  "child.merged",
+  "review.requested",
 ]);
 
 export interface LiveRunState {
@@ -53,10 +63,15 @@ export function useLiveRun(
   const [lost, setLost] = useState(false);
   /** The run whose stream is reconnecting, so a new run starts out connected. */
   const [reconnectingRun, setReconnectingRun] = useState<string | null>(null);
+  const invalidate = useInvalidateSpace();
+  const invalidateRef = useRef(invalidate);
   const refreshRef = useRef(refresh);
   useEffect(() => {
     refreshRef.current = refresh;
   }, [refresh]);
+  useEffect(() => {
+    invalidateRef.current = invalidate;
+  }, [invalidate]);
   const runId = live?.runId ?? null;
   const activeId = activeRun?.id ?? null;
   const activeStatus = activeRun?.status ?? "queued";
@@ -75,6 +90,10 @@ export function useLiveRun(
       onEvent: (event) => {
         dispatch({ type: "event", event });
         if (TOUCHES_THREAD.has(event.type)) void refreshRef.current().catch(() => undefined);
+        if (TOUCHES_CHILDREN.has(event.type)) {
+          void invalidateRef.current("children");
+          if (event.type !== "child.started") void invalidateRef.current("review");
+        }
       },
       onEnd: (reason) => {
         setReconnectingRun(null);

@@ -1,16 +1,21 @@
 import type { CapacityDto, ChildDto, ChildList, ChildMergeResult } from "@polvo/shared";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { useActiveSpaceId } from "../state/activeSpace";
-import { request } from "./client";
+import { ApiError, request } from "./client";
 import { useInvalidateSpace } from "./hooks";
 import { spaceKey } from "./queryClient";
 
 /**
- * Orchestration: a lead chat's children and the machine's run slots. The capacity call is wired to
- * the real API (web-wire-chats). The children calls are still PROVISIONAL (web-proto, on the mock):
- * routes and shapes are those of `docs/plans/orchestration.design.md` sections 4.2, 11 and 12.6;
- * `web-wire-orch` checks them against the real API.
+ * Orchestration: a lead chat's children and the machine's run slots, on the real API
+ * (`apps/api/src/routes/children.ts`, `routes/instance.ts`; design 4.2, 11.8, 12.6).
+ *
+ * - `GET /api/threads/:id/children` → `{ items }`, oldest first. 404 for a chat not in the space.
+ * - `POST /api/children/:id/stop` `{ discard }` → the child. 409 `closed`, `child_busy` (discard
+ *   of a child still working).
+ * - `POST /api/children/:id/merge` → `{ child, outcome }`. `in_review`: over a limit, an item is
+ *   open now and `child.reviewItemId` is set. 409 `closed`, `child_busy`, `in_review`,
+ *   `lead_moved`, `needs_repository`.
  */
 export type Child = ChildDto;
 export type { CapacityDto, ChildMergeResult };
@@ -48,20 +53,45 @@ export function useChildren(threadId: string, enabled = true) {
   });
 }
 
+/**
+ * Puts the child the server answered into its lead's list at once, so the row says what happened
+ * (its review link, its closed look) before the next poll.
+ */
+function usePutChild() {
+  const qc = useQueryClient();
+  const spaceId = useActiveSpaceId();
+  return (c: Child) =>
+    qc.setQueryData<Child[]>(spaceKey(spaceId, "children", c.leadThreadId), (list) =>
+      list?.map((x) => (x.id === c.id ? c : x)),
+    );
+}
+
+/** A 409 means the list on screen is behind: read it again. */
+const isRefusal = (err: unknown) => err instanceof ApiError && err.status === 409;
+
 export function useStopChild() {
   const invalidate = useInvalidateSpace();
+  const put = usePutChild();
   return useMutation({
     mutationFn: ({ id, discard }: { id: string; discard?: boolean }) => stopChild(id, discard),
-    onSuccess: () => Promise.all([invalidate("children"), invalidate("threads")]),
+    onSuccess: (c) => {
+      put(c);
+      return Promise.all([invalidate("children"), invalidate("threads"), invalidate("review")]);
+    },
+    onError: (err) => (isRefusal(err) ? invalidate("children") : undefined),
   });
 }
 
 export function useMergeChild() {
   const invalidate = useInvalidateSpace();
+  const put = usePutChild();
   return useMutation({
     mutationFn: (id: string) => mergeChild(id),
-    onSuccess: () =>
-      Promise.all([invalidate("children"), invalidate("threads"), invalidate("review")]),
+    onSuccess: (res) => {
+      put(res.child);
+      return Promise.all([invalidate("children"), invalidate("threads"), invalidate("review")]);
+    },
+    onError: (err) => (isRefusal(err) ? invalidate("children") : undefined),
   });
 }
 

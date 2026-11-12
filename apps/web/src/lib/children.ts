@@ -1,6 +1,8 @@
 import type { ChildState, MergeOutcome, ReviewReason } from "@polvo/shared";
 import type { StatusTone } from "@polvo/ui";
 
+import { ApiError, errorMessage } from "../api/client";
+
 /**
  * Orchestration in the owner's words: a child's state, why something is in the review queue,
  * how far back in the queue a run waits. One place, so the chat, the children strip and the
@@ -129,6 +131,43 @@ export function mergeOutcomeWords(outcome: MergeOutcome): { title: string; varia
     case "in_review":
       return { title: "Over a limit: it is in your review queue.", variant: "info" };
   }
+}
+
+/** The `details.reason` of a refusal (409), or null. */
+export function refusalReason(err: unknown): string | null {
+  if (!(err instanceof ApiError) || err.status !== 409) return null;
+  const d = err.details;
+  return typeof d === "object" && d !== null && typeof (d as { reason?: unknown }).reason === "string"
+    ? (d as { reason: string }).reason
+    : null;
+}
+
+/**
+ * A refused child or review action, as a plain sentence for the owner. The server's own sentences
+ * are written for the lead's model (they name tools like `stop_child`), so the known reasons get
+ * the owner's words here; anything else falls back to `errorMessage`.
+ */
+export function refusalWords(err: unknown, fallback: string, title?: string): string {
+  const it = title ?? "This child";
+  switch (refusalReason(err)) {
+    case "not_open":
+      return "Someone already decided this one. The list now shows where it stands.";
+    case "wrong_kind":
+      return "That answer doesn't fit this item. The list now shows what it needs.";
+    case "closed":
+      return `${it} is already closed: its copy is gone.`;
+    case "child_busy":
+      return `${it} is still working. Wait for its report, or stop it first.`;
+    case "in_review":
+      return `${it} is in your review queue. Decide it there.`;
+    case "lead_moved":
+      return "The lead's chat moved to another folder, so this can't merge here.";
+    case "needs_repository":
+      return "This needs a folder that is a git repository.";
+  }
+  if (err instanceof ApiError && err.code === "validation_error")
+    return "Something in that answer isn't valid. Check it and try again.";
+  return errorMessage(err, fallback);
 }
 
 /** "+1,104 −326". */

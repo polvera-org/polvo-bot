@@ -6,9 +6,21 @@ import { AgentAvatar, Button, Icon, StatusPill, useToast, type AgentAvatarState 
 import { useState } from "react";
 import { Link, useNavigate } from "react-router";
 
-import { errorMessage, useChildren, useMergeChild, useStopChild, type Child } from "../../api";
+import {
+  useChildren,
+  useMergeChild,
+  useStopChild,
+  type Child,
+  type ChildMergeResult,
+} from "../../api";
 import { useAgentLook } from "../../lib/agents";
-import { childStatus, diffWords, filesWords, mergeOutcomeWords } from "../../lib/children";
+import {
+  childStatus,
+  diffWords,
+  filesWords,
+  mergeOutcomeWords,
+  refusalWords,
+} from "../../lib/children";
 import { formatCost } from "./run";
 
 import "./children.css";
@@ -92,7 +104,16 @@ function ChildRow({ child }: { child: Child }) {
         ? "Checks failed"
         : "No checks yet";
   const fail = (err: unknown, fallback: string) =>
-    toast({ title: errorMessage(err, fallback), variant: "danger" });
+    toast({ title: refusalWords(err, fallback, child.title), variant: "danger" });
+  const merged = (res: ChildMergeResult) => {
+    const words = mergeOutcomeWords(res.outcome);
+    // Over a limit: an item is open now. Say so and take the owner there (design 13.2).
+    toast(
+      res.outcome === "in_review"
+        ? { ...words, action: { label: "Open the review", onClick: () => void navigate("/review") } }
+        : words,
+    );
+  };
 
   return (
     <li
@@ -130,6 +151,11 @@ function ChildRow({ child }: { child: Child }) {
         {!child.closed && child.state === "in_review" && child.reviewItemId ? (
           <Link className="child-row__link" to="/review">
             Open the review
+          </Link>
+        ) : null}
+        {!child.closed && child.state === "in_review" && !child.reviewItemId ? (
+          <Link className="child-row__link" to={`/chat/${child.threadId}`}>
+            Approve in its chat
           </Link>
         ) : null}
         {child.prUrl ? (
@@ -170,7 +196,7 @@ function ChildRow({ child }: { child: Child }) {
                   loading={merge.isPending}
                   onClick={() =>
                     merge.mutate(child.id, {
-                      onSuccess: (res) => toast(mergeOutcomeWords(res.outcome)),
+                      onSuccess: merged,
                       onError: (err) => fail(err, "Couldn't merge it. Try again."),
                     })
                   }

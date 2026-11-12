@@ -15,7 +15,7 @@ import { useState } from "react";
 import { Link } from "react-router";
 
 import {
-  errorMessage,
+  ApiError,
   useChildren,
   useDecideReview,
   useReview,
@@ -25,7 +25,14 @@ import {
 import { PageScaffold } from "../../components/PageScaffold";
 import { QueryView } from "../../components/QueryView";
 import { useAgentLook } from "../../lib/agents";
-import { diffWords, filesWords, reasonWords, type Limits } from "../../lib/children";
+import {
+  diffWords,
+  filesWords,
+  mergeOutcomeWords,
+  reasonWords,
+  refusalWords,
+  type Limits,
+} from "../../lib/children";
 import { relativeDay } from "../../lib/dates";
 
 import "./review.css";
@@ -86,8 +93,18 @@ function ReviewEntry({ item, limits }: { item: ReviewItem; limits: Limits }) {
     decide.mutate(
       { id: item.id, decision },
       {
-        onSuccess: () => toast({ title: done, variant: "success" }),
-        onError: (err) => toast({ title: errorMessage(err, "Couldn't do that. Try again."), variant: "danger" }),
+        // An approve says what the merge did (it can wait for the lead's turn, or meet conflicts).
+        onSuccess: (res) =>
+          toast(
+            res.outcome && res.outcome !== "merged"
+              ? mergeOutcomeWords(res.outcome)
+              : { title: done, variant: "success" },
+          ),
+        onError: (err) =>
+          toast({
+            title: refusalWords(err, "Couldn't do that. Try again.", item.child.title),
+            variant: "danger",
+          }),
       },
     );
 
@@ -195,13 +212,20 @@ function ReviewEntry({ item, limits }: { item: ReviewItem; limits: Limits }) {
                 toast({ title: `Sent back to ${item.child.agentName}.`, variant: "success" });
               },
               onError: (err) =>
-                toast({ title: errorMessage(err, "Couldn't send it back. Try again."), variant: "danger" }),
+                toast({ title: sendBackRefusal(err, item.child.title), variant: "danger" }),
             },
           )
         }
       />
     </li>
   );
+}
+
+/** A refused send back: the server's 400 is about the note, everything else as any refusal. */
+function sendBackRefusal(err: unknown, title: string): string {
+  if (err instanceof ApiError && err.code === "validation_error")
+    return "Write what should change. The child reads your note.";
+  return refusalWords(err, "Couldn't send it back. Try again.", title);
 }
 
 /** Send back needs a note: it goes to the child as a message and starts its next run. */
