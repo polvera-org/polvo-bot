@@ -126,22 +126,29 @@ describe.skipIf(!reachable)("merge_child and sync_child", () => {
     }
   });
 
-  it("sends 26 files to the owner (files), and a sensitive path or CI file too", async () => {
+  // One family per test: four in one test outgrew the timeout under a whole-repo run.
+  it("sends 26 files to the owner (files)", async () => {
     const many = await family(t);
     for (let i = 0; i < 26; i++) put(many.childDir, `many/f${i}.txt`, `${i}\n`);
     await leadRun(t, many.lead, [merge(many)]);
     expect(merged(many)).toMatchObject({ state: "in_review", reasons: ["files"], files: 26 });
+  });
 
+  it("sends a sensitive path to the owner (sensitive_file)", async () => {
     const attrs = await family(t);
     put(attrs.childDir, "sub/.gitattributes", "*.bin filter=evil\n");
     await leadRun(t, attrs.lead, [merge(attrs)]);
     expect(merged(attrs)).toMatchObject({ state: "in_review", reasons: ["sensitive_file"] });
+  });
 
+  it("sends a CI file to the owner (ci, publish_guard)", async () => {
     const ci = await family(t);
     put(ci.childDir, ".github/workflows/ci.yml", "on: push\n");
     await leadRun(t, ci.lead, [merge(ci)]);
     expect(merged(ci).reasons).toEqual(["ci", "publish_guard"]);
+  });
 
+  it("sends a small change to the owner when the lead asks (lead_choice)", async () => {
     const asked = await family(t);
     put(asked.childDir, "small.txt", "x\n");
     await leadRun(t, asked.lead, [merge(asked, { route: "review" })]);
