@@ -21,6 +21,7 @@ import {
   parseWriteup,
   writeupPrompt,
 } from "../../src/sessions/writeup.js";
+import { nextRemoteNames } from "../../src/sessions/actions.js";
 import { owner, startEngine, until } from "../support/engine.js";
 import type { TestEngine } from "../support/engine.js";
 import { SKIP_MESSAGE, openTestDb, postgresReachable } from "../support/safety-db.js";
@@ -452,6 +453,44 @@ describe.skipIf(!reachable)("writeups in the engine", () => {
       () => gitOut(remote, "rev-parse", "refs/heads/polvo/add-greeting-card-2") === c2.sha,
       "the second push",
     );
+  });
+
+  it("a name taken after the card is never updated: the push takes the next one (m1)", async () => {
+    const ws = await t.workspace();
+    const remote = path.join(t.dataDir, "remotes", `${ws.id}.git`);
+    mkdirSync(remote, { recursive: true });
+    execFileSync("git", ["init", "-q", "--bare", "-b", "main", remote]);
+    await t.db((d) => updateWorkspace(d, ws.id, { remoteUrl: remote }));
+    const agent = await t.agent({ name: "Quill", defaultWorkspaceId: ws.id });
+    const ref = await t.engine.threads.open(t.space, agent.id);
+    const first = await say(ref.threadId, "race", [
+      { writeFile: { path: "src/race.ts", content: "export const r = 1;\n" } },
+      ...fakeScripts.reply("ok"),
+    ]);
+    const c1 = await t.engine.sessions.commit(t.space, ref.sessionId, { message: "feat: race", by: by() });
+    const asked = await t.engine.sessions.requestPr(t.space, ref.sessionId, {
+      title: "Race me",
+      body: "",
+      by: by(),
+    });
+    expect((await t.engine.approvals.get(t.space, asked.approvalId)).binding).toMatchObject({
+      remoteBranch: "polvo/race-me",
+    });
+    // While the card waits, someone pushes polvo/race-me at the base commit, an ancestor of ours.
+    const base = gitOut(first.req.workdir, "rev-parse", `${c1.sha}^`);
+    execFileSync("git", ["--git-dir", remote, "fetch", "-q", first.req.workdir, `${base}:refs/heads/main`]);
+    execFileSync("git", ["--git-dir", remote, "update-ref", "refs/heads/polvo/race-me", base]);
+
+    await t.engine.approvals.decide(t.space, asked.approvalId, "approve", { userId: t.ownerId, via: "app" });
+    const messages = () => t.db((d) => listSessionMessages(d, ref.sessionId));
+    await until(
+      async () => (await messages()).some((m) => m.text.startsWith("Pushed polvo/race-me-2")),
+      "the push",
+    );
+    expect(gitOut(remote, "rev-parse", "refs/heads/polvo/race-me")).toBe(base);
+    expect(gitOut(remote, "rev-parse", "refs/heads/polvo/race-me-2")).toBe(c1.sha);
+    expect(nextRemoteNames("polvo/x-3", "abcdef1234")).toEqual(["polvo/x-3", "polvo/x-4", "polvo/x-abcdef1"]);
+    expect(nextRemoteNames("polvo/x", "abcdef1234")).toHaveLength(5);
   });
 
   it("the writeup ask runs on a fork and does not hold the chat; no fork, no ask (M4)", async () => {

@@ -23,7 +23,7 @@ import {
   updateWorkspace,
 } from "@polvo/db";
 import type { Session, SessionChanges, SessionWorkspace, Workspace } from "@polvo/db";
-import { isWorkspaceError, stripUserInfo } from "@polvo/workspaces";
+import { POLVO_REMOTE_BRANCH_RE, isWorkspaceError, stripUserInfo } from "@polvo/workspaces";
 import type { CheckoutRef, CheckoutStatus, FilePatch, Release, Workspaces } from "@polvo/workspaces";
 
 import type { ApprovalView, EngineApprovals } from "../approvals/index.js";
@@ -184,6 +184,20 @@ function refuseOnHelper(session: Session): void {
     );
 }
 
+/** The remote names tried for one branch, in order (decision 13): the name, `-2` to `-4`, the short sha. */
+export function remoteNameCandidates(base: string, tipSha: string): string[] {
+  return [base, `${base}-2`, `${base}-3`, `${base}-4`, `${base}-${tipSha.slice(0, 7)}`];
+}
+
+/** `name`, then the candidates after it (a push that found `name` taken). Unknown shape: just `name`. */
+export function nextRemoteNames(name: string, tipSha: string): string[] {
+  const sha = tipSha.slice(0, 7);
+  const base = name.replace(new RegExp(`-(?:[234]|${sha})$`), "");
+  const all = remoteNameCandidates(base, tipSha);
+  const at = all.indexOf(name);
+  return at < 0 ? [name] : all.slice(at);
+}
+
 export function createSessionActions(d: SessionActionsDeps) {
   const { spaces, workspaces, approvals, audit, redactor } = d;
   const writeups = createWriteups({ ...(d.ask ? { ask: d.ask } : {}), redactor });
@@ -247,8 +261,7 @@ export function createSessionActions(d: SessionActionsDeps) {
     const recorded = await workspaces.remoteBranchOf(ref).catch(() => null);
     if (recorded) return recorded;
     if (o.pushedBefore) return ref.branch;
-    const base = `polvo/${o.slug}`;
-    const candidates = [base, `${base}-2`, `${base}-3`, `${base}-4`, `${base}-${o.tipSha.slice(0, 7)}`];
+    const candidates = remoteNameCandidates(`polvo/${o.slug}`, o.tipSha);
     const headOf = async (branch: string): Promise<string | null> => {
       const look = (auth?: Parameters<Workspaces["remoteHead"]>[0]["auth"]) =>
         workspaces.remoteHead({
@@ -696,14 +709,31 @@ export function createSessionActions(d: SessionActionsDeps) {
         );
         return;
       }
-      const remoteBranch = b.remoteBranch ?? b.branch;
-      const push = (auth?: Parameters<Workspaces["push"]>[1]["auth"]) =>
-        workspaces.push(ref, {
-          remoteUrl: b.remoteUrl,
-          baseBranch: b.base,
-          remoteBranch,
-          ...(auth ? { auth } : {}),
-        });
+      let remoteBranch = b.remoteBranch ?? b.branch;
+      // A polvo/* name not pushed before is created, never updated (review m1): someone may have
+      // made a branch of that name since the card, even at an ancestor of ours. Taken: the next
+      // name, a few times. A name pushed before is updated as usual (no force either way).
+      const recordedNow = await workspaces.remoteBranchOf(ref).catch(() => null);
+      const createOnly =
+        POLVO_REMOTE_BRANCH_RE.test(remoteBranch) && remoteBranch !== recordedNow;
+      const names = createOnly ? nextRemoteNames(remoteBranch, b.tipSha) : [remoteBranch];
+      const push = async (auth?: Parameters<Workspaces["push"]>[1]["auth"]) => {
+        for (let i = 0; ; i++) {
+          try {
+            await workspaces.push(ref, {
+              remoteUrl: b.remoteUrl,
+              baseBranch: b.base,
+              remoteBranch: names[i]!,
+              ...(createOnly ? { createOnly: true } : {}),
+              ...(auth ? { auth } : {}),
+            });
+            remoteBranch = names[i]!;
+            return;
+          } catch (err) {
+            if (!(createOnly && isWorkspaceError(err, "stale") && i + 1 < names.length)) throw err;
+          }
+        }
+      };
       let prUrl: string | null = null;
       let compare: string | null = null;
       const afterPush = async (token: string | null) => {
