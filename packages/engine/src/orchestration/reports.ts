@@ -15,7 +15,7 @@ import {
   setChildState,
   storeChildReport,
 } from "@polvo/db";
-import type { Child } from "@polvo/db";
+import type { Child, Message } from "@polvo/db";
 
 import { inSpace } from "../core/context.js";
 import { clip, sleep } from "../core/util.js";
@@ -27,13 +27,27 @@ import type { Ctx, Reports } from "./service.js";
 /** The longest report summary a `child_note` card entry carries. */
 export const CARD_SUMMARY_CHARS = 600;
 
+const REPORT_KEY_PREFIX = "orch:report:";
+
 /** The idempotency key of one batch: the rows and the exact report each one was read with. */
 export function batchKey(rows: Pick<Child, "id" | "reportedAt">[]): string {
   const flat = [...rows]
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
     .map((r) => `${r.id}@${r.reportedAt?.toISOString() ?? ""}`)
     .join(",");
-  return `orch:report:${createHash("sha256").update(flat).digest("hex").slice(0, 32)}`;
+  return `${REPORT_KEY_PREFIX}${createHash("sha256").update(flat).digest("hex").slice(0, 32)}`;
+}
+
+/**
+ * A waiting message this module wrote: a host message with a report batch's key or a `child_note`
+ * card. Another host feature's waiting message does not start by itself after a restart (review m11).
+ */
+export function isReportMessage(
+  m: Pick<Message, "authorKind" | "idempotencyKey" | "card">,
+): boolean {
+  if (m.authorKind !== "system") return false;
+  if (m.idempotencyKey?.startsWith(`run:${REPORT_KEY_PREFIX}`)) return true;
+  return (m.card as { kind?: unknown } | null)?.kind === "child_note";
 }
 
 function realTimer(fn: () => void, ms: number): { cancel(): void } {
@@ -112,7 +126,7 @@ export function createReports(ctx: Ctx): Reports {
     // 4. A report message that waited in the lead's queue when the process died. Only that one
     // starts: an owner's waiting message does not start by itself after a restart (design 2.4).
     const waiting = await engine.threads.queued(space, leadThreadId);
-    const leftover = waiting.find((m) => m.authorKind === "system");
+    const leftover = waiting.find(isReportMessage);
     if (leftover) {
       await engine.threads.sendQueued(space, leadThreadId, { messageId: leftover.id });
       return;
