@@ -168,7 +168,7 @@ export async function commitChild(
   const ref = copies.childRef;
   if (!ref) return;
   await ctx.actions.commitRef(space, copies.rt, copies.childSession, ref, {
-    message: `Work of ${defuse(child.title)}`,
+    message: `chore: save the work of ${defuse(child.title)}`,
     by: { userId: copies.rt.owner.userId },
   });
 }
@@ -406,7 +406,7 @@ async function mergeOne(ctx: Ctx, space: SpaceRef, item: ReviewItem): Promise<Me
   // 3. The lead's work (no lease: the lead is idle), then the trial merge.
   try {
     await ctx.actions.commitRef(space, copies.rt, copies.leadSession, leadRef, {
-      message: `Before merging ${child.title}`,
+      message: `chore: save work before merging ${defuse(child.title)}`,
       by: { userId: copies.rt.owner.userId },
     });
   } catch (err) {

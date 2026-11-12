@@ -21,6 +21,7 @@ import type { ChildKind, ChildState, ReviewItem, ReviewKind, ReviewState } from 
 
 import { inSpace } from "../core/context.js";
 import { EngineError } from "../core/errors.js";
+import { defuse } from "../sessions/writeup.js";
 import { closeChild } from "./service.js";
 import type { Ctx } from "./service.js";
 import { mergeApprovedLocked, moveChild } from "./merge.js";
@@ -176,7 +177,7 @@ export function createReviewService(ctx: Ctx): ReviewService {
           const closed = await closeChild(ctx, space, now, {
             state: "rejected",
             by: o.by,
-            message: `Work of ${now.title} before the owner rejected it`,
+            message: `chore: save the work of ${defuse(now.title)} before the owner rejected it`,
           });
           const row = closed.ok ? closed.child : now;
           if (!closed.ok)
@@ -214,7 +215,7 @@ export function createReviewService(ctx: Ctx): ReviewService {
           const closed = await closeChild(ctx, space, now, {
             state: "pr_open",
             by: o.by,
-            message: `Work of ${now.title}`,
+            message: `chore: save the work of ${defuse(now.title)}`,
           });
           if (!closed.ok)
             ctx.log.warn(

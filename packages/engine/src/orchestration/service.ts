@@ -32,6 +32,7 @@ import type { FinishedRun } from "../runs/index.js";
 import type { SessionActions } from "../sessions/actions.js";
 import { checkoutRefOf } from "../sessions/workdir.js";
 import type { Workdirs } from "../sessions/workdir.js";
+import { defuse } from "../sessions/writeup.js";
 import type { RunScope } from "../tools/scope.js";
 import { childList, refuse, sentences } from "./refusals.js";
 import type { OrchestrationRefusal } from "./refusals.js";
@@ -403,7 +404,7 @@ export async function stopChild(
   const closed = await closeChild(ctx, space, now, {
     state: "stopped",
     by: o.by,
-    message: `Work of ${child.title} before it was dropped`,
+    message: `chore: save the work of ${defuse(child.title)} before it was dropped`,
   });
   if (!closed.ok) return closed;
   now = closed.child;

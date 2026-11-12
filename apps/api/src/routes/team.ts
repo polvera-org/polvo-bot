@@ -53,7 +53,7 @@ async function linesInUse(db: TenantDb): Promise<Set<string>> {
     from runs c
     join threads ct on ct.id = c.thread_id
     join threads lt on lt.id = ct.parent_thread_id
-    where c.status in ('queued', 'running') and lt.agent_id is not null`);
+    where c.status in ('queued', 'running') and c.agent_id is not null and lt.agent_id is not null`);
   return new Set(r.rows.map((x) => `${x.from_id}>${x.to_id}`));
 }
 

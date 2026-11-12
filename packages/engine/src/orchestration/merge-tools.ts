@@ -355,7 +355,7 @@ async function mergeLocked(
     // 3. The lead's work, under the lease.
     try {
       await ctx.actions.commitRef(space, copies.rt, copies.leadSession, leadRef, {
-        message: `Before merging ${defuse(child.title)}`,
+        message: `chore: save work before merging ${defuse(child.title)}`,
         by: { userId: copies.rt.owner.userId },
         lease,
       });
