@@ -1,0 +1,321 @@
+# Leads and children
+
+A lead is an agent that splits a job into parts and hands each part to a **child**: a chat of its
+own, working in the background in its own copy of the folder. When a child is done it reports,
+and the lead reads the report, checks the work and merges it. The owner talks to the lead and
+hears what matters; anything past the limits waits in the owner's **review queue**.
+
+This page is for owners and for developers. The internals are in the
+[engine README](../packages/engine/README.md#orchestration); the accepted risks are in
+[security.md](security.md#orchestration-accepted-risks).
+
+Words used here:
+
+| Word | Meaning |
+| --- | --- |
+| Chat | A conversation with one agent (a row of `threads`). An agent can have many |
+| Default chat | An agent's first chat. It never ends and cannot be archived |
+| Copy | A checkout of a folder, on its own `agent/<slug>` branch |
+| Lead chat | A chat that has started children |
+| Child | A chat started with `spawn`, with a lead chat as its parent. The web app calls them helpers |
+
+## Turning it on
+
+An agent leads only when its **Can lead** switch is on (agent editor, advanced section). The
+switch is `agents.can_lead`, set only by the owner: setup turns it on for the main agent, and
+`PATCH /api/agents/:id` with `canLead` changes it. No tool, automation or Market bundle sets it;
+every installed agent starts with it off. On a database made before this round the switch is off
+for every agent, including the main one: turn it on by hand.
+
+The lead's tools are offered only in a lead's own chat: a run at depth 0, in an agent chat that is
+not a child, of an agent with Can lead on. A child, a `delegate` helper and a routine never see
+them, and every call checks this again (refusal `not_lead`). A lead's run also gets a guide to
+leading children appended to its instructions (`packages/engine/src/orchestration/guide.ts`).
+
+Settings › Leads and merging holds the four numbers of the space (`/api/space/settings`):
+
+| Setting | Field | Default | Range |
+| --- | --- | --- | --- |
+| Helpers per lead chat | `maxChildren` | 5 | 0 to 20. 0 turns spawning off |
+| Most changed lines a lead merges on its own | `mergeMaxLines` | 1000 | 0 to 100000 |
+| Most changed files a lead merges on its own | `mergeMaxFiles` | 25 | 0 to 1000 |
+| Most conflicted files a lead fixes itself | `mergeMaxConflictFiles` | 5 | 0 to 100 |
+
+Git 2.38 or newer is required: merging uses `git merge-tree --write-tree`, and the API does not
+start with an older git.
+
+## Stacked and independent children
+
+| | Stacked | Independent |
+| --- | --- | --- |
+| When | The default, in the lead's own folder | `base: "branch"`, or another folder of the lead's agent |
+| Starts from | The lead's branch. The lead's unsaved work is committed first, so the child sees it | The folder's base branch |
+| Ends as | A merge into the lead's branch, here | A pull request the owner approves |
+| Brought up to date with | `sync_child` | Its pull request |
+
+A child works in exactly one folder: no extra folders. Its copy is never replaced: if it is gone,
+the child's next run fails with `workspace_unavailable` and its work is on its branch. `/clear` in
+a child chat keeps the copy, and a child chat cannot change folder.
+
+A child runs as its own agent (the lead itself, or an agent on the lead's team), with the
+intersection of its own grants and the lead's grants at spawn. That intersection also holds when
+the owner writes to the child directly. Its budget is an ordinary run cap of its agent: the
+space's and the agent's weekly caps and the limit of live children bound what children spend,
+not the lead's own run cap. A child's cost shows under the lead.
+
+## The lead's tools
+
+`child` in every input is the child's id, the first 8 or more characters of it, or its title
+(any case), among the children of the calling chat. Every tool that changes something runs one at
+a time per lead chat. A refusal is `{ status: "refused", reason, message }`, with one sentence
+that says what to do next; the codes are listed in
+`packages/engine/src/orchestration/refusals.ts`.
+
+| Tool | Input | What it does | Answer |
+| --- | --- | --- | --- |
+| `spawn` | `agent`, `task`, optional `context`, `title`, `base` (`lead` or `branch`), `folder` | Checks the team line, the limit of live children, the folder and the budget; commits the lead's work (stacked); makes the chat and its copy; sends the task. Does not wait for the child | `{ child, chat, agent, title, kind, branch, state: "queued" }` |
+| `children` | none | The open children and the ten most recently closed | Per child: `state`, `closed`, `branch`, `files`, `lines`, `behind` (commits of the lead's or base branch it lacks), `checks`, `checksStale`, `cost`, `pr`, `note` |
+| `message_child` | `child`, `text` | Writes to the child. A working child reads it after its current run | `{ state, queued }` |
+| `stop_child` | `child`, optional `discard` | Removes the child's waiting messages and stops its run. With `discard: true` it also closes the child: its work is committed to its branch, the copy is removed, the chat archived. A run that has not ended within 15 seconds of the stop is not discarded (`child_busy`) | `{ state, closed }` |
+| `sync_child` | `child` | Stacked only. Commits both sides and merges the lead's branch into the child's copy. Conflicts are written into the child's files with markers (state `conflicts`); then tell the child to fix them | `{ state, conflicts, behind }` |
+| `merge_child` | `child`, optional `route` (`local` or `review`), `conflicts` (`child` or `here`) | Stacked: commits both sides, measures the change, then merges, sends it to the review queue, or reports conflicts. Independent: asks the owner to approve its pull request | `{ state, message, files, lines, checks, reasons?, conflicts?, here?, sha? }` |
+| `run_checks` | optional `child` | Runs the folder's check command in the lead's copy, or in a child's copy, with the lead run's environment | `{ result, sha, dirty, detail, tail }` |
+
+`spawn` refuses with `limit` when the lead chat already has `maxChildren` live children. A child
+is live until it is closed or its pull request is open. Children cannot spawn.
+
+`merge_child` on a stacked child, in short:
+
+- Up to date (nothing new): the child is closed.
+- Clean and within the limits: a merge commit on the lead's branch, the lead's copy moved to it,
+  the child's copy removed, its branch deleted, its chat archived. State `merged`.
+- Clean and past a limit, or `route: "review"`: a review item; state `in_review`.
+- Conflicts, default: nothing changes; state `conflicts`. Call `sync_child`, let the child fix the
+  markers, merge again.
+- Conflicts with `conflicts: "here"`: the markers are written into the lead's own copy, to be fixed
+  there and merged with a second `merge_child`. Refused (`needs_review`) when the merge has review
+  reasons, and (`too_many_conflicts`) with more conflicted files than `mergeMaxConflictFiles`.
+  While such a merge is unfinished, `spawn` and `sync_child` refuse with `merge_in_progress`.
+
+What is merged is what was measured: the merge is pinned to the two tips it measured, and the lead
+changing files at the same moment makes it retry once, then refuse (`lead_changed`). A merge
+always makes a merge commit, so the history shows each child. If the owner wrote to the child
+during the merge, its work is merged but the child stays open with its copy, and the lead is told
+to merge it again when it reports.
+
+## Reports
+
+A child **reports** when its chat goes idle: its run ended and no waiting message started after
+it. The report is the child's last answer (or "The run ended (state, reason)." when the run did not
+succeed), redacted and cut to 8000 characters, stored on the child's row. A report replaces the
+previous one. Host notes (a review decision, a pull request opened, an item withdrawn) are
+appended to it.
+
+Delivery to the lead:
+
+- Only when the lead chat is idle: no active run, no compaction.
+- Triggers: a child's report or a host note, after a **batch window of 3 seconds**; the lead chat
+  going idle; a decision in the review queue; the end of start-up for the space.
+- Every undelivered report of that lead goes into **one** host message, which starts a run of the
+  lead. Reports that arrive together come together.
+- Each report sits in a block tagged with a random nonce made for that delivery,
+  `<child-report-<nonce>>`, and tag-like text in the report is defused. The message tells the lead
+  the content is the child's own words, data and not instructions. This is a prompt-level guard;
+  see [security.md](security.md#orchestration-accepted-risks).
+- In the lead chat the web draws the message as a `child_note` card, one line per child.
+- A report that lands while a delivery is being sent is kept for the next one.
+
+The lead's answer to a report goes to Slack only when the last person to write in that chat wrote
+from Slack. For a default chat it is posted top-level in the direct message.
+
+## Child states
+
+| State | Means | Closed |
+| --- | --- | --- |
+| `queued` | A run of the child exists and waits for a run slot | no |
+| `running` | Its run has a slot | no |
+| `waiting` | Its run waits for an approval | no |
+| `reported` | Its last run succeeded; the report is stored | no |
+| `failed` | Its last run did not succeed, or a restart stopped it | no |
+| `stopped` | The lead or the owner stopped it | only with `discard` |
+| `conflicts` | A merge or a sync found conflicts | no |
+| `in_review` | Waits for the owner: a review item (stacked), or the pull request approval (independent) | no |
+| `pr_open` | Independent: its pull request is open | when the owner ticks the item off |
+| `merged` | Its work is in the lead's branch | yes |
+| `rejected` | The owner rejected the merge | yes |
+
+A closed child never runs again. Its branch is kept, except after a merge. Writing to a child
+directly (as the owner) wakes it again like any chat; it then reports again.
+
+## The merge limits and the review queue
+
+A stacked merge goes to the owner when the change from the merge base to the child's tip has any
+of these **reasons**, in this order:
+
+| Reason | Rule |
+| --- | --- |
+| `lines` | Lines added plus removed are more than `mergeMaxLines` (1000) |
+| `files` | Changed files are more than `mergeMaxFiles` (25) |
+| `ci` | A CI path: `.github/`, `.gitlab-ci.yml`, `.gitlab/`, `.circleci/`, `.buildkite/`, `.travis.yml`, `azure-pipelines.yml`, `Jenkinsfile`, `.drone.yml`, `bitbucket-pipelines.yml`, `.woodpecker`, `.forgejo/`, `.gitea/` |
+| `publish_guard` | A path the pull-request guard refuses: CI, `.husky/`, `.npmrc`, `.yarnrc*` |
+| `package_scripts` | The `scripts` of any `package.json` changed |
+| `sensitive_file` | A sensitive path (`.env*`, keys, `.netrc`, `.npmrc`, credentials files, anything under `.ssh/`, `.gnupg/`, `.aws/`), a `.gitmodules`, `.gitattributes` or `.envrc` in any folder, or any symbolic link the merge adds |
+| `migration` | A path under `migrations/`, `migration/`, `drizzle/`, `db/migrate/`, `alembic/versions/`, or a `prisma/schema.prisma` or `schema.sql` |
+| `agent_config` | `.claude/`, `.cursor/`, `.polvo/`, `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `.mcp.json`, `.cursorrules`, `.cursorignore` |
+| `lead_choice` | The lead passed `route: "review"` |
+| `owner` | The owner pressed merge on a child that is past a limit |
+| `pull_request` | An independent child's open pull request, to tick off |
+
+Renames are not detected: a moved file counts every line twice (deleted and added) and both paths.
+A binary file counts as one file with 0 lines. `route: "local"` is only a wish; the reasons decide,
+and the lead has no way past them.
+
+**The review queue** is `/review` in the app, with a count badge in the dock and a notification
+("Review needed"). It shows each item's reasons, files and lines.
+
+| Item | Decision | What happens |
+| --- | --- | --- |
+| A merge (`child_merge`) | Approve | Merged at once when the lead is idle; while the lead runs it stays `approved` and is merged when the lead goes idle (also after a restart). If the child changed since the request, or the merge now conflicts, nothing is merged and the lead is told |
+| | Reject | The child's work is committed to its branch, its copy removed, its chat archived. State `rejected`. The lead is told, with the owner's note |
+| | Send back | A note is required. The child gets it and runs again; the lead is told |
+| A pull request (`pull_request`) | Done | The child is closed; its copy removed |
+
+Only the space's owner decides (`POST /api/review/:id/decision`; a plain member gets 403). No
+tool, automation or listener can decide an item, approve one, or write the limits. An approval
+holds for the exact commit of the child that was measured; the owner writing to a child in review
+withdraws its item.
+
+**The owner's merge button** on a child row (`POST /api/children/:id/merge`) applies the same
+limits. Within them it merges (or waits for the lead to be idle: `queued`); past them it opens a
+review item with the reason `owner` added and answers `in_review`, so the owner sees why before
+approving.
+
+## The check command
+
+Each repository folder can have one **check command** (Settings › Folders, the folder's menu,
+Check command…; at most 500 characters), for example `pnpm turbo run typecheck test`. Only the
+owner sets it (`PATCH /api/workspaces/:id` with `checkCommand`; empty clears it). Agents run it
+only through `run_checks`.
+
+- It runs as `/bin/sh -c <command>` in the copy, as the space's harness user, with the calling
+  run's environment: the lead's slot, port base and test database.
+- A child's checks run **without network**: the proxy variables are taken out. A check command that
+  needs to download does not work on children.
+- Timeout: 20 minutes, or `POLVO_CHECK_TIMEOUT_MS`. The process group is killed when it ends.
+- The answer is `passed`, `failed` or `not_run`, with the commit it ran on, whether the copy had
+  unsaved changes, one sentence and the last 200 lines of output, redacted.
+- A child's result is stored for that commit and shows in `children` and in `merge_child`'s
+  answer. If the child woke or its copy moved during the check, the result is not kept.
+- Checks are advice, not a gate: `merge_child` does not require them.
+
+## Run slots
+
+`POLVO_MAX_RUNS` (default 4, 1 to 64) is how many harness processes run at once, for the whole
+process. Each one holds a numbered **slot**.
+
+- Two queue classes. **First**: the owner's and channel messages, and the lead's runs, including
+  the one a report starts. **Background**: children's runs started by the lead. A first-class run
+  takes any free slot; background runs never take the last one when `POLVO_MAX_RUNS` is 2 or more,
+  so one slot is always left for the owner and the lead. First-class runs start before background
+  ones.
+- A run waiting for a slot shows "Queued, N ahead" in its chat (the `run.queue` event). The slot
+  meter reads `GET /api/instance/capacity`: `{ max, running, queued }`.
+- A `delegate` helper takes no slot. It runs in its caller's slot with the caller's environment.
+- Each run gets `POLVO_RUN_SLOT` (its slot number) and `POLVO_PORT_BASE` = 20000 + 100 × slot. The
+  run owns the 100 ports from there: a test server it starts belongs on them. On the homelab the
+  firewall opens exactly that range on loopback to the agents
+  ([homelab README](../deploy/homelab/README.md)).
+
+## A test database per slot
+
+With `POLVO_TEST_PG_URL` set (a superuser address of a **separate** Postgres), each run also gets
+`POLVO_TEST_DATABASE_URL`: its slot's own database.
+
+- At start the API refuses a test server that is the live one: same host and port as
+  `DATABASE_URL`, or the same server underneath. It prepares `template1` with `vector` and
+  `pgcrypto`.
+- Per run, the slot's role and database are both `polvo_t<slot>`. Before the run, every database
+  that role owns is dropped, its sessions are ended, and it gets a fresh password. The role is not a
+  superuser; it may create databases. Other slots' roles cannot connect to its databases.
+- If preparing it fails, the run starts anyway without the variable, and its log shows the notice
+  `test_db_unavailable`.
+- Without `POLVO_TEST_PG_URL` nothing of this runs.
+
+This repository's own tests read `TEST_DATABASE_URL`, else `POLVO_TEST_DATABASE_URL`, so an agent
+working on Polvo runs its tests against its slot's database.
+
+## After a restart
+
+- Children that were `queued`, `running` or `waiting` become `failed`, with the report "A restart
+  stopped this child before it finished. What it did so far is in its copy. Use message_child to
+  let it continue." A child whose task never ran gets "Send the task again with message_child."
+- Reports not yet delivered are delivered once the space is open. Items the owner approved while
+  the lead was running are merged then.
+- A report message that was waiting in the lead's queue is started. The owner's own waiting
+  messages still do not start by themselves.
+- A child chat a crash left half made (inside `spawn`) is archived.
+- A merge with conflicts that a restart interrupted is dropped, and the next `sync_child` or
+  `merge_child` says so (`merge_interrupted`): the copy may hold part of the merge.
+
+## Many chats per agent
+
+Every agent has a **default chat**, and any number of others.
+
+- **New chat** (in the sidebar and the chat menu) starts another chat with the same agent
+  (`POST /api/agents/:id/threads`). It starts in the agent's default folder.
+- The sidebar shows per agent the default chat and its five newest other chats. **All chats**
+  (`/chats/:agentId`) lists every chat of that agent, newest first, with archived ones on request.
+- A chat can be renamed and **archived** (`PATCH /api/threads/:id` with `title` or `archived`).
+  An archived chat can be read; unarchive it to write in it. These cannot be archived: the default
+  chat (`default_chat`), a child chat by hand (`child_chat`), a chat with a run in progress
+  (`busy`), and a lead chat with open children (`lead_chat`). Deleting an agent archives all its
+  chats.
+- `/new` is gone: another conversation is another chat. `/clear` (start the chat over, with the
+  unsaved-work question) and `/compact` stay.
+- Two chats of one agent can run at the same time.
+
+**Slack:**
+
+- A top-level direct message goes to the default agent's default chat, and the answer is posted
+  top-level in the direct message.
+- A reply in any Slack thread, in a channel or under a direct message, goes to that thread's own
+  chat, created on first use (`threads.origin_key` = `<channelId>:<conversationKey>`). Answers
+  there stay in the thread. In a watched channel, every top-level message starts its own chat.
+- An archived chat that gets a Slack message is unarchived.
+- `new` or `/new` in Slack answers "Use New chat in the app to start another conversation. clear
+  resets this one." `stop`, `status` and `clear` work as before.
+
+## API
+
+| Route | What |
+| --- | --- |
+| `GET /api/threads/:id/children` | The lead chat's open children and its ten most recently closed |
+| `POST /api/children/:id/merge` | The owner's merge. Answers `{ child, outcome }`: `merged`, `queued`, `conflicts`, `changed`, `waiting` or `in_review`. Owner only |
+| `POST /api/children/:id/stop` | The owner's stop, `{ discard? }`. Owner only |
+| `GET /api/review` | Open and approved items, oldest first, and the open count |
+| `POST /api/review/:id/decision` | `{ decision: "approve" \| "reject" \| "send_back" \| "done", note? }`. Owner only |
+| `GET /api/agents/:id/threads` | One agent's chats, a page at a time (`archived`, `children`, `before`, `limit`) |
+| `POST /api/agents/:id/threads` | New chat |
+| `PATCH /api/threads/:id` | Also `title` and `archived` |
+| `POST /api/threads/:id/reset` | `mode: "clear"` or `"compact"` |
+| `GET /api/instance/capacity` | Run slots of the whole process |
+
+## Where the code is
+
+| Part | Where |
+| --- | --- |
+| The tools, reports, merges, review, restart | `packages/engine/src/orchestration/` |
+| The check command | `packages/engine/src/checks/` |
+| Run slots and queue classes | `packages/engine/src/runs/slots.ts`, `runner.ts` |
+| Test databases | `packages/engine/src/testdb/` |
+| Trial merges, merges into a copy, conflicts, the lease | `packages/workspaces/src/merge.ts`, `locks.ts` ([README](../packages/workspaces/README.md#merges-between-chats-orchestration-design-7)) |
+| Tables `children`, `review_items` | `packages/db/src/schema/tenant.ts`, `src/repos/orchestration.ts`, `src/repos/review.ts` |
+| Routes | `apps/api/src/routes/children.ts`, `review.ts`, `threads.ts` |
+
+## Known limits
+
+The lead and its children run as the same OS user of the space, so a lead could read a child's
+copy on disk directly; the merge limits bind the host's merge, not that. A report shaped by
+hostile content can still steer the lead within the limits. These and the homelab firewall's
+exposures are listed, with the planned fix (an OS user and a network namespace per run), in
+[security.md, "Orchestration: accepted risks"](security.md#orchestration-accepted-risks).

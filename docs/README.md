@@ -13,6 +13,7 @@ Every doc in the repository, grouped by who it is for. New here? Start with the
 | [Memory and the sandbox](memory-and-sandbox.md) | Where an agent's memory lives and how the sandbox lets it in |
 | [Pages](pages.md) | How agents build small websites: build, private preview, publish with your OK |
 | [The Market](market.md) | Ready-made agents, skills and automations, and how updates keep your names and looks |
+| [Leads and children](orchestration.md) | A lead agent that runs children in parallel: the tools, reports, merge limits and the review queue, the check command, run slots, test databases, many chats per agent, Slack threads |
 | [GitHub](github.md) | Pull-request reviews and small fixes by a bot account: the token, repos, Auto review and Auto fix, limits, pause, escalations, what it never does, the safety rules |
 | [Notifications](notifications.md) | Notifications on your phone or computer: turning them on (iPhone: Home Screen first), what notifies, the test; for admins, the VAPID keys |
 | [Deleting data](deleting-data.md) | Deleting a space or the whole account, and what is left behind |
@@ -72,7 +73,8 @@ Each screen area of the web app also has a `DESIGN.md` in its folder under
 
 `reviews/` holds the audits: the [codebase health audit](reviews/codebase-health.md) (H-xx), the
 [security review](reviews/security-review.md) (S-xx) and the
-[review of the health-github round](reviews/health-github-review.md) (R-xx). They are dated
+[review of the health-github round](reviews/health-github-review.md) (R-xx) and the
+[orchestration review](reviews/orchestration-review.md). They are dated
 snapshots; [security.md](security.md) and the changelog say what was fixed since.
 
 ## Build history

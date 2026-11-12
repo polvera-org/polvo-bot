@@ -2,6 +2,43 @@
 
 ## Unreleased
 
+### Leads and children (new)
+
+- A lead agent splits a job into **children**: chats of their own that work in parallel, in the
+  background, each in its own copy of the folder, and report back. The lead is woken with their
+  reports (several at once come as one message), checks the work and merges it.
+  [docs/orchestration.md](docs/orchestration.md)
+- Seven lead tools: `spawn`, `children`, `message_child`, `stop_child`, `sync_child`,
+  `merge_child`, `run_checks`. Stacked children are cut from the lead's branch and merged back
+  here; independent ones end as a pull request.
+- **Can lead** switch per agent; setup turns it on for the main agent. Bundles never set it. On
+  an existing database it starts off for every agent.
+- **Merge limits and the review queue** (`/review`): a merge over 1000 lines or 25 files, or one
+  touching CI, package scripts, migrations, sensitive files, symbolic links or agent config, waits
+  for the owner: approve, reject or send back. Only the space's owner decides. The limits and the
+  number of children per lead are in Settings › Leads and merging.
+- **Check command** per folder, run by `run_checks` in the lead's or a child's copy (a child's
+  without network).
+- **Many chats per agent:** a default chat plus New chat, All chats, rename and archive. `/new` is
+  gone; `/clear` stays. In Slack a top-level direct message goes to the default chat and is
+  answered top-level; every Slack thread is its own chat.
+- **Run slots:** `POLVO_MAX_RUNS` slots, a first and a background queue (children never take the
+  last slot), "Queued, N ahead" in the chat and a slot meter. Each run gets `POLVO_RUN_SLOT` and
+  `POLVO_PORT_BASE` (100 ports of its own from 20000).
+- **A test database per slot** with `POLVO_TEST_PG_URL` (a separate Postgres): each run gets
+  `POLVO_TEST_DATABASE_URL`, fresh for that run. This repository's tests fall back to it.
+- After a restart, working children are marked failed with a report, and undelivered reports and
+  approved merges are handled.
+- Requires git 2.38 or newer: the API does not start with an older one.
+- Homelab: a `test-db` service, firewall rules for the test Postgres, the run slots' ports, the
+  ephemeral range and loopback replies (loopback addresses only), new checks and a WARN list in
+  `deploy.sh verify`, a root-only stack `.env`. Rerun `install` before `release`:
+  [deploy/homelab/README.md](deploy/homelab/README.md), "Upgrading to the leads-and-children
+  release".
+- Accepted risks from the review, and the planned OS user and network namespace per run:
+  [docs/security.md](docs/security.md#orchestration-accepted-risks). Review:
+  [docs/reviews/orchestration-review.md](docs/reviews/orchestration-review.md).
+
 ### GitHub plugin (new)
 
 - Polvo reviews pull requests as a bot account you own: one comment review per new commit, from

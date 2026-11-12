@@ -33,8 +33,12 @@ area's folder. Tests live in `test/<area>/`.
 | `src/extension/` | `engine-core`   | EXTENSION POINT for host tools and run hooks                  |
 | `src/compose/`   | `engine-core`   | `createEngine`: wires all of the above                        |
 | `src/delegation` | `delegation`    | The `delegate` host tool (registers through `src/extension/`) |
+| `src/orchestration` | `orchestration` | Leads and children: the lead's tools, reports, merges, the review queue (registers through `src/extension/`) |
+| `src/checks`     | `orchestration` | The folder's check command (`createChecks`)                   |
+| `src/testdb`     | `orchestration` | A test database per run slot (`POLVO_TEST_PG_URL`)            |
 
-Tests that need Postgres read only `TEST_DATABASE_URL` and skip (saying so) without it:
+Tests that need Postgres read `TEST_DATABASE_URL` (else `POLVO_TEST_DATABASE_URL`, which a run
+slot provides) and skip (saying so) without it:
 
 ```sh
 docker exec polvo-pg createdb -U polvo polvo_engine_safety   # once
@@ -328,7 +332,17 @@ session outside any thread. Either way:
    returns the first run.
 3. The log opens with `run.status queued`, then `segment.started` (the first run of a segment
    after the first) and `router.picked` (the first run of a segment).
-4. At most `maxRuns` harness processes at once; the rest wait in `queued`, first in first out.
+4. **Slots** (`slots.ts`). At most `maxRuns` (`POLVO_MAX_RUNS`, default 4, 1 to 64) harness
+   processes at once, each in a numbered slot, for the whole process. The rest wait in `queued`
+   in two FIFO lists: `first` and `background`. A first-class run takes any free slot; a
+   background run starts only when `first` is empty, and background runs hold at most
+   `maxRuns - 1` slots (1 when `maxRuns` is 1). The class comes from an extension's `planRun`
+   (default `first`). A queued run writes `run.queue { ahead }` whenever the number of runs ahead
+   of it changes. A delegated helper (`parent` + `shareParentWorkdir`) takes no slot and starts at
+   once in its parent's slot, with exactly the parent's extra environment; if the parent has ended
+   it ends `cancelled` / `parent`. The slot is freed in the `finally` of the run's task.
+   The harness gets `POLVO_RUN_SLOT`, `POLVO_PORT_BASE` (20000 + 100 × slot) and what each env
+   provider returns (`addEnvProvider`; a provider that throws adds nothing).
 5. `execute`: `budget.planRun` (a refusal ends the run `capped` / `budget` with the plain
    sentence), working folder (below), the run lease on the folder, meter, estimator, watchdog, a
    64-hex run token for the MCP proxy and the egress proxy, then `harness.start` or
@@ -349,7 +363,14 @@ Ending. The first caller of `end()` wins; every ending runs the same `finalize`:
 | Run cap, agent week or space week crossed, at start or mid-run                 | `capped` / `budget`                        |
 | The app restarted                                                              | `failed` / `restart` (written by recovery) |
 
-`finalize`, in order: extensions' `onRunEnding`; kill the process group; revoke the run token;
+More on `engine.runs` for extensions: `leaseOf(runId)` (the function `acquireRun` returned for
+the run's default copy, its lease; null when not active or for a helper), `envOf(runId)` (the
+extra environment the harness got), `onSlot(fn)`, `capacity()` (`{ max, running, queued }`) and
+`queueAhead(runId)`.
+
+`finalize`, in order: abort the run's signal and revoke its lease on its copy, so no new leased
+action starts (`workspaces.revokeLease`); extensions' `onRunEnding`; kill the process group; revoke
+the run token;
 drop held calls; cancel the run's pending approvals (`approval.resolved cancelled`);
 **`foldAgentCommits` while still holding the lease** (`notice commits_folded`); read the diff stat
 for the report; commit agent memory; final `usage`; `report`; terminal `run.status`; `finishRun`
@@ -371,19 +392,31 @@ summary run `"read"`.
 Direction 2 as built. `engine.threads` is what the API calls; the kernel's `Sessions.agentThread`,
 `routineThread`, `startSegment` and `Runs.start({ threadId })` go through the same code.
 
-- **One thread per agent**, never ending. `open(space, agentId)` creates the thread and its first
-  segment on first use. A segment is one session: one harness conversation, one folder, one
-  pinned harness and model.
+- **Many threads per agent.** `open(space, agentId)` is the agent's **default** thread
+  (`is_default`), never ending and never archived while the agent exists, created with its first
+  segment on first use. `create(space, agentId, { title?, origin?, originKey?, parentThreadId?,
+  workspaceId? })` makes another one: the owner's (New chat), a channel's (`originKey` required)
+  or a child's (`parentThreadId` required). `rename`, `archive` and `unarchive` complete it.
+  `archive` refuses a default thread (`default_chat`), one with an active run (`busy`), a child's
+  unless the host asks (`child_chat`), and a lead's with open children (`lead_chat`); `send` to an
+  archived thread throws `archived`. Two threads of one agent may run at once. A segment is one
+  session: one harness conversation, one folder, one pinned harness and model.
 - **A message** (`send`) starts a run in the current segment, resuming the segment's conversation
   when it has one. While a run is active the message is stored as `queued` and starts when the
   run ends, oldest first.
-- **`/new` and `/clear`** (`command`) open a new segment. With unsaved work in the folder they
-  change nothing and answer `{ ok: false, reason: "unsaved_work", files, additions, deletions,
-appCommits, options: ["commit", "discard"] }`; call again with `decision`. A clean folder (or one
-  just committed) is carried into the new segment: same path, same branch. `discard` removes it and
-  the next run gets a fresh one. `/clear` also moves the thread's `cleared_before`, which hides
-  everything earlier from `pageThread` (the rows stay). `/new` on a segment in which nothing has
-  happened returns that segment.
+- **`/clear`** (`command`, kind `clear`; `compact` is the other kind, and `new` is gone) opens a
+  new segment. With unsaved work in the folder it changes nothing and answers `{ ok: false,
+reason: "unsaved_work", files, additions, deletions, appCommits, options: ["commit", "discard"] }`;
+  call again with `decision`. A clean folder (or one just committed) is carried into the new
+  segment: same path, same branch. `discard` removes it and the next run gets a fresh one. `/clear`
+  also moves the thread's `cleared_before`, which hides everything earlier from `pageThread` (the
+  rows stay). In a child's thread `/clear` always keeps the folder, and `changeWorkspace` throws
+  `child_chat`.
+- **A card on a message**: `send(..., { card })` stores it in `messages.card`, whether the run
+  starts at once or the message waits. Orchestration's `child_note` uses it.
+- **`onIdle(fn)`**: called after a thread's run ended and no waiting message started after it (not
+  for an end by `shutdown`). Listeners start while the thread's mutex is held, so one that takes
+  its own lock first keeps its place before the next run's `run.started`.
 - **Workspace change** (`changeWorkspace`): a new segment in the other workspace, with the same
   unsaved-work rule. A segment in which nothing has run simply moves.
 - **Model change** (`setModel`): edits the segment before its first run; after it, a new segment.
@@ -407,6 +440,8 @@ appCommits, options: ["commit", "discard"] }`; call again with `decision`. A cle
 - **Serialised per thread**: everything that changes a thread runs under a per-thread mutex, in
   arrival order, including creating the first segment.
 - After a restart, queued messages stay queued. `sendQueued` and `removeQueued` are for the owner.
+  `sendQueued(space, threadId, { messageId })` starts that one message only; orchestration uses it
+  to start a report message left in a lead's queue, and nothing else.
 
 ### Sessions (`src/sessions/`): the `Sessions` key
 
@@ -559,11 +594,26 @@ toward that agent's week (so does a summary's `assist` spend).
 `receive(space, msg)`, in order: schema check; **owner gate** (a message from anyone else is
 dropped and audited as `channel.rejected`); dedup on `(channelId, externalId)`; per-channel rate
 limit (`intakePerMinute`); listeners registered with `listen` see it first and one that answers
-`true` keeps it out of chat; the commands `stop`, `status`, `new`, `clear` (with `commit` or
-`discard`); otherwise `threads.send` into the thread the conversation is bound to, else the
-default agent's. The run's final summary is sent back to the same conversation, redacted and cut
-to the channel's length. Where to send it (the place id) is stored on the channel binding and
-updated when the conversation moves, so a reply after a restart still finds it.
+`true` keeps it out of chat; the commands `stop`, `status`, `clear` (with `commit` or `discard`);
+`new` or `/new` is answered with a sentence that points to New chat in the app, and starts
+nothing. Otherwise `threads.send` into the thread `threadFor` picks:
+
+1. A top-level direct message (`place.kind === "dm"`, not `isThreadReply`): the default agent's
+   default thread.
+2. Else the thread whose `origin_key` is `<channelId>:<conversationKey>` (a Slack thread, in a
+   channel or under a direct message), unarchived first if it was archived.
+3. Else a new thread of the default agent with that `origin_key`, titled with the first 60
+   characters of the message. Two first messages racing on `threads_origin_key_uq` end in the
+   same thread.
+
+The binding (`channel_bindings`) is still written for every message; it no longer picks the
+thread. The run's final summary is sent back to the same conversation, redacted and cut to the
+channel's length; for a top-level direct message the answer is top-level too. Where to send it (the
+place id) is stored on the channel binding and updated when the conversation moves, so a reply
+after a restart still finds it. A run the host started in a thread that is not a child's
+(origin `delegation`, for example a lead woken by reports) answers in Slack only when the thread's
+newest message written by a person came from a channel: top-level in the direct message for a
+default thread, in its Slack thread otherwise.
 
 ### Audit (`src/audit/`): the `Audit` key
 
@@ -608,6 +658,17 @@ registered with `engine.extend(ext)`:
 parentRunId } }, { parent: scope, grants?, parentRemainingMicrousd?, shareParentWorkdir? })`.
   The child takes root, depth + 1 and `parent_run_id` from the scope, and its cost rolls up.
 - `wait` and `permission` are reserved names.
+- `planRun(space, { session, agent, origin })` (optional): asked once per run before its row is
+  written. Returns `{ queueClass?, grants? }` or null; the first plan wins. Grants given by the
+  caller (`internal.grants`) still come first, then the plan's, then the agent's own.
+- `guide(scope)` (optional): text appended to the run's instructions. Never asked for an
+  untrusted run.
+- `spaceOpened(space)` (optional): called at the end of `engine.openSpace`, after the engine's own
+  recovery.
+
+`engine.internals` (`deps`, `spaces`, `workdirs`, `actions`) is for extensions that are part of
+this package (orchestration), not for plugins. `actions.onPublished(fn)` is told at the end of
+every approved push or pull request, whether it worked or not.
 
 ---
 
@@ -621,8 +682,11 @@ Construction, in this order (the composition root, step `assemble`):
    Claude adapter must contain `POLVO_ISOLATION`, `HOME`, `USER`, `PATH`, optionally
    `POLVO_CLAUDE_BIN`, and `POLVO_BUILD_PATH`. Do **not** set `POLVO_PERMISSION_TOOL=unavailable`:
    the engine always serves `permission`.
-3. `createEngine({ … })`, then `engine.extend(delegation)` if present, `engine.provide()`,
-   `await engine.start()`. `provide()` registers `Runs`, `Sessions`, `Tools`, `Approvals`,
+3. `createEngine({ … })`, then `engine.extend(delegation)` if present, `await
+   workspaces.assertGit()`, `engine.extend(createOrchestration(engine).extension)` and
+   `kernel.services.provide(OrchestrationService, orchestration)`, `engine.provide()`,
+   `await engine.start()` (which also checks the test server when `POLVO_TEST_PG_URL` is set, and
+   fails when it is the live one). `provide()` registers `Runs`, `Sessions`, `Tools`, `Approvals`,
    `Intake` and `Audit` (taken keys throw, as before), and `Budget` (the budget service passed to
    `createEngine`) and `Redact` (its redactor) only when the host has not provided them: a host
    that already did keeps its own. `Credentials` and `Workspaces` stay the host's job.
@@ -635,12 +699,13 @@ Routes:
 
 | The owner does                 | Call                                                                                                                                                         |
 | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Opens the chat with an agent   | `engine.threads.open(space, agentId)`                                                                                                                        |
+| Opens the chat with an agent   | `engine.threads.open(space, agentId)` (the default chat)                                                                                                     |
+| Starts, renames, archives a chat | `engine.threads.create`, `rename`, `archive`, `unarchive`                                                                                                  |
 | Sends a message                | `engine.threads.send(space, threadId, { text, origin: { kind: "owner", userId }, attachments?, idempotencyKey?, harness?, model? })` → `started` or `queued` |
 | Uploads an image               | `engine.sessions.saveAttachment` first, then pass `{ path, mime }` in `attachments`                                                                          |
 | Watches a run (SSE)            | `engine.hub.subscribe(space, runId, lastEventId, sink)`; replay only: `engine.hub.read`                                                                      |
 | Stops a run                    | `engine.runs.stop(space, runId, { userId })`                                                                                                                 |
-| `/new`, `/clear`               | `engine.threads.command(space, threadId, { kind, by })`; on `unsaved_work` ask, then call again with `decision` (and `commitMessage`)                        |
+| `/clear`, `/compact`           | `engine.threads.command(space, threadId, { kind, by })`; on `unsaved_work` ask, then call again with `decision` (and `commitMessage`)                        |
 | Changes workspace or model     | `engine.threads.changeWorkspace`, `engine.threads.setModel` (same `unsaved_work` answer)                                                                     |
 | Marks a thread read            | `engine.threads.markRead`                                                                                                                                    |
 | Sees or drops waiting messages | `engine.threads.queued`, `sendQueued`, `removeQueued`                                                                                                        |
@@ -719,7 +784,8 @@ What the engine still works around:
 6. **Scratch folders are not git repositories.** Status and diff answer `scratch` / `no_checkout`.
 7. **Tool text is cut at 64 KB; the structured `output` is not cut.**
 8. **Queued messages do not start by themselves after a restart** (5.5 says so; noted because the
-   owner has to send or remove them).
+   owner has to send or remove them). The one exception is a host report message waiting in a
+   lead's queue (orchestration starts it at start-up).
 9. **Approvals wake waiters in this process only.** A decision made by another process is seen at
    the waiter's next timer. v1 runs one API process.
 10. **Discard is confirmed with a flag** (`needsConfirm` → `{ confirm: true }`), not with an
@@ -846,3 +912,101 @@ and model, shared checkout), `refusals.test.ts` (every refusal, the joined dupli
 helper, the budget bound, approvals through three levels, the events the chat folds, a restart).
 
 <!-- delegation:end -->
+
+## Orchestration
+
+`src/orchestration/`. A lead chat starts children with `spawn`; each child is a thread of its own
+with its own copy, it runs in the background class and reports back, and the lead hears the reports
+when its thread is idle. The owner's guide is [docs/orchestration.md](../../docs/orchestration.md);
+this section is the wiring.
+
+```ts
+await workspaces.assertGit(); // git 2.38+: merges use `git merge-tree --write-tree`
+const orchestration = createOrchestration(engine, { reportBatchMs?, reportMaxChars? }); // 3000, 8000
+engine.extend(orchestration.extension);
+kernel.services.provide(OrchestrationService, orchestration);
+```
+
+The extension is `{ name: "orchestration", hostTools, recoverSpace, spaceOpened, planRun, guide }`.
+`Orchestration` adds `children`, `child`, `stop` and `merge` (the owner's), `review` (`list`,
+`count`, `decide`), `idle()` and `dispose()`. `decide` and `merge` are called only from the
+owner's routes (`requireSpaceOwner`); no tool, hook or listener calls them.
+
+| File | Holds |
+| --- | --- |
+| `index.ts` | `createOrchestration`, `OrchestrationService`, `planRun` and `guide` |
+| `service.ts` | The shared context (`leadLocks`, `eventLocks`, the event listeners), child lookup, `leadOf`, `stopChild` |
+| `tools.ts` | `spawn`, `children`, `message_child`, `stop_child` |
+| `merge-tools.ts` | `merge_child`, `sync_child`, `run_checks` |
+| `spawn.ts`, `merge.ts` | What `spawn` does; merges, pull requests, `mergeApproved`, `closeMerged`, the owner's merge |
+| `limits.ts` | `mergeReasons(stat, limits)`: pure, in a fixed order |
+| `review.ts` | The review service |
+| `reports.ts` | Storing reports and notes, the batch timer, `flush` |
+| `prompts.ts` | The task message and the nonce-fenced report message |
+| `recovery.ts` | `recoverSpace`, `spaceOpened` |
+| `refusals.ts` | The refusal codes and sentences |
+| `views.ts`, `guide.ts` | Rows for the `children` tool and the API; the lead's guide |
+
+**Who gets the tools.** `leadOf(scope)`: depth 0, a thread that is an agent thread with no parent,
+an agent with `can_lead`. Checked in `available` and again in every `call` (`not_lead`).
+
+**Locks.** `flushLocks`, then `leadLocks` (per lead thread: every tool call that changes
+something, every owner action on a child, every approved merge), then `eventLocks` (per child
+thread: the listeners that move a child's state, taken before their first `await`). Code that
+holds one never waits for one earlier in that list.
+
+**The lease.** A tool call that changes the lead's copy passes `engine.runs.leaseOf(runId)` to the
+`@polvo/workspaces` functions, so it can act during the lead's own run. It checks the call's abort
+signal before every step that changes the copy; once the run starts ending the lease is revoked.
+
+**State.** A child's state moves only through `setChildState(..., { from })`, so a change that no
+longer applies does nothing. The listeners: `run.started` of the child thread (`queued`, and it
+withdraws a live `child_merge` item), `onSlot` (`running`), approvals requested and resolved
+(`waiting`, `running`), `threads.onIdle` (`reported`, `stopped` or `failed`, and the report).
+`actions.onPublished` and denied or expired pull-request approvals move independent children.
+
+**`planRun`** for a child thread that is not closed: `background` unless the message is the
+owner's or a channel's, and the grants stored at spawn intersected with the agent's own.
+
+**Reports** (`reports.ts`). `flush(space, leadThreadId)` under `flushLocks`: merge approved items;
+return if the lead is archived, deleted, running or compacting; start a report message left in its
+queue (matched by its idempotency key or its `child_note` card) and return; otherwise send every
+undelivered report in one message with a `child_note` card and an idempotency key made from the
+batch, then mark only rows whose `reported_at` is still the one read. Callers: the batch timer, the
+lead's `onIdle`, `spaceOpened`.
+
+**Child checks.** `run_checks` with a child passes `childCheckEnv(env)`: the lead run's environment
+without the proxy variables, so the child's code gets no network and never the lead's egress
+token. The result is kept only if the child did not move during the check.
+
+**API.** `apps/api/src/routes/children.ts` and `review.ts`; push notice `review.requested`; a
+child thread's runs send no run notification.
+
+### Test databases (`src/testdb/`)
+
+`createTestDatabases({ adminUrl, liveUrl, redactor, log })`, wired by `createEngine` only when
+`config.testPgUrl` (`POLVO_TEST_PG_URL`) is set. `start` refuses the live server (same host and
+port, else the same `system_identifier`, else the same `pg_postmaster_start_time()`) and adds
+`vector` and `pgcrypto` to `template1`. An env provider calls `prepare(slot)` for every run that
+takes a slot: drop the databases role `polvo_t<slot>` owns, end its sessions, give it a fresh
+password (registered with the redactor), make database `polvo_t<slot>`, revoke `CONNECT` from
+`PUBLIC`. It returns `POLVO_TEST_DATABASE_URL`. A failure writes `notice test_db_unavailable` and
+the run starts without it. A sweep revokes `CONNECT` from `PUBLIC` on databases the slot roles made
+since. After a restart of the test server (its data is in memory) `template1` is prepared again.
+
+### The check command (`src/checks/`)
+
+`createChecks({ spaces, workspaces, redactor, log, isActive, timeoutMs? })` →
+`run(space, sessionId, { env, signal?, lease? })`. `not_run` when the segment has no copy, is in
+Scratch, the folder has no `check_command`, or the copy is busy and no lease was given. Otherwise
+`/bin/sh -c <command>` in the copy as the harness user, in its own process group, with exactly
+`env`; the group is killed when it ends, on the timeout (`POLVO_CHECK_TIMEOUT_MS`, default 20
+minutes) or on the signal. Answers `{ result, sha, dirty, detail, tail, durationMs }`; `tail` is the
+last 200 lines, redacted.
+
+### Tests
+
+`test/orchestration/` (spawn, reports, recovery, merges, review, limits, prompts, the guide, the
+extension seams), `test/runs/slots.test.ts`, `test/checks/`, `test/testdb/` (skipped without a
+reachable Postgres), and `apps/api/test/e2e/orchestration.test.ts` over the composed stack, with a
+restart.

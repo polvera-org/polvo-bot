@@ -44,7 +44,7 @@ built by `apps/api/src/compose.ts`. The harness CLIs are separate processes it s
 | Path | Package | What it is |
 | --- | --- | --- |
 | `packages/kernel` | `@polvo/kernel` | The plugin runtime and every contract a plugin, the engine or the automation runner builds against: harness, tool, channel, automation node, bundle, service keys, run events. Depends on `zod` only ([README](../packages/kernel/README.md)) |
-| `packages/engine` | `@polvo/engine` | Runs, threads and sessions, the run event log, the MCP tool proxy, approvals, delegation, and the safety layer under them: secrets, redaction, budget, egress proxy ([README](../packages/engine/README.md)) |
+| `packages/engine` | `@polvo/engine` | Runs, run slots, threads and sessions, the run event log, the MCP tool proxy, approvals, delegation, orchestration (leads and children), the check command, per-slot test databases, and the safety layer under them: secrets, redaction, budget, egress proxy ([README](../packages/engine/README.md)) |
 | `packages/db` | `@polvo/db` | Drizzle schemas, migrations, the Postgres pool, the per-space tenant context and typed repositories ([README](../packages/db/README.md)) |
 | `packages/workspaces` | `@polvo/workspaces` | Git and files: mirrors of your repositories, per-session checkouts, scratch folders, agent memory, attachments ([README](../packages/workspaces/README.md)) |
 | `packages/automations` | `@polvo/automations` | Automation graphs: validation, the runner, triggers and schedules, recovery after a restart ([README](../packages/automations/README.md)) |
@@ -93,6 +93,11 @@ Across packages, import the public entry (`@polvo/<pkg>`) only. ESLint refuses
 
 Postgres 17 with pgvector runs in Docker on `127.0.0.1:5440`.
 
+Ports 20000 and up belong to runs, not to Polvo: each run slot owns 100 ports from its
+`POLVO_PORT_BASE` (20000 + 100 × slot) for the test servers the agent starts. Nothing of
+Polvo's listens there. With `POLVO_TEST_PG_URL` set, a second, throwaway Postgres serves the runs'
+test databases ([orchestration.md](orchestration.md#a-test-database-per-slot)).
+
 ## Boot
 
 `apps/api/src/main.ts` reads the configuration (`src/config.ts`, every problem reported together),
@@ -105,13 +110,15 @@ then `compose()` builds the process in this order:
 4. The pages service.
 5. The kernel, with three host contributions registered as plugin `core`: the automation step
    types, the page tools and the web tools.
-6. The engine, with delegation added through its extension point. The engine provides the
-   kernel's service keys. The host adds `PluginFailures` (the failure ledger) and
-   `BundledAgents`.
+6. The engine, with delegation and orchestration added through its extension point. Before
+   orchestration, `assertGit` stops the start on git older than 2.38. The engine provides the
+   kernel's service keys. The host adds `PluginFailures` (the failure ledger), `BundledAgents`
+   and `OrchestrationService`.
 7. `kernel.load(firstPartyPlugins())`: Claude, Cursor, Slack, Research, GitHub and the bundles,
    from `apps/api/src/plugins/registry.ts`.
-8. The MCP proxy and the model proxy start (`engine.start()`). The Web Push notifier starts
-   listening, when VAPID keys are set.
+8. The MCP proxy and the model proxy start (`engine.start()`). With `POLVO_TEST_PG_URL` set,
+   the test server is checked first (never the live one) and the start fails if it is. The Web
+   Push notifier starts listening, when VAPID keys are set.
 9. Each existing space is opened in the kernel, then the engine, then automations. A space that
    fails to open is logged, marked degraded and retried on its next request; the other spaces
    boot. Pages are reconciled with the database. The scheduler tick starts.
@@ -164,22 +171,30 @@ sequenceDiagram
   A-->>W: id / event / data frames
 ```
 
-1. **Thread.** The product's unit is a thread: one per agent in a space, and one per routine. A
-   thread is a list of segments, and a segment is one engine session: one harness conversation,
-   one folder, one pinned harness and model. `/new`, `/clear`, a workspace change and compaction
-   each start a new segment.
+1. **Thread.** The product's unit is a thread, called a chat in the app. An agent has one default
+   chat and any number of others (New chat; a Slack thread; a child a lead started); a routine has
+   one. A thread is a list of segments, and a segment is one engine session: one harness
+   conversation, one folder, one pinned harness and model. `/clear`, a workspace change and
+   compaction each start a new segment. There is no `/new`: another conversation is another chat.
 2. **Send.** `engine.threads.send` either starts a run or queues the message behind the run in
-   progress. A session has at most one active run, enforced in the database.
+   progress. A session has at most one active run, enforced in the database. Two chats of one
+   agent can run at once.
 3. **Pick.** The harness and model come from, in order: a pick by hand, the segment's pinned pick,
    the router, the agent's default.
-4. **Run.** The engine builds a `RunRequest` (prompt, folder, exact environment, limits, the MCP
+4. **Slot.** At most `POLVO_MAX_RUNS` harness processes run at once (default 4). A run waits for a
+   numbered slot in one of two queues: **first** (the owner's and channel messages, a lead's runs)
+   or **background** (children's runs, which never take the last slot). A waiting run writes
+   `run.queue` with how many start before it. A `delegate` helper takes no slot: it runs in its
+   caller's. The slot gives the run `POLVO_RUN_SLOT`, `POLVO_PORT_BASE` and, with a test server
+   configured, `POLVO_TEST_DATABASE_URL`.
+5. **Run.** The engine builds a `RunRequest` (prompt, folder, exact environment, limits, the MCP
    address and a token) and calls the harness plugin's `start` or `resume`. The plugin turns that
    into a command line, and maps each line of the CLI's output to a `HarnessEvent`.
-5. **Log.** Each event becomes a `RunEvent` in the run's log. Appending does, in order: redact,
+6. **Log.** Each event becomes a `RunEvent` in the run's log. Appending does, in order: redact,
    merge small text deltas, number it (`seq`), store it, then publish it. Nothing streams that was
    not stored, and nothing is stored that was not redacted.
-6. **Finish.** The run ends with a `report` event and a terminal `run.status`. Cost is recorded;
-   memory changes are committed; queued messages go next.
+7. **Finish.** The run ends with a `report` event and a terminal `run.status`. Cost is recorded;
+   memory changes are committed; the slot is freed; queued messages go next.
 
 ### The event stream (SSE)
 
@@ -223,8 +238,9 @@ Agents reach Polvo's tools through one small MCP server inside the engine
 (`packages/engine/src/tools/proxy.ts`): `POST /mcp` on loopback, JSON-RPC, no SDK.
 
 - The bearer token is the run's own. A missing, unknown or ended run's token answers 401.
-- `tools/list` answers only what this run was granted, plus host tools (`delegate`, `wait`) and
-  `permission` for a harness that can use it.
+- `tools/list` answers only what this run was granted, plus host tools (`delegate`, `wait`, and
+  in a lead's own chat `spawn`, `children`, `message_child`, `stop_child`, `sync_child`,
+  `merge_child`, `run_checks`) and `permission` for a harness that can use it.
 - Every call goes through one pipeline, the same for an agent and for an automation:
   exists → granted → input valid → budget → approval if needed → execute → output valid and
   redacted → cost and audit.
@@ -256,6 +272,33 @@ ancestor. The caller gets back the helper's last message as a colleague's report
 tool output. If the caller's run ends first, the helper is stopped.
 
 Detail: [engine README, "Delegation"](../packages/engine/README.md#delegation).
+
+## Orchestration: leads and children
+
+Delegation is one helper, in the caller's folder, while the caller waits. Orchestration is the
+other shape: a lead starts **children** that work in parallel, in the background, and report back.
+It is an engine extension (`packages/engine/src/orchestration/`), registered next to delegation
+in `apps/api/src/compose.ts`; the API reaches it through `OrchestrationService`.
+
+- **Who leads.** An agent with `can_lead`, in its own chat (depth 0, not a child chat). Only the
+  owner sets `can_lead`; setup sets it for the main agent.
+- **A child** is a chat of its own (`threads.parent_thread_id`) with a row in `children`, its own
+  copy on its own `agent/*` branch and a background-class run. **Stacked** children are cut from
+  the lead's branch and merged back into it; **independent** ones start from the base branch and
+  end as a pull request.
+- **Reports.** When a child's chat goes idle its last answer is stored on its row. When the lead's
+  chat is idle, every undelivered report goes in one host message (after a 3-second batch window),
+  each report fenced in a block tagged with a random nonce. That message starts a run of the lead.
+- **Merges** happen host-side, in `@polvo/workspaces`: a trial merge (`git merge-tree
+  --write-tree`), then a merge commit into the lead's copy, pinned to the measured tips. The tool
+  call holds the lead run's **lease** on its copy, so it can act during the run.
+- **Limits.** A merge over 1000 lines or 25 files, or touching CI, package scripts, migrations,
+  sensitive files or agent config, becomes a row of `review_items` that only the owner decides.
+- **Restart.** Working children become `failed` with a restart report; undelivered reports and
+  approved merges are handled when the space opens (`spaceOpened`).
+
+Guide: [orchestration.md](orchestration.md). Detail:
+[engine README, "Orchestration"](../packages/engine/README.md#orchestration).
 
 ## Automations
 
@@ -309,8 +352,8 @@ the page tools and the web tools are registered that way.
 
 **Service keys** are the seams between packages. The engine provides `Runs`, `Tools`,
 `Approvals`, `Sessions`, `Budget`, `Intake`, `Audit`, `Redact`, `ManagedWorkspaces` and
-`Sandbox`; the host adds `BundledAgents` and `PluginFailures`. Everyone else asks the kernel for
-them and never imports the engine.
+`Sandbox`; the host adds `BundledAgents`, `PluginFailures` and `OrchestrationService`. Everyone
+else asks the kernel for them and never imports the engine.
 
 **Secrets.** A plugin's secret settings are stored as encrypted credentials, never in its config.
 A plugin sees a secret only inside `ctx.secrets.use(slot, fn)`, for the length of that call.
@@ -425,17 +468,23 @@ Postgres, through Drizzle. Two levels:
 
 | Group | Tables |
 | --- | --- |
-| Settings | `space_settings` |
-| Workspaces | `workspaces` (a plugin-managed one has `managed_by_plugin` and `managed_key`) |
-| Agents | `agents`, `skills`, `agent_skills`, `agent_credentials`, `agent_workspaces` (extra folders), `delegation_edges` |
+| Settings | `space_settings` (with the orchestration numbers `max_children`, `merge_max_lines`, `merge_max_files`, `merge_max_conflict_files`) |
+| Workspaces | `workspaces` (a plugin-managed one has `managed_by_plugin` and `managed_key`; `check_command` is the folder's check command) |
+| Agents | `agents` (`can_lead`), `skills`, `agent_skills`, `agent_credentials`, `agent_workspaces` (extra folders), `delegation_edges` |
 | Secrets and plugins | `credentials` (ciphertext only), `plugin_state` |
 | Conversation | `threads`, `sessions`, `session_workspaces` (extra checkouts), `messages`, `runs`, `run_events` |
+| Orchestration | `children` (one row per child: lead chat, child chat, kind, state, grants, report, checks, merge result), `review_items` (the owner's review queue: reasons, files, lines, the measured tips, state) |
 | Safety | `approvals`, `audit_log`, `spend`, `permission_rules` |
 | Automations | `automations` (an instance has `source_instance` and `source_params`), `automation_runs`, `automation_node_runs` |
 | Channels | `channel_bindings`, `channel_inbound` |
 | Pages | `pages`, `page_deployments` |
 | Research | the `rs_*` tables |
 | GitHub | `gh_repos`, `gh_prs`, `gh_runs`, `gh_daily`, `gh_identity` |
+
+A thread is an agent's default chat (`is_default`, at most one per agent), another chat of the
+owner's (`origin` `owner`), a chat a channel made (`origin` `channel`, keyed by `origin_key` =
+`<channelId>:<conversationKey>`), or a child (`origin` `child`, `parent_thread_id` set). Checks
+in the database keep those combinations consistent.
 
 Money is `bigint` micro-USD everywhere. Closed value sets (run states, end reasons) are exported
 as const arrays, so one list feeds the database check and the TypeScript type.
