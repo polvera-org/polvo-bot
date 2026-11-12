@@ -161,7 +161,9 @@ async function shapeLead(
     const agent = await getAgent(db, leadId);
     if (!agent) throw new ApiError("internal", "The main agent was not saved.");
     const instructions = syncTraits(agent.instructions, traitsInInstructions(agent.instructions), lead.traits);
-    await updateAgent(db, leadId, { name: lead.name, avatarSeed: lead.avatarSeed, instructions });
+    // The main agent leads children (design 13.1): the owner's own act in setup. A bundle never
+    // sets `can_lead`; the market install above left it false.
+    await updateAgent(db, leadId, { name: lead.name, avatarSeed: lead.avatarSeed, instructions, canLead: true });
     await rehashAgent(db, leadId);
   });
 }
