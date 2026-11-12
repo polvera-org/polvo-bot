@@ -93,8 +93,10 @@ describe.skipIf(!reachable)("reports", () => {
       spawnStep({ agent: b.name, task: "part b", title: "part b" }),
       ...reply("both started"),
     ]);
-    t.script(a, fakeScripts.slow(200, 50, "a is done"));
-    t.script(b, fakeScripts.slow(350, 50, "b is done"));
+    // Both finish well after the lead (so its own idle delivers nothing yet) and close together:
+    // B starts a spawn later than A, so it works a little less.
+    t.script(a, fakeScripts.slow(1500, 50, "a is done"));
+    t.script(b, fakeScripts.slow(1300, 50, "b is done"));
     const sent = await t.ask(lead);
     await t.done(sent.runId);
     await t.settle();
