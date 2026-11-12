@@ -60,3 +60,55 @@ function collect(): Alias[] {
 
 /** `resolve.alias` entries: every `@polvo/*` export to its source file. */
 export const workspaceSource: Alias[] = collect();
+
+// --- Test database: skip, or fail -----------------------------------------------------------------
+//
+// The database suites skip when Postgres is not configured or does not answer, so a laptop with no
+// Postgres still runs everything else. In CI that would turn a slow or missing database into a
+// green run with half the suites gone. `POLVO_REQUIRE_TEST_DB=1` (set by CI) makes it a failure:
+// the probe is retried for up to 15 seconds, then the helper throws with the message it would
+// have printed. Without the variable nothing changes. Used by every test helper that decides
+// "reachable or skipped".
+
+const REQUIRED_WAIT_MS = 15_000;
+const RETRY_EVERY_MS = 1_000;
+
+/** True when `POLVO_REQUIRE_TEST_DB=1`: database suites must run, never skip. */
+export function testDbRequired(): boolean {
+  return process.env.POLVO_REQUIRE_TEST_DB === "1";
+}
+
+/** The skip message, reworded for a failure. */
+function requiredMessage(skipMessage: string): string {
+  const reason = skipMessage.replace(/\s*[^.]*skipped\.$/i, "");
+  return `${reason} POLVO_REQUIRE_TEST_DB=1 is set, so this fails instead of skipping.`;
+}
+
+/** The test database is not configured: `false` (skip), or a throw when it is required. */
+export function skipOrFail(skipMessage: string): false {
+  if (testDbRequired()) throw new Error(requiredMessage(skipMessage));
+  return false;
+}
+
+/**
+ * Whether `probe` (connect and query, throwing on failure) succeeds. Without
+ * `POLVO_REQUIRE_TEST_DB`: one try, `false` on any error. With it: retried for up to 15 seconds,
+ * then a throw that carries the last error.
+ */
+export async function reachableOrFail(probe: () => Promise<void>, skipMessage: string): Promise<boolean> {
+  const required = testDbRequired();
+  const deadline = Date.now() + (required ? REQUIRED_WAIT_MS : 0);
+  for (;;) {
+    try {
+      await probe();
+      return true;
+    } catch (err) {
+      if (!required) return false;
+      if (Date.now() >= deadline) {
+        const why = err instanceof Error ? err.message : String(err);
+        throw new Error(`${requiredMessage(skipMessage)} Last error: ${why}`, { cause: err });
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, RETRY_EVERY_MS));
+  }
+}
