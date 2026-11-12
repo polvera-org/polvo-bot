@@ -29,7 +29,7 @@ steps:
     title: "Owner approves the plan in the browser (human)"
     depends_on: [plan]
     artifacts: []
-    status: doing
+    status: done
 
   # ---- implement, wave 1: three builders in parallel, no shared files -----------------------------
   - id: scratch-children
@@ -43,7 +43,7 @@ steps:
       - packages/db/drizzle/tenant
       - packages/engine/src/orchestration
       - packages/engine/test/orchestration
-    status: todo
+    status: doing
 
   - id: office-api
     phase: implement
@@ -55,7 +55,7 @@ steps:
       - apps/api/src/routes/office.ts
       - apps/api/src/routes/team.ts
       - apps/api/test/office.test.ts
-    status: todo
+    status: doing
 
   - id: office-proto
     phase: implement
@@ -70,7 +70,7 @@ steps:
       - apps/web/src/layout/SlotMeter.tsx
       - apps/web/src/mock
       - apps/web/test
-    status: todo
+    status: doing
 
   - id: pr-writeup
     phase: implement
@@ -87,7 +87,7 @@ steps:
       - apps/web/src/routes/chat/cards.tsx
       - apps/web/src/routes/chat/ThreadScreen.tsx
       - packages/engine/test/sessions
-    status: todo
+    status: doing
 
   - id: proto-look
     phase: implement
