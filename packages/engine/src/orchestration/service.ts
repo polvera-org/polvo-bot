@@ -116,6 +116,23 @@ export async function noFolder(space: SpaceRef, child: Child): Promise<Orchestra
   return refuse("no_folder", sentences.noFolder(name || child.title));
 }
 
+/**
+ * True when a child with a copy changed nothing in it: no unsaved files (none skipped either) and
+ * no commits past where it started. False when there is no copy or it cannot be read, so such a
+ * child reports as before and nothing is lost.
+ */
+export async function changedNothing(ctx: Ctx, space: SpaceRef, child: Child): Promise<boolean> {
+  if (isScratch(child) || isClosed(child)) return false;
+  try {
+    const { childSession, childRef } = await copiesOf(ctx, space, child);
+    if (!childRef) return false;
+    const s = await ctx.engine.sessions.status(space, childSession.id);
+    return !!s.status && s.status.clean && s.status.appCommits === 0;
+  } catch {
+    return false;
+  }
+}
+
 // --- who may lead (design 11.2) ----------------------------------------------------------------
 
 export interface Lead {
@@ -340,15 +357,18 @@ export function listen(ctx: Ctx): Disposable[] {
 }
 
 /**
- * The state a finished run leaves a busy child in (rows 6 to 8). A scratch child that answered is
- * `done`: it has nothing to merge, and it frees its place under the limit.
+ * The state a finished run leaves a busy child in (rows 6 to 8). A child that answered and has
+ * nothing to merge (a scratch child, or one that changed nothing in its copy: `unchanged`) is
+ * `done`: its report is the result, and it frees its place under the limit. Only a child with
+ * changes is `reported`.
  */
 export function stateAfter(
   run: Pick<FinishedRun, "outcome">,
   child: Pick<Child, "kind">,
+  o: { unchanged?: boolean } = {},
 ): ChildState {
   const { state, endReason } = run.outcome;
-  if (state === "succeeded") return isScratch(child) ? "done" : "reported";
+  if (state === "succeeded") return isScratch(child) || o.unchanged ? "done" : "reported";
   if (state === "cancelled" && (endReason === "user" || endReason === "parent")) return "stopped";
   return "failed";
 }

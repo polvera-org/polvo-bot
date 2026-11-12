@@ -19,6 +19,7 @@ import {
   getChildByThread,
   listChildren,
   listSessionMessages,
+  setChildState,
 } from "@polvo/db";
 import type { Agent, AgentCreate, Child, Message, Workspace } from "@polvo/db";
 
@@ -239,11 +240,15 @@ export async function family(
   const sent = await t.ask(lead);
   await t.done(sent.runId);
   const first = await t.childOf(sent.threadId, title);
-  await until(
-    async () => (await t.db((d) => getChild(d, first.id)))?.state === "reported",
-    "the child to report",
-  );
+  // The kid answers without writing: it ends `done` (nothing to merge). The tests put its work
+  // into its copy afterwards, as if it wrote it during its run, so the row is set to what the
+  // host would have made of that: `reported`.
+  await until(async () => {
+    const s = (await t.db((d) => getChild(d, first.id)))?.state;
+    return s === "reported" || s === "done";
+  }, "the child to report");
   await t.settle();
+  await t.db((d) => setChildState(d, first.id, "reported", { from: ["done"] }));
   const child = (await t.db((d) => getChild(d, first.id)))!;
   const { leadSession, childSession } = await t.db(async (d) => ({
     leadSession: await ensureCurrentSegment(d, sent.threadId),

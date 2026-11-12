@@ -58,7 +58,8 @@ describe.skipIf(!reachable)("reports", () => {
         fakeScripts.slow(200),
       ),
     );
-    t.script(kid, reply("Fixed the bug in a.ts."));
+    // It changes a file, so it has work to merge: `reported`.
+    t.script(kid, [{ writeFile: { path: "a.ts", content: "fixed\n" } }, ...reply("Fixed the bug in a.ts.")]);
     const sent = await t.ask(lead);
     const child = await t.childOf(sent.threadId, "bugfix");
     // The child is done while the lead still works: stored, not delivered.
@@ -97,6 +98,37 @@ describe.skipIf(!reachable)("reports", () => {
     const runs = await t.db((d) => listSessionRuns(d, sent.sessionId));
     expect(runs).toHaveLength(2);
     expect(runs[1]!.origin).toBe("delegation");
+  });
+
+  it("a child that answered without changing its copy is done; one with changes is reported", async () => {
+    const lead = await t.lead();
+    const kid = await t.member("Kid");
+    await t.line(lead, kid);
+    t.script(lead, [
+      spawnStep({ agent: kid.name, task: "research only", title: "reader" }),
+      spawnStep({ agent: kid.name, task: "write it down", title: "writer" }),
+      ...reply(),
+    ]);
+    t.script(kid, reply("Here is what I found."));
+    t.script(kid, [{ writeFile: { path: "notes.md", content: "found\n" } }, ...reply("Wrote notes.md.")]);
+    const sent = await t.ask(lead);
+    await t.done(sent.runId);
+    const reader = await t.childOf(sent.threadId, "reader");
+    const writer = await t.childOf(sent.threadId, "writer");
+    const stateOf = async (id: string) => (await t.db((d) => getChild(d, id)))?.state;
+    await until(async () => (await stateOf(reader.id)) === "done" || undefined, "reader done");
+    await until(async () => (await stateOf(writer.id)) === "reported" || undefined, "writer reported");
+    await t.settle();
+    const read = (await t.db((d) => getChild(d, reader.id)))!;
+    expect(read.report).toBe("Here is what I found.");
+    expect(read.closedAt).toBeNull();
+    // Nothing to merge: the lead's merge_child says so, and the views agree.
+    const views = await t.orch.children(t.space, sent.threadId);
+    expect(views.find((v) => v.id === reader.id)).toMatchObject({ state: "done", files: 0, commits: 0 });
+    expect(views.find((v) => v.id === writer.id)).toMatchObject({ state: "reported", files: 1 });
+    await expect(
+      t.orch.merge(t.space, reader.id, { by: { userId: t.ownerId } }),
+    ).rejects.toMatchObject({ detail: { reason: "nothing_to_merge" } });
   });
 
   it("keeps a report that lands while a delivery is being sent, and sends it next", async () => {

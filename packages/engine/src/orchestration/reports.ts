@@ -21,7 +21,7 @@ import { inSpace } from "../core/context.js";
 import { clip, sleep } from "../core/util.js";
 import { reportMessage, reportText } from "./prompts.js";
 import type { ReportEntry } from "./prompts.js";
-import { BUSY, stateAfter, stateOf } from "./service.js";
+import { BUSY, changedNothing, stateAfter, stateOf } from "./service.js";
 import type { Ctx, Reports } from "./service.js";
 
 /** The longest report summary a `child_note` card entry carries. */
@@ -66,7 +66,13 @@ export function createReports(ctx: Ctx): Reports {
   const cut = (text: string) => clip(deps.redactor.redact(text), ctx.config.reportMaxChars);
 
   async function stored(space: SpaceRef, child: Child, run: Parameters<Reports["stored"]>[2]) {
-    const to = stateAfter(run, child);
+    // A child that answered without changing its copy has nothing to merge: `done`, like a
+    // scratch child. Read only when it matters (a busy child whose run succeeded).
+    const unchanged =
+      run.outcome.state === "succeeded" &&
+      BUSY.includes(stateOf(child)) &&
+      (await changedNothing(ctx, space, child));
+    const to = stateAfter(run, child, { unchanged });
     // Only a busy child reports: one that was stopped by its lead, or closed, has nothing to say.
     const moved = await inSpace(space, (d) => setChildState(d, child.id, to, { from: BUSY }));
     const quiet = ctx.stopping.delete(child.childThreadId);

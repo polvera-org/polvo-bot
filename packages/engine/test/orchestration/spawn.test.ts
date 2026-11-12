@@ -242,6 +242,10 @@ describe.skipIf(!reachable)("spawn", () => {
       spawnStep({ agent: kid.name, task: `job ${i}`, title: `limit job ${i}` }),
     );
     t.script(lead, [...steps, ...reply()]);
+    // Each kid writes a file: a child with work to merge holds its place (one that changed nothing
+    // would be `done` and free it).
+    for (let i = 0; i < 5; i++)
+      t.script(kid, [{ writeFile: { path: `job-${i}.txt`, content: "x\n" } }, ...reply()]);
     const sent = await t.ask(lead);
     await t.done(sent.runId, 60_000);
     const results = t.results("spawn", (i) => String(i.title).startsWith("limit job"));

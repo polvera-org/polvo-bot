@@ -26,6 +26,8 @@ export const ORCHESTRATION_REFUSALS = [
   "needs_repository",
   /** `merge_child`, `sync_child` or `run_checks` on a scratch child: it has no folder. */
   "no_folder",
+  /** `merge_child` on a child that changed nothing in its copy (`done`): its report is the result. */
+  "nothing_to_merge",
   /** `base: "lead"` with another folder than the lead's. */
   "stacked_unavailable",
   /** The child's agent or the space has no budget left this week. */
@@ -98,6 +100,8 @@ export const sentences = {
   scratchBase:
     "A child with no folder has no branch to start from. Leave out base, or pass folder with a repository folder.",
   noFolder: (name: string) => `${name}'s work has no folder: its report is the result.`,
+  nothingToMerge: (title: string) =>
+    `${title} changed nothing in its folder: there is nothing to merge, its report is the result. Close it with stop_child and discard: true.`,
   noCopy: "Your chat has no copy of its folder yet. Try again from a run in a repository folder.",
   stackedUnavailable:
     "A stacked child works in your own folder. Leave out base, or leave out folder.",

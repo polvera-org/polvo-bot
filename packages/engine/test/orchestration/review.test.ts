@@ -398,6 +398,21 @@ describe.skipIf(!reachable)("an independent child", () => {
     expect((await childRow(t, f.child.id))!.report).toContain("the owner denied it");
     expect(row.closedAt).toBeNull();
   });
+
+  it("tells the owner whether a pull request can be opened, and whether the child changed anything", async () => {
+    // `independent()` committed the child's file when it asked for the pull request.
+    const { f } = await independent();
+    const viewOf = async (fam: Family) =>
+      (await t.orch.children(t.space, fam.leadThreadId)).find((v) => v.id === fam.child.id)!;
+    expect(await viewOf(f)).toMatchObject({ files: 0, canOpenPr: true });
+    expect((await viewOf(f)).commits).toBeGreaterThan(0);
+    // A child that wrote nothing: no files, no commits, nothing to merge.
+    const idle = await family(t, { base: "branch" });
+    expect(await viewOf(idle)).toMatchObject({ files: 0, commits: 0, canOpenPr: true });
+    // Without a remote there is no pull request to offer.
+    await t.db((d) => updateWorkspace(d, t.ws.id, { remoteUrl: null }));
+    expect(await viewOf(idle)).toMatchObject({ canOpenPr: false });
+  });
 });
 
 describe.skipIf(!reachable)("an approved merge across a restart", () => {
