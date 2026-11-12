@@ -9,6 +9,14 @@ on github and a deploy action when we merge to main, there's a community ssh-act
 you can probably use to deploy, there's also a tailscale github action that's official. Figure it
 out, set up on polvo-bot."
 
+> **Owner's decision after the design (2026-11-12): CI only, no deploy automation.** "No I don't
+> want to add github to tailscale. We can leave the automation disabled for now. For the first test
+> let's stop at a merge to main and I'll manually deploy in the homelab. Full e2e CI would be too
+> risky here, this tailnet is also used for other shared machines with my team." Sections 4 and 8
+> (CI, first push) are built. Sections 5–7 and 9 (Tailscale, deploy user, wrapper, sudoers, deploy
+> workflow) are **not built**; they stay here as the record of what a deploy would need. Deploys
+> stay manual: `deploy/homelab/deploy.sh release main` on the homelab.
+
 ## 1. What we are building
 
 ```
