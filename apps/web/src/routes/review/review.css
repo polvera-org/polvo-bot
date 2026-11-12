@@ -1,0 +1,107 @@
+/* The review queue: items printed on the page, one under the other, ruled by hairlines. */
+
+.review-list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.review-item {
+  display: grid;
+  gap: var(--polvo-space-3);
+  padding: var(--polvo-space-5) 0;
+  border-top: 1px solid var(--polvo-border);
+}
+.review-item:first-child {
+  border-top: none;
+  padding-top: var(--polvo-space-2);
+}
+.review-item__head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--polvo-space-3);
+}
+.review-item__what {
+  display: grid;
+  flex: 1 1 auto;
+  gap: 2px;
+  min-width: 0;
+}
+.review-item__kind {
+  margin: 0;
+}
+.review-item__title {
+  margin: 0;
+  font-size: var(--polvo-text-lg);
+  font-weight: var(--polvo-weight-heavy);
+  letter-spacing: var(--polvo-tracking-tight);
+  overflow-wrap: anywhere;
+}
+.review-item__by {
+  margin: 0;
+  font-size: var(--polvo-text-sm);
+  color: var(--polvo-text-muted);
+}
+.review-item__why {
+  display: grid;
+  gap: var(--polvo-space-1);
+  margin: 0;
+  padding-left: calc(40px + var(--polvo-space-3) + 1.1em);
+  font-weight: var(--polvo-weight-semibold);
+}
+.review-item__size,
+.review-item__links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--polvo-space-1) var(--polvo-space-4);
+  margin: 0;
+  padding-left: calc(40px + var(--polvo-space-3));
+  font-size: var(--polvo-text-sm);
+  color: var(--polvo-text-muted);
+}
+.review-item__size {
+  font-family: var(--polvo-font-mono);
+  font-variant-numeric: var(--polvo-numeric);
+}
+.review-item__branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+.review-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 32px;
+  color: var(--polvo-text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  border-radius: var(--polvo-radius-sm);
+}
+.review-link:hover {
+  text-decoration-thickness: 2px;
+}
+.review-link:focus-visible {
+  outline: 2px solid var(--polvo-focus-ring);
+  outline-offset: 2px;
+}
+.review-item__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--polvo-space-2);
+  padding-left: calc(40px + var(--polvo-space-3));
+}
+
+@media (max-width: 767px) {
+  .review-item__why,
+  .review-item__size,
+  .review-item__links,
+  .review-item__actions {
+    padding-left: 0;
+  }
+  .review-item__why {
+    padding-left: 1.1em;
+  }
+}

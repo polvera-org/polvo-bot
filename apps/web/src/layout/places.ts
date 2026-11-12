@@ -2,20 +2,22 @@ import { ChatCircleIcon } from "@phosphor-icons/react/dist/csr/ChatCircle";
 import { FileTextIcon } from "@phosphor-icons/react/dist/csr/FileText";
 import { GearSixIcon } from "@phosphor-icons/react/dist/csr/GearSix";
 import { LightningIcon } from "@phosphor-icons/react/dist/csr/Lightning";
+import { ListChecksIcon } from "@phosphor-icons/react/dist/csr/ListChecks";
 import type { IconGlyph } from "@polvo/ui";
 
 import { house } from "./glyph";
 
 /**
- * The four places of the app (docs/design/ux.md, "Information architecture"). Everything else
- * lives one tap inside one of them. Adding a fifth is a design decision, not a code change.
+ * The places of the app (docs/design/ux.md, "Information architecture"). Everything else
+ * lives one tap inside one of them. Adding one is a design decision, not a code change: Review
+ * (the owner's review queue) was added by the orchestration plan (`web-proto`).
  */
-export type PlaceId = "chats" | "automations" | "pages" | "settings";
+export type PlaceId = "chats" | "review" | "automations" | "pages" | "settings";
 
 export interface Place {
   id: PlaceId;
   label: string;
-  /** The place's root screen. On a phone, only these four show the dock. */
+  /** The place's root screen. On a phone, only these show the dock. */
   to: string;
   /** A Phosphor glyph, bold unless asked otherwise (`weight="fill"` marks the current place). */
   icon: IconGlyph;
@@ -23,6 +25,7 @@ export interface Place {
 
 export const PLACES: readonly Place[] = [
   { id: "chats", label: "Chats", to: "/", icon: house(ChatCircleIcon) },
+  { id: "review", label: "Review", to: "/review", icon: house(ListChecksIcon) },
   { id: "automations", label: "Automations", to: "/automations", icon: house(LightningIcon) },
   { id: "pages", label: "Pages", to: "/pages", icon: house(FileTextIcon) },
   { id: "settings", label: "Settings", to: "/settings", icon: house(GearSixIcon) },
@@ -32,6 +35,8 @@ export const PLACES: readonly Place[] = [
 const SEGMENTS: Record<string, PlaceId> = {
   "": "chats",
   chat: "chats",
+  chats: "chats",
+  review: "review",
   automations: "automations",
   pages: "pages",
   settings: "settings",
@@ -49,7 +54,7 @@ export function placeOf(pathname: string): PlaceId | null {
   return SEGMENTS[clean(pathname).split("/")[1] ?? ""] ?? null;
 }
 
-/** True on the four root screens: the ones that carry the dock on a phone. */
+/** True on the root screens: the ones that carry the dock on a phone. */
 export function isRoot(pathname: string): boolean {
   const path = clean(pathname);
   return PLACES.some((p) => p.to === path);
@@ -64,6 +69,8 @@ export function subjectOf(pathname: string): {
   const [, first, second] = clean(pathname).split("/");
   if (!second || second === "new") return {};
   if (first === "chat") return { threadId: second };
+  // One agent's "All chats": its row stays lit.
+  if (first === "chats") return { agentId: second };
   if (first === "agents") return { agentId: second };
   if (first === "automations") return { automationId: second };
   return {};
