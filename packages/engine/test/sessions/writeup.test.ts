@@ -390,6 +390,14 @@ describe.skipIf(!reachable)("writeups in the engine", () => {
       target: ref.sessionId,
       detail: { result: "passed", sha: c1.sha, dirty: false, detail: "Exit code 0." },
     });
+    // A long chat: more than a page of other audit rows after the check still finds it (m2).
+    for (let i = 0; i < 105; i++)
+      await t.engine.audit.record(t.space, {
+        actor: { kind: "system" },
+        action: "session.status",
+        target: ref.sessionId,
+        detail: {},
+      });
 
     fake.script(fakeScripts.reply(JSON.stringify(GOOD)));
     const asked = await t.engine.sessions.requestPr(t.space, ref.sessionId, { by: by() });
