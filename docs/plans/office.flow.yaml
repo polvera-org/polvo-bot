@@ -70,7 +70,7 @@ steps:
       - apps/web/src/layout/SlotMeter.tsx
       - apps/web/src/mock
       - apps/web/test
-    status: doing
+    status: done
 
   - id: pr-writeup
     phase: implement
@@ -87,7 +87,7 @@ steps:
       - apps/web/src/routes/chat/cards.tsx
       - apps/web/src/routes/chat/ThreadScreen.tsx
       - packages/engine/test/sessions
-    status: doing
+    status: done
 
   - id: proto-look
     phase: implement
@@ -95,7 +95,7 @@ steps:
     title: "Owner looks at /office and the sidebar line in the browser, light, dark and phone, and says what to change (human)"
     depends_on: [office-proto]
     artifacts: []
-    status: todo
+    status: doing
 
   # ---- implement, wave 2 ----------------------------------------------------------------------------
   - id: office-wire
