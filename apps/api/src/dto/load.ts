@@ -2,9 +2,11 @@
 // threads, sessions and transcripts.
 import type { Engine } from "@polvo/engine";
 import {
+  countOtherThreads,
   getActiveRun,
   getAgent,
   getAutomationRun,
+  getChildByThread,
   getCurrentSegment,
   getSegment,
   lastContextTokens,
@@ -24,9 +26,9 @@ import {
   pageThread,
   sessions as sessionsTable,
 } from "@polvo/db";
-import type { Session, TenantDb, Thread, Workspace } from "@polvo/db";
+import type { Session, TenantDb, Thread, ThreadListItem, Workspace } from "@polvo/db";
 import type { SpaceRef } from "@polvo/kernel";
-import { INTERNAL_NOTICE_CODES, isTerminalRunState } from "@polvo/shared";
+import { INTERNAL_NOTICE_CODES, childNoteCardSchema, isTerminalRunState } from "@polvo/shared";
 import type {
   ApprovalDto,
   RunDto,
@@ -40,7 +42,7 @@ import type {
 import { and, eq, inArray, sql } from "drizzle-orm";
 
 import { approvalDto, automationRunDto, iso, messageDto, runDto, sessionDto, threadDto } from "./map.js";
-import type { AttachmentUrl } from "./map.js";
+import type { AttachmentUrl, ThreadFacts } from "./map.js";
 
 /** `/api/threads/:threadId/attachments/:id?space=`: an `<img>` cannot send the space header. */
 export const attachmentUrlFor =
@@ -60,12 +62,43 @@ async function lastOwnerMessages(db: TenantDb, threadIds: string[]): Promise<Map
   return new Map(rows.filter((r) => r.threadId).map((r) => [r.threadId!, new Date(r.at)]));
 }
 
-/** Every thread of the space, newest activity first. */
+/** What a chat's DTO adds to its row: its `children` row (a child chat), its other chats (a default chat). */
+async function chatFacts(
+  db: TenantDb,
+  thread: Thread,
+): Promise<{ child: ThreadFacts["child"]; otherChats: number }> {
+  const row = thread.parentThreadId ? await getChildByThread(db, thread.id) : null;
+  return {
+    child: row ? { id: row.id, kind: row.kind as "stacked" | "independent", state: row.state as NonNullable<ThreadFacts["child"]>["state"] } : null,
+    otherChats: thread.isDefault && thread.agentId ? await countOtherThreads(db, thread.agentId) : 0,
+  };
+}
+
+/**
+ * The sidebar: per agent the default chat (with `otherChats`) and its five newest other chats
+ * that are not archived and not children; then routines; a deleted agent's default chat is
+ * archived with it but stays readable, so it is listed, marked. Newest activity first.
+ */
 export async function loadThreads(db: TenantDb): Promise<ThreadDto[]> {
-  // A deleted agent's thread is archived with it, but stays readable: it is listed, marked.
   const items = (await listThreads(db, { limit: 500, includeArchived: true })).filter(
     (i) => !i.thread.archivedAt || Boolean(i.agent?.deletedAt),
   );
+  return mapThreadItems(db, items);
+}
+
+/** One agent's chats as DTOs, in the order given. */
+export async function loadAgentThreads(
+  db: TenantDb,
+  agent: { id: string; name: string; slug: string; avatarSeed: string | null; deletedAt: Date | null },
+  threads: Thread[],
+): Promise<ThreadDto[]> {
+  return mapThreadItems(
+    db,
+    threads.map((thread) => ({ thread, agent, automation: null })),
+  );
+}
+
+async function mapThreadItems(db: TenantDb, items: ThreadListItem[]): Promise<ThreadDto[]> {
   const workspaces = new Map((await listWorkspaces(db, { includeArchived: true })).map((w) => [w.id, w]));
   const agents = new Map((await listAgents(db, { includeDeleted: true })).map((a) => [a.id, a]));
   const extras = await listAllAgentWorkspaceIds(db);
@@ -74,9 +107,10 @@ export async function loadThreads(db: TenantDb): Promise<ThreadDto[]> {
     ? new Map((await db.select().from(sessionsTable).where(inArray(sessionsTable.id, sessionIds))).map((s) => [s.id, s]))
     : new Map<string, Session>();
   const owners = await lastOwnerMessages(db, items.map((i) => i.thread.id));
-  return items
-    .filter((i) => !i.automation?.deletedAt)
-    .map((i) =>
+  const out: ThreadDto[] = [];
+  // One client runs one query at a time: sequential, never Promise.all over `db`.
+  for (const i of items.filter((x) => !x.automation?.deletedAt)) {
+    out.push(
       threadDto({
         thread: i.thread,
         agentDeleted: Boolean(i.agent?.deletedAt),
@@ -86,8 +120,11 @@ export async function loadThreads(db: TenantDb): Promise<ThreadDto[]> {
         extraWorkspaceIds: i.thread.agentId ? (extras.get(i.thread.agentId) ?? []) : [],
         workspaces,
         lastOwnerMessageAt: owners.get(i.thread.id) ?? null,
+        ...(await chatFacts(db, i.thread)),
       }),
     );
+  }
+  return out;
 }
 
 export async function loadThread(db: TenantDb, thread: Thread): Promise<ThreadDto> {
@@ -116,6 +153,7 @@ export async function loadThread(db: TenantDb, thread: Thread): Promise<ThreadDt
     extraWorkspaceIds,
     workspaces,
     lastOwnerMessageAt: owners.get(thread.id) ?? null,
+    ...(await chatFacts(db, thread)),
   });
 }
 
@@ -230,6 +268,14 @@ export async function loadTranscript(
     const m = it.message;
     if (m.status === "cancelled") continue;
     const card = m.card as { kind?: string; automationRunId?: string } | null;
+    if (card?.kind === "child_note") {
+      // News for a lead (a child's report, a review decision): a card when it parses, else a message.
+      const note = childNoteCardSchema.safeParse(m.card);
+      if (note.success) {
+        items.push({ kind: "child_note", id: m.id, at: iso(m.createdAt), segmentIndex, text: m.text, note: note.data });
+        continue;
+      }
+    }
     if (card?.kind === "automation_run" && card.automationRunId) {
       const run = await getAutomationRun(db, card.automationRunId);
       if (run) {

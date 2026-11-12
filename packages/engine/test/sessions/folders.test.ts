@@ -162,7 +162,7 @@ describe.skipIf(!reachable)("extra folders", () => {
     const webDir = first.req.extraDirs![0]!;
     writeFileSync(path.join(webDir, "wip.md"), "keep me\n");
 
-    const next = await t.engine.threads.command(t.space, ref.threadId, { kind: "new", by: by() });
+    const next = await t.engine.threads.command(t.space, ref.threadId, { kind: "clear", by: by() });
     if (!next.ok) throw new Error(`refused: ${next.reason}`);
     expect(await t.db((d) => listSessionWorkspaces(d, ref.sessionId))).toEqual([]);
     const second = await say(fake, ref.threadId, "go on", fakeScripts.reply("ok"));
@@ -191,7 +191,7 @@ describe.skipIf(!reachable)("extra folders", () => {
     expect(req.instructions).toContain(`- "web-late": `);
   });
 
-  it("/new starts in the agent's default folder as it is now, scratch included", async () => {
+  it("/clear starts in the agent's default folder as it is now, scratch included", async () => {
     const api = await t.workspace("api-new");
     const agent = await t.agent({ name: "Mover" });
     await t.db((d) => setAgentWorkspaces(d, agent.id, [api.id], null));
@@ -201,7 +201,7 @@ describe.skipIf(!reachable)("extra folders", () => {
     writeFileSync(path.join(apiDir, "wip.md"), "keep me\n");
 
     await t.db((d) => updateAgent(d, agent.id, { defaultWorkspaceId: api.id }));
-    const moved = await t.engine.threads.command(t.space, ref.threadId, { kind: "new", by: by() });
+    const moved = await t.engine.threads.command(t.space, ref.threadId, { kind: "clear", by: by() });
     if (!moved.ok) throw new Error(`refused: ${moved.reason}`);
     // The extra checkout, its work included, becomes the default one: the folder is there once.
     const now = (await t.db((d) => getSession(d, moved.ref.sessionId)))!;

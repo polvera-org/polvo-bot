@@ -3,14 +3,13 @@ import {
   createAgent,
   deleteAgent,
   getAgentWithGrants,
-  getThreadByAgent,
+  archiveAgentThreads,
   isUniqueViolation,
   listAgents,
   pgErrorCode,
   setAgentCredentials,
   setAgentSkills,
   setAgentWorkspaces,
-  setThreadArchived,
   updateAgent,
 } from "@polvo/db";
 import type { AgentPatch as DbAgentPatch, TenantDb } from "@polvo/db";
@@ -268,9 +267,8 @@ export function agentRoutes(app: ZApp, ctx: RouteContext): void {
         throw conflict(`${g.agent.name} is working right now. Stop its run first, then delete it.`, { reason: "busy" });
       const gone = await deleteAgent(db, g.agent.id);
       if (!gone) throw notFound("That agent");
-      // Archived with it: the chat stays readable and takes no new messages.
-      const thread = await getThreadByAgent(db, gone.id);
-      if (thread) await setThreadArchived(db, thread.id, true);
+      // Archived with it, every chat: they stay readable and take no new messages.
+      await archiveAgentThreads(db, gone.id);
     });
     return reply.code(204).send();
   });

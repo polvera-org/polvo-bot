@@ -281,7 +281,7 @@ export function createSlackPlugin(opts: SlackPluginOptions = {}): Plugin {
           const posted = await rt.slack.post(msg.placeId, redact(msg.text), thread?.ts);
           rt.lastSendError = null;
           const key = msg.conversationKey ?? `${posted.channel}:${posted.ts}`;
-          hooks.posted(key);
+          hooks.posted(key, msg.conversationKey ? null : msg.placeId);
           return { externalId: `${posted.channel}:${posted.ts}` };
         } catch (err) {
           rt.lastSendError = { at: new Date().toISOString(), code: errorCode(err) };
@@ -304,7 +304,8 @@ export function createSlackPlugin(opts: SlackPluginOptions = {}): Plugin {
   }
 
   interface ChannelHooks {
-    posted(conversationKey: string): void;
+    /** `topLevelIn`: the place of a top-level post, null for a reply in a thread. */
+    posted(conversationKey: string, topLevelIn: string | null): void;
   }
 
   return definePlugin({
@@ -404,8 +405,9 @@ export function createSlackPlugin(opts: SlackPluginOptions = {}): Plugin {
       runtimes.set(ctx.space.id, rt);
       const dedup = recent(2_000);
       const known = recent(5_000);
-      /** Owner messages wearing the working reaction, by conversation. */
+      /** Owner messages wearing the working reaction, by conversation; top-level DMs by place. */
       const working = new Map<string, { channel: string; ts: string }[]>();
+      const topKey = (channel: string) => `top:${channel}`;
 
       ctx.onDispose(async () => {
         rt.disposed = true;
@@ -414,11 +416,16 @@ export function createSlackPlugin(opts: SlackPluginOptions = {}): Plugin {
       });
 
       const hooks: ChannelHooks = {
-        posted(key) {
+        posted(key, topLevelIn) {
           known.add(key);
-          const waiting = working.get(key);
-          if (!waiting) return;
+          // A top-level post answers the place's top-level DMs; a thread reply, also its root.
+          const at = splitKey(key);
+          const top = topKey(topLevelIn ?? at?.channel ?? "");
+          const marks = working.get(top) ?? [];
+          const answered = marks.filter((m) => topLevelIn !== null || m.ts === at?.ts);
+          const waiting = [...(working.get(key) ?? []), ...answered];
           working.delete(key);
+          if (answered.length) working.set(top, marks.filter((m) => !answered.includes(m)));
           for (const m of waiting)
             void rt.slack
               .call("reactions.remove", {
@@ -499,9 +506,11 @@ export function createSlackPlugin(opts: SlackPluginOptions = {}): Plugin {
         if (!dedup.add(msg.externalId)) return;
         known.add(msg.conversationKey);
         const at = splitKey(msg.externalId)!;
-        const queue = working.get(msg.conversationKey) ?? [];
+        const markKey =
+          msg.place.kind === "dm" && !msg.isThreadReply ? topKey(at.channel) : msg.conversationKey;
+        const queue = working.get(markKey) ?? [];
         queue.push(at);
-        working.set(msg.conversationKey, queue);
+        working.set(markKey, queue);
         void rt.slack
           .call("reactions.add", { channel: at.channel, timestamp: at.ts, name: WORKING_REACTION })
           .catch(() => undefined);
