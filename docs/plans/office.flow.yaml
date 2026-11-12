@@ -55,7 +55,7 @@ steps:
       - apps/api/src/routes/office.ts
       - apps/api/src/routes/team.ts
       - apps/api/test/office.test.ts
-    status: doing
+    status: done
 
   - id: office-proto
     phase: implement
