@@ -178,7 +178,7 @@ steps:
       - apps/web/src/layout/Roster.tsx
       - apps/web/src/routes/chat
       - apps/api/src/dto/map.ts
-    status: doing
+    status: done
 
   # ---- implement, wave 3 ----------------------------------------------------------------------------
   - id: merge-review
