@@ -16,7 +16,26 @@ export type EngineErrorCode =
   /** The run cannot be made safe (design §6.1): refused instead of degraded. */
   | "unavailable"
   /** The state moved under the caller, e.g. a pinned ref is no longer at the expected commit. */
-  | "conflict";
+  | "conflict"
+  // Chats and orchestration. Each is a 409 with `details.reason` = the code.
+  /** Not allowed on an agent's default chat (archive, rename). */
+  | "default_chat"
+  /** Not allowed on a child chat (the owner cannot archive or move it; its lead does). */
+  | "child_chat"
+  /** Not allowed on a lead chat while it has open children (archive). */
+  | "lead_chat"
+  /** The chat is archived. */
+  | "archived"
+  /** The chat's agent was deleted: it takes no new messages. */
+  | "agent_deleted"
+  /** The child is closed: its copy is removed and it never runs again. */
+  | "closed"
+  /** The child is running or queued. */
+  | "child_busy"
+  /** The review item is no longer open. */
+  | "not_open"
+  /** The review item is of the other kind for this decision. */
+  | "wrong_kind";
 
 export class EngineError extends Error {
   readonly code: EngineErrorCode;

@@ -64,6 +64,15 @@ const ENGINE_CODES: Record<EngineErrorCode, ErrorCode> = {
   refused: "conflict",
   unavailable: "conflict",
   conflict: "conflict",
+  default_chat: "conflict",
+  child_chat: "conflict",
+  lead_chat: "conflict",
+  archived: "conflict",
+  agent_deleted: "conflict",
+  closed: "conflict",
+  child_busy: "conflict",
+  not_open: "conflict",
+  wrong_kind: "conflict",
 };
 
 const KERNEL_CODES: Partial<Record<KernelErrorCode, ErrorCode>> = {

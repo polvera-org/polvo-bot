@@ -76,7 +76,7 @@ export async function recoverSpace(d: RecoveryDeps, space: SpaceRef): Promise<Re
 
   // Presence is derived from rows, so it is recomputed rather than trusted.
   const threads = await inSpace(space, (db) =>
-    listThreads(db, { limit: 500, includeArchived: true }),
+    listThreads(db, { limit: 500, includeArchived: true, all: true }),
   );
   for (const { thread } of threads) {
     if (thread.state !== "idle" || orphans.some((r) => r.threadId === thread.id))
