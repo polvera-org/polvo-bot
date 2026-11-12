@@ -106,7 +106,7 @@ steps:
     artifacts:
       - apps/web/src/api
       - apps/web/src/routes/office
-    status: doing
+    status: done
 
   # ---- verify ---------------------------------------------------------------------------------------
   - id: review
@@ -115,7 +115,7 @@ steps:
     title: "QA and security review: a scratch child cannot reach a folder, merge or push; /office shows only this space's agents; the writeup is data, cannot inject into git or GitHub; acceptance criteria (Opus)"
     depends_on: [scratch-children, office-wire, pr-writeup]
     artifacts: [docs/reviews/office-review.md]
-    status: todo
+    status: doing
 
   - id: fixes
     phase: verify
