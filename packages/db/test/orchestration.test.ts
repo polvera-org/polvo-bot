@@ -448,7 +448,7 @@ describe.skipIf(!reachable)("orchestration: children and the review queue", () =
     ).toBe("23514");
   });
 
-  it("counts live children: not closed, not pr_open, chat not archived", async () => {
+  it("counts live children: not closed, not pr_open or done, chat not archived", async () => {
     const T = await t.space("live");
     const L = T.ctx;
     const [la, ha] = await withSpaceDb(L, async (db) => [
@@ -456,7 +456,7 @@ describe.skipIf(!reachable)("orchestration: children and the review queue", () =
       await createAgent(db, { name: "H", slug: "h" }),
     ]);
     const leadThread = await withSpaceDb(L, (db) => getOrCreateDefaultThread(db, la.id));
-    const make = () =>
+    const make = (kind: "independent" | "scratch" = "independent") =>
       withSpaceDb(L, async (db) => {
         const th = await createThread(db, {
           agentId: ha.id,
@@ -466,7 +466,7 @@ describe.skipIf(!reachable)("orchestration: children and the review queue", () =
         return createChild(db, {
           parentThreadId: leadThread.id,
           childThreadId: th.id,
-          kind: "independent",
+          kind,
           title: "",
           task: "t",
           baseSha: null,
@@ -474,9 +474,16 @@ describe.skipIf(!reachable)("orchestration: children and the review queue", () =
           spawnedByRunId: null,
         });
       });
-    const [a, b, c, d] = [await make(), await make(), await make(), await make()];
-    expect(await withSpaceDb(L, (db) => countLiveChildren(db, leadThread.id))).toBe(4);
+    const [a, b, c, d, e] = [
+      await make(),
+      await make(),
+      await make(),
+      await make(),
+      await make("scratch"),
+    ];
+    expect(await withSpaceDb(L, (db) => countLiveChildren(db, leadThread.id))).toBe(5);
     await withSpaceDb(L, (db) => setChildState(db, a.id, "pr_open"));
+    await withSpaceDb(L, (db) => setChildState(db, e.id, "done"));
     await withSpaceDb(L, (db) =>
       setChildState(db, b.id, "merged", { patch: { closedAt: new Date() } }),
     );
@@ -486,7 +493,7 @@ describe.skipIf(!reachable)("orchestration: children and the review queue", () =
       (await withSpaceDb(L, (db) => listChildren(db, leadThread.id, { open: true }))).map(
         (x) => x.id,
       ),
-    ).toEqual([a.id, c.id, d.id]);
+    ).toEqual([a.id, c.id, d.id, e.id]);
   });
 
   it("stores reports, appends to an undelivered one, and lists what waits", async () => {

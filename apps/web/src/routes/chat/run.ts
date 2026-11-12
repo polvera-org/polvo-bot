@@ -84,7 +84,8 @@ export type ChildPart =
       agentId: string;
       title: string;
       task: string;
-      stacked: boolean;
+      /** `independent` ends as its own pull request; `scratch` has no folder. */
+      childKind: "stacked" | "independent" | "scratch";
       branch: string | null;
       at: string;
     }
@@ -344,7 +345,7 @@ export function applyRunEvent(view: RunView, e: RunEvent): RunView {
           agentId: e.agentId,
           title: e.title,
           task: e.task,
-          stacked: e.kind === "stacked",
+          childKind: e.kind,
           branch: e.branch,
           at: e.at,
         },

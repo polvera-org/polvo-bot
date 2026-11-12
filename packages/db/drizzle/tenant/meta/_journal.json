@@ -71,6 +71,13 @@
       "when": 1794448474825,
       "tag": "0009_orchestration",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1794470616679,
+      "tag": "0010_scratch_children",
+      "breakpoints": true
     }
   ]
 }

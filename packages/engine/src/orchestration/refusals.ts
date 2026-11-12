@@ -22,8 +22,10 @@ export const ORCHESTRATION_REFUSALS = [
   "unknown_folder",
   /** The folder is still cloning or failed to clone. */
   "folder_not_ready",
-  /** A child needs a repository folder, and the lead is in Scratch (or has no copy). */
+  /** A stacked child needs the lead's copy, or `base` was passed for a child with no folder. */
   "needs_repository",
+  /** `merge_child`, `sync_child` or `run_checks` on a scratch child: it has no folder. */
+  "no_folder",
   /** `base: "lead"` with another folder than the lead's. */
   "stacked_unavailable",
   /** The child's agent or the space has no budget left this week. */
@@ -93,7 +95,9 @@ export const sentences = {
     `There is no folder called "${asked}" that you can use. ${names.length > 0 ? `You can use: ${names.join(", ")}.` : "Leave out folder to use your own."}`,
   folderNotReady: (name: string) =>
     `The folder "${name}" is not ready yet (it is still being cloned, or cloning failed). Try again later, or pick another folder.`,
-  scratch: "You are in Scratch. Pass folder with a repository folder.",
+  scratchBase:
+    "A child with no folder has no branch to start from. Leave out base, or pass folder with a repository folder.",
+  noFolder: (name: string) => `${name}'s work has no folder: its report is the result.`,
   noCopy: "Your chat has no copy of its folder yet. Try again from a run in a repository folder.",
   stackedUnavailable:
     "A stacked child works in your own folder. Leave out base, or leave out folder.",

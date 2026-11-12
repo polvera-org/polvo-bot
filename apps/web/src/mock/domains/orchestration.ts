@@ -64,7 +64,7 @@ export function liveChild(ctx: Pick<MockContext, "db">, row: ChildRow): ChildRow
     ? ctx.db.table<SessionRow>(T.sessions).get(thread.currentSessionId)
     : undefined;
   const run = session ? activeRun(ctx, session.id) : null;
-  if (!run) return { ...row, state: "reported", queueAhead: null };
+  if (!run) return { ...row, state: row.kind === "scratch" ? "done" : "reported", queueAhead: null };
   if (run.status === "queued") return { ...row, state: "queued" };
   return { ...row, state: "running", queueAhead: null };
 }
@@ -244,6 +244,8 @@ export const routes = [
     const stored = getInSpace<ChildRow>(ctx, ORCH.children, ctx.params.id ?? "", "Child");
     if (stored.closed)
       throw refuse("closed", `${stored.title} is closed: its copy is gone and it does not run again.`);
+    if (stored.kind === "scratch")
+      throw refuse("no_folder", `${stored.title}'s work has no folder: its report is the result.`);
     const row = liveChild(ctx, stored);
     if (BUSY.has(row.state))
       throw refuse(

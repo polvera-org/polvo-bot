@@ -8,18 +8,25 @@ export function taskMessage(p: {
   leadAgent: string;
   leadChat: string;
   branch: string | null;
+  /** A child with no folder: it works in a scratch folder, and its report is the result. */
+  scratch?: boolean;
   task: string;
   context?: string;
 }): string {
-  const where = p.branch
-    ? `This folder is your own copy, on the branch ${p.branch}. Nobody else edits it.`
-    : "This folder is your own copy. Nobody else edits it.";
+  const where = p.scratch
+    ? "You have no repository: this folder is your own scratch space, and nothing in it is merged."
+    : p.branch
+      ? `This folder is your own copy, on the branch ${p.branch}. Nobody else edits it.`
+      : "This folder is your own copy. Nobody else edits it.";
+  const end = p.scratch
+    ? `When you are done, end with your full answer: your report is the result ${p.leadAgent} gets, so put everything it needs in it, and say what you are unsure of.`
+    : `When you are done, end with a short report: what you changed, how you checked it, and what is left. Do not push and do not open a pull request. ${p.leadAgent} merges your work.`;
   const context = p.context?.trim();
   return [
     `You are working for ${p.leadAgent}, who leads the chat "${p.leadChat}". ${where}`,
     `Task:\n${p.task.trim()}`,
     context ? `Context:\n${context}` : null,
-    `When you are done, end with a short report: what you changed, how you checked it, and what is left. Do not push and do not open a pull request. ${p.leadAgent} merges your work.`,
+    end,
   ]
     .filter(Boolean)
     .join("\n\n");
@@ -88,5 +95,8 @@ export function reportText(outcome: {
 
 export const RESTART_REPORT =
   "A restart stopped this child before it finished. What it did so far is in its copy. Use message_child to let it continue.";
+/** A scratch child has no copy: what it did so far is in its chat. */
+export const RESTART_REPORT_SCRATCH =
+  "A restart stopped this child before it finished. What it said so far is in its chat. Use message_child to let it continue.";
 export const RESTART_BEFORE_TASK =
   "A restart happened before this child got its task. Send the task again with message_child.";

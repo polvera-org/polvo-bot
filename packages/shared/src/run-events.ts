@@ -250,7 +250,7 @@ export type RunEventBody =
       childThreadId: string;
       agentId: string;
       title: string;
-      kind: "stacked" | "independent";
+      kind: "stacked" | "independent" | "scratch";
       branch: string | null;
       task: string;
     }

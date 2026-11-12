@@ -69,7 +69,7 @@ async function chatFacts(
 ): Promise<{ child: ThreadFacts["child"]; otherChats: number }> {
   const row = thread.parentThreadId ? await getChildByThread(db, thread.id) : null;
   return {
-    child: row ? { id: row.id, kind: row.kind as "stacked" | "independent", state: row.state as NonNullable<ThreadFacts["child"]>["state"] } : null,
+    child: row ? { id: row.id, kind: row.kind as NonNullable<ThreadFacts["child"]>["kind"], state: row.state as NonNullable<ThreadFacts["child"]>["state"] } : null,
     otherChats: thread.isDefault && thread.agentId ? await countOtherThreads(db, thread.agentId) : 0,
   };
 }

@@ -351,6 +351,41 @@ describe("the children strip on the real API", () => {
     expect(await screen.findByText("a chat")).toBeInTheDocument();
   });
 
+  it("shows a done child with no folder quietly: Done, no merge, no stop, no branch or checks", async () => {
+    const api = stripApi();
+    const noFolder = {
+      kind: "scratch" as const,
+      branch: null,
+      workspaceId: null,
+      workspaceName: null,
+      files: 0,
+      additions: 0,
+      deletions: 0,
+      checks: "not_run" as const,
+    };
+    api.set([
+      kid(1, { state: "running", reportedAt: null, ...noFolder }),
+      kid(2, { state: "done", ...noFolder }),
+      kid(3, { state: "in_review", reviewItemId: id(203), files: 30, additions: 1400 }),
+      kid(4, { state: "merged", closed: true, mergedSha: "abc1234" }),
+    ]);
+    mount(<ChildrenStrip threadId={LEAD_CHAT} />);
+    const u = user();
+    const strip = await screen.findByTestId("children-strip");
+    expect(within(strip).getByRole("button", { expanded: false })).toHaveTextContent(
+      "4 children: 1 working, 1 waiting on you, 2 done",
+    );
+    await u.click(within(strip).getByRole("button", { expanded: false }));
+    const done = within(strip)
+      .getAllByTestId("child-row")
+      .find((r) => r.textContent?.includes("Task 2"))!;
+    expect(done).toHaveAttribute("data-state", "done");
+    expect(within(done).getByText("Done")).toBeInTheDocument();
+    expect(within(done).queryByRole("button", { name: /Stop|Merge/ })).toBeNull();
+    expect(done.textContent).not.toContain("No checks yet");
+    expect(done.textContent).not.toContain("agent/");
+  });
+
   it("links a pull request only when its address is a web address (safeHref)", async () => {
     const api = stripApi();
     api.set([

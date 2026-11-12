@@ -49,8 +49,8 @@ export interface Orchestration {
   /**
    * The owner's merge button (design 12.5). Applies the same limits as `merge_child`: over a
    * limit it opens a review item and answers `in_review`. Throws `not_found`, `closed`,
-   * `child_busy`, `not_open`, and `conflict` with `detail.reason` `lead_moved` or
-   * `needs_repository`. Call only from the owner's route.
+   * `child_busy`, `not_open`, and `conflict` with `detail.reason` `lead_moved`,
+   * `needs_repository` or `no_folder` (a scratch child: its report is the result). Call only from the owner's route.
    */
   merge(
     space: SpaceRef,
