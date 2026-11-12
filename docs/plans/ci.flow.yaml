@@ -1,0 +1,196 @@
+# ministack execution flow: ci. Checks on GitHub for every pull request and for dev, and a deploy
+# to the homelab when main moves, over Tailscale, through one forced command.
+# Validate with: node <ministack>/scripts/validate-flow.mjs docs/plans/ci.flow.yaml
+
+slug: ci
+name: "CI on GitHub and deploy on merge to main"
+summary: >-
+  One CI job (build, lint, typecheck, tests against Postgres with pgvector) runs on pull requests
+  into dev and main and on pushes to dev, kept cheap with turbo's cache and affected-only runs.
+  A push to main deploys to the homelab: the runner joins the tailnet as tag:ci with GitHub's OIDC
+  token (no Tailscale secret), and one SSH key can run one root-owned wrapper as a new user,
+  polvo-deploy. The wrapper only takes commits that are on main, and puts the old code back when
+  the new one is unhealthy. Deploys stay switched off until the owner's Tailscale setup and a dry
+  run are done. The model for each step is in its title.
+created: "2026-11-12"
+phases: [plan, implement, verify, document]
+
+steps:
+  # ---- plan ---------------------------------------------------------------------------------------
+  - id: plan
+    phase: plan
+    agent: nova
+    title: "Frame the request and the facts: branch model, plan limits, how the homelab is deployed today (Nova)"
+    depends_on: []
+    artifacts: []
+    status: done
+
+  - id: design
+    phase: plan
+    agent: turing
+    title: "Design CI, the deploy path, the homelab's least-privilege side, the threat model and the owner's checklist (Fable)"
+    depends_on: [plan]
+    artifacts:
+      - docs/plans/ci.design.md
+      - docs/plans/ci.flow.yaml
+      - docs/plans/ci.plan.mdx
+    status: done
+
+  - id: design-approval
+    phase: plan
+    agent: nicolas
+    title: "Owner approves the design (human)"
+    depends_on: [design]
+    artifacts: []
+    status: done
+    notes: "Pre-approved: the owner gave the go-ahead to build before the design was written. The five open questions in ci.design.md section 10 still go to him; the design's defaults apply until he answers."
+
+  # ---- implement, wave 1 ----------------------------------------------------------------------------
+  - id: homelab-probe
+    phase: implement
+    agent: nova
+    title: "Read-only checks on the homelab over SSH: Tailscale SSH off, sudo 1.9.10+, sshd drop-ins, release owner, tools, GitHub reachable; note the host key and tailnet address (Nova)"
+    depends_on: [design-approval]
+    artifacts: []
+    status: todo
+    notes: "ci.design.md 6.1. A failed check picks a fallback from 6.6 before homelab-scripts starts. Changes nothing on the machine."
+
+  - id: ci-workflow
+    phase: implement
+    agent: ada
+    title: "The CI workflow: one job with Postgres 17 + pgvector, turbo cache, affected-only on PRs, path filter, pinned actions; POLVO_REQUIRE_TEST_DB in the eight test helpers; turbo globalDependencies; Dependabot for actions (Opus)"
+    depends_on: [design-approval]
+    artifacts:
+      - .github/workflows/ci.yml
+      - .github/dependabot.yml
+      - turbo.json
+      - vitest.shared.ts
+      - packages/db/test/helpers.ts
+      - packages/engine/test/support/safety-db.ts
+      - packages/automations/test/support/db.ts
+      - packages/plugins/github/test/support.ts
+      - packages/plugins/research/test/support.ts
+      - packages/pages/test/helpers.ts
+      - apps/api/test/support/world.ts
+      - apps/api/test/e2e/support/stack.ts
+    status: todo
+    notes: "ci.design.md 4. Re-check every action SHA against its tag when building. Test only the packages whose helpers changed, each once with POLVO_REQUIRE_TEST_DB=1 and Postgres up, and once with it set and Postgres unreachable (must fail, not skip)."
+
+  - id: homelab-scripts
+    phase: implement
+    agent: ada
+    title: "The homelab side: the polvo-ci-deploy wrapper, the sudoers and sshd drop-ins, setup.sh, wrapper tests against fake repos; two small changes to deploy.sh (POLVO_IF_BUSY, keep the release owner) (Opus)"
+    depends_on: [homelab-probe]
+    artifacts:
+      - deploy/homelab/ci/polvo-ci-deploy
+      - deploy/homelab/ci/polvo-deploy.sudoers
+      - deploy/homelab/ci/sshd-polvo-deploy.conf
+      - deploy/homelab/ci/setup.sh
+      - deploy/homelab/ci/test.sh
+      - deploy/homelab/deploy.sh
+    status: todo
+    notes: "ci.design.md 6. Written and checked with bash -n and shellcheck; nothing is run on the homelab in this step. test.sh needs Linux (flock, setsid): it runs in CI, not on the Mac."
+
+  - id: deploy-workflow
+    phase: implement
+    agent: ada
+    title: "The deploy workflow: gate (green full check for the exact sha, reuse or run), deploy over Tailscale OIDC and plain ssh with a pinned host key, manual run for rollback, redeploy and dry run, job summary; off until DEPLOY_ENABLED (Opus)"
+    depends_on: [ci-workflow]
+    artifacts:
+      - .github/workflows/deploy.yml
+    status: todo
+    notes: "ci.design.md 7. Calls ci.yml, so it follows ci-workflow. The wrapper's verbs and exit codes are fixed in 6.3; no need to wait for homelab-scripts."
+
+  - id: owner-setup
+    phase: implement
+    agent: nicolas
+    title: "Owner, in the Tailscale admin console: tag:ci, the rule for port 22 on the homelab with its test, the OpenID Connect credential bound to main and deploy.yml; sends Nova the client ID and audience (human)"
+    depends_on: [design-approval]
+    artifacts: []
+    status: todo
+    notes: "ci.design.md 9.1. About ten minutes. Can be done any time before deploy-dry-run. Needs the homelab's 100.x address from homelab-probe or from the Machines page."
+
+  # ---- verify ---------------------------------------------------------------------------------------
+  - id: review
+    phase: verify
+    agent: nebula
+    title: "QA and security review before anything is pushed: no secret or OIDC token reachable from a PR run, script injection in the workflows, the wrapper's rules and exit codes, the sudoers rules, the sshd drop-in cannot lock the owner out (Opus)"
+    depends_on: [ci-workflow, deploy-workflow, homelab-scripts]
+    artifacts: [docs/reviews/ci-review.md]
+    status: todo
+
+  - id: fixes
+    phase: verify
+    agent: ada
+    title: "Fix what the review found (Opus)"
+    depends_on: [review]
+    artifacts: []
+    status: todo
+
+  - id: first-push
+    phase: verify
+    agent: nova
+    title: "Merge into dev and push dev (161 commits, one CI run); when green, fast-forward and push main with deploys still off; lock the Actions settings to pinned, allowed actions (Nova)"
+    depends_on: [fixes]
+    artifacts: []
+    status: todo
+    notes: "ci.design.md 8, steps 1 to 4. Needs the owner's go for the push itself."
+
+  - id: ci-live
+    phase: verify
+    agent: ada
+    title: "Get the first runs green on GitHub's Linux runner through a PR into dev; measure cold, warm and PR minutes and write them into the design; tune lint memory and test concurrency if needed (Opus)"
+    depends_on: [first-push]
+    artifacts: [docs/plans/ci.design.md]
+    status: todo
+    notes: "The suite has not run in CI on Linux before. Fix tests, never add retries."
+
+  - id: homelab-setup
+    phase: verify
+    agent: nova
+    title: "On the homelab: run setup.sh (user, wrapper, sudoers, sshd drop-in, clone), add the read-only deploy key to GitHub, make the CI key pair and store it as DEPLOY_SSH_KEY, set the variables; prove the wrapper locally with check (Nova)"
+    depends_on: [first-push]
+    artifacts: []
+    status: todo
+    notes: "ci.design.md 6.2 and 9.2. Keep a second SSH session open during the sshd step. Never print a private key or the sudo password."
+
+  - id: deploy-dry-run
+    phase: verify
+    agent: nova
+    title: "Run Deploy by hand in check mode: the runner joins the tailnet, logs in and passes every rule up to the build, nothing changed (Nova)"
+    depends_on: [homelab-setup, owner-setup, ci-live]
+    artifacts: []
+    status: todo
+
+  - id: first-deploy
+    phase: verify
+    agent: nova
+    title: "Switch deploys on; deploy main's newest by hand, then one rollback and one deploy forward with the owner's OK; check health and deploy.sh status each time (Nova)"
+    depends_on: [deploy-dry-run]
+    artifacts: []
+    status: todo
+    notes: "main differs from the running release only by this round's files, so the first deploy carries no app change. Each of the three restarts the app once."
+
+  - id: owner-test
+    phase: verify
+    agent: nicolas
+    title: "Owner merges a PR Polvo opened into dev, then dev into main from his phone, and sees the checks and the deploy (human)"
+    depends_on: [first-deploy]
+    artifacts: []
+    status: todo
+
+  # ---- document -------------------------------------------------------------------------------------
+  - id: docs
+    phase: document
+    agent: rosetta
+    title: "Docs: 'Deploys from GitHub Actions' in the homelab README, CI in CONTRIBUTING and docs/dev.md, the CI and deploy threat model in docs/security.md (S-19 closed), the changelog (Sonnet)"
+    depends_on: [first-deploy]
+    artifacts:
+      - deploy/homelab/README.md
+      - CONTRIBUTING.md
+      - docs/dev.md
+      - docs/security.md
+      - docs/README.md
+      - CHANGELOG.md
+      - .github/PULL_REQUEST_TEMPLATE.md
+    status: todo
