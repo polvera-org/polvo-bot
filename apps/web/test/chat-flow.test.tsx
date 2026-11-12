@@ -91,7 +91,8 @@ describe("a thread on the mock", () => {
     expect(screen.getAllByTestId("pick-line")[0]).toHaveTextContent(/^Using Claude /);
   });
 
-  it("/new typed in the box starts a new conversation without sending a message", async () => {
+  // `/new` is gone from the server (orchestration `schema`); web-proto replaces it with New chat.
+  it.skip("/new typed in the box starts a new conversation without sending a message", async () => {
     const u = user();
     renderApp(copywriter, caci);
     const input = await box();

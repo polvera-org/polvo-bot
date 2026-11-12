@@ -191,6 +191,8 @@ export function buildTimeline({ history, live }: TimelineInput): Row[] {
       rows.push({ kind: "routine", id: item.id, at: item.at, run: item.run, summary: item.summary });
       continue;
     }
+    // A note about a lead's children: drawn once the orchestration screens land (web-wire-orch).
+    if (item.kind === "child_note") continue;
     const { message } = item;
     rows.push({ kind: "message", id: item.id, at: item.at, message, first: true, last: true });
     if (!message.runId) continue;

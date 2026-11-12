@@ -315,25 +315,16 @@ describe("mock threads", () => {
     ).toBe(400);
   });
 
-  it("/new keeps the earlier messages above a divider; /clear hides them", async () => {
+  it("/clear hides the earlier messages; /new is gone", async () => {
     start(true);
     const id = threadOf(AGENT.caciCopy);
     const scroll = async () =>
       (await call<ThreadTranscript>("GET", `/threads/${id}/messages`, SPACE.caci)).body;
     expect((await scroll()).items).toHaveLength(1);
 
-    const fresh = await call<ThreadDto>("POST", `/threads/${id}/reset`, SPACE.caci, {
-      mode: "new",
-    });
-    expect(fresh.body.segment).toMatchObject({ index: 1, sessionId: null });
-    let items = (await scroll()).items;
-    expect(items.map((i) => i.kind)).toEqual(["message", "divider"]);
-
-    await call("POST", `/threads/${id}/messages`, SPACE.caci, { text: "A new topic" });
-    await settled(SPACE.caci, id);
-    items = (await scroll()).items;
-    expect(items.map((i) => i.kind)).toEqual(["message", "divider", "message"]);
-    expect(items[2]).toMatchObject({ segmentIndex: 1 });
+    // Another conversation is a new chat now (web-proto); the reset only clears or compacts.
+    const fresh = await call("POST", `/threads/${id}/reset`, SPACE.caci, { mode: "new" });
+    expect(fresh.status).toBe(400);
 
     const cleared = await call<ThreadDto>("POST", `/threads/${id}/reset`, SPACE.caci, {
       mode: "clear",
@@ -341,11 +332,6 @@ describe("mock threads", () => {
     expect(cleared.body).toMatchObject({ lastMessage: null, unreadCount: 0 });
     expect(cleared.body.clearedAt).not.toBeNull();
     expect((await scroll()).items).toEqual([]);
-    // Resetting an empty segment again changes nothing.
-    const again = await call<ThreadDto>("POST", `/threads/${id}/reset`, SPACE.caci, {
-      mode: "new",
-    });
-    expect(again.body.segment.index).toBe(cleared.body.segment.index);
   });
 
   it("will not reset over a run in flight or over unsaved changes", async () => {
@@ -355,7 +341,7 @@ describe("mock threads", () => {
       `/threads/${threadOf(AGENT.polResearch)}/reset`,
       SPACE.polvera,
       {
-        mode: "new",
+        mode: "clear",
       },
     );
     expect(busy.status).toBe(409);

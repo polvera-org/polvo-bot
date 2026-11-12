@@ -431,6 +431,8 @@ function ThreadFrame({ threadId }: { threadId: string }) {
    * with 409 `unsaved_work`, the dialog asks, and the same call goes again with the decision.
    */
   const reset = async (mode: ResetMode, answer: ResetAnswer) => {
+    // `/new` is gone from the server: another conversation is a new chat (web-proto).
+    if (mode === "new") return;
     setResetBusy(answer);
     try {
       await resetThread(
@@ -480,9 +482,7 @@ function ThreadFrame({ threadId }: { threadId: string }) {
         void compact();
         return;
       case "new":
-        // Nothing is lost by a new conversation, so it only asks when the server says changes
-        // are waiting (and then the dialog opens with the question).
-        void reset("new", "plain");
+        // `/new` is gone from the server: another conversation is a new chat (web-proto).
         return;
       case "clear":
         setUnsaved(null);

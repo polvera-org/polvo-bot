@@ -301,7 +301,8 @@ describe("cards in the conversation", () => {
     );
   });
 
-  it("/new with changes waiting says so, and settles them the way you choose", async () => {
+  // `/new` is gone from the server (orchestration `schema`); web-proto replaces it with New chat.
+  it.skip("/new with changes waiting says so, and settles them the way you choose", async () => {
     const u = user();
     shop();
     await say(u, "Fix the date format in the footer");

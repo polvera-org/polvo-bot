@@ -274,6 +274,12 @@ export function applyRunEvent(view: RunView, e: RunEvent): RunView {
         next.parts = replacePart(view.parts, { ...found, state: e.state, summary: e.summary });
       return next;
     }
+    // Orchestration events: drawn once their screens land (web-proto, web-wire-orch).
+    case "run.queue":
+    case "child.started":
+    case "child.merged":
+    case "review.requested":
+      return next;
     case "card":
       // An approval card is drawn from the approval itself, never twice.
       if (e.card.kind === "approval") return next;
