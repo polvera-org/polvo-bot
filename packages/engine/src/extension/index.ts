@@ -13,10 +13,20 @@
 // Register with `engine.extend(extension)` (see `createEngine` in ../compose). Starting a child
 // run is `engine.runs.start(space, input, { parent: scope, ... })`; see `InternalStart` in
 // ../runs. `src/delegation/` implements this without editing files outside its folder.
-import type { EndReason, RunState, SpaceRef } from "@polvo/kernel";
+import type { Agent, Session } from "@polvo/db";
+import type { EndReason, Grants, Origin, RunState, SpaceRef } from "@polvo/kernel";
 import type { z } from "zod";
 
+import type { QueueClass } from "../runs/slots.js";
 import type { RunScope } from "../tools/scope.js";
+
+/** What an extension decides for one run before its row is created (`planRun`). */
+export interface ExtensionRunPlan {
+  /** Default "first". */
+  queueClass?: QueueClass;
+  /** Used instead of the agent's own grants, unless the caller passed grants itself. */
+  grants?: Grants;
+}
 
 export type HostToolResult =
   /** `output` is JSON-serialisable; it is redacted before the agent sees it. */
@@ -69,6 +79,21 @@ export interface EngineExtension {
     scope: RunScope,
     end: { state: RunState; endReason: EndReason | null },
   ): Promise<void>;
+  /**
+   * Asked once for every run, before its row is created. The first extension that returns a plan
+   * wins. A throw is logged and counts as null.
+   */
+  planRun?(
+    space: SpaceRef,
+    input: { session: Session; agent: Agent; origin: Origin },
+  ): Promise<ExtensionRunPlan | null> | ExtensionRunPlan | null;
+  /**
+   * Text added to the end of a run's instructions. Asked once per run, when its request is built,
+   * with the run's scope. Null or "" adds nothing. A throw is logged and adds nothing.
+   */
+  guide?(scope: RunScope): Promise<string | null> | string | null;
+  /** Called at the end of `engine.openSpace`, after the engine's own recovery of that space. */
+  spaceOpened?(space: SpaceRef): Promise<void>;
 }
 
 /** The extensions registered with one engine. */

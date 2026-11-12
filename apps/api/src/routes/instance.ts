@@ -23,6 +23,7 @@ import type { Space } from "@polvo/db";
 import type { SpaceRef } from "@polvo/kernel";
 import {
   aboutSchema,
+  capacitySchema,
   healthSchema,
   meResult,
   setupInput,
@@ -35,7 +36,7 @@ import {
   traitsInInstructions,
   userSchema,
 } from "@polvo/shared";
-import type { AboutDto, HarnessDto, SetupStatus, StarterAgent } from "@polvo/shared";
+import type { AboutDto, CapacityDto, HarnessDto, SetupStatus, StarterAgent } from "@polvo/shared";
 import { sql } from "drizzle-orm";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
@@ -237,6 +238,16 @@ export function instanceRoutes(app: ZApp, ctx: RouteContext): void {
   app.get("/api/me", { config: none, schema: { response: { 200: meResult } } }, (req) => ({
     user: userOf(req),
   }));
+
+  // Run slots of the whole process (design 8.7): any signed-in user, no space needed.
+  app.get(
+    "/api/instance/capacity",
+    { config: none, schema: { response: { 200: capacitySchema } } },
+    (req): CapacityDto => {
+      userOf(req);
+      return deps.engine.runs.capacity();
+    },
+  );
 
   // ── Setup (AUTH-1) ────────────────────────────────────────────────────────
 

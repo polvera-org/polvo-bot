@@ -29,7 +29,10 @@ export interface EngineConfig {
   dataDir: string;
   /** `users`: one OS user per space (Linux). `none`: the harness runs as the API's own user (development). */
   isolation: "none" | "users";
-  /** `POLVO_MAX_RUNS`: harness processes at once. Extra runs wait in `queued`. */
+  /**
+   * `POLVO_MAX_RUNS` (1 to 64, default 4): run slots, so harness processes at once. Extra runs wait
+   * in `queued`. Background runs (children) hold at most `maxRuns - 1` of them (design 8.1).
+   */
   maxRuns: number;
   mcpHost: string;
   /** 4421 in production; 0 picks a free port (tests). */
@@ -123,7 +126,8 @@ export function engineConfigFromEnv(
   return {
     ...DEFAULT_ENGINE_CONFIG,
     isolation,
-    maxRuns: Number.isInteger(maxRuns) && maxRuns > 0 ? maxRuns : DEFAULT_ENGINE_CONFIG.maxRuns,
+    maxRuns:
+      Number.isInteger(maxRuns) && maxRuns > 0 ? Math.min(maxRuns, 64) : DEFAULT_ENGINE_CONFIG.maxRuns,
     egressAllow: (env.POLVO_EGRESS_ALLOW ?? "").split(/[\s,]+/).filter(Boolean),
     harnessUser: isolation === "none" ? (env.USER ?? null) : null,
     githubGitBase: env.POLVO_GITHUB_GIT_BASE?.trim() || null,

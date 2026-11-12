@@ -37,7 +37,7 @@ import type { RecoveryReport } from "../recovery/index.js";
 import { createRunner } from "../runs/index.js";
 import type { EngineRuns } from "../runs/index.js";
 import { createSessionActions, createSessions, createWorkdirs } from "../sessions/index.js";
-import type { EngineSessions } from "../sessions/index.js";
+import type { EngineSessions, SessionActions, Workdirs } from "../sessions/index.js";
 import { createPresence, createThreads } from "../threads/index.js";
 import type { EngineThreads } from "../threads/index.js";
 import {
@@ -57,7 +57,17 @@ export interface EngineOptions extends EngineDeps {
   rules?: PermissionRuleStore;
 }
 
+/** For extensions that are part of @polvo/engine (orchestration). Not for plugins. */
+export interface EngineInternals {
+  deps: EngineDeps;
+  spaces: Spaces;
+  workdirs: Workdirs;
+  actions: SessionActions;
+}
+
 export interface Engine {
+  /** For extensions that are part of @polvo/engine (orchestration). Not for plugins. */
+  internals: EngineInternals;
   runs: EngineRuns;
   threads: EngineThreads;
   sessions: EngineSessions;
@@ -243,6 +253,7 @@ export function createEngine(o: EngineOptions): Engine {
 
   let started = false;
   return {
+    internals: { deps, spaces, workdirs, actions },
     runs: runner,
     threads,
     sessions,
@@ -311,7 +322,7 @@ export function createEngine(o: EngineOptions): Engine {
             ),
           );
       }
-      return recoverSpace(
+      const report = await recoverSpace(
         {
           spaces,
           approvals,
@@ -325,6 +336,19 @@ export function createEngine(o: EngineOptions): Engine {
         },
         space,
       );
+      // After the engine's own recovery (design 8.3): extensions pick up what they left open.
+      for (const ext of extensions.all()) {
+        if (!ext.spaceOpened) continue;
+        try {
+          await ext.spaceOpened(space);
+        } catch (err) {
+          log.error(
+            { spaceId: space.id, extension: ext.name, err: redactor.redactError(err) },
+            "an extension failed after the space opened",
+          );
+        }
+      }
+      return report;
     },
     async closeSpace(spaceId) {
       const rt = spaces.get(spaceId);
