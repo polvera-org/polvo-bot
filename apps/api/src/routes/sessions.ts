@@ -170,7 +170,7 @@ export function sessionRoutes(app: ZApp, ctx: RouteContext): void {
     const space = spaceOf(req);
     const s = await mustSession(req, req.params.id);
     const r = await engine.sessions.commit(space, s.id, {
-      message: req.body.message,
+      ...(req.body.message ? { message: req.body.message } : {}),
       by: { userId: userOf(req).id },
       ...(req.body.workspaceId ? { workspaceId: req.body.workspaceId } : {}),
     });
@@ -178,7 +178,7 @@ export function sessionRoutes(app: ZApp, ctx: RouteContext): void {
     const fresh = await mustSession(req, s.id);
     return {
       session: await sessionDtoOf(req, fresh),
-      commit: { sha: r.sha, message: req.body.message },
+      commit: { sha: r.sha, message: r.message },
       skipped: [...r.skipped, ...r.skippedFiles.map((f) => f.path)],
     };
   });
@@ -200,7 +200,7 @@ export function sessionRoutes(app: ZApp, ctx: RouteContext): void {
     const space = spaceOf(req);
     const s = await mustSession(req, req.params.id);
     const { approvalId } = await engine.sessions.requestPr(space, s.id, {
-      title: req.body.title,
+      ...(req.body.title ? { title: req.body.title } : {}),
       ...(req.body.body ? { body: req.body.body } : {}),
       ...(req.body.workspaceId ? { workspaceId: req.body.workspaceId } : {}),
       by: { userId: userOf(req).id },

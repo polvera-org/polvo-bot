@@ -71,7 +71,6 @@ import { activityOf, isRunning, pendingApproval, type RunView } from "./run";
 import {
   ApprovalSheet,
   ChangesSheet,
-  KEEP_MESSAGE,
   ModelSheet,
   ResetDialog,
   WorkspaceSheet,
@@ -331,7 +330,8 @@ function ThreadFrame({ threadId }: { threadId: string }) {
   const askPr = useCallback(() => {
     if (!session) return;
     requestPr.mutate(
-      { id: session.id, title: `Changes from ${look.name}` },
+      // The server has the agent write the branch, title and description for the approval card.
+      { id: session.id },
       {
         onSuccess: setPrApproval,
         onError: (err) => fail(err, "Couldn't prepare that. Try again."),
@@ -427,7 +427,8 @@ function ThreadFrame({ threadId }: { threadId: string }) {
   const keep = (note = "") => {
     if (!session) return;
     commit.mutate(
-      { id: session.id, message: note || KEEP_MESSAGE },
+      // Only a note the owner typed (`/commit <note>`); otherwise the server writes the message.
+      { id: session.id, ...(note.trim() ? { message: note.trim() } : {}) },
       {
         onSuccess: (res) => {
           setChangesOpen(false);
@@ -459,7 +460,7 @@ function ThreadFrame({ threadId }: { threadId: string }) {
         mode,
         answer === "plain"
           ? undefined
-          : { decision: answer, ...(answer === "commit" ? { commitMessage: KEEP_MESSAGE } : {}) },
+          : { decision: answer },
       );
       await refresh().catch(() => undefined);
       scroll.stick();

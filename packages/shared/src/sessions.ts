@@ -314,8 +314,13 @@ export type SessionSyncResult = z.infer<typeof sessionSyncResultSchema>;
 /** Which folder a session action is about: absent = the default one (the session's `workspaceId`). */
 const folderField = { workspaceId: z.uuid().optional() };
 
+/**
+ * `POST /sessions/:id/commit`. `message` is only what the owner typed (`/commit <note>`). Absent:
+ * the server writes it, a Conventional Commit by the chat's agent for reviewers, or a plain one
+ * from the changed files. Never the agent's chat reply.
+ */
 export const commitInput = z.object({
-  message: z.string().trim().min(1).max(2000),
+  message: z.string().trim().min(1).max(2000).optional(),
   ...folderField,
 });
 
@@ -337,8 +342,13 @@ export const commitResult = z.object({
 });
 export type CommitResult = z.infer<typeof commitResult>;
 
+/**
+ * `POST /sessions/:id/pr`. Title and body are optional: absent, the server asks the chat's agent
+ * for a writeup (title, a `polvo/<slug>` branch, a body with what and why, the checks done and
+ * technical context) and shows it on the approval card.
+ */
 export const pullRequestInput = z.object({
-  title: z.string().trim().min(1).max(200),
+  title: z.string().trim().min(1).max(200).optional(),
   body: z.string().max(20_000).optional(),
   ...folderField,
 });

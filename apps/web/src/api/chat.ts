@@ -67,9 +67,15 @@ export const syncSession = (id: string, workspaceId?: string) =>
     method: "POST",
     body: workspaceId ? { workspaceId } : {},
   });
-/** Keep the changes. Private files are left out; `skipped` names them. */
-export const commitSession = (id: string, message: string) =>
-  request<CommitResult>(`${s(id)}/commit`, { method: "POST", body: { message } });
+/**
+ * Keep the changes. Private files are left out; `skipped` names them. `message` only when the
+ * owner typed one: otherwise the server writes it (never the agent's chat reply).
+ */
+export const commitSession = (id: string, message?: string) =>
+  request<CommitResult>(`${s(id)}/commit`, {
+    method: "POST",
+    body: message ? { message } : {},
+  });
 /**
  * Throw the changes away. When that would also drop commits made in the app, the server asks
  * first (409, `details.reason = "needs_confirm"`); call again with `confirm`.
@@ -81,10 +87,14 @@ export const discardSession = (id: string, opts: { confirm?: boolean } = {}) =>
   });
 /**
  * Ask to open a pull request. Nothing leaves the machine yet: the answer is an approval that
- * says exactly what would be pushed, and it happens when that approval is approved.
+ * says exactly what would be pushed, and it happens when that approval is approved. Without a
+ * title the server has the chat's agent write the branch name, title and description.
  */
-export const requestPullRequest = (id: string, title: string, body?: string) =>
-  request<Approval>(`${s(id)}/pr`, { method: "POST", body: { title, body } });
+export const requestPullRequest = (id: string, title?: string, body?: string) =>
+  request<Approval>(`${s(id)}/pr`, {
+    method: "POST",
+    body: { ...(title ? { title } : {}), ...(body ? { body } : {}) },
+  });
 
 /** Approvals still waiting (default) or with any status. */
 export const listApprovals = async (status?: Approval["status"]) =>
@@ -130,7 +140,7 @@ function useSessionAction<A, R>(fn: (a: A) => Promise<R>) {
 }
 
 export const useCommitSession = () =>
-  useSessionAction(({ id, message }: { id: string; message: string }) =>
+  useSessionAction(({ id, message }: { id: string; message?: string }) =>
     commitSession(id, message),
   );
 export const useDiscardSession = () =>
@@ -146,7 +156,7 @@ export const needsDiscardConfirm = (err: unknown): boolean =>
   err.details !== null &&
   (err.details as { reason?: unknown }).reason === "needs_confirm";
 export const useRequestPullRequest = () =>
-  useSessionAction(({ id, title }: { id: string; title: string }) =>
+  useSessionAction(({ id, title }: { id: string; title?: string }) =>
     requestPullRequest(id, title),
   );
 export const useUpdateSession = () =>
