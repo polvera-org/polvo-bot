@@ -1,0 +1,454 @@
+---
+slug: orchestration
+name: "Orchestration: many chats, spawn, merge, review queue"
+---
+
+import { ExecutionFlowchart, TodoList, PhaseTimeline } from "ministack/components";
+
+# Orchestration: many chats, spawn, merge, review queue
+
+Polvo should work the way its owner works with a coding agent in a terminal: say what you want once, and a lead agent starts several workers in the background, each in its own copy of the repository, follows them, merges their work, and asks the owner only about what matters. This plan builds that in one sweep, with one release at the end.
+
+<PhaseTimeline src="./orchestration.flow.yaml" />
+
+## How to read this page
+
+1. **Words used** and **What exists today** give the background a builder needs.
+2. **Decisions** are settled with the owner. Do not reopen them.
+3. **The contract** is the shape of the data, tools and routes. The design step (`design`) fixes the exact names in `docs/plans/orchestration.design.md`. Where this page and that file disagree, the design file wins.
+4. **Step briefs** have one section per step of the flow. A builder reads the rules, the contract and their own brief.
+
+## What the owner asked for
+
+- "My goal long-term is to use Polvo like I talk to you here, I often kick-off many parallel workstreams and you manage the subagents and their worktrees etc."
+- "I'm leaning more towards orchestrator rebasing and merging locally without going through git unless it's a bigger change or has significant conflicts. We could have both options and let the orchestrator decide."
+- "merge limits: let's do 1000 lines or 25 files."
+- "since we'll have an actual 'new chat' functionality, let's drop the slash new command, leaving just slash clear."
+- "the conversations per agent in the sidebar to be collapsed by default, user can expand to see the latest 5 per agent, but clicking the main one will click the 'default' thread for that agent."
+- "yes, let's update the default orchestrator prompt" and "I also like the optional per-folder check command setting."
+- "Don't worry about shipping in slices, let's do this all in one single flow/sweep." The homelab database holds test chats only and may be recreated.
+
+## Words used
+
+| Word | Meaning |
+| --- | --- |
+| **Chat** | A thread: one conversation with one agent. Table `threads`. |
+| **Default chat** | An agent's first chat. It never ends and cannot be archived. It is what opens when you click the agent. |
+| **Segment** | One chapter of a chat: one harness conversation and one folder copy. Table `sessions`. `/clear` starts a new one. |
+| **Run** | One launch of the harness (Claude Code or Cursor) for one message. Table `runs`. |
+| **Folder** | A workspace: a repository the owner added, or Scratch. |
+| **Mirror** | The host's bare copy of a repository. Only the host writes to it. |
+| **Copy** | A chat's own checkout of a folder, on its own `agent/...` branch. Made with `git clone --shared` from the mirror. |
+| **Lead** | An agent that may start children. The main agent is a lead. |
+| **Child** | A chat a lead started with `spawn`. It has its own copy and runs in the background. |
+| **Stacked child** | A child whose copy is cut from the lead's current work. It is merged back into the lead's branch inside Polvo. |
+| **Independent child** | A child whose copy is cut from the folder's base branch. It always ends as its own GitHub pull request. |
+| **Review queue** | The list of things waiting for the owner's decision. |
+| **Slot** | One of the `POLVO_MAX_RUNS` places a run can occupy. Numbered from 0. |
+
+## What exists today
+
+Checked in the code on 2026-11-11 (commit `fd24ea4`).
+
+- **One chat per agent.** `threads.agent_id` has a unique constraint (`threads_agent_uq`, `packages/db/src/schema/tenant.ts`). `getOrCreateAgentThread` in `packages/db/src/repos/threads.ts` relies on it. `threads.archived_at` already exists.
+- **One run per segment**, enforced by the index `runs_one_active_uq`. A message sent during a run is queued.
+- **At most `POLVO_MAX_RUNS` runs at once** (default 4), first in first out, in `packages/engine/src/runs/runner.ts`. The UI shows a queued run as "Getting ready…" with no position.
+- **Each segment has its own copy** of its folder: `createCheckout` in `packages/workspaces/src/workspaces.ts`. A run holds the copy's lock for its whole length (`CheckoutLocks` in `locks.ts`), and `commit`, `discard` and `push` throw `busy` during a run.
+- **The app owns commits.** At the end of a run the agent's own commits are folded back into uncommitted changes (`foldAgentCommits`). The host commits onto the branch in the mirror (`commit`).
+- **`delegate`** (`packages/engine/src/delegation/`) hands a task to one helper at a time. The helper works in the caller's folder and the caller waits. It stays as it is.
+- **Host tools** are added through `engine.extend` (`packages/engine/src/extension/index.ts`). Delegation is the example to copy.
+- **Slack** messages go to the agent's one chat (`packages/engine/src/intake/index.ts`, `threadFor`). The Slack commands are `stop`, `status`, `new`, `clear`.
+- **After a restart** every queued or running run is ended as failed with reason restart (`packages/engine/src/recovery/index.ts`). Queued messages stay queued and do not start by themselves.
+- **On the homelab** agents run as pool users. The firewall (`deploy/homelab/polvo.nft`) lets them reach only ports 4421, 4422 and 4423 on loopback. They cannot reach any Postgres, so they cannot run this repository's database tests today.
+- **The web app** has a full in-browser mock (`VITE_MOCK=1`, `apps/web/src/mock`). The sidebar is `apps/web/src/layout/Roster.tsx`.
+
+## Decisions
+
+### Chats
+
+- Every agent has a **default chat**. Other chats are made by the owner ("New chat"), by an integration (a Slack thread), or by a lead (`spawn`).
+- The default chat cannot be archived or deleted. Other chats can be renamed and archived.
+- **`/new` is removed** from the web app, Slack and the help text. Typing it shows: "Use New chat to start another conversation. /clear resets this one." `/clear` and `/compact` stay and act on the chat they are typed in.
+- Two chats with the same agent run at the same time. Each has its own segments, copy and message queue.
+- **Slack:** a message in a Slack thread belongs to that thread's own chat (made on the first message). A top-level direct message goes to the agent's default chat.
+- **Sidebar:** one row per agent, collapsed by default. Clicking the row opens the default chat. A chevron expands the row to the latest five other chats, newest first, and "All chats" when there are more. Children are not in this list. A dot on the agent row shows running or waiting, also when collapsed. The expanded state is kept per agent in this browser.
+
+### Children
+
+- A lead starts a child with `spawn`. The tool returns at once. The lead does not wait and no slot is held while children work.
+- When a child's run ends, its report is stored in the database and delivered to the lead's chat as a message. That message starts a run of the lead. Reports that arrive together are delivered as one message.
+- At most **5 live children per lead chat**. A child cannot spawn (depth 2). A child gets the tools both it and the lead may use, as delegation does today. Its cost counts toward the lead's totals.
+- A lead may spawn any agent it has a team line to, the same agent several times, and itself.
+- An approval a child needs goes to the owner as today, labelled with the child's name.
+- The owner can open a child chat and talk to it directly. The lead can steer it with `message_child`.
+- **Stacked or independent is chosen at spawn.** Stacked is the default and needs the lead to be in a repository folder. A child in another folder than the lead's, or a child of a lead in Scratch, is independent.
+
+### Merging
+
+- **Stacked child, local merge.** The host commits the child's work, tries the merge in the mirror, and if it is clean merges into the lead's branch and updates the lead's copy. No pull request, no GitHub.
+- **Limits the lead cannot override.** A stacked child goes to the owner's review queue instead when any of these is true:
+  - more than **1000 changed lines** (added plus removed), or more than **25 files**;
+  - it touches a sensitive path: CI configuration, database migrations, `package.json` scripts, or the paths the push guard already refuses;
+  - the lead chose the queue itself.
+- **Conflicts.** The default is that the child resolves them: `sync_child` brings the lead's work into the child's copy with conflict markers, and the lead tells the child to fix them. For conflicts in at most 5 files the lead may instead take them into its own copy and fix them itself. More than that must go back to the child.
+- **Owner's decision in the queue:** approve (the host does the local merge), reject, or send back with a note (the note goes to the child as a message). The lead is told the outcome either way.
+- **Independent child.** `merge_child` pushes its branch and opens a pull request against the folder's base branch. That is an outward action, so it needs the owner's approval as today. The pull request is listed in the review queue with a link.
+- **Getting the lead's own branch to GitHub** does not change: push or pull request, with the owner's approval.
+- After a merge the child's copy and branch are removed and its chat is archived.
+
+### Checks
+
+- A folder may have an optional **check command** (for example `pnpm turbo run typecheck test`). Empty means none.
+- `run_checks` runs it on the host's side, in the caller's copy or in an idle child's copy, as the same user the harness runs as, with the run's slot environment. The result (passed, failed or not run, and for which commit) is stored and shown on the child's row. The command's last lines go back to the agent, redacted.
+- Checks are advice, not a gate: the lead's instructions say to run them before and after a merge.
+
+### Slots, tests and capacity
+
+- Each run gets a slot number and two environment variables: `POLVO_RUN_SLOT` and `POLVO_PORT_BASE` (20000 plus 100 per slot).
+- Runs started by the owner's message or by a child's report to a lead go ahead of children in the queue. When `POLVO_MAX_RUNS` is 2 or more, children use at most all slots but one.
+- A queued run tells the UI its position. The header shows how many slots are in use.
+- **Test database.** When `POLVO_TEST_PG_URL` is set, each run gets a fresh, empty database of its own and `POLVO_TEST_DATABASE_URL`. It must be a different Postgres server than the live one. The engine refuses to start otherwise. Unset means the feature is off.
+- On the homelab that is a second Postgres container with no persistent data, and one more firewall rule so pool users can reach its port. The owner agreed to this.
+- `POLVO_MAX_RUNS` on the homelab is set from a measurement at release, not guessed.
+
+### Deferred
+
+- A separate operating-system user per run, instead of per space. Today two chats in one space run as the same user and are kept apart by the harness's own rules. This is finding S-03 in `docs/security.md`. The `docs` step records it there as the follow-up to this work.
+
+## The contract
+
+The `design` step fixes exact names. This is the shape every builder can rely on.
+
+### Database (one schema per space)
+
+```text
+threads            + is_default      boolean, default false
+                   + parent_thread_id  uuid, null      the lead's chat, for a child
+                   + origin          text: 'owner' | 'channel' | 'child'
+                   + origin_key      text, null        the channel's conversation key
+                   - unique (agent_id)                 dropped
+                   + unique (agent_id) where is_default
+                   + unique (origin_key) where origin = 'channel'
+
+children           id, parent_thread_id, child_thread_id, kind ('stacked' | 'independent'),
+                   task, state, base_sha, report, reported_at, delivered_at,
+                   checks ('passed' | 'failed' | 'not_run'), checks_sha, merged_sha,
+                   pr_url, created_at, updated_at
+
+review_items       id, kind ('child_merge' | 'pull_request'), child_id, reasons (text[]),
+                   files, lines, state ('open' | 'approved' | 'rejected' | 'sent_back' | 'done'),
+                   note, decided_at, created_at
+
+workspaces         + check_command   text, null
+agents             + can_lead        boolean, default false (true for the main agent)
+space_settings     + merge_max_lines 1000, merge_max_files 25,
+                     merge_max_conflict_files 5, max_children 5
+```
+
+Child states: `queued`, `running`, `waiting` (on the owner), `reported` (finished, not merged), `conflicts`, `in_review`, `pr_open`, `merged`, `rejected`, `stopped`, `failed`.
+
+### Tools the lead gets
+
+Served by the host through the MCP proxy, only to a run whose agent has `can_lead` and whose chat is not a child.
+
+```text
+spawn         { agent, task, context?, title?, base?: "lead" | "branch", folder? }
+              -> { child, chat, branch, kind, state }
+children      { }
+              -> [{ child, agent, title, state, branch, files, lines, behind, checks, cost }]
+message_child { child, text }            -> { state }
+stop_child    { child }                  -> { state }
+sync_child    { child }                  -> { state, conflicts: [path] }
+merge_child   { child, route?: "local" | "review", conflicts?: "child" | "here" }
+              -> { state: "merged" | "conflicts" | "in_review" | "pr_open" | "refused",
+                   reasons?, conflicts?, files, lines, checks }
+run_checks    { child? }                 -> { result, sha, tail }
+```
+
+Every refusal is a plain sentence the model can act on, with a stable code, as delegation's refusals are (`packages/engine/src/delegation/refusals.ts`).
+
+### HTTP routes
+
+```text
+GET    /api/threads                         the default chat and the latest five others per agent, and routines
+GET    /api/agents/:id/threads              every chat of one agent, paged
+POST   /api/agents/:id/threads              New chat
+PATCH  /api/threads/:id                     also: title, archived (refused for a default chat)
+POST   /api/threads/:id/reset               mode: "clear" | "compact"   ("new" is gone)
+GET    /api/threads/:id/children            the lead's children, for the live rows
+POST   /api/children/:id/stop
+POST   /api/children/:id/merge              the owner may merge from the UI too
+GET    /api/review                          open items, and a count for the badge
+POST   /api/review/:id/decision             approve | reject | send_back (with a note)
+GET    /api/instance/capacity               slots: max, running, queued
+PATCH  /api/workspaces/:id                  also: checkCommand
+PATCH  /api/agents/:id                      also: canLead
+PATCH  /api/settings                        also: the four orchestration numbers
+```
+
+### Events
+
+- In the lead's run log: `child.started` (from `spawn`), `child.merged`, `review.requested`. They draw cards in the transcript.
+- `run.queue` with a position, on a queued run.
+- A kernel event `review.requested`, so the push notifier can tell the owner's phone.
+- The live child rows poll `GET /api/threads/:id/children` while any child is live, as the folder list does while copying.
+
+### Things the design step must settle
+
+1. **Working inside the lead's run.** `spawn` and `merge_child` are called while the lead's run holds its copy's lock, and `commit` throws `busy` then. The lead is paused inside the tool call, so the host may act under that run's own lock. The workspaces package needs a safe way to say so.
+2. **`git merge-tree --write-tree`** needs git 2.38 or newer. Check the version on the homelab and in CI. If it is older, the trial merge uses a temporary index.
+3. **How a child's report reaches the lead** when the lead's chat is busy, and how several reports become one message.
+4. **After a restart:** children whose runs died are marked failed with reason restart, and each one's report is still delivered. Reports stored but not delivered are delivered at boot.
+5. **The Slack conversation key:** what the Slack plugin sends for a thread and for a top-level direct message.
+6. **The budget of a child:** how much of the lead's remaining budget a child may use.
+7. **The exact list of sensitive paths.**
+8. **Who owns which files,** so no two builders in the same wave edit the same file.
+
+## Rules for every builder
+
+- Work in your own git worktree, on a branch `orch/` plus your step id, cut from `feat/orchestration`. Never commit to `main` or `dev`. Never push.
+- Read first: `AGENTS.md`, `docs/coding-standards.md`, `docs/patterns.md`, the README of each package you change, `docs/plans/orchestration.design.md`, and your brief below.
+- Small commits in Conventional Commit style, for example `feat(engine): spawn starts a child chat`.
+- Test only the packages you changed: `pnpm --filter @polvo/NAME test`, with `TEST_DATABASE_URL=postgres://polvo:polvo@127.0.0.1:5440/polvo_api` and `--maxWorkers=3` for packages that use the database. Also run `pnpm --filter @polvo/NAME typecheck`. After changing `shared`, `db` or `engine`, rebuild it (`pnpm --filter @polvo/NAME build`) before typechecking a package that depends on it.
+- Create and change files with the Write and Edit tools only. No heredocs, no `pkill`. Those make a background builder stall.
+- No Playwright and no browser automation. The owner looks at the UI himself. Never say something was visually checked.
+- In the web app use `@polvo/ui` components only: no bare `select`, no unstyled inputs, no default scrollbars. Colours come from tokens. Every screen works in light and dark. No nested cards. Phosphor icons only.
+- Never read or print `.env` files, tokens or credentials.
+- Stay inside the files listed for your step. If you need a change elsewhere, stop and report it to Nova.
+- When done, report: what changed, the test output, what was not tested, and anything the next step must know.
+
+## Flow
+
+Steps side by side run in parallel. Arrows are real dependencies.
+
+<ExecutionFlowchart src="./orchestration.flow.yaml" />
+
+Wave 1 is five builders at once (`chats-core`, `git-primitives`, `run-slots`, `check-command`, `web-proto`), which is the limit of five worktrees. Nova merges each finished step into `feat/orchestration` before the steps that depend on it start.
+
+## Work
+
+<TodoList src="./orchestration.flow.yaml" />
+
+## Step briefs
+
+### `design` (Turing, Fable)
+
+- **Goal:** one file, `docs/plans/orchestration.design.md`, that a builder can follow without asking.
+- **Do:**
+  - Fix every name in the contract above: columns, tool inputs and results, refusal codes, routes, DTO fields, events.
+  - Answer the eight points under "Things the design step must settle".
+  - Draw the life of a child as a state table: which event moves it from which state to which.
+  - Write the file ownership table for every implement step.
+  - Check the git version on the homelab (`git --version` over ssh is allowed) and say which trial-merge method is used.
+- **Do not:** write product code.
+- **Done when:** every implement step below can be started from the design file and its brief.
+
+### `design-review` (Nebula, Opus)
+
+- **Goal:** find what the design missed before five builders start.
+- **Look for:** races (two reports at once, a merge while the child runs, approve while the lead runs), any way a lead gets past the merge limits, a child reaching another chat's copy, what a restart leaves behind, two steps owning the same file.
+- **Done when:** findings are either fixed in the design file or listed in it as accepted.
+
+### `schema` (Ada, Opus)
+
+- **Goal:** all database changes and all shared types in one step, so later steps never write a migration.
+- **Files:** `packages/db/src/schema/tenant.ts`, `packages/db/drizzle/tenant`, `packages/db/src/repos/threads.ts`, new `packages/db/src/repos/orchestration.ts` and `packages/db/src/repos/review.ts`, `packages/shared/src/threads.ts`, new `packages/shared/src/orchestration.ts` and `packages/shared/src/review.ts`, `packages/shared/src/workspaces.ts`, `packages/shared/src/agents.ts`, and the settings schema.
+- **Do:**
+  - Add the columns and tables of the contract. Generate the migration with `pnpm --filter @polvo/db db:generate:tenant`.
+  - In the migration, mark every existing agent chat as default and set `origin` to `owner`.
+  - Replace `getOrCreateAgentThread` with a function that returns the agent's default chat, creating it if missing. Keep the old name exported as an alias so nothing else breaks in this step.
+  - Add repository functions: create a chat, list an agent's chats (paged, newest first, with filters for archived and children), find a chat by channel key, the children functions (create, get, list by lead, set state, store a report, mark delivered, list undelivered), the review functions (create, list open, count open, decide).
+  - Add the zod schemas and types for chats, children, review items, capacity, `checkCommand`, `canLead` and the four settings.
+  - Remove `"new"` from `threadResetInput`. Keep `"new"` in `SEGMENT_REASONS`: old rows and internal code use it.
+- **Tests:** `packages/db/test`: one default chat per agent is enforced, a second chat for the same agent is allowed, the channel key is unique, the migration marks existing chats as default.
+- **Done when:** `@polvo/db` and `@polvo/shared` build and their tests pass, and the whole repository still typechecks.
+
+### `chats-core` (Ada, Opus)
+
+- **Goal:** an agent can have many chats, with the rules under "Chats".
+- **Files:** `packages/engine/src/threads/service.ts`, `packages/engine/src/intake/index.ts`, `apps/api/src/routes/threads.ts`, `packages/plugins/slack/src`, tests in `packages/engine/test/threads`, `packages/engine/test/intake` and `apps/api/test/chat.test.ts`.
+- **Do:**
+  - Engine: functions to create a chat for an agent, list them, rename and archive. Archiving a default chat is refused. Archiving a chat with an active run is refused.
+  - Remove the `new` command: `ThreadCommand.kind` becomes `clear` or `compact`. Internal uses of the segment reason `new` stay.
+  - Intake: drop `new` from `COMMANDS`. `threadFor` returns the chat with the message's channel key, creates one for a new Slack thread, and returns the default chat for a top-level direct message.
+  - Routes: the chat routes of the contract. `GET /api/threads` returns, per agent, the default chat and the latest five others that are not archived and not children.
+  - Check that two chats of one agent can each have a run at the same time, each in its own copy.
+- **Tests:** two chats of one agent run at once; `/clear` in one does not touch the other; the reset route refuses `new`; a Slack thread gets its own chat and its replies stay in it; a direct message lands in the default chat; a default chat cannot be archived.
+- **Done when:** the engine and API tests named above pass.
+
+### `git-primitives` (Ada, Opus)
+
+- **Goal:** the git operations the children need, in `@polvo/workspaces`, with no database and no engine.
+- **Files:** `packages/workspaces/src/workspaces.ts`, new `packages/workspaces/src/merge.ts`, `packages/workspaces/test`, `packages/workspaces/README.md`.
+- **Do:** follow the package's rule: the host never runs git inside a copy as itself. It points git at the mirror, or runs plumbing as the harness user.
+  - `createCheckout` can start from another `agent/` branch's tip, not only from the base branch.
+  - A way for a tool call made by a run to commit and update that run's own copy while the run holds the lock (design point 1). Any other caller still gets `busy`.
+  - `tryMerge(child, lead)`: a trial merge in the mirror. Returns clean or the conflicted paths, plus the files and changed lines of the child against the merge base. Changes nothing.
+  - `mergeInto(child, lead, message, author)`: a merge commit on the lead's branch in the mirror, then the lead's copy moved to it. Refuses when the trial merge is not clean.
+  - `takeConflicts(from, into)`: brings one branch into the other chat's copy with conflict markers, as uncommitted changes. Used by `sync_child` and by a lead that resolves conflicts itself.
+  - `behind` and sync for a child against its lead's branch, reusing `syncToBase`.
+  - `removeChild(ref)`: remove a copy and its branch after a merge.
+- **Tests:** real git repositories in temp folders, as the package's other tests do: a child cut from a lead's tip sees the lead's commits; clean merge; conflict reported with paths; markers written; counts of files and lines are right; a second child merges after the first; cleanup leaves no branch.
+- **Done when:** the package's tests pass and the README table lists the new functions.
+
+### `run-slots` (Ada, Opus)
+
+- **Goal:** numbered slots, a fair queue, and a queue position the UI can show.
+- **Files:** `packages/engine/src/runs/runner.ts`, new `packages/engine/src/runs/slots.ts`, `packages/engine/src/core/context.ts`, `apps/api/src/config.ts`, an instance route for capacity, tests in `packages/engine/test/runs`.
+- **Do:**
+  - Give each run the lowest free slot when it starts and free it when it ends. Add `POLVO_RUN_SLOT` and `POLVO_PORT_BASE` to the run's environment.
+  - Two queue classes: first (the owner's messages, channel messages, a report waking a lead) and background (children). First goes ahead. Background runs use at most `maxRuns - 1` slots when `maxRuns` is 2 or more.
+  - Emit a `run.queue` event with the position when a run is queued and when its position changes.
+  - `GET /api/instance/capacity`.
+  - The runner must accept the class from the caller. Until `spawn` exists, everything is first class.
+- **Tests:** no two live runs share a slot; a first-class run passes queued background runs; background never takes the last slot; positions are reported and updated; a freed slot is reused.
+- **Done when:** the runner's tests pass, old ones included.
+
+### `check-command` (Ada, Opus)
+
+- **Goal:** a folder's check command can be set, run and recorded.
+- **Files:** new `packages/engine/src/checks`, `packages/engine/src/workspaces-service.ts`, the workspace routes in `apps/api/src/routes/settings.ts`, tests in `packages/engine/test/checks`.
+- **Do:**
+  - Save and return `checkCommand` on a folder (at most 500 characters, empty means none).
+  - `runChecks(session)`: run the command in that chat's copy, as the harness user, with the slot environment, with a timeout (default 20 minutes, `POLVO_CHECK_TIMEOUT_MS`), killing the process group at the end. Return passed or failed, the commit, and the last 200 lines, redacted.
+  - Return "not run" with a clear sentence when the folder has no command or the copy is busy.
+  - Export it so `merge-review` can register the `run_checks` tool and store the result on a child.
+- **Do not:** use `Sandbox.exec`. That is for strangers' code. This command is the owner's own.
+- **Tests:** pass, fail, timeout, no command, output redacted, the slot variables reach the command.
+- **Done when:** the tests pass.
+
+### `web-proto` (Ada, Opus)
+
+- **Goal:** every new screen, working on mock data, for the owner to look at before any of it is wired.
+- **Files:** `apps/web/src/layout/Roster.tsx`, `apps/web/src/routes/chat`, new `apps/web/src/routes/review`, `apps/web/src/routes/settings`, `apps/web/src/routes/agents/editor`, `apps/web/src/mock`, `apps/web/test`.
+- **Do:** use the DTOs from `schema`. Add mock data for an agent with seven chats, a lead with four children in different states, and three review items.
+  - **Sidebar:** the collapsed and expanded agent row as decided. A status dot on the collapsed row.
+  - **New chat** button in the chat header. **All chats** screen for one agent: the list, rename, archive.
+  - **Chat header** of a non-default chat shows its title, and for a child a link back to the lead's chat.
+  - **`/new`** in the composer shows the hint and sends nothing. Remove it from the command list.
+  - **Children strip** above the composer of a lead's chat: one line when closed ("4 children: 2 working, 1 waiting on you, 1 done"), rows when open. A row has the agent's face, title, state, branch, files and lines, checks, cost, and the actions open, stop, merge.
+  - **Cards in the transcript** for a child started, a child's report, a merge, and a request for review.
+  - **Review screen** at `/review`, with an entry in the main dock and a lime count. An item shows what it is, why it is here, files and lines, a link to the child chat or the pull request, and approve, reject, send back with a note.
+  - **Queue position** on a queued run ("Queued, 2 ahead"). **Slot meter** in the header ("3 of 4 running").
+  - **Folder settings:** the check command field. **Agent editor:** the "can lead" switch under Advanced. **Settings:** the four orchestration numbers.
+- **Tests:** component tests for the sidebar (collapsed by default, the latest five, the row opens the default chat), the `/new` hint, the children strip, the review decisions.
+- **Done when:** `VITE_MOCK=1` shows every screen above, tests and typecheck pass, and the report gives the URL of each screen and says none was looked at by a person.
+
+### `proto-look` (the owner)
+
+- **Goal:** the owner opens the mock in the browser, light and dark, and says what to change. Nova passes the changes to `web-wire-chats`.
+- The backend steps do not wait for this.
+
+### `test-db` (Ada, Opus)
+
+- **Goal:** each run can have its own empty test database, and this repository's tests use it.
+- **Files:** new `packages/engine/src/testdb`, `apps/api/src/config.ts` (one variable), `vitest.shared.ts` and the test support files that read `TEST_DATABASE_URL`, `deploy/homelab/compose.yaml`, `deploy/homelab/polvo.nft`, `deploy/homelab/env.example`, `deploy/homelab/deploy.sh`.
+- **Do:**
+  - `POLVO_TEST_PG_URL`: an admin address of the test server. At boot, refuse to start if it points at the same server as the live database.
+  - At run start: drop and create the database and a login for that slot, and put `POLVO_TEST_DATABASE_URL` in the run's environment. Register the password with the redactor.
+  - This repository's tests use `TEST_DATABASE_URL` when set, else `POLVO_TEST_DATABASE_URL`.
+  - Homelab: a second Postgres service with the same image as the live one, data in memory, bound to loopback on its own port. One firewall rule lets pool users reach that port. `deploy.sh verify` checks a pool user can reach the test server and cannot reach the live one.
+  - Check that the package store the harness already shares per space is used by `pnpm install` in a copy, and say so in the report.
+- **Tests:** refuses the live server; two slots get two databases; a database is empty at the start of each run; nothing happens when the variable is unset.
+- **Done when:** the tests pass. The homelab files are written but not yet run there: say so.
+
+### `spawn` (Ada, Opus)
+
+- **Goal:** a lead can start, follow, steer and stop children.
+- **Files:** new `packages/engine/src/orchestration`, `packages/engine/src/recovery/index.ts`, the engine's compose file where extensions are registered, the kernel's run events, tests in `packages/engine/test/orchestration`. Copy the structure of `packages/engine/src/delegation`. Do not edit delegation.
+- **Do:**
+  - Register `spawn`, `children`, `message_child`, `stop_child` and `sync_child` as host tools, only for a lead in a chat that is not a child.
+  - `spawn`: check the refusals (not a lead, target not on a team line, limit of live children reached, a stacked child needs a repository folder, no budget). Commit the lead's unsaved work inside its run. Create the child chat (`origin` child, `parent_thread_id`), its copy (from the lead's tip, or from the base branch for an independent child) and its row. Send the task as the child's first message, in the background class. Emit `child.started`. Return at once.
+  - When a child's run ends: store the report (the child's last message, clipped) and its state, then deliver. Delivery sends one message to the lead's chat for all undelivered reports, marked as coming from the host, and that starts the lead's run in the first class.
+  - `children`: the rows, with files and lines from the copy's status, and "behind" against the lead's branch.
+  - `message_child`: sends text to the child's chat. `stop_child`: stops its run. `sync_child`: brings the lead's tip into an idle child's copy and returns conflicted paths.
+  - Budget and grants as the design says. A child's cost is added to the lead's totals.
+  - Recovery at boot: mark children whose runs died, store a report that says a restart stopped them, and deliver every undelivered report.
+- **Tests (fake harness):** spawn returns before the child ends; the child works in its own copy on its own branch; the lead is woken once for two reports that arrive together; a sixth child is refused; a child has no spawn tool; stop works; a restart leaves no child stuck and its report arrives; the same agent spawned twice gets two chats.
+- **Done when:** the engine's tests pass, delegation's included.
+
+### `web-wire-chats` (Ada, Opus)
+
+- **Goal:** the chat list, New chat, All chats, the queue position and the slot meter use the real API.
+- **Files:** `apps/web/src/api`, `apps/web/src/layout/Roster.tsx`, `apps/web/src/routes/chat`, `apps/api/src/dto/map.ts`.
+- **Do:** apply the owner's notes from `proto-look` first. Replace mock-only calls with the API client and query hooks. Keep the mock working: it is the development mode.
+- **Done when:** web tests, the API contract tests and typecheck pass.
+
+### `merge-review` (Ada, Opus)
+
+- **Goal:** children's work gets merged, or reaches the owner, by the rules under "Merging".
+- **Files:** new `packages/engine/src/orchestration/merge.ts` and `limits.ts`, new `packages/engine/src/review`, new `apps/api/src/routes/review.ts`, the children routes, `apps/api/src/push/notices.ts`, tests in `packages/engine/test/orchestration` and `apps/api/test/review.test.ts`.
+- **Do:**
+  - `limits.ts`: one pure function. Given files, lines, paths and the settings, it returns the reasons a merge must go to the owner. Empty means it may be merged locally. Reuse `ciConfigPaths` and the push guard's path rules.
+  - `merge_child` for a stacked child: refuse while the child runs; commit the child's work; trial merge; apply the limits; then merge, or return conflicts, or create a review item. After a merge: remove the child's copy and branch, archive its chat, emit `child.merged`.
+  - `merge_child` for an independent child: push and open the pull request through the existing guarded functions and the existing approval, store the link, create a review item of kind pull request.
+  - Register `run_checks` and store its result on the child.
+  - Review: list, count and decide. Approve does the local merge (waiting for the lead's run to end if one is active). Reject and send back as decided. Each decision is delivered to the lead as a message.
+  - Emit the kernel event `review.requested` and add a push notice for it.
+  - The owner's own merge and stop from the UI go through the same functions.
+- **Tests:** 1001 lines goes to review; 26 files goes to review; a CI file goes to review; the lead cannot force a local merge past a limit; a clean merge lands in the lead's copy; conflicts in 6 files cannot be taken by the lead; approve merges; send back reaches the child; reject closes; an independent child ends as a pull request and asks for approval; cleanup after a merge.
+- **Done when:** the engine and API tests pass.
+
+### `lead-prompt` (Ada, Opus)
+
+- **Goal:** a lead knows how to orchestrate, and only leads get the tools.
+- **Files:** `packages/engine/src/runs/instructions.ts`, new `packages/engine/src/orchestration/guide.ts`, `packages/bundles/src` (the main agent's template), `apps/api/src/routes/agents.ts`, `apps/api/src/routes/instance.ts` (setup marks the main agent as a lead), tests in `packages/engine/test/runs`.
+- **Do:** write the guide as plain instructions, added to a run's instructions only when it has the spawn tools. It must cover:
+  - When to spawn (independent pieces of work that take more than a few minutes) and when to do the work yourself or use `delegate`.
+  - How to split work so children do not edit the same files, and to say in each task which files the child owns.
+  - What a good task looks like: the goal, the files, the limits, how to check it, what to report.
+  - After spawning, end your turn. You will be woken with the reports. Never poll.
+  - On a report: read it, run the checks, merge, run the checks again. On conflicts, send the child back to resolve them.
+  - When to send work to the owner's queue by choice: a product decision, a risky change, something you are not sure about.
+  - Independent children for work unrelated to the rest.
+  - Tell the owner in plain words what is running and what is waiting on them.
+  - `canLead` is saved and returned by the agent routes. The main agent is a lead from setup.
+- **Tests:** the guide is in a lead's instructions and absent from a child's and from a non-lead's; the main agent is a lead after setup.
+- **Done when:** the tests pass.
+
+### `web-wire-orch` (Ada, Opus)
+
+- **Goal:** the children strip, its actions, the transcript cards, the review screen, the check command field, the "can lead" switch and the settings numbers use the real API.
+- **Files:** `apps/web/src/api`, `apps/web/src/routes/chat`, `apps/web/src/routes/review`, `apps/web/src/routes/settings`, `apps/web/src/routes/agents/editor`.
+- **Do:** poll the children route while any child is live. Draw the new run events as cards. Refresh the review count after a decision and when a `review.requested` card arrives.
+- **Done when:** web tests and typecheck pass, and the report lists what a person has not looked at.
+
+### `e2e` (Ada, Opus)
+
+- **Goal:** one scripted test of the whole story, with the fake harness, in `apps/api/test/e2e/orchestration.test.ts`.
+- **Story:** a lead spawns three stacked children in a repository made for the test. The first merges cleanly. The second conflicts, is sent back, resolves and merges. The third is over 1000 lines, lands in the review queue and is approved through the route. The API is restarted while a child runs, and its report still arrives. At the end the lead's branch has all three changes and no child copy is left.
+- **Done when:** it passes three times in a row.
+
+### `review` and `fixes` (Nebula, then Ada, Opus)
+
+- **Review against this page.** Security questions: can a child read or write another chat's copy; can a lead or a child get past the limits (many small merges are allowed, that is by design: say so); can the test database's address reach the live server; does the new firewall rule open anything else; can a message from a child make the lead act for it on something outward without the owner's approval; what a restart leaves behind.
+- Findings go to `docs/reviews/orchestration-review.md`, ranked. Critical, high and medium are fixed in `fixes`. Low go to the report's backlog.
+
+### `full-run` and `release` (Nova)
+
+- `pnpm turbo run build`, `pnpm lint`, `pnpm typecheck`, `pnpm test`, once, on `feat/orchestration`. Then merge into `dev` and `main`.
+- Release to the homelab. The database may be recreated. Start the test Postgres, load the firewall rule, run `deploy.sh verify`.
+- Measure: cores, memory, one real run with the check command, then two and four at once. Set `POLVO_MAX_RUNS` from that and write the numbers into the homelab README.
+- A live check with the real harness: the main agent spawns two children on polvo-bot, each makes a small change, both are merged, the checks run.
+
+### `owner-test` (the owner)
+
+- A real parallel job from the phone and the browser: the chat list, a lead with children, a merge, an item in the review queue, light and dark.
+
+### `docs` (Rosetta, Opus)
+
+- New `docs/orchestration.md`: how it works for an owner, and for a developer.
+- Update `docs/architecture.md` (threads, the tool list, the data model), the engine and workspaces READMEs, the homelab README (test Postgres, the firewall rule, measured capacity), `CHANGELOG.md`.
+- In `docs/security.md`, under known limits: the follow-up of a separate user per run, and why it was deferred.
+- Every command, path, port and variable written down must exist in the code.
+
+## Risks and open questions
+
+- **Size.** This is the largest single round so far: 16 implement steps. The schema step is the base of everything, so a mistake there costs the most. That is why it has its own step and the design is reviewed first.
+- **The lead's lock.** Committing and merging inside a run is new for the workspaces package. If the design cannot make it safe, the fallback is: `spawn` cuts from the last host commit and the lead is told to finish its own edits before spawning.
+- **The model may orchestrate badly** even with good tools: split work poorly, or merge without checking. The guide is a first version. Expect to tune it after the owner's first real jobs.
+- **Cost.** Each report wakes the lead, which re-reads its conversation. Batching reduces this, it does not remove it.
+- **Homelab capacity is unknown** until measured at release. Four runs with test suites may be too many.
+- **The homelab files of `test-db` are not run** until the release step.
+- **Release permission.** The owner's "deploy without asking" was given for 2026-11-11. If the round ends later, Nova asks before releasing.
+- **Not in this round:** merging to `dev` or `main` without the owner; one child working in several repositories; GitHub's automatic pull-request reviews feeding the review queue; a separate user per run.

@@ -1,0 +1,288 @@
+# ministack execution flow: orchestration. Many chats per agent, background children with their
+# own folder copy, local merge with a review queue, test isolation and run capacity.
+# Validate with: node <ministack>/scripts/validate-flow.mjs docs/plans/orchestration.flow.yaml
+
+slug: orchestration
+name: "Orchestration: many chats, spawn, merge, review queue"
+summary: >-
+  Make Polvo work the way its owner works with a coding agent in a terminal: one lead agent
+  starts several workers in the background, each in its own copy of the repository, follows
+  them, merges their work and only asks the owner about what matters. Every agent gets a default
+  chat and any number of others. One sweep, one release. The model for each step is in its title.
+created: "2026-11-11"
+phases: [plan, implement, verify, document]
+
+steps:
+  # ---- plan ---------------------------------------------------------------------------------------
+  - id: plan
+    phase: plan
+    agent: nova
+    title: "Write the flow and the plan (Nova)"
+    depends_on: []
+    artifacts: [docs/plans/orchestration.flow.yaml, docs/plans/orchestration.plan.mdx]
+    status: done
+
+  - id: plan-approval
+    phase: plan
+    agent: nicolas
+    title: "Owner approves the plan in the browser (human)"
+    depends_on: [plan]
+    artifacts: []
+    status: done
+
+  - id: design
+    phase: plan
+    agent: turing
+    title: "Design: data model, tool contracts, run events, restart rules, slot priority, who owns which files (Fable)"
+    depends_on: [plan-approval]
+    artifacts: [docs/plans/orchestration.design.md]
+    status: doing
+
+  - id: design-review
+    phase: plan
+    agent: nebula
+    title: "Review the design for gaps, races and ways around the merge limits (Opus)"
+    depends_on: [design]
+    artifacts: []
+    status: todo
+
+  # ---- implement: the base every builder stands on (one step, so migrations never collide) -----------
+  - id: schema
+    phase: implement
+    agent: ada
+    title: "Schema and contract: threads (default, parent, origin, archived), children, review items, folder check command, 'can lead'; repositories and shared DTOs (Opus)"
+    depends_on: [design-review]
+    artifacts:
+      - packages/db/src/schema/tenant.ts
+      - packages/db/drizzle
+      - packages/db/src/repos/threads.ts
+      - packages/db/src/repos/orchestration.ts
+      - packages/db/src/repos/review.ts
+      - packages/shared/src/threads.ts
+      - packages/shared/src/orchestration.ts
+      - packages/shared/src/review.ts
+      - packages/shared/src/workspaces.ts
+      - packages/shared/src/agents.ts
+    status: todo
+
+  # ---- implement, wave 1: five builders in parallel, no shared files -------------------------------
+  - id: chats-core
+    phase: implement
+    agent: ada
+    title: "Many chats per agent: default chat, New chat, list, rename, archive; /new removed, /clear kept; a Slack thread is its own chat, a Slack DM is the default chat (Opus)"
+    depends_on: [schema]
+    artifacts:
+      - packages/engine/src/threads/service.ts
+      - packages/engine/src/intake/index.ts
+      - apps/api/src/routes/threads.ts
+      - packages/plugins/slack/src
+      - packages/engine/test/threads
+      - apps/api/test/chat.test.ts
+    status: todo
+
+  - id: git-primitives
+    phase: implement
+    agent: ada
+    title: "Git building blocks in @polvo/workspaces: a copy cut from another chat's branch, trial merge, merge into the parent, conflicts written with markers, behind and sync against the parent, branch cleanup (Opus)"
+    depends_on: [schema]
+    artifacts:
+      - packages/workspaces/src/workspaces.ts
+      - packages/workspaces/src/merge.ts
+      - packages/workspaces/test
+      - packages/workspaces/README.md
+    status: todo
+
+  - id: run-slots
+    phase: implement
+    agent: ada
+    title: "Run slots: a numbered slot per run (POLVO_RUN_SLOT, POLVO_PORT_BASE), the owner's and the lead's runs go first with one slot kept for them, queue position as a run event (Opus)"
+    depends_on: [schema]
+    artifacts:
+      - packages/engine/src/runs/runner.ts
+      - packages/engine/src/runs/slots.ts
+      - packages/engine/src/core/context.ts
+      - apps/api/src/config.ts
+      - packages/engine/test/runs
+    status: todo
+
+  - id: check-command
+    phase: implement
+    agent: ada
+    title: "Folder check command: an optional setting per folder, a run_checks tool that runs it in the chat's copy and records pass, fail or not run (Opus)"
+    depends_on: [schema]
+    artifacts:
+      - packages/engine/src/checks
+      - packages/engine/src/workspaces-service.ts
+      - apps/api/src/routes/settings.ts
+      - packages/engine/test/checks
+    status: todo
+
+  - id: web-proto
+    phase: implement
+    agent: ada
+    title: "Web prototype on mock data: collapsed chats per agent with the latest five, New chat, All chats, child rows in the lead's chat, review queue, queue position, slot meter, check command field, 'can lead' switch (Opus)"
+    depends_on: [schema]
+    artifacts:
+      - apps/web/src/layout/Roster.tsx
+      - apps/web/src/routes/chat
+      - apps/web/src/routes/review
+      - apps/web/src/routes/settings
+      - apps/web/src/routes/agents/editor
+      - apps/web/src/mock
+      - apps/web/test
+    status: todo
+
+  - id: proto-look
+    phase: implement
+    agent: nicolas
+    title: "Owner looks at the prototype in the browser, light and dark, and says what to change (human)"
+    depends_on: [web-proto]
+    artifacts: []
+    status: todo
+
+  # ---- implement, wave 2 ----------------------------------------------------------------------------
+  - id: test-db
+    phase: implement
+    agent: ada
+    title: "A throwaway test database per slot (POLVO_TEST_DATABASE_URL) on a separate Postgres, never the live one; polvo-bot's own tests read it; homelab compose service, firewall rule, shared pnpm store (Opus)"
+    depends_on: [run-slots]
+    artifacts:
+      - packages/engine/src/testdb
+      - vitest.shared.ts
+      - deploy/homelab/compose.yaml
+      - deploy/homelab/polvo.nft
+      - deploy/homelab/env.example
+      - deploy/homelab/deploy.sh
+    status: todo
+
+  - id: spawn
+    phase: implement
+    agent: ada
+    title: "Spawn: spawn, children, message_child and stop_child tools; a child chat with its own copy (stacked on the lead's tip, or independent from the base branch); reports stored and batched to wake the lead; limits, budget, restart recovery (Opus)"
+    depends_on: [chats-core, git-primitives, run-slots]
+    artifacts:
+      - packages/engine/src/orchestration
+      - packages/engine/src/recovery/index.ts
+      - packages/engine/src/compose
+      - packages/kernel/src
+      - packages/engine/test/orchestration
+    status: todo
+
+  - id: web-wire-chats
+    phase: implement
+    agent: ada
+    title: "Wire the chat list, New chat, All chats, queue position and slot meter to the real API (Opus)"
+    depends_on: [proto-look, chats-core, run-slots]
+    artifacts:
+      - apps/web/src/api
+      - apps/web/src/layout/Roster.tsx
+      - apps/web/src/routes/chat
+      - apps/api/src/dto/map.ts
+    status: todo
+
+  # ---- implement, wave 3 ----------------------------------------------------------------------------
+  - id: merge-review
+    phase: implement
+    agent: ada
+    title: "Merge and review queue: merge_child (local merge, or to the owner's queue past 1000 lines, 25 files, big conflicts or sensitive paths), independent children end as a GitHub PR, approve, reject and send back, cleanup after a merge (Opus)"
+    depends_on: [spawn, check-command]
+    artifacts:
+      - packages/engine/src/orchestration/merge.ts
+      - packages/engine/src/orchestration/limits.ts
+      - packages/engine/src/review
+      - apps/api/src/routes/review.ts
+      - packages/engine/test/orchestration
+      - apps/api/test/review.test.ts
+    status: todo
+
+  - id: lead-prompt
+    phase: implement
+    agent: ada
+    title: "The lead's instructions: when to spawn, how to split work so children do not touch the same files, when to merge, check or escalate; the 'can lead' switch; spawn targets from the team lines, the same agent several times; the main agent's template updated (Opus)"
+    depends_on: [spawn]
+    artifacts:
+      - packages/engine/src/runs/instructions.ts
+      - packages/engine/src/orchestration/guide.ts
+      - packages/bundles/src
+      - apps/api/src/routes/agents.ts
+      - packages/engine/test/runs
+    status: todo
+
+  - id: web-wire-orch
+    phase: implement
+    agent: ada
+    title: "Wire child rows, merge actions, the review queue, the check command field and the 'can lead' switch to the real API and the live event stream (Opus)"
+    depends_on: [web-wire-chats, merge-review, lead-prompt]
+    artifacts:
+      - apps/web/src/api
+      - apps/web/src/routes/chat
+      - apps/web/src/routes/review
+      - apps/web/src/routes/settings
+      - apps/web/src/routes/agents/editor
+    status: todo
+
+  - id: e2e
+    phase: implement
+    agent: ada
+    title: "Scripted end-to-end test with the fake harness: a lead spawns three children, merges two, one conflicts, one goes to the queue, the API restarts mid-way (Opus)"
+    depends_on: [merge-review, lead-prompt, test-db]
+    artifacts:
+      - apps/api/test/e2e/orchestration.test.ts
+    status: todo
+
+  # ---- verify ---------------------------------------------------------------------------------------
+  - id: review
+    phase: verify
+    agent: nebula
+    title: "QA and security review: child isolation, ways around the merge limits, the review queue's consent, the test database and its firewall rule, restart behaviour (Opus)"
+    depends_on: [web-wire-orch, e2e]
+    artifacts: [docs/reviews/orchestration-review.md]
+    status: todo
+
+  - id: fixes
+    phase: verify
+    agent: ada
+    title: "Fix what the review found (Opus)"
+    depends_on: [review]
+    artifacts: []
+    status: todo
+
+  - id: full-run
+    phase: verify
+    agent: nova
+    title: "One full run: build, lint, typecheck, every test; merge into dev and main (Nova)"
+    depends_on: [fixes]
+    artifacts: []
+    status: todo
+
+  - id: release
+    phase: verify
+    agent: nova
+    title: "Release to the homelab: fresh database, test Postgres and firewall rule, measure the machine and set POLVO_MAX_RUNS, then a real lead spawning two children on polvo-bot (Nova)"
+    depends_on: [full-run]
+    artifacts: []
+    status: todo
+
+  - id: owner-test
+    phase: verify
+    agent: nicolas
+    title: "Owner runs a real parallel job from the phone and the browser (human)"
+    depends_on: [release]
+    artifacts: []
+    status: todo
+
+  # ---- document -------------------------------------------------------------------------------------
+  - id: docs
+    phase: document
+    agent: rosetta
+    title: "Docs: a new orchestration guide, architecture, engine and workspaces READMEs, the homelab README, the changelog, and the deferred follow-up in security.md: a slot user per run (Opus)"
+    depends_on: [full-run]
+    artifacts:
+      - docs/orchestration.md
+      - docs/architecture.md
+      - docs/security.md
+      - packages/engine/README.md
+      - packages/workspaces/README.md
+      - deploy/homelab/README.md
+      - CHANGELOG.md
+    status: todo
