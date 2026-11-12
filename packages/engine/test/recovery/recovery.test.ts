@@ -202,7 +202,7 @@ describe.skipIf(!reachable)("recovery at startup", () => {
     });
     if (first.kind !== "started" || second.kind !== "started") throw new Error("not started");
     await until(() => a.fake.runs.length === 1, "the first run to start");
-    await until(async () => (await a.t.events(second.runId)).length === 2, "the queued events");
+    await until(async () => (await a.t.events(second.runId)).length === 3, "the queued events");
     expect(await a.t.db((d) => getRun(d, second.runId))).toMatchObject({ status: "queued" });
     // The row exists and the process died before any event was written.
     const bare = await a.t.db((d) =>
@@ -234,6 +234,7 @@ describe.skipIf(!reachable)("recovery at startup", () => {
     expect(queued.map((e) => e.type)).toEqual([
       "run.status",
       "router.picked",
+      "run.queue",
       "notice",
       "report",
       "run.status",

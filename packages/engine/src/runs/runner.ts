@@ -63,6 +63,7 @@ import {
 } from "@polvo/db";
 import type { Agent, Run, Session, SessionChanges } from "@polvo/db";
 import { attachmentPromptLine, strippedNotice } from "@polvo/workspaces";
+import type { Release } from "@polvo/workspaces";
 
 import type { EngineApprovals } from "../approvals/index.js";
 import type { EngineAudit } from "../audit/index.js";
@@ -81,7 +82,7 @@ import type { Deferred } from "../core/util.js";
 import { egressPolicy } from "../egress/index.js";
 import { RunLog } from "../events/index.js";
 import type { EventHub } from "../events/index.js";
-import type { Extensions } from "../extension/index.js";
+import type { Extensions, ExtensionRunPlan } from "../extension/index.js";
 import { checkoutRefOf } from "../sessions/workdir.js";
 import type { PinnedWorkdir, Workdir, Workdirs } from "../sessions/workdir.js";
 import type { Presence } from "../threads/presence.js";
@@ -91,6 +92,8 @@ import type { RunScope, ScopeRegistry } from "../tools/scope.js";
 import { runInstructions, untrustedInstructions } from "./instructions.js";
 import { freshUntrustedHome, untrustedHomeOf } from "./untrusted-home.js";
 import { pickHarness } from "./routing.js";
+import { createSlots, portBaseOf } from "./slots.js";
+import type { QueueClass } from "./slots.js";
 
 /** How a run ends. `error` is shown to the owner; it is redacted before it is stored. */
 export interface RunEnd {
@@ -180,6 +183,44 @@ export interface EngineRuns extends RunService {
   shutdown(): Promise<void>;
   /** Resolves when no run is active and no run's aftermath is in flight. */
   idle(): Promise<void>;
+
+  /** More variables for every run. Called after the run has its slot and before the harness starts. */
+  addEnvProvider(fn: EnvProvider): Disposable;
+  /** Everything the harness of this active run was given as environment. Null when the run is not active. */
+  envOf(runId: string): Record<string, string> | null;
+  /**
+   * The lease of the run's default copy: exactly the function `workspaces.acquireRun(path)`
+   * returned for it, not a wrapper. Null when the run is not active, has not taken its lock yet, or
+   * works in its caller's folder (a delegated helper).
+   */
+  leaseOf(runId: string): Release | null;
+  /** Called when a queued run gets its slot. */
+  onSlot(fn: (info: SlotInfo) => void): Disposable;
+  /** Of the whole process, all spaces. */
+  capacity(): { max: number; running: number; queued: number };
+  /** `ahead` of a queued run, or null when the run is not queued. */
+  queueAhead(runId: string): number | null;
+}
+
+/** What an env provider is told about the run it adds variables to. */
+export interface EnvProviderContext {
+  space: SpaceRef;
+  runId: string;
+  sessionId: string;
+  slot: number;
+  log: RunLog;
+}
+
+export type EnvProvider = (
+  ctx: EnvProviderContext,
+) => Promise<Record<string, string>> | Record<string, string>;
+
+export interface SlotInfo {
+  space: SpaceRef;
+  runId: string;
+  sessionId: string;
+  threadId: string | null;
+  slot: number;
 }
 
 export interface RunnerDeps {
@@ -228,6 +269,22 @@ interface Active {
   revoke: (() => void) | null;
   workdir: Workdir | null;
   lease: (() => void) | null;
+  /** The release of the default copy alone, as `acquireRun` gave it (`leaseOf`). */
+  mainLease: Release | null;
+  /** Which queue it waits in. */
+  queueClass: QueueClass;
+  /** A `delegate` helper in its caller's folder: no slot of its own, its caller's environment. */
+  helper: boolean;
+  /** Its slot (a helper: its caller's), once it has one. */
+  slot: number | null;
+  /** The last `ahead` written to its log while queued. */
+  ahead: number | null;
+  /** The slot variables and the providers' variables (what a helper of this run inherits). */
+  extraEnv: Record<string, string> | null;
+  /** What the harness was given as environment. */
+  env: Record<string, string> | null;
+  /** Grants an extension's `planRun` chose (used when the caller passed none). */
+  planGrants: Grants | null;
   runDir: string | null;
   watchdog: RunWatchdog | null;
   meter: RunMeter | null;
@@ -308,10 +365,13 @@ export function createRunner(r: RunnerDeps): EngineRuns {
 
   const active = new Map<string, Active>();
   const bySession = new Map<string, string>();
-  const queue: Active[] = [];
+  // Design 8.2: two FIFO lists. `first` goes ahead; `background` starts only when `first` is empty.
+  const queues: Record<QueueClass, Active[]> = { first: [], background: [] };
+  const slots = createSlots(config.maxRuns);
+  const envProviders: EnvProvider[] = [];
+  const slotListeners = new Set<(info: SlotInfo) => void>();
   const finished = new Set<(run: FinishedRun) => void | Promise<void>>();
   let hooks: RunHooks = {};
-  let running = 0;
   let shuttingDown = false;
   let warnedDevUntrusted = false;
 
@@ -590,8 +650,10 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     if (untrusted && registry.harness(harnessId)?.capabilities.untrusted !== true)
       throw new EngineError("unavailable", "This harness cannot run on unvetted content safely.");
 
+    const plan = await planOf(space, { session, agent, origin: p.origin });
     const grants: Grants =
       internal.grants ??
+      plan?.grants ??
       (await inSpace(space, async (db) => ({
         tools: agentToolGrants(agent.allowedTools, registry),
         credentials: await listAgentCredentialIds(db, agent.id),
@@ -688,6 +750,14 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       revoke: null,
       workdir: null,
       lease: null,
+      mainLease: null,
+      queueClass: plan?.queueClass ?? "first",
+      helper: !!(internal.parent && internal.shareParentWorkdir),
+      slot: null,
+      ahead: null,
+      extraEnv: null,
+      env: null,
+      planGrants: internal.grants ? null : (plan?.grants ?? null),
       runDir: null,
       watchdog: null,
       meter: null,
@@ -786,8 +856,15 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       () => undefined,
     );
 
-    queue.push(a);
-    pump();
+    if (a.helper) {
+      // Design 8.2 (review M5): a delegated helper works in its caller's folder while the caller
+      // waits in `delegate`; it takes no slot and starts at once in its caller's slot.
+      a.slot = active.get(internal.parent!.runId)?.slot ?? null;
+      launch(a, null);
+    } else {
+      queues[a.queueClass].push(a);
+      pump();
+    }
     return {
       sessionId: session.id,
       runId: run.id,
@@ -797,30 +874,144 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     };
   }
 
+  /** What `extension.planRun` decided; the first plan wins, a throw counts as null. */
+  async function planOf(
+    space: SpaceRef,
+    input: { session: Session; agent: Agent; origin: Origin },
+  ): Promise<ExtensionRunPlan | null> {
+    for (const ext of r.extensions.all()) {
+      if (!ext.planRun) continue;
+      try {
+        const plan = await ext.planRun(space, input);
+        if (plan) return plan;
+      } catch (err) {
+        log.error(
+          { extension: ext.name, err: redactor.redactError(err) },
+          "an extension could not plan a run",
+        );
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Starts every queued run a slot is free for (design 8.2), then tells each run still queued how
+   * many start before it, when that number changed.
+   */
   function pump(): void {
-    while (running < config.maxRuns && queue.length > 0) {
-      const a = queue.shift()!;
-      running += 1;
-      a.started = true;
-      tasks.spawn(
-        async () => {
+    for (;;) {
+      if (queues.first.length > 0) {
+        const slot = slots.take("first");
+        if (slot === null) break;
+        launch(queues.first.shift()!, slot);
+        continue;
+      }
+      if (queues.background.length > 0) {
+        const slot = slots.take("background");
+        if (slot === null) break;
+        launch(queues.background.shift()!, slot);
+        continue;
+      }
+      break;
+    }
+    const waiting = [...queues.first, ...queues.background];
+    waiting.forEach((a, ahead) => {
+      if (a.ahead === ahead || a.ending) return;
+      a.ahead = ahead;
+      a.log.append({ type: "run.queue", ahead });
+    });
+  }
+
+  /** Runs `a` in `slot` (null: a helper, which holds none) and frees the slot at its end. */
+  function launch(a: Active, slot: number | null): void {
+    a.started = true;
+    a.ahead = null;
+    if (slot !== null) {
+      a.slot = slot;
+      const info: SlotInfo = {
+        space: a.space,
+        runId: a.run.id,
+        sessionId: a.session.id,
+        threadId: a.threadId,
+        slot,
+      };
+      for (const fn of [...slotListeners]) {
+        try {
+          fn(info);
+        } catch (err) {
+          log.error({ runId: a.run.id, err: redactor.redactError(err) }, "a slot listener failed");
+        }
+      }
+    }
+    tasks.spawn(
+      async () => {
+        try {
+          await execute(a);
+        } catch (err) {
+          log.error({ runId: a.run.id, err: redactor.redactError(err) }, "run failed");
+          end(a, { state: "failed", endReason: "error", error: redactor.redactError(err) });
+        } finally {
           try {
-            await execute(a);
-          } catch (err) {
-            log.error({ runId: a.run.id, err: redactor.redactError(err) }, "run failed");
-            end(a, { state: "failed", endReason: "error", error: redactor.redactError(err) });
+            await finalize(a);
           } finally {
-            try {
-              await finalize(a);
-            } finally {
-              running -= 1;
+            if (slot !== null) {
+              slots.free(slot);
               pump();
             }
           }
-        },
-        (err) => log.error({ runId: a.run.id, err: redactor.redactError(err) }, "run crashed"),
-      );
+        }
+      },
+      (err) => log.error({ runId: a.run.id, err: redactor.redactError(err) }, "run crashed"),
+    );
+  }
+
+  /**
+   * The run's own variables (design 8.4): its slot and port base, then each provider's result in
+   * the order they were added. A provider that throws is logged and adds nothing. A helper takes
+   * exactly its caller's, and no provider is called for it.
+   */
+  async function extraEnvOf(a: Active): Promise<Record<string, string> | null> {
+    if (a.helper) {
+      const parent = active.get(a.internal.parent!.runId);
+      return parent?.extraEnv ? { ...parent.extraEnv } : null;
     }
+    const slot = a.slot!;
+    const extra: Record<string, string> = {
+      POLVO_RUN_SLOT: String(slot),
+      POLVO_PORT_BASE: String(portBaseOf(slot)),
+    };
+    for (const fn of [...envProviders]) {
+      try {
+        Object.assign(
+          extra,
+          await fn({ space: a.space, runId: a.run.id, sessionId: a.session.id, slot, log: a.log }),
+        );
+      } catch (err) {
+        log.error(
+          { runId: a.run.id, err: redactor.redactError(err) },
+          "an env provider failed; the run starts without its variables",
+        );
+      }
+    }
+    return extra;
+  }
+
+  /** The extensions' `guide` texts for this run, in order; empty ones and throws add nothing. */
+  async function guidesOf(scope: RunScope): Promise<string[]> {
+    const out: string[] = [];
+    for (const ext of r.extensions.all()) {
+      if (!ext.guide) continue;
+      try {
+        const text = await ext.guide(scope);
+        if (text && text.trim()) out.push(text);
+      } catch (err) {
+        log.error(
+          { runId: scope.runId, extension: ext.name, err: redactor.redactError(err) },
+          "an extension's guide failed",
+        );
+      }
+    }
+    return out;
   }
 
   // --- ending -------------------------------------------------------------------------------
@@ -834,13 +1025,17 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     if (a.handle) void a.handle.cancel(config.limits.killGraceMs).catch(() => undefined);
     if (!a.started) {
       // Still waiting for a slot: it never gets a harness.
-      const i = queue.indexOf(a);
-      if (i >= 0) queue.splice(i, 1);
+      const list = queues[a.queueClass];
+      const i = list.indexOf(a);
+      if (i >= 0) list.splice(i, 1);
       a.started = true;
+      a.ahead = null;
       tasks.spawn(
         () => finalize(a),
         (err) => log.error({ runId: a.run.id, err: redactor.redactError(err) }, "run crashed"),
       );
+      // The runs behind it moved up.
+      pump();
     }
   }
 
@@ -867,6 +1062,10 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       priorCostMicrousd: number;
       /** Profile "untrusted" (design §6.1): set for a run in a pinned checkout. */
       untrusted?: PinnedWorkdir | null;
+      /** The run's slot and providers' variables (design 8.4). */
+      extraEnv?: Record<string, string> | null;
+      /** Extensions' `guide` texts, appended to the instructions (not for untrusted runs). */
+      guides?: string[];
     },
   ): Promise<{ req: RunRequest; closeNetwork: () => void }> {
     const { space, rt } = a;
@@ -962,6 +1161,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
           hiddenLine: strippedNotice(untrusted.stripped),
         })
       : null;
+    const guides = untrusted ? [] : (x.guides ?? []);
     const req: RunRequest = {
       runId: x.runId,
       prompt,
@@ -973,20 +1173,25 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       runDir,
       conversationId,
       model: x.model,
-      instructions: instructions ?? runInstructions({
-        agent: a.agent,
-        ownerName: rt.owner.name,
-        session: a.session,
-        workspace: x.workdir.workspace,
-        workdir: x.workdir.path,
-        extras: extras.map((e) => ({ name: e.workspace.name, path: e.path, branch: e.branch })),
-        timezone: space.timezone,
-        now: now(),
-        hasTools: mcp !== null,
-        memoryDir,
-        tools: mcp?.tools ?? [],
-        carrySummary: conversationId === null,
-      }),
+      instructions:
+        instructions ??
+        [
+          runInstructions({
+            agent: a.agent,
+            ownerName: rt.owner.name,
+            session: a.session,
+            workspace: x.workdir.workspace,
+            workdir: x.workdir.path,
+            extras: extras.map((e) => ({ name: e.workspace.name, path: e.path, branch: e.branch })),
+            timezone: space.timezone,
+            now: now(),
+            hasTools: mcp !== null,
+            memoryDir,
+            tools: mcp?.tools ?? [],
+            carrySummary: conversationId === null,
+          }),
+          ...guides,
+        ].join("\n\n"),
       skills: skills.map((s) => ({
         name: s.name,
         description: s.description,
@@ -1005,6 +1210,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
         ...(config.harnessPath ? { path: config.harnessPath } : {}),
         ...(config.harnessUser ? { user: config.harnessUser } : {}),
         ...(proxyUrl ? { proxyUrl } : {}),
+        ...(x.extraEnv ? { extra: x.extraEnv } : {}),
       }),
       limits: { ...config.limits, maxCostMicrousd: x.capMicrousd },
       priorCostMicrousd: x.priorCostMicrousd,
@@ -1079,7 +1285,10 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     if (a.ending) return;
     const workdir = a.workdir;
     const shared = !!(parent && a.internal.shareParentWorkdir);
-    if (!shared) a.lease = await workspaces.acquireRun(workdir.path);
+    if (!shared) {
+      a.mainLease = await workspaces.acquireRun(workdir.path);
+      a.lease = a.mainLease;
+    }
     // Every extra checkout is held like the default: commit and discard on it wait for the run.
     for (const x of workdir.extras) {
       const release = await workspaces.acquireRun(x.path);
@@ -1141,7 +1350,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       ...callerAgentIdsOf(run.parentRunId, a.internal.parent),
       depth: run.depth,
       origin: a.origin,
-      grants: a.internal.grants ?? grants,
+      grants: a.internal.grants ?? a.planGrants ?? grants,
       workdir: workdir.path,
       checkoutPath: workdir.checkout ? workdir.path : null,
       workspaceId: a.session.workspaceId,
@@ -1164,7 +1373,15 @@ export function createRunner(r: RunnerDeps): EngineRuns {
         ? (await proxy.toolNames(scope)).filter((n) => n !== PERMISSION_TOOL)
         : [];
     const prior = await inSpace(space, (db) => listSessionRuns(db, a.session.id));
+    const extraEnv = await extraEnvOf(a);
+    // A helper whose caller ended meanwhile has no environment to take (design 8.2).
+    if (extraEnv === null) return end(a, { state: "cancelled", endReason: "parent" });
+    a.extraEnv = extraEnv;
+    if (a.ending) return;
+    const guides = untrusted ? [] : await guidesOf(scope);
     const { req, closeNetwork } = await buildRequest(a, {
+      extraEnv,
+      guides,
       runId: run.id,
       harness,
       workdir,
@@ -1183,6 +1400,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
         .reduce((sum, p) => sum + p.costMicrousd, 0),
     });
     a.runDir = req.runDir;
+    a.env = req.env;
     a.network = req.network ? "on" : "off";
     const revokeScope = a.revoke;
     a.revoke = () => {
@@ -1620,6 +1838,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     const session =
       (await inSpace(space, (db) => getSession(db, a.session.id)).catch(() => null)) ?? a.session;
 
+    a.mainLease = null;
     a.lease?.();
     if (pinned?.mode === "read")
       await workdirs
@@ -1868,6 +2087,34 @@ export function createRunner(r: RunnerDeps): EngineRuns {
         await Promise.all([...active.values()].map((a) => a.done.promise));
         await tasks.idle();
       }
+    },
+    addEnvProvider(fn) {
+      envProviders.push(fn);
+      return {
+        dispose: () => {
+          const i = envProviders.indexOf(fn);
+          if (i >= 0) envProviders.splice(i, 1);
+        },
+      };
+    },
+    envOf: (runId) => active.get(runId)?.env ?? null,
+    leaseOf: (runId) => active.get(runId)?.mainLease ?? null,
+    onSlot(fn) {
+      slotListeners.add(fn);
+      return { dispose: () => void slotListeners.delete(fn) };
+    },
+    capacity: () => ({
+      max: slots.max,
+      running: slots.running(),
+      queued: queues.first.length + queues.background.length,
+    }),
+    queueAhead(runId) {
+      const a = active.get(runId);
+      if (!a || a.started) return null;
+      const i = queues.first.indexOf(a);
+      if (i >= 0) return i;
+      const j = queues.background.indexOf(a);
+      return j >= 0 ? queues.first.length + j : null;
     },
   };
   return self;

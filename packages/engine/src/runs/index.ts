@@ -1,13 +1,18 @@
 export { createRunner, outcomeOf } from "./runner.js";
 export type {
   EngineRuns,
+  EnvProvider,
+  EnvProviderContext,
   FinishedRun,
   InternalStart,
   RunEnd,
   RunHooks,
   Runner,
   RunnerDeps,
+  SlotInfo,
 } from "./runner.js";
+export { PORT_BASE, PORTS_PER_SLOT, createSlots, portBaseOf } from "./slots.js";
+export type { QueueClass, Slots } from "./slots.js";
 export { runInstructions } from "./instructions.js";
 export { pickHarness } from "./routing.js";
 export type { Pick as HarnessPick } from "./routing.js";
