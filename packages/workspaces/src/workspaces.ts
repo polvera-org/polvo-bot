@@ -25,7 +25,8 @@ import {
 import path from "node:path";
 
 import { WorkspaceError } from "./errors.js";
-import { CheckoutLocks, KeyedMutex, type Release } from "./locks.js";
+import { CheckoutLocks, KeyedMutex, type LeaseOption, type Release } from "./locks.js";
+import { assertGit, createMergeOps, pendingMergeFile } from "./merge.js";
 import {
   AGENT_BRANCH_RE,
   POLVO_EXCLUDES,
@@ -109,6 +110,20 @@ export interface FilePatch {
   patch: string | null;
   hidden: boolean;
   truncated: boolean;
+}
+
+export interface CommitInput {
+  message: string;
+  author: { name: string; email: string };
+  committer?: { name: string; email: string };
+}
+
+export interface CommitResult {
+  sha: string | null;
+  stat: DiffStat;
+  skipped: string[];
+  skippedFiles: SkippedFile[];
+  checkoutSynced: boolean;
 }
 
 export interface WorkspacesOptions {
@@ -545,6 +560,31 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
     });
   }
 
+  /** The `package.json` files among `files` whose `scripts` differ between `from` and `to`. */
+  async function scriptsChanged(
+    mirror: string,
+    from: string,
+    to: string,
+    files: string[],
+  ): Promise<string[]> {
+    const scriptsAt = async (rev: string, file: string): Promise<string> => {
+      const r = await hostGit(mirror, ["cat-file", "blob", `${rev}:${file}`], { ok: [0, 128] });
+      if (r.code !== 0) return "null";
+      try {
+        const parsed = JSON.parse(r.stdout) as { scripts?: unknown };
+        return JSON.stringify(parsed?.scripts ?? null);
+      } catch {
+        return "unparsable";
+      }
+    };
+    const out: string[] = [];
+    for (const f of files.filter((p) => p === "package.json" || p.endsWith("/package.json"))) {
+      const [before, after] = [await scriptsAt(from, f), await scriptsAt(to, f)];
+      if (before !== after || after === "unparsable") out.push(f);
+    }
+    return out;
+  }
+
   async function appCommits(mirror: string, base: string, tip: string): Promise<number> {
     if (base === tip) return 0;
     const r = await hostGit(mirror, ["rev-list", "--count", `${base}..${tip}`], { ok: [0, 128] });
@@ -596,8 +636,94 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
     await G(["read-tree", sha]);
   }
 
+  type Ident = { name: string; email: string };
+
+  function commitIdents(o: CommitInput): { author: Ident; committer: Ident } {
+    const author = {
+      name: cleanIdent(o.author.name, "author name"),
+      email: cleanIdent(o.author.email, "author email"),
+    };
+    const committer = o.committer
+      ? {
+          name: cleanIdent(o.committer.name, "committer name"),
+          email: cleanIdent(o.committer.email, "committer email"),
+        }
+      : author;
+    return { author, committer };
+  }
+
+  /**
+   * The body of `commit`, without the checkout lock. With `mergeParent` the commit gets it as a
+   * second parent and is made even when the tree equals the tip's (finishing a merge).
+   */
+  async function commitIn(
+    c: CheckoutRef,
+    o: CommitInput,
+    ids: { author: Ident; committer: Ident },
+    mergeParent?: string,
+  ): Promise<CommitResult> {
+    const s = await snapshot(c);
+    const hidden = s.files.filter((f) => f.hidden).map((f) => f.path);
+    const committed = s.files.filter((f) => !f.hidden);
+    const tree = await indexLocks.run(s.index, async () => {
+      const tmpIndex = `${s.index}.commit`;
+      await copyFile(s.index, tmpIndex);
+      try {
+        const G = (args: string[], x: Partial<GitCall> = {}) =>
+          git(args, {
+            setprivBin,
+            ...x,
+            gitDir: s.mirror,
+            workTree: s.checkout,
+            extraEnv: { GIT_INDEX_FILE: tmpIndex, ...x.extraEnv },
+          });
+        await restoreToTip(G, s.tip, hidden, `${s.index}.tip`);
+        return (await G(["write-tree"])).stdout.trim();
+      } finally {
+        await rm(tmpIndex, { force: true });
+      }
+    });
+    const base = { stat: statOf(committed), skipped: hidden, skippedFiles: s.skipped };
+    if (tree === s.tipTree && !mergeParent) return { ...base, sha: null, checkoutSynced: true };
+    const text = String(o.message ?? "")
+      .replaceAll("\0", "")
+      .trim()
+      .slice(0, 10_000);
+    const message = text || `agent: ${slugOf(c.branch).replaceAll("-", " ")}`;
+    const parents = ["-p", s.tip, ...(mergeParent ? ["-p", mergeParent] : [])];
+    const sha = (
+      await hostGit(s.mirror, ["commit-tree", tree, ...parents, "-F", "-"], {
+        input: `${message}\n`,
+        extraEnv: {
+          GIT_AUTHOR_NAME: ids.author.name,
+          GIT_AUTHOR_EMAIL: ids.author.email,
+          GIT_COMMITTER_NAME: ids.committer.name,
+          GIT_COMMITTER_EMAIL: ids.committer.email,
+        },
+      })
+    ).stdout.trim();
+    await mirrorLocks.run(s.mirror, async () => {
+      const r = await hostGit(
+        s.mirror,
+        ["update-ref", "-m", "polvo: commit", `refs/heads/${c.branch}`, sha, s.tip],
+        { ok: [0, 1, 128] },
+      );
+      if (r.code !== 0)
+        throw new WorkspaceError("conflict", "the branch moved while committing; try again");
+    });
+    let checkoutSynced = true;
+    try {
+      await syncCheckout(c, s.mirror, sha);
+    } catch {
+      checkoutSynced = false;
+    }
+    return { ...base, sha, checkoutSynced };
+  }
+
   async function foldAgentCommits(c: CheckoutRef): Promise<{ folded: boolean; commits: number }> {
     checkRef(c);
+    // Never fold while a leased action (a merge) is moving the copy's files (design 7.1).
+    await checkoutLocks.settle(lockKey(c.checkoutPath));
     const mirror = await mirrorOf(c.mirrorPath);
     const { gitDir } = await checkoutGitDir(c);
     const G = agentGit(c, gitDir, mirror);
@@ -619,9 +745,38 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
     return { folded: head !== tip, commits };
   }
 
+  // ---- merges between chats (orchestration design 7, merge.ts) -----------------------------------
+
+  const mergeOps = createMergeOps({
+    setprivBin,
+    maxFileBytes,
+    checkoutLocks,
+    mirrorLocks,
+    lockKey,
+    mirrorOf,
+    hostGit,
+    checkRef,
+    checkoutGitDir,
+    agentGit,
+    syncCheckout,
+    removeTree,
+    indexFile,
+    strippedFile,
+    scriptsChanged,
+    commitIdents,
+    commitIn,
+  });
+
   // ---- the API -------------------------------------------------------------------------------------
 
   return {
+    // -- merges between chats (orchestration design 7) --
+
+    ...mergeOps,
+
+    /** Throws `unsupported` when git is older than `min` (default 2.38.0, for `merge-tree --write-tree`). */
+    assertGit,
+
     // -- mirrors (6.1) --
 
     /** Clone a workspace into a host-owned bare mirror. A local path is only read. */
@@ -680,17 +835,13 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
           } else {
             const url = o.source.url;
             classifyRemoteUrl(url, { allowLocal, allowLoopbackHttp: allowHttp(url) });
-            await withRemoteEnv(
-              url,
-              o.auth,
-              remoteOpts(url, allowLocal),
-              (extraEnv, protocols) =>
-                git(["clone", "--bare", "--template=", "--progress", "--", url, target], {
-                  protocols,
-                  extraEnv,
-                  timeoutMs: netTimeout,
-                  onStderrLine: o.onProgress,
-                }),
+            await withRemoteEnv(url, o.auth, remoteOpts(url, allowLocal), (extraEnv, protocols) =>
+              git(["clone", "--bare", "--template=", "--progress", "--", url, target], {
+                protocols,
+                extraEnv,
+                timeoutMs: netTimeout,
+                onStderrLine: o.onProgress,
+              }),
             );
             remoteUrl = stripUserInfo(url);
             await hostGit(target, ["config", "polvo.source", "clone"]);
@@ -750,24 +901,20 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
         ).stdout.trim();
         const local = allowLocal || source === "path";
         const remote = url;
-        await withRemoteEnv(
-          remote,
-          o.auth,
-          remoteOpts(remote, local),
-          (extraEnv, protocols) =>
-            hostGit(
-              mirror,
-              [
-                "fetch",
-                "--quiet",
-                "--no-write-fetch-head",
-                "--",
-                remote,
-                "+refs/heads/*:refs/heads/*",
-                "^refs/heads/agent/*",
-              ],
-              { protocols, extraEnv, timeoutMs: netTimeout, safeDirs: local ? [remote] : [] },
-            ),
+        await withRemoteEnv(remote, o.auth, remoteOpts(remote, local), (extraEnv, protocols) =>
+          hostGit(
+            mirror,
+            [
+              "fetch",
+              "--quiet",
+              "--no-write-fetch-head",
+              "--",
+              remote,
+              "+refs/heads/*:refs/heads/*",
+              "^refs/heads/agent/*",
+            ],
+            { protocols, extraEnv, timeoutMs: netTimeout, safeDirs: local ? [remote] : [] },
+          ),
         );
       });
     },
@@ -776,7 +923,11 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
      * How many commits the base branch has gained since `baseSha` (what a checkout started from),
      * as the mirror knows it: call `updateBase` first for GitHub's view. Null when either is unknown.
      */
-    async behind(o: { mirrorPath: string; baseBranch: string; baseSha: string }): Promise<number | null> {
+    async behind(o: {
+      mirrorPath: string;
+      baseBranch: string;
+      baseSha: string;
+    }): Promise<number | null> {
       assertBranchName(o.baseBranch);
       const mirror = await mirrorOf(o.mirrorPath);
       const r = await hostGit(
@@ -813,22 +964,29 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
       runAs: RunAs | null;
       gid?: number | null;
       memory?: { agentSlug: string; dir: string };
+      /** Start the new branch at the tip of this `agent/` branch of the same mirror, not at the base branch. */
+      from?: { branch: string };
     }): Promise<{ branch: string; baseSha: string; checkoutPath: string }> {
       assertSlug(o.slug);
       assertBranchName(o.baseBranch);
+      if (o.from && !AGENT_BRANCH_RE.test(o.from.branch))
+        throw new WorkspaceError("refused", "not an agent/* branch");
       const gid = o.gid ?? null;
       const branch = `agent/${o.slug}`;
       const mirror = await mirrorOf(o.mirrorPath);
       await ensureParent(o.checkoutPath, gid);
       const target = await newPath(o.checkoutPath, await dataDir(), "checkout");
       const baseSha = await mirrorLocks.run(mirror, async () => {
+        const start = o.from ? o.from.branch : o.baseBranch;
         const r = await hostGit(
           mirror,
-          ["rev-parse", "--verify", "-q", `refs/heads/${o.baseBranch}^{commit}`],
+          ["rev-parse", "--verify", "-q", `refs/heads/${start}^{commit}`],
           {
             ok: [0, 1],
           },
         );
+        if (r.code !== 0 && o.from)
+          throw new WorkspaceError("notfound", `branch "${o.from.branch}" not found`);
         if (r.code !== 0)
           throw new WorkspaceError("base", `base branch "${o.baseBranch}" not found`);
         const sha = r.stdout.trim();
@@ -934,7 +1092,10 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
 
       const dropRefs = () =>
         mirrorLocks.run(mirror, async () => {
-          const lines = [`delete ${pinRef}\n`, ...(branch ? [`delete refs/heads/${branch}\n`] : [])];
+          const lines = [
+            `delete ${pinRef}\n`,
+            ...(branch ? [`delete refs/heads/${branch}\n`] : []),
+          ];
           for (const l of lines)
             await hostGit(mirror, ["update-ref", "--stdin"], { input: l, ok: [0, 1, 128] });
         });
@@ -945,25 +1106,21 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
           await hostGit(mirror, ["config", "--get", "polvo.source"], { ok: [0, 1] })
         ).stdout.trim();
         const local = allowLocal || source === "path";
-        await withRemoteEnv(
-          url,
-          o.auth,
-          remoteOpts(url, local),
-          (extraEnv, protocols) =>
-            hostGit(
-              mirror,
-              [
-                "fetch",
-                "--quiet",
-                "--no-tags",
-                "--no-write-fetch-head",
-                "--no-recurse-submodules",
-                "--",
-                url,
-                `+${o.fetchRef}:${pinRef}`,
-              ],
-              { protocols, extraEnv, timeoutMs: netTimeout, safeDirs: local ? [url] : [] },
-            ),
+        await withRemoteEnv(url, o.auth, remoteOpts(url, local), (extraEnv, protocols) =>
+          hostGit(
+            mirror,
+            [
+              "fetch",
+              "--quiet",
+              "--no-tags",
+              "--no-write-fetch-head",
+              "--no-recurse-submodules",
+              "--",
+              url,
+              `+${o.fetchRef}:${pinRef}`,
+            ],
+            { protocols, extraEnv, timeoutMs: netTimeout, safeDirs: local ? [url] : [] },
+          ),
         );
         const r = await hostGit(mirror, ["rev-parse", "--verify", "-q", `${pinRef}^{commit}`], {
           ok: [0, 1],
@@ -1021,9 +1178,12 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
           inTree,
         );
         await G(["remote", "remove", "origin"], { ok: [0, 2, 128] });
-        const creds = await G(["config", "--local", "--name-only", "--get-regexp", "^credential\\."], {
-          ok: [0, 1],
-        });
+        const creds = await G(
+          ["config", "--local", "--name-only", "--get-regexp", "^credential\\."],
+          {
+            ok: [0, 1],
+          },
+        );
         for (const key of new Set(creds.stdout.split("\n").filter(Boolean)))
           await G(["config", "--local", "--unset-all", key], { ok: [0, 5] });
 
@@ -1206,9 +1366,7 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
     },
 
     /** Summary and per-file patches against the branch tip, size-capped. Allowed during a run. */
-    async diff(
-      c: CheckoutRef,
-    ): Promise<{
+    async diff(c: CheckoutRef): Promise<{
       stat: DiffStat;
       patches: FilePatch[];
       skipped: SkippedFile[];
@@ -1307,92 +1465,15 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
      * mirror, as the owner. The checkout is then moved to the new commit as the harness user, so the
      * agent's next run sees a clean tree. `sha: null` means nothing to commit.
      */
-    async commit(
-      c: CheckoutRef,
-      o: {
-        message: string;
-        author: { name: string; email: string };
-        committer?: { name: string; email: string };
-      },
-    ): Promise<{
-      sha: string | null;
-      stat: DiffStat;
-      skipped: string[];
-      skippedFiles: SkippedFile[];
-      checkoutSynced: boolean;
-    }> {
-      const author = {
-        name: cleanIdent(o.author.name, "author name"),
-        email: cleanIdent(o.author.email, "author email"),
-      };
-      const committer = o.committer
-        ? {
-            name: cleanIdent(o.committer.name, "committer name"),
-            email: cleanIdent(o.committer.email, "committer email"),
-          }
-        : author;
-      return checkoutLocks.action(lockKey(c.checkoutPath), async () => {
-        const s = await snapshot(c);
-        const hidden = s.files.filter((f) => f.hidden).map((f) => f.path);
-        const committed = s.files.filter((f) => !f.hidden);
-        const tree = await indexLocks.run(s.index, async () => {
-          const tmpIndex = `${s.index}.commit`;
-          await copyFile(s.index, tmpIndex);
-          try {
-            const G = (args: string[], x: Partial<GitCall> = {}) =>
-              git(args, {
-                setprivBin,
-                ...x,
-                gitDir: s.mirror,
-                workTree: s.checkout,
-                extraEnv: { GIT_INDEX_FILE: tmpIndex, ...x.extraEnv },
-              });
-            await restoreToTip(G, s.tip, hidden, `${s.index}.tip`);
-            return (await G(["write-tree"])).stdout.trim();
-          } finally {
-            await rm(tmpIndex, { force: true });
-          }
-        });
-        const base = { stat: statOf(committed), skipped: hidden, skippedFiles: s.skipped };
-        if (tree === s.tipTree) return { ...base, sha: null, checkoutSynced: true };
-        const text = String(o.message ?? "")
-          .replaceAll("\0", "")
-          .trim()
-          .slice(0, 10_000);
-        const message = text || `agent: ${slugOf(c.branch).replaceAll("-", " ")}`;
-        const sha = (
-          await hostGit(s.mirror, ["commit-tree", tree, "-p", s.tip, "-F", "-"], {
-            input: `${message}\n`,
-            extraEnv: {
-              GIT_AUTHOR_NAME: author.name,
-              GIT_AUTHOR_EMAIL: author.email,
-              GIT_COMMITTER_NAME: committer.name,
-              GIT_COMMITTER_EMAIL: committer.email,
-            },
-          })
-        ).stdout.trim();
-        await mirrorLocks.run(s.mirror, async () => {
-          const r = await hostGit(
-            s.mirror,
-            ["update-ref", "-m", "polvo: commit", `refs/heads/${c.branch}`, sha, s.tip],
-            { ok: [0, 1, 128] },
-          );
-          if (r.code !== 0)
-            throw new WorkspaceError("conflict", "the branch moved while committing; try again");
-        });
-        let checkoutSynced = true;
-        try {
-          await syncCheckout(c, s.mirror, sha);
-        } catch {
-          checkoutSynced = false;
-        }
-        return { ...base, sha, checkoutSynced };
-      });
+    async commit(c: CheckoutRef, o: CommitInput, opt?: LeaseOption): Promise<CommitResult> {
+      const ids = commitIdents(o);
+      return checkoutLocks.action(lockKey(c.checkoutPath), () => commitIn(c, o, ids), opt);
     },
 
     /**
      * At the end of every run: if the agent committed, put HEAD back on the app's tip and keep its
-     * changes uncommitted (CHAT-25). Call it while holding the run lease.
+     * changes uncommitted (CHAT-25). Call it while holding the run lease. Waits first for leased
+     * actions on the checkout (a merge moving its files).
      */
     foldAgentCommits,
 
@@ -1416,6 +1497,7 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
         });
         await rm(indexFile(mirror, c.branch), { force: true });
         await rm(strippedFile(mirror, c.branch), { force: true });
+        await rm(pendingMergeFile(mirror, c.branch), { force: true });
         return { needsConfirm: false };
       });
     },
@@ -1440,15 +1522,21 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
         if (!s.clean) return { status: "unsaved" as const, baseSha: c.baseSha };
         if (s.appCommits > 0) return { status: "kept_changes" as const, baseSha: c.baseSha };
         const next = (
-          await hostGit(mirror, ["rev-parse", "--verify", "-q", `refs/heads/${baseBranch}^{commit}`], {
-            ok: [0, 1],
-          })
+          await hostGit(
+            mirror,
+            ["rev-parse", "--verify", "-q", `refs/heads/${baseBranch}^{commit}`],
+            {
+              ok: [0, 1],
+            },
+          )
         ).stdout.trim();
         if (!next) throw new WorkspaceError("base", `base branch "${baseBranch}" not found`);
         const tip = s.tipSha;
         if (next === tip) return { status: "current" as const, baseSha: next };
         // A base that was rewritten (force-pushed) is not a fast-forward: leave it to the owner.
-        const ff = await hostGit(mirror, ["merge-base", "--is-ancestor", tip, next], { ok: [0, 1] });
+        const ff = await hostGit(mirror, ["merge-base", "--is-ancestor", tip, next], {
+          ok: [0, 1],
+        });
         if (ff.code !== 0) return { status: "diverged" as const, baseSha: c.baseSha };
         await mirrorLocks.run(mirror, () =>
           hostGit(mirror, ["update-ref", `refs/heads/${c.branch}`, next, tip]),
@@ -1569,21 +1657,7 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
       ).stdout
         .split("\0")
         .filter(Boolean);
-      const scriptsAt = async (rev: string, file: string): Promise<string> => {
-        const r = await hostGit(mirror, ["cat-file", "blob", `${rev}:${file}`], { ok: [0, 128] });
-        if (r.code !== 0) return "null";
-        try {
-          const parsed = JSON.parse(r.stdout) as { scripts?: unknown };
-          return JSON.stringify(parsed?.scripts ?? null);
-        } catch {
-          return "unparsable";
-        }
-      };
-      const packageScriptsChanged: string[] = [];
-      for (const f of files.filter((p) => p === "package.json" || p.endsWith("/package.json"))) {
-        const [before, after] = [await scriptsAt(c.baseSha, f), await scriptsAt(tip, f)];
-        if (before !== after || after === "unparsable") packageScriptsChanged.push(f);
-      }
+      const packageScriptsChanged = await scriptsChanged(mirror, c.baseSha, tip, files);
       return { tip, files, packageScriptsChanged };
     },
 

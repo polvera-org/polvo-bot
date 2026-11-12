@@ -5,6 +5,8 @@ export { createWorkspaces } from "./workspaces.js";
 export type {
   CheckoutRef,
   CheckoutStatus,
+  CommitInput,
+  CommitResult,
   DiffStat,
   FilePatch,
   FileStat,
@@ -47,4 +49,7 @@ export { attachmentPromptLine, sniffImage } from "./attachments.js";
 export type { ImageType } from "./attachments.js";
 
 export { CheckoutLocks, KeyedMutex } from "./locks.js";
-export type { Release } from "./locks.js";
+export type { LeaseOption, Release } from "./locks.js";
+
+export { MIN_GIT, assertGit, checkGitVersion } from "./merge.js";
+export type { MergeAuthor, MergeStat, PendingMerge, TrialMerge } from "./merge.js";
