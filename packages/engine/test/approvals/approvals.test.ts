@@ -89,6 +89,22 @@ describe.skipIf(!reachable)("approvals", () => {
     expect((await t.engine.approvals.get(t.space, approvalId)).status).toBe("cancelled");
   });
 
+  it("idle() waits for the listeners of a decision, so what they write is there after it", async () => {
+    let finished = false;
+    const slow = t.engine.approvals.onResolved(async () => {
+      await sleep(150);
+      finished = true;
+    });
+    try {
+      const { approvalId } = await t.engine.approvals.request(t.space, draft());
+      await t.engine.approvals.decide(t.space, approvalId, "deny", by());
+      await t.engine.idle();
+      expect(finished).toBe(true);
+    } finally {
+      void slow.dispose();
+    }
+  });
+
   it("the first decision wins when many arrive at once", async () => {
     for (let round = 0; round < 5; round += 1) {
       resolved = [];

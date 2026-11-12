@@ -124,6 +124,7 @@ export function createEngine(o: EngineOptions): Engine {
     redactor,
     log,
     sweepMs: config.approvalSweepMs,
+    tasks,
   });
   const presence = createPresence({ approvals, events, log });
   const tools = createToolPipeline({
