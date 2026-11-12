@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -12,6 +12,7 @@ import {
   setAgentWorkspaces,
   setWorkspaceStatus,
   updateAgent,
+  updateSession,
   updateWorkspace,
 } from "@polvo/db";
 
@@ -262,6 +263,57 @@ describe.skipIf(!reachable)("extra folders", () => {
     const refused = await t.engine.sessions.sync(t.space, ref.sessionId, { by });
     expect(refused).toEqual({ status: "unsaved", behind: 1 });
     expect(existsSync(path.join(req.workdir, "MORE.md"))).toBe(false);
+  });
+
+  it("syncs kept work once its pull request landed, and says when the fetch failed", async () => {
+    const api = await t.workspace("api-landed");
+    const agent = await t.agent({ name: "Lander", defaultWorkspaceId: api.id });
+    const ref = await t.engine.threads.open(t.space, agent.id);
+    const { req } = await say(fake, ref.threadId, "fix", fakeScripts.reply("fixed"));
+    writeFileSync(path.join(req.workdir, "landed.md"), "landed\n");
+    await t.engine.sessions.commit(t.space, ref.sessionId, { message: "add landed", by: by() });
+    await t.db((d) => updateSession(d, ref.sessionId, { prUrl: "https://github.com/acme/api/pull/1", changes: "pr_open" }));
+    const session = (await t.db((d) => getSession(d, ref.sessionId)))!;
+
+    // Nothing landed yet: the kept work holds the copy.
+    const source = api.sourcePath!;
+    const git = (...a: string[]) => gitOut(source, "-c", "user.name=t", "-c", "user.email=t@t", ...a);
+    writeFileSync(path.join(source, "OTHER.md"), "other\n");
+    git("add", "-A");
+    git("commit", "-q", "-m", "other");
+    expect(await t.engine.sessions.sync(t.space, ref.sessionId, { by: by() })).toEqual({
+      status: "kept_changes",
+      behind: 1,
+    });
+
+    // The pull request is merged with a merge commit, as GitHub does.
+    git("fetch", "-q", req.workdir, `+refs/heads/${session.branch}:refs/heads/pr`);
+    git("merge", "-q", "--no-ff", "-m", "Merge pull request #1", "pr");
+    const merged = gitOut(source, "rev-parse", "HEAD");
+
+    // The fetch fails (the source moved): the sync says so and moves nothing it does not know of.
+    const away = `${source}-away`;
+    renameSync(source, away);
+    try {
+      const failed = await t.engine.sessions.sync(t.space, ref.sessionId, { by: by() });
+      expect(failed).toMatchObject({ status: "kept_changes", behind: 1 });
+      expect(failed.fetchError).toEqual(expect.any(String));
+      expect(failed.fetchError!.length).toBeLessThanOrEqual(160);
+    } finally {
+      renameSync(away, source);
+    }
+
+    expect(await t.engine.sessions.sync(t.space, ref.sessionId, { by: by() })).toEqual({
+      status: "synced",
+      behind: 0,
+    });
+    expect(existsSync(path.join(req.workdir, "OTHER.md"))).toBe(true);
+    expect(await t.db((d) => getSession(d, ref.sessionId))).toMatchObject({
+      baseSha: merged,
+      tipSha: merged,
+      prUrl: null,
+      changes: "none",
+    });
   });
 
   it("gives a harness without extraDirs the default folder only", async () => {

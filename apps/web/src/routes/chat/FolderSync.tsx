@@ -17,8 +17,26 @@ export function behindWords(f: Pick<FolderFreshness, "name" | "baseBranch" | "be
   return `${f.name} is ${n} ${n === 1 ? "commit" : "commits"} behind ${f.baseBranch}`;
 }
 
-/** What a sync that moved nothing means, in a sentence the owner can act on. */
-export function syncWords(name: string, r: SessionSyncResult): { title: string; ok: boolean } {
+/**
+ * What a sync means, in a sentence the owner can act on. A failed fetch is said too: the sync ran
+ * against what Polvo already had, so "up to date" would not be true.
+ */
+export function syncWords(
+  name: string,
+  r: SessionSyncResult,
+): { title: string; ok: boolean; description?: string } {
+  const words = statusWords(name, r);
+  if (!r.fetchError) return words;
+  const fetch = `Couldn't fetch the latest changes: ${r.fetchError}`;
+  if (!words.ok) return { ...words, description: `${fetch}.` };
+  return {
+    title: fetch,
+    ok: false,
+    description: `${name} is synced to what Polvo already had.`,
+  };
+}
+
+function statusWords(name: string, r: SessionSyncResult): { title: string; ok: boolean } {
   switch (r.status) {
     case "synced":
     case "current":
@@ -59,7 +77,11 @@ export function FolderSync({ sessionId, busy }: { sessionId: string | null; busy
     mutationFn: (f: FolderFreshness) => syncSession(sessionId!, f.workspaceId),
     onSuccess: (r, f) => {
       const words = syncWords(f.name, r);
-      toast({ title: words.title, variant: words.ok ? "success" : "info" });
+      toast({
+        title: words.title,
+        ...(words.description ? { description: words.description } : {}),
+        variant: words.ok ? "success" : "info",
+      });
       void qc.invalidateQueries({ queryKey: key });
     },
     onError: (err) => toast({ title: errorMessage(err, "Couldn't sync. Try again."), variant: "danger" }),

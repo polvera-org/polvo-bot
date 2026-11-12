@@ -188,4 +188,17 @@ describe("folder sync words", async () => {
     expect(syncWords("api", { status: "kept_changes", behind: 2 }).title).toMatch(/pull request/);
     expect(syncWords("api", { status: "diverged", behind: null }).title).toMatch(/rewritten/);
   });
+  it("says when the fetch failed, and keeps the kept-changes words", () => {
+    expect(syncWords("api", { status: "current", behind: 0, fetchError: "could not resolve host" })).toEqual({
+      title: "Couldn't fetch the latest changes: could not resolve host",
+      ok: false,
+      description: "api is synced to what Polvo already had.",
+    });
+    const kept = syncWords("api", { status: "kept_changes", behind: 3, fetchError: "timed out" });
+    expect(kept.title).toBe(
+      "api has kept changes that are not sent yet. Open a pull request or discard them, then sync.",
+    );
+    expect(kept.description).toBe("Couldn't fetch the latest changes: timed out.");
+    expect(syncWords("api", { status: "synced", behind: 0 }).description).toBeUndefined();
+  });
 });

@@ -595,6 +595,25 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
     return r.code === 0 ? Number(r.stdout.trim()) || 0 : 0;
   }
 
+  /**
+   * Whether everything `tip` holds is already in `next`: `tip` is an ancestor (a merge commit or a
+   * fast-forward), or merging `tip` into `next` changes nothing (a squash or rebase merge). Needs
+   * git 2.38 for `merge-tree --write-tree`, which the app checks at startup.
+   */
+  async function landedIn(mirror: string, tip: string, next: string): Promise<boolean> {
+    const anc = await hostGit(mirror, ["merge-base", "--is-ancestor", tip, next], { ok: [0, 1] });
+    if (anc.code === 0) return true;
+    const r = await hostGit(mirror, ["merge-tree", "--write-tree", "--no-messages", next, tip], {
+      ok: [0, 1, 128],
+    });
+    if (r.code !== 0) return false;
+    const tree = r.stdout.split("\n")[0]!.trim();
+    const nextTree = (
+      await hostGit(mirror, ["rev-parse", "--verify", `${next}^{tree}`])
+    ).stdout.trim();
+    return tree !== "" && tree === nextTree;
+  }
+
   async function status(c: CheckoutRef): Promise<CheckoutStatus> {
     const s = await snapshot(c);
     return {
@@ -1538,13 +1557,16 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
     /**
      * "Fetch and sync": moves a checkout that holds nothing of its own (clean, no app commits) to
      * the base branch's tip in the mirror, files included. Never merges or rebases: with unsaved
-     * changes or kept commits it answers why and changes nothing.
+     * changes or kept commits it answers why and changes nothing. Kept commits that already landed
+     * in the base (their pull request was merged, by merge commit, squash or rebase) do not hold the
+     * copy back: it moves to the base as a clean one would, and forgets the pull request's remote
+     * branch and any pending merge, so the next push opens a new pull request.
      */
     async syncToBase(
       c: CheckoutRef,
       baseBranch: string,
     ): Promise<
-      | { status: "synced" | "current"; baseSha: string }
+      | { status: "synced" | "current"; baseSha: string; landed?: boolean }
       | { status: "unsaved" | "kept_changes" | "diverged"; baseSha: string }
     > {
       checkRef(c);
@@ -1553,7 +1575,6 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
         const mirror = await mirrorOf(c.mirrorPath);
         const s = await status(c);
         if (!s.clean) return { status: "unsaved" as const, baseSha: c.baseSha };
-        if (s.appCommits > 0) return { status: "kept_changes" as const, baseSha: c.baseSha };
         const next = (
           await hostGit(
             mirror,
@@ -1565,11 +1586,17 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
         ).stdout.trim();
         if (!next) throw new WorkspaceError("base", `base branch "${baseBranch}" not found`);
         const tip = s.tipSha;
-        if (next === tip) return { status: "current" as const, baseSha: next };
+        const landed = s.appCommits > 0;
+        if (landed && !(await landedIn(mirror, tip, next)))
+          return { status: "kept_changes" as const, baseSha: c.baseSha };
+        if (!landed && next === tip) return { status: "current" as const, baseSha: next };
         // A base that was rewritten (force-pushed) is not a fast-forward: leave it to the owner.
-        const ff = await hostGit(mirror, ["merge-base", "--is-ancestor", tip, next], {
-          ok: [0, 1],
-        });
+        // Kept work that landed by squash or rebase is not an ancestor; the copy's base must be.
+        const ff = await hostGit(
+          mirror,
+          ["merge-base", "--is-ancestor", landed ? c.baseSha : tip, next],
+          { ok: [0, 1] },
+        );
         if (ff.code !== 0) return { status: "diverged" as const, baseSha: c.baseSha };
         await mirrorLocks.run(mirror, () =>
           hostGit(mirror, ["update-ref", `refs/heads/${c.branch}`, next, tip]),
@@ -1580,7 +1607,14 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
         await G(["read-tree", "-m", "-u", tip, next], { workTree: checkout, cwd: checkout });
         await G(["update-ref", `refs/heads/${c.branch}`, next]);
         await G(["symbolic-ref", "HEAD", `refs/heads/${c.branch}`]);
-        return { status: "synced" as const, baseSha: next };
+        if (landed) {
+          // The pull request is done: its remote branch is not reused for the next one.
+          await rm(remoteNameFile(mirror, c.branch), { force: true });
+          await rm(pendingMergeFile(mirror, c.branch), { force: true });
+        }
+        return landed
+          ? { status: "synced" as const, baseSha: next, landed: true }
+          : { status: "synced" as const, baseSha: next };
       });
     },
 
