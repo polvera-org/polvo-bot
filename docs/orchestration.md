@@ -157,8 +157,8 @@ from Slack. For a default chat it is posted top-level in the direct message.
 | `queued` | A run of the child exists and waits for a run slot | no |
 | `running` | Its run has a slot | no |
 | `waiting` | Its run waits for an approval | no |
-| `reported` | Its last run succeeded; the report is stored | no |
-| `done` | Scratch child only: its last run succeeded. Frees its place; `message_child` reopens it | no |
+| `reported` | Its last run succeeded with changes in its copy; the report is stored | no |
+| `done` | Its last run succeeded and there is nothing to merge: a scratch child, or a child that changed nothing in its copy (no unsaved files, no commits past where it started). Frees its place; `message_child` reopens it | no |
 | `failed` | Its last run did not succeed, or a restart stopped it | no |
 | `stopped` | The lead or the owner stopped it | only with `discard` |
 | `conflicts` | A merge or a sync found conflicts | no |
@@ -166,6 +166,8 @@ from Slack. For a default chat it is posted top-level in the direct message.
 | `pr_open` | Independent: its pull request is open | when the owner ticks the item off |
 | `merged` | Its work is in the lead's branch | yes |
 | `rejected` | The owner rejected the merge | yes |
+
+A child is `done` rather than `reported` when its copy holds no change at the moment it reports (research, a review, an answer): there is nothing to merge, so `merge_child` and the owner's merge refuse with `nothing_to_merge`, and closing it (`stop_child` with `discard: true`, or Close in the app) is all that is left. A child that reported before this rule may still read `reported` with no changes: the app shows it as finished, and `children` notes that it changed nothing.
 
 A closed child never runs again. A `done` child is not closed. Its branch is kept, except after a merge. Writing to a child
 directly (as the owner) wakes it again like any chat; it then reports again.
@@ -212,6 +214,23 @@ withdraws its item.
 limits. Within them it merges (or waits for the lead to be idle: `queued`); past them it opens a
 review item with the reason `owner` added and answers `in_review`, so the owner sees why before
 approving.
+
+**The helpers strip**, above the message box of a lead's chat, sums its children up in one line
+("1 helper finished", "2 helpers: 1 working, 1 finished") and opens to a row per child that says
+what happens next, in the owner's words:
+
+| Child | Row says | Buttons |
+| --- | --- | --- |
+| Finished, changed nothing (any kind) | "Finished · read its report" (a link to its chat) | Close |
+| Stacked, with changes | "Finished · 3 files ready to merge into this chat" | Merge, Close |
+| Independent, with changes, folder has a remote | "Finished · 3 files ready for its own pull request" | Open pull request, Close |
+| Independent, with changes, no remote | "… has no remote to push to, so no pull request: its work stays on agent/…" | Close |
+| Didn't finish | "Didn't finish · open its chat to see why" | Close |
+
+"Stopped" replaces "Finished" for a child that was stopped. Open pull request is the owner's merge
+route: it asks for the pull request with the same approval card as the lead's `merge_child`, in
+the child's chat. Close asks first, then drops the child (`stop` with `discard: true`): its chat is
+archived, its copy removed, its branch kept. Every row also opens the child's chat.
 
 ## The check command
 
@@ -378,8 +397,8 @@ a deleted agent are never listed as an asker.
 
 | Route | What |
 | --- | --- |
-| `GET /api/threads/:id/children` | The lead chat's open children and its ten most recently closed |
-| `POST /api/children/:id/merge` | The owner's merge. Answers `{ child, outcome }`: `merged`, `queued`, `conflicts`, `changed`, `waiting` or `in_review`. Owner only |
+| `GET /api/threads/:id/children` | The lead chat's open children and its ten most recently closed. Each has `files` (unsaved), `commits` (past where it started) and `canOpenPr` (its folder has a remote) |
+| `POST /api/children/:id/merge` | The owner's merge. Answers `{ child, outcome }`: `merged`, `queued`, `conflicts`, `changed`, `waiting` or `in_review`. Owner only. Refuses `nothing_to_merge` for a `done` child |
 | `POST /api/children/:id/stop` | The owner's stop, `{ discard? }`. Owner only |
 | `GET /api/review` | Open and approved items, oldest first, and the open count |
 | `POST /api/review/:id/decision` | `{ decision: "approve" \| "reject" \| "send_back" \| "done", note? }`. Owner only |

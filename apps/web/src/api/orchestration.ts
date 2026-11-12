@@ -15,7 +15,9 @@ import { spaceKey } from "./queryClient";
  *   of a child still working).
  * - `POST /api/children/:id/merge` → `{ child, outcome }`. `in_review`: over a limit, an item is
  *   open now and `child.reviewItemId` is set. 409 `closed`, `child_busy`, `in_review`,
- *   `lead_moved`, `needs_repository`, `no_folder` (a scratch child).
+ *   `lead_moved`, `needs_repository`, `no_folder` (a scratch child), `nothing_to_merge` (a child that
+ *   changed nothing: `done`). An independent child answers `waiting`: its pull request waits for
+ *   the owner's OK in its chat.
  */
 export type Child = ChildDto;
 export type { CapacityDto, ChildMergeResult };

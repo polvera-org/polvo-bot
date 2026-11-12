@@ -74,6 +74,8 @@ function kid(n: number, o: Partial<ChildDto> = {}): ChildDto {
     files: 3,
     additions: 40,
     deletions: 2,
+    commits: 0,
+    canOpenPr: true,
     behind: 0,
     checks: "passed",
     checksStale: false,
@@ -321,7 +323,7 @@ describe("the children strip on the real API", () => {
     const u = user();
     const strip = await screen.findByTestId("children-strip");
     expect(within(strip).getByRole("button", { expanded: false })).toHaveTextContent(
-      "4 children: 1 working, 1 waiting on you, 1 ready to merge, 1 done",
+      "4 helpers: 1 working, 1 waiting for you, 1 finished, 1 closed",
     );
     await u.click(within(strip).getByRole("button", { expanded: false }));
     const row = (title: string) =>
@@ -373,7 +375,7 @@ describe("the children strip on the real API", () => {
     const u = user();
     const strip = await screen.findByTestId("children-strip");
     expect(within(strip).getByRole("button", { expanded: false })).toHaveTextContent(
-      "4 children: 1 working, 1 waiting on you, 2 done",
+      "4 helpers: 1 working, 1 waiting for you, 1 finished, 1 closed",
     );
     await u.click(within(strip).getByRole("button", { expanded: false }));
     const done = within(strip)
@@ -475,6 +477,103 @@ describe("the children strip on the real API", () => {
     await waitFor(() =>
       expect(calls.filter((c) => c.path.endsWith("/children")).length).toBeGreaterThan(before),
     );
+  });
+
+  it("says what happens next per kind, and offers merge or a pull request only when there are changes", async () => {
+    const api = stripApi();
+    const none = { files: 0, additions: 0, deletions: 0, commits: 0 };
+    api.set([
+      kid(1, { title: "Quill" }),
+      kid(2, { title: "Lens", kind: "independent" }),
+      kid(3, { title: "Atlas", kind: "independent", canOpenPr: false, workspaceName: "Research" }),
+      // Reported before an unchanged copy meant `done` (the owner's Scout): reads as finished.
+      kid(4, { title: "Scout", kind: "independent", ...none }),
+      kid(5, { title: "Memo", kind: "stacked", state: "done", ...none, commits: 0 }),
+      kid(6, { title: "Saved", ...none, commits: 2 }),
+    ]);
+    mount(<ChildrenStrip threadId={LEAD_CHAT} />);
+    const u = user();
+    const strip = await screen.findByTestId("children-strip");
+    expect(within(strip).getByRole("button", { expanded: false })).toHaveTextContent(
+      /^6 helpers finished$/,
+    );
+    await u.click(within(strip).getByRole("button", { expanded: false }));
+    const row = (title: string) =>
+      within(strip)
+        .getAllByTestId("child-row")
+        .find((r) => r.textContent?.includes(title))!;
+    const next = (title: string) => within(row(title)).getByTestId("child-next");
+    const buttons = (title: string) =>
+      within(row(title))
+        .getAllByRole("button")
+        .map((b) => b.textContent);
+
+    expect(next("Quill")).toHaveTextContent("Finished · 3 files ready to merge into this chat");
+    expect(buttons("Quill")).toEqual(["Open", "Close", "Merge"]);
+    expect(next("Lens")).toHaveTextContent("Finished · 3 files ready for its own pull request");
+    expect(buttons("Lens")).toEqual(["Open", "Close", "Open pull request"]);
+    expect(next("Atlas")).toHaveTextContent(
+      "Research has no remote to push to, so no pull request: its work stays on agent/task-3.",
+    );
+    expect(buttons("Atlas")).toEqual(["Open", "Close"]);
+    for (const quiet of ["Scout", "Memo"]) {
+      expect(next(quiet)).toHaveTextContent(/^Finished · read its report$/);
+      expect(next(quiet).textContent).not.toMatch(/merge/i);
+      expect(within(row(quiet)).getByRole("link", { name: "read its report" })).toHaveAttribute(
+        "href",
+        expect.stringMatching(/^\/chat\//),
+      );
+      expect(buttons(quiet)).toEqual(["Open", "Close"]);
+      expect(within(row(quiet)).getByText("Done")).toBeInTheDocument();
+    }
+    // Everything committed already: the count of unsaved files is 0, the work is still there.
+    expect(next("Saved")).toHaveTextContent("Finished · its work ready to merge into this chat");
+  });
+
+  it("Close asks first, then drops the child with discard", async () => {
+    const { calls } = stripApi((c) =>
+      c.path.endsWith("/stop") ? { body: kid(2, { state: "stopped", closed: true }) } : undefined,
+    );
+    mount(<ChildrenStrip threadId={LEAD_CHAT} />);
+    const { u, row } = await openStrip();
+    await u.click(within(row("Task 2")).getByRole("button", { name: "Close" }));
+    const dialog = await screen.findByRole("dialog", { name: "Close Task 2?" });
+    expect(dialog).toHaveTextContent("Nothing is merged: its work stays on agent/task-2.");
+    expect(posts(calls)).toEqual([]);
+    await u.click(within(dialog).getByRole("button", { name: "Close it" }));
+    expect(await screen.findByText("Closed Task 2.")).toBeInTheDocument();
+    expect(posts(calls)).toEqual([
+      expect.objectContaining({ path: `/api/children/${id(2)}/stop`, body: { discard: true } }),
+    ]);
+  });
+
+  it("Open pull request asks through the owner's merge route, and says where to approve it", async () => {
+    const api = stripApi((c) =>
+      c.path.endsWith("/merge")
+        ? {
+            body: {
+              child: kid(2, { kind: "independent", state: "in_review", reviewItemId: null }),
+              outcome: "waiting",
+            },
+          }
+        : undefined,
+    );
+    api.set([kid(2, { kind: "independent" })]);
+    mount(<ChildrenStrip threadId={LEAD_CHAT} />);
+    const u = user();
+    const strip = await screen.findByTestId("children-strip");
+    expect(within(strip).getByRole("button", { expanded: false })).toHaveTextContent(
+      "1 helper finished",
+    );
+    await u.click(within(strip).getByRole("button", { expanded: false }));
+    await u.click(within(strip).getByRole("button", { name: "Open pull request" }));
+    expect(
+      await screen.findByText("Asked for its pull request. Approve it in its chat."),
+    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(within(strip).getByRole("link", { name: "Approve in its chat" })).toBeInTheDocument(),
+    );
+    expect(within(strip).queryByRole("button", { name: "Open pull request" })).toBeNull();
   });
 
   it(`polls every ${CHILDREN_REFRESH_MS / 1000} s while a child is open, and stops when all are closed`, async () => {

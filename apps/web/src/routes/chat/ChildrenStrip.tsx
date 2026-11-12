@@ -1,8 +1,17 @@
 import { CaretUpIcon } from "@phosphor-icons/react/dist/csr/CaretUp";
 import { GitMergeIcon } from "@phosphor-icons/react/dist/csr/GitMerge";
+import { GitPullRequestIcon } from "@phosphor-icons/react/dist/csr/GitPullRequest";
 import { StopIcon } from "@phosphor-icons/react/dist/csr/Stop";
 import { TreeStructureIcon } from "@phosphor-icons/react/dist/csr/TreeStructure";
-import { AgentAvatar, Button, Icon, StatusPill, useToast, type AgentAvatarState } from "@polvo/ui";
+import {
+  AgentAvatar,
+  Button,
+  ConfirmDialog,
+  Icon,
+  StatusPill,
+  useToast,
+  type AgentAvatarState,
+} from "@polvo/ui";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router";
 
@@ -16,7 +25,9 @@ import {
 import { useAgentLook } from "../../lib/agents";
 import { safeHref } from "../../lib/links";
 import {
+  childNext,
   childStatus,
+  childrenSummary,
   diffWords,
   filesWords,
   mergeOutcomeWords,
@@ -26,53 +37,7 @@ import { formatCost } from "./run";
 
 import "./children.css";
 
-type Bucket = "working" | "queued" | "you" | "merge" | "conflicts" | "pr" | "done";
-
-const BUCKET_WORDS: Record<Bucket, string> = {
-  working: "working",
-  queued: "queued",
-  you: "waiting on you",
-  merge: "ready to merge",
-  conflicts: "with conflicts",
-  pr: "with a pull request open",
-  done: "done",
-};
-
-function bucketOf(c: Child): Bucket {
-  if (c.closed) return "done";
-  switch (c.state) {
-    case "running":
-      return "working";
-    case "queued":
-      return "queued";
-    case "waiting":
-    case "in_review":
-      return "you";
-    case "reported":
-      return "merge";
-    case "conflicts":
-      return "conflicts";
-    case "pr_open":
-      return "pr";
-    case "merged":
-    case "rejected":
-    case "stopped":
-    case "failed":
-    case "done":
-      return "done";
-  }
-}
-
-/** "6 children: 1 working, 1 queued, 2 waiting on you, 1 done". */
-export function childrenSummary(children: readonly Child[]): string {
-  const counts = new Map<Bucket, number>();
-  for (const c of children) counts.set(bucketOf(c), (counts.get(bucketOf(c)) ?? 0) + 1);
-  const parts = (Object.keys(BUCKET_WORDS) as Bucket[])
-    .filter((b) => counts.has(b))
-    .map((b) => `${counts.get(b)} ${BUCKET_WORDS[b]}`);
-  const n = children.length;
-  return `${n} ${n === 1 ? "child" : "children"}: ${parts.join(", ")}`;
-}
+export { childrenSummary };
 
 const FACE: Partial<Record<Child["state"], AgentAvatarState>> = {
   running: "working",
@@ -85,10 +50,6 @@ const FACE: Partial<Record<Child["state"], AgentAvatarState>> = {
 };
 
 const BUSY = new Set<Child["state"]>(["queued", "running", "waiting"]);
-
-/** A child can be merged by the owner once it reported (or was stopped), unless git says no. */
-const canMerge = (c: Child) =>
-  !c.closed && (c.state === "reported" || c.state === "stopped") && c.kind === "stacked";
 
 /**
  * Where a child's next step is: in the review queue when it has an open item, in its own chat
@@ -123,10 +84,14 @@ function ChildRow({ child }: { child: Child }) {
   const stop = useStopChild();
   const merge = useMergeChild();
   const { toast } = useToast();
-  const status = childStatus(child.state, {
-    queueAhead: child.queueAhead,
-    reviewItemId: child.reviewItemId,
-  });
+  const [closing, setClosing] = useState(false);
+  const next = childNext(child);
+  // A finished child that changed nothing is done, whatever its row says (it may have reported
+  // before the server read it that way).
+  const status =
+    next.report && child.state === "reported"
+      ? { label: "Done", tone: "done" as const }
+      : childStatus(child.state, { queueAhead: child.queueAhead, reviewItemId: child.reviewItemId });
   const checks =
     child.checks === "passed"
       ? "Checks passed"
@@ -144,6 +109,22 @@ function ChildRow({ child }: { child: Child }) {
         : words,
     );
   };
+  const send = (fallback: string) =>
+    merge.mutate(child.id, { onSuccess: merged, onError: (err) => fail(err, fallback) });
+  const close = () =>
+    stop.mutate(
+      { id: child.id, discard: true },
+      {
+        onSuccess: () => {
+          setClosing(false);
+          toast({ title: `Closed ${child.title}.`, variant: "info" });
+        },
+        onError: (err) => {
+          setClosing(false);
+          fail(err, "Couldn't close it. Try again.");
+        },
+      },
+    );
 
   return (
     <li
@@ -168,7 +149,7 @@ function ChildRow({ child }: { child: Child }) {
           {child.behind > 0 ? (
             <span className="child-row__fact--warn">{child.behind} behind</span>
           ) : null}
-          {child.kind === "scratch" ? null : (
+          {child.kind === "scratch" || next.report ? null : (
             <span className={child.checks === "failed" ? "child-row__fact--warn" : undefined}>
               {checks}
               {child.checksStale ? " (older commit)" : ""}
@@ -176,6 +157,19 @@ function ChildRow({ child }: { child: Child }) {
           )}
           {child.costMicrousd > 0 ? <span>{formatCost(child.costMicrousd)}</span> : null}
         </p>
+        {next.words ? (
+          <p className="child-row__next" data-testid="child-next">
+            {next.words}
+            {next.report ? (
+              <>
+                {" · "}
+                <Link className="child-row__link" to={`/chat/${child.threadId}`}>
+                  read its report
+                </Link>
+              </>
+            ) : null}
+          </p>
+        ) : null}
       </div>
       <span />
       <div className="child-row__status">
@@ -206,34 +200,59 @@ function ChildRow({ child }: { child: Child }) {
                   Stop
                 </Button>
               ) : null}
-              {canMerge(child) ? (
+              {next.close ? (
+                <Button size="sm" variant="secondary" onClick={() => setClosing(true)}>
+                  Close
+                </Button>
+              ) : null}
+              {next.merge ? (
                 <Button
                   size="sm"
                   variant="primary"
                   leadingIcon={<Icon icon={GitMergeIcon} size={14} />}
                   loading={merge.isPending}
-                  onClick={() =>
-                    merge.mutate(child.id, {
-                      onSuccess: merged,
-                      onError: (err) => fail(err, "Couldn't merge it. Try again."),
-                    })
-                  }
+                  onClick={() => send("Couldn't merge it. Try again.")}
                 >
                   Merge
+                </Button>
+              ) : null}
+              {next.pr ? (
+                <Button
+                  size="sm"
+                  variant="primary"
+                  leadingIcon={<Icon icon={GitPullRequestIcon} size={14} />}
+                  loading={merge.isPending}
+                  onClick={() => send("Couldn't ask for its pull request. Try again.")}
+                >
+                  Open pull request
                 </Button>
               ) : null}
             </>
           )}
         </div>
       </div>
+      <ConfirmDialog
+        open={closing}
+        onClose={() => setClosing(false)}
+        onConfirm={close}
+        loading={stop.isPending}
+        title={`Close ${child.title}?`}
+        description={
+          next.report || child.kind === "scratch"
+            ? "Its chat is archived and its copy removed. You can still read its report."
+            : `Its chat is archived and its copy removed. Nothing is merged: its work stays on ${child.branch ?? "its branch"}.`
+        }
+        confirmLabel="Close it"
+        tone="danger"
+      />
     </li>
   );
 }
 
 /**
- * Above the message box of a lead's chat: its children. Closed, one line says how they are
- * doing; open, a row per child with what it changed and the owner's actions. Nothing when the
- * chat has no children.
+ * Above the message box of a lead's chat: its children (the web calls them helpers). Closed, one
+ * line says how they are doing; open, a row per child with what it changed, what happens next and
+ * the owner's actions. Nothing when the chat has no children.
  */
 export function ChildrenStrip({ threadId }: { threadId: string }) {
   const children = useChildren(threadId);
@@ -242,7 +261,7 @@ export function ChildrenStrip({ threadId }: { threadId: string }) {
   if (list.length === 0) return null;
   const id = `children-${threadId}`;
   return (
-    <section className="children-strip" aria-label="Children of this chat" data-testid="children-strip">
+    <section className="children-strip" aria-label="Helpers of this chat" data-testid="children-strip">
       <Button
         variant="ghost"
         className="children-strip__summary"

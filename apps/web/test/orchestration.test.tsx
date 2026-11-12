@@ -91,9 +91,9 @@ describe("a lead's chat and its children", () => {
     renderApp(`/chat/${CHAT.leadSprint}`, { ...polvera, resume: false });
     const strip = await screen.findByTestId("children-strip", {}, { timeout: 3000 });
     const summary = within(strip).getByRole("button", { expanded: false });
-    expect(summary).toHaveTextContent(/^6 children: /);
+    expect(summary).toHaveTextContent(/^6 helpers: /);
     expect(summary).toHaveTextContent(/1 working/);
-    expect(summary).toHaveTextContent(/1 queued/);
+    expect(summary).toHaveTextContent(/1 waiting for a slot/);
     expect(summary).toHaveTextContent(/1 with conflicts/);
     await u.click(summary);
     const rows = within(strip).getAllByTestId("child-row");

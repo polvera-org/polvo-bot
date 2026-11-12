@@ -64,6 +64,13 @@ export const childSchema = z.object({
   files: z.number().int().nonnegative(),
   additions: z.number().int().nonnegative(),
   deletions: z.number().int().nonnegative(),
+  /**
+   * Commits the child's branch has beyond where it started. `files` counts only what is not
+   * committed yet, so a child changed nothing when both are 0: there is nothing to merge.
+   */
+  commits: z.number().int().nonnegative(),
+  /** The child's folder has a remote the app may push to, so a pull request can be opened. */
+  canOpenPr: z.boolean(),
   /** Commits on the lead's branch (stacked) or the base branch (independent) that the child lacks. */
   behind: z.number().int().nonnegative(),
   checks: z.enum(CHECK_RESULTS),

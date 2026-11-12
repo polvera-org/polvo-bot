@@ -177,6 +177,13 @@
   color: var(--polvo-text);
   font-weight: var(--polvo-weight-semibold);
 }
+/* What happens next, in words: printed text, no box. Its link uses `.child-row__link`. */
+.child-row__next {
+  margin: 0;
+  font-size: var(--polvo-text-sm);
+  color: var(--polvo-text);
+  overflow-wrap: anywhere;
+}
 .child-row__status {
   grid-column: 2 / -1;
   display: flex;

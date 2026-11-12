@@ -1,4 +1,4 @@
-import type { ChildState, MergeOutcome, ReviewReason } from "@polvo/shared";
+import type { ChildDto, ChildState, MergeOutcome, ReviewReason } from "@polvo/shared";
 import type { StatusTone } from "@polvo/ui";
 
 import { ApiError, errorMessage } from "../api/client";
@@ -22,7 +22,7 @@ export function childStatus(
     case "waiting":
       return { label: "Needs your OK", tone: "needs" };
     case "reported":
-      return { label: "Reported", tone: "done" };
+      return { label: "Done", tone: "done" };
     case "conflicts":
       return { label: "Has conflicts", tone: "failed" };
     case "in_review":
@@ -131,7 +131,7 @@ export function mergeOutcomeWords(outcome: MergeOutcome): { title: string; varia
     case "changed":
       return { title: "It changed since you looked. Look again.", variant: "warning" };
     case "waiting":
-      return { title: "Its pull request waits for your OK.", variant: "info" };
+      return { title: "Asked for its pull request. Approve it in its chat.", variant: "info" };
     case "in_review":
       return { title: "Over a limit: it is in your review queue.", variant: "info" };
   }
@@ -170,6 +170,8 @@ export function refusalWords(err: unknown, fallback: string, title?: string): st
       return "This needs a folder that is a git repository.";
     case "no_folder":
       return `${it} has no folder: its report is the result, there is nothing to merge.`;
+    case "nothing_to_merge":
+      return `${it} changed nothing: its report is the result, there is nothing to merge.`;
   }
   if (err instanceof ApiError && err.code === "validation_error")
     return "Something in that answer isn't valid. Check it and try again.";
@@ -182,3 +184,160 @@ export const diffWords = (additions: number, deletions: number) =>
 
 /** "3 files", "1 file". */
 export const filesWords = (files: number) => `${n(files)} ${files === 1 ? "file" : "files"}`;
+
+/* ---- what the owner can do with a child next ---- */
+
+/** The fields of a child that decide what the owner can do with it next. */
+export type ChildFacts = Pick<
+  ChildDto,
+  | "kind"
+  | "state"
+  | "closed"
+  | "files"
+  | "commits"
+  | "canOpenPr"
+  | "branch"
+  | "workspaceName"
+  | "reviewItemId"
+>;
+
+/** What the owner can do with a child now, and one plain sentence that says so. */
+export interface ChildNext {
+  /** What happens next, for the row. Null while it works or once it is closed. */
+  words: string | null;
+  /** Offer a link to its chat that says "Read its report". */
+  report: boolean;
+  /** Merge into this chat's work (stacked, with changes). */
+  merge: boolean;
+  /** Ask for its own pull request (independent, with changes and a remote). */
+  pr: boolean;
+  /** Close it: its copy goes, its branch stays. */
+  close: boolean;
+}
+
+const NOTHING: ChildNext = { words: null, report: false, merge: false, pr: false, close: false };
+
+/** Ran and ended: its work stays as it is until someone writes to it again. */
+const FINISHED = new Set<ChildState>(["reported", "stopped", "failed", "done"]);
+
+/**
+ * The child changed nothing in its copy: no unsaved files, no commits. Such a child is `done`
+ * when it reports now; one that reported before that rule still reads `reported`, so the web
+ * checks the numbers too.
+ */
+export const changedNothing = (c: Pick<ChildDto, "kind" | "files" | "commits">) =>
+  c.kind === "scratch" || (c.files === 0 && c.commits === 0);
+
+/** "3 files", or "its work" when every change is already committed (the count is unsaved files). */
+const workWords = (c: Pick<ChildDto, "files">) => (c.files > 0 ? filesWords(c.files) : "its work");
+
+/**
+ * The next step of a child, by kind and state. The word "merge" shows only for a child with
+ * changes: a stacked one merges into this chat's work, an independent one gets its own pull
+ * request. A child that changed nothing (research, a scratch child) is finished: its report is
+ * the result and closing it is all that is left.
+ */
+export function childNext(c: ChildFacts): ChildNext {
+  if (c.closed) return NOTHING;
+  switch (c.state) {
+    case "conflicts":
+      return {
+        ...NOTHING,
+        words: "Its work clashes with this chat's. The lead brings it up to date, then it fixes the clash.",
+      };
+    case "in_review":
+      return {
+        ...NOTHING,
+        words:
+          c.reviewItemId === null
+            ? "Its pull request waits for your OK, in its chat."
+            : "Waits for you in the review queue.",
+      };
+    case "pr_open":
+      return {
+        ...NOTHING,
+        words: "Its pull request is open. Tick it off in the review queue once it is merged.",
+      };
+    default:
+      break;
+  }
+  if (!FINISHED.has(c.state)) return NOTHING;
+  if (c.state === "failed")
+    return { ...NOTHING, words: "Didn't finish · open its chat to see why", close: true };
+  const ended = c.state === "stopped" ? "Stopped" : "Finished";
+  if (changedNothing(c)) return { ...NOTHING, words: ended, report: true, close: true };
+  const work = workWords(c);
+  if (c.kind === "stacked")
+    return {
+      ...NOTHING,
+      words: `${ended} · ${work} ready to merge into this chat`,
+      merge: true,
+      close: true,
+    };
+  if (!c.canOpenPr) {
+    const folder = c.workspaceName ?? "Its folder";
+    const stays = c.branch ? `: its work stays on ${c.branch}` : "";
+    return {
+      ...NOTHING,
+      words: `${ended} · ${work} changed. ${folder} has no remote to push to, so no pull request${stays}.`,
+      close: true,
+    };
+  }
+  return {
+    ...NOTHING,
+    words: `${ended} · ${work} ready for its own pull request`,
+    pr: true,
+    close: true,
+  };
+}
+
+/** Where a child stands, for the one line of the closed strip. Order is the order they show in. */
+type Bucket = "working" | "queued" | "you" | "finished" | "conflicts" | "failed" | "pr" | "closed";
+
+const BUCKET_WORDS: Record<Bucket, string> = {
+  working: "working",
+  queued: "waiting for a slot",
+  you: "waiting for you",
+  finished: "finished",
+  conflicts: "with conflicts",
+  failed: "didn't finish",
+  pr: "with a pull request open",
+  closed: "closed",
+};
+
+function bucketOf(c: Pick<ChildDto, "state" | "closed">): Bucket {
+  if (c.closed) return "closed";
+  switch (c.state) {
+    case "running":
+      return "working";
+    case "queued":
+      return "queued";
+    case "waiting":
+    case "in_review":
+      return "you";
+    case "reported":
+    case "stopped":
+    case "done":
+      return "finished";
+    case "conflicts":
+      return "conflicts";
+    case "failed":
+      return "failed";
+    case "pr_open":
+      return "pr";
+    case "merged":
+    case "rejected":
+      return "closed";
+  }
+}
+
+const helpers = (n: number) => `${n} ${n === 1 ? "helper" : "helpers"}`;
+
+/** "1 helper finished", "2 helpers: 1 working, 1 finished". The web calls children helpers. */
+export function childrenSummary(children: readonly Pick<ChildDto, "state" | "closed">[]): string {
+  const counts = new Map<Bucket, number>();
+  for (const c of children) counts.set(bucketOf(c), (counts.get(bucketOf(c)) ?? 0) + 1);
+  const shown = (Object.keys(BUCKET_WORDS) as Bucket[]).filter((b) => counts.has(b));
+  if (shown.length === 1) return `${helpers(children.length)} ${BUCKET_WORDS[shown[0]!]}`;
+  return `${helpers(children.length)}: ${shown.map((b) => `${counts.get(b)} ${BUCKET_WORDS[b]}`).join(", ")}`;
+}

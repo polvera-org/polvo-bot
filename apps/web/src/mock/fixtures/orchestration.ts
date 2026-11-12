@@ -78,6 +78,10 @@ interface ChildSpec {
   files: number;
   additions: number;
   deletions: number;
+  /** Commits past where it started. Default 0. */
+  commits?: number;
+  /** Its folder has a remote to push to. Default true. */
+  canOpenPr?: boolean;
   behind?: number;
   checks?: ChildDto["checks"];
   checksStale?: boolean;
@@ -659,6 +663,8 @@ export function orchestration(out: ChatSeed): OrchestrationSeed {
     files: c.files,
     additions: c.additions,
     deletions: c.deletions,
+    commits: c.commits ?? 0,
+    canOpenPr: c.canOpenPr ?? true,
     behind: c.behind ?? 0,
     checks: c.checks ?? "not_run",
     checksStale: c.checksStale === true,

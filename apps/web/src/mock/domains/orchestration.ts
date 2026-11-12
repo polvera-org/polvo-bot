@@ -252,7 +252,20 @@ export const routes = [
         "child_busy",
         `${row.title} is still working. Wait for its report, or stop it with stop_child first.`,
       );
-    if (row.kind === "independent") return { child: strip(row), outcome: "waiting" };
+    if (row.state === "done")
+      throw refuse(
+        "nothing_to_merge",
+        `${row.title} changed nothing in its folder: there is nothing to merge, its report is the result.`,
+      );
+    if (row.kind === "independent") {
+      // The engine asks for the pull request: an approval in the child's chat, no review item.
+      if (row.state === "in_review") return { child: strip(row), outcome: "waiting" };
+      const next =
+        ctx.db
+          .table<ChildRow>(ORCH.children)
+          .update(row.id, { state: "in_review", reviewItemId: null, updatedAt: ctx.now() }) ?? row;
+      return { child: strip(next), outcome: "waiting" };
+    }
     // An open item of this child: pressing merge is the same answer as approving it (engine).
     const item = row.reviewItemId
       ? ctx.db.table<ReviewRow>(ORCH.reviews).get(row.reviewItemId)
