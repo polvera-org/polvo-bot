@@ -15,6 +15,8 @@
 # - The data lives in the Docker volume `polvo_pgdata`, declared `external` so that no compose
 #   command (not even `docker compose down -v`) can delete it. `deploy.sh install` creates it once.
 # - Logs go to journald: `journalctl CONTAINER_NAME=polvo-db -f`.
+# - A second service, `test-db`, is the runs' throwaway test server (below). It shares nothing
+#   with `db`: no volume, no password, another port.
 name: polvo
 
 services:
@@ -44,6 +46,46 @@ services:
       driver: journald
       options:
         tag: polvo-db
+
+  # A SEPARATE Postgres for the runs' test databases (design 10.1, 10.3), never the live one: each
+  # run gets its own role and database on it (POLVO_TEST_DATABASE_URL), dropped and made again
+  # before the slot's next run. Started by `deploy.sh install` only when POLVO_TEST_PG_URL is set
+  # in /etc/polvo/polvo.env; Docker brings it back after a reboot (restart policy).
+  # - Listens on 127.0.0.1:${POLVO_TEST_PG_PORT} only (default 5442). polvo.nft lets the pool
+  #   users reach this port, and no other Postgres.
+  # - The superuser password comes from /opt/polvo/stack/.env (root-only, rendered by
+  #   `deploy.sh install` from POLVO_TEST_PG_PASSWORD); the pool users never see it.
+  # - No persistent data: the data directory is a tmpfs (at most 4 GiB of memory), and durability
+  #   is off for speed. A restart empties it; the engine makes template1 and the roles again.
+  test-db:
+    image: pgvector/pgvector:0.8.0-pg17 # the same image as `db`
+    container_name: polvo-test-db
+    restart: unless-stopped
+    command:
+      [
+        "postgres",
+        "-c", "fsync=off",
+        "-c", "synchronous_commit=off",
+        "-c", "full_page_writes=off",
+        "-c", "max_connections=300",
+      ]
+    environment:
+      POSTGRES_PASSWORD: ${POLVO_TEST_PG_PASSWORD:-}
+    ports:
+      - "127.0.0.1:${POLVO_TEST_PG_PORT:-5442}:5432" # loopback only
+    tmpfs:
+      - /var/lib/postgresql/data:size=4g # no persistent data
+    shm_size: 1g
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    logging:
+      driver: journald
+      options:
+        tag: polvo-test-db
 
 volumes:
   pgdata:

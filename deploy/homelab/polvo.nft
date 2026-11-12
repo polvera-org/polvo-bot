@@ -5,20 +5,31 @@
 # POLVO_AGENT_POOL, and @UNTRUSTED_FIRST@/@UNTRUSTED_LAST@ with POLVO_UNTRUSTED_POOL (lines with
 # those two are removed when it is empty), checks the result with `nft -c -f`, and writes
 # /etc/polvo/polvo.nft. polvo-firewall.service loads it; polvo-api.service refuses to start while
-# the table is missing.
+# the table is missing. It also fills in the test Postgres port from POLVO_TEST_PG_PORT (that
+# line is removed when POLVO_TEST_PG_URL is empty) and the run slots' port range from
+# POLVO_MAX_RUNS: 20000 to 20000 + 100 * POLVO_MAX_RUNS - 1. It refuses a file with a
+# placeholder left. Changing POLVO_MAX_RUNS: rerun install, so the range follows.
 #
 # What it does: any packet sent by a process running as a pool uid is accepted only when it goes
-# out on loopback to TCP 4421 (the MCP tool proxy), 4422 (the egress proxy) or 4423 (the model
-# API proxy, which adds the Claude credential host-side: S-01). A sandbox slot uid (Auto fix's
+# out on loopback to TCP 4421 (the MCP tool proxy), 4422 (the egress proxy), 4423 (the model
+# API proxy, which adds the Claude credential host-side: S-01), the test Postgres port (default
+# 5442, design 10.3: a separate server where each run has its own role and database; the live
+# Postgres stays closed), or a port of the run slots' range (each run's own test servers listen
+# on its POLVO_PORT_BASE and the 99 ports after it; design C12). A sandbox slot uid (Auto fix's
 # checks, S-03) may reach 4422 only, and the egress proxy lets it reach the package registry when
 # the command asked for it. Everything else from those uids is rejected: the internet, the LAN,
-# the tailnet, DNS, Postgres (whatever POLVO_PG_PORT is), the API (4420), the pages listener
+# the tailnet, DNS, the live Postgres (whatever POLVO_PG_PORT is), the API (4420), the pages listener
 # (4430), any other local port (other projects on this machine included), UDP and ICMP.
 # It is an allowlist, so a new port anywhere on the machine is closed to them without an edit.
 # Traffic of every other user (polvo, root, Docker, Caddy, you) is not touched: policy accept.
 #
 # Why reject and not drop: a refused connection fails at once with a clear error in the run's
 # transcript instead of hanging until a timeout.
+#
+# The slot range matches the destination port only, and slots are numbered for the whole
+# process: a pool user of one space can reach a test server another space's run opened on its
+# slot's ports (design 16.2, accepted while every space is the owner's). Nothing of polvo's own
+# listens in that range; `deploy.sh verify` checks that nothing else does either.
 #
 # What it does not cover: UNIX sockets (no IP packets). The pool users are in no group that owns
 # a useful socket (not docker, not polvo), and the Postgres socket is inside the container.
@@ -35,6 +46,10 @@ delete table inet polvo
 table inet polvo {
 	chain harness_out {
 		oifname "lo" tcp dport { 4421, 4422, 4423 } accept
+		# The test Postgres (compose service test-db, POLVO_TEST_PG_PORT), loopback only.
+		oifname "lo" tcp dport @TEST_PG_PORT@ accept
+		# The run slots' ports (POLVO_PORT_BASE of each slot), loopback only, exactly the range.
+		oifname "lo" tcp dport @RUN_PORT_FIRST@-@RUN_PORT_LAST@ accept
 		counter reject with icmpx type admin-prohibited
 	}
 
