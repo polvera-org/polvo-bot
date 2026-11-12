@@ -82,7 +82,7 @@ steps:
     title: "QA and security review before anything is pushed: no secret reachable from a PR run, script injection in the workflow, pinned actions, least-privilege permissions, DB tests cannot skip (Opus)"
     depends_on: [ci-workflow]
     artifacts: [docs/reviews/ci-review.md]
-    status: doing
+    status: done
 
   - id: fixes
     phase: verify
@@ -90,7 +90,7 @@ steps:
     title: "Fix what the review found (Opus)"
     depends_on: [review]
     artifacts: []
-    status: todo
+    status: done
 
   - id: first-push
     phase: verify
@@ -98,7 +98,7 @@ steps:
     title: "Merge into dev and push dev (161 commits, one CI run); when green, fast-forward and push main with deploys still off; lock the Actions settings to pinned, allowed actions (Nova)"
     depends_on: [fixes]
     artifacts: []
-    status: todo
+    status: doing
     notes: "ci.design.md 8, steps 1 to 4. Needs the owner's go for the push itself."
 
   - id: ci-live
