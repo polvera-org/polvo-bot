@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Polvo — intro for new developers</title>
+  <style>
+    :root {
+      --paper: #f7f4ef;
+      --ink: #1a1a1a;
+      --muted: #5a5a5a;
+      --line: #d4cec4;
+      --sky: #2f6fed;
+      --code-bg: #efeae2;
+      --card: #ffffff;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: Georgia, "Times New Roman", serif;
+      font-size: 1.05rem;
+      line-height: 1.55;
+      color: var(--ink);
+      background: var(--paper);
+    }
+    .wrap {
+      max-width: 42rem;
+      margin: 0 auto;
+      padding: 2rem 1.25rem 4rem;
+    }
+    header {
+      border-bottom: 1px solid var(--line);
+      padding-bottom: 1.25rem;
+      margin-bottom: 2rem;
+    }
+    header p.lead {
+      font-size: 1.15rem;
+      margin: 0.75rem 0 0;
+    }
+    h1 {
+      font-size: 1.85rem;
+      font-weight: 700;
+      margin: 0;
+      letter-spacing: -0.02em;
+    }
+    h2 {
+      font-size: 1.3rem;
+      margin: 2.25rem 0 0.75rem;
+      padding-top: 0.5rem;
+      border-top: 1px solid var(--line);
+    }
+    h3 {
+      font-size: 1.05rem;
+      margin: 1.4rem 0 0.4rem;
+    }
+    p, li { color: var(--ink); }
+    p.muted, .muted { color: var(--muted); font-size: 0.95rem; }
+    a { color: var(--sky); }
+    nav.toc {
+      background: var(--card);
+      border: 1px solid var(--line);
+      padding: 1rem 1.15rem;
+      margin: 1.5rem 0;
+    }
+    nav.toc ol {
+      margin: 0.4rem 0 0;
+      padding-left: 1.25rem;
+    }
+    nav.toc a { text-decoration: none; }
+    nav.toc a:hover { text-decoration: underline; }
+    code, kbd {
+      font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+      font-size: 0.88em;
+      background: var(--code-bg);
+      padding: 0.1em 0.35em;
+    }
+    pre {
+      background: var(--code-bg);
+      border: 1px solid var(--line);
+      padding: 0.9rem 1rem;
+      overflow-x: auto;
+      font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+      font-size: 0.85rem;
+      line-height: 1.45;
+    }
+    pre code { background: none; padding: 0; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.95rem;
+      margin: 0.75rem 0 1rem;
+    }
+    th, td {
+      text-align: left;
+      vertical-align: top;
+      border-bottom: 1px solid var(--line);
+      padding: 0.45rem 0.5rem 0.45rem 0;
+    }
+    th { color: var(--muted); font-weight: 600; font-size: 0.85rem; }
+    .flow {
+      background: var(--card);
+      border: 1px solid var(--line);
+      padding: 1rem 1.15rem;
+      margin: 1rem 0;
+    }
+    .flow ol { margin: 0.5rem 0 0; padding-left: 1.25rem; }
+    .note {
+      border-left: 3px solid var(--sky);
+      padding: 0.35rem 0 0.35rem 0.9rem;
+      margin: 1rem 0;
+      color: var(--muted);
+    }
+    ul.compact li { margin: 0.25rem 0; }
+    footer {
+      margin-top: 3rem;
+      padding-top: 1rem;
+      border-top: 1px solid var(--line);
+      color: var(--muted);
+      font-size: 0.9rem;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>Polvo — intro for new developers</h1>
+      <p class="lead">A short map of this repository: what Polvo is, how the folders fit together, how to run it, and where to start contributing.</p>
+      <p class="muted">Drawn from the project README, architecture docs, and contributing guide. Open this file in any browser; it has no external dependencies.</p>
+    </header>
+
+    <nav class="toc" aria-label="Contents">
+      <strong>Contents</strong>
+      <ol>
+        <li><a href="#what">What this project is</a></li>
+        <li><a href="#fit">How the pieces fit</a></li>
+        <li><a href="#layout">How the repo is organized</a></li>
+        <li><a href="#setup">Set up and run</a></li>
+        <li><a href="#contribute">Where to start contributing</a></li>
+        <li><a href="#next">What to read next</a></li>
+      </ol>
+    </nav>
+
+    <h2 id="what">1. What this project is</h2>
+    <p>Polvo is a <strong>self-hosted chat app</strong>. You talk to one main agent (also called Polvo). It answers simple things itself and hands the rest to a small team of agents you choose.</p>
+    <p>Polvo does <strong>not</strong> contain an AI model, and it does <strong>not</strong> run the agent loop. It starts a coding agent you already have — <strong>Claude Code</strong> or <strong>Cursor</strong> — as a child process, gives that process a prompt, a folder and a short list of tools, and records what happens.</p>
+    <p>Anything that publishes, sends, pushes, or needs a permission waits for your OK in the app.</p>
+    <p class="note">Status (from the project README): this is early software. It has been run and accepted on one developer’s Mac. Linux and Windows are untested. Claude Code is the tested harness path; Cursor support is written but has not been run through a real prompt.</p>
+
+    <h2 id="fit">2. How the pieces fit</h2>
+    <p>One Node process hosts the API, the engine, automations and pages. The harness CLIs are separate processes that process starts and stops.</p>
+
+    <div class="flow">
+      <strong>A message becomes a run</strong>
+      <ol>
+        <li>You send a message in the browser app (<code>apps/web</code>).</li>
+        <li>The API (<code>apps/api</code>) asks the engine to start or queue a run.</li>
+        <li>The engine starts Claude Code or Cursor in that agent’s folder.</li>
+        <li>When the agent calls a Polvo tool, the call goes through an MCP tool proxy on loopback. The proxy checks permissions and budget.</li>
+        <li>If the call is outward (publish, send, and similar), it waits for your approval in the app.</li>
+        <li>Every event is redacted, stored, then streamed to the chat over SSE so a reload loses nothing.</li>
+      </ol>
+    </div>
+
+    <p>In short:</p>
+    <pre><code>You → apps/web → apps/api → engine → harness CLI
+                              ↑
+                         tool proxy (MCP)
+                              ↓
+                    tools, pages, plugins, DB</code></pre>
+
+    <h2 id="layout">3. How the repo is organized</h2>
+    <p>This is a <strong>pnpm workspace</strong> monorepo. Apps live under <code>apps/</code>. Shared libraries live under <code>packages/</code>. Optional plugins live under <code>packages/plugins/</code>.</p>
+
+    <h3>Apps</h3>
+    <table>
+      <thead>
+        <tr><th>Path</th><th>Package</th><th>What it is</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>apps/web</code></td>
+          <td><code>@polvo/web</code></td>
+          <td>The product UI (React 19, Vite, React Router, TanStack Query). Talks to the API only through <code>src/api</code>. Can run against an in-browser mock.</td>
+        </tr>
+        <tr>
+          <td><code>apps/api</code></td>
+          <td><code>@polvo/api</code></td>
+          <td>HTTP API (Fastify). Composition root that wires every package into one process. BetterAuth for the single owner.</td>
+        </tr>
+        <tr>
+          <td><code>apps/www</code></td>
+          <td><code>@polvo/www</code></td>
+          <td>Landing page. Copy lives in <code>src/content.ts</code>.</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h3>Core packages</h3>
+    <table>
+      <thead>
+        <tr><th>Path</th><th>What it is</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>packages/kernel</code></td><td>Plugin runtime and contracts (harness, tool, channel, automation node, run events). Depends on zod only among shared libs.</td></tr>
+        <tr><td><code>packages/engine</code></td><td>Runs, threads, sessions, MCP tool proxy, approvals, delegation, secrets, redaction, budget.</td></tr>
+        <tr><td><code>packages/db</code></td><td>Drizzle schemas, migrations, Postgres pool, typed repositories. One schema per space.</td></tr>
+        <tr><td><code>packages/workspaces</code></td><td>Git mirrors, per-session checkouts, scratch folders, agent memory, attachments.</td></tr>
+        <tr><td><code>packages/automations</code></td><td>Automation graphs: validation, runner, triggers, schedules.</td></tr>
+        <tr><td><code>packages/pages</code></td><td>Static pages agents build: validate, preview, publish, sandboxed listener.</td></tr>
+        <tr><td><code>packages/site-kit</code></td><td>Page template and <code>polvo-site</code> CLI agents use to build a page.</td></tr>
+        <tr><td><code>packages/web-tools</code></td><td><code>search_web</code> and <code>ask_web</code>.</td></tr>
+        <tr><td><code>packages/router</code></td><td>Picks harness/model for a first prompt; drafting helpers via OpenRouter.</td></tr>
+        <tr><td><code>packages/bundles</code></td><td>Market catalog data: ready-made agents, skills, automations.</td></tr>
+        <tr><td><code>packages/shared</code></td><td>Zod schemas and types shared by API and web (the DTO contract).</td></tr>
+        <tr><td><code>packages/ui</code></td><td>Design kit (components, tokens) and the Polvo character engine.</td></tr>
+      </tbody>
+    </table>
+
+    <h3>Plugins</h3>
+    <ul class="compact">
+      <li><code>packages/plugins/claude</code> — Claude Code harness (tested path).</li>
+      <li><code>packages/plugins/cursor</code> — Cursor harness (written; limits are in its README).</li>
+      <li><code>packages/plugins/slack</code> — Slack channel, post tool, triggers (tested against a fake only).</li>
+      <li><code>packages/plugins/research</code> — Research pipeline tools and automation steps.</li>
+      <li><code>packages/plugins/github</code> — PR review / fix bot, tools, automations.</li>
+    </ul>
+
+    <h3>Other useful folders</h3>
+    <ul class="compact">
+      <li><code>scripts/dev-stack.mjs</code> — one-command development stack.</li>
+      <li><code>docs/</code> — human docs (this page lives here). <code>docs/plans/</code>, <code>docs/research/</code> and <code>docs/design/</code> are build history, not current instructions.</li>
+      <li><code>deploy/homelab</code> — Linux home-server setup (written; has not been run).</li>
+      <li><code>AGENTS.md</code> — brief for coding agents working in this repo.</li>
+    </ul>
+
+    <h3>Who may import whom</h3>
+    <ul class="compact">
+      <li><code>kernel</code> imports nothing of ours. Plugins import <code>kernel</code>, never the engine.</li>
+      <li><code>engine</code> imports <code>kernel</code>, <code>db</code> and <code>workspaces</code> — not Fastify, not plugins, not <code>shared</code>.</li>
+      <li><code>apps/api</code> is the only place that imports everything and wires it together.</li>
+      <li><code>apps/web</code> imports <code>shared</code> and <code>ui</code> only. It never imports a server package.</li>
+      <li>Across packages, import the public entry (<code>@polvo/&lt;pkg&gt;</code>) only.</li>
+    </ul>
+
+    <h2 id="setup">4. Set up and run</h2>
+    <p>These steps match the project README and <code>docs/dev.md</code>. The development stack has been checked on macOS.</p>
+
+    <h3>You need</h3>
+    <ul class="compact">
+      <li><strong>Node 22+</strong> (<code>.nvmrc</code> says 22; <code>package.json</code> engines require <code>&gt;=22</code>).</li>
+      <li><strong>pnpm 10</strong> (the repo pins <code>pnpm@10.30.3</code>).</li>
+      <li><strong>Docker</strong>, for Postgres.</li>
+      <li><strong>git</strong>.</li>
+      <li>Optional for talking to a real agent: Claude Code (<code>claude</code>) signed in, or Cursor CLI (<code>cursor-agent</code>). Tests never call a model.</li>
+    </ul>
+
+    <h3>First time</h3>
+    <pre><code>pnpm install
+pnpm build
+
+# Once per machine: Postgres 17 with pgvector, local only
+docker run -d --name polvo-pg -p 127.0.0.1:5440:5432 \
+  -e POSTGRES_USER=polvo -e POSTGRES_PASSWORD=polvo -e POSTGRES_DB=polvo \
+  pgvector/pgvector:0.8.0-pg17
+
+pnpm dev:stack</code></pre>
+
+    <p>The first <code>dev:stack</code> writes <code>apps/api/.env</code> with fresh secrets, runs migrations, and starts the API, the app and the landing page. Never commit that <code>.env</code> file.</p>
+    <p>Then open <strong>http://localhost:4410</strong> (use <code>localhost</code>, not <code>127.0.0.1</code> — the sign-in cookie belongs to a host name). The first visit runs setup.</p>
+
+    <h3>Ports</h3>
+    <table>
+      <thead>
+        <tr><th>Port</th><th>What</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>4400</td><td>Landing page (<code>apps/www</code>)</td></tr>
+        <tr><td>4410</td><td>The app (<code>apps/web</code>) — open this</td></tr>
+        <tr><td>4420</td><td>API</td></tr>
+        <tr><td>4421</td><td>MCP tool proxy (loopback)</td></tr>
+        <tr><td>4430</td><td>Published pages and previews</td></tr>
+        <tr><td>5440</td><td>Postgres in Docker (<code>127.0.0.1</code>)</td></tr>
+      </tbody>
+    </table>
+
+    <h3>Day to day</h3>
+    <pre><code>pnpm dev:stack          # start everything (safe to run again)
+pnpm dev:stack:status   # what is running
+pnpm dev:stack:stop     # stop the stack; Postgres container stays up</code></pre>
+
+    <p>To work on screens without the API, the web app alone talks to an in-browser mock by default:</p>
+    <pre><code>pnpm --filter @polvo/web dev   # http://localhost:4410, mock data</code></pre>
+
+    <h3>Checks before a pull request</h3>
+    <pre><code>pnpm turbo run build
+pnpm lint
+pnpm typecheck
+pnpm test</code></pre>
+    <p>While iterating, prefer the packages you changed:</p>
+    <pre><code>pnpm --filter @polvo/web test
+TEST_DATABASE_URL=postgres://polvo:polvo@127.0.0.1:5440/polvo_api pnpm test:affected</code></pre>
+    <p class="muted">Database tests need a scratch DB named in <code>TEST_DATABASE_URL</code> (never the live <code>polvo</code> database). Create once: <code>docker exec polvo-pg createdb -U polvo polvo_api</code>. Details are in <code>CONTRIBUTING.md</code>.</p>
+
+    <h2 id="contribute">5. Where to start contributing</h2>
+    <p>Pick a small surface and stay inside one package until you know the seams.</p>
+
+    <h3>Good first paths</h3>
+    <ul>
+      <li><strong>UI / screens:</strong> <code>apps/web</code> with the mock (<code>pnpm --filter @polvo/web dev</code>). Kit components live in <code>packages/ui</code>. Use kit components and tokens — no raw HTML controls where the kit already has one. Look at light and dark yourself; this repo has no browser automation.</li>
+      <li><strong>API route + DTO:</strong> copy the skills route pattern. Shape in <code>packages/shared</code>, data in <code>packages/db</code>, route in <code>apps/api</code>, client + mock in <code>apps/web</code>. Recipe: <code>docs/patterns.md</code> → “Add an API route”.</li>
+      <li><strong>Docs / copy / small fixes:</strong> open a pull request. Larger behaviour changes: open an issue first and wait for a maintainer.</li>
+      <li><strong>Plugin, Market bundle, or new skill in the catalog:</strong> start with an issue (feature template), then follow <code>docs/patterns.md</code> and <code>docs/writing-a-plugin.md</code>.</li>
+    </ul>
+
+    <h3>House rules (short)</h3>
+    <ul class="compact">
+      <li>Feature branch, never commit to <code>main</code> or <code>dev</code> directly. Branch names look like <code>feat/&lt;short-topic&gt;</code>.</li>
+      <li>Conventional Commits with a package scope, e.g. <code>feat(ui): …</code>, <code>fix(api): …</code>, <code>docs: …</code>.</li>
+      <li>One logical change per commit. Keep each commit building.</li>
+      <li>Secrets never enter model context, logs, fixtures or git. Do not read or print <code>.env</code> files.</li>
+      <li>First contribution: agree to the CLA by pasting the statement from <code>CLA.md</code> into the PR description (signing tool not ready yet).</li>
+    </ul>
+
+    <h3>Tiny example: change a shared type and both sides</h3>
+    <p>When an API shape changes, touch these together (from the contributing checklist and patterns doc):</p>
+    <ol>
+      <li>Zod schema in <code>packages/shared</code>.</li>
+      <li>Route (and mapper) in <code>apps/api</code>.</li>
+      <li>Client + mock in <code>apps/web</code>.</li>
+      <li>A contract test under <code>apps/api/test/contract/</code>.</li>
+    </ol>
+    <pre><code># after your change
+pnpm --filter @polvo/shared build
+pnpm --filter @polvo/api test
+pnpm --filter @polvo/web test</code></pre>
+
+    <h2 id="next">6. What to read next</h2>
+    <ol>
+      <li><code>README.md</code> — product overview and quick start.</li>
+      <li><code>CONTRIBUTING.md</code> — setup, tests, PR checklist, CLA.</li>
+      <li><code>docs/architecture.md</code> — full map: message → run, tools, plugins, data model.</li>
+      <li><code>docs/coding-standards.md</code> — how code in this repo is written.</li>
+      <li><code>docs/patterns.md</code> — copy-from recipes for routes, screens, plugins, tools.</li>
+      <li>The <code>README.md</code> of the package you are about to change.</li>
+      <li><code>AGENTS.md</code> if a coding agent will work alongside you.</li>
+    </ol>
+    <p>A full list of docs is in <code>docs/README.md</code>.</p>
+
+    <footer>
+      <p>This intro only describes behaviour found in the repository docs and package layout. It was not used to run the install or the stack on this machine. Prefer the linked Markdown docs if anything here and those disagree.</p>
+    </footer>
+  </div>
+</body>
+</html>
