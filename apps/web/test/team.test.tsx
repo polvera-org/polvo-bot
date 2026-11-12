@@ -3,9 +3,11 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
 import type { MockServer } from "../src/mock";
+import { OFFICE, type OfficeRow } from "../src/mock/domains/office";
 import { AGENT, SPACE } from "../src/mock/fixtures/ids";
 import { setActiveSpaceId } from "../src/state/activeSpace";
-import { mountApp, renderApp, startMockServer } from "./helpers";
+import type { Viewport } from "../src/lib/viewport";
+import { mountApp, renderApp, startMockServer, stubViewport } from "./helpers";
 
 const polvera = { spaceId: SPACE.polvera };
 
@@ -27,11 +29,23 @@ async function lines(server: MockServer, space = SPACE.polvera): Promise<Line[]>
 const has = (ls: Line[], from: string, to: string) =>
   ls.some((l) => l.fromAgentId === from && l.toAgentId === to);
 
+/**
+ * The team screen with the office's pretend runs (`fixtures/office.ts`) stopped: the screen
+ * tests below start from a calm team, where no line is in use.
+ */
+function calmTeam(path: string, opts: { spaceId: string; viewport?: Viewport }) {
+  const server = startMockServer();
+  server.db.table<OfficeRow>(OFFICE).remove(opts.spaceId);
+  if (opts.viewport) stubViewport(opts.viewport);
+  setActiveSpaceId(opts.spaceId);
+  return { ...mountApp(path), server };
+}
+
 const member = (name: string) => screen.findByRole("button", { name: new RegExp(`^${name}\\.`) });
 
 describe("team: the mock API", () => {
   it("replaces the whole set, keeps the ids of lines that stay, and refuses a circle", async () => {
-    const { server } = renderApp("/team", polvera);
+    const { server } = calmTeam("/team", polvera);
     const before = await lines(server);
     const keep = before.find((l) => l.toAgentId === AGENT.polResearch)!;
     const res = await api(server, "/team/edges", {
@@ -100,7 +114,7 @@ describe("team: the mock API", () => {
 
 describe("team: the screen", () => {
   it("draws the team with the owner on top and says who can ask whom", async () => {
-    renderApp("/team", polvera);
+    calmTeam("/team", polvera);
     expect(
       await screen.findByRole("heading", { level: 1, name: "Who can ask whom" }),
     ).toBeInTheDocument();
@@ -124,7 +138,7 @@ describe("team: the screen", () => {
 
   it("adds a helper from the picker in one tap, and Undo takes it back", async () => {
     const user = userEvent.setup();
-    const { server } = renderApp("/team", polvera);
+    const { server } = calmTeam("/team", polvera);
     await user.click(await member("Zine Editor"));
     const sheet = await screen.findByRole("dialog", { name: "Zine Editor" });
     expect(
@@ -152,7 +166,7 @@ describe("team: the screen", () => {
 
   it("removes a helper from the agent's sheet", async () => {
     const user = userEvent.setup();
-    const { server } = renderApp("/team", polvera);
+    const { server } = calmTeam("/team", polvera);
     await user.click(await member("Lesson Writer"));
     const sheet = await screen.findByRole("dialog", { name: "Lesson Writer" });
     await user.click(
@@ -168,7 +182,7 @@ describe("team: the screen", () => {
 
   it("refuses kindly what would make a circle", async () => {
     const user = userEvent.setup();
-    renderApp("/team", polvera);
+    calmTeam("/team", polvera);
     await user.click(await member("Reviewer"));
     await user.click(
       within(await screen.findByRole("dialog", { name: "Reviewer" })).getByRole("button", {
@@ -185,7 +199,7 @@ describe("team: the screen", () => {
 
   it("refuses to remove a helper at work, and says why", async () => {
     const user = userEvent.setup();
-    const { server } = renderApp("/team", polvera);
+    const { server } = calmTeam("/team", polvera);
     await api(server, "/team/demo", {
       method: "POST",
       body: JSON.stringify({
@@ -211,7 +225,7 @@ describe("team: the screen", () => {
 
   it("shows the suggested team before applying it", async () => {
     const user = userEvent.setup();
-    const { server } = renderApp("/team", polvera);
+    const { server } = calmTeam("/team", polvera);
     await api(server, "/team/demo", {
       method: "POST",
       body: JSON.stringify({ scenario: "ready-made" }),
@@ -229,7 +243,7 @@ describe("team: the screen", () => {
 
   it("clears everything only after asking", async () => {
     const user = userEvent.setup();
-    const { server } = renderApp("/team", polvera);
+    const { server } = calmTeam("/team", polvera);
     await user.click(await screen.findByRole("button", { name: "More for the team" }));
     await user.click(await screen.findByRole("menuitem", { name: /Clear all/ }));
     const dialog = await screen.findByRole("dialog", { name: "Clear who can ask whom?" });
@@ -241,7 +255,7 @@ describe("team: the screen", () => {
 
   it("is reachable by keyboard: Tab to an agent, Enter opens it", async () => {
     const user = userEvent.setup();
-    renderApp("/team", polvera);
+    calmTeam("/team", polvera);
     const zine = await member("Zine Editor");
     zine.focus();
     await user.keyboard("{Enter}");
@@ -249,14 +263,14 @@ describe("team: the screen", () => {
   });
 
   it("opens one agent straight from a link (?agent=)", async () => {
-    renderApp(`/team?agent=${AGENT.polResearch}`, polvera);
+    calmTeam(`/team?agent=${AGENT.polResearch}`, polvera);
     const sheet = await screen.findByRole("dialog", { name: "Researcher" });
     expect(within(sheet).getByText("Researcher can ask Reviewer for help.")).toBeInTheDocument();
   });
 
   it("keeps the picture on a phone, with the list one tap away and the same one-tap change", async () => {
     const user = userEvent.setup();
-    renderApp("/team", { ...polvera, viewport: "phone" });
+    calmTeam("/team", { ...polvera, viewport: "phone" });
     // The picture is the phone's view too: every agent is a button that says who it can ask.
     const picture = await screen.findByRole("region", { name: "Team picture" });
     expect(
@@ -273,7 +287,7 @@ describe("team: the screen", () => {
   });
 
   it("draws what each agent is doing on the picture: a hand-off, and its own state", async () => {
-    const { server } = renderApp("/team", polvera);
+    const { server } = calmTeam("/team", polvera);
     await api(server, "/team/demo", {
       method: "POST",
       body: JSON.stringify({

@@ -22,7 +22,7 @@ import {
   SegmentedControl,
   SkeletonList,
 } from "@polvo/ui";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 
 import {
@@ -30,21 +30,20 @@ import {
   useAgents,
   useEdges,
   useInvalidateSpace,
+  useOffice,
   useTeamSuggestion,
-  useThreads,
 } from "../../api";
-import { useAgentStatus } from "../../api/agentProfile";
 import { PageScaffold } from "../../components/PageScaffold";
 import { QueryView } from "../../components/QueryView";
 import { useIsPhone } from "../../lib/viewport";
-import { presenceOf } from "../agents/profileText";
 import { DemoStates } from "./DemoStates";
-import { buildTeam, type LiveOf, type Team } from "./model";
+import { buildTeam, type Team } from "./model";
 import { missingLines, SuggestedSheet } from "./SuggestedSheet";
 import { TeamList, TeamSentences } from "./TeamList";
 import { TeamPicture } from "./TeamPicture";
 import { TeamSheet, type SheetView } from "./TeamSheet";
 import { useTeamEdit } from "./useTeamEdit";
+import { useLiveOf } from "./useLive";
 
 import "./team.css";
 
@@ -68,8 +67,8 @@ export function TeamPage() {
   const agents = useAgents();
   const edges = useEdges();
   const suggestion = useTeamSuggestion();
-  const threads = useThreads().data;
-  const statuses = useAgentStatus().data;
+  // Who runs right now, and for whom: also runs in a child chat, which the lines alone miss.
+  const office = useOffice().data;
   const phone = useIsPhone();
   const navigate = useNavigate();
   const invalidate = useInvalidateSpace();
@@ -84,22 +83,13 @@ export function TeamPage() {
   const [clearOpen, setClearOpen] = useState(false);
 
   const team = useMemo(
-    () => (agents.data && edges.data ? buildTeam(agents.data, edges.data) : null),
-    [agents.data, edges.data],
+    () => (agents.data && edges.data ? buildTeam(agents.data, edges.data, office) : null),
+    [agents.data, edges.data, office],
   );
   const edit = useTeamEdit(team);
   // What each agent is doing right now, from its chat and whether it can work. The picture and
-  // the list draw it on the octopus and say it in a word.
-  const liveOf = useCallback<LiveOf>(
-    (id) => {
-      const thread = threads?.find((t) => t.kind === "agent" && t.agentId === id && t.isDefault !== false);
-      const readiness = statuses?.find((s) => s.agentId === id)?.readiness;
-      if (!thread && !readiness) return undefined;
-      const { avatar, line } = presenceOf(thread, readiness);
-      return { state: avatar, line };
-    },
-    [threads, statuses],
-  );
+  // the list draw it on the octopus and say it in a word; the office's runs come first.
+  const liveOf = useLiveOf();
   const missing = team ? missingLines(team, suggestion.data) : [];
   const anyBusy = team?.lines.some((l) => l.inUse) ?? false;
 
