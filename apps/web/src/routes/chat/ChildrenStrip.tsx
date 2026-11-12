@@ -58,6 +58,7 @@ function bucketOf(c: Child): Bucket {
     case "rejected":
     case "stopped":
     case "failed":
+    case "done":
       return "done";
   }
 }
@@ -80,6 +81,7 @@ const FACE: Partial<Record<Child["state"], AgentAvatarState>> = {
   conflicts: "failed",
   failed: "failed",
   reported: "done",
+  done: "done",
 };
 
 const BUSY = new Set<Child["state"]>(["queued", "running", "waiting"]);
@@ -166,10 +168,12 @@ function ChildRow({ child }: { child: Child }) {
           {child.behind > 0 ? (
             <span className="child-row__fact--warn">{child.behind} behind</span>
           ) : null}
-          <span className={child.checks === "failed" ? "child-row__fact--warn" : undefined}>
-            {checks}
-            {child.checksStale ? " (older commit)" : ""}
-          </span>
+          {child.kind === "scratch" ? null : (
+            <span className={child.checks === "failed" ? "child-row__fact--warn" : undefined}>
+              {checks}
+              {child.checksStale ? " (older commit)" : ""}
+            </span>
+          )}
           {child.costMicrousd > 0 ? <span>{formatCost(child.costMicrousd)}</span> : null}
         </p>
       </div>

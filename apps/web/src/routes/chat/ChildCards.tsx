@@ -34,7 +34,11 @@ export function ChildPartCard({ part }: { part: ChildPart }) {
           <span className="handoff__text">
             <span className="handoff__title polvo-label">
               Started {child.name}
-              {part.stacked ? "" : " · its own pull request"}
+              {part.childKind === "independent"
+                ? " · its own pull request"
+                : part.childKind === "scratch"
+                  ? " · no folder"
+                  : ""}
             </span>
             <span className="handoff__task">{part.title}</span>
             {part.branch ? <span className="child-card__meta">{part.branch}</span> : null}

@@ -39,6 +39,8 @@ export function childStatus(
       return { label: "Stopped", tone: "quiet" };
     case "failed":
       return { label: "Failed", tone: "failed" };
+    case "done":
+      return { label: "Done", tone: "quiet" };
   }
 }
 
@@ -73,6 +75,8 @@ export function noteLine(title: string, state: ChildState): string {
       return `${title} needs your OK`;
     case "queued":
       return `${title} is waiting for a slot`;
+    case "done":
+      return `${title} is done`;
   }
 }
 
@@ -164,6 +168,8 @@ export function refusalWords(err: unknown, fallback: string, title?: string): st
       return "The lead's chat moved to another folder, so this can't merge here.";
     case "needs_repository":
       return "This needs a folder that is a git repository.";
+    case "no_folder":
+      return `${it} has no folder: its report is the result, there is nothing to merge.`;
   }
   if (err instanceof ApiError && err.code === "validation_error")
     return "Something in that answer isn't valid. Check it and try again.";
