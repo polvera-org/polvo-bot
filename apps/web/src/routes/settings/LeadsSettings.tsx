@@ -72,7 +72,11 @@ export function LeadsSettings() {
     e?.preventDefault();
     if (!dirty || invalid) return;
     const patch: Partial<Record<Key, number>> = {};
-    for (const f of FIELDS) if (draft[f.key] !== undefined) patch[f.key] = Number(draft[f.key]!.trim());
+    // Only the numbers that changed: a field typed back to its saved value is not sent.
+    for (const f of FIELDS) {
+      const text = draft[f.key]?.trim();
+      if (text !== undefined && text !== saved(f.key, f.fallback)) patch[f.key] = Number(text);
+    }
     try {
       await update.mutateAsync(patch);
       setDraft({});

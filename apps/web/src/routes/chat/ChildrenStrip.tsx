@@ -87,6 +87,33 @@ const BUSY = new Set<Child["state"]>(["queued", "running", "waiting"]);
 const canMerge = (c: Child) =>
   !c.closed && (c.state === "reported" || c.state === "stopped") && c.kind === "stacked";
 
+/**
+ * Where a child's next step is: in the review queue when it has an open item, in its own chat
+ * when it waits for an approval there (design 13.2), on GitHub when it has a pull request.
+ */
+function ChildLinks({ child }: { child: Child }) {
+  const waiting = !child.closed && child.state === "in_review";
+  return (
+    <>
+      {waiting && child.reviewItemId ? (
+        <Link className="child-row__link" to="/review">
+          Open the review
+        </Link>
+      ) : null}
+      {waiting && !child.reviewItemId ? (
+        <Link className="child-row__link" to={`/chat/${child.threadId}`}>
+          Approve in its chat
+        </Link>
+      ) : null}
+      {child.prUrl ? (
+        <a className="child-row__link" href={child.prUrl} target="_blank" rel="noreferrer">
+          Pull request
+        </a>
+      ) : null}
+    </>
+  );
+}
+
 function ChildRow({ child }: { child: Child }) {
   const look = useAgentLook()(child.agentId);
   const navigate = useNavigate();
@@ -148,21 +175,7 @@ function ChildRow({ child }: { child: Child }) {
       <span />
       <div className="child-row__status">
         <StatusPill tone={status.tone}>{status.label}</StatusPill>
-        {!child.closed && child.state === "in_review" && child.reviewItemId ? (
-          <Link className="child-row__link" to="/review">
-            Open the review
-          </Link>
-        ) : null}
-        {!child.closed && child.state === "in_review" && !child.reviewItemId ? (
-          <Link className="child-row__link" to={`/chat/${child.threadId}`}>
-            Approve in its chat
-          </Link>
-        ) : null}
-        {child.prUrl ? (
-          <a className="child-row__link" href={child.prUrl} target="_blank" rel="noreferrer">
-            Pull request
-          </a>
-        ) : null}
+        <ChildLinks child={child} />
         <div className="child-row__actions">
           <Button size="sm" variant="ghost" onClick={() => void navigate(`/chat/${child.threadId}`)}>
             Open
