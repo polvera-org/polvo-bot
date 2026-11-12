@@ -65,23 +65,35 @@ export const workspaceSource: Alias[] = collect();
 //
 // The database suites skip when Postgres is not configured or does not answer, so a laptop with no
 // Postgres still runs everything else. In CI that would turn a slow or missing database into a
-// green run with half the suites gone. `POLVO_REQUIRE_TEST_DB=1` (set by CI) makes it a failure:
-// the probe is retried for up to 15 seconds, then the helper throws with the message it would
-// have printed. Without the variable nothing changes. Used by every test helper that decides
-// "reachable or skipped".
+// green run with half the suites gone. `POLVO_REQUIRE_TEST_DB=1` (set by CI; `true` and `yes` work
+// too) makes it a failure: the probe is retried for up to 15 seconds, then the helper throws with
+// the message it would have printed. Without the variable nothing changes. Used by every test
+// helper that decides "reachable or skipped".
 
 const REQUIRED_WAIT_MS = 15_000;
 const RETRY_EVERY_MS = 1_000;
 
-/** True when `POLVO_REQUIRE_TEST_DB=1`: database suites must run, never skip. */
+const REQUIRE_ON = new Set(["1", "true", "yes"]);
+const REQUIRE_OFF = new Set(["", "0", "false", "no"]);
+
+/**
+ * True when `POLVO_REQUIRE_TEST_DB` is `1`, `true` or `yes` (any case): database suites must run,
+ * never skip. Unset, empty, `0`, `false` or `no` mean "skip when there is no database". Any other
+ * value throws, so a typo cannot quietly bring the skips back.
+ */
 export function testDbRequired(): boolean {
-  return process.env.POLVO_REQUIRE_TEST_DB === "1";
+  const raw = process.env.POLVO_REQUIRE_TEST_DB;
+  if (raw === undefined) return false;
+  const value = raw.trim().toLowerCase();
+  if (REQUIRE_ON.has(value)) return true;
+  if (REQUIRE_OFF.has(value)) return false;
+  throw new Error(`POLVO_REQUIRE_TEST_DB=${JSON.stringify(raw)} is not understood: use 1, true or yes (or 0, false, no).`);
 }
 
 /** The skip message, reworded for a failure. */
 function requiredMessage(skipMessage: string): string {
   const reason = skipMessage.replace(/\s*[^.]*skipped\.$/i, "");
-  return `${reason} POLVO_REQUIRE_TEST_DB=1 is set, so this fails instead of skipping.`;
+  return `${reason} POLVO_REQUIRE_TEST_DB is set, so this fails instead of skipping.`;
 }
 
 /** The test database is not configured: `false` (skip), or a throw when it is required. */
