@@ -18,6 +18,7 @@ const agent = (a: AgentFixture): AgentRow => ({
   credentialIds: [],
   perRunLimitUsd: null,
   weeklyLimitUsd: null,
+  canLead: false,
   isBundled: false,
   bundledVersion: null,
   createdByKind: "user",
@@ -72,6 +73,8 @@ export const agents = (): AgentRow[] => [
     defaultWorkspaceId: WORKSPACE.polBook,
     harness: "claude",
     model: "opus",
+    // The demo's lead: its "Chapter 4 sprint" chat runs children (fixtures/orchestration.ts).
+    canLead: true,
   }),
   agent({
     id: AGENT.polResearch,

@@ -3,7 +3,9 @@ import { T, type InstallRow } from "../types";
 import { agents } from "./agents";
 import { automationRuns, automations } from "./automations";
 import { chat } from "./chat";
+import { ORCH } from "../domains/orchestration";
 import { marketInstalls } from "./market";
+import { orchestration } from "./orchestration";
 import { pages } from "./pages";
 import { pluginStates } from "./plugins";
 import { budgets, credentials, workspaces } from "./settings";
@@ -21,6 +23,8 @@ import { threads } from "./threads";
  */
 export function seed(): Seed {
   const c = chat();
+  // Many chats per agent, a lead and its children: adds its sessions to `c` (see the file).
+  const o = orchestration(c);
   const a = agents();
   const autos = automations();
   // The demo starts set up and signed in (see `domains/auth.ts`).
@@ -37,7 +41,11 @@ export function seed(): Seed {
     [T.automations]: autos,
     [T.automationRuns]: automationRuns(),
     [T.pages]: pages(),
-    [T.threads]: threads(a, autos, c.sessions),
+    [T.threads]: [...threads(a, autos, c.sessions), ...o.threads],
+    [ORCH.children]: o.children,
+    [ORCH.reviews]: o.reviews,
+    [ORCH.notes]: o.notes,
+    [ORCH.capacity]: o.capacity,
     [T.sessions]: c.sessions,
     [T.messages]: c.messages,
     [T.runs]: c.runs,

@@ -17,6 +17,9 @@ export const K = {
   run: 13,
   misc: 14,
   thread: 15,
+  child: 16,
+  review: 17,
+  note: 18,
 } as const;
 
 export const SPACE = { caci: fid(K.space, 1), polvera: fid(K.space, 2), muse: fid(K.space, 3) };

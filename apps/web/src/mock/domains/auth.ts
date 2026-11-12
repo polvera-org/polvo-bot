@@ -27,6 +27,7 @@ import {
   type SpaceRow,
 } from "../types";
 import { installEntry } from "./market";
+import { ORCH } from "./orchestration";
 import { slugify } from "./util";
 
 /**
@@ -388,7 +389,7 @@ export function freshInstall(
   tokenRequired = false,
 ): void {
   ctx.reset();
-  for (const name of [...Object.values(T), OWNER_TABLE, MACHINE_TABLE])
+  for (const name of [...Object.values(T), ...Object.values(ORCH), OWNER_TABLE, MACHINE_TABLE])
     ctx.db.table(name).removeWhere(() => true);
   ctx.db.table<InstallRow>(T.install).insert({ id: "install", setupDone: false, signedIn: false });
   ctx.db.table<MachineRow>(MACHINE_TABLE).insert({ id: "machine", machine: m, tokenRequired });

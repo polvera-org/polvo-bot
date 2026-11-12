@@ -8,6 +8,7 @@ import {
   type AboutDto,
   type BudgetDto,
   type HarnessCheck,
+  type SpaceSettingsDto,
 } from "@polvo/shared";
 
 import { monthlySpendUsd, spaceTimezones } from "../fixtures/settings";
@@ -70,8 +71,37 @@ const DEMO_PROGRAMS: HarnessCheck[] = [
   },
 ];
 
-type SpaceSettingsRow = { id: string; spaceId: string; timezone: string };
+/** The orchestration numbers are absent on rows saved before them: the defaults apply. */
+type SpaceSettingsRow = { id: string; spaceId: string; timezone: string } & Partial<Limits>;
 const SPACE_SETTINGS = "space-settings";
+
+type Limits = Required<Omit<SpaceSettingsDto, "timezone">>;
+const LIMIT_DEFAULTS: Limits = {
+  mergeMaxLines: 1000,
+  mergeMaxFiles: 25,
+  mergeMaxConflictFiles: 5,
+  maxChildren: 5,
+};
+
+/** The space's merge limits and child cap, with their defaults. */
+export function orchestrationLimits(ctx: MockContext): Limits {
+  const row = ctx.db.table<SpaceSettingsRow>(SPACE_SETTINGS).get(ctx.space());
+  return {
+    mergeMaxLines: row?.mergeMaxLines ?? LIMIT_DEFAULTS.mergeMaxLines,
+    mergeMaxFiles: row?.mergeMaxFiles ?? LIMIT_DEFAULTS.mergeMaxFiles,
+    mergeMaxConflictFiles: row?.mergeMaxConflictFiles ?? LIMIT_DEFAULTS.mergeMaxConflictFiles,
+    maxChildren: row?.maxChildren ?? LIMIT_DEFAULTS.maxChildren,
+  };
+}
+
+function spaceSettingsOf(ctx: MockContext): SpaceSettingsDto {
+  const spaceId = ctx.space();
+  const row = ctx.db.table<SpaceSettingsRow>(SPACE_SETTINGS).get(spaceId);
+  return {
+    timezone: row?.timezone ?? spaceTimezones[spaceId] ?? "UTC",
+    ...orchestrationLimits(ctx),
+  };
+}
 
 /** Workspaces, credentials, the budget and "about": the Settings domain. */
 export const routes = [
@@ -91,20 +121,17 @@ export const routes = [
     return budgetOf(ctx);
   }),
 
-  route("GET", "/space/settings", (ctx) => {
-    const spaceId = ctx.space();
-    const row = ctx.db.table<SpaceSettingsRow>(SPACE_SETTINGS).get(spaceId);
-    return { timezone: row?.timezone ?? spaceTimezones[spaceId] ?? "UTC" };
-  }),
+  route("GET", "/space/settings", (ctx) => spaceSettingsOf(ctx)),
 
   route("PATCH", "/space/settings", (ctx) => {
     const spaceId = ctx.space();
     const v = parse(spaceSettingsPatch, ctx.body);
     if (v.timezone && !isTimeZone(v.timezone)) throw invalid("That time zone is not known.");
-    const table = ctx.db.table<SpaceSettingsRow>(SPACE_SETTINGS);
-    const current = table.get(spaceId)?.timezone ?? spaceTimezones[spaceId] ?? "UTC";
-    const row = table.insert({ id: spaceId, spaceId, timezone: v.timezone ?? current });
-    return { timezone: row.timezone };
+    const current = spaceSettingsOf(ctx);
+    ctx.db
+      .table<SpaceSettingsRow>(SPACE_SETTINGS)
+      .insert({ id: spaceId, spaceId, ...current, ...v, timezone: v.timezone ?? current.timezone });
+    return spaceSettingsOf(ctx);
   }),
 
   // Host-level: archive a space. The last one cannot go.
@@ -181,8 +208,12 @@ export const routes = [
   route("PATCH", "/workspaces/:id", (ctx) => {
     const ws = getInSpace<WorkspaceRow>(ctx, T.workspaces, ctx.params.id ?? "", "Workspace");
     const v = parse(workspacePatchInput, ctx.body);
+    // An empty check command is saved as none, as the API does.
+    const checkCommand = v.checkCommand === undefined ? {} : { checkCommand: v.checkCommand || null };
     return strip(
-      ctx.db.table<WorkspaceRow>(T.workspaces).update(ws.id, { ...v, updatedAt: ctx.now() }) ?? ws,
+      ctx.db
+        .table<WorkspaceRow>(T.workspaces)
+        .update(ws.id, { ...v, ...checkCommand, updatedAt: ctx.now() }) ?? ws,
     );
   }),
 

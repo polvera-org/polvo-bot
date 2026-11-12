@@ -43,10 +43,10 @@ async function settled(space: string, id: string): Promise<ThreadDto> {
 }
 
 describe("mock threads", () => {
-  it("lists one thread per agent and per routine that is on, newest activity first", async () => {
+  it("lists one default chat per agent and per routine that is on, newest activity first", async () => {
     start();
     const threads = await list(SPACE.polvera);
-    const agents = threads.filter((t) => t.kind === "agent");
+    const agents = threads.filter((t) => t.kind === "agent" && t.isDefault !== false);
     // Lesson Writer, Researcher, Reviewer, Zine Editor
     expect(agents.map((t) => t.title).sort()).toEqual([
       "Lesson Writer",

@@ -15,6 +15,7 @@ import type {
   SpaceDto,
   ThreadDividerReason,
   ThreadKind,
+  ThreadOrigin,
   WorkspaceDto,
 } from "@polvo/shared";
 
@@ -57,6 +58,16 @@ export type ThreadRow = {
   /** Dividers: a new conversation, a compacted context, a changed workspace. */
   marks: { id: string; at: string; segmentIndex: number; reason: ThreadDividerReason }[];
   createdAt: string;
+  // Many chats per agent (orchestration). Absent on rows saved before them: the agent's one
+  // chat, which is its default.
+  /** The agent's first chat. Absent means true. */
+  isDefault?: boolean;
+  /** A chat's own title; the default chat is titled with the agent's name. */
+  title?: string | null;
+  origin?: ThreadOrigin;
+  /** The lead's chat, for a child chat. */
+  parentThreadId?: string | null;
+  archived?: boolean;
 };
 /** `id` is the space id. Spend is worked out from the runs; only the limits are stored. */
 export type BudgetRow = {
