@@ -59,7 +59,7 @@ const webFetch: FetchLike = (url, init) => {
   return Promise.resolve(new Response(JSON.stringify(reply), { status: 200 }));
 };
 
-export const TEST_URL = process.env.TEST_DATABASE_URL;
+export const TEST_URL = process.env.TEST_DATABASE_URL ?? process.env.POLVO_TEST_DATABASE_URL;
 export const SKIP_MESSAGE =
   "Postgres not reachable: set TEST_DATABASE_URL (e.g. postgres://polvo:polvo@127.0.0.1:5440/polvo_api). API tests skipped.";
 

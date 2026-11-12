@@ -41,7 +41,7 @@ import type { Scope } from "../src/scope.js";
 import { spaceStore } from "../src/store.js";
 import { startFakeGithub, type FakeGithub } from "../src/testing/index.js";
 
-export const BASE_URL = process.env.TEST_DATABASE_URL;
+export const BASE_URL = process.env.TEST_DATABASE_URL ?? process.env.POLVO_TEST_DATABASE_URL;
 export const SKIP_MESSAGE =
   "Postgres not reachable: set TEST_DATABASE_URL (e.g. postgres://polvo:polvo@127.0.0.1:5440/polvo_api). GitHub database tests skipped.";
 

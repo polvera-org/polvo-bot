@@ -59,7 +59,7 @@ export const removeDir = (dir: string) => rm(dir, { recursive: true, force: true
 
 // --- Postgres -----------------------------------------------------------------------------
 
-export const DB_URL = process.env.TEST_DATABASE_URL;
+export const DB_URL = process.env.TEST_DATABASE_URL ?? process.env.POLVO_TEST_DATABASE_URL;
 
 /** Postgres for tests: `TEST_DATABASE_URL` only, never the `polvo` database. */
 export async function openDb(): Promise<{ repo: PagesRepo; space(): Promise<SpaceRef>; close(): Promise<void> } | null> {
