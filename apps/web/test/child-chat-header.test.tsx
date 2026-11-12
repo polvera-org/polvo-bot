@@ -64,6 +64,24 @@ describe("a child's chat header", () => {
     expect(parentName(undefined, "Polvo")).toBe("the lead's chat");
   });
 
+  it("on a phone has one back control, the chevron to the lead's chat", async () => {
+    const u = user();
+    const { router } = renderApp(`/chat/${CHILD_CHAT.queued}`, { ...polvera, viewport: "phone" });
+    const chevron = await screen.findByTestId("parent-back", {}, { timeout: 3000 });
+    expect(chevron).toHaveAccessibleName(/^Back to .*Chapter 4 sprint/);
+    expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
+    expect(screen.getAllByRole("button", { name: /^Back/ })).toHaveLength(1);
+    await u.click(chevron);
+    expect(router.state.location.pathname).toBe(`/chat/${CHAT.leadSprint}`);
+  });
+
+  it("on a phone keeps the arrow to the chat list in a chat that is not a child's", async () => {
+    renderApp(`/chat/${threadOf(AGENT.polZine)}`, { ...polvera, viewport: "phone" });
+    await screen.findByTestId("thread-face", {}, { timeout: 3000 });
+    expect(screen.getByRole("button", { name: "Back" })).toBeInTheDocument();
+    expect(screen.queryByTestId("parent-back")).toBeNull();
+  });
+
   it("has no back chevron in a chat that is not a child's", async () => {
     renderApp(`/chat/${threadOf(AGENT.polZine)}`, polvera);
     await screen.findByTestId("thread-face", {}, { timeout: 3000 });
