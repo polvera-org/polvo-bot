@@ -1,0 +1,311 @@
+// What `spawn` does (design 11.4): a child chat with its own copy, cut from the lead's tip
+// (stacked, after the lead's unsaved work is committed under the lead's run lease) or from the
+// base branch (independent), and its task sent. The call does not wait for the child's run.
+import type { SpaceRef } from "@polvo/kernel";
+import {
+  countLiveChildren,
+  createChild,
+  ensureCurrentSegment,
+  getSession,
+  getSpaceSettings,
+  getWorkspace,
+  hasDelegationEdge,
+  listAgentCredentialIds,
+  listAgentWorkspaceIds,
+  listAgents,
+  listChildren,
+  listDelegates,
+  listWorkspaces,
+  setChildState,
+  updateSession,
+} from "@polvo/db";
+import type { Agent, Child, ChildKind, Workspace } from "@polvo/db";
+
+import { describeRefusal } from "../budget/index.js";
+import { inSpace } from "../core/context.js";
+import { isEngineError } from "../core/errors.js";
+import { clip, firstLine } from "../core/util.js";
+import { helperKeeps, intersectGrants, ownGrants } from "../delegation/grants.js";
+import type { HostToolContext, HostToolResult } from "../extension/index.js";
+import { checkoutRefOf } from "../sessions/workdir.js";
+import type { Workdir } from "../sessions/workdir.js";
+import { taskMessage } from "./prompts.js";
+import { refuse, sentences } from "./refusals.js";
+import { chatTitle, leadOf } from "./service.js";
+import type { Ctx, Lead } from "./service.js";
+import type { SpawnInput } from "./tools.js";
+
+/** The longest task text kept on the lead's `child.started` event. */
+export const MAX_TASK_SHOWN = 2000;
+/** A title made from the task is its first line, cut to this. */
+export const TITLE_FROM_TASK = 60;
+
+export interface SpawnOutput {
+  child: string;
+  chat: string;
+  agent: string;
+  title: string;
+  kind: ChildKind;
+  branch: string | null;
+  state: "queued";
+}
+
+/** By id, then slug, then name (any case). A name that fits several is narrowed to `allowed`. */
+export function pickAgent(agents: Agent[], allowed: Agent[], asked: string): Agent | null {
+  const wanted = asked.trim().toLowerCase();
+  const exact = agents.find((a) => a.id === wanted) ?? agents.find((a) => a.slug === wanted);
+  if (exact) return exact;
+  const named = agents.filter((a) => a.name.trim().toLowerCase() === wanted);
+  if (named.length === 1) return named[0]!;
+  const ours = named.filter((a) => allowed.some((b) => b.id === a.id));
+  return ours.length === 1 ? ours[0]! : null;
+}
+
+export async function spawnCall(
+  ctx: Ctx,
+  input: SpawnInput,
+  hctx: HostToolContext,
+): Promise<HostToolResult> {
+  const lead = await leadOf(hctx.scope);
+  if (!lead) return refuse("not_lead", sentences.notLead);
+  return ctx.leadLocks.run(lead.thread.id, () => spawnLocked(ctx, lead, input, hctx));
+}
+
+async function spawnLocked(
+  ctx: Ctx,
+  lead: Lead,
+  input: SpawnInput,
+  hctx: HostToolContext,
+): Promise<HostToolResult> {
+  const { engine, deps, workspaces } = ctx;
+  const { scope } = hctx;
+  const space: SpaceRef = scope.space;
+  const rt = scope.rt;
+  const leadThreadId = lead.thread.id;
+  const redact = (err: unknown) =>
+    deps.redactor.redact(err instanceof Error ? err.message : String(err));
+
+  const facts = await inSpace(space, async (d) => ({
+    agents: await listAgents(d),
+    team: await listDelegates(d, lead.agent.id),
+    settings: await getSpaceSettings(d),
+    leadSession: await ensureCurrentSegment(d, leadThreadId),
+    live: await countLiveChildren(d, leadThreadId),
+  }));
+  const allowed = [lead.agent, ...facts.team.filter((a) => a.id !== lead.agent.id)];
+  const names = allowed.map((a) => a.name);
+
+  // 2. The target: the caller itself, or an agent on its team.
+  const target = pickAgent(facts.agents, allowed, input.agent);
+  if (!target) return refuse("unknown_agent", sentences.unknownAgent(input.agent, names));
+  if (
+    target.id !== lead.agent.id &&
+    !(await inSpace(space, (d) => hasDelegationEdge(d, lead.agent.id, target.id)))
+  )
+    return refuse("not_on_team", sentences.notOnTeam(target.name, names));
+  if (target.pausedAt) return refuse("agent_paused", sentences.paused(target.name));
+
+  // 3. The limit of live children.
+  const max = facts.settings.maxChildren;
+  if (max <= 0) return refuse("limit", sentences.spawningOff);
+  if (facts.live >= max) return refuse("limit", sentences.limit(facts.live));
+
+  // 4. The folder and the kind.
+  const { leadSession } = facts;
+  const leadFolder = leadSession.workspaceId ?? null;
+  let folder: Workspace | null;
+  if (input.folder) {
+    const asked = input.folder.trim().toLowerCase();
+    const usable = await inSpace(space, async (d) => {
+      const extra = await listAgentWorkspaceIds(d, lead.agent.id);
+      const ids = new Set([
+        ...(leadFolder ? [leadFolder] : []),
+        ...(lead.agent.defaultWorkspaceId ? [lead.agent.defaultWorkspaceId] : []),
+        ...extra,
+      ]);
+      return (await listWorkspaces(d)).filter((w) => ids.has(w.id));
+    });
+    folder =
+      usable.find((w) => w.id === asked) ??
+      usable.find((w) => w.name.trim().toLowerCase() === asked) ??
+      null;
+    if (!folder)
+      return refuse(
+        "unknown_folder",
+        sentences.unknownFolder(
+          input.folder,
+          usable.map((w) => w.name),
+        ),
+      );
+  } else {
+    if (!leadFolder) return refuse("needs_repository", sentences.scratch);
+    folder = await inSpace(space, (d) => getWorkspace(d, leadFolder));
+    if (!folder || folder.archivedAt)
+      return refuse("unknown_folder", sentences.unknownFolder("your folder", []));
+  }
+  if (folder.status !== "ready") return refuse("folder_not_ready", sentences.folderNotReady(folder.name));
+  if (input.base === "lead" && folder.id !== leadFolder)
+    return refuse("stacked_unavailable", sentences.stackedUnavailable);
+  const kind: ChildKind =
+    input.base === "branch" || folder.id !== leadFolder ? "independent" : "stacked";
+
+  // 5. The child's budget: a run of its own agent (design 2.6).
+  const plan = await deps.budget.planRun(space, { agentId: target.id });
+  if (!plan.ok)
+    return refuse(
+      "budget",
+      sentences.budget(target.name, describeRefusal(plan, space.timezone)),
+    );
+
+  // 7. The title (before step 6: the lead's commit message names it).
+  const title = input.title?.trim() || firstLine(input.task, TITLE_FROM_TASK) || "Child";
+
+  // 6. A stacked child starts from the lead's tip, with the lead's unsaved work in it.
+  let from: { branch: string } | undefined;
+  if (kind === "stacked") {
+    const leadRef = checkoutRefOf(ctx.spaces, rt, leadSession);
+    if (!leadRef) return refuse("needs_repository", sentences.noCopy);
+    const pending = await workspaces.pendingMerge(leadRef).catch(() => null);
+    if (pending) return refuse("merge_in_progress", sentences.mergeInProgress(await whoseBranch(space, leadThreadId, pending.from)));
+    const lease = engine.runs.leaseOf(scope.runId);
+    if (!lease) return refuse("unavailable", sentences.noLease);
+    if (hctx.signal.aborted) return refuse("unavailable", sentences.runEnding);
+    try {
+      await ctx.actions.commitRef(space, rt, leadSession, leadRef, {
+        message: `Before spawning: ${title}`,
+        by: { userId: rt.owner.userId },
+        lease,
+      });
+    } catch (err) {
+      return refuse("commit_failed", sentences.commitFailed(redact(err)));
+    }
+    from = { branch: leadRef.branch };
+  }
+
+  // 8. What the child may use: what both it and its lead may use.
+  const registry = deps.registry(space.id);
+  const credentialIds = await inSpace(space, (d) => listAgentCredentialIds(d, target.id));
+  const grants = intersectGrants(
+    scope.grants,
+    ownGrants(target, credentialIds, registry),
+    helperKeeps(registry),
+  );
+
+  // 9. The chat.
+  let ref: { threadId: string; sessionId: string };
+  try {
+    ref = await engine.threads.create(space, target.id, {
+      title,
+      origin: "child",
+      parentThreadId: leadThreadId,
+      workspaceId: folder.id,
+    });
+  } catch (err) {
+    if (isEngineError(err, "agent_unavailable"))
+      return refuse("agent_paused", sentences.paused(target.name));
+    return refuse("unavailable", sentences.unavailable(redact(err)));
+  }
+
+  // 10. The copy, now, so the answer can name its branch.
+  let wd: Workdir;
+  try {
+    const session = await inSpace(space, (d) => getSession(d, ref.sessionId));
+    if (!session) throw new Error("the child chat has no segment");
+    wd = await ctx.workdirs.ensure(space, rt, session, target, from ? { from } : {});
+  } catch (err) {
+    await engine.threads
+      .archive(space, ref.threadId, { host: true })
+      .catch((e: unknown) =>
+        ctx.log.error({ err: deps.redactor.redactError(e) }, "could not archive a child chat"),
+      );
+    return refuse("unavailable", sentences.unavailable(redact(err)));
+  }
+
+  // 11. The row. From here on the child's runs are planned as a child's (`planRun`).
+  const child = await inSpace(space, (d) =>
+    createChild(d, {
+      parentThreadId: leadThreadId,
+      childThreadId: ref.threadId,
+      kind,
+      title,
+      task: input.task,
+      baseSha: wd.session.baseSha ?? null,
+      grants,
+      spawnedByRunId: scope.runId,
+    }),
+  );
+
+  // 12. The task.
+  const branch = wd.session.branch ?? null;
+  try {
+    await engine.threads.send(space, ref.threadId, {
+      text: taskMessage({
+        leadAgent: lead.agent.name,
+        leadChat: chatTitle(lead.thread, lead.agent.name),
+        branch,
+        task: input.task,
+        ...(input.context ? { context: input.context } : {}),
+      }),
+      origin: { kind: "delegation", parentRunId: scope.runId },
+      idempotencyKey: `orch:task:${child.id}`,
+    });
+  } catch (err) {
+    await abandon(ctx, space, child, wd);
+    return refuse("unavailable", sentences.unavailable(redact(err)));
+  }
+
+  // 13. The lead's transcript shows it.
+  scope.log.append({
+    type: "child.started",
+    childId: child.id,
+    childThreadId: ref.threadId,
+    agentId: target.id,
+    title,
+    kind,
+    branch,
+    task: clip(input.task, MAX_TASK_SHOWN),
+  });
+  const output: SpawnOutput = {
+    child: child.id,
+    chat: ref.threadId,
+    agent: target.name,
+    title,
+    kind,
+    branch,
+    state: "queued",
+  };
+  return { ok: true, output, summary: `Started ${title} (${target.name}, ${kind})` };
+}
+
+/** A child whose task could not be sent: its copy goes (the branch stays), its chat is archived. */
+async function abandon(ctx: Ctx, space: SpaceRef, child: Child, wd: Workdir): Promise<void> {
+  const failed = (what: string) => (err: unknown) =>
+    ctx.log.error({ childId: child.id, err: ctx.deps.redactor.redactError(err) }, what);
+  if (wd.checkout)
+    await ctx.workspaces
+      .removeChild(wd.checkout, { keepBranch: true })
+      .then(() => inSpace(space, (d) => updateSession(d, wd.session.id, { checkoutPath: null })))
+      .catch(failed("could not remove an abandoned child's copy"));
+  await ctx.engine.threads
+    .archive(space, child.childThreadId, { host: true })
+    .catch(failed("could not archive an abandoned child's chat"));
+  await inSpace(space, (d) =>
+    setChildState(d, child.id, "failed", { patch: { closedAt: new Date() } }),
+  ).catch(failed("could not close an abandoned child"));
+}
+
+/** The title of the lead's child on `branch`, or the branch itself. */
+async function whoseBranch(
+  space: SpaceRef,
+  leadThreadId: string,
+  branch: string,
+): Promise<string> {
+  const found = await inSpace(space, async (d) => {
+    for (const c of await listChildren(d, leadThreadId)) {
+      const s = await ensureCurrentSegment(d, c.childThreadId);
+      if (s.branch === branch) return c.title;
+    }
+    return null;
+  }).catch(() => null);
+  return found ?? branch;
+}

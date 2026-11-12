@@ -1,0 +1,102 @@
+// Why an orchestration tool call was refused (design 11.2). Every refusal has a stable code (tests
+// assert on it) and one plain sentence that says what to do next, for the model and for the owner,
+// who sees it on the tool's row in the transcript. The shape is delegation's.
+import type { HostToolResult } from "../extension/index.js";
+
+export const ORCHESTRATION_REFUSALS = [
+  /** The calling run may not lead: a child chat, a helper, a routine, or an agent without `can_lead`. */
+  "not_lead",
+  /** No child of this chat fits the name, or more than one does. */
+  "unknown_child",
+  /** The host cannot do it now (the run is ending, a copy could not be made, a send failed). */
+  "unavailable",
+  /** No agent of the space fits the name. */
+  "unknown_agent",
+  /** The agent is neither the caller nor on its team. */
+  "not_on_team",
+  /** The agent was paused by the owner. */
+  "agent_paused",
+  /** As many live children as the space allows. */
+  "limit",
+  /** The folder does not exist, is archived, or is not one the lead may use. */
+  "unknown_folder",
+  /** The folder is still cloning or failed to clone. */
+  "folder_not_ready",
+  /** A child needs a repository folder, and the lead is in Scratch (or has no copy). */
+  "needs_repository",
+  /** `base: "lead"` with another folder than the lead's. */
+  "stacked_unavailable",
+  /** The child's agent or the space has no budget left this week. */
+  "budget",
+  /** The lead's copy holds a merge with conflict markers that is not finished. */
+  "merge_in_progress",
+  /** The lead's unsaved work could not be committed, so a stacked child would miss it. */
+  "commit_failed",
+  /** The child is closed: its copy is gone and it never runs again. */
+  "closed",
+  /** The owner is reviewing the child. */
+  "in_review",
+  /** The child is working. */
+  "child_busy",
+  /** The lead's chat moved to another folder than the one the child was cut in. */
+  "lead_moved",
+  /** For `merge-review`'s tools: an independent child is brought up to date through its pull request. */
+  "independent",
+  /** For `merge-review`'s tools: a restart interrupted a merge with conflicts. */
+  "merge_interrupted",
+  /** For `merge-review`'s tools: the child already holds the lead's work with markers. */
+  "sync_pending",
+] as const;
+export type OrchestrationRefusalReason = (typeof ORCHESTRATION_REFUSALS)[number];
+
+export type OrchestrationRefusal = Extract<HostToolResult, { ok: false }> & {
+  status: "refused";
+  reason: OrchestrationRefusalReason;
+};
+
+export const refuse = (
+  reason: OrchestrationRefusalReason,
+  message: string,
+): OrchestrationRefusal => ({ ok: false, status: "refused", reason, message });
+
+/** `<first 8 of id> <title>` per child, for a sentence. */
+export function childList(children: { id: string; title: string }[]): string {
+  if (children.length === 0) return "You have no children.";
+  return `Your children: ${children.map((c) => `${c.id.slice(0, 8)} ${c.title}`).join(", ")}.`;
+}
+
+export const sentences = {
+  notLead:
+    "Only a lead's own chat can start and manage children. Do this work yourself, or ask the owner.",
+  unknownChild: (asked: string, list: string) =>
+    `No single child of this chat is called "${asked}". ${list} Name one by its id, the first 8 characters of its id, or its title.`,
+  runEnding: "The run is ending.",
+  noLease: "Your copy is not held by this run right now. Try again in a moment.",
+  unknownAgent: (asked: string, names: string[]) =>
+    `There is no agent called "${asked}". ${names.length > 0 ? `You can spawn: ${names.join(", ")}.` : "You can spawn only yourself."}`,
+  notOnTeam: (name: string, names: string[]) =>
+    `${name} is not on your team, so you cannot spawn it. You can spawn: ${names.join(", ")}.`,
+  paused: (name: string) => `${name} is paused by the owner. Pick another agent, or ask the owner.`,
+  limit: (n: number) =>
+    `You have ${n} open ${n === 1 ? "child" : "children"}, the most allowed. Merge one with merge_child, or drop one with stop_child and discard: true.`,
+  spawningOff:
+    "Starting children is turned off in this space (the limit is 0). Do the work yourself, or ask the owner.",
+  unknownFolder: (asked: string, names: string[]) =>
+    `There is no folder called "${asked}" that you can use. ${names.length > 0 ? `You can use: ${names.join(", ")}.` : "Leave out folder to use your own."}`,
+  folderNotReady: (name: string) =>
+    `The folder "${name}" is not ready yet (it is still being cloned, or cloning failed). Try again later, or pick another folder.`,
+  scratch: "You are in Scratch. Pass folder with a repository folder.",
+  noCopy: "Your chat has no copy of its folder yet. Try again from a run in a repository folder.",
+  stackedUnavailable:
+    "A stacked child works in your own folder. Leave out base, or leave out folder.",
+  budget: (name: string, why: string) => `You can't start ${name} now: ${why}`,
+  mergeInProgress: (what: string) =>
+    `Finish the conflicts you took from ${what} and call merge_child for it first.`,
+  commitFailed: (why: string) =>
+    `Your unsaved work could not be committed, so a child cut now would miss it: ${why} Fix it and try again, or pass base: "branch".`,
+  unavailable: (why: string) => `The child could not be started: ${why}`,
+  closed: (title: string) => `${title} is closed: its copy is gone and it does not run again.`,
+  inReview: "The owner is reviewing this child. Wait for the decision.",
+  childBusy: (title: string) =>
+    `${title} is still working. Wait for its report, or stop it with stop_child first.`,
+};
