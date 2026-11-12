@@ -95,6 +95,8 @@ export const NOTICE_CODES = [
   "delegation_refused",
   "delegation_stopped",
   "delegation_interrupted",
+  /** A run's own test database could not be made; it runs without one. */
+  "test_db_unavailable",
 ] as const;
 export const noticeCodeSchema = z.enum(NOTICE_CODES);
 export type NoticeCode = (typeof NOTICE_CODES)[number];
@@ -187,6 +189,43 @@ export const runEventBodySchema = z.discriminatedUnion("type", [
     summary: z.string(),
     costMicrousd: count,
   }),
+  /** In a queued run's own log: how many queued runs start before it. 0 means it is next. */
+  z.strictObject({ type: z.literal("run.queue"), ahead: count }),
+  /** In the lead's log, written by `spawn`. */
+  z.strictObject({
+    type: z.literal("child.started"),
+    childId: z.string(),
+    childThreadId: z.string(),
+    agentId: z.string(),
+    title: z.string(),
+    kind: z.enum(["stacked", "independent"]),
+    branch: z.string().nullable(),
+    /** At most 2000 characters. */
+    task: z.string(),
+  }),
+  /** In the lead's log, written by `merge_child` when the merge happened inside the call. */
+  z.strictObject({
+    type: z.literal("child.merged"),
+    childId: z.string(),
+    childThreadId: z.string(),
+    title: z.string(),
+    sha: z.string(),
+    files: count,
+    additions: count,
+    deletions: count,
+  }),
+  /** In the lead's log, written by `merge_child` when it made a review item. */
+  z.strictObject({
+    type: z.literal("review.requested"),
+    reviewItemId: z.string(),
+    childId: z.string(),
+    childThreadId: z.string(),
+    title: z.string(),
+    kind: z.enum(["child_merge", "pull_request"]),
+    reasons: z.array(z.string()),
+    files: count,
+    lines: count,
+  }),
   z.strictObject({
     type: z.literal("card"),
     toolCallId: z.string().optional(),
@@ -250,6 +289,10 @@ export const RUN_EVENT_TYPES = [
   "approval.resolved",
   "delegation.started",
   "delegation.finished",
+  "run.queue",
+  "child.started",
+  "child.merged",
+  "review.requested",
   "card",
   "usage",
   "context.compacted",

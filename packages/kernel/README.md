@@ -507,10 +507,14 @@ type RunEvent = { runId: string; seq: number; at: string } & RunEventBody;
 | `approval.resolved` | `approvalId`, `status: approved \| denied \| expired \| cancelled`, `via?` |
 | `delegation.started` | `delegationId`, `toAgentId`, `childSessionId`, `childRunId`, `task` |
 | `delegation.finished` | `delegationId`, `state`, `summary`, `costMicrousd` |
+| `run.queue` | `ahead`: queued runs that start before this one (0 = next) |
+| `child.started` | `childId`, `childThreadId`, `agentId`, `title`, `kind: stacked \| independent`, `branch`, `task` |
+| `child.merged` | `childId`, `childThreadId`, `title`, `sha`, `files`, `additions`, `deletions` |
+| `review.requested` | `reviewItemId`, `childId`, `childThreadId`, `title`, `kind: child_merge \| pull_request`, `reasons`, `files`, `lines` |
 | `card` | `toolCallId?`, `card` |
 | `usage` | `turns`, `costMicrousd`, `estimated`, `inputTokens?`, `outputTokens?`, `contextTokens?`, `contextLimitTokens?` |
 | `context.compacted` | `trigger: auto \| manual`, `preTokens?` |
-| `notice` | `code` (one of `NOTICE_CODES`), `message`. Delegation adds `delegation_refused`, `delegation_stopped`, `delegation_interrupted` |
+| `notice` | `code` (one of `NOTICE_CODES`), `message`. Delegation adds `delegation_refused`, `delegation_stopped`, `delegation_interrupted`; a run's test database adds `test_db_unavailable` |
 | `report` | `report: FinalReport` |
 | `error` | `message` |
 

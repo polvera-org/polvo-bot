@@ -86,6 +86,13 @@ export interface KernelEvents {
   "automation.changed": { spaceId: string; automationId: string };
   "automation.run.changed": { spaceId: string; automationId: string; automationRunId: string };
   "page.changed": { spaceId: string; pageId: string };
+  /** A review item was created in state open. */
+  "review.requested": {
+    spaceId: string;
+    reviewItemId: string;
+    childId: string;
+    leadThreadId: string;
+  };
 }
 
 export interface Kernel {
