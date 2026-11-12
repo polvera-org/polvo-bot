@@ -139,7 +139,7 @@ steps:
     title: "Release to the homelab and check /api/office answers (Nova)"
     depends_on: [full-run]
     artifacts: []
-    status: blocked
+    status: done
 
   - id: owner-test
     phase: verify
@@ -147,7 +147,7 @@ steps:
     title: "Owner asks Polvo for Quill and Scout in parallel and watches /office (human)"
     depends_on: [release]
     artifacts: []
-    status: todo
+    status: doing
 
   # ---- document -------------------------------------------------------------------------------------
   - id: docs
