@@ -281,6 +281,22 @@ cmd_install() {
     warn "POLVO_TEST_PG_URL is empty: runs get no test database (env.example)"
   fi
 
+  # The ephemeral port range (review M2): a test server bound to port 0 gets a port from it, and
+  # polvo.nft opens it on loopback to the pool. Read, never changed (it is host-wide).
+  local eph_first eph_last
+  read -r eph_first eph_last </proc/sys/net/ipv4/ip_local_port_range ||
+    die "cannot read /proc/sys/net/ipv4/ip_local_port_range"
+  if [[ ! $eph_first =~ ^[0-9]+$ || ! $eph_last =~ ^[0-9]+$ ]] || ((eph_first < 1024 || eph_first > eph_last || eph_last > 65535)); then
+    die "net.ipv4.ip_local_port_range is \"$eph_first $eph_last\": expected two ports from 1024 to 65535, low first"
+  fi
+  overlaps() { (($1 <= eph_last && $2 >= eph_first)); }
+  ! overlaps 4420 4430 || die "the ephemeral port range $eph_first-$eph_last overlaps polvo's ports 4420-4430 (net.ipv4.ip_local_port_range)"
+  ! overlaps "$pgport" "$pgport" || die "the ephemeral port range $eph_first-$eph_last holds POLVO_PG_PORT $pgport: pick a Postgres port below $eph_first"
+  [[ -z $testport ]] || ! overlaps "$testport" "$testport" ||
+    die "the ephemeral port range $eph_first-$eph_last holds POLVO_TEST_PG_PORT $testport: pick a port below $eph_first"
+  ! overlaps "$run_first" "$run_last" ||
+    die "the ephemeral port range $eph_first-$eph_last overlaps the run slots' ports $run_first-$run_last (lower POLVO_MAX_RUNS)"
+
   # The Claude Code binary every pool user runs. ProtectHome=yes hides /home and /root from the
   # service, so a binary (or symlink target) there exists for you and not for polvo-api.
   local claude_bin claude_real
@@ -417,8 +433,9 @@ EOF
   local testpg_sed=(-e '/@TEST_PG_PORT@/d')
   [[ -n $testurl ]] && testpg_sed=(-e "s/@TEST_PG_PORT@/$testport/g")
   sed -e "s/@POOL_FIRST@/$first/g" -e "s/@POOL_LAST@/$last/g" "${untrusted_sed[@]}" "${testpg_sed[@]}" \
-    -e "s/@RUN_PORT_FIRST@/$run_first/g" -e "s/@RUN_PORT_LAST@/$run_last/g" "$HERE/polvo.nft" >"$rendered"
-  grep -q '@POOL_\|@UNTRUSTED_\|@TEST_PG_PORT@\|@RUN_PORT_' "$rendered" && die "polvo.nft: a placeholder was left unreplaced"
+    -e "s/@RUN_PORT_FIRST@/$run_first/g" -e "s/@RUN_PORT_LAST@/$run_last/g" \
+    -e "s/@EPHEMERAL_FIRST@/$eph_first/g" -e "s/@EPHEMERAL_LAST@/$eph_last/g" "$HERE/polvo.nft" >"$rendered"
+  grep -q '@POOL_\|@UNTRUSTED_\|@TEST_PG_PORT@\|@RUN_PORT_\|@EPHEMERAL_' "$rendered" && die "polvo.nft: a placeholder was left unreplaced"
   nft -c -f "$rendered" || die "nft rejected the rendered table; nothing loaded"
   CHANGED=0
   install_file "$rendered" "$ETC/polvo.nft" 0644
@@ -823,7 +840,9 @@ cmd_verify() {
   maxruns=$(env_get POLVO_MAX_RUNS)
   [[ $maxruns =~ ^[0-9]+$ ]] || maxruns=4
   run_last=$((20000 + 100 * maxruns - 1))
-  if nft list chain inet polvo harness_out 2>/dev/null | grep -q "oifname \"lo\" tcp dport 20000-$run_last accept"; then
+  local chain
+  chain=$(nft list chain inet polvo harness_out 2>/dev/null || true)
+  if grep -q "ip daddr 127.0.0.0/8 tcp dport 20000-$run_last accept" <<<"$chain"; then
     pass "the run slots' rule opens loopback 20000-$run_last to the pool (POLVO_MAX_RUNS=$maxruns)"
   else fail "the loaded table has no rule for loopback 20000-$run_last: rerun install after changing POLVO_MAX_RUNS"; fi
   # The rule must expose nothing that is already there: no listener in the range. A run's own
@@ -832,6 +851,55 @@ cmd_verify() {
   if [[ -z $listening ]]; then pass "nothing listens on a port of the run slots' range (20000-$run_last)"; else
     fail "something listens in the run slots' range 20000-$run_last (fine only if a run's own test server is up right now):"
     printf '%s\n' "$listening"
+  fi
+
+  # A pool user's own test server and client (review M1, M2): one process listens on 127.0.0.1
+  # and connects to itself, so the server's replies go to the client's ephemeral port. Without
+  # the reply rule the SYN-ACK is rejected; without the ephemeral rule a port-0 server is.
+  local eph_first eph_last rt_js
+  read -r eph_first eph_last </proc/sys/net/ipv4/ip_local_port_range
+  if grep -q 'oifname "lo" ct direction reply accept' <<<"$chain"; then
+    pass "loopback replies to a pool user's own connections pass (ct direction reply)"
+  else fail "the loaded table has no loopback reply rule: rerun install"; fi
+  if grep -q "ip daddr 127.0.0.0/8 tcp dport $eph_first-$eph_last accept" <<<"$chain"; then
+    pass "the ephemeral rule opens loopback $eph_first-$eph_last to the pool (ip_local_port_range)"
+  else fail "the loaded table has no rule for loopback $eph_first-$eph_last (ip_local_port_range changed? rerun install)"; fi
+  rt_js='const net = require("net");
+const srv = net.createServer((s) => s.end("ok"));
+srv.on("error", (e) => { console.error(e.message); process.exit(2); });
+srv.listen(Number(process.argv[1]), "127.0.0.1", () => {
+  const c = net.connect(srv.address().port, "127.0.0.1");
+  let got = "";
+  c.on("data", (d) => (got += d));
+  c.on("end", () => process.exit(got === "ok" ? 0 : 1));
+  c.on("error", (e) => { console.error(e.message); process.exit(1); });
+});
+setTimeout(() => { console.error("timed out"); process.exit(1); }, 5000);'
+  if ss -H -tln "sport = :$run_last" | grep -q .; then
+    note "port $run_last is in use: the same-user round trip on a slot port was skipped"
+  elif (cd / && as_pool "$uid" node -e "$rt_js" "$run_last") 2>/dev/null; then
+    pass "$first_user reaches its own test server on a slot port (127.0.0.1:$run_last, round trip)"
+  else fail "$first_user cannot reach its own test server on 127.0.0.1:$run_last (the reply rule is missing or wrong)"; fi
+  if (cd / && as_pool "$uid" node -e "$rt_js" 0) 2>/dev/null; then
+    pass "$first_user reaches its own test server on port 0 (an ephemeral port, round trip)"
+  else fail "$first_user cannot reach its own test server on port 0 (the ephemeral rule is missing or wrong)"; fi
+  # What the ephemeral rule exposes: loopback listeners in that range that are not a pool user's.
+  local pool_uids exposed
+  pool_uids=$(pool_users | xargs -r -n 1 id -u | tr '\n' ' ')
+  exposed=$(ss -H -tlnep | awk -v lo="$eph_first" -v hi="$eph_last" -v pool="$pool_uids" '
+    BEGIN { n = split(pool, u, " "); for (i = 1; i <= n; i++) P[u[i]] = 1 }
+    {
+      k = split($4, a, ":"); port = a[k] + 0; host = substr($4, 1, length($4) - length(a[k]) - 1)
+      if (port < lo || port > hi) next
+      if (host !~ /^(127\.|\[::1\]|0\.0\.0\.0|\[::\]|\*|\[::ffff:127\.)/) next
+      uid = 0; proc = ""
+      for (i = 6; i <= NF; i++) { if ($i ~ /^uid:/) uid = substr($i, 5) + 0; if ($i ~ /^users:/) proc = $i }
+      if (uid in P) next
+      print "      " $4 " uid " uid " " proc
+    }')
+  if [[ -z $exposed ]]; then pass "no other user listens on loopback in the ephemeral range ($eph_first-$eph_last)"; else
+    warn "these loopback listeners in $eph_first-$eph_last are reachable by every pool user (docs/security.md, Orchestration: accepted risks):"
+    printf '%s\n' "$exposed"
   fi
   if systemctl is-active --quiet polvo-api; then
     if as_pool "$uid" bash -c 'exec 3<>/dev/tcp/127.0.0.1/4421' 2>/dev/null; then pass "$first_user reaches the MCP proxy (4421)"; else fail "$first_user cannot reach the MCP proxy on 127.0.0.1:4421"; fi

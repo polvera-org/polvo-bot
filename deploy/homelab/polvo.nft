@@ -7,15 +7,20 @@
 # /etc/polvo/polvo.nft. polvo-firewall.service loads it; polvo-api.service refuses to start while
 # the table is missing. It also fills in the test Postgres port from POLVO_TEST_PG_PORT (that
 # line is removed when POLVO_TEST_PG_URL is empty) and the run slots' port range from
-# POLVO_MAX_RUNS: 20000 to 20000 + 100 * POLVO_MAX_RUNS - 1. It refuses a file with a
-# placeholder left. Changing POLVO_MAX_RUNS: rerun install, so the range follows.
+# POLVO_MAX_RUNS: 20000 to 20000 + 100 * POLVO_MAX_RUNS - 1, and the ephemeral port range from
+# /proc/sys/net/ipv4/ip_local_port_range (refused when it overlaps 4420-4430, a Postgres port or
+# the run slots). It refuses a file with a placeholder left. Changing POLVO_MAX_RUNS or that
+# sysctl: rerun install, so the ranges follow.
 #
 # What it does: any packet sent by a process running as a pool uid is accepted only when it goes
 # out on loopback to TCP 4421 (the MCP tool proxy), 4422 (the egress proxy), 4423 (the model
 # API proxy, which adds the Claude credential host-side: S-01), the test Postgres port (default
 # 5442, design 10.3: a separate server where each run has its own role and database; the live
-# Postgres stays closed), or a port of the run slots' range (each run's own test servers listen
-# on its POLVO_PORT_BASE and the 99 ports after it; design C12). A sandbox slot uid (Auto fix's
+# Postgres stays closed), a port of the run slots' range (each run's own test servers listen
+# on its POLVO_PORT_BASE and the 99 ports after it; design C12), or a port of the ephemeral range
+# (a test server bound to port 0). The last three only to a loopback address (127.0.0.0/8, ::1),
+# not to the host's own LAN or tailnet address. Reply packets on loopback (a pool user's test
+# server answering its own client) pass: the connection was allowed when it was opened. A sandbox slot uid (Auto fix's
 # checks, S-03) may reach 4422 only, and the egress proxy lets it reach the package registry when
 # the command asked for it. Everything else from those uids is rejected: the internet, the LAN,
 # the tailnet, DNS, the live Postgres (whatever POLVO_PG_PORT is), the API (4420), the pages listener
@@ -29,7 +34,10 @@
 # The slot range matches the destination port only, and slots are numbered for the whole
 # process: a pool user of one space can reach a test server another space's run opened on its
 # slot's ports (design 16.2, accepted while every space is the owner's). Nothing of polvo's own
-# listens in that range; `deploy.sh verify` checks that nothing else does either.
+# listens in that range; `deploy.sh verify` checks that nothing else does either. The ephemeral
+# range is the same kind of exposure, wider: any user's loopback listener on a random port
+# (docs/security.md, "Orchestration: accepted risks"); `deploy.sh verify` lists the ones that
+# are not a pool user's.
 #
 # What it does not cover: UNIX sockets (no IP packets). The pool users are in no group that owns
 # a useful socket (not docker, not polvo), and the Postgres socket is inside the container.
@@ -45,11 +53,23 @@ delete table inet polvo
 
 table inet polvo {
 	chain harness_out {
+		# Replies on loopback of connections another socket opened (review M1): a pool user's own
+		# test server answering its own client (the SYN-ACK and data go to the client's ephemeral
+		# port). Only the reply direction: what a pool user opens stays limited to the rules below.
+		oifname "lo" ct direction reply accept
 		oifname "lo" tcp dport { 4421, 4422, 4423 } accept
-		# The test Postgres (compose service test-db, POLVO_TEST_PG_PORT), loopback only.
-		oifname "lo" tcp dport @TEST_PG_PORT@ accept
-		# The run slots' ports (POLVO_PORT_BASE of each slot), loopback only, exactly the range.
-		oifname "lo" tcp dport @RUN_PORT_FIRST@-@RUN_PORT_LAST@ accept
+		# The test Postgres (compose service test-db, POLVO_TEST_PG_PORT), loopback addresses only
+		# (review m8: oifname "lo" alone also matches the host's own LAN and tailnet addresses).
+		oifname "lo" ip daddr 127.0.0.0/8 tcp dport @TEST_PG_PORT@ accept
+		oifname "lo" ip6 daddr ::1 tcp dport @TEST_PG_PORT@ accept
+		# The run slots' ports (POLVO_PORT_BASE of each slot), loopback addresses only, exactly the range.
+		oifname "lo" ip daddr 127.0.0.0/8 tcp dport @RUN_PORT_FIRST@-@RUN_PORT_LAST@ accept
+		oifname "lo" ip6 daddr ::1 tcp dport @RUN_PORT_FIRST@-@RUN_PORT_LAST@ accept
+		# The ephemeral range (net.ipv4.ip_local_port_range, read at install): a test server bound to
+		# port 0 (review M2). Loopback addresses only. It also reaches other users' loopback
+		# listeners in that range: docs/security.md, "Orchestration: accepted risks".
+		oifname "lo" ip daddr 127.0.0.0/8 tcp dport @EPHEMERAL_FIRST@-@EPHEMERAL_LAST@ accept
+		oifname "lo" ip6 daddr ::1 tcp dport @EPHEMERAL_FIRST@-@EPHEMERAL_LAST@ accept
 		counter reject with icmpx type admin-prohibited
 	}
 
