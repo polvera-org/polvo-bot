@@ -101,7 +101,7 @@ export function useTeamDemo() {
   return useMutation({
     mutationFn: (body: TeamDemo) => request<unknown>("/team/demo", { method: "POST", body }),
     onSuccess: async (_r, body) => {
-      await invalidate("team");
+      await Promise.all([invalidate("team"), invalidate("office")]);
       if (body.scenario === "ready-made")
         await Promise.all([invalidate("agents"), invalidate("threads")]);
     },

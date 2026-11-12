@@ -10,7 +10,7 @@ import {
   type DelegationRefusal,
 } from "@polvo/shared";
 
-import type { Agent, DelegationEdge } from "../../api";
+import type { Agent, DelegationEdge, OfficeAgentDto, OfficeDto } from "../../api";
 import { agentSeed } from "../../lib/agents";
 
 export interface Member {
@@ -32,14 +32,37 @@ export interface Team {
   askersOf: (id: string) => Member[];
   /** The line is being used right now (a helper is working for the agent that asked). */
   inUse: (fromId: string, toId: string) => boolean;
-  /** The agent that this one is working for right now, if any. */
-  workingFor: (id: string) => Member | null;
+  /** Everyone this agent is working for right now, you first; empty when it is not. */
+  workingFor: (id: string) => Asker[];
+  /** How many runs of this agent go at once, and wait. Known only on the office. */
+  runsOf: (id: string) => Runs | undefined;
   has: (fromId: string, toId: string) => boolean;
+}
+
+/** Someone an agent is working for: you, or another agent that handed it work. */
+export type Asker =
+  { kind: "owner"; id: null; name: string } | { kind: "agent"; id: string; name: string };
+
+export interface Runs {
+  /** Runs in a slot now. */
+  running: number;
+  /** Runs queued for a slot. */
+  waiting: number;
 }
 
 const lineKey = (from: string, to: string) => `${from}>${to}`;
 
-export function buildTeam(agents: readonly Agent[], edges: readonly DelegationEdge[]): Team {
+/**
+ * `office`: who is running right now (`GET /api/office`). A line is in use when its edge says so
+ * or when its helper runs for the agent at its top; an agent works for everyone the office
+ * names, plus the agents on its lines in use. A run in a child chat thus lights its lead's line
+ * too, which the edges alone do not know about.
+ */
+export function buildTeam(
+  agents: readonly Agent[],
+  edges: readonly DelegationEdge[],
+  office?: OfficeDto,
+): Team {
   const members: Member[] = agents.map((a) => ({
     id: a.id,
     name: a.name,
@@ -48,8 +71,20 @@ export function buildTeam(agents: readonly Agent[], edges: readonly DelegationEd
     helperOnly: !a.directChat,
   }));
   const byId = new Map(members.map((m) => [m.id, m]));
+  const now = office ? new Map(office.agents.map((a) => [a.agentId, a])) : null;
+  // A line is in use while its helper runs for the agent at its top.
+  const servedBy = (from: string, to: string) => {
+    const a = now?.get(to);
+    return (
+      !!a && a.running > 0 && a.workingFor.some((w) => w.kind === "agent" && w.agentId === from)
+    );
+  };
   // A line to an agent that is gone (or not loaded yet) draws nothing.
-  const lines = edges.filter((e) => byId.has(e.fromAgentId) && byId.has(e.toAgentId));
+  const lines = edges
+    .filter((e) => byId.has(e.fromAgentId) && byId.has(e.toAgentId))
+    .map((e) =>
+      now && !e.inUse && servedBy(e.fromAgentId, e.toAgentId) ? { ...e, inUse: true } : e,
+    );
   const keys = new Set(lines.map((l) => lineKey(l.fromAgentId, l.toAgentId)));
   const busy = new Set(
     lines.filter((l) => l.inUse).map((l) => lineKey(l.fromAgentId, l.toAgentId)),
@@ -77,11 +112,41 @@ export function buildTeam(agents: readonly Agent[], edges: readonly DelegationEd
     askersOf,
     inUse: (from, to) => busy.has(lineKey(from, to)),
     workingFor: (id) => {
-      const l = lines.find((x) => x.inUse && x.toAgentId === id);
-      return l ? byId.get(l.fromAgentId)! : null;
+      const named = askersFromOffice(now?.get(id), byId);
+      // The lines in use add every agent that handed this one work, in the members' order.
+      const onLines = lines
+        .filter((x) => x.inUse && x.toAgentId === id)
+        .map((x) => byId.get(x.fromAgentId)!)
+        .sort(byOrder)
+        .filter((m) => !named.some((a) => a.id === m.id))
+        .map((m) => ({ kind: "agent" as const, id: m.id, name: m.name }));
+      return [...named, ...onLines];
+    },
+    runsOf: (id) => {
+      if (!now) return undefined;
+      const a = now.get(id);
+      return { running: a?.running ?? 0, waiting: a?.waiting ?? 0 };
     },
     has: (from, to) => keys.has(lineKey(from, to)),
   };
+}
+
+/**
+ * Who a running agent works for, as the office says: you first, then the agents, each once. An
+ * agent that is gone keeps the name the office gave it. Nothing while it only waits.
+ */
+function askersFromOffice(a: OfficeAgentDto | undefined, byId: Map<string, Member>): Asker[] {
+  if (!a || a.running === 0) return [];
+  const seen = new Set<string>();
+  const out: Asker[] = [];
+  if (a.workingFor.some((w) => w.kind === "owner"))
+    out.push({ kind: "owner", id: null, name: "you" });
+  for (const w of a.workingFor) {
+    if (w.kind !== "agent" || !w.agentId || seen.has(w.agentId)) continue;
+    seen.add(w.agentId);
+    out.push({ kind: "agent", id: w.agentId, name: byId.get(w.agentId)?.name ?? w.name });
+  }
+  return out;
 }
 
 /**
@@ -186,19 +251,60 @@ export interface MemberNow {
 }
 
 /**
+ * The word under a name for who an agent works for: "for Polvo", "for Polvo, Juno",
+ * "for Polvo, Juno +2", "for you, Polvo". Null when it works for you alone (the word is then
+ * "Working") or for nobody.
+ */
+export function forWord(askers: readonly Asker[]): string | null {
+  if (askers.length === 0 || (askers.length === 1 && askers[0]!.kind === "owner")) return null;
+  const n = askers.map((a) => a.name);
+  return n.length <= 2 ? `for ${n.join(", ")}` : `for ${n[0]}, ${n[1]} +${n.length - 2}`;
+}
+
+/** "Working for Polvo and Juno", for a row; null when it works for nobody. */
+export function forLine(askers: readonly Asker[]): string | null {
+  return askers.length ? `Working for ${names(askers)}` : null;
+}
+
+/** "Working for Polvo and Juno right now.", "Working for you right now." */
+export function forSentence(askers: readonly Asker[]): string {
+  return `${forLine(askers) ?? "Working"} right now.`;
+}
+
+/** "1 run waits for a free place.", "2 more wait for a free place." */
+function waitingSentence(waiting: number, running: boolean): string {
+  const what = running ? `${waiting} more` : `${waiting} ${waiting === 1 ? "run" : "runs"}`;
+  return `${what} ${waiting === 1 ? "waits" : "wait"} for a free place.`;
+}
+
+/** Runs going or waiting, when they decide what to show; null to let the agent's own state say. */
+function runsNow(team: Team, m: Member, live?: Live): MemberNow | null {
+  const busy = team.workingFor(m.id);
+  const runs = team.runsOf(m.id);
+  const running = busy.length > 0 || (runs?.running ?? 0) > 0;
+  const waits = runs && runs.waiting > 0 ? ` ${waitingSentence(runs.waiting, running)}` : "";
+  const yourTurn = live?.state === "needs-you" || live?.state === "failed";
+  if (running && (busy.some((a) => a.kind === "agent") || !yourTurn))
+    return {
+      state: "working",
+      word: forWord(busy) ?? "Working",
+      tone: "working",
+      sentence: `${forSentence(busy)}${waits}`,
+    };
+  if (waits && !running && !yourTurn && live?.state !== "sleeping")
+    return { state: "idle", word: "Waiting", tone: "quiet", sentence: waits.trim() };
+  return null;
+}
+
+/**
  * What to show for one agent. A hand-off in progress comes first (the picture is about who asks
- * whom), then the agent's own state, then "helper only".
+ * whom), then the agent's own state, then "helper only". On the office, runs for you alone say
+ * "Working" unless the agent needs you or failed, and runs that only wait say "Waiting".
  */
 export function memberNow(team: Team, m: Member, live?: Live): MemberNow {
   const quiet = m.helperOnly ? "helper only" : null;
-  const busy = team.workingFor(m.id);
-  if (busy)
-    return {
-      state: "working",
-      word: `for ${busy.name}`,
-      tone: "working",
-      sentence: `Working for ${busy.name} right now.`,
-    };
+  const runs = runsNow(team, m, live);
+  if (runs) return runs;
   switch (live?.state) {
     case "working":
       return { state: "working", word: "Working", tone: "working", sentence: "Working right now." };

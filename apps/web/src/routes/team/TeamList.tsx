@@ -1,7 +1,7 @@
 import { PencilSimpleIcon } from "@phosphor-icons/react/dist/csr/PencilSimple";
 import { AgentAvatar, Icon, NavRow, RowGroup } from "@polvo/ui";
 
-import { memberNow, summary, type LiveOf, type Team } from "./model";
+import { forLine, memberNow, summary, type LiveOf, type Team } from "./model";
 
 /**
  * The same team as a list: one row per agent, in the picture's order (those nobody asks first),
@@ -23,7 +23,9 @@ export function TeamList({
     <RowGroup title="Your team" className="team-list">
       {ordered.map((m) => {
         const helpers = team.helpersOf(m.id);
-        const busyFor = team.workingFor(m.id);
+        const askers = team.workingFor(m.id);
+        // Work handed over says who for; a run of your own is only the word "Working".
+        const busyFor = askers.some((a) => a.kind === "agent") ? forLine(askers) : null;
         const now = memberNow(team, m, liveOf?.(m.id));
         // Its own state (working, needs you, failed, paused) is a word next to its name; a
         // hand-off in progress takes the line under it.
@@ -44,7 +46,7 @@ export function TeamList({
             description={
               <span className="team-list__line">
                 {busyFor ? (
-                  <span className="team-busy-word">Working for {busyFor.name}</span>
+                  <span className="team-busy-word">{busyFor}</span>
                 ) : helpers.length ? (
                   <>
                     <span>Can ask</span>

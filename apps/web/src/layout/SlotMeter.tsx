@@ -1,35 +1,41 @@
+import { NavLink } from "react-router";
+
 import { useCapacity, type CapacityDto } from "../api";
 
-/** "3 of 4 running · 2 waiting": the words of the meter, also its accessible name. */
+/** "3 of 4 running · 2 waiting": the office's header line. */
 export function slotWords(c: CapacityDto): string {
   const running = `${Math.min(c.running, c.max)} of ${c.max} running`;
   return c.queued > 0 ? `${running} · ${c.queued} waiting` : running;
 }
 
+/** "3 out of 6 running · 2 waiting": the sidebar's line, after "Overview". */
+export function meterWords(c: CapacityDto): string {
+  const running = `${Math.min(c.running, c.max)} out of ${c.max} running`;
+  return c.queued > 0 ? `${running} · ${c.queued} waiting` : running;
+}
+
 /**
- * How busy the machine is: one pip per run slot, sky while a run holds it, and how many runs wait
- * for one. Quiet at the top of the chat list; says nothing until the numbers are in.
+ * How busy the machine is, in words only, at the top of the chat list:
+ * "OVERVIEW · 3 OUT OF 6 RUNNING · 2 WAITING". Overview is a link to the office (`/office`),
+ * where the team is drawn live. Says nothing until the numbers are in.
  */
 export function SlotMeter() {
-  const capacity = useCapacity();
-  const c = capacity.data;
+  const c = useCapacity().data;
   if (!c) return null;
-  const words = slotWords(c);
-  const full = c.running >= c.max;
+  const words = meterWords(c);
   return (
-    <div
-      className={`slot-meter${full ? " slot-meter--full" : ""}`}
-      role="status"
-      aria-label={`Run slots: ${words}`}
+    <p
+      className={`slot-meter${c.running >= c.max ? " slot-meter--full" : ""}`}
       data-testid="slot-meter"
       title="Runs at once on this machine. More wait their turn."
     >
-      <span className="slot-meter__pips" aria-hidden="true">
-        {Array.from({ length: c.max }, (_, i) => (
-          <span key={i} className={`slot-meter__pip${i < c.running ? " is-on" : ""}`} />
-        ))}
+      <NavLink className="polvo-link slot-meter__link" to="/office">
+        Overview
+      </NavLink>
+      <span aria-hidden="true"> · </span>
+      <span className="slot-meter__words" role="status" aria-label={`Run slots: ${words}`}>
+        {words}
       </span>
-      <span className="slot-meter__words">{words}</span>
-    </div>
+    </p>
   );
 }

@@ -143,7 +143,7 @@ describe("the team model", () => {
 
   it("marks a helper at work and an agent only other agents talk to", () => {
     const t = buildTeam([agent(1), agent(6, false)], [edge(1, 6, true)]);
-    expect(t.workingFor(id(6))?.name).toBe("Juno");
+    expect(t.workingFor(id(6)).map((a) => a.name)).toEqual(["Juno"]);
     expect(t.inUse(id(1), id(6))).toBe(true);
     expect(t.byId.get(id(6))!.helperOnly).toBe(true);
   });

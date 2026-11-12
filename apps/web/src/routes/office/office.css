@@ -1,0 +1,19 @@
+/* The office: the team picture, read-only, under one quiet line. Tokens only; nothing boxed. */
+
+.office-page {
+  display: grid;
+  gap: var(--polvo-space-5);
+  min-width: 0;
+  padding-bottom: var(--polvo-space-7);
+}
+.office-page__picture {
+  min-width: 0;
+}
+/* "5 of 6 running · 2 waiting": the label mono, quiet, as the sidebar says it. */
+.office-page__line {
+  font-family: var(--polvo-font-mono);
+  font-size: var(--polvo-text-xs);
+  letter-spacing: var(--polvo-tracking-label);
+  text-transform: uppercase;
+  color: var(--polvo-text-muted);
+}

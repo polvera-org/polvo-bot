@@ -324,33 +324,36 @@ a.link {
   padding: 0 var(--polvo-space-2) var(--polvo-space-2) calc(var(--polvo-space-3) + 44px);
 }
 
-/* ---- run slots: quiet pips at the top of the list ---- */
+/* ---- run slots: one quiet line at the top of the list, "Overview" a link to the office ---- */
 
 .slot-meter {
-  display: flex;
-  align-items: center;
-  gap: var(--polvo-space-2);
+  margin: 0;
   padding: var(--polvo-space-1) var(--polvo-space-3) var(--polvo-space-2);
   font-family: var(--polvo-font-mono);
   font-size: var(--polvo-text-xs);
+  line-height: 1.5;
   letter-spacing: var(--polvo-tracking-label);
   text-transform: uppercase;
   color: var(--polvo-text-subtle);
 }
-.slot-meter__pips {
-  display: inline-flex;
-  gap: 3px;
-}
-.slot-meter__pip {
-  width: 10px;
-  height: 6px;
-  border: 1px solid var(--polvo-border-strong);
-  border-radius: var(--polvo-radius-full);
-}
-.slot-meter__pip.is-on {
-  background-color: var(--polvo-sky);
-  border-color: var(--polvo-sky);
-}
 .slot-meter--full .slot-meter__words {
   color: var(--polvo-text-muted);
+}
+/* `.polvo-link` gives the sky text and the underline (sky-text reads on paper and on ink). Hover
+   and the office being open both turn it ink, so neither can hide the other; the underline
+   thickens on hover only. Same specificity for all three, so order decides nothing. */
+.slot-meter__link {
+  border-radius: var(--polvo-radius-sm);
+  text-decoration-thickness: 1px;
+}
+.slot-meter__link:hover,
+.slot-meter__link[aria-current="page"] {
+  color: var(--polvo-text);
+}
+.slot-meter__link:hover {
+  text-decoration-thickness: 2px;
+}
+.slot-meter__link:focus-visible {
+  outline: 2px solid var(--polvo-focus-ring);
+  outline-offset: 2px;
 }

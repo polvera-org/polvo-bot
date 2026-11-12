@@ -765,8 +765,9 @@ export function orchestration(out: ChatSeed): OrchestrationSeed {
     note(4, CHAT.leadChecks, spec("pullRequest").reported!, [entry("pullRequest")]),
   ];
 
-  // Slots on this machine: every one busy, three runs waiting (the queued child is the third).
-  const capacity: CapacityRow[] = [{ id: "capacity", max: 4, running: 4, queued: 3 }];
+  // Slots on this machine: five of six busy, two runs waiting (the queued child, and Zine
+  // Editor's run in the polvera office, `fixtures/office.ts`).
+  const capacity: CapacityRow[] = [{ id: "capacity", max: 6, running: 5, queued: 2 }];
 
   return { threads, children, reviews, notes, capacity };
 }

@@ -7,7 +7,14 @@ import { XIcon } from "@phosphor-icons/react/dist/csr/X";
 import { AgentAvatar, Button, Icon, IconButton, NavRow, RowGroup, Sheet } from "@polvo/ui";
 import { useNavigate } from "react-router";
 
-import { askedBySentence, canAskSentence, whyNot, type Member, type Team } from "./model";
+import {
+  askedBySentence,
+  canAskSentence,
+  forSentence,
+  whyNot,
+  type Member,
+  type Team,
+} from "./model";
 import type { TeamEdit } from "./useTeamEdit";
 
 /** What the sheet shows: pick who needs a helper, one agent, or the helper picker for one agent. */
@@ -119,7 +126,8 @@ function AgentView({
 }) {
   const helpers = team.helpersOf(member.id);
   const askers = team.askersOf(member.id);
-  const busyFor = team.workingFor(member.id);
+  const servingFor = team.workingFor(member.id);
+  const busyFor = servingFor.length > 0;
   const others = team.members.length - 1;
 
   return (
@@ -135,9 +143,7 @@ function AgentView({
         <div className="team-sheet__hero-text">
           <p className="team-sheet__sentence">{canAskSentence(team, member)}</p>
           <p className="team-sheet__muted">{askedBySentence(team, member)}</p>
-          {busyFor ? (
-            <p className="team-sheet__busy">Working for {busyFor.name} right now.</p>
-          ) : null}
+          {busyFor ? <p className="team-sheet__busy">{forSentence(servingFor)}</p> : null}
         </div>
       </div>
 

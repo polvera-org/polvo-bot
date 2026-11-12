@@ -49,7 +49,7 @@ describe("the chat list: chats grouped per agent", () => {
   it("shows how many run slots are in use, and how many runs wait", async () => {
     renderApp("/", polvera);
     const meter = await screen.findByTestId("slot-meter");
-    expect(meter).toHaveTextContent("4 of 4 running · 3 waiting");
+    expect(meter).toHaveTextContent("Overview · 5 out of 6 running · 2 waiting");
   });
 });
 
