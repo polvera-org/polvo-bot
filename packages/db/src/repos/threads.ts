@@ -1,17 +1,41 @@
 import { randomUUID } from "node:crypto";
 
-import { and, asc, desc, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  ne,
+  or,
+  sql,
+} from "drizzle-orm";
 
 import type { TenantDb } from "../pool.js";
-import { agents, automations, messages, runs, sessions, threads } from "../schema/tenant.js";
-import type { PickedBy, SegmentReason, ThreadState } from "../schema/tenant.js";
+import {
+  agents,
+  automations,
+  channelBindings,
+  messages,
+  runs,
+  sessions,
+  threads,
+} from "../schema/tenant.js";
+import type { PickedBy, SegmentReason, ThreadOrigin, ThreadState } from "../schema/tenant.js";
+import type { ChannelBinding } from "./channels.js";
 import type { Message } from "./messages.js";
 import type { Run } from "./runs.js";
 import type { Session } from "./sessions.js";
 import { one, preview } from "./util.js";
 
 /**
- * Threads (direction 2 and 3): one persistent thread per agent, and one per routine. A thread
+ * Threads (direction 2 and 3): chats. An agent has one default chat and any number of others
+ * (opened by the owner, made by a channel conversation, or started by a lead's `spawn`); a
+ * routine has one thread. A thread
  * is an ordered list of segments; a segment is one session. The owner sees one scroll:
  * messages and runs of every segment, ordered by the space-wide transcript `seq`.
  *
@@ -62,16 +86,25 @@ export interface SegmentStart {
 
 // ── Get or create ──────────────────────────────────────────────────────────
 
+/** The agent's default chat, or null. */
+export async function getDefaultThread(db: TenantDb, agentId: string): Promise<Thread | null> {
+  const [row] = await db
+    .select()
+    .from(threads)
+    .where(and(eq(threads.agentId, agentId), eq(threads.isDefault, true)));
+  return row ?? null;
+}
+
 /**
- * The agent's thread, created on first use. Safe under concurrency: the unique index on
- * `agent_id` lets exactly one insert win; the others read it.
+ * The agent's default chat, created on first use. Safe under concurrency: the partial unique
+ * index `threads_default_uq` lets exactly one insert win; the others read it.
  */
-export async function getOrCreateAgentThread(
+export async function getOrCreateDefaultThread(
   db: TenantDb,
   agentId: string,
   opts: { title?: string } = {},
 ): Promise<Thread> {
-  const existing = await getThreadByAgent(db, agentId);
+  const existing = await getDefaultThread(db, agentId);
   if (existing) return existing;
   const title =
     opts.title ??
@@ -79,8 +112,140 @@ export async function getOrCreateAgentThread(
       await db.select({ name: agents.name }).from(agents).where(eq(agents.id, agentId)),
       `agent ${agentId}`,
     ).name;
-  await db.insert(threads).values({ kind: "agent", agentId, title }).onConflictDoNothing();
-  return one(await db.select().from(threads).where(eq(threads.agentId, agentId)), "agent thread");
+  await db
+    .insert(threads)
+    .values({ kind: "agent", agentId, title, isDefault: true, origin: "owner" })
+    .onConflictDoNothing();
+  return one(
+    await db
+      .select()
+      .from(threads)
+      .where(and(eq(threads.agentId, agentId), eq(threads.isDefault, true))),
+    "agent default thread",
+  );
+}
+
+/** Kept so nothing else breaks: the same function under the old name. */
+export const getOrCreateAgentThread = getOrCreateDefaultThread;
+
+/**
+ * A chat of the agent that is not the default one. `origin: "child"` needs `parentThreadId`,
+ * `origin: "channel"` needs `originKey` (check constraints). A second chat with a taken channel
+ * key is a unique violation (`threads_origin_key_uq`).
+ */
+export async function createThread(
+  db: TenantDb,
+  input: {
+    agentId: string;
+    title?: string;
+    origin: ThreadOrigin;
+    originKey?: string | null;
+    parentThreadId?: string | null;
+  },
+): Promise<Thread> {
+  return one(
+    await db
+      .insert(threads)
+      .values({
+        kind: "agent",
+        agentId: input.agentId,
+        title: input.title ?? "",
+        isDefault: false,
+        origin: input.origin,
+        originKey: input.originKey ?? null,
+        parentThreadId: input.parentThreadId ?? null,
+      })
+      .returning(),
+    "insert threads",
+  );
+}
+
+/** The chat a channel conversation made (`<channelId>:<conversationKey>`), or null. */
+export async function getThreadByOriginKey(
+  db: TenantDb,
+  originKey: string,
+): Promise<Thread | null> {
+  const [row] = await db
+    .select()
+    .from(threads)
+    .where(and(eq(threads.origin, "channel"), eq(threads.originKey, originKey)));
+  return row ?? null;
+}
+
+/**
+ * One agent's chats, newest activity first (keyset: pass the last row's `{ lastActivityAt, id }`
+ * as `before`). `archived: false` (default) lists live chats, `true` only archived ones.
+ * `children: false` (default) leaves out child chats, `true` lists them too.
+ */
+export async function listAgentThreads(
+  db: TenantDb,
+  agentId: string,
+  o: {
+    archived?: boolean;
+    children?: boolean;
+    before?: { lastActivityAt: Date; id: string };
+    limit?: number;
+  } = {},
+): Promise<Thread[]> {
+  return db
+    .select()
+    .from(threads)
+    .where(
+      and(
+        eq(threads.agentId, agentId),
+        o.archived ? isNotNull(threads.archivedAt) : isNull(threads.archivedAt),
+        o.children ? undefined : ne(threads.origin, "child"),
+        o.before
+          ? or(
+              lt(threads.lastActivityAt, o.before.lastActivityAt),
+              and(eq(threads.lastActivityAt, o.before.lastActivityAt), lt(threads.id, o.before.id)),
+            )
+          : undefined,
+      ),
+    )
+    .orderBy(desc(threads.lastActivityAt), desc(threads.id))
+    .limit(Math.max(1, Math.min(o.limit ?? 30, 500)));
+}
+
+/** Chats of the agent that are not default, not archived and not children. */
+export async function countOtherThreads(db: TenantDb, agentId: string): Promise<number> {
+  const [row] = await db
+    .select({ n: count() })
+    .from(threads)
+    .where(
+      and(
+        eq(threads.agentId, agentId),
+        eq(threads.isDefault, false),
+        isNull(threads.archivedAt),
+        ne(threads.origin, "child"),
+      ),
+    );
+  return row?.n ?? 0;
+}
+
+/** Archives every chat of the agent that is not archived yet. Returns how many. */
+export async function archiveAgentThreads(db: TenantDb, agentId: string): Promise<number> {
+  const rows = await db
+    .update(threads)
+    .set({ archivedAt: sql`now()`, updatedAt: sql`now()` })
+    .where(and(eq(threads.agentId, agentId), isNull(threads.archivedAt)))
+    .returning({ id: threads.id });
+  return rows.length;
+}
+
+/** The newest channel binding of any segment of the chat, by `created_at`. */
+export async function latestChannelBindingOfThread(
+  db: TenantDb,
+  threadId: string,
+): Promise<ChannelBinding | null> {
+  const [row] = await db
+    .select({ binding: channelBindings })
+    .from(channelBindings)
+    .innerJoin(sessions, eq(sessions.id, channelBindings.sessionId))
+    .where(eq(sessions.threadId, threadId))
+    .orderBy(desc(channelBindings.createdAt), desc(channelBindings.updatedAt))
+    .limit(1);
+  return row?.binding ?? null;
 }
 
 /** The routine's thread (AUTO-14), created on first use. */
@@ -112,9 +277,9 @@ export async function getThread(db: TenantDb, id: string): Promise<Thread | null
   return row ?? null;
 }
 
-export async function getThreadByAgent(db: TenantDb, agentId: string): Promise<Thread | null> {
-  const [row] = await db.select().from(threads).where(eq(threads.agentId, agentId));
-  return row ?? null;
+/** The agent's default chat, or null. (An agent has many chats; this is the default one.) */
+export function getThreadByAgent(db: TenantDb, agentId: string): Promise<Thread | null> {
+  return getDefaultThread(db, agentId);
 }
 
 export async function getThreadByAutomation(
@@ -127,9 +292,15 @@ export async function getThreadByAutomation(
 
 // ── The chat list ──────────────────────────────────────────────────────────
 
+/** How many chats besides the default one the sidebar shows per agent. */
+export const SIDEBAR_OTHER_CHATS = 5;
+
 /**
- * Threads of the space, most recent activity first, with the agent or automation they talk
- * to. Keyset paging: pass the last row's `{ lastActivityAt, id }` as `after`.
+ * The sidebar list, most recent activity first, with the agent or automation each thread talks
+ * to: per agent the default chat and the `SIDEBAR_OTHER_CHATS` newest other chats that are not
+ * archived and not children, then the routine threads, as before. `all: true` lists every
+ * thread (recovery needs every one). Keyset paging: pass the last row's `{ lastActivityAt, id }`
+ * as `after`.
  */
 export async function listThreads(
   db: TenantDb,
@@ -137,8 +308,26 @@ export async function listThreads(
     limit?: number;
     after?: { lastActivityAt: Date; id: string };
     includeArchived?: boolean;
+    all?: boolean;
   } = {},
 ): Promise<ThreadListItem[]> {
+  const sidebar = opts.all
+    ? undefined
+    : or(
+        eq(threads.kind, "routine"),
+        eq(threads.isDefault, true),
+        sql`${threads.id} in (
+          select ranked.id from (
+            select o.id, row_number() over (
+              partition by o.agent_id order by o.last_activity_at desc, o.id desc
+            ) as rn
+            from threads o
+            where o.kind = 'agent' and not o.is_default and o.origin <> 'child'
+              and o.archived_at is null
+          ) ranked
+          where ranked.rn <= ${SIDEBAR_OTHER_CHATS}
+        )`,
+      );
   const rows = await db
     .select({
       thread: threads,
@@ -162,6 +351,7 @@ export async function listThreads(
     .where(
       and(
         opts.includeArchived ? undefined : isNull(threads.archivedAt),
+        sidebar,
         opts.after
           ? or(
               lt(threads.lastActivityAt, opts.after.lastActivityAt),

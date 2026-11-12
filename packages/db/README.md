@@ -49,8 +49,11 @@ JS number.
 
 ### Threads
 
-The product's unit (direction 2): one thread per agent and one per routine
-(`threads.agent_id` and `threads.automation_id` are unique). A thread is an ordered list
+The product's unit (direction 2): a chat. An agent has one default chat (`is_default`, unique
+per agent through `threads_default_uq`) and any number of others; `origin` says how a chat
+began: `owner`, `channel` (with a unique `origin_key`, `<channelId>:<conversationKey>`) or
+`child` (with `parent_thread_id`, the lead's chat). A routine has one thread
+(`threads.automation_id` is unique). A thread is an ordered list
 of segments; a segment is one session (`sessions.thread_id`, `segment_index`,
 `started_reason` = `first | new | clear | compact | workspace_changed`, optional
 `summary`). Delegated children are sessions without a thread.
@@ -63,15 +66,30 @@ seq, hiding everything older without deleting it.
 
 | Function                                                                             | Does                                                               |
 | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------ |
-| `getOrCreateAgentThread(db, agentId)` / `getOrCreateRoutineThread(db, automationId)` | One thread, race-safe                                              |
-| `listThreads(db, { limit, after })`                                                  | Chat list by last activity, with agent or automation, keyset paged |
+| `getOrCreateDefaultThread(db, agentId)` (alias `getOrCreateAgentThread`) / `getOrCreateRoutineThread(db, automationId)` | The default chat / the routine's thread, race-safe |
+| `createThread(db, { agentId, origin, title?, originKey?, parentThreadId? })`         | Another chat of the agent                                          |
+| `getDefaultThread` (= `getThreadByAgent`), `getThreadByOriginKey`                    | The default chat; the chat a channel conversation made             |
+| `listAgentThreads(db, agentId, { archived, children, before, limit })`               | One agent's chats, newest activity first, keyset paged             |
+| `countOtherThreads`, `archiveAgentThreads`, `latestChannelBindingOfThread`          | Sidebar count, archive on agent delete, where to answer            |
+| `listThreads(db, { limit, after, all })`                                             | Sidebar: per agent the default chat and the 5 newest others (not archived, not children), plus routines; `all` lists every thread |
 | `pageThread(db, threadId, { before, limit })`                                        | `{ items, nextBefore, segments }`, items oldest first              |
 | `ensureCurrentSegment(db, threadId)`                                                 | The open segment, or a `first` one; concurrent callers get one     |
 | `startSegment(db, threadId, { reason, summary?, workspaceId? })`                     | Ends the open segment, opens the next, in one statement            |
-| `newSegment`, `clearThread`                                                          | `/new`, `/clear`                                                   |
+| `newSegment`, `clearThread`                                                          | A new segment (reason `new`, internal), `/clear`                 |
 | `markThreadRead`, `setThreadState`, `recordThreadActivity`                           | Unread, presence, preview                                          |
 
 `appendMessage` updates the thread's preview, activity time and unread count by itself.
+
+### Orchestration
+
+`children` holds the chats a lead started with `spawn` (kind, task, state, grants, the latest
+`report` and whether it was delivered); `review_items` is the owner's review queue (at most
+one `open` or `approved` item per child and kind). Repositories: `src/repos/orchestration.ts`
+(`createChild`, `setChildState` with a `from` guard, `storeChildReport`,
+`markChildrenDelivered`, which marks a row only while its `reported_at` is the one read,
+`countLiveChildren`, ...) and `src/repos/review.ts` (`createReviewItem`, `setReviewState`
+with a `from` guard, ...). The closed sets (`THREAD_ORIGINS`, `CHILD_STATES`, ...) are mirrored
+in `@polvo/shared` (`orchestration.ts`); a test compares them.
 
 When a segment starts (`startSegment`, `newSegment`, `clearThread`, and `ensureCurrentSegment`
 after a segment ended), messages still `queued` in the previous segment move to the new one with

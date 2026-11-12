@@ -33,6 +33,8 @@ export interface AgentCreate {
   defaultWorkspaceId?: string | null;
   runCapMicrousd?: number | null;
   weekCapMicrousd?: number | null;
+  /** May start child chats. Set by setup and the owner's routes only, never by a bundle. */
+  canLead?: boolean;
   sourcePlugin?: string | null;
   sourceKey?: string | null;
   sourceVersion?: string | null;

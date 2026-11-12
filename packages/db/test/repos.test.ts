@@ -797,8 +797,11 @@ describe.skipIf(!reachable)("repositories", () => {
           [page.id],
         ),
       );
-      await expectDuplicate("threads_agent_uq", () =>
-        ins("insert into threads (kind, agent_id) values ('agent', $1)", [agent.id]),
+      // An agent has many chats, but one default chat.
+      await expectDuplicate("threads_default_uq", () =>
+        ins("insert into threads (kind, agent_id, is_default) values ('agent', $1, true)", [
+          agent.id,
+        ]),
       );
       await expectDuplicate("sessions_thread_segment_uq", () =>
         ins(

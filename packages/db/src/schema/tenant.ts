@@ -166,6 +166,45 @@ export type DeploymentStatus = (typeof DEPLOYMENT_STATUSES)[number];
 export const ACTOR_KINDS = ["owner", "automation", "channel", "system", "agent"] as const;
 export type ActorKind = (typeof ACTOR_KINDS)[number];
 
+// Orchestration. Mirrored in `@polvo/shared` (`orchestration.ts`); a db test compares the lists.
+
+/** How a chat began: the owner opened it, a channel conversation made it, or a lead's `spawn`. */
+export const THREAD_ORIGINS = ["owner", "channel", "child"] as const;
+export type ThreadOrigin = (typeof THREAD_ORIGINS)[number];
+
+export const CHILD_KINDS = ["stacked", "independent"] as const;
+export type ChildKind = (typeof CHILD_KINDS)[number];
+
+export const CHILD_STATES = [
+  "queued",
+  "running",
+  "waiting",
+  "reported",
+  "conflicts",
+  "in_review",
+  "pr_open",
+  "merged",
+  "rejected",
+  "stopped",
+  "failed",
+] as const;
+export type ChildState = (typeof CHILD_STATES)[number];
+/** A run of the child chat exists. */
+export const BUSY_CHILD_STATES = [
+  "queued",
+  "running",
+  "waiting",
+] as const satisfies readonly ChildState[];
+
+export const CHECK_RESULTS = ["passed", "failed", "not_run"] as const;
+export type CheckResult = (typeof CHECK_RESULTS)[number];
+
+export const REVIEW_KINDS = ["child_merge", "pull_request"] as const;
+export type ReviewKind = (typeof REVIEW_KINDS)[number];
+
+export const REVIEW_STATES = ["open", "approved", "rejected", "sent_back", "done"] as const;
+export type ReviewState = (typeof REVIEW_STATES)[number];
+
 /** `bytea`: credential ciphertext, IV, tag. Round-trips as a Node Buffer through pg. */
 const bytea = customType<{ data: Buffer; driverData: Buffer }>({
   dataType: () => "bytea",
@@ -226,6 +265,12 @@ export const spaceSettings = pgTable(
       .default(5_000_000),
     staleAfterDays: integer("stale_after_days").notNull().default(14),
     chatApprovalMinutes: integer("chat_approval_minutes").notNull().default(15),
+    // Orchestration limits: past these a child's merge goes to the owner's review queue.
+    mergeMaxLines: integer("merge_max_lines").notNull().default(1000),
+    mergeMaxFiles: integer("merge_max_files").notNull().default(25),
+    mergeMaxConflictFiles: integer("merge_max_conflict_files").notNull().default(5),
+    // Live children per lead chat. 0 turns spawning off.
+    maxChildren: integer("max_children").notNull().default(5),
     ...timestamps(),
   },
   (t) => [
@@ -233,6 +278,10 @@ export const spaceSettings = pgTable(
     check(
       "space_settings_caps_check",
       sql`${t.weekCapMicrousd} >= 0 and ${t.runCapMicrousd} >= 0 and ${t.agentWeekCapMicrousd} >= 0 and ${t.perCallCapMicrousd} >= 0 and ${t.automationDailyCapMicrousd} >= 0`,
+    ),
+    check(
+      "space_settings_orchestration_check",
+      sql`${t.mergeMaxLines} >= 0 and ${t.mergeMaxFiles} >= 0 and ${t.mergeMaxConflictFiles} >= 0 and ${t.maxChildren} >= 0`,
     ),
   ],
 );
@@ -266,6 +315,8 @@ export const workspaces = pgTable(
     // Set when a plugin owns the workspace (contract G3): one per (plugin, key), e.g. a GitHub repo.
     managedByPlugin: text("managed_by_plugin"),
     managedKey: text("managed_key"),
+    // The command `run_checks` runs in a copy of this folder. Written by the owner only.
+    checkCommand: text("check_command"),
     ...timestamps(),
   },
   (t) => [
@@ -313,6 +364,8 @@ export const agents = pgTable(
     weekCapMicrousd: microusd("week_cap_microusd"),
     // Paused by the owner: starts no new run (chat, automation step, delegation) until resumed.
     pausedAt: timestamp("paused_at", { withTimezone: true }),
+    // May start child chats (`spawn`). Set by setup and the owner only, never by a bundle.
+    canLead: boolean("can_lead").notNull().default(false),
     ...sourceColumns(),
     deletedAt: timestamp("deleted_at", { withTimezone: true }),
     ...timestamps(),
@@ -494,8 +547,10 @@ export const pluginState = pgTable("plugin_state", {
 // ── Threads, sessions, messages, runs ──────────────────────────────────────
 
 /**
- * The product's unit of conversation (direction 2): one persistent thread per agent, and
- * one per routine. A thread is an ordered list of segments; each segment is one session
+ * The product's unit of conversation (a chat). An agent has one default chat (`is_default`)
+ * and any number of others: opened by the owner, made by a channel conversation
+ * (`origin_key`), or started by a lead's `spawn` (`parent_thread_id`). A routine has one.
+ * A thread is an ordered list of segments; each segment is one session
  * (`sessions.thread_id`, `segment_index`). `cleared_before` is a transcript `seq`: items
  * with a lower seq are hidden after `/clear` (they stay in the database).
  */
@@ -504,9 +559,7 @@ export const threads = pgTable(
   {
     id: uuid("id").primaryKey().defaultRandom(),
     kind: text("kind").notNull(),
-    agentId: uuid("agent_id")
-      .unique("threads_agent_uq")
-      .references(() => agents.id, { onDelete: "restrict" }),
+    agentId: uuid("agent_id").references(() => agents.id, { onDelete: "restrict" }),
     automationId: uuid("automation_id")
       .unique("threads_automation_uq")
       .references((): AnyPgColumn => automations.id, { onDelete: "restrict" }),
@@ -526,6 +579,15 @@ export const threads = pgTable(
     // Next segment_index to allocate (under the thread row lock).
     segmentCount: integer("segment_count").notNull().default(0),
     archivedAt: timestamp("archived_at", { withTimezone: true }),
+    // True for an agent's first chat. It never ends and is not archived by hand.
+    isDefault: boolean("is_default").notNull().default(false),
+    // The lead's chat, for a chat started with `spawn`.
+    parentThreadId: uuid("parent_thread_id").references((): AnyPgColumn => threads.id, {
+      onDelete: "set null",
+    }),
+    origin: text("origin").notNull().default("owner"),
+    // `<channelId>:<conversationKey>` for a chat a channel made. Null otherwise.
+    originKey: text("origin_key"),
     ...timestamps(),
   },
   (t) => [
@@ -539,6 +601,116 @@ export const threads = pgTable(
     index("threads_activity_idx")
       .on(t.lastActivityAt.desc(), t.id.desc())
       .where(sql`${t.archivedAt} is null`),
+    check("threads_origin_check", oneOf(t.origin, THREAD_ORIGINS)),
+    check(
+      "threads_default_check",
+      sql`not ${t.isDefault} or (${t.kind} = 'agent' and ${t.parentThreadId} is null)`,
+    ),
+    check("threads_child_check", sql`(${t.origin} = 'child') = (${t.parentThreadId} is not null)`),
+    check(
+      "threads_origin_key_check",
+      sql`(${t.origin} = 'channel') = (${t.originKey} is not null)`,
+    ),
+    uniqueIndex("threads_default_uq").on(t.agentId).where(sql`${t.isDefault}`),
+    uniqueIndex("threads_origin_key_uq").on(t.originKey).where(sql`${t.origin} = 'channel'`),
+    index("threads_agent_activity_idx").on(t.agentId, t.lastActivityAt.desc(), t.id.desc()),
+    index("threads_parent_idx").on(t.parentThreadId),
+  ],
+);
+
+// ── Orchestration: children and the review queue ──────────────────────────
+
+/**
+ * A child chat a lead started with `spawn`: its kind, task, state and the latest news for the
+ * lead (`report`, delivered when `delivered_at` is set). `closed_at`: its copy is removed and its
+ * chat archived; it never runs again.
+ */
+export const children = pgTable(
+  "children",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    parentThreadId: uuid("parent_thread_id")
+      .notNull()
+      .references(() => threads.id, { onDelete: "cascade" }),
+    childThreadId: uuid("child_thread_id")
+      .notNull()
+      .unique("children_child_thread_uq")
+      .references(() => threads.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(),
+    title: text("title").notNull().default(""),
+    task: text("task").notNull(),
+    state: text("state").notNull().default("queued"),
+    // Stacked: the lead's tip when the child was cut. Independent: the base branch's tip.
+    baseSha: text("base_sha"),
+    // What the child may use: the lead's grants at spawn, intersected with the child agent's own.
+    // The kernel's `Grants` shape, stored as it is:
+    // { tools: string[]; credentials: string[] | "plugin_slots" }.
+    grants: jsonb("grants")
+      .$type<{ tools: string[]; credentials: string[] | "plugin_slots" }>()
+      .notNull(),
+    // The lead's run that called `spawn`. No foreign key: runs are pruned.
+    spawnedByRunId: uuid("spawned_by_run_id"),
+    // The child chat's latest run. No foreign key.
+    lastRunId: uuid("last_run_id"),
+    // The latest news for the lead: the child's last answer, or a host note. Redacted.
+    report: text("report"),
+    reportedAt: timestamp("reported_at", { withTimezone: true }),
+    deliveredAt: timestamp("delivered_at", { withTimezone: true }),
+    checks: text("checks").notNull().default("not_run"),
+    checksSha: text("checks_sha"),
+    mergedSha: text("merged_sha"),
+    prUrl: text("pr_url"),
+    // Set when the child's copy is removed and its chat archived. A closed child never runs again.
+    closedAt: timestamp("closed_at", { withTimezone: true }),
+    ...timestamps(),
+  },
+  (t) => [
+    check("children_kind_check", oneOf(t.kind, CHILD_KINDS)),
+    check("children_state_check", oneOf(t.state, CHILD_STATES)),
+    check("children_checks_check", oneOf(t.checks, CHECK_RESULTS)),
+    check("children_self_check", sql`${t.parentThreadId} <> ${t.childThreadId}`),
+    index("children_parent_idx").on(t.parentThreadId, t.createdAt),
+    index("children_undelivered_idx")
+      .on(t.parentThreadId)
+      .where(sql`${t.reportedAt} is not null and ${t.deliveredAt} is null`),
+  ],
+);
+
+/** An item in the owner's review queue: a child's merge past the limits, or an open pull request. */
+export const reviewItems = pgTable(
+  "review_items",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    kind: text("kind").notNull(),
+    childId: uuid("child_id")
+      .notNull()
+      .references(() => children.id, { onDelete: "cascade" }),
+    // Reason codes, in the order they were found.
+    reasons: text("reasons")
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+    files: integer("files").notNull().default(0),
+    // Additions plus deletions.
+    lines: integer("lines").notNull().default(0),
+    // The tips the numbers were measured on. An approval is valid only for `child_sha`.
+    childSha: text("child_sha"),
+    leadSha: text("lead_sha"),
+    state: text("state").notNull().default("open"),
+    note: text("note"),
+    // A user id from `public`. Plain text, no foreign key.
+    decidedBy: text("decided_by"),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    ...timestamps(),
+  },
+  (t) => [
+    check("review_items_kind_check", oneOf(t.kind, REVIEW_KINDS)),
+    check("review_items_state_check", oneOf(t.state, REVIEW_STATES)),
+    check("review_items_counts_check", sql`${t.files} >= 0 and ${t.lines} >= 0`),
+    index("review_items_state_idx").on(t.state, t.createdAt),
+    uniqueIndex("review_items_live_uq")
+      .on(t.childId, t.kind)
+      .where(sql`${t.state} in ('open', 'approved')`),
   ],
 );
 

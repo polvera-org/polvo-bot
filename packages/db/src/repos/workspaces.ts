@@ -30,7 +30,13 @@ export type WorkspaceCreate =
 export type WorkspacePatch = Partial<
   Pick<
     Workspace,
-    "name" | "baseBranch" | "network" | "remoteUrl" | "cloneCredentialId" | "pushCredentialId"
+    | "name"
+    | "baseBranch"
+    | "network"
+    | "remoteUrl"
+    | "cloneCredentialId"
+    | "pushCredentialId"
+    | "checkCommand"
   >
 >;
 
