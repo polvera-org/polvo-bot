@@ -41,13 +41,25 @@ export class KeyedMutex {
   }
 }
 
+export interface LeaseOption {
+  /** The function `acquireRun` returned to the run that is calling. */
+  lease?: Release;
+}
+
 /**
  * Per-checkout lock. A run (one harness process per checkout) takes it for the whole run. Session
  * actions take it briefly and throw `busy` if a run holds it or waits for it.
+ *
+ * The function `acquireRun` returns is the run's **lease** (orchestration design 2.1, 7.1): an
+ * action that passes it runs while the run holds the checkout. Leased actions are serialized per
+ * key by a second mutex. Calling the lease clears the holder at once, then waits for the leased
+ * actions in flight before the checkout is really released.
  */
 export class CheckoutLocks {
   private readonly mutex = new KeyedMutex();
+  private readonly leased = new KeyedMutex();
   private readonly runs = new Map<string, number>();
+  private readonly holders = new Map<string, Release>();
 
   /** For the engine: hold the checkout for one harness process. Waits for actions in progress. */
   async acquireRun(key: string): Promise<Release> {
@@ -60,23 +72,56 @@ export class CheckoutLocks {
       throw e;
     }
     let done = false;
-    return () => {
+    const lease: Release = () => {
       if (done) return;
       done = true;
-      this.dropRun(key);
-      release();
+      // No new leased action starts from here on; the ones in flight (or queued, which re-check
+      // the holder and throw `busy`) drain before the checkout is released.
+      if (this.holders.get(key) === lease) this.holders.delete(key);
+      const free = () => {
+        this.dropRun(key);
+        release();
+      };
+      // Nothing leased in flight: release at once, exactly as before leases existed.
+      if (!this.leased.isLocked(key)) free();
+      else void this.settle(key).finally(free);
     };
+    this.holders.set(key, lease);
+    return lease;
   }
 
   isRunning(key: string): boolean {
     return (this.runs.get(key) ?? 0) > 0;
   }
 
-  /** For session actions: refuse while a run holds or waits for the checkout, else serialize. */
-  async action<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  /**
+   * For session actions: refuse while a run holds or waits for the checkout, else serialize. With
+   * `o.lease` (the holding run's lease) run during the run instead, one leased action at a time.
+   */
+  async action<T>(key: string, fn: () => Promise<T>, o: LeaseOption = {}): Promise<T> {
+    if (o.lease) return this.leasedAction(key, fn, o.lease);
     if (this.isRunning(key)) throw new WorkspaceError("busy", "a run is active in this session");
     const release = await this.mutex.acquire(key);
     try {
+      return await fn();
+    } finally {
+      release();
+    }
+  }
+
+  /** Resolves when no leased action runs or waits on `key`. */
+  settle(key: string): Promise<void> {
+    return this.leased.run(key, async () => {});
+  }
+
+  private async leasedAction<T>(key: string, fn: () => Promise<T>, lease: Release): Promise<T> {
+    if (this.holders.get(key) !== lease)
+      throw new WorkspaceError("busy", "the lease does not hold this checkout");
+    const release = await this.leased.acquire(key);
+    try {
+      // The run may have ended while this call waited behind another leased action.
+      if (this.holders.get(key) !== lease)
+        throw new WorkspaceError("busy", "the run ended while the action waited");
       return await fn();
     } finally {
       release();
