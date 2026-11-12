@@ -30,6 +30,7 @@ import type { ApprovalRow, TenantDb } from "@polvo/db";
 import { inSpace } from "../core/context.js";
 import type { Spaces } from "../core/context.js";
 import { EngineError } from "../core/errors.js";
+import { Tasks } from "../core/util.js";
 import type { SecretRedactor } from "../redact/index.js";
 
 /** An approval with where it shows up. */
@@ -131,8 +132,28 @@ export function createApprovals(deps: {
   redactor: SecretRedactor;
   log: Logger;
   sweepMs: number;
+  /**
+   * The engine's background tasks, so shutdown and `idle()` wait for `onRequested` and
+   * `onResolved` listeners (a listener that moves a row, then writes to it, is done only when both
+   * are). Omitted: a set of its own.
+   */
+  tasks?: Tasks;
 }): EngineApprovals {
   const { spaces, events, log } = deps;
+  const tasks = deps.tasks ?? new Tasks();
+  /** Runs a listener after the current tick, tracked, its failure logged. */
+  const notify = (approvalId: string, fn: () => void | Promise<void>) =>
+    tasks.spawn(
+      async () => {
+        await Promise.resolve();
+        await fn();
+      },
+      (err: unknown) =>
+        log.error(
+          { approvalId, err: deps.redactor.redactError(err) },
+          "approval listener failed",
+        ),
+    );
   const waiters = new Map<string, Set<() => void>>();
   const origins = new Map<string, Origin>(); // approvals raised in this process
   const threads = new Map<string, string | null>();
@@ -263,16 +284,7 @@ export function createApprovals(deps: {
         approvalId: view.id,
         status: view.status,
       });
-      for (const fn of [...resolved]) {
-        void Promise.resolve()
-          .then(() => fn(space, view, opts))
-          .catch((err: unknown) =>
-            log.error(
-              { approvalId: view.id, err: deps.redactor.redactError(err) },
-              "approval listener failed",
-            ),
-          );
-      }
+      for (const fn of [...resolved]) notify(view.id, () => fn(space, view, opts));
       origins.delete(view.id);
       threads.delete(view.id);
     }
@@ -317,16 +329,7 @@ export function createApprovals(deps: {
       return toView(space, db, row);
     });
     events.emit("approval.requested", { spaceId: space.id, approvalId: view.id });
-    for (const fn of [...requested]) {
-      void Promise.resolve()
-        .then(() => fn(space, view))
-        .catch((err: unknown) =>
-          log.error(
-            { approvalId: view.id, err: deps.redactor.redactError(err) },
-            "approval listener failed",
-          ),
-        );
-    }
+    for (const fn of [...requested]) notify(view.id, () => fn(space, view));
     return view;
   }
 
