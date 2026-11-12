@@ -34,9 +34,9 @@ checkout. A **lead chat** is a chat that has children. A **child chat** is a cha
 | C7 | Nothing. | `POST /api/workspaces/:id/check` already exists. It checks the mirror's health. It has nothing to do with the check command. | No route is added for running checks. Checks run only through the `run_checks` tool. |
 | C8 | `getOrCreateAgentThread` is the only place that assumes one chat per agent. | Also: `getThreadByAgent` callers in `apps/api/src/routes/agents.ts:272` and `apps/api/src/market/service.ts:617` (archive on agent delete), the attachments route in `apps/api/src/routes/threads.ts` (uses `engine.threads.open(space, t.agentId)`, which is the default chat, not the chat in the URL), and `mustThread` there (treats "archived" as "the agent was deleted"). | `chats-core` fixes all four. See section 6. |
 | C9 | "The main agent is a lead" can be set in the migration. | `space_settings.default_agent_id` is never set by setup (`apps/api/src/routes/instance.ts`). The migration cannot tell which agent is the main one. | The migration sets `can_lead = false` everywhere. `lead-prompt` makes setup and the bundle template set it. On an existing database the owner flips the switch. The homelab database is recreated. |
-| C10 | A new Slack lookup by channel key. | `channel_bindings (channel_id, conversation_key) -> session_id` already maps a Slack conversation to a segment, and so to a chat. | The binding stays the first lookup. `threads.origin_key` is the guard against two chats for one Slack thread. See decision 5. |
+| C10 | A new Slack lookup by channel key. | `channel_bindings (channel_id, conversation_key) -> session_id` already maps a Slack conversation to a segment, and so to a chat. A top-level direct message and the replies in its Slack thread have the same key, so the binding cannot tell them apart. | Routing uses `threads.origin_key` and `isThreadReply`, not the binding (section 2.5). The binding is still written (upsert) for every message: replies and `latestChannelBindingOfThread` read it. |
 | C11 | The review service is a folder `packages/engine/src/review`. | It needs the merge code and the orchestration locks. A second folder would import in both directions. | The review service is `packages/engine/src/orchestration/review.ts`. The folder `packages/engine/src/review` is not created. |
-| C12 | `POLVO_PORT_BASE` gives each run its own ports. | On the homelab the firewall (`deploy/homelab/polvo.nft`, chain `harness_out`) rejects everything a pool user sends except loopback ports 4421, 4422 and 4423. An agent's own test server on port 20000 cannot be reached by the agent's own test. | `test-db` adds a second firewall rule for the port range of the slots. This is one rule more than the owner agreed to. It is listed in section 16 as needing the owner's yes before release. |
+| C12 | `POLVO_PORT_BASE` gives each run its own ports. | On the homelab the firewall (`deploy/homelab/polvo.nft`, chain `harness_out`) rejects everything a pool user sends except loopback ports 4421, 4422 and 4423. An agent's own test server on port 20000 cannot be reached by the agent's own test. | `test-db` adds a second firewall rule for the port range of the slots: loopback only, pool users only (chain `harness_out`), exactly the slot range. **Approved by Nova (design-review).** |
 | C13 | A child's stop ends its life. | The plan has no way to drop a child that failed or was stopped, and no rule for whether such a child counts toward the limit of five. | `children.closed_at`, and `discard` on `stop_child`. See section 11.3. |
 | C14 | The lead's chat hears about a merge through the run event `child.merged`. | An approval in the review queue merges while no run of the lead is active. There is no run log to write to. | News for the lead that arrives outside a run is a message with a card (`child_note`). See section 5.3. |
 
@@ -65,8 +65,13 @@ run is active. Any other caller still gets `busy`.
 - The runner exposes `EngineRuns.leaseOf(runId): Release | null` (section 8.5). A host tool
   calls `engine.runs.leaseOf(ctx.scope.runId)`.
 
-Why it is safe. The harness is paused inside the tool call that asks for it. Other tool calls
-of the same run, and background processes the agent started, may still write files. That is
+Why it is safe. The harness is **not** guaranteed to be paused: a tool call held longer than the
+run's `holdMs` is answered with a `pending` handle (`packages/engine/src/tools/hold.ts`) and its
+work goes on while the agent continues, and a run can end (stop, timeout) while such work is still
+running. Other tool calls of the same run, and background processes the agent started, may also
+write files. Three rules make the lease safe anyway (section 7.1): a run's release waits for the
+leased actions in flight on its key; a leased action checks the holder again once it has the
+leased mutex; `foldAgentCommits` waits for leased actions first. Concurrent writes are
 harmless for a commit: the host commit is a snapshot of the folder at one moment
 (`write-tree` on the host's own index, then `commit-tree` and `update-ref` in the mirror), and a
 file written a moment later is simply in the next commit. It matters for a merge, which moves
@@ -128,27 +133,41 @@ bot answers every message in a Slack thread under that message.
 `threads.origin_key` is `<channelId>:<conversationKey>`, for example
 `slack:C0123:1700000000.000100`.
 
+Decision (the owner, through Nova): **a Slack thread is its own chat.** Only top-level direct
+messages go to the agent's default chat. A reply in a Slack thread, also in the thread under a
+direct message, belongs to that thread's own chat.
+
+A top-level direct message and the replies in the Slack thread under it have the same
+`conversationKey` (`<channel>:<ts of the direct message>`). So the binding cannot route; the
+rules below use `isThreadReply` and `origin_key`.
+
 Routing in `threadFor` (`packages/engine/src/intake/index.ts`), in this order:
 
-1. A row of `channel_bindings` for `(channelId, conversationKey)` exists: the chat of its
-   segment. (As today.)
-2. A chat with that `origin_key` exists: that chat. Bind it.
-3. The message is a top-level direct message (`place.kind === "dm"` and `!isThreadReply`): the
-   default agent's default chat. Bind it. (As today.)
-4. Otherwise: create a chat for the space's default agent with `origin = 'channel'` and that
-   `origin_key`, titled with the first 60 characters of the message. Bind it.
+1. The message is a top-level direct message (`place.kind === "dm"` and `!isThreadReply`): the
+   default agent's default chat (`threads.open`). Bind the key to its current segment.
+2. Otherwise, with `k = <channelId>:<conversationKey>`: a chat with `origin_key = k` exists
+   (`getThreadByOriginKey`): that chat. Bind the key to its current segment.
+3. Otherwise: create a chat for the space's default agent with `origin = 'channel'` and
+   `origin_key = k`, titled with the first 60 characters of the message. Bind the key to its first
+   segment. `bindChannel` is an upsert: for a reply under a direct message it replaces the binding
+   rule 1 wrote for the same key, which is what we want.
+
+`getChannelBinding` is no longer used to choose the chat. It is still read by `reply` (where to
+answer) and by `latestChannelBindingOfThread`.
 
 The default agent is found as today: `space_settings.default_agent_id`, else the first agent
 with direct chat.
 
-One consequence differs from the plan's sentence "a message in a Slack thread belongs to that
-thread's own chat". The bot answers a direct message in a thread under it. A reply in that
-thread has the key of the direct message, which rule 1 already binds to the default chat. So a
-direct message **and the thread under it** are the default chat. A thread in a channel is its
-own chat. This keeps the conversation of a direct message in one place. It is listed in
-section 16 for the owner.
+Consequences, accepted by the owner's decision:
 
-An archived chat that gets a Slack message is unarchived first.
+- The bot answers a direct message in a Slack thread under it (as today). If the owner replies in
+  that thread, the reply starts a new chat that does not hold the direct message it answers.
+  Replying top-level in the direct message continues the default chat.
+- In a channel the owner listed under "Channels to watch", every top-level message of the owner
+  starts its own chat (it starts its own Slack thread).
+
+An archived chat that gets a Slack message is unarchived first (rule 2). A child chat never has
+an `origin_key`, so Slack never routes to one.
 
 The text `new` or `/new` in Slack is answered with: "Use New chat in the app to start another
 conversation. clear resets this one." No run starts.
@@ -180,7 +199,7 @@ any of these. Each rule has a reason code that is stored on the review item.
 | `ci` | `ciConfigPaths(paths).length > 0` | `packages/workspaces/src/paths.ts` (`.github/`, `.gitlab-ci.yml`, `.gitlab/`, `.circleci/`, `.buildkite/`, `.travis.yml`, `azure-pipelines.yml`, `Jenkinsfile`, `.drone.yml`, `bitbucket-pipelines.yml`, `.woodpecker`, `.forgejo/`, `.gitea/`) |
 | `publish_guard` | `fixRefusal(files, false, isSensitivePath) !== null` | `packages/engine/src/publish.ts` (`.github/`, `.gitlab-ci.yml`, `.circleci/`, `.husky/`, `.npmrc`, `.yarnrc*`) |
 | `package_scripts` | the `scripts` of any `package.json` differ between the merge base and the child's tip | computed by `tryMerge` (section 7.3), with the code `branchChanges` uses today |
-| `sensitive_file` | `isSensitivePath(path)` for any path | `packages/workspaces/src/paths.ts` |
+| `sensitive_file` | `isSensitivePath(path)` for any path, or the file name (any folder) is `.gitmodules`, `.gitattributes` or `.envrc` | `packages/workspaces/src/paths.ts`; the three names are new, in `packages/engine/src/orchestration/limits.ts` (submodule URLs, git filter and merge drivers, direnv code that runs on `cd`) |
 | `migration` | any path matches one of: `/(^|\/)migrations?\//i`, `/(^|\/)drizzle\//i`, `/(^|\/)db\/migrate\//i`, `/(^|\/)alembic\/versions\//i`, `/(^|\/)prisma\/schema\.prisma$/i`, `/(^|\/)schema\.sql$/i` | new, in `packages/engine/src/orchestration/limits.ts` |
 | `agent_config` | `isStrippedConfigPath(path)` for any path | `packages/workspaces/src/pinned.ts` (`.claude/`, `.cursor/`, `.polvo/`, `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `.mcp.json`, `.cursorrules`, `.cursorignore`) |
 
@@ -464,7 +483,10 @@ getChild(db, id: string): Promise<Child | null>
 getChildByThread(db, childThreadId: string): Promise<Child | null>
 /** Oldest first. `open: true` leaves out rows with closed_at set. */
 listChildren(db, parentThreadId: string, o?: { open?: boolean }): Promise<Child[]>
-/** Rows with closed_at null and state <> 'pr_open'. This is the number the limit of five counts. */
+/**
+ * Rows with closed_at null, state <> 'pr_open', and a child chat that is not archived (deleting the
+ * child's agent archives its chat). This is the number the limit of five counts.
+ */
 countLiveChildren(db, parentThreadId: string): Promise<number>
 /**
  * Sets the state, and any of the other columns in `patch`. With `from`, the update happens only
@@ -478,7 +500,14 @@ setChildState(db, id: string, to: ChildState, o?: {
 storeChildReport(db, id: string, text: string, o?: { append?: boolean }): Promise<Child>
 /** Rows with reported_at set and delivered_at null, oldest report first. Without a lead: of every lead. */
 listUndeliveredChildren(db, parentThreadId?: string): Promise<Child[]>
-markChildrenDelivered(db, ids: string[]): Promise<void>
+/**
+ * delivered_at = now() only for rows whose reported_at still equals the value given. A report or
+ * note stored after `flush` read the row has a newer reported_at and stays undelivered. Returns
+ * the ids that were marked.
+ */
+markChildrenDelivered(db, rows: { id: string; reportedAt: Date }[]): Promise<string[]>
+/** Chats with origin 'child', not archived, that no `children` row points at (a crash inside spawn). */
+listOrphanChildThreads(db): Promise<Thread[]>
 /** Every child in one of these states. For start-up. */
 listChildrenInStates(db, states: readonly ChildState[]): Promise<Child[]>
 /** Distinct parent_thread_id of all rows. For start-up. */
@@ -512,7 +541,18 @@ Also in `schema`: `createAgent` and `updateAgent` accept `canLead`; `updateWorks
 
 Tests in `packages/db/test`: the four of the plan's brief, plus: `threads_child_check` and
 `threads_origin_key_check` reject bad rows; `setChildState` with `from` does not move a row in
-another state; `review_items_live_uq` refuses a second live item for one child.
+another state; `review_items_live_uq` refuses a second live item for one child;
+`markChildrenDelivered` does not mark a row whose report was replaced or appended after it was read.
+
+### 3.7 Engine error codes (`schema`)
+
+`EngineErrorCode` in `packages/engine/src/core/errors.ts` is a closed union, and
+`apps/api/src/http/errors.ts` maps every member (`ENGINE_CODES`). `schema` adds these codes to
+both, all mapped to the API code `conflict` (the route answers 409 with `details.reason` = the
+code): `default_chat`, `child_chat`, `lead_chat`, `archived`, `agent_deleted`, `closed`,
+`child_busy`, `not_open`, `wrong_kind`. No later step edits those two files. A paused agent keeps
+using the existing `pausedError` (code `agent_unavailable`, `details.reason` `paused`): there is
+no `agent_paused` engine code.
 
 ---
 
@@ -620,8 +660,12 @@ export const childListSchema = z.object({ items: z.array(childSchema) });
 /** POST /api/children/:id/stop */
 export const childStopInput = z.object({ discard: z.boolean().default(false) });
 
-/** What a merge did. `queued`: approved, and it happens when the lead's run ends. */
-export const MERGE_OUTCOMES = ["merged", "queued", "conflicts", "changed", "waiting"] as const;
+/**
+ * What a merge did. `queued`: approved, and it happens when the lead's run ends. `in_review`: the
+ * owner pressed merge on a child that is over a limit; an open review item now shows the reasons.
+ * `waiting`: an independent child's pull request waits for its approval.
+ */
+export const MERGE_OUTCOMES = ["merged", "queued", "conflicts", "changed", "waiting", "in_review"] as const;
 export const childMergeResult = z.object({ child: childSchema, outcome: z.enum(MERGE_OUTCOMES) });
 
 /** `messages.card` of a host message in the lead's chat. One entry per child it is about. */
@@ -837,7 +881,8 @@ export interface EngineThreads {
 
   /**
    * Throws EngineError "default_chat" for a default chat, "busy" when the chat has an active run,
-   * "child_chat" for a child chat unless `o.host` is true (orchestration archives its own children).
+   * "child_chat" for a child chat unless `o.host` is true (orchestration archives its own children),
+   * "lead_chat" for a chat with children that are not closed. Codes: section 3.7.
    */
   archive(space: SpaceRef, threadId: string, o?: { host?: boolean }): Promise<void>;
   /** Throws "child_chat" for a child chat, "agent_deleted" when the agent is gone. */
@@ -879,8 +924,16 @@ Rules:
   message.
 - `onIdle`: in `afterRun`, after the compaction step, when `startNext` returned null and the end
   reason is not `shutdown`, call every listener. A listener that throws is logged and does not
-  stop the others. Listeners are not awaited inside the chat's mutex: start them with the
-  engine's `tasks.spawn`, as `runs.onFinished` listeners are.
+  stop the others. Start each listener with the engine's `tasks.spawn` **while still holding the
+  chat's mutex**, and do not await it. `tasks.spawn` runs the listener synchronously up to its
+  first `await`, so a listener that takes its own lock first (orchestration's `eventLocks`) is
+  queued before the next run of that chat can start and fire `run.started`. That is what keeps
+  the child's state events in order (section 11.3).
+- `sendQueued(space, threadId, o?: { messageId?: string })`: with `messageId`, start that waiting
+  message and no other (null when it is not waiting or the chat is busy). Without it, as today.
+- `archive` of a chat that has children rows that are not closed (`listChildren(db, id, { open:
+  true })` not empty) throws `EngineError("lead_chat", "Stop or merge this chat's children
+  first.")`. Otherwise its children's reports could never be delivered.
 - **A child chat keeps its copy.** For a chat with `parentThreadId`:
   - `/clear` always carries the folder: pass `keepWork: true` to the segment change, as a
     compaction does. Do not move it to the agent's default folder (`freshFolder` is skipped).
@@ -893,17 +946,25 @@ Rules:
 
 - `COMMANDS` becomes `["stop", "status", "clear"]`. The text `new` or `/new` is answered with the
   sentence of section 2.5.
-- `threadFor` follows the four rules of section 2.5. For rule 4 use
+- `threadFor` follows the three rules of section 2.5. For rule 3 use
   `threads.create(space, agentId, { origin: "channel", originKey, title })`. Two first messages
   of one Slack thread can race: when `create` fails on `threads_origin_key_uq`, read the chat
   with `getThreadByOriginKey` and use it.
-- An archived chat found by rule 1 or 2 is unarchived with `threads.unarchive` before the send.
+- An archived chat found by rule 2 is unarchived with `threads.unarchive` before the send. (A
+  default chat is never archived while its agent exists.)
 - Answers for runs the host started. Today `runs.onFinished` answers Slack only for
   `origin.kind === "channel"`. Add: when `run.origin.kind === "delegation"`, the run's chat is not
   a child chat, and the chat's newest message written by a person (`author_kind` `owner` or
-  `channel`) has `author_kind = 'channel'`, send the same final text to the conversation of
-  `latestChannelBindingOfThread(db, threadId)`. This is how an owner who started a parallel job
-  from Slack hears the lead's answer to the children's reports.
+  `channel`) has `author_kind = 'channel'`, send the same final text to the place of
+  `b = latestChannelBindingOfThread(db, threadId)`. This is how an owner who started a parallel
+  job from Slack hears the lead's answer to the children's reports (accepted by Nova as written).
+  - For a **default** chat, post it top-level in the direct message: call `channel.send` with
+    `placeId: b.placeId` and **no** `conversationKey` (the kernel's outbound message allows that:
+    "Absent: a new top-level message in the place"). Posting it in the thread of the last direct
+    message would make the owner's reply start a new chat (section 2.5).
+  - For any other chat, answer in its thread: `conversationKey: b.conversationKey`.
+  - Give `reply` an optional last argument `{ topLevel?: boolean }` for this. Its place lookup
+    stays keyed by the binding.
 
 The Slack plugin (`packages/plugins/slack/src`) keeps its key format. It changes only if its
 help text or its tests mention `new`.
@@ -914,8 +975,8 @@ help text or its tests mention `new`.
 | --- | --- | --- | --- |
 | `GET /api/threads` | none | `{ items: ThreadDto[] }`: per agent the default chat (with `otherChats`) and its five newest other chats that are not archived and not children; then routines; then chats of deleted agents, as today | |
 | `GET /api/agents/:id/threads` | `agentThreadsQuery` | `AgentThreadsPage`. `nextCursor` is `<lastActivityAt ISO>|<id>` of the last item, or null | 404 unknown agent |
-| `POST /api/agents/:id/threads` | `threadCreateInput` | 201 `ThreadDto` | 404, 409 `agent_paused` |
-| `PATCH /api/threads/:id` | today's body plus `title`, `archived` | `ThreadDto` | 409 `default_chat`, `busy`, `child_chat` |
+| `POST /api/agents/:id/threads` | `threadCreateInput` | 201 `ThreadDto` | 404, 409 (`pausedError`: `details.reason` `paused`) |
+| `PATCH /api/threads/:id` | today's body plus `title`, `archived` | `ThreadDto` | 409 `default_chat`, `busy`, `child_chat`, `lead_chat` |
 | `POST /api/threads/:id/reset` | `mode: "clear" \| "compact"` | `ThreadDto` | 400 for `"new"` (zod) |
 
 These two agent routes live in `routes/threads.ts`, not in `routes/agents.ts`.
@@ -940,8 +1001,11 @@ chat. Change only those lines.
 Tests: the list in the plan's brief, plus: a `child_note` card becomes a `child_note` item; a
 card passed to `send` is on the stored message, both when the run starts at once and when the
 message waits; `onIdle` fires once after the last waiting message's run; `/clear` in a child chat
-keeps `branch` and `checkoutPath`; a reply in the Slack thread under a direct message stays in the
-default chat.
+keeps `branch` and `checkoutPath`; a top-level direct message lands in the default chat and a
+reply in the Slack thread under it gets its own chat (and a second reply stays in that chat); a
+top-level message in a channel gets its own chat; the wake-up answer of a default chat is sent
+without `conversationKey`; `archive` refuses a chat with open children (`lead_chat`);
+`sendQueued` with `messageId` starts only that message.
 
 ---
 
@@ -975,10 +1039,29 @@ export class CheckoutLocks {
 `action` with `o.lease`:
 
 1. If the recorded holder of `key` is not `o.lease`, throw `WorkspaceError("busy", ...)`.
-2. Otherwise run `fn` under a second `KeyedMutex` for `key` (field `leased`), and return its
-   result. Do not touch the first mutex: the run holds it.
+2. Otherwise take a second `KeyedMutex` for `key` (field `leased`). **Once it is taken, check
+   the holder again** (the run may have ended while this call waited); not the holder: release
+   and throw `busy`. Then run `fn` and return its result. Do not touch the first mutex: the run
+   holds it.
 
 `action` without `o.lease` is unchanged.
+
+The end of a run must not overtake a leased action. A tool call can outlive its run: a call held
+past `holdMs` keeps working in the background (`packages/engine/src/tools/hold.ts`), and a stop
+does not abort git work in progress. So:
+
+- The function `acquireRun` returns (the lease), when called: clears the recorded holder **at
+  once** (no new leased action starts), then waits for the `leased` mutex of the key to drain
+  (`leased.run(key, async () => {})`) and only then does what it does today (`dropRun`, release
+  the first mutex). Its type stays `Release` (`() => void`): the waiting happens in a promise it
+  starts. `isRunning(key)` stays true until the first mutex is really released, so no session
+  action gets in between.
+- `CheckoutLocks.settle(key): Promise<void>` resolves when no leased action runs or waits on the
+  key. `foldAgentCommits` (called by the runner at the end of a run, before it releases) calls
+  `await checkoutLocks.settle(lockKey(c.checkoutPath))` first, so it never folds while a merge is
+  moving the copy.
+
+Both changes are inside `@polvo/workspaces`. The runner does not change for this.
 
 These existing functions of `createWorkspaces` get the optional last argument `o?: LeaseOption`
 and pass it to `checkoutLocks.action`: `commit`, `status`, `diff` if they take the lock today
@@ -1033,8 +1116,13 @@ tryMerge(o: { mirrorPath: string; from: string; into: string }): Promise<TrialMe
 
 How: `git --git-dir <mirror> merge-tree --write-tree --name-only -z --no-messages <into> <from>`.
 Exit code 0 is clean, 1 is conflicts, anything else is `WorkspaceError("git")`. The first field of
-the output is the tree. `stat` comes from `git diff --numstat -z -M <mergeBase> <fromTip>`. A
-binary file counts as a file with 0 lines. `packageScriptsChanged` uses the same code
+the output is the tree. `stat` comes from
+`git diff --numstat -z --no-renames --no-ext-diff --no-textconv <mergeBase> <fromTip>`, the flags
+`branchChanges` and `snapshot` use. **No rename detection**: with `-M` a moved file counts only
+its edited lines, so a child could move a large file and change half of it under the line
+limit. Without it a rename is a deletion plus an addition, both paths are in `paths`, and every
+line counts. A binary file counts as a file with 0 lines. A change of type (file to symlink,
+symlink target) counts as a changed file. `packageScriptsChanged` uses the same code
 `branchChanges` uses. `upToDate` is `git merge-base --is-ancestor <fromTip> <intoTip>`.
 
 Two more read-only helpers:
@@ -1107,6 +1195,12 @@ export interface PendingMerge {
   fromTip: string;
   /** The conflicted paths. */
   paths: string[];
+  /**
+   * False while the files are being moved. A pending merge read back with `written: false` was
+   * interrupted (a crash or restart in `takeConflicts` step 3): the copy may hold some of the
+   * merged files and some markers, and nobody knows which.
+   */
+  written: boolean;
 }
 
 takeConflicts(
@@ -1129,21 +1223,35 @@ finishMerge(
    merge already exists for this copy.
 2. Run the trial merge. If it is clean or up to date, throw `WorkspaceError("refused", "nothing
    conflicts")`: the caller should have used `mergeInto`.
-3. Move the copy's files to the trial merge's `tree` as in `mergeInto` step 3. The conflicted
+3. Write the pending merge as JSON with `written: false` to `<mirror>/polvo/merge/<slug>`
+   (write to a temp file in the same folder, then rename). This is next to the host's index
+   (`<mirror>/polvo/index/<slug>`), outside the copy, where the agent cannot write.
+4. Move the copy's files to the trial merge's `tree` as in `mergeInto` step 3. The conflicted
    files now hold `<<<<<<<` markers. Then reset the copy's index to `HEAD` (as the harness user:
-   `git read-tree HEAD`), so the copy shows the merged files as unsaved changes.
-4. Write the pending merge as JSON to `<mirror>/polvo/merge/<slug>`. This is next to the host's
-   index (`<mirror>/polvo/index/<slug>`), outside the copy, where the agent cannot write.
+   `git read-tree HEAD`), so the copy shows the merged files as unsaved changes. If the move
+   throws, delete the pending-merge file and rethrow.
+5. Rewrite the pending merge with `written: true` (temp file, rename).
+
+Why this order. If the files moved first and the process died before the JSON existed, the copy
+would hold markers with no record of the merge, and the next host commit would put them on the
+branch without a word. With the JSON first, an interruption is visible as `written: false`.
 
 No ref changes. For a conflict that is not about content (one side deleted the file, a binary
 file), git leaves one version and no markers. The path is still in `conflicts`.
 
+`dropPendingMerge(ref: CheckoutRef): Promise<void>` deletes the pending-merge file (no lock
+needed beyond the copy's: take it like `pendingMerge`). Callers use it only for an interrupted
+merge (below).
+
 `finishMerge`, inside the copy's lock:
 
-1. Read the pending merge. None: throw `WorkspaceError("notfound")`.
+1. Read the pending merge. None: throw `WorkspaceError("notfound")`. `written: false`: throw
+   `WorkspaceError("stale", "an interrupted merge")` and change nothing. Committing it with two
+   parents would record the child as merged although the copy may not hold its changes.
 2. Read each of its `paths` from the copy (as the harness user, skip a path that no longer
-   exists or is binary). If a line starts with `<<<<<<< ` or `>>>>>>> `, throw
-   `WorkspaceError("conflict")` and name the paths in the message, comma separated.
+   exists, is binary, or is not a regular file: use `lstat` and never follow a symlink). If a
+   line starts with `<<<<<<< ` or `>>>>>>> `, throw `WorkspaceError("conflict")` and name the
+   paths in the message, comma separated.
 3. Commit the copy as `commit` does (same snapshot, same skipped-file rules), but with two
    parents: the branch tip and `fromTip`. Commit even when the tree equals the tip's tree.
 4. Delete the pending-merge file.
@@ -1176,7 +1284,10 @@ leased actions do not overlap; `mergeInto` with a file edited between the commit
 changes nothing and throws `refused`; `expect` with an old tip throws `stale`; `finishMerge` with a
 marker left throws `conflict`; after `takeConflicts` plus `finishMerge` a second `tryMerge` is up
 to date; the stat after a finished sync counts only the child's own changes; `removeChild` refuses
-an unmerged branch. Add every new function to the README's table.
+an unmerged branch; calling the lease while a leased action runs releases the checkout only after
+that action finished, and a leased action queued behind it throws `busy`; `foldAgentCommits` waits
+for a leased action in flight; a renamed 600-line file counts 1200 lines; a pending merge with
+`written: false` makes `finishMerge` throw `stale`. Add every new function to the README's table.
 
 ---
 
@@ -1233,6 +1344,22 @@ for a first-class run; `first.length` plus its index in `background` for a backg
 whenever the number changes. Do not write it for a run that starts at once.
 
 The slot is freed in the `finally` of the run's task, where `running -= 1` is today.
+
+**A delegated helper takes no slot of its own.** A run with `internal.parent` and
+`internal.shareParentWorkdir` (every `delegate` helper today) works in its caller's folder while
+the caller waits inside the `delegate` call. Today it queues for a slot like any run. With
+children that turns into a stall: five children and a lead can hold every slot while each waits
+for a helper that cannot get one, until `delegate`'s 10-minute wait gives up. So such a run:
+
+- does not enter `first` or `background`, does not call `slots.take`, and does not count in
+  `running()` or `capacity()`. It starts at once (`pump` is not involved).
+- gets its parent's slot number, and as environment exactly `envOf(parentRunId)` (the parent's
+  `POLVO_RUN_SLOT`, `POLVO_PORT_BASE` and providers' variables). The env providers are **not**
+  called for it: `test-db`'s provider would drop the database the parent is using.
+- frees nothing when it ends.
+
+If `envOf(parentRunId)` is null (the parent ended meanwhile), end the helper as `cancelled` with
+end reason `parent` before the harness starts.
 
 ### 8.3 The class and the grants of a run: `planRun`
 
@@ -1362,7 +1489,8 @@ answers `capacitySchema` from `engine.runs.capacity()`.
 Tests: the plan's list, plus: `leaseOf` returns a function that `action` accepts as the lease;
 `envOf` holds the two slot variables and a provider's variable; `planRun` grants replace the
 agent's own; `guide` text is at the end of the instructions; `spaceOpened` runs after recovery;
-with `maxRuns` 1 a background run still starts.
+with `maxRuns` 1 a background run still starts; with every slot taken, a delegated helper of a
+running run starts at once with its parent's slot variables, and no provider is called for it.
 
 ---
 
@@ -1444,7 +1572,8 @@ Routes in `apps/api/src/routes/settings.ts`:
 - `GET` and `PATCH /api/space/settings` carry the four orchestration numbers.
 
 Tests: the plan's list, plus: `not_run` on a busy copy without a lease, and it runs with one; a
-background process the command started is gone afterwards.
+background process the command started is gone afterwards. The API part goes in a new file,
+`apps/api/test/check-command.test.ts` (not in `space.test.ts`, which other steps' tests touch).
 
 ---
 
@@ -1480,7 +1609,9 @@ export function createTestDatabases(d: {
 1. Compare host and port of `adminUrl` and `liveUrl`. Equal: throw.
 2. Connect to both and compare `select system_identifier from pg_control_system()`. Equal: throw.
    The message: `POLVO_TEST_PG_URL points at the live database server. It must be a separate
-   Postgres.`
+   Postgres.` The live database's user may not be allowed to call `pg_control_system()`. When
+   that call fails on either side, compare `select pg_postmaster_start_time()` (allowed for
+   every user) instead; equal: throw the same message.
 3. In `template1` of the test server: `create extension if not exists vector` and
    `create extension if not exists pgcrypto`. Every database made afterwards has them, so a
    slot's role does not need to be a superuser to "create" them.
@@ -1495,7 +1626,9 @@ export function createTestDatabases(d: {
    role's.)
 3. `create role ... login createdb password ...`, or `alter role` when it exists. Never
    `superuser`.
-4. `create database polvo_t<slot> owner polvo_t<slot>`.
+4. `create database polvo_t<slot> owner polvo_t<slot>`, then
+   `revoke all on database polvo_t<slot> from public` (by default every role may connect to every
+   database: another slot's role must not).
 5. Return `postgres://polvo_t<slot>:<password>@<host>:<port>/polvo_t<slot>`.
 
 Wiring, in `createEngine` (`packages/engine/src/compose/index.ts`), only when `config.testPgUrl`
@@ -1549,7 +1682,8 @@ Facts from Nova: 12 CPUs, 46 GiB of memory (40 available), 133 GiB of disk free,
 
 `env.example`: `POLVO_TEST_PG_PORT=5442`, `POLVO_TEST_PG_PASSWORD=<random>`,
 `POLVO_TEST_PG_URL=postgres://postgres:<POLVO_TEST_PG_PASSWORD>@127.0.0.1:5442/postgres`, each
-with a comment. `POLVO_MAX_RUNS` stays 4 there, with a comment that the release step measures it.
+with a comment. `POLVO_MAX_RUNS=6` there, with a comment: the code default is 4; the homelab
+starts at 6 and the release step lowers it if the measurement says so (section 10.3, Capacity).
 
 `polvo.nft`, in chain `harness_out`, before the `reject` line:
 
@@ -1562,9 +1696,17 @@ with a comment. `POLVO_MAX_RUNS` stays 4 there, with a comment that the release 
 `@RUN_PORT_LAST@` with `20000 + 100 * POLVO_MAX_RUNS - 1`. When `POLVO_TEST_PG_URL` is not set,
 it leaves the first line out. The chain `untrusted_out` does not change.
 
-The second line is correction C12. It lets a pool user reach loopback ports of the slot range,
-which is where an agent's own test servers listen. It needs the owner's yes (section 16). Until
-then `test-db` writes it, and Nova removes it at release if the answer is no.
+The second line is correction C12, **approved**: loopback only (`oifname "lo"`), pool users only
+(it is in chain `harness_out`, which only pool uids jump to), exactly the slot range. It lets a
+pool user reach loopback ports of the slot range, which is where an agent's own test servers
+listen. Comment both lines in `polvo.nft` in the style of the file's header, and update the
+header's list of allowed ports. `deploy.sh` must fail (`die`) when a placeholder is left
+unreplaced, as it does for `@POOL_`: extend its `grep` to `@TEST_PG_PORT@` and `@RUN_PORT_`.
+
+Known limit of this rule (accepted, listed in 16.2): slots are numbered for the whole process, not
+per space, and the rule matches the destination port only. A pool user of one space can connect
+to a test server another space's run opened in its slot's ports. The test Postgres is not
+affected (a slot's role has its own password and no connect right on other slots' databases).
 
 `deploy.sh verify` checks, as a pool user: a TCP connection to the test port succeeds; a TCP
 connection to `POLVO_PG_PORT` fails; and, as root, that nothing listens on a port of the slot
@@ -1577,8 +1719,8 @@ running the check command, the load average stays above 12 or available memory f
 8 GiB. The test Postgres's `tmpfs` counts as memory: at most 4 GiB.
 
 Tests (`packages/engine/test/testdb`): the plan's list, plus: databases a slot's role made in its
-last run are gone after `prepare`; the role is not a superuser; a failing `prepare` gives the
-notice and the run starts. They need a second Postgres. When none is reachable they are skipped,
+last run are gone after `prepare`; the role is not a superuser; slot 1's role cannot connect to
+slot 0's database; a failing `prepare` gives the notice and the run starts. They need a second Postgres. When none is reachable they are skipped,
 and the report says so.
 
 The homelab files are written, not run. Say so in the report. Also report whether `pnpm install`
@@ -1675,8 +1817,33 @@ changes something (`spawn`, `message_child`, `stop_child`, `sync_child`, `merge_
 `leadLocks.run(leadThreadId, ...)`. So two tool calls of one lead never interleave, and the limit
 of live children cannot be passed by parallel calls.
 
+**Lock order.** `flushLocks`, then `leadLocks`, then `eventLocks`. Code that holds one of them
+never waits for one earlier in that list. (`flush` takes `flushLocks` and then `leadLocks` for
+`mergeApproved`; a tool call holds `leadLocks` and never calls `flush` directly: `note` only
+starts the batch timer.)
+
 **The lease.** A tool call gets it with `engine.runs.leaseOf(ctx.scope.runId)`. When that is
-null, refuse with `unavailable`.
+null, refuse with `unavailable`. Before every step that changes the lead's copy, check
+`ctx.signal.aborted`; when set, stop and refuse with `unavailable` ("The run is ending."). The
+lease itself also stops working once the run released it (section 7.1).
+
+**Names used in sections 11 and 12.** Load them at the start of every call, inside `leadLocks`:
+
+| Name | What it is |
+| --- | --- |
+| `rt` | `ctx.scope.rt` in a tool; `await spaces.resolve(space)` in a route or listener |
+| `leadSession` | the lead chat's current segment: `ensureCurrentSegment(db, leadThreadId)` |
+| `leadRef` | `checkoutRefOf(spaces, rt, leadSession)` (`packages/engine/src/sessions/workdir.ts`). Null: the lead is in Scratch or has no copy yet |
+| `childSession` | the child chat's current segment: `ensureCurrentSegment(db, child.childThreadId)` |
+| `childRef` | `checkoutRefOf(spaces, rt, childSession)`. Null for a closed child |
+| `mirrorPath` | `leadRef.mirrorPath` (stacked) or `childRef.mirrorPath` (independent) |
+| `lead branch`, `child branch` | `leadRef.branch`, `childRef.branch` |
+
+**The lead moved.** A stacked child belongs to the folder it was cut in. When
+`leadSession.workspaceId !== childSession.workspaceId` (the owner changed the lead chat's folder),
+`merge_child`, `sync_child` and the owner's merge refuse with `lead_moved` ("Your chat is in
+another folder now. Switch back to <folder> to merge <title>, or drop it with stop_child.").
+`leadRef` null: `needs_repository`.
 
 **Origin of host messages.** No new origin kind. Every message the host sends for orchestration
 uses `{ kind: "delegation", parentRunId }`. The runner stores it with `author_kind = 'system'`.
@@ -1794,8 +1961,9 @@ Steps, inside `leadLocks`:
    - Kind: `independent` when `base === "branch"` or the folder is not `leadFolder`. Otherwise
      `stacked`.
 5. Budget: `deps.budget.planRun(space, { agentId: target.id })`. A refusal: `budget`.
-6. Stacked only. If `workspaces.pendingMerge(leadRef)` is not null: `merge_in_progress` ("Finish
-   the conflicts you took from <title> and call merge_child for it first."). Then commit the
+6. Stacked only. If `workspaces.pendingMerge(leadRef)` is not null (also when `written` is
+   false): `merge_in_progress` ("Finish the conflicts you took from <title> and call
+   merge_child for it first."). Then commit the
    lead's work: `actions.commitRef(space, rt, leadSession, leadRef, { message: "Before spawning: <title>", by: { userId: rt.owner.userId }, lease })`.
    "Nothing to commit" is fine. Any other failure: `commit_failed` with the redacted reason.
 7. Title: `title`, else the first line of `task` cut to 60 characters.
@@ -1815,10 +1983,14 @@ The call does not wait for the child's run.
 
 Two changes outside the folder make this work. Both are `spawn`'s to make:
 
-- `packages/engine/src/sessions/workdir.ts`: `ensure` and `ensureDefault` take
-  `from?: { branch: string }` and pass it to `createCheckout`. With `from`, do not refresh the
-  base first. And `ensureExtras` returns no extra folders for a segment whose chat is a child
-  chat, as it does today for a helper's segment: a child works in one folder.
+- `packages/engine/src/sessions/workdir.ts`: `ensure`'s options (today `{ extras?: boolean }`)
+  and `ensureDefault` take `from?: { branch: string }` and pass it to `createCheckout`. With
+  `from`, do not refresh the base first. `ensureExtras` returns no extra folders for a segment
+  whose chat is a child chat, as it does today for a helper's segment: a child works in one
+  folder. And for a child chat's segment that has a `branch` but whose copy is gone,
+  `ensureDefault` throws `EngineError("workspace_unavailable", "This child's copy is gone. Its
+  work is on the branch <branch>.")` instead of making a fresh copy from the base branch (which
+  would silently drop the child's branch and stacking).
 - `packages/engine/src/sessions/actions.ts`: `commitRef`'s options take `lease?: Release` and
   pass `{ lease }` as the last argument of `workspaces.commit`.
 
@@ -1901,8 +2073,12 @@ z.object({ child: z.string().min(1).max(200) })
 
 Brings the lead's work into the child's copy. Refusals: `closed`; busy: `child_busy`;
 `in_review`; independent child: `independent` ("An independent child is brought up to date
-through its pull request."); `workspaces.pendingMerge(childRef)` not null: `sync_pending` ("This
-child already has the lead's work with conflict markers. Tell it to fix them.").
+through its pull request."); `lead_moved` and `needs_repository` (11.2);
+`workspaces.pendingMerge(childRef)` not null: when `written` is false, `dropPendingMerge(childRef)`
+and refuse `merge_interrupted` ("A restart interrupted the last sync of <title>. Its copy may hold
+some of your work and some conflict markers. Tell it to check its files, then call sync_child
+again."); otherwise `sync_pending` ("This child already has the lead's work with conflict
+markers. Tell it to fix them.").
 
 Steps: commit the lead's work under the lease. Commit the child's work (no lease: the child is
 idle; a `busy` error is `child_busy`). `tryMerge({ from: lead branch, into: child branch })`.
@@ -1941,16 +2117,23 @@ chat's id:
    (`getActiveRun(db, segment.id)` or `engine.runs.isActive(segment.id)`) or
    `engine.threads.isCompacting(leadThreadId)`. The lead's own `onIdle` calls `flush` again.
 4. Left-over. If `engine.threads.queued(space, leadThreadId)` holds a message with
-   `authorKind === "system"`: call `engine.threads.sendQueued(space, leadThreadId)` and return.
-   (This is a report that was waiting when the process died. Its run's `onIdle` brings us back.)
+   `authorKind === "system"`: call `engine.threads.sendQueued(space, leadThreadId, { messageId:
+   <the oldest such message's id> })` and return. (This is a report that was waiting when the
+   process died. Its run's `onIdle` brings us back.) Pass `messageId`: without it `sendQueued`
+   starts the oldest waiting message, which may be an owner's message, and section 2.4 says those
+   do not start by themselves after a restart.
 5. `rows = listUndeliveredChildren(db, leadThreadId)`. Empty: return.
 6. Build the text (below) and the card (`child_note`, one entry per row, `summary` = the first
    600 characters of the report, `state` = the row's state now).
 7. `engine.threads.send(space, leadThreadId, { text, card, origin, idempotencyKey })`, where the
    key is `"orch:report:" + sha256(rows sorted by id, each as "<id>@<reportedAt ISO>", joined by ",")`
    cut to 32 hex characters.
-8. `markChildrenDelivered(db, ids)`. Do this whether the result's kind is `started` or `queued`:
-   the message is stored either way.
+8. `markChildrenDelivered(db, rows.map((r) => ({ id: r.id, reportedAt: r.reportedAt })))`. Do
+   this whether the result's kind is `started` or `queued`: the message is stored either way.
+   Reports are stored under `eventLocks` and notes from inside `leadLocks`, not under
+   `flushLocks`, so one can land between step 5 and step 8. The `reportedAt` condition leaves such
+   a row undelivered. If any row was left (fewer ids came back than rows were sent), start the
+   batch timer again.
 
 If step 7 throws (the lead's agent is paused, no budget): log it and return. The rows stay
 undelivered and the next trigger tries again.
@@ -1979,6 +2162,13 @@ calls extensions today):
 
 - For every child of `listChildrenInStates(db, BUSY_CHILD_STATES)`: state `failed`, and
   `storeChildReport(db, id, "A restart stopped this child before it finished. What it did so far is in its copy. Use message_child to let it continue.", { append: true })`.
+  When the child's `last_run_id` is null (the process died inside `spawn`, between the row and
+  the task's run), the text is instead: "A restart happened before this child got its task.
+  Send the task again with message_child."
+- For every chat of `listOrphanChildThreads(db)` (the process died inside `spawn`, before the
+  row): remove its copy if it has one (`workspaces.removeChild(ref, { keepBranch: true })`, a
+  failure is logged), then archive it with `{ host: true }`. No lead is told: `spawn` never
+  returned.
 
 `spaceOpened(space)` runs after it (section 8.3), when the dead runs are marked ended:
 
@@ -2032,7 +2222,11 @@ owner writes to the child; a child's run is in the background class and the lead
 not; a report while the lead runs is delivered when the lead goes idle; a child with a waiting
 message reports once, after the second run; `stop_child` with `discard` leaves no copy and keeps
 the branch; after a simulated restart a report message left in the queue is started;
-`sync_child` writes markers and a second call is `sync_pending`.
+`sync_child` writes markers and a second call is `sync_pending`; a report stored between `flush`
+reading the rows and marking them is delivered in the next message, not lost; a left-over report
+message is started while an older waiting owner message stays waiting; a child row without a run
+gets the "before this child got its task" report after a restart; an orphan child chat is
+archived at start-up.
 
 ---
 
@@ -2073,12 +2267,16 @@ z.object({
 ```
 
 Refusals before anything changes: `closed`; busy: `child_busy` ("It is still working. You are
-woken when it reports."); `in_review`.
+woken when it reports."); `in_review`; `lead_moved`, `needs_repository` (11.2).
 
 Steps, inside `leadLocks`. "Owner" as author means `rt.owner`'s name and email.
 
-1. **Conflicts taken here before.** `p = workspaces.pendingMerge(leadRef)`. If `p` is for another
-   child's branch: `merge_in_progress`. If `p` is for this child:
+1. **Conflicts taken here before.** `p = workspaces.pendingMerge(leadRef)`. If `p.written` is
+   false (a restart interrupted taking conflicts): `workspaces.dropPendingMerge(leadRef)` and
+   refuse `merge_interrupted` ("A restart interrupted taking the conflicts of <title> into your
+   folder. Some files may hold its changes or conflict markers. Check them, fix or undo them,
+   then call merge_child again."). If `p` is for another child's branch: `merge_in_progress`. If
+   `p` is for this child:
    `workspaces.finishMerge(leadRef, { message: "Merge <title>", author: owner }, { lease })`. A
    `conflict` error: refusal `markers_left` with the paths. Then go on with step 2: the trial
    merge will be up to date.
@@ -2086,7 +2284,8 @@ Steps, inside `leadLocks`. "Owner" as author means `rt.owner`'s name and email.
    `child_busy`. If `workspaces.pendingMerge(childRef)` is not null (a sync wrote markers):
    `workspaces.finishMerge(childRef, { message: "Sync with <lead title>", author: owner })`. A
    `conflict` error: refusal `markers_left` ("The child has not fixed the conflict markers in:
-   <paths>. Tell it with message_child.").
+   <paths>. Tell it with message_child."). A `stale` error (an interrupted sync):
+   `dropPendingMerge(childRef)` and refusal `merge_interrupted` with the sentence of `sync_child`.
 3. **Commit the lead**, under the lease.
 4. `t = workspaces.tryMerge({ mirrorPath, from: child branch, into: lead branch })`.
 5. **Up to date** (`t.upToDate`): the child's work is already in the lead, or the child changed
@@ -2117,10 +2316,17 @@ Steps, inside `leadLocks`. "Owner" as author means `rt.owner`'s name and email.
    `merged`, `mergedSha`, `closedAt`. Append the run event `child.merged` when there is a calling
    run. Return `{ state: "merged", sha }`.
 
-If `removeChild` throws `busy` (the owner wrote to the child during the merge and its run took
-the lock): stop that run, wait for its outcome, try once more. If it still fails, finish step 9
-without removing the copy and log a warning. The chat is archived, so nothing starts in it again,
-and the stale-copy cleanup finds the folder.
+Before `removeChild`, check `engine.runs.isActive(childSession.id)` (true also while that run is
+queued for a slot, when it holds no lock yet). If it is true, or `removeChild` throws `busy` (the
+owner wrote to the child after step 2 and a run of it started): **do not stop that run and do not
+close the child.** Its new work exists only as unsaved
+edits in that copy; removing the copy would lose it. Instead: set the lead segment's `tipSha` as
+above, set the child's `mergedSha = sha` (no state change: the `run.started` listener has already
+moved it to `queued` or `running`), do not archive its chat, append `child.merged` when there is a
+calling run, and leave a note for the lead: "<title> is merged into your branch, but the owner
+wrote to it during the merge and it is working again. Merge it again when it reports." Return
+`{ state: <the child's state now>, sha }`. The next `merge_child` brings only the new work: the
+merged commits are already in the lead's branch.
 
 The lead cannot get past the limits through this tool: `route: "local"` is only a wish, the
 `reasons` decide. `conflicts: "here"` is refused when there are reasons. What is merged is what
@@ -2174,11 +2380,20 @@ z.object({ child: z.string().min(1).max(200).optional() })
 - Without `child`: `checks.run(space, ctx.scope.sessionId, { env, lease, signal: ctx.signal })`.
   Nothing is stored. Not inside `leadLocks` (it can take 20 minutes, and it only reads).
 - With `child`: `closed` and `child_busy` refusals. Commit the child's work first, so `sha`
-  means something. Then `checks.run(space, childSessionId, { env, signal: ctx.signal })`, and
-  store `checks` and `checksSha` on the child unless the result is `not_run`. Hold `leadLocks`
+  means something. Then `checks.run(space, childSessionId, { env: childEnv, signal: ctx.signal })`,
+  and store `checks` and `checksSha` on the child unless the result is `not_run`. Hold `leadLocks`
   only for the commit and for the store, not while the command runs.
 
 The command gets the calling run's environment: the lead's slot, port base and test database.
+
+**A child's checks run the child's code.** The check command (`pnpm test`, say) runs the scripts
+and tests on the child's branch, which the child wrote. The lead's environment holds the lead
+run's egress token (`HTTPS_PROXY`, `HTTP_PROXY`, `https_proxy`, `http_proxy`:
+`buildHarnessEnv({ proxyUrl })` puts the token in the URL), so the child's code would get the
+lead's network grant, which may be wider than its own. So `childEnv` is `env` without those four
+variables and without `NO_PROXY`/`no_proxy`: a child's checks run with no network. (The lead's own
+checks keep `env` as it is.) Say so in the tool's description: "Checks of a child run without
+network; a check command that needs to download must not be used on children."
 
 ### 12.5 The review service (`review.ts`)
 
@@ -2232,13 +2447,35 @@ The approval holds for one commit of the child, `item.childSha`.
 `done` with the note "The child changed after the request." and store a note for the lead. A
 `pull_request` item is not touched by this.
 
-`Orchestration.merge` (the owner's merge button):
+`Orchestration.merge` (the owner's merge button). **The review queue is the only way past the
+limits, also for the owner.** The merge button must not merge a child that is over a limit
+without the owner seeing why, so it applies the same limits as `merge_child`:
 
-- Stacked child. Busy: `EngineError("child_busy")`. A live item in state `open`: the same as
-  `decide(approve)`. No live item: commit the child's work, `createReviewItem({ kind:
-  "child_merge", reasons: ["owner"], state: "approved", decidedBy, childSha: tip, leadSha, files
-  and lines from a trial merge })`, child `in_review`, then `mergeApproved` for it.
+- Stacked child. Busy: `EngineError("child_busy")`. Refusals as `merge_child` (`closed`,
+  `lead_moved`, `needs_repository`). A live item in state `open`: the same as
+  `decide(approve)` (the owner sees its reasons on the review screen and in the child row).
+- No live item: commit the child's work; `t = tryMerge(...)`; `reasons = mergeReasons(t.stat,
+  limits)`.
+  - Not clean: child `conflicts`, outcome `conflicts`.
+  - `reasons` not empty: `createReviewItem({ kind: "child_merge", reasons: [...reasons, "owner"],
+    state: "open", childSha: t.fromTip, leadSha: t.intoTip, files, lines })`, child `in_review`,
+    kernel event `review.requested`. Outcome `in_review`. The owner approves it on the review
+    screen like any other item.
+  - `reasons` empty: `createReviewItem({ kind: "child_merge", reasons: ["owner"], state:
+    "approved", decidedBy: by.userId, ... })`, child `in_review`, then `mergeApproved` for it
+    (it waits for an active lead run: outcome `queued`).
 - Independent child: 12.3, outcome `waiting`.
+
+Consent rules, stated once:
+
+- `ReviewService.decide` and `Orchestration.merge` are called only by the routes of 12.6, with
+  `by.userId` from the signed-in session. No host tool, extension hook or listener calls them.
+  An agent has no way to approve, reject or decide a review item, its own or another's.
+- `mergeApproved` merges only items in state `approved`, and an item reaches `approved` only
+  through those two routes.
+- `can_lead`, the four limits and the check command are written only by the owner's routes
+  (`/api/agents/:id`, `/api/space/settings`, `/api/workspaces/:id`) and by setup. No host tool
+  writes them, and installing a bundle never sets `can_lead` (section 13.1).
 
 ### 12.6 Routes and notices
 
@@ -2248,7 +2485,13 @@ The approval holds for one commit of the child, `item.childSha`.
 | `GET /api/review` (new `routes/review.ts`) | none | `reviewListSchema` | |
 | `POST /api/review/:id/decision` | `reviewDecisionInput` | `reviewDecisionResult` | 404, 409 `not_open`, `wrong_kind` |
 
-`routes/review.ts` is registered with one line in `apps/api/src/app.ts`.
+`routes/review.ts` is registered with one line in `apps/api/src/app.ts`. These routes take the same
+guard as `POST /api/approvals/:id/decision` (`apps/api/src/routes/runs.ts`): a signed-in person of
+the space, through the app's `onRequest` guard. `by.userId` is that person's id. A harness cannot
+reach the API (the firewall rejects port 4420 for pool users, and it has no session cookie).
+
+`POST /api/children/:id/merge` answers `childMergeResult` with `outcome: "in_review"` when the
+child is over a limit (12.5): the web then links to `/review`.
 
 `apps/api/src/push/notices.ts`:
 
@@ -2265,7 +2508,12 @@ here, fixing them and calling `merge_child` again merges and closes the child; a
 and also after a simulated restart; the owner writing to a child in review withdraws the item;
 approve after the child changed gives `changed`; two decisions on one item: the second is
 `not_open`; `reject` keeps the branch and removes the copy; a 1000-line merge is local and a
-1001-line one is not; the reasons come out in the fixed order.
+1001-line one is not; the reasons come out in the fixed order; the owner's merge button on a
+child that touches `.github/` makes an open item with reasons `ci` and `owner` and merges nothing;
+a child's `run_checks` gets no `HTTPS_PROXY`; the owner writing to a child between the commit and
+`removeChild` leaves the child open with its copy and `mergedSha` set; an interrupted
+`takeConflicts` (`written: false`) gives `merge_interrupted`; `merge_child` after the lead chat
+changed folder gives `lead_moved`; a renamed large file goes to review (`lines`).
 
 ---
 
@@ -2280,13 +2528,19 @@ approve after the child changed gives `changed`; two decisions on one item: the 
 - `packages/engine/src/runs/instructions.ts`: change it only if the guide must sit somewhere
   other than the end of the instructions. Otherwise leave it.
 - `apps/api/src/routes/agents.ts`: `canLead` is accepted on create and patch and returned.
-- `apps/api/src/routes/instance.ts`: setup creates the main agent with `canLead: true`.
-- `packages/bundles/src`: the main agent's template carries `canLead: true` and the updated
-  text. If installing a bundle maps agent fields in `apps/api/src/market/service.ts`, add
-  `canLead` there. No other step touches that file in wave 3.
+- `apps/api/src/routes/instance.ts`: setup makes the main agent a lead in `shapeLead` (the
+  `updateAgent` call there gets `canLead: true`). That is the owner's own act in setup.
+- `packages/bundles/content/agents/lead.md`: the main agent's template gets the updated text
+  (the main agent template lives in `content/`, not in `src/`). If a bundles test pins a hash or
+  version of that file, bump it as the test asks.
+- **A bundle never sets `can_lead`.** Bundles come from the market, and `can_lead` gives an
+  agent tools that start background work. `apps/api/src/market/service.ts` does not map
+  `canLead`; every installed agent starts with `can_lead = false` (the column default). Do not
+  add a `canLead` field to bundle frontmatter. `market/service.ts` is not touched by this step.
 - Tests: the plan's list, in `packages/engine/test/runs` and one new file
   `packages/engine/test/orchestration/guide.test.ts`. Do not edit the other files of that folder:
-  they are `merge-review`'s.
+  they are `merge-review`'s. Plus: an agent installed from a bundle has `canLead` false. The API
+  tests go in a new file `apps/api/test/lead.test.ts`.
 
 ### 13.2 Web steps
 
@@ -2305,6 +2559,9 @@ The plan's briefs hold. What this design adds:
   the child's chat, where the approval card is.
 - A `pull_request` item has one action, "Done". A `child_merge` item has approve, reject and
   send back. Send back needs a note.
+- The merge action on a child row can answer `outcome: "in_review"`: the child is over a limit
+  and an item is now open. Say so ("Over a limit: it is in your review queue") and link to
+  `/review`. Show the item's reasons there before the owner approves.
 - `web-proto` works on mock data only and does not touch `apps/web/src/api`.
   `web-wire-chats` and `web-wire-orch` own `apps/web/src/api` in their waves.
 
@@ -2330,6 +2587,8 @@ your own support file next to your tests, as delegation's tests do. The same hol
   `agents.ts`, `settings.ts`, `run-events.ts`, the package index.
 - `packages/kernel/src/points/run-events.ts`, `packages/kernel/src/kernel.ts`.
 - `apps/api/src/dto/map.ts`.
+- `packages/engine/src/core/errors.ts` and `apps/api/src/http/errors.ts` (the new engine error
+  codes, section 3.7).
 - The smallest edits elsewhere that keep typecheck green (sections 4.4 and 5.1). List them in the
   report.
 
@@ -2340,7 +2599,7 @@ your own support file next to your tests, as delegation's tests do. The same hol
 | `chats-core` | `packages/engine/src/threads` (the folder), `packages/engine/src/intake/index.ts`, `apps/api/src/routes/threads.ts`, `apps/api/src/dto/load.ts`, the agent-delete lines of `apps/api/src/routes/agents.ts` and of `apps/api/src/market/service.ts`, `packages/plugins/slack/src` and its tests (only if `new` is mentioned). Tests: `packages/engine/test/threads`, `packages/engine/test/intake`, `apps/api/test/chat.test.ts`. |
 | `git-primitives` | `packages/workspaces/src` (the folder: `workspaces.ts`, new `merge.ts`, `locks.ts`, `index.ts`, `errors.ts` if a code is missing), `packages/workspaces/test`, `packages/workspaces/README.md`. |
 | `run-slots` | `packages/engine/src/runs/runner.ts`, new `packages/engine/src/runs/slots.ts`, `packages/engine/src/runs/index.ts`, `packages/engine/src/extension/index.ts`, `packages/engine/src/core/context.ts`, `packages/engine/src/compose/index.ts`, `apps/api/src/config.ts`, `apps/api/src/routes/instance.ts` (the capacity route only). Tests: `packages/engine/test/runs`, `packages/engine/test/extension`, new `apps/api/test/capacity.test.ts`. |
-| `check-command` | New `packages/engine/src/checks`, one export line in `packages/engine/src/index.ts`, `apps/api/src/routes/settings.ts`. Tests: new `packages/engine/test/checks`, and the existing API test file that covers `/api/workspaces` and `/api/space/settings`. Not `packages/engine/src/workspaces-service.ts`. |
+| `check-command` | New `packages/engine/src/checks`, one export line in `packages/engine/src/index.ts`, `apps/api/src/routes/settings.ts`. Tests: new `packages/engine/test/checks`, new `apps/api/test/check-command.test.ts`. Not `packages/engine/src/workspaces-service.ts`. |
 | `web-proto` | `apps/web` except `apps/web/src/api`. |
 
 Two notes for wave 1:
@@ -2356,16 +2615,16 @@ Two notes for wave 1:
 | --- | --- |
 | `test-db` | New `packages/engine/src/testdb`, `packages/engine/src/compose/index.ts`, `packages/engine/src/core/context.ts`, `apps/api/src/config.ts`, `turbo.json`, the ten test files of section 10.2 (one line each), `deploy/homelab/compose.yaml`, `polvo.nft`, `env.example`, `deploy.sh`. Tests: new `packages/engine/test/testdb`. Not `vitest.shared.ts`. Not `packages/engine/src/index.ts`. |
 | `spawn` | New `packages/engine/src/orchestration`, one export line in `packages/engine/src/index.ts`, `packages/engine/src/sessions/workdir.ts`, `packages/engine/src/sessions/actions.ts`, `apps/api/src/compose.ts`, new `apps/api/src/routes/children.ts`, one line in `apps/api/src/app.ts`. Tests: new `packages/engine/test/orchestration`, new `apps/api/test/support/orchestration.ts`, new `apps/api/test/children.test.ts`. Not `packages/engine/src/recovery/index.ts`, not `packages/kernel/src`, not `packages/engine/src/compose`. |
-| `web-wire-chats` | `apps/web/src/api`, `apps/web/src/layout/Roster.tsx`, `apps/web/src/routes/chat`, `apps/web/test`, `apps/api/src/dto/map.ts`. |
+| `web-wire-chats` | `apps/web/src/api`, `apps/web/src/mock` (the mock must keep working), `apps/web/src/layout/Roster.tsx`, `apps/web/src/routes/chat`, `apps/web/test`, `apps/api/src/dto/map.ts`. |
 
 ### Wave 3
 
 | Step | Files |
 | --- | --- |
 | `merge-review` | `packages/engine/src/orchestration` except `guide.ts`, `packages/engine/src/sessions/actions.ts`, `apps/api/src/routes/children.ts`, new `apps/api/src/routes/review.ts`, one line in `apps/api/src/app.ts`, `apps/api/src/push/notices.ts`. Tests: `packages/engine/test/orchestration` except `guide.test.ts`, `apps/api/test/children.test.ts`, new `apps/api/test/review.test.ts`. |
-| `lead-prompt` | `packages/engine/src/orchestration/guide.ts`, `packages/engine/src/runs/instructions.ts`, `packages/bundles/src`, `apps/api/src/routes/agents.ts`, `apps/api/src/routes/instance.ts`, `apps/api/src/market/service.ts` (only the `canLead` mapping). Tests: `packages/engine/test/runs`, new `packages/engine/test/orchestration/guide.test.ts`, the API tests of agents and setup. |
-| `web-wire-orch` | `apps/web/src` (the whole web app: no other step of this wave touches it). |
-| `e2e` | New `apps/api/test/e2e/orchestration.test.ts`. |
+| `lead-prompt` | `packages/engine/src/orchestration/guide.ts`, `packages/engine/src/runs/instructions.ts`, `packages/bundles/content/agents/lead.md` (and `packages/bundles/test` only if a test pins that file), `apps/api/src/routes/agents.ts`, `apps/api/src/routes/instance.ts`. Not `apps/api/src/market/service.ts`. Tests: `packages/engine/test/runs`, new `packages/engine/test/orchestration/guide.test.ts`, new `apps/api/test/lead.test.ts`. |
+| `web-wire-orch` | `apps/web/src` and `apps/web/test` (the whole web app: no other step of this wave touches it). |
+| `e2e` | New `apps/api/test/e2e/orchestration.test.ts`. It uses `apps/api/test/e2e/support/stack.ts` and `apps/api/test/support/orchestration.ts` as they are. If the stack has no way to restart the API mid-test, build the restart inside the test file; report it, do not edit the support files. |
 
 ---
 
@@ -2383,6 +2642,9 @@ What a step leaves for a later step. The later step uses it and does not edit th
 | `chats-core` | `engine.threads.onIdle(fn)` | `spawn` |
 | `chats-core` | `engine.threads.send(..., { card })` | `spawn`, `merge-review` |
 | `chats-core` | `child_note` messages become `child_note` transcript items (`apps/api/src/dto/load.ts`) | `web-wire-orch` |
+| `chats-core` | `engine.threads.sendQueued(space, threadId, { messageId })` | `spawn` (`flush` step 4) |
+| `schema` | The engine error codes of section 3.7, mapped in `apps/api/src/http/errors.ts` | `chats-core`, `spawn`, `merge-review` |
+| `git-primitives` | `dropPendingMerge(ref)`, `PendingMerge.written` | `spawn` (`sync_child`), `merge-review` |
 | `git-primitives` | `CheckoutLocks.action(key, fn, { lease })`, `commit(ref, o, { lease })` | `spawn`, `merge-review` |
 | `git-primitives` | `createCheckout({ ..., from: { branch } })` | `spawn` (through `workdirs.ensure`) |
 | `git-primitives` | `tryMerge`, `mergeInto`, `takeConflicts`, `pendingMerge`, `finishMerge`, `divergence`, `removeChild`, `assertGit` | `spawn` (`sync_child`, `stop_child`, the views, start-up), `merge-review` |
@@ -2423,6 +2685,12 @@ What a step leaves for a later step. The later step uses it and does not edit th
 | Events of one child out of order | `eventLocks`, taken before the first `await`. |
 | The process dies after a report was stored and before it was delivered | `delivered_at` is null: delivered at start-up. |
 | The process dies after the message was stored and before `delivered_at` was set | The same batch has the same idempotency key: `send` finds the run or the message and does not write a second one. |
+| A report or note lands while `flush` sends | `markChildrenDelivered` marks a row only when its `reported_at` is the one `flush` read; the batch timer starts again for the rest. |
+| A held tool call (past `holdMs`) or a stopped run, while a leased merge moves the copy | The run's release waits for leased actions to drain; `foldAgentCommits` settles first; a leased action re-checks the holder (7.1). |
+| The owner writes to a child between its commit and `removeChild` | `closeMerged` sees the run (`isActive`, also while queued) and leaves the child open with `mergedSha` set (12.2). |
+| A restart during `takeConflicts` | The pending-merge file is written first with `written: false`: `finishMerge` refuses it and the tools answer `merge_interrupted` (7.5). |
+| Children and the lead fill every slot, each waiting on a `delegate` helper | A helper takes no slot: it runs in its parent's slot (8.2). |
+| The owner archives a lead chat or changes its folder while children are open | `archive` refuses (`lead_chat`); merging after a folder change refuses (`lead_moved`). |
 
 ### 16.2 Accepted
 
@@ -2448,20 +2716,110 @@ What a step leaves for a later step. The later step uses it and does not edit th
   lead's own commands. The lead is paused inside the call, but its other tool calls are not.
 - **`pr_open` children do not count** toward the limit of five. Their copies stay until the
   owner ticks the item off.
+- **The slot port rule is per port, not per space (C12).** Slots are numbered for the whole
+  process. A pool user of one space can reach a test server that a run of another space opened
+  on its slot's ports. On the homelab every space is the owner's. A per-space port range would
+  close it, with more firewall rules; not in this round.
+- **A child's checks have no network** (12.4). A check command that downloads (for example a
+  `pnpm install` that misses the shared store) fails on children. The lead's own checks keep its
+  network.
+- **A child adding dependencies.** A new dependency in `package.json` (not in `scripts`) is not
+  a review reason. Its install scripts run as the same user the agents already run as, inside
+  the same egress rules. The owner listed the reasons; adding `dependencies` would send most
+  feature work to the queue.
+- **Symlinks** a child commits are merged like files. A symlink that points outside the repository
+  gives the lead nothing it cannot already read (same user per space, S-03). The host never
+  follows one: `finishMerge` uses `lstat` (7.5), and `snapshot` already adds regular files only.
+- **A message removed from the lead's queue.** If the owner removes a waiting report message
+  from the lead's queue, those reports are marked delivered and are not sent again.
 
-### 16.3 Not settled: needs the owner or Nova
+### 16.3 Settled in design-review
 
-1. **A second firewall rule (C12).** Without loopback access to the slot's port range,
-   `POLVO_PORT_BASE` is of no use on the homelab, and tests that open a port cannot run there.
-   The owner agreed to one rule (the test Postgres). `test-db` writes both. Nova asks before
-   release and removes the second one if the answer is no.
-2. **Slack threads under a direct message (2.5).** They stay in the default chat. The plan's
-   sentence reads as if they got their own chat. If the owner wants that, rule 1 of `threadFor`
-   must skip bindings of direct-message threads, and the bot's answer to a direct message would
-   start a new chat with no memory of the message it answers.
-3. **`POLVO_MAX_RUNS` on the homelab.** 6 is where the measurement starts (section 10.3). It is
-   not a decision.
-4. **The lead's answer in Slack (6.2).** A run that a report started answers in the Slack
-   conversation only when the last person to write in that chat wrote from Slack. This is new
-   behaviour the plan does not mention.
+1. **The second firewall rule (C12): approved** by Nova: loopback only, pool users only, exactly
+   the slot range. `test-db` writes it.
+2. **Slack threads (2.5): a Slack thread is its own chat**, also under a direct message. Only
+   top-level direct messages go to the default chat.
+3. **`POLVO_MAX_RUNS`:** the code default stays 4; the homelab starts at 6 and the release step
+   lowers it after measuring (homelab: 12 CPUs, 46 GiB, git 2.53.0).
+4. **The lead's answer in Slack (6.2): accepted as written.** A run that a report started answers
+   in Slack only when the last person to write in that chat wrote from Slack. For a default chat
+   the answer is posted top-level in the direct message (6.2).
+
+---
+
+## Review notes (design-review)
+
+Reviewed by Nebula on 2026-11-11 against the plan, the flow and the code on `feat/orchestration`.
+Every blocker and major below is fixed in the body; the section named is where.
+
+Checked and correct as written: the compose lines of C1 (`apps/api/src/compose.ts`), C2's route,
+C8's four places, `CheckoutLocks`/`KeyedMutex`/`Release`, `acquireRun` and `a.lease` in the runner,
+`commit` taking the checkout lock while `status` and `diff` do not, `branchChanges`,
+`syncCheckout`, `syncToBase`'s two-tree read, `AGENT_BRANCH_RE`, `assertBranchName`,
+`ciConfigPaths`, `isSensitivePath`, `isStrippedConfigPath`, `fixRefusal`, `privilegedCommand`,
+`describeRefusal`, `formatMicrousd`, `intersectGrants`/`ownGrants`/`helperKeeps`,
+`listDelegates`, `hasDelegationEdge`, `listAgentWorkspaceIds`, `getActiveRun`, `InternalStart.messageId`,
+`queued`/`sendQueued`/`removeQueued`/`isCompacting`, `EngineExtension.recoverSpace`,
+`runInstructions` at runner line 976, `approvals.onRequested`/`onResolved`, `requestPr` with
+`pushOnly`, the kernel's `run.started` event, `FinishedRun.outcome.summary`, end reason `parent`,
+the ten `TEST_DATABASE_URL` readers, and the `automation_run` card pattern in `dto/load.ts`.
+
+### Blockers (4)
+
+| # | What was wrong | What changed |
+| --- | --- | --- |
+| B1 | The lease assumed the harness is paused inside the tool call. It is not: a call held past `holdMs` answers `pending` and keeps working (`tools/hold.ts`), and a stop does not abort git work. A run could end, `foldAgentCommits` could move `HEAD` and the next run or action could take the checkout while `mergeInto` or `takeConflicts` was still moving files. | 2.1 corrected. 7.1: the lease clears the holder at once and releases the checkout only after leased actions drain; a leased action re-checks the holder after taking the leased mutex; `CheckoutLocks.settle` and `foldAgentCommits` waits for it. 11.2: tools check `ctx.signal` before changing the lead's copy. Tests added. All inside `@polvo/workspaces` (`git-primitives`). |
+| B2 | `flush` read the undelivered rows, sent, then marked those ids delivered. A report (under `eventLocks`) or a note (`append`) stored in between was marked delivered without being sent: lost news for the lead. | 3.6: `markChildrenDelivered(db, { id, reportedAt }[])` marks only rows whose `reported_at` is unchanged and returns the ids. 11.5 step 8 uses it and restarts the timer for the rest. Tests in 3.6 and 11.9. |
+| B3 | `run_checks` on a child ran the child's own code (its scripts and tests) with `envOf(lead run)`, which holds the lead run's egress token in `HTTPS_PROXY`. A child could use the lead's network grant, wider than the intersection it is meant to get. | 12.4: a child's checks get the lead's environment without the proxy variables (no network); the tool description says so. Accepted consequence in 16.2. Test in 12.7. |
+| B4 | The owner's merge button (`Orchestration.merge`) made an `approved` item with reason `owner` and merged without applying the limits: a merge past 1000 lines, 25 files or a CI path could happen without the owner ever seeing why. The brief requires the review queue to be the only way past the limits. | 12.5: the owner's merge applies `mergeReasons`; over a limit it makes an **open** item (reasons plus `owner`) and returns the new outcome `in_review` (4.2 `MERGE_OUTCOMES`, 12.6, 13.2). Consent rules stated once in 12.5: only the routes decide, no tool or listener does, `can_lead`/limits/check command are owner-written only. 12.6 names the route guard. |
+
+### Majors (9)
+
+| # | What was wrong | What changed |
+| --- | --- | --- |
+| M1 | 13.1 told `lead-prompt` to map `canLead` when a bundle is installed: any market bundle could ship an agent that is a lead. Also the main agent's template is `packages/bundles/content/agents/lead.md`, not `packages/bundles/src`. | 13.1 and 14: `can_lead` is set only by setup (`shapeLead`) and the owner's routes; bundles never set it; `market/service.ts` is not touched by `lead-prompt`; ownership points at `content/agents/lead.md`. Test added. |
+| M2 | The design throws `EngineError("default_chat" / "child_chat" / "archived" / "not_open" / ...)`, but `EngineErrorCode` is a closed union and `apps/api/src/http/errors.ts` maps every member. No step owned those files, and builders would have invented codes. 6.3 also listed a `409 agent_paused` that does not exist. | New 3.7: `schema` adds nine codes to both files, all to `conflict`. 14: `schema` owns the two files. 6.3: a paused agent uses the existing `pausedError`. |
+| M3 | The trial-merge stat used `git diff -M`: a moved file counts only its edited lines, so a child could move a big file and rewrite half of it under the line limit. | 7.3: `--no-renames` (as `branchChanges` and `snapshot`); a rename counts every line and both paths. Tests in 7.7 and 12.7. |
+| M4 | When the owner wrote to a child during its merge, `closeMerged` stopped the new run and removed the copy: the owner's new work, unsaved in that copy, was deleted. A run still queued for a slot holds no lock, so `removeChild` did not even notice it. | 12.2: check `isActive` (true while queued) or `busy`; then keep the child open with `mergedSha`, do not stop or archive, and tell the lead. Race row in 16.1, test in 12.7. |
+| M5 | Delegated helpers queue for slots like any run. Five children plus a lead can fill every slot while each waits on a `delegate` helper that cannot get one: a stall until `delegate`'s 10-minute wait gives up. | 8.2: a helper (`parent` + `shareParentWorkdir`) takes no slot, starts at once with its parent's slot environment, and calls no env provider (which would drop the parent's test database). Test in 8.7. |
+| M6 | `takeConflicts` moved the files and wrote the pending-merge file last. A restart in between left markers in the lead's copy with no record, and the next host commit would put them on the branch silently. | 7.5: pending-merge JSON is written first with `written: false`, flipped after the move; `finishMerge` refuses an interrupted one (`stale`); `dropPendingMerge` added. `sync_child` (11.4) and `merge_child` steps 1-2 (12.2) answer `merge_interrupted`; `spawn` step 6 (11.4) refuses with `merge_in_progress` while any pending merge exists. |
+| M7 | `leadRef`, `childRef`, `leadSession`, `childSession`, `mirrorPath` and `rt` were used in sections 11 and 12 but never defined. A smaller model would guess. If the owner changed the lead chat's folder, `leadRef` pointed at another mirror and merges failed with git errors. | 11.2: a table defines each name with the existing helper (`checkoutRefOf`, `ensureCurrentSegment`); new refusal `lead_moved`; `needs_repository` when the lead has no copy. Lock order stated. |
+| M8 | Nova's decision 1: a Slack thread under a direct message gets its own chat. The design routed it to the default chat through the binding, and the lead's wake-up answer for a default chat went into the thread of the last direct message, where a reply would now start a new chat. | 2.5 rewritten (three rules: top-level DM, `origin_key`, create); C10 updated; 6.2 threadFor and the wake-up answer (top-level in the DM for a default chat, `reply(..., { topLevel })`); 6.3 tests; 16.3 settled. |
+| M9 | Nova's decision 2 (second firewall rule approved). Also: slots are process-wide, so a pool user of one space can reach another space's test server on the slot ports; and every Postgres role may connect to every database by default, so slot 1's role could connect to slot 0's database. | C12, 10.3 and 16.3: approved, loopback/pool users/slot range only; `deploy.sh` must refuse unreplaced new placeholders; the cross-space reach is listed in 16.2. 10.1: `revoke all on database ... from public`, with a test. `env.example`: `POLVO_MAX_RUNS=6` (decision 3). |
+
+### Minors (12)
+
+| # | What was wrong | What changed |
+| --- | --- | --- |
+| m1 | `onIdle` listeners "not awaited inside the chat's mutex" was ambiguous. Started after the mutex is released, a listener can lose its place to the next run's `run.started`, and a child shows `reported` while running and then never reports. | 6.1: start them with `tasks.spawn` while holding the mutex, not awaited. |
+| m2 | `flush` step 4's `sendQueued` starts the oldest waiting message, which can be an owner's message left by a restart (2.4 says those do not start by themselves). | 6.1: `sendQueued(..., { messageId })` (`chats-core`); 11.5 step 4 passes it; seam in 15; test. |
+| m3 | Archiving a lead chat with open children made their reports undeliverable forever. | 6.1: `archive` throws `lead_chat`. |
+| m4 | `finishMerge` read conflicted paths without saying what to do with a symlink. | 7.5: `lstat`, never follow, skip non-regular files. |
+| m5 | `.gitmodules`, `.gitattributes` and `.envrc` were not review reasons (submodule URLs, git filter or merge drivers, direnv code). | 2.7: added under `sensitive_file` in `limits.ts`. |
+| m6 | `pg_control_system()` may be refused to the live database's user, so `start` would fail for the wrong reason. | 10.1: fall back to `pg_postmaster_start_time()`. |
+| m7 | `countLiveChildren` counted children whose agent was deleted (chat archived, never closed): they blocked the limit forever. | 3.6: archived child chats do not count. |
+| m8 | A crash inside `spawn` left an orphan child chat (before the row), or a child row whose task never ran with a misleading "what it did so far" report. | 3.6 `listOrphanChildThreads`; 11.6 cleans orphans and uses a different report when `last_run_id` is null. Tests in 11.9. |
+| m9 | A child whose copy disappeared would get a fresh copy from the base branch on its next run, silently dropping its branch and stacking. | 11.4 (`workdir.ts`): `ensureDefault` refuses with `workspace_unavailable`. |
+| m10 | Test files were vague or shared: `check-command`'s "existing API test file" is `space.test.ts`; `lead-prompt`'s "API tests of agents and setup". | 9 and 14: new `apps/api/test/check-command.test.ts`; 13.1 and 14: new `apps/api/test/lead.test.ts`. |
+| m11 | `web-wire-chats` must keep the mock working but did not own `apps/web/src/mock`; `web-wire-orch` did not list `apps/web/test`; `e2e` might need a restart helper in support files it does not own. | 14 updated for all three. |
+| m12 | Accepted risks missing from 16.2: cross-space slot ports, children's checks without network, new dependencies, symlinks, a report message removed from the queue. | 16.2 extended. |
+
+### File ownership after the changes
+
+Re-checked wave by wave; no file has two owners in one wave. New entries: `schema` takes
+`packages/engine/src/core/errors.ts` and `apps/api/src/http/errors.ts`; the lease and settle
+changes stay in `git-primitives` (`packages/workspaces/src/locks.ts`, `workspaces.ts`); the helper
+slot rule stays in `run-slots` (`runner.ts`); `sendQueued`, `archive` and the Slack reply stay in
+`chats-core`. `lead-prompt` no longer touches `apps/api/src/market/service.ts`. The flow file's
+artifact lists differ from section 14 in places (for example `spawn` lists `packages/kernel/src`
+and `packages/engine/src/compose`); section 14 wins, as the header says.
+
+### For the owner
+
+- Decision 1 has a visible effect in Slack: the bot answers a direct message in a thread under
+  it; replying in that thread starts a new chat that does not hold the direct message. Replying
+  top-level continues the default chat. If that feels wrong in use, the fix is to answer direct
+  messages top-level instead of in a thread (a Slack plugin change, not in this round).
+- The slot port rule lets one space's agents reach another space's test servers on the homelab
+  (16.2). Fine while every space is yours.
 
