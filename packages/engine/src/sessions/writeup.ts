@@ -43,6 +43,8 @@ export interface Writeup {
 export interface ChecksNote {
   result: "passed" | "failed" | "not_run";
   sha: string | null;
+  /** The check ran with uncommitted changes on top of `sha`. */
+  dirty: boolean;
   detail: string;
 }
 
@@ -58,8 +60,6 @@ const FILES_IN_PROMPT = 60;
 const FILES_IN_BODY = 30;
 /** The PR body GitHub gets is far below its own limit; a writeup is a summary, not a log. */
 export const PR_BODY_MAX = 12_000;
-/** How much of the PR body the approval card shows. */
-export const CARD_BODY_CHARS = 300;
 
 const COMMIT_TYPES = [
   "feat",
@@ -119,21 +119,152 @@ function cut(text: string, max: number): string {
 }
 
 /**
- * Text that talks to someone instead of describing a change: an answer opener ("Sure", "Done",
- * "Here's"), or the first or second person ("I", "me", "you"). A commit subject or a PR title like
- * that is a chat reply, not a writeup.
+ * An answer opener at the very start: "Sure,", "Done!", "OK.", "Here's", "I've", "I'll", "Let me",
+ * "You can". A bare word ("Done", "No", "Sure") counts only when punctuation or the end follows
+ * it, so "Done button now saves drafts" and "No-op when the cache is cold" are not openers.
+ */
+const OPENER_RE =
+  /^(?:(?:sure|ok(?:ay)?|done|all set|great|yes|no|thanks|got it)(?:\s*[.!,:;]|\s*$)|(?:here(?:'s| is| are)|i(?:'ve|'m|'ll|'d| have| am| will| did)|let me|you can)(?![A-Za-z]))/i;
+
+/**
+ * The first person as a word: "I'm", "I've", "I'll", "I'd" anywhere, and "I" followed by a
+ * lowercase word at the start, after punctuation, or after a lowercase word ("so I added"). Not
+ * "I/O", "I18N", "Part I of the guide".
+ */
+const FIRST_PERSON_I_RE =
+  /(?:(?<![A-Za-z0-9'/.-])I'(?:m|ve|ll|d)(?![A-Za-z]))|(?:(?:^|[.!?:;,]\s+|\b[a-z]+\s+)I\s+[a-z])/;
+
+/** "me", "my", "mine" as whole words: not "remember-me", "/me", "my-lib", "me.json". */
+const ME_RE = /(?<![\w/.-])(?:me|my|mine)(?![\w/.-])/i;
+/** The second person and "we", for the commit subject only (a summary may say "lets you filter"). */
+const YOU_RE = /(?<![\w/.-])(?:you|your|you're|you've|we've|we're)(?![\w/.-])/i;
+
+/**
+ * Text that talks to someone instead of describing a change: an answer opener at the start, or the
+ * first person ("I changed", "my", "me"). Used on the PR title, summary, context and commit body.
+ * "you" is fine there: it is the user of the software ("lets you filter runs by agent").
  */
 export function looksLikeReply(text: string): boolean {
   const t = text.trim();
-  if (/^(sure|ok(ay)?|done|all set|great|yes|no|here('s| is| are)|thanks|got it)\b/i.test(t))
-    return true;
-  if (/(^|[^A-Za-z'])I('m|'ve|'ll|'d)?(?![A-Za-z'])/.test(t)) return true;
-  return /\b(me|my|mine|you|your|you're|you've|let me|we've|we're)\b/i.test(t);
+  return OPENER_RE.test(t) || FIRST_PERSON_I_RE.test(t) || ME_RE.test(t);
+}
+
+/**
+ * The strict check, for the commit subject: the description after `type(scope):` is checked like
+ * `looksLikeReply`, and the second person is refused too. A subject never talks to anyone.
+ */
+export function subjectLooksLikeReply(subject: string): boolean {
+  const description = subject.replace(/^[a-z]+(\([^)]*\))?!?:\s*/, "");
+  return looksLikeReply(description) || looksLikeReply(subject) || YOU_RE.test(description);
 }
 
 /** True for `type(scope): description` within the subject limit, and not a reply. */
 export function isCommitSubject(s: string): boolean {
-  return s.length <= SUBJECT_MAX && CONVENTIONAL_RE.test(s) && !looksLikeReply(s);
+  return s.length <= SUBJECT_MAX && CONVENTIONAL_RE.test(s) && !subjectLooksLikeReply(s);
+}
+
+// --- defusing what goes to GitHub and git ----------------------------------------------------------
+//
+// The writeup is the agent's words, and the agent may have read hostile text earlier in the chat.
+// On GitHub, Markdown can ping people (`@name`, `@org/team`), close issues when the PR merges
+// (`Fixes #12`, `Closes org/repo#3`; from a commit body too, on the default branch), add
+// co-authors (`Co-authored-by:` trailers, also in a squash commit made from the PR body), hide
+// text (`<!-- -->`, raw HTML) and load images from anywhere (a beacon fetched by every viewer).
+// None of that is ever what a writeup is for, so it is taken out or made inert. Code spans and
+// fenced code blocks are left alone: GitHub neither pings nor links inside them.
+
+/** Trailers that credit or sign for someone. Dropped on any line, in a commit and in a PR body. */
+const CREDIT_TRAILER_RE =
+  /^[ \t]*(?:co-authored-by|signed-off-by|reviewed-by|acked-by|tested-by|reported-by|helped-by|suggested-by|on-behalf-of)[ \t]*:.*$/gim;
+/** An issue reference GitHub links: `#12`, `GH-12`, `owner/repo#12`, or an issue or PR URL. */
+const ISSUE_REF =
+  "(?:[A-Za-z0-9_.-]+\\/[A-Za-z0-9_.-]+#\\d+|#\\d+|GH-\\d+|https?:\\/\\/github\\.com\\/[^\\s/]+\\/[^\\s/]+\\/(?:issues|pull)\\/\\d+)";
+/** A closing keyword, then one reference or a list of them ("Fixes #1, #2 and #3"). */
+const CLOSING_RE = new RegExp(
+  `\\b(close[sd]?|fix(?:e[sd])?|resolve[sd]?)(\\s*:?\\s+)(${ISSUE_REF}(?:\\s*(?:,|and|&)\\s*${ISSUE_REF})*)`,
+  "gi",
+);
+const ONE_REF_RE = new RegExp(ISSUE_REF, "gi");
+/** `@user` or `@org/team`, not an e-mail address (`a@b.c`) or a scoped package in code. */
+const MENTION_RE = /(^|[^A-Za-z0-9_`/.@-])@([A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\/[A-Za-z0-9_.-]+)?)/g;
+
+/** Applies `fn` to the prose only: fenced code blocks and inline code spans are kept as they are. */
+function inProse(text: string, fn: (prose: string) => string): string {
+  const out: string[] = [];
+  let prose: string[] = [];
+  let fence: string | null = null;
+  const flush = () => {
+    if (prose.length) out.push(inlineProse(prose.join("\n"), fn));
+    prose = [];
+  };
+  for (const line of text.split("\n")) {
+    const open = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+    if (fence) {
+      out.push(line);
+      if (open && open[1]!.startsWith(fence)) fence = null;
+    } else if (open) {
+      flush();
+      fence = open[1]!;
+      out.push(line);
+    } else prose.push(line);
+  }
+  flush();
+  return out.join("\n");
+}
+
+function inlineProse(text: string, fn: (prose: string) => string): string {
+  const code = /(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)/g;
+  let out = "";
+  let at = 0;
+  for (const m of text.matchAll(code)) {
+    out += fn(text.slice(at, m.index)) + m[0];
+    at = m.index + m[0].length;
+  }
+  return out + fn(text.slice(at));
+}
+
+function defuseProse(text: string): string {
+  return (
+    text
+      // Images become their alt text; links become their text (no external target, no beacon).
+      .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+      .replace(/!?\[([^\]]+)\]\([^)]*\)/g, "$1")
+      .replace(/!?\[([^\]]+)\]\[[^\]]*\]/g, "$1")
+      .replace(/^ {0,3}\[[^\]]+\]:[ \t]*\S.*$/gm, "")
+      .replace(/<((?:https?|mailto):[^>\s]+)>/gi, "$1")
+      // Raw HTML tags are dropped; their text stays.
+      .replace(/<\/?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?\/?>/g, "")
+      .replace(CLOSING_RE, (_m, word: string, gap: string, refs: string) =>
+        `${word}${gap}${refs.replace(ONE_REF_RE, (r) => `\`${r}\``)}`,
+      )
+      .replace(MENTION_RE, (_m, before: string, name: string) => `${before}\`@${name}\``)
+  );
+}
+
+/**
+ * Model text made safe for GitHub and git: no mentions that ping, no closing keywords that close,
+ * no credit trailers, no HTML comments or tags, no images or link targets. Idempotent.
+ */
+export function defuse(text: string): string {
+  const noComments = text.replace(/<!--[\s\S]*?(?:-->|$)/g, "").replace(CREDIT_TRAILER_RE, "");
+  return inProse(noComments, defuseProse)
+    .replace(/[ \t]+$/gm, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+/** A `Key: value` line, the shape git reads as a trailer at the end of a commit message. */
+const TRAILER_LINE_RE = /^[A-Za-z][A-Za-z0-9-]*:[ \t]+\S/;
+
+/** The commit body, defused, without a trailing block of trailer-shaped lines (repeatedly). */
+export function defuseCommitBody(body: string): string {
+  const paragraphs = defuse(body).split(/\n{2,}/);
+  while (paragraphs.length) {
+    const lines = paragraphs[paragraphs.length - 1]!.split("\n").filter((l) => l.trim());
+    if (lines.length && lines.every((l) => TRAILER_LINE_RE.test(l))) paragraphs.pop();
+    else break;
+  }
+  return paragraphs.join("\n\n").trim();
 }
 
 // --- the agent's answer ---------------------------------------------------------------------------
@@ -174,11 +305,15 @@ export function branchSlug(raw: string): string | null {
  * subject that is not a Conventional Commit (or reads as a reply), an empty or reply-like title or
  * summary. Optional parts that read as a reply are dropped instead.
  */
-export function parseWriteup(text: string | null): Writeup | null {
+export function parseWriteup(
+  text: string | null,
+  redact: (s: string) => string = (s) => s,
+): Writeup | null {
   if (!text) return null;
   const parsed = answerSchema.safeParse(jsonOf(text));
   if (!parsed.success) return null;
-  const a = parsed.data;
+  // The branch name is slugged here, so it is redacted first: a masked secret slugs to nothing.
+  const a = { ...parsed.data, branch: redact(parsed.data.branch) };
   const subject = oneLine(a.commit.subject);
   if (!isCommitSubject(subject)) return null;
   const prTitle = cut(oneLine(a.prTitle), TITLE_MAX);
@@ -215,6 +350,8 @@ export function writeupPrompt(f: WriteupFacts): string {
       : `The owner is sending this branch for review as a pull request${f.baseBranch ? ` into ${f.baseBranch}` : ""}.`,
     "Write the commit message and the pull request text. They are read by reviewers in git and on GitHub, not by the owner in this chat:",
     "do not reply to the owner, do not say what you will do next, no first person, no greetings.",
+    '"you" is fine when it means the user of the software ("lets you filter runs by agent").',
+    "Plain text: no @mentions, no issue-closing keywords, no images, no HTML.",
     "",
     "Changed files:",
     ...(files.length ? files.map((p) => `- ${p}`) : ["- (none listed)"]),
@@ -295,22 +432,31 @@ export function fallbackWriteup(f: Pick<WriteupFacts, "files" | "chatTitle" | "a
 
 // --- the commit message and the PR body -----------------------------------------------------------
 
+/** The commit message: subject and body defused (no mentions, closing keywords or trailers). */
 export function commitMessageOf(w: Writeup): string {
-  return w.commit.body ? `${w.commit.subject}\n\n${w.commit.body}` : w.commit.subject;
+  const subject = oneLine(defuse(w.commit.subject));
+  const body = defuseCommitBody(w.commit.body);
+  return body ? `${subject}\n\n${body}` : subject;
 }
 
 function checksLine(checks: ChecksNote | null, tipSha: string): string {
   if (!checks || checks.result === "not_run")
     return "- Folder check: not run on this branch.";
   const at = checks.sha ? checks.sha.slice(0, 12) : "an unknown commit";
-  const which = checks.sha === tipSha ? `on this commit (${at})` : `on an earlier commit (${at}), not on this one`;
+  const which =
+    checks.sha !== tipSha
+      ? `on an earlier commit (${at}), not on this one`
+      : checks.dirty
+        ? `on this commit (${at}) with uncommitted changes on top, so not exactly on what is pushed`
+        : `on this commit (${at})`;
   return `- Folder check: ${checks.result} ${which}.${checks.detail ? ` ${oneLine(checks.detail)}` : ""}`;
 }
 
 /**
  * The PR body, in four parts the host lays out (decision 12): what and why, checks done (the
  * recorded folder check, and the agent's own account of what it ran, labelled as such), technical
- * context, and a footer naming the chat and agent.
+ * context, and a footer naming the chat and agent. The agent's parts are defused; the headings
+ * and the footer are the host's. `chatTitle` must come redacted.
  */
 export function composePrBody(
   w: Writeup,
@@ -319,68 +465,97 @@ export function composePrBody(
   const ran = w.testsRun.length
     ? [
         "- The agent reports running (its own account, not checked by polvo):",
-        ...w.testsRun.map((t) => `  - \`${t.replace(/`/g, "'")}\``),
+        ...w.testsRun.map((t) => `  - \`${oneLine(t).replace(/`/g, "'")}\``),
       ]
     : ["- The agent reports no commands of its own."];
-  const title = oneLine(o.chatTitle);
+  const title = oneLine(defuse(o.chatTitle));
+  const context = defuse(w.context);
   const body = [
     "## What and why",
     "",
-    w.summary,
+    defuse(w.summary),
     "",
     "## Checks done",
     "",
     checksLine(o.checks, o.tipSha),
     ...ran,
-    ...(w.context ? ["", "## Technical context", "", w.context] : []),
+    ...(context ? ["", "## Technical context", "", context] : []),
     "",
     "---",
-    `Opened by polvo from the chat ${title ? `"${cut(title, 80)}"` : "(untitled)"} with ${o.agentName || "an agent"}.${w.fromAgent ? "" : " The description was built from the file list."}`,
+    `Opened by polvo from the chat ${title ? `"${cut(title, 80)}"` : "(untitled)"} with ${oneLine(defuse(o.agentName)) || "an agent"}.${w.fromAgent ? "" : " The description was built from the file list."}`,
   ].join("\n");
   return cut(body, PR_BODY_MAX);
 }
 
-/** The start of the PR body for the approval card. */
-export const bodyPreview = (body: string) => cut(body.replace(/\s+/g, " ").trim(), CARD_BODY_CHARS);
-
 // --- the writer -----------------------------------------------------------------------------------
 
+/** The writeup ask: a fork of the conversation (the agent's own is left as it was), capped. */
+export const WRITEUP_ASK_TIMEOUT_MS = 90_000;
+
 export interface WriteupDeps {
-  /** `runs.ask`: one short resumed run of the session's agent. Absent in setups without runs. */
-  ask?: (space: SpaceRef, sessionId: string, o: { prompt: string; ref: string }) => Promise<string | null>;
+  /**
+   * `runs.ask`: one short run of the session's agent. `fork`: on a copy of its conversation, and
+   * null (no run) when the harness cannot fork. Absent in setups without runs.
+   */
+  ask?: (
+    space: SpaceRef,
+    sessionId: string,
+    o: { prompt: string; ref: string; fork?: boolean; timeoutMs?: number },
+  ) => Promise<string | null>;
   redactor: SecretRedactor;
 }
 
-/** Every text field redacted: a writeup is stored on an approval and sent to GitHub. */
-function redacted(w: Writeup, r: SecretRedactor): Writeup {
+/**
+ * Every text field redacted (a writeup is stored on an approval and sent to GitHub), then the
+ * model's text defused for GitHub and git.
+ */
+function cleaned(w: Writeup, r: SecretRedactor): Writeup {
   return {
     ...w,
-    commit: { subject: r.redact(w.commit.subject), body: r.redact(w.commit.body) },
-    prTitle: r.redact(w.prTitle),
-    summary: r.redact(w.summary),
-    context: r.redact(w.context),
+    commit: {
+      subject: oneLine(defuse(r.redact(w.commit.subject))),
+      body: defuseCommitBody(r.redact(w.commit.body)),
+    },
+    prTitle: oneLine(defuse(r.redact(w.prTitle))),
+    summary: defuse(r.redact(w.summary)),
+    context: defuse(r.redact(w.context)),
     testsRun: w.testsRun.map((t) => r.redact(t)),
   };
 }
 
 export function createWriteups(d: WriteupDeps) {
+  const redact = (s: string) => d.redactor.redact(s);
+  /** The chat title goes into the fallback branch name and the footer: redacted first. */
+  const safeFacts = (facts: WriteupFacts): WriteupFacts => ({
+    ...facts,
+    chatTitle: redact(facts.chatTitle),
+  });
   /**
    * The writeup of a session's work: the agent's answer when it can be asked and passes validation,
    * else the plain fallback. Never throws for a failed ask.
    */
-  async function writeup(space: SpaceRef, sessionId: string, facts: WriteupFacts): Promise<Writeup> {
+  async function writeup(space: SpaceRef, sessionId: string, raw: WriteupFacts): Promise<Writeup> {
+    const facts = safeFacts(raw);
     let answer: string | null = null;
     if (d.ask)
       answer = await d
-        .ask(space, sessionId, { prompt: writeupPrompt(facts), ref: `writeup:${sessionId}` })
+        .ask(space, sessionId, {
+          prompt: writeupPrompt(facts),
+          ref: `writeup:${sessionId}`,
+          fork: true,
+          timeoutMs: WRITEUP_ASK_TIMEOUT_MS,
+        })
         .catch(() => null);
-    const w = parseWriteup(answer) ?? fallbackWriteup(facts);
-    const clean = redacted(w, d.redactor);
-    // A redaction can break the subject's shape (a masked secret in it): the fallback then.
-    return isCommitSubject(clean.commit.subject) ? clean : plain(facts);
+    const w = parseWriteup(answer, redact) ?? fallbackWriteup(facts);
+    const clean = cleaned(w, d.redactor);
+    // A redaction or a defused mention can break the subject's shape: the fallback then.
+    return isCommitSubject(clean.commit.subject) && clean.prTitle && clean.summary
+      ? clean
+      : plain(raw);
   }
   /** The plain writeup, redacted, without asking anyone. */
-  const plain = (facts: WriteupFacts): Writeup => redacted(fallbackWriteup(facts), d.redactor);
+  const plain = (raw: WriteupFacts): Writeup =>
+    cleaned(fallbackWriteup(safeFacts(raw)), d.redactor);
   return { writeup, plain };
 }
 

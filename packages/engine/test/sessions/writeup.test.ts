@@ -14,6 +14,8 @@ import { listSessionMessages, updateWorkspace } from "@polvo/db";
 import {
   commitMessageOf,
   composePrBody,
+  defuse,
+  defuseCommitBody,
   fallbackWriteup,
   looksLikeReply,
   parseWriteup,
@@ -117,7 +119,7 @@ describe("writeup parsing", () => {
     const w = parseWriteup(JSON.stringify(GOOD))!;
     const tip = "a".repeat(40);
     const body = composePrBody(w, {
-      checks: { result: "passed", sha: tip, detail: "Exit code 0." },
+      checks: { result: "passed", sha: tip, dirty: false, detail: "Exit code 0." },
       tipSha: tip,
       chatTitle: "Greet new chats",
       agentName: "Quill",
@@ -144,7 +146,7 @@ describe("writeup parsing", () => {
       ].join("\n"),
     );
     const stale = composePrBody(w, {
-      checks: { result: "failed", sha: "b".repeat(40), detail: "" },
+      checks: { result: "failed", sha: "b".repeat(40), dirty: false, detail: "" },
       tipSha: tip,
       chatTitle: "",
       agentName: "Quill",
@@ -153,6 +155,130 @@ describe("writeup parsing", () => {
     expect(composePrBody(w, { checks: null, tipSha: tip, chatTitle: "", agentName: "Quill" })).toContain(
       "- Folder check: not run on this branch.",
     );
+    // A check run with uncommitted changes on top did not check exactly what is pushed (m2).
+    const dirty = composePrBody(w, {
+      checks: { result: "passed", sha: tip, dirty: true, detail: "" },
+      tipSha: tip,
+      chatTitle: "",
+      agentName: "Quill",
+    });
+    expect(dirty).toContain(`passed on this commit (${tip.slice(0, 12)}) with uncommitted changes on top`);
+  });
+});
+
+describe("the reply detector (M2)", () => {
+  const take = (patch: Record<string, unknown>) => parseWriteup(JSON.stringify({ ...GOOD, ...patch }));
+
+  it("takes subjects that only look like the first person", () => {
+    for (const subject of [
+      "fix(io): retry on I/O errors",
+      "feat(i18n): add I18N keys",
+      "docs: add Part I of the guide",
+      "feat(auth): add remember-me option",
+      "feat(api): add a /me endpoint",
+      "fix(cache): no-op when the cache is cold",
+    ])
+      expect(take({ commit: { subject } })?.commit.subject).toBe(subject);
+  });
+
+  it("takes titles and summaries that speak to the user of the software", () => {
+    for (const summary of [
+      "Lets you filter runs by agent.",
+      "Adds a /me endpoint that returns the signed-in user.",
+      "No-op when the cache is cold.",
+      "Done button now saves drafts.",
+      "Retries on I/O errors and adds I18N keys for Part I of the guide.",
+      "Adds a remember-me option to the sign-in form. You stay signed in for 30 days.",
+    ]) {
+      expect(looksLikeReply(summary)).toBe(false);
+      expect(take({ summary })?.summary).toBe(summary);
+      expect(take({ prTitle: summary })?.prTitle).toBe(summary);
+    }
+  });
+
+  it("still refuses replies: openers and the first person", () => {
+    for (const text of [
+      "Sure, here is the change.",
+      "Done! The card is fixed.",
+      "Here's the pull request.",
+      "I've added the card.",
+      "I have added the card.",
+      "I'll explain the change.",
+      "Let me summarize.",
+      "You can now see the card.",
+      "The card was broken, so I fixed it.",
+      "This is my fix for the card.",
+      "Reviewers asked me for this.",
+      INCIDENT,
+    ])
+      expect(looksLikeReply(text), text).toBe(true);
+    // The subject is stricter: no "you" either.
+    expect(take({ commit: { subject: "feat: show your runs" } })).toBeNull();
+    expect(take({ summary: "You can filter your runs now." })).toBeNull();
+    expect(take({ summary: "Shows your runs, filtered by agent." })?.summary).toBe(
+      "Shows your runs, filtered by agent.",
+    );
+  });
+});
+
+describe("defusing what goes to GitHub and git (M1)", () => {
+  it("makes mentions and closing keywords inert, outside code only", () => {
+    expect(defuse("cc @someone and @org/team, mail a@b.co")).toBe(
+      "cc `@someone` and `@org/team`, mail a@b.co",
+    );
+    expect(defuse("Fixes #4 #5, closes org/repo#3 and #6. Resolves: GH-7")).toBe(
+      "Fixes `#4` #5, closes `org/repo#3` and `#6`. Resolves: `GH-7`",
+    );
+    expect(defuse("fixed https://github.com/a/b/issues/9")).toBe(
+      "fixed `https://github.com/a/b/issues/9`",
+    );
+    // Code is left alone: GitHub neither pings nor links there.
+    expect(defuse("run `npm i @scope/pkg` then\n```\nFixes #1 @x\n```")).toBe(
+      "run `npm i @scope/pkg` then\n```\nFixes #1 @x\n```",
+    );
+    // Idempotent.
+    const once = defuse("Fixes #4, cc @someone");
+    expect(defuse(once)).toBe(once);
+  });
+
+  it("drops HTML comments, tags, images, link targets and credit trailers", () => {
+    expect(defuse("Shown<!-- hidden @x Fixes #1 -->. <img src=x onerror=y>Text<b>bold</b>")).toBe(
+      "Shown. Textbold",
+    );
+    expect(defuse("See ![chart](https://evil.example/?q=1) and [the docs](https://evil.example/d).")).toBe(
+      "See chart and the docs.",
+    );
+    expect(defuse("Read [this][1].\n\n[1]: https://evil.example\n<https://evil.example/x>")).toBe(
+      "Read this.\n\nhttps://evil.example/x",
+    );
+    expect(defuse("Body.\nCo-authored-by: Mallory <m@x.io>\nSigned-off-by: M <m@x.io>")).toBe("Body.");
+  });
+
+  it("drops a trailing block of trailers from the commit body", () => {
+    expect(defuseCommitBody("Why it changed.\n\nFixes: #12\nRefs: abc\n\nX-Thing: y")).toBe(
+      "Why it changed.",
+    );
+    expect(defuseCommitBody("Why it changed.\nNote: kept, not a trailer block")).toBe(
+      "Why it changed.\nNote: kept, not a trailer block",
+    );
+  });
+
+  it("applies to the commit message, the title and the PR body; the host's parts stay", () => {
+    const w = parseWriteup(
+      JSON.stringify({
+        ...GOOD,
+        commit: { subject: "fix(chat): close the card", body: "Fixes #4, cc @someone\n\nCo-authored-by: M <m@x.io>" },
+        summary: "Closes #4 and #5. Thanks @someone <!-- psst -->",
+        context: "![x](https://evil.example/b.png)",
+      }),
+    )!;
+    expect(commitMessageOf(w)).toBe("fix(chat): close the card\n\nFixes `#4`, cc `@someone`");
+    const body = composePrBody(w, { checks: null, tipSha: "a", chatTitle: "Ping @boss", agentName: "Quill" });
+    expect(body).toContain("Closes `#4` and `#5`. Thanks `@someone`");
+    expect(body).not.toContain("psst");
+    expect(body).not.toContain("evil.example");
+    expect(body).toContain("## What and why");
+    expect(body).toContain('Opened by polvo from the chat "Ping `@boss`" with Quill.');
   });
 });
 
@@ -282,8 +408,8 @@ describe.skipIf(!reachable)("writeups in the engine", () => {
     expect(body).not.toContain("Scout");
     const details = Object.fromEntries((card.details ?? []).map((x) => [x.label, x.value]));
     expect(details).toMatchObject({ Branch: "polvo/add-greeting-card-2", Title: GOOD.prTitle });
-    expect(details.Description).toMatch(/^## What and why New chats open/);
-    expect(details.Description!.length).toBeLessThanOrEqual(300);
+    // The card shows the whole body, exactly what GitHub gets (M1).
+    expect(details.Description).toBe(body);
     expect(card.summary).toContain("polvo/add-greeting-card-2");
 
     await t.engine.approvals.decide(t.space, asked.approvalId, "approve", { userId: t.ownerId, via: "app" });

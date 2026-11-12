@@ -34,6 +34,7 @@ import {
   requestChildPr,
   requestReview,
 } from "./merge.js";
+import { defuse } from "../sessions/writeup.js";
 import { refuse, sentences } from "./refusals.js";
 import type { OrchestrationRefusal } from "./refusals.js";
 import {
@@ -354,7 +355,7 @@ async function mergeLocked(
     // 3. The lead's work, under the lease.
     try {
       await ctx.actions.commitRef(space, copies.rt, copies.leadSession, leadRef, {
-        message: `Before merging ${child.title}`,
+        message: `Before merging ${defuse(child.title)}`,
         by: { userId: copies.rt.owner.userId },
         lease,
       });

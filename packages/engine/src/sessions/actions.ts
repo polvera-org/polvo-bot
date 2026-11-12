@@ -37,7 +37,6 @@ import { CHECKS_AUDIT_ACTION } from "../checks/index.js";
 import { checkoutRefOf, extraCheckoutRefOf } from "./workdir.js";
 import type { Workdirs } from "./workdir.js";
 import {
-  bodyPreview,
   branchSlug,
   commitMessageOf,
   composePrBody,
@@ -218,16 +217,17 @@ export function createSessionActions(d: SessionActionsDeps) {
 
   /** The newest folder check recorded for the session by `run_checks`. */
   async function checksOf(space: SpaceRef, sessionId: string): Promise<ChecksNote | null> {
-    const rows = await inSpace(space, (db) => listAudit(db, { target: sessionId })).catch(
+    const rows = await inSpace(space, (db) => listAudit(db, { target: sessionId, action: CHECKS_AUDIT_ACTION, limit: 1 })).catch(
       () => [],
     );
-    const row = rows.find((r) => r.action === CHECKS_AUDIT_ACTION);
+    const row = rows[0];
     if (!row) return null;
-    const x = row.detail as { result?: unknown; sha?: unknown; detail?: unknown };
+    const x = row.detail as { result?: unknown; sha?: unknown; dirty?: unknown; detail?: unknown };
     if (x.result !== "passed" && x.result !== "failed") return null;
     return {
       result: x.result,
       sha: typeof x.sha === "string" ? x.sha : null,
+      dirty: x.dirty === true,
       detail: typeof x.detail === "string" ? x.detail : "",
     };
   }
@@ -605,7 +605,7 @@ export function createSessionActions(d: SessionActionsDeps) {
         ? composePrBody(written.writeup, {
             checks: await checksOf(space, session.id),
             tipSha: st.tipSha,
-            chatTitle: session.title ?? "",
+            chatTitle: redactor.redact(session.title ?? ""),
             agentName: written.agentName,
           })
         : "");
@@ -618,7 +618,11 @@ export function createSessionActions(d: SessionActionsDeps) {
       tipSha: st.tipSha,
       remoteUrl: workspace.remoteUrl,
       base: workspace.baseBranch,
-      title: title || written?.writeup.prTitle || session.title?.trim() || remoteBranch,
+      title:
+        title ||
+        written?.writeup.prTitle ||
+        redactor.redact(session.title?.trim() ?? "") ||
+        remoteBranch,
       body,
     };
     return approvals.request(space, {
@@ -638,7 +642,7 @@ export function createSessionActions(d: SessionActionsDeps) {
           ? []
           : [
               { label: "Title", value: binding.title },
-              ...(body ? [{ label: "Description", value: bodyPreview(body) }] : []),
+              ...(body ? [{ label: "Description", value: body }] : []),
             ]),
       ],
       binding,

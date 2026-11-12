@@ -32,6 +32,7 @@ import type { SpaceRuntime } from "../core/context.js";
 import { EngineError, isEngineError } from "../core/errors.js";
 import { clip } from "../core/util.js";
 import type { RunLog } from "../events/index.js";
+import { defuse } from "../sessions/writeup.js";
 import { mergeReasons } from "./limits.js";
 import type { MergeLimits, MergeReason } from "./limits.js";
 import { refuse, sentences } from "./refusals.js";
@@ -167,7 +168,7 @@ export async function commitChild(
   const ref = copies.childRef;
   if (!ref) return;
   await ctx.actions.commitRef(space, copies.rt, copies.childSession, ref, {
-    message: `Work of ${child.title}`,
+    message: `Work of ${defuse(child.title)}`,
     by: { userId: copies.rt.owner.userId },
   });
 }
@@ -483,12 +484,15 @@ export async function requestChildPr(
     return refuse("unavailable", redactOf(ctx)(err));
   }
   const report = child.report?.trim();
-  const body = [clip(child.task, PR_TASK_CHARS), report ? `Report:\n\n${report}` : null]
-    .filter(Boolean)
-    .join("\n\n");
+  // The task is the lead's words and the report the child's: model text, defused for GitHub (M1).
+  const body = defuse(
+    [clip(child.task, PR_TASK_CHARS), report ? `Report:\n\n${report}` : null]
+      .filter(Boolean)
+      .join("\n\n"),
+  );
   try {
     await ctx.engine.sessions.requestPr(space, copies.childSession.id, {
-      title: child.title,
+      title: defuse(child.title).replace(/\s+/g, " ") || "Work of a child",
       body,
       by: { userId: copies.rt.owner.userId },
       ...(child.prUrl ? { pushOnly: true } : {}),
