@@ -116,7 +116,7 @@ steps:
     title: "Owner builds a feature through Polvo: its PR into dev gets the checks; he merges dev into main and deploys the homelab by hand (human)"
     depends_on: [ci-live]
     artifacts: []
-    status: todo
+    status: doing
 
   # ---- document -------------------------------------------------------------------------------------
   - id: docs
@@ -132,4 +132,4 @@ steps:
       - docs/README.md
       - CHANGELOG.md
       - .github/PULL_REQUEST_TEMPLATE.md
-    status: doing
+    status: done
