@@ -1,10 +1,12 @@
 import { DotsThreeIcon } from "@phosphor-icons/react/dist/csr/DotsThree";
 import { FolderIcon } from "@phosphor-icons/react/dist/csr/Folder";
+import { ListChecksIcon } from "@phosphor-icons/react/dist/csr/ListChecks";
 import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
 import {
   Badge,
   Button,
   ConfirmDialog,
+  Dialog,
   Icon,
   IconButton,
   Input,
@@ -29,6 +31,7 @@ import {
   useCheckWorkspace,
   useCreateWorkspace,
   useDeleteWorkspace,
+  useUpdateWorkspace,
   useWorkspaces,
   type Agent,
   type Workspace,
@@ -72,6 +75,7 @@ export function WorkspacesSettings() {
   const { toast } = useToast();
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<Workspace | null>(null);
+  const [editingCheck, setEditingCheck] = useState<Workspace | null>(null);
   const [checks, setChecks] = useState<Record<string, CheckState>>({});
 
   const runCheck = (w: Workspace) => {
@@ -135,6 +139,9 @@ export function WorkspacesSettings() {
                     </span>
                     <span className="set-row__line">{whereFrom(w)}</span>
                     <span className="set-row__line">{usedBy(w, agents.data ?? [])}</span>
+                    <span className="set-row__line" data-testid="check-command">
+                      {checkCommandWords(w)}
+                    </span>
                     <span
                       className={`set-row__line ${c?.state === "bad" || (!c && trouble) ? "set-row__line--bad" : ""}`}
                       role="status"
@@ -169,6 +176,12 @@ export function WorkspacesSettings() {
                       )}
                     >
                       <MenuItem
+                        icon={<Icon icon={ListChecksIcon} />}
+                        onSelect={() => setEditingCheck(w)}
+                      >
+                        Check command…
+                      </MenuItem>
+                      <MenuItem
                         icon={<Icon icon={TrashIcon} />}
                         danger
                         onSelect={() => setRemoving(w)}
@@ -185,6 +198,8 @@ export function WorkspacesSettings() {
       </QueryView>
 
       <AddWorkspaceSheet open={adding} onClose={() => setAdding(false)} />
+
+      <CheckCommandDialog workspace={editingCheck} onClose={() => setEditingCheck(null)} />
 
       <ConfirmDialog
         open={removing !== null}
@@ -212,6 +227,81 @@ export function WorkspacesSettings() {
         }}
       />
     </PageScaffold>
+  );
+}
+
+/** The folder's check, in one line: what a child must pass before its work is merged. */
+export function checkCommandWords(w: Workspace): string {
+  return w.checkCommand
+    ? `Checks before merging: ${w.checkCommand}`
+    : "No checks before merging";
+}
+
+/**
+ * The command a child runs in its own copy before a lead merges its work. Empty means none.
+ * It runs with the folder's own tools, so it is typed exactly as in a terminal.
+ */
+function CheckCommandDialog({
+  workspace,
+  onClose,
+}: {
+  workspace: Workspace | null;
+  onClose: () => void;
+}) {
+  const update = useUpdateWorkspace();
+  const { toast } = useToast();
+  const [text, setText] = useState("");
+  const [shownFor, setShownFor] = useState<string | null>(null);
+  // Every time it opens, it starts from the folder's saved command.
+  if ((workspace?.id ?? null) !== shownFor) {
+    setShownFor(workspace?.id ?? null);
+    if (workspace) setText(workspace.checkCommand ?? "");
+  }
+  const tooLong = text.trim().length > 500;
+  const save = (e?: FormEvent) => {
+    e?.preventDefault();
+    if (!workspace || tooLong) return;
+    update.mutate(
+      { id: workspace.id, patch: { checkCommand: text.trim() || null } },
+      {
+        onSuccess: () => {
+          toast({ title: "Saved", variant: "success" });
+          onClose();
+        },
+        onError: (err) =>
+          toast({ title: errorMessage(err, "Couldn't save that. Try again."), variant: "danger" }),
+      },
+    );
+  };
+  return (
+    <Dialog
+      open={workspace !== null}
+      onClose={onClose}
+      title={`Checks for ${workspace?.name ?? "this folder"}`}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button variant="primary" loading={update.isPending} disabled={tooLong} onClick={() => save()}>
+            Save
+          </Button>
+        </>
+      }
+    >
+      <form onSubmit={save}>
+        <Input
+          label="Check command"
+          hint="Runs in a helper's copy before its work is merged, for example pnpm turbo run typecheck test. Leave it empty for no checks."
+          placeholder="pnpm turbo run typecheck test"
+          value={text}
+          autoFocus
+          spellCheck={false}
+          error={tooLong ? "At most 500 characters." : undefined}
+          onChange={(e) => setText(e.target.value)}
+        />
+      </form>
+    </Dialog>
   );
 }
 

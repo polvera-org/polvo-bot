@@ -203,6 +203,12 @@ export function AdvancedSection({
             checked={form.directChat}
             onCheckedChange={(on) => onChange({ directChat: on })}
           />
+          <Switch
+            label="Can lead"
+            description="Starts helper chats in the background and merges their work, within the limits in Settings, Leads and merging."
+            checked={form.canLead}
+            onCheckedChange={(on) => onChange({ canLead: on })}
+          />
           {/* The team screen opens on this agent. A new one is not there yet, so no row. */}
           {agentId ? (
             <LinkRow

@@ -49,6 +49,7 @@ export function readDraft(key: string): StoredDraft | null {
       tools: Array.isArray(f.tools) ? strs(f.tools) : d.tools,
       credentialIds: strs(f.credentialIds),
       directChat: typeof f.directChat === "boolean" ? f.directChat : true,
+      canLead: typeof f.canLead === "boolean" ? f.canLead : false,
     };
     return {
       form,

@@ -20,6 +20,7 @@ export const workspaces = (): WorkspaceRow[] => [
     source: { kind: "path", path: "~/work/polvera-book" },
     defaultBranch: "main",
     status: "ready",
+    checkCommand: "pnpm turbo run typecheck test",
     createdAt: ago(30),
     updatedAt: ago(1),
   },
