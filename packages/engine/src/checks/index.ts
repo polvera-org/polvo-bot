@@ -205,6 +205,8 @@ export function createChecks(d: ChecksDeps): Checks {
       d.log.warn({ sessionId, err: d.redactor.redactError(err) }, "check: copy unreadable");
       return notRun("polvo could not read this chat's copy of the folder.", startedAt);
     }
+    // A stop that came while the copy was read: the listener below would never hear it.
+    if (o.signal?.aborted) return notRun("Stopped before it started.", startedAt);
 
     // 3. The command, as the harness user, leading its own process group, with exactly `o.env`.
     const cmd = privilegedCommand("/bin/sh", ["-c", command], rt.runAs);
@@ -237,6 +239,7 @@ export function createChecks(d: ChecksDeps): Checks {
       const timer = setTimeout(() => stop("timeout"), timeoutMs);
       const onAbort = () => stop("stopped");
       o.signal?.addEventListener("abort", onAbort, { once: true });
+      if (o.signal?.aborted) onAbort();
 
       const finish = (r: { code: number | null; sig: NodeJS.Signals | null; error?: string }) => {
         if (settled) return;

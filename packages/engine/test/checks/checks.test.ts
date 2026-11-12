@@ -199,11 +199,30 @@ describe.skipIf(!reachable)("checks", () => {
   });
 
   it("stops on the signal", async () => {
+    // Stopped once the command is running, never on a timer (a loaded machine is slow to start it).
+    const started = path.join(t.dataDir, "started");
+    await setCommand(`touch ${started}; sleep 30`);
+    const ac = new AbortController();
+    const pending = run({ signal: ac.signal });
+    await until(() => {
+      try {
+        readFileSync(started);
+        return true;
+      } catch {
+        return false;
+      }
+    }, "the command to start", 10_000);
+    ac.abort();
+    const out = await pending;
+    expect(out).toMatchObject({ result: "failed", detail: "Stopped." });
+  });
+
+  it("does not start the command when the stop came first", async () => {
     await setCommand("sleep 30");
     const ac = new AbortController();
-    setTimeout(() => ac.abort(), 200);
+    ac.abort();
     const out = await run({ signal: ac.signal });
-    expect(out).toMatchObject({ result: "failed", detail: "Stopped." });
+    expect(out.result).toBe("not_run");
   });
 
   it("leaves nothing running that the command started", async () => {
