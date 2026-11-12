@@ -11,6 +11,7 @@ const stat = (over: Partial<MergeStat>): MergeStat => ({
   deletions: 0,
   paths: ["src/a.ts"],
   packageScriptsChanged: false,
+  symlinks: [],
   ...over,
 });
 
@@ -78,6 +79,12 @@ describe("mergeReasons", () => {
   it("treats .gitmodules, .gitattributes and .envrc in any folder as sensitive", () => {
     for (const p of [".gitmodules", "sub/.gitattributes", "a/b/.envrc"])
       expect(mergeReasons(stat({ paths: [p] }), limits)).toEqual(["sensitive_file"]);
+  });
+
+  it("treats a new symbolic link as sensitive: a .github that points at ci/ (review m2)", () => {
+    const linked = stat({ paths: [".github", "ci/workflows/x.yml"], symlinks: [".github"] });
+    expect(mergeReasons(linked, limits)).toEqual(["sensitive_file"]);
+    expect(mergeReasons(stat({ paths: ["ci/workflows/x.yml"] }), limits)).toEqual([]);
   });
 
   it("knows the migration folders and schema files", () => {

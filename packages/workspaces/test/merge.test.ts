@@ -1,6 +1,6 @@
 // Merges between chats (orchestration design 7): a child cut from a lead, trial merges and their
 // counts, merging into a copy, conflicts with markers, divergence, removing a child, assertGit.
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
@@ -115,6 +115,7 @@ describe("tryMerge", () => {
         deletions: 1,
         paths: ["src/app.ts", "src/b.ts"],
         packageScriptsChanged: false,
+        symlinks: [],
       },
     });
     expect(sh(lead.mirrorPath, "ls-tree", "-r", "--name-only", t.tree).split("\n")).toEqual(
@@ -169,6 +170,22 @@ describe("tryMerge", () => {
       into: lead.branch,
     });
     expect(t.stat.packageScriptsChanged).toBe(true);
+  });
+
+  test("lists new symbolic links (a .github that points elsewhere), and only those", async () => {
+    const lead = await newCheckout(f);
+    const child = await childOf(lead);
+    write(child.checkoutPath, "ci/workflows/x.yml", "on: push\n");
+    symlinkSync("ci", path.join(child.checkoutPath, ".github"));
+    write(child.checkoutPath, "src/plain.ts", "export {};\n");
+    await save(child);
+    const t = await f.ws.tryMerge({
+      mirrorPath: lead.mirrorPath,
+      from: child.branch,
+      into: lead.branch,
+    });
+    expect(t.stat.paths).toEqual([".github", "ci/workflows/x.yml", "src/plain.ts"]);
+    expect(t.stat.symlinks).toEqual([".github"]);
   });
 
   test("conflicts: reports the conflicted paths, sorted, and changes nothing", async () => {

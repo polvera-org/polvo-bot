@@ -24,6 +24,12 @@ export interface MergeStat {
   paths: string[];
   /** The `scripts` of some package.json differ between the merge base and `from`'s tip. */
   packageScriptsChanged: boolean;
+  /**
+   * Paths that are a symbolic link on `to`'s side (mode 120000), sorted. A link named `.github`
+   * or `.husky` slips past the path rules, so the limits treat every new link as sensitive
+   * (orchestration review m2).
+   */
+  symlinks: string[];
 }
 
 export interface TrialMerge {
@@ -244,7 +250,29 @@ export function createMergeOps(d: MergeDeps) {
       deletions,
       paths,
       packageScriptsChanged: scripts.length > 0,
+      symlinks: paths.length > 0 ? await symlinksIn(mirror, from, to) : [],
     };
+  }
+
+  /** Paths whose mode on `to`'s side is a symbolic link (`git diff --raw`, new mode 120000). */
+  async function symlinksIn(mirror: string, from: string, to: string): Promise<string[]> {
+    const out = (
+      await d.hostGit(
+        mirror,
+        ["diff", "--raw", "-z", "--no-renames", "--no-abbrev", "--no-ext-diff", from, to],
+        LONG,
+      )
+    ).stdout;
+    // -z: ":<old mode> <new mode> <old sha> <new sha> <status>\0<path>\0" per file.
+    const parts = out.split("\0");
+    const links: string[] = [];
+    for (let i = 0; i + 1 < parts.length; i += 2) {
+      const meta = parts[i]!;
+      const file = parts[i + 1]!;
+      if (!meta.startsWith(":") || !file) continue;
+      if (meta.slice(1).split(" ")[1] === "120000") links.push(file);
+    }
+    return links.sort();
   }
 
   async function trial(mirror: string, from: string, into: string): Promise<TrialMerge> {

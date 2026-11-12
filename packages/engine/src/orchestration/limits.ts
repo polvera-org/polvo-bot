@@ -51,7 +51,12 @@ export function mergeReasons(stat: MergeStat, limits: MergeLimits): MergeReason[
   // `sensitive_file` below, and its scripts rule is `package_scripts`: each reason is counted once.
   if (paths.length > 0 && fixRefusal(paths, [], () => false) !== null) out.push("publish_guard");
   if (stat.packageScriptsChanged) out.push("package_scripts");
-  if (paths.some((p) => isSensitivePath(p) || SENSITIVE_NAMES.has(baseName(p))))
+  // A new symbolic link (review m2): a `.github` or `.husky` that points at another folder hides
+  // the files under it from the path rules above.
+  if (
+    stat.symlinks.length > 0 ||
+    paths.some((p) => isSensitivePath(p) || SENSITIVE_NAMES.has(baseName(p)))
+  )
     out.push("sensitive_file");
   if (paths.some((p) => MIGRATION_RES.some((re) => re.test(p)))) out.push("migration");
   if (paths.some((p) => isStrippedConfigPath(p))) out.push("agent_config");
