@@ -230,6 +230,24 @@ export function listen(ctx: Ctx): Disposable[] {
         () =>
           onChild(space, e.threadId!, async (child) => {
             ctx.stopping.delete(child.childThreadId);
+            // Design 12.5: an approval holds only while the child stays as it was measured. A run
+            // of the child (the owner wrote to it) withdraws its merge item. Before the check
+            // below: `onSlot` may have recorded this run first.
+            const item = await inSpace(space, (d) => getLiveReviewItem(d, child.id, "child_merge"));
+            if (item) {
+              const withdrawn = await inSpace(space, (d) =>
+                setReviewState(d, item.id, "done", {
+                  from: ["open", "approved"],
+                  note: "The child changed after the request.",
+                }),
+              );
+              if (withdrawn)
+                await ctx.reports.note(
+                  space,
+                  child,
+                  `The owner wrote to ${child.title} while its merge waited for review, so the review was withdrawn. Call merge_child again when it reports.`,
+                );
+            }
             if (child.lastRunId === e.runId) return;
             await inSpace(space, (d) =>
               setChildState(d, child.id, "queued", {

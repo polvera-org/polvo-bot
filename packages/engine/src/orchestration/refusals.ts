@@ -46,6 +46,14 @@ export const ORCHESTRATION_REFUSALS = [
   "merge_interrupted",
   /** For `merge-review`'s tools: the child already holds the lead's work with markers. */
   "sync_pending",
+  /** `merge_child` with `conflicts: "here"` on a merge that has to go to the owner. */
+  "needs_review",
+  /** `merge_child` with `conflicts: "here"` and more conflicted files than the space allows. */
+  "too_many_conflicts",
+  /** Conflict markers are still in the files of a merge that was taken with conflicts. */
+  "markers_left",
+  /** The lead's copy changed while the merge moved its files: twice. */
+  "lead_changed",
 ] as const;
 export type OrchestrationRefusalReason = (typeof ORCHESTRATION_REFUSALS)[number];
 
@@ -99,4 +107,25 @@ export const sentences = {
   inReview: "The owner is reviewing this child. Wait for the decision.",
   childBusy: (title: string) =>
     `${title} is still working. Wait for its report, or stop it with stop_child first.`,
+  mergeBusy: (title: string) => `${title} is still working. You are woken when it reports.`,
+  leadMoved: (folder: string, title: string) =>
+    `Your chat is in another folder now. Switch back to ${folder} to merge ${title}, or drop it with stop_child.`,
+  leadMovedSync: (folder: string, title: string) =>
+    `Your chat is in another folder now. Switch back to ${folder} to sync ${title}, or drop it with stop_child.`,
+  independent: "An independent child is brought up to date through its pull request.",
+  takeInterrupted: (title: string) =>
+    `A restart interrupted taking the conflicts of ${title} into your folder. Some files may hold its changes or conflict markers. Check them, fix or undo them, then call merge_child again.`,
+  syncInterrupted: (title: string) =>
+    `A restart interrupted the last sync of ${title}. Its copy may hold some of your work and some conflict markers. Tell it to check its files, then call sync_child again.`,
+  syncPending: "This child already has the lead's work with conflict markers. Tell it to fix them.",
+  markersLeftHere: (paths: string) =>
+    `Conflict markers are still in your folder, in: ${paths}. Fix them, then call merge_child again.`,
+  markersLeftChild: (paths: string) =>
+    `The child has not fixed the conflict markers in: ${paths}. Tell it with message_child.`,
+  needsReview: (reasons: string) =>
+    `This merge has to go to the owner (${reasons}). The child must fix the conflicts first.`,
+  tooManyConflicts: (n: number, max: number) =>
+    `${n} files conflict, more than the ${max} you may fix here. Call sync_child, then tell the child to fix the markers.`,
+  leadChanged:
+    "Your folder changed during the merge. Let your other tool calls finish and call merge_child again.",
 };

@@ -5,7 +5,7 @@
 import { chown, mkdir } from "node:fs/promises";
 import path from "node:path";
 
-import type { Approval, EventBus, Logger, SpaceRef } from "@polvo/kernel";
+import type { Approval, Disposable, EventBus, Logger, SpaceRef } from "@polvo/kernel";
 import {
   appendMessage,
   getAgent,
@@ -55,6 +55,16 @@ export interface PrBinding {
   base: string;
   title: string;
   body: string;
+}
+
+/** What an approved push or pull request did (orchestration design 12.3, `onPublished`). */
+export interface PublishedInfo {
+  sessionId: string;
+  threadId: string | null;
+  kind: "pr" | "push";
+  ok: boolean;
+  prUrl: string | null;
+  error: string | null;
 }
 
 export interface SessionActionsDeps {
@@ -158,6 +168,25 @@ export function createSessionActions(d: SessionActionsDeps) {
   const { spaces, workspaces, approvals, audit, redactor } = d;
   /** workspace id → when its base was last fetched. */
   const fetchedAt = new Map<string, number>();
+  const published = new Set<(space: SpaceRef, info: PublishedInfo) => void | Promise<void>>();
+
+  /** Called at the end of `executeApproved`, whether it worked or not. A throw is logged. */
+  function onPublished(
+    fn: (space: SpaceRef, info: PublishedInfo) => void | Promise<void>,
+  ): Disposable {
+    published.add(fn);
+    return { dispose: () => void published.delete(fn) };
+  }
+
+  async function tellPublished(space: SpaceRef, info: PublishedInfo): Promise<void> {
+    for (const fn of [...published]) {
+      try {
+        await fn(space, info);
+      } catch (err) {
+        d.log.error({ err: redactor.redactError(err) }, "a published listener failed");
+      }
+    }
+  }
 
   /**
    * The session and the checkout an action is about: the default folder when `workspaceId` is
@@ -464,6 +493,11 @@ export function createSessionActions(d: SessionActionsDeps) {
         }),
       ).then(() => undefined);
     const by = { kind: "owner" as const, ref: approval.decidedBy ?? null };
+    const outcome: { ok: boolean; prUrl: string | null; error: string | null } = {
+      ok: false,
+      prUrl: null,
+      error: null,
+    };
     try {
       const { session, ref: maybe, folder } = await load(space, b.sessionId, b.workspaceId);
       const ref = need(maybe);
@@ -477,6 +511,7 @@ export function createSessionActions(d: SessionActionsDeps) {
         !st.clean ||
         workspace.remoteUrl !== b.remoteUrl
       ) {
+        outcome.error = "the branch changed after the approval";
         await say(
           "Nothing was pushed: the branch changed after you approved. Ask again to push the new state.",
         );
@@ -512,6 +547,8 @@ export function createSessionActions(d: SessionActionsDeps) {
         await push();
         await afterPush(null);
       }
+      outcome.ok = true;
+      outcome.prUrl = prUrl;
       const link: string | null = prUrl ?? compare;
       const opened = {
         ...(prUrl ? { prUrl, changes: "pr_open" as const } : {}),
@@ -543,6 +580,8 @@ export function createSessionActions(d: SessionActionsDeps) {
       const shown = asEngineError(err, redactor);
       const message = redactor.redactError(shown);
       d.log.warn({ sessionId: b.sessionId, err: message }, "push failed");
+      outcome.ok = false;
+      outcome.error = message;
       await say(`The push did not go through: ${message}`).catch(() => undefined);
       await audit.record(space, {
         actor: by,
@@ -554,6 +593,12 @@ export function createSessionActions(d: SessionActionsDeps) {
       const session = await inSpace(space, (db) => getSession(db, b.sessionId)).catch(() => null);
       if (session?.threadId)
         d.events.emit("thread.changed", { spaceId: space.id, threadId: session.threadId });
+      await tellPublished(space, {
+        sessionId: b.sessionId,
+        threadId: session?.threadId ?? null,
+        kind: b.kind,
+        ...outcome,
+      });
     }
   }
 
@@ -755,6 +800,7 @@ export function createSessionActions(d: SessionActionsDeps) {
     discardRef,
     requestPr,
     executeApproved,
+    onPublished,
     listStale,
     saveAttachment,
     prepareWorkspace,
