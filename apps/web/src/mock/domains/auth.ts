@@ -56,6 +56,13 @@ function install(ctx: MockContext): InstallRow {
   return table.get("install") ?? table.insert({ id: "install", setupDone: true, signedIn: true });
 }
 
+/** A host-level route that needs a signed-in user and no space: 401 otherwise, as on the server. */
+export function mustBeSignedIn(ctx: MockContext): void {
+  const state = install(ctx);
+  if (!state.setupDone || !state.signedIn)
+    throw new HttpError("unauthenticated", "Sign in to continue");
+}
+
 const setInstall = (ctx: MockContext, patch: Partial<InstallRow>) =>
   ctx.db.table<InstallRow>(T.install).update("install", patch);
 
