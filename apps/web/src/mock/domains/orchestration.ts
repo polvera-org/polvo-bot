@@ -209,17 +209,30 @@ export const routes = [
   /** Stop a child's run. `discard`: also throw its copy away and close it. */
   route("POST", "/children/:id/stop", (ctx) => {
     const row = getInSpace<ChildRow>(ctx, ORCH.children, ctx.params.id ?? "", "Child");
-    if (row.closed) throw refuse("closed", "This child is already closed.");
     const { discard } = parse(childStopInput, ctx.body ?? {});
+    if (row.closed) throw refuse("closed", `${row.title} is closed: its copy is gone and it does not run again.`);
     const thread = ctx.db.table<ThreadRow>(T.threads).get(row.threadId);
     const run = thread?.currentSessionId ? activeRun(ctx, thread.currentSessionId) : null;
     if (run) ctx.player.cancel(run.id);
-    const next = discard
-      ? close(ctx, row, { state: "stopped" })
-      : (ctx.db
+    // As the engine: a child that was not working stays as it is, unless it is thrown away.
+    const wasBusy = BUSY.has(liveChild(ctx, row).state) || run !== null;
+    const stopped = wasBusy
+      ? (ctx.db
           .table<ChildRow>(ORCH.children)
-          .update(row.id, { state: "stopped", queueAhead: null, updatedAt: ctx.now() }) ?? row);
-    noteToLead(ctx, next, "stopped", discard ? "Stopped by you. Its copy was thrown away." : "Stopped by you.");
+          .update(row.id, { state: "stopped", queueAhead: null, updatedAt: ctx.now() }) ?? row)
+      : row;
+    if (!discard) {
+      if (wasBusy) noteToLead(ctx, stopped, "stopped", "Stopped by you.");
+      return strip(liveChild(ctx, stopped));
+    }
+    const live = liveChild(ctx, stopped);
+    const next = close(ctx, live, { state: "stopped", reviewItemId: null });
+    // A live review item of a dropped child is withdrawn.
+    if (row.reviewItemId)
+      ctx.db
+        .table<ReviewRow>(ORCH.reviews)
+        .update(row.reviewItemId, { state: "done", decidedAt: ctx.now(), note: "The child was dropped." });
+    noteToLead(ctx, next, "stopped", "Stopped by you. Its copy was thrown away.");
     return strip(next);
   }),
 
@@ -229,14 +242,26 @@ export const routes = [
    */
   route("POST", "/children/:id/merge", (ctx): ChildMergeResult => {
     const stored = getInSpace<ChildRow>(ctx, ORCH.children, ctx.params.id ?? "", "Child");
-    if (stored.closed) throw refuse("closed", "This child is already closed.");
+    if (stored.closed)
+      throw refuse("closed", `${stored.title} is closed: its copy is gone and it does not run again.`);
     const row = liveChild(ctx, stored);
     if (BUSY.has(row.state))
-      throw refuse("child_busy", "It is still working. Merge it when it reports.");
-    if (row.state === "conflicts") return { child: strip(row), outcome: "conflicts" };
-    if (row.state === "in_review")
-      throw refuse("in_review", "It is already in your review queue.");
+      throw refuse(
+        "child_busy",
+        `${row.title} is still working. Wait for its report, or stop it with stop_child first.`,
+      );
     if (row.kind === "independent") return { child: strip(row), outcome: "waiting" };
+    // An open item of this child: pressing merge is the same answer as approving it (engine).
+    const item = row.reviewItemId
+      ? ctx.db.table<ReviewRow>(ORCH.reviews).get(row.reviewItemId)
+      : undefined;
+    if (item && (item.state === "open" || item.state === "approved")) {
+      ctx.db
+        .table<ReviewRow>(ORCH.reviews)
+        .update(item.id, { state: "approved", decidedAt: ctx.now() });
+      return { child: strip(mergeNow(ctx, row)), outcome: "merged" };
+    }
+    if (row.state === "conflicts") return { child: strip(row), outcome: "conflicts" };
     const reasons = mergeReasons(ctx, row);
     if (reasons.length > 0) {
       const item = openReview(ctx, row, [...reasons, "owner"]);
@@ -266,12 +291,19 @@ export const routes = [
   }),
 
   route("POST", "/review/:id/decision", (ctx): ReviewDecisionResult => {
-    const item = getInSpace<ReviewRow>(ctx, ORCH.reviews, ctx.params.id ?? "", "Review item");
+    // The API's order: the body (400, a send back without a note too), the item (404), its kind,
+    // then whether it is still open (409).
     const v = parse(reviewDecisionInput, ctx.body);
-    if (item.state !== "open") throw refuse("not_open", "This was already decided.");
+    const item = getInSpace<ReviewRow>(ctx, ORCH.reviews, ctx.params.id ?? "", "Review item");
     const prItem = item.kind === "pull_request";
     if (prItem !== (v.decision === "done"))
-      throw refuse("wrong_kind", prItem ? "A pull request is only marked done." : "Approve, reject or send back.");
+      throw refuse(
+        "wrong_kind",
+        prItem
+          ? "A pull request item is only ticked off with done."
+          : "Only a pull request item is ticked off with done.",
+      );
+    if (item.state !== "open") throw refuse("not_open", "This review item was already decided.");
     const children = ctx.db.table<ChildRow>(ORCH.children);
     const child = children.get(item.child.id);
     if (!child) throw notFound("Child");
@@ -301,13 +333,16 @@ export const routes = [
           ? ctx.db.table<SessionRow>(T.sessions).get(thread.currentSessionId)
           : undefined;
         if (session) sendPrompt(ctx, session, { text: v.note ?? "" });
-        children.update(child.id, { state: "running", reviewItemId: null, updatedAt: now });
+        // As the engine: the child is `reported` again and the note starts its next run, so it
+        // reads as working while that run goes.
+        children.update(child.id, { state: session ? "running" : "reported", reviewItemId: null, updatedAt: now });
         noteToLead(ctx, child, "running", `Sent back by you: ${v.note ?? ""}`);
         return { item: reviewDto(ctx, row), outcome: null };
       }
       case "done": {
         const row = decided("done");
-        close(ctx, child, { state: "merged", reviewItemId: null });
+        // The pull request was merged on GitHub; the child keeps `pr_open` and closes (engine).
+        close(ctx, child, { state: "pr_open", reviewItemId: null });
         return { item: reviewDto(ctx, row), outcome: null };
       }
     }
