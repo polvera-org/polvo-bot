@@ -228,7 +228,7 @@ steps:
     depends_on: [merge-review, lead-prompt, test-db]
     artifacts:
       - apps/api/test/e2e/orchestration.test.ts
-    status: doing
+    status: done
 
   # ---- verify ---------------------------------------------------------------------------------------
   - id: review
@@ -237,7 +237,7 @@ steps:
     title: "QA and security review: child isolation, ways around the merge limits, the review queue's consent, the test database and its firewall rule, restart behaviour (Opus)"
     depends_on: [web-wire-orch, e2e]
     artifacts: [docs/reviews/orchestration-review.md]
-    status: todo
+    status: doing
 
   - id: fixes
     phase: verify
