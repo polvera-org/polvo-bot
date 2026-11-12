@@ -6,15 +6,19 @@ import type { ChannelIntake, Disposable, InboundMessage, SpaceRef } from "@polvo
 import {
   bindChannel,
   claimInbound,
+  ensureCurrentSegment,
   getActiveRun,
   getChannelBinding,
   getCurrentSegment,
-  getSession,
   getSpaceSettings,
   getThread,
+  getThreadByOriginKey,
+  latestChannelBindingOfThread,
   listAgents,
-  setChannelPlace,
+  listSessionMessages,
+  listThreadSegments,
 } from "@polvo/db";
+import type { TenantDb, Thread } from "@polvo/db";
 
 import type { EngineAudit } from "../audit/index.js";
 import { inSpace } from "../core/context.js";
@@ -30,15 +34,50 @@ export interface EngineIntake extends ChannelIntake {
 
 type Listener = (msg: InboundMessage) => Promise<boolean>;
 
-const COMMANDS = ["stop", "status", "new", "clear"] as const;
+const COMMANDS = ["stop", "status", "clear"] as const;
 type Command = (typeof COMMANDS)[number];
 
+/** The answer to `new` or `/new`, which is no longer a command: another conversation is another chat. */
+export const NEW_CHAT_HINT =
+  "Use New chat in the app to start another conversation. clear resets this one.";
+
+function words(text: string): string[] {
+  return text.trim().toLowerCase().replace(/^\//, "").split(/\s+/);
+}
+
 function parseCommand(text: string): { command: Command; decision?: WorkDecision } | null {
-  const words = text.trim().toLowerCase().replace(/^\//, "").split(/\s+/);
-  if (words.length > 2 || !COMMANDS.includes(words[0] as Command)) return null;
-  const second = words[1];
+  const w = words(text);
+  if (w.length > 2 || !COMMANDS.includes(w[0] as Command)) return null;
+  const second = w[1];
   if (second !== undefined && second !== "commit" && second !== "discard") return null;
-  return { command: words[0] as Command, ...(second ? { decision: second } : {}) };
+  return { command: w[0] as Command, ...(second ? { decision: second } : {}) };
+}
+
+/** `new` or `/new`, alone or with a decision word, as the old command took it. */
+function isNewCommand(text: string): boolean {
+  const w = words(text);
+  return w[0] === "new" && (w.length === 1 || (w.length === 2 && (w[1] === "commit" || w[1] === "discard")));
+}
+
+/** A top-level direct message: it belongs to the default chat, and its answers go top-level too. */
+const isTopLevelDm = (msg: Pick<InboundMessage, "place" | "isThreadReply">): boolean =>
+  msg.place.kind === "dm" && !msg.isThreadReply;
+
+/** The newest message a person wrote in the chat (owner or channel), from its recent segments. */
+async function lastPersonMessageKind(
+  db: TenantDb,
+  threadId: string,
+): Promise<"owner" | "channel" | null> {
+  const segments = (await listThreadSegments(db, threadId)).slice(-4).reverse();
+  for (const s of segments) {
+    const msgs = await listSessionMessages(db, s.id);
+    for (let i = msgs.length - 1; i >= 0; i -= 1) {
+      const m = msgs[i]!;
+      if (m.status === "cancelled") continue;
+      if (m.authorKind === "owner" || m.authorKind === "channel") return m.authorKind;
+    }
+  }
+  return null;
 }
 
 export function createIntake(d: {
@@ -59,10 +98,16 @@ export function createIntake(d: {
   const ckey = (spaceId: string, channelId: string, conversationKey: string) =>
     `${spaceId}:${channelId}:${conversationKey}`;
 
+  /**
+   * Answers a conversation. `topLevel`: a new top-level message in the place (a direct message's
+   * default chat), not a reply in the Slack thread of `conversationKey`. The place is looked up by
+   * the binding of `conversationKey` either way.
+   */
   async function reply(
     space: SpaceRef,
     msg: Pick<InboundMessage, "channelId" | "conversationKey">,
     text: string,
+    o: { topLevel?: boolean } = {},
   ) {
     const registered = deps
       .registry(space.id)
@@ -84,7 +129,7 @@ export function createIntake(d: {
       // The channel is plugin code: a slow Slack call must not stall the reply path (H-02).
       await guard(registered.pluginId, "channel.send", () =>
         channel.send({
-          conversationKey: msg.conversationKey,
+          ...(o.topLevel ? {} : { conversationKey: msg.conversationKey }),
           placeId,
           text: clip(redactor.redact(text), channel.capabilities.maxTextLen),
         }),
@@ -112,32 +157,67 @@ export function createIntake(d: {
     return true;
   }
 
-  /** The thread a conversation talks to: the one it is bound to, else the space's default agent's. */
-  async function threadFor(space: SpaceRef, msg: InboundMessage): Promise<string | null> {
-    const bound = await inSpace(space, async (db) => {
-      const binding = await getChannelBinding(db, msg.channelId, msg.conversationKey);
-      if (binding && binding.placeId !== msg.place.id)
-        await setChannelPlace(db, msg.channelId, msg.conversationKey, msg.place.id);
-      const session = binding ? await getSession(db, binding.sessionId) : null;
-      return session?.threadId ?? null;
-    });
-    if (bound) return bound;
-    const agentId = await inSpace(space, async (db) => {
+  /** The space's default agent: `default_agent_id`, else the first agent with direct chat. */
+  function defaultAgent(space: SpaceRef): Promise<string | null> {
+    return inSpace(space, async (db) => {
       const settings = await getSpaceSettings(db);
       if (settings.defaultAgentId) return settings.defaultAgentId;
       return (await listAgents(db, { directChatOnly: true }))[0]?.id ?? null;
     });
-    if (!agentId) return null;
-    const ref = await threads.open(space, agentId);
-    await inSpace(space, (db) =>
+  }
+
+  /** Binds the conversation key to the segment (an upsert): replies find their place by it. */
+  function bind(space: SpaceRef, msg: InboundMessage, sessionId: string) {
+    return inSpace(space, (db) =>
       bindChannel(db, {
         channelId: msg.channelId,
         conversationKey: msg.conversationKey,
-        sessionId: ref.sessionId,
+        sessionId,
         placeId: msg.place.id,
       }),
     );
-    return ref.threadId;
+  }
+
+  /**
+   * The chat a conversation talks to (design 2.5), in this order:
+   * 1. a top-level direct message: the default agent's default chat;
+   * 2. a chat whose `origin_key` is `<channelId>:<conversationKey>` (a Slack thread, in a channel
+   *    or under a direct message): that chat, unarchived if it was archived;
+   * 3. otherwise a new chat of the default agent with that `origin_key`.
+   */
+  async function threadFor(space: SpaceRef, msg: InboundMessage): Promise<string | null> {
+    if (isTopLevelDm(msg)) {
+      const agentId = await defaultAgent(space);
+      if (!agentId) return null;
+      const ref = await threads.open(space, agentId);
+      await bind(space, msg, ref.sessionId);
+      return ref.threadId;
+    }
+    const originKey = `${msg.channelId}:${msg.conversationKey}`;
+    let thread: Thread | null = await inSpace(space, (db) => getThreadByOriginKey(db, originKey));
+    if (!thread) {
+      const agentId = await defaultAgent(space);
+      if (!agentId) return null;
+      const title = msg.text.trim().replace(/\s+/g, " ").slice(0, 60);
+      try {
+        const ref = await threads.create(space, agentId, {
+          origin: "channel",
+          originKey,
+          ...(title ? { title } : {}),
+        });
+        await bind(space, msg, ref.sessionId);
+        return ref.threadId;
+      } catch (err) {
+        // Two first messages of one Slack thread raced (`threads_origin_key_uq`): use the winner's.
+        thread = await inSpace(space, (db) => getThreadByOriginKey(db, originKey));
+        if (!thread) throw err;
+      }
+    }
+    if (thread.archivedAt) await threads.unarchive(space, thread.id);
+    const threadId = thread.id;
+    const segment = await inSpace(space, (db) => ensureCurrentSegment(db, threadId));
+    await bind(space, msg, segment.id);
+    return threadId;
   }
 
   async function receive(space: SpaceRef, raw: InboundMessage): Promise<void> {
@@ -181,59 +261,98 @@ export function createIntake(d: {
       }
     }
 
-    const threadId = await threadFor(space, msg);
-    if (!threadId) return reply(space, msg, "No agent is set up to answer here yet.");
+    const topLevel = isTopLevelDm(msg);
+    const answer = (text: string) => reply(space, msg, text, { topLevel });
+    // Before routing: `new` must not open a chat of its own in a fresh Slack thread.
+    if (isNewCommand(msg.text)) return answer(NEW_CHAT_HINT);
+
+    let threadId: string | null;
+    try {
+      threadId = await threadFor(space, msg);
+    } catch (err) {
+      return answer(`That could not be started: ${redactor.redactError(err)}`);
+    }
+    if (!threadId) return answer("No agent is set up to answer here yet.");
+    const chat = threadId;
     const by = { userId: rt.owner.userId };
     const cmd = parseCommand(msg.text);
     if (cmd?.command === "stop") {
       const active = await inSpace(space, async (db) => {
-        const segment = await getCurrentSegment(db, threadId);
+        const segment = await getCurrentSegment(db, chat);
         return segment ? getActiveRun(db, segment.id) : null;
       });
-      if (!active) return reply(space, msg, "Nothing is running.");
+      if (!active) return answer("Nothing is running.");
       await runs.stop(space, active.id, by);
-      return reply(space, msg, "Stopped.");
+      return answer("Stopped.");
     }
     if (cmd?.command === "status") {
-      const thread = await inSpace(space, (db) => getThread(db, threadId));
-      return reply(space, msg, `Status: ${thread?.state ?? "idle"}.`);
+      const thread = await inSpace(space, (db) => getThread(db, chat));
+      return answer(`Status: ${thread?.state ?? "idle"}.`);
     }
-    if (cmd?.command === "new" || cmd?.command === "clear") {
-      const result = await threads.command(space, threadId, {
-        kind: cmd.command,
+    if (cmd?.command === "clear") {
+      const result = await threads.command(space, chat, {
+        kind: "clear",
         by,
         ...(cmd.decision ? { decision: cmd.decision } : {}),
       });
-      if (result.ok) return reply(space, msg, "Started a fresh conversation.");
-      if (result.reason === "busy") return reply(space, msg, "A run is active. Send stop first.");
-      return reply(
-        space,
-        msg,
-        `There is unsaved work (${result.files} file${result.files === 1 ? "" : "s"}). Reply "${cmd.command} commit" or "${cmd.command} discard".`,
+      if (result.ok) return answer("Started a fresh conversation.");
+      if (result.reason === "busy") return answer("A run is active. Send stop first.");
+      return answer(
+        `There is unsaved work (${result.files} file${result.files === 1 ? "" : "s"}). Reply "clear commit" or "clear discard".`,
       );
     }
 
     try {
-      const sent = await threads.send(space, threadId, {
+      const sent = await threads.send(space, chat, {
         text: msg.text,
         origin: { kind: "channel", channelId: msg.channelId, conversationKey: msg.conversationKey },
         idempotencyKey: `channel:${msg.channelId}:${msg.externalId}`,
       });
-      if (sent.kind === "queued")
-        await reply(space, msg, "Queued. It starts when the current run ends.");
+      if (sent.kind === "queued") await answer("Queued. It starts when the current run ends.");
     } catch (err) {
-      await reply(space, msg, `That could not be started: ${redactor.redactError(err)}`);
+      await answer(`That could not be started: ${redactor.redactError(err)}`);
     }
   }
 
-  // The final summary goes back to where the message came from (SLK-3).
+  const finalText = (run: FinishedRun): string =>
+    run.outcome.state === "succeeded"
+      ? run.outcome.summary || "Done."
+      : `The run ended (${run.outcome.state}${run.outcome.endReason ? `, ${run.outcome.endReason}` : ""}).${run.outcome.summary ? ` ${run.outcome.summary}` : ""}`;
+
+  // The final summary goes back to where the message came from (SLK-3). A default chat is the
+  // direct message's top level, so its answers go there, not into a Slack thread.
   runs.onFinished(async (run: FinishedRun) => {
-    if (run.origin.kind !== "channel" || !run.origin.conversationKey) return;
-    const text =
-      run.outcome.state === "succeeded"
-        ? run.outcome.summary || "Done."
-        : `The run ended (${run.outcome.state}${run.outcome.endReason ? `, ${run.outcome.endReason}` : ""}).${run.outcome.summary ? ` ${run.outcome.summary}` : ""}`;
-    await reply(run.space, run.origin, text);
+    if (run.origin.kind === "channel") {
+      if (!run.origin.conversationKey) return;
+      const threadId = run.threadId;
+      const thread = threadId
+        ? await inSpace(run.space, (db) => getThread(db, threadId)).catch(() => null)
+        : null;
+      await reply(run.space, run.origin, finalText(run), { topLevel: thread?.isDefault === true });
+      return;
+    }
+    // A run the host started (a child's report woke the lead): answer in Slack when the last
+    // person to write in this chat wrote from Slack. Not for a child chat, not for a helper.
+    if (run.origin.kind !== "delegation" || run.run.parentRunId || !run.threadId) return;
+    const threadId = run.threadId;
+    try {
+      const target = await inSpace(run.space, async (db) => {
+        const thread = await getThread(db, threadId);
+        if (!thread || thread.kind !== "agent" || thread.parentThreadId) return null;
+        if ((await lastPersonMessageKind(db, threadId)) !== "channel") return null;
+        const b = await latestChannelBindingOfThread(db, threadId);
+        return b ? { thread, b } : null;
+      });
+      if (!target) return;
+      await reply(
+        run.space,
+        { channelId: target.b.channelId, conversationKey: target.b.conversationKey },
+        finalText(run),
+        { topLevel: target.thread.isDefault },
+      );
+    } catch (err) {
+      log.warn({ threadId, err: redactor.redactError(err) }, "could not answer a host run in its channel");
+    }
   });
 
   return {
