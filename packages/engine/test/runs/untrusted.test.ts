@@ -165,6 +165,34 @@ describe.skipIf(!reachable)("untrusted runs", () => {
     expect(seen!.diff).not.toContain("on dev");
   });
 
+  it("a base name our check refuses falls back to the folder's base, with a note (review m5)", async () => {
+    const src = ws.sourcePath!;
+    git(src, "checkout", "-q", "-b", "pr-odd", "main");
+    writeFileSync(path.join(src, "odd.md"), "odd change\n");
+    git(src, "add", "-A");
+    git(src, "commit", "-q", "-m", "odd");
+    const sha = git(src, "rev-parse", "HEAD");
+    git(src, "update-ref", "refs/pull/3/head", sha);
+    git(src, "checkout", "-q", "main");
+
+    const agent = await t.agent({ harness: "fake-safe" });
+    let meta: { baseBranch?: string; baseNote?: string } | null = null;
+    safe.script((req) => {
+      meta = JSON.parse(readFileSync(path.join(req.workdir, ".polvo", "pr", "meta.json"), "utf8"));
+      return fakeScripts.reply("reviewed");
+    });
+    const started = await t.engine.runs.start(
+      t.space,
+      input(agent.id, {
+        checkout: { workspaceId: ws.id, fetchRef: "refs/pull/3/head", sha, mode: "read", baseRef: "odd..name" },
+      }),
+    );
+    const outcome = await t.done(started.runId);
+    expect(outcome).toMatchObject({ state: "succeeded" });
+    expect(meta!.baseBranch).toBe(ws.baseBranch);
+    expect(meta!.baseNote).toMatch(/could not be used/);
+  });
+
   it("refuses a stale sha as conflict", async () => {
     const agent = await t.agent({ harness: "fake-safe" });
     const main = git(ws.sourcePath!, "rev-parse", "main");

@@ -102,6 +102,16 @@ describe("claude argv", () => {
     expect(args).not.toContain("--session-id");
     expect(value(args, "--max-budget-usd")).toBe("6.500000");
     expect(value(args, "--model")).toBe("claude-opus-5-5");
+    expect(args).not.toContain("--fork-session");
+  });
+
+  it("a fork resumes a copy with --fork-session; a start never forks", () => {
+    const r = req({ conversationId: "c-1", fork: true, purpose: "summary" });
+    const forked = buildClaudeArgs({ ...base, req: r, mode: "resume", conversationId: "c-1" });
+    expect(value(forked, "--resume")).toBe("c-1");
+    expect(forked).toContain("--fork-session");
+    const started = buildClaudeArgs({ ...base, req: r, mode: "start", conversationId: "c-2" });
+    expect(started).not.toContain("--fork-session");
   });
 
   it("network on keeps the web tools and allows them", () => {

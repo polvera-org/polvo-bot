@@ -634,7 +634,20 @@ export const routes = [
       const title = input.title ?? "Add the spring sale hero";
       const description =
         input.body ??
-        "## What and why Adds a hero with the sale dates above the fold, so visitors see the offer first. ## Checks done - Folder check: passed on this commit…";
+        [
+          "## What and why",
+          "",
+          "Adds a hero with the sale dates above the fold, so visitors see the offer first.",
+          "",
+          "## Checks done",
+          "",
+          "- Folder check: passed on this commit (3f2a9c1d0b7e).",
+          "- The agent reports running (its own account, not checked by polvo):",
+          "  - `npm run build`",
+          "",
+          "---",
+          'Opened by polvo from the chat "Spring sale" with Shop Assistant.',
+        ].join("\n");
       const ws = ctx.db.table<WorkspaceRow>(T.workspaces).get(session.workspaceId ?? "");
       const now = ctx.now();
       const row = ctx.db.table<ApprovalRow>(APPROVALS).insert({
@@ -647,7 +660,8 @@ export const routes = [
         details: [
           { label: "Title", value: title },
           { label: "Branch", value: "polvo/spring-sale-hero" },
-          { label: "Description", value: description.slice(0, 300) },
+          // The whole body, exactly what GitHub gets: the owner approves all of it.
+          { label: "Description", value: description },
           { label: "From", value: session.branch ?? "agent branch" },
           { label: "Into", value: ws?.defaultBranch ?? "main" },
           ...(ws?.source.kind === "clone" ? [{ label: "Project", value: ws.source.url }] : []),

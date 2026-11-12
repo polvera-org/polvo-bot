@@ -25,10 +25,13 @@ import {
   useToast,
   type AgentAvatarState,
 } from "@polvo/ui";
+import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 
 import {
+  COMMIT_MUTATION_KEY,
+  PR_MUTATION_KEY,
   cancelRun,
   errorMessage,
   resetThread,
@@ -43,6 +46,7 @@ import {
   useRemoveQueuedMessage,
   useRequestPullRequest,
   useRunAutomation,
+  useSessionActionPending,
   useCreateThread,
   useEditThread,
   useSendThreadMessage,
@@ -188,6 +192,12 @@ function ThreadFrame({ threadId }: { threadId: string }) {
   const removeQueued = useRemoveQueuedMessage(threadId);
   const commit = useCommitSession();
   const requestPr = useRequestPullRequest();
+  const queryClient = useQueryClient();
+  // The writeup can take a while (up to 90 s): one Keep and one pull request request at a time,
+  // whichever button sent it (the card or the changes sheet).
+  const keeping = useSessionActionPending("commit");
+  const inFlight = (mutationKey: readonly string[]) =>
+    queryClient.isMutating({ mutationKey: [...mutationKey] }) > 0;
   const runNow = useRunAutomation();
   const { mutate: markRead, isPending: marking } = useMarkThreadRead();
   const navigate = useNavigate();
@@ -328,7 +338,7 @@ function ThreadFrame({ threadId }: { threadId: string }) {
   };
 
   const askPr = useCallback(() => {
-    if (!session) return;
+    if (!session || inFlight(PR_MUTATION_KEY)) return;
     requestPr.mutate(
       // The server has the agent write the branch, title and description for the approval card.
       { id: session.id },
@@ -425,7 +435,7 @@ function ThreadFrame({ threadId }: { threadId: string }) {
   };
 
   const keep = (note = "") => {
-    if (!session) return;
+    if (!session || inFlight(COMMIT_MUTATION_KEY)) return;
     commit.mutate(
       // Only a note the owner typed (`/commit <note>`); otherwise the server writes the message.
       { id: session.id, ...(note.trim() ? { message: note.trim() } : {}) },
@@ -940,7 +950,7 @@ function ThreadFrame({ threadId }: { threadId: string }) {
         onClose={() => setChangesOpen(false)}
         session={session}
         workspaceName={workspaceName}
-        keeping={commit.isPending}
+        keeping={keeping}
         onKeep={() => keep()}
         onDiscard={() => setDiscarding(true)}
       />

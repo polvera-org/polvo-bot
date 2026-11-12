@@ -2,8 +2,11 @@
 // of their own, end `done` when they answer (which frees their place under the limit), and their
 // report is the result. A lead with no folder spawns only these; a lead with one asks with
 // `folder: "none"`.
+import { existsSync } from "node:fs";
+
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { fakeScripts } from "@polvo/kernel/testing";
+import type { FakeStep } from "@polvo/kernel/testing";
 import {
   countLiveChildren,
   createThread,
@@ -220,6 +223,69 @@ describe.skipIf(!reachable)("scratch children", () => {
       .map((m) => m.text)
       .join("\n");
     expect(text).toContain("second answer");
+  });
+
+  it("dropping a done scratch child removes its scratch folder (m4)", async () => {
+    const { lead, a } = await scratchTeam();
+    t.script(a, [{ writeFile: { path: "notes.md", content: "draft\n" } }, ...reply("notes written")]);
+    t.script(lead, [spawnStep({ agent: a.name, task: "Write notes", title: "notes" }), ...reply()]);
+    const sent = await t.ask(lead);
+    await t.done(sent.runId);
+    const child = await t.childOf(sent.threadId, "notes");
+    await settledAs(child.id, "done");
+    await t.settle();
+    const before = await segmentOf(child.childThreadId);
+    expect(before.checkoutPath).toBeTruthy();
+    expect(existsSync(before.checkoutPath!)).toBe(true);
+
+    await leadRun(t, lead, [toolStep("stop_child", { child: child.id, discard: true })]);
+    expect(lastResult(t, "stop_child", child.id)!.ok).toBe(true);
+    const row = (await childRow(t, child.id))!;
+    expect(row.closedAt).not.toBeNull();
+    expect(existsSync(before.checkoutPath!)).toBe(false);
+    expect((await segmentOf(child.childThreadId)).checkoutPath).toBeNull();
+  });
+
+  it("message_child refuses to wake a done child when the lead is at its limit (M3)", async () => {
+    const lead = await t.lead("Full lead", { defaultWorkspaceId: null });
+    const a = await t.member("Done one", { defaultWorkspaceId: null });
+    const b = await t.member("Busy one", { defaultWorkspaceId: null });
+    const c = await t.member("Busy two", { defaultWorkspaceId: null });
+    await t.line(lead, a, b, c);
+    t.script(a, reply("answer"));
+    t.script(lead, [spawnStep({ agent: a.name, task: "Answer", title: "finished" }), ...reply()]);
+    const sent = await t.ask(lead);
+    await t.done(sent.runId);
+    const finished = await t.childOf(sent.threadId, "finished");
+    await settledAs(finished.id, "done");
+    await t.settle();
+
+    // While children hang, `settle` would wait for them: the lead's runs are awaited one by one.
+    const leadOnly = async (steps: FakeStep[]) => {
+      t.script(lead, [...steps, ...reply()]);
+      const run = await t.ask(lead);
+      await t.engine.runs.wait(t.space, run.runId, { timeoutMs: 15_000 });
+    };
+    // Two working children fill the two places.
+    const hangB = hangScript();
+    const hangC = hangScript();
+    t.script(b, hangB.script);
+    t.script(c, hangC.script);
+    await leadOnly([
+      spawnStep({ agent: b.name, task: "Forever", title: "busy b" }),
+      spawnStep({ agent: c.name, task: "Forever", title: "busy c" }),
+    ]);
+    await Promise.all([hangB.playing, hangC.playing]);
+    expect(await t.db((d) => countLiveChildren(d, sent.threadId))).toBe(2);
+
+    await leadOnly([toolStep("message_child", { child: finished.id, text: "Once more" })]);
+    const r = refusalOf(lastResult(t, "message_child", finished.id));
+    expect(r.reason).toBe("limit");
+    expect((await childRow(t, finished.id))!.state).toBe("done");
+
+    const busy = await Promise.all(["busy b", "busy c"].map((x) => t.childOf(sent.threadId, x)));
+    await leadOnly(busy.map((k) => toolStep("stop_child", { child: k.id })));
+    await t.settle();
   });
 
   it("stop_child stops a running scratch child", async () => {

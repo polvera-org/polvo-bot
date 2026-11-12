@@ -26,6 +26,7 @@ export {
   POLVO_EXCLUDES,
   POLVO_REMOTE_BRANCH_RE,
   assertSlug,
+  isBranchName,
   ciConfigPaths,
   isSensitivePath,
   makeSlug,

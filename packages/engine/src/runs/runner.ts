@@ -186,9 +186,14 @@ export interface EngineRuns extends RunService {
   /**
    * A short answer from the session's own agent, in its own conversation (no tools, no edits):
    * the raw result text, not redacted. Null when it cannot be asked or the run failed. `ref` names
-   * the spend row, e.g. `writeup:<sessionId>`.
+   * the spend row, e.g. `writeup:<sessionId>`. `fork`: on a copy of the conversation (null when the
+   * harness cannot fork); `timeoutMs` caps the run.
    */
-  ask(space: SpaceRef, sessionId: string, o: { prompt: string; ref: string }): Promise<string | null>;
+  ask(
+    space: SpaceRef,
+    sessionId: string,
+    o: { prompt: string; ref: string; fork?: boolean; timeoutMs?: number },
+  ): Promise<string | null>;
   onFinished(fn: (run: FinishedRun) => void | Promise<void>): Disposable;
   setHooks(hooks: RunHooks): void;
   /** Refuses new runs, ends the active ones with `shutdown`, waits up to `shutdownWaitMs`. */
@@ -1955,11 +1960,16 @@ export function createRunner(r: RunnerDeps): EngineRuns {
    * One short resumed run of the session's own conversation that answers `prompt` (no tools, no
    * edits, read permission). Null when it cannot be asked (no resumable harness or conversation,
    * no budget, a run holds the folder) or the run failed; the caller has its own fallback.
+   *
+   * `fork` (a writeup, review M4): the run continues a copy of the conversation, so the ask and its
+   * answer never show up in the agent's next real turn. A harness that cannot fork is not asked.
+   * A fork with read permission changes nothing, so it does not take the folder's run lock: an
+   * owner message sent meanwhile starts at once. `timeoutMs` caps the whole ask.
    */
   async function askSession(
     space: SpaceRef,
     sessionId: string,
-    o: { prompt: string; ref: string },
+    o: { prompt: string; ref: string; fork?: boolean; timeoutMs?: number },
   ): Promise<string | null> {
     const rt = await spaces.resolve(space);
     const session = await inSpace(space, (db) => getSession(db, sessionId));
@@ -1969,6 +1979,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       ? await inSpace(space, (db) => getAgent(db, session.agentId!))
       : null;
     if (!harness || !agent || !harness.capabilities.resume || !session.conversationId) return null;
+    if (o.fork && !harness.capabilities.fork) return null;
 
     const runId = randomUUID();
     const token = randomBytes(32).toString("hex");
@@ -1979,7 +1990,10 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       const plan = await budget.planRun(space, { agentId: agent.id });
       if (!plan.ok) return null;
       const workdir = await workdirs.ensure(space, rt, session, agent);
-      lease = await workspaces.acquireRun(workdir.path);
+      if (!o.fork) lease = await workspaces.acquireRun(workdir.path);
+      // The CLI reports the conversation's cumulative cost; what the session's runs cost is not
+      // this ask's.
+      const prior = await inSpace(space, (db) => listSessionRuns(db, session.id));
       const built = await buildRequest(
         { space, rt, session, agent },
         {
@@ -1992,12 +2006,23 @@ export function createRunner(r: RunnerDeps): EngineRuns {
           capMicrousd: plan.capMicrousd,
           mcp: null,
           token,
-          priorCostMicrousd: 0,
+          priorCostMicrousd: prior.reduce((sum, p) => sum + p.costMicrousd, 0),
         },
       );
       closeNetwork = built.closeNetwork;
       runDir = built.req.runDir;
-      const req = { ...summaryRequest(built.req), prompt: o.prompt };
+      const asked = summaryRequest(built.req);
+      const cap = (ms: number) => (o.timeoutMs ? Math.min(ms, o.timeoutMs) : ms);
+      const req: RunRequest = {
+        ...asked,
+        prompt: o.prompt,
+        ...(o.fork ? { fork: true } : {}),
+        limits: {
+          ...asked.limits,
+          timeoutMs: cap(asked.limits.timeoutMs),
+          idleTimeoutMs: cap(asked.limits.idleTimeoutMs),
+        },
+      };
       const models = await harness.models().catch(() => []);
       const estimator = createCostEstimator({ models, model: session.model });
       estimator.seed(req.prompt);

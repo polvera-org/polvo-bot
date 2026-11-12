@@ -17,7 +17,7 @@ import type {
   SessionFreshness,
   SessionSyncResult,
 } from "@polvo/shared";
-import { useMutation } from "@tanstack/react-query";
+import { useIsMutating, useMutation } from "@tanstack/react-query";
 
 import { ApiError, request } from "./client";
 import { useInvalidateSpace, useSpaceQuery } from "./hooks";
@@ -131,17 +131,31 @@ export const useApproval = (id: string, enabled = true) =>
   useSpaceQuery(["approvals", id], () => getApproval(id), id !== "" && enabled);
 
 /** Session actions change what the thread shows (state, changes), so both are refreshed. */
-function useSessionAction<A, R>(fn: (a: A) => Promise<R>) {
+function useSessionAction<A, R>(fn: (a: A) => Promise<R>, mutationKey?: readonly string[]) {
   const invalidate = useInvalidateSpace();
   return useMutation({
+    ...(mutationKey ? { mutationKey } : {}),
     mutationFn: fn,
     onSuccess: () => Promise.all([invalidate("sessions"), invalidate("threads")]),
   });
 }
 
+/**
+ * Keep and "Open a pull request" wait while the agent writes the commit message or the pull
+ * request text (up to 90 s). Keyed, so every button for it can show the wait and refuse a second
+ * click: there is more than one Keep button (the card and the changes sheet).
+ */
+export const COMMIT_MUTATION_KEY = ["session-action", "commit"] as const;
+export const PR_MUTATION_KEY = ["session-action", "pr"] as const;
+
+/** True while a Keep (`commit`) or a pull request request (`pr`) is in flight, from any button. */
+export const useSessionActionPending = (kind: "commit" | "pr"): boolean =>
+  useIsMutating({ mutationKey: kind === "commit" ? COMMIT_MUTATION_KEY : PR_MUTATION_KEY }) > 0;
+
 export const useCommitSession = () =>
-  useSessionAction(({ id, message }: { id: string; message?: string }) =>
-    commitSession(id, message),
+  useSessionAction(
+    ({ id, message }: { id: string; message?: string }) => commitSession(id, message),
+    COMMIT_MUTATION_KEY,
   );
 export const useDiscardSession = () =>
   useSessionAction((id: string | { id: string; confirm?: boolean }) =>
@@ -156,8 +170,9 @@ export const needsDiscardConfirm = (err: unknown): boolean =>
   err.details !== null &&
   (err.details as { reason?: unknown }).reason === "needs_confirm";
 export const useRequestPullRequest = () =>
-  useSessionAction(({ id, title }: { id: string; title?: string }) =>
-    requestPullRequest(id, title),
+  useSessionAction(
+    ({ id, title }: { id: string; title?: string }) => requestPullRequest(id, title),
+    PR_MUTATION_KEY,
   );
 export const useUpdateSession = () =>
   useSessionAction(({ id, patch }: { id: string; patch: SessionPatchInput }) =>

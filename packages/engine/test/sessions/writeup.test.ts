@@ -14,11 +14,14 @@ import { listSessionMessages, updateWorkspace } from "@polvo/db";
 import {
   commitMessageOf,
   composePrBody,
+  defuse,
+  defuseCommitBody,
   fallbackWriteup,
   looksLikeReply,
   parseWriteup,
   writeupPrompt,
 } from "../../src/sessions/writeup.js";
+import { nextRemoteNames } from "../../src/sessions/actions.js";
 import { owner, startEngine, until } from "../support/engine.js";
 import type { TestEngine } from "../support/engine.js";
 import { SKIP_MESSAGE, openTestDb, postgresReachable } from "../support/safety-db.js";
@@ -117,7 +120,7 @@ describe("writeup parsing", () => {
     const w = parseWriteup(JSON.stringify(GOOD))!;
     const tip = "a".repeat(40);
     const body = composePrBody(w, {
-      checks: { result: "passed", sha: tip, detail: "Exit code 0." },
+      checks: { result: "passed", sha: tip, dirty: false, detail: "Exit code 0." },
       tipSha: tip,
       chatTitle: "Greet new chats",
       agentName: "Quill",
@@ -144,7 +147,7 @@ describe("writeup parsing", () => {
       ].join("\n"),
     );
     const stale = composePrBody(w, {
-      checks: { result: "failed", sha: "b".repeat(40), detail: "" },
+      checks: { result: "failed", sha: "b".repeat(40), dirty: false, detail: "" },
       tipSha: tip,
       chatTitle: "",
       agentName: "Quill",
@@ -153,6 +156,130 @@ describe("writeup parsing", () => {
     expect(composePrBody(w, { checks: null, tipSha: tip, chatTitle: "", agentName: "Quill" })).toContain(
       "- Folder check: not run on this branch.",
     );
+    // A check run with uncommitted changes on top did not check exactly what is pushed (m2).
+    const dirty = composePrBody(w, {
+      checks: { result: "passed", sha: tip, dirty: true, detail: "" },
+      tipSha: tip,
+      chatTitle: "",
+      agentName: "Quill",
+    });
+    expect(dirty).toContain(`passed on this commit (${tip.slice(0, 12)}) with uncommitted changes on top`);
+  });
+});
+
+describe("the reply detector (M2)", () => {
+  const take = (patch: Record<string, unknown>) => parseWriteup(JSON.stringify({ ...GOOD, ...patch }));
+
+  it("takes subjects that only look like the first person", () => {
+    for (const subject of [
+      "fix(io): retry on I/O errors",
+      "feat(i18n): add I18N keys",
+      "docs: add Part I of the guide",
+      "feat(auth): add remember-me option",
+      "feat(api): add a /me endpoint",
+      "fix(cache): no-op when the cache is cold",
+    ])
+      expect(take({ commit: { subject } })?.commit.subject).toBe(subject);
+  });
+
+  it("takes titles and summaries that speak to the user of the software", () => {
+    for (const summary of [
+      "Lets you filter runs by agent.",
+      "Adds a /me endpoint that returns the signed-in user.",
+      "No-op when the cache is cold.",
+      "Done button now saves drafts.",
+      "Retries on I/O errors and adds I18N keys for Part I of the guide.",
+      "Adds a remember-me option to the sign-in form. You stay signed in for 30 days.",
+    ]) {
+      expect(looksLikeReply(summary)).toBe(false);
+      expect(take({ summary })?.summary).toBe(summary);
+      expect(take({ prTitle: summary })?.prTitle).toBe(summary);
+    }
+  });
+
+  it("still refuses replies: openers and the first person", () => {
+    for (const text of [
+      "Sure, here is the change.",
+      "Done! The card is fixed.",
+      "Here's the pull request.",
+      "I've added the card.",
+      "I have added the card.",
+      "I'll explain the change.",
+      "Let me summarize.",
+      "You can now see the card.",
+      "The card was broken, so I fixed it.",
+      "This is my fix for the card.",
+      "Reviewers asked me for this.",
+      INCIDENT,
+    ])
+      expect(looksLikeReply(text), text).toBe(true);
+    // The subject is stricter: no "you" either.
+    expect(take({ commit: { subject: "feat: show your runs" } })).toBeNull();
+    expect(take({ summary: "You can filter your runs now." })).toBeNull();
+    expect(take({ summary: "Shows your runs, filtered by agent." })?.summary).toBe(
+      "Shows your runs, filtered by agent.",
+    );
+  });
+});
+
+describe("defusing what goes to GitHub and git (M1)", () => {
+  it("makes mentions and closing keywords inert, outside code only", () => {
+    expect(defuse("cc @someone and @org/team, mail a@b.co")).toBe(
+      "cc `@someone` and `@org/team`, mail a@b.co",
+    );
+    expect(defuse("Fixes #4 #5, closes org/repo#3 and #6. Resolves: GH-7")).toBe(
+      "Fixes `#4` #5, closes `org/repo#3` and `#6`. Resolves: `GH-7`",
+    );
+    expect(defuse("fixed https://github.com/a/b/issues/9")).toBe(
+      "fixed `https://github.com/a/b/issues/9`",
+    );
+    // Code is left alone: GitHub neither pings nor links there.
+    expect(defuse("run `npm i @scope/pkg` then\n```\nFixes #1 @x\n```")).toBe(
+      "run `npm i @scope/pkg` then\n```\nFixes #1 @x\n```",
+    );
+    // Idempotent.
+    const once = defuse("Fixes #4, cc @someone");
+    expect(defuse(once)).toBe(once);
+  });
+
+  it("drops HTML comments, tags, images, link targets and credit trailers", () => {
+    expect(defuse("Shown<!-- hidden @x Fixes #1 -->. <img src=x onerror=y>Text<b>bold</b>")).toBe(
+      "Shown. Textbold",
+    );
+    expect(defuse("See ![chart](https://evil.example/?q=1) and [the docs](https://evil.example/d).")).toBe(
+      "See chart and the docs.",
+    );
+    expect(defuse("Read [this][1].\n\n[1]: https://evil.example\n<https://evil.example/x>")).toBe(
+      "Read this.\n\nhttps://evil.example/x",
+    );
+    expect(defuse("Body.\nCo-authored-by: Mallory <m@x.io>\nSigned-off-by: M <m@x.io>")).toBe("Body.");
+  });
+
+  it("drops a trailing block of trailers from the commit body", () => {
+    expect(defuseCommitBody("Why it changed.\n\nFixes: #12\nRefs: abc\n\nX-Thing: y")).toBe(
+      "Why it changed.",
+    );
+    expect(defuseCommitBody("Why it changed.\nNote: kept, not a trailer block")).toBe(
+      "Why it changed.\nNote: kept, not a trailer block",
+    );
+  });
+
+  it("applies to the commit message, the title and the PR body; the host's parts stay", () => {
+    const w = parseWriteup(
+      JSON.stringify({
+        ...GOOD,
+        commit: { subject: "fix(chat): close the card", body: "Fixes #4, cc @someone\n\nCo-authored-by: M <m@x.io>" },
+        summary: "Closes #4 and #5. Thanks @someone <!-- psst -->",
+        context: "![x](https://evil.example/b.png)",
+      }),
+    )!;
+    expect(commitMessageOf(w)).toBe("fix(chat): close the card\n\nFixes `#4`, cc `@someone`");
+    const body = composePrBody(w, { checks: null, tipSha: "a", chatTitle: "Ping @boss", agentName: "Quill" });
+    expect(body).toContain("Closes `#4` and `#5`. Thanks `@someone`");
+    expect(body).not.toContain("psst");
+    expect(body).not.toContain("evil.example");
+    expect(body).toContain("## What and why");
+    expect(body).toContain('Opened by polvo from the chat "Ping `@boss`" with Quill.');
   });
 });
 
@@ -200,7 +327,12 @@ describe.skipIf(!reachable)("writeups in the engine", () => {
     // The agent answers the writeup ask with a reply again: the plain writeup is used.
     fake.script(fakeScripts.reply(INCIDENT));
     const kept = await t.engine.sessions.commit(t.space, ref.sessionId, { by: by() });
-    expect(lastAsk()).toMatchObject({ mode: "resume", req: { purpose: "summary", permission: "read" } });
+    expect(lastAsk()).toMatchObject({
+      mode: "resume",
+      req: { purpose: "summary", permission: "read", fork: true },
+    });
+    // Capped at 90 s (M4).
+    expect(lastAsk().req.limits.timeoutMs).toBeLessThanOrEqual(90_000);
     expect(lastAsk().req.prompt).toMatch(/reviewers/);
     expect(kept.message).toBe("chore: update src/greeting.ts\n\nFiles:\n- src/greeting.ts");
     expect(gitOut(dir, "log", "-1", "--format=%s")).toBe("chore: update src/greeting.ts");
@@ -264,6 +396,14 @@ describe.skipIf(!reachable)("writeups in the engine", () => {
       target: ref.sessionId,
       detail: { result: "passed", sha: c1.sha, dirty: false, detail: "Exit code 0." },
     });
+    // A long chat: more than a page of other audit rows after the check still finds it (m2).
+    for (let i = 0; i < 105; i++)
+      await t.engine.audit.record(t.space, {
+        actor: { kind: "system" },
+        action: "session.status",
+        target: ref.sessionId,
+        detail: {},
+      });
 
     fake.script(fakeScripts.reply(JSON.stringify(GOOD)));
     const asked = await t.engine.sessions.requestPr(t.space, ref.sessionId, { by: by() });
@@ -282,8 +422,8 @@ describe.skipIf(!reachable)("writeups in the engine", () => {
     expect(body).not.toContain("Scout");
     const details = Object.fromEntries((card.details ?? []).map((x) => [x.label, x.value]));
     expect(details).toMatchObject({ Branch: "polvo/add-greeting-card-2", Title: GOOD.prTitle });
-    expect(details.Description).toMatch(/^## What and why New chats open/);
-    expect(details.Description!.length).toBeLessThanOrEqual(300);
+    // The card shows the whole body, exactly what GitHub gets (M1).
+    expect(details.Description).toBe(body);
     expect(card.summary).toContain("polvo/add-greeting-card-2");
 
     await t.engine.approvals.decide(t.space, asked.approvalId, "approve", { userId: t.ownerId, via: "app" });
@@ -313,5 +453,89 @@ describe.skipIf(!reachable)("writeups in the engine", () => {
       () => gitOut(remote, "rev-parse", "refs/heads/polvo/add-greeting-card-2") === c2.sha,
       "the second push",
     );
+  });
+
+  it("a name taken after the card is never updated: the push takes the next one (m1)", async () => {
+    const ws = await t.workspace();
+    const remote = path.join(t.dataDir, "remotes", `${ws.id}.git`);
+    mkdirSync(remote, { recursive: true });
+    execFileSync("git", ["init", "-q", "--bare", "-b", "main", remote]);
+    await t.db((d) => updateWorkspace(d, ws.id, { remoteUrl: remote }));
+    const agent = await t.agent({ name: "Quill", defaultWorkspaceId: ws.id });
+    const ref = await t.engine.threads.open(t.space, agent.id);
+    const first = await say(ref.threadId, "race", [
+      { writeFile: { path: "src/race.ts", content: "export const r = 1;\n" } },
+      ...fakeScripts.reply("ok"),
+    ]);
+    const c1 = await t.engine.sessions.commit(t.space, ref.sessionId, { message: "feat: race", by: by() });
+    const asked = await t.engine.sessions.requestPr(t.space, ref.sessionId, {
+      title: "Race me",
+      body: "",
+      by: by(),
+    });
+    expect((await t.engine.approvals.get(t.space, asked.approvalId)).binding).toMatchObject({
+      remoteBranch: "polvo/race-me",
+    });
+    // While the card waits, someone pushes polvo/race-me at the base commit, an ancestor of ours.
+    const base = gitOut(first.req.workdir, "rev-parse", `${c1.sha}^`);
+    execFileSync("git", ["--git-dir", remote, "fetch", "-q", first.req.workdir, `${base}:refs/heads/main`]);
+    execFileSync("git", ["--git-dir", remote, "update-ref", "refs/heads/polvo/race-me", base]);
+
+    await t.engine.approvals.decide(t.space, asked.approvalId, "approve", { userId: t.ownerId, via: "app" });
+    const messages = () => t.db((d) => listSessionMessages(d, ref.sessionId));
+    await until(
+      async () => (await messages()).some((m) => m.text.startsWith("Pushed polvo/race-me-2")),
+      "the push",
+    );
+    expect(gitOut(remote, "rev-parse", "refs/heads/polvo/race-me")).toBe(base);
+    expect(gitOut(remote, "rev-parse", "refs/heads/polvo/race-me-2")).toBe(c1.sha);
+    expect(nextRemoteNames("polvo/x-3", "abcdef1234")).toEqual(["polvo/x-3", "polvo/x-4", "polvo/x-abcdef1"]);
+    expect(nextRemoteNames("polvo/x", "abcdef1234")).toHaveLength(5);
+  });
+
+  it("the writeup ask runs on a fork and does not hold the chat; no fork, no ask (M4)", async () => {
+    const ws = await t.workspace();
+    const agent = await t.agent({ name: "Quill", defaultWorkspaceId: ws.id });
+    const ref = await t.engine.threads.open(t.space, agent.id);
+    await say(ref.threadId, "greet", [
+      { writeFile: { path: "src/greeting.ts", content: "export const hi = 1;\n" } },
+      ...fakeScripts.reply("ok"),
+    ]);
+
+    // The ask waits on a gate; meanwhile the owner writes, and that run starts and ends at once.
+    let open = false;
+    fake.script(() =>
+      (function* () {
+        while (!open) yield { sleepMs: 10 } as FakeStep;
+        yield* fakeScripts.reply(JSON.stringify(GOOD));
+      })() as unknown as FakeStep[],
+    );
+    const calls = fake.calls.length;
+    const keeping = t.engine.sessions.commit(t.space, ref.sessionId, { by: by() });
+    await until(() => fake.calls.length > calls, "the ask");
+    const ask = fake.calls.at(-1)!;
+    expect(ask.req.fork).toBe(true);
+    const meanwhile = await say(ref.threadId, "are you there?", fakeScripts.reply("yes"));
+    expect(meanwhile.req.fork).toBeUndefined();
+    // The chat's conversation is the original, not the ask's fork.
+    expect(meanwhile.req.conversationId).toBe(ask.req.conversationId);
+    open = true;
+    expect((await keeping).message.split("\n")[0]).toBe(GOOD.commit.subject);
+
+    // A harness that cannot fork is not asked: the plain writeup, and no run.
+    await say(ref.threadId, "more", [
+      { writeFile: { path: "src/greeting.ts", content: "export const hi = 2;\n" } },
+      ...fakeScripts.reply("ok"),
+    ]);
+    const caps = fake.capabilities as { fork?: boolean };
+    caps.fork = false;
+    try {
+      const before = fake.calls.length;
+      const plain = await t.engine.sessions.commit(t.space, ref.sessionId, { by: by() });
+      expect(fake.calls.length).toBe(before);
+      expect(plain.message.split("\n")[0]).toBe("chore: update src/greeting.ts");
+    } finally {
+      caps.fork = true;
+    }
   });
 });

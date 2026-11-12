@@ -59,6 +59,36 @@ describe("push with a remote branch name", () => {
     ).toBeNull();
   });
 
+  test("createOnly never lands on a branch that exists, even one ours fast-forwards (m1)", async () => {
+    // Someone made polvo/race at the base commit: an ancestor of ours, so a plain push would
+    // fast-forward it.
+    const base = sh(f.remote, "rev-parse", "refs/heads/main");
+    sh(f.remote, "update-ref", "refs/heads/polvo/race", base);
+    const c = await newCheckout(f);
+    writeFileSync(path.join(c.checkoutPath, "r.md"), "mine\n");
+    const mine = await f.ws.commit(c, { message: "docs: race", author: OWNER });
+    await expect(
+      f.ws.push(c, {
+        remoteUrl: f.remote,
+        baseBranch: "main",
+        remoteBranch: "polvo/race",
+        createOnly: true,
+      }),
+    ).rejects.toMatchObject({ code: "stale" });
+    expect(sh(f.remote, "rev-parse", "refs/heads/polvo/race")).toBe(base);
+    expect(await f.ws.remoteBranchOf(c)).toBeNull();
+
+    // A free name is created.
+    const pushed = await f.ws.push(c, {
+      remoteUrl: f.remote,
+      baseBranch: "main",
+      remoteBranch: "polvo/race-2",
+      createOnly: true,
+    });
+    expect(pushed.remoteBranch).toBe("polvo/race-2");
+    expect(sh(f.remote, "rev-parse", "refs/heads/polvo/race-2")).toBe(mine.sha);
+  });
+
   test("refuses a remote name outside agent/* and polvo/*, and the base branch", async () => {
     const c = await newCheckout(f);
     writeFileSync(path.join(c.checkoutPath, "c.md"), "c\n");

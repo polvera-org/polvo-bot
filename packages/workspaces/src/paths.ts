@@ -179,3 +179,13 @@ export function assertBranchName(name: string): void {
     throw new WorkspaceError("config", "invalid branch name");
   }
 }
+
+/** `assertBranchName` without the throw. */
+export function isBranchName(name: string): boolean {
+  try {
+    assertBranchName(name);
+    return true;
+  } catch {
+    return false;
+  }
+}

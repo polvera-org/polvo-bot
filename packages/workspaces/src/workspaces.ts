@@ -1076,6 +1076,8 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
       branch?: string;
       /** For the diff: the branch the change targets. */
       baseBranch?: string | null;
+      /** Written to `meta.json` as `baseNote`: why the diff is against another base than asked. */
+      baseNote?: string;
       runAs: RunAs | null;
       gid?: number | null;
       auth?: GitAuth;
@@ -1263,6 +1265,7 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
           fetchRef: o.fetchRef,
           sha: o.sha,
           baseBranch: o.baseBranch ?? null,
+          ...(o.baseNote ? { baseNote: o.baseNote } : {}),
           mergeBase,
           mode: o.mode,
           hidden: roots,
@@ -1606,9 +1609,21 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
      * the remote; the local name is what the confinement checks look at. A different remote name is
      * remembered for the branch (`remoteBranchOf`), so a later push updates the same pull request.
      */
+    /**
+     * `createOnly`: the remote branch must not exist yet (a lease with an empty expected value,
+     * `--force-with-lease=refs/heads/<to>:`). Without it a push that is not forced still
+     * fast-forwards a branch someone else made at an ancestor of ours. A name that exists is
+     * refused with `stale`, and the caller picks another.
+     */
     async push(
       c: CheckoutRef,
-      o: { remoteUrl: string; auth?: GitAuth; baseBranch?: string; remoteBranch?: string },
+      o: {
+        remoteUrl: string;
+        auth?: GitAuth;
+        baseBranch?: string;
+        remoteBranch?: string;
+        createOnly?: boolean;
+      },
     ): Promise<{ sha: string; remoteBranch: string }> {
       checkRef(c);
       const remoteBranch = o.remoteBranch ?? c.branch;
@@ -1646,18 +1661,37 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
               "ci",
               `refusing to push CI configuration changes: ${ci.slice(0, 5).join(", ")}`,
             );
-          await withRemoteEnv(
+          // The refspec has no `+`; the lease only ever allows creating the ref.
+          const lease = o.createOnly ? [`--force-with-lease=refs/heads/${remoteBranch}:`] : [];
+          const pushed = await withRemoteEnv(
             o.remoteUrl,
             o.auth,
             remoteOpts(o.remoteUrl, allowLocal),
             (extraEnv, protocols) =>
-              hostGit(mirror, ["push", "--porcelain", "--no-verify", "--", o.remoteUrl, refspec], {
-                protocols,
-                extraEnv,
-                timeoutMs: netTimeout,
-                safeDirs: protocols.includes("file") ? [o.remoteUrl] : [],
-              }),
+              hostGit(
+                mirror,
+                ["push", "--porcelain", "--no-verify", ...lease, "--", o.remoteUrl, refspec],
+                {
+                  protocols,
+                  extraEnv,
+                  timeoutMs: netTimeout,
+                  safeDirs: protocols.includes("file") ? [o.remoteUrl] : [],
+                  ok: o.createOnly ? [0, 1] : [0],
+                },
+              ),
           );
+          if (pushed.code !== 0) {
+            if (/\[rejected\] \(stale info\)/.test(pushed.stdout))
+              throw new WorkspaceError(
+                "stale",
+                `the remote already has a branch named ${remoteBranch}`,
+              );
+            const detail = (pushed.stderr || pushed.stdout).trim().split("\n").slice(-3).join(" ");
+            throw new WorkspaceError(
+              "git",
+              `git push failed (exit ${pushed.code}): ${detail.slice(0, 400)}`,
+            );
+          }
           if (remoteBranch !== c.branch) {
             const file = remoteNameFile(mirror, c.branch);
             await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });

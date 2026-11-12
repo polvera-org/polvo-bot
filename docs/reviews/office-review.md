@@ -191,3 +191,25 @@ checked by running the regex in node.
    `/api/instance/capacity`; holds while every space on the host is the owner's.
 4. **Channel runs work for nobody on /office**, including the owner's own Telegram messages.
 5. **A scratch child still holds a run slot** and its scratch folder stays on disk until m4 lands.
+
+## Fixes
+
+Branch `office/fixes`. Decisions by Nova; tests listed are the ones added or changed.
+
+| Finding | What was done | Commit |
+| --- | --- | --- |
+| M1 | `defuse()` in `writeup.ts`: `@name` and `@org/team` go in backticks; references after a closing keyword (`#N`, `GH-N`, `owner/repo#N`, issue or PR URLs, lists of them) go in backticks; `Co-authored-by:`, `Signed-off-by:` and other credit trailers are dropped on any line; HTML comments and tags are dropped; images become their alt text and links their text. Code spans and fenced code are left alone. A trailing block of `Key: value` lines is dropped from the commit body. Applied to the commit subject and body, the PR title, summary and context, the footer's chat title, and the child PR text and titles (`merge.ts`). The card shows the whole body (`FactValue`, the kit's `ScrollArea`, lines kept). Tests: `writeup.test.ts` "defusing…", `chat-cards.test.tsx`. | `fdc509b`, `3a0e777` |
+| M2 | The strict check (`subjectLooksLikeReply`, also refusing "you"/"your"/"we") is on the commit subject only. Title, summary, context and body refuse answer openers at the very start ("Sure,", "Done!", "Here's", "I've", "I have", "I'll", "Let me", "You can"; a bare word only with punctuation after it) and the first person as a word ("I" before a lowercase word at a sentence start or after a lowercase word, "I'm/I've/I'll/I'd", "me", "my", "mine"). Every false positive in the review is a test. The prompt says "you" is fine for the user of the software. | `fdc509b` |
+| M3 | `message_child` on a `done` child refuses with `limit` when the lead is at `max_children` (or `spawningOff` at 0). Test in `scratch.test.ts`. | `f32819a` |
+| M4 | Harness contract: `RunRequest.fork` and `capabilities.fork` (optional). Claude passes `--resume <id> --fork-session` and reports the fork's own conversation id; the fake harness forks too; cursor does not, so it is not asked. The writeup ask is a fork, capped at 90 s (timeout → plain writeup), and takes no run lock (read-only), so an owner message sent meanwhile starts at once. The ask's cost no longer includes the session's earlier runs. Web: Keep and "Open a pull request" show "Writing the message…" / "Writing the description…" in the button's loading state; a second click from any of those buttons sends nothing (keyed mutations). Tests: `writeup.test.ts` (fork, cap, owner message not held, no fork → no ask), `args.test.ts`, `chat-cards.test.tsx`. `--fork-session` was not run against a real CLI here. | `70880c2`, `3a0e777` |
+| m1 | A new `polvo/*` name is pushed with `--force-with-lease=refs/heads/<name>:` (empty expected value: must not exist; checked in `remote-branch.test.ts` against a branch at an ancestor of ours, which a plain push would fast-forward). A taken name answers `stale` and the engine tries the next candidate (`-2` to `-4`, short sha). A recorded name is pushed as before (no lease, no force). Test in `writeup.test.ts`. | `0f17764` |
+| m2 | `listAudit` takes an `action` filter; `checksOf` reads the newest `session.checks` row directly. A dirty check says "with uncommitted changes on top". Tests: 105 later audit rows in `writeup.test.ts`, the dirty line in the unit test. | `0963dab` (the `checksOf` change itself is in `fdc509b`) |
+| m3 | The chat title is redacted before it names a fallback branch, the footer or the PR title fallback; the model's `branch` is redacted before it is slugged. | `fdc509b` |
+| m4 | `closeChild` removes a scratch child's scratch folder (refused while a run holds it). Done children stay open (owner decision). Test in `scratch.test.ts`. | `5db9c5b` |
+| m5 | A PR base our check refuses: the pinned checkout diffs against the folder's base and `meta.json` gets `baseNote`. Done in the engine (`workdir.ts`), not the plugin, so the note reaches the review. Test in `untrusted.test.ts`. | `c7547d3` |
+| m6 | No change (accepted). Written into `docs/security.md`. | — |
+| m7 | `team.ts`: the child-chat branch also requires `c.agent_id is not null`. The host's commits of a child's work are Conventional Commits now (`chore: save the work of …`), with the title defused. `SlotMeter` left as is. | `0104077` |
+
+Accepted risks proposed above are in `docs/security.md` under "Orchestration: accepted risks",
+updated for the fixes (risk 5 now reads: a done scratch child stays open with its folder until
+the lead closes it).

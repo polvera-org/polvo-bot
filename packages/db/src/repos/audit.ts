@@ -36,7 +36,7 @@ export async function writeAudit(
 /** Newest first; `before` pages by `created_at`. */
 export function listAudit(
   db: TenantDb,
-  opts: { target?: string; before?: Date; limit?: number } = {},
+  opts: { target?: string; action?: string; before?: Date; limit?: number } = {},
 ): Promise<AuditRow[]> {
   return db
     .select()
@@ -44,6 +44,7 @@ export function listAudit(
     .where(
       and(
         opts.target ? eq(auditLog.target, opts.target) : undefined,
+        opts.action ? eq(auditLog.action, opts.action) : undefined,
         opts.before ? lt(auditLog.createdAt, opts.before) : undefined,
       ),
     )

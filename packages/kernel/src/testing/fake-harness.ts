@@ -101,6 +101,7 @@ export const FAKE_CAPABILITIES: HarnessCapabilities = {
   toolCallHoldMs: 45_000,
   contextUsage: true,
   compaction: "self",
+  fork: true,
 };
 
 export const FAKE_MODELS: HarnessModel[] = [
@@ -435,7 +436,8 @@ export function createFakeHarness(o: FakeHarnessOptions = {}): FakeHarness {
       if (conversationId !== null)
         put({
           kind: "conversation",
-          id: mode === "resume" ? req.conversationId! : conversationId(starts++),
+          // A fork is a new conversation that starts as a copy of the resumed one.
+          id: mode === "resume" && !req.fork ? req.conversationId! : conversationId(starts++),
         });
       for (const step of steps) {
         if (cancelled) break;

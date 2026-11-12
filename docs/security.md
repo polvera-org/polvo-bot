@@ -189,3 +189,31 @@ space on the host is the owner's.
 the run's user, or its cgroup) and a lead reading its children's copies. A network namespace per run (a private loopback, with the
 proxies reached over a veth or a unix socket) closes M2, m8 and the cross-slot exposure, and
 removes the slot and ephemeral rules. Plan both together.
+
+From the office review (`docs/reviews/office-review.md`), after its fixes:
+
+- **PR text is the agent's words (M1).** The commit message, the PR title and body are written by
+  the chat's agent. The host defuses them before they reach git or GitHub (no mentions that ping,
+  no closing keywords, no credit trailers, no HTML comments or tags, no images or link targets;
+  code spans and fenced code are left as they are) and the approval card shows the whole body.
+  A hostile page the agent read can still steer what the description says, within what the owner
+  approves. Holds while the owner reads the card.
+- **Writeup asks sit outside run slots (M4).** A Keep or a pull request request asks the agent
+  for its writeup in a short run on a fork of its conversation (Claude `--fork-session`), read
+  only, capped at 90 s, billed as `assist`. It takes no run slot and no run lock, so many Keeps
+  at once can briefly exceed the slot count. An owner message sent meanwhile starts at once; if
+  its run is still editing when the ask ends, the Keep answers busy instead of committing
+  half-written files. Each fork leaves a session file in the harness's home, like any run. A
+  harness that cannot fork is not asked: the plain writeup from the file list is used.
+- **A taken remote name moves the push (m1).** A new `polvo/*` name is pushed create-only. When
+  someone made a branch of that name after the card, the push goes to the next free name
+  (`-2` to `-4`, the short sha) instead, and the chat says which. The owner approved the commit
+  and the remote, not that exact name.
+- **The office shows the machine's slot numbers.** They include other spaces' runs: the same
+  figure `/api/instance/capacity` gives any signed-in user. Holds while every space on the host is
+  the owner's.
+- **Channel runs work for nobody on /office (m6)**, including the owner's own Telegram
+  messages: a channel chat may be someone other than the owner.
+- **A done scratch child stays open (m4).** A scratch child holds a run slot while it works.
+  When it is done it stays open, with its scratch folder on disk, until the lead closes it
+  (`stop_child` with `discard: true`), so the lead can follow up. Closing removes the folder.
