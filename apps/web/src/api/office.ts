@@ -1,38 +1,21 @@
-import type { CapacityDto } from "@polvo/shared";
-import { useQuery } from "@tanstack/react-query";
+import type { CapacityDto, OfficeDto } from "@polvo/shared";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { useActiveSpaceId } from "../state/activeSpace";
 import { request } from "./client";
+import { CAPACITY_KEY } from "./orchestration";
 import { spaceKey } from "./queryClient";
 
 /**
  * The office: who is running right now, how many runs of each at once, and who each run works
- * for (`GET /api/office`, plan "office", "The contract").
+ * for (`GET /api/office`, `apps/api/src/routes/office.ts`; plan "office", "The contract").
  *
- * Mirrors `officeSchema` in `packages/shared/src/office.ts`, which the API step adds. Until it
- * lands the type lives here with the same fields, so wiring is a swap of this import.
+ * The shape is `officeSchema` in `packages/shared/src/office.ts`. Only agents with running or
+ * waiting runs are listed. `workingFor` names the owner as `{ kind: "owner", agentId: null,
+ * name: "you" }`, then the agents that handed work over, by name. Runs of a routine or a channel
+ * are counted but work for nobody listed.
  */
-export interface OfficeAsker {
-  /** `owner`: a run you started. `agent`: a run another agent handed over. */
-  kind: "owner" | "agent";
-  /** The asking agent; null for you. */
-  agentId: string | null;
-  name: string;
-}
-export interface OfficeAgentDto {
-  agentId: string;
-  /** Runs in a slot now. */
-  running: number;
-  /** Runs queued for a slot. */
-  waiting: number;
-  workingFor: OfficeAsker[];
-}
-export interface OfficeDto {
-  /** Only agents with running or waiting runs. */
-  agents: OfficeAgentDto[];
-  /** The same numbers as `GET /api/instance/capacity`. */
-  capacity: CapacityDto;
-}
+export type { OfficeAgentDto, OfficeAsker, OfficeDto } from "@polvo/shared";
 
 export const getOffice = () => request<OfficeDto>("/office");
 
@@ -40,15 +23,26 @@ export const getOffice = () => request<OfficeDto>("/office");
 export const OFFICE_REFRESH_MS = 2000;
 
 /**
- * The office of the active space. Polled every 2 s; react-query stops the poll while the tab is
- * hidden (`refetchIntervalInBackground` is off) and when the page unmounts.
+ * The office of the active space, polled every 2 s while a screen that shows it is mounted.
+ * react-query stops the poll while the tab is hidden (`refetchIntervalInBackground` is off) and
+ * when the last screen using it unmounts. One key per space, so the picture and anything else
+ * that reads it share one request.
+ *
+ * Each answer also carries the machine's run slots; they go into the sidebar's capacity cache so
+ * its line and the office's header say the same numbers while the office is open.
  */
 export function useOffice() {
   const spaceId = useActiveSpaceId();
+  const qc = useQueryClient();
   return useQuery({
     queryKey: spaceKey(spaceId, "office"),
-    queryFn: getOffice,
+    queryFn: async () => {
+      const office = await getOffice();
+      qc.setQueryData<CapacityDto>(CAPACITY_KEY, office.capacity);
+      return office;
+    },
     enabled: spaceId !== null,
     refetchInterval: OFFICE_REFRESH_MS,
+    refetchIntervalInBackground: false,
   });
 }
