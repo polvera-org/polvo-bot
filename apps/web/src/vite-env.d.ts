@@ -7,6 +7,9 @@ interface ImportMetaEnv {
   readonly VITE_API_URL?: string;
 }
 
+/** This build's id (vite.config.ts); also in /version.json. Undefined under Vitest. */
+declare const __POLVO_BUILD__: string | undefined;
+
 interface ImportMeta {
   readonly env: ImportMetaEnv;
 }

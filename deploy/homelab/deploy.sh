@@ -659,7 +659,9 @@ EOF
     log "${PNPM[*]} install --frozen-lockfile"
     (cd "$stage" && CI=true "${PNPM[@]}" install --frozen-lockfile </dev/null)
     log "${PNPM[*]} build"
-    (cd "$stage" && CI=true "${PNPM[@]}" build </dev/null)
+    # VITE_POLVO_BUILD: the web app's build id (version.json), which an open app compares with its
+    # own to notice this release. The export has no .git to read it from.
+    (cd "$stage" && CI=true VITE_POLVO_BUILD="$sha" "${PNPM[@]}" build </dev/null)
     printf '%s\n' "$sha" >"$stage/.polvo-release"
     # Readable and traversable by polvo, writable by nobody but you.
     chmod -R a+rX,go-w "$stage"

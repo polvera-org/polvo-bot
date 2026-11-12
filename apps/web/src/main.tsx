@@ -9,6 +9,7 @@ import { RouterProvider } from "react-router";
 
 import { createQueryClient } from "./api";
 import { ErrorBoundary } from "./components/ErrorBoundary";
+import { UpdateWatch } from "./components/UpdateWatch";
 import { registerServiceWorker } from "./pwa";
 import { createAppRouter } from "./router";
 import { initTheme } from "./state/theme";
@@ -27,6 +28,7 @@ createRoot(root).render(
     <ErrorBoundary>
       <QueryClientProvider client={queryClient}>
         <ToastProvider>
+          <UpdateWatch />
           <RouterProvider router={router} />
         </ToastProvider>
       </QueryClientProvider>
