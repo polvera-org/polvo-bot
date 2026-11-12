@@ -110,9 +110,20 @@ export interface FolderFreshness {
   behind: number | null;
 }
 
-export type SyncResult =
+/**
+ * `fetchError`: the fetch from where the folder came from failed (a short, redacted reason), so the
+ * result is against what the mirror already had. Absent when the fetch worked.
+ */
+export type SyncResult = (
   | { status: "synced" | "current"; behind: 0 }
-  | { status: "unsaved" | "kept_changes" | "diverged"; behind: number | null };
+  | { status: "unsaved" | "kept_changes" | "diverged"; behind: number | null }
+) & { fetchError?: string };
+
+/** A failure's redacted text as one short line the owner can read. */
+export function shortReason(detail: string): string {
+  const line = detail.replace(/\s+/g, " ").trim() || "unknown error";
+  return line.length > 160 ? `${line.slice(0, 159)}…` : line;
+}
 
 /** The GitHub plugin's token slot: what a github.com folder clones, fetches and pushes with. */
 export const GITHUB_PLUGIN_ID = "github";
@@ -898,10 +909,18 @@ export function createSessionActions(d: SessionActionsDeps) {
     );
   }
 
-  /** Fetches a folder's base from where it came from, at most once a minute unless `force`. */
-  async function fetchBase(space: SpaceRef, rt: SpaceRuntime, workspace: Workspace, force = false) {
+  /**
+   * Fetches a folder's base from where it came from, at most once a minute unless `force`. A
+   * failure is logged and returned as a short redacted reason; null means fetched (or cached).
+   */
+  async function fetchBase(
+    space: SpaceRef,
+    rt: SpaceRuntime,
+    workspace: Workspace,
+    force = false,
+  ): Promise<string | null> {
     const last = fetchedAt.get(workspace.id) ?? 0;
-    if (!force && Date.now() - last < FETCH_TTL_MS) return;
+    if (!force && Date.now() - last < FETCH_TTL_MS) return null;
     const mirrorPath = spaces.paths(rt).mirror(workspace.id);
     try {
       if (workspace.cloneCredentialId)
@@ -910,11 +929,11 @@ export function createSessionActions(d: SessionActionsDeps) {
         );
       else await workspaces.updateBase({ mirrorPath });
       fetchedAt.set(workspace.id, Date.now());
+      return null;
     } catch (err) {
-      d.log.warn(
-        { workspaceId: workspace.id, err: redactor.redactError(err) },
-        "could not fetch the folder's base",
-      );
+      const detail = redactor.redactError(err);
+      d.log.warn({ workspaceId: workspace.id, err: detail }, "could not fetch the folder's base");
+      return shortReason(detail);
     }
   }
 
@@ -962,7 +981,9 @@ export function createSessionActions(d: SessionActionsDeps) {
     if (!workspace?.baseBranch) throw new EngineError("no_checkout", "That folder has no base branch.");
     if (workspaces.isRunning(ref.checkoutPath))
       throw new EngineError("busy", "A run is active in this chat. Stop it or wait for it to finish.");
-    await fetchBase(space, rt, workspace, true);
+    // A failed fetch does not stop the sync: it runs against what the mirror has, and says so.
+    const fetchError = await fetchBase(space, rt, workspace, true);
+    const fetched = fetchError ? { fetchError } : {};
     let res: Awaited<ReturnType<Workspaces["syncToBase"]>>;
     try {
       res = await workspaces.syncToBase(ref, workspace.baseBranch);
@@ -977,10 +998,13 @@ export function createSessionActions(d: SessionActionsDeps) {
           baseSha: ref.baseSha,
         })
         .catch(() => null);
-      return { status: res.status, behind };
+      return { status: res.status, behind, ...fetched };
     }
     if (res.status === "synced") {
-      const patch = { baseSha: res.baseSha, tipSha: res.baseSha };
+      // Kept work that landed in the base: its pull request is done, the next push opens a new one.
+      const patch = res.landed
+        ? { baseSha: res.baseSha, tipSha: res.baseSha, prUrl: null, changes: "none" as const }
+        : { baseSha: res.baseSha, tipSha: res.baseSha };
       await inSpace<unknown>(space, (db) =>
         folder
           ? updateSessionWorkspace(db, session.id, folder.workspaceId, patch)
@@ -990,11 +1014,16 @@ export function createSessionActions(d: SessionActionsDeps) {
         actor: { kind: "owner", ref: o.by.userId },
         action: "session.sync",
         target: session.id,
-        detail: { branch: ref.branch, baseSha: res.baseSha, workspaceId },
+        detail: {
+          branch: ref.branch,
+          baseSha: res.baseSha,
+          workspaceId,
+          ...(res.landed ? { landed: true } : {}),
+        },
       });
       changed(space, session);
     }
-    return { status: res.status, behind: 0 };
+    return { status: res.status, behind: 0, ...fetched };
   }
 
   return {

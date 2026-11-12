@@ -303,11 +303,14 @@ export type SessionSyncInput = z.infer<typeof sessionSyncInput>;
 /**
  * `synced` / `current`: up to date. `unsaved`: changes nobody kept or discarded. `kept_changes`:
  * kept changes not sent yet (open a pull request, or discard). `diverged`: the base was rewritten.
- * Nothing moves in the last three.
+ * Nothing moves in the last three. Kept changes that already landed in the base (their pull request
+ * was merged) sync like a clean copy. `fetchError`: fetching the base failed (a short reason), so
+ * the result is against what Polvo already had.
  */
 export const sessionSyncResultSchema = z.object({
   status: z.enum(["synced", "current", "unsaved", "kept_changes", "diverged"]),
   behind: z.number().int().nonnegative().nullable(),
+  fetchError: z.string().optional(),
 });
 export type SessionSyncResult = z.infer<typeof sessionSyncResultSchema>;
 
