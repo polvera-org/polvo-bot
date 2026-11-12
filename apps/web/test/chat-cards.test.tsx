@@ -26,8 +26,8 @@ describe("the composer", () => {
     await u.type(input, "/");
     const list = await screen.findByRole("listbox", { name: "Commands" });
     const options = within(list).getAllByRole("option");
+    // `/new` is gone: another conversation is another chat (New chat in the header).
     expect(options.map((o) => o.querySelector(".slash__name")?.textContent)).toEqual([
-      "/new",
       "/clear",
       "/compact",
       "/diff",
@@ -38,15 +38,15 @@ describe("the composer", () => {
       "/model",
     ]);
     // Every command says what it does, or why it cannot run right now.
-    expect(options[0]).toHaveTextContent("Start fresh. Earlier messages stay above a line.");
-    expect(options[3]).toHaveTextContent("No changes waiting.");
-    expect(options[3]).toHaveAttribute("aria-disabled", "true");
-    expect(options[7]).toHaveTextContent("Nothing is running.");
+    expect(options[0]).toHaveTextContent("Start fresh and hide the earlier messages.");
+    expect(options[2]).toHaveTextContent("No changes waiting.");
+    expect(options[2]).toHaveAttribute("aria-disabled", "true");
+    expect(options[6]).toHaveTextContent("Nothing is running.");
     expect(options[0]).toHaveAttribute("aria-selected", "true");
     expect(input).toHaveAttribute("aria-activedescendant", options[0]!.id);
 
     await u.keyboard("{ArrowUp}");
-    expect(within(list).getAllByRole("option")[8]).toHaveAttribute("aria-selected", "true");
+    expect(within(list).getAllByRole("option")[7]).toHaveAttribute("aria-selected", "true");
     await u.keyboard("{ArrowDown}{ArrowDown}");
     expect(within(list).getAllByRole("option")[1]).toHaveAttribute("aria-selected", "true");
 
@@ -90,7 +90,6 @@ describe("the composer", () => {
       items.map((i) => i.querySelector(".command-item__label")?.textContent ?? i.textContent),
     ).toEqual([
       "Attach a picture",
-      "New conversation",
       "Clear this chat",
       "Compact the conversation",
       "View changes",
@@ -301,31 +300,27 @@ describe("cards in the conversation", () => {
     );
   });
 
-  // `/new` is gone from the server (orchestration `schema`); web-proto replaces it with New chat.
-  it.skip("/new with changes waiting says so, and settles them the way you choose", async () => {
+  // `/new` is gone (orchestration): a new chat is its own chat, so waiting changes stay put.
+  it("New chat from the menu leaves the changes waiting in the chat they belong to", async () => {
     const u = user();
-    shop();
+    const { router } = shop();
+    const here = router.state.location.pathname;
     await say(u, "Fix the date format in the footer");
     await idle();
     await within(lastTurn()).findByTestId("changes-card");
-    const before = screen.queryAllByRole("button", { name: "New conversation" }).length;
     await u.click(bar().getByRole("button", { name: "Chat options" }));
-    await u.click(await screen.findByRole("menuitem", { name: "New conversation" }));
-    const dialog = await screen.findByRole("dialog", { name: "Start a new conversation?" });
-    expect(dialog).toHaveTextContent("There are changes nobody kept or discarded.");
-    expect(dialog).toHaveTextContent(
-      /does not remember this conversation\. The messages stay above a line\./,
-    );
-    expect(
-      within(dialog).getByRole("button", { name: "Discard changes and start new" }),
-    ).toBeInTheDocument();
-    await u.click(within(dialog).getByRole("button", { name: "Keep changes and start new" }));
-    await waitFor(() =>
-      expect(screen.getAllByRole("button", { name: "New conversation" }).length).toBe(before + 1),
-    );
+    expect(screen.queryByRole("menuitem", { name: "New conversation" })).toBeNull();
+    await u.click(await screen.findByRole("menuitem", { name: "New chat" }));
+    // No question about the changes: nothing is reset, a separate chat opens.
+    await waitFor(() => expect(router.state.location.pathname).not.toBe(here));
     expect(screen.queryByRole("dialog")).toBeNull();
-    // The old conversation's changes are a record now: nothing left to act on.
-    expect(within(lastTurn()).getByTestId("changes-card")).not.toHaveTextContent("Keep them?");
+    expect(await screen.findByText("Say hello to Shop Assistant")).toBeInTheDocument();
+    expect(screen.queryAllByTestId("changes-card")).toHaveLength(0);
+
+    // Back in the first chat, the changes still wait for an answer.
+    await router.navigate(here);
+    const card = await screen.findByTestId("changes-card", {}, { timeout: 3000 });
+    expect(within(card).getByRole("button", { name: "More about these changes" })).toBeEnabled();
   });
 
   it("page built: preview is one tap, publishing asks first and says who can open it", async () => {

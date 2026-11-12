@@ -7,6 +7,7 @@ import { memo, useState } from "react";
 import { relativeDay } from "../../lib/dates";
 import { chatBreaks } from "../../lib/plainText";
 import { TurnFoot } from "./Activity";
+import { ChildNoteView, ChildPartCard } from "./ChildCards";
 import {
   ApprovalCard,
   ChangesCard,
@@ -186,6 +187,8 @@ function Part({ part, first, last }: { part: RunPart; first: boolean; last: bool
           {part.message}
         </p>
       );
+    case "child":
+      return <ChildPartCard part={part} />;
     case "compacted":
       return <Divider kind="compact-self" />;
   }
@@ -343,6 +346,8 @@ export function Conversation({
             return <Divider key={row.id} kind={row.reason} compaction={row.compaction} />;
           case "message":
             return <MessageBubble key={row.id} row={row} onRemove={onRemoveQueued} />;
+          case "note":
+            return <ChildNoteView key={row.id} note={row.note} />;
           case "routine":
             return <RoutineRunCard key={row.id} run={row.run} summary={row.summary} />;
           case "turn":

@@ -91,24 +91,34 @@ describe("a thread on the mock", () => {
     expect(screen.getAllByTestId("pick-line")[0]).toHaveTextContent(/^Using Claude /);
   });
 
-  // `/new` is gone from the server (orchestration `schema`); web-proto replaces it with New chat.
-  it.skip("/new typed in the box starts a new conversation without sending a message", async () => {
+  // `/new` is gone (orchestration): another conversation is another chat, from New chat.
+  it("/new typed in the box sends nothing and points to New chat, which opens a fresh chat", async () => {
     const u = user();
-    renderApp(copywriter, caci);
+    const { router } = renderApp(copywriter, caci);
     const input = await box();
-    const before = screen.queryAllByTestId("divider").length;
+    const dividers = screen.queryAllByTestId("divider").length;
     const messages = screen.getAllByTestId("message").length;
-    await u.type(input, "/new ");
-    await u.keyboard("{Backspace}{Enter}");
-    await waitFor(() => expect(screen.getAllByTestId("divider").length).toBe(before + 1));
-    expect(screen.getAllByTestId("divider").at(-1)).toHaveTextContent("New conversation");
-    expect(screen.getAllByTestId("message")).toHaveLength(messages);
+    await u.type(input, "/new{Enter}");
+    expect(await screen.findByTestId("new-hint")).toHaveTextContent(
+      "Use New chat to start another conversation. /clear resets this one.",
+    );
     expect(input).toHaveValue("");
-    // Asking again right away changes nothing: the conversation is already new.
+    expect(screen.getAllByTestId("message")).toHaveLength(messages);
+    expect(screen.queryAllByTestId("divider")).toHaveLength(dividers);
+    // `/new` is not offered as a command any more.
     await u.type(input, "/");
-    const option = within((await composer()).getByRole("listbox")).getAllByRole("option")[0]!;
-    expect(option).toHaveAttribute("aria-disabled", "true");
-    expect(option).toHaveTextContent("This conversation is already new.");
+    const names = within((await composer()).getByRole("listbox"))
+      .getAllByRole("option")
+      .map((o) => o.querySelector(".slash__name")?.textContent);
+    expect(names).not.toContain("/new");
+    await u.clear(input);
+
+    // New chat makes another chat with the same agent; the main chat stays as it was.
+    await u.click(bar().getByRole("button", { name: "New chat with Copywriter" }));
+    await waitFor(() => expect(router.state.location.pathname).not.toBe(copywriter));
+    expect(router.state.location.pathname).toMatch(/^\/chat\//);
+    expect(await screen.findByText("Say hello to Copywriter")).toBeInTheDocument();
+    expect(screen.queryAllByTestId("message")).toHaveLength(0);
   });
 
   it("clearing asks first and says what happens, then leaves a marker where the messages were", async () => {

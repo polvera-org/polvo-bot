@@ -11,6 +11,7 @@ import {
   type SegmentReason,
 } from "@polvo/shared";
 
+import { queueWords } from "../../lib/children";
 import { stepWords } from "./steps";
 
 /**
@@ -69,8 +70,59 @@ export interface CompactedPart {
   id: string;
   at: string;
 }
+/**
+ * What a lead did with its children in this run: started one (`spawn`), merged one, or sent one
+ * to the owner's review queue. Each is a card that opens the child's chat.
+ */
+export type ChildPart =
+  | {
+      kind: "child";
+      event: "started";
+      id: string;
+      childId: string;
+      childThreadId: string;
+      agentId: string;
+      title: string;
+      task: string;
+      stacked: boolean;
+      branch: string | null;
+      at: string;
+    }
+  | {
+      kind: "child";
+      event: "merged";
+      id: string;
+      childId: string;
+      childThreadId: string;
+      title: string;
+      sha: string;
+      files: number;
+      additions: number;
+      deletions: number;
+      at: string;
+    }
+  | {
+      kind: "child";
+      event: "review";
+      id: string;
+      childId: string;
+      childThreadId: string;
+      reviewItemId: string;
+      title: string;
+      pullRequest: boolean;
+      reasons: string[];
+      files: number;
+      lines: number;
+      at: string;
+    };
 export type RunPart =
-  TextPart | ApprovalPart | DelegationPart | CardPart | NoticePart | CompactedPart;
+  | TextPart
+  | ApprovalPart
+  | DelegationPart
+  | CardPart
+  | NoticePart
+  | CompactedPart
+  | ChildPart;
 
 /** One thing the agent did (a tool call), in the owner's words where the tool gave any. */
 export interface WorkStep {
@@ -114,6 +166,8 @@ export interface RunView {
   segment: { reason: SegmentReason; summary: string | null } | null;
   /** Set on the run where a program and model were picked. */
   pick: { harness: string; model: string; source: string; reason: string } | null;
+  /** While queued: how many queued runs start first (the newest `run.queue`). Null: not said. */
+  queueAhead: number | null;
 }
 
 export function newRunView(runId: string, status: RunState = "queued"): RunView {
@@ -131,6 +185,7 @@ export function newRunView(runId: string, status: RunState = "queued"): RunView 
     report: null,
     segment: null,
     pick: null,
+    queueAhead: null,
   };
 }
 
@@ -274,11 +329,63 @@ export function applyRunEvent(view: RunView, e: RunEvent): RunView {
         next.parts = replacePart(view.parts, { ...found, state: e.state, summary: e.summary });
       return next;
     }
-    // Orchestration events: drawn once their screens land (web-proto, web-wire-orch).
     case "run.queue":
+      next.queueAhead = e.ahead;
+      return next;
     case "child.started":
+      next.parts = [
+        ...view.parts,
+        {
+          kind: "child",
+          event: "started",
+          id: `${e.runId}:${e.seq}`,
+          childId: e.childId,
+          childThreadId: e.childThreadId,
+          agentId: e.agentId,
+          title: e.title,
+          task: e.task,
+          stacked: e.kind === "stacked",
+          branch: e.branch,
+          at: e.at,
+        },
+      ];
+      return next;
     case "child.merged":
+      next.parts = [
+        ...view.parts,
+        {
+          kind: "child",
+          event: "merged",
+          id: `${e.runId}:${e.seq}`,
+          childId: e.childId,
+          childThreadId: e.childThreadId,
+          title: e.title,
+          sha: e.sha,
+          files: e.files,
+          additions: e.additions,
+          deletions: e.deletions,
+          at: e.at,
+        },
+      ];
+      return next;
     case "review.requested":
+      next.parts = [
+        ...view.parts,
+        {
+          kind: "child",
+          event: "review",
+          id: `${e.runId}:${e.seq}`,
+          childId: e.childId,
+          childThreadId: e.childThreadId,
+          reviewItemId: e.reviewItemId,
+          title: e.title,
+          pullRequest: e.kind === "pull_request",
+          reasons: e.reasons,
+          files: e.files,
+          lines: e.lines,
+          at: e.at,
+        },
+      ];
       return next;
     case "card":
       // An approval card is drawn from the approval itself, never twice.
@@ -349,7 +456,12 @@ export function activityOf(
   helperName: (agentId: string) => string = () => "a helper",
 ): Activity | null {
   if (!isRunning(view)) return null;
-  if (view.status === "queued") return { tone: "starting", label: "Getting ready…" };
+  // Waiting for a run slot: how far back, once the run says.
+  if (view.status === "queued")
+    return {
+      tone: "starting",
+      label: view.queueAhead === null ? "Getting ready…" : queueWords(view.queueAhead),
+    };
   if (pendingApproval(view)) return { tone: "waiting", label: "Needs your OK" };
   const helper = view.parts.find((p) => p.kind === "delegation" && p.state === null);
   if (helper && helper.kind === "delegation")
