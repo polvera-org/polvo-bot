@@ -12,8 +12,12 @@ import { isoDate } from "./common.js";
 export const THREAD_ORIGINS = ["owner", "channel", "child"] as const;
 export type ThreadOrigin = (typeof THREAD_ORIGINS)[number];
 
-/** `stacked`: cut from the lead's branch, merged into it. `independent`: from the base branch, ends in a pull request. */
-export const CHILD_KINDS = ["stacked", "independent"] as const;
+/**
+ * `stacked`: cut from the lead's branch, merged into it. `independent`: from the base branch, ends in a
+ * pull request. `scratch`: no copy, no branch, no merge; it works in a scratch folder and its report
+ * is the result.
+ */
+export const CHILD_KINDS = ["stacked", "independent", "scratch"] as const;
 export type ChildKind = (typeof CHILD_KINDS)[number];
 
 export const CHILD_STATES = [
@@ -28,6 +32,8 @@ export const CHILD_STATES = [
   "rejected",
   "stopped",
   "failed",
+  // A scratch child whose run ended with an answer. Not busy: it frees its place under the limit.
+  "done",
 ] as const;
 export type ChildState = (typeof CHILD_STATES)[number];
 

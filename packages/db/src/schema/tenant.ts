@@ -172,7 +172,8 @@ export type ActorKind = (typeof ACTOR_KINDS)[number];
 export const THREAD_ORIGINS = ["owner", "channel", "child"] as const;
 export type ThreadOrigin = (typeof THREAD_ORIGINS)[number];
 
-export const CHILD_KINDS = ["stacked", "independent"] as const;
+// `scratch`: no copy, no branch, no merge; the child works in a scratch folder and its report is the result.
+export const CHILD_KINDS = ["stacked", "independent", "scratch"] as const;
 export type ChildKind = (typeof CHILD_KINDS)[number];
 
 export const CHILD_STATES = [
@@ -187,6 +188,7 @@ export const CHILD_STATES = [
   "rejected",
   "stopped",
   "failed",
+  "done",
 ] as const;
 export type ChildState = (typeof CHILD_STATES)[number];
 /** A run of the child chat exists. */

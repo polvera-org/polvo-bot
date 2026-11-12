@@ -198,7 +198,7 @@ export const runEventBodySchema = z.discriminatedUnion("type", [
     childThreadId: z.string(),
     agentId: z.string(),
     title: z.string(),
-    kind: z.enum(["stacked", "independent"]),
+    kind: z.enum(["stacked", "independent", "scratch"]),
     branch: z.string().nullable(),
     /** At most 2000 characters. */
     task: z.string(),

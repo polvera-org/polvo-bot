@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNotNull, isNull, ne, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull, notInArray, sql } from "drizzle-orm";
 
 import type { TenantDb } from "../pool.js";
 import { children, runs, threads } from "../schema/tenant.js";
@@ -65,9 +65,9 @@ export function listChildren(
 }
 
 /**
- * Rows with `closed_at` null, state other than `pr_open`, and a child chat that is not archived
- * (deleting the child's agent archives its chat). This is the number the limit of live children
- * counts.
+ * Rows with `closed_at` null, state other than `pr_open` and `done` (a scratch child that
+ * answered), and a child chat that is not archived (deleting the child's agent archives its
+ * chat). This is the number the limit of live children counts.
  */
 export async function countLiveChildren(db: TenantDb, parentThreadId: string): Promise<number> {
   const [row] = await db
@@ -78,7 +78,7 @@ export async function countLiveChildren(db: TenantDb, parentThreadId: string): P
       and(
         eq(children.parentThreadId, parentThreadId),
         isNull(children.closedAt),
-        ne(children.state, "pr_open"),
+        notInArray(children.state, ["pr_open", "done"] satisfies ChildState[]),
         isNull(threads.archivedAt),
       ),
     );

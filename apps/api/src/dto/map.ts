@@ -318,7 +318,7 @@ export interface ThreadFacts {
   /** Time of the newest owner message, to tell who wrote the preview line. */
   lastOwnerMessageAt: Date | null;
   /** A child chat: its `children` row. */
-  child?: { id: string; kind: "stacked" | "independent"; state: NonNullable<ThreadDtoOutput["child"]>["state"] } | null;
+  child?: { id: string; kind: NonNullable<ThreadDtoOutput["child"]>["kind"]; state: NonNullable<ThreadDtoOutput["child"]>["state"] } | null;
   /** A default chat: how many other chats the agent has (not archived, not children). */
   otherChats?: number;
 }
