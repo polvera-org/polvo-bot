@@ -52,7 +52,7 @@ steps:
     title: "Read-only checks on the homelab over SSH: Tailscale SSH off, sudo 1.9.10+, sshd drop-ins, release owner, tools, GitHub reachable; note the host key and tailnet address (Nova)"
     depends_on: [design-approval]
     artifacts: []
-    status: todo
+    status: done
     notes: "ci.design.md 6.1. A failed check picks a fallback from 6.6 before homelab-scripts starts. Changes nothing on the machine."
 
   - id: ci-workflow
@@ -73,7 +73,7 @@ steps:
       - packages/pages/test/helpers.ts
       - apps/api/test/support/world.ts
       - apps/api/test/e2e/support/stack.ts
-    status: todo
+    status: doing
     notes: "ci.design.md 4. Re-check every action SHA against its tag when building. Test only the packages whose helpers changed, each once with POLVO_REQUIRE_TEST_DB=1 and Postgres up, and once with it set and Postgres unreachable (must fail, not skip)."
 
   - id: homelab-scripts
@@ -88,7 +88,7 @@ steps:
       - deploy/homelab/ci/setup.sh
       - deploy/homelab/ci/test.sh
       - deploy/homelab/deploy.sh
-    status: todo
+    status: doing
     notes: "ci.design.md 6. Written and checked with bash -n and shellcheck; nothing is run on the homelab in this step. test.sh needs Linux (flock, setsid): it runs in CI, not on the Mac."
 
   - id: deploy-workflow
@@ -107,7 +107,7 @@ steps:
     title: "Owner, in the Tailscale admin console: tag:ci, the rule for port 22 on the homelab with its test, the OpenID Connect credential bound to main and deploy.yml; sends Nova the client ID and audience (human)"
     depends_on: [design-approval]
     artifacts: []
-    status: todo
+    status: doing
     notes: "ci.design.md 9.1. About ten minutes. Can be done any time before deploy-dry-run. Needs the homelab's 100.x address from homelab-probe or from the Machines page."
 
   # ---- verify ---------------------------------------------------------------------------------------

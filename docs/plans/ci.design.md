@@ -396,6 +396,37 @@ None of the five commands runs a file `polvo-deploy` can write as root.
 | GitHub over SSH | `ssh -T -o BatchMode=yes git@github.com` (expects "Permission denied (publickey)", not a timeout) | The deploy key fetches over port 22. If blocked, use `ssh.github.com:443` |
 | The machine's host key and tailnet address | `cat /etc/ssh/ssh_host_ed25519_key.pub`; `tailscale ip -4` | Both public. They become `DEPLOY_KNOWN_HOSTS` and the ACL's `hosts` entry |
 
+#### 6.1.1 Results (Nova, 2026-11-12)
+
+- Tailscale SSH: `"RunSSH": false`. Plain sshd answers port 22; `ForceCommand` works.
+- **sudo is `sudo-rs 0.2.13`** (Ubuntu's Rust sudo), not classic sudo. **The regex sudoers sketch in 6.2
+  does not apply.** sudo-rs supports only a subset of sudoers: plain command paths, literal arguments,
+  no regular expressions. Decision (Nova): one root-owned helper `/usr/local/sbin/polvo-ci-root` that
+  takes `<verb> <sha12>` and validates its own arguments (verbs map to the exact privileged steps
+  `deploy.sh release` needs), and a single sudoers line `polvo-deploy ALL=(root) NOPASSWD:
+  /usr/local/sbin/polvo-ci-root`. `deploy.sh` calls that helper when `POLVO_SUDO_HELPER` is set,
+  otherwise it keeps today's sudo calls. Verify with `sudo -l -U polvo-deploy` on the homelab during
+  homelab-setup; check `visudo -c` (or sudo-rs's equivalent) before installing the drop-in.
+- sshd: `Include /etc/ssh/sshd_config.d/*.conf` present (one drop-in, `50-cloud-init.conf`). No
+  `AllowUsers`/`AllowGroups` in the main file (check the drop-in and `sshd -T` with sudo at setup).
+- `/opt/polvo/releases`: `nicolas:nicolas 755`.
+- Tools: `flock`, `setsid`, `corepack`, `git`, `node` present; `pnpm` not on PATH (deploy.sh uses
+  corepack).
+- GitHub over SSH from the homelab works (port 22). It currently authenticates as the `muse-agents`
+  account with the admin user's key; `polvo-deploy` gets its own read-only deploy key instead.
+- Origin of `~/src/polvo-bot`: `https://github.com/polvera-org/polvo-bot.git`.
+- Host key: `ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIN4vpomO7Qo0zUjva+nQ0aNBQqYNdrlXgRF3qo4Bqebk`.
+  Tailnet IPv4: `100.93.200.110`.
+
+#### 6.1.2 Open questions, answered by Nova under the owner's "figure it out" (he may change them)
+
+1. Busy agents: wait 15 minutes, then stop with "busy" (no restart over working agents). A manual
+   run with `if_busy=restart` overrides.
+2. Unhealthy after the switch: put the previous code back automatically, never the database. Yes.
+3. Stay on Free + private for now.
+4. Dependabot for actions: monthly, one grouped PR into `dev`. Yes.
+5. `pnpm audit`: report only, never fails the run.
+
 ### 6.2 The user and its files (`setup.sh` does all of it, root, safe to rerun)
 
 - User `polvo-deploy`: system user, own group only, home `/var/lib/polvo-deploy` (0750), shell
