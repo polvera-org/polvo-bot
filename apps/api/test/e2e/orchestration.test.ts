@@ -18,11 +18,13 @@
 //      child copy is left; merged children's branches are gone; delta's branch is kept.
 //
 // The scripts are found by agent name ("You are <name>, working for" in every run's instructions),
-// so which run plays what does not depend on the order runs start in. stack.ts is used as it is:
-// its orchestration has the default batch window (3 s) and the restart is `stop()` then
-// `startStack()` over the same database and data directory (compose's `stop()` disposes
+// so which run plays what does not depend on the order runs start in. No step races the clock:
+// the report batch window is a manual timer (`manualTimer`, through compose's `orchestration`
+// option) that the test fires once the children it expects have reported, and children that must
+// report after a lead run wait on a gate opened when that run went idle. The restart is `stop()`
+// then `startStack()` over the same database and data directory (compose's `stop()` disposes
 // orchestration before the engine ends the runs, so a working child stays busy in the database,
-// as after a crash).
+// as after a crash, and a report still in its batch window stays undelivered).
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -49,6 +51,7 @@ import {
   SKIP_MESSAGE,
   dbReachable,
   gitRepo,
+  manualTimer,
   removeDir,
   setupOwner,
   signIn,
@@ -121,6 +124,20 @@ class Playbook {
   }
 }
 
+/** A flag the test raises; `gated` holds a run until it is up. */
+interface Gate {
+  up: boolean;
+}
+
+/** The steps, started only once the gate is up (the fake reads a script's steps lazily). */
+function gated(gate: Gate, steps: FakeStep[]): FakeScript {
+  return () =>
+    (function* () {
+      while (!gate.up) yield { sleepMs: 10 } as FakeStep;
+      yield* steps;
+    })() as unknown as FakeStep[];
+}
+
 /** `fakeScripts.hang()` that says when a run picked it (stop it only after that). */
 function hangScript(): { script: FakeScript; playing: Promise<void> } {
   let picked!: () => void;
@@ -149,6 +166,12 @@ describe.skipIf(!reachable)("orchestration end to end", () => {
   const copies: Record<string, string> = {};
   let betaHang: ReturnType<typeof hangScript>;
   let gammaItemId: string;
+  // The lead's batch window: open until the test fires it.
+  const batch = manualTimer();
+  const orchestration = { timer: batch.timer };
+  // Up once the lead's first (second) run went idle and the lead's own idle delivery is over: a
+  // child held by one reports after that, so that delivery cannot take its report.
+  const leadIdle: Gate[] = [{ up: false }, { up: false }];
 
   const inSpace = <T>(fn: (d: TenantDb) => Promise<T>) =>
     withSpaceDb({ spaceId: space.id, schemaName: space.schemaName }, fn);
@@ -175,11 +198,18 @@ describe.skipIf(!reachable)("orchestration end to end", () => {
     );
   const result = async (name: string, title?: string, n = 1): Promise<FakeToolResult> =>
     until(() => results(name, title)[n - 1], `${name}${title ? ` ${title}` : ""} #${n}`, 20_000);
+  // Drains everything; a batch window that opens meanwhile ends at once (orchestration's `idle`
+  // waits for pending timers).
   const settle = async () => {
     const orch = stack.composed.kernel.services.get(OrchestrationService);
-    for (let i = 0; i < 3; i++) {
-      await stack.composed.engine.idle();
-      await orch.idle();
+    const pump = setInterval(() => batch.fire(), 20);
+    try {
+      for (let i = 0; i < 3; i++) {
+        await stack.composed.engine.idle();
+        await orch.idle();
+      }
+    } finally {
+      clearInterval(pump);
     }
   };
   const segmentOf = (threadId: string) => inSpace((d) => ensureCurrentSegment(d, threadId));
@@ -191,7 +221,7 @@ describe.skipIf(!reachable)("orchestration end to end", () => {
   beforeAll(async () => {
     db = await throwawayDb();
     dataDir = tempDir();
-    stack = await startStack({ dbUrl: db.url, dataDir });
+    stack = await startStack({ dbUrl: db.url, dataDir, orchestration });
     c = new Client(stack.urls.api);
   });
   afterAll(async () => {
@@ -276,8 +306,27 @@ describe.skipIf(!reachable)("orchestration end to end", () => {
     });
     expect(edges.status, edges.text).toBe(200);
     leadThreadId = await threadOf(c, lead.id);
+    // The lead's idle delivery reads the lead's queue on its way (reports.ts, step 4): the first
+    // read after the n-th idle is that delivery; the gate goes up once orchestration is idle.
+    const orch = stack.composed.kernel.services.get(OrchestrationService);
+    const threads = stack.composed.engine.threads;
+    const realQueued = threads.queued.bind(threads);
+    let idles = 0;
+    let armed: Gate | undefined;
+    threads.onIdle((run) => {
+      if (run.threadId === leadThreadId) armed = leadIdle[idles++];
+    });
+    threads.queued = async (s, threadId) => {
+      const waiting = await realQueued(s, threadId);
+      const g = threadId === leadThreadId ? armed : undefined;
+      if (g) {
+        armed = undefined;
+        void orch.idle().then(() => (g.up = true));
+      }
+      return waiting;
+    };
 
-    // The children wait a little, so all three report after the lead's run ended: one batch.
+    // The children wait for the lead's run to end, so all three report after it: one batch.
     book.add("Lead", [
       call("spawn", { agent: "Alpha", task: "Add a.txt", title: "alpha" }),
       call("spawn", { agent: "Beta", task: "Change line two of shared.txt", title: "beta" }),
@@ -286,21 +335,27 @@ describe.skipIf(!reachable)("orchestration end to end", () => {
       { writeFile: { path: "shared.txt", content: "one\ntwo (lead)\nthree\n" } },
       ...fakeScripts.reply("Three children started."),
     ]);
-    book.add("Alpha", [
-      { sleepMs: 1500 },
-      { writeFile: { path: "a.txt", content: "alpha\n" } },
-      ...fakeScripts.reply("alpha: added a.txt"),
-    ]);
-    book.add("Beta", [
-      { sleepMs: 1500 },
-      { writeFile: { path: "shared.txt", content: "one\ntwo (beta)\nthree\n" } },
-      ...fakeScripts.reply("beta: changed line two"),
-    ]);
-    book.add("Gamma", [
-      { sleepMs: 1500 },
-      { writeFile: { path: "big.txt", content: lines(60) } },
-      ...fakeScripts.reply("gamma: added big.txt"),
-    ]);
+    book.add(
+      "Alpha",
+      gated(leadIdle[0]!, [
+        { writeFile: { path: "a.txt", content: "alpha\n" } },
+        ...fakeScripts.reply("alpha: added a.txt"),
+      ]),
+    );
+    book.add(
+      "Beta",
+      gated(leadIdle[0]!, [
+        { writeFile: { path: "shared.txt", content: "one\ntwo (beta)\nthree\n" } },
+        ...fakeScripts.reply("beta: changed line two"),
+      ]),
+    );
+    book.add(
+      "Gamma",
+      gated(leadIdle[0]!, [
+        { writeFile: { path: "big.txt", content: lines(60) } },
+        ...fakeScripts.reply("gamma: added big.txt"),
+      ]),
+    );
     // The lead's next run, woken by the reports (checked in the next block).
     book.add("Lead", [
       call("merge_child", { child: "alpha" }),
@@ -319,11 +374,13 @@ describe.skipIf(!reachable)("orchestration end to end", () => {
     // Beta's next run is the one the restart stops; delta reports after the lead's run ended.
     betaHang = hangScript();
     book.add("Beta", betaHang.script);
-    book.add("Delta", [
-      { sleepMs: 1500 },
-      { writeFile: { path: "d.txt", content: "delta\n" } },
-      ...fakeScripts.reply("delta: added d.txt"),
-    ]);
+    book.add(
+      "Delta",
+      gated(leadIdle[1]!, [
+        { writeFile: { path: "d.txt", content: "delta\n" } },
+        ...fakeScripts.reply("delta: added d.txt"),
+      ]),
+    );
 
     const sent = await c.post<{ run: { id: string } | null }>(
       `/api/threads/${leadThreadId}/messages`,
@@ -341,16 +398,26 @@ describe.skipIf(!reachable)("orchestration end to end", () => {
       kids[title] = (r.payload as { child: string }).child;
     }
 
-    // All three reported, then one message carried the three reports to the lead.
-    const batch = await until(
+    // All three reported while the batch window was open; when it ends, one message carries the
+    // three reports to the lead.
+    for (const title of ["alpha", "beta", "gamma"] as const)
+      await until(
+        async () => (await childRow(kids[title])).state === "reported",
+        `${title} to report`,
+        20_000,
+      );
+    expect((await notes()).filter((n) => n.card.entries.length > 0)).toEqual([]);
+    expect(batch.pending()).toBe(1);
+    batch.fire();
+    const first = await until(
       async () => (await notes()).find((n) => n.card.entries.length > 0),
       "the first report message",
       20_000,
     );
-    expect(batch.card.entries.map((e) => e.title).sort()).toEqual(["alpha", "beta", "gamma"]);
-    expect(batch.card.entries.every((e) => e.state === "reported")).toBe(true);
-    expect(batch.message.text).toContain("Host message: news from your children.");
-    expect(batch.message.text).toContain("gamma: added big.txt");
+    expect(first.card.entries.map((e) => e.title).sort()).toEqual(["alpha", "beta", "gamma"]);
+    expect(first.card.entries.every((e) => e.state === "reported")).toBe(true);
+    expect(first.message.text).toContain("Host message: news from your children.");
+    expect(first.message.text).toContain("gamma: added big.txt");
     // Marked delivered once the message is stored (design 11.5 step 8).
     for (const id of [kids.alpha, kids.beta, kids.gamma])
       await until(
@@ -409,12 +476,15 @@ describe.skipIf(!reachable)("orchestration end to end", () => {
       const row = await childRow(kids.delta);
       return row.state === "reported" ? row : null;
     }, "delta to report");
-    // Delta's report is stored and waits in its batch window (3 s) when the process goes down.
+    // Delta's report is stored and waits in its batch window (never fired) when the process goes
+    // down; stopping drops the window, so only start-up can deliver it.
     expect(d.deliveredAt).toBeNull();
+    expect(batch.pending()).toBe(1);
     copies.delta = (await segmentOf(d.childThreadId)).checkoutPath!;
     const before = (await notes()).length;
 
     await stack.stop();
+    expect(batch.pending()).toBe(0);
     // What the lead does with the news, and beta's next run: queued before start-up delivers it.
     book.add("Lead", [
       call("message_child", {
@@ -432,7 +502,7 @@ describe.skipIf(!reachable)("orchestration end to end", () => {
       call("merge_child", { child: "beta" }),
       ...fakeScripts.reply("Merged beta."),
     ]);
-    stack = await startStack({ dbUrl: db.url, dataDir });
+    stack = await startStack({ dbUrl: db.url, dataDir, orchestration });
     c = new Client(stack.urls.api);
     await signIn(c);
     c.space = spaceId;
@@ -475,6 +545,13 @@ describe.skipIf(!reachable)("orchestration end to end", () => {
 
     expect((await result("message_child", "beta")).payload).toMatchObject({ queued: false });
     expect((await result("merge_child", "delta")).payload).toMatchObject({ state: "in_review" });
+    // Beta's report: delivered when the lead's run ends, or when its batch window ends (now).
+    await until(
+      async () => ["reported", "merged"].includes((await childRow(kids.beta)).state),
+      "beta to report again",
+      20_000,
+    );
+    batch.fire();
     const beta = (await result("merge_child", "beta")).payload as MergeChildOutput;
     expect(beta, JSON.stringify(beta)).toMatchObject({ state: "merged" });
     expect(book.pending("Lead")).toBe(0);

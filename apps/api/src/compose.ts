@@ -39,7 +39,14 @@ import {
   engineConfigFromEnv,
   isSensitivePath,
 } from "@polvo/engine";
-import type { EgressProxy, Engine, EngineConfig, RouterCandidate, RouterHook } from "@polvo/engine";
+import type {
+  EgressProxy,
+  Engine,
+  EngineConfig,
+  OrchestrationConfig,
+  RouterCandidate,
+  RouterHook,
+} from "@polvo/engine";
 import { Budget, BundledAgents, PluginFailures, Redact, createKernel } from "@polvo/kernel";
 import type { Kernel, Plugin, PluginStateStore, SpaceRef } from "@polvo/kernel";
 import { buildHarnessEnv } from "@polvo/kernel/harness";
@@ -94,6 +101,8 @@ export interface ComposeOptions {
   engine?: Partial<EngineConfig>;
   /** The scheduler's clock and timers (tests). */
   automations?: Pick<AutomationsDeps, "now" | "timers" | "tickMs" | "graceMs">;
+  /** Overrides of orchestration's configuration (tests: a manual report batch timer). */
+  orchestration?: Partial<OrchestrationConfig>;
   /** Replaces the setup screen's CLI check (tests: no real CLI is asked). */
   harnessProbe?: ApiDeps["harnessProbe"];
   /** Where log lines go. Default stdout. */
@@ -454,7 +463,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
   engine.extend(delegation);
   // Merging children uses `git merge-tree --write-tree`: below git 2.38 the API does not start.
   await workspaces.assertGit();
-  const orchestration = createOrchestration(engine);
+  const orchestration = createOrchestration(engine, opts.orchestration);
   engine.extend(orchestration.extension);
   kernel.services.provide(OrchestrationService, orchestration);
   engine.provide();

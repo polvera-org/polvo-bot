@@ -121,6 +121,35 @@ export const FAST_ENGINE: ComposeOptions["engine"] = {
   approvalSweepMs: 60_000,
 };
 
+/**
+ * A batch timer the test drives (orchestration's `timer`): nothing fires by the clock. `fire()`
+ * runs every pending callback, as if each window had ended now; a cancelled timer (a stopped
+ * stack disposes its own) is dropped.
+ */
+export interface ManualTimer {
+  timer: (fn: () => void, ms: number) => { cancel(): void };
+  pending(): number;
+  fire(): number;
+}
+
+export function manualTimer(): ManualTimer {
+  const waiting = new Set<() => void>();
+  return {
+    timer(fn) {
+      const entry = () => fn();
+      waiting.add(entry);
+      return { cancel: () => void waiting.delete(entry) };
+    },
+    pending: () => waiting.size,
+    fire() {
+      const due = [...waiting];
+      waiting.clear();
+      for (const fn of due) fn();
+      return due.length;
+    },
+  };
+}
+
 export interface Stack {
   composed: Composed;
   urls: Listening;
@@ -142,6 +171,8 @@ export async function startStack(o: {
   /** Where log lines go (default stdout), and at what level (default TEST_LOG_LEVEL or silent). */
   logDestination?: ComposeOptions["logDestination"];
   logLevel?: string;
+  /** Orchestration's configuration (e.g. `timer: manualTimer().timer`). */
+  orchestration?: ComposeOptions["orchestration"];
 }): Promise<Stack> {
   const pagesPort = o.pagesPort ?? (await freePort());
   const env = {
@@ -162,6 +193,7 @@ export async function startStack(o: {
     ...(o.slackPlugin ? { slackPlugin: o.slackPlugin } : {}),
     ...(o.extraPlugins ? { extraPlugins: o.extraPlugins } : {}),
     ...(o.logDestination ? { logDestination: o.logDestination } : {}),
+    ...(o.orchestration ? { orchestration: o.orchestration } : {}),
     engine: FAST_ENGINE,
     ...(o.clock ? { automations: { now: () => new Date(Date.now() + o.clock!.offsetMs) } } : {}),
     harnessProbe: () =>
