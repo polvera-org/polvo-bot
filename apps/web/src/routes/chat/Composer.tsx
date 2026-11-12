@@ -15,6 +15,7 @@ import {
   type KeyboardEvent,
 } from "react";
 
+import { holdReload } from "../../lib/reloadGuard";
 import { useIsPhone } from "../../lib/viewport";
 import {
   COMMANDS,
@@ -127,6 +128,10 @@ export function Composer({
   const uploading = pictures.some((p) => p.state === "uploading");
   const ready = pictures.filter((p) => p.state === "ready" && p.id);
   const canSend = (text.trim() !== "" || ready.length > 0) && !uploading && !sending;
+
+  // Unsent words or pictures: a new build waits for them instead of reloading over them.
+  const unsent = text.trim() !== "" || pictures.length > 0 || sending;
+  useEffect(() => (unsent ? holdReload() : undefined), [unsent]);
 
   const run = (command: Command, note = "") => {
     if (!commandState(command.id, commands).enabled) return;

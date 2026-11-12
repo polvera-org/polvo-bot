@@ -16,9 +16,13 @@ export async function registerStatic(app: FastifyInstance, root: string): Promis
     root: dir,
     wildcard: false,
     index: false,
-    // Hashed assets can be cached forever; index.html never.
+    // Hashed assets can be cached forever; index.html and the service worker are always checked;
+    // version.json (which build is out, read by an open app to notice an update) is never stored.
     setHeaders(reply, file) {
-      if (file.endsWith(".html")) reply.header("cache-control", "no-cache");
+      const name = path.basename(file);
+      if (name === "version.json") reply.header("cache-control", "no-store");
+      else if (file.endsWith(".html") || name === "sw.js" || name === "manifest.webmanifest")
+        reply.header("cache-control", "no-cache");
       else if (file.includes(`${path.sep}assets${path.sep}`))
         reply.header("cache-control", "public, max-age=31536000, immutable");
     },

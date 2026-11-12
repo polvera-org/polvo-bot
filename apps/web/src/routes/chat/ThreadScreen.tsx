@@ -667,8 +667,9 @@ function ThreadFrame({ threadId }: { threadId: string }) {
           ) : null}
         </span>
       }
-      back="/"
-      backOn="phone"
+      // A child's chat has one way back: its chevron to the lead's chat. The phone's arrow to the
+      // chat list would be a second one, so it is left out there.
+      {...(isChild && thread.parentThreadId ? {} : { back: "/", backOn: "phone" as const })}
       leading={
         isChild && thread.parentThreadId ? (
           <ParentBack
