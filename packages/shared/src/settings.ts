@@ -51,11 +51,35 @@ export type AboutDto = z.infer<typeof aboutSchema>;
  * Settings of the active space that the spaces list does not carry (`GET/PATCH /space/settings`,
  * space-scoped). The time zone is the one schedules read in.
  */
+// Orchestration limits. Field schemas carry no defaults (a default inside `.partial()` would
+// make a PATCH reset omitted fields); the defaults sit on `spaceSettingsSchema`.
+const orchestrationFields = {
+  /** Past this many changed lines (additions plus deletions), a child's merge goes to review. */
+  mergeMaxLines: z.number().int().min(0).max(100_000),
+  /** Past this many changed files, a child's merge goes to review. */
+  mergeMaxFiles: z.number().int().min(0).max(1000),
+  /** Past this many conflicted files, a merge is refused instead of written with markers. */
+  mergeMaxConflictFiles: z.number().int().min(0).max(100),
+  /** Live children per lead chat. 0 turns spawning off. */
+  maxChildren: z.number().int().min(0).max(20),
+};
+
 export const spaceSettingsSchema = z.object({
   /** IANA name, e.g. `America/Sao_Paulo`. */
   timezone: z.string().min(1).max(64),
+  mergeMaxLines: orchestrationFields.mergeMaxLines.default(1000),
+  mergeMaxFiles: orchestrationFields.mergeMaxFiles.default(25),
+  mergeMaxConflictFiles: orchestrationFields.mergeMaxConflictFiles.default(5),
+  maxChildren: orchestrationFields.maxChildren.default(5),
 });
-export type SpaceSettingsDto = z.infer<typeof spaceSettingsSchema>;
+type OrchestrationSettings = keyof typeof orchestrationFields;
+/** The orchestration numbers are optional in the type only; the schema fills them in. */
+export type SpaceSettingsDto = Omit<z.infer<typeof spaceSettingsSchema>, OrchestrationSettings> &
+  Partial<Pick<z.infer<typeof spaceSettingsSchema>, OrchestrationSettings>>;
+/** What the API serves: every field present. */
+export type SpaceSettingsDtoOutput = z.infer<typeof spaceSettingsSchema>;
 
-export const spaceSettingsPatch = spaceSettingsSchema.partial();
+export const spaceSettingsPatch = z
+  .object({ timezone: z.string().min(1).max(64), ...orchestrationFields })
+  .partial();
 export type SpaceSettingsPatch = z.input<typeof spaceSettingsPatch>;

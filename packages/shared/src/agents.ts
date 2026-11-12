@@ -55,6 +55,8 @@ const agentFields = {
   perRunLimitUsd: z.number().nonnegative().max(10_000).nullable(),
   /** Most this agent may spend in a week, in USD. Null = the space's limit applies. Provisional. */
   weeklyLimitUsd: z.number().nonnegative().max(100_000).nullable(),
+  /** May start child chats (`spawn`) and lead them. Owner-written only. */
+  canLead: z.boolean(),
 };
 
 export const agentInputSchema = z.object({
@@ -76,6 +78,7 @@ export const agentInputSchema = z.object({
   credentialIds: agentFields.credentialIds.default([]),
   perRunLimitUsd: agentFields.perRunLimitUsd.default(null),
   weeklyLimitUsd: agentFields.weeklyLimitUsd.default(null),
+  canLead: agentFields.canLead.optional(),
 });
 export type AgentInput = z.infer<typeof agentInputSchema>;
 /** What a client sends on create (before server defaults). */
@@ -109,6 +112,8 @@ export const agentSchema = z.object({
   credentialIds: z.array(z.uuid()).optional(),
   perRunLimitUsd: z.number().nullable().optional(),
   weeklyLimitUsd: z.number().nullable().optional(),
+  /** May start child chats. Optional in the type so older rows (the web mock) compile; the API sends it. */
+  canLead: z.boolean().default(false),
   isBundled: z.boolean(),
   bundledVersion: z.string().nullable(),
   /** Bundled copy is unedited and a newer bundled version exists. */
@@ -120,7 +125,11 @@ export const agentSchema = z.object({
   createdAt: isoDate,
   updatedAt: isoDate,
 });
-export type AgentDto = z.infer<typeof agentSchema>;
+export type AgentDto = Omit<z.infer<typeof agentSchema>, "canLead"> & {
+  canLead?: boolean | undefined;
+};
+/** What the API serves: every field present. */
+export type AgentDtoOutput = z.infer<typeof agentSchema>;
 
 /**
  * Writing help for the editor (AGT-4). `POST /agent-editor/draft` and `POST /agent-editor/revise`.

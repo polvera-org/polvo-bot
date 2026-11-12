@@ -2,21 +2,24 @@ import { z } from "zod";
 
 import type { AutomationRunDto } from "./automations.js";
 import { isoDate } from "./common.js";
+import { CHILD_KINDS, CHILD_STATES, THREAD_ORIGINS } from "./orchestration.js";
+import type { ChildNoteCard } from "./orchestration.js";
 import type { RunEvent } from "./run-events.js";
 import type { ApprovalDto, MessageDto, RunDto, SessionDto } from "./sessions.js";
 
 /**
  * The product's unit of conversation (frozen at `contract-freeze`, settled by `integrate-chat`).
  *
- * A thread is the one conversation the owner has with an agent in a space, or the place a routine
- * posts its runs. It never ends. Underneath it is an ordered list of *segments*; each segment is
- * one engine session (one harness conversation, one checkout, one pinned harness and model). The
- * owner sees a single scroll; segment boundaries are quiet dividers.
+ * A thread (a chat) is a conversation the owner has with an agent in a space, or the place a
+ * routine posts its runs. An agent has one default chat, which never ends, and any number of
+ * others: opened by the owner, made by a channel conversation, or started by a lead (`spawn`).
+ * Underneath a chat is an ordered list of *segments*; each segment is one engine session (one
+ * harness conversation, one checkout, one pinned harness and model). The owner sees a single
+ * scroll; segment boundaries are quiet dividers.
  *
- * `/new` ends the current segment and keeps the earlier messages above a divider. `/clear` also
- * hides them. When the harness compacts its own context, the segment stays and the run that was
- * going records `context.compacted`. When the engine does it, a new segment starts, seeded with a
- * summary (divider reason `compact`).
+ * `/clear` ends the current segment and hides the earlier messages. When the harness compacts its
+ * own context, the segment stays and the run that was going records `context.compacted`. When the
+ * engine does it, a new segment starts, seeded with a summary (divider reason `compact`).
  *
  * A thread is endless, so its scroll is read in pages, newest first (`ThreadTranscript`).
  */
@@ -93,8 +96,32 @@ export const threadSchema = z.object({
   createdAt: isoDate,
   /** Time of the last activity; the chat list sorts on it. */
   updatedAt: isoDate,
+  // Many chats per agent (orchestration). Each has a default, so the web mock and rows built
+  // before them still compile; the type below marks them optional.
+  /** The agent's first chat. It never ends and is not archived by hand. */
+  isDefault: z.boolean().default(true),
+  origin: z.enum(THREAD_ORIGINS).default("owner"),
+  /** The lead's chat, for a child chat. */
+  parentThreadId: z.uuid().nullable().default(null),
+  archived: z.boolean().default(false),
+  /** Set for a child chat. */
+  child: z
+    .object({ id: z.uuid(), kind: z.enum(CHILD_KINDS), state: z.enum(CHILD_STATES) })
+    .nullable()
+    .default(null),
+  /** On a default chat: how many other chats the agent has (not archived, not children). */
+  otherChats: z.number().int().nonnegative().default(0),
 });
-export type ThreadDto = z.infer<typeof threadSchema>;
+/** Fields added for many chats per agent. Optional in the type only; the schema fills them in. */
+type ThreadDtoAdded = "isDefault" | "origin" | "parentThreadId" | "archived" | "child" | "otherChats";
+/**
+ * `title`: the agent's name for a default chat; for any other chat its own title, or "New chat"
+ * when that is empty.
+ */
+export type ThreadDto = Omit<z.infer<typeof threadSchema>, ThreadDtoAdded> &
+  Partial<Pick<z.infer<typeof threadSchema>, ThreadDtoAdded>>;
+/** What the API serves: every field present. */
+export type ThreadDtoOutput = z.infer<typeof threadSchema>;
 
 /**
  * Why a divider sits in the scroll: a segment boundary the owner can see. (`clear` draws no
@@ -128,7 +155,9 @@ export type ThreadItem =
       /** `compact` only: how much the conversation held before, and about how much the summary is. */
       compaction?: CompactionNumbers;
     })
-  | (ThreadItemBase & { kind: "routine_run"; run: AutomationRunDto; summary: string | null });
+  | (ThreadItemBase & { kind: "routine_run"; run: AutomationRunDto; summary: string | null })
+  /** A host message in a lead's chat about its children (a report, a review decision, a pull request). */
+  | (ThreadItemBase & { kind: "child_note"; text: string; note: ChildNoteCard });
 
 /** Items per page of `GET /threads/:id/messages` when `limit` is not given. */
 export const THREAD_PAGE_SIZE = 40;
@@ -180,11 +209,12 @@ const workAnswer = {
 };
 
 /**
- * `POST /threads/:id/reset`: `/new` keeps the earlier messages above a divider, `/clear` hides them.
- * With unsaved work and no `decision` it answers 409 `conflict` with `UnsavedWorkDetails`; the
- * screen asks, then sends the same call again with the answer.
+ * `POST /threads/:id/reset`: `/clear` hides the earlier messages, `compact` sums them up. (`new`
+ * is gone: the owner starts another chat instead.) With unsaved work and no `decision` it answers
+ * 409 `conflict` with `UnsavedWorkDetails`; the screen asks, then sends the same call again with
+ * the answer.
  */
-export const threadResetInput = z.object({ mode: z.enum(["new", "clear", "compact"]), ...workAnswer });
+export const threadResetInput = z.object({ mode: z.enum(["clear", "compact"]), ...workAnswer });
 export type ThreadResetInput = z.infer<typeof threadResetInput>;
 
 /** 409 `conflict` details for `/new`, `/clear` and settings changes: what the unsaved work is. */
@@ -216,10 +246,35 @@ export const threadSettingsInput = z
     model: z.string().min(1).max(200),
     /** Null = no folder, just chat. */
     workspaceId: z.uuid().nullable(),
+    /** A chat's own title. Not for a default chat (its title is the agent's name). */
+    title: z.string().trim().min(1).max(120),
+    /** Archive or unarchive. Not for a default chat. */
+    archived: z.boolean(),
   })
   .partial()
   .extend(workAnswer);
 export type ThreadSettingsInput = z.infer<typeof threadSettingsInput>;
+
+/** `POST /api/agents/:id/threads`: a new chat with the agent. */
+export const threadCreateInput = z.object({ title: z.string().trim().min(1).max(120).optional() });
+export type ThreadCreateInput = z.input<typeof threadCreateInput>;
+
+/** `GET /api/agents/:id/threads`: one agent's chats, newest activity first. */
+export const agentThreadsQuery = z.object({
+  // `z.stringbool`, not `z.coerce.boolean`: coercion reads the string "false" as true.
+  archived: z.stringbool().default(false),
+  children: z.stringbool().default(false),
+  /** `nextCursor` of the previous page. */
+  before: z.string().min(1).optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(30),
+});
+export type AgentThreadsQuery = z.input<typeof agentThreadsQuery>;
+
+/** `GET /api/agents/:id/threads` */
+export interface AgentThreadsPage {
+  items: ThreadDto[];
+  nextCursor: string | null;
+}
 
 /** States in which the agent is busy: the avatar moves and the composer offers Stop. */
 export const isThreadBusy = (state: ThreadState): boolean =>

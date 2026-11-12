@@ -19,6 +19,12 @@ import {
   threadResetInput,
   threadSchema,
   workspaceCreateInput,
+  agentThreadsQuery,
+  childNoteCardSchema,
+  reviewDecisionInput,
+  spaceSettingsPatch,
+  spaceSettingsSchema,
+  workspacePatchInput,
 } from "../src/index.js";
 
 const A = "00000000-0000-4000-8000-000000000001";
@@ -116,10 +122,40 @@ describe("threads", () => {
     expect(() => threadSchema.parse({ ...thread, state: "sleeping" })).toThrow();
   });
 
-  it("reset is /new or /clear, nothing else", () => {
-    expect(threadResetInput.parse({ mode: "new" })).toEqual({ mode: "new" });
+  it("reset is /clear or compact; /new is gone", () => {
     expect(threadResetInput.parse({ mode: "clear" })).toEqual({ mode: "clear" });
+    expect(threadResetInput.parse({ mode: "compact" })).toEqual({ mode: "compact" });
+    expect(() => threadResetInput.parse({ mode: "new" })).toThrow();
     expect(() => threadResetInput.parse({ mode: "wipe" })).toThrow();
+  });
+
+  it("fills the many-chats fields of a thread from before them", () => {
+    expect(threadSchema.parse(thread)).toMatchObject({
+      isDefault: true,
+      origin: "owner",
+      parentThreadId: null,
+      archived: false,
+      child: null,
+      otherChats: 0,
+    });
+    const child = threadSchema.parse({
+      ...thread,
+      isDefault: false,
+      origin: "child",
+      parentThreadId: B,
+      child: { id: A, kind: "stacked", state: "running" },
+    });
+    expect(child.child).toEqual({ id: A, kind: "stacked", state: "running" });
+    expect(() => threadSchema.parse({ ...thread, origin: "slack" })).toThrow();
+  });
+
+  it("the agent threads query reads 'false' as false", () => {
+    expect(agentThreadsQuery.parse({})).toEqual({ archived: false, children: false, limit: 30 });
+    expect(agentThreadsQuery.parse({ archived: "false", children: "true", limit: "5" })).toEqual({
+      archived: false,
+      children: true,
+      limit: 5,
+    });
   });
 
   it("working and waiting for approval both count as busy", () => {
@@ -176,5 +212,46 @@ describe("hard delete", () => {
     expect(spaceDeleteInput.safeParse({ confirm: "sudo delete A" }).success).toBe(false);
     expect(accountDeleteInput.safeParse({ confirm: "sudo delete A", password: "x" }).success).toBe(false);
     expect(accountDeleteInput.safeParse({ confirm: "sudo delete A", password: "x", spaceId: A }).success).toBe(true);
+  });
+});
+
+describe("orchestration", () => {
+  it("space settings fill the four limits; a patch never resets them", () => {
+    expect(spaceSettingsSchema.parse({ timezone: "UTC" })).toEqual({
+      timezone: "UTC",
+      mergeMaxLines: 1000,
+      mergeMaxFiles: 25,
+      mergeMaxConflictFiles: 5,
+      maxChildren: 5,
+    });
+    expect(spaceSettingsPatch.parse({ maxChildren: 0 })).toEqual({ maxChildren: 0 });
+    expect(() => spaceSettingsPatch.parse({ maxChildren: 21 })).toThrow();
+    expect(() => spaceSettingsPatch.parse({ mergeMaxLines: -1 })).toThrow();
+  });
+
+  it("a workspace's check command can be set or cleared", () => {
+    expect(workspacePatchInput.parse({ checkCommand: " pnpm test " })).toEqual({
+      checkCommand: "pnpm test",
+    });
+    expect(workspacePatchInput.parse({ checkCommand: null })).toEqual({ checkCommand: null });
+    expect(() => workspacePatchInput.parse({ checkCommand: "x".repeat(501) })).toThrow();
+  });
+
+  it("an agent can be made a lead on create and patch, and nothing else changes", () => {
+    expect(agentInputSchema.parse({ name: "Lead", canLead: true }).canLead).toBe(true);
+    expect(agentInputSchema.parse({ name: "Scout" }).canLead).toBeUndefined();
+    expect(agentPatchSchema.parse({ canLead: false })).toEqual({ canLead: false });
+  });
+
+  it("a child note card has at least one entry", () => {
+    const entry = { childId: A, childThreadId: B, agentId: A, title: "t", state: "reported", summary: "s" };
+    expect(childNoteCardSchema.safeParse({ kind: "child_note", entries: [entry] }).success).toBe(true);
+    expect(childNoteCardSchema.safeParse({ kind: "child_note", entries: [] }).success).toBe(false);
+  });
+
+  it("sending back needs a note", () => {
+    expect(reviewDecisionInput.safeParse({ decision: "send_back" }).success).toBe(false);
+    expect(reviewDecisionInput.safeParse({ decision: "send_back", note: "split it" }).success).toBe(true);
+    expect(reviewDecisionInput.safeParse({ decision: "approve" }).success).toBe(true);
   });
 });

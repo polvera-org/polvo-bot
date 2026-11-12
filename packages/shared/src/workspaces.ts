@@ -28,6 +28,8 @@ export const workspaceSchema = z.object({
   managedBy: z.string().nullable().default(null),
   /** Clones, fetches and pushes with a stored login (the GitHub plugin's token for a GitHub folder). */
   signedIn: z.boolean().default(false),
+  /** The command `run_checks` runs in a copy of this folder (e.g. `pnpm test`). Null: none. Owner-written only. */
+  checkCommand: z.string().nullable().default(null),
   createdAt: isoDate,
   updatedAt: isoDate,
 });
@@ -35,9 +37,13 @@ export const workspaceSchema = z.object({
  * `managedBy` is optional in the type only, so code that builds a DTO without it (the web mock)
  * still compiles. The schema always fills it in (null) when it parses.
  */
-export type WorkspaceDto = Omit<z.infer<typeof workspaceSchema>, "managedBy" | "signedIn"> & {
+export type WorkspaceDto = Omit<
+  z.infer<typeof workspaceSchema>,
+  "managedBy" | "signedIn" | "checkCommand"
+> & {
   managedBy?: string | null;
   signedIn?: boolean;
+  checkCommand?: string | null;
 };
 /** What the API serves: every field present. */
 export type WorkspaceDtoOutput = z.infer<typeof workspaceSchema>;
@@ -53,6 +59,8 @@ export const workspacePatchInput = z
   .object({
     name: z.string().trim().min(1).max(80),
     defaultBranch: z.string().trim().min(1).max(200),
+    /** Null or an empty string removes it (saved as null). */
+    checkCommand: z.string().trim().max(500).nullable(),
   })
   .partial();
 export type WorkspacePatchInput = z.input<typeof workspacePatchInput>;

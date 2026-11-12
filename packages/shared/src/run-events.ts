@@ -75,6 +75,8 @@ export const NOTICE_CODES = [
   "delegation_refused",
   "delegation_stopped",
   "delegation_interrupted",
+  /** A run's own test database could not be made; it runs without one. */
+  "test_db_unavailable",
 ] as const;
 export type NoticeCode = (typeof NOTICE_CODES)[number];
 
@@ -143,6 +145,10 @@ export const RUN_EVENT_TYPES = [
   "approval.resolved",
   "delegation.started",
   "delegation.finished",
+  "run.queue",
+  "child.started",
+  "child.merged",
+  "review.requested",
   "card",
   "usage",
   "context.compacted",
@@ -234,6 +240,42 @@ export type RunEventBody =
       state: RunState;
       summary: string;
       costMicrousd: number;
+    }
+  /** In a queued run's own log: how many queued runs start before it. 0 means it is next. */
+  | { type: "run.queue"; ahead: number }
+  /** In the lead's log: a child chat was started (`spawn`). `task` is at most 2000 characters. */
+  | {
+      type: "child.started";
+      childId: string;
+      childThreadId: string;
+      agentId: string;
+      title: string;
+      kind: "stacked" | "independent";
+      branch: string | null;
+      task: string;
+    }
+  /** In the lead's log: a child's work was merged inside the `merge_child` call. */
+  | {
+      type: "child.merged";
+      childId: string;
+      childThreadId: string;
+      title: string;
+      sha: string;
+      files: number;
+      additions: number;
+      deletions: number;
+    }
+  /** In the lead's log: `merge_child` sent a child's merge to the owner's review queue. */
+  | {
+      type: "review.requested";
+      reviewItemId: string;
+      childId: string;
+      childThreadId: string;
+      title: string;
+      kind: "child_merge" | "pull_request";
+      reasons: string[];
+      files: number;
+      lines: number;
     }
   | { type: "card"; toolCallId?: string; card: Card }
   /** Cumulative for the run. Money is integer micro-USD. */
