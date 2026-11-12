@@ -1,9 +1,9 @@
-// A lead chat's children (orchestration design 11.8): the list the chat shows, and the owner's
-// stop. `merge-review` adds the owner's merge here.
+// A lead chat's children (orchestration design 11.8, 12.6): the list the chat shows, and the
+// owner's stop and merge.
 import { OrchestrationService } from "@polvo/engine";
 import type { ChildView, Orchestration } from "@polvo/engine";
 import { getThread } from "@polvo/db";
-import { childListSchema, childSchema, childStopInput } from "@polvo/shared";
+import { childListSchema, childMergeResult, childSchema, childStopInput } from "@polvo/shared";
 import type { ChildDto } from "@polvo/shared";
 import type { FastifyRequest } from "fastify";
 import { z } from "zod";
@@ -44,6 +44,18 @@ export function childrenRoutes(app: ZApp, ctx: RouteContext): void {
       const t = await mustChat(req, req.params.id);
       const views = await orch.children(spaceOf(req), t.id);
       return { items: views.map(childDto) };
+    },
+  );
+
+  // The owner's merge (design 12.5, 12.6). The same limits as the lead's `merge_child`: a child
+  // over a limit gets an open review item and the answer `in_review`; the web links to /review.
+  app.post(
+    "/api/children/:id/merge",
+    { schema: { params: idParam, response: { 200: childMergeResult } } },
+    async (req) => {
+      const orch = service();
+      const r = await orch.merge(spaceOf(req), req.params.id, { by: { userId: userOf(req).id } });
+      return { child: childDto(r.child), outcome: r.outcome };
     },
   );
 

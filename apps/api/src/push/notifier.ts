@@ -205,6 +205,10 @@ export function createPushNotifier(o: NotifierOptions): PushNotifier {
     ? [
         o.events.on("approval.requested", handle("approval.requested", (e) => o.source.approval(e))),
         o.events.on("run.finished", handle("run.finished", (e) => o.source.run(e))),
+        o.events.on(
+          "review.requested",
+          handle("review.requested", (e) => o.source.review?.(e) ?? Promise.resolve(null)),
+        ),
       ]
     : [];
 

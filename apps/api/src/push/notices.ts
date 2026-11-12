@@ -4,7 +4,17 @@
 //
 // Little content, no secrets: a name, a short verb phrase the approval card already shows, and a
 // path inside the app. Never a command, a summary, a file or a message text.
-import { getAgent, getAutomation, getRun, getSpace, getThread, withLandlordDb, withSpaceDb } from "@polvo/db";
+import {
+  getAgent,
+  getAutomation,
+  getChild,
+  getReviewItem,
+  getRun,
+  getSpace,
+  getThread,
+  withLandlordDb,
+  withSpaceDb,
+} from "@polvo/db";
 import type { Engine } from "@polvo/engine";
 import type { KernelEvents } from "@polvo/kernel";
 import type { PushKind } from "@polvo/shared";
@@ -127,10 +137,51 @@ export function runNotice(f: RunFacts): Notice | null {
   };
 }
 
+export interface ReviewFacts {
+  spaceId: string;
+  reviewItemId: string;
+  /** The child's title. */
+  title: string;
+  /** The item's first reason code (`lines`, `ci`, `pull_request`...). */
+  reason: string | null;
+}
+
+/** A reason of the review queue in words, short enough for a lock screen. */
+const REASON_WORDS: Record<string, string> = {
+  lines: "Too many changed lines",
+  files: "Too many changed files",
+  ci: "Changes CI configuration",
+  publish_guard: "Changes hooks or package-manager config",
+  package_scripts: "Changes package.json scripts",
+  sensitive_file: "Changes a sensitive file",
+  migration: "Changes a database migration",
+  agent_config: "Changes agent configuration",
+  lead_choice: "The lead asked for your review",
+  owner: "You pressed merge",
+  pull_request: "A pull request is open",
+};
+
+/** A merge or pull request waits in the owner's review queue (orchestration design 12.6). */
+export function reviewNotice(f: ReviewFacts): Notice {
+  const why = f.reason ? (REASON_WORDS[f.reason] ?? "It needs your review") : "It needs your review";
+  return {
+    kind: "approvals",
+    title: "Review needed",
+    body: clip(`${f.title}: ${why}`, 80),
+    url: inSpace("/review", f.spaceId),
+    tag: `review:${f.reviewItemId}`,
+    urgency: "high",
+    ttl: 24 * HOUR_S,
+    onlyWhenAway: false,
+  };
+}
+
 /** Who hears about a space, and what an event in it says. */
 export interface NoticeSource {
   approval(e: KernelEvents["approval.requested"]): Promise<{ userIds: string[]; notice: Notice } | null>;
   run(e: KernelEvents["run.finished"]): Promise<{ userIds: string[]; notice: Notice } | null>;
+  /** A review item was opened. Optional: a source without it stays quiet about the queue. */
+  review?(e: KernelEvents["review.requested"]): Promise<{ userIds: string[]; notice: Notice } | null>;
 }
 
 /** The real source: the space's owner, facts from the engine and the space's tables. */
@@ -181,7 +232,9 @@ export function createNoticeSource(o: { engine: Pick<Engine, "approvals">; now?:
         if (thread.kind === "routine" && thread.automationId)
           name = (await getAutomation(db, thread.automationId))?.name ?? (thread.title || null);
         else name = (await getAgent(db, run.agentId))?.name ?? null;
-        return { delegated: run.parentRunId !== null, name };
+        // A child chat's run is quiet like a helper's: the owner hears about children through
+        // the lead and the review queue (orchestration design 12.6).
+        return { delegated: run.parentRunId !== null || thread.parentThreadId !== null, name };
       });
       if (!facts) return null;
       const notice = runNotice({
@@ -192,6 +245,21 @@ export function createNoticeSource(o: { engine: Pick<Engine, "approvals">; now?:
         ...facts,
       });
       return notice ? { userIds: [space.ownerUserId], notice } : null;
+    },
+    async review(e) {
+      const space = await spaceOf(e.spaceId);
+      if (!space) return null;
+      const facts = await withSpaceDb(tenant(space), async (db) => {
+        const item = await getReviewItem(db, e.reviewItemId);
+        const child = item ? await getChild(db, item.childId) : null;
+        if (!item || !child || item.state !== "open") return null;
+        return { title: child.title, reason: item.reasons[0] ?? null };
+      });
+      if (!facts) return null;
+      return {
+        userIds: [space.ownerUserId],
+        notice: reviewNotice({ spaceId: space.id, reviewItemId: e.reviewItemId, ...facts }),
+      };
     },
   };
 }

@@ -30,6 +30,7 @@ import { agentProfileRoutes } from "./routes/agentProfile.js";
 import { agentRoutes } from "./routes/agents.js";
 import { automationRoutes } from "./routes/automations.js";
 import { childrenRoutes } from "./routes/children.js";
+import { reviewRoutes } from "./routes/review.js";
 import { githubRoutes } from "./routes/github.js";
 import { instanceRoutes } from "./routes/instance.js";
 import { marketRoutes } from "./routes/market.js";
@@ -147,6 +148,7 @@ export async function createApp(deps: ApiDeps, opts: CreateAppOptions = {}): Pro
   accountRoutes(z, ctx);
   threadRoutes(z, ctx);
   childrenRoutes(z, ctx);
+  reviewRoutes(z, ctx);
   sessionRoutes(z, ctx);
   runRoutes(z, ctx);
   agentRoutes(z, ctx);
