@@ -90,7 +90,7 @@ steps:
       - packages/workspaces/src/merge.ts
       - packages/workspaces/test
       - packages/workspaces/README.md
-    status: doing
+    status: done
 
   - id: run-slots
     phase: implement
@@ -115,7 +115,7 @@ steps:
       - packages/engine/src/workspaces-service.ts
       - apps/api/src/routes/settings.ts
       - packages/engine/test/checks
-    status: todo
+    status: doing
 
   - id: web-proto
     phase: implement
