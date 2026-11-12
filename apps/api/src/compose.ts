@@ -30,9 +30,11 @@ import {
 import {
   createBudgetService,
   createCredentialStore,
+  OrchestrationService,
   createDelegation,
   createEgressProxy,
   createEngine,
+  createOrchestration,
   createSecretRedactor,
   engineConfigFromEnv,
   isSensitivePath,
@@ -450,6 +452,11 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
   const engine = createEngine(engineOptions);
   const delegation = createDelegation(engine, engineOptions);
   engine.extend(delegation);
+  // Merging children uses `git merge-tree --write-tree`: below git 2.38 the API does not start.
+  await workspaces.assertGit();
+  const orchestration = createOrchestration(engine);
+  engine.extend(orchestration.extension);
+  kernel.services.provide(OrchestrationService, orchestration);
   engine.provide();
   // `engine.provide()` may or may not register these (a parallel step adds Budget): never twice.
   if (!kernel.services.maybe(Budget)) kernel.services.provide(Budget, budget);
@@ -604,6 +611,8 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
         const closing = listening ? app.close() : Promise.resolve();
         const pagesClosing = listening ? pagesServer.close() : Promise.resolve();
         await automations.stop();
+        // No report is delivered while the engine shuts down: the next start delivers it.
+        orchestration.dispose();
         await engine.shutdown();
         push.dispose();
         await push.idle();
