@@ -213,6 +213,8 @@ function shapeLead(
     traits: v.traits,
     instructions: syncTraits(row.instructions, traitsInInstructions(row.instructions), v.traits),
     editedSinceInstall: true,
+    // Setup makes the main agent a lead, as the API's `shapeLead` does; a bundle never does.
+    canLead: true,
   });
   const edges = ctx.db.table<EdgeRow>(T.edges);
   for (const to of teamIds)
