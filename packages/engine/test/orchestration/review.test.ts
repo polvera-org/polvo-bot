@@ -1,0 +1,427 @@
+// The owner's review queue and merge button (design 12.3, 12.5, B4): approve merges (now, or when
+// the lead is idle, also after a restart), reject and send back, only the owner decides, the
+// owner's merge applies the same limits, and an independent child ends as a pull request.
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { fakeScripts } from "@polvo/kernel/testing";
+import {
+  ensureCurrentSegment,
+  getLiveReviewItem,
+  getReviewItem,
+  listSessionMessages,
+  updateWorkspace,
+} from "@polvo/db";
+
+import { EngineError } from "../../src/index.js";
+import type { MergeChildOutput } from "../../src/index.js";
+import { SKIP_MESSAGE, openTestDb, postgresReachable } from "../support/safety-db.js";
+import type { TestDb } from "../support/safety-db.js";
+import { owner, until } from "../support/engine.js";
+import {
+  childRow,
+  family,
+  hangScript,
+  gitIn,
+  lastResult,
+  leadRun,
+  lines,
+  outputOf,
+  put,
+  refusalOf,
+  startCrew,
+  toolStep,
+} from "./support.js";
+import type { Crew, Family } from "./support.js";
+
+const reachable = await postgresReachable();
+if (!reachable) console.warn(SKIP_MESSAGE);
+
+const merge = (f: Family, more: Record<string, unknown> = {}) =>
+  toolStep("merge_child", { child: f.child.id, ...more });
+
+/** A family whose child's merge is in the review queue (1001 lines). */
+async function inReview(t: Crew, o: Parameters<typeof family>[1] = {}) {
+  const f = await family(t, o);
+  put(f.childDir, "big.txt", lines(1001));
+  await leadRun(t, f.lead, [merge(f)]);
+  const item = await t.db((d) => getLiveReviewItem(d, f.child.id));
+  if (!item) throw new Error("no review item");
+  return { f, item };
+}
+
+const by = (t: Crew) => ({ userId: t.ownerId });
+const read = (dir: string, rel: string) => readFileSync(path.join(dir, rel), "utf8");
+
+describe.skipIf(!reachable)("the review queue", () => {
+  let db: TestDb;
+  let t: Crew;
+
+  beforeAll(async () => {
+    db = await openTestDb();
+    t = await startCrew({ space: await db.space(), orchestration: { reportBatchMs: 50 } });
+  });
+  afterAll(async () => {
+    await t?.dispose();
+    await db?.cleanup();
+  });
+
+  it("lists open items with their reasons, and approving merges while the lead is idle", async () => {
+    const { f, item } = await inReview(t);
+    const listed = await t.orch.review.list(t.space);
+    const view = listed.find((v) => v.id === item.id)!;
+    expect(view).toMatchObject({
+      kind: "child_merge",
+      state: "open",
+      reasons: ["lines"],
+      lines: 1001,
+      child: { id: f.child.id, title: f.child.title, kind: "stacked", state: "in_review" },
+      lead: { threadId: f.leadThreadId, agentId: f.lead.id },
+    });
+    expect(view.child.branch).toBe(f.childBranch);
+    expect(await t.orch.review.count(t.space)).toBeGreaterThanOrEqual(1);
+
+    const r = await t.orch.review.decide(t.space, item.id, { decision: "approve", by: by(t) });
+    expect(r.outcome).toBe("merged");
+    expect(r.item.state).toBe("done");
+    expect(read(f.leadDir, "big.txt")).toBe(lines(1001));
+    const row = (await childRow(t, f.child.id))!;
+    expect(row.state).toBe("merged");
+    expect(row.closedAt).not.toBeNull();
+    await t.settle();
+    expect((await childRow(t, f.child.id))!.report).toContain(
+      "It is merged into your branch, and your folder has it.",
+    );
+    expect((await t.orch.review.list(t.space)).some((v) => v.id === item.id)).toBe(false);
+  });
+
+  it("a second decision on one item is not_open; the wrong decision for the kind is wrong_kind", async () => {
+    const { item } = await inReview(t);
+    await expect(
+      t.orch.review.decide(t.space, item.id, { decision: "done", by: by(t) }),
+    ).rejects.toMatchObject({ code: "wrong_kind" });
+    await t.orch.review.decide(t.space, item.id, { decision: "reject", by: by(t) });
+    await expect(
+      t.orch.review.decide(t.space, item.id, { decision: "approve", by: by(t) }),
+    ).rejects.toMatchObject({ code: "not_open" });
+    await expect(
+      t.orch.review.decide(t.space, "00000000-0000-4000-8000-000000000000", {
+        decision: "approve",
+        by: by(t),
+      }),
+    ).rejects.toBeInstanceOf(EngineError);
+  });
+
+  it("reject closes the child, keeps its branch and tells the lead with the owner's note", async () => {
+    const { f, item } = await inReview(t);
+    const r = await t.orch.review.decide(t.space, item.id, {
+      decision: "reject",
+      note: "Too much at once.",
+      by: by(t),
+    });
+    expect(r.outcome).toBeNull();
+    expect(r.item).toMatchObject({ state: "rejected", note: "Too much at once." });
+    const row = (await childRow(t, f.child.id))!;
+    expect(row.state).toBe("rejected");
+    expect(row.closedAt).not.toBeNull();
+    expect(existsSync(f.childDir)).toBe(false);
+    expect(gitIn(f.mirror, "rev-parse", `refs/heads/${f.childBranch}`)).toMatch(/^[0-9a-f]{40}$/);
+    expect(existsSync(path.join(f.leadDir, "big.txt"))).toBe(false);
+    expect(row.report).toContain(`The owner rejected the merge of ${f.child.title}.`);
+    expect(row.report).toContain("Too much at once.");
+  });
+
+  it("send back delivers the owner's note to the child, which works and reports again", async () => {
+    const { f, item } = await inReview(t);
+    t.script(f.kid, fakeScripts.reply("fixed it"));
+    const r = await t.orch.review.decide(t.space, item.id, {
+      decision: "send_back",
+      note: "Split big.txt in two.",
+      by: by(t),
+    });
+    expect(r.item.state).toBe("sent_back");
+    await t.settle();
+    const msgs = await t.db(async (d) =>
+      listSessionMessages(d, (await ensureCurrentSegment(d, f.child.childThreadId)).id),
+    );
+    const note = msgs.find((m) => m.text.includes("Split big.txt in two."))!;
+    expect(note.text).toContain("The owner sent your work back with this note:");
+    expect(note.text).toContain("Fix it and report again.");
+    const row = await until(async () => {
+      const c = await childRow(t, f.child.id);
+      return c?.state === "reported" && c.report?.includes("fixed it") ? c : null;
+    }, "the child to report again");
+    expect(row.closedAt).toBeNull();
+    // The item is decided: a new merge_child makes a new one.
+    expect(await t.db((d) => getLiveReviewItem(d, f.child.id))).toBeNull();
+  });
+
+  it("no tool decides an item: the lead's tools are the seven of orchestration", () => {
+    expect(t.orch.extension.hostTools!.map((h) => h.name).sort()).toEqual(
+      [
+        "children",
+        "merge_child",
+        "message_child",
+        "run_checks",
+        "spawn",
+        "stop_child",
+        "sync_child",
+      ].sort(),
+    );
+  });
+
+  it("approve while the lead runs is queued, and merges when the lead goes idle", async () => {
+    const { f, item } = await inReview(t);
+    const h = hangScript();
+    t.script(f.lead, h.script);
+    const busy = await t.ask(f.lead);
+    await h.playing;
+    const r = await t.orch.review.decide(t.space, item.id, { decision: "approve", by: by(t) });
+    expect(r.outcome).toBe("queued");
+    expect(r.item.state).toBe("approved");
+    expect(existsSync(path.join(f.leadDir, "big.txt"))).toBe(false);
+
+    await t.engine.runs.stop(t.space, busy.runId, by(t));
+    await t.done(busy.runId);
+    await until(async () => (await childRow(t, f.child.id))?.state === "merged", "the merge");
+    await t.settle();
+    expect(read(f.leadDir, "big.txt")).toBe(lines(1001));
+    expect((await t.db((d) => getReviewItem(d, item.id)))!.state).toBe("done");
+  });
+
+  it("the owner writing to a child in review withdraws its item", async () => {
+    const { f, item } = await inReview(t);
+    t.script(f.kid, fakeScripts.reply("more work"));
+    await t.engine.threads.send(t.space, f.child.childThreadId, {
+      text: "also do this",
+      origin: owner(t.ownerId),
+    });
+    await t.settle();
+    const after = (await t.db((d) => getReviewItem(d, item.id)))!;
+    expect(after).toMatchObject({ state: "done", note: "The child changed after the request." });
+    const row = (await childRow(t, f.child.id))!;
+    expect(row.state).toBe("reported");
+    await expect(
+      t.orch.review.decide(t.space, item.id, { decision: "approve", by: by(t) }),
+    ).rejects.toMatchObject({ code: "not_open" });
+  });
+
+  it("approve after the child changed is changed: nothing is merged", async () => {
+    const { f, item } = await inReview(t);
+    put(f.childDir, "later.txt", "after the request\n");
+    const r = await t.orch.review.decide(t.space, item.id, { decision: "approve", by: by(t) });
+    expect(r.outcome).toBe("changed");
+    expect(r.item).toMatchObject({ state: "done", note: "The child changed after the request." });
+    expect((await childRow(t, f.child.id))!.state).toBe("reported");
+    expect(existsSync(path.join(f.leadDir, "big.txt"))).toBe(false);
+  });
+});
+
+describe.skipIf(!reachable)("the owner's merge button", () => {
+  let db: TestDb;
+  let t: Crew;
+
+  beforeAll(async () => {
+    db = await openTestDb();
+    t = await startCrew({ space: await db.space(), orchestration: { reportBatchMs: 50 } });
+  });
+  afterAll(async () => {
+    await t?.dispose();
+    await db?.cleanup();
+  });
+
+  it("merges a child within the limits", async () => {
+    const f = await family(t);
+    put(f.childDir, "small.txt", "small\n");
+    const r = await t.orch.merge(t.space, f.child.id, { by: by(t) });
+    expect(r.outcome).toBe("merged");
+    expect(r.child).toMatchObject({ state: "merged", closed: true });
+    expect(read(f.leadDir, "small.txt")).toBe("small\n");
+  });
+
+  it("over a limit it opens a review item with the reasons and owner, and merges nothing (B4)", async () => {
+    const f = await family(t);
+    put(f.childDir, ".github/workflows/ci.yml", "on: push\n");
+    const seen: string[] = [];
+    const off = t.kernel.events.on("review.requested", (e) => void seen.push(e.reviewItemId));
+    const r = await t.orch.merge(t.space, f.child.id, { by: by(t) });
+    void off.dispose();
+    expect(r.outcome).toBe("in_review");
+    expect(r.child.state).toBe("in_review");
+    const item = (await t.db((d) => getLiveReviewItem(d, f.child.id)))!;
+    expect(item.state).toBe("open");
+    expect(item.reasons).toContain("ci");
+    expect(item.reasons.at(-1)).toBe("owner");
+    expect(r.child.reviewItemId).toBe(item.id);
+    expect(seen).toEqual([item.id]);
+    expect(existsSync(path.join(f.leadDir, ".github"))).toBe(false);
+
+    // Pressing merge again answers the open item, as approving it on the review screen does.
+    const again = await t.orch.merge(t.space, f.child.id, { by: by(t) });
+    expect(again.outcome).toBe("merged");
+    expect(read(f.leadDir, ".github/workflows/ci.yml")).toBe("on: push\n");
+  });
+
+  it("waits for a running lead (queued), refuses a busy child and a closed one", async () => {
+    const f = await family(t);
+    put(f.childDir, "q.txt", "q\n");
+    const h = hangScript();
+    t.script(f.lead, h.script);
+    const busy = await t.ask(f.lead);
+    await h.playing;
+    const r = await t.orch.merge(t.space, f.child.id, { by: by(t) });
+    expect(r.outcome).toBe("queued");
+    await t.engine.runs.stop(t.space, busy.runId, by(t));
+    await t.done(busy.runId);
+    await until(async () => (await childRow(t, f.child.id))?.state === "merged", "the merge");
+    await expect(t.orch.merge(t.space, f.child.id, { by: by(t) })).rejects.toMatchObject({
+      code: "closed",
+    });
+
+    const g = await family(t);
+    t.script(g.kid, fakeScripts.hang());
+    await t.engine.threads.send(t.space, g.child.childThreadId, {
+      text: "keep going",
+      origin: owner(t.ownerId),
+    });
+    await until(async () => (await childRow(t, g.child.id))?.state === "running", "the child to run");
+    await expect(t.orch.merge(t.space, g.child.id, { by: by(t) })).rejects.toMatchObject({
+      code: "child_busy",
+    });
+    await t.orch.stop(t.space, g.child.id, { discard: true, by: by(t) });
+    await t.settle();
+  });
+});
+
+describe.skipIf(!reachable)("an independent child", () => {
+  let db: TestDb;
+  let t: Crew;
+  let restoreOpenPr: () => void;
+
+  beforeAll(async () => {
+    db = await openTestDb();
+    t = await startCrew({ space: await db.space(), orchestration: { reportBatchMs: 50 } });
+    // A fake GitHub: the push goes to a bare repository on disk, the pull request is "opened".
+    const ws = t.engine.internals.deps.workspaces;
+    const real = ws.openPr;
+    ws.openPr = (i) =>
+      Promise.resolve({
+        url: `https://github.com/acme/repo/pull/${i.branch.length}`,
+        compareUrl: null,
+        number: i.branch.length,
+      });
+    restoreOpenPr = () => {
+      ws.openPr = real;
+    };
+  });
+  afterAll(async () => {
+    restoreOpenPr?.();
+    await t?.dispose();
+    await db?.cleanup();
+  });
+
+  async function independent() {
+    const remote = path.join(t.dataDir, "remotes", `${Math.random().toString(36).slice(2)}.git`);
+    mkdirSync(remote, { recursive: true });
+    execFileSync("git", ["init", "-q", "--bare", "-b", "main", remote]);
+    await t.db((d) => updateWorkspace(d, t.ws.id, { remoteUrl: remote }));
+    const f = await family(t, { base: "branch" });
+    expect(f.child.kind).toBe("independent");
+    put(f.childDir, "feature.txt", "independent work\n");
+    await leadRun(t, f.lead, [merge(f)]);
+    return { f, remote };
+  }
+  const pendingOf = (f: Family) =>
+    t.engine.approvals.list(t.space, { status: "pending", threadId: f.child.childThreadId });
+
+  it("asks for a pull request, is pr_open once approved, and closes when ticked off", async () => {
+    const { f, remote } = await independent();
+    const out = outputOf<MergeChildOutput>(lastResult(t, "merge_child", f.child.id));
+    expect(out).toMatchObject({
+      state: "in_review",
+      message: "The owner was asked to approve the pull request.",
+    });
+    await leadRun(t, f.lead, [merge(f)]);
+    expect(refusalOf(lastResult(t, "merge_child", f.child.id)).reason).toBe("in_review");
+
+    const [approval] = await pendingOf(f);
+    expect(approval).toBeDefined();
+    await t.engine.approvals.decide(t.space, approval!.id, "approve", { userId: t.ownerId, via: "app" });
+    const row = await until(async () => {
+      const c = await childRow(t, f.child.id);
+      return c?.state === "pr_open" ? c : null;
+    }, "the pull request");
+    expect(row.prUrl).toMatch(/^https:\/\/github\.com\/acme\/repo\/pull\//);
+    expect(gitIn(remote, "rev-parse", `refs/heads/${f.childBranch}`)).toMatch(/^[0-9a-f]{40}$/);
+    const item = await until(
+      () => t.db((d) => getLiveReviewItem(d, f.child.id, "pull_request")),
+      "the pull request item",
+    );
+    expect(item).toMatchObject({ state: "open", reasons: ["pull_request"] });
+    await t.settle();
+    expect((await childRow(t, f.child.id))!.report).toContain("The pull request for");
+
+    await expect(
+      t.orch.review.decide(t.space, item.id, { decision: "approve", by: by(t) }),
+    ).rejects.toMatchObject({ code: "wrong_kind" });
+    const done = await t.orch.review.decide(t.space, item.id, { decision: "done", by: by(t) });
+    expect(done.item.state).toBe("done");
+    const closed = (await childRow(t, f.child.id))!;
+    expect(closed).toMatchObject({ state: "pr_open" });
+    expect(closed.closedAt).not.toBeNull();
+    expect(existsSync(f.childDir)).toBe(false);
+  });
+
+  it("goes back to reported when the owner denies the pull request", async () => {
+    const { f } = await independent();
+    const [approval] = await pendingOf(f);
+    await t.engine.approvals.decide(t.space, approval!.id, "deny", { userId: t.ownerId, via: "app" });
+    const row = await until(async () => {
+      const c = await childRow(t, f.child.id);
+      return c?.state === "reported" ? c : null;
+    }, "the denial");
+    await t.settle();
+    expect((await childRow(t, f.child.id))!.report).toContain("the owner denied it");
+    expect(row.closedAt).toBeNull();
+  });
+});
+
+describe.skipIf(!reachable)("an approved merge across a restart", () => {
+  let db: TestDb;
+  let before: Crew;
+  let t: Crew;
+
+  beforeAll(async () => {
+    db = await openTestDb();
+  });
+  afterAll(async () => {
+    await t?.dispose();
+    await before?.dispose();
+    await db?.cleanup();
+  });
+
+  it("merges after the restart when the lead was running at approval time", async () => {
+    const space = await db.space();
+    before = await startCrew({ space, orchestration: { reportBatchMs: 50 } });
+    const { f, item } = await inReview(before);
+    const h = hangScript();
+    before.script(f.lead, h.script);
+    await before.ask(f.lead);
+    await h.playing;
+    const r = await before.orch.review.decide(before.space, item.id, {
+      decision: "approve",
+      by: { userId: before.ownerId },
+    });
+    expect(r.outcome).toBe("queued");
+    before.orch.dispose();
+    before.crash();
+
+    t = await startCrew({ space, dataDir: before.dataDir, ws: before.ws, orchestration: { reportBatchMs: 50 } });
+    await until(async () => (await childRow(t, f.child.id))?.state === "merged", "the merge after the restart");
+    await t.settle();
+    expect(read(f.leadDir, "big.txt")).toBe(lines(1001));
+    expect((await t.db((d) => getReviewItem(d, item.id)))!.state).toBe("done");
+  });
+});

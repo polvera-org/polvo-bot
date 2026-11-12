@@ -6,6 +6,8 @@
 // engine puts in every run's instructions, so which run plays what does not depend on the order
 // runs start in (children run in parallel with their lead).
 import { execFileSync } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
 
 import { fakeScripts, createFakeHarness } from "@polvo/kernel/testing";
 import type { FakeHarness, FakeScript, FakeStep, FakeToolResult } from "@polvo/kernel/testing";
@@ -13,6 +15,7 @@ import type { RunEvent } from "@polvo/kernel";
 import {
   addDelegationEdge,
   ensureCurrentSegment,
+  getChild,
   getChildByThread,
   listChildren,
   listSessionMessages,
@@ -176,6 +179,118 @@ export const ofType = <T extends RunEvent["type"]>(events: RunEvent[], type: T) 
 /** The child row of a child chat. */
 export const childByThread = (t: TestEngine, threadId: string) =>
   t.db((d) => getChildByThread(d, threadId));
+
+// --- merge-review ------------------------------------------------------------------------------
+
+export interface Family {
+  lead: Agent;
+  kid: Agent;
+  leadThreadId: string;
+  child: Child;
+  /** The lead's copy and the child's copy, on disk. */
+  leadDir: string;
+  childDir: string;
+  /** The folder's mirror (a bare repository the host owns). */
+  mirror: string;
+  leadBranch: string;
+  childBranch: string;
+}
+
+/**
+ * A lead with one child that ran once and reported, having changed nothing itself: the test then
+ * plays the child's work by editing its copy (a merge commits it first). `leadSteps` run before
+ * the spawn, in the lead's run (a file it writes is committed before the child is cut).
+ */
+export async function family(
+  t: Crew,
+  o: {
+    title?: string;
+    leadSteps?: FakeStep[];
+    base?: "lead" | "branch";
+    lead?: Agent;
+    kid?: Agent;
+  } = {},
+): Promise<Family> {
+  const lead = o.lead ?? (await t.lead());
+  const kid = o.kid ?? (await t.member("Kid"));
+  if (!o.lead || !o.kid) await t.line(lead, kid);
+  const title = o.title ?? `child ${Math.random().toString(36).slice(2, 8)}`;
+  t.script(lead, [
+    ...(o.leadSteps ?? []),
+    spawnStep({ agent: kid.name, task: `Do ${title}`, title, ...(o.base ? { base: o.base } : {}) }),
+    ...reply(),
+  ]);
+  t.script(kid, reply(`${title}: done`));
+  const sent = await t.ask(lead);
+  await t.done(sent.runId);
+  const first = await t.childOf(sent.threadId, title);
+  await until(
+    async () => (await t.db((d) => getChild(d, first.id)))?.state === "reported",
+    "the child to report",
+  );
+  await t.settle();
+  const child = (await t.db((d) => getChild(d, first.id)))!;
+  const { leadSession, childSession } = await t.db(async (d) => ({
+    leadSession: await ensureCurrentSegment(d, sent.threadId),
+    childSession: await ensureCurrentSegment(d, child.childThreadId),
+  }));
+  const rt = await t.engine.internals.spaces.resolve(t.space);
+  return {
+    lead,
+    kid,
+    leadThreadId: sent.threadId,
+    child,
+    leadDir: leadSession.checkoutPath!,
+    childDir: childSession.checkoutPath!,
+    mirror: t.engine.internals.spaces.paths(rt).mirror(childSession.workspaceId!),
+    leadBranch: leadSession.branch!,
+    childBranch: childSession.branch!,
+  };
+}
+
+/** Plays `steps` (then a reply) in a new run of the lead's default chat, and waits for all to settle. */
+export async function leadRun(t: Crew, lead: Agent, steps: FakeStep[]): Promise<string> {
+  t.script(lead, [...steps, ...reply()]);
+  const sent = await t.ask(lead);
+  await t.done(sent.runId);
+  await t.settle();
+  return sent.runId;
+}
+
+/**
+ * `fakeScripts.hang()` that says when a run picked it. Wait for `playing` before stopping that
+ * run: a run stopped before its harness picked its script leaves the hang for the chat's next run.
+ */
+export function hangScript(): { script: FakeScript; playing: Promise<void> } {
+  let picked!: () => void;
+  const playing = new Promise<void>((resolve) => {
+    picked = resolve;
+  });
+  return {
+    script: () => {
+      picked();
+      return fakeScripts.hang();
+    },
+    playing,
+  };
+}
+
+/** The latest result of a tool called with this child. */
+export const lastResult = (t: Crew, name: string, childId: string) =>
+  t.results(name, (i) => i.child === childId).at(-1);
+
+/** Writes a file under a copy, making folders. */
+export function put(dir: string, rel: string, content: string): void {
+  const file = path.join(dir, rel);
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, content);
+}
+
+/** `n` numbered lines. */
+export const lines = (n: number, tag = "line"): string =>
+  Array.from({ length: n }, (_, i) => `${tag} ${i + 1}`).join("\n") + "\n";
+
+export const childRow = (t: Crew, id: string) => t.db((d) => getChild(d, id));
 
 /** A git command in a repository the test owns (a mirror, read only). */
 export const gitIn = (dir: string, ...args: string[]): string =>
