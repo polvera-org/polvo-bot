@@ -9,7 +9,7 @@ import type { FastifyRequest } from "fastify";
 import { z } from "zod";
 
 import type { RouteContext, ZApp } from "../app.js";
-import { inSpace, spaceOf, userOf } from "../http/context.js";
+import { inSpace, requireSpaceOwner, spaceOf, userOf } from "../http/context.js";
 import { ApiError, notFound } from "../http/errors.js";
 
 const idParam = z.object({ id: z.uuid() });
@@ -53,6 +53,7 @@ export function childrenRoutes(app: ZApp, ctx: RouteContext): void {
     "/api/children/:id/merge",
     { schema: { params: idParam, response: { 200: childMergeResult } } },
     async (req) => {
+      await requireSpaceOwner(req, "Only the space's owner can merge a child.");
       const orch = service();
       const r = await orch.merge(spaceOf(req), req.params.id, { by: { userId: userOf(req).id } });
       return { child: childDto(r.child), outcome: r.outcome };
@@ -63,6 +64,7 @@ export function childrenRoutes(app: ZApp, ctx: RouteContext): void {
     "/api/children/:id/stop",
     { schema: { params: idParam, body: childStopInput, response: { 200: childSchema } } },
     async (req) => {
+      await requireSpaceOwner(req, "Only the space's owner can stop a child.");
       const orch = service();
       const view = await orch.stop(spaceOf(req), req.params.id, {
         discard: req.body.discard,

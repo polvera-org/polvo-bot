@@ -1,5 +1,5 @@
 // What the guard puts on a request, and the small helpers every route uses to read it.
-import { withSpaceDb, withSpaceTx } from "@polvo/db";
+import { getMembership, withLandlordDb, withSpaceDb, withSpaceTx } from "@polvo/db";
 import type { TenantDb } from "@polvo/db";
 import type { SpaceRef } from "@polvo/kernel";
 import type { FastifyRequest } from "fastify";
@@ -37,6 +37,18 @@ export function userOf(req: FastifyRequest): AuthUser {
 export function spaceOf(req: FastifyRequest): SpaceRef {
   if (!req.space) throw new ApiError("space_forbidden", "Pick a space first.");
   return req.space;
+}
+
+/**
+ * Refuses (403) unless the signed-in person owns the request's space: `space_members.role` is
+ * `owner`, the same test as archiving a space. Decisions a child's work waits for (merge, stop,
+ * review) are the owner's, not any member's (orchestration review m3).
+ */
+export async function requireSpaceOwner(req: FastifyRequest, message: string): Promise<void> {
+  const user = userOf(req);
+  const space = spaceOf(req);
+  const member = await withLandlordDb((db) => getMembership(db, space.id, user.id));
+  if (member?.role !== "owner") throw new ApiError("forbidden", message);
 }
 
 const tenant = (space: SpaceRef) => ({ spaceId: space.id, schemaName: space.schemaName });

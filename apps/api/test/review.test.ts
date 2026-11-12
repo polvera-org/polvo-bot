@@ -1,7 +1,15 @@
 // The owner's review queue and merge button over HTTP (orchestration design 12.5, 12.6): a child
 // over a limit goes to the queue from the merge button too (B4), only the signed-in owner decides,
 // and the queue notifies.
-import { ensureCurrentSegment, getChild, listChildren, updateAgent, withSpaceDb } from "@polvo/db";
+import {
+  addMember,
+  ensureCurrentSegment,
+  getChild,
+  listChildren,
+  updateAgent,
+  withLandlordDb,
+  withSpaceDb,
+} from "@polvo/db";
 import { MERGE_REASONS } from "@polvo/engine";
 import type { Orchestration } from "@polvo/engine";
 import { fakeScripts } from "@polvo/kernel/testing";
@@ -54,6 +62,7 @@ describe.skipIf(!reachable)("review routes", () => {
   let w: World;
   let cookie: string;
   let space: string;
+  let userId: string;
   let ref: SpaceRef;
   let orch: Orchestration;
   let lead: { id: string; name: string };
@@ -97,6 +106,7 @@ describe.skipIf(!reachable)("review routes", () => {
     const s = await w.setup();
     cookie = s.cookie;
     space = s.spaceId;
+    userId = s.userId;
     ref = await w.spaceRef(space);
     const ws = await call("POST", "/api/workspaces", {
       name: "Repo",
@@ -196,6 +206,30 @@ describe.skipIf(!reachable)("review routes", () => {
     });
     expect(anon.statusCode).toBe(401);
     expect((await w.call("GET", "/api/review", { space })).statusCode).toBe(401);
+  });
+
+  it("a plain member of the space cannot decide, merge or stop (403)", async () => {
+    const id = "00000000-0000-4000-8000-000000000000";
+    // The same signed-in person, made a plain member for this test.
+    await withLandlordDb((db) => addMember(db, { spaceId: space, userId, role: "member" }));
+    try {
+      for (const [url, body] of [
+        [`/api/review/${id}/decision`, { decision: "approve" }],
+        [`/api/children/${id}/merge`, undefined],
+        [`/api/children/${id}/stop`, { discard: false }],
+      ] as const) {
+        const r = await call("POST", url, body);
+        expect(r.statusCode, url).toBe(403);
+        expect(r.json()).toMatchObject({ error: { code: "forbidden" } });
+      }
+      // Reading the queue stays open to a member.
+      expect((await call("GET", "/api/review")).statusCode).toBe(200);
+    } finally {
+      await withLandlordDb((db) => addMember(db, { spaceId: space, userId, role: "owner" }));
+    }
+    expect(
+      (await call("POST", `/api/review/${id}/decision`, { decision: "approve" })).statusCode,
+    ).toBe(404);
   });
 
   it("a review item notifies the owner; a child's run does not", async () => {

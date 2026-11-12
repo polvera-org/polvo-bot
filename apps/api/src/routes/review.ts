@@ -1,6 +1,7 @@
 // The owner's review queue (orchestration design 12.5, 12.6): the items waiting for the owner and
 // the owner's decision. Behind the app's sign-in guard like every /api route, the same as
-// `POST /api/approvals/:id/decision`: `by.userId` is the signed-in person. A harness cannot reach
+// `POST /api/approvals/:id/decision`: `by.userId` is the signed-in person, and only the space's
+// owner decides (`requireSpaceOwner`; a plain member gets 403, review m3). A harness cannot reach
 // the API (no session cookie, and the firewall rejects the port for pool users), so no agent
 // decides an item, its own or another's.
 import { OrchestrationService } from "@polvo/engine";
@@ -10,7 +11,7 @@ import type { ReviewItemDto } from "@polvo/shared";
 import { z } from "zod";
 
 import type { RouteContext, ZApp } from "../app.js";
-import { spaceOf, userOf } from "../http/context.js";
+import { requireSpaceOwner, spaceOf, userOf } from "../http/context.js";
 import { ApiError } from "../http/errors.js";
 
 const idParam = z.object({ id: z.uuid() });
@@ -53,6 +54,7 @@ export function reviewRoutes(app: ZApp, ctx: RouteContext): void {
       },
     },
     async (req) => {
+      await requireSpaceOwner(req, "Only the space's owner can decide a review item.");
       const orch = service();
       const r = await orch.review.decide(spaceOf(req), req.params.id, {
         decision: req.body.decision,
