@@ -332,7 +332,7 @@ describe.skipIf(!reachable)("many chats per agent", () => {
     expect(seen).toHaveLength(1);
     expect(seen[0]!.run.id).not.toBe(first.runId);
     expect((await t.db((d) => getRun(d, seen[0]!.run.id)))?.status).toBe("succeeded");
-    sub.dispose();
+    void sub.dispose();
   });
 
   it("sendQueued with a message id starts that message and no other; a host message stays the host's", async () => {
@@ -364,15 +364,15 @@ describe.skipIf(!reachable)("many chats per agent", () => {
     ).toBeNull();
     fake.script(fakeScripts.reply("for the host"));
     const started = await t.engine.threads.sendQueued(t.space, ref.threadId, {
-      messageId: hosts!.id,
+      messageId: hosts.id,
     });
     if (started?.kind !== "started") throw new Error("not started");
-    expect(started.messageId).toBe(hosts!.id);
+    expect(started.messageId).toBe(hosts.id);
     await t.done(started.runId);
     expect((await t.db((d) => getRun(d, started.runId)))?.origin).toBe("delegation");
     expect(fake.runs.at(-1)!.prompt).toBe("the host's");
     expect((await t.engine.threads.queued(t.space, ref.threadId)).map((m) => m.id)).toEqual([
-      owners!.id,
+      owners.id,
     ]);
   });
 
