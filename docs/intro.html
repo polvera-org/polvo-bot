@@ -148,7 +148,7 @@
     <p class="note">Status (from the project README): this is early software. It has been run and accepted on one developer’s Mac. Linux and Windows are untested. Claude Code is the tested harness path; Cursor support is written but has not been run through a real prompt.</p>
 
     <h2 id="fit">2. How the pieces fit</h2>
-    <p>One Node process hosts the API, the engine, automations and pages. The harness CLIs are separate processes that process starts and stops.</p>
+    <p>One Node process hosts the API, the engine, automations and pages. The harness CLIs are separate processes that this Node process starts and stops.</p>
 
     <div class="flow">
       <strong>A message becomes a run</strong>
@@ -348,7 +348,7 @@ pnpm --filter @polvo/web test</code></pre>
     <p>A full list of docs is in <code>docs/README.md</code>.</p>
 
     <footer>
-      <p>This intro only describes behaviour found in the repository docs and package layout. It was not used to run the install or the stack on this machine. Prefer the linked Markdown docs if anything here and those disagree.</p>
+      <p>This intro only describes behaviour found in the repository docs and package layout. Prefer the linked Markdown docs if anything here and those disagree.</p>
     </footer>
   </div>
 </body>

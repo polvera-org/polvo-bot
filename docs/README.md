@@ -20,6 +20,7 @@ Every doc in the repository, grouped by who it is for. New here? Start with the
 
 | Doc | What it covers |
 | --- | --- |
+| [Intro for new developers](intro.html) | A one-page starting point: what Polvo is, how the pieces fit, and where to read next |
 | [Contributing](../CONTRIBUTING.md) | Setup, branches and commits, tests, the pull request checklist, the CLA, proposing a plugin or a bundle entry |
 | [Architecture](architecture.md) | The apps and packages, how a message becomes a run, the event stream, the harness contract, the tool proxy, delegation, automations, pages, plugins, the data model |
 | [Coding standards](coding-standards.md) | TypeScript, module layout, naming, errors, tests, routes, migrations, the DTO contract, the frontend rules, interface copy, secrets |
