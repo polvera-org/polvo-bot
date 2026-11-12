@@ -14,6 +14,7 @@ import {
   type ChildMergeResult,
 } from "../../api";
 import { useAgentLook } from "../../lib/agents";
+import { safeHref } from "../../lib/links";
 import {
   childStatus,
   diffWords,
@@ -105,8 +106,8 @@ function ChildLinks({ child }: { child: Child }) {
           Approve in its chat
         </Link>
       ) : null}
-      {child.prUrl ? (
-        <a className="child-row__link" href={child.prUrl} target="_blank" rel="noreferrer">
+      {safeHref(child.prUrl) ? (
+        <a className="child-row__link" href={safeHref(child.prUrl)} target="_blank" rel="noreferrer">
           Pull request
         </a>
       ) : null}

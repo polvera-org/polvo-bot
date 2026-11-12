@@ -351,6 +351,24 @@ describe("the children strip on the real API", () => {
     expect(await screen.findByText("a chat")).toBeInTheDocument();
   });
 
+  it("links a pull request only when its address is a web address (safeHref)", async () => {
+    const api = stripApi();
+    api.set([
+      kid(1, { state: "running", reportedAt: null, files: 0, additions: 0, deletions: 0 }),
+      kid(2, { prUrl: "javascript:alert(1)" }),
+      kid(3, { state: "in_review", reviewItemId: id(203), files: 30, additions: 1400 }),
+      kid(4, { state: "merged", closed: true, prUrl: "https://github.com/o/r/pull/4" }),
+    ]);
+    mount(<ChildrenStrip threadId={LEAD_CHAT} />);
+    const { row } = await openStrip();
+    expect(within(row("Task 2")).queryByRole("link", { name: "Pull request" })).toBeNull();
+    expect(within(row("Task 4")).getByRole("link", { name: "Pull request" })).toHaveAttribute(
+      "href",
+      "https://github.com/o/r/pull/4",
+    );
+    expect(document.querySelector('a[href^="javascript"]')).toBeNull();
+  });
+
   it("stop posts discard false and says so", async () => {
     const { calls } = stripApi((c) =>
       c.path.endsWith("/stop") ? { body: kid(1, { state: "stopped" }) } : undefined,
@@ -491,6 +509,31 @@ describe("the review queue on the real API", () => {
       "href",
       "https://github.com/o/r/pull/9",
     );
+  });
+
+  it("a pull request address that is not a web address is no link (safeHref)", async () => {
+    stubApi((c) => {
+      if (c.path === "/api/review")
+        return {
+          body: {
+            items: [
+              item(9, {
+                kind: "pull_request",
+                reasons: ["pull_request"],
+                prUrl: "javascript:alert(1)",
+                child: { ...item(9).child, kind: "independent", state: "pr_open" },
+              }),
+            ],
+            open: 1,
+          },
+        };
+      if (c.path.endsWith("/children")) return { body: { items: [] } };
+      return undefined;
+    });
+    mount(<ReviewPage />);
+    const pr = (await screen.findAllByTestId("review-item"))[0]!;
+    expect(within(pr).queryByRole("link", { name: /Open the pull request/ })).toBeNull();
+    expect(document.querySelector('a[href^="javascript"]')).toBeNull();
   });
 
   it("the dock's badge is the server's open count", async () => {

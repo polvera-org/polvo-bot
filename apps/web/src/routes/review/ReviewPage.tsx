@@ -34,6 +34,7 @@ import {
   type Limits,
 } from "../../lib/children";
 import { relativeDay } from "../../lib/dates";
+import { safeHref } from "../../lib/links";
 
 import "./review.css";
 
@@ -155,8 +156,8 @@ function ReviewEntry({ item, limits }: { item: ReviewItem; limits: Limits }) {
         <Link className="review-link" to={`/chat/${item.lead.threadId}`}>
           Open the lead's chat <Icon icon={ArrowUpRightIcon} size={14} />
         </Link>
-        {item.prUrl ? (
-          <a className="review-link" href={item.prUrl} target="_blank" rel="noreferrer">
+        {safeHref(item.prUrl) ? (
+          <a className="review-link" href={safeHref(item.prUrl)} target="_blank" rel="noreferrer">
             Open the pull request <Icon icon={ArrowSquareOutIcon} size={14} />
           </a>
         ) : null}
