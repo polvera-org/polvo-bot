@@ -1,5 +1,5 @@
 // Chat through the API with the fake harness: a round trip, the SSE log with replay and resume,
-// pictures, the unsaved-work loop on `/new`, and an approval decided twice.
+// pictures, the unsaved-work loop on `/clear`, many chats per agent, and an approval decided twice.
 import { mkdirSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
@@ -266,7 +266,7 @@ describe.skipIf(!reachable)("chat", () => {
     const sentAlready = await call("DELETE", `/api/threads/${thread.id}/messages/${first.message.id}`);
     expect(sentAlready.statusCode).toBe(409);
 
-    // /new while busy: 409 with the run.
+    // /clear while busy: 409 with the run.
     const busy = await call("POST", `/api/threads/${thread.id}/reset`, { mode: "clear" });
     expect(busy.statusCode).toBe(409);
     expect(busy.json()).toMatchObject({ error: { details: { reason: "busy" } } });
@@ -275,5 +275,142 @@ describe.skipIf(!reachable)("chat", () => {
     expect(stopped.statusCode).toBe(200);
     await finished(first.run!.id);
     expect(runSchema.parse((await call("GET", `/api/runs/${first.run!.id}`)).json()).status).toBe("cancelled");
+  });
+
+  it("refuses /new: the reset takes clear or compact only", async () => {
+    const { thread } = await agentThread();
+    const res = await call("POST", `/api/threads/${thread.id}/reset`, { mode: "new" });
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toMatchObject({ error: { code: "validation_error" } });
+    const ok = await call("POST", `/api/threads/${thread.id}/reset`, { mode: "clear" });
+    expect(ok.statusCode).toBe(200);
+  });
+
+  it("opens, lists, renames and archives the chats of one agent; the default chat is not archived", async () => {
+    const { agentId, thread: main } = await agentThread();
+    expect(main).toMatchObject({ isDefault: true, origin: "owner", archived: false, otherChats: 0 });
+
+    const made = await call("POST", `/api/agents/${agentId}/threads`, { title: "Release notes" });
+    expect(made.statusCode).toBe(201);
+    const other = threadSchema.parse(made.json());
+    expect(other).toMatchObject({ agentId, isDefault: false, title: "Release notes", archived: false });
+    const untitled = threadSchema.parse((await call("POST", `/api/agents/${agentId}/threads`, {})).json());
+    expect(untitled.title).toBe("New chat");
+    expect((await call("POST", "/api/agents/00000000-0000-4000-8000-000000000000/threads", {})).statusCode).toBe(404);
+
+    // The sidebar: the default chat counts the others, and lists them.
+    const listed = (await call("GET", "/api/threads")).json<{ items: ThreadDto[] }>().items;
+    expect(listed.find((x) => x.id === main.id)).toMatchObject({ otherChats: 2 });
+    expect(listed.some((x) => x.id === other.id)).toBe(true);
+    expect(threadSchema.parse((await call("GET", `/api/threads/${main.id}`)).json()).otherChats).toBe(2);
+
+    // A page at a time, newest activity first.
+    const p1 = (await call("GET", `/api/agents/${agentId}/threads?limit=2`)).json<{ items: ThreadDto[]; nextCursor: string | null }>();
+    expect(p1.items).toHaveLength(2);
+    expect(p1.nextCursor).not.toBeNull();
+    const p2 = (
+      await call("GET", `/api/agents/${agentId}/threads?limit=2&before=${encodeURIComponent(p1.nextCursor!)}`)
+    ).json<{ items: ThreadDto[]; nextCursor: string | null }>();
+    expect(p2.items).toHaveLength(1);
+    expect(p2.nextCursor).toBeNull();
+    expect(new Set([...p1.items, ...p2.items].map((x) => x.id))).toEqual(new Set([main.id, other.id, untitled.id]));
+    expect((await call("GET", `/api/agents/${agentId}/threads?before=nonsense`)).statusCode).toBe(400);
+    expect((await call("GET", "/api/agents/00000000-0000-4000-8000-000000000000/threads")).statusCode).toBe(404);
+
+    // Rename: not the default chat.
+    const renamed = await call("PATCH", `/api/threads/${untitled.id}`, { title: "Ideas" });
+    expect(threadSchema.parse(renamed.json()).title).toBe("Ideas");
+    const noRename = await call("PATCH", `/api/threads/${main.id}`, { title: "Mine" });
+    expect(noRename.statusCode).toBe(409);
+    expect(noRename.json()).toMatchObject({ error: { details: { reason: "default_chat" } } });
+
+    // Archive: not the default chat. An archived chat stays readable and takes no message.
+    const noArchive = await call("PATCH", `/api/threads/${main.id}`, { archived: true });
+    expect(noArchive.statusCode).toBe(409);
+    expect(noArchive.json()).toMatchObject({ error: { details: { reason: "default_chat" } } });
+    const archived = await call("PATCH", `/api/threads/${other.id}`, { archived: true });
+    expect(threadSchema.parse(archived.json()).archived).toBe(true);
+    expect((await call("GET", `/api/threads/${other.id}`)).statusCode).toBe(200);
+    expect((await call("GET", `/api/threads/${other.id}/messages`)).statusCode).toBe(200);
+    const refused = await call("POST", `/api/threads/${other.id}/messages`, { text: "hello?" });
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json()).toMatchObject({ error: { details: { reason: "archived" } } });
+    expect((await call("GET", "/api/threads")).json<{ items: ThreadDto[] }>().items.some((x) => x.id === other.id)).toBe(false);
+    const archivedPage = (await call("GET", `/api/agents/${agentId}/threads?archived=true`)).json<{ items: ThreadDto[] }>();
+    expect(archivedPage.items.map((x) => x.id)).toEqual([other.id]);
+    expect(threadSchema.parse((await call("GET", `/api/threads/${main.id}`)).json()).otherChats).toBe(1);
+
+    // Unarchive and rename at once, then write in it.
+    const back = await call("PATCH", `/api/threads/${other.id}`, { archived: false, title: "Release notes v2" });
+    expect(threadSchema.parse(back.json())).toMatchObject({ archived: false, title: "Release notes v2" });
+    w.harness.script(fakeScripts.reply("Back"));
+    const sent = messageCreateResult.parse((await call("POST", `/api/threads/${other.id}/messages`, { text: "hi" })).json());
+    await finished(sent.run!.id);
+
+    // Deleting the agent archives every chat; they stay readable.
+    expect((await call("DELETE", `/api/agents/${agentId}`)).statusCode).toBe(204);
+    for (const id of [main.id, other.id, untitled.id]) {
+      const t = threadSchema.parse((await call("GET", `/api/threads/${id}`)).json());
+      expect(t.archived).toBe(true);
+    }
+    const gone = await call("POST", `/api/threads/${other.id}/messages`, { text: "hello?" });
+    expect(gone.json()).toMatchObject({ error: { details: { reason: "agent_deleted" } } });
+    const noUnarchive = await call("PATCH", `/api/threads/${other.id}`, { archived: false });
+    expect(noUnarchive.json()).toMatchObject({ error: { details: { reason: "agent_deleted" } } });
+  });
+
+  it("saves a picture into the chat of the URL, not the agent's default chat", async () => {
+    const { agentId, thread: main } = await agentThread();
+    const other = threadSchema.parse((await call("POST", `/api/agents/${agentId}/threads`, {})).json());
+    const up = await call("POST", `/api/threads/${other.id}/attachments`, {
+      name: "dot.png",
+      mediaType: "image/png",
+      dataUrl: `data:image/png;base64,${PNG.toString("base64")}`,
+    });
+    expect(up.statusCode).toBe(201);
+    const att = attachmentSchema.parse(up.json());
+    w.harness.script(fakeScripts.reply("Seen"));
+    const sent = messageCreateResult.parse((await call("POST", `/api/threads/${other.id}/messages`, { text: "Look", attachmentIds: [att.id] })).json());
+    expect(sent.message.attachments.map((a) => a.id)).toEqual([att.id]);
+    await finished(sent.run!.id);
+    // The default chat does not have it.
+    const wrong = await call("POST", `/api/threads/${main.id}/messages`, { text: "Look", attachmentIds: [att.id] });
+    expect(wrong.statusCode).toBe(400);
+  });
+
+  it("shows a child_note card as a child_note item", async () => {
+    const { agentId, thread: main } = await agentThread();
+    const space = await w.spaceRef(spaceId());
+    const child = await w.engine.threads.create(space, agentId, { origin: "child", parentThreadId: main.id, title: "Child" });
+    const note = {
+      kind: "child_note",
+      entries: [
+        { childId: "00000000-0000-4000-8000-0000000000aa", childThreadId: child.threadId, agentId, title: "Child", state: "reported", summary: "Done." },
+      ],
+    };
+    w.harness.script(fakeScripts.reply("Noted"));
+    const sent = await w.engine.threads.send(space, main.id, {
+      text: "A child reported.",
+      origin: { kind: "delegation", parentRunId: "00000000-0000-4000-8000-000000000001" },
+      card: note,
+    });
+    if (sent.kind !== "started") throw new Error("not started");
+    await finished(sent.runId);
+    // A card that does not parse stays a message.
+    w.harness.script(fakeScripts.reply("Noted too"));
+    const bad = await w.engine.threads.send(space, main.id, {
+      text: "Broken note.",
+      origin: { kind: "delegation", parentRunId: "00000000-0000-4000-8000-000000000001" },
+      card: { kind: "child_note", entries: [] },
+    });
+    if (bad.kind !== "started") throw new Error("not started");
+    await finished(bad.runId);
+    const page = (await call("GET", `/api/threads/${main.id}/messages`)).json<{ items: { kind: string; id: string; text?: string; note?: unknown }[] }>();
+    expect(page.items.find((i) => i.id === sent.messageId)).toMatchObject({ kind: "child_note", text: "A child reported.", note });
+    expect(page.items.find((i) => i.id === bad.messageId)).toMatchObject({ kind: "message" });
+    // The child chat is not in the sidebar and its DTO says it is a child.
+    const c = threadSchema.parse((await call("GET", `/api/threads/${child.threadId}`)).json());
+    expect(c).toMatchObject({ origin: "child", parentThreadId: main.id, isDefault: false, child: null });
+    expect((await call("GET", "/api/threads")).json<{ items: ThreadDto[] }>().items.some((x) => x.id === child.threadId)).toBe(false);
   });
 });

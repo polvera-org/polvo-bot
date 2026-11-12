@@ -17,14 +17,13 @@ import {
   deleteSkill,
   getAgent,
   getSkill,
-  getThreadByAgent,
+  archiveAgentThreads,
   isUniqueViolation,
   listAgentIdsUsingSkill,
   listAgentSkills,
   listAgents,
   listSkills,
   setAgentSkills,
-  setThreadArchived,
   skills as skillsTable,
   updateAgent,
   updateSkill,
@@ -613,9 +612,8 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
         return;
       }
       await deleteAgent(db, id);
-      // Archived with it: the chat stays readable (and takes no new messages).
-      const thread = await getThreadByAgent(db, id);
-      if (thread) await setThreadArchived(db, thread.id, true);
+      // Archived with it, every chat: they stay readable (and take no new messages).
+      await archiveAgentThreads(db, id);
     });
   }
 
