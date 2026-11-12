@@ -1,0 +1,854 @@
+import {
+  childSchema,
+  reviewItemSchema,
+  workspaceSchema,
+  type ChildDto,
+  type ReviewItemDto,
+} from "@polvo/shared";
+import { ToastProvider } from "@polvo/ui";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { createMemoryRouter, RouterProvider } from "react-router";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import {
+  ApiError,
+  CHILDREN_REFRESH_MS,
+  decideReview,
+  listChildren,
+  listReview,
+  mergeChild,
+  stopChild,
+  updateAgent,
+  updateSpaceSettings,
+  updateWorkspace,
+  useReview,
+  type RunDto,
+} from "../src/api";
+import { createQueryClient } from "../src/api/queryClient";
+import { MainDock } from "../src/layout/MainDock";
+import { refusalWords } from "../src/lib/children";
+import { AGENT, SPACE } from "../src/mock/fixtures/ids";
+import { CHILD, REVIEW } from "../src/mock/fixtures/orchestration";
+import { blankForm, toPatch } from "../src/routes/agents/editor/form";
+import { ChildrenStrip } from "../src/routes/chat/ChildrenStrip";
+import { useLiveRun } from "../src/routes/chat/useLiveRun";
+import { ReviewPage } from "../src/routes/review/ReviewPage";
+import { LeadsSettings } from "../src/routes/settings/LeadsSettings";
+import { WorkspacesSettings } from "../src/routes/settings/WorkspacesSettings";
+import { setActiveSpaceId } from "../src/state/activeSpace";
+import { user } from "./chat-helpers";
+import { startMockServer } from "./helpers";
+
+/*
+ * The orchestration screens against the real API's shapes (`apps/api/src/routes/children.ts`,
+ * `review.ts`, `settings.ts`, `agents.ts`; design 4.2, 4.3, 12.6, 13.2): the network transport is
+ * on (`VITE_MOCK=0`) and `fetch` answers as the server does. The mock appears at the end, where it
+ * must refuse what the server refuses.
+ */
+
+const SPACE_ID = "00000000-0000-4000-8000-00000000aaaa";
+const LEAD = "00000000-0000-4000-8000-0000000000a1";
+const HELPER = "00000000-0000-4000-8000-0000000000b1";
+const LEAD_CHAT = "00000000-0000-4000-8000-00000000c001";
+const WS = "00000000-0000-4000-8000-00000000d001";
+const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const at = (minutesAgo: number) =>
+  new Date(Date.parse("2026-11-12T10:00:00.000Z") - minutesAgo * 60_000).toISOString();
+
+/** A child as the server sends it. */
+function kid(n: number, o: Partial<ChildDto> = {}): ChildDto {
+  return childSchema.parse({
+    id: id(n),
+    leadThreadId: LEAD_CHAT,
+    threadId: id(100 + n),
+    agentId: HELPER,
+    agentName: "Bram",
+    title: `Task ${n}`,
+    kind: "stacked",
+    state: "reported",
+    closed: false,
+    branch: `agent/task-${n}`,
+    workspaceId: WS,
+    workspaceName: "book",
+    files: 3,
+    additions: 40,
+    deletions: 2,
+    behind: 0,
+    checks: "passed",
+    checksStale: false,
+    costMicrousd: 120_000,
+    queueAhead: null,
+    prUrl: null,
+    mergedSha: null,
+    reviewItemId: null,
+    reportedAt: at(5),
+    createdAt: at(60 - n),
+    updatedAt: at(5),
+    ...o,
+  });
+}
+
+/** A review item as the server sends it. */
+function item(n: number, o: Partial<ReviewItemDto> = {}): ReviewItemDto {
+  return reviewItemSchema.parse({
+    id: id(200 + n),
+    kind: "child_merge",
+    state: "open",
+    reasons: ["lines", "owner"],
+    files: 12,
+    lines: 1430,
+    note: null,
+    child: {
+      id: id(n),
+      threadId: id(100 + n),
+      title: `Task ${n}`,
+      agentId: HELPER,
+      agentName: "Bram",
+      kind: "stacked",
+      state: "in_review",
+      branch: `agent/task-${n}`,
+    },
+    lead: { threadId: LEAD_CHAT, agentId: LEAD, agentName: "Polvo", title: "Chapter 4 sprint" },
+    workspaceName: "book",
+    prUrl: null,
+    createdAt: at(30),
+    decidedAt: null,
+    ...o,
+  });
+}
+
+const agentRow = (agentId: string, name: string) => ({
+  id: agentId,
+  name,
+  avatarSeed: null,
+  directChat: true,
+  job: "",
+  skills: [],
+});
+
+interface Call {
+  method: string;
+  path: string;
+  body: unknown;
+  space: string | null;
+}
+type Answer = { status?: number; body?: unknown };
+type Handler = (c: Call) => Answer | undefined;
+
+const refusal = (status: number, code: string, message: string, reason?: string): Answer => ({
+  status,
+  body: { error: { code, message, ...(reason ? { details: { reason } } : {}) } },
+});
+
+/** `fetch` that answers like the API; agents, chats and the queue are always there. */
+function stubApi(handler: Handler): Call[] {
+  vi.stubEnv("VITE_MOCK", "0");
+  const calls: Call[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string, init: RequestInit = {}) => {
+      const u = new URL(url, "http://polvo.test");
+      const headers = (init.headers ?? {}) as Record<string, string>;
+      const call: Call = {
+        method: init.method ?? "GET",
+        path: u.pathname,
+        body: typeof init.body === "string" ? JSON.parse(init.body) : undefined,
+        space: headers["x-space-id"] ?? null,
+      };
+      calls.push(call);
+      const res =
+        handler(call) ??
+        (call.path === "/api/agents"
+          ? { body: { items: [agentRow(LEAD, "Polvo"), agentRow(HELPER, "Bram")] } }
+          : call.path === "/api/threads"
+            ? { body: { items: [] } }
+            : call.path === "/api/review"
+              ? { body: { items: [], open: 0 } }
+              : refusal(404, "not_found", `No ${call.method} ${call.path}`));
+      const status = res.status ?? 200;
+      return Promise.resolve(new Response(JSON.stringify(res.body ?? {}), { status }));
+    }),
+  );
+  return calls;
+}
+
+function mount(element: React.ReactNode, path = "/") {
+  const router = createMemoryRouter(
+    [
+      { path: "/", element },
+      { path: "/review", element: <p>the review queue</p> },
+      { path: "/chat/:threadId", element: <p>a chat</p> },
+    ],
+    { initialEntries: [path] },
+  );
+  const queryClient = createQueryClient();
+  queryClient.setDefaultOptions({
+    ...queryClient.getDefaultOptions(),
+    queries: { ...queryClient.getDefaultOptions().queries, retry: false },
+  });
+  render(
+    <QueryClientProvider client={queryClient}>
+      <ToastProvider>
+        <RouterProvider router={router} />
+      </ToastProvider>
+    </QueryClientProvider>,
+  );
+  return router;
+}
+
+const posts = (calls: Call[]) => calls.filter((c) => c.method !== "GET");
+
+beforeEach(() => setActiveSpaceId(SPACE_ID));
+afterEach(() => {
+  vi.useRealTimers();
+  setActiveSpaceId(null);
+});
+
+describe("the orchestration calls, as the API takes them", () => {
+  it("children: list, stop (discard false by default), merge with no body", async () => {
+    const calls = stubApi((c) =>
+      c.path.endsWith("/children")
+        ? { body: { items: [kid(1)] } }
+        : c.path.endsWith("/stop")
+          ? { body: kid(1, { state: "stopped" }) }
+          : c.path.endsWith("/merge")
+            ? { body: { child: kid(1, { state: "merged", closed: true }), outcome: "merged" } }
+            : undefined,
+    );
+    await expect(listChildren(LEAD_CHAT)).resolves.toHaveLength(1);
+    await stopChild(id(1));
+    await stopChild(id(1), true);
+    await expect(mergeChild(id(1))).resolves.toMatchObject({ outcome: "merged" });
+    expect(calls.map((c) => [c.method, c.path, c.body, c.space])).toEqual([
+      ["GET", `/api/threads/${LEAD_CHAT}/children`, undefined, SPACE_ID],
+      ["POST", `/api/children/${id(1)}/stop`, { discard: false }, SPACE_ID],
+      ["POST", `/api/children/${id(1)}/stop`, { discard: true }, SPACE_ID],
+      ["POST", `/api/children/${id(1)}/merge`, undefined, SPACE_ID],
+    ]);
+  });
+
+  it("review: the list with its count, and each decision's body", async () => {
+    const calls = stubApi((c) =>
+      c.path === "/api/review"
+        ? { body: { items: [item(1)], open: 1 } }
+        : { body: { item: item(1, { state: "approved" }), outcome: "merged" } },
+    );
+    await expect(listReview()).resolves.toMatchObject({ open: 1 });
+    await decideReview(id(201), { decision: "approve" });
+    await decideReview(id(201), { decision: "send_back", note: "Split it." });
+    await decideReview(id(203), { decision: "done" });
+    expect(posts(calls).map((c) => [c.path, c.body])).toEqual([
+      [`/api/review/${id(201)}/decision`, { decision: "approve" }],
+      [`/api/review/${id(201)}/decision`, { decision: "send_back", note: "Split it." }],
+      [`/api/review/${id(203)}/decision`, { decision: "done" }],
+    ]);
+  });
+
+  it("the check command, the four limits and Can lead go where the API takes them", async () => {
+    const calls = stubApi(() => ({ body: {} }));
+    await updateWorkspace(WS, { checkCommand: "pnpm test" });
+    await updateWorkspace(WS, { checkCommand: null });
+    await updateSpaceSettings({ maxChildren: 3, mergeMaxLines: 500 });
+    await updateAgent(LEAD, { canLead: true });
+    expect(calls.map((c) => [c.method, c.path, c.body])).toEqual([
+      ["PATCH", `/api/workspaces/${WS}`, { checkCommand: "pnpm test" }],
+      ["PATCH", `/api/workspaces/${WS}`, { checkCommand: null }],
+      ["PATCH", "/api/space/settings", { maxChildren: 3, mergeMaxLines: 500 }],
+      ["PATCH", `/api/agents/${LEAD}`, { canLead: true }],
+    ]);
+  });
+
+  it("the editor sends canLead only when the switch moved", () => {
+    const base = { ...blankForm(), name: "Polvo", job: "Leads." };
+    expect(toPatch(base, { ...base, canLead: true })).toEqual({ canLead: true });
+    expect(toPatch(base, base)).toEqual({});
+  });
+
+  it("a refusal reads as a plain sentence, never as the lead's tool words", async () => {
+    stubApi((c) =>
+      c.path.endsWith("/merge")
+        ? refusal(
+            409,
+            "conflict",
+            "Task 1 is still working. Wait for its report, or stop it with stop_child first.",
+            "child_busy",
+          )
+        : refusal(409, "conflict", "This review item was already decided.", "not_open"),
+    );
+    const busy = await mergeChild(id(1)).catch((e: unknown) => e);
+    expect(busy).toBeInstanceOf(ApiError);
+    expect(refusalWords(busy, "x", "Task 1")).toBe(
+      "Task 1 is still working. Wait for its report, or stop it first.",
+    );
+    const decided = await decideReview(id(201), { decision: "reject" }).catch((e: unknown) => e);
+    expect(refusalWords(decided, "x")).toMatch(/^Someone already decided this one/);
+  });
+});
+
+describe("the children strip on the real API", () => {
+  /** A lead chat with one working child, one reported, one over a limit, one closed. */
+  function stripApi(extra: Handler = () => undefined) {
+    let list = [
+      kid(1, { state: "running", reportedAt: null, files: 0, additions: 0, deletions: 0 }),
+      kid(2),
+      kid(3, {
+        state: "in_review",
+        reviewItemId: id(203),
+        files: 30,
+        additions: 1400,
+        deletions: 30,
+      }),
+      kid(4, { state: "merged", closed: true, mergedSha: "abc1234" }),
+    ];
+    const calls = stubApi((c) => {
+      const own = extra(c);
+      if (own) {
+        // The server keeps what it answered: the next read of the list has it.
+        const b = own.body as { child?: ChildDto; id?: string } | undefined;
+        const changed =
+          (own.status ?? 200) === 200 ? (b?.child ?? (b?.id ? (b as ChildDto) : null)) : null;
+        if (changed) list = list.map((x) => (x.id === changed.id ? changed : x));
+        return own;
+      }
+      if (c.path === `/api/threads/${LEAD_CHAT}/children`) return { body: { items: list } };
+      return undefined;
+    });
+    return { calls, set: (next: ChildDto[]) => (list = next) };
+  }
+
+  async function openStrip() {
+    const u = user();
+    const strip = await screen.findByTestId("children-strip");
+    expect(within(strip).getByRole("button", { expanded: false })).toHaveTextContent(
+      "4 children: 1 working, 1 waiting on you, 1 ready to merge, 1 done",
+    );
+    await u.click(within(strip).getByRole("button", { expanded: false }));
+    const row = (title: string) =>
+      within(strip)
+        .getAllByTestId("child-row")
+        .find((r) => r.textContent?.includes(title))!;
+    return { u, strip, row };
+  }
+
+  it("draws a row per child: stop while working, merge once reported, a link to the review, none on closed", async () => {
+    stripApi();
+    mount(<ChildrenStrip threadId={LEAD_CHAT} />);
+    const { u, row } = await openStrip();
+    expect(within(row("Task 1")).getByRole("button", { name: "Stop" })).toBeInTheDocument();
+    expect(within(row("Task 1")).queryByRole("button", { name: "Merge" })).toBeNull();
+    expect(within(row("Task 2")).getByRole("button", { name: "Merge" })).toBeInTheDocument();
+    expect(within(row("Task 3")).queryByRole("button", { name: "Merge" })).toBeNull();
+    expect(within(row("Task 3")).getByRole("link", { name: "Open the review" })).toHaveAttribute(
+      "href",
+      "/review",
+    );
+    const closed = row("Task 4");
+    expect(closed).toHaveClass("child-row--closed");
+    expect(within(closed).queryByRole("button", { name: /Stop|Merge/ })).toBeNull();
+    // Open goes to the child's own chat.
+    await u.click(within(row("Task 2")).getByRole("button", { name: "Open" }));
+    expect(await screen.findByText("a chat")).toBeInTheDocument();
+  });
+
+  it("stop posts discard false and says so", async () => {
+    const { calls } = stripApi((c) =>
+      c.path.endsWith("/stop") ? { body: kid(1, { state: "stopped" }) } : undefined,
+    );
+    mount(<ChildrenStrip threadId={LEAD_CHAT} />);
+    const { u, row } = await openStrip();
+    await u.click(within(row("Task 1")).getByRole("button", { name: "Stop" }));
+    expect(await screen.findByText("Stopped Task 1.")).toBeInTheDocument();
+    expect(posts(calls)).toEqual([
+      expect.objectContaining({ path: `/api/children/${id(1)}/stop`, body: { discard: false } }),
+    ]);
+  });
+
+  it("a merge over a limit says it is in the review queue, and the row links there at once", async () => {
+    const answered = kid(2, { state: "in_review", reviewItemId: id(202) });
+    const { calls } = stripApi((c) =>
+      c.path.endsWith("/merge") ? { body: { child: answered, outcome: "in_review" } } : undefined,
+    );
+    const router = mount(<ChildrenStrip threadId={LEAD_CHAT} />);
+    const { u, row } = await openStrip();
+    await u.click(within(row("Task 2")).getByRole("button", { name: "Merge" }));
+    expect(
+      await screen.findByText("Over a limit: it is in your review queue."),
+    ).toBeInTheDocument();
+    // The row now links to the review and offers no merge.
+    await waitFor(() =>
+      expect(
+        within(row("Task 2")).getByRole("link", { name: "Open the review" }),
+      ).toBeInTheDocument(),
+    );
+    expect(within(row("Task 2")).queryByRole("button", { name: "Merge" })).toBeNull();
+    await u.click(screen.getByRole("button", { name: "Open the review" }));
+    expect(router.state.location.pathname).toBe("/review");
+    expect(posts(calls)).toEqual([
+      expect.objectContaining({ path: `/api/children/${id(2)}/merge`, body: undefined }),
+    ]);
+  });
+
+  it.each([
+    ["merged", "Merged into this chat's branch."],
+    ["queued", "Approved. It merges when the lead finishes its turn."],
+    ["conflicts", "It has conflicts. The child fixes them first."],
+  ] as const)("a merge that answers %s says so", async (outcome, words) => {
+    stripApi((c) => (c.path.endsWith("/merge") ? { body: { child: kid(2), outcome } } : undefined));
+    mount(<ChildrenStrip threadId={LEAD_CHAT} />);
+    const { u, row } = await openStrip();
+    await u.click(within(row("Task 2")).getByRole("button", { name: "Merge" }));
+    expect(await screen.findByText(words)).toBeInTheDocument();
+  });
+
+  it("a refused merge is a plain sentence, and the list is read again", async () => {
+    const { calls } = stripApi((c) =>
+      c.path.endsWith("/merge")
+        ? refusal(
+            409,
+            "conflict",
+            "Task 2 is closed: its copy is gone and it does not run again.",
+            "closed",
+          )
+        : undefined,
+    );
+    mount(<ChildrenStrip threadId={LEAD_CHAT} />);
+    const { u, row } = await openStrip();
+    const before = calls.filter((c) => c.path.endsWith("/children")).length;
+    await u.click(within(row("Task 2")).getByRole("button", { name: "Merge" }));
+    expect(
+      await screen.findByText("Task 2 is already closed: its copy is gone."),
+    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(calls.filter((c) => c.path.endsWith("/children")).length).toBeGreaterThan(before),
+    );
+  });
+
+  it(`polls every ${CHILDREN_REFRESH_MS / 1000} s while a child is open, and stops when all are closed`, async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { calls, set } = stripApi();
+    mount(<ChildrenStrip threadId={LEAD_CHAT} />);
+    await screen.findByTestId("children-strip");
+    const reads = () => calls.filter((c) => c.path.endsWith("/children")).length;
+    expect(reads()).toBe(1);
+    set([kid(4, { state: "merged", closed: true })]);
+    await act(() => vi.advanceTimersByTimeAsync(CHILDREN_REFRESH_MS + 50));
+    await waitFor(() => expect(reads()).toBe(2));
+    await act(() => vi.advanceTimersByTimeAsync(CHILDREN_REFRESH_MS * 3));
+    expect(reads()).toBe(2);
+  });
+});
+
+describe("the review queue on the real API", () => {
+  function reviewApi(extra: Handler = () => undefined) {
+    const items = [
+      item(3),
+      item(7, { reasons: ["ci", "package_scripts"], files: 2, lines: 18 }),
+      item(8, {
+        kind: "pull_request",
+        reasons: ["pull_request"],
+        prUrl: "https://github.com/o/r/pull/9",
+        child: { ...item(8).child, kind: "independent", state: "pr_open" },
+      }),
+    ];
+    return stubApi((c) => {
+      const own = extra(c);
+      if (own) return own;
+      if (c.path === "/api/review") return { body: { items, open: 3 } };
+      if (c.path === "/api/space/settings")
+        return {
+          body: {
+            timezone: "UTC",
+            mergeMaxLines: 1000,
+            mergeMaxFiles: 25,
+            mergeMaxConflictFiles: 5,
+            maxChildren: 5,
+          },
+        };
+      if (c.path.endsWith("/children")) return { body: { items: [] } };
+      return undefined;
+    });
+  }
+  const entry = (title: string) =>
+    screen.getAllByTestId("review-item").find((i) => i.textContent?.includes(title))!;
+
+  it("lists each item with why it is here; a child's merge has three actions, a pull request one", async () => {
+    reviewApi();
+    mount(<ReviewPage />);
+    expect(await screen.findAllByTestId("review-item")).toHaveLength(3);
+    expect(entry("Task 3")).toHaveTextContent("Changes 1,430 lines, past the limit of 1,000");
+    expect(entry("Task 3")).toHaveTextContent("You pressed merge");
+    expect(entry("Task 7")).toHaveTextContent("Changes the scripts in package.json");
+    for (const name of ["Approve and merge", "Send back…", "Reject"])
+      expect(within(entry("Task 3")).getByRole("button", { name })).toBeInTheDocument();
+    const pr = entry("Task 8");
+    expect(
+      within(pr)
+        .getAllByRole("button")
+        .map((b) => b.textContent),
+    ).toEqual(["Done"]);
+    expect(within(pr).getByRole("link", { name: /Open the pull request/ })).toHaveAttribute(
+      "href",
+      "https://github.com/o/r/pull/9",
+    );
+  });
+
+  it("the dock's badge is the server's open count", async () => {
+    reviewApi();
+    mount(<MainDock />);
+    const dock = await screen.findByRole("navigation");
+    await waitFor(() =>
+      expect(within(dock).getByRole("link", { name: /Review/ })).toHaveTextContent("3"),
+    );
+  });
+
+  it("approve, reject and done post their decision; approve says what the merge did", async () => {
+    const calls = reviewApi((c) =>
+      c.method === "POST"
+        ? {
+            body: {
+              item: item(3, { state: "approved" }),
+              outcome: (c.body as { decision: string }).decision === "approve" ? "queued" : null,
+            },
+          }
+        : undefined,
+    );
+    const u = user();
+    mount(<ReviewPage />);
+    await screen.findAllByTestId("review-item");
+    await u.click(within(entry("Task 3")).getByRole("button", { name: "Approve and merge" }));
+    expect(
+      await screen.findByText("Approved. It merges when the lead finishes its turn."),
+    ).toBeInTheDocument();
+    await u.click(within(entry("Task 7")).getByRole("button", { name: "Reject" }));
+    expect(await screen.findByText("Rejected. The branch is kept.")).toBeInTheDocument();
+    await u.click(within(entry("Task 8")).getByRole("button", { name: "Done" }));
+    expect(await screen.findByText("Marked as done.")).toBeInTheDocument();
+    expect(posts(calls).map((c) => [c.path, c.body])).toEqual([
+      [`/api/review/${id(203)}/decision`, { decision: "approve" }],
+      [`/api/review/${id(207)}/decision`, { decision: "reject" }],
+      [`/api/review/${id(208)}/decision`, { decision: "done" }],
+    ]);
+  });
+
+  it("send back asks for a note first and posts it", async () => {
+    const calls = reviewApi((c) =>
+      c.method === "POST"
+        ? { body: { item: item(3, { state: "sent_back" }), outcome: null } }
+        : undefined,
+    );
+    const u = user();
+    mount(<ReviewPage />);
+    await screen.findAllByTestId("review-item");
+    await u.click(within(entry("Task 3")).getByRole("button", { name: "Send back…" }));
+    const dialog = await screen.findByRole("dialog");
+    await u.click(within(dialog).getByRole("button", { name: "Send back" }));
+    expect(
+      within(dialog).getByText("Write what should change. The child reads it."),
+    ).toBeInTheDocument();
+    expect(posts(calls)).toHaveLength(0);
+    await u.type(within(dialog).getByLabelText("What should change?"), "  Split it in two.  ");
+    await u.click(within(dialog).getByRole("button", { name: "Send back" }));
+    expect(await screen.findByText("Sent back to Bram.")).toBeInTheDocument();
+    expect(posts(calls)[0]).toMatchObject({
+      path: `/api/review/${id(203)}/decision`,
+      body: { decision: "send_back", note: "Split it in two." },
+    });
+  });
+
+  it("refusals read as sentences: already decided (and the queue is read again), wrong kind, a note the server wants", async () => {
+    let answer: Answer = refusal(
+      409,
+      "conflict",
+      "This review item was already decided.",
+      "not_open",
+    );
+    const calls = reviewApi((c) => (c.method === "POST" ? answer : undefined));
+    const u = user();
+    mount(<ReviewPage />);
+    await screen.findAllByTestId("review-item");
+    const reads = () => calls.filter((c) => c.path === "/api/review").length;
+    const before = reads();
+    await u.click(within(entry("Task 7")).getByRole("button", { name: "Reject" }));
+    expect(
+      await screen.findByText(
+        "Someone already decided this one. The list now shows where it stands.",
+      ),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(reads()).toBeGreaterThan(before));
+
+    answer = refusal(
+      409,
+      "conflict",
+      "A pull request item is only ticked off with done.",
+      "wrong_kind",
+    );
+    await u.click(within(entry("Task 3")).getByRole("button", { name: "Approve and merge" }));
+    expect(
+      await screen.findByText(
+        "That answer doesn't fit this item. The list now shows what it needs.",
+      ),
+    ).toBeInTheDocument();
+
+    answer = refusal(400, "validation_error", "The request is not valid.");
+    await u.click(within(entry("Task 3")).getByRole("button", { name: "Send back…" }));
+    const dialog = await screen.findByRole("dialog");
+    await u.type(within(dialog).getByLabelText("What should change?"), "x");
+    await u.click(within(dialog).getByRole("button", { name: "Send back" }));
+    expect(
+      await screen.findByText("Write what should change. The child reads your note."),
+    ).toBeInTheDocument();
+  });
+});
+
+describe("lead settings on the real API", () => {
+  const saved = {
+    timezone: "UTC",
+    mergeMaxLines: 1000,
+    mergeMaxFiles: 25,
+    mergeMaxConflictFiles: 5,
+    maxChildren: 5,
+  };
+
+  it("the four limits: only changed numbers are sent, bounds are checked here, the server's refusal shows", async () => {
+    let answer: Answer = { body: { ...saved, maxChildren: 0 } };
+    const calls = stubApi((c) =>
+      c.path === "/api/space/settings"
+        ? c.method === "GET"
+          ? { body: saved }
+          : answer
+        : undefined,
+    );
+    const u = user();
+    mount(<LeadsSettings />);
+    const helpers = await screen.findByLabelText("Helpers per lead chat");
+    expect(helpers).toHaveValue("5");
+    await u.clear(helpers);
+    await u.type(helpers, "21");
+    expect(await screen.findByText("At most 20.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
+    const lines = screen.getByLabelText("Most changed lines a lead merges on its own");
+    await u.clear(lines);
+    await u.type(lines, "100001");
+    expect(await screen.findByText("At most 100,000.")).toBeInTheDocument();
+    await u.clear(lines);
+    await u.type(lines, "1000");
+    // 0 is allowed: it turns starting children off.
+    await u.clear(helpers);
+    await u.type(helpers, "0");
+    await u.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(await screen.findByText("Saved")).toBeInTheDocument();
+    expect(posts(calls).map((c) => c.body)).toEqual([{ maxChildren: 0 }]);
+
+    answer = refusal(400, "validation_error", "The request is not valid.");
+    await u.clear(helpers);
+    await u.type(helpers, "4");
+    await u.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(await screen.findByText("The request is not valid.")).toBeInTheDocument();
+  });
+
+  it("the check command: saves, clears to null, refuses past 500 characters", async () => {
+    const folder = (checkCommand: string | null) =>
+      workspaceSchema.parse({
+        id: WS,
+        name: "book",
+        source: { kind: "path", path: "/srv/book" },
+        defaultBranch: "main",
+        status: "ready",
+        checkCommand,
+        createdAt: at(600),
+        updatedAt: at(60),
+      });
+    let current = folder("pnpm test");
+    const calls = stubApi((c) => {
+      if (c.path === "/api/workspaces") return { body: { items: [current] } };
+      if (c.method === "PATCH" && c.path === `/api/workspaces/${WS}`) {
+        current = folder((c.body as { checkCommand: string | null }).checkCommand || null);
+        return { body: current };
+      }
+      return undefined;
+    });
+    const u = user();
+    mount(<WorkspacesSettings />);
+    expect(await screen.findByTestId("check-command")).toHaveTextContent(
+      "Checks before merging: pnpm test",
+    );
+    const edit = async () => {
+      await u.click(screen.getByRole("button", { name: "More for book" }));
+      await u.click(await screen.findByRole("menuitem", { name: "Check command…" }));
+      return screen.findByRole("dialog", { name: "Checks for book" });
+    };
+
+    let dialog = await edit();
+    const field = within(dialog).getByLabelText("Check command");
+    await u.clear(field);
+    await u.type(field, "  pnpm turbo run typecheck  ");
+    await u.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("check-command")).toHaveTextContent(
+        "Checks before merging: pnpm turbo run typecheck",
+      ),
+    );
+
+    dialog = await edit();
+    await u.clear(within(dialog).getByLabelText("Check command"));
+    await u.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("check-command")).toHaveTextContent("No checks before merging"),
+    );
+
+    dialog = await edit();
+    const long = within(dialog).getByLabelText("Check command");
+    await u.click(long);
+    await u.paste("x".repeat(501));
+    expect(within(dialog).getByText("At most 500 characters.")).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled();
+
+    expect(posts(calls).map((c) => c.body)).toEqual([
+      { checkCommand: "pnpm turbo run typecheck" },
+      { checkCommand: null },
+    ]);
+  });
+});
+
+describe("a lead's live run", () => {
+  /** Follows run `r` like a chat screen, and shows the dock's review count. */
+  function Probe() {
+    const { live } = useLiveRun({ id: "r", status: "running" } as RunDto, () => Promise.resolve());
+    const open = useReview().data?.open ?? 0;
+    return (
+      <p>
+        {live?.parts.length ?? 0} parts, {open} to review
+      </p>
+    );
+  }
+
+  it("child.* and review.requested draw cards and read the children and the queue again", async () => {
+    let open = 0;
+    const calls = stubApi((c) =>
+      c.path === "/api/review" ? { body: { items: [], open } } : undefined,
+    );
+    const sources: { listeners: Map<string, (e: MessageEvent<unknown>) => void> }[] = [];
+    vi.stubGlobal(
+      "EventSource",
+      class {
+        onerror = null;
+        onopen = null;
+        listeners = new Map<string, (e: MessageEvent<unknown>) => void>();
+        constructor() {
+          sources.push(this);
+        }
+        addEventListener(type: string, fn: (e: MessageEvent<unknown>) => void) {
+          this.listeners.set(type, fn);
+        }
+        close() {}
+      },
+    );
+    mount(<Probe />);
+    await screen.findByText("0 parts, 0 to review");
+    await waitFor(() => expect(sources).toHaveLength(1));
+    const emit = (seq: number, body: Record<string, unknown>) =>
+      act(() =>
+        sources[0]!.listeners.get(body.type as string)?.(
+          new MessageEvent(body.type as string, {
+            data: JSON.stringify({ runId: "r", seq, at: at(0), ...body }),
+          }),
+        ),
+      );
+    const reviewReads = () => calls.filter((c) => c.path === "/api/review").length;
+    const before = reviewReads();
+
+    emit(1, {
+      type: "child.started",
+      childId: id(1),
+      childThreadId: id(101),
+      agentId: HELPER,
+      title: "Task 1",
+      kind: "stacked",
+      branch: "agent/task-1",
+      task: "Do it.",
+    });
+    open = 1;
+    emit(2, {
+      type: "review.requested",
+      reviewItemId: id(201),
+      childId: id(1),
+      childThreadId: id(101),
+      title: "Task 1",
+      kind: "child_merge",
+      reasons: ["lines"],
+      files: 30,
+      lines: 1400,
+    });
+    expect(await screen.findByText("2 parts, 1 to review")).toBeInTheDocument();
+    expect(reviewReads()).toBeGreaterThan(before);
+  });
+});
+
+describe("the mock refuses what the server refuses", () => {
+  const polvera = { "x-space-id": SPACE.polvera, "content-type": "application/json" };
+  type ErrorJson = { error: { code: string; details?: { reason?: string } } };
+
+  function mockApi() {
+    const server = startMockServer();
+    return (path: string, method = "GET", body?: unknown) =>
+      server.fetch(`/api${path}`, {
+        method,
+        headers: polvera,
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+  }
+
+  it("review decisions: 400 without a note, 409 wrong_kind, then not_open once decided", async () => {
+    const call = mockApi();
+    const decide = (rid: string, body: unknown) => call(`/review/${rid}/decision`, "POST", body);
+    expect((await decide(REVIEW.overLimit, { decision: "send_back" })).status).toBe(400);
+    const wrong = await decide(REVIEW.overLimit, { decision: "done" });
+    expect(wrong.status).toBe(409);
+    expect(((await wrong.json()) as ErrorJson).error.details?.reason).toBe("wrong_kind");
+    const pr = await decide(REVIEW.pullRequest, { decision: "approve" });
+    expect(((await pr.json()) as ErrorJson).error.details?.reason).toBe("wrong_kind");
+    expect((await decide(REVIEW.overLimit, { decision: "reject" })).status).toBe(200);
+    const again = await decide(REVIEW.overLimit, { decision: "reject" });
+    expect(again.status).toBe(409);
+    expect(((await again.json()) as ErrorJson).error.details?.reason).toBe("not_open");
+  });
+
+  it("merge on a child with an open item approves it and merges, as the engine does", async () => {
+    const call = mockApi();
+    const res = await call(`/children/${CHILD.overLimit}/merge`, "POST");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ outcome: "merged", child: { closed: true } });
+    const queue = (await (await call("/review")).json()) as { items: ReviewItemDto[] };
+    expect(queue.items.some((i) => i.id === REVIEW.overLimit)).toBe(false);
+  });
+
+  it("stop of a closed child is 409 closed; check command and limits keep the API's bounds", async () => {
+    const call = mockApi();
+    const closed = await call(`/children/${CHILD.merged}/stop`, "POST", {});
+    expect(closed.status).toBe(409);
+    expect(((await closed.json()) as ErrorJson).error.details?.reason).toBe("closed");
+
+    const folders = (await (await call("/workspaces")).json()) as { items: { id: string }[] };
+    const wid = folders.items[0]!.id;
+    expect(
+      (await call(`/workspaces/${wid}`, "PATCH", { checkCommand: "x".repeat(501) })).status,
+    ).toBe(400);
+    const cleared = await call(`/workspaces/${wid}`, "PATCH", { checkCommand: "" });
+    expect(await cleared.json()).toMatchObject({ checkCommand: null });
+
+    expect((await call("/space/settings", "PATCH", { maxChildren: 21 })).status).toBe(400);
+    expect((await call("/space/settings", "PATCH", { mergeMaxLines: -1 })).status).toBe(400);
+    expect(await (await call("/space/settings", "PATCH", { maxChildren: 0 })).json()).toMatchObject(
+      {
+        maxChildren: 0,
+      },
+    );
+  });
+
+  it("Can lead is saved on an agent", async () => {
+    const call = mockApi();
+    const res = await call(`/agents/${AGENT.polZine}`, "PATCH", { canLead: true });
+    expect(await res.json()).toMatchObject({ canLead: true });
+  });
+});
