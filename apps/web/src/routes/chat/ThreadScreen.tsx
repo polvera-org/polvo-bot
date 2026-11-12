@@ -2,6 +2,7 @@ import { ArchiveIcon } from "@phosphor-icons/react/dist/csr/Archive";
 import { ArrowDownIcon } from "@phosphor-icons/react/dist/csr/ArrowDown";
 import { ListBulletsIcon } from "@phosphor-icons/react/dist/csr/ListBullets";
 import { BrainIcon } from "@phosphor-icons/react/dist/csr/Brain";
+import { CaretLeftIcon } from "@phosphor-icons/react/dist/csr/CaretLeft";
 import { DotsThreeIcon } from "@phosphor-icons/react/dist/csr/DotsThree";
 import { EraserIcon } from "@phosphor-icons/react/dist/csr/Eraser";
 import { ArrowsInIcon } from "@phosphor-icons/react/dist/csr/ArrowsIn";
@@ -166,6 +167,30 @@ export function faceOf(a: {
   if (state !== "idle") return state;
   if (a.cheering) return "done";
   return a.paused ? "sleeping" : "idle";
+}
+
+/**
+ * What a child's chat calls the chat that started it: a lead's own named chat by its title, the
+ * lead's main chat by the lead's name, and before either has loaded just "the lead's chat".
+ */
+export function parentName(
+  parent: Pick<Thread, "title" | "isDefault"> | undefined,
+  leadName: string | undefined,
+): string {
+  if (!parent) return "the lead's chat";
+  return parent.isDefault === false ? parent.title : (leadName ?? parent.title);
+}
+
+/** The chevron left of the avatar in a child's chat: straight back to the lead's chat. */
+function ParentBack({ name, onClick }: { name: string; onClick: () => void }) {
+  return (
+    <IconButton
+      icon={<Icon icon={CaretLeftIcon} />}
+      aria-label={`Back to ${name}`}
+      data-testid="parent-back"
+      onClick={onClick}
+    />
+  );
 }
 
 /** Route `/chat/:threadId`. Keyed by id so all live state resets when switching threads. */
@@ -644,6 +669,14 @@ function ThreadFrame({ threadId }: { threadId: string }) {
       }
       back="/"
       backOn="phone"
+      leading={
+        isChild && thread.parentThreadId ? (
+          <ParentBack
+            name={parentName(parent, asker?.name)}
+            onClick={() => void navigate(`/chat/${thread.parentThreadId ?? ""}`)}
+          />
+        ) : null
+      }
       media={
         routine ? (
           <RoutineMark size="sm" />

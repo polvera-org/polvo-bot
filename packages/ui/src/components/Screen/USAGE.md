@@ -89,4 +89,6 @@ Tokens: `--polvo-bg`, `--polvo-border`, `--polvo-text`, `--polvo-text-muted`, `-
 - The root is a `<section>`; the title is the page's only `h1`.
 - Focus order follows the bar: back, title (when it is a button), actions, then the body, then the footer.
 - `titleAction.label` is the button's whole name; say where it goes ("Researcher, open profile").
+- With `titleAction`, the heading's content lets pointer clicks through to that button. A link or
+  button inside the title or subtitle is the exception: it keeps its own clicks.
 - Bar controls must be at least 44px; the kit's `IconButton` at `md` is.

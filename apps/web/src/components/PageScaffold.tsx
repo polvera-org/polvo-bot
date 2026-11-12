@@ -35,14 +35,30 @@ export interface PageScaffoldProps extends Omit<ScreenProps, "leading" | "fab" |
   /** `phone`: show back only on a phone (the thread, whose list is beside it on wider screens). */
   backOn?: "always" | "phone";
   /**
+   * One more control at the start of the bar, after back and before the title: a child's chat puts
+   * its "back to the lead's chat" chevron here.
+   */
+  leading?: ReactNode;
+  /**
    * The screen's one primary action. On a phone it is the floating button; on wider screens a
    * button at the end of the bar. Never pass a second one through `actions`.
    */
   primaryAction?: PrimaryAction;
 }
 
+/** The start of the bar: back, then the screen's own control. Nothing at all when both are absent. */
+function barStart(back: ReactNode, extra: ReactNode): ReactNode {
+  if (back == null && extra == null) return null;
+  return (
+    <>
+      {back}
+      {extra}
+    </>
+  );
+}
+
 /**
- * Every routed screen starts here: `Screen` from the kit, wired to the router. It decides where
+ * Every routed screen starts here:`Screen` from the kit, wired to the router. It decides where
  * back goes, and whether the primary action is a floating button (phone) or a bar button.
  *
  * See docs/design/ux.md, "Screen grammar".
@@ -52,6 +68,7 @@ export function PageScaffold({
   documentTitle,
   back,
   backOn = "always",
+  leading,
   primaryAction,
   actions,
   children,
@@ -75,7 +92,7 @@ export function PageScaffold({
     <Screen
       {...screen}
       title={title}
-      leading={showBack ? <BackButton onClick={goBack} /> : null}
+      leading={barStart(showBack ? <BackButton onClick={goBack} /> : null, leading)}
       actions={
         actions != null || (primaryAction && !phone) ? (
           <>
