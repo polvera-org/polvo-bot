@@ -153,7 +153,7 @@ steps:
       - deploy/homelab/polvo.nft
       - deploy/homelab/env.example
       - deploy/homelab/deploy.sh
-    status: doing
+    status: done
 
   - id: spawn
     phase: implement
