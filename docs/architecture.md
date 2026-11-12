@@ -294,6 +294,7 @@ in `apps/api/src/compose.ts`; the API reaches it through `OrchestrationService`.
   call holds the lead run's **lease** on its copy, so it can act during the run.
 - **Limits.** A merge over 1000 lines or 25 files, or touching CI, package scripts, migrations,
   sensitive files or agent config, becomes a row of `review_items` that only the owner decides.
+- **Scratch children** (`folder: "none"`) have no copy and no merge; `done` frees their place.
 - **Restart.** Working children become `failed` with a restart report; undelivered reports and
   approved merges are handled when the space opens (`spaceOpened`).
 

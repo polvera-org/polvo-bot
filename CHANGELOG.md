@@ -39,6 +39,30 @@
   [docs/security.md](docs/security.md#orchestration-accepted-risks). Review:
   [docs/reviews/orchestration-review.md](docs/reviews/orchestration-review.md).
 
+### The office, children with no folder, and written commits (new)
+
+- **`/office`** shows the team live, read-only: who runs now, "×N" for several runs at once, "for A,
+  B" for who each works for, the lines in use glowing. The sidebar line now reads "OVERVIEW · 3 OUT
+  OF 6 RUNNING · 2 WAITING", and Overview links to it. It polls `GET /api/office` every 2 seconds.
+  Routine and channel runs are counted but work for nobody on the page. `/team` reads the same
+  data, so a run in a child chat lights its lead's line. [docs/orchestration.md](docs/orchestration.md#the-office)
+- **Children with no folder.** `spawn` with `folder: "none"`, or from a lead in Scratch, makes a
+  scratch child: no copy, no branch, no merge; its report is the result. It ends `done`, which
+  frees its place, and `message_child` reopens it (within the limit). `merge_child`, `sync_child`
+  and `run_checks` refuse with `no_folder`. Closing it removes its scratch folder. New `children`
+  states and kind need migration 0010 (runs on start).
+- **Commit and pull request text is written for reviewers.** Keep changes and Open a pull request
+  ask the chat's agent for the message on a fork of its conversation (Claude `--fork-session`;
+  other harnesses get a plain text from the changed files), capped at 90 seconds. The host
+  validates it and defuses mentions, closing keywords, credit trailers, HTML and images. The branch
+  is `polvo/<slug>`, pushed create-only, with `-2` to `-4` or the short sha when the name is taken.
+  The body has What and why, Checks done, Technical context and a footer; the approval card shows
+  all of it. `/commit <note>` still wins. [docs/orchestration.md](docs/orchestration.md#commit-and-pull-request-text)
+- A GitHub review diffs a pull request against its own base branch, not the folder's default.
+- Fixed: a folder check stopped while its copy was being read no longer starts.
+- Accepted risks from the review: [docs/security.md](docs/security.md#orchestration-accepted-risks).
+  Review: [docs/reviews/office-review.md](docs/reviews/office-review.md).
+
 ### GitHub plugin (new)
 
 - Polvo reviews pull requests as a bot account you own: one comment review per new commit, from

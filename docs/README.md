@@ -13,7 +13,7 @@ Every doc in the repository, grouped by who it is for. New here? Start with the
 | [Memory and the sandbox](memory-and-sandbox.md) | Where an agent's memory lives and how the sandbox lets it in |
 | [Pages](pages.md) | How agents build small websites: build, private preview, publish with your OK |
 | [The Market](market.md) | Ready-made agents, skills and automations, and how updates keep your names and looks |
-| [Leads and children](orchestration.md) | A lead agent that runs children in parallel: the tools, reports, merge limits and the review queue, the check command, run slots, test databases, many chats per agent, Slack threads |
+| [Leads and children](orchestration.md) | A lead agent that runs children in parallel: the tools, reports, merge limits and the review queue, the check command, run slots, test databases, many chats per agent, Slack threads, children with no folder, commit and pull request text, the /office page |
 | [GitHub](github.md) | Pull-request reviews and small fixes by a bot account: the token, repos, Auto review and Auto fix, limits, pause, escalations, what it never does, the safety rules |
 | [Notifications](notifications.md) | Notifications on your phone or computer: turning them on (iPhone: Home Screen first), what notifies, the test; for admins, the VAPID keys |
 | [Deleting data](deleting-data.md) | Deleting a space or the whole account, and what is left behind |

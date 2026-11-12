@@ -50,7 +50,7 @@ set. Errors are `WorkspaceError` with a `code` (`confinement`, `notfound`, `busy
 | `commit(ref, { message, author, committer? }, { lease? })` | Commits the tree minus sensitive files onto the branch in the mirror, as the owner, then moves the checkout to the new commit as the harness user. `{ sha \| null, stat, skipped, skippedFiles, checkoutSynced }`. With the holding run's `lease` it runs during that run. |
 | `foldAgentCommits(ref)` | At run end: HEAD back on the app's tip, the agent's commits become uncommitted changes (CHAT-25). Waits first for leased actions on the checkout. `{ folded, commits }`. |
 | `discard(ref, { force? })` | Without `force`, `{ needsConfirm: true }` when there is unsaved work. Otherwise removes the checkout, the mirror branch and a pending merge. |
-| `push(ref, { remoteUrl, auth?, baseBranch? })` | Push `agent/<slug>` from the mirror: no `+`, never the base, nothing when there are no app commits, never CI configuration. |
+| `push(ref, { remoteUrl, auth?, baseBranch?, remoteBranch?, createOnly? })` | Push `agent/<slug>` from the mirror: no `+`, never the base, nothing when there are no app commits, never CI configuration. `remoteBranch` (an `agent/*` or `polvo/<slug>` name, at most 60 characters, checked by `assertRemoteBranch`) is where it lands; a name other than the branch's own is remembered (`remoteBranchOf(ref)`) so a later push updates the same pull request. `createOnly` pushes with `--force-with-lease=refs/heads/<name>:` (the ref must not exist); a taken name throws `stale`. Answers `{ sha, remoteBranch }`. |
 | `openPr({ remoteUrl, base, branch, title, body, token })` | GitHub REST PR, or the existing one on 422, or the compare URL. `compareUrl` is null for non-GitHub remotes. |
 
 ### Concurrency (6.6)
@@ -153,7 +153,7 @@ Pure helpers: `slugify`, `isSensitivePath`, `ciConfigPaths`, `assertPushable`, `
   or a TOFU `knownHostsFile`. Both are removed after the call. URLs with user-info are refused;
   stored remote URLs have it stripped. Nothing in a checkout can push: it holds no credential, and
   the mirror is not writable by the harness user.
-- Push: only `agent/<slug>`, refspec without `+`, never the base branch, refused when the branch
+- Push: only `agent/<slug>` (to its own name or a `polvo/<slug>` one), refspec without `+`, never the base branch, refused when the branch
   changes CI configuration (`.github/`, `.gitlab-ci.yml`, ...).
 - Tests in `test/attacks.test.ts` plant hooks (default dir and `core.hooksPath`), `core.fsmonitor`,
   pagers, editors, `credential.helper`, `core.sshCommand`, `core.alternateRefsCommand`, filter and

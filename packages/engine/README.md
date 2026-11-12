@@ -384,6 +384,15 @@ so a parent's cap counts what its children spend.
 (read-only, no tools) and its cost recorded with `budget.record({ kind: "assist" })`. If the
 harness cannot resume or answers nothing, the summary is built from the transcript instead.
 
+`runs.ask(space, sessionId, { prompt, ref, fork?, timeoutMs? })` is one short read-only run of the
+session's own conversation that answers `prompt`, or `null` (no resumable harness or conversation,
+no budget, a run holds the folder, the run failed). Billed as `assist`. With `fork: true` it
+continues a copy of the conversation (`RunRequest.fork`, `capabilities.fork`; Claude passes
+`--resume <id> --fork-session`), so the ask never shows up in the agent's next turn; a harness
+without `fork` is not asked. A fork changes nothing, so it takes no run lock and an owner message
+sent meanwhile starts at once. `timeoutMs` caps the whole ask. Writeups use it
+(`src/sessions/writeup.ts`: `createWriteups({ ask, redactor })`).
+
 A harness is never started with permissions bypassed: every chat run is `permission: "edit"`, the
 summary run `"read"`.
 
@@ -996,13 +1005,41 @@ since. After a restart of the test server (its data is in memory) `template1` is
 
 ### The check command (`src/checks/`)
 
-`createChecks({ spaces, workspaces, redactor, log, isActive, timeoutMs? })` →
-`run(space, sessionId, { env, signal?, lease? })`. `not_run` when the segment has no copy, is in
+`createChecks({ spaces, workspaces, redactor, log, isActive, timeoutMs?, audit? })` →
+`run(space, sessionId, { env, signal?, lease? })`. With `audit`, a result that ran (not `not_run`)
+is recorded as the audit action `session.checks` (target: the session id; detail: result, sha,
+dirty, detail), which the PR writeup reads for "Checks done". A `signal` already aborted, or
+aborted while the copy is read, gives `not_run` ("Stopped before it started."): the check never
+starts. `not_run` when the segment has no copy, is in
 Scratch, the folder has no `check_command`, or the copy is busy and no lease was given. Otherwise
 `/bin/sh -c <command>` in the copy as the harness user, in its own process group, with exactly
 `env`; the group is killed when it ends, on the timeout (`POLVO_CHECK_TIMEOUT_MS`, default 20
 minutes) or on the signal. Answers `{ result, sha, dirty, detail, tail, durationMs }`; `tail` is the
 last 200 lines, redacted.
+
+**Scratch children.** `spawn` with `folder: "none"`, or a lead with no folder, makes a child of
+kind `scratch` (`children.kind`, migration 0010): `workspaceId` null, no copy, no branch. Its
+succeeded run ends in state `done` (`stateAfter`), which is in `OPEN_STATES` but not counted by the
+limit; `message_child` reopens it and refuses with `limit` at the limit. `merge_child`, `sync_child`,
+`run_checks` and the owner's merge refuse with `no_folder` before any copy lookup. `closeChild`
+removes the scratch folder (refused while a run holds it). Recovery fails a busy scratch child with
+`RESTART_REPORT_SCRATCH` and archives an orphan scratch chat.
+
+### Writeups (`src/sessions/writeup.ts`, `actions.ts`)
+
+`createWriteups({ ask?, redactor })` → `{ writeup(space, sessionId, facts), plain(facts) }`. The
+commit message, branch slug, PR title, summary, context and the commands run come from one
+`runs.ask` on a fork, capped at `WRITEUP_ASK_TIMEOUT_MS` (90 s), taken only when nothing holds the
+copy. `parseWriteup` validates every field; any failure, a timeout or no fork gives the plain
+writeup from the changed files. Text is redacted, then `defuse`d (mentions, closing-keyword
+references, credit trailers, HTML, images; code left alone; `defuseCommitBody` also drops a trailing
+trailer block). `composePrBody` lays out What and why, Checks done, Technical context and a footer.
+The commit goes through `commit-tree -F -`. The remote name is `polvo/<slug>`, pushed create-only
+(`push({ remoteBranch, createOnly })`), then `-2` to `-4` and the short sha when taken; a recorded
+name is reused. `commit` with an explicit message, and a PR with an explicit title and body, make
+no ask. The PR review checkout (`workdir.ts`) diffs against the pull request's own base
+(`baseRef`); a name the check refuses falls back to the folder's base and `meta.json` gets
+`baseNote`.
 
 ### Tests
 

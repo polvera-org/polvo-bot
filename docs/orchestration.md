@@ -63,6 +63,28 @@ the owner writes to the child directly. Its budget is an ordinary run cap of its
 space's and the agent's weekly caps and the limit of live children bound what children spend,
 not the lead's own run cap. A child's cost shows under the lead.
 
+## Children with no folder (scratch)
+
+A lead that is working in Scratch (no folder), or that passes `folder: "none"` to `spawn`, starts a
+**scratch child**: kind `scratch`. It has no copy, no branch and nothing to merge. It works in a
+scratch folder of its own, for research, writing and anything that does not change a repository.
+Its report is the result.
+
+- A lead with no folder of its own can only spawn scratch children. `base` is refused for one
+  (`needs_repository`): there is no branch to start from.
+- `merge_child`, `sync_child`, `run_checks` on it and the owner's merge button refuse with
+  `no_folder`.
+- When its run succeeds the child is `done`, not `reported`. A `done` child still counts as open,
+  but it **frees its place**: it does not count against the limit of live children.
+- `message_child` on a `done` child reopens it (`queued`) and takes the place back. At the limit
+  it refuses with `limit`, like `spawn`.
+- A scratch child that fails or is stopped keeps its place, like any child.
+- It stays open, with its scratch folder on disk, until the lead closes it: `stop_child` with
+  `discard: true`. Closing removes the scratch folder. It is refused while a run
+  still holds the folder.
+- After a restart, a working scratch child becomes `failed` with a report that points to its chat
+  (there is no copy to look in). A scratch chat left half made by a crash is archived.
+
 ## The lead's tools
 
 `child` in every input is the child's id, the first 8 or more characters of it, or its title
@@ -73,7 +95,7 @@ that says what to do next; the codes are listed in
 
 | Tool | Input | What it does | Answer |
 | --- | --- | --- | --- |
-| `spawn` | `agent`, `task`, optional `context`, `title`, `base` (`lead` or `branch`), `folder` | Checks the team line, the limit of live children, the folder and the budget; commits the lead's work (stacked); makes the chat and its copy; sends the task. Does not wait for the child | `{ child, chat, agent, title, kind, branch, state: "queued" }` |
+| `spawn` | `agent`, `task`, optional `context`, `title`, `base` (`lead` or `branch`), `folder` (a folder, or `"none"`) | Checks the team line, the limit of live children, the folder and the budget; commits the lead's work (stacked); makes the chat and its copy; sends the task. Does not wait for the child | `{ child, chat, agent, title, kind, branch, state: "queued" }` |
 | `children` | none | The open children and the ten most recently closed | Per child: `state`, `closed`, `branch`, `files`, `lines`, `behind` (commits of the lead's or base branch it lacks), `checks`, `checksStale`, `cost`, `pr`, `note` |
 | `message_child` | `child`, `text` | Writes to the child. A working child reads it after its current run | `{ state, queued }` |
 | `stop_child` | `child`, optional `discard` | Removes the child's waiting messages and stops its run. With `discard: true` it also closes the child: its work is committed to its branch, the copy is removed, the chat archived. A run that has not ended within 15 seconds of the stop is not discarded (`child_busy`) | `{ state, closed }` |
@@ -136,6 +158,7 @@ from Slack. For a default chat it is posted top-level in the direct message.
 | `running` | Its run has a slot | no |
 | `waiting` | Its run waits for an approval | no |
 | `reported` | Its last run succeeded; the report is stored | no |
+| `done` | Scratch child only: its last run succeeded. Frees its place; `message_child` reopens it | no |
 | `failed` | Its last run did not succeed, or a restart stopped it | no |
 | `stopped` | The lead or the owner stopped it | only with `discard` |
 | `conflicts` | A merge or a sync found conflicts | no |
@@ -144,7 +167,7 @@ from Slack. For a default chat it is posted top-level in the direct message.
 | `merged` | Its work is in the lead's branch | yes |
 | `rejected` | The owner rejected the merge | yes |
 
-A closed child never runs again. Its branch is kept, except after a merge. Writing to a child
+A closed child never runs again. A `done` child is not closed. Its branch is kept, except after a merge. Writing to a child
 directly (as the owner) wakes it again like any chat; it then reports again.
 
 ## The merge limits and the review queue
@@ -285,6 +308,72 @@ Every agent has a **default chat**, and any number of others.
 - `new` or `/new` in Slack answers "Use New chat in the app to start another conversation. clear
   resets this one." `stop`, `status` and `clear` work as before.
 
+## Commit and pull request text
+
+When the owner presses Keep changes, or opens a pull request from a chat, the text that goes out
+is written for reviewers by the chat's own agent, not copied from its reply to the owner.
+
+- **How it is asked.** The host asks the chat's agent for a writeup (commit message, branch name,
+  pull request title, summary, context, the commands it ran) in one short run on a **fork** of the
+  conversation. With Claude that is `--resume <id> --fork-session`: the ask and the answer never
+  show up in the agent's next real turn. A harness that cannot fork is not asked; it gets the plain
+  writeup built from the list of changed files. The ask is read-only, takes no run slot and no
+  run lock, is billed as `assist` and is cut off after **90 seconds** (then the plain writeup is
+  used). A message the owner sends meanwhile starts at once.
+- **Validation.** Every field is checked: a Conventional Commits subject of at most 72
+  characters, a kebab branch slug, limits on each length, and no reply-to-the-owner wording ("Sure,",
+  "Done!", "I've", first person). A field that fails sends the whole writeup to the plain fallback.
+  Secrets are redacted.
+- **Defusing.** The text is the agent's words, and the agent may have read hostile text. Before it
+  reaches git or GitHub, the host puts `@mentions` in backticks, puts the references after a
+  closing keyword ("Fixes #12", issue and PR URLs) in backticks, drops `Co-authored-by:`,
+  `Signed-off-by:` and other credit trailers, drops HTML comments and tags, and turns images into
+  their alt text and links into their text. Code spans and fenced code are left alone. A trailing
+  block of `Key: value` lines is dropped from the commit body.
+- **The remote branch** is `polvo/<slug>`, from the writeup. A new name is pushed create-only (a
+  lease that expects the branch not to exist), never forced. If someone made that name since, the
+  push goes to `-2`, `-3`, `-4`, then the short commit sha, and the chat says which. A branch
+  pushed before keeps its name, so a later push updates the same pull request.
+- **The pull request body** has four parts, laid out by the host: What and why; Checks done (the
+  newest `run_checks` result for the chat, with its commit and whether it had unsaved changes, then
+  the commands the agent says it ran, labelled as its own account); Technical context when there is
+  some; and a footer naming the chat and the agent. The approval card shows the whole body, as it
+  will be sent.
+- **An explicit message wins.** `/commit <note>` (or a title and body passed by the owner, or by a
+  lead for its child) is used as given, and no ask is made.
+
+Code: `packages/engine/src/sessions/writeup.ts` and `actions.ts`.
+
+## The office
+
+`/office` shows the team live, read-only: the same picture as `/team`, with who is running now,
+how many runs of each at once, and who each one works for. A tap opens that agent's main chat. The
+header says "5 of 6 running · 2 waiting".
+
+The sidebar has a line at the top of the chat list: "OVERVIEW · 3 OUT OF 6 RUNNING · 2 WAITING".
+Overview links to `/office`. The numbers are the run slots of the whole process
+(`GET /api/instance/capacity`): how many runs have a slot, and how many wait for one.
+
+On the picture and in the list:
+
+- **"for A, B"** under a name: the agents (and you) this agent is working for right now. "for
+  Polvo, Juno +2" shows two names and counts the rest. Working for you alone just says "Working".
+- **"×N"**: that agent has N runs going at once.
+- A line between two agents glows while the lower one works for the upper one.
+
+The page polls `GET /api/office` every **2 seconds** while the tab is visible. If it cannot be read,
+the team is drawn without live state and the header says it is trying again.
+
+**Who a run works for**, first match:
+
+1. The agent of its parent run (a `delegate` helper works for its caller).
+2. For a run in a child chat, the agent of the lead's chat.
+3. You, for a run in your own chat.
+
+Routine runs (`automation`) and channel runs (Slack, Telegram) work for nobody: they are counted in
+"running", not listed under anyone, even when it is your own Telegram message. The agent itself and
+a deleted agent are never listed as an asker.
+
 ## API
 
 | Route | What |
@@ -299,6 +388,7 @@ Every agent has a **default chat**, and any number of others.
 | `PATCH /api/threads/:id` | Also `title` and `archived` |
 | `POST /api/threads/:id/reset` | `mode: "clear"` or `"compact"` |
 | `GET /api/instance/capacity` | Run slots of the whole process |
+| `GET /api/office` | Who is working now, in the caller's space. `{ agents, capacity }`: per agent with a run that has not ended, `{ agentId, running, waiting, workingFor }`; `running` runs have started, `waiting` are queued for a slot, `workingFor` lists askers `{ kind: "owner" \| "agent", agentId, name }`, deduped, you first then by name. Agents with nothing running are left out. `capacity` is the same as above. Any signed-in member of the space |
 
 ## Where the code is
 
@@ -310,7 +400,8 @@ Every agent has a **default chat**, and any number of others.
 | Test databases | `packages/engine/src/testdb/` |
 | Trial merges, merges into a copy, conflicts, the lease | `packages/workspaces/src/merge.ts`, `locks.ts` ([README](../packages/workspaces/README.md#merges-between-chats-orchestration-design-7)) |
 | Tables `children`, `review_items` | `packages/db/src/schema/tenant.ts`, `src/repos/orchestration.ts`, `src/repos/review.ts` |
-| Routes | `apps/api/src/routes/children.ts`, `review.ts`, `threads.ts` |
+| Routes | `apps/api/src/routes/children.ts`, `review.ts`, `threads.ts`, `office.ts` |
+| The office page, the sidebar line | `apps/web/src/routes/office/`, `apps/web/src/layout/SlotMeter.tsx` |
 
 ## Known limits
 

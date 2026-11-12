@@ -113,6 +113,13 @@ read files in the pull request's folder, with no shell, no web, no app tools and
 [Safety](#the-safety-rules-in-plain-words)). The Claude Code adapter enforces that. The Cursor
 adapter cannot yet be held to it, so Polvo refuses rather than run it with less protection.
 
+### The diff a review sees
+
+A review run reads the pull request's diff against the pull request's **own base branch**, which
+may not be the repository's default (a pull request into `dev` is not diffed against `main`). If
+the base branch's name is one Polvo's checks refuse, the diff is against the folder's base branch
+and the run's `meta.json` carries a `baseNote` saying so.
+
 ### Daily limits
 
 Each repository has two limits a day:
