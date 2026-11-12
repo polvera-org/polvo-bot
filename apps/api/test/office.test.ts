@@ -184,6 +184,67 @@ describe.skipIf(!reachable)("GET /api/office", () => {
     expect(edges.find((e) => e.fromAgentId === Polvo && e.toAgentId === Scout)?.inUse).toBe(true);
   });
 
+  // The owner's live case: Polvo spawned Scout as an independent child; Scout's first run in its
+  // child chat waits for a slot, handed over by the lead's run (and, after a restart, without it).
+  it("counts an independent child's first queued run for the lead, and lights the lead's line", async () => {
+    const created = await w.call("POST", "/api/spaces", { cookie, body: { name: "Child case" } });
+    expect(created.statusCode).toBe(201);
+    const sp = spaceSchema.parse(created.json()).id;
+    const polvo = await agent("Polvo", sp);
+    const scout = await agent("Scout", sp);
+    expect((await w.call("POST", "/api/team/edges", { cookie, space: sp, body: { fromAgentId: polvo, toAgentId: scout } })).statusCode).toBe(201);
+
+    const leadChat = await thread(sp, polvo);
+    const childChat = await thread(sp, scout, leadChat);
+    const { leadRun, childRun } = await inTenant(sp, async (db) => {
+      const segment = async (threadId: string, agentId: string, origin: string) =>
+        (
+          await db.execute<{ id: string }>(sql`
+            insert into sessions (kind, agent_id, origin_kind, thread_id, segment_index, started_reason)
+            values ('chat', ${agentId}, ${origin}, ${threadId}, 0, 'first') returning id`)
+        ).rows[0]!.id;
+      const leadSession = await segment(leadChat, polvo, "owner");
+      const leadRun = (
+        await db.execute<{ id: string }>(sql`
+          insert into runs (session_id, thread_id, agent_id, harness, status, origin)
+          values (${leadSession}, ${leadChat}, ${polvo}, 'fake', 'running', 'owner') returning id`)
+      ).rows[0]!.id;
+      await db.execute(sql`
+        insert into children (parent_thread_id, child_thread_id, kind, task, state, grants, spawned_by_run_id)
+        values (${leadChat}, ${childChat}, 'independent', 'look around', 'queued', '{"tools":[],"credentials":[]}'::jsonb, ${leadRun})`);
+      const childSession = await segment(childChat, scout, "delegation");
+      const childRun = (
+        await db.execute<{ id: string }>(sql`
+          insert into runs (session_id, thread_id, agent_id, harness, status, origin, parent_run_id)
+          values (${childSession}, ${childChat}, ${scout}, 'fake', 'queued', 'delegation', ${leadRun}) returning id`)
+      ).rows[0]!.id;
+      return { leadRun, childRun };
+    });
+    expect(leadRun).not.toBe(childRun);
+
+    const check = async () => {
+      const o = officeSchema.parse((await w.call("GET", "/api/office", { cookie, space: sp })).json());
+      expect(o.agents.find((a) => a.agentId === scout)).toEqual({
+        agentId: scout,
+        running: 0,
+        waiting: 1,
+        workingFor: [{ kind: "agent", agentId: polvo, name: "Polvo" }],
+      });
+      const edges = (await w.call("GET", "/api/team/edges", { cookie, space: sp }))
+        .json<{ items: unknown[] }>()
+        .items.map((e) => delegationEdgeSchema.parse(e));
+      expect(edges.find((e) => e.fromAgentId === polvo && e.toAgentId === scout)?.inUse).toBe(true);
+    };
+    // With parent_run_id pointing at the lead's run.
+    await check();
+    // Without it (the thread path alone), and with the lead's run ended.
+    await inTenant(sp, async (db) => {
+      await db.execute(sql`update runs set parent_run_id = null where id = ${childRun}`);
+      await db.execute(sql`update runs set status = 'succeeded' where id = ${leadRun}`);
+    });
+    await check();
+  });
+
   it("shows only the caller's space", async () => {
     const created = await w.call("POST", "/api/spaces", { cookie, body: { name: "Second" } });
     expect(created.statusCode).toBe(201);
