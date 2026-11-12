@@ -193,7 +193,7 @@ steps:
       - apps/api/src/routes/review.ts
       - packages/engine/test/orchestration
       - apps/api/test/review.test.ts
-    status: doing
+    status: done
 
   - id: lead-prompt
     phase: implement
@@ -219,7 +219,7 @@ steps:
       - apps/web/src/routes/review
       - apps/web/src/routes/settings
       - apps/web/src/routes/agents/editor
-    status: todo
+    status: doing
 
   - id: e2e
     phase: implement
@@ -228,7 +228,7 @@ steps:
     depends_on: [merge-review, lead-prompt, test-db]
     artifacts:
       - apps/api/test/e2e/orchestration.test.ts
-    status: todo
+    status: doing
 
   # ---- verify ---------------------------------------------------------------------------------------
   - id: review
