@@ -193,6 +193,35 @@ describe("outbound", () => {
     });
   });
 
+  it("answers a top-level direct message top-level, with no thread_ts, and clears its working mark", async () => {
+    env = await connected();
+    const root = await env.fake.message(env.app.id, { user: OWNER, text: "what is on today?" });
+    await env.fake.waitFor(() => received(env!).length === 1);
+    expect(received(env)[0]).toMatchObject({ place: { kind: "dm" }, isThreadReply: false });
+    // The engine answers a direct message's default chat without a conversation key.
+    await channelOf(env).send({ placeId: env.dm, text: "Two meetings." });
+    expect(env.fake.posts).toHaveLength(1);
+    expect(env.fake.posts[0]).toMatchObject({ channel: env.dm, text: "Two meetings." });
+    expect(env.fake.posts[0]!.threadTs ?? null).toBeNull();
+    await env.fake.waitFor(() => env!.fake.reactions.some((r) => r.op === "remove"));
+    expect(env.fake.reactions.find((r) => r.op === "remove")).toMatchObject({
+      ts: root.ts,
+      name: "eyes",
+    });
+  });
+
+  it("a reply in a direct message's thread keeps that thread's key", async () => {
+    env = await connected();
+    const root = await env.fake.message(env.app.id, { user: OWNER, text: "top" });
+    await env.fake.message(env.app.id, { user: OWNER, text: "in the thread", thread_ts: root.ts });
+    await env.fake.waitFor(() => received(env!).length === 2);
+    const [top, reply] = received(env);
+    expect(top).toMatchObject({ isThreadReply: false, conversationKey: `${env.dm}:${root.ts}` });
+    expect(reply).toMatchObject({ isThreadReply: true, conversationKey: `${env.dm}:${root.ts}` });
+    await channelOf(env).send({ conversationKey: reply!.conversationKey, placeId: env.dm, text: "ok" });
+    expect(env.fake.posts[0]).toMatchObject({ threadTs: root.ts });
+  });
+
   it("splits a long reply into several posts in the same thread", async () => {
     env = await connected();
     const text = Array.from(
