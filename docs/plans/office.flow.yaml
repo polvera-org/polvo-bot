@@ -95,7 +95,7 @@ steps:
     title: "Owner looks at /office and the sidebar line in the browser, light, dark and phone, and says what to change (human)"
     depends_on: [office-proto]
     artifacts: []
-    status: doing
+    status: done
 
   # ---- implement, wave 2 ----------------------------------------------------------------------------
   - id: office-wire
@@ -106,7 +106,7 @@ steps:
     artifacts:
       - apps/web/src/api
       - apps/web/src/routes/office
-    status: todo
+    status: doing
 
   # ---- verify ---------------------------------------------------------------------------------------
   - id: review
