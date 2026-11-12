@@ -148,7 +148,7 @@ fails, set `POLVO_MODEL_PROXY=off`, restart, and report which route or status fa
 
 ## Orchestration: accepted risks
 
-From the orchestration review (`docs/reviews/orchestration-review.md`). Each holds while every
+How leads and children work: [orchestration.md](orchestration.md). From the orchestration review (`docs/reviews/orchestration-review.md`). Each holds while every
 space on the host is the owner's.
 
 - **Ephemeral loopback ports (M2).** `polvo.nft` lets pool users connect to the ephemeral port
@@ -179,10 +179,13 @@ space on the host is the owner's.
   fork into a new session) survives the process-group kill. It lives on as the pool user, with
   the same reach as the agent itself, and may hold a slot-range port and the run's test-database
   address (which stops working at that slot's next run: each run gets a fresh password).
+- **A lead and its children share a user (design 16.2).** They run as the same pool user of the
+  space, so a lead can read a child's copy on disk and copy files by hand. The merge limits bind
+  the host's merge, not that.
 - **Cross-slot test servers (design 16.2).** The slot port range matches the port only: a pool
   user of one space can reach another space's test server on that space's slot ports.
 
-**Deferred: S-03, a separate OS user per run.** It closes m7 (no shared `/proc`) and m12 (kill
-the run's user, or its cgroup). A network namespace per run (a private loopback, with the
+**Deferred: S-03, a separate OS user per run.** It closes m7 (no shared `/proc`), m12 (kill
+the run's user, or its cgroup) and a lead reading its children's copies. A network namespace per run (a private loopback, with the
 proxies reached over a veth or a unix socket) closes M2, m8 and the cross-slot exposure, and
 removes the slot and ephemeral rules. Plan both together.

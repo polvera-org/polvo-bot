@@ -58,6 +58,7 @@ set. Errors are `WorkspaceError` with a `code` (`confinement`, `notfound`, `busy
 | Function | What it does |
 | --- | --- |
 | `acquireRun(checkoutPath)` | Hold a checkout for one harness process; returns `release()`, the run's **lease**. Waits for an action in progress. |
+| `revokeLease(checkoutPath, lease)` | The run holding `lease` is ending: no leased action starts on the checkout from now on, though the checkout stays held until the lease is called. One already past its check finishes, and `settle` waits for it. A later run's lease is left alone. The runner calls it as soon as a run starts ending. |
 | `isRunning(checkoutPath)` | A run holds or waits for the checkout. |
 
 `commit`, `discard`, `carryCheckout`, `push`, `mergeInto`, `takeConflicts`, `finishMerge` and
@@ -72,9 +73,9 @@ to the run that holds the checkout, they run during that run (a host tool call o
 any other lease throws `busy`. Leased actions are serialized per checkout by a second mutex and
 re-check the holder once they have it. Calling the lease clears the holder at once (no new leased
 action starts; one queued throws `busy`), then releases the checkout only after the leased action
-in flight finished; `isRunning` stays true until then. `CheckoutLocks.action(key, fn, { lease })`
-and `CheckoutLocks.settle(key)` (resolves when no leased action runs or waits) are the building
-blocks. `discard`, `push`, `syncToBase`, `carryCheckout` and `removeChild` take no lease: they are
+in flight finished; `isRunning` stays true until then. `CheckoutLocks.action(key, fn, { lease })`,
+`CheckoutLocks.revoke(key, lease)` and `CheckoutLocks.settle(key)` (resolves when no leased action
+runs or waits) are the building blocks. `discard`, `push`, `syncToBase`, `carryCheckout` and `removeChild` take no lease: they are
 never called inside a run.
 
 ### Merges between chats (orchestration design 7)
@@ -84,7 +85,7 @@ against the mirror, and changes a copy's files and `.git` only with plumbing as 
 
 | Function | What it does |
 | --- | --- |
-| `tryMerge({ mirrorPath, from, into })` | Trial merge with `git merge-tree --write-tree`. Changes nothing (no ref, no copy). `{ upToDate, clean, conflicts, tree, mergeBase, fromTip, intoTip, stat }`; `conflicts` sorted. `stat` is `from` against the merge base with `--no-renames`: `{ files, additions, deletions, paths, packageScriptsChanged }`. A rename counts as a deletion plus an addition (both paths, every line); a binary file is a file with 0 lines. |
+| `tryMerge({ mirrorPath, from, into })` | Trial merge with `git merge-tree --write-tree`. Changes nothing (no ref, no copy). `{ upToDate, clean, conflicts, tree, mergeBase, fromTip, intoTip, stat }`; `conflicts` sorted. `stat` is `from` against the merge base with `--no-renames`: `{ files, additions, deletions, paths, packageScriptsChanged, symlinks }`. A rename counts as a deletion plus an addition (both paths, every line); a binary file is a file with 0 lines. `symlinks` lists the paths that are a symbolic link on `from`'s side (new mode 120000, `git diff --raw`), sorted: a link named `.github` or `.husky` would hide what is under it from path rules. |
 | `divergence({ mirrorPath, from, into })` | `{ ahead, behind }`: commits `from` has that `into` lacks, and the reverse. `into` may also be the base branch. |
 | `mergeInto({ from, into: CheckoutRef, message, author, expect? }, { lease? })` | Inside the copy's lock: the copy's HEAD must be its branch tip (`refused`, "commit this copy first"); `expect` tips that moved: `stale`; not clean: `conflict` with the paths; up to date: returns the tip. Then moves the copy's files first (`read-tree -m -u`, as the harness user; an unsaved edit in the way: `refused`, nothing changed), then a merge commit (always two parents) and `update-ref` guarded by the old tip, then the copy's HEAD. `{ sha, fromTip, checkoutSynced }`. Serves a child into its lead and a lead into its child (sync). |
 | `takeConflicts({ from, into }, { lease? })` | Writes a conflicted merge into the copy as unsaved changes, with markers. Records the pending merge in `<mirror>/polvo/merge/<slug>` first with `written: false`, moves the files, resets the copy's index to HEAD, then marks it `written: true`. No ref changes. Refuses (`refused`) when a merge is already pending or nothing conflicts. `{ conflicts, fromTip }`. |

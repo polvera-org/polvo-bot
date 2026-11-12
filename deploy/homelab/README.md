@@ -33,12 +33,17 @@ phone / laptop ── HTTPS on the tailnet ──▶ tailscale serve (section 8)
 polvo-api.service   one Node 22 process, user `polvo`
   127.0.0.1:4420 app + API     127.0.0.1:4430 pages
   127.0.0.1:4421 MCP tool proxy   127.0.0.1:4422 egress proxy   127.0.0.1:4423 model proxy
-  └─ harness children (claude, cursor-agent), one per run,
-     as the space's pool user polvo-agent-NN, through /usr/bin/setpriv
+  └─ harness children (claude, cursor-agent), one per run slot (POLVO_MAX_RUNS),
+     as the space's pool user polvo-agent-NN, through /usr/bin/setpriv;
+     each slot's own test servers on 127.0.0.1:20000+100×slot (100 ports)
   └─ sandboxed checks (GitHub Auto fix) as a slot user polvo-untrusted-NN
 polvo-db.service    Postgres 17 + pgvector in Docker, 127.0.0.1:POLVO_PG_PORT (default 5432)
-polvo-firewall.service   nftables: pool users may only reach 4421, 4422 and 4423 on loopback;
-                         slot users only 4422
+polvo-test-db       optional throwaway Postgres for the runs' test databases, data in memory,
+  (container)       127.0.0.1:POLVO_TEST_PG_PORT (default 5442); started by install, kept up by
+                    Docker's restart policy
+polvo-firewall.service   nftables: pool users may only reach 4421, 4422, 4423, the test
+                         Postgres, the run slots' ports and the ephemeral port range, on loopback
+                         addresses; slot users only 4422
 polvo-backup.timer  nightly dump + data archive into /var/backups/polvo
 ```
 
@@ -50,8 +55,8 @@ Nothing listens on the LAN or the tailnet except `tailscaled` or your proxy (and
 | --- | --- | --- |
 | `/opt/polvo/releases/<sha12>/` | `<admin>`, read-only to others | Built code, one folder per release |
 | `/opt/polvo/current` | root | Symlink to the active release; the units run from here |
-| `/opt/polvo/stack/compose.yaml` | root | Postgres |
-| `/opt/polvo/stack/.env` | root 0644 | `POLVO_PG_PORT`, rendered by `install` from `polvo.env` |
+| `/opt/polvo/stack/compose.yaml` | root | Postgres, and the test Postgres (`test-db`) |
+| `/opt/polvo/stack/.env` | root:root 0600 | `POLVO_PG_PORT`, and with a test Postgres `POLVO_TEST_PG_PORT` and `POLVO_TEST_PG_PASSWORD`, rendered by `install` from `polvo.env`. Root-only because it holds that password; every compose command here runs as root |
 | `/etc/polvo/polvo.env` | root:polvo 0640 | App configuration and secrets (`env.example`) |
 | `/etc/polvo/postgres.env` | root:root 0600 | Postgres password (`postgres.env.example`) |
 | `/etc/polvo/polvo.nft` | root 0644 | Egress filter, rendered from `polvo.nft` |
@@ -97,6 +102,8 @@ only these two were considered.
 # Base tools. util-linux gives /usr/bin/setpriv (the privilege drop); nftables the egress filter.
 sudo apt-get update
 sudo apt-get install -y ca-certificates curl git openssl rsync nftables util-linux
+git --version                        # 2.38 or newer: polvo-api does not start with an older git
+                                     # (merging children uses git merge-tree --write-tree)
 
 # Node 22 from NodeSource, so it lands in /usr/bin/node where the unit expects it.
 # (A per-user Node from nvm is invisible to the service.) Read the script before piping it.
@@ -190,6 +197,16 @@ In `polvo.env`, fill in (each line in `env.example` says what it is):
 - `CREDENTIALS_MASTER_KEY`: `openssl rand -hex 32`.
 - `POLVO_SETUP_TOKEN`: `openssl rand -hex 16`.
 - `POLVO_CLAUDE_BIN`: what `command -v claude` prints (section 2).
+- The test Postgres (optional; leave all three empty or commented to turn it off):
+  `POLVO_TEST_PG_PORT` (default 5442; not `POLVO_PG_PORT`, not in the run slots' range, not in
+  the ephemeral range), `POLVO_TEST_PG_PASSWORD` (`openssl rand -hex 24`: at least 16 letters or
+  digits, since it also goes in the URL) and `POLVO_TEST_PG_URL`
+  (`postgres://postgres:<POLVO_TEST_PG_PASSWORD>@127.0.0.1:<POLVO_TEST_PG_PORT>/postgres`).
+  `install` checks all three. Each run then gets its own empty database as
+  `POLVO_TEST_DATABASE_URL` (docs/orchestration.md).
+- `POLVO_MAX_RUNS`: harness processes at once. `env.example` starts at 6 (five children plus the
+  slot kept for you and the lead; the code default is 4). Each slot owns 100 ports from 20000,
+  and the firewall opens exactly that range, so rerun `install` after changing it.
 - Leave `POLVO_ISOLATION=users`, `POLVO_AGENT_POOL=61001-61008`, `POLVO_UNTRUSTED_POOL=62001-62004`
   and `POLVO_DATA_DIR=/var/lib/polvo` unless you have a reason. Never set `POLVO_GITHUB_API_BASE`
   or `POLVO_GITHUB_GIT_BASE` (test values; `install` refuses loopback ones).
@@ -214,16 +231,26 @@ It prints what it will make sure of and asks once. Then, creating only what is m
 - the directories in section 1 with their owners and modes (top level only, never recursive),
   plus `untrusted/slot-<uid>/` (0711) above each slot's HOME and work folder, and
   `untrusted/bin/` (0755) for the engine's `pnpm` shim;
-- `/etc/polvo/polvo.nft` for those uid ranges, checked with `nft -c` before it is written;
+- `/etc/polvo/polvo.nft` for those uid ranges, the test Postgres port, the run slots' ports
+  (20000 to 20000 + 100 × `POLVO_MAX_RUNS` - 1) and the ephemeral port range read from
+  `/proc/sys/net/ipv4/ip_local_port_range`, checked with `nft -c` before it is written (a
+  placeholder left unreplaced stops it);
 - the units in `/etc/systemd/system/`, `/usr/local/sbin/polvo-backup` and `polvo-restore`,
-  `/opt/polvo/stack/compose.yaml` and `/opt/polvo/stack/.env` (the Postgres port);
+  `/opt/polvo/stack/compose.yaml` and the root-only `/opt/polvo/stack/.env` (the Postgres port,
+  and the test Postgres's port and password);
 - the Docker volume `polvo_pgdata`;
 - then it enables and starts `polvo-firewall`, `polvo-db` (pulls the Postgres image and waits
-  until it is healthy) and `polvo-backup.timer`, and enables `polvo-api` without starting it.
+  until it is healthy) and `polvo-backup.timer`, starts the test Postgres `polvo-test-db` when
+  `POLVO_TEST_PG_URL` is set (recreated when its port or password changed; its data is in memory
+  anyway), and enables `polvo-api` without starting it.
 
 Before changing anything it checks `polvo.env`: the pool ranges, that `DATABASE_URL` uses
 `POLVO_PG_PORT` and that no other program holds that port, that `POLVO_CLAUDE_BIN` is an
-executable the service can see, and that no fake-GitHub base is set.
+executable the service can see, and that no fake-GitHub base is set. For this round's settings:
+`POLVO_MAX_RUNS` is 1 to 64; the three test Postgres variables agree with each other, the port is
+not `POLVO_PG_PORT`, not in the run slots' range and not taken by another program; and the
+ephemeral range overlaps none of 4420-4430, the Postgres ports or the run slots. It never changes
+that sysctl: it is host-wide.
 
 A file that already exists but differs is shown as a diff and replaced only if you say yes.
 Rerunning `install` is safe and is how unit or firewall changes from a new release are applied.
@@ -252,11 +279,21 @@ sudo chown root:polvo /etc/polvo/polvo.env && sudo chmod 0640 /etc/polvo/polvo.e
    `setpriv --reuid=<uid> --regid=<gid> --init-groups --inh-caps=-all --ambient-caps=-all
    --bounding-set=-all`, so the child holds no capability and, with `NoNewPrivileges`, can never
    gain one. The unit file explains each capability.
-3. *Filtered egress.* `polvo.nft` rejects every packet from the pool uids except TCP to
-   127.0.0.1 ports 4421 (tool proxy), 4422 (egress proxy) and 4423 (model proxy, which adds the
-   Claude token host-side). The egress proxy then allows only the model's hosts, plus
-   `POLVO_EGRESS_ALLOW`, or any public host when a workspace has network on. Slot uids get 4422
-   only. `polvo-api` refuses to start if the table is not loaded.
+3. *Filtered egress.* `polvo.nft` rejects every packet from the pool uids except, on loopback:
+   - TCP to ports 4421 (tool proxy), 4422 (egress proxy) and 4423 (model proxy, which adds the
+     Claude token host-side);
+   - TCP to the test Postgres port (only when `POLVO_TEST_PG_URL` is set), the run slots' ports
+     and the ephemeral port range, each only to a loopback address (`127.0.0.0/8`, `::1`), not to
+     the host's own LAN or tailnet address. The slots' ports are where a run's own test servers
+     listen (`POLVO_PORT_BASE`); the ephemeral range is for a test server bound to port 0;
+   - reply packets (`ct direction reply`) of a connection someone else opened, so a pool user's
+     own test server can answer its own client.
+
+   The egress proxy then allows only the model's hosts, plus `POLVO_EGRESS_ALLOW`, or any public
+   host when a workspace has network on. Slot uids get 4422 only. `polvo-api` refuses to start if
+   the table is not loaded. The slot and ephemeral rules also let one space's agents reach other
+   loopback listeners in those ranges; the list is in `docs/security.md`, "Orchestration: accepted
+   risks", and `verify` shows what is exposed.
 
 **There is no sudoers file, on purpose.** The engine drops privileges with `setpriv` and the
 capabilities above (`packages/kernel/src/harness/proc.ts`, `packages/workspaces/src/proc.ts`).
@@ -323,7 +360,24 @@ slot user reaches none of the internet, Postgres, 4421 or 4423; that the pool us
 run's HOME made the way the engine makes it (review R-02); that a slot user can reach and write
 its own `home/` and `work/` but cannot list `checkouts/`; that `pnpm` or `corepack` resolves on
 the sandbox PATH and `/usr/bin/prlimit` exists (R-04); and that no slot user has a process
-left (R-08). Every line should say PASS. Do not go on with a FAIL.
+left (R-08).
+
+For leads and children it checks, as the first pool user:
+
+- it reaches the test Postgres (skipped, with a note, when `POLVO_TEST_PG_URL` is empty), and a
+  slot user does not;
+- the loaded table has the run slots' rule for 20000 to 20000 + 100 × `POLVO_MAX_RUNS` - 1, the
+  loopback reply rule, and the ephemeral rule for the range the kernel uses now (a FAIL means
+  install was not rerun after a change);
+- nothing listens in the run slots' range (a FAIL is fine only while a run's own test server is
+  up);
+- two round trips, each one process that listens on `127.0.0.1` and connects to itself: on the
+  last slot port, and on port 0. They prove the reply rule and the ephemeral rule.
+
+It then prints a **WARN** (not a FAIL) with every loopback listener in the ephemeral range whose
+owner is not a pool user, with its uid and process: those are what every pool user can reach
+(language servers, a headless browser's DevTools port, and so on). Look at the list; it is the
+exposure `docs/security.md` accepts. Every other line should say PASS. Do not go on with a FAIL.
 
 ### Sandboxed checks (GitHub Auto fix)
 
@@ -600,6 +654,30 @@ only; the current and previous ones are always kept).
 
 Running `release` again with the same ref is safe: it reuses the build and restarts.
 
+### Upgrading to the leads-and-children release
+
+This release adds settings, a container and firewall rules, so the order matters. `install` uses
+the files of your clone, so check out the new ref there first.
+
+1. `git --version` on the machine: 2.38 or newer, or `polvo-api` will not start.
+2. In the clone: `git fetch --tags && git checkout <git-ref>`.
+3. `sudoedit /etc/polvo/polvo.env`: add `POLVO_TEST_PG_PORT`, `POLVO_TEST_PG_PASSWORD`,
+   `POLVO_TEST_PG_URL` and `POLVO_MAX_RUNS` as in `env.example` (section 4).
+4. `sudo deploy/homelab/deploy.sh install`: renders the new firewall rules, writes the root-only
+   stack `.env` and starts `polvo-test-db`. **Before `release`:** with `POLVO_TEST_PG_URL` set
+   and no test server reachable, `polvo-api` fails at start.
+5. `deploy/homelab/deploy.sh release <git-ref>`: builds, dumps the database, migrates (new tables
+   `children` and `review_items`; every agent's chat becomes its default chat) and restarts.
+6. `sudo deploy/homelab/deploy.sh verify`: every line PASS; read the WARN list.
+7. In the app: on a database from before this release, **Can lead** is off for every agent,
+   including the main one. Turn it on for the agents that should lead (agent editor, advanced
+   section). Give each repository folder a check command if you want `run_checks` (Settings ›
+   Folders). Check the limits in Settings › Leads and merging.
+
+Then measure: with every slot running a check command, the load average should stay under the
+number of CPUs and available memory above about 8 GiB (the test Postgres's 4 GiB of memory counts).
+If not, lower `POLVO_MAX_RUNS`, rerun `install`, and restart `polvo-api`.
+
 ## 13. Rolling back
 
 ```sh
@@ -663,6 +741,13 @@ Set `POLVO_LOG_LEVEL=debug` in `polvo.env` and restart for more detail.
 | OOM kills inside the unit | More runs than memory | Lower `POLVO_MAX_RUNS`, or raise `MemoryMax` in the unit |
 | New pool users have no effect | `polvo` joined the groups but the process predates it | `sudo systemctl restart polvo-api` |
 | Backup timer fails with `pg_dump` | `polvo-db` stopped | `sudo systemctl start polvo-db`, then `sudo systemctl start polvo-backup` |
+| `polvo-api` fails: "Polvo needs git 2.38 or newer" | An old git | Install a newer git (backports or the distribution's next release), restart `polvo-api` |
+| `polvo-api` fails: "POLVO_TEST_PG_URL points at the live database server" | The test URL names the live Postgres | Point it at `polvo-test-db` (`127.0.0.1:<POLVO_TEST_PG_PORT>`), or empty all three test variables |
+| `polvo-api` fails at start with a connection error to the test port | `polvo-test-db` is not running (install not rerun, or the container stopped) | `sudo deploy.sh install`; `journalctl CONTAINER_NAME=polvo-test-db -n 50` |
+| A run's log says `test_db_unavailable` | The slot's test database could not be made | `journalctl -u polvo-api` (area `testdb`); the run went on without `POLVO_TEST_DATABASE_URL` |
+| An agent's own test server cannot be reached ("host unreachable" or a timeout) | Firewall rules older than this release, or `POLVO_MAX_RUNS` / `ip_local_port_range` changed since install | `sudo deploy.sh install`, then `sudo deploy.sh verify` (the round trips) |
+| `install` stops: the ephemeral port range overlaps | `net.ipv4.ip_local_port_range` holds 4420-4430, a Postgres port or the run slots | Move the Postgres port below the range, or lower `POLVO_MAX_RUNS`; do not change the sysctl for polvo |
+| Children stay "Queued" a long time | Every slot is busy; background runs never take the last slot | Normal under load. The slot meter in the app shows it; raise `POLVO_MAX_RUNS` only after measuring (section 12) |
 
 ## 16. Irreversible or risky steps
 
@@ -754,5 +839,8 @@ READMEs as they are. Where they differ, these files follow the code.
 - Shared clones across OS users (`packages/workspaces`, "to check on the homelab").
 - Sandboxed checks (GitHub Auto fix) as a slot user. See **Sandboxed checks** below; one real
   install and check must run through it on the box before Auto fix is switched on.
+- The leads-and-children rules (test Postgres, slot range, reply rule, ephemeral range) were
+  written and read, not run here: `nft` is not available on macOS. The reply rule's behaviour
+  comes from reading the kernel path; `verify`'s round trips are the check, on the machine.
 - The Caddy block (8b) was checked with `caddy adapt --validate` on stock Caddy without the
   Cloudflare line; the `dns cloudflare` part is checked only by your own `caddy validate`.
