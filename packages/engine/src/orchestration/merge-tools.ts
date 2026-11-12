@@ -485,6 +485,18 @@ async function syncLocked(
   const childRef = copies.childRef!;
   const redact = redactOf(ctx);
 
+  // Conflicts the lead took "here" and has not finished: committing its copy now would put the
+  // markers on its branch and sync them into this child (as spawn and merge_child step 1 refuse).
+  const leadPending = await ctx.workspaces.pendingMerge(leadRef);
+  if (leadPending) {
+    const what = await titleOfBranch(space, leadThreadId, leadPending.from);
+    if (!leadPending.written) {
+      await ctx.workspaces.dropPendingMerge(leadRef);
+      return refuse("merge_interrupted", sentences.takeInterrupted(what));
+    }
+    return refuse("merge_in_progress", sentences.mergeInProgress(what));
+  }
+
   const pending = await ctx.workspaces.pendingMerge(childRef);
   if (pending) {
     if (!pending.written) {

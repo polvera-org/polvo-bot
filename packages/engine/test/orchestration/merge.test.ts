@@ -255,6 +255,24 @@ describe.skipIf(!reachable)("merge_child and sync_child", () => {
     expect(read(g.leadDir, "README.md")).toBe("# lead\n");
   });
 
+  it("sync_child is refused while the lead holds conflicts it took here (review M3)", async () => {
+    const f = await family(t, { title: "here a" });
+    const g = await family(t, { title: "here b", lead: f.lead, kid: f.kid });
+    put(f.leadDir, "README.md", "# lead\n");
+    put(f.childDir, "README.md", "# child\n");
+    await leadRun(t, f.lead, [merge(f, { conflicts: "here" })]);
+    expect(merged(f)).toMatchObject({ state: "conflicts", here: true });
+    const leadTip = gitIn(f.mirror, "rev-parse", `refs/heads/${f.leadBranch}`);
+
+    await leadRun(t, f.lead, [sync(g)]);
+    const r = refused(g, "sync_child");
+    expect(r.reason).toBe("merge_in_progress");
+    expect(r.message).toContain("here a");
+    // Nothing was committed on the lead's branch, and the second child got no markers.
+    expect(gitIn(f.mirror, "rev-parse", `refs/heads/${f.leadBranch}`)).toBe(leadTip);
+    expect(read(g.childDir, "README.md")).not.toContain("<<<<<<<");
+  });
+
   it("a restart while conflicts were taken is caught (merge_interrupted), for the lead and the child", async () => {
     const f = await family(t);
     const pending = (branch: string) =>
