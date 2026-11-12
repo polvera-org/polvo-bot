@@ -25,3 +25,4 @@ export * from "./intake/index.js";
 export * from "./recovery/index.js";
 export * from "./compose/index.js";
 export * from "./delegation/index.js";
+export * from "./checks/index.js";

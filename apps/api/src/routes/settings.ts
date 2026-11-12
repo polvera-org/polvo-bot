@@ -151,11 +151,15 @@ export function settingsRoutes(app: ZApp, ctx: RouteContext): void {
 
   app.patch("/api/space/settings", { schema: { body: spaceSettingsPatch, response: { 200: spaceSettingsSchema } } }, async (req) => {
     const space = spaceOf(req);
-    const tz = req.body.timezone;
-    if (tz === undefined || tz === space.timezone)
-      return spaceSettingsDto(space.timezone, await inSpace(req, getSpaceSettings));
-    await inSpace(req, (db) => checkTimezone(db, tz));
-    const row = await withLandlordDb((db) => updateSpace(db, space.id, { timezone: tz }));
+    const { timezone: tz, mergeMaxLines, mergeMaxFiles, mergeMaxConflictFiles, maxChildren } = req.body;
+    // The orchestration numbers: owner-written only (this route); the schema holds the bounds.
+    const limits = { mergeMaxLines, mergeMaxFiles, mergeMaxConflictFiles, maxChildren };
+    const newTz = tz !== undefined && tz !== space.timezone ? tz : null;
+    // Refuse a bad zone before saving anything, so a refused PATCH changes nothing.
+    if (newTz !== null) await inSpace(req, (db) => checkTimezone(db, newTz));
+    if (Object.values(limits).some((v) => v !== undefined)) await inSpace(req, (db) => updateSpaceSettings(db, limits));
+    if (newTz === null) return spaceSettingsDto(space.timezone, await inSpace(req, getSpaceSettings));
+    const row = await withLandlordDb((db) => updateSpace(db, space.id, { timezone: newTz }));
     if (!row) throw notFound("That space");
     // Schedules are armed with the zone they were opened in: arm them again in the new one.
     await ctx.deps.automations.closeSpace(space.id);
@@ -234,6 +238,8 @@ export function settingsRoutes(app: ZApp, ctx: RouteContext): void {
         return updateWorkspace(db, w.id, {
           ...(req.body.name !== undefined ? { name: req.body.name } : {}),
           ...(req.body.defaultBranch !== undefined ? { baseBranch: req.body.defaultBranch } : {}),
+          // Owner-written only: no tool or agent config holds it. Empty means none (null).
+          ...(req.body.checkCommand !== undefined ? { checkCommand: req.body.checkCommand || null } : {}),
         });
       });
       return workspaceDto(row!);
