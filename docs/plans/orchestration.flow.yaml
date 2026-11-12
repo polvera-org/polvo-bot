@@ -237,7 +237,7 @@ steps:
     title: "QA and security review: child isolation, ways around the merge limits, the review queue's consent, the test database and its firewall rule, restart behaviour (Opus)"
     depends_on: [web-wire-orch, e2e]
     artifacts: [docs/reviews/orchestration-review.md]
-    status: doing
+    status: done
 
   - id: fixes
     phase: verify
@@ -245,7 +245,7 @@ steps:
     title: "Fix what the review found (Opus)"
     depends_on: [review]
     artifacts: []
-    status: todo
+    status: doing
 
   - id: full-run
     phase: verify
