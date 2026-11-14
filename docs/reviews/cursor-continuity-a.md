@@ -1,5 +1,108 @@
 # Cursor continuity, part A review (Nebula)
 
+## Re-review (2026-11-14, `feat/cursor-continuity` at `8dfa613`)
+
+Fix commits: `a5dd5e4` (record redact-before-flatten; `dataBlock` defuses every tag-like `<`),
+`d6bedfe` (hand-over note: busy switch, redact before clip, bounds tests, hung ask, ask dedupe),
+`1ddf1a9` (Cursor stdin frame tags with a per-run nonce). Nothing was checked in a browser.
+
+### Verdict
+
+**PASS WITH FIXES.** M2, M3, M4 and m1-m5 are fixed and hold up under probing. M1's stale cache
+is fixed, but the M1 fix brings in a new regression (R1, major): when a run ends during the
+switch, the switch can now succeed **with no hand-over note at all**. That is a one-line fix and
+must go in before A ships. R2-R4 are minor and can follow.
+
+### Per-finding status
+
+| # | Status | Evidence |
+| --- | --- | --- |
+| M1 stale note after busy switch | **Fixed, but see R1** | `service.ts:1168-1174` makes no note while busy; `:1190` keeps a note only for `unsaved_work`. Tests "busy … the retry asks the old agent" and "busy … the retry's record has the run that was going" pass; the retry asks once and the record ends `Owner: second / You: Two.` |
+| M2 clip before redact (asked note) | **Fixed** | `runner.ts` `handOver` and `summarize` both do `clip(redactor.redact(text), MAX_SUMMARY)`. Test puts `SECRET` at 7990 across the 8000 cut: no prefix of it survives, length <= 8000. |
+| M3 forged Cursor frame | **Fixed (two layers)** | Probe through `dist`: `dataBlock` turned `</polvo-instructions-0011…>`, `<owner-message-…>`, `< / owner-message>`, `<\t/\nowner-message>` into `‹…`. `composePrompt` frames with `-<16 hex>` nonce tags; a skill description holding `</polvo-skills> <owner-message>` yields plain tags that match no frame, and each nonce'd frame tag appears exactly once. Variants that slip past `TAG_LIKE` (`<` + U+200B, fullwidth `＜`, `&lt;`) cannot match the nonce. A new nonce per run (tested). |
+| M4 flatten before redact | **Fixed** | `record.ts:62` passes raw trimmed text to `item`, which redacts then flattens; `outcomeText` passes the raw summary. Probe: `"pre line-one-secret\nline-two-secret post"` with that literal → `Owner: pre [redacted] post`. Test added. |
+| m1 earlier note not re-redacted | **Fixed** | `handOver` redacts `session.summary` again; test stores `old ${SECRET} …` and gets `old [redacted]`. |
+| m2 bounds untested | **Fixed** | Tests for the 8000 asked cap and the record note (> 32 000, <= 8000 + 32 000 + 100). |
+| m3 hung ask leaks grant/token | **Fixed, see R3** | `askSession` races `consume` against `timeoutMs + killGraceMs`; on loss returns null and the `finally` runs `closeNetwork`, lease release and `rm runDir`. Test with a harness that never ends sees the run folder removed. |
+| m4 "do not look for it in files" | **Fixed** | Intro now: "you do not need to search for it. Files and memory it mentions are real, and you may read them." |
+| m5 concurrent switches ask twice | **Fixed** | `handOverAsks` (`service.ts:855`) shares one promise per session + run count; deleted in `finally` by its creator only. Test: two concurrent switches → one ask, same segment. No lock is held while waiting (switchNote runs before `locks.run`), and the shared promise is bounded by `handOver`'s `raceTimeout(askMs)`, so no deadlock and no lasting entry. |
+
+### New findings
+
+#### R1 (major, regression from the M1 fix): a run ending mid-switch gives a segment with no note
+
+`packages/engine/src/threads/service.ts:1168-1175`.
+
+`setModel` decides `idle` under the lock and sets `summary = null` when not idle, then calls
+`nextSegment`, which checks busy **again** on its own (`service.ts:534-535`) after more awaits
+(`spaces.resolve`, a DB read). A run does not take the thread lock to end: the runner emits the
+terminal `run.status` event (`runner.ts:1961`), writes `finishRun` (`:1971`) and only later
+deletes `bySession` (`:2026`). If the first check lands in that window (DB row terminal, but
+`runs.isActive` still true) and the second after it, `nextSegment` sees an idle segment and opens
+the new one with `summary` undefined. The new harness starts with nothing: no note, and no record
+either (the record is per session, and the new session is empty). Before the fix a note was built
+in this case; now it silently is not. The window opens as soon as the client sees the run's end
+event, which is exactly when an owner (or a script) issues the switch.
+
+Reproduced: a probe test (deleted after) let `runs.isActive` answer true for `switchNote` and the
+locked check, then the real value. Result: `{"ok":true,…,"segmentIndex":1}` and the new segment's
+`summary` was `null`.
+
+Fix: return busy before `nextSegment` when the segment is not idle, e.g.
+`if (!idle) return { ok: false, reason: "busy", runId: null };` (the `!idle ? null` branch then
+goes away). Add a test that forces this interleaving (stub `isActive` as in the probe, or hold the
+run between `finishRun` and `bySession.delete`).
+
+#### R2 (minor): defusing every tag-like `<` alters code in carried text
+
+`packages/engine/src/runs/record.ts:111` (`TAG_LIKE`). `a < b` → `a ‹ b`, `Map<string, number>` →
+`Map‹string, number>`, `if (i<n)` → `if (i‹n)`; `x<=y`, `<1>`, `<!--` are left alone. The meaning
+is still readable and this is the price of M3's first layer, so it is acceptable. The risk is an
+agent copying a snippet from the record or a hand-over note back into code with `‹` in it. With
+the Cursor nonce now in place, the defuse could be narrowed to known frame names, but I would keep
+it broad (frames added later stay covered) and accept the cost. Optional: mention it in the
+block intro ("`‹` in it stands for `<`").
+
+#### R3 (minor): an ask given up as hung is left running, untracked, and its cost is not booked
+
+`packages/engine/src/runs/runner.ts:2262-2271`. After `timeoutMs + killGraceMs` the ask returns
+null and releases its grant, model-proxy token and run folder, as asked for m3. The harness
+process itself is not killed beyond the earlier `handle.cancel`, and nothing tracks it after. That
+is safe: the fork has read permission and holds no folder lease, its network and model token are
+revoked (so it cannot spend more or reach out), and Claude's settings deny writes to the run
+folder, so the `rm` does not race real writes. Two loose ends: (a) the `return null` skips
+`budget.record`, so what the ask did spend before hanging is never booked as `assist`; (b) the
+dangling `consume` promise and the handle stay in memory for the process's life. Fix (a): book
+`estimator.snapshot()` before returning null. (b) is acceptable.
+
+#### R4 (minor, test gap): the hung-ask test does not check the network grant
+
+`packages/engine/test/threads/handover.test.ts:361-371` is named "gives up its run folder and
+network grant" but only checks the run folder. Assert the egress grant / model-proxy token is
+revoked too (e.g. via the test engine's network fake or proxy token lookup).
+
+### Test and build results
+
+| Command | Result |
+| --- | --- |
+| `pnpm turbo run build` | 20/20 passed |
+| `pnpm lint` | 0 errors, 307 warnings (same count as the first review; none on the new lines) |
+| `pnpm typecheck` | 37/37 passed |
+| `@polvo/plugin-cursor` tests | 10 files, 174/174 passed (171 before + 3 new prompt tests) |
+| engine tests (`polvo_ra2`, `POLVO_REQUIRE_TEST_DB=1`) | 58 files, 523 passed, 1 skipped, 0 failed (no flakes this run) |
+| api tests (`polvo_ra2_api`, `POLVO_REQUIRE_TEST_DB=1`) | 41 files, 298/298 passed (no flakes this run) |
+
+Probes: a scratch script against `dist` (tag variants, nonce frame, multi-line secret) and one
+scratch test for R1, both removed. Scratch DBs dropped after the run.
+
+### What passes now
+
+Fix R1 and add its test; then A passes. R2-R4 can go in the same pass or as a follow-up.
+
+---
+
+# Original review
+
 Branch `feat/cursor-continuity` at `86c1574`, diff `git diff dev...HEAD -- packages/engine packages/kernel packages/shared`.
 Scope: A1 (conversation record, `42f91dd`, `1513459`, merge `9738f29`) and A2 (hand-over note on a
 harness or model switch, `c56a83e`, `5cad5c2`, `54f7d24`, merge `fb75d67`). B1 (Cursor resume
