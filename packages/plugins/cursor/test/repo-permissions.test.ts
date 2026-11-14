@@ -9,11 +9,14 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { EventEmitter } from "node:events";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PassThrough } from "node:stream";
 import { afterAll, describe, expect, it } from "vitest";
 
 import type { RunRequest } from "@polvo/kernel";
+import { SETPRIV_BIN, type SpawnFn } from "@polvo/kernel/harness";
 import { collectRun, FAKE_CLI_PATH, removeRunDirs, tempRunRequest } from "@polvo/kernel/testing";
 
 import { fixedAuth } from "../src/auth.js";
@@ -21,6 +24,7 @@ import { createCursorHarness, deepCheck } from "../src/harness.js";
 import {
   DENIED_INTERPRETERS,
   HOME_EXEC_FILES,
+  STAT_BIN,
   cursorPermissions,
   homeExecFiles,
   repoPermissionFiles,
@@ -141,6 +145,88 @@ describe("the harness refuses a HOME whose .cursor would start a program", () =>
     put(home, ".cursor/mcp.json");
     put(home, ".cursor/hooks.json");
     expect(await homeExecFiles(home)).toEqual(HOME_EXEC_FILES.map((n) => join(home, ".cursor", n)));
+  });
+
+  // R1: an unreadable HOME (users mode: the run user's, mode 0700) is refused, never let through.
+  it.skipIf(process.getuid?.() === 0)("a HOME the host cannot look into: refused", async () => {
+    const { events, spawned, r } = await runWith((h) => {
+      put(h, ".cursor/cli-config.json");
+      chmodSync(h, 0o000);
+    });
+    chmodSync(r.home, 0o700);
+    expect(spawned).toBe(false);
+    const fatal = events.find((e) => e.kind === "error");
+    expect(fatal).toMatchObject({ fatal: true });
+    expect(JSON.stringify(fatal)).toMatch(/could not check whether .*mcp\.json exists \(EACCES\)/);
+  });
+
+  it("absent files (ENOENT, ENOTDIR) are absent", async () => {
+    const home = temp();
+    expect(await homeExecFiles(join(home, "missing"))).toEqual([]);
+    put(home, ".cursor"); // a file: `.cursor/mcp.json` is ENOTDIR
+    expect(await homeExecFiles(home)).toEqual([]);
+  });
+
+  describe("with a run user, the check runs as that user", () => {
+    const runAs = { uid: 2001, gid: 2002 };
+    // Records each command and answers like GNU stat would.
+    const statAs = (answer: (file: string) => { code: number; stderr?: string }) => {
+      const calls: { bin: string; args: string[]; env: unknown }[] = [];
+      const spawnFn: SpawnFn = (bin, args, opts) => {
+        calls.push({ bin, args, env: opts.env });
+        const child = Object.assign(new EventEmitter(), {
+          stdout: new PassThrough(),
+          stderr: new PassThrough(),
+          stdin: new PassThrough(),
+          pid: undefined,
+        });
+        const a = answer(args.at(-1)!);
+        queueMicrotask(() => {
+          if (a.stderr) child.stderr.write(a.stderr);
+          child.stdout.end();
+          child.emit("close", a.code, null);
+        });
+        return child as never;
+      };
+      return { calls, spawnFn };
+    };
+    const home = "/srv/polvo/homes/s1";
+    const files = HOME_EXEC_FILES.map((n) => join(home, ".cursor", n));
+    const enoent = (f: string) => ({
+      code: 1,
+      stderr: `/usr/bin/stat: cannot statx '${f}': No such file or directory\n`,
+    });
+
+    it("calls stat through setpriv as the run user, once per file", async () => {
+      const { calls, spawnFn } = statAs(enoent);
+      expect(await homeExecFiles(home, { runAs, spawnFn })).toEqual([]);
+      expect(calls.map((c) => c.args.at(-1))).toEqual(files);
+      for (const c of calls) {
+        expect(c.bin).toBe(SETPRIV_BIN);
+        expect(c.args).toEqual(expect.arrayContaining(["--reuid=2001", "--regid=2002"]));
+        expect(c.args.slice(c.args.indexOf("--") + 1, -1)).toEqual([STAT_BIN, "--printf=%F", "--"]);
+        expect(c.env).toMatchObject({ LC_ALL: "C" });
+      }
+    });
+
+    it("a file stat finds is present", async () => {
+      const { spawnFn } = statAs((f) => (f.endsWith("mcp.json") ? { code: 0 } : enoent(f)));
+      expect(await homeExecFiles(home, { runAs, spawnFn })).toEqual([files[0]]);
+    });
+
+    it("any other answer refuses (fail closed)", async () => {
+      const denied = statAs((f) => ({
+        code: 1,
+        stderr: `/usr/bin/stat: cannot statx '${f}': Permission denied\n`,
+      }));
+      await expect(homeExecFiles(home, { runAs, spawnFn: denied.spawnFn })).rejects.toThrow(
+        /could not check whether .*Permission denied/,
+      );
+      const crashed = statAs(() => ({ code: 127 }));
+      await expect(homeExecFiles(home, { runAs, spawnFn: crashed.spawnFn })).rejects.toThrow(
+        /could not check whether .*exit 127/,
+      );
+    });
   });
 
   it("a planted mcp.json: the run fails, names the file, and no child starts", async () => {

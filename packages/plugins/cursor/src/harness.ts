@@ -316,7 +316,8 @@ export function createCursorHarness(o: CursorHarnessOptions = {}): Harness {
     // F1: the scan above stops at HOME, but the CLI reads `<HOME>/.cursor/mcp.json` itself and
     // starts what it lists. Refused here, so Check continue and the test prompt are covered too.
     const home = childEnv.HOME ?? req.home;
-    const starters = await homeExecFiles(home);
+    // As the run user when there is one: the host cannot look inside a users-mode space HOME.
+    const starters = await homeExecFiles(home, { runAs: req.runAs });
     if (starters.length) throw new Error(homeExecRefused(starters));
     const files = await writeRunFiles(req, {
       persistentConfig: features.resume,
