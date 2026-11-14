@@ -1,0 +1,216 @@
+# Cursor continuity, part B review (Nebula)
+
+Branch reviewed: `feat/cursor-continuity` at `0416297`. B1: `27471a5`, `d85f3b6`, `da65642`.
+B2: `a1f2ad1`, `d1102e0`. Also checked against part A's nonce fix `1ddf1a9`. No real
+`cursor-agent` was run and nothing was looked at in a browser.
+
+## Verdict
+
+**FAIL (changes required).** The opt-in gate itself is sound: resume is off by default, only a
+passed check on the CLI version read now switches it on, and a restart forgets the check. But
+once resume is on, three paths quietly drop the conversation: a stale chat id is resumed after
+resume was off for a while (M1), a resume that lands in a new chat runs with no instructions and
+no record, every time (M2), and a transient failure on a resumed run deletes the chat for good
+(M4). The token bound measures billed input, not chat size, so coding runs compact after almost
+every message (M3). Every Cursor run can also read every other session's stored chats (M5,
+security). All five fixes are local. Path back to green is at the end.
+
+## Acceptance check
+
+| # | Criterion | Result | Evidence |
+| --- | --- | --- | --- |
+| 1 | Off by default; a stale, failed or other-version check cannot switch it on; a CLI update turns it off; check kept in memory only | **Met** (see m6, n3) | `effectiveResume` (`resume-check.ts:33-44`) needs `setting === true`, `passed`, a non-null `cliVersion` equal to `cli.version`. A failed check overwrites the record (`:272`). `records` is a `Map` in plugin memory (`:236`), so after a restart there is no record and resume is off. `enable` starts a new `cli` with `version: null` (`plugin.ts:280`), so resume is off until the version is read. The `CursorCli` record is shared, so a probe that reads a new version turns it off at once (getter, `plugin.ts:253-257`; `harness.ts:142`). Tests: `resume-check.test.ts` "when runs continue a chat", "the Check continue button". Window: a CLI update applies only once a probe reads the new version (n3). |
+| 2 | The check proves resume (nonce, same config-dir scheme, same chat id, nonce in the answer); throwaway HOME removed; no secret leaks; 25 s vs 30 s | **Partly met** | Nonce `polvo`+8 hex, used only in prompt 1 (`:104,153`); prompt 2 is `--resume <id>` through the real harness (`harness.resume`) with `features.resume: true`, so `configDirFor(req, true)` = `<root>/home/.polvo/cursor/<sha256(workdir)[:16]>`, the same scheme as real runs. The judge needs the same id, no other id and no mismatch notice, and the nonce in the answer (`:84-102`). `rm(root)` in `finally`, `withProbeEnv` removes its HOME. The key goes only into the env inside `ctx.secrets.use`; only `{ok, message}` leaves; the messages hold no key (stderr is redacted by `noResultDetail`). Gaps: HOME is the same for both prompts, so the check does not show that the chat is kept in `CURSOR_CONFIG_DIR`/`CURSOR_DATA_DIR` (m6). The action can go past 30 s (m3). An overlapping press can replay an old result (m4). The binary checked can differ from the one probed (m7). The nonce frame tags (`1ddf1a9`) do not matter here: the check sends no instructions and no skills, so `composePrompt` sends the bare prompt, and the per-run tags do not touch `--resume`. |
+| 3 | Fresh-retry rule | **Partly met** | `freshRetryAllowed` (`runner.ts:1600-1609`): resumed, not ending (owner stop, budget, cap, timeout and idle all set `a.ending`), no ok result, no output, not untrusted. `RunLog.hasOutput` turns true on `text.delta` or `tool.started`. The MCP proxy appends `tool.started` to the same `a.log` (`tools/proxy.ts:171,245`), so app tool calls count. The held-back fatal is appended when there is no retry (`:1536`). The first attempt's egress grant and model-proxy token are revoked (`closeNetwork()` `:1523`), and `a.revoke` calls the reassigned `closeNetwork`, so the second grant is revoked in `finalize`. Finalize runs only after `execute` returns, so nothing leaks. The run's MCP scope token (`issued.token`) is reused on purpose; the first child has exited. Not met: the first attempt's cost is lost when the harness reports a total (m1). The forget happens before the retry succeeds (M4). |
+| 4 | Chat bound only for `contextUsage:false` + resume on; reuses compaction | **Met, with M3 and m2** | `chatBoundReached` (`runner.ts:1623-1631`) checks `contextUsage`, `resume`, untrusted and a stored id. `beforeRunEnds` treats `chatBound` as nearly full (`threads/service.ts:762-768`). The new segment is a new session, so the count starts again. The token bound is wrong (M3). The session-wide count (known) and the thread-less case are in m2. |
+| 5 | Known gap: resume returns a different chat id | **Not met, worse than stated** | See M2. |
+| 6 | Config-dir scheme vs HOME (homelab §4) | **Holds today, not proved** | Real runs and the check both use `configDirFor(req, true)` from `req.home`. `mcp.json` is not used by B1 (`tools: false`; `files.ts` writes none). B1 relies on `CURSOR_CONFIG_DIR` only for `cli-config.json`, which §4 confirms, and for chats, which nobody has verified on 2026.11.10. Today the run's HOME stays the same across runs (space HOME, or the developer's real HOME in dev), so resume works wherever the chats are kept. But in dev that may mean chats land in the developer's real `~/.cursor`, and part C's per-run HOME would break resume without the check noticing (m6). |
+| 7 | build / lint / typecheck / test | See "What I ran" | |
+
+## Findings
+
+### Major
+
+**M1. A stale chat id is resumed after a period with resume off, and the turns in between are
+lost.** `runner.ts:1205-1212` (buildRequest) with `harness.ts:437`.
+While resume is off (after every polvo restart until the check is run again, after a CLI update,
+or briefly after a settings save), runs start fresh and carry the record. That is right, but
+`session.conversationId` keeps the old id: Cursor does not report the fresh chat's id, and the
+engine never clears the stored one. When resume comes back on, the next run resumes the **old**
+chat, which ends before the restart. `conversationId` is not null, so neither the instructions
+(`prompt.ts:29`) nor the record (`runner.ts:1209`) are sent. The agent silently misses every
+turn made while resume was off. Polvo restarts on every deploy, so this path is common.
+Proof: probe P1b (below) reproduced it on the engine. *Fix:* when a non-untrusted run starts fresh because
+`capabilities.resume` is false but the session has an id, clear it (`forgetConversation(a)`)
+before the run. Add a test: resume on, then off for one turn, then on again; the run after must
+`start` with the record.
+
+**M2. A resume that lands in a different chat runs with no instructions and no record, and so
+does every later run.** `stream.ts:279-285`, `prompt.ts:29`, `runner.ts:1209`.
+The gap is worse than "the session keeps the old id". The resumed run sent neither the standing
+instructions nor the record, since both are skipped when `conversationId` is set. So the new
+chat holds only the owner's latest message. The agent answers without its persona, rules,
+workspace or memory guidance, and without any earlier turns, and it can act on that (edit
+files). The notice the owner sees is a raw "cursor-agent reported chat X, expected Y". The next
+run resumes the old id again and the same thing happens, until the bound's compaction, whose
+summary is asked of the same broken resume.
+*Fix (preferred):* treat a mismatch as "the resume failed before any output", so B2's fresh
+retry takes over. In `mapSystem`, emit a **fatal** error with a `CHAT_MISMATCH` message instead
+of a notice. In `spawnRun`, cancel the child as soon as that event is seen; init comes before
+any assistant or tool line, so nothing has been said or done yet. The engine then starts over
+fresh with instructions and record, and that attempt's new id is stored through the normal
+`conversation` event. Emitting `conversation` with the new id alone is not enough: the session
+would follow the new chat, but this run would still lack instructions and record. Add a harness
+test (a fixture whose init carries another id: fatal, cancelled, no text) and an engine test
+(fresh retry on a mismatch).
+
+**M3. The token bound counts billed input, not chat size, so most coding runs compact
+straight away.** `runner.ts:375-378,1629,1945`.
+For Cursor, `inputTokens` comes from the engine estimator: the context size **summed over every
+turn** (`estimate.ts`, `inputChars += running` per `turn`). Cursor emits a `turn` per model call
+(`stream.ts:162-166`). A run with 20 tool turns at about 20k context already reaches 400k, so
+`chatBoundReached` is true at the end of nearly every real coding run. The result is a summary
+run plus a new segment after almost every message, which costs more, takes longer and defeats
+resume. *Fix:* bound on the estimated chat size, not on billed input. For example, store each
+run's end-of-run `running/CHARS_PER_TOKEN` as an estimated context, or record what the run added
+(prompt, skills index, output and tool text), and sum that since the conversation began. Or drop
+the token bound and keep only the runs bound until a measure exists. Add a test where one run has
+many turns but a small context: no compaction.
+
+**M4. A failed retry still deletes the chat: transient failures throw away the conversation
+for good.** `runner.ts:1522`. The test "starts over at most once" asserts this.
+`forgetConversation` runs before the fresh attempt. If the failure was not about the chat
+(network down, a Cursor API outage, sign-in expired, a CLI crash at start), the fresh attempt
+fails too, and the session has lost a working chat. It falls back to the record from then on.
+This also applies to Claude (`resume: true`): an error result with no text before it qualifies.
+*Fix:* do not clear the id up front. Pass `conversationId: null` to the retry request only. When
+the fresh attempt reports its own `conversation`, that replaces the old id as it does today. If
+the fresh attempt also fails before any output, keep (or restore) the old id. Update the test to
+expect the old id kept after two failures.
+
+**M5 (security). Every Cursor run in a space can read the stored chats of every other session
+and agent in that space.** `permissions.ts:221-246`, `files.ts:54-58`.
+With resume on, chats persist under `<space HOME>/.polvo/cursor/<hash>/`. These are full
+transcripts, including file contents and command output the agent saw. `SENSITIVE_HOME` has no
+`.polvo`, and `outsideDenies` cannot deny the data root (it holds the workdir). Proof: the deny
+list from `dist/permissions.js` for HOME `/srv/polvo/homes/sp` has no `Read(...)` rule under
+`.polvo`, only `Write(<own configDir>/*)`. Cursor never blocks a read unless a deny matches
+(README), so agent B's run can read agent A's chats from a workspace B has no access to. Before
+B these chats were per-run and deleted. *Fix:* deny `Read(<home>/.polvo/cursor)` and
+`Read(<home>/.polvo/cursor/*)` for each home in `homes`. A deny rule limits the agent's tools,
+not the CLI's own chat store; the existing `Write(configDir/*)` deny already works that way. Add
+a permissions test. Also consider removing a session's config dir when its checkout or session
+is removed; chats are kept forever today.
+
+### Minor
+
+**m1. The cost of both attempts is not added up.** `runner.ts:1526`. One estimator serves both
+attempts. A harness that reports `cost`/`usage` with `mode: "total"` (Claude) has the first
+attempt's total replaced by the second's. The meter does not let the spent amount go down, so
+what is stored is the larger of the two, not their sum. Probe P2: attempt 1 reported 50 000
+µUSD and attempt 2 reported 2 000, and the run stored 50 000 (should be 52 000). With the
+engine estimate, the second attempt's turns restart at 1 and are not counted when the first
+attempt had turns. Its prompt and skills are not seeded again. *Fix:* take a snapshot of attempt
+1, use a fresh estimator for attempt 2, and meter the sum (`meter.setOwn(first + second)`).
+
+**m2. The run count is session-wide, not per chat.** `runner.ts:375,1626-1630,1948`.
+(a) Known: a long session that switches resume on compacts after its first resumed run. That
+costs one extra summary run; acceptable on its own. (b) Not noted: for a session without a
+thread, or a harness that compacts itself, the chat is forgotten but the session (and its count)
+stays. Every run after the 12th then forgets its chat again, so resume is off for good in that
+session (for example a Cursor helper session with no thread). *Fix:* count runs and tokens since
+the current conversation began. Reset the count when `conversationId` changes, for example with
+a `conversationRuns` column or by counting runs after the id was set.
+
+**m3. The action can go past the kernel's 30 s.** `resume-check.ts:262,285`. The 25 s wait
+starts after the probe. The probe runs `--version` and `status` with 15 s timeouts each, and
+takes a few seconds at best. With a probe over 5 s the guard (`guard.ts:33`) times the action
+out. The check goes on, and the next press tells its result, so it fails safe, but the owner sees
+a timeout error. *Fix:* wait `max(1s, 25s - elapsed since the press)`.
+
+**m4. An overlapping press can replay an old result.** `resume-check.ts:289-293`. Press 1 times
+out and registers `pending.then(untold.set)`. Press 2 gets the result and deletes `untold`. If
+press 1's callback runs after that delete, press 3 returns the old message instead of running a
+new check. This is harmless to the gate (the record does not change), but the owner sees the
+wrong thing. *Fix:* give each check an id and set `untold` only if that check's result has not
+been told.
+
+**m5. The README is out of date.** `README.md:125` says "The engine does not yet retry such a
+message as a fresh chat"; B2 does. `:111` "a session never keeps an id a later resume could not
+find" hides M1. For Rosetta, after the fixes.
+
+**m6. The check does not prove where chats are kept.** `resume-check.ts:156-197`, `plugin.ts:332`.
+Both prompts share one HOME (the `withProbeEnv` HOME, or the developer's real HOME in
+development). If 2026.11.10 keeps chats under `$HOME/.cursor`, the way it reads `mcp.json` there
+(§4), the check still passes. Today that is harmless because real runs keep the same HOME, but
+in development chats would land in the developer's own `~/.cursor`, against the "stays out of
+`~/.cursor`" claim (`harness.ts:335`). Part C's per-run HOME would also break resume without
+the check catching it. *Fix:* give each prompt of the check its own throwaway HOME (same
+`req.home`, so the same config dir) when the sign-in allows it (key, or a linked login). Then
+the check proves the config-dir scheme. Also run `ls -R` on the config dir and HOME after a
+signed-in run on the homelab, to find where 2026.11.10 writes chats and the tokens it exchanges
+for an API key. If those tokens are kept in the config dir, the persistent dir now holds a
+credential (see M5).
+
+**m7. The check may run a different binary than the probe and real runs.** `plugin.ts:317`
+resolves the binary with `host.searchPath` only. The probe and real runs try `env.PATH` first
+(`harness.ts:299,392`). With two installs, the version recorded comes from one binary and the
+check ran on the other. *Fix:* resolve the same way as runs, or have the probe return the path
+it resolved.
+
+### Notes
+
+- n1. Resumed Cursor runs never get the instructions again (`prompt.ts:29`). The time (`now`),
+  the tool list, guides and owner edits to the agent's instructions stay as they were at the
+  chat's first run, until compaction (up to 12 runs). Accept or send a short refresh header.
+- n2. `features.resume` is read three times per run (`run()` `:345`, `prepareWith` `:315`,
+  `spawnRun` `:437`). A flip mid-run can report an id whose chat sat in a deleted runDir. B2's
+  retry recovers. Better to read it once per run and pass it down.
+- n3. After a CLI update, resume stays on until a probe (health, test prompt, check) reads the
+  new version. That is bounded by the health interval; acceptable for an experimental feature,
+  as long as it is said plainly.
+- n4. Part A's nonce change: real resumed runs frame only the skills index and the owner message
+  with this run's tags. Old tags in the chat history cannot be reused against the new nonce.
+  Fine.
+
+## What I ran
+
+Run on macOS. Scratch database `polvo_rb` on `polvo-pg`; it was dropped afterwards, along with
+`polvo_rb_api`, which no test needed.
+
+| Command | Result |
+| --- | --- |
+| `pnpm turbo run build` | 20/20 ok |
+| `pnpm lint` | 0 errors, 307 warnings (none new in B's files) |
+| `pnpm typecheck` | 37/37 ok |
+| `TEST_DATABASE_URL=…/polvo_rb POLVO_REQUIRE_TEST_DB=1 pnpm test` | 37/38 tasks ok. `@polvo/engine`: 1 failed out of 527: `orchestration/merge.test.ts` "conflicts go back to the child…" hit the 30 s timeout under load (a known flake). Rerun alone: 19/19 pass. Cursor plugin 174/174, api 298/298, kernel 210/210 |
+| `vitest run test/runs/resume-fallback.test.ts` (alone) | 10/10 pass |
+
+Probes: a throwaway test file, run and then deleted, not committed.
+
+- **P1b** (supports M1): a fake harness that reports no chat id while resume is off, as Cursor
+  does. Run 1 reports `chat-A`. Resume is switched off and "the hint is PELICAN" is sent: the run
+  starts fresh with the record, and the session still holds `chat-A`. Resume is switched back on
+  and "what was the hint?" is sent: the run resumes `chat-A`, and neither its instructions nor its
+  prompt hold "PELICAN".
+- **P2** (supports m1): the resumed attempt reports a total cost of 50 000 and exits with no
+  result; the fresh attempt reports 2 000. The calls are `resume, start` and the stored run cost
+  is 50 000.
+- **Permissions**: `cursorPermissions` from `dist/permissions.js`, with HOME
+  `/srv/polvo/homes/sp` and config dir `…/sp/.polvo/cursor/aaaa`. The only rule under `.polvo`
+  is `Write(/srv/polvo/homes/sp/.polvo/cursor/aaaa/*)`; there is no Read deny (M5).
+
+Not run: a real `cursor-agent`, a signed-in resume, or the users-isolation run user. Nothing
+was looked at in a browser.
+
+## Path back to green
+
+1. M1: clear the stored id when a run starts fresh because resume is off; test the toggle.
+2. M2: make a chat-id mismatch fatal, cancel the child, and let the fresh retry run; harness and
+   engine tests.
+3. M3: replace the billed-input bound with an estimated chat-size bound (or drop it); test many
+   turns with a small context.
+4. M4: forget the old id only when the fresh attempt succeeds; update "starts over at most once".
+5. M5: deny reads of `<home>/.polvo/cursor`; permissions test.
+6. The minors can follow; m1 and m2(b) are cheap and worth doing with M3 and M4. Then Nebula
+   re-review B.
