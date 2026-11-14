@@ -265,7 +265,7 @@ steps:
       - packages/plugins/cursor/src/mcp.ts
       - packages/plugins/claude/src
       - packages/plugins/cursor/test
-    status: doing
+    status: done
 
   - id: review-c-fix
     phase: verify
@@ -273,7 +273,7 @@ steps:
     title: "Re-check F1-F4 against docs/reviews/cursor-continuity-c.md (Opus)"
     depends_on: [c-fix]
     artifacts: [docs/reviews/cursor-continuity-c.md]
-    status: todo
+    status: doing
 
   - id: live-c
     phase: verify
