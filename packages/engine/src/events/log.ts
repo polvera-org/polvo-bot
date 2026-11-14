@@ -53,6 +53,7 @@ export class RunLog {
   private readonly streams = new Map<string, StreamRedactor>();
   private readonly openText = new Set<string>();
   private readonly openTools = new Map<string, string>();
+  private output = false;
   private readonly coalesceMs: number;
   private readonly maxInputBytes: number;
 
@@ -72,6 +73,14 @@ export class RunLog {
     return this.closed || this.failed;
   }
 
+  /**
+   * True once a reply or a tool call was appended: the run said or did something, so running it
+   * again could repeat it.
+   */
+  get hasOutput(): boolean {
+    return this.output;
+  }
+
   /** Tool calls that started and have not finished: id -> name. */
   get danglingTools(): ReadonlyMap<string, string> {
     return this.openTools;
@@ -84,6 +93,7 @@ export class RunLog {
 
   append(body: RunEventBody): void {
     if (this.ended) return;
+    if (body.type === "text.delta" || body.type === "tool.started") this.output = true;
     if (body.type === "text.delta") return this.delta(body);
     if (body.type === "text.done") return this.closeText(body.messageId);
     this.emitBuffered();
