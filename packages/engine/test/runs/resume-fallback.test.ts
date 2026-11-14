@@ -23,6 +23,38 @@ const NOTICE =
   "Blind could not continue the earlier chat; started a fresh one with the conversation so far.";
 const NOTE = "The owner asked for a parser. It is half done.";
 
+/**
+ * Like Cursor: resume can be switched off (a restart, a CLI update), and while it is off a fresh
+ * chat's id is not reported, because that chat is removed with the run.
+ */
+function switchable(inner: FakeHarness): { harness: FakeHarness; resume(on: boolean): void } {
+  let on = true;
+  const capabilities = {
+    ...inner.capabilities,
+    get resume() {
+      return on;
+    },
+  };
+  const harness: FakeHarness = {
+    ...inner,
+    capabilities,
+    async start(req) {
+      const handle = await inner.start(req);
+      if (on) return handle;
+      async function* events() {
+        for await (const ev of handle.events) if (ev.kind !== "conversation") yield ev;
+      }
+      return { ...handle, events: events() };
+    },
+  };
+  return {
+    harness,
+    resume: (v) => {
+      on = v;
+    },
+  };
+}
+
 /** A resumed chat that is gone: the process exits without a result and says nothing. */
 const gone: FakeStep[] = [{ exit: { code: 1, signal: null, stderrTail: "chat not found" } }];
 
@@ -181,6 +213,51 @@ describe.skipIf(!reachable)("resuming a chat that cannot be continued", () => {
     expect(second.calls[0]!.req.conversationId ?? null).toBeNull();
     expect(second.calls[0]!.req.instructions).toContain("You: It is 4.");
     expect(notices(second.events)).not.toContain(NOTICE);
+    // The stale id is forgotten: once resume is back, it would skip this turn.
+    expect((await session(first.sessionId))!.conversationId).not.toBe("old-chat");
+  });
+
+  it("forgets a chat that resume was off for, so the turns in between are not lost", async () => {
+    const toggled = switchable(
+      createFakeHarness({
+        id: "toggled",
+        name: "Toggled",
+        capabilities: { contextUsage: false, compaction: "engine" },
+      }),
+    );
+    const h = toggled.harness;
+    const t2 = await startEngine({ space: await db.space(), harnesses: [h] });
+    try {
+      const agent = await t2.agent({ name: "Toggled", harness: h.id });
+      const ref = await t2.engine.threads.open(t2.space, agent.id);
+      const run = async (text: string, script: FakeStep[]) => {
+        h.script(script);
+        const sent = await t2.engine.threads.send(t2.space, ref.threadId, {
+          text,
+          origin: owner(t2.ownerId),
+        });
+        if (sent.kind !== "started") throw new Error(`"${text}" was ${sent.kind}`);
+        await t2.done(sent.runId);
+        return { ...sent, calls: h.calls.filter((c) => c.req.runId === sent.runId) };
+      };
+      const first = await run("hello", fakeScripts.reply("hi"));
+      const stored = () => t2.db((d) => getSession(d, first.sessionId));
+      expect((await stored())!.conversationId).toBeTruthy();
+
+      toggled.resume(false);
+      const off = await run("the hint is PELICAN", fakeScripts.reply("noted"));
+      expect(off.calls.map((c) => c.mode)).toEqual(["start"]);
+      expect((await stored())!.conversationId).toBeNull();
+
+      toggled.resume(true);
+      const back = await run("what was the hint?", fakeScripts.reply("PELICAN"));
+      expect(back.calls.map((c) => c.mode)).toEqual(["start"]);
+      expect(back.calls[0]!.req.instructions).toContain("conversation-record");
+      expect(back.calls[0]!.req.instructions).toContain("Owner: the hint is PELICAN");
+      expect((await stored())!.conversationId).toBeTruthy();
+    } finally {
+      await t2.dispose();
+    }
   });
 });
 

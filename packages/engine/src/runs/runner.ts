@@ -1465,6 +1465,11 @@ export function createRunner(r: RunnerDeps): EngineRuns {
           .reduce((sum, p) => sum + p.costMicrousd, 0),
       });
     a.chat = chatSoFar(prior.filter((p) => p.id !== run.id));
+    // Resume is off (a restart or a CLI update in between): this run starts fresh and carries
+    // the record, and its own chat is not reported. The stored chat ends before these turns, so
+    // it is forgotten; resuming it later would skip them, instructions and record both.
+    if (!untrusted && !harness.capabilities.resume && a.session.conversationId !== null)
+      await forgetConversation(a);
     let { req, closeNetwork } = await requestOf();
     a.runDir = req.runDir;
     a.env = req.env;
