@@ -84,7 +84,7 @@ steps:
     title: "Re-review A's fixes against docs/reviews/cursor-continuity-a.md (Opus)"
     depends_on: [a-fix]
     artifacts: [docs/reviews/cursor-continuity-a.md]
-    status: doing
+    status: done
 
   - id: live-a
     phase: verify
@@ -125,7 +125,7 @@ steps:
     title: "Review B: resume off by default, a stale or old-version check cannot switch it on, fallback to fresh works, conformance suite passes both ways; full build, lint, typecheck, test (Opus)"
     depends_on: [b-context-bound]
     artifacts: [docs/reviews/cursor-continuity-b.md]
-    status: todo
+    status: doing
 
   - id: live-b
     phase: verify
