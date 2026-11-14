@@ -851,6 +851,8 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
 
   /** Hand-over notes made for a switch that is waiting on the owner's unsaved-work answer. */
   const handOverNotes = new Map<string, { runs: number; note: string }>();
+  /** Hand-over notes being made, by session: two switches at once ask the old agent once. */
+  const handOverAsks = new Map<string, { runs: number; note: Promise<string | null> }>();
 
   /** The runner's hand-over note of `sessionId`. Never throws: a switch goes on without one. */
   async function handOverNote(
@@ -891,10 +893,21 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
     const kept = handOverNotes.get(session.id);
     if (kept?.runs === seen.runs)
       return { sessionId: session.id, runs: seen.runs, note: kept.note };
-    const note = await handOverNote(space, session.id, {
-      askMs: config.handOverAskMs ?? HANDOVER_ASK_TIMEOUT_MS,
-    });
-    return { sessionId: session.id, runs: seen.runs, note };
+    const asking = handOverAsks.get(session.id);
+    if (asking?.runs === seen.runs)
+      return { sessionId: session.id, runs: seen.runs, note: await asking.note };
+    const entry = {
+      runs: seen.runs,
+      note: handOverNote(space, session.id, {
+        askMs: config.handOverAskMs ?? HANDOVER_ASK_TIMEOUT_MS,
+      }),
+    };
+    handOverAsks.set(session.id, entry);
+    try {
+      return { sessionId: session.id, runs: seen.runs, note: await entry.note };
+    } finally {
+      if (handOverAsks.get(session.id) === entry) handOverAsks.delete(session.id);
+    }
   }
 
   /** While a summary is being written every command is refused at once, not kept waiting for it. */
@@ -1136,7 +1149,10 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
         const thread = await threadOf(space, threadId);
         if (compacting.has(threadId)) return { ok: false, reason: "busy", runId: null };
         const current = await inSpace(space, (db) => ensureCurrentSegment(db, threadId));
-        const ran = (await inSpace(space, (db) => listSessionRuns(db, current.id))).length;
+        const { ran, busy } = await inSpace(space, async (db) => ({
+          ran: (await listSessionRuns(db, current.id)).length,
+          busy: (await getActiveRun(db, current.id)) !== null,
+        }));
         if (!ran) {
           const pinned = await inSpace(space, (db) => updateSession(db, current.id, pin));
           presence.changed(space, threadId);
@@ -1146,9 +1162,15 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
           return { ok: true, ref: refOf(threadId, current), carried: true };
         // The note is for this segment as it is now, or it is made again from the record (no ask:
         // that is quick, and the lock is held). The new segment is created with it, so its first
-        // run can never start without it.
+        // run can never start without it. While a run is going no note is made at all: the switch
+        // is refused as busy, and a note made now would miss that run's outcome.
         const fresh = early && early.sessionId === current.id && early.runs === ran;
-        const summary = fresh ? early.note : await handOverNote(space, current.id, {});
+        const idle = !busy && !runs.isActive(current.id);
+        const summary = !idle
+          ? null
+          : fresh
+            ? early.note
+            : await handOverNote(space, current.id, {});
         // Pinned after the first run (CHAT-6): another harness or model is another conversation.
         const result = await nextSegment(
           space,
@@ -1162,8 +1184,10 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
             ...(o.commitMessage !== undefined ? { commitMessage: o.commitMessage } : {}),
           },
         );
-        // Kept while the owner is asked about unsaved work, so the answer does not ask again.
-        if (result.ok) handOverNotes.delete(current.id);
+        // Kept while the owner is asked about unsaved work, so the answer does not ask again. Only
+        // then: after a busy refusal the run that was going ends without changing the run count,
+        // and a kept note would skip its outcome.
+        if (result.ok || result.reason !== "unsaved_work") handOverNotes.delete(current.id);
         else if (summary !== null) handOverNotes.set(current.id, { runs: ran, note: summary });
         return result;
       });

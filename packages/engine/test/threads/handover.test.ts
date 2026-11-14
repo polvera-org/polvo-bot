@@ -1,12 +1,13 @@
 // Switching harness or model after a segment's first run opens a new segment (CHAT-6). It starts
 // from a hand-over note: the old agent's own, asked on a fork, or the record of the turns when it
 // cannot answer in time. The note is carried as data, and /clear carries nothing.
+import { existsSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { SUMMARY_PROMPT } from "@polvo/kernel";
-import type { RunEvent } from "@polvo/kernel";
+import type { RunEvent, RunHandle, RunRequest } from "@polvo/kernel";
 import { createFakeHarness, fakeScripts } from "@polvo/kernel/testing";
 import type { FakeHarness, FakeStep } from "@polvo/kernel/testing";
-import { getSession, updateAgent } from "@polvo/db";
+import { getSession, updateAgent, updateSession } from "@polvo/db";
 
 import { owner, startEngine, until } from "../support/engine.js";
 import type { TestEngine } from "../support/engine.js";
@@ -18,6 +19,8 @@ if (!reachable) console.warn(SKIP_MESSAGE);
 
 /** Short, so the slow harness's test does not wait a minute. */
 const ASK_MS = 1500;
+/** A credential the redactor knows. */
+const SECRET = "polvo-space-key-ABCDEFGHIJKLMNOPQRSTUVWXYZ012345";
 
 describe.skipIf(!reachable)("the hand-over note of a harness or model switch", () => {
   let db: TestDb;
@@ -26,6 +29,10 @@ describe.skipIf(!reachable)("the hand-over note of a harness or model switch", (
   let claude: FakeHarness;
   /** Neither, like Cursor. */
   let cursor: FakeHarness;
+  /** Resumes and forks, but a forked ask never ends and ignores its cancel. */
+  let stuck: FakeHarness;
+  /** The asks `stuck` got. */
+  const stuckAsks: RunRequest[] = [];
 
   beforeAll(async () => {
     db = await openTestDb();
@@ -35,10 +42,26 @@ describe.skipIf(!reachable)("the hand-over note of a harness or model switch", (
       name: "Cursor-ish",
       capabilities: { resume: false, fork: false },
     });
+    const base = createFakeHarness({ id: "stuck-ish", name: "Stuck-ish" });
+    const never = new Promise<never>(() => undefined);
+    stuck = {
+      ...base,
+      resume(req) {
+        if (!req.fork) return base.resume(req);
+        stuckAsks.push(req);
+        const handle: RunHandle = {
+          events: { [Symbol.asyncIterator]: () => ({ next: () => never }) },
+          cancel: () => Promise.resolve(),
+          exit: never,
+        };
+        return Promise.resolve(handle);
+      },
+    };
     t = await startEngine({
       space: await db.space(),
-      harnesses: [claude, cursor],
+      harnesses: [claude, cursor, stuck],
       config: { handOverAskMs: ASK_MS },
+      secrets: [SECRET],
     });
   });
   afterAll(async () => {
@@ -241,5 +264,109 @@ describe.skipIf(!reachable)("the hand-over note of a harness or model switch", (
     const ev = started(first.events);
     expect(ev).toMatchObject({ reason: "clear" });
     expect(ev && "summary" in ev ? ev.summary : undefined).toBeUndefined();
+  });
+
+  /** Starts a run that takes a while, without waiting for it. */
+  async function sayLong(harness: FakeHarness, threadId: string, text: string, reply: string) {
+    harness.script([{ sleepMs: 600 }, ...fakeScripts.reply(reply)]);
+    const sent = await t.engine.threads.send(t.space, threadId, { text, origin: owner(t.ownerId) });
+    if (sent.kind !== "started") throw new Error(`"${text}" was ${sent.kind}`);
+    return sent.runId;
+  }
+
+  it("a switch refused as busy keeps no note: the retry asks the old agent", async () => {
+    const agent = await t.agent({ name: "Busy", harness: claude.id });
+    const ref = await t.engine.threads.open(t.space, agent.id);
+    await say(claude, ref.threadId, "first", fakeScripts.reply("One."));
+    const runId = await sayLong(claude, ref.threadId, "second", "Two.");
+    const before = asks(claude).length;
+    expect(await switchTo(ref.threadId, cursor)).toMatchObject({ ok: false, reason: "busy" });
+    await t.done(runId);
+    expect(asks(claude)).toHaveLength(before);
+
+    claude.script(fakeScripts.reply("FRESH NOTE after two runs."));
+    const result = await switchTo(ref.threadId, cursor);
+    if (!result.ok) throw new Error(`switch was ${result.reason}`);
+    expect(asks(claude)).toHaveLength(before + 1);
+    expect((await sessionOf(result.ref.sessionId))?.summary).toBe("FRESH NOTE after two runs.");
+  });
+
+  it("a switch refused as busy keeps no note: the retry's record has the run that was going", async () => {
+    const agent = await t.agent({ name: "BusyRecord", harness: cursor.id });
+    const ref = await t.engine.threads.open(t.space, agent.id);
+    await say(cursor, ref.threadId, "first", fakeScripts.reply("One."));
+    const runId = await sayLong(cursor, ref.threadId, "second", "Two.");
+    expect(await switchTo(ref.threadId, claude)).toMatchObject({ ok: false, reason: "busy" });
+    await t.done(runId);
+    const result = await switchTo(ref.threadId, claude);
+    if (!result.ok) throw new Error(`switch was ${result.reason}`);
+    expect((await sessionOf(result.ref.sessionId))?.summary).toBe(
+      "What was said, oldest first:\nOwner: first\nYou: One.\nOwner: second\nYou: Two.",
+    );
+  });
+
+  it("redacts the asked note before clipping it to 8000 characters", async () => {
+    const agent = await t.agent({ name: "Long", harness: claude.id });
+    const ref = await t.engine.threads.open(t.space, agent.id);
+    await say(claude, ref.threadId, "go", fakeScripts.reply("Went."));
+    // The secret straddles the cut at 8000.
+    claude.script(fakeScripts.reply(`${"n".repeat(7990)}${SECRET}${"m".repeat(20_000)}`));
+    const result = await switchTo(ref.threadId, cursor);
+    if (!result.ok) throw new Error(`switch was ${result.reason}`);
+    const summary = (await sessionOf(result.ref.sessionId))?.summary ?? "";
+    expect(summary.length).toBeLessThanOrEqual(8000);
+    expect(summary.startsWith("n".repeat(7990))).toBe(true);
+    expect(summary).not.toContain(SECRET.slice(0, 9));
+  });
+
+  it("bounds the record note, and redacts the earlier note again", async () => {
+    const agent = await t.agent({ name: "Bound", harness: cursor.id });
+    const ref = await t.engine.threads.open(t.space, agent.id);
+    const long = (c: string) => c.repeat(1600);
+    for (let i = 0; i < 12; i++)
+      await say(cursor, ref.threadId, `${i} ${long("q")}`, fakeScripts.reply(long("a")));
+    // An earlier note stored before the credential was known, longer than the cap.
+    const current = await t.db((d) => getSession(d, ref.sessionId));
+    await t.db((d) =>
+      updateSession(d, current!.id, { summary: `old ${SECRET} ${"e".repeat(20_000)}` }),
+    );
+    const result = await switchTo(ref.threadId, claude);
+    if (!result.ok) throw new Error(`switch was ${result.reason}`);
+    const summary = (await sessionOf(result.ref.sessionId))?.summary ?? "";
+    expect(summary.startsWith(`It started from this earlier note:\nold [redacted] eee`)).toBe(true);
+    expect(summary).not.toContain(SECRET);
+    expect(summary).toMatch(/earlier items left out/);
+    // 8000 for the earlier note, 32 000 for the record, and the two headings.
+    expect(summary.length).toBeGreaterThan(32_000);
+    expect(summary.length).toBeLessThanOrEqual(8000 + 32_000 + 100);
+  });
+
+  it("two switches at once ask the old agent once", async () => {
+    const agent = await t.agent({ name: "Twice", harness: claude.id });
+    const ref = await t.engine.threads.open(t.space, agent.id);
+    await say(claude, ref.threadId, "hi", fakeScripts.reply("Hello."));
+    const before = asks(claude).length;
+    // A second ask would play the default script.
+    claude.script([{ sleepMs: 300 }, ...fakeScripts.reply("ONE NOTE")]);
+    const [a, b] = await Promise.all([
+      switchTo(ref.threadId, cursor),
+      switchTo(ref.threadId, cursor),
+    ]);
+    if (!a.ok || !b.ok) throw new Error("a switch was refused");
+    expect(asks(claude)).toHaveLength(before + 1);
+    expect(b.ref.sessionId).toBe(a.ref.sessionId);
+    expect((await sessionOf(a.ref.sessionId))?.summary).toBe("ONE NOTE");
+  });
+
+  it("an ask that ignores its cancel gives up its run folder and network grant", async () => {
+    const agent = await t.agent({ name: "Stuck", harness: stuck.id });
+    const ref = await t.engine.threads.open(t.space, agent.id);
+    await say(stuck, ref.threadId, "hi", fakeScripts.reply("Hello."));
+    const result = await switchTo(ref.threadId, cursor);
+    if (!result.ok) throw new Error(`switch was ${result.reason}`);
+    expect(stuckAsks).toHaveLength(1);
+    const runDir = stuckAsks[0]!.runDir;
+    // Given up after the ask's cap and the kill grace, although the harness never ended.
+    await until(() => !existsSync(runDir), "the ask's run folder to be removed");
   });
 });
