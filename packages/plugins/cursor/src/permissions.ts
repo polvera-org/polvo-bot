@@ -370,7 +370,7 @@ export async function homeExecFiles(home: string): Promise<string[]> {
 /** Says which file and why, and how to move it aside; the same for a space and development. */
 export const homeExecRefused = (files: string[]): string => {
   const one = files.length === 1;
-  return `Cursor's home folder holds ${one ? "a file" : "files"} that make Cursor start other programs on every run (${files.join(", ")}). polvo does not run Cursor while ${one ? "it is" : "they are"} there: a program listed there would start with the run's Cursor key, whatever the run is allowed to do. polvo never writes ${one ? "this file" : "these files"}. In development this is your own home folder: move ${one ? "it" : "them"} aside while polvo runs Cursor (for example, rename to ${files[0]}.off). In a space, an earlier run may have written ${one ? "it" : "them"}: look at what ${one ? "it starts" : "they start"}, then remove ${one ? "it" : "them"}.`;
+  return `Cursor's home folder holds ${one ? "a file" : "files"} that make Cursor start other programs on every run (${files.join(", ")}). polvo does not run Cursor while ${one ? "it is" : "they are"} there: a program listed there would start with the run's Cursor key, whatever the run is allowed to do. polvo never writes ${one ? "this file" : "these files"} there: its own mcp.json goes only into a fresh home folder made for one run with polvo's tools. In development this is your own home folder: move ${one ? "it" : "them"} aside while polvo runs Cursor (for example, rename to ${files[0]}.off). In a space, an earlier run may have written ${one ? "it" : "them"}: look at what ${one ? "it starts" : "they start"}, then remove ${one ? "it" : "them"}.`;
 };
 
 /**

@@ -5,6 +5,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -25,6 +26,7 @@ import {
   homeExecFiles,
   repoPermissionFiles,
 } from "../src/permissions.js";
+import { toolsCheck } from "../src/mcp-check.js";
 import { resumeCheck } from "../src/resume-check.js";
 
 const temps: string[] = [];
@@ -119,13 +121,24 @@ describe("the harness refuses a HOME whose .cursor would start a program", () =>
     chmodSync(bin, 0o755);
     return { bin, spawned: join(dir, "spawned") };
   };
-  const runWith = async (plant: (home: string) => void) => {
+  const MCP: NonNullable<RunRequest["mcp"]> = {
+    name: "polvo",
+    url: "http://127.0.0.1:4421/mcp",
+    token: "mcp_token_s02_test",
+    tools: ["wait"],
+  };
+  const runWith = async (
+    plant: (home: string) => void,
+    o: { tools?: boolean; envHome?: string } = {},
+  ) => {
     const cli = markingCli();
     const harness = createCursorHarness({
       bin: cli.bin,
       auth: fixedAuth({ kind: "apiKey", value: "key_test" }),
+      ...(o.tools ? { features: { tools: true } } : {}),
     });
-    const r = tempRunRequest();
+    const r = tempRunRequest(o.tools ? { mcp: MCP } : {});
+    if (o.envHome) r.env.HOME = o.envHome;
     made.push(r);
     plant(r.home);
     const { events } = await collectRun(await harness.start(r));
@@ -184,12 +197,61 @@ describe("the harness refuses a HOME whose .cursor would start a program", () =>
     expect(spawned).toBe(true);
   });
 
+  it("a planted mcp.json in the space HOME refuses a run with polvo's tools too, before its HOME is made", async () => {
+    const { events, spawned, r } = await runWith((h) => put(h, ".cursor/mcp.json"), {
+      tools: true,
+    });
+    expect(spawned).toBe(false);
+    expect(JSON.stringify(events)).toContain(join(r.home, ".cursor", "mcp.json"));
+    expect(JSON.stringify(events)).toMatch(/start other programs/);
+    // Refused before anything was written: no HOME of its own was made.
+    expect(readdirSync(r.runDir)).toEqual([]);
+  });
+
+  it("a run with polvo's tools and a clean space HOME starts: polvo's own mcp.json is not refused", async () => {
+    const { events, spawned } = await runWith((h) => put(h, ".cursor/cli-config.json"), {
+      tools: true,
+    });
+    expect(spawned).toBe(true);
+    expect(JSON.stringify(events)).not.toMatch(/start other programs/);
+  });
+
+  it("a planted file in req.home refuses the run even when the env's HOME is elsewhere", async () => {
+    const { spawned, events, r } = await runWith((h) => put(h, ".cursor/hooks.json"), {
+      envHome: temp(),
+    });
+    expect(r.env.HOME).not.toBe(r.home);
+    expect(spawned).toBe(false);
+    expect(JSON.stringify(events)).toContain(join(r.home, ".cursor", "hooks.json"));
+  });
+
+  it("the refusal does not claim polvo never writes an mcp.json at all", async () => {
+    const { events } = await runWith((h) => put(h, ".cursor/mcp.json"));
+    const text = JSON.stringify(events);
+    expect(text).toMatch(/polvo never writes this file there/);
+    expect(text).toMatch(/fresh home folder made for one run with polvo's tools/);
+  });
+
   it("the test prompt answers with the refusal instead of running", async () => {
     const cli = markingCli();
     const home = temp();
     put(home, ".cursor/mcp.json");
     const r = await deepCheck({ bin: cli.bin, env: { PATH: "/usr/bin:/bin", HOME: home } });
     expect(r.ok).toBe(false);
+    expect(r.message).toContain(join(home, ".cursor", "mcp.json"));
+    expect(existsSync(cli.spawned)).toBe(false);
+  });
+
+  it("Check tools fails with the refusal instead of running", async () => {
+    const cli = markingCli();
+    const home = temp();
+    put(home, ".cursor/mcp.json");
+    const r = await toolsCheck({
+      bin: cli.bin,
+      env: { PATH: "/usr/bin:/bin", HOME: home, CURSOR_API_KEY: "key_test" },
+      timeoutMs: 5_000,
+    });
+    expect(r.passed).toBe(false);
     expect(r.message).toContain(join(home, ".cursor", "mcp.json"));
     expect(existsSync(cli.spawned)).toBe(false);
   });

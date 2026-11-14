@@ -345,10 +345,13 @@ export function createCursorHarness(o: CursorHarnessOptions = {}): Harness {
         ),
       );
     // F1: the scan above stops at HOME, but the CLI reads `<HOME>/.cursor/mcp.json` itself and
-    // starts what it lists. Refused here, so Check continue and the test prompt are covered too.
-    const home = childEnv.HOME ?? req.home;
-    const starters = await homeExecFiles(home);
-    if (starters.length) throw new Error(homeExecRefused(starters));
+    // starts what it lists. Checked on the HOME the run would otherwise use (and the space's),
+    // before polvo writes a HOME of its own for a run with tools: so a planted file refuses every
+    // run, tools or not, and polvo's own mcp.json never does. The test prompt is covered too.
+    const starters = (
+      await Promise.all([...new Set(stops)].map((h) => homeExecFiles(h)))
+    ).flat();
+    if (starters.length) throw new Error(homeExecRefused([...new Set(starters)]));
     const files = await writeRunFiles(req, {
       persistentConfig: features.resume,
       withSkills: !summary,

@@ -10,8 +10,10 @@ import { MCP_SERVER_NAME, TOOL_NAME_RE, type RunRequest } from "@polvo/kernel";
  * The HOME of a run with polvo's tools. cursor-agent 2026.11.10 reads MCP servers only from
  * `$HOME/.cursor/mcp.json` (not CURSOR_CONFIG_DIR; architecture C §4), and starts every stdio
  * server listed there. So each such run gets a HOME of its own, written only by the plugin and
- * removed at the end: a space-wide HOME never holds an `mcp.json`, and nothing a run leaves there
- * reaches a later one.
+ * removed at the end, and polvo writes its `mcp.json` only there, never into the space's HOME.
+ * A run can still write one into the space's HOME, so the harness refuses every run, with tools
+ * or without, while the HOME it would otherwise use holds one (`homeExecFiles`, checked before
+ * anything is written).
  */
 export const runHomeFor = (req: Pick<RunRequest, "runDir">): string =>
   join(req.runDir, "cursor-home");

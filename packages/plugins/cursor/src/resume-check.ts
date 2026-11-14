@@ -13,6 +13,7 @@ import { createRunWatchdog } from "@polvo/kernel/harness";
 import { hasKeyEnv, NOT_SIGNED_IN } from "./auth.js";
 import { linkSignIn } from "./files.js";
 import { createCursorHarness } from "./harness.js";
+import { homeExecFiles, homeExecRefused } from "./permissions.js";
 import { CHAT_MISMATCH } from "./stream.js";
 
 /** The plugin setting that lets runs continue a Cursor chat, once a check has passed. */
@@ -156,6 +157,12 @@ export async function resumeCheck(o: {
   nonce?: string;
   timeoutMs?: number;
 }): Promise<ResumeCheckResult> {
+  // Each prompt gets a HOME of its own, so the harness's own check (F1) would only see that one.
+  // The HOME a run would otherwise use is checked here, before anything is made.
+  if (o.env.HOME) {
+    const starters = await homeExecFiles(o.env.HOME);
+    if (starters.length) return { passed: false, message: homeExecRefused(starters) };
+  }
   const root = await mkdtemp(join(tmpdir(), "polvo-cursor-resume-check-"));
   const nonce = o.nonce ?? `polvo${randomBytes(4).toString("hex")}`;
   const timeoutMs = o.timeoutMs ?? RESUME_CHECK_RUN_MS;

@@ -8,6 +8,7 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   readlinkSync,
   rmSync,
@@ -278,7 +279,6 @@ describe("what a run with polvo's tools gets", () => {
     writeFileSync(join(login, ".config", "cursor", "auth.json"), '{"fake":true}');
     mkdirSync(join(login, ".cursor"), { recursive: true });
     writeFileSync(join(login, ".cursor", "auth.json"), '{"fake":true}');
-    writeFileSync(join(login, ".cursor", "mcp.json"), '{"mcpServers":{"mine":{"command":"x"}}}');
     const r = req();
     const p = await harness({ tools: true }, { kind: "login", home: login, user: "dev" }).prepare(
       r,
@@ -288,8 +288,6 @@ describe("what a run with polvo's tools gets", () => {
     expect(lstatSync(join(home, ".config", "cursor")).isSymbolicLink()).toBe(true);
     expect(readlinkSync(join(home, ".config", "cursor"))).toBe(join(login, ".config", "cursor"));
     expect(lstatSync(join(home, ".cursor", "auth.json")).isSymbolicLink()).toBe(true);
-    // The developer's own MCP servers are not carried over.
-    expect(readFileSync(join(home, ".cursor", "mcp.json"), "utf8")).not.toContain("mine");
     // Denied for the agent at both ends.
     const { deny } = configOf(p.env.CURSOR_CONFIG_DIR!).permissions;
     expect(deny).toContain(`Read(${resolve(home, ".config")}/*)`);
@@ -300,6 +298,17 @@ describe("what a run with polvo's tools gets", () => {
       '{"fake":true}',
     );
     expect(existsSync(join(login, ".cursor", "auth.json"))).toBe(true);
+  });
+
+  it("a login HOME with its own mcp.json is refused, not copied or hidden behind the run's HOME", async () => {
+    const login = temp();
+    mkdirSync(join(login, ".cursor"), { recursive: true });
+    writeFileSync(join(login, ".cursor", "mcp.json"), '{"mcpServers":{"mine":{"command":"x"}}}');
+    const r = req();
+    await expect(
+      harness({ tools: true }, { kind: "login", home: login, user: "dev" }).prepare(r),
+    ).rejects.toThrow(join(login, ".cursor", "mcp.json"));
+    expect(readdirSync(r.runDir)).toEqual([]);
   });
 
   it("behind the egress proxy, the loopback MCP host stays in NO_PROXY", async () => {
