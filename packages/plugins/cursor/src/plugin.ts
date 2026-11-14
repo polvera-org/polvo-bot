@@ -34,6 +34,7 @@ import {
   resolveBin,
   type CursorCli,
 } from "./harness.js";
+import { APP_TOOLS, toolsCheck } from "./mcp-check.js";
 import { createModelCache, type ModelCache } from "./model-cache.js";
 import { CURSOR_DEFAULT_MODEL, CURSOR_MODELS } from "./models.js";
 import {
@@ -196,10 +197,18 @@ const CURSOR_MANIFEST: PluginManifest = {
         help: "Each message continues the agent's Cursor chat instead of starting a new one. Works only after Check continue has passed on the installed Cursor CLI version; after a CLI update, run the check again.",
         default: false,
       },
+      {
+        key: APP_TOOLS,
+        kind: "toggle",
+        label: "Polvo's tools (experimental)",
+        help: "Agents on Cursor can use polvo's tools: hand work to other agents, merge their work, run checks. Works only after Check tools has passed on the installed Cursor CLI version; after a CLI update, run the check again.",
+        default: false,
+      },
     ],
     actions: [
       { id: "testPrompt", label: "Send a test prompt" },
       { id: "checkResume", label: "Check continue" },
+      { id: "checkTools", label: "Check tools" },
     ],
   },
 };
@@ -235,12 +244,24 @@ export function createCursorPlugin(o: { checkWaitMs?: number } = {}): Plugin {
     return cli;
   };
 
-  // The last "Check continue" per space, in memory (see resume-check.ts).
-  const resumeChecks = createResumeChecks({ waitMs: o.checkWaitMs });
-  const resumeOn = (ctx: SpaceContext, cli: CursorCli) =>
+  // The last "Check continue" and "Check tools" per space, in memory (see resume-check.ts).
+  const checkContinue = {
+    checks: createResumeChecks({ waitMs: o.checkWaitMs }),
+    setting: CONTINUE_CHATS,
+    run: resumeCheck,
+  };
+  const checkTools = {
+    checks: createResumeChecks({
+      waitMs: o.checkWaitMs,
+      labels: { setting: "Polvo's tools", button: "Check tools" },
+    }),
+    setting: APP_TOOLS,
+    run: toolsCheck,
+  };
+  const enabledBy = (c: typeof checkContinue, ctx: SpaceContext, cli: CursorCli) =>
     effectiveResume({
-      setting: ctx.config[CONTINUE_CHATS],
-      check: resumeChecks.record(ctx.space.id),
+      setting: ctx.config[c.setting],
+      check: c.checks.record(ctx.space.id),
       version: cli.version,
     });
 
@@ -255,7 +276,11 @@ export function createCursorPlugin(o: { checkWaitMs?: number } = {}): Plugin {
       // A getter: asked at every run, so a passing check or a new CLI version applies at once.
       features: {
         get resume() {
-          return resumeOn(ctx, cli);
+          return enabledBy(checkContinue, ctx, cli);
+        },
+        get tools() {
+          // Same rule as resume (`effectiveTools`): the setting, a passed check, this CLI version.
+          return enabledBy(checkTools, ctx, cli);
         },
       },
       bin: binOf(ctx),
@@ -312,23 +337,29 @@ export function createCursorPlugin(o: { checkWaitMs?: number } = {}): Plugin {
         message: health.message,
         detail: {
           ...(health.version ? { version: health.version } : {}),
-          limits: cursorLimits(host.development, harness.capabilities.resume),
+          limits: cursorLimits(
+            host.development,
+            harness.capabilities.resume,
+            harness.capabilities.tools,
+          ),
         },
       };
     },
     async action(ctx, id) {
-      if (id !== "testPrompt" && id !== "checkResume")
+      if (id !== "testPrompt" && id !== "checkResume" && id !== "checkTools")
         return { ok: false, message: `Unknown action ${id}.` };
       const cli = cliOf(ctx);
       const harness = harnessFor(ctx, undefined, cli);
       const probe = () => withProbeEnv((env) => harness.probe({ env }));
       const bin = resolveBin(binOf(ctx), [host.searchPath]);
-      // "Check continue": two prompts inside the loan; only passed and a message come back. The
-      // result is kept with the version the probe read.
-      if (id === "checkResume")
-        return resumeChecks.press({
+      // "Check continue" (two prompts) and "Check tools" (one prompt against stub MCP servers):
+      // probed first, then run inside the loan; only passed and a message come back. The result
+      // is kept with the version the probe read.
+      if (id !== "testPrompt") {
+        const c = id === "checkTools" ? checkTools : checkContinue;
+        return c.checks.press({
           space: ctx.space.id,
-          settingOn: ctx.config[CONTINUE_CHATS] === true,
+          settingOn: ctx.config[c.setting] === true,
           probe: async () => {
             const health = await probe();
             return health.status === "ok"
@@ -337,9 +368,10 @@ export function createCursorPlugin(o: { checkWaitMs?: number } = {}): Plugin {
           },
           run: () =>
             authLender(ctx, host)((auth) =>
-              withProbeEnv((env) => resumeCheck({ bin, env: { ...env, ...authEnv(auth) } })),
+              withProbeEnv((env) => c.run({ bin, env: { ...env, ...authEnv(auth) } })),
             ),
         });
+      }
       const health = await probe();
       if (health.status !== "ok") return { ok: false, message: health.message };
       // The test prompt runs inside the loan; only its ok/message comes back.

@@ -110,7 +110,7 @@ export const RESUME_CHECK_SECOND_PROMPT =
 export const RESUME_CHECK_RUN_MS = 60_000;
 
 /** Reads a run to its end and stops the process when it outlives `timeoutMs`. Never throws. */
-async function readRun(handle: RunHandle, timeoutMs: number): Promise<HarnessEvent[]> {
+export async function readRun(handle: RunHandle, timeoutMs: number): Promise<HarnessEvent[]> {
   const events: HarnessEvent[] = [];
   const watchdog = createRunWatchdog(
     { timeoutMs, idleTimeoutMs: timeoutMs },
@@ -218,21 +218,31 @@ export const CHECK_WAIT_MS = 25_000;
 type CheckOutcome = ResumeCheckResult & { version: string | null };
 type Probe = { ok: true; version: string | null } | { ok: false; message: string };
 
-function checkMessage(r: CheckOutcome, settingOn: boolean): string {
-  if (!r.passed) return `${r.message} Continue chats stays off.`;
+/** What a check's messages call its setting and its button. */
+export interface CheckLabels {
+  setting: string;
+  button: string;
+}
+
+const CONTINUE_LABELS: CheckLabels = { setting: "Continue chats", button: "Check continue" };
+
+function checkMessage(r: CheckOutcome, settingOn: boolean, l: CheckLabels): string {
+  if (!r.passed) return `${r.message} ${l.setting} stays off.`;
   if (r.version === null)
-    return `${r.message} polvo could not read the Cursor CLI version, so Continue chats stays off.`;
+    return `${r.message} polvo could not read the Cursor CLI version, so ${l.setting} stays off.`;
   return settingOn
-    ? `${r.message} Continue chats is on for Cursor ${r.version}.`
-    : `${r.message} Switch on Continue chats to use it with Cursor ${r.version}.`;
+    ? `${r.message} ${l.setting} is on for Cursor ${r.version}.`
+    : `${r.message} Switch on ${l.setting} to use it with Cursor ${r.version}.`;
 }
 
 /**
  * The checks of every space, for one plugin instance. Kept in memory: plugins have no store of
  * their own (the kernel saves only settings), so after a restart runs start fresh chats until the
- * check is run again. A settings save rebuilds a space's scope, not this.
+ * check is run again. A settings save rebuilds a space's scope, not this. "Check tools"
+ * (mcp-check.ts) keeps its own instance, with its own labels.
  */
-export function createResumeChecks(o: { waitMs?: number } = {}) {
+export function createResumeChecks(o: { waitMs?: number; labels?: CheckLabels } = {}) {
+  const labels = o.labels ?? CONTINUE_LABELS;
   const records = new Map<string, ResumeCheckRecord>();
   const running = new Map<string, Promise<CheckOutcome>>();
   // A check that outlived the button's wait: its result is told on the next press.
@@ -255,7 +265,7 @@ export function createResumeChecks(o: { waitMs?: number } = {}) {
       const late = untold.get(p.space);
       if (late && !running.has(p.space)) {
         untold.delete(p.space);
-        return { ok: late.passed, message: checkMessage(late, p.settingOn) };
+        return { ok: late.passed, message: checkMessage(late, p.settingOn, labels) };
       }
       let pending = running.get(p.space);
       if (!pending) {
@@ -288,13 +298,12 @@ export function createResumeChecks(o: { waitMs?: number } = {}) {
       clearTimeout(timer);
       if (done) {
         untold.delete(p.space);
-        return { ok: done.passed, message: checkMessage(done, p.settingOn) };
+        return { ok: done.passed, message: checkMessage(done, p.settingOn, labels) };
       }
       void pending.then((r) => untold.set(p.space, r));
       return {
         ok: false,
-        message:
-          "Still checking: Cursor is slow to answer. Press Check continue again in a minute for the result.",
+        message: `Still checking: Cursor is slow to answer. Press ${labels.button} again in a minute for the result.`,
       };
     },
   };
