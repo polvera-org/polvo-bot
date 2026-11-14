@@ -221,6 +221,24 @@ describe("permissions", () => {
     expect(deny).toContain("Read(/etc/*)");
   });
 
+  it("no run reads or writes the space's stored chats, its own or another session's", () => {
+    const home = "/srv/polvo/homes/sp";
+    const { deny } = cursorPermissions({
+      req: req({ home, workdir: "/srv/polvo/work/s1" }),
+      skillsDir: null,
+      configDir: `${home}/.polvo/cursor/aaaa`,
+      home: null,
+    });
+    expect(deny).toEqual(
+      expect.arrayContaining([
+        `Read(${home}/.polvo/cursor)`,
+        `Read(${home}/.polvo/cursor/*)`,
+        `Write(${home}/.polvo/cursor/*)`,
+        `Write(${home}/.polvo/cursor/aaaa/*)`,
+      ]),
+    );
+  });
+
   it("the system roots that hold the checkout are not denied (deny beats allow in Cursor)", async () => {
     const r = req();
     const { config } = await echoRun(harness(), r);
@@ -355,6 +373,26 @@ describe("process behaviour", () => {
     expect(last).toEqual(expect.objectContaining({ kind: "error", fatal: true }));
     expect((last as { message: string }).message).toMatch(/chat not found/);
     expect(events.some((e) => e.kind === "result")).toBe(false);
+  });
+
+  it("a resume that lands in another chat is fatal and stopped before it says anything", async () => {
+    // The CLI would go on in a chat with neither the instructions nor the earlier turns.
+    const asked = "11111111-2222-4333-8444-000000000000";
+    const r = req({ conversationId: asked });
+    r.env.FAKE_CLI_FIXTURE = fixture("resume.jsonl");
+    r.env.FAKE_CLI_SCENARIO = "hang";
+    r.env.FAKE_CLI_LINES = "4";
+    r.env.FAKE_CLI_DELAY_MS = "50";
+    const h = harness(undefined, { features: { resume: true } });
+    const { events } = await collectRun(await h.resume(r));
+    expect(events).toEqual([
+      { kind: "conversation", id: asked },
+      {
+        kind: "error",
+        message: `cursor-agent reported chat ${sessionOf("resume")}, expected ${asked}`,
+        fatal: true,
+      },
+    ]);
   });
 
   it("signed out: the CLI's stderr becomes the sign-in message, then a fatal error", async () => {

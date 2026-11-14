@@ -68,6 +68,14 @@ export const SENSITIVE_HOME = [
   "Library/Keychains",
 ];
 
+/**
+ * Where runs that may be resumed keep their chats, under the space HOME (`configDirFor`): one
+ * folder per checkout, every session and agent of the space side by side. A run reads none of
+ * them, its own included (the CLI reads its chat itself, not through the agent's tools), and
+ * writes none.
+ */
+export const CHAT_STORE = ".polvo/cursor";
+
 const DENIED_GIT =
   "commit reset checkout switch branch worktree config remote rebase merge push pull fetch clone".split(
     " ",
@@ -242,6 +250,12 @@ export function cursorPermissions(o: CursorConfigInput): { allow: string[]; deny
         `Write(${resolve(h, p)}/*)`,
       ]),
     ),
+    // Other sessions' chats are whole transcripts: file contents and command output included.
+    ...homes.flatMap((h) => [
+      `Read(${resolve(h, CHAT_STORE)})`,
+      `Read(${resolve(h, CHAT_STORE)}/*)`,
+      `Write(${resolve(h, CHAT_STORE)}/*)`,
+    ]),
     `Write(${resolve(req.runDir)}/*)`,
     `Write(${resolve(o.configDir)}/*)`,
     // The agent's memory is linked into the workdir from outside it: its root stays open too.
