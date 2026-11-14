@@ -156,8 +156,35 @@ describe.skipIf(!reachable)("resuming a chat that cannot be continued", () => {
     expect(notices(second.events)).toContain(NOTICE);
     // The fresh attempt's own error is shown.
     expect(second.events.some((e) => e.type === "error")).toBe(true);
-    // The old chat is forgotten; the session keeps whatever the fresh attempt reported.
-    expect((await session(sessionId))!.conversationId).not.toBe(conversationId);
+    // Both failed before any output, so the cause was likely not the chat: it is kept.
+    expect((await session(sessionId))!.conversationId).toBe(conversationId);
+    const third = await say(blind, ref.threadId, "back?", fakeScripts.reply("yes"));
+    expect(third.calls.map((c) => c.mode)).toEqual(["resume"]);
+    expect(third.calls[0]!.req.conversationId).toBe(conversationId);
+  });
+
+  it("starts over when the resume lands in another chat", async () => {
+    const { ref, sessionId, conversationId } = await chat(blind, "Elsewhere");
+    // What the Cursor harness sends when the CLI reports another chat id; it stops the child.
+    blind.script([
+      {
+        emit: {
+          kind: "error",
+          message: `cursor-agent reported chat other-chat, expected ${conversationId}`,
+          fatal: true,
+        },
+      },
+      { exit: { code: null, signal: "SIGTERM", stderrTail: "" } },
+    ]);
+    blind.script(fakeScripts.reply("Fresh."));
+    const second = await say(blind, ref.threadId, "still there?");
+    expect(second.calls.map((c) => c.mode)).toEqual(["resume", "start"]);
+    expect(second.outcome).toMatchObject({ state: "succeeded", summary: "Fresh." });
+    expect(second.calls[1]!.req.instructions).toContain("You: It is 4.");
+    expect(second.events.some((e) => e.type === "error")).toBe(false);
+    const now = (await session(sessionId))!.conversationId;
+    expect(now).toBeTruthy();
+    expect(now).not.toBe(conversationId);
   });
 
   it("does not start over after a reply or a tool call", async () => {

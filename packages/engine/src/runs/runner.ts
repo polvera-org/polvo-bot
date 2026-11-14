@@ -344,6 +344,8 @@ interface Active {
   resumed: boolean;
   /** A resumed attempt's fatal error, held back while a fresh start may still replace it. */
   heldFatal: string | null;
+  /** A fresh attempt after a failed resume: its chat id is stored only once it said or did something. */
+  holdConversation: boolean;
   /** The session's earlier runs: how many, and their input tokens (the chat bound). */
   chat: { runs: number; inputTokens: number };
 }
@@ -833,6 +835,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       profile: untrusted ? "untrusted" : "standard",
       resumed: false,
       heldFatal: null,
+      holdConversation: false,
       chat: { runs: 0, inputTokens: 0 },
     };
     a.log = new RunLog({
@@ -1524,7 +1527,12 @@ export function createRunner(r: RunnerDeps): EngineRuns {
         code: "harness_note",
         message: `${harness.name} could not continue the earlier chat; started a fresh one with the conversation so far.`,
       });
-      await forgetConversation(a);
+      // The stored chat is kept until the fresh attempt said or did something: if that fails too,
+      // the cause was likely not the chat (network, sign-in, a crash at start), and it may still
+      // work. Only this attempt starts without it.
+      const earlier = a.session.conversationId;
+      a.session = { ...a.session, conversationId: null };
+      a.holdConversation = true;
       closeNetwork();
       ({ req, closeNetwork } = await requestOf());
       a.env = req.env;
@@ -1534,8 +1542,15 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       a.fatal = null;
       a.handle = null;
       a.resumed = false;
-      if (a.ending) return;
-      played = await play(a, harness, req);
+      const ended = a.ending;
+      if (!ended) played = await play(a, harness, req);
+      a.holdConversation = false;
+      if (!a.log.hasOutput && a.resultOk !== true)
+        a.session = { ...a.session, conversationId: earlier };
+      // The fresh chat went on; without an id of its own, the stored one ends before it.
+      else if (a.session.conversationId === null) await forgetConversation(a);
+      else await storeConversation(a, a.session.conversationId);
+      if (ended) return;
     }
     if ("thrown" in played) throw played.thrown;
     if (a.heldFatal !== null) a.log.append({ type: "error", message: a.heldFatal });
@@ -1615,9 +1630,13 @@ export function createRunner(r: RunnerDeps): EngineRuns {
 
   /** The session forgets its harness conversation: its next run starts fresh, with the record. */
   async function forgetConversation(a: Active): Promise<void> {
+    await storeConversation(a, null);
+  }
+
+  async function storeConversation(a: Active, conversationId: string | null): Promise<void> {
     const sessionId = a.session.id;
-    a.session = { ...a.session, conversationId: null };
-    await inSpace(a.space, (db) => updateSession(db, sessionId, { conversationId: null }));
+    a.session = { ...a.session, conversationId };
+    await inSpace(a.space, (db) => updateSession(db, sessionId, { conversationId }));
   }
 
   /**
@@ -1649,6 +1668,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       case "conversation":
         if (a.session.conversationId !== ev.id) {
           a.session = { ...a.session, conversationId: ev.id };
+          if (a.holdConversation) break;
           const sessionId = a.session.id;
           tasks.spawn(
             () => inSpace(a.space, (db) => updateSession(db, sessionId, { conversationId: ev.id })),
