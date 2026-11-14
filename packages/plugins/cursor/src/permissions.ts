@@ -217,8 +217,9 @@ export function extraDirRules(dirs: string[], edit: boolean): { allow: string[];
  * still matches). A minimatch-style glob stops `*` at `/`, hence `<dir>/**`; and without its `dot`
  * option neither `*` nor `**` matches a name starting with `.` (`~/.claude/.credentials.json`),
  * hence the dot rules: a dot file or folder at the top or at any depth, and what it holds. As in
- * `extraDirRules`. Under such a glob a dot folder inside a dot folder (`<dir>/.a/.b/x`) is still
- * not reached; no rule set short of naming each depth would reach it.
+ * `extraDirRules`. Under such a glob a path with two or more dot names below the folder, at any
+ * depth (`<dir>/.a/.b/x`, `<dir>/a/.b/.c/d`, `<dir>/.a/b/.c/d`), is still not reached; no rule set
+ * short of naming each depth would reach it.
  */
 const TREE_TAILS = ["*", "**", ".*", "**/.*", ".*/**", "**/.*/**"];
 
