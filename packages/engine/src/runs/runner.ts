@@ -82,7 +82,7 @@ import {
   describeRefusal,
   formatMicrousd,
 } from "../budget/index.js";
-import type { CostEstimator, RunMeter } from "../budget/index.js";
+import type { CostEstimator, CostSnapshot, RunMeter } from "../budget/index.js";
 import { inSpace } from "../core/context.js";
 import type { EngineDeps, SpaceRuntime, Spaces } from "../core/context.js";
 import { EngineError, pausedError } from "../core/errors.js";
@@ -372,6 +372,25 @@ const MAX_SUMMARY = 8000;
  */
 export const CHAT_RUNS_BOUND = 12;
 export const CHAT_INPUT_TOKENS_BOUND = 400_000;
+
+/** A second attempt's estimator on top of the first one's final snapshot: the run costs both. */
+function afterAttempt(first: CostSnapshot, next: CostEstimator): CostEstimator {
+  return {
+    seed: (text) => next.seed(text),
+    observe: (ev) => next.observe(ev),
+    snapshot() {
+      const s = next.snapshot();
+      return {
+        ...s,
+        costMicrousd: first.costMicrousd + s.costMicrousd,
+        estimated: first.estimated || s.estimated,
+        turns: first.turns + s.turns,
+        inputTokens: first.inputTokens + s.inputTokens,
+        outputTokens: first.outputTokens + s.outputTokens,
+      };
+    },
+  };
+}
 
 /** The session's earlier runs, for the chat bound. */
 const chatSoFar = (runs: Pick<Run, "inputTokens">[]): Active["chat"] => ({
@@ -1536,7 +1555,14 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       closeNetwork();
       ({ req, closeNetwork } = await requestOf());
       a.env = req.env;
+      // The run costs both attempts: a harness that reports totals restarts them.
+      a.estimator = afterAttempt(
+        a.estimator.snapshot(),
+        createCostEstimator({ models: a.models, model: run.model }),
+      );
+      a.estimator.seed(req.prompt);
       a.estimator.seed(req.instructions);
+      for (const s of req.skills) a.estimator.seed(s.body);
       a.resultOk = null;
       a.resultText = null;
       a.fatal = null;

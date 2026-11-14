@@ -187,6 +187,19 @@ describe.skipIf(!reachable)("resuming a chat that cannot be continued", () => {
     expect(now).not.toBe(conversationId);
   });
 
+  it("a run that starts over costs both attempts", async () => {
+    const { ref } = await chat(blind, "Twice paid");
+    blind.script([
+      { emit: { kind: "cost", microusd: 50_000, mode: "total", estimated: false } },
+      ...gone,
+    ]);
+    // Above the engine's own estimate before the report (the meter keeps the higher of the two).
+    blind.script(fakeScripts.reply("Paid.", { costMicrousd: 20_000 }));
+    const second = await say(blind, ref.threadId, "how much?");
+    expect(second.calls.map((c) => c.mode)).toEqual(["resume", "start"]);
+    expect(second.outcome).toMatchObject({ state: "succeeded", costMicrousd: 70_000 });
+  });
+
   it("does not start over after a reply or a tool call", async () => {
     const { ref, sessionId, conversationId } = await chat(blind, "Said");
     const said = await say(blind, ref.threadId, "go on", fakeScripts.crash("boom"));
