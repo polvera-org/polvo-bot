@@ -253,7 +253,7 @@ steps:
     artifacts:
       - packages/plugins/cursor/src/harness.ts
       - packages/plugins/cursor/test
-    status: doing
+    status: done
 
   - id: c-fix
     phase: implement
@@ -265,7 +265,7 @@ steps:
       - packages/plugins/cursor/src/mcp.ts
       - packages/plugins/claude/src
       - packages/plugins/cursor/test
-    status: todo
+    status: doing
 
   - id: review-c-fix
     phase: verify
