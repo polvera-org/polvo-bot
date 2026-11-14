@@ -20,10 +20,16 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 
 import { definePlugin, type Plugin, type PluginFacts, type SpaceContext } from "@polvo/kernel";
-import { buildHarnessEnv } from "@polvo/kernel/harness";
+import { billingFromSettings, billingSettingsFields, buildHarnessEnv } from "@polvo/kernel/harness";
 
-import { authEnv, NOT_SIGNED_IN, type AuthLender, type ClaudeAuth } from "./auth.js";
-import { CLAUDE_MODEL_HOSTS, createClaudeHarness, deepCheck, resolveBin } from "./harness.js";
+import { authEnv, isApiKeyAuth, NOT_SIGNED_IN, type AuthLender, type ClaudeAuth } from "./auth.js";
+import {
+  CLAUDE_MODEL_HOSTS,
+  createClaudeHarness,
+  deepCheck,
+  resolveBin,
+  type ClaudeCredential,
+} from "./harness.js";
 import { CLAUDE_MODELS } from "./models.js";
 import type { DevSandbox } from "./settings.js";
 
@@ -127,6 +133,24 @@ function authLender(ctx: SpaceContext, host: HostSettings): AuthLender {
 export function createClaudePlugin(): Plugin {
   let host: HostSettings = hostSettings({});
 
+  // One record per space of whether the stored sign-in is an API key (which forces metered
+  // billing). Read when the plugin starts and at each health check, which follows a key save.
+  const credentials = new Map<string, ClaudeCredential>();
+  const credentialOf = (ctx: SpaceContext): ClaudeCredential => {
+    let c = credentials.get(ctx.space.id);
+    if (!c) credentials.set(ctx.space.id, (c = { apiKey: null }));
+    return c;
+  };
+  /** Only a yes or no comes out of the loan; unknown (null) when the sign-in cannot be read. */
+  const readCredential = async (ctx: SpaceContext): Promise<void> => {
+    const c = credentialOf(ctx);
+    try {
+      c.apiKey = await authLender(ctx, host)((auth) => Promise.resolve(isApiKeyAuth(auth)));
+    } catch {
+      c.apiKey = null;
+    }
+  };
+
   const harnessFor = (ctx: SpaceContext) =>
     createClaudeHarness({
       bin:
@@ -140,6 +164,8 @@ export function createClaudePlugin(): Plugin {
       extraAllowedTools: splitRules(ctx.config.extraAllowedTools),
       buildPath: host.buildPath,
       sandbox: host.sandbox,
+      billing: billingFromSettings(ctx.config),
+      credential: credentialOf(ctx),
     });
 
   /** A probe env like a run's: built from nothing, HOME a throwaway directory unless logging in. */
@@ -194,6 +220,9 @@ export function createClaudePlugin(): Plugin {
             help: "Instead of refusing a command that is not allowed, Claude Code asks polvo's `permission` tool. Always on in development.",
             default: false,
           },
+          ...billingSettingsFields(
+            "Pay per use: the cost Claude Code reports counts against your budgets and a run stops at its budget. Subscription: your Claude plan pays (a `claude setup-token` token, or your own sign-in in development), so runs count $0 here and stop at the turn and time limits below. Paid tools still count. An Anthropic API key is always pay per use.",
+          ),
         ],
         actions: [{ id: "testPrompt", label: "Send a test prompt" }],
       },
@@ -202,10 +231,12 @@ export function createClaudePlugin(): Plugin {
     load(h) {
       host = hostSettings(h.env);
     },
-    enable(ctx) {
+    async enable(ctx) {
+      await readCredential(ctx);
       ctx.register.harness(harnessFor(ctx));
     },
     async health(ctx) {
+      await readCredential(ctx);
       const harness = harnessFor(ctx);
       const health = await withProbeEnv((env) => harness.probe({ env }));
       return {

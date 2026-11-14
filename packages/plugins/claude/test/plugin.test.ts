@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import type { SecretValue } from "@polvo/kernel";
+import { DEFAULT_RUN_LIMITS, type SecretValue } from "@polvo/kernel";
 import {
   collectRun,
   createTestHost,
@@ -22,7 +22,8 @@ import {
   tempRunRequest,
 } from "@polvo/kernel/testing";
 
-import { OAUTH_BETA } from "../src/auth.js";
+import { fixedAuth, OAUTH_BETA } from "../src/auth.js";
+import { API_KEY_NOT_SUBSCRIPTION, createClaudeHarness } from "../src/harness.js";
 import { createClaudePlugin } from "../src/plugin.js";
 import { sandboxCacheEnv, sandboxCacheRoot } from "../src/settings.js";
 import { FIXTURES } from "./support.js";
@@ -535,6 +536,91 @@ describe("claude plugin with a stored token, against the guarded secret store", 
       await host.dispose();
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("billing", () => {
+  const API_KEY = "sk-ant-api03-not-a-real-key";
+  const SUBSCRIPTION = { billing: "subscription", subscriptionMaxTurns: 20 };
+
+  const hosted = (o: {
+    env?: Record<string, string>;
+    secrets?: Record<string, SecretValue | string>;
+    config?: Record<string, unknown>;
+  }) =>
+    createTestHost({
+      plugins: [createClaudePlugin()],
+      env: o.env ?? {},
+      secrets: { claude: o.secrets ?? {} },
+      config: { claude: { binaryPath: FAKE_CLI_PATH, ...o.config } },
+    });
+
+  it("is metered by default", async () => {
+    const host = await hosted({ secrets: { token: TOKEN } });
+    try {
+      expect(host.registry.harness("claude")!.billing).toEqual({ mode: "metered" });
+    } finally {
+      await host.dispose();
+    }
+  });
+
+  it("subscription with a setup token or a development login, with its limits", async () => {
+    for (const o of [
+      { secrets: { token: TOKEN } },
+      { env: { POLVO_ISOLATION: "none", HOME: "/Users/dev", USER: "dev" } },
+    ]) {
+      const host = await hosted({ ...o, config: SUBSCRIPTION });
+      try {
+        expect(host.registry.harness("claude")!.billing).toEqual({
+          mode: "subscription",
+          maxTurns: 20,
+          timeoutMs: 30 * 60_000,
+        });
+      } finally {
+        await host.dispose();
+      }
+    }
+  });
+
+  it("an Anthropic API key forces metered", async () => {
+    const host = await hosted({ secrets: { token: API_KEY }, config: SUBSCRIPTION });
+    try {
+      const h = host.registry.harness("claude")!;
+      expect(h.billing).toEqual({ mode: "metered", maxTurns: 20, timeoutMs: 30 * 60_000 });
+      expect(JSON.stringify(h.billing)).not.toContain(API_KEY);
+    } finally {
+      await host.dispose();
+    }
+  });
+
+  it("a key swapped for an API key since the last check: the uncapped run is refused, then metered", async () => {
+    const h = createClaudeHarness({
+      bin: FAKE_CLI_PATH,
+      auth: fixedAuth({ kind: "token", value: API_KEY }),
+      billing: { mode: "subscription" },
+      credential: { apiKey: false },
+    });
+    expect(h.billing?.mode).toBe("subscription");
+    const req = tempRunRequest();
+    try {
+      const { events } = await collectRun(
+        await h.start({ ...req, limits: { ...req.limits, maxCostMicrousd: Infinity } }),
+      );
+      expect(events).toEqual([{ kind: "error", message: API_KEY_NOT_SUBSCRIPTION, fatal: true }]);
+      expect(JSON.stringify(events)).not.toContain(API_KEY);
+      expect(h.billing?.mode).toBe("metered");
+    } finally {
+      removeRunDirs(req);
+    }
+  });
+
+  it("an uncapped run with a setup token starts, with no --max-budget-usd", async () => {
+    const { echo } = await echoRun({
+      env: { HOME: "/Users/dev", USER: "dev" },
+      secrets: { token: { type: "token", value: TOKEN } },
+      req: { limits: { ...DEFAULT_RUN_LIMITS, killGraceMs: 300, maxCostMicrousd: Infinity } },
+    });
+    expect(echo.argv).not.toContain("--max-budget-usd");
   });
 });
 

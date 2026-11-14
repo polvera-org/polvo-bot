@@ -31,6 +31,13 @@ export const fixedAuth =
   (fn) =>
     fn(auth);
 
+/**
+ * An Anthropic API key (`sk-ant-api…`), as opposed to a subscription token from
+ * `claude setup-token` (`sk-ant-oat01-…`) or a login. An API key is billed per token.
+ */
+export const isApiKeyAuth = (auth: ClaudeAuth): boolean =>
+  auth.kind === "token" && auth.value.startsWith("sk-ant-api");
+
 export const hasTokenEnv =(env: Record<string, string>): boolean =>
   Boolean(env[TOKEN_ENV] || env[API_KEY_ENV]);
 

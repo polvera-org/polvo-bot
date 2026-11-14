@@ -105,6 +105,16 @@ describe("claude argv", () => {
     expect(args).not.toContain("--fork-session");
   });
 
+  it("a subscription run (no dollar cap from the engine) gets no --max-budget-usd", () => {
+    const r = req({ priorCostMicrousd: 1_500_000 });
+    const args = buildClaudeArgs({
+      ...base,
+      req: { ...r, limits: { ...r.limits, maxCostMicrousd: Number.POSITIVE_INFINITY } },
+    });
+    expect(args).not.toContain("--max-budget-usd");
+    expect(value(args, "--max-turns")).toBe("80");
+  });
+
   it("a fork resumes a copy with --fork-session; a start never forks", () => {
     const r = req({ conversationId: "c-1", fork: true, purpose: "summary" });
     const forked = buildClaudeArgs({ ...base, req: r, mode: "resume", conversationId: "c-1" });
