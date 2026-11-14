@@ -100,6 +100,30 @@ export const pluginManifests: PluginManifest[] = [
           default: false,
           advanced: true,
         },
+        {
+          key: "billing",
+          kind: "select",
+          label: "Billing",
+          help: "Pay per use: the cost Claude Code reports counts against your budgets and a run stops at its budget. Subscription: your Claude plan pays (a `claude setup-token` token, or your own sign-in in development), so runs count $0 here and stop at the turn and time limits below. Paid tools still count. An Anthropic API key is always pay per use.",
+          options: [
+            { value: "metered", label: "Pay per use (API prices)" },
+            { value: "subscription", label: "Subscription (flat plan)" },
+          ],
+        },
+        {
+          key: "subscriptionMaxTurns",
+          kind: "number",
+          label: "Subscription: most turns per run",
+          help: "Used only with a subscription. A run stops after this many turns. The server's own limit still applies if it is lower.",
+          default: 80,
+        },
+        {
+          key: "subscriptionTimeoutMin",
+          kind: "number",
+          label: "Subscription: longest run, in minutes",
+          help: "Used only with a subscription. A run stops after this many minutes. The server's own limit still applies if it is lower.",
+          default: 30,
+        },
       ],
       actions: [
         {
@@ -162,6 +186,30 @@ export const pluginManifests: PluginManifest[] = [
           help: "Leave it as cursor-agent if typing cursor-agent in a terminal works. Otherwise paste the full path, found with `which cursor-agent`.",
           default: "cursor-agent",
           advanced: true,
+        },
+        {
+          key: "billing",
+          kind: "select",
+          label: "Billing",
+          help: "Pay per use: the estimate counts against your budgets and a run stops at its budget. Subscription: your Cursor plan pays, so runs count $0 here and stop at the turn and time limits below. Paid tools still count.",
+          options: [
+            { value: "metered", label: "Pay per use (API prices)" },
+            { value: "subscription", label: "Subscription (flat plan)" },
+          ],
+        },
+        {
+          key: "subscriptionMaxTurns",
+          kind: "number",
+          label: "Subscription: most turns per run",
+          help: "Used only with a subscription. A run stops after this many turns. The server's own limit still applies if it is lower.",
+          default: 80,
+        },
+        {
+          key: "subscriptionTimeoutMin",
+          kind: "number",
+          label: "Subscription: longest run, in minutes",
+          help: "Used only with a subscription. A run stops after this many minutes. The server's own limit still applies if it is lower.",
+          default: 30,
         },
       ],
       actions: [
