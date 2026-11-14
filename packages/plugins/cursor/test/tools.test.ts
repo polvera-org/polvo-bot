@@ -19,7 +19,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
-import type { RunRequest } from "@polvo/kernel";
+import { MCP_SERVER_NAME, type RunRequest } from "@polvo/kernel";
 import { buildHarnessEnv } from "@polvo/kernel/harness";
 import {
   collectRun,
@@ -40,6 +40,7 @@ import {
   type CursorFeatures,
 } from "../src/harness.js";
 import {
+  checkMcpServer,
   checkToolNames,
   mcpAllow,
   mcpJson,
@@ -165,6 +166,29 @@ describe("what a run with polvo's tools gets", () => {
     }
     // The space's HOME stays denied too.
     expect(deny).toContain(`Read(${resolve(r.env.HOME!, ".cursor")}/*)`);
+  });
+
+  it("a server name other than polvo's is refused before anything is written (F3)", async () => {
+    expect(() => checkMcpServer(MCP)).not.toThrow();
+    expect(() => mcpJson({ ...MCP, name: "other" as typeof MCP_SERVER_NAME })).toThrow(
+      /refusing MCP server name "other"/,
+    );
+    for (const name of ["other", "Polvo", "polvo-x", ""]) {
+      const r = req({ mcp: { ...MCP, name: name as typeof MCP_SERVER_NAME } });
+      await expect(harness().prepare(r), name).rejects.toThrow(/refusing MCP server name/);
+      expect(readdirSync(r.runDir), name).toEqual([]);
+      const { events } = await collectRun(await harness().start(r));
+      expect(events.at(-1)).toEqual(
+        expect.objectContaining({
+          kind: "error",
+          fatal: true,
+          message: expect.stringMatching(/refusing MCP server name/),
+        }),
+      );
+    }
+    // The key written is the one the allow rules name.
+    expect(Object.keys(JSON.parse(mcpJson(MCP)).mcpServers as object)).toEqual([MCP_SERVER_NAME]);
+    expect(mcpAllow("wait")).toBe(`Mcp(${MCP_SERVER_NAME}:wait)`);
   });
 
   it("a tool name that could widen a rule is refused before anything is written", async () => {
@@ -302,9 +326,7 @@ describe("what a run with polvo's tools gets", () => {
       COREPACK_HOME: "/s/.cache/node/corepack",
       npm_config_store_dir: "/s/.local/share/pnpm/store",
     });
-    expect(withSpaceCaches({}, "/s", "darwin").npm_config_store_dir).toBe(
-      "/s/Library/pnpm/store",
-    );
+    expect(withSpaceCaches({}, "/s", "darwin").npm_config_store_dir).toBe("/s/Library/pnpm/store");
     const set = withSpaceCaches(
       { XDG_CACHE_HOME: "/c", XDG_DATA_HOME: "/d", npm_config_cache: "/n" },
       "/s",

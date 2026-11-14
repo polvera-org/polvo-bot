@@ -47,6 +47,7 @@ export {
 } from "./permissions.js";
 export { configDirFor, skillDirName, skillMarkdown, SIGN_IN_PATHS } from "./files.js";
 export {
+  checkMcpServer,
   checkToolNames,
   mcpAllow,
   mcpJson,

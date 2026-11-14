@@ -55,12 +55,25 @@ export function checkToolNames(tools: string[]): string[] {
   return tools;
 }
 
+/**
+ * Throws unless the server is named `MCP_SERVER_NAME`, the name every allow rule uses
+ * (`mcpAllow`), and every tool name is plain. One source for the key and the rules.
+ */
+export function checkMcpServer(mcp: NonNullable<RunRequest["mcp"]>): void {
+  if (mcp.name !== MCP_SERVER_NAME)
+    throw new Error(
+      `refusing MCP server name ${JSON.stringify(mcp.name)}: polvo's tools are served as "${MCP_SERVER_NAME}"`,
+    );
+  checkToolNames(mcp.tools);
+}
+
 /** `{ mcpServers: { polvo: { url, headers } } }`: the one server, as seen working on 2026.11.10. */
 export function mcpJson(mcp: NonNullable<RunRequest["mcp"]>): string {
+  checkMcpServer(mcp);
   return `${JSON.stringify(
     {
       mcpServers: {
-        [mcp.name]: { url: mcp.url, headers: { Authorization: `Bearer ${mcp.token}` } },
+        [MCP_SERVER_NAME]: { url: mcp.url, headers: { Authorization: `Bearer ${mcp.token}` } },
       },
     },
     null,

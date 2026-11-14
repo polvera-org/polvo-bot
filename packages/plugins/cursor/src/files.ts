@@ -8,7 +8,7 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 
 import type { RunRequest, RunSkill } from "@polvo/kernel";
 
-import { checkToolNames, mcpJson, RUN_HOME_PREFIX } from "./mcp.js";
+import { checkMcpServer, mcpJson, RUN_HOME_PREFIX } from "./mcp.js";
 
 const FILE_MODE = 0o640;
 const DIR_MODE = 0o750;
@@ -163,8 +163,8 @@ export async function writeRunFiles(
     config: (paths: { configDir: string; skillsDir: string | null; home: string | null }) => object;
   },
 ): Promise<RunFiles> {
-  // Before anything is written: a bad name never reaches a file.
-  if (o.tools) checkToolNames(o.tools.mcp.tools);
+  // Before anything is written: a bad tool or server name never reaches a file.
+  if (o.tools) checkMcpServer(o.tools.mcp);
   const configDir = configDirFor(req, o.persistentConfig);
   const withSkills = o.withSkills && req.skills.length > 0;
   const files: RunFiles = {
