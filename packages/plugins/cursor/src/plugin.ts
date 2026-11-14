@@ -12,7 +12,13 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 
-import { definePlugin, type Plugin, type PluginFacts, type SpaceContext } from "@polvo/kernel";
+import {
+  definePlugin,
+  type Plugin,
+  type PluginFacts,
+  type PluginManifest,
+  type SpaceContext,
+} from "@polvo/kernel";
 import { buildHarnessEnv } from "@polvo/kernel/harness";
 
 import { authEnv, type AuthLender, type CursorAuth } from "./auth.js";
@@ -30,6 +36,12 @@ import {
 } from "./harness.js";
 import { createModelCache, type ModelCache } from "./model-cache.js";
 import { CURSOR_DEFAULT_MODEL, CURSOR_MODELS } from "./models.js";
+import {
+  CONTINUE_CHATS,
+  createResumeChecks,
+  effectiveResume,
+  resumeCheck,
+} from "./resume-check.js";
 
 export const CURSOR_PLUGIN_ID = "cursor";
 const API_KEY_SLOT = "apiKey";
@@ -114,7 +126,82 @@ function authLender(ctx: SpaceContext, host: HostSettings): AuthLender {
   };
 }
 
-export function createCursorPlugin(): Plugin {
+/** A probe env like a run's: built from nothing, HOME a throwaway directory unless logging in. */
+async function withProbeEnv<T>(fn: (env: Record<string, string>) => Promise<T>): Promise<T> {
+  const home = await mkdtemp(join(tmpdir(), "polvo-cursor-home-"));
+  try {
+    return await fn(buildHarnessEnv({ home }));
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+}
+
+/** Static: every setting and button the plugins page shows. */
+const CURSOR_MANIFEST: PluginManifest = {
+  id: CURSOR_PLUGIN_ID,
+  name: "Cursor",
+  version: "1.0.0",
+  apiVersion: 1,
+  icon: "cursor",
+  uses: { services: [], secrets: [API_KEY_SLOT], hosts: CURSOR_MODEL_HOSTS },
+  summary: "Runs agents on Cursor's agent CLI.",
+  description: `Agents chat, edit files and run commands through the \`cursor-agent\` CLI on this machine. polvo hands each run its instructions and skills and reads back its text and tool calls. Runs never use \`--force\`: file edits inside the agent's folder are allowed, a short list of build commands is allowed, and anything else is refused. ${CURSOR_LIMITS} In development (no isolation) Cursor has no shell sandbox, so node, npm, npx and pnpm are not allowed there. Cursor reports no cost, so polvo estimates it at API list prices; that is not what a Cursor subscription bills.`,
+  provides: ["harness", "ui"],
+  // Off until the owner switches it on: the CLI is unverified against a signed-in run, and in
+  // development it has no shell sandbox (see README, "Limits").
+  defaultEnabled: false,
+  settings: {
+    fields: [
+      {
+        key: "binaryPath",
+        kind: "text",
+        label: "Cursor CLI binary",
+        // No default: an empty setting falls back to POLVO_CURSOR_BIN, then "cursor-agent".
+        help: "Path to `cursor-agent`, or its name if it is on the server's PATH. Empty: the server's default.",
+      },
+      {
+        key: API_KEY_SLOT,
+        kind: "secret",
+        label: "Cursor API key",
+        help: "Create one in the Cursor dashboard under API Keys. In development the account you signed in with (`cursor-agent login`) is used when this is empty.",
+        credentialType: "api_key",
+      },
+      {
+        key: "defaultModel",
+        kind: "select",
+        label: "Default model",
+        help: `Used when an agent names no model. Empty: Cursor's own pick (${CURSOR_DEFAULT_MODEL}). Agents can name any model your Cursor account offers.`,
+        options: CURSOR_MODELS.map((m) => ({ value: m.id, label: m.name })),
+      },
+      {
+        key: "estimateFactor",
+        kind: "number",
+        label: "Estimate factor",
+        help: "Cursor reports no cost. polvo estimates it from the text a run handles at API list prices, times this number.",
+        default: 1,
+      },
+      {
+        key: "extraAllowedCommands",
+        kind: "text",
+        label: "Extra allowed commands",
+        help: "Commands agents may run without asking, separated by commas, for example `make` or `cargo:build*`.",
+      },
+      {
+        key: CONTINUE_CHATS,
+        kind: "toggle",
+        label: "Continue chats (experimental)",
+        help: "Each message continues the agent's Cursor chat instead of starting a new one. Works only after Check continue has passed on the installed Cursor CLI version; after a CLI update, run the check again.",
+        default: false,
+      },
+    ],
+    actions: [
+      { id: "testPrompt", label: "Send a test prompt" },
+      { id: "checkResume", label: "Check continue" },
+    ],
+  },
+};
+
+export function createCursorPlugin(o: { checkWaitMs?: number } = {}): Plugin {
   let host: HostSettings = hostSettings({});
 
   const binOf = (ctx: SpaceContext) =>
@@ -145,13 +232,29 @@ export function createCursorPlugin(): Plugin {
     return cli;
   };
 
+  // The last "Check continue" per space, in memory (see resume-check.ts).
+  const resumeChecks = createResumeChecks({ waitMs: o.checkWaitMs });
+  const resumeOn = (ctx: SpaceContext, cli: CursorCli) =>
+    effectiveResume({
+      setting: ctx.config[CONTINUE_CHATS],
+      check: resumeChecks.record(ctx.space.id),
+      version: cli.version,
+    });
+
   const harnessFor = (
     ctx: SpaceContext,
     modelCache: ModelCache = modelCaches.get(ctx.space.id) ?? newModelCache(ctx),
+    cli: CursorCli = cliOf(ctx),
   ) =>
     createCursorHarness({
       modelCache,
-      cli: cliOf(ctx),
+      cli,
+      // A getter: asked at every run, so a passing check or a new CLI version applies at once.
+      features: {
+        get resume() {
+          return resumeOn(ctx, cli);
+        },
+      },
       bin: binOf(ctx),
       searchPath: host.searchPath,
       auth: authLender(ctx, host),
@@ -164,70 +267,8 @@ export function createCursorPlugin(): Plugin {
       buildPath: host.buildPath,
     });
 
-  /** A probe env like a run's: built from nothing, HOME a throwaway directory unless logging in. */
-  async function withProbeEnv<T>(fn: (env: Record<string, string>) => Promise<T>): Promise<T> {
-    const home = await mkdtemp(join(tmpdir(), "polvo-cursor-home-"));
-    try {
-      return await fn(buildHarnessEnv({ home }));
-    } finally {
-      await rm(home, { recursive: true, force: true });
-    }
-  }
-
   return definePlugin({
-    manifest: {
-      id: CURSOR_PLUGIN_ID,
-      name: "Cursor",
-      version: "1.0.0",
-      apiVersion: 1,
-      icon: "cursor",
-      uses: { services: [], secrets: [API_KEY_SLOT], hosts: CURSOR_MODEL_HOSTS },
-      summary: "Runs agents on Cursor's agent CLI.",
-      description: `Agents chat, edit files and run commands through the \`cursor-agent\` CLI on this machine. polvo hands each run its instructions and skills and reads back its text and tool calls. Runs never use \`--force\`: file edits inside the agent's folder are allowed, a short list of build commands is allowed, and anything else is refused. ${CURSOR_LIMITS} In development (no isolation) Cursor has no shell sandbox, so node, npm, npx and pnpm are not allowed there. Cursor reports no cost, so polvo estimates it at API list prices; that is not what a Cursor subscription bills.`,
-      provides: ["harness", "ui"],
-      // Off until the owner switches it on: the CLI is unverified against a signed-in run, and in
-      // development it has no shell sandbox (see README, "Limits").
-      defaultEnabled: false,
-      settings: {
-        fields: [
-          {
-            key: "binaryPath",
-            kind: "text",
-            label: "Cursor CLI binary",
-            // No default: an empty setting falls back to POLVO_CURSOR_BIN, then "cursor-agent".
-            help: "Path to `cursor-agent`, or its name if it is on the server's PATH. Empty: the server's default.",
-          },
-          {
-            key: API_KEY_SLOT,
-            kind: "secret",
-            label: "Cursor API key",
-            help: "Create one in the Cursor dashboard under API Keys. In development the account you signed in with (`cursor-agent login`) is used when this is empty.",
-            credentialType: "api_key",
-          },
-          {
-            key: "defaultModel",
-            kind: "select",
-            label: "Default model",
-            help: `Used when an agent names no model. Empty: Cursor's own pick (${CURSOR_DEFAULT_MODEL}). Agents can name any model your Cursor account offers.`,
-            options: CURSOR_MODELS.map((m) => ({ value: m.id, label: m.name })),
-          },
-          {
-            key: "estimateFactor",
-            kind: "number",
-            label: "Estimate factor",
-            help: "Cursor reports no cost. polvo estimates it from the text a run handles at API list prices, times this number.",
-            default: 1,
-          },
-          {
-            key: "extraAllowedCommands",
-            kind: "text",
-            label: "Extra allowed commands",
-            help: "Commands agents may run without asking, separated by commas, for example `make` or `cargo:build*`.",
-          },
-        ],
-        actions: [{ id: "testPrompt", label: "Send a test prompt" }],
-      },
-    },
+    manifest: CURSOR_MANIFEST,
     facts: CURSOR_FACTS,
     load(h) {
       host = hostSettings(h.env);
@@ -242,7 +283,7 @@ export function createCursorPlugin(): Plugin {
         if (modelCaches.get(ctx.space.id) === cache) modelCaches.delete(ctx.space.id);
         if (clis.get(ctx.space.id) === cli) clis.delete(ctx.space.id);
       });
-      ctx.register.harness(harnessFor(ctx, cache));
+      ctx.register.harness(harnessFor(ctx, cache, cli));
       // Read the version now, so the capabilities are right before the first health check. A
       // probe that ran meanwhile wins.
       void readCliVersion({ bin: binOf(ctx), searchPath: host.searchPath }).then((v) => {
@@ -263,16 +304,36 @@ export function createCursorPlugin(): Plugin {
         message: health.message,
         detail: {
           ...(health.version ? { version: health.version } : {}),
-          limits: cursorLimits(host.development),
+          limits: cursorLimits(host.development, harness.capabilities.resume),
         },
       };
     },
     async action(ctx, id) {
-      if (id !== "testPrompt") return { ok: false, message: `Unknown action ${id}.` };
-      const harness = harnessFor(ctx);
-      const health = await withProbeEnv((env) => harness.probe({ env }));
-      if (health.status !== "ok") return { ok: false, message: health.message };
+      if (id !== "testPrompt" && id !== "checkResume")
+        return { ok: false, message: `Unknown action ${id}.` };
+      const cli = cliOf(ctx);
+      const harness = harnessFor(ctx, undefined, cli);
+      const probe = () => withProbeEnv((env) => harness.probe({ env }));
       const bin = resolveBin(binOf(ctx), [host.searchPath]);
+      // "Check continue": two prompts inside the loan; only passed and a message come back. The
+      // result is kept with the version the probe read.
+      if (id === "checkResume")
+        return resumeChecks.press({
+          space: ctx.space.id,
+          settingOn: ctx.config[CONTINUE_CHATS] === true,
+          probe: async () => {
+            const health = await probe();
+            return health.status === "ok"
+              ? { ok: true, version: cli.version }
+              : { ok: false, message: health.message };
+          },
+          run: () =>
+            authLender(ctx, host)((auth) =>
+              withProbeEnv((env) => resumeCheck({ bin, env: { ...env, ...authEnv(auth) } })),
+            ),
+        });
+      const health = await probe();
+      if (health.status !== "ok") return { ok: false, message: health.message };
       // The test prompt runs inside the loan; only its ok/message comes back.
       return authLender(ctx, host)((auth) =>
         withProbeEnv((env) => deepCheck({ bin, env: { ...env, ...authEnv(auth) } })),

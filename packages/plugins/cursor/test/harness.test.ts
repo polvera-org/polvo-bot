@@ -302,9 +302,59 @@ describe("process behaviour", () => {
     const r = req();
     r.env.FAKE_CLI_FIXTURE = fixture("tool.jsonl");
     const { events, exit } = await collectRun(await harness().start(r));
-    expect(events[0]).toEqual({ kind: "conversation", id: sessionOf("tool") });
+    expect(events[0]).toEqual({ kind: "turn", n: 1 });
     expect(events.at(-1)).toEqual(expect.objectContaining({ kind: "result", ok: true }));
     expect(exit.code).toBe(0);
+  });
+
+  it("the chat id is reported only when the chat can be continued", async () => {
+    // Without resume the chat is removed with the run; a session that kept its id would try to
+    // continue a chat that no longer exists once resume is switched on.
+    const off = req();
+    off.env.FAKE_CLI_FIXTURE = fixture("tool.jsonl");
+    const shipped = await collectRun(await harness().start(off));
+    expect(shipped.events.some((e) => e.kind === "conversation")).toBe(false);
+
+    const on = req();
+    on.env.FAKE_CLI_FIXTURE = fixture("tool.jsonl");
+    const h = harness(undefined, { features: { resume: true } });
+    const { events } = await collectRun(await h.start(on));
+    expect(events[0]).toEqual({ kind: "conversation", id: sessionOf("tool") });
+  });
+
+  it("resume read live: a getter in the features switches capability and runs together", async () => {
+    let on = false;
+    const h = harness(undefined, {
+      features: {
+        get resume() {
+          return on;
+        },
+      },
+    });
+    expect(h.capabilities.resume).toBe(false);
+    await expect(h.resume(req({ conversationId: "abc" }))).rejects.toThrow(/not verified/);
+    on = true;
+    expect(h.capabilities.resume).toBe(true);
+    const r = req();
+    const prepared = await h.prepare(r);
+    expect(prepared.env.CURSOR_CONFIG_DIR!.startsWith(join(r.home, ".polvo", "cursor"))).toBe(true);
+    await prepared.cleanup();
+  });
+
+  it("a resume the CLI refuses ends in a fatal error, not a hang", async () => {
+    const r = req({ conversationId: "11111111-2222-4333-8444-000000000000" });
+    r.env.FAKE_CLI_FIXTURE = fixture("resume.jsonl");
+    r.env.FAKE_CLI_SCENARIO = "crash";
+    r.env.FAKE_CLI_LINES = "0";
+    r.env.FAKE_CLI_STDERR = "Error: chat not found";
+    r.env.FAKE_CLI_EXIT_CODE = "1";
+    const h = harness(undefined, { features: { resume: true } });
+    const { events } = await collectRun(await h.resume(r));
+    expect(events[0]).toEqual({ kind: "conversation", id: r.conversationId });
+    const last = events.at(-1);
+    expect(last).toEqual(expect.objectContaining({ kind: "error", fatal: true }));
+    expect((last as { message: string }).message).toMatch(/chat not found/);
+    expect(events.some((e) => e.kind === "result")).toBe(false);
   });
 
   it("signed out: the CLI's stderr becomes the sign-in message, then a fatal error", async () => {

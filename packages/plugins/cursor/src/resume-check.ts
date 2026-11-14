@@ -1,0 +1,301 @@
+// "Continue chats": whether a space's Cursor runs may continue a chat with `--resume <chatId>`.
+// Off in code (CURSOR_VERIFIED_FEATURES), because no run in development has shown it. The owner
+// proves it on the installed CLI with the "Check continue" button (`resumeCheck`), then switches
+// the setting on. A check counts only for the CLI version it ran on, so an update turns it off.
+import { randomBytes } from "node:crypto";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import type { HarnessEvent, RunHandle, RunRequest } from "@polvo/kernel";
+import { createRunWatchdog } from "@polvo/kernel/harness";
+
+import { NOT_SIGNED_IN } from "./auth.js";
+import { createCursorHarness } from "./harness.js";
+import { CHAT_MISMATCH } from "./stream.js";
+
+/** The plugin setting that lets runs continue a Cursor chat, once a check has passed. */
+export const CONTINUE_CHATS = "continueChats";
+
+/** What the last "Check continue" found in a space. */
+export interface ResumeCheckRecord {
+  passed: boolean;
+  /** The CLI version the check ran on (read by the probe just before); null when unreadable. */
+  cliVersion: string | null;
+  /** ISO time. */
+  checkedAt: string;
+}
+
+/**
+ * Runs continue a chat only when the owner switched "Continue chats" on, the last check passed,
+ * and it passed on the CLI version installed now. A CLI update turns it off until checked again.
+ */
+export function effectiveResume(o: {
+  setting: unknown;
+  check: ResumeCheckRecord | null | undefined;
+  version: string | null;
+}): boolean {
+  return (
+    o.setting === true &&
+    o.check?.passed === true &&
+    o.check.cliVersion !== null &&
+    o.check.cliVersion === o.version
+  );
+}
+
+/** What one run of the check came back with. */
+export interface CheckRun {
+  /** The chat ids the run reported, in order (on resume, the given one first). */
+  chatIds: string[];
+  /** The CLI reported another chat than the one it was asked to continue. */
+  otherChat: boolean;
+  ok: boolean;
+  text: string;
+  /** The fatal error, or the failed result's text. */
+  error: string | null;
+}
+
+export function summarizeCheckRun(events: HarnessEvent[]): CheckRun {
+  const run: CheckRun = { chatIds: [], otherChat: false, ok: false, text: "", error: null };
+  for (const ev of events) {
+    if (ev.kind === "conversation") run.chatIds.push(ev.id);
+    else if (ev.kind === "error" && ev.message.startsWith(CHAT_MISMATCH)) run.otherChat = true;
+    // Comes before the kernel's fatal "exited without a result", and says more.
+    else if (ev.kind === "error" && ev.message === NOT_SIGNED_IN) run.error = NOT_SIGNED_IN;
+    else if (ev.kind === "error" && ev.fatal) run.error ??= ev.message;
+    else if (ev.kind === "result") {
+      run.ok = ev.ok;
+      run.text = ev.text;
+      if (!ev.ok) run.error ??= ev.text || ev.stopReason || "failed";
+    }
+  }
+  return run;
+}
+
+export interface ResumeCheckResult {
+  passed: boolean;
+  message: string;
+}
+
+/**
+ * Whether the second run continued the first one's chat: it reported the first run's chat id and
+ * no other, and its answer has the word only the first prompt carried.
+ */
+export function judgeResumeCheck(o: {
+  nonce: string;
+  first: CheckRun;
+  second: CheckRun | null;
+}): ResumeCheckResult {
+  const fail = (message: string): ResumeCheckResult => ({ passed: false, message });
+  if (!o.first.ok) return fail(`The first prompt failed (${o.first.error ?? "no result"}).`);
+  const chatId = o.first.chatIds[0];
+  if (!chatId) return fail("Cursor reported no chat id for the first prompt.");
+  const second = o.second;
+  if (!second) return fail("The second prompt did not run.");
+  if (second.otherChat || second.chatIds.some((id) => id !== chatId))
+    return fail("Cursor answered in a new chat instead of continuing the first one.");
+  if (!second.ok)
+    return fail(`Cursor could not continue the chat (${second.error ?? "no result"}).`);
+  if (!second.text.toLowerCase().includes(o.nonce.toLowerCase()))
+    return fail("Cursor continued the chat but did not remember the word from the first prompt.");
+  return { passed: true, message: "Cursor continued a chat and remembered the first prompt." };
+}
+
+export const resumeCheckFirstPrompt = (nonce: string): string =>
+  `Remember the word ${nonce}. Reply with ok.`;
+export const RESUME_CHECK_SECOND_PROMPT =
+  "What word did I ask you to remember? Reply with the word only.";
+
+/** How long each of the check's two prompts may take. */
+export const RESUME_CHECK_RUN_MS = 60_000;
+
+/** Reads a run to its end and stops the process when it outlives `timeoutMs`. Never throws. */
+async function readRun(handle: RunHandle, timeoutMs: number): Promise<HarnessEvent[]> {
+  const events: HarnessEvent[] = [];
+  const watchdog = createRunWatchdog(
+    { timeoutMs, idleTimeoutMs: timeoutMs },
+    () => void handle.cancel(1_000).catch(() => undefined),
+  );
+  try {
+    for await (const ev of handle.events) {
+      watchdog.touch();
+      events.push(ev);
+    }
+    await handle.exit;
+  } finally {
+    watchdog.stop();
+  }
+  if (watchdog.expired)
+    events.push({
+      kind: "error",
+      message: `cursor-agent gave no answer within ${Math.round(timeoutMs / 1000)}s`,
+      fatal: true,
+    });
+  return events;
+}
+
+/**
+ * The check: does `--resume <chatId>` continue a chat on this CLI? Two prompts through the harness
+ * itself with resume on, in an empty temporary folder with no shell and no writes allowed. The
+ * first asks the model to remember a random word; the second resumes the chat the first reported
+ * and asks for it. The chats are kept where real runs keep them with resume on (`configDirFor`:
+ * `<HOME>/.polvo/cursor/<sha256(workdir)[:16]>`), under a throwaway HOME, and everything is
+ * removed afterwards. Only run when the owner asks.
+ */
+export async function resumeCheck(o: {
+  bin: string;
+  env: Record<string, string>;
+  /** Tests pass a fixed word; otherwise a random one. */
+  nonce?: string;
+  timeoutMs?: number;
+}): Promise<ResumeCheckResult> {
+  const root = await mkdtemp(join(tmpdir(), "polvo-cursor-resume-check-"));
+  const nonce = o.nonce ?? `polvo${randomBytes(4).toString("hex")}`;
+  const timeoutMs = o.timeoutMs ?? RESUME_CHECK_RUN_MS;
+  try {
+    const [workdir, home, firstRunDir, secondRunDir] = ["work", "home", "run-1", "run-2"].map(
+      (name) => join(root, name),
+    ) as [string, string, string, string];
+    for (const dir of [workdir, home, firstRunDir, secondRunDir]) await mkdir(dir);
+    const harness = createCursorHarness({ bin: o.bin, features: { resume: true } });
+    const first: RunRequest = {
+      runId: "resume-check-1",
+      prompt: resumeCheckFirstPrompt(nonce),
+      attachments: [],
+      workdir,
+      home,
+      runDir: firstRunDir,
+      conversationId: null,
+      model: null,
+      instructions: "",
+      skills: [],
+      mcp: null,
+      permission: "read",
+      network: false,
+      env: o.env,
+      limits: {
+        timeoutMs,
+        idleTimeoutMs: timeoutMs,
+        maxTurns: 1,
+        maxCostMicrousd: 0,
+        killGraceMs: 1_000,
+      },
+      priorCostMicrousd: 0,
+      runAs: null,
+    };
+    const started = summarizeCheckRun(await readRun(await harness.start(first), timeoutMs));
+    const chatId = started.ok ? started.chatIds[0] : undefined;
+    const resumed = chatId
+      ? summarizeCheckRun(
+          await readRun(
+            await harness.resume({
+              ...first,
+              runId: "resume-check-2",
+              runDir: secondRunDir,
+              prompt: RESUME_CHECK_SECOND_PROMPT,
+              conversationId: chatId,
+            }),
+            timeoutMs,
+          ),
+        )
+      : null;
+    const result = judgeResumeCheck({ nonce, first: started, second: resumed });
+    const signedOut = started.error === NOT_SIGNED_IN || resumed?.error === NOT_SIGNED_IN;
+    return signedOut ? { passed: false, message: NOT_SIGNED_IN } : result;
+  } catch (err) {
+    return {
+      passed: false,
+      message: `The check could not run (${err instanceof Error ? err.message : String(err)}).`,
+    };
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+/** Under the kernel's 30s action deadline: a longer check answers on the next press. */
+export const CHECK_WAIT_MS = 25_000;
+
+type CheckOutcome = ResumeCheckResult & { version: string | null };
+type Probe = { ok: true; version: string | null } | { ok: false; message: string };
+
+function checkMessage(r: CheckOutcome, settingOn: boolean): string {
+  if (!r.passed) return `${r.message} Continue chats stays off.`;
+  if (r.version === null)
+    return `${r.message} polvo could not read the Cursor CLI version, so Continue chats stays off.`;
+  return settingOn
+    ? `${r.message} Continue chats is on for Cursor ${r.version}.`
+    : `${r.message} Switch on Continue chats to use it with Cursor ${r.version}.`;
+}
+
+/**
+ * The checks of every space, for one plugin instance. Kept in memory: plugins have no store of
+ * their own (the kernel saves only settings), so after a restart runs start fresh chats until the
+ * check is run again. A settings save rebuilds a space's scope, not this.
+ */
+export function createResumeChecks(o: { waitMs?: number } = {}) {
+  const records = new Map<string, ResumeCheckRecord>();
+  const running = new Map<string, Promise<CheckOutcome>>();
+  // A check that outlived the button's wait: its result is told on the next press.
+  const untold = new Map<string, CheckOutcome>();
+
+  return {
+    record: (space: string): ResumeCheckRecord | undefined => records.get(space),
+
+    /**
+     * The "Check continue" button: `probe` first (as the test prompt does), then `run`, and the
+     * result recorded with the version the probe read. Answers within `waitMs`; a check still
+     * running then goes on, and the next press tells its result.
+     */
+    async press(p: {
+      space: string;
+      settingOn: boolean;
+      probe: () => Promise<Probe>;
+      run: () => Promise<ResumeCheckResult>;
+    }): Promise<{ ok: boolean; message: string }> {
+      const late = untold.get(p.space);
+      if (late && !running.has(p.space)) {
+        untold.delete(p.space);
+        return { ok: late.passed, message: checkMessage(late, p.settingOn) };
+      }
+      let pending = running.get(p.space);
+      if (!pending) {
+        const probed = await p.probe();
+        if (!probed.ok) return { ok: false, message: probed.message };
+        const { version } = probed;
+        const mine: Promise<CheckOutcome> = p
+          .run()
+          .catch((err: unknown): ResumeCheckResult => ({
+            passed: false,
+            message: `The check could not run (${err instanceof Error ? err.message : String(err)}).`,
+          }))
+          .then((r) => {
+            records.set(p.space, {
+              passed: r.passed,
+              cliVersion: version,
+              checkedAt: new Date().toISOString(),
+            });
+            if (running.get(p.space) === mine) running.delete(p.space);
+            return { ...r, version };
+          });
+        running.set(p.space, mine);
+        pending = mine;
+      }
+      let timer: NodeJS.Timeout | undefined;
+      const waited = new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), o.waitMs ?? CHECK_WAIT_MS);
+      });
+      const done = await Promise.race([pending, waited]);
+      clearTimeout(timer);
+      if (done) {
+        untold.delete(p.space);
+        return { ok: done.passed, message: checkMessage(done, p.settingOn) };
+      }
+      void pending.then((r) => untold.set(p.space, r));
+      return {
+        ok: false,
+        message:
+          "Still checking: Cursor is slow to answer. Press Check continue again in a minute for the result.",
+      };
+    },
+  };
+}
