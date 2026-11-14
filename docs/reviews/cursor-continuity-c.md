@@ -4,6 +4,186 @@ Step `review-c` of `docs/plans/cursor-continuity.flow.yaml`. Reviewer: Nebula.
 Scope: `git diff feat/cursor-continuity...feat/cursor-c2` (head `61aaa79`). Design:
 `docs/plans/cursor-continuity.architecture.md` §1, §2, §4.
 
+## Re-check 2 (step `review-c-fix2`)
+
+Scope: `git diff a3bc98f feat/cursor-c2` (head `72f17f5`): `f3f01fd` (also the tip of the A+B
+fix on `feat/cursor-continuity`), merge `3b55004`, `6b6b572`, `72f17f5`.
+
+### Verdict: PASS
+
+R1 and R2 are fixed, in users mode too. There are no blocking findings. Three notes follow (N1 to
+N3). N1 is a residual that the docs should state. "Polvo's tools" still stays off until the
+homelab list below passes. The default Cursor runs no longer have the R1 exposure once this is
+deployed.
+
+| # | Was | Now |
+| --- | --- | --- |
+| R1 | major (security) | fixed: fails closed, checked as the run user |
+| R1 (`linkSignIn`) | related | fixed: probed as the run user, fails closed |
+| R2 | major | fixed: per-child removal as the run user, then the host |
+
+### R1: fixed
+
+- **Fail closed.** `pathPresent` (`packages/plugins/cursor/src/permissions.ts`) treats only these
+  answers as absent:
+  - without `runAs`: an `lstat` error with code ENOENT or ENOTDIR;
+  - with `runAs`: exit code 1 and a single stderr line ending in `: No such file or directory` or
+    `: Not a directory`.
+
+  Every other answer throws `PathUncheckedError`, which becomes `homeExecUnchecked` and refuses
+  the run. That includes EACCES, a timeout, a spawn error, setpriv's own errors and exit 0 with
+  any output. A mode-000 HOME is refused (test in `repo-permissions.test.ts`).
+- **Checked as the run user.** `execCapture` gets `runAs`, which goes into `spawnHarness`, then
+  `dropPrivileges`. That is the same setpriv line as a harness child: reuid, regid, init-groups,
+  and every capability set emptied. The env is built from nothing (`PATH`, `LC_ALL=C`), with a
+  10 s timeout.
+- **`runAs` cannot come from an attacker.** Only `pathPresent` passes `runAs` to `execCapture`.
+  The other `execCapture` callers (claude and cursor probes) do not. `req.runAs` is always
+  `rt.runAs`. It is built in `engine/src/core/context.ts:253` from the landlord row's
+  `harnessUid`/`harnessGid`, and only in users mode. Nothing in a message, a setting or an
+  extension sets it. The Cursor harness declares `untrusted: false`, so a sandbox-slot uid never
+  reaches it. `deepCheck` and `resumeCheck` pass `runAs: null` and check a HOME made by the host
+  in tmpdir, so the host `lstat` is correct there.
+- **argv.** The argv is `stat --printf=%F -- <file>`, with no shell. Because of `--`, a path
+  starting with `-` is read as a path, not an option. Paths are `join(resolve(HOME), ".cursor",
+  name)`, always absolute and under the data dir. `buildHarnessEnv` refuses `HOME` in `extra`. A
+  newline cannot cause a false "absent": GNU stat prints the path quoted
+  (`'/a'$'\n''b'`), so the message stays on one line. Any multi-line answer is refused.
+- **Symlinks.** `stat` without `-L` does not follow the last part of the path. A symlinked
+  `mcp.json` or `hooks.json` therefore counts as present, even when its target does not exist. It
+  does follow a symlinked `.cursor` folder, as the kernel resolves the path. This is the same
+  resolution the CLI gets, with the same uid and the same HOME. The two cases are:
+  - The run user can reach the target: stat sees what the CLI would see.
+  - The run user cannot reach it: stat returns EACCES, and the run is refused.
+
+  The check cannot miss a file the CLI would read, unless the file is planted after the check
+  (N1).
+- **Development and macOS.** `runAs` is null when `POLVO_ISOLATION=none`. In that case the host
+  `lstat` path runs and `/usr/bin/stat` is never spawned. Users mode already requires
+  `/usr/bin/setpriv` (Linux) for every harness child, so GNU stat is reached only where setpriv
+  is. A test that sets `runAs` must pass a `spawnFn`. Without one it would fail closed on macOS,
+  not pass.
+- **`linkSignIn`** checks for the stored login through `pathPresent` as the run user. An unchecked
+  answer fails the run with the reason, so a tools run never starts signed out. `resumeCheck`
+  still calls it with `runAs: null`, which is right for its host-made tmp HOME.
+- **The A+B tip (`f3f01fd` on `feat/cursor-continuity`).** It holds the same `pathPresent` and
+  `homeExecFiles` and the same `execCapture` change. Its `harness.ts` checks only
+  `childEnv.HOME ?? req.home` (no `refuseHomeExec`, no `linkSignIn`, no `resume-check` call;
+  those are C-only). Its `harness/index.ts` exports `execCapture` and `SpawnFn`. Its tests are the
+  `repo-permissions.test.ts` and `harness.test.ts` additions. Both pass on c2, where they are
+  unchanged. I did not check out or build that tree separately, as instructed.
+
+Stat behaviour, checked with GNU coreutils 9.1 and util-linux setpriv in a Debian 12 container:
+
+| Case | Output | Exit | `pathPresent` |
+| --- | --- | --- | --- |
+| Present, as owner | `regular empty file` | 0 | present |
+| Missing | `cannot statx '…': No such file or directory` | 1 | absent |
+| `.cursor` is a file | `…: Not a directory` | 1 | absent |
+| Other uid on 0700 HOME | `…: Permission denied` | 1 | refused |
+| Symlinked `hooks.json`, dangling link | `symbolic link` | 0 | present |
+| Bad uid given to setpriv | `setpriv: failed to parse regid` | 1 | refused |
+
+### R2: fixed
+
+`removeRunDir` (`packages/engine/src/runs/run-dir.ts`) works in three steps. All steps are
+best-effort, and the function never throws.
+
+1. The host lists `runDir` with `readdir(withFileTypes)` and keeps only `isDirectory()` entries.
+   A Dirent does not follow symlinks, so symlinks and files are skipped.
+2. Each child folder goes to `removeDirectory` as the run user.
+3. The host removes `runDir`.
+
+- Children are only ever made by the host, because the run user has only x on the 0710
+  `runDir`. That leaves no swap to race.
+- `removeTree` checks the child again: it `lstat`s it, unlinks a symlink, and confines the path
+  with `realDir`.
+- If a child fails, the remaining children still get their turn, and the host `rm` still runs
+  (tested).
+- If the listing fails, the host `rm` runs on its own (tested).
+
+I replayed the sequence with two uids in a Linux container. Host = a uid with no capabilities. Run
+user = another uid in the run's group. The layout:
+
+- `runDir` 0710;
+- `cursor-home-x` 3770, owned by the host;
+- `.cursor` 3770 holding the host's `mcp.json`;
+- a run-user `.cache/a/b/tok` with `a` at mode 0500;
+- a symlink `link -> /etc`.
+
+Results:
+- Host alone: `rm: cannot remove '.cache': Permission denied`. This reproduces F2.
+- Old call (run user on `runDir`): `rm: cannot remove '/tmp/rd': Operation not permitted`. This
+  reproduces R2.
+- New sequence: the run user's `chmod -R` and `rm -rf` on the child empty everything the run user
+  made. The host-owned `.cursor/mcp.json` stays; the sticky bit protects it. Then the host's `rm`
+  of the child and of `runDir` exits 0. Nothing is left, and `/etc` is untouched.
+
+### Notes
+
+**N1: note (security residual, for Rosetta).** The HOME check runs once, at spawn time.
+
+- A run without tools uses the space HOME as its `HOME`.
+- Any process running as the space's uid can write `<space HOME>/.cursor/mcp.json`: an allowed
+  build command's scripts, or a concurrent run in the same space.
+- A file written between run B's check (`refuseHomeExec`) and B's spawn, or later if the CLI
+  reads `mcp.json` after startup, is not caught for B. Every later run is refused.
+- What it gains is small:
+  - Only runs without tools read the space HOME's `.cursor`. Tools runs get a fresh HOME, so no
+    MCP token is exposed this way.
+  - The program would run as the same uid, with the same Cursor key, that the planting process
+    already has.
+- Design option (a), a per-run HOME for every Cursor run, would close it. The cost is the
+  persistent sign-in and caches, which would have to be linked as in tools runs. Not required now.
+- Add a line to the S-02 or Cursor limits in `docs/security.md`: "checked before each spawn; a
+  same-uid process can still plant one for a run already started".
+
+**N2: note.** `removeRunDir` drops every error. Leftovers on disk (the token in an orphaned
+`cursor-home-*`) are not logged. A `log.warn` when the final host `rm` fails, naming the leftover
+path, would make L4 failures visible in the journal. Not blocking. The retry path makes a fresh
+folder, and the scope revokes the token.
+
+**N3: note.** Each Cursor run now spawns two setpriv+stat processes. The stops are deduplicated,
+so there are usually two, plus two more for `linkSignIn` on a tools run with a stored login. That
+is a few ms each and acceptable. If setpriv's `--init-groups` cannot resolve a pool uid, the error
+refuses the run with a clear message. It does not let the run through.
+
+### Commands run (re-check 2)
+
+The worktree was reset to `feat/cursor-c2` (`72f17f5`). The scratch DB `polvo_rcf2` on
+127.0.0.1:5440 was used through `TEST_DATABASE_URL` with `POLVO_REQUIRE_TEST_DB=1`, and dropped
+afterwards.
+
+| Command | Result |
+| --- | --- |
+| `pnpm install --frozen-lockfile --prefer-offline` | ok |
+| `pnpm turbo run build` | 20/20 |
+| `pnpm typecheck` | 37/37 |
+| `pnpm lint` | 0 errors, 324 warnings (unchanged) |
+| `@polvo/plugin-cursor` test | 263/263 |
+| `@polvo/kernel` test | 215/215 |
+| `@polvo/engine` test | 544 passed, 1 skipped (no flakes this time) |
+| `@polvo/api` test | 298/298 |
+| GNU stat / setpriv messages (Debian 12 container) | table above |
+| R2 two-uid replay (Debian 12 container) | old fails, new removes all |
+
+### Homelab checks (updated)
+
+- **L2, third bullet** (R1). Use users mode. Plant `<space HOME>/.cursor/mcp.json` as the pool
+  user, with the space HOME at mode 0700. The next Cursor run must be refused with "Cursor's home
+  folder holds a file…", with tools on and with tools off. Remove the file, and the run must
+  start.
+- **New L2b** (fail closed). As the pool user, `chmod 000 <space HOME>/.cursor`. The run must be
+  refused with "polvo could not check whether … exists (… Permission denied)". Restore with
+  `chmod 700`.
+- **New L2c** (setpriv path). Run one plain Cursor run without the file present. It must start,
+  which shows that `setpriv --init-groups` resolves the pool uid and that
+  `/usr/bin/stat` is GNU. Record what the journal says if it does not.
+- **L4.1** (R2) stays as written. After a tools run ends, `<runDir>` must be gone, including the
+  run user's folders inside `cursor-home-*`.
+- **L9** (stored login) stays. If it fails, the run must fail saying "could not check for a
+  Cursor sign-in", never start signed out.
+
 ## Re-check (step `review-c-fix`)
 
 Scope: `git diff 773c6f6 feat/cursor-c2` (head `a3bc98f`, includes merge `2b47dc3`).
