@@ -105,6 +105,7 @@ import type { ToolProxy } from "../tools/proxy.js";
 import type { RunScope, ScopeRegistry } from "../tools/scope.js";
 import { runInstructions, untrustedInstructions } from "./instructions.js";
 import { recordBody, recordItems } from "./record.js";
+import { removeRunDir } from "./run-dir.js";
 import { freshUntrustedHome, untrustedHomeOf } from "./untrusted-home.js";
 import { pickHarness } from "./routing.js";
 import { createSlots, portBaseOf } from "./slots.js";
@@ -2099,7 +2100,8 @@ export function createRunner(r: RunnerDeps): EngineRuns {
         .catch(fail("could not remove an untrusted run's HOME"));
     }
     if (a.workdir) await redactor.refreshDotenv(a.workdir.path).catch(() => undefined);
-    if (a.runDir) await rm(a.runDir, { recursive: true, force: true }).catch(() => undefined);
+    if (a.runDir)
+      await removeRunDir(a.runDir, a.rt.runAs, config.isolation === "users", workspaces);
     hub.close(run.id);
     active.delete(run.id);
     if (bySession.get(a.session.id) === run.id) bySession.delete(a.session.id);
@@ -2375,7 +2377,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     } finally {
       closeNetwork();
       lease?.();
-      if (runDir) await rm(runDir, { recursive: true, force: true }).catch(() => undefined);
+      if (runDir) await removeRunDir(runDir, rt.runAs, config.isolation === "users", workspaces);
     }
   }
 
