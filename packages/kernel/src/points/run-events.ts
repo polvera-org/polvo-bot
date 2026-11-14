@@ -122,7 +122,10 @@ export const runEventBodySchema = z.discriminatedUnion("type", [
     reason: segmentReasonSchema,
     /** The session of the segment this one follows. */
     previousSessionId: z.string().nullable(),
-    /** `compact` only: the summary carried into this segment. */
+    /**
+     * The note carried into this segment: a compaction's summary (`compact`), or the hand-over
+     * note of a harness or model switch (`new`). Never for `clear`.
+     */
     summary: z.string().optional(),
   }),
   /** The pick for a segment, in its first run (CHAT-3, CHAT-4). A quiet line in the thread. */

@@ -19,6 +19,7 @@ export {
   RECORD_MAX,
   boundRecord,
   dataBlock,
+  handOverBlock,
   recordBlock,
   recordBody,
   recordItems,
