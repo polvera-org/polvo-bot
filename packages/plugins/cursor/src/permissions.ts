@@ -208,17 +208,24 @@ export function extraDirRules(dirs: string[], edit: boolean): { allow: string[];
 }
 
 /**
- * Write denies for a folder and everything under it. `<dir>/*` holds on 2025.09.12 (each `*`
- * becomes `.*` over the whole path); a minimatch-style glob stops `*` at `/`, so `<dir>/**` is
- * added for the nested files. Under the regex reading `**` is `.*.*`, which still matches.
+ * Globs for everything under a folder, at any depth, under either reading of Cursor's globs.
+ * `<dir>/*` holds on 2025.09.12 (each `*` becomes `.*` over the whole path; `**` is `.*.*`, which
+ * still matches). A minimatch-style glob stops `*` at `/`, hence `<dir>/**`; and without its `dot`
+ * option neither `*` nor `**` matches a name starting with `.` (`~/.claude/.credentials.json`),
+ * hence the dot rules: a dot file or folder at the top or at any depth, and what it holds. As in
+ * `extraDirRules`. Under such a glob a dot folder inside a dot folder (`<dir>/.a/.b/x`) is still
+ * not reached; no rule set short of naming each depth would reach it.
  */
+const TREE_TAILS = ["*", "**", ".*", "**/.*", ".*/**", "**/.*/**"];
+
+/** Write denies for everything under a folder (see `TREE_TAILS`). */
 function writeTree(dir: string): string[] {
-  return [`Write(${dir}/*)`, `Write(${dir}/**)`];
+  return TREE_TAILS.map((t) => `Write(${dir}/${t})`);
 }
 
-/** Read and write denies for a folder, the folder itself and everything under it (see `writeTree`). */
+/** Read and write denies for a folder itself and everything under it (see `TREE_TAILS`). */
 function readWriteTree(dir: string): string[] {
-  return [`Read(${dir})`, `Read(${dir}/*)`, `Read(${dir}/**)`, ...writeTree(dir)];
+  return [`Read(${dir})`, ...TREE_TAILS.map((t) => `Read(${dir}/${t})`), ...writeTree(dir)];
 }
 
 export interface CursorConfigInput {
