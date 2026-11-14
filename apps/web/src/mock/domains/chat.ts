@@ -288,6 +288,8 @@ export function startRun(svc: Svc, session: SessionRowX, text: string, o: StartR
     delegate,
     page: kind === "page" ? buildPage(svc, session, agent, text) : null,
     ...(budget?.perRunLimitUsd ? { limitUsd: budget.perRunLimitUsd } : {}),
+    // The mock's Cursor agents stand for a Cursor plan: their runs show the subscription line.
+    ...(agent?.harness === "cursor" && kind !== "budget" ? { subscription: true } : {}),
   });
   if (script.diffFiles && session.branch) {
     const files = script.diffFiles;

@@ -14,6 +14,7 @@ import { buildTimeline, mergeTail } from "../src/routes/chat/history";
 import {
   activityOf,
   applyRunEvent,
+  costLine,
   formatCost,
   formatDuration,
   isRunning,
@@ -140,6 +141,28 @@ describe("the run reducer", () => {
     expect(formatDuration(65 * 60_000)).toBe("1 h 5 min");
     expect(formatCost(4_000)).toBe("less than 1¢");
     expect(formatCost(420_000, true)).toMatch(/^about .*0[.,]42$/);
+  });
+
+  it("calls a subscription run's figure API-equivalent, never spent; pay per use as before", () => {
+    const usageOf = (e: Partial<Extract<RunEvent, { type: "usage" }>>) =>
+      reduce([
+        ev(1, { type: "run.status", status: "running" }),
+        ev(2, { type: "usage", turns: 2, costMicrousd: 0, estimated: true, ...e }),
+      ]).usage!;
+    const metered = usageOf({ costMicrousd: 420_000 });
+    expect(metered.apiEquivalentMicrousd).toBeNull();
+    expect(costLine(metered)).toMatch(/^about .*0[.,]42$/);
+    expect(costLine(usageOf({}))).toBeNull();
+
+    const sub = usageOf({ apiEquivalentMicrousd: 1_200_000 });
+    expect(sub.apiEquivalentMicrousd).toBe(1_200_000);
+    expect(costLine(sub)).toMatch(/^Subscription · about .*1[.,]20 API-equivalent$/);
+    const withTools = usageOf({ apiEquivalentMicrousd: 1_200_000, costMicrousd: 400_000 });
+    expect(costLine(withTools)).toMatch(
+      /^Subscription · about .*1[.,]20 API-equivalent · about .*0[.,]40 for paid tools and helpers$/,
+    );
+    expect(costLine(usageOf({ apiEquivalentMicrousd: 0 }))).toBe("Subscription");
+    for (const u of [sub, withTools]) expect(costLine(u)).not.toMatch(/spent/i);
   });
 });
 

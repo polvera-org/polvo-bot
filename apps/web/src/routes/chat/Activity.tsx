@@ -9,7 +9,7 @@ import { useEffect, useId, useState } from "react";
 import { useChatEnv } from "./env";
 import {
   activityOf,
-  formatCost,
+  costLine,
   formatDuration,
   isRunning,
   pendingApproval,
@@ -109,9 +109,7 @@ function WorkDetails({ run, id }: { run: RunView; id: string }) {
   const facts = [
     ms !== null ? (running ? `${formatDuration(ms)} so far` : `Took ${formatDuration(ms)}`) : null,
     run.usage && run.usage.turns > 0 ? plural(run.usage.turns, "round") : null,
-    run.usage && run.usage.costMicrousd > 0
-      ? formatCost(run.usage.costMicrousd, run.usage.estimated)
-      : null,
+    run.usage ? costLine(run.usage) : null,
   ].filter(Boolean);
   return (
     <div className="work" id={id} data-testid="work-details">
