@@ -392,7 +392,6 @@ function afterAttempt(first: CostSnapshot, next: CostEstimator): CostEstimator {
   };
 }
 
-
 export function outcomeOf(
   run: Run,
   session: Pick<Session, "threadId" | "segmentIndex">,
