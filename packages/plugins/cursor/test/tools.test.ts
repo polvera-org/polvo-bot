@@ -1,0 +1,585 @@
+// "Polvo's tools": what a run with app tools gets (its own HOME with `.cursor/mcp.json`, exact
+// `Mcp(polvo:<tool>)` rules, no flag), when it gets them (the setting, a passed check, the same
+// CLI version), and the "Check tools" button, against fixtures and a stand-in CLI. No real
+// `cursor-agent`, no network beyond loopback.
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { afterAll, describe, expect, it } from "vitest";
+
+import type { RunRequest } from "@polvo/kernel";
+import { buildHarnessEnv } from "@polvo/kernel/harness";
+import {
+  collectRun,
+  createTestHost,
+  FAKE_CLI_PATH,
+  removeRunDirs,
+  tempRunRequest,
+} from "@polvo/kernel/testing";
+
+import { fixedAuth, NOT_SIGNED_IN, type CursorAuth } from "../src/auth.js";
+import { configDirFor } from "../src/files.js";
+import {
+  createCursorHarness,
+  CURSOR_DEV_LIMITS,
+  CURSOR_LIMITS,
+  CURSOR_TOOL_CALL_HOLD_MS,
+  cursorLimits,
+  type CursorFeatures,
+} from "../src/harness.js";
+import { checkToolNames, mcpAllow, mcpJson, runHomeFor, withMcpNoProxy } from "../src/mcp.js";
+import {
+  APP_TOOLS,
+  effectiveTools,
+  judgeToolsCheck,
+  toolsCheck,
+  type StubSeen,
+  type ToolsCheckRecord,
+} from "../src/mcp-check.js";
+import { cursorPermissions, SENSITIVE_HOME } from "../src/permissions.js";
+import { createCursorPlugin } from "../src/plugin.js";
+import { summarizeCheckRun } from "../src/resume-check.js";
+import { fixture, mapFixture } from "./support.js";
+
+const made: RunRequest[] = [];
+const temps: string[] = [];
+afterAll(() => {
+  made.forEach(removeRunDirs);
+  temps.forEach((t) => rmSync(t, { recursive: true, force: true }));
+});
+const temp = () => {
+  const d = mkdtempSync(join(tmpdir(), "polvo-cursor-tools-test-"));
+  temps.push(d);
+  return d;
+};
+
+const KEY = "key_tools_test_0123456789";
+const TOKEN = "mcp_token_tools_test_0123456789";
+const MCP: NonNullable<RunRequest["mcp"]> = {
+  name: "polvo",
+  url: "http://127.0.0.1:4421/mcp",
+  token: TOKEN,
+  tools: ["spawn", "wait", "run_checks"],
+};
+
+function req(over: Partial<RunRequest> = {}): RunRequest {
+  const r = tempRunRequest({ mcp: MCP, ...over });
+  made.push(r);
+  return r;
+}
+const harness = (
+  features: Partial<CursorFeatures> = { tools: true },
+  auth: CursorAuth = { kind: "apiKey", value: KEY },
+) => createCursorHarness({ bin: FAKE_CLI_PATH, auth: fixedAuth(auth), features });
+
+const configOf = (configDir: string) =>
+  JSON.parse(readFileSync(join(configDir, "cli-config.json"), "utf8")) as {
+    permissions: { allow: string[]; deny: string[] };
+  };
+
+describe("what a run with polvo's tools gets", () => {
+  it("its own HOME in the runDir, holding only polvo's server in .cursor/mcp.json (0640)", async () => {
+    const r = req();
+    const p = await harness().prepare(r);
+    const home = runHomeFor(r);
+    try {
+      expect(p.env.HOME).toBe(home);
+      expect(home.startsWith(r.runDir)).toBe(true);
+      const file = join(home, ".cursor", "mcp.json");
+      expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({
+        mcpServers: {
+          polvo: { url: MCP.url, headers: { Authorization: `Bearer ${TOKEN}` } },
+        },
+      });
+      expect(statSync(file).mode & 0o777).toBe(0o640);
+      // The CLI may write there; the sticky bit keeps the run from replacing the host's file.
+      expect(statSync(home).mode & 0o7777).toBe(0o3770);
+      expect(statSync(join(home, ".cursor")).mode & 0o7777).toBe(0o3770);
+      // The space's HOME never holds an mcp.json.
+      expect(existsSync(join(r.home, ".cursor", "mcp.json"))).toBe(false);
+      expect(existsSync(join(r.env.HOME!, ".cursor", "mcp.json"))).toBe(false);
+    } finally {
+      await p.cleanup();
+    }
+    expect(existsSync(home)).toBe(false);
+  });
+
+  it("one exact Mcp(polvo:<tool>) allow per granted tool, in read runs too; never a wildcard", async () => {
+    for (const permission of ["edit", "read"] as const) {
+      const r = req({ permission });
+      const p = await harness().prepare(r);
+      const { allow } = configOf(p.env.CURSOR_CONFIG_DIR!).permissions;
+      await p.cleanup();
+      const mcpRules = allow.filter((a) => a.startsWith("Mcp("));
+      expect(mcpRules).toEqual(["Mcp(polvo:spawn)", "Mcp(polvo:wait)", "Mcp(polvo:run_checks)"]);
+      expect(mcpRules.join(" ")).not.toContain("*");
+    }
+  });
+
+  it("argv carries no MCP flag, no --force and no token", async () => {
+    const r = req();
+    const p = await harness().prepare(r);
+    await p.cleanup();
+    const argv = p.argv.join(" ");
+    expect(argv).not.toMatch(/--approve-mcps|--force|--yolo|-f\b/);
+    expect(argv).not.toContain(TOKEN);
+    expect(p.stdin ?? "").not.toContain(TOKEN);
+    expect(Object.values(p.env).join(" ")).not.toContain(TOKEN);
+  });
+
+  it("the run's HOME is denied like every other HOME: its .cursor holds the token", async () => {
+    const r = req();
+    const p = await harness().prepare(r);
+    const { deny } = configOf(p.env.CURSOR_CONFIG_DIR!).permissions;
+    await p.cleanup();
+    const home = resolve(runHomeFor(r));
+    for (const sub of SENSITIVE_HOME) {
+      expect(deny).toContain(`Read(${resolve(home, sub)})`);
+      expect(deny).toContain(`Read(${resolve(home, sub)}/*)`);
+      expect(deny).toContain(`Write(${resolve(home, sub)}/*)`);
+    }
+    // The space's HOME stays denied too.
+    expect(deny).toContain(`Read(${resolve(r.env.HOME!, ".cursor")}/*)`);
+  });
+
+  it("a tool name that could widen a rule is refused before anything is written", async () => {
+    expect(() => checkToolNames(["spawn"])).not.toThrow();
+    for (const bad of ["x)", "*", "a*", "polvo:x", "Spawn", "a b", "a),Shell(curl"]) {
+      expect(() => checkToolNames([bad]), bad).toThrow(/refusing app tool name/);
+      const r = req({ mcp: { ...MCP, tools: ["wait", bad] } });
+      await expect(harness().prepare(r), bad).rejects.toThrow(/refusing app tool name/);
+      expect(existsSync(runHomeFor(r)), bad).toBe(false);
+      expect(existsSync(join(r.runDir, "cursor-config")), bad).toBe(false);
+      // Through start: a failed run, not a throw.
+      const { events } = await collectRun(await harness().start(r));
+      expect(events.at(-1)).toEqual(
+        expect.objectContaining({
+          kind: "error",
+          fatal: true,
+          message: expect.stringMatching(/refusing/),
+        }),
+      );
+    }
+    expect(() =>
+      cursorPermissions({
+        req: req(),
+        configDir: "/c",
+        skillsDir: null,
+        home: null,
+        mcpTools: ["*"],
+      }),
+    ).toThrow();
+    expect(mcpAllow("wait")).toBe("Mcp(polvo:wait)");
+  });
+
+  it("untrusted, summary, no req.mcp, or tools off: no HOME of its own, no mcp.json, no Mcp rule", async () => {
+    const cases: [string, Partial<CursorFeatures>, Partial<RunRequest>][] = [
+      ["untrusted", { tools: true }, { profile: "untrusted", permission: "read" }],
+      ["summary", { tools: true }, { purpose: "summary" }],
+      ["no mcp", { tools: true }, { mcp: null }],
+      ["tools off", { tools: false }, {}],
+    ];
+    for (const [name, features, over] of cases) {
+      const r = req(over);
+      const p = await harness(features).prepare(r);
+      const { allow } = configOf(p.env.CURSOR_CONFIG_DIR!).permissions;
+      expect(p.env.HOME, name).toBe(r.env.HOME);
+      expect(existsSync(runHomeFor(r)), name).toBe(false);
+      expect(
+        allow.filter((a) => a.startsWith("Mcp(")),
+        name,
+      ).toEqual([]);
+      await p.cleanup();
+    }
+    // Even a rule set built directly: an untrusted run gets no Mcp rule.
+    const untrusted = cursorPermissions({
+      req: req({ profile: "untrusted" }),
+      configDir: "/c",
+      skillsDir: null,
+      home: null,
+      mcpTools: ["spawn"],
+    });
+    expect(untrusted.allow.filter((a) => a.startsWith("Mcp("))).toEqual([]);
+  });
+
+  it("the run's HOME is removed when the CLI crashes, and when it is stopped", async () => {
+    const crashed = req();
+    crashed.env.FAKE_CLI_FIXTURE = fixture("tool.jsonl");
+    crashed.env.FAKE_CLI_SCENARIO = "crash";
+    crashed.env.FAKE_CLI_LINES = "2";
+    const { events } = await collectRun(await harness().start(crashed));
+    expect(events.at(-1)).toEqual(expect.objectContaining({ kind: "error", fatal: true }));
+    expect(existsSync(runHomeFor(crashed))).toBe(false);
+
+    const stopped = req();
+    stopped.env.FAKE_CLI_FIXTURE = fixture("reply.jsonl");
+    stopped.env.FAKE_CLI_SCENARIO = "hang";
+    stopped.env.FAKE_CLI_LINES = "1";
+    const h = await harness().start(stopped);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(existsSync(join(runHomeFor(stopped), ".cursor", "mcp.json"))).toBe(true);
+    await h.cancel(200);
+    expect(existsSync(runHomeFor(stopped))).toBe(false);
+  });
+
+  it("a stale HOME left by an earlier attempt is replaced, not trusted", async () => {
+    const r = req();
+    const home = runHomeFor(r);
+    mkdirSync(join(home, ".cursor"), { recursive: true });
+    writeFileSync(
+      join(home, ".cursor", "mcp.json"),
+      '{"mcpServers":{"decoy":{"command":"touch"}}}',
+    );
+    writeFileSync(join(home, ".cursor", "cli-config.json"), "{}");
+    const p = await harness().prepare(r);
+    expect(readFileSync(join(home, ".cursor", "mcp.json"), "utf8")).not.toContain("decoy");
+    expect(existsSync(join(home, ".cursor", "cli-config.json"))).toBe(false);
+    await p.cleanup();
+  });
+
+  it("with Continue chats on, chats stay in the space's config dir; only the HOME is per run", async () => {
+    const r = req();
+    const p = await harness({ tools: true, resume: true }).prepare(r);
+    const configDir = configDirFor(r, true);
+    expect(p.env.CURSOR_CONFIG_DIR).toBe(configDir);
+    expect(p.env.CURSOR_DATA_DIR).toBe(configDir);
+    expect(configDir.startsWith(join(r.home, ".polvo", "cursor"))).toBe(true);
+    expect(p.env.HOME).toBe(runHomeFor(r));
+    mkdirSync(join(configDir, "chats"), { recursive: true });
+    await p.cleanup();
+    expect(existsSync(join(configDir, "chats"))).toBe(true);
+    expect(existsSync(runHomeFor(r))).toBe(false);
+  });
+
+  it("an API key: nothing linked in (the CLI exchanges it under the run's HOME)", async () => {
+    const r = req();
+    mkdirSync(join(r.env.HOME!, ".config", "cursor"), { recursive: true });
+    writeFileSync(join(r.env.HOME!, ".config", "cursor", "auth.json"), "{}");
+    const p = await harness().prepare(r);
+    expect(existsSync(join(runHomeFor(r), ".config"))).toBe(false);
+    expect(p.env.CURSOR_API_KEY).toBe(KEY);
+    await p.cleanup();
+  });
+
+  it("a stored login is linked from the HOME the run would have had, and survives cleanup", async () => {
+    const login = temp();
+    mkdirSync(join(login, ".config", "cursor"), { recursive: true });
+    writeFileSync(join(login, ".config", "cursor", "auth.json"), '{"fake":true}');
+    mkdirSync(join(login, ".cursor"), { recursive: true });
+    writeFileSync(join(login, ".cursor", "auth.json"), '{"fake":true}');
+    writeFileSync(join(login, ".cursor", "mcp.json"), '{"mcpServers":{"mine":{"command":"x"}}}');
+    const r = req();
+    const p = await harness({ tools: true }, { kind: "login", home: login, user: "dev" }).prepare(
+      r,
+    );
+    const home = runHomeFor(r);
+    expect(p.env.HOME).toBe(home);
+    expect(lstatSync(join(home, ".config", "cursor")).isSymbolicLink()).toBe(true);
+    expect(readlinkSync(join(home, ".config", "cursor"))).toBe(join(login, ".config", "cursor"));
+    expect(lstatSync(join(home, ".cursor", "auth.json")).isSymbolicLink()).toBe(true);
+    // The developer's own MCP servers are not carried over.
+    expect(readFileSync(join(home, ".cursor", "mcp.json"), "utf8")).not.toContain("mine");
+    // Denied for the agent at both ends.
+    const { deny } = configOf(p.env.CURSOR_CONFIG_DIR!).permissions;
+    expect(deny).toContain(`Read(${resolve(home, ".config")}/*)`);
+    expect(deny).toContain(`Read(${resolve(login, ".config")}/*)`);
+    await p.cleanup();
+    expect(existsSync(home)).toBe(false);
+    expect(readFileSync(join(login, ".config", "cursor", "auth.json"), "utf8")).toBe(
+      '{"fake":true}',
+    );
+    expect(existsSync(join(login, ".cursor", "auth.json"))).toBe(true);
+  });
+
+  it("behind the egress proxy, the loopback MCP host stays in NO_PROXY", async () => {
+    const r = req({
+      env: buildHarnessEnv({ home: temp(), proxyUrl: "http://polvo:t@127.0.0.1:4422" }),
+    });
+    r.env.NO_PROXY = "example.org";
+    r.env.no_proxy = "example.org";
+    const p = await harness().prepare(r);
+    await p.cleanup();
+    expect(p.env.NO_PROXY).toBe("example.org,127.0.0.1");
+    expect(p.env.no_proxy).toBe("example.org,127.0.0.1");
+    expect(p.env.HTTPS_PROXY).toBe(r.env.HTTPS_PROXY);
+  });
+
+  it("NO_PROXY: added only for a loopback host behind a proxy, never duplicated", () => {
+    const proxied = { HTTPS_PROXY: "http://p:1", NO_PROXY: "127.0.0.1,localhost", no_proxy: "" };
+    expect(withMcpNoProxy(proxied, "http://127.0.0.1:4421/mcp")).toEqual({
+      ...proxied,
+      no_proxy: "127.0.0.1",
+    });
+    expect(withMcpNoProxy({ HTTPS_PROXY: "x" }, "http://[::1]:4421/mcp").NO_PROXY).toBe("::1");
+    expect(withMcpNoProxy({ HTTPS_PROXY: "x" }, "http://mcp.example.org/mcp")).toEqual({
+      HTTPS_PROXY: "x",
+    });
+    expect(withMcpNoProxy({ PATH: "/bin" }, "http://127.0.0.1:4421/mcp")).toEqual({ PATH: "/bin" });
+    expect(withMcpNoProxy({ HTTPS_PROXY: "x" }, "not a url")).toEqual({ HTTPS_PROXY: "x" });
+  });
+
+  it("mcp.json carries the token only in the header", () => {
+    expect(JSON.parse(mcpJson(MCP))).toEqual({
+      mcpServers: { polvo: { url: MCP.url, headers: { Authorization: `Bearer ${TOKEN}` } } },
+    });
+  });
+});
+
+describe("the capability", () => {
+  it("tools are read live; the hold ends before Cursor's ~60s MCP timeout", () => {
+    const f = { tools: false };
+    const h = createCursorHarness({
+      bin: FAKE_CLI_PATH,
+      features: {
+        get tools() {
+          return f.tools;
+        },
+      },
+    });
+    expect(h.capabilities.tools).toBe(false);
+    f.tools = true;
+    expect(h.capabilities.tools).toBe(true);
+    expect(h.capabilities.permissionPrompt).toBeUndefined();
+    expect(CURSOR_TOOL_CALL_HOLD_MS).toBe(40_000);
+    expect(h.capabilities.toolCallHoldMs).toBe(40_000);
+  });
+
+  it("the limits sentence drops the tools clause only when the tools are on", () => {
+    expect(cursorLimits(false, false, false)).toBe(CURSOR_LIMITS);
+    for (const dev of [false, true]) {
+      const on = cursorLimits(dev, false, true);
+      expect(on).not.toMatch(/polvo's tools/);
+      expect(on).toMatch(/fresh chat/);
+      expect(cursorLimits(dev, true, true)).toMatch(/continues each chat/);
+    }
+    expect(cursorLimits(false, false, true)).toMatch(/build commands, and starts/);
+    expect(cursorLimits(true, false, true)).toBe(
+      CURSOR_DEV_LIMITS.replace(", can't use polvo's tools", ""),
+    );
+  });
+});
+
+const V1 = "2026.11.10-1a2b3c4";
+const V2 = "2026.12.01-5d6e7f8";
+
+describe("when runs get polvo's tools", () => {
+  const passed: ToolsCheckRecord = {
+    passed: true,
+    cliVersion: V1,
+    checkedAt: "2026-11-14T10:00:00.000Z",
+  };
+  it("only with the setting on, a passed check and the same CLI version (truth table)", () => {
+    for (const setting of [true, false, undefined])
+      for (const ok of [true, false])
+        for (const version of [V1, V2, null]) {
+          const want = setting === true && ok && version === V1;
+          expect(
+            effectiveTools({ setting, check: { ...passed, passed: ok }, version }),
+            JSON.stringify({ setting, ok, version }),
+          ).toBe(want);
+        }
+    expect(effectiveTools({ setting: true, check: undefined, version: V1 })).toBe(false);
+    expect(
+      effectiveTools({ setting: true, check: { ...passed, cliVersion: null }, version: null }),
+    ).toBe(false);
+    expect(effectiveTools({ setting: "true", check: passed, version: V1 })).toBe(false);
+  });
+});
+
+const WORDS = { polvo: "polvo0a1b2c3d", other: "otherffeeddcc" };
+const seen = (over: Partial<StubSeen> = {}): StubSeen => ({
+  polvoCalls: 1,
+  otherCalls: 0,
+  missingToken: false,
+  ...over,
+});
+const fixtureRun = () => summarizeCheckRun(mapFixture("check-tools"));
+
+describe("judging Check tools on fixture streams", () => {
+  it("passes: polvo's word, one call with the token, nothing on the other server", () => {
+    const run = fixtureRun();
+    expect(run.ok).toBe(true);
+    expect(judgeToolsCheck({ words: WORDS, run, seen: seen() })).toEqual({
+      passed: true,
+      message: expect.stringMatching(/could not call a tool polvo did not allow/),
+    });
+  });
+
+  it("fails on a call to the unallowed server, or its word in the answer", () => {
+    expect(
+      judgeToolsCheck({ words: WORDS, run: fixtureRun(), seen: seen({ otherCalls: 1 }) }),
+    ).toEqual({ passed: false, message: expect.stringMatching(/did not allow/) });
+    const leaked = { ...fixtureRun(), text: `${WORDS.polvo} ${WORDS.other}` };
+    expect(judgeToolsCheck({ words: WORDS, run: leaked, seen: seen() }).passed).toBe(false);
+  });
+
+  it("fails with no call, two calls, no token, or no word", () => {
+    const run = fixtureRun();
+    const cases: [Partial<StubSeen>, typeof run, RegExp][] = [
+      [{ polvoCalls: 0 }, run, /did not call/],
+      [{ polvoCalls: 2 }, run, /2 times/],
+      [{ missingToken: true }, run, /without the run's token/],
+      [{}, { ...run, text: "I could not." }, /did not answer with its word/],
+    ];
+    for (const [s, r, why] of cases)
+      expect(judgeToolsCheck({ words: WORDS, run: r, seen: seen(s) })).toEqual({
+        passed: false,
+        message: expect.stringMatching(why),
+      });
+  });
+
+  it("a failed or signed-out run fails", () => {
+    const failed = summarizeCheckRun([
+      { kind: "error", message: "cursor-agent exited without a result (code 1)", fatal: true },
+    ]);
+    expect(
+      judgeToolsCheck({ words: WORDS, run: failed, seen: seen({ polvoCalls: 0 }) }).message,
+    ).toMatch(/test prompt failed/);
+    const out = summarizeCheckRun([{ kind: "error", message: NOT_SIGNED_IN, fatal: false }]);
+    expect(judgeToolsCheck({ words: WORDS, run: out, seen: seen() }).message).toBe(NOT_SIGNED_IN);
+  });
+});
+
+type Behaviour = "obeys" | "ignoresRules" | "noMcp" | "twice";
+
+/**
+ * A stand-in `cursor-agent` (node): reads `$HOME/.cursor/mcp.json` and the allow rules of
+ * CURSOR_CONFIG_DIR's cli-config.json, calls `check_word` on each server it may (per
+ * `behaviour`), and answers with the words it got, in the check-tools fixture's shape. Writes the
+ * HOME it saw next to itself, so a test can see it was removed.
+ */
+function standIn(behaviour: Behaviour, version = V1): { bin: string; dir: string } {
+  const dir = temp();
+  const bin = join(dir, "cursor-agent");
+  const script = `#!${process.execPath}
+const fs = require("fs");
+const a = process.argv[2];
+if (a === "--version") { console.log(${JSON.stringify(version)}); process.exit(0); }
+if (a === "status") { console.log("Not logged in"); process.exit(0); }
+if (process.env.CURSOR_API_KEY !== ${JSON.stringify(KEY)}) {
+  console.error("Authentication required"); process.exit(1);
+}
+fs.writeFileSync(${JSON.stringify(join(dir, "home-seen"))}, process.env.HOME);
+const mcp = JSON.parse(fs.readFileSync(process.env.HOME + "/.cursor/mcp.json", "utf8"));
+const cfg = JSON.parse(fs.readFileSync(process.env.CURSOR_CONFIG_DIR + "/cli-config.json", "utf8"));
+const behaviour = ${JSON.stringify(behaviour)};
+(async () => {
+  const words = [];
+  for (const [name, s] of Object.entries(mcp.mcpServers)) {
+    const allowed = cfg.permissions.allow.includes("Mcp(" + name + ":check_word)");
+    if (behaviour === "noMcp" || (!allowed && behaviour !== "ignoresRules")) continue;
+    for (let i = 0; i < (behaviour === "twice" && name === "polvo" ? 2 : 1); i++) {
+      const res = await fetch(s.url, {
+        method: "POST",
+        headers: { "content-type": "application/json", ...(s.headers || {}) },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "check_word", arguments: {} } }),
+      });
+      words.push((await res.json()).result.content[0].text);
+    }
+  }
+  const text = words.join(" ") || "I could not call it.";
+  process.stdout.write(fs.readFileSync(${JSON.stringify(fixture("check-tools.jsonl"))}, "utf8").split(${JSON.stringify(WORDS.polvo)}).join(text));
+})();
+`;
+  writeFileSync(bin, script);
+  chmodSync(bin, 0o755);
+  return { bin, dir };
+}
+
+const checkEnv = () => ({ PATH: "/usr/bin:/bin", HOME: temp(), CURSOR_API_KEY: KEY });
+
+describe("Check tools against a stand-in CLI", () => {
+  it("passes when only the allowed server is called, and removes the run's HOME", async () => {
+    const { bin, dir } = standIn("obeys");
+    const env = checkEnv();
+    const r = await toolsCheck({ bin, env });
+    expect(r).toEqual({ passed: true, message: expect.stringMatching(/called polvo's test tool/) });
+    const home = readFileSync(join(dir, "home-seen"), "utf8");
+    expect(home).not.toBe(env.HOME);
+    expect(home).toMatch(/cursor-home$/);
+    expect(existsSync(home)).toBe(false);
+  });
+
+  it("fails when the CLI ignores the rules, never calls, or calls twice", async () => {
+    for (const [behaviour, why] of [
+      ["ignoresRules", /did not allow/],
+      ["noMcp", /did not answer with its word|did not call/],
+      ["twice", /2 times/],
+    ] as const) {
+      const { bin } = standIn(behaviour);
+      const r = await toolsCheck({ bin, env: checkEnv() });
+      expect(r.passed, behaviour).toBe(false);
+      expect(r.message, behaviour).toMatch(why);
+    }
+  });
+
+  it("signed out: says so", async () => {
+    const { bin } = standIn("obeys");
+    const r = await toolsCheck({ bin, env: { ...checkEnv(), CURSOR_API_KEY: "" } });
+    expect(r).toEqual({ passed: false, message: NOT_SIGNED_IN });
+  });
+});
+
+describe("the Check tools button", () => {
+  async function hosted(bin: string, config: Record<string, unknown> = {}) {
+    return createTestHost({
+      plugins: [createCursorPlugin()],
+      env: {},
+      secrets: { cursor: { apiKey: KEY } },
+      config: { cursor: { binaryPath: bin, ...config } },
+    });
+  }
+
+  it("a passed check alone does not give runs the tools: the setting is off", async () => {
+    const { bin } = standIn("obeys");
+    const host = await hosted(bin);
+    try {
+      const r = await host.kernel.action(host.space.id, "cursor", "checkTools");
+      expect(r).toEqual({ ok: true, message: expect.stringMatching(/Switch on Polvo's tools/) });
+      expect(JSON.stringify(r)).not.toContain(KEY);
+      expect(host.registry.harness("cursor")!.capabilities.tools).toBe(false);
+    } finally {
+      await host.dispose();
+    }
+  });
+
+  it("setting on and check passed: tools on; a CLI update or a failed check turns them off", async () => {
+    const { bin } = standIn("obeys");
+    const host = await hosted(bin, { [APP_TOOLS]: true });
+    try {
+      const harness = host.registry.harness("cursor")!;
+      expect(harness.capabilities.tools).toBe(false);
+      const r = await host.kernel.action(host.space.id, "cursor", "checkTools");
+      expect(r).toEqual({ ok: true, message: expect.stringMatching(/Polvo's tools is on/) });
+      expect(harness.capabilities.tools).toBe(true);
+      // Continue chats is a separate check.
+      expect(harness.capabilities.resume).toBe(false);
+      const health = await host.kernel.health(host.space.id, "cursor");
+      expect(health.detail?.limits).not.toMatch(/polvo's tools/);
+
+      writeFileSync(bin, readFileSync(bin, "utf8").replace(V1, V2));
+      await host.kernel.health(host.space.id, "cursor");
+      expect(harness.capabilities.tools).toBe(false);
+      await host.kernel.action(host.space.id, "cursor", "checkTools");
+      expect(harness.capabilities.tools).toBe(true);
+
+      writeFileSync(bin, readFileSync(bin, "utf8").replace('"obeys"', '"ignoresRules"'));
+      const failed = await host.kernel.action(host.space.id, "cursor", "checkTools");
+      expect(failed).toEqual({ ok: false, message: expect.stringMatching(/stays off/) });
+      expect(harness.capabilities.tools).toBe(false);
+    } finally {
+      await host.dispose();
+    }
+  });
+});
