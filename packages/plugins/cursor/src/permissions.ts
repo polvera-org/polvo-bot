@@ -19,11 +19,15 @@
 // - Shell: each simple command of a line must match a Shell(...) allow, and a line with redirects
 //   or a structure the CLI cannot parse needs approval: refused. Shell(cmd) matches the first word
 //   or a prefix "cmd "; Shell(cmd:args) globs the arguments. `*` is the only wildcard (any text).
-// - MCP tools always need approval without --force: refused. So app tools cannot work.
+// - MCP tools always need approval without --force: refused. On 2026.11.10 (homelab, architecture
+//   C §4) an `Mcp(<server>:<tool>)` allow in this file lets that one tool run, scoped by server;
+//   `--approve-mcps` is not needed and widens the shell, so it is never used.
 import { lstat, readdir } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
 
 import type { RunRequest } from "@polvo/kernel";
+
+import { checkToolNames, mcpAllow } from "./mcp.js";
 
 const unique = <T>(list: T[]): T[] => [...new Set(list)];
 
@@ -205,8 +209,15 @@ export interface CursorConfigInput {
   skillsDir: string | null;
   /** The directory CURSOR_CONFIG_DIR points to: the CLI writes it, the agent's Write tool never does. */
   configDir: string;
-  /** HOME the child sees (the developer's own in development). */
+  /** HOME the run would have had (the space's, or the developer's own in development). */
   home: string | null;
+  /**
+   * The run's own HOME when it has polvo's tools (`runHomeFor`): it holds the MCP token, so it is
+   * denied like every other HOME. Null otherwise.
+   */
+  runHome?: string | null;
+  /** App tools granted to the run: one exact `Mcp(polvo:<tool>)` allow each. Empty: none. */
+  mcpTools?: string[];
   /** Extra Shell(...) bodies from the plugin settings, e.g. `make`. */
   extraShellAllow?: string[];
   /** Development (`POLVO_ISOLATION=none`): no OS boundary, so no `DEV_SHELL_DROPPED` by default. */
@@ -218,19 +229,27 @@ export function cursorPermissions(o: CursorConfigInput): { allow: string[]; deny
   const { req } = o;
   const summary = req.purpose === "summary";
   const edit = req.permission === "edit" && !summary;
-  const homes = unique([req.home, req.env.HOME, o.home].filter((h): h is string => Boolean(h)));
+  const homes = unique(
+    [req.home, req.env.HOME, o.home, o.runHome].filter((h): h is string => Boolean(h)),
+  );
   const defaults = o.development
     ? DEFAULT_SHELL_ALLOW.filter((c) => !DEV_SHELL_DROPPED.includes(c))
     : DEFAULT_SHELL_ALLOW;
   // The agent's other folders: reachable like the checkout, but only through explicit rules.
   const extra = extraDirsOf(req);
   const extraRules = extraDirRules(extra, edit);
-  const allow = edit
-    ? unique([
-        ...[...defaults, ...(o.extraShellAllow ?? [])].map((c) => `Shell(${c})`),
-        ...extraRules.allow,
-      ])
-    : [];
+  // App tools, by exact name, in read runs too (the proxy decides what each call may do). Never
+  // a wildcard, never for an untrusted run or a summary.
+  const appTools = summary || req.profile === "untrusted" ? [] : checkToolNames(o.mcpTools ?? []);
+  const allow = unique([
+    ...(edit
+      ? [
+          ...[...defaults, ...(o.extraShellAllow ?? [])].map((c) => `Shell(${c})`),
+          ...extraRules.allow,
+        ]
+      : []),
+    ...appTools.map((t) => mcpAllow(t)),
+  ]);
   const deny = unique([
     ...DENIED_SHELL.map((c) => `Shell(${c})`),
     ...DENIED_READ.map((p) => `Read(${p})`),

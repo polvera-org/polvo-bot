@@ -33,6 +33,7 @@ import {
   type CursorAuth,
 } from "./auth.js";
 import { removeRunFiles, writeRunFiles } from "./files.js";
+import { withMcpNoProxy } from "./mcp.js";
 import { createModelCache, type ModelCache } from "./model-cache.js";
 import { CURSOR_DEFAULT_MODEL, mergeModels, parseModelList, RETIRED_MODELS } from "./models.js";
 import {
@@ -59,16 +60,22 @@ export const CURSOR_HARNESS_ID = "cursor";
  *   code path; no run in development has shown it. The plugin switches it on per space when the
  *   owner's "Check continue" passed on the installed CLI (resume-check.ts).
  * - `partialOutput`: the CLI takes `--stream-partial-output` (not in 2025.09.12).
+ * - `tools`: polvo's app tools through a per-run `$HOME/.cursor/mcp.json` and exact
+ *   `Mcp(polvo:<tool>)` allow rules (seen on the homelab with 2026.11.10, architecture C §4). The
+ *   plugin switches it on per space when "Polvo's tools" is on and the owner's "Check tools"
+ *   passed on the installed CLI (mcp-check.ts).
  */
 export interface CursorFeatures {
   resume: boolean;
   partialOutput: boolean;
+  tools: boolean;
 }
 
 /** Nothing verified yet: the CLI on the development machine is signed out and would not update. */
 export const CURSOR_VERIFIED_FEATURES: Readonly<CursorFeatures> = {
   resume: false,
   partialOutput: false,
+  tools: false,
 };
 
 /**
@@ -84,11 +91,18 @@ export function liveFeatures(f: Partial<CursorFeatures> = {}): CursorFeatures {
     get partialOutput() {
       return f.partialOutput ?? CURSOR_VERIFIED_FEATURES.partialOutput;
     },
+    get tools() {
+      return f.tools ?? CURSOR_VERIFIED_FEATURES.tools;
+    },
   };
 }
 
-/** Unknown for this CLI; the architecture's default for a harness whose timeout is unknown. */
-export const CURSOR_TOOL_CALL_HOLD_MS = 45_000;
+/**
+ * How long the MCP proxy holds an app tool call before answering with a handle (`wait`). Cursor
+ * 2026.11.10 gave up on a tool that never answered with "MCP error -32001: Request timed out",
+ * about 60s in (architecture C §4; the exact figure is unverified), so the hold ends well before.
+ */
+export const CURSOR_TOOL_CALL_HOLD_MS = 40_000;
 
 /**
  * What the plugin last learnt about the installed CLI, shared by the harness a space registers and
@@ -115,8 +129,7 @@ export function cursorCapabilities(
 ): HarnessCapabilities {
   const caps: HarnessCapabilities = {
     resume: f.resume,
-    // Without --force, print mode refuses every MCP call (no allow rule applies to them in
-    // 2025.09.12), and --force is never used. So the app's tools cannot be offered.
+    // Live, below: on only where the owner switched "Polvo's tools" on and "Check tools" passed.
     tools: false,
     cost: "none",
     usage: false,
@@ -141,6 +154,9 @@ export function cursorCapabilities(
   });
   // Live too: the plugin's "Continue chats" goes off when a health check reads another version.
   Object.defineProperty(caps, "resume", { enumerable: true, get: () => f.resume });
+  // Live as well, for the same reason. App approvals are decided on the host (the proxy holds the
+  // call), so `permissionPrompt` stays unset: Cursor's own tools still cannot ask.
+  Object.defineProperty(caps, "tools", { enumerable: true, get: () => f.tools });
   return caps;
 }
 
@@ -153,11 +169,17 @@ export const CURSOR_DEV_LIMITS =
   "On this computer Cursor runs as you with no sandbox around its commands: polvo can't stop an allowed command from reading or changing anything your account can, and Cursor can read files anywhere except a few credential folders. So it may not run node, npm, npx or pnpm here; polvo-site still runs and builds the page's own code. It can't ask before it acts, can't use polvo's tools, and starts each message as a fresh chat.";
 
 const FRESH_CHAT = "starts each message as a fresh chat";
+const NO_TOOLS = ", can't use polvo's tools";
 
-/** The limits sentence; with "Continue chats" in effect it no longer says every message is fresh. */
-export const cursorLimits = (development: boolean, resume = false): string => {
-  const limits = development ? CURSOR_DEV_LIMITS : CURSOR_LIMITS;
-  return resume ? limits.replace(FRESH_CHAT, "continues each chat (experimental)") : limits;
+/**
+ * The limits sentence; with "Continue chats" in effect it no longer says every message is fresh,
+ * and with "Polvo's tools" in effect it no longer says the tools are out of reach.
+ */
+export const cursorLimits = (development: boolean, resume = false, tools = false): string => {
+  let limits = development ? CURSOR_DEV_LIMITS : CURSOR_LIMITS;
+  if (resume) limits = limits.replace(FRESH_CHAT, "continues each chat (experimental)");
+  if (tools) limits = limits.replace(NO_TOOLS, "");
+  return limits;
 };
 
 /**
@@ -243,6 +265,9 @@ export function parseVersion(stdout: string): string | null {
  *
  * The model: the request's, else the plugin default, else `auto`. Always passed, so an account
  * whose own default is a retired model (sonnet-4 answers "Provider Error") still runs.
+ *
+ * App tools need no flag: `--approve-mcps` is never passed. On 2026.11.10 it let `curl` run with
+ * no allow rule (architecture C §4); the per-run `Mcp(polvo:<tool>)` rules are enough.
  */
 export function buildCursorArgs(o: {
   req: RunRequest;
@@ -299,6 +324,9 @@ export function createCursorHarness(o: CursorHarnessOptions = {}): Harness {
     const summary = req.purpose === "summary";
     const mode = req.conversationId ? "resume" : "start";
     const childEnv = { ...req.env, ...authEnv(auth) };
+    // Polvo's tools: only while switched on and checked, never for a summary or an untrusted run.
+    const mcp =
+      capabilities.tools && req.mcp && !summary && req.profile !== "untrusted" ? req.mcp : null;
     const bin = resolveBin(binName, [req.env.PATH, o.searchPath]);
     // S-02: cursor-agent merges allow rules from these files. Refused before anything is written.
     // The extra folders too: whether 2026.x merges `.cursor/cli.json` from an added root is unknown.
@@ -317,16 +345,27 @@ export function createCursorHarness(o: CursorHarnessOptions = {}): Harness {
     const files = await writeRunFiles(req, {
       persistentConfig: features.resume,
       withSkills: !summary,
-      config: ({ configDir, skillsDir }) =>
+      tools: mcp
+        ? {
+            mcp,
+            signInFrom:
+              auth.kind === "apiKey" || hasKeyEnv(req.env) ? null : (childEnv.HOME ?? null),
+          }
+        : null,
+      config: ({ configDir, skillsDir, home }) =>
         cursorCliConfig({
           req,
           configDir,
           skillsDir,
           home: childEnv.HOME ?? null,
+          runHome: home,
+          mcpTools: mcp?.tools ?? [],
           extraShellAllow: o.extraShellAllow ?? [],
           development: o.development ?? false,
         }),
     });
+    // With tools the CLI gets the run's own HOME, which holds `.cursor/mcp.json`.
+    const env = files.home ? withMcpNoProxy({ ...childEnv, HOME: files.home }, mcp!.url) : childEnv;
     return {
       argv: [
         bin,
@@ -334,7 +373,7 @@ export function createCursorHarness(o: CursorHarnessOptions = {}): Harness {
       ],
       stdin: composePrompt(req, files.skills),
       env: withPath({
-        ...childEnv,
+        ...env,
         // Config, permissions, chats and per-project state (CURSOR_DATA_DIR) stay out of ~/.cursor.
         CURSOR_CONFIG_DIR: files.configDir,
         CURSOR_DATA_DIR: files.configDir,

@@ -1,11 +1,14 @@
-// Per-run files: the CLI's config directory (CURSOR_CONFIG_DIR, holding cli-config.json) and the
-// skills. Nothing goes into the checkout or into ~/.cursor. No file holds a secret: the API key
-// travels in the env, and no MCP config is written (app tools are off, see permissions.ts).
+// Per-run files: the CLI's config directory (CURSOR_CONFIG_DIR, holding cli-config.json), the
+// skills and, for a run with polvo's tools, a fresh HOME holding `.cursor/mcp.json`. Nothing goes
+// into the checkout or into the space's own HOME. The API key travels in the env; the one file
+// with a secret is the per-run `mcp.json` (the run's MCP token), removed with the run.
 import { createHash } from "node:crypto";
-import { chmod, chown, mkdir, rm, writeFile } from "node:fs/promises";
+import { chmod, chown, lstat, mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
 
 import type { RunRequest, RunSkill } from "@polvo/kernel";
+
+import { checkToolNames, mcpJson, runHomeFor } from "./mcp.js";
 
 const FILE_MODE = 0o640;
 const DIR_MODE = 0o750;
@@ -14,6 +17,9 @@ const DIR_MODE = 0o750;
 // dir is the host's, shared with the run's group and writable by it (setgid keeps new entries in
 // that group). The agent's own Write tool is still denied there (permissions.ts).
 const CONFIG_DIR_MODE = 0o2770;
+// The per-run HOME and its `.cursor`: the CLI (the run user) may write there, so the run's group
+// can; the sticky bit keeps it from renaming or replacing what the host wrote (`mcp.json`).
+const RUN_HOME_MODE = 0o3770;
 
 export interface RunFiles {
   /** CURSOR_CONFIG_DIR and CURSOR_DATA_DIR for the run. */
@@ -21,8 +27,55 @@ export interface RunFiles {
   skillsDir: string | null;
   /** Skill name, its description and the path of its SKILL.md, for the prompt. */
   skills: { name: string; description: string; path: string }[];
+  /** The run's own HOME (`<runDir>/cursor-home`) when it has polvo's tools; else null. */
+  home: string | null;
   /** Paths to remove at the end. */
   written: string[];
+}
+
+/** The MCP server a run with polvo's tools gets, and where the sign-in is linked from. */
+export interface RunTools {
+  mcp: NonNullable<RunRequest["mcp"]>;
+  /**
+   * The HOME the run would have had (the space's, or the developer's in development), when the
+   * sign-in is a stored login rather than an API key: its login files are linked into the run's
+   * HOME. Null with an API key, which the CLI exchanges for tokens under the run's HOME.
+   */
+  signInFrom: string | null;
+}
+
+/**
+ * Where a stored Cursor login lives under HOME, read from the 2025.09.12 bundle
+ * (`getAuthFilePath`): `~/.config/cursor/auth.json` on Linux (unless XDG_CONFIG_HOME says
+ * otherwise), `~/.cursor/auth.json` on macOS. The macOS login keychain does not follow HOME.
+ */
+export const SIGN_IN_PATHS = [".config/cursor", ".cursor/auth.json"];
+
+/** Links the stored login of `from` into the run's HOME; the CLI then finds it as before. */
+async function linkSignIn(from: string, home: string, req: RunRequest): Promise<void> {
+  for (const rel of SIGN_IN_PATHS) {
+    const target = join(from, rel);
+    const exists = await lstat(target).then(
+      () => true,
+      () => false,
+    );
+    if (!exists) continue;
+    const parent = dirname(join(home, rel));
+    if (parent !== home) await shareWithRun(parent, req, RUN_HOME_MODE);
+    await symlink(target, join(home, rel));
+  }
+}
+
+/** The run's HOME with `.cursor/mcp.json` (mode 0640, the host's, the run's group). */
+async function writeRunHome(req: RunRequest, tools: RunTools): Promise<string> {
+  const home = runHomeFor(req);
+  // Fresh: whatever a crashed earlier attempt left there is not ours to trust.
+  await rm(home, { recursive: true, force: true });
+  await shareWithRun(home, req, RUN_HOME_MODE);
+  await shareWithRun(join(home, ".cursor"), req, RUN_HOME_MODE);
+  await writePrivate(join(home, ".cursor", "mcp.json"), mcpJson(tools.mcp), req);
+  if (tools.signInFrom) await linkSignIn(tools.signInFrom, home, req);
+  return home;
 }
 
 async function own(path: string, req: RunRequest, mode: number): Promise<void> {
@@ -92,25 +145,35 @@ export async function writeRunFiles(
   o: {
     persistentConfig: boolean;
     withSkills: boolean;
-    config: (paths: { configDir: string; skillsDir: string | null }) => object;
+    /** Polvo's tools for this run, or null: no `mcp.json` and no HOME of its own. */
+    tools?: RunTools | null;
+    config: (paths: { configDir: string; skillsDir: string | null; home: string | null }) => object;
   },
 ): Promise<RunFiles> {
+  // Before anything is written: a bad name never reaches a file.
+  if (o.tools) checkToolNames(o.tools.mcp.tools);
   const configDir = configDirFor(req, o.persistentConfig);
   const withSkills = o.withSkills && req.skills.length > 0;
   const files: RunFiles = {
     configDir,
     skillsDir: withSkills ? join(req.runDir, "cursor-skills") : null,
     skills: [],
+    home: o.tools ? runHomeFor(req) : null,
     written: [],
   };
   try {
+    if (o.tools) {
+      // Listed first and always: removed at the end even when the config dir is persistent.
+      files.written.push(runHomeFor(req));
+      await writeRunHome(req, o.tools);
+    }
     if (!o.persistentConfig) files.written.push(configDir);
     await shareWithRun(configDir, req, CONFIG_DIR_MODE);
     const configFile = join(configDir, "cli-config.json");
     if (o.persistentConfig) files.written.push(configFile);
     await writePrivate(
       configFile,
-      `${JSON.stringify(o.config({ configDir, skillsDir: files.skillsDir }), null, 2)}\n`,
+      `${JSON.stringify(o.config({ configDir, skillsDir: files.skillsDir, home: files.home }), null, 2)}\n`,
       req,
     );
     if (files.skillsDir) {
