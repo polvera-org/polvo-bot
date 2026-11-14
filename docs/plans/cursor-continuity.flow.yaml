@@ -44,7 +44,7 @@ steps:
       - packages/engine/src/runs/instructions.ts
       - packages/engine/src/runs/runner.ts
       - packages/engine/test/runs
-    status: doing
+    status: done
 
   - id: a-handover
     phase: implement
@@ -55,7 +55,7 @@ steps:
       - packages/engine/src/threads/service.ts
       - packages/engine/src/runs/runner.ts
       - packages/engine/test/threads
-    status: todo
+    status: doing
 
   - id: review-a
     phase: verify
