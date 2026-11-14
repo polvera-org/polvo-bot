@@ -3,12 +3,12 @@
 // into the checkout or into the space's own HOME. The API key travels in the env; the one file
 // with a secret is the per-run `mcp.json` (the run's MCP token), removed with the run.
 import { createHash } from "node:crypto";
-import { chmod, chown, lstat, mkdir, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, chown, lstat, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
 
 import type { RunRequest, RunSkill } from "@polvo/kernel";
 
-import { checkToolNames, mcpJson, runHomeFor } from "./mcp.js";
+import { checkToolNames, mcpJson, RUN_HOME_PREFIX } from "./mcp.js";
 
 const FILE_MODE = 0o640;
 const DIR_MODE = 0o750;
@@ -27,7 +27,7 @@ export interface RunFiles {
   skillsDir: string | null;
   /** Skill name, its description and the path of its SKILL.md, for the prompt. */
   skills: { name: string; description: string; path: string }[];
-  /** The run's own HOME (`<runDir>/cursor-home`) when it has polvo's tools; else null. */
+  /** The attempt's own HOME (`<runDir>/cursor-home-<random>`) when it has polvo's tools; else null. */
   home: string | null;
   /** Paths to remove at the end. */
   written: string[];
@@ -70,16 +70,21 @@ export async function linkSignIn(
   }
 }
 
-/** The run's HOME with `.cursor/mcp.json` (mode 0640, the host's, the run's group). */
-async function writeRunHome(req: RunRequest, tools: RunTools): Promise<string> {
-  const home = runHomeFor(req);
-  // Fresh: whatever a crashed earlier attempt left there is not ours to trust.
-  await rm(home, { recursive: true, force: true });
+/**
+ * A new, empty HOME for this attempt: `<runDir>/cursor-home-<random>`. Never an earlier one,
+ * which the host may not be able to empty (users mode) and whose contents are not ours to trust.
+ */
+export async function makeRunHome(req: Pick<RunRequest, "runDir">): Promise<string> {
+  await mkdir(req.runDir, { recursive: true });
+  return mkdtemp(join(req.runDir, RUN_HOME_PREFIX));
+}
+
+/** Fills the run's HOME: `.cursor/mcp.json` (mode 0640, the host's, the run's group). */
+async function writeRunHome(home: string, req: RunRequest, tools: RunTools): Promise<void> {
   await shareWithRun(home, req, RUN_HOME_MODE);
   await shareWithRun(join(home, ".cursor"), req, RUN_HOME_MODE);
   await writePrivate(join(home, ".cursor", "mcp.json"), mcpJson(tools.mcp), req);
   if (tools.signInFrom) await linkSignIn(tools.signInFrom, home, req);
-  return home;
 }
 
 async function own(path: string, req: RunRequest, mode: number): Promise<void> {
@@ -166,14 +171,15 @@ export async function writeRunFiles(
     configDir,
     skillsDir: withSkills ? join(req.runDir, "cursor-skills") : null,
     skills: [],
-    home: o.tools ? runHomeFor(req) : null,
+    home: null,
     written: [],
   };
   try {
     if (o.tools) {
+      files.home = await makeRunHome(req);
       // Listed first and always: removed at the end even when the config dir is persistent.
-      files.written.push(runHomeFor(req));
-      await writeRunHome(req, o.tools);
+      files.written.push(files.home);
+      await writeRunHome(files.home, req, o.tools);
     }
     if (!o.persistentConfig) files.written.push(configDir);
     await shareWithRun(configDir, req, CONFIG_DIR_MODE);
@@ -214,7 +220,8 @@ export async function writeRunFiles(
 
 /**
  * Best effort: the run user may have left folders the host cannot empty (its umask), and a
- * cleanup error must not turn a finished run into a failed one.
+ * cleanup error must not turn a finished run into a failed one. What stays is inside the runDir,
+ * which the engine removes as the run user in users mode (`removeRunDir`).
  */
 export async function removeRunFiles(files: RunFiles): Promise<void> {
   for (const p of files.written.splice(0))

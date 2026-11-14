@@ -39,7 +39,14 @@ import {
   cursorLimits,
   type CursorFeatures,
 } from "../src/harness.js";
-import { checkToolNames, mcpAllow, mcpJson, runHomeFor, withMcpNoProxy } from "../src/mcp.js";
+import {
+  checkToolNames,
+  mcpAllow,
+  mcpJson,
+  RUN_HOME_PREFIX,
+  withMcpNoProxy,
+  withSpaceCaches,
+} from "../src/mcp.js";
 import {
   APP_TOOLS,
   effectiveTools,
@@ -84,6 +91,12 @@ const harness = (
   auth: CursorAuth = { kind: "apiKey", value: KEY },
 ) => createCursorHarness({ bin: FAKE_CLI_PATH, auth: fixedAuth(auth), features });
 
+/** The attempts' own HOMEs left in the runDir. */
+const homesIn = (r: RunRequest): string[] =>
+  readdirSync(r.runDir)
+    .filter((n) => n.startsWith(RUN_HOME_PREFIX))
+    .map((n) => join(r.runDir, n));
+
 const configOf = (configDir: string) =>
   JSON.parse(readFileSync(join(configDir, "cli-config.json"), "utf8")) as {
     permissions: { allow: string[]; deny: string[] };
@@ -93,7 +106,7 @@ describe("what a run with polvo's tools gets", () => {
   it("its own HOME in the runDir, holding only polvo's server in .cursor/mcp.json (0640)", async () => {
     const r = req();
     const p = await harness().prepare(r);
-    const home = runHomeFor(r);
+    const home = p.env.HOME!;
     try {
       expect(p.env.HOME).toBe(home);
       expect(home.startsWith(r.runDir)).toBe(true);
@@ -144,7 +157,7 @@ describe("what a run with polvo's tools gets", () => {
     const p = await harness().prepare(r);
     const { deny } = configOf(p.env.CURSOR_CONFIG_DIR!).permissions;
     await p.cleanup();
-    const home = resolve(runHomeFor(r));
+    const home = resolve(p.env.HOME!);
     for (const sub of SENSITIVE_HOME) {
       expect(deny).toContain(`Read(${resolve(home, sub)})`);
       expect(deny).toContain(`Read(${resolve(home, sub)}/*)`);
@@ -160,7 +173,7 @@ describe("what a run with polvo's tools gets", () => {
       expect(() => checkToolNames([bad]), bad).toThrow(/refusing app tool name/);
       const r = req({ mcp: { ...MCP, tools: ["wait", bad] } });
       await expect(harness().prepare(r), bad).rejects.toThrow(/refusing app tool name/);
-      expect(existsSync(runHomeFor(r)), bad).toBe(false);
+      expect(homesIn(r), bad).toEqual([]);
       expect(existsSync(join(r.runDir, "cursor-config")), bad).toBe(false);
       // Through start: a failed run, not a throw.
       const { events } = await collectRun(await harness().start(r));
@@ -196,7 +209,7 @@ describe("what a run with polvo's tools gets", () => {
       const p = await harness(features).prepare(r);
       const { allow } = configOf(p.env.CURSOR_CONFIG_DIR!).permissions;
       expect(p.env.HOME, name).toBe(r.env.HOME);
-      expect(existsSync(runHomeFor(r)), name).toBe(false);
+      expect(homesIn(r), name).toEqual([]);
       expect(
         allow.filter((a) => a.startsWith("Mcp(")),
         name,
@@ -221,7 +234,7 @@ describe("what a run with polvo's tools gets", () => {
     crashed.env.FAKE_CLI_LINES = "2";
     const { events } = await collectRun(await harness().start(crashed));
     expect(events.at(-1)).toEqual(expect.objectContaining({ kind: "error", fatal: true }));
-    expect(existsSync(runHomeFor(crashed))).toBe(false);
+    expect(homesIn(crashed)).toEqual([]);
 
     const stopped = req();
     stopped.env.FAKE_CLI_FIXTURE = fixture("reply.jsonl");
@@ -229,24 +242,81 @@ describe("what a run with polvo's tools gets", () => {
     stopped.env.FAKE_CLI_LINES = "1";
     const h = await harness().start(stopped);
     await new Promise((r) => setTimeout(r, 300));
-    expect(existsSync(join(runHomeFor(stopped), ".cursor", "mcp.json"))).toBe(true);
+    expect(homesIn(stopped).map((d) => existsSync(join(d, ".cursor", "mcp.json")))).toEqual([true]);
     await h.cancel(200);
-    expect(existsSync(runHomeFor(stopped))).toBe(false);
+    expect(homesIn(stopped)).toEqual([]);
   });
 
-  it("a stale HOME left by an earlier attempt is replaced, not trusted", async () => {
+  it("each attempt gets a new HOME: an earlier one is neither reused nor removed first (F2)", async () => {
     const r = req();
-    const home = runHomeFor(r);
-    mkdirSync(join(home, ".cursor"), { recursive: true });
+    // What an earlier attempt left and the host could not remove (users mode): here it cannot
+    // even be listed, as when the run user made it 0700.
+    const stale = join(r.runDir, `${RUN_HOME_PREFIX}stale`);
+    mkdirSync(join(stale, ".cursor"), { recursive: true });
     writeFileSync(
-      join(home, ".cursor", "mcp.json"),
+      join(stale, ".cursor", "mcp.json"),
       '{"mcpServers":{"decoy":{"command":"touch"}}}',
     );
-    writeFileSync(join(home, ".cursor", "cli-config.json"), "{}");
+    chmodSync(stale, 0o000);
+    try {
+      const first = await harness().prepare(r);
+      const second = await harness().prepare(r);
+      expect(first.env.HOME).not.toBe(stale);
+      expect(second.env.HOME).not.toBe(first.env.HOME);
+      for (const p of [first, second]) {
+        expect(p.env.HOME!.startsWith(join(r.runDir, RUN_HOME_PREFIX))).toBe(true);
+        expect(readFileSync(join(p.env.HOME!, ".cursor", "mcp.json"), "utf8")).not.toContain(
+          "decoy",
+        );
+      }
+      await first.cleanup();
+      await second.cleanup();
+      expect(homesIn(r)).toEqual([stale]);
+    } finally {
+      chmodSync(stale, 0o755);
+    }
+  });
+
+  it("package caches stay in the HOME the run would otherwise use; Cursor's login dir does not move", async () => {
+    const r = req();
     const p = await harness().prepare(r);
-    expect(readFileSync(join(home, ".cursor", "mcp.json"), "utf8")).not.toContain("decoy");
-    expect(existsSync(join(home, ".cursor", "cli-config.json"))).toBe(false);
     await p.cleanup();
+    const space = r.env.HOME!;
+    expect(p.env.HOME).not.toBe(space);
+    expect(p.env.npm_config_cache).toBe(join(space, ".npm"));
+    expect(p.env.XDG_CACHE_HOME).toBe(join(space, ".cache"));
+    expect(p.env.COREPACK_HOME).toBe(join(space, ".cache", "node", "corepack"));
+    expect(p.env.npm_config_store_dir?.startsWith(space)).toBe(true);
+    expect(p.env.XDG_CONFIG_HOME).toBeUndefined();
+    // Runs without tools keep their HOME, so get nothing added.
+    const plain = await harness({ tools: false }).prepare(req());
+    await plain.cleanup();
+    expect(plain.env.npm_config_cache).toBeUndefined();
+    expect(plain.env.XDG_CACHE_HOME).toBeUndefined();
+  });
+
+  it("withSpaceCaches: set values win; pnpm's store follows the platform and XDG_DATA_HOME", () => {
+    expect(withSpaceCaches({}, "/s", "linux")).toEqual({
+      npm_config_cache: "/s/.npm",
+      XDG_CACHE_HOME: "/s/.cache",
+      COREPACK_HOME: "/s/.cache/node/corepack",
+      npm_config_store_dir: "/s/.local/share/pnpm/store",
+    });
+    expect(withSpaceCaches({}, "/s", "darwin").npm_config_store_dir).toBe(
+      "/s/Library/pnpm/store",
+    );
+    const set = withSpaceCaches(
+      { XDG_CACHE_HOME: "/c", XDG_DATA_HOME: "/d", npm_config_cache: "/n" },
+      "/s",
+      "linux",
+    );
+    expect(set).toMatchObject({
+      XDG_CACHE_HOME: "/c",
+      COREPACK_HOME: "/c/node/corepack",
+      npm_config_cache: "/n",
+      npm_config_store_dir: "/d/pnpm/store",
+    });
+    expect(set.XDG_CONFIG_HOME).toBeUndefined();
   });
 
   it("with Continue chats on, chats stay in the space's config dir; only the HOME is per run", async () => {
@@ -256,11 +326,11 @@ describe("what a run with polvo's tools gets", () => {
     expect(p.env.CURSOR_CONFIG_DIR).toBe(configDir);
     expect(p.env.CURSOR_DATA_DIR).toBe(configDir);
     expect(configDir.startsWith(join(r.home, ".polvo", "cursor"))).toBe(true);
-    expect(p.env.HOME).toBe(runHomeFor(r));
+    expect(homesIn(r)).toEqual([p.env.HOME]);
     mkdirSync(join(configDir, "chats"), { recursive: true });
     await p.cleanup();
     expect(existsSync(join(configDir, "chats"))).toBe(true);
-    expect(existsSync(runHomeFor(r))).toBe(false);
+    expect(homesIn(r)).toEqual([]);
   });
 
   it("an API key: nothing linked in (the CLI exchanges it under the run's HOME)", async () => {
@@ -268,7 +338,7 @@ describe("what a run with polvo's tools gets", () => {
     mkdirSync(join(r.env.HOME!, ".config", "cursor"), { recursive: true });
     writeFileSync(join(r.env.HOME!, ".config", "cursor", "auth.json"), "{}");
     const p = await harness().prepare(r);
-    expect(existsSync(join(runHomeFor(r), ".config"))).toBe(false);
+    expect(existsSync(join(p.env.HOME!, ".config"))).toBe(false);
     expect(p.env.CURSOR_API_KEY).toBe(KEY);
     await p.cleanup();
   });
@@ -283,7 +353,7 @@ describe("what a run with polvo's tools gets", () => {
     const p = await harness({ tools: true }, { kind: "login", home: login, user: "dev" }).prepare(
       r,
     );
-    const home = runHomeFor(r);
+    const home = p.env.HOME!;
     expect(p.env.HOME).toBe(home);
     expect(lstatSync(join(home, ".config", "cursor")).isSymbolicLink()).toBe(true);
     expect(readlinkSync(join(home, ".config", "cursor"))).toBe(join(login, ".config", "cursor"));
@@ -516,7 +586,7 @@ describe("Check tools against a stand-in CLI", () => {
     expect(r).toEqual({ passed: true, message: expect.stringMatching(/called polvo's test tool/) });
     const home = readFileSync(join(dir, "home-seen"), "utf8");
     expect(home).not.toBe(env.HOME);
-    expect(home).toMatch(/cursor-home$/);
+    expect(home).toMatch(/\/run\/cursor-home-[^/]+$/);
     expect(existsSync(home)).toBe(false);
   });
 

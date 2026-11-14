@@ -46,7 +46,14 @@ export {
   type CursorConfigInput,
 } from "./permissions.js";
 export { configDirFor, skillDirName, skillMarkdown, SIGN_IN_PATHS } from "./files.js";
-export { checkToolNames, mcpAllow, mcpJson, runHomeFor, withMcpNoProxy } from "./mcp.js";
+export {
+  checkToolNames,
+  mcpAllow,
+  mcpJson,
+  RUN_HOME_PREFIX,
+  withMcpNoProxy,
+  withSpaceCaches,
+} from "./mcp.js";
 export { composePrompt } from "./prompt.js";
 export {
   CURSOR_DEFAULT_MODEL,

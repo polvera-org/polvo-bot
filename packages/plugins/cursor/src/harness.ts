@@ -33,7 +33,7 @@ import {
   type CursorAuth,
 } from "./auth.js";
 import { removeRunFiles, writeRunFiles } from "./files.js";
-import { withMcpNoProxy } from "./mcp.js";
+import { withMcpNoProxy, withSpaceCaches } from "./mcp.js";
 import { createModelCache, type ModelCache } from "./model-cache.js";
 import { CURSOR_DEFAULT_MODEL, mergeModels, parseModelList, RETIRED_MODELS } from "./models.js";
 import {
@@ -374,8 +374,14 @@ export function createCursorHarness(o: CursorHarnessOptions = {}): Harness {
           development: o.development ?? false,
         }),
     });
-    // With tools the CLI gets the run's own HOME, which holds `.cursor/mcp.json`.
-    const env = files.home ? withMcpNoProxy({ ...childEnv, HOME: files.home }, mcp!.url) : childEnv;
+    // With tools the CLI gets the attempt's own HOME, which holds `.cursor/mcp.json`; package
+    // caches stay where runs without tools keep them.
+    const env = files.home
+      ? withSpaceCaches(
+          withMcpNoProxy({ ...childEnv, HOME: files.home }, mcp!.url),
+          childEnv.HOME ?? req.home,
+        )
+      : childEnv;
     return {
       argv: [
         bin,

@@ -242,7 +242,7 @@ export interface CursorConfigInput {
   /** HOME the run would have had (the space's, or the developer's own in development). */
   home: string | null;
   /**
-   * The run's own HOME when it has polvo's tools (`runHomeFor`): it holds the MCP token, so it is
+   * The run's own HOME when it has polvo's tools (`RUN_HOME_PREFIX`): it holds the MCP token, so it is
    * denied like every other HOME. Null otherwise.
    */
   runHome?: string | null;

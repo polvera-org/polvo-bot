@@ -7,16 +7,45 @@ import { join } from "node:path";
 import { MCP_SERVER_NAME, TOOL_NAME_RE, type RunRequest } from "@polvo/kernel";
 
 /**
- * The HOME of a run with polvo's tools. cursor-agent 2026.11.10 reads MCP servers only from
+ * The HOME of a run with polvo's tools: `<runDir>/cursor-home-<random>`, a new folder for every
+ * attempt (`files.ts`). cursor-agent 2026.11.10 reads MCP servers only from
  * `$HOME/.cursor/mcp.json` (not CURSOR_CONFIG_DIR; architecture C §4), and starts every stdio
- * server listed there. So each such run gets a HOME of its own, written only by the plugin and
- * removed at the end, and polvo writes its `mcp.json` only there, never into the space's HOME.
- * A run can still write one into the space's HOME, so the harness refuses every run, with tools
- * or without, while the HOME it would otherwise use holds one (`homeExecFiles`, checked before
- * anything is written).
+ * server listed there. So each such attempt gets a HOME of its own, written only by the plugin,
+ * and polvo writes its `mcp.json` only there, never into the space's HOME. A run can still write
+ * one into the space's HOME, so the harness refuses every run, with tools or without, while the
+ * HOME it would otherwise use holds one (`homeExecFiles`, checked before anything is written).
+ * A new name per attempt means nothing an earlier attempt left there is reused, and nothing has
+ * to be removed first: in users mode the host cannot remove what the run user made inside it, so
+ * the engine removes the runDir as the run user at the end.
  */
-export const runHomeFor = (req: Pick<RunRequest, "runDir">): string =>
-  join(req.runDir, "cursor-home");
+export const RUN_HOME_PREFIX = "cursor-home-";
+
+/**
+ * Package caches a run's tools HOME would otherwise start empty every time: npm, pnpm (its store
+ * and metadata), corepack and anything else under XDG_CACHE_HOME. Pointed back at the HOME the
+ * run would otherwise use, where runs without tools keep them. A value the env already sets wins.
+ * XDG_CONFIG_HOME is left alone: Cursor reads its login from there.
+ */
+export function withSpaceCaches(
+  env: Record<string, string>,
+  spaceHome: string,
+  platform: NodeJS.Platform = process.platform,
+): Record<string, string> {
+  const pnpmStore =
+    platform === "darwin"
+      ? join(spaceHome, "Library", "pnpm", "store")
+      : join(spaceHome, ".local", "share", "pnpm", "store");
+  const cacheHome = env.XDG_CACHE_HOME ?? join(spaceHome, ".cache");
+  const defaults: Record<string, string> = {
+    npm_config_cache: join(spaceHome, ".npm"),
+    XDG_CACHE_HOME: cacheHome,
+    COREPACK_HOME: join(cacheHome, "node", "corepack"),
+    npm_config_store_dir: env.XDG_DATA_HOME ? join(env.XDG_DATA_HOME, "pnpm", "store") : pnpmStore,
+  };
+  const out = { ...env };
+  for (const [k, v] of Object.entries(defaults)) if (!(k in env)) out[k] = v;
+  return out;
+}
 
 /** Throws unless every name is a plain tool name: no `*`, `:`, `)` or space can reach a rule. */
 export function checkToolNames(tools: string[]): string[] {
