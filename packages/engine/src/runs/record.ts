@@ -16,7 +16,8 @@ export const RECORD_ITEM_MAX = 1500;
 /** The whole record, at most (~8k tokens). The newest items are kept. */
 export const RECORD_MAX = 32_000;
 
-export type RecordMessage = Pick<Message, "seq" | "authorKind" | "text" | "status" | "runId">;
+export type RecordMessage = Pick<Message, "seq" | "authorKind" | "text" | "status" | "runId"> &
+  Partial<Pick<Message, "authorRef">>;
 export type RecordRun = Pick<Run, "id" | "seq" | "status" | "endReason" | "turns" | "report">;
 
 const LABEL: Record<string, string> = {
@@ -36,6 +37,8 @@ export function recordItems(p: {
   runs: readonly RecordRun[];
   currentRunId: string | null;
   redact?: (text: string) => string;
+  /** Agent names by id, for messages an agent posted (a helper's report in its lead's chat). */
+  agentNames?: ReadonlyMap<string, string>;
 }): string[] {
   const redact = p.redact ?? ((s: string) => s);
   const item = (text: string) => clip(flat(redact(text)), RECORD_ITEM_MAX);
@@ -47,7 +50,13 @@ export function recordItems(p: {
     if (p.currentRunId && m.runId === p.currentRunId) continue;
     // A system message that started a run is a request from a teammate (delegation); other system
     // messages are the app's own notices.
-    const label = LABEL[m.authorKind] ?? (m.authorKind === "system" && m.runId ? "Request" : null);
+    const label =
+      LABEL[m.authorKind] ??
+      (m.authorKind === "system" && m.runId
+        ? "Request"
+        : m.authorKind === "agent"
+          ? agentLabel(m.authorRef ?? null, p.agentNames)
+          : null);
     const text = flat(m.text);
     if (!label || !text) continue;
     items.push({ seq: m.seq, line: item(`${label}: ${text}`) });
@@ -110,6 +119,12 @@ export function recordBlock(body: string, o: { afterSummary: boolean; nonce?: st
     body,
     ...(o.nonce ? { nonce: o.nonce } : {}),
   });
+}
+
+/** "Agent (Ada)": another agent's words, never the owner's and never this agent's own. */
+function agentLabel(ref: string | null, names: ReadonlyMap<string, string> | undefined): string {
+  const name = ref ? (names?.get(ref) ?? ref) : "";
+  return name ? `Agent (${flat(name)})` : "Agent";
 }
 
 /** A run's answer, or a line saying it ended without one. */

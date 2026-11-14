@@ -1960,13 +1960,27 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     sessionId: string,
     currentRunId: string | null,
   ): Promise<string | null> {
-    const { messages, runs } = await inSpace(space, async (db) => ({
-      messages: await listSessionMessages(db, sessionId),
-      runs: await listSessionRuns(db, sessionId),
-    }));
+    const { messages, runs, agentNames } = await inSpace(space, async (db) => {
+      const messages = await listSessionMessages(db, sessionId);
+      const runs = await listSessionRuns(db, sessionId);
+      // Who posted the messages another agent wrote (a helper's report in its lead's chat).
+      const agentNames = new Map<string, string>();
+      for (const m of messages) {
+        if (m.authorKind !== "agent" || !m.authorRef || agentNames.has(m.authorRef)) continue;
+        const agent = await getAgent(db, m.authorRef);
+        if (agent) agentNames.set(agent.id, agent.name);
+      }
+      return { messages, runs, agentNames };
+    });
     if (!runs.some((x) => x.id !== currentRunId)) return null;
     return recordBody(
-      recordItems({ messages, runs, currentRunId, redact: (s) => redactor.redact(s) }),
+      recordItems({
+        messages,
+        runs,
+        currentRunId,
+        agentNames,
+        redact: (s) => redactor.redact(s),
+      }),
     );
   }
 

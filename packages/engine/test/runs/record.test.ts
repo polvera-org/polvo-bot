@@ -96,6 +96,27 @@ describe("recordItems", () => {
     ]);
   });
 
+  it("labels what another agent posted with its name, or its id when the name is unknown", () => {
+    const items = recordItems({
+      messages: [
+        msg(1, "find the bug", { runId: "r1" }),
+        msg(3, "Found it in   parser.ts.", { authorKind: "agent", authorRef: "a-ada" }),
+        msg(4, "and the tests pass", { authorKind: "agent", authorRef: "a-gone" }),
+        msg(5, "nobody", { authorKind: "agent" }),
+      ],
+      runs: [run(2, "r1", "Asked Ada.")],
+      currentRunId: null,
+      agentNames: new Map([["a-ada", "Ada"]]),
+    });
+    expect(items).toEqual([
+      "Owner: find the bug",
+      "You: Asked Ada.",
+      "Agent (Ada): Found it in parser.ts.",
+      "Agent (a-gone): and the tests pass",
+      "Agent: nobody",
+    ]);
+  });
+
   it("gives a run that ended without an answer its own line, with the files it left", () => {
     const [capped, failed, empty] = recordItems({
       messages: [],
