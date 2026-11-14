@@ -44,7 +44,7 @@ steps:
       - packages/engine/src/runs/instructions.ts
       - packages/engine/src/runs/runner.ts
       - packages/engine/test/runs
-    status: todo
+    status: doing
 
   - id: a-handover
     phase: implement
@@ -85,7 +85,7 @@ steps:
       - packages/plugins/cursor/src/files.ts
       - packages/plugins/cursor/test
       - packages/plugins/cursor/README.md
-    status: todo
+    status: doing
 
   - id: b-context-bound
     phase: implement
@@ -131,7 +131,7 @@ steps:
     title: "C design: (1) Polvo's tools on Cursor without --force: per-run mcp.json, Mcp(polvo:*) allow rules or --approve-mcps, threat model against S-02 and the dot-path denies; (2) a per-harness 'subscription' billing mode: caps by turns and wall-clock, the dollar estimate shown as API-equivalent only, how week caps behave. Read-only (Opus)"
     depends_on: [plan-approval]
     artifacts: [docs/plans/cursor-continuity.architecture.md]
-    status: todo
+    status: done
 
   - id: c-cli-check
     phase: plan
