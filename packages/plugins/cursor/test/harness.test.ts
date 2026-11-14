@@ -375,6 +375,26 @@ describe("process behaviour", () => {
     expect(events.some((e) => e.kind === "result")).toBe(false);
   });
 
+  it("a resume that lands in another chat is fatal and stopped before it says anything", async () => {
+    // The CLI would go on in a chat with neither the instructions nor the earlier turns.
+    const asked = "11111111-2222-4333-8444-000000000000";
+    const r = req({ conversationId: asked });
+    r.env.FAKE_CLI_FIXTURE = fixture("resume.jsonl");
+    r.env.FAKE_CLI_SCENARIO = "hang";
+    r.env.FAKE_CLI_LINES = "4";
+    r.env.FAKE_CLI_DELAY_MS = "50";
+    const h = harness(undefined, { features: { resume: true } });
+    const { events } = await collectRun(await h.resume(r));
+    expect(events).toEqual([
+      { kind: "conversation", id: asked },
+      {
+        kind: "error",
+        message: `cursor-agent reported chat ${sessionOf("resume")}, expected ${asked}`,
+        fatal: true,
+      },
+    ]);
+  });
+
   it("signed out: the CLI's stderr becomes the sign-in message, then a fatal error", async () => {
     const r = req();
     r.env.FAKE_CLI_FIXTURE = fixture("reply.jsonl");

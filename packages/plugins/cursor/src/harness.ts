@@ -436,13 +436,22 @@ function spawnRun(o: {
   // reported, so a session never keeps an id that a later resume could not find.
   const resumable = o.features.resume;
   let detail: string | null = null;
+  // Set once the handle exists; a line is never read before that.
+  let stopChild = (): void => undefined;
   const handle = runHarnessProcess({
     req,
     prepared,
     name: "cursor-agent",
     initial,
-    map: (message) =>
-      mapCursorMessage(message, state).filter((ev) => resumable || ev.kind !== "conversation"),
+    map: (message) => {
+      const events = mapCursorMessage(message, state).filter(
+        (ev) => resumable || ev.kind !== "conversation",
+      );
+      // The CLI answers in another chat than the one asked for: stopped before it says or does
+      // anything (init comes first), so the engine's fresh start can take over.
+      if (state.chatMismatch) stopChild();
+      return events;
+    },
     rawLine: (line) => noteErrorLine(state, line),
     flush: (exit) => {
       const out = flushStream(state);
@@ -457,6 +466,12 @@ function spawnRun(o: {
       return out;
     },
   });
+  let stopping = false;
+  stopChild = () => {
+    if (stopping) return;
+    stopping = true;
+    void handle.cancel().catch(() => undefined);
+  };
   return withNoResultDetail(handle, () => detail);
 }
 
