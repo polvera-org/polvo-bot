@@ -4,6 +4,166 @@ Step `review-c` of `docs/plans/cursor-continuity.flow.yaml`. Reviewer: Nebula.
 Scope: `git diff feat/cursor-continuity...feat/cursor-c2` (head `61aaa79`). Design:
 `docs/plans/cursor-continuity.architecture.md` §1, §2, §4.
 
+## Re-check (step `review-c-fix`)
+
+Scope: `git diff 773c6f6 feat/cursor-c2` (head `a3bc98f`, includes merge `2b47dc3`).
+
+### Verdict: FAIL
+
+F3 and F4 are fixed. F1 and F2 are fixed only when polvo runs as one uid (development, tests).
+In users mode (the homelab), both fixes do nothing, because the host is not allowed to look
+inside the folders it checks or removes. Back to Ada for R1 and R2. C1 (billing) can go ahead
+on its own. C2 stays off, and the default Cursor runs keep the F1 exposure until R1 is fixed.
+
+| # | Was | Now |
+| --- | --- | --- |
+| F1 | major (security) | **not fixed in users mode** (R1) |
+| F2 | major | fresh retry fixed; **leftovers not fixed in users mode** (R2) |
+| F3 | minor | fixed |
+| F4 | minor (money) | fixed |
+
+### R1: major (security). The HOME check fails open when the host cannot read the space HOME
+
+Where:
+- `packages/plugins/cursor/src/permissions.ts` `homeExecFiles` (the `lstat(f).then(() => true, () => false)`).
+- Callers: `harness.ts` `refuseHomeExec(stops)` and `resume-check.ts`.
+
+Why it fails:
+- The space HOME is created mode 0700 and owned by the pool user
+  (`engine/src/core/context.ts:282-286` `ensureHome`).
+- The host service holds no `CAP_DAC_READ_SEARCH` or `CAP_DAC_OVERRIDE`
+  (`deploy/homelab/systemd/polvo-api.service`, caps list).
+- So in users mode the host's `lstat("<spaceHome>/.cursor/mcp.json")` returns EACCES.
+  `homeExecFiles` treats every error as "absent", so `refuseHomeExec` never refuses.
+- A planted `mcp.json` in the space HOME is still spawned by every later Cursor run, exactly as
+  in F1.
+
+How I checked it: I made a HOME holding `.cursor/mcp.json` and set its mode to 000, standing in
+for "not the host's". Then I ran the built `dist/permissions.js`:
+
+```
+readable: [ '<home>/.cursor/mcp.json' ]
+untraversable (host vs 0700 run-user HOME): []
+refuseHomeExec: NOT refused
+```
+
+The unit tests run as one uid, so they cannot show this.
+
+Fix:
+1. Fail closed. Count any `lstat` error other than ENOENT as present, or as "cannot check",
+   which refuses the run.
+2. Then make the check possible in users mode: run it as the run user. One way is a
+   kernel/workspaces helper that runs `/usr/bin/test -e` (or `stat`) through `setpriv` with
+   `req.runAs`, the same pattern as `workspaces.util`. The other way is design option (a): every
+   Cursor run gets its own HOME, so the space HOME's `.cursor` is never the CLI's.
+3. Apply the same fix to `resumeCheck`'s probe when it can be run against a run-user HOME.
+4. Add a test where HOME is mode 000 and the run is expected to be refused (fail closed). Also
+   add a recorded-call test showing that the check goes through the run user when `runAs` is set.
+
+Related, but not from this fix: `files.ts` `linkSignIn` uses the same swallow-every-error
+`lstat` on `<spaceHome>/.config/cursor` and `.cursor/auth.json`. In users mode it links nothing,
+so a tools run with a stored login (not an API key) starts signed out. That fails closed (the
+run fails), but L1/L3 will hit it on the homelab unless the homelab uses `CURSOR_API_KEY`. Fix it
+together with R1: link without probing, since a dangling link is harmless, or probe as the run
+user.
+
+### R2: major. `removeRunDir` runs the run user's removal on a folder the run user cannot list
+
+Where:
+- `packages/engine/src/runs/run-dir.ts:24`.
+- `packages/workspaces/src/workspaces.ts:355-366` (`removeTree`).
+
+Why it fails:
+- `runDir` is host-owned, mode 0710, group = the run's gid (`runner.ts:1180-1183`). The run
+  user has only search (x) on it, not read.
+- `removeTree(runDir, runAs)` runs `chmod -R` and `rm -rf` on `runDir` itself, as the run user.
+  Both need to list `runDir`. They get EACCES (exit 1, which `ok: [0, 1]` accepts) and never
+  reach `cursor-home-*`.
+- The host's `rm` then fails on the run user's 0755/0700 folders inside the HOME, exactly as in
+  F2.
+
+So consequence 1 of F2 still holds: `cursor-home-*` (with an exchanged token and caches) stays
+on disk after every tools run. The unit test (`engine/test/runs/run-dir.test.ts`) records only
+that `removeDirectory` was called with `runDir`, not that the call can work.
+
+Fix: the host lists `runDir` itself. For each child folder the run user can write
+(`cursor-home-*`, `cursor-config`, or simply every directory child), call
+`workspaces.removeDirectory({ path: child, runAs })`, then remove `runDir` as the host. These
+folders are 2770/3770 with the run's group, so the run user can list them. Do not chmod `runDir`
+to 0750 instead: that would let the run list the host's own entries for no gain. Change the test
+to expect one call per child. Confirm on the homelab (L4).
+
+### What the fixes got right (checked)
+
+- **F1 logic (one uid).**
+  - `refuseHomeExec(stops)` runs after the S-02 scan and before `writeRunFiles`. `stops` holds
+    `childEnv.HOME` and `req.home`, never the fresh tools HOME, so a tools run does not refuse
+    itself.
+  - `hooks.json` is included. A symlink counts (`lstat`).
+  - Nothing is ever removed from the HOME.
+  - The message names the file, the reason and how to move it aside.
+  - `deepCheck` reports a refusal as a failed check instead of throwing.
+  - Tests in `repo-permissions.test.ts` and `tools.test.ts` pass.
+- **F2, fresh retry.** `makeRunHome` uses `mkdtemp` under `runDir` for each attempt, with no
+  `rm` first. A retry no longer throws EACCES. The next attempt's CLI never reads the old
+  folder: its `HOME` is the new folder, and nothing points at the old one. The old folder holds
+  the same run's token, which the scope revokes at the run's end. Only the run user, the same
+  uid, could read it.
+- **`removeRunDir` and symlinks (asked).** Safe.
+  - `runDir` and its parent `runs/` are host-owned, so the run user cannot create, rename or
+    replace `runDir` or its direct children. There is no swap between the check and the `rm`.
+  - `removeTree` unlinks a top-level symlink instead of following it, and `realDir` confines the
+    path to the data dir.
+  - `rm -rf`, `chmod -R` (GNU, no `-L`) and node `fs.rm` do not follow symlinks inside the tree.
+  - As the run user, `rm` can delete only what that uid could already delete.
+  - It is called only with the run's own `runDir` and that space's `runAs`, never with another
+    space's paths.
+  - It never throws.
+- **`withSpaceCaches` (asked).** No new sharing across trust levels.
+  - The caches point at the same space HOME that runs without tools already use.
+  - Untrusted runs never get tools (three gates) and keep their own fresh HOME.
+  - A value the env already sets wins.
+  - `XDG_CONFIG_HOME` is untouched, so login lookup does not change.
+- **F3.** `checkMcpServer` runs before anything is written. `mcpJson` re-checks it and keys the
+  server by `MCP_SERVER_NAME`. Tested.
+- **F4.**
+  - The throw needs both conditions: the billing planned from the credential state before
+    `observe` is subscription, and the lent auth is an API key.
+  - Metered runs and setup-token/OAuth runs never throw, so S-01 is unchanged.
+  - The engine catches the throw (`runner.ts:1208-1213`, `log.warn`) and continues with no model
+    proxy. `run()` then lends the key, and `uncappedOnApiKey` refuses before spawning.
+  - If the credential flips between `billingOf` and the grant, `plannedSubscription` is false and
+    a token is minted. `uncappedOnApiKey` still refuses (`req.modelProxy && apiKey === true`).
+    No uncapped spend either way. The `plugin.ts` comment about `checkNow` after a save matches
+    what the code does.
+
+### Commands run (re-check)
+
+The worktree was reset to `feat/cursor-c2` (`a3bc98f`). Scratch DB `polvo_rcf` on
+127.0.0.1:5440 was dropped afterwards.
+
+| Command | Result |
+| --- | --- |
+| `pnpm install --frozen-lockfile --prefer-offline` | ok |
+| `pnpm turbo run build` | 20/20 |
+| `pnpm typecheck` | 37/37 |
+| `pnpm lint` | 0 errors, 324 warnings (321 before; existing `no-unsafe-*` class) |
+| `@polvo/plugin-cursor` test | 256/256 |
+| `@polvo/plugin-claude` test | 120/120 |
+| `@polvo/kernel` test | 214/214 |
+| `@polvo/engine` test | 540 passed, 1 skipped, 3 failed under load (183 s timeouts); the 3 files rerun alone: 22/22 |
+| `@polvo/api` test | 287 passed, 9 skipped, 2 failed under load; the 2 files rerun alone: 22/22 |
+| `@polvo/web` test | 761/761 |
+| R1 check against built `dist/permissions.js` with a mode-000 HOME | not refused (shown above) |
+
+### Live-check list changes
+
+- L2 and L4 now name the folder `<runDir>/cursor-home-<random>`.
+- L2's F1 check must be done in users mode, with the file planted by the run user in the 0700
+  space HOME. That is the case R1 breaks; a one-uid test would pass.
+- L4.1 is the check for R2.
+- New L9 for the `linkSignIn` side of R1, and new L10 for the package caches.
+
 ## Verdict
 
 **PASS WITH FIXES.**
@@ -256,12 +416,13 @@ Run as the run user with polvo's real config: users mode, the egress proxy on.
   pass. Then switch on "Polvo's tools". The health limits sentence must drop "can't use polvo's
   tools".
 - **L2. No other config source.** During a tools run:
-  - `ls -la <runDir>/cursor-home/.cursor` shows only `mcp.json` (and `auth.json` if linked), plus
+  - `ls -la <runDir>/cursor-home-<random>/.cursor` shows only `mcp.json` (and `auth.json` if linked), plus
     whatever the CLI itself wrote. Record what that is.
-  - Plant `<runDir>/cursor-home/.cursor/hooks.json` and a second MCP file in the middle of a run,
+  - Plant `<runDir>/cursor-home-<random>/.cursor/hooks.json` and a second MCP file in the middle of a run,
     then trigger a tool call: neither is used.
-  - With no tools, plant `<space HOME>/.cursor/mcp.json` with a decoy stdio `touch`. With F1
-    fixed, the run is refused or does not spawn it.
+  - With no tools, plant `<space HOME>/.cursor/mcp.json` with a decoy stdio `touch`. Plant it as
+    the run user, with the space HOME at its real mode 0700. With F1 and R1 fixed, the run is
+    refused or does not spawn it. Repeat with tools on.
 - **L3. Lead flow** (C2 #7):
   1. Polvo on Cursor spawns a child.
   2. The child reports.
@@ -269,9 +430,10 @@ Run as the run user with polvo's real config: users mode, the egress proxy on.
   4. `run_checks` longer than 40 s returns a handle, and `wait` resolves it.
   5. No "User rejected MCP" in the run log.
   6. Calls reach the proxy on 127.0.0.1:4421 with the egress proxy on, which tests NO_PROXY.
-- **L4. Cleanup** (F2):
-  1. After a tools run ends, `<runDir>` is gone. If it is not, list what the run user left and
-     its modes.
+- **L4. Cleanup** (F2, R2):
+  1. After a tools run ends, `<runDir>` is gone, including every `cursor-home-*` and the
+     run-user folders inside it (`.npm`, `.config/cursor`, the CLI's state). If it is not, list
+     what the run user left and its modes.
   2. Repeat with an API-key sign-in: no `~/.config/cursor/auth.json` survives.
   3. Force a fresh retry: resume on, delete the chat store, send a message. The retry must
      start, not fail with "could not prepare the run".
@@ -288,3 +450,9 @@ Run as the run user with polvo's real config: users mode, the egress proxy on.
      proxy (F4).
 - **L8. Cursor API-key billing.** Confirm with Cursor's dashboard whether key usage bills the plan
   (design §1.3, unverified).
+- **L9. Stored login in a tools run** (users mode, R1 note). With a stored Cursor login rather
+  than `CURSOR_API_KEY`, a tools run is signed in: `<runDir>/cursor-home-<random>/.config/cursor`
+  is a link to the space HOME's login.
+- **L10. Package caches** (F2.3). Run two tools runs that `pnpm install` the same project. The
+  second one reuses `<space HOME>/.local/share/pnpm/store` and `~/.npm` and downloads nothing
+  new. Neither cache sits under `cursor-home-*`.
