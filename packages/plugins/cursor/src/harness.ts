@@ -55,7 +55,8 @@ export const CURSOR_HARNESS_ID = "cursor";
  * What has been checked against a real, signed-in CLI. Each flag turns a capability on, and a
  * flag goes true only after a run has shown it (README, "Turning a capability on").
  * - `resume`: `--resume <chatId>` continues a chat in print mode. The 2025.09.12 bundle has the
- *   code path; no run has shown it.
+ *   code path; no run in development has shown it. The plugin switches it on per space when the
+ *   owner's "Check continue" passed on the installed CLI (resume-check.ts).
  * - `partialOutput`: the CLI takes `--stream-partial-output` (not in 2025.09.12).
  */
 export interface CursorFeatures {
@@ -68,6 +69,22 @@ export const CURSOR_VERIFIED_FEATURES: Readonly<CursorFeatures> = {
   resume: false,
   partialOutput: false,
 };
+
+/**
+ * The features a harness uses, read each time they are asked for: the plugin may pass a getter
+ * (`resume` changes when a check passes or a health check reads a new CLI version), so they are
+ * never copied out of `f`.
+ */
+export function liveFeatures(f: Partial<CursorFeatures> = {}): CursorFeatures {
+  return {
+    get resume() {
+      return f.resume ?? CURSOR_VERIFIED_FEATURES.resume;
+    },
+    get partialOutput() {
+      return f.partialOutput ?? CURSOR_VERIFIED_FEATURES.partialOutput;
+    },
+  };
+}
 
 /** Unknown for this CLI; the architecture's default for a harness whose timeout is unknown. */
 export const CURSOR_TOOL_CALL_HOLD_MS = 45_000;
@@ -121,6 +138,8 @@ export function cursorCapabilities(
     enumerable: true,
     get: () => supportsAddDir(cli.version),
   });
+  // Live too: the plugin's "Continue chats" goes off when a health check reads another version.
+  Object.defineProperty(caps, "resume", { enumerable: true, get: () => f.resume });
   return caps;
 }
 
@@ -132,8 +151,13 @@ export const CURSOR_LIMITS =
 export const CURSOR_DEV_LIMITS =
   "On this computer Cursor runs as you with no sandbox around its commands: polvo can't stop an allowed command from reading or changing anything your account can, and Cursor can read files anywhere except a few credential folders. So it may not run node, npm, npx or pnpm here; polvo-site still runs and builds the page's own code. It can't ask before it acts, can't use polvo's tools, and starts each message as a fresh chat.";
 
-export const cursorLimits = (development: boolean): string =>
-  development ? CURSOR_DEV_LIMITS : CURSOR_LIMITS;
+const FRESH_CHAT = "starts each message as a fresh chat";
+
+/** The limits sentence; with "Continue chats" in effect it no longer says every message is fresh. */
+export const cursorLimits = (development: boolean, resume = false): string => {
+  const limits = development ? CURSOR_DEV_LIMITS : CURSOR_LIMITS;
+  return resume ? limits.replace(FRESH_CHAT, "continues each chat (experimental)") : limits;
+};
 
 /**
  * Hosts the CLI talks to. Seen through a logging proxy on 2026.11.10 (one `-p` run): api2.cursor.sh
@@ -159,7 +183,10 @@ export interface CursorHarnessOptions {
   buildPath?: string[];
   /** The plugin's "Default model" setting; without it the CLI uses the account's own pick. */
   defaultModel?: string | null;
-  /** Defaults to CURSOR_VERIFIED_FEATURES. Only a verification run may say more. */
+  /**
+   * Defaults to CURSOR_VERIFIED_FEATURES. Only a verification run may say more. Read live
+   * (`liveFeatures`): a getter here is asked again at every run.
+   */
   features?: Partial<CursorFeatures>;
   /**
    * Where `models()` keeps the live list. The plugin passes one per space, so a health check can
@@ -241,7 +268,7 @@ function envWithBuildPath(
 
 export function createCursorHarness(o: CursorHarnessOptions = {}): Harness {
   const binName = o.bin ?? "cursor-agent";
-  const features: CursorFeatures = { ...CURSOR_VERIFIED_FEATURES, ...o.features };
+  const features = liveFeatures(o.features);
   const cli = o.cli ?? createCursorCli();
   const capabilities = cursorCapabilities(features, cli);
   const withPath = (env: Record<string, string>) => envWithBuildPath(o.buildPath, env);
@@ -405,13 +432,17 @@ function spawnRun(o: {
     ...(req.conversationId ? [{ kind: "conversation" as const, id: req.conversationId }] : []),
     ...(o.notice ? [{ kind: "error" as const, message: o.notice, fatal: false }] : []),
   ];
+  // Without resume the chat lives in the runDir and is removed with the run: its id is not
+  // reported, so a session never keeps an id that a later resume could not find.
+  const resumable = o.features.resume;
   let detail: string | null = null;
   const handle = runHarnessProcess({
     req,
     prepared,
     name: "cursor-agent",
     initial,
-    map: (message) => mapCursorMessage(message, state),
+    map: (message) =>
+      mapCursorMessage(message, state).filter((ev) => resumable || ev.kind !== "conversation"),
     rawLine: (line) => noteErrorLine(state, line),
     flush: (exit) => {
       const out = flushStream(state);
