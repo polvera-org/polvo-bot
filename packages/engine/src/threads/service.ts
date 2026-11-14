@@ -15,7 +15,7 @@
 //   context nearly full -> the harness compacts itself, or the engine summarises and opens a
 //                          new segment seeded with the summary; the owner does nothing. A
 //                          resumed chat the harness cannot measure counts as nearly full past
-//                          the runner's bound (CHAT_RUNS_BOUND, CHAT_INPUT_TOKENS_BOUND)
+//                          the runner's bound (CHAT_RUNS_BOUND)
 //
 // Everything that changes a thread runs under that thread's mutex, in arrival order.
 import type {

@@ -10,7 +10,7 @@ import { createFakeHarness, fakeScripts } from "@polvo/kernel/testing";
 import type { FakeHarness, FakeStep } from "@polvo/kernel/testing";
 import type { RunEvent } from "@polvo/kernel";
 
-import { CHAT_INPUT_TOKENS_BOUND, CHAT_RUNS_BOUND } from "../../src/index.js";
+import { CHAT_RUNS_BOUND } from "../../src/index.js";
 import { owner, startEngine, until } from "../support/engine.js";
 import type { TestEngine } from "../support/engine.js";
 import { SKIP_MESSAGE, openTestDb, postgresReachable } from "../support/safety-db.js";
@@ -365,28 +365,25 @@ describe.skipIf(!reachable)("the bound on a chat the harness cannot measure", ()
     expect(next.sessionId).toBe(s1!.id);
   });
 
-  it("compacts once the runs' input tokens pass the bound", async () => {
-    const agent = await t.agent({ name: "Wide", harness: blind.id });
+  it("does not compact a run with many turns: billed input is not the chat's size", async () => {
+    const agent = await t.agent({ name: "Busy", harness: blind.id });
     const ref = await t.engine.threads.open(t.space, agent.id);
     await say(blind, ref.threadId, "one", fakeScripts.reply("ok"));
-    expect(await segments(ref.threadId)).toHaveLength(1);
+    // Forty model calls over a small context: their input adds up to far more than any window.
+    const turns: FakeStep[] = Array.from({ length: 40 }, (_, i) => ({
+      emit: { kind: "turn", n: i + 1 },
+    }));
     blind.script([
-      {
-        emit: {
-          kind: "usage",
-          inputTokens: CHAT_INPUT_TOKENS_BOUND,
-          outputTokens: 10,
-          mode: "total",
-        },
-      },
-      ...fakeScripts.reply("big").filter((s) => !("emit" in s && s.emit.kind === "usage")),
+      ...turns,
+      { emit: { kind: "cost", microusd: 5_000, mode: "total", estimated: false } },
+      { emit: { kind: "usage", inputTokens: 2_000_000, outputTokens: 10, mode: "total" } },
+      ...fakeScripts.reply("done").filter((s) => !("emit" in s && s.emit.kind === "usage")),
     ]);
-    blind.script(fakeScripts.summary(NOTE));
-    await say(blind, ref.threadId, "two");
-    await until(async () => (await segments(ref.threadId)).length === 2, "the compacted segment");
+    const busy = await say(blind, ref.threadId, "two");
+    expect(busy.calls.map((c) => c.mode)).toEqual(["resume"]);
     const next = await say(blind, ref.threadId, "three", fakeScripts.reply("ok"));
-    expect(next.calls.map((c) => c.mode)).toEqual(["start"]);
-    expect(next.calls[0]!.req.instructions).toContain(NOTE);
+    expect(next.calls.map((c) => c.mode)).toEqual(["resume"]);
+    expect(await segments(ref.threadId)).toHaveLength(1);
   });
 
   it("without engine compaction, forgets the chat so the next run carries the record", async () => {

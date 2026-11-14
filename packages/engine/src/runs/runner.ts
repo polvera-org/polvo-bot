@@ -157,7 +157,7 @@ export interface FinishedRun {
   contextLimitTokens: number | null;
   /**
    * The harness cannot report how full its resumed chat is, and the session passed the engine's
-   * bound for one (`CHAT_RUNS_BOUND`, `CHAT_INPUT_TOKENS_BOUND`): treat the context as nearly full.
+   * bound for one (`CHAT_RUNS_BOUND`): treat the context as nearly full.
    */
   chatBound: boolean;
 }
@@ -346,8 +346,8 @@ interface Active {
   heldFatal: string | null;
   /** A fresh attempt after a failed resume: its chat id is stored only once it said or did something. */
   holdConversation: boolean;
-  /** The session's earlier runs: how many, and their input tokens (the chat bound). */
-  chat: { runs: number; inputTokens: number };
+  /** The session's earlier runs: how many (the chat bound). */
+  chat: { runs: number };
 }
 
 const STATE_OF_REASON: Record<EndReason, RunState> = {
@@ -367,11 +367,11 @@ const MAX_SUMMARY = 8000;
 
 /**
  * The bound on a resumed chat whose harness cannot say how full it is (`contextUsage: false`):
- * after this many runs in a session, or once their input tokens add up to this many, the chat is
- * treated as nearly full and the next run starts from a summary (or the record) instead.
+ * after this many runs in a session the chat is treated as nearly full and the next run starts
+ * from a summary (or the record) instead. Runs only: billed input tokens are the context summed
+ * over every model call, not the chat's size, and nothing stores what a chat holds.
  */
 export const CHAT_RUNS_BOUND = 12;
-export const CHAT_INPUT_TOKENS_BOUND = 400_000;
 
 /** A second attempt's estimator on top of the first one's final snapshot: the run costs both. */
 function afterAttempt(first: CostSnapshot, next: CostEstimator): CostEstimator {
@@ -392,11 +392,6 @@ function afterAttempt(first: CostSnapshot, next: CostEstimator): CostEstimator {
   };
 }
 
-/** The session's earlier runs, for the chat bound. */
-const chatSoFar = (runs: Pick<Run, "inputTokens">[]): Active["chat"] => ({
-  runs: runs.length,
-  inputTokens: runs.reduce((sum, x) => sum + x.inputTokens, 0),
-});
 
 export function outcomeOf(
   run: Run,
@@ -855,7 +850,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       resumed: false,
       heldFatal: null,
       holdConversation: false,
-      chat: { runs: 0, inputTokens: 0 },
+      chat: { runs: 0 },
     };
     a.log = new RunLog({
       runId: run.id,
@@ -1486,7 +1481,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
           .filter((p) => p.id !== run.id)
           .reduce((sum, p) => sum + p.costMicrousd, 0),
       });
-    a.chat = chatSoFar(prior.filter((p) => p.id !== run.id));
+    a.chat = { runs: prior.filter((p) => p.id !== run.id).length };
     // Resume is off (a restart or a CLI update in between): this run starts fresh and carries
     // the record, and its own chat is not reported. The stored chat ends before these turns, so
     // it is forgotten; resuming it later would skip them, instructions and record both.
@@ -1667,17 +1662,13 @@ export function createRunner(r: RunnerDeps): EngineRuns {
 
   /**
    * A harness that cannot report how full a resumed chat is (`contextUsage: false`): the chat is
-   * treated as nearly full once the session's runs reach `CHAT_RUNS_BOUND` or their input tokens
-   * reach `CHAT_INPUT_TOKENS_BOUND`. The current run counts.
+   * treated as nearly full once the session's runs reach `CHAT_RUNS_BOUND`. The current run counts.
    */
-  function chatBoundReached(a: Active, inputTokens: number): boolean {
+  function chatBoundReached(a: Active): boolean {
     const h = a.harness;
     if (!h || h.capabilities.contextUsage || !h.capabilities.resume) return false;
     if (a.profile === "untrusted" || a.session.conversationId === null) return false;
-    return (
-      a.chat.runs + 1 >= CHAT_RUNS_BOUND ||
-      a.chat.inputTokens + inputTokens >= CHAT_INPUT_TOKENS_BOUND
-    );
+    return a.chat.runs + 1 >= CHAT_RUNS_BOUND;
   }
 
   function closeMessage(a: Active): void {
@@ -1993,7 +1984,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       turns: a.turns,
       durationMs: Date.now() - a.startedAt,
     });
-    const chatBound = chatBoundReached(a, snap?.inputTokens ?? 0);
+    const chatBound = chatBoundReached(a);
     // Without a thread to compact (or a harness the engine does not compact for), the session
     // forgets the chat: its next run starts fresh and carries the record of the turns.
     if (chatBound && (!a.threadId || a.harness?.capabilities.compaction !== "engine"))
