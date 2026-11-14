@@ -1,0 +1,167 @@
+# ministack execution flow: cursor-continuity. A Cursor chat keeps its context from one message
+# to the next, Cursor can resume its own chats, and Polvo can lead from Cursor.
+# Validate with: node <ministack>/scripts/validate-flow.mjs docs/plans/cursor-continuity.flow.yaml
+
+slug: cursor-continuity
+name: "Cursor continuity: carry the chat, resume it, then lead from Cursor"
+summary: >-
+  On the homelab (2026-11-14), every Cursor message started a fresh chat with no history: the agent
+  spent its $1 budget searching for the earlier conversation and was capped twice without an
+  answer. A: the engine hands recent turns to any run that starts a fresh harness conversation,
+  and a harness or model switch carries a hand-over note. B: Cursor's own --resume, switched on
+  from Settings only after an in-app check proves it on the real CLI. C: Cursor as a real lead
+  (Polvo's tools over MCP) and a subscription billing mode that caps by turns and time instead of
+  an inflated dollar estimate. Order A, then B, then C; C's design runs alongside A and B because
+  it only reads.
+created: "2026-11-14"
+phases: [plan, implement, verify, document]
+
+steps:
+  # ---- plan -----------------------------------------------------------------------------------
+  - id: plan
+    phase: plan
+    agent: nova
+    title: "Write the flow and the plan from the homelab logs and the code (Nova)"
+    depends_on: []
+    artifacts: [docs/plans/cursor-continuity.flow.yaml, docs/plans/cursor-continuity.plan.mdx]
+    status: done
+
+  - id: plan-approval
+    phase: plan
+    agent: nicolas
+    title: "Owner approves the plan in the browser (human)"
+    depends_on: [plan]
+    artifacts: []
+    status: todo
+
+  # ---- A: carry the chat (engine) ---------------------------------------------------------------
+  - id: a-carry-turns
+    phase: implement
+    agent: ada
+    title: "A1. When a run starts a fresh harness conversation in a session that already has runs, add an 'Earlier in this conversation' block: owner messages and run report summaries in order, newest kept first within a fixed size (about 8k tokens), redacted. Never for untrusted runs; nothing when the harness resumes. Reuse the transcriptSummary queries (Opus)"
+    depends_on: [plan-approval]
+    artifacts:
+      - packages/engine/src/runs/instructions.ts
+      - packages/engine/src/runs/runner.ts
+      - packages/engine/test/runs
+    status: todo
+
+  - id: a-handover
+    phase: implement
+    agent: ada
+    title: "A2. A harness or model switch after the first run (setModel, reason 'new') seeds the new segment's summary with a hand-over note from the previous segment: summarize() on the old harness (forked ask), else transcriptSummary. '/clear' still carries nothing. The segment.started event shows the note (Opus)"
+    depends_on: [a-carry-turns]
+    artifacts:
+      - packages/engine/src/threads/service.ts
+      - packages/engine/src/runs/runner.ts
+      - packages/engine/test/threads
+    status: todo
+
+  # ---- B: Cursor resume, proven in the app ------------------------------------------------------
+  - id: b-resume-check
+    phase: implement
+    agent: ada
+    title: "B1. Cursor plugin: a 'Check continue' action next to 'Send a test prompt' that runs two prompts through the real harness (start, then --resume with the same config dir) and passes only if the second answer knows the first; result and CLI version kept in plugin state. A 'Continue chats (experimental)' setting switches resume on, and only while the last check passed on the installed CLI version. README and fixtures updated from the recorded stream (Opus)"
+    depends_on: [plan-approval]
+    artifacts:
+      - packages/plugins/cursor/src/plugin.ts
+      - packages/plugins/cursor/src/harness.ts
+      - packages/plugins/cursor/src/files.ts
+      - packages/plugins/cursor/test
+      - packages/plugins/cursor/README.md
+    status: todo
+
+  # ---- verify A and B -------------------------------------------------------------------------
+  - id: review-ab
+    phase: verify
+    agent: nebula
+    title: "Review A and B: no secrets or untrusted text in the carried block, size bound holds, resume off by default, check cannot be faked by a stale result, conformance suite passes both ways; full build, lint, typecheck, test (Opus)"
+    depends_on: [a-handover, b-resume-check]
+    artifacts: [docs/reviews/cursor-continuity-ab.md]
+    status: todo
+
+  - id: live-ab
+    phase: verify
+    agent: nicolas
+    title: "Owner deploys to the homelab and checks: three Cursor messages in a row keep context; switching Claude to Cursor mid-thread carries the note; 'Check continue' passes, then the toggle on, then a resumed chat (human)"
+    depends_on: [review-ab]
+    artifacts: []
+    status: todo
+
+  - id: docs-ab
+    phase: document
+    agent: rosetta
+    title: "Docs for A and B: orchestration.md (what a fresh conversation is given), Cursor README capability table, Settings help text (Sonnet)"
+    depends_on: [live-ab]
+    artifacts:
+      - docs/orchestration.md
+      - packages/plugins/cursor/README.md
+    status: todo
+
+  # ---- C: Cursor as a lead, and subscription billing ---------------------------------------------
+  - id: c-design
+    phase: plan
+    agent: turing
+    title: "C design: (1) Polvo's tools on Cursor without --force: per-run mcp.json, Mcp(polvo:*) allow rules or --approve-mcps, what print mode does on 2026.11.10, threat model against S-02 and the dot-path denies; (2) a per-harness 'subscription' billing mode: caps by turns and wall-clock, the dollar estimate shown as API-equivalent only, how week caps behave. Read-only; runs alongside A and B (Opus)"
+    depends_on: [plan-approval]
+    artifacts: [docs/plans/cursor-continuity.architecture.md]
+    status: todo
+
+  - id: c-approval
+    phase: plan
+    agent: nicolas
+    title: "Owner approves the C design and runs its CLI check for MCP on the homelab (README step 4) (human)"
+    depends_on: [c-design, live-ab]
+    artifacts: []
+    status: todo
+
+  - id: c-billing
+    phase: implement
+    agent: ada
+    title: "C1. Subscription billing mode: harness setting, budget planner caps a subscription run by turns and time, run and week dollar caps skip it, UI labels the estimate 'API-equivalent'; priced composer-2.5 if Cursor publishes a price (Opus)"
+    depends_on: [c-approval]
+    artifacts:
+      - packages/engine/src/budget
+      - packages/plugins/cursor/src/plugin.ts
+      - packages/plugins/cursor/src/models.ts
+      - apps/web/src/routes/settings
+    status: todo
+
+  - id: c-mcp
+    phase: implement
+    agent: ada
+    title: "C2. Cursor tools: true. The run gets Polvo's MCP proxy through a per-run config, allowed by name only, never --force; untrusted runs get none; capability flag gated on the CLI version that was checked (Opus)"
+    depends_on: [c-approval]
+    artifacts:
+      - packages/plugins/cursor/src/harness.ts
+      - packages/plugins/cursor/src/permissions.ts
+      - packages/plugins/cursor/src/files.ts
+      - packages/plugins/cursor/test
+    status: todo
+
+  - id: review-c
+    phase: verify
+    agent: nebula
+    title: "Security review of C: MCP allow rules cannot widen to other servers or shell, egress unchanged, untrusted path has no tools, a subscription run still stops; full build, lint, typecheck, test (Opus)"
+    depends_on: [c-billing, c-mcp]
+    artifacts: [docs/reviews/cursor-continuity-c.md]
+    status: todo
+
+  - id: live-c
+    phase: verify
+    agent: nicolas
+    title: "Owner deploys and checks: Polvo on Cursor spawns a child and merges it; a long Cursor run is stopped by turns, not by an estimated dollar cap (human)"
+    depends_on: [review-c]
+    artifacts: []
+    status: todo
+
+  - id: docs-c
+    phase: document
+    agent: rosetta
+    title: "Docs for C: security.md (Cursor MCP row), Cursor README, budget docs, CHANGELOG (Sonnet)"
+    depends_on: [live-c]
+    artifacts:
+      - docs/security.md
+      - packages/plugins/cursor/README.md
+      - CHANGELOG.md
+    status: todo

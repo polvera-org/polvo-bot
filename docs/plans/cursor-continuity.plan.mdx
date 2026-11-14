@@ -1,0 +1,72 @@
+---
+slug: cursor-continuity
+name: "Cursor continuity: carry the chat, resume it, then lead from Cursor"
+---
+
+import { ExecutionFlowchart, TodoList, PhaseTimeline } from "ministack/components";
+
+# Cursor continuity — Execution Plan
+
+On the homelab, every Cursor message started a fresh chat with no history. Polvo spent its $1
+budget looking for the earlier conversation and was capped twice without answering. This plan
+carries the chat first (A), then turns on Cursor's own resume once the app has proven it (B), then
+lets Polvo lead from Cursor with a billing mode that suits a subscription (C).
+
+<PhaseTimeline src="./cursor-continuity.flow.yaml" />
+
+## What the logs showed (2026-11-14, thread `6e3d77fc`, segment 5)
+
+| Message | Turns | Estimated cost | Result |
+| --- | --- | --- | --- |
+| "Explore… top 5" | 14 | $0.63 | good answer |
+| "do 1 and 5…" | 13 | $0.57 | answered, after searching for "our prior conversation" |
+| "do the cli check yourself…" | 20 | $1.16 | capped, nothing said |
+| "Continue" | 21 | $1.04 | capped, nothing said |
+
+- Cursor resume is off, and the engine carries only `sessions.summary`, which is written only on
+  compaction. Every run started at about 3k input tokens: the instructions and one message.
+- Cursor has `tools: false`, so Polvo cannot spawn or delegate from Cursor.
+- composer-2.5 has no price, so the estimate uses the most expensive listed model and counts the
+  input again on every turn. The cap that hit was Polvo's own $1 run cap, not the space's $2.
+
+## Flow
+
+Steps side by side run in parallel; arrows are real dependencies. A1 and B1 touch different
+packages and run together. C's design only reads, so it runs alongside A and B; C's building
+waits for A and B to be live.
+
+<ExecutionFlowchart src="./cursor-continuity.flow.yaml" />
+
+## Decisions in this plan
+
+- **A carries text, not tool state.** The carried block holds owner messages and the reports
+  (final replies) in order, redacted, bounded to about 8k tokens with the newest kept first. Files
+  are already in the checkout.
+- **`/clear` still carries nothing.** Only a harness or model switch (reason `new`) gets a
+  hand-over note. The note comes from the old harness (a forked ask) when it can resume, else from
+  the transcript.
+- **B is switched on in the app, not in code.** "Check continue" runs on the real CLI as the
+  space's pool user with the key from Settings. The toggle works only while the last check passed
+  on the installed CLI version, so a CLI update turns it off until it is checked again.
+- **C ships no MCP without a design and a CLI check.** Turing writes the threat model first. You
+  run README step 4 on the homelab before any code.
+
+## Work
+
+<TodoList src="./cursor-continuity.flow.yaml" />
+
+## Risks & open questions
+
+- **Run caps.** Not part of this flow. To stop the capping now, raise Polvo's own run cap ($1)
+  and the space run cap ($2) in Settings. The agent cap overrides the space cap. Raise the week
+  caps too ($10 per agent, $20 per space). C replaces dollar caps for subscription harnesses.
+- **The carried block costs tokens on every fresh run** (up to about 8k). That is far less than the
+  ~100k each capped run spent searching. When B is on, nothing is carried.
+- **Cursor resume may still fail on 2026.11.10.** If "Check continue" fails, A still covers
+  continuity and B stays off. No code changes are needed.
+- **A Claude model switch could keep its conversation** (`--resume` with a different `--model`).
+  Today it starts a new segment by design (CHAT-6). Not in scope. Say if you want it added to A2.
+- **AGENTS.md vs the manual.** AGENTS.md forbids browser automation, while the manual's live
+  check now names `agent-browser`. The live checks here are yours, so no agent drives a browser.
+  The conflict is still open.
+- **Agent SDK for Claude.** Not in this flow, per the red-team.
