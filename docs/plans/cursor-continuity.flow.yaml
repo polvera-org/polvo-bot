@@ -243,13 +243,43 @@ steps:
     title: "Security review of C: MCP allow rules cannot widen to other servers or shell, egress unchanged, untrusted path has no tools, a subscription run still stops; full build, lint, typecheck, test (Opus)"
     depends_on: [c-mcp]
     artifacts: [docs/reviews/cursor-continuity-c.md]
+    status: done
+
+  - id: f1-guard
+    phase: implement
+    agent: ada
+    title: "Review C F1 on the A+B branch (pre-existing): a Cursor run refuses to start when its HOME holds a .cursor/mcp.json (or other CLI files that start commands), so a planted stdio server never runs; test (Opus)"
+    depends_on: [review-c]
+    artifacts:
+      - packages/plugins/cursor/src/harness.ts
+      - packages/plugins/cursor/test
     status: doing
+
+  - id: c-fix
+    phase: implement
+    agent: ada
+    title: "Review C fixes on feat/cursor-c2 after merging f1-guard: F2 per-attempt mkdtemp HOME removed as the run user, caches back on the space HOME; F3 assert server name; F4 refuse a subscription Claude run with an API key in withUpstreamAuth (Opus)"
+    depends_on: [f1-guard]
+    artifacts:
+      - packages/plugins/cursor/src/files.ts
+      - packages/plugins/cursor/src/mcp.ts
+      - packages/plugins/claude/src
+      - packages/plugins/cursor/test
+    status: todo
+
+  - id: review-c-fix
+    phase: verify
+    agent: nebula
+    title: "Re-check F1-F4 against docs/reviews/cursor-continuity-c.md (Opus)"
+    depends_on: [c-fix]
+    artifacts: [docs/reviews/cursor-continuity-c.md]
+    status: todo
 
   - id: live-c
     phase: verify
     agent: nicolas
     title: "Owner deploys and checks: Polvo on Cursor spawns a child and merges it; a long Cursor run is stopped by turns, not by an estimated dollar cap (human)"
-    depends_on: [review-c, live-b]
+    depends_on: [review-c-fix, live-b]
     artifacts: []
     status: todo
 
