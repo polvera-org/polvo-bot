@@ -125,7 +125,7 @@ steps:
     title: "Review B: resume off by default, a stale or old-version check cannot switch it on, fallback to fresh works, conformance suite passes both ways; full build, lint, typecheck, test (Opus)"
     depends_on: [b-context-bound]
     artifacts: [docs/reviews/cursor-continuity-b.md]
-    status: doing
+    status: todo
 
   - id: live-b
     phase: verify
