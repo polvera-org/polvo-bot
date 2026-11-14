@@ -1,5 +1,46 @@
 # Cursor continuity, part B review (Nebula)
 
+## Re-check M5/M6
+
+Branch `feat/cursor-continuity` at `5b20de7`. Fixes: `66ea9bf`, `9fa89e0`, `fc5aef2`, `4d0243f`
+(`git diff 4c9c5fe 5b20de7^ -- packages/plugins/cursor`). Only M5 and M6 were re-checked. No real
+`cursor-agent` was run.
+
+**Verdict: PASS WITH FIXES.** M5 and M6 are fixed. Every denied root now gets `/*`, `/**`, `/.*`,
+`/**/.*`, `/.*/**` and `/**/.*/**` (plus the bare `Read(<dir>)`), via `TREE_TAILS`,
+`readWriteTree` and `writeTree` (`permissions.ts:210-229`, used at `:267-272`). The two fixes
+below are minor and do not block. Neither touches the security result.
+
+| Check | Result |
+| --- | --- |
+| (1) Test matcher vs real minimatch 3.1.5 | **Close, not exact.** I compared it against `node_modules/.pnpm/minimatch@3.1.5` on 232 globs from the generated rules and 156 paths (36 192 pairs). The `minimatch` style differs on 15 pairs: real `X/**/.*` matches `X/.x` (with `dot: true`, `**/` can match no folder), but the test regex needs at least one folder. That makes the test stricter, never more lenient. The `minimatch without dot` style differs on 39 pairs, all of one kind: the test lets a trailing `/**` match no folder (`X/**` matches `X`), and real 3.1.5 does not. That makes the test more lenient. I re-ran every path in the test lists through real minimatch, both with and without `dot`, for edit and read runs. Every Read and Write assertion still holds, so the passing tests are not an artefact of the matcher. The 2025 regex style matches the reading described in the code comments. That reading was taken from the bundle and not seen in a run. |
+| (2) Over-blocking | **None found.** Real minimatch, both modes: no Read deny matches paths in the checkout (`src/deep/a.ts`, `.polvo/memory/...`, `.github/...`) or the skills dir under the runDir. Workdirs are `$POLVO_DATA_DIR/checkouts/<hex>` and the space HOME is `agent-home/<hex>`. In development the data dir is `~/.polvo-dev`. None of these is under a `SENSITIVE_HOME` root or `.polvo/cursor`. The edge case: an owner's own folder used as a workspace under `~/.config` or `~/.claude` would be unreadable, but the 2025 reading of the old `/*` rules already blocked that. `Write(<configDir>/**)` only limits the agent's Write tool. The CLI writes its own config and chats itself, and the old `Write(<configDir>/*)` already covered every depth under the 2025 reading. The resume harness tests pass (198/198), but they use a stand-in CLI that does not enforce rules. So nothing has shown that a real 2026.x CLI exempts its own writes. That is the same open item as before, for the homelab resume check. |
+| (3) Rule count | Edit run: 467 deny and 9 allow, 16.6 KB of permissions JSON. Read run: 469 deny. Each root grew from 3 rules to 13. That is not a size problem. The cost is a glob test per rule on each tool call, which is negligible. Note only. |
+| (4) README | **Mostly accurate. One fix.** `README.md:103` gives the remaining gap under minimatch without `dot` as `<dir>/.a/.b/x`. The real gap, from 3.1.5, is any path with **two or more dot names below the root, at any depth**: `<dir>/a/.b/.c/d` and `<dir>/.a/b/.c/d` also get through. The doc comment on `TREE_TAILS` (`permissions.ts:216`) says the same as the README. |
+| (5) Residual acceptable? | **Yes.** It only applies under minimatch without `dot`, which is unconfirmed for any CLI version. Chat paths (`<sha16>/chats/<md5>/<id>/store.db`) have no dot names, so they are covered in all three readings. Known credential files (`gh/hosts.yml`, `.claude/.credentials.json`, `gcloud/...`, `aws/sso/cache`) have at most one dot name below the root. Resume is off by default, so the chat store stays empty unless the owner turns it on. |
+
+**Fixes (minor):**
+- m6. `README.md:103` and `permissions.ts:216`: describe the gap as "a path with two dot
+  names below the folder (`<dir>/.a/.b/x`, `<dir>/a/.b/.c/d`)".
+- m7. `test/permissions-depth.test.ts`: the no-dot matcher lets a trailing `**` match no folder,
+  so it is more lenient than minimatch 3.1.5. Fix the `**` loop: when it is the last pattern
+  segment, it must match at least one folder. Better: test against real `minimatch` (already in
+  the pnpm store, 3.1.5 and 10.2.6) as a devDependency, with `{ dot: true }` and `{}`, and drop the
+  hand-written matchers.
+
+**Note (existing before these fixes, no action for this verdict):** n7. `.claude.json`, `.netrc`
+and `.npmrc` are files, but they only get `Write(<p>/*...)`, and there is no bare `Write(<p>)`.
+Writing them is still refused, because a write outside the cwd needs approval and print mode
+answers no. An `extraDirs` entry equal to HOME would get a `Write(<home>/**)` allow, and the
+`extraDirRules` `.*` denies cover these files then. Adding a bare `Write(<dir>)` in
+`readWriteTree` would close this for good.
+
+**Ran:** `pnpm install --offline`; `turbo run build --filter @polvo/plugin-cursor...` (ok);
+`pnpm --filter @polvo/plugin-cursor typecheck` (ok); `pnpm --filter @polvo/plugin-cursor test`
+(11 files, 198 passed); `eslint packages/plugins/cursor` (0 errors, 14 warnings, none in the
+changed files). I also ran two scratch scripts that compare the generated rules against real
+minimatch 3.1.5. They are not committed.
+
 ## Re-review of the B fixes
 
 Branch `feat/cursor-continuity` at `3de466f`. Its tree under `packages/` is the same as at
