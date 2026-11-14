@@ -47,7 +47,7 @@ The recorded status text is `test/fixtures/probe-signed-out.txt`.
 
 | Flag             | Value     | Why                                                                                                                                                                                                                    |
 | ---------------- | --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `resume`         | **false** | `--resume <id>` exists and the code supports it in print mode, but no run has shown it. `resume()` rejects; the engine starts a fresh chat with its own summary                                                        |
+| `resume`         | **false** by default; per space | `--resume <id>` exists and the code supports it in print mode, but no run in development has shown it. On only when the owner's "Continue chats" setting is on **and** the last "Check continue" passed **on the CLI version installed now** (`effectiveResume`, `src/resume-check.ts`). Read live, so a passing check turns it on and a health check that reads another version turns it off, without re-enabling. Off: `resume()` rejects, the chat id is not reported, and the engine starts a fresh chat with its own summary |
 | `tools`          | **false** | MCP calls need approval without `--force` in 2025.09.12, and `--force` is never used. A per-run `mcp.json` in `CURSOR_CONFIG_DIR` is possible, so no file of the user would be touched, but the calls would be refused |
 | `textDeltas`     | **false** | 2025.09.12 writes deltas, newer CLIs do not without `--stream-partial-output`, which this one lacks. Text is buffered and sent whole                                                                                   |
 | `cost`           | `none`    | The CLI reports none. The engine estimates at API list prices (`models.ts`), labelled "est."                                                                                                                           |
@@ -59,7 +59,7 @@ The recorded status text is `test/fixtures/probe-signed-out.txt`.
 | `toolCallHoldMs` | 45 000    | Unknown; irrelevant while `tools` is false                                                                                                                                                                             |
 | `extraDirs`      | by version | True when the CLI last read is 2026 or later: 2026.11.10 has `--add-dir <path>` (repeatable), 2025.09.12 does not. The version is read with `--version` when the plugin starts in a space and again by every health check, so an update is picked up without re-enabling. Unknown or older: false, and the engine gives the default folder only |
 
-`createCursorHarness({ features: { resume, partialOutput } })` switches the first and third on. Both paths pass the kernel's conformance suite on fixtures; they stay off until a signed-in run proves them.
+`createCursorHarness({ features: { resume, partialOutput } })` switches the first and third on; `CURSOR_VERIFIED_FEATURES` (both false) is the default. The features are read at every run, so the plugin passes `resume` as a getter. Both paths pass the kernel's conformance suite on fixtures. `partialOutput` stays off until a signed-in run proves it; `resume` is proved per space by the owner (see "Turning a capability on").
 
 ## What the host passes
 
@@ -73,7 +73,7 @@ The recorded status text is `test/fixtures/probe-signed-out.txt`.
 | `PATH`                 | Where a bare binary name is looked up. Never given to runs                                |
 | `POLVO_CURSOR_BIN`     | Default binary, overridden by the `binaryPath` setting                                    |
 
-Settings: `binaryPath` (default `cursor-agent`), `apiKey` (secret, `api_key`), `defaultModel` (select of the curated models; empty means `--model auto`, Cursor's own pick), `estimateFactor` (number, default 1, for the engine's estimator), `extraAllowedCommands` (comma separated `Shell(...)` bodies such as `make` or `cargo:build*`). Action `testPrompt`: probes first, and only when healthy sends one prompt in an empty temporary folder with no shell and no writes allowed.
+Settings: `binaryPath` (default `cursor-agent`), `apiKey` (secret, `api_key`), `defaultModel` (select of the curated models; empty means `--model auto`, Cursor's own pick), `estimateFactor` (number, default 1, for the engine's estimator), `extraAllowedCommands` (comma separated `Shell(...)` bodies such as `make` or `cargo:build*`), `continueChats` (toggle "Continue chats (experimental)", default off; see "Turning a capability on"). Action `testPrompt`: probes first, and only when healthy sends one prompt in an empty temporary folder with no shell and no writes allowed. Action `checkResume` ("Check continue"): probes first, and only when healthy runs the resume check below.
 
 Sign-in per run, in order: `CURSOR_API_KEY` already in `req.env`; the `apiKey` secret (HOME stays the space's harness HOME, because the CLI writes the exchanged tokens under HOME); with `POLVO_ISOLATION=none`, the developer's HOME, USER and LOGNAME; otherwise nothing, and the run fails with the sign-in message.
 
@@ -106,7 +106,7 @@ Instructions go ahead of the first message of a chat (there is no flag for them,
 
 | CLI                                                                        | Event                                                                                                                                                                                                                     |
 | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `system/init` `session_id`                                                 | `conversation` (on resume, the given id before the first byte; a different id is a non-fatal `error`)                                                                                                                     |
+| `system/init` `session_id`                                                 | `conversation`, only while `resume` is on (on resume, the given id before the first byte; a different id is a non-fatal `error`). With `resume` off the chat is removed with the run, so its id is not reported: a session never keeps an id a later resume could not find |
 | `assistant` lines                                                          | buffered; one `text` with `delta: false` at the next tool call or the result, `messageId` `<chat id>:<n>`                                                                                                                 |
 | `assistant` with `timestamp_ms`, no `model_call_id` (`partialOutput` only) | `text` with `delta: true`; the flushes close the message without repeating it                                                                                                                                             |
 | first `assistant` or tool start of a model call                            | `turn` (approximate: a model call is everything until a tool finishes)                                                                                                                                                    |
@@ -120,7 +120,7 @@ The app can show `CURSOR_LIMITS`: "Cursor can't ask before it acts: it edits fil
 
 - **No approvals.** Cursor has nothing like Claude's permission prompt tool. Anything outside the rules is refused, not asked.
 - **No app tools**, so a Cursor agent cannot publish pages, delegate or use research tools.
-- **No resume** until verified: every message is a new Cursor chat; the engine carries a summary.
+- **No resume unless proved here.** By default every message is a new Cursor chat and the engine carries a summary. The owner can switch on "Continue chats (experimental)" once "Check continue" has passed on the installed CLI; the health check's limits sentence then says each chat continues. A CLI update, a failed check or a restart of polvo turns it off again until the check passes. If a resumed run fails (the CLI exits without a result, for example because the chat is gone), the run ends with a fatal error that says why; it does not hang. The engine does not yet retry such a message as a fresh chat.
 - **Cost is an estimate** at API list prices, not what the Cursor subscription bills.
 - **Reads are wide.** Cursor never blocks a read unless a deny rule matches, so in development a run can read the rest of `/Users` except the denied credential folders. There is no shell sandbox (2025.09.12 has none), so an allowed command can read and write whatever the user can. That is why development (`POLVO_ISOLATION=none`) drops `node`, `npm`, `npx` and `pnpm` from the default allow list (`DEV_SHELL_DROPPED`); `ls`, `pwd`, read-only git and `polvo-site` stay, and `polvo-site build` still runs the page's own code. Extra commands the owner adds in the settings still apply. In development the app shows `CURSOR_DEV_LIMITS` instead of `CURSOR_LIMITS`, which says this plainly.
 - **Your other config leaks in, in development.** Cursor also merges the permission rules of `~/.claude/settings.json` and of the checkout's `.claude/settings.json` and `.cursor/cli.json`. Allow rules there widen what a Cursor run may do; polvo's deny rules still win. Rules files (`.cursor/rules`, `CLAUDE.md`) in the checkout and in every parent folder are loaded as instructions.
@@ -129,10 +129,23 @@ The app can show `CURSOR_LIMITS`: "Cursor can't ask before it acts: it edits fil
 
 ## Turning a capability on
 
+### Continue chats (`resume`), in the app
+
+`resume` is switched on per space by the owner, not in code. In Settings › Plugins › Cursor:
+
+1. Press **Check continue**. It probes like the test prompt; when Cursor is healthy it sends two prompts through the harness with resume on (`resumeCheck`, `src/resume-check.ts`), signed in as runs are (the API key, or the developer's login in development), in an empty temporary folder with no shell and no writes allowed. The first asks the model to remember a random word and reports a chat id; the second runs `--resume <that id>` with the same config dir, which is the one real runs get with resume on (`<HOME>/.polvo/cursor/<sha256(workdir)[:16]>`, `configDirFor`) under a throwaway HOME, and asks for the word. It passes only when the second run reports the same chat id and no other, and its answer contains the word. Everything is removed afterwards. Each prompt may take 60s; the button answers within 25s (the kernel gives an action 30s), and a slower check goes on and tells its result on the next press.
+2. Switch on **Continue chats (experimental)** and save. Order does not matter: runs continue chats only while both hold.
+
+What is kept: `{ passed, cliVersion, checkedAt }` per space, where `cliVersion` is what the probe just before the check read. It is held in the plugin's memory, because a plugin has no store of its own (the kernel saves only settings), so a restart of polvo forgets it and Continue chats is off until the check is run again. Runs continue chats when `effectiveResume` holds: the setting is on, the last check passed, and its `cliVersion` equals the version the latest probe read (at plugin start, and by every health check, test prompt and check). A CLI update therefore turns it off until the check passes on the new version.
+
+Not proved by the check: that the space's own run user (`POLVO_ISOLATION=users`) can resume; the check runs as the server's user, like the test prompt.
+
+### Everything else, by hand
+
 Once `cursor-agent login` has been run (or a key pasted) and, ideally, `cursor-agent update` works, run these in an empty temporary folder, record each stream (scrub ids and paths), and flip only what was seen:
 
 1. `printf 'Reply with ok.' | cursor-agent -p --output-format stream-json` with `CURSOR_CONFIG_DIR` set: the stream shape, deltas or whole messages, the chat id.
-2. `printf 'What did I just ask?' | cursor-agent -p --output-format stream-json --resume <id>` with the same config dir: `resume`.
+2. `printf 'What did I just ask?' | cursor-agent -p --output-format stream-json --resume <id>` with the same config dir: `resume` (the in-app check above does this for a space).
 3. A prompt that writes a file and runs `npm --version`, then one that runs `curl`: allow and deny rules, and that dot files are refused.
 4. With a newer CLI only: `--stream-partial-output` (`partialOutput`); a per-run `<config dir>/mcp.json` plus whatever replaced `--force` for MCP (`Mcp(polvo:*)` allow rules, `--approve-mcps`), without `--force` (`tools`). (`--list-models` and `--trust` were checked on 2026.11.10 by the owner.)
 5. Through a logging CONNECT proxy: which hosts it reaches (`modelHosts`, architecture 7.4).
@@ -145,7 +158,7 @@ const kernel = createKernel({ ..., env: { POLVO_ISOLATION, HOME, USER, PATH, POL
 await kernel.load([claudePlugin, cursorPlugin, /* ... */]);
 ```
 
-The harness registers as `cursor` in every space where the plugin is enabled. It is off by default (`defaultEnabled: false`): the owner switches it on in Settings › Plugins after signing in to Cursor. Add `@polvo/plugin-cursor: workspace:*` to `apps/api`'s dependencies. The router should treat its `capabilities` as the truth: no attachments, no app-tool agents, a fresh chat per message.
+The harness registers as `cursor` in every space where the plugin is enabled. It is off by default (`defaultEnabled: false`): the owner switches it on in Settings › Plugins after signing in to Cursor. Add `@polvo/plugin-cursor: workspace:*` to `apps/api`'s dependencies. The router should treat its `capabilities` as the truth: no attachments, no app-tool agents, a fresh chat per message unless "Continue chats" is in effect (`capabilities.resume`, read live).
 
 ## Corrections to architecture table 4.2
 
@@ -189,6 +202,8 @@ The settings select offers the curated list (manifest options are static). Agent
 `pnpm --filter @polvo/plugin-cursor test`. No test runs the real CLI or touches the network. The kernel's fake CLI replays `test/fixtures/`:
 
 - `probe-signed-out.txt`: recorded on this machine (`--version` and `status`).
-- `reply.jsonl` (one line per delta, as the 2025.09.12 writer emits), `tool.jsonl` (Cursor's documented example, ids replaced), `resume.jsonl`, `shell.jsonl` (failure and refusal), `partial.jsonl` (the documented partial-output shape), `probe-signed-in.txt`, `signed-out-stderr.txt`: **written** from the bundle's writer and the docs, not recorded. Replace them with recorded output when a signed-in run is possible.
+- `reply.jsonl` (one line per delta, as the 2025.09.12 writer emits), `tool.jsonl` (Cursor's documented example, ids replaced), `resume.jsonl`, `shell.jsonl` (failure and refusal), `partial.jsonl` (the documented partial-output shape), `check-start.jsonl` and `check-resumed.jsonl` (the two prompts of "Check continue", the second reporting the first's chat id and answering with the word), `probe-signed-in.txt`, `signed-out-stderr.txt`: **written** from the bundle's writer and the docs, not recorded. Replace them with recorded output when a signed-in run is possible.
+
+`test/resume-check.test.ts` covers when runs continue a chat (setting, passed check, same version), the check's judgement on those fixtures, and the check and button against a stand-in CLI that keeps the word under its `CURSOR_CONFIG_DIR`, so the check passes only when both runs use the same config dir.
 
 The harness conformance suite runs twice: as shipped, and with `resume` and `partialOutput` on. It skips `error`: this CLI never writes a failed result (a failure is a non-zero exit with no result line, which `crash` covers).
