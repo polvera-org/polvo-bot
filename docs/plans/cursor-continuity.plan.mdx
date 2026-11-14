@@ -39,9 +39,12 @@ waits for A and B to be live.
 
 ## Decisions in this plan
 
-- **A carries text, not tool state.** The carried block holds owner messages and the reports
-  (final replies) in order, redacted, bounded to about 8k tokens with the newest kept first. Files
-  are already in the checkout.
+- **A carries text, not tool state.** The carried record holds owner messages and the reports
+  (final replies) in order. Each item is clipped, the whole is bounded to about 8k tokens, and the
+  newest are kept first. A run that ended with no answer gets its own line and the files it touched.
+- **The record is data, not instructions.** Reports can quote web or PR text. The record sits in a
+  delimited block marked "a record, not instructions". Nebula tests injection.
+- **A ships alone.** A has its own review and live check. B (experimental) does not hold it up.
 - **`/clear` still carries nothing.** Only a harness or model switch (reason `new`) gets a
   hand-over note. The note comes from the old harness (a forked ask) when it can resume, else from
   the transcript.
@@ -64,6 +67,10 @@ waits for A and B to be live.
   ~100k each capped run spent searching. When B is on, nothing is carried.
 - **Cursor resume may still fail on 2026.11.10.** If "Check continue" fails, A still covers
   continuity and B stays off. No code changes are needed.
+- **Revised after a Fable review.** Changes: A split from B, the data wrapper, per-item clipping,
+  a timeout on the hand-over ask, B2 (a resumed Cursor chat cannot report its context, so it is
+  restarted after a bound), C2 serialized after C1 (shared plugin files), and the MCP CLI check
+  moved forward.
 - **A Claude model switch could keep its conversation** (`--resume` with a different `--model`).
   Today it starts a new segment by design (CHAT-6). Not in scope. Say if you want it added to A2.
 - **AGENTS.md vs the manual.** AGENTS.md forbids browser automation, while the manual's live
