@@ -85,7 +85,7 @@ steps:
       - packages/plugins/cursor/src/files.ts
       - packages/plugins/cursor/test
       - packages/plugins/cursor/README.md
-    status: doing
+    status: done
 
   - id: b-context-bound
     phase: implement
