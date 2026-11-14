@@ -1,0 +1,288 @@
+// A resumed chat that cannot be continued, and one the harness cannot measure.
+//
+// A run that resumes the session's conversation and fails before it says or does anything starts
+// over once as a fresh conversation that carries the record of the turns, with a notice. It never
+// does so after output, after the owner's stop or the budget. A harness that cannot report its
+// context (`contextUsage: false`) gets a bound instead: past it, the chat counts as nearly full.
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { getSession, listThreadSegments, updateSession } from "@polvo/db";
+import { createFakeHarness, fakeScripts } from "@polvo/kernel/testing";
+import type { FakeHarness, FakeStep } from "@polvo/kernel/testing";
+import type { RunEvent } from "@polvo/kernel";
+
+import { CHAT_INPUT_TOKENS_BOUND, CHAT_RUNS_BOUND } from "../../src/index.js";
+import { owner, startEngine, until } from "../support/engine.js";
+import type { TestEngine } from "../support/engine.js";
+import { SKIP_MESSAGE, openTestDb, postgresReachable } from "../support/safety-db.js";
+import type { TestDb } from "../support/safety-db.js";
+
+const reachable = await postgresReachable();
+if (!reachable) console.warn(SKIP_MESSAGE);
+
+const NOTICE =
+  "Blind could not continue the earlier chat; started a fresh one with the conversation so far.";
+const NOTE = "The owner asked for a parser. It is half done.";
+
+/** A resumed chat that is gone: the process exits without a result and says nothing. */
+const gone: FakeStep[] = [{ exit: { code: 1, signal: null, stderrTail: "chat not found" } }];
+
+describe.skipIf(!reachable)("resuming a chat that cannot be continued", () => {
+  let db: TestDb;
+  let t: TestEngine;
+  // Like Cursor with resume on: it resumes, but reports no context usage; the engine compacts.
+  let blind: FakeHarness;
+  // Like Cursor with resume off.
+  let fresh: FakeHarness;
+
+  beforeAll(async () => {
+    db = await openTestDb();
+    blind = createFakeHarness({
+      id: "blind",
+      name: "Blind",
+      capabilities: { contextUsage: false, compaction: "engine" },
+    });
+    fresh = createFakeHarness({ id: "fresh", name: "Fresh", capabilities: { resume: false } });
+    t = await startEngine({ space: await db.space(), harnesses: [blind, fresh] });
+  });
+  afterAll(async () => {
+    await t?.dispose();
+    await db?.cleanup();
+  });
+
+  async function send(threadId: string, text: string) {
+    const sent = await t.engine.threads.send(t.space, threadId, { text, origin: owner(t.ownerId) });
+    if (sent.kind !== "started") throw new Error(`"${text}" was ${sent.kind}`);
+    return sent;
+  }
+  async function say(harness: FakeHarness, threadId: string, text: string, script?: FakeStep[]) {
+    if (script) harness.script(script);
+    const sent = await send(threadId, text);
+    const outcome = await t.done(sent.runId);
+    const events = await t.events(sent.runId);
+    const calls = harness.calls.filter((c) => c.req.runId === sent.runId);
+    return { ...sent, outcome, events, calls };
+  }
+  const session = (id: string) => t.db((d) => getSession(d, id));
+  const notices = (events: RunEvent[]) =>
+    events.flatMap((e) => (e.type === "notice" ? [e.message] : []));
+
+  async function chat(harness: FakeHarness, name: string) {
+    const agent = await t.agent({ name, harness: harness.id });
+    const ref = await t.engine.threads.open(t.space, agent.id);
+    const first = await say(harness, ref.threadId, "what is 2+2?", fakeScripts.reply("It is 4."));
+    const conversationId = (await session(first.sessionId))!.conversationId;
+    expect(conversationId).toBeTruthy();
+    return { ref, sessionId: first.sessionId, conversationId: conversationId! };
+  }
+
+  it("starts over once, fresh and with the record, when the resume fails before any output", async () => {
+    const { ref, sessionId, conversationId } = await chat(blind, "Retry");
+    blind.script(gone);
+    blind.script(fakeScripts.reply("Sunny."));
+    const second = await say(blind, ref.threadId, "and the weather?");
+
+    expect(second.outcome).toMatchObject({ state: "succeeded", summary: "Sunny." });
+    expect(second.calls.map((c) => c.mode)).toEqual(["resume", "start"]);
+    expect(second.calls[0]!.req.conversationId).toBe(conversationId);
+    const retry = second.calls[1]!.req;
+    expect(retry.conversationId ?? null).toBeNull();
+    expect(retry.instructions).toContain("conversation-record");
+    expect(retry.instructions).toContain("Owner: what is 2+2?");
+    expect(retry.instructions).toContain("You: It is 4.");
+    expect(notices(second.events)).toContain(NOTICE);
+    // The failed resume's error is not shown: the run did not fail.
+    expect(second.events.some((e) => e.type === "error")).toBe(false);
+    // The session now holds the fresh conversation, and the next message resumes that one.
+    const now = (await session(sessionId))!.conversationId;
+    expect(now).toBeTruthy();
+    expect(now).not.toBe(conversationId);
+    const third = await say(blind, ref.threadId, "thanks", fakeScripts.reply("ok"));
+    expect(third.calls.map((c) => c.mode)).toEqual(["resume"]);
+    expect(third.calls[0]!.req.conversationId).toBe(now);
+  });
+
+  it("starts over when the resumed harness reports a failure with nothing said", async () => {
+    const { ref } = await chat(blind, "Refused");
+    blind.script([
+      {
+        emit: { kind: "result", ok: false, text: "no such chat", stopReason: "error", numTurns: 0 },
+      },
+    ]);
+    blind.script(fakeScripts.reply("Back."));
+    const second = await say(blind, ref.threadId, "hello again");
+    expect(second.calls.map((c) => c.mode)).toEqual(["resume", "start"]);
+    expect(second.outcome.state).toBe("succeeded");
+  });
+
+  it("starts over at most once", async () => {
+    const { ref, sessionId, conversationId } = await chat(blind, "Twice");
+    blind.script(gone);
+    blind.script(gone);
+    const second = await say(blind, ref.threadId, "anyone?");
+    expect(second.calls.map((c) => c.mode)).toEqual(["resume", "start"]);
+    expect(second.outcome.state).toBe("failed");
+    expect(notices(second.events)).toContain(NOTICE);
+    // The fresh attempt's own error is shown.
+    expect(second.events.some((e) => e.type === "error")).toBe(true);
+    // The old chat is forgotten; the session keeps whatever the fresh attempt reported.
+    expect((await session(sessionId))!.conversationId).not.toBe(conversationId);
+  });
+
+  it("does not start over after a reply or a tool call", async () => {
+    const { ref, sessionId, conversationId } = await chat(blind, "Said");
+    const said = await say(blind, ref.threadId, "go on", fakeScripts.crash("boom"));
+    expect(said.calls.map((c) => c.mode)).toEqual(["resume"]);
+    expect(said.outcome.state).toBe("failed");
+    expect(notices(said.events)).not.toContain(NOTICE);
+    expect(said.events.some((e) => e.type === "error")).toBe(true);
+
+    const tooled = await say(blind, ref.threadId, "edit it", [
+      fakeScripts.harnessTool()[0]!,
+      { exit: { code: 1, signal: null, stderrTail: "boom" } },
+    ]);
+    expect(tooled.calls.map((c) => c.mode)).toEqual(["resume"]);
+    expect(tooled.outcome.state).toBe("failed");
+    expect((await session(sessionId))!.conversationId).toBe(conversationId);
+  });
+
+  it("does not start over after the owner's stop", async () => {
+    const { ref, sessionId, conversationId } = await chat(blind, "Stopped");
+    blind.script([{ hang: true }]);
+    const sent = await send(ref.threadId, "wait");
+    await until(() => blind.calls.some((c) => c.req.runId === sent.runId), "the resume");
+    await t.engine.runs.stop(t.space, sent.runId, { userId: t.ownerId });
+    expect(await t.done(sent.runId)).toMatchObject({ state: "cancelled", endReason: "user" });
+    expect(blind.calls.filter((c) => c.req.runId === sent.runId)).toHaveLength(1);
+    expect(notices(await t.events(sent.runId))).not.toContain(NOTICE);
+    expect((await session(sessionId))!.conversationId).toBe(conversationId);
+  });
+
+  it("does not start over when the budget ends the run", async () => {
+    const agent = await t.agent({ name: "Broke", harness: blind.id, runCapMicrousd: 10_000 });
+    const ref = await t.engine.threads.open(t.space, agent.id);
+    await say(blind, ref.threadId, "hi", fakeScripts.reply("hi", { costMicrousd: 1_000 }));
+    const capped = await say(blind, ref.threadId, "spend", [
+      { emit: { kind: "cost", microusd: 12_500, mode: "total", estimated: false } },
+      { hang: true },
+    ]);
+    expect(capped.outcome).toMatchObject({ state: "capped", endReason: "budget" });
+    expect(capped.calls.map((c) => c.mode)).toEqual(["resume"]);
+    expect(notices(capped.events)).not.toContain(NOTICE);
+  });
+
+  it("starts fresh, with the record, when resume is off but an old chat id is stored", async () => {
+    const agent = await t.agent({ name: "Stale", harness: fresh.id });
+    const ref = await t.engine.threads.open(t.space, agent.id);
+    const first = await say(fresh, ref.threadId, "what is 2+2?", fakeScripts.reply("It is 4."));
+    // An id from before resume was switched off.
+    await t.db((d) => updateSession(d, first.sessionId, { conversationId: "old-chat" }));
+    const second = await say(fresh, ref.threadId, "again", fakeScripts.reply("Still 4."));
+    expect(second.calls.map((c) => c.mode)).toEqual(["start"]);
+    expect(second.calls[0]!.req.conversationId ?? null).toBeNull();
+    expect(second.calls[0]!.req.instructions).toContain("You: It is 4.");
+    expect(notices(second.events)).not.toContain(NOTICE);
+  });
+});
+
+describe.skipIf(!reachable)("the bound on a chat the harness cannot measure", () => {
+  let db: TestDb;
+  let t: TestEngine;
+  let blind: FakeHarness;
+  // Cannot report its context and compacts by itself: the engine has no compaction to offer.
+  let selfish: FakeHarness;
+
+  beforeAll(async () => {
+    db = await openTestDb();
+    blind = createFakeHarness({
+      id: "blind",
+      name: "Blind",
+      capabilities: { contextUsage: false, compaction: "engine" },
+    });
+    selfish = createFakeHarness({
+      id: "selfish",
+      name: "Selfish",
+      capabilities: { contextUsage: false, compaction: "self" },
+    });
+    t = await startEngine({ space: await db.space(), harnesses: [blind, selfish] });
+  });
+  afterAll(async () => {
+    await t?.dispose();
+    await db?.cleanup();
+  });
+
+  async function say(harness: FakeHarness, threadId: string, text: string, script?: FakeStep[]) {
+    if (script) harness.script(script);
+    const sent = await t.engine.threads.send(t.space, threadId, { text, origin: owner(t.ownerId) });
+    if (sent.kind !== "started") throw new Error(`"${text}" was ${sent.kind}`);
+    await t.done(sent.runId);
+    return { ...sent, calls: harness.calls.filter((c) => c.req.runId === sent.runId) };
+  }
+  const segments = (id: string) => t.db((d) => listThreadSegments(d, id));
+
+  it(`compacts after ${CHAT_RUNS_BOUND} runs, and the next run starts from the summary`, async () => {
+    const agent = await t.agent({ name: "Long", harness: blind.id });
+    const ref = await t.engine.threads.open(t.space, agent.id);
+    for (let i = 1; i < CHAT_RUNS_BOUND; i++) {
+      const r = await say(blind, ref.threadId, `turn ${i}`, fakeScripts.reply(`ok ${i}`));
+      expect(r.calls[0]!.mode).toBe(i === 1 ? "start" : "resume");
+    }
+    expect(await segments(ref.threadId)).toHaveLength(1);
+
+    blind.script(fakeScripts.reply("last"));
+    blind.script(fakeScripts.summary(NOTE));
+    await say(blind, ref.threadId, `turn ${CHAT_RUNS_BOUND}`);
+    const [s0, s1] = await until(async () => {
+      const all = await segments(ref.threadId);
+      return all.length === 2 ? all : null;
+    }, "the compacted segment");
+    expect(s1).toMatchObject({ startedReason: "compact", summary: NOTE, harness: "blind" });
+    // The summary was asked of the old chat.
+    const asked = blind.calls.find((c) => c.req.purpose === "summary")!;
+    expect(asked).toMatchObject({ mode: "resume" });
+    expect(asked.req.conversationId).toBe(s0!.conversationId);
+
+    const next = await say(blind, ref.threadId, "carry on", fakeScripts.reply("on it"));
+    expect(next.calls.map((c) => c.mode)).toEqual(["start"]);
+    expect(next.calls[0]!.req.conversationId ?? null).toBeNull();
+    expect(next.calls[0]!.req.instructions).toContain(NOTE);
+    expect(next.sessionId).toBe(s1!.id);
+  });
+
+  it("compacts once the runs' input tokens pass the bound", async () => {
+    const agent = await t.agent({ name: "Wide", harness: blind.id });
+    const ref = await t.engine.threads.open(t.space, agent.id);
+    await say(blind, ref.threadId, "one", fakeScripts.reply("ok"));
+    expect(await segments(ref.threadId)).toHaveLength(1);
+    blind.script([
+      {
+        emit: {
+          kind: "usage",
+          inputTokens: CHAT_INPUT_TOKENS_BOUND,
+          outputTokens: 10,
+          mode: "total",
+        },
+      },
+      ...fakeScripts.reply("big").filter((s) => !("emit" in s && s.emit.kind === "usage")),
+    ]);
+    blind.script(fakeScripts.summary(NOTE));
+    await say(blind, ref.threadId, "two");
+    await until(async () => (await segments(ref.threadId)).length === 2, "the compacted segment");
+    const next = await say(blind, ref.threadId, "three", fakeScripts.reply("ok"));
+    expect(next.calls.map((c) => c.mode)).toEqual(["start"]);
+    expect(next.calls[0]!.req.instructions).toContain(NOTE);
+  });
+
+  it("without engine compaction, forgets the chat so the next run carries the record", async () => {
+    const agent = await t.agent({ name: "Self", harness: selfish.id });
+    const ref = await t.engine.threads.open(t.space, agent.id);
+    let last = null as Awaited<ReturnType<typeof say>> | null;
+    for (let i = 1; i <= CHAT_RUNS_BOUND; i++)
+      last = await say(selfish, ref.threadId, `turn ${i}`, fakeScripts.reply(`ok ${i}`));
+    expect((await t.db((d) => getSession(d, last!.sessionId)))!.conversationId).toBeNull();
+    expect(await segments(ref.threadId)).toHaveLength(1);
+    const next = await say(selfish, ref.threadId, "carry on", fakeScripts.reply("on it"));
+    expect(next.calls.map((c) => c.mode)).toEqual(["start"]);
+    expect(next.calls[0]!.req.instructions).toContain("conversation-record");
+    expect(next.calls[0]!.req.instructions).toContain("You: ok 1");
+  });
+});

@@ -13,7 +13,9 @@
 //                       -> a new segment seeded with a hand-over note: the old agent's own, asked
 //                          on a fork without the thread's lock, or else the record of its turns
 //   context nearly full -> the harness compacts itself, or the engine summarises and opens a
-//                          new segment seeded with the summary; the owner does nothing
+//                          new segment seeded with the summary; the owner does nothing. A
+//                          resumed chat the harness cannot measure counts as nearly full past
+//                          the runner's bound (CHAT_RUNS_BOUND, CHAT_INPUT_TOKENS_BOUND)
 //
 // Everything that changes a thread runs under that thread's mutex, in arrival order.
 import type {
@@ -754,11 +756,17 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
   function beforeRunEnds(
     info: Parameters<NonNullable<Parameters<EngineRuns["setHooks"]>[0]["beforeEnd"]>>[0],
   ): void {
-    const { threadId, harness, contextTokens, contextLimitTokens, end } = info;
+    const { threadId, harness, contextTokens, contextLimitTokens, chatBound, end } = info;
     if (!threadId || !harness || harness.capabilities.compaction !== "engine") return;
     if (end.endReason === "shutdown" || end.endReason === "restart") return;
-    if (!contextTokens || !contextLimitTokens) return;
-    if (contextTokens / contextLimitTokens < config.compactAt) return;
+    // Nearly full: as the harness reports it, or, for a resumed chat it cannot see into, past the
+    // runner's bound.
+    const full =
+      chatBound ||
+      (!!contextTokens &&
+        !!contextLimitTokens &&
+        contextTokens / contextLimitTokens >= config.compactAt);
+    if (!full) return;
     if (compacting.has(threadId)) return;
     compacting.set(threadId, deferred<void>());
     presence.setBusy(threadId, true);

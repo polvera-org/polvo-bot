@@ -5,6 +5,9 @@
 // that is `finalize`, which always runs and always in the same order: stop the child, cancel
 // what was waiting, fold the agent's commits under the checkout lease, write the report and the
 // terminal status, store the cost, release everything.
+//
+// A run that resumes the session's conversation and fails before it said or did anything starts
+// over once, as a fresh conversation that carries the record of the turns (`freshRetryAllowed`).
 import { randomBytes, randomUUID } from "node:crypto";
 import { chmod, chown, mkdir, rm } from "node:fs/promises";
 import path from "node:path";
@@ -152,6 +155,11 @@ export interface FinishedRun {
   /** Tokens the conversation held when the run ended, when the harness reports it. */
   contextTokens: number | null;
   contextLimitTokens: number | null;
+  /**
+   * The harness cannot report how full its resumed chat is, and the session passed the engine's
+   * bound for one (`CHAT_RUNS_BOUND`, `CHAT_INPUT_TOKENS_BOUND`): treat the context as nearly full.
+   */
+  chatBound: boolean;
 }
 
 export interface RunHooks {
@@ -332,6 +340,12 @@ interface Active {
   /** The run's network policy, once its request is built (S-05: host-side tools ask). */
   network: "on" | "off" | null;
   profile: RunProfile;
+  /** This attempt continues the session's harness conversation (`harness.resume`). */
+  resumed: boolean;
+  /** A resumed attempt's fatal error, held back while a fresh start may still replace it. */
+  heldFatal: string | null;
+  /** The session's earlier runs: how many, and their input tokens (the chat bound). */
+  chat: { runs: number; inputTokens: number };
 }
 
 const STATE_OF_REASON: Record<EndReason, RunState> = {
@@ -348,6 +362,20 @@ const STATE_OF_REASON: Record<EndReason, RunState> = {
 };
 
 const MAX_SUMMARY = 8000;
+
+/**
+ * The bound on a resumed chat whose harness cannot say how full it is (`contextUsage: false`):
+ * after this many runs in a session, or once their input tokens add up to this many, the chat is
+ * treated as nearly full and the next run starts from a summary (or the record) instead.
+ */
+export const CHAT_RUNS_BOUND = 12;
+export const CHAT_INPUT_TOKENS_BOUND = 400_000;
+
+/** The session's earlier runs, for the chat bound. */
+const chatSoFar = (runs: Pick<Run, "inputTokens">[]): Active["chat"] => ({
+  runs: runs.length,
+  inputTokens: runs.reduce((sum, x) => sum + x.inputTokens, 0),
+});
 
 export function outcomeOf(
   run: Run,
@@ -803,6 +831,9 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       rolled: 0,
       network: null,
       profile: untrusted ? "untrusted" : "standard",
+      resumed: false,
+      heldFatal: null,
+      chat: { runs: 0, inputTokens: 0 },
     };
     a.log = new RunLog({
       runId: run.id,
@@ -1412,26 +1443,29 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     a.extraEnv = extraEnv;
     if (a.ending) return;
     const guides = untrusted ? [] : await guidesOf(scope);
-    const { req, closeNetwork } = await buildRequest(a, {
-      extraEnv,
-      guides,
-      runId: run.id,
-      harness,
-      workdir,
-      prompt: a.prompt,
-      attachments: a.internal.attachments ?? [],
-      model: run.model,
-      capMicrousd: plan.capMicrousd,
-      mcp:
-        harness.capabilities.tools && !untrusted
-          ? { name: "polvo", url: proxy.url(), token: issued.token, tools: toolNames }
-          : null,
-      untrusted,
-      token: issued.token,
-      priorCostMicrousd: prior
-        .filter((p) => p.id !== run.id)
-        .reduce((sum, p) => sum + p.costMicrousd, 0),
-    });
+    const requestOf = () =>
+      buildRequest(a, {
+        extraEnv,
+        guides,
+        runId: run.id,
+        harness,
+        workdir,
+        prompt: a.prompt,
+        attachments: a.internal.attachments ?? [],
+        model: run.model,
+        capMicrousd: plan.capMicrousd,
+        mcp:
+          harness.capabilities.tools && !untrusted
+            ? { name: "polvo", url: proxy.url(), token: issued.token, tools: toolNames }
+            : null,
+        untrusted,
+        token: issued.token,
+        priorCostMicrousd: prior
+          .filter((p) => p.id !== run.id)
+          .reduce((sum, p) => sum + p.costMicrousd, 0),
+      });
+    a.chat = chatSoFar(prior.filter((p) => p.id !== run.id));
+    let { req, closeNetwork } = await requestOf();
     a.runDir = req.runDir;
     a.env = req.env;
     a.network = req.network ? "on" : "off";
@@ -1463,30 +1497,44 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     }, config.checkpointEveryMs);
     a.checkpoint.unref();
 
-    const handle = req.conversationId ? await harness.resume(req) : await harness.start(req);
-    a.handle = handle;
-    // Recorded so that recovery can stop this process group if the host dies before it does.
-    if (handle.pid !== undefined) {
-      const proc = { pid: handle.pid, command: handle.command ?? null };
-      await inSpace(space, (db) => setRunProcess(db, run.id, proc)).catch((err: unknown) =>
-        log.warn(
-          { runId: run.id, err: redactor.redactError(err) },
-          "could not record the harness pid",
-        ),
+    a.resumed = req.conversationId !== null;
+    let played = await play(a, harness, req);
+    if (freshRetryAllowed(a)) {
+      // The chat could not be continued and nothing was said or done yet: once, a fresh
+      // conversation that carries the record of the turns (A1's path) instead.
+      log.warn(
+        {
+          runId: run.id,
+          harness: harness.id,
+          err:
+            "thrown" in played
+              ? redactor.redactError(played.thrown)
+              : redactor.redact(a.heldFatal ?? a.resultText ?? ""),
+        },
+        "a resumed run failed before any output; starting a fresh conversation",
       );
+      a.heldFatal = null;
+      a.log.append({
+        type: "notice",
+        code: "harness_note",
+        message: `${harness.name} could not continue the earlier chat; started a fresh one with the conversation so far.`,
+      });
+      await forgetConversation(a);
+      closeNetwork();
+      ({ req, closeNetwork } = await requestOf());
+      a.env = req.env;
+      a.estimator.seed(req.instructions);
+      a.resultOk = null;
+      a.resultText = null;
+      a.fatal = null;
+      a.handle = null;
+      a.resumed = false;
+      if (a.ending) return;
+      played = await play(a, harness, req);
     }
-    if (a.ending) void handle.cancel(config.limits.killGraceMs).catch(() => undefined);
-
-    for await (const raw of handle.events) {
-      const parsed = harnessEventSchema.safeParse(raw);
-      if (!parsed.success) {
-        log.warn({ runId: run.id, harness: harness.id }, "dropped a malformed harness event");
-        continue;
-      }
-      watchdog.touch();
-      onEvent(a, parsed.data);
-    }
-    const exit = await handle.exit;
+    if ("thrown" in played) throw played.thrown;
+    if (a.heldFatal !== null) a.log.append({ type: "error", message: a.heldFatal });
+    const exit = played.exit;
     if (a.ending) return;
     if (a.resultOk === true) return end(a, { state: "succeeded", endReason: null });
     if (a.resultOk === false)
@@ -1505,6 +1553,81 @@ export function createRunner(r: RunnerDeps): EngineRuns {
         1000,
       ),
     });
+  }
+
+  /** Starts or resumes the harness on `req` and feeds its events to `onEvent` until it exits. */
+  async function play(
+    a: Active,
+    harness: Harness,
+    req: RunRequest,
+  ): Promise<{ exit: Awaited<RunHandle["exit"]> } | { thrown: unknown }> {
+    let handle: RunHandle;
+    try {
+      handle = req.conversationId ? await harness.resume(req) : await harness.start(req);
+    } catch (err) {
+      return { thrown: err };
+    }
+    a.handle = handle;
+    // Recorded so that recovery can stop this process group if the host dies before it does.
+    if (handle.pid !== undefined) {
+      const proc = { pid: handle.pid, command: handle.command ?? null };
+      await inSpace(a.space, (db) => setRunProcess(db, a.run.id, proc)).catch((err: unknown) =>
+        log.warn(
+          { runId: a.run.id, err: redactor.redactError(err) },
+          "could not record the harness pid",
+        ),
+      );
+    }
+    if (a.ending) void handle.cancel(config.limits.killGraceMs).catch(() => undefined);
+
+    for await (const raw of handle.events) {
+      const parsed = harnessEventSchema.safeParse(raw);
+      if (!parsed.success) {
+        log.warn({ runId: a.run.id, harness: harness.id }, "dropped a malformed harness event");
+        continue;
+      }
+      a.watchdog?.touch();
+      onEvent(a, parsed.data);
+    }
+    return { exit: await handle.exit };
+  }
+
+  /**
+   * A resumed run that failed before it said or did anything may start over once as a fresh
+   * conversation. Never after a reply or a tool call (it could repeat them), never once the run's
+   * end is decided (the owner's stop, the budget, a cap, a timeout), never for an untrusted run.
+   */
+  function freshRetryAllowed(a: Active): boolean {
+    return (
+      a.resumed &&
+      !a.ending &&
+      a.resultOk !== true &&
+      !a.log.hasOutput &&
+      a.profile !== "untrusted" &&
+      !a.internal.untrusted
+    );
+  }
+
+  /** The session forgets its harness conversation: its next run starts fresh, with the record. */
+  async function forgetConversation(a: Active): Promise<void> {
+    const sessionId = a.session.id;
+    a.session = { ...a.session, conversationId: null };
+    await inSpace(a.space, (db) => updateSession(db, sessionId, { conversationId: null }));
+  }
+
+  /**
+   * A harness that cannot report how full a resumed chat is (`contextUsage: false`): the chat is
+   * treated as nearly full once the session's runs reach `CHAT_RUNS_BOUND` or their input tokens
+   * reach `CHAT_INPUT_TOKENS_BOUND`. The current run counts.
+   */
+  function chatBoundReached(a: Active, inputTokens: number): boolean {
+    const h = a.harness;
+    if (!h || h.capabilities.contextUsage || !h.capabilities.resume) return false;
+    if (a.profile === "untrusted" || a.session.conversationId === null) return false;
+    return (
+      a.chat.runs + 1 >= CHAT_RUNS_BOUND ||
+      a.chat.inputTokens + inputTokens >= CHAT_INPUT_TOKENS_BOUND
+    );
   }
 
   function closeMessage(a: Active): void {
@@ -1600,7 +1723,9 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       case "error":
         if (ev.fatal) {
           a.fatal = ev.message;
-          if (live) a.log.append({ type: "error", message: ev.message });
+          // A resumed run with nothing said yet may start over fresh: its error waits until then.
+          if (live && a.resumed && !a.log.hasOutput) a.heldFatal = ev.message;
+          else if (live) a.log.append({ type: "error", message: ev.message });
         } else if (live) {
           a.log.append({ type: "notice", code: "harness_note", message: ev.message });
         }
@@ -1817,6 +1942,11 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       turns: a.turns,
       durationMs: Date.now() - a.startedAt,
     });
+    const chatBound = chatBoundReached(a, snap?.inputTokens ?? 0);
+    // Without a thread to compact (or a harness the engine does not compact for), the session
+    // forgets the chat: its next run starts fresh and carries the record of the turns.
+    if (chatBound && (!a.threadId || a.harness?.capabilities.compaction !== "engine"))
+      await forgetConversation(a).catch(fail("could not forget a full chat"));
     hooks.beforeEnd?.({
       space,
       session: a.session,
@@ -1825,6 +1955,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       harness: a.harness,
       contextTokens: a.contextTokens,
       contextLimitTokens: a.contextLimit,
+      chatBound,
       end: e,
     });
     a.log.finish(report, {
@@ -1925,6 +2056,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       harness: a.harness,
       contextTokens: a.contextTokens,
       contextLimitTokens: a.contextLimit,
+      chatBound,
     };
     for (const fn of [...finished])
       tasks.spawn(async () => {
