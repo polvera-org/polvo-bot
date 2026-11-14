@@ -1,8 +1,11 @@
 // The host lines appended to an agent's instructions for one run: who and when, where it is
-// working, where its memory is, how held tool calls work, and, on the first run of a segment
-// that follows a compaction, the summary carried over (direction 2).
+// working, where its memory is, how held tool calls work, and, when the harness conversation
+// starts fresh, what came before: the summary carried over a compaction (direction 2) and the
+// record of the segment's earlier turns (`record.ts`).
 import type { Agent, Session, Workspace } from "@polvo/db";
 import { MCP_SERVER_NAME } from "@polvo/kernel";
+
+import { recordBlock } from "./record.js";
 
 export function runInstructions(p: {
   agent: Pick<Agent, "name" | "slug" | "instructions">;
@@ -22,6 +25,11 @@ export function runInstructions(p: {
   tools?: readonly string[];
   /** Carry the stored summary: true only when the harness conversation starts fresh. */
   carrySummary: boolean;
+  /**
+   * The earlier turns of this conversation (`recordBody`), already redacted. Carried only with
+   * `carrySummary`, as a data block after the hand-over note.
+   */
+  record?: string | null;
 }): string {
   const lines: string[] = [
     `You are ${p.agent.name}, working for ${p.ownerName}.`,
@@ -61,14 +69,17 @@ export function runInstructions(p: {
     if (web) lines.push(web);
   }
   const parts = [p.agent.instructions.trim(), lines.join("\n")].filter(Boolean);
-  if (p.carrySummary && p.session.summary?.trim()) {
+  const summary = p.carrySummary ? (p.session.summary?.trim() ?? "") : "";
+  if (summary) {
     parts.push(
       [
         "This conversation continues from an earlier one whose context was full. The hand-over note:",
-        p.session.summary.trim(),
+        summary,
       ].join("\n"),
     );
   }
+  const record = p.carrySummary ? (p.record?.trim() ?? "") : "";
+  if (record) parts.push(recordBlock(record, { afterSummary: summary !== "" }));
   return parts.join("\n\n---\n\n");
 }
 

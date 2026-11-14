@@ -96,6 +96,7 @@ import { PERMISSION_TOOL } from "../tools/permission.js";
 import type { ToolProxy } from "../tools/proxy.js";
 import type { RunScope, ScopeRegistry } from "../tools/scope.js";
 import { runInstructions, untrustedInstructions } from "./instructions.js";
+import { recordBody, recordItems } from "./record.js";
 import { freshUntrustedHome, untrustedHomeOf } from "./untrusted-home.js";
 import { pickHarness } from "./routing.js";
 import { createSlots, portBaseOf } from "./slots.js";
@@ -1164,6 +1165,12 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     const memoryDir = untrusted ? null : x.workdir.memoryDir;
     const conversationId =
       !untrusted && x.harness.capabilities.resume ? a.session.conversationId : null;
+    // A fresh harness conversation in a session with earlier turns: they come along as a record.
+    // (A summary ask resumes the conversation, so it never gets here with a null id.)
+    const record =
+      !untrusted && conversationId === null
+        ? await conversationRecord(space, a.session.id, x.runId)
+        : null;
     const prompt =
       x.attachments.length > 0
         ? `${x.prompt}\n\n${attachmentPromptLine(x.attachments.map((f) => f.path))}`
@@ -1206,6 +1213,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
             memoryDir,
             tools: mcp?.tools ?? [],
             carrySummary: conversationId === null,
+            record,
           }),
           ...guides,
         ].join("\n\n"),
@@ -1939,6 +1947,26 @@ export function createRunner(r: RunnerDeps): EngineRuns {
         "What was reported back, most recent last:",
         ...(reported.length ? reported : ["- (nothing recorded)"]),
       ].join("\n"),
+    );
+  }
+
+  /**
+   * The session's earlier turns as a record body (`recordBody`), redacted, for a run that starts a
+   * fresh harness conversation. `currentRunId` and what came after it are left out. Null when the
+   * session has nothing before it.
+   */
+  async function conversationRecord(
+    space: SpaceRef,
+    sessionId: string,
+    currentRunId: string | null,
+  ): Promise<string | null> {
+    const { messages, runs } = await inSpace(space, async (db) => ({
+      messages: await listSessionMessages(db, sessionId),
+      runs: await listSessionRuns(db, sessionId),
+    }));
+    if (!runs.some((x) => x.id !== currentRunId)) return null;
+    return recordBody(
+      recordItems({ messages, runs, currentRunId, redact: (s) => redactor.redact(s) }),
     );
   }
 
