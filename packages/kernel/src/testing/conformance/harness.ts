@@ -2,6 +2,7 @@
 // binary and recorded fixtures: no network, no real CLI. The kernel's own fake harness passes it
 // too, which is what makes the fake a fair stand-in.
 import assert from "node:assert/strict";
+import { isAbsolute, relative } from "node:path";
 
 import { createRunWatchdog } from "../../harness/watchdog.js";
 import {
@@ -16,6 +17,13 @@ import {
 } from "../../points/harness.js";
 import { collectRun, listFiles } from "../runs.js";
 import { check, type ConformanceCase, runConformance } from "./core.js";
+
+/** `path` is strictly inside `dir`. */
+function isInside(dir: string, path: string | undefined): boolean {
+  if (!path) return false;
+  const rel = relative(dir, path);
+  return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
+}
 
 /**
  * What the suite asks the harness to do.
@@ -194,8 +202,11 @@ export function harnessConformance(
         }
         if (prepared.stdin?.includes(req.prompt))
           assert.ok(!argv.includes(req.prompt), "the prompt is on stdin and on argv");
-        for (const [k, v] of Object.entries(req.env))
+        for (const [k, v] of Object.entries(req.env)) {
+          // The one exception: a run's own HOME, inside its run directory (removed by cleanup).
+          if (k === "HOME" && isInside(req.runDir, prepared.env.HOME)) continue;
           assert.equal(prepared.env[k], v, `prepare changed or dropped env ${k}`);
+        }
         assert.ok(
           !Object.values(prepared.env).includes(sentinel) && !argv.includes(sentinel),
           "prepare leaked the host's process.env into the child",

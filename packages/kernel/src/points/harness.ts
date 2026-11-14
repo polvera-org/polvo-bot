@@ -232,7 +232,10 @@ export interface PreparedRun {
   /** Binary and arguments. Never contains the MCP token or any secret. */
   argv: string[];
   stdin?: string;
-  /** `req.env` plus adapter-specific variables (auth token, MCP timeout). */
+  /**
+   * `req.env` plus adapter-specific variables (auth token, MCP timeout). HOME may be replaced only
+   * by a directory inside `req.runDir` (a run's own HOME, removed by `cleanup`).
+   */
   env: Record<string, string>;
   /** Removes whatever `prepare` wrote, including files inside the workdir. Safe to call twice. */
   cleanup(): Promise<void>;
