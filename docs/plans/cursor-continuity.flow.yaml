@@ -125,13 +125,55 @@ steps:
     title: "Review B: resume off by default, a stale or old-version check cannot switch it on, fallback to fresh works, conformance suite passes both ways; full build, lint, typecheck, test (Opus)"
     depends_on: [b-context-bound]
     artifacts: [docs/reviews/cursor-continuity-b.md]
-    status: doing
+    status: done
+
+  - id: b-fix
+    phase: implement
+    agent: ada
+    title: "B fixes from review (FAIL): M1 clear the stored chat id when a run starts fresh because resume is off, M2 a chat-id mismatch is fatal so the fresh retry runs, M3 bound by estimated chat size not summed billed input, M4 forget the old id only once a new one is reported, M5 deny Read of <home>/.polvo/cursor/**; minors m1 m3 m4 m5 (Opus)"
+    depends_on: [review-b]
+    artifacts:
+      - packages/plugins/cursor/src/harness.ts
+      - packages/plugins/cursor/src/permissions.ts
+      - packages/plugins/cursor/src/resume-check.ts
+      - packages/plugins/cursor/README.md
+      - packages/engine/src/runs/runner.ts
+      - packages/plugins/cursor/test
+      - packages/engine/test
+    status: done
+
+  - id: review-b-fix
+    phase: verify
+    agent: nebula
+    title: "Re-review B's fixes against docs/reviews/cursor-continuity-b.md (Opus)"
+    depends_on: [b-fix]
+    artifacts: [docs/reviews/cursor-continuity-b.md]
+    status: done
+
+  - id: b-fix2
+    phase: implement
+    agent: ada
+    title: "Re-review fixes: M5 add /** Read and Write denies on the chat store (nested chats), M6 the same /** depth for SENSITIVE_HOME, runDir and config-dir denies; tests for both glob styles; README line 103 (Opus)"
+    depends_on: [review-b-fix]
+    artifacts:
+      - packages/plugins/cursor/src/permissions.ts
+      - packages/plugins/cursor/test
+      - packages/plugins/cursor/README.md
+    status: done
+
+  - id: review-b-fix2
+    phase: verify
+    agent: nebula
+    title: "Re-check M5 and M6 only (Opus)"
+    depends_on: [b-fix2]
+    artifacts: [docs/reviews/cursor-continuity-b.md]
+    status: done
 
   - id: live-b
     phase: verify
     agent: nicolas
     title: "Owner deploys B and checks: 'Check continue' passes, the toggle goes on, a chat resumes (human)"
-    depends_on: [review-b, live-a]
+    depends_on: [review-b-fix2, live-a]
     artifacts: []
     status: todo
 
@@ -186,7 +228,7 @@ steps:
     phase: implement
     agent: ada
     title: "C2. Cursor tools: true. The run gets Polvo's MCP proxy through a per-run config, allowed by name only, never --force; untrusted runs get none; capability gated on the checked CLI version (Opus)"
-    depends_on: [c-billing]
+    depends_on: [c-billing, review-b-fix2]
     artifacts:
       - packages/plugins/cursor/src/harness.ts
       - packages/plugins/cursor/src/permissions.ts

@@ -13,6 +13,7 @@ import { NOT_SIGNED_IN } from "../src/auth.js";
 import { createCursorPlugin } from "../src/plugin.js";
 import {
   CONTINUE_CHATS,
+  createResumeChecks,
   effectiveResume,
   judgeResumeCheck,
   resumeCheck,
@@ -313,6 +314,62 @@ describe("the Check continue button", () => {
     } finally {
       await host.dispose();
     }
+  });
+});
+
+describe("pressing Check continue, with a stand-in probe and check", () => {
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const passed = {
+    passed: true,
+    message: "Cursor continued a chat and remembered the first prompt.",
+  };
+
+  it("the wait counts from the press, so a slow probe does not push the answer past it", async () => {
+    const checks = createResumeChecks({ waitMs: 400 });
+    const started = Date.now();
+    const r = await checks.press({
+      space: "s",
+      settingOn: true,
+      probe: async () => {
+        await sleep(300);
+        return { ok: true, version: V1 };
+      },
+      run: async () => {
+        await sleep(2_000);
+        return passed;
+      },
+    });
+    expect(r.message).toMatch(/Still checking/);
+    // Probe and wait in turn would take 700 ms.
+    expect(Date.now() - started).toBeLessThan(600);
+  });
+
+  it("a press that told a result clears it: overlapping presses never replay an old one", async () => {
+    const checks = createResumeChecks({ waitMs: 100 });
+    const press = (run: () => Promise<{ passed: boolean; message: string }>) =>
+      checks.press({
+        space: "s",
+        settingOn: true,
+        probe: () => Promise.resolve({ ok: true, version: V1 }),
+        run,
+      });
+    let runs = 0;
+    const slow = async () => {
+      runs++;
+      await sleep(120);
+      return passed;
+    };
+    // Press 1 gives up at 100 ms; press 2, at 60 ms, waits for the same check and tells it.
+    const first = press(slow);
+    await sleep(60);
+    const second = await press(slow);
+    expect(await first).toEqual({ ok: false, message: expect.stringMatching(/Still checking/) });
+    expect(second).toEqual({ ok: true, message: expect.stringMatching(/Continue chats is on/) });
+    expect(runs).toBe(1);
+    await sleep(20);
+    // Press 3 runs a new check instead of replaying the one press 2 told.
+    const third = await press(() => Promise.resolve({ passed: false, message: "Check 3 failed." }));
+    expect(third).toEqual({ ok: false, message: "Check 3 failed. Continue chats stays off." });
   });
 });
 

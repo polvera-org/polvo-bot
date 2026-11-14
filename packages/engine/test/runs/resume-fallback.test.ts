@@ -10,7 +10,7 @@ import { createFakeHarness, fakeScripts } from "@polvo/kernel/testing";
 import type { FakeHarness, FakeStep } from "@polvo/kernel/testing";
 import type { RunEvent } from "@polvo/kernel";
 
-import { CHAT_INPUT_TOKENS_BOUND, CHAT_RUNS_BOUND } from "../../src/index.js";
+import { CHAT_RUNS_BOUND } from "../../src/index.js";
 import { owner, startEngine, until } from "../support/engine.js";
 import type { TestEngine } from "../support/engine.js";
 import { SKIP_MESSAGE, openTestDb, postgresReachable } from "../support/safety-db.js";
@@ -22,6 +22,38 @@ if (!reachable) console.warn(SKIP_MESSAGE);
 const NOTICE =
   "Blind could not continue the earlier chat; started a fresh one with the conversation so far.";
 const NOTE = "The owner asked for a parser. It is half done.";
+
+/**
+ * Like Cursor: resume can be switched off (a restart, a CLI update), and while it is off a fresh
+ * chat's id is not reported, because that chat is removed with the run.
+ */
+function switchable(inner: FakeHarness): { harness: FakeHarness; resume(on: boolean): void } {
+  let on = true;
+  const capabilities = {
+    ...inner.capabilities,
+    get resume() {
+      return on;
+    },
+  };
+  const harness: FakeHarness = {
+    ...inner,
+    capabilities,
+    async start(req) {
+      const handle = await inner.start(req);
+      if (on) return handle;
+      async function* events() {
+        for await (const ev of handle.events) if (ev.kind !== "conversation") yield ev;
+      }
+      return { ...handle, events: events() };
+    },
+  };
+  return {
+    harness,
+    resume: (v) => {
+      on = v;
+    },
+  };
+}
 
 /** A resumed chat that is gone: the process exits without a result and says nothing. */
 const gone: FakeStep[] = [{ exit: { code: 1, signal: null, stderrTail: "chat not found" } }];
@@ -124,8 +156,48 @@ describe.skipIf(!reachable)("resuming a chat that cannot be continued", () => {
     expect(notices(second.events)).toContain(NOTICE);
     // The fresh attempt's own error is shown.
     expect(second.events.some((e) => e.type === "error")).toBe(true);
-    // The old chat is forgotten; the session keeps whatever the fresh attempt reported.
-    expect((await session(sessionId))!.conversationId).not.toBe(conversationId);
+    // Both failed before any output, so the cause was likely not the chat: it is kept.
+    expect((await session(sessionId))!.conversationId).toBe(conversationId);
+    const third = await say(blind, ref.threadId, "back?", fakeScripts.reply("yes"));
+    expect(third.calls.map((c) => c.mode)).toEqual(["resume"]);
+    expect(third.calls[0]!.req.conversationId).toBe(conversationId);
+  });
+
+  it("starts over when the resume lands in another chat", async () => {
+    const { ref, sessionId, conversationId } = await chat(blind, "Elsewhere");
+    // What the Cursor harness sends when the CLI reports another chat id; it stops the child.
+    blind.script([
+      {
+        emit: {
+          kind: "error",
+          message: `cursor-agent reported chat other-chat, expected ${conversationId}`,
+          fatal: true,
+        },
+      },
+      { exit: { code: null, signal: "SIGTERM", stderrTail: "" } },
+    ]);
+    blind.script(fakeScripts.reply("Fresh."));
+    const second = await say(blind, ref.threadId, "still there?");
+    expect(second.calls.map((c) => c.mode)).toEqual(["resume", "start"]);
+    expect(second.outcome).toMatchObject({ state: "succeeded", summary: "Fresh." });
+    expect(second.calls[1]!.req.instructions).toContain("You: It is 4.");
+    expect(second.events.some((e) => e.type === "error")).toBe(false);
+    const now = (await session(sessionId))!.conversationId;
+    expect(now).toBeTruthy();
+    expect(now).not.toBe(conversationId);
+  });
+
+  it("a run that starts over costs both attempts", async () => {
+    const { ref } = await chat(blind, "Twice paid");
+    blind.script([
+      { emit: { kind: "cost", microusd: 50_000, mode: "total", estimated: false } },
+      ...gone,
+    ]);
+    // Above the engine's own estimate before the report (the meter keeps the higher of the two).
+    blind.script(fakeScripts.reply("Paid.", { costMicrousd: 20_000 }));
+    const second = await say(blind, ref.threadId, "how much?");
+    expect(second.calls.map((c) => c.mode)).toEqual(["resume", "start"]);
+    expect(second.outcome).toMatchObject({ state: "succeeded", costMicrousd: 70_000 });
   });
 
   it("does not start over after a reply or a tool call", async () => {
@@ -181,6 +253,51 @@ describe.skipIf(!reachable)("resuming a chat that cannot be continued", () => {
     expect(second.calls[0]!.req.conversationId ?? null).toBeNull();
     expect(second.calls[0]!.req.instructions).toContain("You: It is 4.");
     expect(notices(second.events)).not.toContain(NOTICE);
+    // The stale id is forgotten: once resume is back, it would skip this turn.
+    expect((await session(first.sessionId))!.conversationId).not.toBe("old-chat");
+  });
+
+  it("forgets a chat that resume was off for, so the turns in between are not lost", async () => {
+    const toggled = switchable(
+      createFakeHarness({
+        id: "toggled",
+        name: "Toggled",
+        capabilities: { contextUsage: false, compaction: "engine" },
+      }),
+    );
+    const h = toggled.harness;
+    const t2 = await startEngine({ space: await db.space(), harnesses: [h] });
+    try {
+      const agent = await t2.agent({ name: "Toggled", harness: h.id });
+      const ref = await t2.engine.threads.open(t2.space, agent.id);
+      const run = async (text: string, script: FakeStep[]) => {
+        h.script(script);
+        const sent = await t2.engine.threads.send(t2.space, ref.threadId, {
+          text,
+          origin: owner(t2.ownerId),
+        });
+        if (sent.kind !== "started") throw new Error(`"${text}" was ${sent.kind}`);
+        await t2.done(sent.runId);
+        return { ...sent, calls: h.calls.filter((c) => c.req.runId === sent.runId) };
+      };
+      const first = await run("hello", fakeScripts.reply("hi"));
+      const stored = () => t2.db((d) => getSession(d, first.sessionId));
+      expect((await stored())!.conversationId).toBeTruthy();
+
+      toggled.resume(false);
+      const off = await run("the hint is PELICAN", fakeScripts.reply("noted"));
+      expect(off.calls.map((c) => c.mode)).toEqual(["start"]);
+      expect((await stored())!.conversationId).toBeNull();
+
+      toggled.resume(true);
+      const back = await run("what was the hint?", fakeScripts.reply("PELICAN"));
+      expect(back.calls.map((c) => c.mode)).toEqual(["start"]);
+      expect(back.calls[0]!.req.instructions).toContain("conversation-record");
+      expect(back.calls[0]!.req.instructions).toContain("Owner: the hint is PELICAN");
+      expect((await stored())!.conversationId).toBeTruthy();
+    } finally {
+      await t2.dispose();
+    }
   });
 });
 
@@ -248,28 +365,25 @@ describe.skipIf(!reachable)("the bound on a chat the harness cannot measure", ()
     expect(next.sessionId).toBe(s1!.id);
   });
 
-  it("compacts once the runs' input tokens pass the bound", async () => {
-    const agent = await t.agent({ name: "Wide", harness: blind.id });
+  it("does not compact a run with many turns: billed input is not the chat's size", async () => {
+    const agent = await t.agent({ name: "Busy", harness: blind.id });
     const ref = await t.engine.threads.open(t.space, agent.id);
     await say(blind, ref.threadId, "one", fakeScripts.reply("ok"));
-    expect(await segments(ref.threadId)).toHaveLength(1);
+    // Forty model calls over a small context: their input adds up to far more than any window.
+    const turns: FakeStep[] = Array.from({ length: 40 }, (_, i) => ({
+      emit: { kind: "turn", n: i + 1 },
+    }));
     blind.script([
-      {
-        emit: {
-          kind: "usage",
-          inputTokens: CHAT_INPUT_TOKENS_BOUND,
-          outputTokens: 10,
-          mode: "total",
-        },
-      },
-      ...fakeScripts.reply("big").filter((s) => !("emit" in s && s.emit.kind === "usage")),
+      ...turns,
+      { emit: { kind: "cost", microusd: 5_000, mode: "total", estimated: false } },
+      { emit: { kind: "usage", inputTokens: 2_000_000, outputTokens: 10, mode: "total" } },
+      ...fakeScripts.reply("done").filter((s) => !("emit" in s && s.emit.kind === "usage")),
     ]);
-    blind.script(fakeScripts.summary(NOTE));
-    await say(blind, ref.threadId, "two");
-    await until(async () => (await segments(ref.threadId)).length === 2, "the compacted segment");
+    const busy = await say(blind, ref.threadId, "two");
+    expect(busy.calls.map((c) => c.mode)).toEqual(["resume"]);
     const next = await say(blind, ref.threadId, "three", fakeScripts.reply("ok"));
-    expect(next.calls.map((c) => c.mode)).toEqual(["start"]);
-    expect(next.calls[0]!.req.instructions).toContain(NOTE);
+    expect(next.calls.map((c) => c.mode)).toEqual(["resume"]);
+    expect(await segments(ref.threadId)).toHaveLength(1);
   });
 
   it("without engine compaction, forgets the chat so the next run carries the record", async () => {

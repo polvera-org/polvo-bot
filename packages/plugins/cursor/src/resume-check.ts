@@ -212,10 +212,17 @@ export async function resumeCheck(o: {
   }
 }
 
-/** Under the kernel's 30s action deadline: a longer check answers on the next press. */
+/**
+ * Under the kernel's 30s action deadline, counted from the press, so the probe is inside it: a
+ * longer check answers on the next press.
+ */
 export const CHECK_WAIT_MS = 25_000;
 
-type CheckOutcome = ResumeCheckResult & { version: string | null };
+type CheckOutcome = ResumeCheckResult & {
+  version: string | null;
+  /** The probe failed: nothing was checked or recorded, and what it said is told as is. */
+  probeFailed?: true;
+};
 type Probe = { ok: true; version: string | null } | { ok: false; message: string };
 
 /** What a check's messages call its setting and its button. */
@@ -227,6 +234,7 @@ export interface CheckLabels {
 const CONTINUE_LABELS: CheckLabels = { setting: "Continue chats", button: "Check continue" };
 
 function checkMessage(r: CheckOutcome, settingOn: boolean, l: CheckLabels): string {
+  if (r.probeFailed) return r.message;
   if (!r.passed) return `${r.message} ${l.setting} stays off.`;
   if (r.version === null)
     return `${r.message} polvo could not read the Cursor CLI version, so ${l.setting} stays off.`;
@@ -234,6 +242,11 @@ function checkMessage(r: CheckOutcome, settingOn: boolean, l: CheckLabels): stri
     ? `${r.message} ${l.setting} is on for Cursor ${r.version}.`
     : `${r.message} Switch on ${l.setting} to use it with Cursor ${r.version}.`;
 }
+
+const failure = (err: unknown): ResumeCheckResult => ({
+  passed: false,
+  message: `The check could not run (${err instanceof Error ? err.message : String(err)}).`,
+});
 
 /**
  * The checks of every space, for one plugin instance. Kept in memory: plugins have no store of
@@ -245,16 +258,21 @@ export function createResumeChecks(o: { waitMs?: number; labels?: CheckLabels } 
   const labels = o.labels ?? CONTINUE_LABELS;
   const records = new Map<string, ResumeCheckRecord>();
   const running = new Map<string, Promise<CheckOutcome>>();
-  // A check that outlived the button's wait: its result is told on the next press.
+  // A check's result until a press tells it: set by the check itself, once, before any press
+  // can see the result, so a press that tells it always clears it (no late callback re-adds it).
   const untold = new Map<string, CheckOutcome>();
+  const tell = (space: string, r: CheckOutcome, settingOn: boolean) => {
+    if (untold.get(space) === r) untold.delete(space);
+    return { ok: r.passed, message: checkMessage(r, settingOn, labels) };
+  };
 
   return {
     record: (space: string): ResumeCheckRecord | undefined => records.get(space),
 
     /**
      * The "Check continue" button: `probe` first (as the test prompt does), then `run`, and the
-     * result recorded with the version the probe read. Answers within `waitMs`; a check still
-     * running then goes on, and the next press tells its result.
+     * result recorded with the version the probe read. Answers within `waitMs` of the press,
+     * probe included; a check still running then goes on, and the next press tells its result.
      */
     async press(p: {
       space: string;
@@ -262,45 +280,42 @@ export function createResumeChecks(o: { waitMs?: number; labels?: CheckLabels } 
       probe: () => Promise<Probe>;
       run: () => Promise<ResumeCheckResult>;
     }): Promise<{ ok: boolean; message: string }> {
+      const pressed = Date.now();
       const late = untold.get(p.space);
-      if (late && !running.has(p.space)) {
-        untold.delete(p.space);
-        return { ok: late.passed, message: checkMessage(late, p.settingOn, labels) };
-      }
+      if (late && !running.has(p.space)) return tell(p.space, late, p.settingOn);
       let pending = running.get(p.space);
       if (!pending) {
-        const probed = await p.probe();
-        if (!probed.ok) return { ok: false, message: probed.message };
-        const { version } = probed;
-        const mine: Promise<CheckOutcome> = p
-          .run()
-          .catch((err: unknown): ResumeCheckResult => ({
-            passed: false,
-            message: `The check could not run (${err instanceof Error ? err.message : String(err)}).`,
-          }))
-          .then((r) => {
-            records.set(p.space, {
-              passed: r.passed,
-              cliVersion: version,
-              checkedAt: new Date().toISOString(),
-            });
-            if (running.get(p.space) === mine) running.delete(p.space);
-            return { ...r, version };
+        const mine: Promise<CheckOutcome> = (async (): Promise<CheckOutcome> => {
+          const probed = await p
+            .probe()
+            .catch((err: unknown): Probe => ({ ok: false, message: failure(err).message }));
+          if (!probed.ok)
+            return { passed: false, message: probed.message, version: null, probeFailed: true };
+          const { version } = probed;
+          const r = await p.run().catch(failure);
+          records.set(p.space, {
+            passed: r.passed,
+            cliVersion: version,
+            checkedAt: new Date().toISOString(),
           });
+          return { ...r, version };
+        })().then((r) => {
+          if (running.get(p.space) === mine) running.delete(p.space);
+          // Only a real result waits for the next press; a failed probe is simply tried again.
+          if (!r.probeFailed) untold.set(p.space, r);
+          return r;
+        });
         running.set(p.space, mine);
         pending = mine;
       }
       let timer: NodeJS.Timeout | undefined;
+      const left = Math.max(0, (o.waitMs ?? CHECK_WAIT_MS) - (Date.now() - pressed));
       const waited = new Promise<null>((resolve) => {
-        timer = setTimeout(() => resolve(null), o.waitMs ?? CHECK_WAIT_MS);
+        timer = setTimeout(() => resolve(null), left);
       });
       const done = await Promise.race([pending, waited]);
       clearTimeout(timer);
-      if (done) {
-        untold.delete(p.space);
-        return { ok: done.passed, message: checkMessage(done, p.settingOn, labels) };
-      }
-      void pending.then((r) => untold.set(p.space, r));
+      if (done) return tell(p.space, done, p.settingOn);
       return {
         ok: false,
         message: `Still checking: Cursor is slow to answer. Press ${labels.button} again in a minute for the result.`,
