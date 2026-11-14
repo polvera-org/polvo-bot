@@ -1,5 +1,112 @@
 # Cursor continuity, part B review (Nebula)
 
+## Re-review of the B fixes
+
+Branch `feat/cursor-continuity` at `3de466f`. Its tree under `packages/` is the same as at
+`4bddf0d`; the two differ only in `.claude/` and `.ministack/` files. Fixes reviewed:
+`edbf5ff..471159b`, the nine commits of "Merge B fixes from review". No real `cursor-agent` was
+run and nothing was looked at in a browser.
+
+### Verdict
+
+**FAIL (changes required), on one item.** M1, M2, M3, M4, m1, m3, m4 and m5 are fixed and
+tested. I found no regression in the Claude resume, fork or ask paths. M5 is only half fixed: the
+new deny rules end in `/*`, and the chats sit four folders below the store. Under the minimatch
+reading of Cursor's globs, `/*` does not reach them. This file's own `extraDirRules` assumes that
+reading is possible on 2026.x, and 2026.11.10 (the homelab) is where the resume check will
+actually run. So the security hole M5 described is still open where the feature will be used.
+The fix is two rules and a test.
+
+### Per item
+
+| Item | Status | Evidence |
+| --- | --- | --- |
+| M1 stale id after resume off | **Fixed** | `runner.ts:1484-1488`: a run that is not untrusted, on a harness with `capabilities.resume` false and a stored id, calls `forgetConversation` before `requestOf()`. The run starts with the record and the DB id becomes null. Only Cursor has `resume` false today (Claude has `true`), so no other harness is affected. Test "forgets a chat that resume was off for…": resume on, then off for the PELICAN turn, then on again; the run after starts with `start`, and its record holds PELICAN. |
+| M2 resume lands in another chat | **Fixed** | `stream.ts:289-297` sets `chatMismatch` and emits a fatal `CHAT_MISMATCH`. `mapCursorMessage` drops every line after it (`:321`), and `flushStream` adds nothing. `harness.ts:446-474` cancels the child inside `map`. The kernel calls `onLine` asynchronously, so `stopChild` is always set by then, and `proc.wasCancelled()` prevents a second "exited without a result" fatal (`kernel/src/harness/run.ts:96`). The first event is `conversation` with the id that was asked for, so the session does not change. The engine sees a resumed run with no output and no ok result, so it retries fresh, with the instructions and the record. Tests: stream "fatal, and nothing after it is mapped", harness "a resume that lands in another chat is fatal and stopped", engine "starts over when the resume lands in another chat". |
+| M3 token bound | **Fixed** | `CHAT_INPUT_TOKENS_BOUND` is gone from `runner.ts`, `runs/index.ts` and `threads/service.ts`. `chatBoundReached` uses `CHAT_RUNS_BOUND` only. Test "does not compact a run with many turns": 40 turns and 2M input tokens reported, and the next run still resumes in the same segment. |
+| M4 failed retry deletes the chat | **Fixed** | `runner.ts:1543-1573`: the id is cleared in memory only, and `holdConversation` stops the `conversation` handler (`:1687`) from writing it to the DB. After the fresh attempt: no output and no ok result restores the old id; output with an id calls `storeConversation`; output without an id forgets the chat. An owner stop between the two attempts (`ended`) also restores the old id. The fake harness always reports a new id at `start`, so "starts over at most once" covers the hold path: the fresh attempt reports an id and then fails silently, the old id is kept, and the next run resumes it. Claude: `askSession` (forks and writeups) does not use this path. Claude's `start` reports its id before any output, so a successful retry now stores the id once, when the attempt ends, rather than during the stream. If polvo crashes during the attempt, the old id stays, which fails safe. |
+| m1 cost of both attempts | **Fixed** | `afterAttempt` (`runner.ts:376-393`) adds the first attempt's final snapshot to a fresh estimator, and the prompt, instructions and skills are seeded again. Test "a run that starts over costs both attempts": 50 000 + 20 000, and 70 000 is stored. |
+| m3 action past 30 s | **Fixed** | `resume-check.ts`: the probe now runs inside the `mine` promise, and the wait is `waitMs - (now - pressed)`. Test: with a 300 ms probe and a 400 ms wait, the button answers in under 600 ms. |
+| m4 replayed result | **Fixed** | The check itself sets `untold` once, before any press can see the result. `tell` deletes the entry only if it holds that same result. A failed probe is not queued. Test "a press that told a result clears it": three presses, one check run, and the third press runs a new check. |
+| m5 README | **Fixed** | `README.md:111` (a mismatch is fatal; a stale id is forgotten), `:125` (the fresh retry, the old chat kept after two failures, the 12-run bound), `:138` (25 s counted from the press). One sentence is now wrong: `:103` says reads of `<HOME>/.polvo/cursor` are denied. See M5. |
+| M5 chat store readable | **Not fixed (must fix)** | See below. |
+
+### Must fix
+
+**M5 (security, reopened). The chat-store deny does not cover the chats on 2026.x.**
+`packages/plugins/cursor/src/permissions.ts:254-258`.
+The rules added are `Read(<home>/.polvo/cursor)`, `Read(<home>/.polvo/cursor/*)` and
+`Write(<home>/.polvo/cursor/*)`. A chat is kept at
+`<home>/.polvo/cursor/<sha16>/chats/<md5 of cwd>/<id>/store.db` (`configDirFor`; README,
+"Session id"), four folders below the store.
+- 2025.09.12 (each `*` becomes `.*` over the whole path): `/*` matches, so the chats are covered.
+- A minimatch-style glob: `*` stops at `/`, so they are not. `extraDirRules`
+  (`permissions.ts:186-205`) and the README (`:105`) treat this reading as possible on 2026.x;
+  it is why extra folders get `Write(<dir>/**)`. Probe with `minimatch` 3.1.5 on
+  `/srv/polvo/homes/sp/.polvo/cursor/aaaa/chats/0123/11111111/store.db`: the bare folder
+  gives false, `/*` gives false, `/**` gives true.
+
+So on a CLI that globs like minimatch, any Cursor run in the space can still read every other
+session's transcripts. That is the original M5, unchanged, on the CLI version the check is meant
+for.
+
+*Fix:* for each home, add `Read(<store>/**)` and `Write(<store>/**)` and keep the three current
+rules. Under the regex reading `**` becomes `.*.*`, which still matches. Extend the test "no run
+reads or writes the space's stored chats" to assert the `/**` rules. Better: add a small matcher
+test that checks a nested chat path is matched by some deny under both readings (minimatch, and
+`*` to `.*`). Correct `README.md:103` once that holds.
+
+### Should fix with M5 (security; pre-existing, not introduced by B)
+
+**M6. The credential-folder denies have the same depth gap.** `permissions.ts:246-252`.
+`SENSITIVE_HOME` is denied as `Read(<h>/<p>)`, `Read(<h>/<p>/*)` and `Write(<h>/<p>/*)`. Under a
+minimatch CLI none of these nested paths is denied: `~/.config/gh/hosts.yml` (a GitHub token),
+`~/.config/gcloud/…`, `~/.aws/sso/cache/…`, `~/.claude/projects/…` and `~/.cursor/chats/…`. The
+same applies to `Write(<runDir>/*)` and `Write(<configDir>/*)`. This gap predates part B, but it
+is the same pattern on neighbouring lines. Add `/**` there in the same commit.
+
+### Notes (no action needed for the verdict)
+
+- n5. A mismatched resume leaves the CLI's new, empty chat in the persistent config dir. That is
+  harmless, but it adds to the original M5 point that chats are kept forever: nothing removes
+  them when a session or checkout goes.
+- n6. Lint: 0 errors, 309 warnings (307 before). The two new ones are `no-unsafe-assignment` on
+  `expect.stringMatching` in `packages/plugins/cursor/test/resume-check.test.ts:366-367`, a
+  pattern the test files already use.
+- n2 from the first review still applies. M1's guard reads `capabilities.resume` (`:1487`), and
+  `buildRequest` reads it again (`:1222`). A flip between the two reads is possible but harmless:
+  at worst, one run starts fresh with an id that has already been forgotten.
+
+### What I ran
+
+Scratch DB `polvo_rbfix` on `127.0.0.1:5440` with `POLVO_REQUIRE_TEST_DB=1`, dropped afterwards.
+
+| Command | Result |
+| --- | --- |
+| `pnpm turbo run build` | 20/20 ok |
+| `pnpm typecheck` | 37/37 ok |
+| `pnpm lint` | 0 errors, 309 warnings (n6) |
+| `pnpm --filter @polvo/plugin-cursor test` | 178/178 (10 files) |
+| `pnpm --filter @polvo/engine test` | 527 passed, 1 skipped (58 files); no flakes this run |
+| `vitest run test/runs/resume-fallback.test.ts` (engine, alone) | 13/13 |
+| `pnpm --filter @polvo/api test` | 298/298 (41 files) |
+| `pnpm --filter @polvo/kernel test` | 210/210 |
+
+The glob probe used `minimatch` 3.1.5 from `node_modules` and a regex that turns `*` into `.*`;
+no file was written. Not run: a real `cursor-agent`; a check of which glob semantics 2026.11.10
+actually uses (one deny run on the homelab would settle it); anything in a browser.
+
+### Path back to green
+
+1. M5: add `/**` Read and Write denies for `<home>/.polvo/cursor`, test them against a nested
+   chat path, and correct README `:103`.
+2. M6: add the same `/**` rules for `SENSITIVE_HOME`, the runDir and the config dir.
+3. Nebula then re-checks only `permissions.ts`, its test and the README line.
+
+---
+
+## First review
+
 Branch reviewed: `feat/cursor-continuity` at `0416297`. B1: `27471a5`, `d85f3b6`, `da65642`.
 B2: `a1f2ad1`, `d1102e0`. Also checked against part A's nonce fix `1ddf1a9`. No real
 `cursor-agent` was run and nothing was looked at in a browser.
