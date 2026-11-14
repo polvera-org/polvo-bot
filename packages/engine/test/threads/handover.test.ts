@@ -305,6 +305,27 @@ describe.skipIf(!reachable)("the hand-over note of a harness or model switch", (
     );
   });
 
+  it("a run that ends while the switch checks is still refused as busy, never a segment without a note", async () => {
+    const agent = await t.agent({ name: "Race", harness: claude.id });
+    const ref = await t.engine.threads.open(t.space, agent.id);
+    await say(claude, ref.threadId, "first", fakeScripts.reply("One."));
+    // The run is seen as going by the switch's own check, and as ended a moment later (a run does
+    // not take the thread lock to end). Review R1.
+    const runs = t.engine.runs as unknown as { isActive(id: string): boolean };
+    const original = runs.isActive.bind(runs);
+    let checks = 0;
+    // Calls: the early note (outside the lock), the switch's check under the lock, nextSegment's.
+    runs.isActive = (id) => (checks++ < 2 ? true : original(id));
+    try {
+      expect(await switchTo(ref.threadId, cursor)).toMatchObject({ ok: false, reason: "busy" });
+    } finally {
+      runs.isActive = original;
+    }
+    const result = await switchTo(ref.threadId, cursor);
+    if (!result.ok) throw new Error(`switch was ${result.reason}`);
+    expect((await sessionOf(result.ref.sessionId))?.summary).toBeTruthy();
+  });
+
   it("redacts the asked note before clipping it to 8000 characters", async () => {
     const agent = await t.agent({ name: "Long", harness: claude.id });
     const ref = await t.engine.threads.open(t.space, agent.id);

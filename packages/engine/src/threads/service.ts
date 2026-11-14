@@ -1149,9 +1149,9 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
         const thread = await threadOf(space, threadId);
         if (compacting.has(threadId)) return { ok: false, reason: "busy", runId: null };
         const current = await inSpace(space, (db) => ensureCurrentSegment(db, threadId));
-        const { ran, busy } = await inSpace(space, async (db) => ({
+        const { ran, active } = await inSpace(space, async (db) => ({
           ran: (await listSessionRuns(db, current.id)).length,
-          busy: (await getActiveRun(db, current.id)) !== null,
+          active: await getActiveRun(db, current.id),
         }));
         if (!ran) {
           const pinned = await inSpace(space, (db) => updateSession(db, current.id, pin));
@@ -1160,17 +1160,19 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
         }
         if (current.harness === pick.harness && current.model === pick.model)
           return { ok: true, ref: refOf(threadId, current), carried: true };
+        // While a run is going the switch is refused here, before nextSegment: a run does not take
+        // the thread lock to end, so nextSegment's own busy check could pass a moment later and
+        // open the new segment with no note (review R1). A note made now would miss that run's
+        // outcome anyway. The owner switches again once the run has ended.
+        if (active !== null || runs.isActive(current.id)) {
+          handOverNotes.delete(current.id);
+          return { ok: false, reason: "busy", runId: active?.id ?? null };
+        }
         // The note is for this segment as it is now, or it is made again from the record (no ask:
         // that is quick, and the lock is held). The new segment is created with it, so its first
-        // run can never start without it. While a run is going no note is made at all: the switch
-        // is refused as busy, and a note made now would miss that run's outcome.
+        // run can never start without it.
         const fresh = early && early.sessionId === current.id && early.runs === ran;
-        const idle = !busy && !runs.isActive(current.id);
-        const summary = !idle
-          ? null
-          : fresh
-            ? early.note
-            : await handOverNote(space, current.id, {});
+        const summary = fresh ? early.note : await handOverNote(space, current.id, {});
         // Pinned after the first run (CHAT-6): another harness or model is another conversation.
         const result = await nextSegment(
           space,
