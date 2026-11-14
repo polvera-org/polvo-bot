@@ -294,7 +294,7 @@ steps:
     title: "Re-check R1 and R2 (Opus)"
     depends_on: [c-fix2]
     artifacts: [docs/reviews/cursor-continuity-c.md]
-    status: doing
+    status: done
 
   - id: live-c
     phase: verify
