@@ -82,8 +82,10 @@ Sign-in per run, in order: `CURSOR_API_KEY` already in `req.env`; the `apiKey` s
 ```
 cursor-agent -p --trust --output-format stream-json [--resume <chatId>] --model <id|auto>
   env: req.env (+ CURSOR_API_KEY | HOME USER LOGNAME) + CURSOR_CONFIG_DIR=<dir> CURSOR_DATA_DIR=<dir>
-  stdin: [<polvo-instructions>…] [<polvo-skills>…] <owner-message>…
+  stdin: [<polvo-instructions-N>…] [<polvo-skills-N>…] <owner-message-N>…
 ```
+
+`N` is a fresh nonce for each run, so text inside the instructions (the record of earlier turns, a hand-over note) cannot close the frame or forge the owner's message.
 
 Never `--force`/`--yolo`. `--trust` is passed (2026.11): without it print mode stops on a workspace-trust prompt ("Pass --trust, --yolo, or -f if you trust this directory") and exits 1 with no result. It trusts only the cwd, which is the run's own checkout or scratch folder, and grants no permission: what may run or be written is still decided by the `cli-config.json` allow and deny lists below. 2025.09.12 rejects the flag ("unknown option"), so that version is no longer supported.
 

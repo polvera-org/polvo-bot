@@ -127,14 +127,14 @@ describe("what a run gets", () => {
       attachments: [{ path: "uploads/a.png", mime: "image/png" }],
     });
     const echo = await echoRun(harness(), r);
-    expect(echo.stdin).toContain("<polvo-instructions>");
+    expect(echo.stdin).toMatch(/<polvo-instructions-[0-9a-f]{16}>/);
     expect(echo.stdin).toContain("Always answer in French.");
     expect(echo.stdin).toMatch(
       /- Site builder: Builds sites\. \(.*cursor-skills\/site-builder\/SKILL\.md\)/,
     );
     expect(echo.stdin).toContain("- uploads/a.png (image/png)");
-    expect(echo.stdin.indexOf("<owner-message>")).toBeGreaterThan(
-      echo.stdin.indexOf("</polvo-skills>"),
+    expect(echo.stdin.indexOf("<owner-message-")).toBeGreaterThan(
+      echo.stdin.indexOf("</polvo-skills-"),
     );
   });
 
