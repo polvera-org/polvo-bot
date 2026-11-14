@@ -221,6 +221,24 @@ describe("permissions", () => {
     expect(deny).toContain("Read(/etc/*)");
   });
 
+  it("no run reads or writes the space's stored chats, its own or another session's", () => {
+    const home = "/srv/polvo/homes/sp";
+    const { deny } = cursorPermissions({
+      req: req({ home, workdir: "/srv/polvo/work/s1" }),
+      skillsDir: null,
+      configDir: `${home}/.polvo/cursor/aaaa`,
+      home: null,
+    });
+    expect(deny).toEqual(
+      expect.arrayContaining([
+        `Read(${home}/.polvo/cursor)`,
+        `Read(${home}/.polvo/cursor/*)`,
+        `Write(${home}/.polvo/cursor/*)`,
+        `Write(${home}/.polvo/cursor/aaaa/*)`,
+      ]),
+    );
+  });
+
   it("the system roots that hold the checkout are not denied (deny beats allow in Cursor)", async () => {
     const r = req();
     const { config } = await echoRun(harness(), r);
