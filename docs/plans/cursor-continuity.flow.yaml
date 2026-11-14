@@ -159,7 +159,7 @@ steps:
       - packages/plugins/cursor/src/permissions.ts
       - packages/plugins/cursor/test
       - packages/plugins/cursor/README.md
-    status: doing
+    status: done
 
   - id: review-b-fix2
     phase: verify
@@ -167,7 +167,7 @@ steps:
     title: "Re-check M5 and M6 only (Opus)"
     depends_on: [b-fix2]
     artifacts: [docs/reviews/cursor-continuity-b.md]
-    status: todo
+    status: doing
 
   - id: live-b
     phase: verify
