@@ -180,7 +180,7 @@ steps:
       - packages/plugins/cursor/src/plugin.ts
       - packages/plugins/cursor/src/models.ts
       - apps/web/src/routes/settings
-    status: doing
+    status: done
 
   - id: c-mcp
     phase: implement
@@ -193,7 +193,7 @@ steps:
       - packages/plugins/cursor/src/files.ts
       - packages/plugins/cursor/src/plugin.ts
       - packages/plugins/cursor/test
-    status: todo
+    status: doing
 
   - id: review-c
     phase: verify
