@@ -55,7 +55,7 @@ steps:
       - packages/engine/src/threads/service.ts
       - packages/engine/src/runs/runner.ts
       - packages/engine/test/threads
-    status: doing
+    status: done
 
   - id: review-a
     phase: verify
@@ -63,7 +63,7 @@ steps:
     title: "Review A: injected text in a report stays inside the data block, no secrets carried, size bounds hold, untrusted runs get nothing, a switch never blocks on the old harness; full build, lint, typecheck, test (Opus)"
     depends_on: [a-handover]
     artifacts: [docs/reviews/cursor-continuity-a.md]
-    status: todo
+    status: doing
 
   - id: live-a
     phase: verify
@@ -96,7 +96,7 @@ steps:
       - packages/engine/src/runs/runner.ts
       - packages/engine/src/threads/service.ts
       - packages/engine/test
-    status: todo
+    status: doing
 
   - id: review-b
     phase: verify
