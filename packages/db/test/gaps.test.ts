@@ -142,6 +142,14 @@ describe.skipIf(!reachable)("engine gaps", () => {
       ),
     ).toMatchObject({ pid: 4242, harnessCommand: "/bin/claude" });
 
+    expect((await withSpaceDb(S, (db) => getRun(db, run.id)))?.apiEquivMicrousd).toBeNull();
+    await withSpaceDb(S, (db) =>
+      checkpointRunUsage(db, run.id, { turns: 1, costMicrousd: 0, apiEquivMicrousd: 4_200.4 }),
+    );
+    expect(await withSpaceDb(S, (db) => getRun(db, run.id))).toMatchObject({
+      costMicrousd: 0,
+      apiEquivMicrousd: 4_200,
+    });
     await withSpaceDb(S, (db) => checkpointRunUsage(db, run.id, { turns: 2, costMicrousd: 100 }));
     await withSpaceDb(S, (db) => finishRun(db, run.id, { status: "succeeded" }));
     await withSpaceDb(S, (db) => checkpointRunUsage(db, run.id, { turns: 9, costMicrousd: 999 }));

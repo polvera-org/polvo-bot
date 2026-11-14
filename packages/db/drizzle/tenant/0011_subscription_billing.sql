@@ -1,0 +1,1 @@
+ALTER TABLE "runs" ADD COLUMN "api_equiv_microusd" bigint;

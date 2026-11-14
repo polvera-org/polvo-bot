@@ -895,6 +895,9 @@ export const runs = pgTable(
     toolCostMicrousd: microusd("tool_cost_microusd").notNull().default(0),
     delegatedCostMicrousd: microusd("delegated_cost_microusd").notNull().default(0),
     costEstimated: boolean("cost_estimated").notNull().default(false),
+    // A run on a subscription harness: its own cost is 0 above (no bill per token), and this is
+    // what the same tokens would cost on the API. Null on a metered run.
+    apiEquivMicrousd: microusd("api_equiv_microusd"),
     inputTokens: bigint("input_tokens", { mode: "number" }).notNull().default(0),
     outputTokens: bigint("output_tokens", { mode: "number" }).notNull().default(0),
     lastSeq: integer("last_seq").notNull().default(0),
