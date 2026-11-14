@@ -286,7 +286,7 @@ steps:
       - packages/engine/src/runs/run-dir.ts
       - packages/plugins/cursor/test
       - packages/engine/test/runs
-    status: doing
+    status: done
 
   - id: review-c-fix2
     phase: verify
@@ -294,7 +294,7 @@ steps:
     title: "Re-check R1 and R2 (Opus)"
     depends_on: [c-fix2]
     artifacts: [docs/reviews/cursor-continuity-c.md]
-    status: todo
+    status: doing
 
   - id: live-c
     phase: verify
