@@ -139,7 +139,7 @@ steps:
     title: "Owner runs README step 4 on the homelab CLI (2026.11.10): per-run mcp.json plus allow rules or --approve-mcps, without --force. A fail drops C2 (human)"
     depends_on: [plan-approval]
     artifacts: []
-    status: todo
+    status: done
 
   - id: c-approval
     phase: plan

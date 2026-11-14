@@ -270,3 +270,35 @@ Acceptance:
 6. `mcp.json` is removed at cleanup, including when the config dir is persistent.
 7. The conformance suite passes with tools on and off. Live: Polvo on Cursor spawns a child,
    merges it, and `run_checks` longer than the hold returns a handle that `wait` resolves.
+
+## 4. Homelab CLI check results (2026-11-14, cursor-agent 2026.11.10-731fb78)
+
+Run by Nova over ssh as the admin user. HOME and CURSOR_CONFIG_DIR were throwaway dirs, with the
+signed-in Cursor login linked in. These results replace the mechanism in 2.2 where they differ.
+
+| Check | Result |
+| --- | --- |
+| `mcp.json` in `CURSOR_CONFIG_DIR` | **Not read.** No `polvo` namespace in runs; `mcp list` ignores it. |
+| `mcp.json` in `$HOME/.cursor/` | **Read.** Runs connect (initialize, tools/list) without any approval. `cursor-agent mcp list` **spawned the decoy stdio command** in it. |
+| `.mcp.json` in the work folder | Not read. |
+| Tool call with no allow rule; with `--approve-mcps`; with the allow rule in `$HOME/.cursor/cli-config.json` | **Rejected** ("User rejected MCP: polvo-check_word") in all three. |
+| Allow rule in `CURSOR_CONFIG_DIR/cli-config.json`: `Mcp(polvo:check_word)` | **Works.** `PELICAN-42`; one call reached the server. |
+| Same with `Mcp(polvo:*)` | Works. |
+| `Mcp(polvo-check_word)`, `Mcp(*)` | Rejected. |
+| A second server `other` in `mcp.json`, allow rules for `polvo` only | `other-check_word` **rejected**; rules scope by server. |
+| Shell with no config | Refused (`rejected`). |
+| Shell with a deny in `CURSOR_CONFIG_DIR/cli-config.json` | Refused ("Command blocked by permissions configuration"). The existing permission model holds. |
+| Shell with `--approve-mcps` (and no Shell allow) | **`curl --version` ran.** `--approve-mcps` widens what runs. **Never use it.** |
+| MCP tool that never answers | `MCP error -32001: Request timed out`; the run took 76 s in total, so the per-call timeout is about 60 s (to verify exactly). |
+
+**Mechanism for C2, revised:**
+- Write the `polvo` server to `$HOME/.cursor/mcp.json` of a **per-run HOME**. A space-wide HOME would mix runs and tokens.
+- Allow each granted tool as `Mcp(polvo:<tool>)` in the per-run `CURSOR_CONFIG_DIR/cli-config.json`.
+- Use no flags: never `--force`, never `--approve-mcps`.
+- Keep the deny on reading `$HOME/.cursor/` (SENSITIVE_HOME), because the file holds the run token.
+- Set `CURSOR_TOOL_CALL_HOLD_MS` to about 40 s, so long-held tools (`wait`) return before Cursor's ~60 s timeout.
+
+**New risk:**
+- Cursor starts every stdio server listed in `$HOME/.cursor/mcp.json`. `mcp list` was seen doing it; runs connect to the listed URL servers, so presumably stdio ones too.
+- So the per-run HOME must be fresh and written only by the plugin.
+- A command the agent may run (an allowed npm script) must not be able to write `$HOME/.cursor/` for a later run. A per-run HOME removed at the end closes that.
