@@ -147,7 +147,7 @@ steps:
     title: "Owner approves the C design in light of the CLI check (human)"
     depends_on: [c-design, c-cli-check]
     artifacts: []
-    status: todo
+    status: done
 
   - id: c-billing
     phase: implement
