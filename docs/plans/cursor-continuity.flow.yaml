@@ -76,7 +76,7 @@ steps:
       - packages/engine/src/threads/service.ts
       - packages/plugins/cursor/src/prompt.ts
       - packages/engine/test
-    status: doing
+    status: done
 
   - id: review-a-fix
     phase: verify
@@ -84,7 +84,7 @@ steps:
     title: "Re-review A's fixes against docs/reviews/cursor-continuity-a.md (Opus)"
     depends_on: [a-fix]
     artifacts: [docs/reviews/cursor-continuity-a.md]
-    status: todo
+    status: done
 
   - id: live-a
     phase: verify
@@ -180,7 +180,7 @@ steps:
       - packages/plugins/cursor/src/plugin.ts
       - packages/plugins/cursor/src/models.ts
       - apps/web/src/routes/settings
-    status: doing
+    status: done
 
   - id: c-mcp
     phase: implement
@@ -193,7 +193,7 @@ steps:
       - packages/plugins/cursor/src/files.ts
       - packages/plugins/cursor/src/plugin.ts
       - packages/plugins/cursor/test
-    status: todo
+    status: doing
 
   - id: review-c
     phase: verify

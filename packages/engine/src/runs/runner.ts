@@ -2170,7 +2170,8 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       prompt: SUMMARY_PROMPT,
       ref: `summary:${sessionId}`,
     });
-    const summary = text ? redactor.redact(clip(text, MAX_SUMMARY)) : "";
+    // Redacted whole, then clipped: a clip could cut a secret into a piece the redactor misses.
+    const summary = text ? clip(redactor.redact(text), MAX_SUMMARY) : "";
     return summary
       ? { summary, fromHarness: true }
       : { summary: await transcriptSummary(space, sessionId), fromHarness: false };
@@ -2192,14 +2193,17 @@ export function createRunner(r: RunnerDeps): EngineRuns {
         timeoutMs: o.askMs,
       }).catch(() => null);
       const text = await raceTimeout(ask, o.askMs, null);
-      const note = text ? redactor.redact(clip(text, MAX_SUMMARY)) : "";
+      const note = text ? clip(redactor.redact(text), MAX_SUMMARY) : "";
       if (note) return note;
     }
     // No answer (no resume, no fork, no budget, too slow, failed): the record of the turns, the
     // same one a harness without resume is given, after the note this session itself started from.
     const session = await inSpace(space, (db) => getSession(db, sessionId));
     const record = await conversationRecord(space, sessionId, null);
-    const earlier = session?.summary?.trim() ? clip(session.summary.trim(), MAX_SUMMARY) : "";
+    // Redacted again: a credential added since the note was stored is masked too.
+    const earlier = session?.summary?.trim()
+      ? clip(redactor.redact(session.summary.trim()), MAX_SUMMARY)
+      : "";
     if (!record) return earlier || null;
     return earlier
       ? `It started from this earlier note:\n${earlier}\n\nWhat was said after it, oldest first:\n${record}`
@@ -2288,7 +2292,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
         () => void handle.cancel(config.limits.killGraceMs).catch(() => undefined),
       );
       let text: string | null = null;
-      try {
+      const consume = (async () => {
         for await (const raw of handle.events) {
           const parsed = harnessEventSchema.safeParse(raw);
           if (!parsed.success) continue;
@@ -2298,6 +2302,18 @@ export function createRunner(r: RunnerDeps): EngineRuns {
           if (ev.kind === "result" && ev.ok) text = ev.text;
         }
         await handle.exit;
+        return true;
+      })();
+      try {
+        // A capped ask also stops waiting for a harness that ignores its cancel, so the network
+        // grant and the run folder are given up below and not held for as long as it hangs.
+        const ended = o.timeoutMs
+          ? await raceTimeout(consume, o.timeoutMs + config.limits.killGraceMs, false)
+          : await consume;
+        if (!ended) {
+          log.warn({ sessionId, ref: o.ref }, "a short ask did not stop when told; left behind");
+          return null;
+        }
       } finally {
         watchdog.stop();
       }
