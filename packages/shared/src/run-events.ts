@@ -284,6 +284,8 @@ export type RunEventBody =
       turns: number;
       costMicrousd: number;
       estimated: boolean;
+      /** A subscription run: what its own work would cost at API prices. Not money spent. */
+      apiEquivalentMicrousd?: number;
       inputTokens?: number;
       outputTokens?: number;
       /** How full the conversation is, when the program the agent thinks with reports it. */

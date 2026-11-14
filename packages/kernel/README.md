@@ -265,6 +265,7 @@ async function run(req: RunRequest) {
 | `createRunWatchdog({ timeoutMs, idleTimeoutMs }, onExpire)` | Wall-clock and idle timers for the engine: `touch()` on every event, `pause()`/`resume()` around a held tool call, `stop()`, `expired` |
 | `execCapture(bin, args, { env, timeoutMs })` | A short command for `probe` (`--version`). Never rejects: `{ ok, code, stdout, stderr, error }` |
 | `dropPrivileges`, `probeChildCaps`, `eventQueue`, `SETPRIV_BIN` | The pieces, for the engine and deploy checks |
+| `billingSettingsFields(help)`, `billingFromSettings(config, { estimateFactor? })` | The plugin's billing settings (metered or subscription, and the subscription turn and minute limits), and the `Harness.billing` they make |
 
 ---
 

@@ -137,6 +137,26 @@ export const DEFAULT_RUN_LIMITS: Omit<RunLimits, "maxCostMicrousd"> = {
   killGraceMs: 10_000,
 };
 
+/**
+ * How the owner pays for a harness. `metered`: per token, so the run's cost is real money and the
+ * dollar meter stops it. `subscription`: a flat plan, so the run's own cost is not a bill; it is
+ * kept as an API-equivalent figure, and turns and wall-clock stop the run instead.
+ */
+export const BILLING_MODES = ["metered", "subscription"] as const;
+export type BillingMode = (typeof BILLING_MODES)[number];
+
+/**
+ * The owner's declaration for a harness, from its plugin settings (not something the CLI can do,
+ * so not a capability). `maxTurns` and `timeoutMs` apply to subscription runs, under the engine's
+ * own limits. `estimateFactor` scales the engine's estimate for a harness that reports no cost.
+ */
+export interface HarnessBilling {
+  mode: BillingMode;
+  estimateFactor?: number;
+  maxTurns?: number;
+  timeoutMs?: number;
+}
+
 export interface RunAs {
   uid: number;
   gid: number;
@@ -300,6 +320,8 @@ export interface Harness {
    * `PluginSecrets.use`, whose guard refuses a result that carries it, so `fn` must not return it.
    */
   withUpstreamAuth?<T>(fn: (auth: UpstreamAuth) => T | Promise<T>): Promise<T | null>;
+  /** How the owner pays for this harness. Absent: `metered`. Read at the start of every run. */
+  billing?: HarnessBilling;
   /**
    * The harness contract the adapter implements. When set, the kernel refuses any value other
    * than `HARNESS_CONTRACT_VERSION` at registration. Absent: the current contract.
@@ -320,6 +342,8 @@ export function checkHarness(h: Harness): string[] {
     problems.push(
       `capabilities: ${caps.error.issues.map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`).join("; ")}`,
     );
+  if (h.billing !== undefined && !(BILLING_MODES as readonly string[]).includes(h.billing.mode))
+    problems.push(`billing.mode must be one of ${BILLING_MODES.join(", ")}`);
   if (!Array.isArray(h.modelHosts) || !h.modelHosts.every((x) => typeof x === "string"))
     problems.push("modelHosts must be a list of host names");
   for (const fn of ["models", "probe", "prepare", "start", "resume"] as const)

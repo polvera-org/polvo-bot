@@ -1,0 +1,67 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  billingFromSettings,
+  billingSettingsFields,
+  DEFAULT_SUBSCRIPTION_MAX_TURNS,
+  DEFAULT_SUBSCRIPTION_TIMEOUT_MIN,
+} from "../src/harness/index.js";
+import { checkHarness, settingsSchemaSchema, type Harness } from "../src/index.js";
+import { createFakeHarness } from "../src/testing/index.js";
+
+describe("harness billing settings", () => {
+  it("are valid settings fields with the engine's defaults", () => {
+    const fields = billingSettingsFields("How you pay.");
+    expect(settingsSchemaSchema.safeParse({ fields }).success).toBe(true);
+    expect(fields.map((f) => f.key)).toEqual([
+      "billing",
+      "subscriptionMaxTurns",
+      "subscriptionTimeoutMin",
+    ]);
+    expect(DEFAULT_SUBSCRIPTION_MAX_TURNS).toBe(80);
+    expect(DEFAULT_SUBSCRIPTION_TIMEOUT_MIN).toBe(30);
+  });
+
+  it("are metered unless subscription is chosen", () => {
+    expect(billingFromSettings({})).toEqual({ mode: "metered" });
+    expect(billingFromSettings({ billing: "metered", subscriptionMaxTurns: 3 })).toEqual({
+      mode: "metered",
+    });
+    expect(billingFromSettings({ billing: "nonsense" })).toEqual({ mode: "metered" });
+    expect(billingFromSettings({}, { estimateFactor: 2 })).toEqual({
+      mode: "metered",
+      estimateFactor: 2,
+    });
+    expect(billingFromSettings({}, { estimateFactor: 0 })).toEqual({ mode: "metered" });
+  });
+
+  it("turn subscription limits into turns and milliseconds, defaults for bad values", () => {
+    expect(billingFromSettings({ billing: "subscription" })).toEqual({
+      mode: "subscription",
+      maxTurns: 80,
+      timeoutMs: 30 * 60_000,
+    });
+    expect(
+      billingFromSettings({
+        billing: "subscription",
+        subscriptionMaxTurns: 12.7,
+        subscriptionTimeoutMin: 2.5,
+      }),
+    ).toEqual({ mode: "subscription", maxTurns: 12, timeoutMs: 150_000 });
+    expect(
+      billingFromSettings({
+        billing: "subscription",
+        subscriptionMaxTurns: 0,
+        subscriptionTimeoutMin: "x",
+      }),
+    ).toEqual({ mode: "subscription", maxTurns: 80, timeoutMs: 30 * 60_000 });
+  });
+
+  it("checkHarness refuses an unknown billing mode", () => {
+    const h = createFakeHarness();
+    expect(checkHarness({ ...h, billing: { mode: "subscription" } })).toEqual([]);
+    expect(
+      checkHarness({ ...h, billing: { mode: "free" } } as unknown as Harness),
+    ).toContain("billing.mode must be one of metered, subscription");
+  });
+});

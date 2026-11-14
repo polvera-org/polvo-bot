@@ -240,6 +240,8 @@ export const runEventBodySchema = z.discriminatedUnion("type", [
     turns: count,
     costMicrousd: count,
     estimated: z.boolean(),
+    /** A subscription run: what its own tokens would cost on the API. Not in `costMicrousd`. */
+    apiEquivalentMicrousd: count.optional(),
     inputTokens: count.optional(),
     outputTokens: count.optional(),
     /** Tokens the conversation holds now, when the harness reports context usage. */
