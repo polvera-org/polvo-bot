@@ -60,8 +60,8 @@ describe("harness billing settings", () => {
   it("checkHarness refuses an unknown billing mode", () => {
     const h = createFakeHarness();
     expect(checkHarness({ ...h, billing: { mode: "subscription" } })).toEqual([]);
-    expect(
-      checkHarness({ ...h, billing: { mode: "free" } } as unknown as Harness),
-    ).toContain("billing.mode must be one of metered, subscription");
+    expect(checkHarness({ ...h, billing: { mode: "free" } } as unknown as Harness)).toContain(
+      "billing.mode must be one of metered, subscription",
+    );
   });
 });
