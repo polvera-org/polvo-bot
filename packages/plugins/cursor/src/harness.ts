@@ -37,6 +37,8 @@ import { CURSOR_DEFAULT_MODEL, mergeModels, parseModelList, RETIRED_MODELS } fro
 import {
   cursorCliConfig,
   extraDirsOf,
+  homeExecFiles,
+  homeExecRefused,
   repoPermissionFiles,
   repoPermissionsRefused,
 } from "./permissions.js";
@@ -311,6 +313,11 @@ export function createCursorHarness(o: CursorHarnessOptions = {}): Harness {
           planted.map((f) => (f.startsWith(req.workdir + sep) ? relative(req.workdir, f) : f)),
         ),
       );
+    // F1: the scan above stops at HOME, but the CLI reads `<HOME>/.cursor/mcp.json` itself and
+    // starts what it lists. Refused here, so Check continue and the test prompt are covered too.
+    const home = childEnv.HOME ?? req.home;
+    const starters = await homeExecFiles(home);
+    if (starters.length) throw new Error(homeExecRefused(starters));
     const files = await writeRunFiles(req, {
       persistentConfig: features.resume,
       withSkills: !summary,
@@ -673,32 +680,41 @@ export async function deepCheck(o: {
   const root = await mkdtemp(join(tmpdir(), "polvo-cursor-check-"));
   try {
     const harness = createCursorHarness({ bin: o.bin });
-    const prepared = await harness.prepare({
-      runId: "deep-check",
-      prompt: "Reply with the single word ok.",
-      attachments: [],
-      workdir: root,
-      home: o.env.HOME ?? root,
-      runDir: root,
-      conversationId: null,
-      model: null,
-      instructions: "",
-      skills: [],
-      mcp: null,
-      permission: "read",
-      network: false,
-      env: o.env,
-      limits: {
-        timeoutMs: 90_000,
-        idleTimeoutMs: 90_000,
-        maxTurns: 1,
-        maxCostMicrousd: 0,
-        killGraceMs: 1_000,
-      },
-      priorCostMicrousd: 0,
-      runAs: null,
-      purpose: "summary",
-    });
+    // A refusal (F1: a file in HOME's .cursor that would start a program) is the answer.
+    let prepared: PreparedRun;
+    try {
+      prepared = await harness.prepare({
+        runId: "deep-check",
+        prompt: "Reply with the single word ok.",
+        attachments: [],
+        workdir: root,
+        home: o.env.HOME ?? root,
+        runDir: root,
+        conversationId: null,
+        model: null,
+        instructions: "",
+        skills: [],
+        mcp: null,
+        permission: "read",
+        network: false,
+        env: o.env,
+        limits: {
+          timeoutMs: 90_000,
+          idleTimeoutMs: 90_000,
+          maxTurns: 1,
+          maxCostMicrousd: 0,
+          killGraceMs: 1_000,
+        },
+        priorCostMicrousd: 0,
+        runAs: null,
+        purpose: "summary",
+      });
+    } catch (err) {
+      return {
+        ok: false,
+        message: `The test prompt could not run (${err instanceof Error ? err.message : String(err)})`,
+      };
+    }
     const [bin, ...args] = prepared.argv;
     const out = await execCapture(
       bin!,
