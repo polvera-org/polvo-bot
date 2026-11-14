@@ -207,6 +207,20 @@ export function extraDirRules(dirs: string[], edit: boolean): { allow: string[];
   };
 }
 
+/**
+ * Write denies for a folder and everything under it. `<dir>/*` holds on 2025.09.12 (each `*`
+ * becomes `.*` over the whole path); a minimatch-style glob stops `*` at `/`, so `<dir>/**` is
+ * added for the nested files. Under the regex reading `**` is `.*.*`, which still matches.
+ */
+function writeTree(dir: string): string[] {
+  return [`Write(${dir}/*)`, `Write(${dir}/**)`];
+}
+
+/** Read and write denies for a folder, the folder itself and everything under it (see `writeTree`). */
+function readWriteTree(dir: string): string[] {
+  return [`Read(${dir})`, `Read(${dir}/*)`, `Read(${dir}/**)`, ...writeTree(dir)];
+}
+
 export interface CursorConfigInput {
   req: RunRequest;
   /** Where the skills were written, or null. Must stay readable. */
@@ -243,21 +257,12 @@ export function cursorPermissions(o: CursorConfigInput): { allow: string[]; deny
     ...DENIED_SHELL.map((c) => `Shell(${c})`),
     ...DENIED_READ.map((p) => `Read(${p})`),
     ...DENIED_WRITE.map((p) => `Write(${p})`),
-    ...homes.flatMap((h) =>
-      SENSITIVE_HOME.flatMap((p) => [
-        `Read(${resolve(h, p)})`,
-        `Read(${resolve(h, p)}/*)`,
-        `Write(${resolve(h, p)}/*)`,
-      ]),
-    ),
+    ...homes.flatMap((h) => SENSITIVE_HOME.flatMap((p) => readWriteTree(resolve(h, p)))),
     // Other sessions' chats are whole transcripts: file contents and command output included.
-    ...homes.flatMap((h) => [
-      `Read(${resolve(h, CHAT_STORE)})`,
-      `Read(${resolve(h, CHAT_STORE)}/*)`,
-      `Write(${resolve(h, CHAT_STORE)}/*)`,
-    ]),
-    `Write(${resolve(req.runDir)}/*)`,
-    `Write(${resolve(o.configDir)}/*)`,
+    // They sit four folders down (`<sha16>/chats/<md5>/<id>/store.db`), hence the `/**` rules.
+    ...homes.flatMap((h) => readWriteTree(resolve(h, CHAT_STORE))),
+    ...writeTree(resolve(req.runDir)),
+    ...writeTree(resolve(o.configDir)),
     // The agent's memory is linked into the workdir from outside it: its root stays open too.
     ...extraRules.deny,
     ...outsideDenies([
