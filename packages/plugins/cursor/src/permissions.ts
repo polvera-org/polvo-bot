@@ -26,6 +26,7 @@ import { lstat, readdir } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
 
 import type { RunRequest } from "@polvo/kernel";
+import { execCapture, type SpawnFn } from "@polvo/kernel/harness";
 
 import { checkToolNames, mcpAllow } from "./mcp.js";
 
@@ -312,7 +313,10 @@ export function cursorPermissions(o: CursorConfigInput): { allow: string[]; deny
  * HOME the child sees): the owner's own home folder is theirs, not the repository's.
  * Returns the files found, as absolute paths.
  */
-export async function repoPermissionFiles(workdir: string, stopAt: string[] = []): Promise<string[]> {
+export async function repoPermissionFiles(
+  workdir: string,
+  stopAt: string[] = [],
+): Promise<string[]> {
   const found: string[] = [];
   const stops = new Set(stopAt.map((s) => resolve(s)));
   const jsonIn = async (dir: string, match: (name: string) => boolean): Promise<string[]> => {
@@ -324,7 +328,13 @@ export async function repoPermissionFiles(workdir: string, stopAt: string[] = []
     if (stops.has(dir)) break;
     found.push(...(await jsonIn(join(dir, ".cursor"), (n) => n.endsWith(".json"))));
     found.push(...(await jsonIn(join(dir, ".claude"), (n) => /^settings.*\.json$/.test(n))));
-    if (await lstat(join(dir, ".git")).then(() => true, () => false)) break;
+    if (
+      await lstat(join(dir, ".git")).then(
+        () => true,
+        () => false,
+      )
+    )
+      break;
     const up = dirname(dir);
     if (up === dir) break;
     dir = up;
@@ -349,19 +359,82 @@ export const repoPermissionsRefused = (files: string[]): string =>
  */
 export const HOME_EXEC_FILES = ["mcp.json", "hooks.json"] as const;
 
+/** GNU stat: without `-L` it does not follow a symlink, like `lstat`. Linux only, as `runAs` is. */
+export const STAT_BIN = "/usr/bin/stat";
+
+/** The two answers that mean "not there"; any other answer means the file could not be checked. */
+const ABSENT_CODES = new Set(["ENOENT", "ENOTDIR"]);
+/** The same two, as GNU coreutils prints them under `LC_ALL=C`. */
+const ABSENT_STDERR = /: (No such file or directory|Not a directory)$/;
+
+export interface HomeCheckOptions {
+  /**
+   * The run user. In users mode the space HOME is that user's and mode 0700, and the host holds
+   * no capability to look inside it, so the check runs as that user (`stat` through the harness
+   * child's own privilege drop). Null: the host looks itself.
+   */
+  runAs?: RunRequest["runAs"];
+  /** Tests record the command instead of running it. */
+  spawnFn?: SpawnFn;
+}
+
+/** The refusal when a file could not be checked: the run never goes ahead (fail closed). */
+export const homeExecUnchecked = (file: string, why: string): string =>
+  `polvo could not check whether ${file} exists (${why}), so it does not run Cursor: a file there would make Cursor start another program on every run. Make the folder readable by the user Cursor runs as, then try again.`;
+
+/** Thrown by `pathPresent` when the answer is neither "there" nor "no such file". */
+export class PathUncheckedError extends Error {
+  constructor(
+    readonly path: string,
+    readonly why: string,
+  ) {
+    super(`could not check ${path} (${why})`);
+  }
+}
+
 /**
- * The `HOME_EXEC_FILES` present under `<home>/.cursor`, as absolute paths. `lstat`: a symlink
- * counts, wherever it points and even when it points nowhere. Never removes anything: in
- * development HOME is the owner's own.
+ * Whether `file` exists, without following a symlink (a dangling one counts). As the run user
+ * when `o.runAs` is set (`HomeCheckOptions`), else as the host. Only ENOENT and ENOTDIR mean
+ * absent; any other answer throws `PathUncheckedError`, so a caller can fail closed.
  */
-export async function homeExecFiles(home: string): Promise<string[]> {
+export async function pathPresent(file: string, o: HomeCheckOptions = {}): Promise<boolean> {
+  if (!o.runAs) {
+    try {
+      await lstat(file);
+      return true;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code ?? "";
+      if (ABSENT_CODES.has(code)) return false;
+      throw new PathUncheckedError(file, code || String(err));
+    }
+  }
+  const out = await execCapture(STAT_BIN, ["--printf=%F", "--", file], {
+    env: { PATH: "/usr/bin:/bin", LC_ALL: "C" },
+    runAs: o.runAs,
+    timeoutMs: 10_000,
+    ...(o.spawnFn ? { spawnFn: o.spawnFn } : {}),
+  });
+  if (out.ok) return true;
+  const said = out.stderr.trim();
+  if (out.code === 1 && !said.includes("\n") && ABSENT_STDERR.test(said)) return false;
+  throw new PathUncheckedError(file, said || out.error || "no answer");
+}
+
+/**
+ * The `HOME_EXEC_FILES` present under `<home>/.cursor`, as absolute paths. A symlink counts,
+ * wherever it points and even when it points nowhere. Fails closed: any answer other than "no
+ * such file" throws (`homeExecUnchecked`). With `runAs` the check runs as the run user
+ * (`HomeCheckOptions`). Never removes anything: in development HOME is the owner's own.
+ */
+export async function homeExecFiles(home: string, o: HomeCheckOptions = {}): Promise<string[]> {
   const files = HOME_EXEC_FILES.map((n) => join(resolve(home), ".cursor", n));
   const present = await Promise.all(
     files.map((f) =>
-      lstat(f).then(
-        () => true,
-        () => false,
-      ),
+      pathPresent(f, o).catch((err: unknown) => {
+        if (err instanceof PathUncheckedError)
+          throw new Error(homeExecUnchecked(err.path, err.why));
+        throw err;
+      }),
     ),
   );
   return files.filter((_, i) => present[i]);
@@ -373,9 +446,12 @@ export const homeExecRefused = (files: string[]): string => {
   return `Cursor's home folder holds ${one ? "a file" : "files"} that make Cursor start other programs on every run (${files.join(", ")}). polvo does not run Cursor while ${one ? "it is" : "they are"} there: a program listed there would start with the run's Cursor key, whatever the run is allowed to do. polvo never writes ${one ? "this file" : "these files"} there: its own mcp.json goes only into a fresh home folder made for one run with polvo's tools. In development this is your own home folder: move ${one ? "it" : "them"} aside while polvo runs Cursor (for example, rename to ${files[0]}.off). In a space, an earlier run may have written ${one ? "it" : "them"}: look at what ${one ? "it starts" : "they start"}, then remove ${one ? "it" : "them"}.`;
 };
 
-/** Throws `homeExecRefused` when any of `homes` holds a `HOME_EXEC_FILES` entry. */
-export async function refuseHomeExec(homes: string[]): Promise<void> {
-  const found = (await Promise.all([...new Set(homes)].map((h) => homeExecFiles(h)))).flat();
+/**
+ * Throws `homeExecRefused` when any of `homes` holds a `HOME_EXEC_FILES` entry, and
+ * `homeExecUnchecked` when one could not be checked. `o.runAs`: checked as the run user.
+ */
+export async function refuseHomeExec(homes: string[], o: HomeCheckOptions = {}): Promise<void> {
+  const found = (await Promise.all([...new Set(homes)].map((h) => homeExecFiles(h, o)))).flat();
   if (found.length) throw new Error(homeExecRefused([...new Set(found)]));
 }
 

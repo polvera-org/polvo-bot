@@ -312,6 +312,33 @@ describe("execCapture", () => {
       }),
     ).toMatchObject({ ok: false, error: "timeout" });
   });
+
+  it("runs as runAs through setpriv, like a harness child", async () => {
+    const spawned: { bin: string; args: string[] }[] = [];
+    const spawnFn: SpawnFn = (bin, args) => {
+      spawned.push({ bin, args });
+      const child = Object.assign(new EventEmitter(), {
+        stdout: new PassThrough(),
+        stderr: new PassThrough(),
+        stdin: new PassThrough(),
+        pid: undefined,
+      });
+      queueMicrotask(() => {
+        child.stdout.end();
+        child.emit("close", 0, null);
+      });
+      return child as never;
+    };
+    const out = await execCapture("/usr/bin/stat", ["--", "/x"], {
+      env: {},
+      runAs: { uid: 2001, gid: 2002 },
+      spawnFn,
+    });
+    expect(out.ok).toBe(true);
+    expect(spawned[0]).toEqual(
+      dropPrivileges("/usr/bin/stat", ["--", "/x"], { uid: 2001, gid: 2002 }),
+    );
+  });
 });
 
 describe("createRunWatchdog", () => {

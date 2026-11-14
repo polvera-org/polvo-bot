@@ -276,7 +276,8 @@ export interface ExecResult {
 
 /**
  * Runs a short command and captures its output, for `Harness.probe` (`claude --version`). Exact
- * env, own process group, killed as a tree at the timeout. Never rejects.
+ * env, own process group, killed as a tree at the timeout. Never rejects. With `runAs` it runs as
+ * that user, through the same privilege drop as a harness child.
  */
 export async function execCapture(
   bin: string,
@@ -286,6 +287,7 @@ export async function execCapture(
     timeoutMs?: number;
     cwd?: string;
     stdin?: string;
+    runAs?: RunAs | null;
     spawnFn?: SpawnFn;
   },
 ): Promise<ExecResult> {
@@ -297,6 +299,7 @@ export async function execCapture(
     onLine: (line) => lines.push(line),
     ...(opts.cwd ? { cwd: opts.cwd } : {}),
     ...(opts.stdin !== undefined ? { stdin: opts.stdin } : {}),
+    ...(opts.runAs ? { runAs: opts.runAs } : {}),
     ...(opts.spawnFn ? { spawnFn: opts.spawnFn } : {}),
   });
   let timedOut = false;

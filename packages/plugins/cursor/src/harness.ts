@@ -346,7 +346,8 @@ export function createCursorHarness(o: CursorHarnessOptions = {}): Harness {
     // F1: the scan above stops at HOME, but the CLI reads `<HOME>/.cursor/mcp.json` itself and
     // starts what it lists. Checked on the HOME the run would otherwise use (and the space's)
     // before a tools run's own HOME is written: a planted file refuses every run, polvo's never.
-    await refuseHomeExec(stops);
+    // As the run user when there is one: the host cannot look inside a users-mode space HOME.
+    await refuseHomeExec(stops, { runAs: req.runAs });
     const files = await writeRunFiles(req, {
       persistentConfig: features.resume,
       withSkills: !summary,

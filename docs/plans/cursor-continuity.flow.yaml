@@ -265,7 +265,7 @@ steps:
       - packages/plugins/cursor/src/mcp.ts
       - packages/plugins/claude/src
       - packages/plugins/cursor/test
-    status: doing
+    status: done
 
   - id: review-c-fix
     phase: verify
@@ -273,13 +273,34 @@ steps:
     title: "Re-check F1-F4 against docs/reviews/cursor-continuity-c.md (Opus)"
     depends_on: [c-fix]
     artifacts: [docs/reviews/cursor-continuity-c.md]
+    status: done
+
+  - id: c-fix2
+    phase: implement
+    agent: ada
+    title: "Re-check C fixes for users mode: R1 the HOME guard runs as the run user and fails closed on any error but ENOENT (on the A+B branch first, then merged into C), linkSignIn the same; R2 removeRunDir removes each runDir child as the run user, then the host removes runDir (Opus)"
+    depends_on: [review-c-fix]
+    artifacts:
+      - packages/plugins/cursor/src/permissions.ts
+      - packages/plugins/cursor/src/files.ts
+      - packages/engine/src/runs/run-dir.ts
+      - packages/plugins/cursor/test
+      - packages/engine/test/runs
+    status: doing
+
+  - id: review-c-fix2
+    phase: verify
+    agent: nebula
+    title: "Re-check R1 and R2 (Opus)"
+    depends_on: [c-fix2]
+    artifacts: [docs/reviews/cursor-continuity-c.md]
     status: todo
 
   - id: live-c
     phase: verify
     agent: nicolas
     title: "Owner deploys and checks: Polvo on Cursor spawns a child and merges it; a long Cursor run is stopped by turns, not by an estimated dollar cap (human)"
-    depends_on: [review-c-fix, live-b]
+    depends_on: [review-c-fix2, live-b]
     artifacts: []
     status: todo
 
