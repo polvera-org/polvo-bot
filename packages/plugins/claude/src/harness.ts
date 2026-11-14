@@ -345,7 +345,13 @@ export function createClaudeHarness(o: ClaudeHarnessOptions = {}): Harness {
       const lend = o.auth;
       if (!lend) return null;
       return lend(async (auth) => {
+        // The engine read `billing` before asking for this grant. If it said subscription (the
+        // run has no dollar cap) and the key lent now is billed per token, no proxy token is
+        // minted for it: the credential is marked, so the run is refused at its start and the
+        // next one is metered.
+        const plannedSubscription = effectiveBilling(o.billing, credential).mode === "subscription";
         observe(auth);
+        if (plannedSubscription && isApiKeyAuth(auth)) throw new Error(API_KEY_NOT_SUBSCRIPTION);
         const upstream = upstreamAuthOf(auth);
         return upstream ? await fn(upstream) : null;
       });

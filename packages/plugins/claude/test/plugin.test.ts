@@ -614,6 +614,72 @@ describe("billing", () => {
     }
   });
 
+  it("F4: an API key first seen at the proxy grant of a subscription run gets no grant, and the run is refused", async () => {
+    const h = createClaudeHarness({
+      bin: FAKE_CLI_PATH,
+      auth: fixedAuth({ kind: "token", value: API_KEY }),
+      billing: { mode: "subscription" },
+      credential: { apiKey: false },
+    });
+    // What the engine does: read billing, ask for a grant, then start the run.
+    expect(h.billing?.mode).toBe("subscription");
+    let granted = false;
+    const grant = h.withUpstreamAuth!(() => {
+      granted = true;
+      return "polvo-run-token";
+    });
+    await expect(grant).rejects.toThrow(API_KEY_NOT_SUBSCRIPTION);
+    await grant.catch((err: unknown) => expect(String(err)).not.toContain(API_KEY));
+    expect(granted).toBe(false);
+    expect(h.billing?.mode).toBe("metered");
+    // The engine starts the run without the proxy (the grant failed): refused, not uncapped.
+    const req = tempRunRequest();
+    try {
+      const { events } = await collectRun(
+        await h.start({ ...req, limits: { ...req.limits, maxCostMicrousd: Infinity } }),
+      );
+      expect(events).toEqual([{ kind: "error", message: API_KEY_NOT_SUBSCRIPTION, fatal: true }]);
+    } finally {
+      removeRunDirs(req);
+    }
+  });
+
+  it("F4: a proxied uncapped run is refused when the grant already marked the key", async () => {
+    const h = createClaudeHarness({
+      bin: FAKE_CLI_PATH,
+      auth: fixedAuth({ kind: "token", value: API_KEY }),
+      billing: { mode: "subscription" },
+      credential: { apiKey: false },
+    });
+    await h.withUpstreamAuth!(() => "t").catch(() => undefined);
+    const req = tempRunRequest({ modelProxy: { url: "http://127.0.0.1:4423", token: "polvo-run-x" } });
+    try {
+      const { events } = await collectRun(
+        await h.start({ ...req, limits: { ...req.limits, maxCostMicrousd: Infinity } }),
+      );
+      expect(events).toEqual([{ kind: "error", message: API_KEY_NOT_SUBSCRIPTION, fatal: true }]);
+    } finally {
+      removeRunDirs(req);
+    }
+  });
+
+  it("F4: once metered, an API key is granted as before; a setup token on subscription too", async () => {
+    for (const [value, billing, credential] of [
+      [API_KEY, { mode: "subscription" }, { apiKey: true }],
+      [API_KEY, { mode: "metered" }, { apiKey: false }],
+      [API_KEY, { mode: "subscription" }, { apiKey: null }],
+      [TOKEN, { mode: "subscription" }, { apiKey: false }],
+    ] as const) {
+      const h = createClaudeHarness({
+        bin: FAKE_CLI_PATH,
+        auth: fixedAuth({ kind: "token", value }),
+        billing,
+        credential: { ...credential },
+      });
+      expect(await h.withUpstreamAuth!(() => "polvo-run-token")).toBe("polvo-run-token");
+    }
+  });
+
   it("an uncapped run with a setup token starts, with no --max-budget-usd", async () => {
     const { echo } = await echoRun({
       env: { HOME: "/Users/dev", USER: "dev" },
