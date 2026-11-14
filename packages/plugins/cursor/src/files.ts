@@ -3,12 +3,13 @@
 // into the checkout or into the space's own HOME. The API key travels in the env; the one file
 // with a secret is the per-run `mcp.json` (the run's MCP token), removed with the run.
 import { createHash } from "node:crypto";
-import { chmod, chown, lstat, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, chown, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
 
 import type { RunRequest, RunSkill } from "@polvo/kernel";
 
 import { checkMcpServer, mcpJson, RUN_HOME_PREFIX } from "./mcp.js";
+import { pathPresent, PathUncheckedError, type HomeCheckOptions } from "./permissions.js";
 
 const FILE_MODE = 0o640;
 const DIR_MODE = 0o750;
@@ -51,18 +52,27 @@ export interface RunTools {
  */
 export const SIGN_IN_PATHS = [".config/cursor", ".cursor/auth.json"];
 
-/** Links the stored login of `from` into the run's HOME; the CLI then finds it as before. */
+/**
+ * Links the stored login of `from` into the run's HOME; the CLI then finds it as before. In users
+ * mode `from` is the space HOME, the run user's and mode 0700, so it is looked into as the run
+ * user (`pathPresent`). A login that cannot be checked fails the run with the reason, rather than
+ * starting it signed out.
+ */
 export async function linkSignIn(
   from: string,
   home: string,
   req: Pick<RunRequest, "runAs">,
+  o: Pick<HomeCheckOptions, "spawnFn"> = {},
 ): Promise<void> {
   for (const rel of SIGN_IN_PATHS) {
     const target = join(from, rel);
-    const exists = await lstat(target).then(
-      () => true,
-      () => false,
-    );
+    const exists = await pathPresent(target, { runAs: req.runAs, ...o }).catch((err: unknown) => {
+      if (err instanceof PathUncheckedError)
+        throw new Error(
+          `polvo could not check for a Cursor sign-in at ${err.path} (${err.why}), so it does not start a run with polvo's tools signed out.`,
+        );
+      throw err;
+    });
     if (!exists) continue;
     const parent = dirname(join(home, rel));
     if (parent !== home) await shareWithRun(parent, req, RUN_HOME_MODE);

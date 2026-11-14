@@ -15,12 +15,14 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
+import { EventEmitter } from "node:events";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { PassThrough } from "node:stream";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { MCP_SERVER_NAME, type RunRequest } from "@polvo/kernel";
-import { buildHarnessEnv } from "@polvo/kernel/harness";
+import { buildHarnessEnv, SETPRIV_BIN, type SpawnFn } from "@polvo/kernel/harness";
 import {
   collectRun,
   createTestHost,
@@ -30,7 +32,7 @@ import {
 } from "@polvo/kernel/testing";
 
 import { fixedAuth, NOT_SIGNED_IN, type CursorAuth } from "../src/auth.js";
-import { configDirFor } from "../src/files.js";
+import { configDirFor, linkSignIn, SIGN_IN_PATHS } from "../src/files.js";
 import {
   createCursorHarness,
   CURSOR_DEV_LIMITS,
@@ -390,6 +392,61 @@ describe("what a run with polvo's tools gets", () => {
       '{"fake":true}',
     );
     expect(existsSync(join(login, ".cursor", "auth.json"))).toBe(true);
+  });
+
+  // R1 (users mode): the space HOME is the run user's, 0700; the host cannot look into it.
+  describe("linkSignIn with a run user", () => {
+    // Answers like GNU stat run through setpriv, and records each call.
+    const statAs = (answer: (file: string) => { code: number; stderr?: string }) => {
+      const calls: { bin: string; args: string[] }[] = [];
+      const spawnFn: SpawnFn = (bin, args) => {
+        calls.push({ bin, args });
+        const child = Object.assign(new EventEmitter(), {
+          stdout: new PassThrough(),
+          stderr: new PassThrough(),
+          stdin: new PassThrough(),
+          pid: undefined,
+        });
+        const a = answer(args.at(-1)!);
+        queueMicrotask(() => {
+          if (a.stderr) child.stderr.write(a.stderr);
+          child.stdout.end();
+          child.emit("close", a.code, null);
+        });
+        return child as never;
+      };
+      return { calls, spawnFn };
+    };
+    // The host's own gid: the link's parent is chowned to it, which a test can do unprivileged.
+    const runAs = { uid: 2001, gid: process.getgid?.() ?? 0 };
+    const from = "/srv/polvo/homes/s1";
+
+    it("checks as the run user and links what it finds", async () => {
+      const home = temp();
+      const { calls, spawnFn } = statAs((f) =>
+        f.endsWith(".config/cursor")
+          ? { code: 0 }
+          : { code: 1, stderr: `stat: cannot statx '${f}': No such file or directory\n` },
+      );
+      await linkSignIn(from, home, { runAs }, { spawnFn });
+      expect(calls.map((c) => c.args.at(-1))).toEqual(SIGN_IN_PATHS.map((p) => join(from, p)));
+      for (const c of calls) {
+        expect(c.bin).toBe(SETPRIV_BIN);
+        expect(c.args).toContain("--reuid=2001");
+      }
+      expect(readlinkSync(join(home, ".config", "cursor"))).toBe(join(from, ".config", "cursor"));
+      expect(existsSync(join(home, ".cursor"))).toBe(false);
+    });
+
+    it("an answer other than 'no such file' fails, never signed out", async () => {
+      const { spawnFn } = statAs((f) => ({
+        code: 1,
+        stderr: `stat: cannot statx '${f}': Permission denied\n`,
+      }));
+      await expect(linkSignIn(from, temp(), { runAs }, { spawnFn })).rejects.toThrow(
+        /could not check for a Cursor sign-in at .*Permission denied/,
+      );
+    });
   });
 
   it("a login HOME with its own mcp.json is refused, not copied or hidden behind the run's HOME", async () => {
