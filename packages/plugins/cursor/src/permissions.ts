@@ -336,6 +336,44 @@ export const repoPermissionsRefused = (files: string[]): string =>
   `This folder holds ${files.length === 1 ? "a permission file" : "permission files"} Cursor would read as its own rules (${files.join(", ")}). polvo does not run Cursor here, because a repository could widen what Cursor may run that way. Remove ${files.length === 1 ? "it" : "them"}, or use Claude Code for this workspace.`;
 
 /**
+ * Files under `<HOME>/.cursor` that make cursor-agent start a program (review C, F1). The list is
+ * explicit; add a file here when a CLI version is seen to run something from it.
+ * - `mcp.json`: 2026.11.10 reads `$HOME/.cursor/mcp.json` and spawns every stdio server in it at
+ *   start, before any tool call and whatever the run's permissions (seen on the homelab: even
+ *   `cursor-agent mcp list` spawned a decoy). CURSOR_CONFIG_DIR does not move it.
+ * - `hooks.json`: Cursor's hooks run a command on agent events. Not in the 2025.09.12 bundle;
+ *   whether 2026.x reads the user-level file in print mode has not been checked, so it is refused
+ *   too.
+ * The space HOME is writable by the run user, so an edit run's allowed build script could plant
+ * one for every later run in the space.
+ */
+export const HOME_EXEC_FILES = ["mcp.json", "hooks.json"] as const;
+
+/**
+ * The `HOME_EXEC_FILES` present under `<home>/.cursor`, as absolute paths. `lstat`: a symlink
+ * counts, wherever it points and even when it points nowhere. Never removes anything: in
+ * development HOME is the owner's own.
+ */
+export async function homeExecFiles(home: string): Promise<string[]> {
+  const files = HOME_EXEC_FILES.map((n) => join(resolve(home), ".cursor", n));
+  const present = await Promise.all(
+    files.map((f) =>
+      lstat(f).then(
+        () => true,
+        () => false,
+      ),
+    ),
+  );
+  return files.filter((_, i) => present[i]);
+}
+
+/** Says which file and why, and how to move it aside; the same for a space and development. */
+export const homeExecRefused = (files: string[]): string => {
+  const one = files.length === 1;
+  return `Cursor's home folder holds ${one ? "a file" : "files"} that make Cursor start other programs on every run (${files.join(", ")}). polvo does not run Cursor while ${one ? "it is" : "they are"} there: a program listed there would start with the run's Cursor key, whatever the run is allowed to do. polvo never writes ${one ? "this file" : "these files"}. In development this is your own home folder: move ${one ? "it" : "them"} aside while polvo runs Cursor (for example, rename to ${files[0]}.off). In a space, an earlier run may have written ${one ? "it" : "them"}: look at what ${one ? "it starts" : "they start"}, then remove ${one ? "it" : "them"}.`;
+};
+
+/**
  * The whole file. `channel: "static"` turns off the CLI's background update check during runs
  * (the bundle skips it for that channel); the schema accepts static | prod | lab.
  */
