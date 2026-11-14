@@ -1,0 +1,4 @@
+{"type":"system","subtype":"init","apiKeySource":"env","cwd":"/work/project","session_id":"11111111-2222-4333-8444-555555555503","model":"Auto","permissionMode":"default"}
+{"type":"user","message":{"role":"user","content":[{"type":"text","text":"Remember the word polvo0a1b2c3d. Reply with ok."}]},"session_id":"11111111-2222-4333-8444-555555555503"}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"ok"}]},"session_id":"11111111-2222-4333-8444-555555555503"}
+{"type":"result","subtype":"success","duration_ms":1900,"duration_api_ms":1900,"is_error":false,"result":"ok","session_id":"11111111-2222-4333-8444-555555555503"}

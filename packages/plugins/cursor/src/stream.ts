@@ -266,6 +266,9 @@ function mapToolCall(msg: Rec, state: CursorStreamState): HarnessEvent[] {
   return [];
 }
 
+/** How the notice begins when a resumed run reports another chat id than the one it was given. */
+export const CHAT_MISMATCH = "cursor-agent reported chat";
+
 function mapSystem(msg: Rec, state: CursorStreamState): HarnessEvent[] {
   if (msg.subtype !== "init") return [];
   const id = str(msg.session_id);
@@ -277,7 +280,7 @@ function mapSystem(msg: Rec, state: CursorStreamState): HarnessEvent[] {
     return [
       {
         kind: "error",
-        message: `cursor-agent reported chat ${id}, expected ${state.conversationId}`,
+        message: `${CHAT_MISMATCH} ${id}, expected ${state.conversationId}`,
         fatal: false,
       },
     ];
