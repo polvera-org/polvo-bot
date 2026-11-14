@@ -21,7 +21,6 @@ export async function removeRunDir(
   ops: Pick<RunDirOps, "removeDirectory"> & Partial<Pick<RunDirOps, "rm">>,
 ): Promise<void> {
   const hostRm = ops.rm ?? ((p: string) => rm(p, { recursive: true, force: true }));
-  if (users && runAs)
-    await ops.removeDirectory({ path: runDir, runAs }).catch(() => undefined);
+  if (users && runAs) await ops.removeDirectory({ path: runDir, runAs }).catch(() => undefined);
   await hostRm(runDir).catch(() => undefined);
 }
