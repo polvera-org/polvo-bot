@@ -27,6 +27,7 @@ import type {
   FinalReport,
   Grants,
   Harness,
+  HarnessBilling,
   HarnessEvent,
   HarnessModel,
   Origin,
@@ -77,12 +78,16 @@ import type { Release } from "@polvo/workspaces";
 import type { EngineApprovals } from "../approvals/index.js";
 import type { EngineAudit } from "../audit/index.js";
 import {
+  billingOf,
   createCostEstimator,
   createRunMeter,
   describeRefusal,
   formatMicrousd,
+  harnessCostCap,
+  isSubscription,
+  runLimitsFor,
 } from "../budget/index.js";
-import type { CostEstimator, RunMeter } from "../budget/index.js";
+import type { CostEstimator, EngineLimits, RunMeter } from "../budget/index.js";
 import { inSpace } from "../core/context.js";
 import type { EngineDeps, SpaceRuntime, Spaces } from "../core/context.js";
 import { EngineError, pausedError } from "../core/errors.js";
@@ -346,7 +351,19 @@ interface Active {
   heldFatal: string | null;
   /** The session's earlier runs: how many, and their input tokens (the chat bound). */
   chat: { runs: number; inputTokens: number };
+  /** How the harness is paid for, read when the run starts (`Harness.billing`). */
+  billing: HarnessBilling;
+  /** The engine's limits, lowered by a subscription's own (`runLimitsFor`). */
+  limits: EngineLimits;
 }
+
+/**
+ * What the session's earlier runs cost on the harness's own count (it may report the
+ * conversation's cumulative cost). A subscription run stores 0 as its cost, so its
+ * API-equivalent figure stands in.
+ */
+const priorCostOf = (runs: Pick<Run, "costMicrousd" | "apiEquivMicrousd">[]): number =>
+  runs.reduce((sum, p) => sum + p.costMicrousd + (p.apiEquivMicrousd ?? 0), 0);
 
 const STATE_OF_REASON: Record<EndReason, RunState> = {
   user: "cancelled",
@@ -834,6 +851,8 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       resumed: false,
       heldFatal: null,
       chat: { runs: 0, inputTokens: 0 },
+      billing: { mode: "metered" },
+      limits: { ...config.limits },
     };
     a.log = new RunLog({
       runId: run.id,
@@ -1117,6 +1136,10 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       mcp: RunRequest["mcp"];
       token: string;
       priorCostMicrousd: number;
+      /** The run's limits (`runLimitsFor`). Default: the engine's. */
+      limits?: EngineLimits;
+      /** Subscription: the harness gets no dollar cap of its own (`harnessCostCap`). */
+      billing?: HarnessBilling;
       /** Profile "untrusted" (design §6.1): set for a run in a pinned checkout. */
       untrusted?: PinnedWorkdir | null;
       /** The run's slot and providers' variables (design 8.4). */
@@ -1276,7 +1299,10 @@ export function createRunner(r: RunnerDeps): EngineRuns {
         ...(proxyUrl ? { proxyUrl } : {}),
         ...(x.extraEnv ? { extra: x.extraEnv } : {}),
       }),
-      limits: { ...config.limits, maxCostMicrousd: x.capMicrousd },
+      limits: {
+        ...(x.limits ?? config.limits),
+        maxCostMicrousd: harnessCostCap(x.billing ?? { mode: "metered" }, x.capMicrousd),
+      },
       priorCostMicrousd: x.priorCostMicrousd,
       runAs: rt.runAs,
     };
@@ -1298,10 +1324,13 @@ export function createRunner(r: RunnerDeps): EngineRuns {
         error: `The harness "${run.harness}" is not enabled in this space.`,
       });
     a.harness = harness;
+    a.billing = billingOf(harness);
+    a.limits = runLimitsFor(config.limits, a.billing);
 
     const parent = a.internal.parent;
     const plan = await budget.planRun(space, {
       agentId: a.agent.id,
+      billing: a.billing.mode,
       ...(a.internal.parentRemainingMicrousd !== undefined
         ? { parentRemainingMicrousd: a.internal.parentRemainingMicrousd }
         : parent
@@ -1370,7 +1399,13 @@ export function createRunner(r: RunnerDeps): EngineRuns {
 
     a.models = await harness.models().catch(() => []);
     a.contextLimit = a.models.find((m) => m.id === run.model)?.contextWindowTokens ?? null;
-    a.estimator = createCostEstimator({ models: a.models, model: run.model });
+    a.estimator = createCostEstimator({
+      models: a.models,
+      model: run.model,
+      ...(a.billing.estimateFactor !== undefined
+        ? { estimateFactor: a.billing.estimateFactor }
+        : {}),
+    });
     a.meter = createRunMeter({
       capMicrousd: plan.capMicrousd,
       onCap: (_s, e) =>
@@ -1387,7 +1422,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
         }),
     });
     a.watchdog = createRunWatchdog(
-      { timeoutMs: config.limits.timeoutMs, idleTimeoutMs: config.limits.idleTimeoutMs },
+      { timeoutMs: a.limits.timeoutMs, idleTimeoutMs: a.limits.idleTimeoutMs },
       (reason) =>
         end(a, {
           state: "timed_out",
@@ -1454,15 +1489,15 @@ export function createRunner(r: RunnerDeps): EngineRuns {
         attachments: a.internal.attachments ?? [],
         model: run.model,
         capMicrousd: plan.capMicrousd,
+        limits: a.limits,
+        billing: a.billing,
         mcp:
           harness.capabilities.tools && !untrusted
             ? { name: "polvo", url: proxy.url(), token: issued.token, tools: toolNames }
             : null,
         untrusted,
         token: issued.token,
-        priorCostMicrousd: prior
-          .filter((p) => p.id !== run.id)
-          .reduce((sum, p) => sum + p.costMicrousd, 0),
+        priorCostMicrousd: priorCostOf(prior.filter((p) => p.id !== run.id)),
       });
     a.chat = chatSoFar(prior.filter((p) => p.id !== run.id));
     let { req, closeNetwork } = await requestOf();
@@ -1696,11 +1731,11 @@ export function createRunner(r: RunnerDeps): EngineRuns {
         break;
       case "turn":
         a.turns = Math.max(a.turns, ev.n);
-        if (live && ev.n > config.limits.maxTurns)
+        if (live && ev.n > a.limits.maxTurns)
           end(a, {
             state: "capped",
             endReason: "turns",
-            error: `This run reached its limit of ${config.limits.maxTurns} turns.`,
+            error: `This run reached its limit of ${a.limits.maxTurns} turns.`,
           });
         break;
       case "context":
@@ -1737,7 +1772,8 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     if (a.estimator && a.meter) {
       const snap = a.estimator.snapshot();
       a.turns = Math.max(a.turns, snap.turns);
-      a.meter.setOwn(snap.costMicrousd, snap.estimated);
+      // A subscription run's own tokens are not billed: only real money reaches its meter.
+      a.meter.setOwn(isSubscription(a.billing) ? 0 : snap.costMicrousd, snap.estimated);
     }
     emitUsage(a, false);
   }
@@ -1753,6 +1789,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       turns: a.turns,
       costMicrousd: state.spentMicrousd,
       estimated: snap.estimated,
+      ...(isSubscription(a.billing) ? { apiEquivalentMicrousd: snap.costMicrousd } : {}),
       ...(snap.inputTokens > 0 || snap.outputTokens > 0
         ? { inputTokens: snap.inputTokens, outputTokens: snap.outputTokens }
         : {}),
@@ -1780,6 +1817,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
         turns: a.turns,
         costMicrousd: state.ownMicrousd,
         costEstimated: snap.estimated,
+        ...(isSubscription(a.billing) ? { apiEquivMicrousd: snap.costMicrousd } : {}),
         inputTokens: snap.inputTokens,
         outputTokens: snap.outputTokens,
       });
@@ -2199,7 +2237,8 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     let closeNetwork = () => {};
     let runDir: string | null = null;
     try {
-      const plan = await budget.planRun(space, { agentId: agent.id });
+      const billing = billingOf(harness);
+      const plan = await budget.planRun(space, { agentId: agent.id, billing: billing.mode });
       if (!plan.ok) return null;
       const workdir = await workdirs.ensure(space, rt, session, agent);
       if (!o.fork) lease = await workspaces.acquireRun(workdir.path);
@@ -2216,9 +2255,10 @@ export function createRunner(r: RunnerDeps): EngineRuns {
           attachments: [],
           model: session.model,
           capMicrousd: plan.capMicrousd,
+          billing,
           mcp: null,
           token,
-          priorCostMicrousd: prior.reduce((sum, p) => sum + p.costMicrousd, 0),
+          priorCostMicrousd: priorCostOf(prior),
         },
       );
       closeNetwork = built.closeNetwork;
@@ -2236,7 +2276,11 @@ export function createRunner(r: RunnerDeps): EngineRuns {
         },
       };
       const models = await harness.models().catch(() => []);
-      const estimator = createCostEstimator({ models, model: session.model });
+      const estimator = createCostEstimator({
+        models,
+        model: session.model,
+        ...(billing.estimateFactor !== undefined ? { estimateFactor: billing.estimateFactor } : {}),
+      });
       estimator.seed(req.prompt);
       const handle = await harness.resume(req);
       const watchdog = createRunWatchdog(
@@ -2258,7 +2302,8 @@ export function createRunner(r: RunnerDeps): EngineRuns {
         watchdog.stop();
       }
       const snap = estimator.snapshot();
-      if (snap.costMicrousd > 0)
+      // A subscription bills nothing per token: there is nothing to record.
+      if (snap.costMicrousd > 0 && !isSubscription(billing))
         await budget.record(space, {
           kind: "assist",
           microusd: snap.costMicrousd,

@@ -166,6 +166,42 @@ describe.skipIf(!reachable)("budget service", () => {
     ).toMatchObject({ ok: false, cap: "run" });
   });
 
+  it("planRun: a subscription run is never refused by a week; its cap bounds real money only", async () => {
+    const space = await db.space();
+    await withSpaceDb(ctx(space), (d) =>
+      updateSpaceSettings(d, { weekCapMicrousd: 5_000, runCapMicrousd: 3_000 }),
+    );
+    const agent = await agentWithRunCost(space, 0);
+    // With room left, subscription and metered get the same cap.
+    expect(
+      await budget.planRun(space, { agentId: agent.id, billing: "subscription" }),
+    ).toMatchObject({ ok: true, capMicrousd: 3_000, binding: "run" });
+    // The space week used up: the metered run is refused, the subscription run starts with 0.
+    await budget.record(space, { kind: "assist", microusd: 5_000, estimated: false });
+    expect(await budget.planRun(space, { agentId: agent.id })).toMatchObject({
+      ok: false,
+      cap: "space_week",
+    });
+    expect(await budget.planRun(space, { agentId: agent.id, billing: "metered" })).toMatchObject({
+      ok: false,
+      cap: "space_week",
+    });
+    expect(
+      await budget.planRun(space, { agentId: agent.id, billing: "subscription" }),
+    ).toMatchObject({ ok: true, capMicrousd: 0, binding: "space_week" });
+
+    // The agent's week used up, and a parent with nothing left: still not refused.
+    const space2 = await db.space();
+    const spent = await agentWithRunCost(space2, 10_000_000);
+    expect(
+      await budget.planRun(space2, {
+        agentId: spent.id,
+        billing: "subscription",
+        parentRemainingMicrousd: 0,
+      }),
+    ).toMatchObject({ ok: true, capMicrousd: 0 });
+  });
+
   it("checkAutomation: the automation's daily cap, resetting at midnight in the space's zone", async () => {
     // Rows are stamped with the real clock, so this one uses it too.
     const live = createBudgetService();
