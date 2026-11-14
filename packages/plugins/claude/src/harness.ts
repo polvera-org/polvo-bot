@@ -121,6 +121,30 @@ export function effectiveBilling(
   return declared;
 }
 
+/** Records what a lent sign-in is; `none` (env or proxy carries it) tells nothing. */
+function observeCredential(credential: ClaudeCredential, auth: ClaudeAuth): void {
+  if (auth.kind !== "none") credential.apiKey = isApiKeyAuth(auth);
+}
+
+/**
+ * The engine gave no dollar cap (a subscription run), but the credential is billed per token. The
+ * run is refused rather than spend without a cap, and the credential is marked so the next run is
+ * metered.
+ */
+function uncappedOnApiKey(
+  req: RunRequest,
+  auth: ClaudeAuth,
+  credential: ClaudeCredential,
+): boolean {
+  const apiKey =
+    isApiKeyAuth(auth) ||
+    Boolean(req.env[API_KEY_ENV]) ||
+    (req.modelProxy ? credential.apiKey === true : false);
+  if (!apiKey || Number.isFinite(req.limits.maxCostMicrousd)) return false;
+  credential.apiKey = true;
+  return true;
+}
+
 export const API_KEY_NOT_SUBSCRIPTION =
   "The Claude Code key is an Anthropic API key, which is billed per token, so this run was not started as a subscription run. polvo now counts it as pay per use. Send the message again.";
 
@@ -162,9 +186,7 @@ export function createClaudeHarness(o: ClaudeHarnessOptions = {}): Harness {
   const uuid = o.uuid ?? randomUUID;
   // Without a lender nothing but the run's env can carry a key, and `run` checks that.
   const credential: ClaudeCredential = o.credential ?? { apiKey: o.auth ? null : false };
-  const observe = (auth: ClaudeAuth) => {
-    if (auth.kind !== "none") credential.apiKey = isApiKeyAuth(auth);
-  };
+  const observe = (auth: ClaudeAuth) => observeCredential(credential, auth);
 
   const withPath = (env: Record<string, string>): Record<string, string> => {
     const path = runPath(o.buildPath ?? [], env.PATH);
@@ -245,16 +267,7 @@ export function createClaudeHarness(o: ClaudeHarnessOptions = {}): Harness {
     try {
       return await withRunAuth(r, async (auth) => {
         observe(auth);
-        // The engine gave no dollar cap (a subscription run), but the credential is billed per
-        // token: refuse rather than spend without a cap. The next run is metered.
-        const apiKey =
-          isApiKeyAuth(auth) ||
-          Boolean(r.env[API_KEY_ENV]) ||
-          (r.modelProxy ? credential.apiKey === true : false);
-        if (apiKey && !Number.isFinite(r.limits.maxCostMicrousd)) {
-          credential.apiKey = true;
-          return failedHandle(API_KEY_NOT_SUBSCRIPTION);
-        }
+        if (uncappedOnApiKey(r, auth, credential)) return failedHandle(API_KEY_NOT_SUBSCRIPTION);
         let prepared: PreparedRun;
         try {
           prepared = await prepareWith(r, conversationId, auth);
