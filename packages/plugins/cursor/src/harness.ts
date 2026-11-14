@@ -33,14 +33,13 @@ import {
   type CursorAuth,
 } from "./auth.js";
 import { removeRunFiles, writeRunFiles } from "./files.js";
-import { withMcpNoProxy, withSpaceCaches } from "./mcp.js";
+import { toolsRunEnv } from "./mcp.js";
 import { createModelCache, type ModelCache } from "./model-cache.js";
 import { CURSOR_DEFAULT_MODEL, mergeModels, parseModelList, RETIRED_MODELS } from "./models.js";
 import {
   cursorCliConfig,
   extraDirsOf,
-  homeExecFiles,
-  homeExecRefused,
+  refuseHomeExec,
   repoPermissionFiles,
   repoPermissionsRefused,
 } from "./permissions.js";
@@ -345,11 +344,9 @@ export function createCursorHarness(o: CursorHarnessOptions = {}): Harness {
         ),
       );
     // F1: the scan above stops at HOME, but the CLI reads `<HOME>/.cursor/mcp.json` itself and
-    // starts what it lists. Checked on the HOME the run would otherwise use (and the space's),
-    // before polvo writes a HOME of its own for a run with tools: so a planted file refuses every
-    // run, tools or not, and polvo's own mcp.json never does. The test prompt is covered too.
-    const starters = (await Promise.all([...new Set(stops)].map((h) => homeExecFiles(h)))).flat();
-    if (starters.length) throw new Error(homeExecRefused([...new Set(starters)]));
+    // starts what it lists. Checked on the HOME the run would otherwise use (and the space's)
+    // before a tools run's own HOME is written: a planted file refuses every run, polvo's never.
+    await refuseHomeExec(stops);
     const files = await writeRunFiles(req, {
       persistentConfig: features.resume,
       withSkills: !summary,
@@ -372,14 +369,8 @@ export function createCursorHarness(o: CursorHarnessOptions = {}): Harness {
           development: o.development ?? false,
         }),
     });
-    // With tools the CLI gets the attempt's own HOME, which holds `.cursor/mcp.json`; package
-    // caches stay where runs without tools keep them.
-    const env = files.home
-      ? withSpaceCaches(
-          withMcpNoProxy({ ...childEnv, HOME: files.home }, mcp!.url),
-          childEnv.HOME ?? req.home,
-        )
-      : childEnv;
+    // With tools the CLI gets the attempt's own HOME, which holds `.cursor/mcp.json`.
+    const env = files.home ? toolsRunEnv(childEnv, files.home, mcp!.url, req.home) : childEnv;
     return {
       argv: [
         bin,

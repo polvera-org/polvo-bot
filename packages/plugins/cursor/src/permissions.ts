@@ -373,6 +373,12 @@ export const homeExecRefused = (files: string[]): string => {
   return `Cursor's home folder holds ${one ? "a file" : "files"} that make Cursor start other programs on every run (${files.join(", ")}). polvo does not run Cursor while ${one ? "it is" : "they are"} there: a program listed there would start with the run's Cursor key, whatever the run is allowed to do. polvo never writes ${one ? "this file" : "these files"} there: its own mcp.json goes only into a fresh home folder made for one run with polvo's tools. In development this is your own home folder: move ${one ? "it" : "them"} aside while polvo runs Cursor (for example, rename to ${files[0]}.off). In a space, an earlier run may have written ${one ? "it" : "them"}: look at what ${one ? "it starts" : "they start"}, then remove ${one ? "it" : "them"}.`;
 };
 
+/** Throws `homeExecRefused` when any of `homes` holds a `HOME_EXEC_FILES` entry. */
+export async function refuseHomeExec(homes: string[]): Promise<void> {
+  const found = (await Promise.all([...new Set(homes)].map((h) => homeExecFiles(h)))).flat();
+  if (found.length) throw new Error(homeExecRefused([...new Set(found)]));
+}
+
 /**
  * The whole file. `channel: "static"` turns off the CLI's background update check during runs
  * (the bundle skips it for that channel); the schema accepts static | prod | lab.

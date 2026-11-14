@@ -47,6 +47,18 @@ export function withSpaceCaches(
   return out;
 }
 
+/**
+ * The env of a run with polvo's tools: its own `home`, the MCP host kept out of the egress proxy,
+ * and package caches in the HOME it would otherwise have had (`env.HOME`, else `spaceHome`).
+ */
+export const toolsRunEnv = (
+  env: Record<string, string>,
+  home: string,
+  mcpUrl: string,
+  spaceHome: string,
+): Record<string, string> =>
+  withSpaceCaches(withMcpNoProxy({ ...env, HOME: home }, mcpUrl), env.HOME ?? spaceHome);
+
 /** Throws unless every name is a plain tool name: no `*`, `:`, `)` or space can reach a rule. */
 export function checkToolNames(tools: string[]): string[] {
   for (const t of tools)

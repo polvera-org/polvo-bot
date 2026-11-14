@@ -52,6 +52,7 @@ export {
   mcpAllow,
   mcpJson,
   RUN_HOME_PREFIX,
+  toolsRunEnv,
   withMcpNoProxy,
   withSpaceCaches,
 } from "./mcp.js";
