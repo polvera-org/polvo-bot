@@ -235,7 +235,7 @@ steps:
       - packages/plugins/cursor/src/files.ts
       - packages/plugins/cursor/src/plugin.ts
       - packages/plugins/cursor/test
-    status: doing
+    status: done
 
   - id: review-c
     phase: verify
@@ -243,7 +243,7 @@ steps:
     title: "Security review of C: MCP allow rules cannot widen to other servers or shell, egress unchanged, untrusted path has no tools, a subscription run still stops; full build, lint, typecheck, test (Opus)"
     depends_on: [c-mcp]
     artifacts: [docs/reviews/cursor-continuity-c.md]
-    status: todo
+    status: doing
 
   - id: live-c
     phase: verify
