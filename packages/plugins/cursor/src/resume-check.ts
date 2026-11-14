@@ -10,7 +10,8 @@ import { join } from "node:path";
 import type { HarnessEvent, RunHandle, RunRequest } from "@polvo/kernel";
 import { createRunWatchdog } from "@polvo/kernel/harness";
 
-import { NOT_SIGNED_IN } from "./auth.js";
+import { hasKeyEnv, NOT_SIGNED_IN } from "./auth.js";
+import { linkSignIn } from "./files.js";
 import { createCursorHarness } from "./harness.js";
 import { CHAT_MISMATCH } from "./stream.js";
 
@@ -141,6 +142,12 @@ export async function readRun(handle: RunHandle, timeoutMs: number): Promise<Har
  * and asks for it. The chats are kept where real runs keep them with resume on (`configDirFor`:
  * `<HOME>/.polvo/cursor/<sha256(workdir)[:16]>`), under a throwaway HOME, and everything is
  * removed afterwards. Only run when the owner asks.
+ *
+ * Each prompt runs with a HOME of its own (the sign-in linked in, as for a run with polvo's
+ * tools, `files.ts`), the config dir staying the same. A run with tools gets a fresh HOME every
+ * time, so the check passes only if the CLI keeps its chats in CURSOR_CONFIG_DIR/CURSOR_DATA_DIR
+ * and not under HOME (unverified on 2026.11.10). A CLI that keeps them under HOME fails it, and
+ * "Continue chats" stays off instead of silently starting each run over.
  */
 export async function resumeCheck(o: {
   bin: string;
@@ -157,6 +164,13 @@ export async function resumeCheck(o: {
       (name) => join(root, name),
     ) as [string, string, string, string];
     for (const dir of [workdir, home, firstRunDir, secondRunDir]) await mkdir(dir);
+    // The env of one prompt: its own HOME, with a stored login linked from the probe's HOME.
+    const ownHome = async (name: string): Promise<Record<string, string>> => {
+      const runHome = join(root, name);
+      await mkdir(runHome);
+      if (!hasKeyEnv(o.env) && o.env.HOME) await linkSignIn(o.env.HOME, runHome, { runAs: null });
+      return { ...o.env, HOME: runHome };
+    };
     const harness = createCursorHarness({ bin: o.bin, features: { resume: true } });
     const first: RunRequest = {
       runId: "resume-check-1",
@@ -172,7 +186,7 @@ export async function resumeCheck(o: {
       mcp: null,
       permission: "read",
       network: false,
-      env: o.env,
+      env: await ownHome("home-1"),
       limits: {
         timeoutMs,
         idleTimeoutMs: timeoutMs,
@@ -192,6 +206,7 @@ export async function resumeCheck(o: {
               ...first,
               runId: "resume-check-2",
               runDir: secondRunDir,
+              env: await ownHome("home-2"),
               prompt: RESUME_CHECK_SECOND_PROMPT,
               conversationId: chatId,
             }),

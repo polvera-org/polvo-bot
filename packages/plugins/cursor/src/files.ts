@@ -52,7 +52,11 @@ export interface RunTools {
 export const SIGN_IN_PATHS = [".config/cursor", ".cursor/auth.json"];
 
 /** Links the stored login of `from` into the run's HOME; the CLI then finds it as before. */
-async function linkSignIn(from: string, home: string, req: RunRequest): Promise<void> {
+export async function linkSignIn(
+  from: string,
+  home: string,
+  req: Pick<RunRequest, "runAs">,
+): Promise<void> {
   for (const rel of SIGN_IN_PATHS) {
     const target = join(from, rel);
     const exists = await lstat(target).then(
@@ -85,7 +89,11 @@ async function own(path: string, req: RunRequest, mode: number): Promise<void> {
 }
 
 /** Owner = the host, group = the run's, then the mode (chown first: it may clear setgid). */
-async function shareWithRun(path: string, req: RunRequest, mode: number): Promise<void> {
+async function shareWithRun(
+  path: string,
+  req: Pick<RunRequest, "runAs">,
+  mode: number,
+): Promise<void> {
   await mkdir(path, { recursive: true, mode });
   if (req.runAs && typeof process.getuid === "function")
     await chown(path, process.getuid(), req.runAs.gid);

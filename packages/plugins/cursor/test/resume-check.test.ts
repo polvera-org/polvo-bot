@@ -1,7 +1,7 @@
 // "Continue chats": when runs may resume a Cursor chat (the setting, a passed check, the same CLI
 // version), and the "Check continue" button itself, against fixtures and a stand-in CLI. No real
 // `cursor-agent`, no network.
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -144,7 +144,11 @@ type Behaviour = "resumes" | "newChat" | "forgets" | "refuses";
  * CURSOR_CONFIG_DIR; `--resume <id>` reads it back from there, so the check passes only when both
  * runs use the same config dir. `behaviour` says what a resume does instead.
  */
-function standIn(behaviour: Behaviour, version = V1): { bin: string; dir: string } {
+function standIn(
+  behaviour: Behaviour,
+  version = V1,
+  store = "$CURSOR_CONFIG_DIR/chats",
+): { bin: string; dir: string } {
   const dir = temp();
   const bin = join(dir, "cursor-agent");
   const other = "11111111-2222-4333-8444-999999999999";
@@ -162,10 +166,11 @@ function standIn(behaviour: Behaviour, version = V1): { bin: string; dir: string
       `  --version) echo "${version}"; exit 0 ;;`,
       '  status) echo "Not logged in"; exit 0 ;;',
       "esac",
-      `[ "$CURSOR_API_KEY" = "${KEY}" ] || { echo "Authentication required" >&2; exit 1; }`,
+      // Signed in with the key, or with a stored login under HOME.
+      `[ "$CURSOR_API_KEY" = "${KEY}" ] || [ -f "$HOME/.cursor/auth.json" ] || { echo "Authentication required" >&2; exit 1; }`,
       'resume=""; prev=""',
       'for a in "$@"; do [ "$prev" = "--resume" ] && resume="$a"; prev="$a"; done',
-      'store="$CURSOR_CONFIG_DIR/chats"',
+      `store="${store}"`,
       'mkdir -p "$store"',
       'if [ -z "$resume" ]; then',
       `  word=$(sed -n 's/.*Remember the word \\([a-z0-9]*\\)\\..*/\\1/p' | head -n 1)`,
@@ -202,6 +207,21 @@ describe("the check against a stand-in CLI", () => {
       expect(r.passed, behaviour).toBe(false);
       expect(r.message, behaviour).toMatch(why);
     }
+  });
+
+  it("fails when the CLI keeps its chats under HOME: each prompt has a HOME of its own", async () => {
+    const { bin } = standIn("resumes", V1, "$HOME/.cursor/chats");
+    const r = await resumeCheck({ bin, env: checkEnv() });
+    expect(r).toEqual({ passed: false, message: expect.stringMatching(/chat not found/) });
+  });
+
+  it("a stored login is linked into each prompt's HOME", async () => {
+    const { bin } = standIn("resumes");
+    const home = temp();
+    mkdirSync(join(home, ".cursor"));
+    writeFileSync(join(home, ".cursor", "auth.json"), "{}");
+    const r = await resumeCheck({ bin, env: { PATH: "/usr/bin:/bin", HOME: home } });
+    expect(r).toEqual({ passed: true, message: expect.stringMatching(/continued a chat/) });
   });
 
   it("signed out: says so", async () => {
