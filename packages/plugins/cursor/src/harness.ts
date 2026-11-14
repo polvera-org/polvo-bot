@@ -7,6 +7,7 @@ import { delimiter, join, relative, sep } from "node:path";
 
 import type {
   Harness,
+  HarnessBilling,
   HarnessCapabilities,
   HarnessEvent,
   HarnessHealth,
@@ -195,6 +196,8 @@ export interface CursorHarnessOptions {
   modelCache?: ModelCache;
   /** The CLI version seen by the last probe; the plugin passes one per space. */
   cli?: CursorCli;
+  /** How the owner pays (plugin settings). Absent: metered, estimate factor 1. */
+  billing?: HarnessBilling;
 }
 
 /** How long `cursor-agent --list-models` may take before the curated list is used. */
@@ -405,6 +408,7 @@ export function createCursorHarness(o: CursorHarnessOptions = {}): Harness {
     id: CURSOR_HARNESS_ID,
     name: "Cursor",
     capabilities,
+    ...(o.billing ? { billing: o.billing } : {}),
     modelHosts: CURSOR_MODEL_HOSTS,
     models: () => modelCache.get(),
     probe,

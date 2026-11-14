@@ -19,7 +19,7 @@ import {
   type PluginManifest,
   type SpaceContext,
 } from "@polvo/kernel";
-import { buildHarnessEnv } from "@polvo/kernel/harness";
+import { billingFromSettings, billingSettingsFields, buildHarnessEnv } from "@polvo/kernel/harness";
 
 import { authEnv, type AuthLender, type CursorAuth } from "./auth.js";
 import {
@@ -145,7 +145,7 @@ const CURSOR_MANIFEST: PluginManifest = {
   icon: "cursor",
   uses: { services: [], secrets: [API_KEY_SLOT], hosts: CURSOR_MODEL_HOSTS },
   summary: "Runs agents on Cursor's agent CLI.",
-  description: `Agents chat, edit files and run commands through the \`cursor-agent\` CLI on this machine. polvo hands each run its instructions and skills and reads back its text and tool calls. Runs never use \`--force\`: file edits inside the agent's folder are allowed, a short list of build commands is allowed, and anything else is refused. ${CURSOR_LIMITS} In development (no isolation) Cursor has no shell sandbox, so node, npm, npx and pnpm are not allowed there. Cursor reports no cost, so polvo estimates it at API list prices; that is not what a Cursor subscription bills.`,
+  description: `Agents chat, edit files and run commands through the \`cursor-agent\` CLI on this machine. polvo hands each run its instructions and skills and reads back its text and tool calls. Runs never use \`--force\`: file edits inside the agent's folder are allowed, a short list of build commands is allowed, and anything else is refused. ${CURSOR_LIMITS} In development (no isolation) Cursor has no shell sandbox, so node, npm, npx and pnpm are not allowed there. Cursor reports no cost, so polvo estimates it at API list prices; that is not what a Cursor subscription bills. With billing set to Subscription, that estimate is shown as an API-equivalent figure and not counted as spend, and runs are stopped by turns and time instead.`,
   provides: ["harness", "ui"],
   // Off until the owner switches it on: the CLI is unverified against a signed-in run, and in
   // development it has no shell sandbox (see README, "Limits").
@@ -180,6 +180,9 @@ const CURSOR_MANIFEST: PluginManifest = {
         help: "Cursor reports no cost. polvo estimates it from the text a run handles at API list prices, times this number.",
         default: 1,
       },
+      ...billingSettingsFields(
+        "Pay per use: the estimate counts against your budgets and a run stops at its budget. Subscription: your Cursor plan pays, so runs count $0 here and stop at the turn and time limits below. Paid tools still count.",
+      ),
       {
         key: "extraAllowedCommands",
         kind: "text",
@@ -265,6 +268,11 @@ export function createCursorPlugin(o: { checkWaitMs?: number } = {}): Plugin {
           ? ctx.config.defaultModel
           : null,
       buildPath: host.buildPath,
+      billing: billingFromSettings(ctx.config, {
+        ...(typeof ctx.config.estimateFactor === "number"
+          ? { estimateFactor: ctx.config.estimateFactor }
+          : {}),
+      }),
     });
 
   return definePlugin({
