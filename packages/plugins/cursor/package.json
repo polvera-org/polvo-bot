@@ -19,6 +19,7 @@
     "@polvo/kernel": "workspace:*"
   },
   "devDependencies": {
+    "minimatch": "3.1.5",
     "vitest": "^3.2.0"
   }
 }

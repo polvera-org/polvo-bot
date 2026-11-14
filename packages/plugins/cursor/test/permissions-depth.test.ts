@@ -2,6 +2,8 @@
 // every reading of Cursor's globs: 2025.09.12 turns each `*` into `.*` over the whole path, a
 // minimatch-style glob (possible on 2026.x) stops `*` at `/` and lets only `**` cross folders,
 // and minimatch without its `dot` option also skips names starting with `.`.
+import { createRequire } from "node:module";
+
 import { describe, expect, it } from "vitest";
 
 import type { RunRequest } from "@polvo/kernel";
@@ -15,42 +17,20 @@ function regexStyle(glob: string): RegExp {
   return new RegExp(`^${glob.split("*").map(escape).join(".*")}$`);
 }
 
-/** Minimatch-style: `**` crosses folders, `*` stops at `/`. Dot segments are matched like any other. */
-function minimatchStyle(glob: string): RegExp {
-  const body = glob
-    .split("**")
-    .map((part) => part.split("*").map(escape).join("[^/]*"))
-    .join(".*");
-  return new RegExp(`^${body}$`);
-}
-
-/** One path segment against one pattern segment (no `**`): `*` never matches a `/`. */
-function segmentMatches(pattern: string, segment: string): boolean {
-  // Without `dot`, a dot name is matched only by a pattern that starts with a literal `.`.
-  if (segment.startsWith(".") && !pattern.startsWith(".")) return false;
-  return new RegExp(`^${pattern.split("*").map(escape).join("[^/]*")}$`).test(segment);
-}
-
 /**
- * Minimatch-style without `dot`: as `minimatchStyle`, but neither `*` nor `**` matches a segment
- * that starts with `.`; a literal `.` in the pattern does.
+ * Real minimatch 3.1.5 (the one in the pnpm store), with its `dot` option and without: `*` stops at
+ * `/`, only `**` crosses folders, and without `dot` neither matches a name starting with `.`.
  */
-function minimatchNoDotStyle(glob: string): { test: (path: string) => boolean } {
-  const pat = glob.split("/");
-  const match = (p: number, s: number, segs: string[]): boolean => {
-    if (p === pat.length) return s === segs.length;
-    if (pat[p] === "**") {
-      // Zero or more segments, none of them a dot name.
-      for (let k = s; k <= segs.length; k++) {
-        if (match(p + 1, k, segs)) return true;
-        if (k < segs.length && segs[k]!.startsWith(".")) return false;
-      }
-      return false;
-    }
-    return s < segs.length && segmentMatches(pat[p]!, segs[s]!) && match(p + 1, s + 1, segs);
-  };
-  return { test: (path) => match(0, 0, path.split("/")) };
-}
+const minimatch = createRequire(import.meta.url)("minimatch") as (
+  path: string,
+  pattern: string,
+  options?: { dot?: boolean },
+) => boolean;
+
+const minimatchStyle = (glob: string) => ({
+  test: (path: string) => minimatch(path, glob, { dot: true }),
+});
+const minimatchNoDotStyle = (glob: string) => ({ test: (path: string) => minimatch(path, glob) });
 
 const STYLES = {
   "2025 regex": regexStyle,
@@ -152,6 +132,15 @@ describe("deny rules reach nested files under both glob readings", () => {
     const without = rules("edit").filter((r) => !r.endsWith("/**)"));
     expect(deniedBy(without, "Read", chat, "minimatch")).toEqual([]);
     expect(deniedBy(without, "Read", chat, "2025 regex")).not.toEqual([]);
+  });
+
+  it("the known gap under minimatch without dot: two dot names below the folder (README)", () => {
+    const deny = rules("edit");
+    for (const p of [`${home}/.claude/.a/.b/x`, `${home}/.claude/a/.b/.c/d`]) {
+      expect(deniedBy(deny, "Read", p, "minimatch without dot"), p).toEqual([]);
+      expect(deniedBy(deny, "Read", p, "minimatch"), p).not.toEqual([]);
+      expect(deniedBy(deny, "Read", p, "2025 regex"), p).not.toEqual([]);
+    }
   });
 
   it("the credentials file needs the dot rules under minimatch without dot", () => {
