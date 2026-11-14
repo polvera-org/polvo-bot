@@ -207,6 +207,27 @@ export function extraDirRules(dirs: string[], edit: boolean): { allow: string[];
   };
 }
 
+/**
+ * Globs for everything under a folder, at any depth, under either reading of Cursor's globs.
+ * `<dir>/*` holds on 2025.09.12 (each `*` becomes `.*` over the whole path; `**` is `.*.*`, which
+ * still matches). A minimatch-style glob stops `*` at `/`, hence `<dir>/**`; and without its `dot`
+ * option neither `*` nor `**` matches a name starting with `.` (`~/.claude/.credentials.json`),
+ * hence the dot rules: a dot file or folder at the top or at any depth, and what it holds. As in
+ * `extraDirRules`. Under such a glob a dot folder inside a dot folder (`<dir>/.a/.b/x`) is still
+ * not reached; no rule set short of naming each depth would reach it.
+ */
+const TREE_TAILS = ["*", "**", ".*", "**/.*", ".*/**", "**/.*/**"];
+
+/** Write denies for everything under a folder (see `TREE_TAILS`). */
+function writeTree(dir: string): string[] {
+  return TREE_TAILS.map((t) => `Write(${dir}/${t})`);
+}
+
+/** Read and write denies for a folder itself and everything under it (see `TREE_TAILS`). */
+function readWriteTree(dir: string): string[] {
+  return [`Read(${dir})`, ...TREE_TAILS.map((t) => `Read(${dir}/${t})`), ...writeTree(dir)];
+}
+
 export interface CursorConfigInput {
   req: RunRequest;
   /** Where the skills were written, or null. Must stay readable. */
@@ -243,21 +264,12 @@ export function cursorPermissions(o: CursorConfigInput): { allow: string[]; deny
     ...DENIED_SHELL.map((c) => `Shell(${c})`),
     ...DENIED_READ.map((p) => `Read(${p})`),
     ...DENIED_WRITE.map((p) => `Write(${p})`),
-    ...homes.flatMap((h) =>
-      SENSITIVE_HOME.flatMap((p) => [
-        `Read(${resolve(h, p)})`,
-        `Read(${resolve(h, p)}/*)`,
-        `Write(${resolve(h, p)}/*)`,
-      ]),
-    ),
+    ...homes.flatMap((h) => SENSITIVE_HOME.flatMap((p) => readWriteTree(resolve(h, p)))),
     // Other sessions' chats are whole transcripts: file contents and command output included.
-    ...homes.flatMap((h) => [
-      `Read(${resolve(h, CHAT_STORE)})`,
-      `Read(${resolve(h, CHAT_STORE)}/*)`,
-      `Write(${resolve(h, CHAT_STORE)}/*)`,
-    ]),
-    `Write(${resolve(req.runDir)}/*)`,
-    `Write(${resolve(o.configDir)}/*)`,
+    // They sit four folders down (`<sha16>/chats/<md5>/<id>/store.db`), hence the `/**` rules.
+    ...homes.flatMap((h) => readWriteTree(resolve(h, CHAT_STORE))),
+    ...writeTree(resolve(req.runDir)),
+    ...writeTree(resolve(o.configDir)),
     // The agent's memory is linked into the workdir from outside it: its root stays open too.
     ...extraRules.deny,
     ...outsideDenies([

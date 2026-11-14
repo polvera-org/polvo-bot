@@ -234,7 +234,11 @@ describe("permissions", () => {
         `Read(${home}/.polvo/cursor)`,
         `Read(${home}/.polvo/cursor/*)`,
         `Write(${home}/.polvo/cursor/*)`,
+        // A chat sits four folders down: a minimatch-style `*` stops at `/`.
+        `Read(${home}/.polvo/cursor/**)`,
+        `Write(${home}/.polvo/cursor/**)`,
         `Write(${home}/.polvo/cursor/aaaa/*)`,
+        `Write(${home}/.polvo/cursor/aaaa/**)`,
       ]),
     );
   });
