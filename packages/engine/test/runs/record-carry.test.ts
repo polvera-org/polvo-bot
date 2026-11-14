@@ -1,6 +1,7 @@
 // A harness that cannot resume starts every run as a fresh conversation: the engine carries the
 // earlier turns in as a record. One that resumes gets none.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { Sessions } from "@polvo/kernel";
 import { createFakeHarness, fakeScripts } from "@polvo/kernel/testing";
 import type { FakeHarness, FakeStep } from "@polvo/kernel/testing";
 
@@ -65,6 +66,19 @@ describe.skipIf(!reachable)("the conversation record", () => {
     // The run's own prompt is its prompt, not part of the record.
     expect(third.prompt).toBe("try again");
     expect(m![2]).not.toContain("try again");
+  });
+
+  it("names the agent that posted a message into the chat", async () => {
+    const lead = await t.agent({ name: "Lead", harness: "fresh" });
+    const helper = await t.agent({ name: "Helper Ada", harness: "fresh" });
+    const ref = await t.engine.threads.open(t.space, lead.id);
+    await say(fresh, ref.threadId, "fix the parser", fakeScripts.reply("Asked Ada."));
+    await t.kernel.services.get(Sessions).post(t.space, ref.sessionId, {
+      author: { kind: "agent", agentId: helper.id },
+      text: "Fixed in parser.ts; tests pass.",
+    });
+    const next = await say(fresh, ref.threadId, "thanks", fakeScripts.reply("ok"));
+    expect(next.instructions).toContain("Agent (Helper Ada): Fixed in parser.ts; tests pass.");
   });
 
   it("carries nothing to a harness that resumes the conversation", async () => {

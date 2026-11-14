@@ -1,16 +1,18 @@
 // The host lines appended to an agent's instructions for one run: who and when, where it is
 // working, where its memory is, how held tool calls work, and, when the harness conversation
-// starts fresh, what came before: the summary carried over a compaction (direction 2) and the
-// record of the segment's earlier turns (`record.ts`).
+// starts fresh, what came before: the summary carried over a compaction (direction 2) or the
+// hand-over note of a harness or model switch (CHAT-6), and the record of the segment's earlier
+// turns (`record.ts`).
 import type { Agent, Session, Workspace } from "@polvo/db";
 import { MCP_SERVER_NAME } from "@polvo/kernel";
 
-import { recordBlock } from "./record.js";
+import { handOverBlock, recordBlock } from "./record.js";
 
 export function runInstructions(p: {
   agent: Pick<Agent, "name" | "slug" | "instructions">;
   ownerName: string;
-  session: Pick<Session, "branch" | "summary">;
+  /** `startedReason` "new" with a summary: a switch's hand-over note, carried as data. */
+  session: Pick<Session, "branch" | "summary"> & Partial<Pick<Session, "startedReason">>;
   workspace: Pick<Workspace, "name"> | null;
   /** The cwd, absolute. Named only when there are extra folders to tell it apart from. */
   workdir?: string;
@@ -70,7 +72,8 @@ export function runInstructions(p: {
   }
   const parts = [p.agent.instructions.trim(), lines.join("\n")].filter(Boolean);
   const summary = p.carrySummary ? (p.session.summary?.trim() ?? "") : "";
-  if (summary) {
+  if (summary && p.session.startedReason === "new") parts.push(handOverBlock(summary));
+  else if (summary) {
     parts.push(
       [
         "This conversation continues from an earlier one whose context was full. The hand-over note:",

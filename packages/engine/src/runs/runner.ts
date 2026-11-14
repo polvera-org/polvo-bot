@@ -185,6 +185,13 @@ export interface EngineRuns extends RunService {
   /** The hand-over note of a session's conversation, for engine-driven compaction. */
   summarize(space: SpaceRef, sessionId: string): Promise<{ summary: string; fromHarness: boolean }>;
   /**
+   * The hand-over note of a session the owner leaves for another harness or model (CHAT-6),
+   * redacted and bounded; null when it has nothing to hand over. With `askMs`, the session's own
+   * agent is asked first, on a fork, and given at most that long; without it, or when the ask
+   * gives nothing, the note is the record of the session's turns.
+   */
+  handOver(space: SpaceRef, sessionId: string, o: { askMs?: number }): Promise<string | null>;
+  /**
    * A short answer from the session's own agent, in its own conversation (no tools, no edits):
    * the raw result text, not redacted. Null when it cannot be asked or the run failed. `ref` names
    * the spend row, e.g. `writeup:<sessionId>`. `fork`: on a copy of the conversation (null when the
@@ -836,7 +843,8 @@ export function createRunner(r: RunnerDeps): EngineRuns {
               ? reason
               : "new",
         previousSessionId: previous?.id ?? null,
-        ...(reason === "compact" && created.session.summary
+        // A compaction's summary, or a switch's hand-over note (CHAT-6). /clear carries none.
+        ...((reason === "compact" || reason === "new") && created.session.summary
           ? { summary: created.session.summary }
           : {}),
       });
@@ -1960,13 +1968,27 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     sessionId: string,
     currentRunId: string | null,
   ): Promise<string | null> {
-    const { messages, runs } = await inSpace(space, async (db) => ({
-      messages: await listSessionMessages(db, sessionId),
-      runs: await listSessionRuns(db, sessionId),
-    }));
+    const { messages, runs, agentNames } = await inSpace(space, async (db) => {
+      const messages = await listSessionMessages(db, sessionId);
+      const runs = await listSessionRuns(db, sessionId);
+      // Who posted the messages another agent wrote (a helper's report in its lead's chat).
+      const agentNames = new Map<string, string>();
+      for (const m of messages) {
+        if (m.authorKind !== "agent" || !m.authorRef || agentNames.has(m.authorRef)) continue;
+        const agent = await getAgent(db, m.authorRef);
+        if (agent) agentNames.set(agent.id, agent.name);
+      }
+      return { messages, runs, agentNames };
+    });
     if (!runs.some((x) => x.id !== currentRunId)) return null;
     return recordBody(
-      recordItems({ messages, runs, currentRunId, redact: (s) => redactor.redact(s) }),
+      recordItems({
+        messages,
+        runs,
+        currentRunId,
+        agentNames,
+        redact: (s) => redactor.redact(s),
+      }),
     );
   }
 
@@ -1982,6 +2004,36 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     return summary
       ? { summary, fromHarness: true }
       : { summary: await transcriptSummary(space, sessionId), fromHarness: false };
+  }
+
+  async function handOver(
+    space: SpaceRef,
+    sessionId: string,
+    o: { askMs?: number },
+  ): Promise<string | null> {
+    if (o.askMs !== undefined) {
+      // A fork, so the old conversation is left as it was. The ask caps its own run at `askMs`;
+      // the race also covers what comes before the run (budget, folder) and a harness that does
+      // not stop when told. A late answer is dropped.
+      const ask = askSession(space, sessionId, {
+        prompt: SUMMARY_PROMPT,
+        ref: `handover:${sessionId}`,
+        fork: true,
+        timeoutMs: o.askMs,
+      }).catch(() => null);
+      const text = await raceTimeout(ask, o.askMs, null);
+      const note = text ? redactor.redact(clip(text, MAX_SUMMARY)) : "";
+      if (note) return note;
+    }
+    // No answer (no resume, no fork, no budget, too slow, failed): the record of the turns, the
+    // same one a harness without resume is given, after the note this session itself started from.
+    const session = await inSpace(space, (db) => getSession(db, sessionId));
+    const record = await conversationRecord(space, sessionId, null);
+    const earlier = session?.summary?.trim() ? clip(session.summary.trim(), MAX_SUMMARY) : "";
+    if (!record) return earlier || null;
+    return earlier
+      ? `It started from this earlier note:\n${earlier}\n\nWhat was said after it, oldest first:\n${record}`
+      : `What was said, oldest first:\n${record}`;
   }
 
   /**
@@ -2148,6 +2200,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     activeRunIds: (spaceId) =>
       [...active.values()].filter((a) => !spaceId || a.space.id === spaceId).map((a) => a.run.id),
     summarize,
+    handOver,
     ask: askSession,
     onFinished(fn) {
       finished.add(fn);

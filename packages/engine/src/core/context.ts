@@ -40,6 +40,11 @@ export interface EngineConfig {
   limits: Omit<RunLimits, "maxCostMicrousd">;
   /** Share of the context window at which a segment is compacted (direction 2). */
   compactAt: number;
+  /**
+   * How long a harness or model switch waits for the old agent's hand-over note before it falls
+   * back to the record of its turns. Default `HANDOVER_ASK_TIMEOUT_MS` (tests shorten it).
+   */
+  handOverAskMs?: number;
   /** `usage` events are emitted at most this often. */
   usageEveryMs: number;
   /** Cost is checkpointed to the run row at least this often. */

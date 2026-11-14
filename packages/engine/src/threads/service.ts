@@ -9,6 +9,9 @@
 //   a message           -> starts or resumes a run in the current segment; queued if one is active
 //   /clear              -> a new segment; unsaved work must be decided first (commit or discard)
 //   workspace change    -> a new segment in the other workspace
+//   harness/model switch after the first run
+//                       -> a new segment seeded with a hand-over note: the old agent's own, asked
+//                          on a fork without the thread's lock, or else the record of its turns
 //   context nearly full -> the harness compacts itself, or the engine summarises and opens a
 //                          new segment seeded with the summary; the owner does nothing
 //
@@ -86,6 +89,12 @@ export type SendResult =
       segmentIndex: number;
       messageId: string;
     };
+
+/**
+ * How long a harness or model switch waits for the old agent's own hand-over note (a forked ask)
+ * before it hands over the record of the turns instead. `EngineConfig.handOverAskMs` overrides it.
+ */
+export const HANDOVER_ASK_TIMEOUT_MS = 60_000;
 
 /** The owner's answer to "this folder has unsaved work". */
 export type WorkDecision = "commit" | "discard" | "carry";
@@ -830,6 +839,56 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
     });
   }
 
+  // --- switching harness or model --------------------------------------------------------------
+
+  /** Hand-over notes made for a switch that is waiting on the owner's unsaved-work answer. */
+  const handOverNotes = new Map<string, { runs: number; note: string }>();
+
+  /** The runner's hand-over note of `sessionId`. Never throws: a switch goes on without one. */
+  async function handOverNote(
+    space: SpaceRef,
+    sessionId: string,
+    o: { askMs?: number },
+  ): Promise<string | null> {
+    try {
+      return await runs.handOver(space, sessionId, o);
+    } catch (err) {
+      log.warn({ sessionId, err: redactor.redactError(err) }, "could not write a hand-over note");
+      return null;
+    }
+  }
+
+  /**
+   * The hand-over note for switching the thread's current segment to `pick`, made without the
+   * thread's lock. Null when the switch would not open a segment (nothing ran, the same pick) or a
+   * run is going (the switch is refused as busy). `runs`: how many runs the note has seen.
+   */
+  async function switchNote(
+    space: SpaceRef,
+    threadId: string,
+    pick: { harness: string; model: string | null },
+  ): Promise<{ sessionId: string; runs: number; note: string | null } | null> {
+    const seen = await inSpace(space, async (db) => {
+      const s = await getCurrentSegment(db, threadId);
+      if (!s) return null;
+      return {
+        session: s,
+        runs: (await listSessionRuns(db, s.id)).length,
+        busy: (await getActiveRun(db, s.id)) !== null,
+      };
+    });
+    if (!seen || seen.runs === 0 || seen.busy || runs.isActive(seen.session.id)) return null;
+    const { session } = seen;
+    if (session.harness === pick.harness && session.model === pick.model) return null;
+    const kept = handOverNotes.get(session.id);
+    if (kept?.runs === seen.runs)
+      return { sessionId: session.id, runs: seen.runs, note: kept.note };
+    const note = await handOverNote(space, session.id, {
+      askMs: config.handOverAskMs ?? HANDOVER_ASK_TIMEOUT_MS,
+    });
+    return { sessionId: session.id, runs: seen.runs, note };
+  }
+
   /** While a summary is being written every command is refused at once, not kept waiting for it. */
   const BUSY: CommandResult = { ok: false, reason: "busy", runId: null };
 
@@ -1042,29 +1101,34 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
         );
       });
     },
-    setModel(space, threadId, pick, o) {
-      if (compacting.has(threadId)) return Promise.resolve(BUSY);
+    async setModel(space, threadId, pick, o) {
+      if (compacting.has(threadId)) return BUSY;
+      // The pick is checked first: it reads nothing of the thread, and a refusal should not wait
+      // for a hand-over note.
+      await threadOf(space, threadId);
+      const harness = deps.registry(space.id).harness(pick.harness);
+      if (!harness)
+        throw new EngineError(
+          "harness_unavailable",
+          `The harness "${pick.harness}" is not enabled in this space.`,
+        );
+      if (
+        pick.model !== null &&
+        !(await harness.models().catch(() => [])).some((m) => m.id === pick.model)
+      )
+        throw new EngineError(
+          "harness_unavailable",
+          `The harness "${pick.harness}" does not offer the model "${pick.model}".`,
+        );
+      const pin = { ...pick, pickedBy: "owner" as const, pickReason: "Picked by hand." };
+      // Outside the thread's lock: asking the old agent can take up to `handOverAskMs`, and no
+      // message or command of the thread waits on it meanwhile.
+      const early = await switchNote(space, threadId, pick);
       return locks.run(key(space, threadId), async () => {
         const thread = await threadOf(space, threadId);
         if (compacting.has(threadId)) return { ok: false, reason: "busy", runId: null };
-        const registry = deps.registry(space.id);
-        const harness = registry.harness(pick.harness);
-        if (!harness)
-          throw new EngineError(
-            "harness_unavailable",
-            `The harness "${pick.harness}" is not enabled in this space.`,
-          );
-        if (
-          pick.model !== null &&
-          !(await harness.models().catch(() => [])).some((m) => m.id === pick.model)
-        )
-          throw new EngineError(
-            "harness_unavailable",
-            `The harness "${pick.harness}" does not offer the model "${pick.model}".`,
-          );
-        const pin = { ...pick, pickedBy: "owner" as const, pickReason: "Picked by hand." };
         const current = await inSpace(space, (db) => ensureCurrentSegment(db, threadId));
-        const ran = (await inSpace(space, (db) => listSessionRuns(db, current.id))).length > 0;
+        const ran = (await inSpace(space, (db) => listSessionRuns(db, current.id))).length;
         if (!ran) {
           const pinned = await inSpace(space, (db) => updateSession(db, current.id, pin));
           presence.changed(space, threadId);
@@ -1072,18 +1136,28 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
         }
         if (current.harness === pick.harness && current.model === pick.model)
           return { ok: true, ref: refOf(threadId, current), carried: true };
+        // The note is for this segment as it is now, or it is made again from the record (no ask:
+        // that is quick, and the lock is held). The new segment is created with it, so its first
+        // run can never start without it.
+        const fresh = early && early.sessionId === current.id && early.runs === ran;
+        const summary = fresh ? early.note : await handOverNote(space, current.id, {});
         // Pinned after the first run (CHAT-6): another harness or model is another conversation.
-        return nextSegment(
+        const result = await nextSegment(
           space,
           { ...thread, currentSessionId: current.id },
           {
             reason: "new",
             pin,
             by: o.by,
+            ...(summary ? { summary } : {}),
             ...(o.decision ? { decision: o.decision } : {}),
             ...(o.commitMessage !== undefined ? { commitMessage: o.commitMessage } : {}),
           },
         );
+        // Kept while the owner is asked about unsaved work, so the answer does not ask again.
+        if (result.ok) handOverNotes.delete(current.id);
+        else if (summary !== null) handOverNotes.set(current.id, { runs: ran, note: summary });
+        return result;
       });
     },
     async startSegment(space, threadId, input) {
