@@ -169,11 +169,33 @@ steps:
     artifacts: [docs/reviews/cursor-continuity-b.md]
     status: done
 
+  - id: b-fix3
+    phase: implement
+    agent: ada
+    title: "live-b failed in users mode: the host cannot mkdir the chat store inside the run-user-owned space HOME (EACCES). Move the persistent CURSOR_CONFIG_DIR to a host-owned, run-group-shared per-space folder under the data dir (engine path passed in the RunRequest), move the chat-store denies with it, and make Check continue use the real folder as the run user; then fix the refusal wording (Opus)"
+    depends_on: [review-b-fix2, live-a]
+    artifacts:
+      - packages/kernel/src
+      - packages/engine/src/core/context.ts
+      - packages/plugins/cursor/src/files.ts
+      - packages/plugins/cursor/src/permissions.ts
+      - packages/plugins/cursor/src/resume-check.ts
+      - packages/plugins/cursor/test
+    status: doing
+
+  - id: review-b-fix3
+    phase: verify
+    agent: nebula
+    title: "Review the chat-store move: per-space isolation, modes, denies, Check continue on the real path, no data lost for existing chats (Opus)"
+    depends_on: [b-fix3]
+    artifacts: [docs/reviews/cursor-continuity-b.md]
+    status: todo
+
   - id: live-b
     phase: verify
     agent: nicolas
     title: "Owner deploys B and checks: 'Check continue' passes, the toggle goes on, a chat resumes (human)"
-    depends_on: [review-b-fix2, live-a]
+    depends_on: [review-b-fix3, live-a]
     artifacts: []
     status: todo
 
