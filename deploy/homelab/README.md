@@ -278,8 +278,8 @@ sudo chown root:polvo /etc/polvo/polvo.env && sudo chmod 0640 /etc/polvo/polvo.e
    credential, no database URL, no master key. This is in the app, not in these files.
 2. *A separate OS user per space.* `polvo-api.service` holds `CAP_SETUID`, `CAP_SETGID`,
    `CAP_SETPCAP`, `CAP_KILL` and `CAP_CHOWN` and nothing else, and starts every harness with
-   `setpriv --reuid=<uid> --regid=<gid> --init-groups --inh-caps=-all --ambient-caps=-all
-   --bounding-set=-all`, so the child holds no capability and, with `NoNewPrivileges`, can never
+   `setpriv --reuid=<uid> --regid=<gid> --clear-groups --inh-caps=-all --ambient-caps=-all
+   --bounding-set=-all --no-new-privs`, so the child holds no capability and, with `NoNewPrivileges`, can never
    gain one. The unit file explains each capability.
 3. *Filtered egress.* `polvo.nft` rejects every packet from the pool uids except, on loopback:
    - TCP to ports 4421 (tool proxy), 4422 (egress proxy) and 4423 (model proxy, which adds the
@@ -821,12 +821,11 @@ READMEs as they are. Where they differ, these files follow the code.
    not a count.
 6. **File names:** `compose.yaml` and `env.example`, as the flow step asked, where 14.1 and 14.4
    say `compose.yml` and `.env.example`.
-7. **The setpriv flags differ between packages.** The kernel (harness spawn) uses
-   `--init-groups` and no `--no-new-privs`; `packages/workspaces` (git as the harness user) uses
-   `--clear-groups --no-new-privs`; 14.2 says `--clear-groups --no-new-privs`. Both work here:
-   pool users have no supplementary groups, and the unit's `NoNewPrivileges=yes` applies to every
-   child anyway. `--init-groups` does need the uid to exist in `/etc/passwd`, which `install`
-   ensures. `verify` uses the kernel's flags.
+7. **The setpriv flags are the same everywhere.** The kernel's `dropPrivileges` builds the one
+   line (`--clear-groups`, the three capability-clearing flags, `--no-new-privs`), and
+   `packages/workspaces` and `verify` use it. Pool users have no supplementary groups, so
+   clearing them changes nothing; a pool user given extra groups by hand would lose them in a
+   run.
 8. **`RestrictSUIDSGID` is off** because the data layout uses setgid directories.
 
 **Assumptions the `assemble` step (main.ts, compose.ts) must make true**

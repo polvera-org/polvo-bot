@@ -778,8 +778,8 @@ note() { printf 'NOTE  %s\n' "$*"; }
 as_pool() {
   local uid=$1
   shift
-  /usr/bin/setpriv --reuid="$uid" --regid="$uid" --init-groups \
-    --inh-caps=-all --ambient-caps=-all --bounding-set=-all -- "$@"
+  /usr/bin/setpriv --reuid="$uid" --regid="$uid" --clear-groups \
+    --inh-caps=-all --ambient-caps=-all --bounding-set=-all --no-new-privs -- "$@"
 }
 
 cmd_verify() {
@@ -798,8 +798,8 @@ cmd_verify() {
     -p NoNewPrivileges=yes \
     -p "AmbientCapabilities=CAP_SETUID CAP_SETGID CAP_SETPCAP CAP_KILL CAP_CHOWN" \
     -p "CapabilityBoundingSet=CAP_SETUID CAP_SETGID CAP_SETPCAP CAP_KILL CAP_CHOWN" \
-    /usr/bin/setpriv --reuid="$uid" --regid="$uid" --init-groups \
-    --inh-caps=-all --ambient-caps=-all --bounding-set=-all -- \
+    /usr/bin/setpriv --reuid="$uid" --regid="$uid" --clear-groups \
+    --inh-caps=-all --ambient-caps=-all --bounding-set=-all --no-new-privs -- \
     /bin/sh -c 'id -u; grep "^Cap" /proc/self/status' 2>&1); then
     if [[ $(head -n 1 <<<"$caps") == "$uid" ]]; then pass "polvo can start a child as $first_user (uid $uid)"; else fail "child runs as uid $(head -n 1 <<<"$caps"), expected $uid"; fi
     local bad=0
