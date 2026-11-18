@@ -107,7 +107,11 @@ export function judgeResumeCheck(o: {
     return fail(`Cursor could not continue the chat (${second.error ?? "no result"}).`);
   if (!second.text.toLowerCase().includes(o.nonce.toLowerCase()))
     return fail("Cursor continued the chat but did not remember the word from the first prompt.");
-  return { passed: true, message: "Cursor continued a chat and remembered the first prompt." };
+  return {
+    passed: true,
+    message:
+      "Cursor continued a chat and remembered the first prompt. This ran as polvo's own user in a throwaway folder, so it shows the CLI can continue a chat, not that the space's run user can: a run that cannot keep its chat says so and starts a fresh one.",
+  };
 }
 
 export const resumeCheckFirstPrompt = (nonce: string): string =>
