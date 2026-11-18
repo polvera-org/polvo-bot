@@ -262,7 +262,7 @@ steps:
       - packages/plugins/cursor/src/files.ts
       - packages/engine/src/runs/runner.ts
       - packages/kernel/src/harness/billing.ts
-    status: doing
+    status: done
 
   - id: live-b
     phase: verify
@@ -280,7 +280,7 @@ steps:
     artifacts:
       - docs/orchestration.md
       - packages/plugins/cursor/README.md
-    status: todo
+    status: doing
 
   # ---- C: Cursor as a lead, and subscription billing ---------------------------------------------
   - id: c-design
