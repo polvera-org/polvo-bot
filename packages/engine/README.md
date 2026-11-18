@@ -1017,7 +1017,11 @@ child thread's runs send no run notification.
 `createTestDatabases({ adminUrl, liveUrl, redactor, log })`, wired by `createEngine` only when
 `config.testPgUrl` (`POLVO_TEST_PG_URL`) is set. `start` refuses the live server (same host and
 port, else the same `system_identifier`, else the same `pg_postmaster_start_time()`) and adds
-`vector` and `pgcrypto` to `template1`. An env provider calls `prepare(slot)` for every run that
+`vector` and `pgcrypto` to `template1`. `createEngine`'s `start` runs it through
+`startTestDatabases`: the live server still fails the engine's start, but a test server that does
+not answer (in the workspace container it starts after the API) is logged and retried in the
+background (`START_RETRY_MS`: 1, 2, 5, 10, 30, then every 60 s) while runs get
+`notice test_db_unavailable` and no address. An env provider calls `prepare(slot)` for every run that
 takes a slot: drop the databases role `polvo_t<slot>` owns, end its sessions, give it a fresh
 password (registered with the redactor), make database `polvo_t<slot>`, revoke `CONNECT` from
 `PUBLIC`. It returns `POLVO_TEST_DATABASE_URL`. A failure writes `notice test_db_unavailable` and
