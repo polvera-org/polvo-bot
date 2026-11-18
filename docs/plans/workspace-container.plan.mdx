@@ -38,7 +38,7 @@ Only the app (4420) and published pages (4430) are reachable from the host, on l
 4. **Installer and image publishing.**
 5. **Homelab cutover**, in place, with a backup first and a rollback.
 6. **Autonomy.** A setting that skips harness permissions, allowed only inside the container.
-7. **Clean-up.** Remove the `none` mode branches and shrink `deploy.sh`.
+7. **Clean-up.** Shrink `deploy.sh`; `none` stays, behind an explicit unsafe flag.
 
 At most two agents work at once. Each stage leaves the product working.
 
@@ -55,8 +55,8 @@ At most two agents work at once. Each stage leaves the product working.
 - **D1. Image name and visibility.** Proposed `ghcr.io/polvera-org/polvo`. A public image would
   ship two proprietary CLIs (Claude Code, Cursor); the alternative is to download them on first
   start.
-- **D2. `POLVO_ISOLATION=none`.** Delete it in the last stage (recommended), or keep it as an
-  explicit unsafe option.
+- **D2. `POLVO_ISOLATION=none`. Decided 2026-11-18:** keep it as an explicit unsafe option.
+  Every install defaults to isolated.
 - **D3. Cursor with permissions skipped.** Its API key sits in the run's environment.
   Recommended: allow it only when the space's network is off.
 - **D4. What the installer installs on a Mac with no runtime.** Docker Desktop or Colima. Decide

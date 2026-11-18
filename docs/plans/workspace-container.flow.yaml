@@ -250,7 +250,7 @@ steps:
   - id: w14
     phase: implement
     agent: ada
-    title: "W14: delete the none-mode branches and shrink deploy.sh (after D2)"
+    title: "W14: shrink deploy.sh; none mode stays as an explicit unsafe option, isolated is the default on every install"
     depends_on: ["live-overnight"]
     artifacts: ["deploy/homelab/deploy.sh", "packages", "apps/api/src"]
     status: todo
