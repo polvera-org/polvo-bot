@@ -149,13 +149,21 @@ steps:
     title: "W6: isolation test suite run inside the container, pnpm test:isolation, CI job"
     depends_on: ["w1", "w3", "w5"]
     artifacts: ["packages/engine", "package.json"]
+    status: done
+
+  - id: w6-fix
+    phase: implement
+    agent: ada
+    title: "W6 fix: two defects the isolation suite found. A run user can resolve internet names through Docker's resolver; checkouts as a run user fail in the container (git safe.directory)"
+    depends_on: ["w6"]
+    artifacts: ["deploy/homelab/polvo.nft", "packages/workspaces/src/workspaces.ts", "packages/engine/test/isolation"]
     status: doing
 
   - id: review-foundation
     phase: verify
     agent: nebula
     title: "Review W1 to W6 and W13: privileges, fail-closed start, what the suite really proves"
-    depends_on: ["w2", "w6", "w13"]
+    depends_on: ["w2", "w6", "w6-fix", "w13"]
     artifacts: ["docs/reviews/workspace-container-foundation.md"]
     status: todo
 
