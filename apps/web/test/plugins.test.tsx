@@ -1,7 +1,9 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
+import { PLUGINS_REFRESH_MS } from "../src/api";
+import { spaceKey } from "../src/api/queryClient";
 import { SPACE } from "../src/mock/fixtures/ids";
 import { renderApp } from "./helpers";
 
@@ -213,6 +215,48 @@ describe("Continue chats", () => {
       ).toBe(true);
     });
     expect(toggle).toHaveAttribute("aria-checked", "true");
+  });
+
+  it(`an open plugin page reads again every ${PLUGINS_REFRESH_MS / 1000} s, so a switch the server turned off shows off`, async () => {
+    // Fake before the page mounts, so the poll's timer is one the test can move.
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      const { server, queryClient } = renderApp("/plugins/cursor", polvera);
+      const toggle = await screen.findByRole("switch", { name: "Continue chats (experimental)" });
+      await user.click(screen.getByRole("button", { name: "Check continue" }));
+      await waitFor(() => expect(toggle).toBeEnabled());
+      await user.click(toggle);
+      await user.click(screen.getByRole("button", { name: "Save settings" }));
+      await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "true"));
+
+      const queries = queryClient
+        .getQueryCache()
+        .findAll({ queryKey: spaceKey(SPACE.polvera, "plugins") });
+      expect(queries).toHaveLength(1);
+      const live = queries[0]!.observers.find(
+        (o) => o.options.refetchInterval === PLUGINS_REFRESH_MS,
+      );
+      expect(live?.options.refetchIntervalInBackground).toBe(false);
+
+      // The server switches it off on its own (a later check failed): the stored row says off.
+      const rows = server.db.table<{ id: string; config: Record<string, unknown> }>("pluginStates");
+      const id = `${SPACE.polvera}:cursor`;
+      rows.update(id, { config: { ...rows.get(id)!.config, continueChats: false } });
+      await act(() => vi.advanceTimersByTimeAsync(PLUGINS_REFRESH_MS + 50));
+      await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "false"));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("the plugins list does not poll", async () => {
+    const { queryClient } = renderApp("/plugins", polvera);
+    await screen.findByRole("link", { name: /Claude/ });
+    const queries = queryClient
+      .getQueryCache()
+      .findAll({ queryKey: spaceKey(SPACE.polvera, "plugins") });
+    expect(queries[0]!.observers.every((o) => !o.options.refetchInterval)).toBe(true);
   });
 });
 

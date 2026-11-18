@@ -42,7 +42,8 @@ import "./plugins.css";
 /** Route `/plugins/:pluginId`: what a plugin adds, whether it works, and what it needs. */
 export function PluginDetail() {
   const { pluginId = "" } = useParams();
-  const plugins = usePlugins();
+  // Live: a setting the server switches off shows off here without a reload.
+  const plugins = usePlugins({ live: true });
   const plugin = plugins.data?.find((p) => p.id === pluginId);
 
   if (plugin && plugins.data) return <Loaded key={plugin.id} plugin={plugin} all={plugins.data} />;
