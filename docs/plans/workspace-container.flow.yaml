@@ -125,7 +125,7 @@ steps:
     title: "W3: boot self-test and the POLVO_WORKSPACE marker (fail closed outside the container)"
     depends_on: ["w1", "spike-gate"]
     artifacts: ["apps/api/src", "packages/engine/src/core/context.ts"]
-    status: doing
+    status: done
 
   - id: w4
     phase: implement
