@@ -1,5 +1,113 @@
 # Cursor continuity: final review before dev (Nebula)
 
+## Re-check (final fixes, `58ac2b7..ed41d56`)
+
+**Verdict: PASS.** M1, m1 and m2 are closed. Continue chats may be switched on as far as M1 goes.
+The residuals below are notes, not blockers.
+
+Commits: 6b79201 (M1), 21c8bd2 (m1), ed41d56 (m2).
+
+### M1: closed
+
+`writeConfigDir` (`packages/plugins/cursor/src/files.ts:297-301`) now calls `refuseConfigDirExec`
+in the persistent branch. The call comes after `shareWithRun` and before `cli-config.json` is
+written, and it is outside the `ChatStoreError` wrap. So a planted file refuses the run. A new
+chat does not fall back to a fresh config dir, and a resume is not started over.
+
+The check looks for the same `HOME_EXEC_FILES` (`mcp.json`, `hooks.json`) with `lstat`. A symlink
+counts, a dangling one too. Any answer other than ENOENT/ENOTDIR fails closed.
+
+- **Can the host always check as itself?** Yes. `lstat` on a name needs search (x) on each folder
+  in the path, not read access to the file:
+  - `harness-state` is host-owned and 0711;
+  - `<hex>` and `cursor/` are host-owned and 2750;
+  - `<sha16>` is host-owned and 2770, chowned and chmodded by the host just before the check.
+
+  The run user's umask on the files it plants does not matter. The run user cannot chmod or
+  replace `<sha16>`, because it is the host's and its parent `cursor/` does not let the group
+  write. It cannot pre-create `<sha16>` for the same reason. In dev (no `runAs`) host and run are
+  the same uid, so there is no boundary to check.
+- **Can the run user pass the check while the CLI still reads a planted file?**
+  - **Other names:** only the two known exec files are checked. Rules, commands and
+    `mcp-approvals.json` are prompts or approvals and start no program, and `cli-config.json` is
+    removed and made new with `O_EXCL`. If a future CLI reads another exec-bearing name from its
+    config dir, this list must grow. This is the same open-ended exposure as the HOME guard, and
+    the README says so.
+  - **TOCTOU:** the check runs once, at prepare. Another run on the same checkout uses the same
+    `<sha16>`; for example a delegated child with `shareParentWorkdir` running beside its parent.
+    That run's shell could plant `mcp.json` in the window between this run's check and the CLI
+    reading the file at start. The current run's own processes could also plant one mid-run, if
+    the CLI re-reads it.
+
+    Both cases need code already running as the space uid, and 2026.11.10 does not read
+    `<config dir>/mcp.json` (architecture C §4). The next run's check catches a leftover file.
+    This is the same class as C N1 (HOME), so it is noted as a residual: **N4**.
+- Tests: `repo-permissions.test.ts` covers a planted file (named, left in place, no spawn,
+  `retry: false`), a refused resume, a symlink, a dangling symlink, a clean folder that runs, and
+  `runAs` via `setpriv`. `resume-check.test.ts` covers Check continue failing on a plant by the
+  second prompt. The README has a matching line.
+
+### m1: closed
+
+`HarnessEvent` `error` gains `retry?: false`, and the schema is a strictObject with
+`z.literal(false).optional()`. The engine parses events through `harnessEventSchema`, so the flag
+reaches the runner. In the runner, `a.refused` gates `freshRetryAllowed` and the error is logged
+as it is, with no held fatal and no "could not continue" notice.
+
+The flag never suppresses a legitimate retry:
+
+- A Cursor `ChatStoreError` passes `{}`, so the fresh retry stays. `chat-store.test.ts:201` still
+  passes. Its `objectContaining` does not assert that `retry` is absent; adding that would make
+  the test stricter (nit).
+- A resume of a chat the CLI no longer has fails at runtime, in the CLI's own output, not in
+  `failedHandle`. It carries no flag and still retries. The engine tests "starts over once…" and
+  "…reports a failure with nothing said" pass.
+- "cannot resume: no conversation id", "resume not verified" (thrown) and a sign-in read failure
+  carry no flag and keep their old behaviour. On a sign-in failure the notice still names the chat
+  wrongly, but that path existed before this change (nit, not in scope).
+- **Claude:** two prepare paths now pass `retry: false`: `API_KEY_NOT_SUBSCRIPTION` (a fresh run
+  is refused the same way) and a failed `prepareWith`. That function only does `mkdir` and
+  `writeRunFiles` and has no resume-specific step, because the session is resumed by the CLI.
+  Neither path could succeed on a fresh retry. Safe.
+- New engine test "never starts over after a refusal…" passes. It checks: no second attempt, no
+  notice, the error shown once, the stored chat id kept.
+
+### m2: closed
+
+The select `SettingsField` gains `default?: string`, in the type and the zod schema. Billing sets
+`default: "metered"`, which matches `billingFromSettings` with no choice. `SchemaForm` offers
+"Not set" only when a field is neither required nor has a default. `formState` already fills the
+default into the initial values.
+
+Other select fields: Cursor `defaultModel`, research `thoroughness` and Slack `defaultAgent`. None
+of them declares a default, so all three keep "Not set", where it is meaningful (Cursor's own
+pick, the plugin's standard, no agent). Billing is the only select with a default. A space with
+billing never chosen now saves `"metered"` explicitly on its next save, which behaves the same.
+The web test checks that the options are exactly Pay per use and Subscription.
+
+### N4: note. The kept config dir check runs once, at prepare
+
+This is the TOCTOU described under M1. It is fine while the CLI ignores `<config dir>/mcp.json`.
+If a CLI update starts reading it, the narrower fix is to have the host remove the two names
+right before spawn, or to check again after spawn. Rosetta should carry N4 with C N1 into
+`docs/security.md`.
+
+### What I verified (re-check)
+
+| Check | Result |
+| --- | --- |
+| `git reset --hard feat/cursor-c2` | tip `ed41d56` |
+| `pnpm install --frozen-lockfile --prefer-offline` | ok |
+| `pnpm turbo run build` | 20/20 |
+| `pnpm typecheck` | 37/37 |
+| `pnpm lint` | 0 errors, 333 warnings (unchanged) |
+| Tests, scratch DB `polvo_rff`, `POLVO_REQUIRE_TEST_DB=1`, `--concurrency=1` | kernel 226, engine 552 + 1 skipped, plugin-cursor 304, plugin-claude 120, web 768, api 300/300. No flakes this run, so no reruns |
+
+Scratch DB `polvo_rff` was dropped afterwards. I did not run the UI in a browser for m2: the
+change is the option list, and `plugins.test.tsx` asserts it in the DOM.
+
+---
+
 Step `review-final` of `docs/plans/cursor-continuity.flow.yaml`. Scope: everything going to `dev`,
 `git diff f917e30 feat/cursor-c2` (tip `637d48e`): A (record of turns, hand-over), B (Cursor resume,
 chat store in `stateDir`, Check continue in plugin data, setting locks, CLI change watch), C1
