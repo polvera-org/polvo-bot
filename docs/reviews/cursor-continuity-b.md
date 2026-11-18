@@ -1,5 +1,173 @@
 # Cursor continuity, part B review (Nebula)
 
+## Review b-fix5
+
+Branch `feat/cursor-continuity` at `1c2b12c`. Reviewed: `git diff 1170a5d 1c2b12c^ -- packages apps`
+(`0e0e59e` db `plugin_state.data` + `0011_plugin_data.sql`, `be876eb` kernel `SpaceContext.data`
+and `Plugin.settingLocks`, `2000d1d` api sends locked toggles off with `state.locked`, `5e71648`
+Cursor check kept in plugin data and read every run, `c828f87` web locked switch and StatusPanel
+refresh after any button).
+
+### Verdict
+
+**PASS WITH FIXES.** The owner's rule holds on every path I could construct: the page shows
+"Continue chats" on only when the stored setting is on **and** `continueLock` is null, and runs
+resume only when `effectiveResume` is true. Both are computed from the same three inputs (stored
+setting, stored check, CLI version the plugin holds), and `continueLock(...) === null` is exactly
+the check half of `effectiveResume`. A passed check survives a restart, counts only for the
+version it ran on, and a bad or missing record fails closed. Runs and other plugins cannot reach
+the record. The migration is additive and safe on a live DB. No finding is blocking. m1 to m4
+are small and can go with part C; m1 is the one that touches the owner's rule (the guarantee
+leans on Cursor's `settingLocks` never throwing).
+
+### Can the page and the runs disagree?
+
+| Path | Result |
+| --- | --- |
+| Restart | `slot.data` is loaded from `plugin_state.data` at space open (`kernel.ts` `storedData`), so the check is back at once. `cli.version` is null until `readCliVersion` (enable) or a probe answers. Meanwhile the lock is the non-final "has not read the installed Cursor CLI version yet" lock: the page shows off with that reason, and `effectiveResume` is false (`null !== cliVersion`). They agree. A GET of the plugins page on a plugin never checked runs `health` first (`routes/plugins.ts` `checkNow`), which reads the version, so the window is usually gone before the page renders. Covered by the cursor test "regression (live, 13:23 deploy): a passed check survives a restart". |
+| CLI version not read yet | Same as above: off on both sides. A save from the page then writes `false` (the page was sent `false`), so the non-final "keep the stored on" case only helps API clients, not the page. Fail-closed; noted as n2. |
+| Another CLI version read | Final lock: page off with "The check ran on Cursor X; Y is installed now." `effectiveResume` false. The next `health`/`action` stores the switch-off. Before that, the stored value is still `true`, but nothing shows or uses it. |
+| Settings save while a check runs | `reconfigure` computes the locks under the space mutex and refuses a switch-on unless the lock is null. A check that finishes after that and stores a failed record leaves stored `true` with a final lock: page off (locks are computed live per GET), runs off (record read per run). Agree. The scope restart makes the press answer "The plugin restarted while this ran"; the check goes on in the old closure and still stores through `ctx.data` (bound to the slot, not the scope). |
+| Health-check timing | `settleLocks` runs after every `health` and `action` (also from the agents route). It never decides what the page shows; it only stores a switch-off. The page reads `settingLocks` live. |
+| A check that ends after the press answered (longer than `waitMs`) | The record is stored with no `settleLocks` after it. Page (live lock) and runs both go off. The stored `true` is cleared at the next health/action. An already-open page keeps its old answer until it refetches (see m3). |
+| Multiple spaces | `clis`, `lastKnown`, `unkept`, `untold`, `running` are keyed by space id; `slot.data` is per (space, plugin). Covered by the kernel test "is per plugin and per space". |
+| API cached response | `PROBE_CACHE_MS` caches only the harness probe behind the agent program list (`compose.ts:349`), not `GET /plugins`. API JSON has no cache headers. The web query is the plain TanStack default. StatusPanel now refetches after every button, and the action's `finally` stores the switch-off before the response, so the refetch already sees it. |
+| Reverse (page off, runs on) | Needs a locks failure. See m1: if `settingLocks` throws, the kernel reports **no** locks; then the page shows the stored value and `reconfigure` accepts a switch-on. For Cursor `effectiveResume` still gates runs, so the outcome is "page on, runs off", the case the owner forbids. Cursor's `settingLocks` is pure today, so I found no live trigger. |
+
+### Is the stored switch-off safe with a concurrent owner save?
+
+Mostly. `settleLocks` (`packages/kernel/src/runtime/kernel.ts:583`) computes `locksOf` **outside**
+the space mutex and, inside it (`:590`), only rechecks `next[key] === true`, not the lock. If an
+owner save that the lock allows (a new check passed, then switched on) is queued ahead of a
+settle that read the old final lock, the settle switches the fresh "on" off. That fails closed
+(page off, runs off, agree), but the owner's save is silently undone. See m2. No deadlock:
+`action`/`health` hold no mutex when `finally` calls `settleLocks`, and `locksOf` inside
+`reconfigure` takes no mutex.
+
+### Plugin data: isolation, size, migration
+
+- **Isolation.** `dataOf` is built per slot, so each (space, plugin) has its own store. The host
+  scope gets `noData` (it rejects every write). Other plugins only receive their own ctx. Runs are
+  separate processes with no route to the kernel or the DB. `GET /plugins` never includes `data`.
+  `PATCH` cannot write it: `savePluginState` sets only `enabled/config/error/enabledAt`, and
+  `validatePluginConfig` refuses unknown keys. Covered by "the settings save cannot write the
+  check: only the plugin can" (cursor) and the db repo test.
+- **Validation.** Keys `^[A-Za-z][A-Za-z0-9_.-]{0,63}$`. Values go through a JSON round trip
+  (cycles and BigInt are refused). The whole object is capped at 64 KiB (UTF-8). Writes are
+  serialised per slot (`dataTail`). A failed store keeps the old in-memory value. Error messages
+  hold the key and the size, never the value. `parseCheckRecord` accepts only the exact shape,
+  so a tampered row counts as no check.
+- **Migration.** `ALTER TABLE "plugin_state" ADD COLUMN "data" jsonb DEFAULT '{}'::jsonb NOT NULL`.
+  On PG 11+ a constant default is metadata-only: no table rewrite, brief ACCESS EXCLUSIVE lock.
+  Journal idx 11 matches the file. I ran 0000 to 0010 into a scratch schema, inserted a cursor
+  row with `{"continueChats": true}`, then applied 0011 under `lock_timeout = 2s`. It applied, and
+  the row read `data = {}`. Effect on the homelab: an owner who had Continue chats on now sees it
+  off with "Not checked yet". The next health check stores the switch-off. Fail-closed, and
+  expected: they press Check continue once.
+
+### Does the kernel hook generalise?
+
+Yes. `Plugin.settingLocks` and `SpaceContext.data` have no Cursor knowledge. The kernel filters
+locks to declared `toggle` fields. The api applies `locked` to any plugin
+(`routes/plugins.ts:139`), and `SchemaForm` reads `plugin.state.locked[field.key]` for any toggle.
+The only Cursor-specific code outside the plugin is the web mock (`mock/domains/plugins.ts:311`),
+which is right for a mock. `settings.locks` has its own guard op with a 5 s deadline.
+
+### Findings
+
+**m1 (minor, owner rule). A `settingLocks` failure reads as "no locks" (fail-open on the page).**
+`kernel.ts:541-559`: on a throw or timeout `locksOf` returns `{}`. Then `routes/plugins.ts:139`
+sends the stored config as is, and `reconfigure` accepts a switch-on. The kernel test "locks that
+throw count as none and are recorded" pins this on purpose. For Cursor the runs stay gated by
+`effectiveResume`, so the failure mode is exactly "page on, resume off". Cursor's `settingLocks`
+is pure (`plugin.ts:329`), so it cannot be triggered today. But the owner's guarantee should not
+depend on every future plugin's `settingLocks` never throwing. Fix: when `locksOf` fails, lock
+**every toggle the plugin could lock**, with a non-final reason such as "polvo could not check
+this switch. Press Check again." Simplest form: every `toggle` field of a plugin that defines
+`settingLocks`. Optionally add a manifest flag (`field.lockable`) to narrow it. Change the test to
+expect that.
+
+**m2 (minor, race). `settleLocks` acts on locks read before it holds the mutex.**
+`kernel.ts:583-596`. Fix: move `locksOf` inside the `locked(...)` callback (it takes no mutex, so
+no deadlock), and filter `lock.final && next[key] === true` there. Add a test: queue a
+`reconfigure` that switches on behind a slow mutex holder after the lock clears, start a `health`
+whose lock was final, and expect the "on" to survive.
+
+**m3 (minor, staleness). An open plugins page is not told when the kernel switches a setting off.**
+The switch-off from a background check (one that ended after `waitMs`), from a health check on
+another page (agents), or from another tab emits the kernel event `plugin.reconfigured`. Nothing
+in `apps/api/src` forwards that event, and the web has no listener for it, so an open page keeps
+showing "on" until the `["plugins"]` query refetches (focus, a button, navigation). It is an old
+snapshot, not a false claim, but it is the visible side of the owner's rule. Fix: forward
+`plugin.reconfigured` on the existing push/SSE channel and invalidate `["plugins"]` on it. Or set
+a short `refetchInterval` on `usePlugins` (`apps/web/src/api/plugins.ts:36`) while a plugin
+detail page is open.
+
+**m4 (minor, version freshness, not new in fix5). The CLI version is known only from probes.**
+`cli.version` is set by `probeWith` (`harness.ts:643`) and by the enable-time read
+(`plugin.ts:306`). `cursor-agent` updates itself. After an in-place update with no probe since,
+runs still resume under a check made on the old version, and page and runs agree on the wrong
+version. Fix 5 makes the record outlive restarts, so this window now lasts the life of the process
+instead of ending at the next restart. Fix: before a run that would resume, read `--version` (or
+the binary's mtime) and compare it with `cli.version`, cached for a few seconds. On a change,
+update `cli.version` and start fresh. A periodic health check also works.
+
+**n1 (note, mock fidelity).** `apps/web/src/mock/domains/plugins.ts`: after a failed check the mock
+reason still says "Not checked yet" (the real plugin says "The last check did not pass"). The
+mock never stores the switch-off, so after a later pass the switch shows on again without a save.
+The real kernel's `settleLocks` would have stored `false`; I saw this in the browser. The check
+message also names Cursor 2026.11.10 while the mock health says 2025.11.06. Only the mock is
+affected.
+
+**n2 (note).** The non-final "keep a stored on while the version is unread" rule only helps API
+clients. The page is sent `false` for a locked field and saves the whole set, so any save then
+writes `false`. Fail-closed; leave it, or omit locked keys from the page's PATCH if keeping the
+stored value matters.
+
+**n3 (note).** `settingLocks` on a disabled Cursor plugin runs in a throwaway scope, and
+`cliOf` (`plugin.ts:236`) then leaves a `CursorCli` with a null version in `clis` that no dispose
+removes. It is harmless (`enable` replaces it) and small. `GET /plugins` now calls `settingLocks`
+for every plugin, so a hung one adds up to 5 s per plugin to the page load.
+
+**n4 (note, polish).** The disabled switch is the plain off track at 45% opacity. In both themes it
+reads as disabled only next to the reason line. The reason ("Off for now. …") uses the same muted
+colour as the help text. That is legible (muted text pairs are asserted in `tokens.css`), but you
+could set it in `--polvo-text` weight medium to separate it from the help.
+
+### What I verified
+
+- `pnpm turbo run build` (20/20, from cache), `pnpm typecheck` (37/37), `pnpm lint` (0 errors,
+  315 warnings that were already there).
+- Tests on scratch DB `polvo_rbf5` (`TEST_DATABASE_URL`, `POLVO_REQUIRE_TEST_DB=1`):
+  kernel 218/218, plugin-cursor 231/231, db 114/114, api 300/300, web 761/761. No flakes. The DB was
+  dropped afterwards.
+- Migration 0011 applied by hand to a populated tenant schema (above).
+- **UI, with `agent-browser` 0.43 (via `npx`, Chrome 157).** The web app ran in mock mode
+  (`VITE_MOCK=1`, port 4411). I used the mock, not the real API: the real stack needs
+  `apps/api/.env`, which I may not read, plus an owner set-up. A real Check continue also spends
+  the owner's Cursor quota with a real `cursor-agent` (it is installed). The real API path is
+  covered by `apps/api/test/space.test.ts` ("a locked toggle is sent off with the reason…").
+  Observed at `/plugins/cursor`:
+  1. Before a check: switch `checked=false, disabled`, with "Off for now. Not checked yet. Press
+     Check continue to check this Cursor CLI." under the help.
+  2. Check continue (mock) passed: "…Switch on Continue chats and save to use it…". The switch
+     became enabled with no reload (StatusPanel refetch). I switched it on and saved ("Saved").
+     A reload kept it on.
+  3. Demo state "Working, but Try it fails", then Check continue: "Continue chats stays off". The
+     switch went back to off and disabled with the reason, with no reload.
+  4. Light and dark (forced through `polvo.theme`): the disabled switch shows no hover change
+     (`:hover:not(:disabled)`). The on and hover states keep contrast (ink fill or
+     `--polvo-solid-hover`, thumb visible). The reason text is legible in both themes.
+  - Screenshots (session scratchpad, not committed):
+    `/private/tmp/claude-501/-Users-nicolas-workspace-code-polvera-org-polvo-bot/0857cfd6-cb14-46d7-9bbc-c3dca9af45f0/scratchpad/01-locked-light.png`,
+    `/private/tmp/claude-501/-Users-nicolas-workspace-code-polvera-org-polvo-bot/0857cfd6-cb14-46d7-9bbc-c3dca9af45f0/scratchpad/02-locked-dark-hover.png`,
+    `/private/tmp/claude-501/-Users-nicolas-workspace-code-polvera-org-polvo-bot/0857cfd6-cb14-46d7-9bbc-c3dca9af45f0/scratchpad/03-on-dark-hover.png`,
+    `/private/tmp/claude-501/-Users-nicolas-workspace-code-polvera-org-polvo-bot/0857cfd6-cb14-46d7-9bbc-c3dca9af45f0/scratchpad/04-relocked-after-fail-dark.png`,
+    `/private/tmp/claude-501/-Users-nicolas-workspace-code-polvera-org-polvo-bot/0857cfd6-cb14-46d7-9bbc-c3dca9af45f0/scratchpad/05-on-light-hover.png`.
+- **Not checked:** the real API and the real plugin in a browser, and a real Check continue against
+  `cursor-agent`. No person has looked at these screens; a person should look at
+  `/plugins/cursor` on the homelab after deploy. Not checked on mobile width.
+
 ## Review b-fix3
 
 Branch `feat/cursor-continuity` at `79f8949`. Reviewed: `git diff b67e755 79f8949^ -- packages`

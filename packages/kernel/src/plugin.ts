@@ -136,7 +136,8 @@ export interface Plugin {
    * check first: by field key, why it cannot be on now (null or absent: it may be). Answered from
    * what the plugin already knows. The kernel refuses a settings save that switches a locked field
    * on, and after each `health` and `action` switches a stored "on" off when its lock is `final`.
-   * The plugins page shows a locked field off, with the reason.
+   * The plugins page shows a locked field off, with the reason. If this throws, every toggle is
+   * locked (not final) until it answers again.
    */
   settingLocks?(ctx: SpaceContext): Record<string, SettingLock | null>;
   /** What the plugins page shows: abilities, needs, contributions, setup guide. */
@@ -199,6 +200,13 @@ export interface SpaceContext {
   /** Kernel-owned background work for this (space, plugin), stopped with the scope (contract G4). */
   jobs: JobRegistrar;
   log: Logger;
+  /**
+   * Tells the kernel that `settingLocks` may answer differently now, from something the plugin
+   * learnt outside a `health` or an `action` (a CLI that updated itself, say). The kernel reads the
+   * locks again and switches a stored "on" off when its lock is final, as after a health check.
+   * Returns at once; does nothing on a scope that is not live.
+   */
+  locksChanged(): void;
   /** Runs when the plugin is disabled in this space, in reverse order of registration. */
   onDispose(d: Disposable | (() => void | Promise<void>)): void;
 }

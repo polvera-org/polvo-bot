@@ -33,6 +33,9 @@ export function enabledPlugins(ctx: MockContext): Set<string> {
 /** Mock-only table: pretend machine state and which secrets are saved. Values are never kept. */
 const RUNTIME = "pluginRuntime";
 
+/** The Cursor CLI version the mock plays: health and Check continue name the same one. */
+const CURSOR_MOCK_VERSION = "2025.11.06";
+
 function manifestOf(id: string): PluginManifest {
   const m = pluginManifests.find((x) => x.id === id);
   if (!m) throw notFound("Plugin");
@@ -156,7 +159,7 @@ function healthOf(
     return programHealth(rt, cfg, {
       name: "Cursor",
       bin: "cursor-agent",
-      version: "2025.11.06",
+      version: CURSOR_MOCK_VERSION,
       tokenKey: "apiKey",
       loginCommand: "cursor-agent login",
       where: "cursor.com/cli",
@@ -307,17 +310,25 @@ export function programOptions(ctx: MockContext): AgentProgramOption[] {
   return out;
 }
 
-/** As the real API: toggles the plugin keeps off for now, by key, with why. */
+/** One lock as the Cursor plugin's `checkLock` words it: not checked yet, or the last check failed. */
+const checkLockOf = (checked: boolean | undefined, failed: boolean | undefined, button: string) => {
+  if (checked) return null;
+  const press = `Press ${button} to check this Cursor CLI.`;
+  return failed ? `The last check did not pass. ${press}` : `Not checked yet. ${press}`;
+};
+
+/**
+ * As the real API (the Cursor plugin's `continueLock` and `toolsLock`): toggles kept off for now,
+ * by key, with why. Each toggle has its own check.
+ */
 function locksOf(id: string, rt: PluginRuntimeRow): Record<string, string> {
   if (id !== "cursor") return {};
-  return {
-    ...(rt.resumeChecked
-      ? {}
-      : { continueChats: "Not checked yet. Press Check continue to check this Cursor CLI." }),
-    ...(rt.toolsChecked
-      ? {}
-      : { appTools: "Not checked yet. Press Check tools to check this Cursor CLI." }),
-  };
+  const out: Record<string, string> = {};
+  const resume = checkLockOf(rt.resumeChecked, rt.resumeFailed, "Check continue");
+  if (resume) out.continueChats = resume;
+  const tools = checkLockOf(rt.toolsChecked, rt.toolsFailed, "Check tools");
+  if (tools) out.appTools = tools;
+  return out;
 }
 
 function toDto(ctx: MockContext, id: string): PluginDto {
@@ -431,6 +442,55 @@ function validate(
 
 const delay = (ctx: MockContext, ms: number) => new Promise<void>((r) => ctx.later(ms, r));
 
+/** The Cursor plugin's two checks, each proving one toggle; as the real plugin and kernel. */
+const CURSOR_CHECKS = {
+  checkResume: {
+    key: "continueChats",
+    checked: "resumeChecked",
+    failed: "resumeFailed",
+    setting: "Continue chats",
+    passed: "Cursor continued a chat and remembered the first prompt.",
+    fails: "The first prompt failed (no result).",
+    tookMs: 9400,
+  },
+  checkTools: {
+    key: "appTools",
+    checked: "toolsChecked",
+    failed: "toolsFailed",
+    setting: "Polvo's tools",
+    passed: "Cursor called polvo's test tool, and could not call a tool polvo did not allow.",
+    fails: "Cursor did not call polvo's test tool: it did not load the server or refused the call.",
+    tookMs: 7800,
+  },
+} as const;
+
+function cursorCheck(
+  ctx: MockContext,
+  rt: PluginRuntimeRow,
+  actionId: keyof typeof CURSOR_CHECKS,
+): PluginActionResult {
+  const c = CURSOR_CHECKS[actionId];
+  const passed = rt.scenario !== "try_fails";
+  ctx.db
+    .table<PluginRuntimeRow>(RUNTIME)
+    .update(rt.id, { [c.checked]: passed, [c.failed]: !passed });
+  if (!passed) {
+    // As the kernel after a button: a stored "on" whose lock is final is switched off and saved.
+    const row = ctx.db.table<PluginStateRow>(T.pluginStates).get(`${ctx.space()}:cursor`);
+    if (row?.config[c.key] === true)
+      ctx.db
+        .table<PluginStateRow>(T.pluginStates)
+        .update(row.id, { config: { ...row.config, [c.key]: false } });
+    return { ok: false, message: `${c.fails} ${c.setting} stays off.` };
+  }
+  const on = stateOf(ctx, "cursor").config[c.key] === true;
+  return {
+    ok: true,
+    message: `${c.passed} ${on ? `${c.setting} is on` : `Switch on ${c.setting} and save to use it`} with Cursor ${CURSOR_MOCK_VERSION}.`,
+    tookMs: c.tookMs,
+  };
+}
+
 async function runAction(
   ctx: MockContext,
   id: string,
@@ -448,38 +508,8 @@ async function runAction(
       message: health.message,
       ...(health.fix ? { fix: health.fix } : {}),
     };
-  if (id === "cursor" && actionId === "checkResume") {
-    if (rt.scenario === "try_fails") {
-      ctx.db.table<PluginRuntimeRow>(RUNTIME).update(rt.id, { resumeChecked: false });
-      return {
-        ok: false,
-        message: "The first prompt failed (no result). Continue chats stays off.",
-      };
-    }
-    ctx.db.table<PluginRuntimeRow>(RUNTIME).update(rt.id, { resumeChecked: true });
-    const on = dto.state.config.continueChats === true;
-    return {
-      ok: true,
-      message: `Cursor continued a chat and remembered the first prompt. ${on ? "Continue chats is on" : "Switch on Continue chats and save to use it"} with Cursor 2026.11.10.`,
-      tookMs: 9400,
-    };
-  }
-  if (id === "cursor" && actionId === "checkTools") {
-    const passed = rt.scenario !== "try_fails";
-    ctx.db.table<PluginRuntimeRow>(RUNTIME).update(rt.id, { toolsChecked: passed });
-    if (!passed)
-      return {
-        ok: false,
-        message:
-          "Cursor did not call polvo's test tool: it did not load the server or refused the call. Polvo's tools stays off.",
-      };
-    const on = dto.state.config.appTools === true;
-    return {
-      ok: true,
-      message: `Cursor called polvo's test tool, and could not call a tool polvo did not allow. ${on ? "Polvo's tools is on" : "Switch on Polvo's tools and save to use it"} with Cursor 2026.11.10.`,
-      tookMs: 7800,
-    };
-  }
+  if (id === "cursor" && (actionId === "checkResume" || actionId === "checkTools"))
+    return cursorCheck(ctx, rt, actionId);
   if (id === "claude" || id === "cursor") {
     const name = m.name;
     if (rt.scenario === "try_fails")

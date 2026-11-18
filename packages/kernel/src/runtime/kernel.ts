@@ -110,6 +110,9 @@ const DATA_KEY_RE = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/;
 /** All of one plugin's data in one space, as JSON. */
 const PLUGIN_DATA_MAX_BYTES = 64 * 1024;
 
+/** The reason on every toggle of a plugin whose `settingLocks` failed. */
+const UNCHECKED_LOCK = "Polvo could not check this switch, so it shows off. Try again in a moment.";
+
 /** A stored `data` column as the kernel uses it: a plain object, or nothing. */
 const storedData = (v: unknown): Record<string, unknown> =>
   v !== null && typeof v === "object" && !Array.isArray(v)
@@ -392,6 +395,12 @@ export function createKernel(deps: KernelDeps): Kernel {
         log: scopeLog,
         register,
         jobs: jobScope?.jobs ?? inertJobs,
+        locksChanged() {
+          if (isHost || !scope.live || spaces.get(space.id) !== state) return;
+          const slot = state.slots.get(pluginId);
+          // settleLocks never throws; it takes the space lock itself.
+          if (slot?.scope === scope) void settleLocks(state, slot);
+        },
         onDispose(d) {
           if (scope.disposed) throw closed();
           track(toDisposable(d));
@@ -537,25 +546,36 @@ export function createKernel(deps: KernelDeps): Kernel {
 
   // --- setting locks -------------------------------------------------------------------------
 
-  /** The plugin's locks that hold now (`Plugin.settingLocks`). A failure is recorded: no locks. */
+  /**
+   * The plugin's locks that hold now (`Plugin.settingLocks`). A failure is recorded and locks
+   * every toggle with a lock that is not final: a switch the plugin could not vouch for never
+   * shows on, and the stored value is kept for when the plugin answers again.
+   */
   async function locksOf(state: SpaceState, slot: Slot): Promise<Record<string, SettingLock>> {
     const { plugin } = slot;
     if (!plugin.settingLocks || loadErrors.has(plugin.manifest.id)) return {};
+    const toggles = (plugin.manifest.settings?.fields ?? [])
+      .filter((f) => f.kind === "toggle")
+      .map((f) => f.key);
     try {
       const r = await withContext(state, slot, "settings.locks", (ctx) =>
         Promise.resolve(plugin.settingLocks!(ctx)),
       );
       const out: Record<string, SettingLock> = {};
-      const toggles = new Set(
-        (plugin.manifest.settings?.fields ?? []).filter((f) => f.kind === "toggle").map((f) => f.key),
-      );
+      const known = new Set(toggles);
       for (const [key, lock] of Object.entries(r.value ?? {}))
-        if (toggles.has(key) && lock && typeof lock.reason === "string")
+        if (known.has(key) && lock && typeof lock.reason === "string")
           out[key] = { reason: lock.reason, final: lock.final === true };
       return out;
     } catch (err) {
       ledger.report(state.space.id, plugin.manifest.id, "settings.locks", err);
-      return {};
+      log.warn(
+        { plugin: plugin.manifest.id, space: state.space.id, err: errorMessage(err) },
+        "setting locks failed: every toggle of the plugin shows off",
+      );
+      return Object.fromEntries(
+        toggles.map((key): [string, SettingLock] => [key, { reason: UNCHECKED_LOCK, final: false }]),
+      );
     }
   }
 
@@ -581,21 +601,21 @@ export function createKernel(deps: KernelDeps): Kernel {
    * so the setting never says on while the plugin cannot do it. Never throws.
    */
   async function settleLocks(state: SpaceState, slot: Slot): Promise<void> {
-    try {
-      const locks = await locksOf(state, slot);
-      const off = Object.entries(locks)
+    const finalOn = (locks: Record<string, SettingLock>) =>
+      Object.entries(locks)
         .filter(([key, lock]) => lock.final && slot.config[key] === true)
         .map(([key]) => key);
-      if (!off.length || spaces.get(state.space.id) !== state) return;
+    try {
+      // A first look outside the lock, so a check with nothing to switch off never waits on it.
+      if (!finalOn(await locksOf(state, slot)).length || spaces.get(state.space.id) !== state)
+        return;
       await locked(state, async () => {
+        // Read again under the lock: a save queued ahead of this one may have cleared the lock.
+        if (spaces.get(state.space.id) !== state) return;
+        const off = finalOn(await locksOf(state, slot));
+        if (!off.length) return;
         const next = { ...slot.config };
-        let changed = false;
-        for (const key of off)
-          if (next[key] === true) {
-            next[key] = false;
-            changed = true;
-          }
-        if (!changed) return;
+        for (const key of off) next[key] = false;
         log.info(
           { plugin: slot.plugin.manifest.id, space: state.space.id, keys: off },
           "setting switched off: the plugin says it cannot be on",

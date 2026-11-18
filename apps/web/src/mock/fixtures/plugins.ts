@@ -348,7 +348,7 @@ export const pluginManifests: PluginManifest[] = [
         },
         {
           title: "Make an app-level token",
-          body: "Under App-Level Tokens, add the `connections:write` scope and copy the token that starts with xapp- into \"App token\".",
+          body: 'Under App-Level Tokens, add the `connections:write` scope and copy the token that starts with xapp- into "App token".',
         },
       ],
       scopes: [],
@@ -492,8 +492,12 @@ export interface PluginRuntimeRow {
   checkedAt: string;
   /** Cursor: "Check continue" passed on the installed CLI, so Continue chats may be on. */
   resumeChecked?: boolean;
+  /** Cursor: the last "Check continue" failed (the page says so instead of "Not checked yet"). */
+  resumeFailed?: boolean;
   /** Cursor: "Check tools" passed on the installed CLI, so Polvo's tools may be on. */
   toolsChecked?: boolean;
+  /** Cursor: the last "Check tools" failed. */
+  toolsFailed?: boolean;
 }
 
 export const SCENARIOS: Record<string, { id: PluginScenario; label: string }[]> = {

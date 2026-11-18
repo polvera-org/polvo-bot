@@ -223,7 +223,7 @@ steps:
     title: "Review b-fix5 (plugin data store, setting locks, Continue chats real state) with agent-browser in light and dark (Opus)"
     depends_on: [b-fix5]
     artifacts: [docs/reviews/cursor-continuity-b.md]
-    status: doing
+    status: done
 
   - id: merge-c
     phase: implement
@@ -231,7 +231,19 @@ steps:
     title: "Merge feat/cursor-continuity into feat/cursor-c2: resolve the chat store (stateDir) vs C2's per-run HOME and Check continue, renumber the clashing 0011 tenant migrations, keep every fix from both sides (Opus)"
     depends_on: [b-fix5, review-c-fix2]
     artifacts: [packages]
-    status: doing
+    status: done
+
+  - id: b-fix6
+    phase: implement
+    agent: ada
+    title: "Review b-fix5 minors: m1 a throwing settingLocks locks every toggle, m2 settle locks inside the space lock, m3 push plugin.reconfigured to the web so an open page updates, m4 re-read the CLI version before a resume (Opus)"
+    depends_on: [review-b-fix5]
+    artifacts:
+      - packages/kernel/src/kernel.ts
+      - apps/api/src
+      - apps/web/src
+      - packages/plugins/cursor/src
+    status: done
 
   - id: live-b
     phase: verify

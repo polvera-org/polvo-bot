@@ -22,6 +22,7 @@ import {
 import { billingFromSettings, billingSettingsFields, buildHarnessEnv } from "@polvo/kernel/harness";
 
 import { authEnv, type AuthLender, type CursorAuth } from "./auth.js";
+import { createVersionWatch, type CursorCli } from "./cli.js";
 import {
   createCursorCli,
   createCursorHarness,
@@ -32,7 +33,6 @@ import {
   listLiveModels,
   readCliVersion,
   resolveBin,
-  type CursorCli,
 } from "./harness.js";
 import { APP_TOOLS, TOOLS_CHECK_KEY, TOOLS_LABELS, toolsCheck, toolsLock } from "./mcp-check.js";
 import { createModelCache, type ModelCache } from "./model-cache.js";
@@ -245,11 +245,51 @@ type Check = ReturnType<typeof createChecks>["checkContinue"];
 const checkOf = (c: Check, ctx: SpaceContext): ResumeCheckRecord | null =>
   c.checks.unkept(ctx.space.id) ? null : parseCheckRecord(ctx.data.get(c.key));
 
-/** Whether `c`'s setting is in effect: on, with a passed check for this CLI version. */
-const enabledBy = (c: Check, ctx: SpaceContext, cli: CursorCli) =>
-  effectiveResume({ setting: ctx.config[c.setting], check: checkOf(c, ctx), version: cli.version });
+/**
+ * When a check's setting is in effect. A self-update is noticed before the version counts (see
+ * cli.ts): the version is unknown at once, so neither "Continue chats" nor "Polvo's tools" is in
+ * effect on a changed binary (fail closed), and once `--version` reads another version the kernel
+ * settles the locks, switching both off until each is checked on the new version.
+ */
+function createGates(o: {
+  checks: ReturnType<typeof createChecks>;
+  read: (ctx: SpaceContext) => ReturnType<typeof readCliVersion>;
+  lookMs: number | undefined;
+  freshMs: number | undefined;
+}) {
+  const watch = createVersionWatch<SpaceContext>({
+    read: o.read,
+    changed: (ctx, from, to) => {
+      ctx.log.info({ from, to }, "the Cursor CLI changed since its version was last read");
+      ctx.locksChanged();
+    },
+    lookMs: o.lookMs,
+    freshMs: o.freshMs,
+  });
+  /** Whether `c`'s setting is in effect: on, with a passed check for this CLI version. */
+  const enabledBy = (c: Check, ctx: SpaceContext, cli: CursorCli) => {
+    const on = effectiveResume({
+      setting: ctx.config[c.setting],
+      check: checkOf(c, ctx),
+      version: watch.versionOf(cli, ctx),
+    });
+    if (on) watch.refreshIfOld(cli, ctx);
+    return on;
+  };
+  /** What the page shows locked, by setting key; read through the watch, so an update counts. */
+  const locksOf = (ctx: SpaceContext, cli: CursorCli) => {
+    const version = watch.versionOf(cli, ctx);
+    return {
+      [CONTINUE_CHATS]: continueLock(checkOf(o.checks.checkContinue, ctx), version),
+      [APP_TOOLS]: toolsLock(checkOf(o.checks.checkTools, ctx), version),
+    };
+  };
+  return { enabledBy, locksOf };
+}
 
-export function createCursorPlugin(o: { checkWaitMs?: number } = {}): Plugin {
+export function createCursorPlugin(
+  o: { checkWaitMs?: number; binLookMs?: number; versionFreshMs?: number } = {},
+): Plugin {
   let host: HostSettings = hostSettings({});
 
   const binOf = (ctx: SpaceContext) =>
@@ -276,7 +316,7 @@ export function createCursorPlugin(o: { checkWaitMs?: number } = {}): Plugin {
   const clis = new Map<string, CursorCli>();
   // The version a space's last scope knew, by binary: a settings save (a new scope) starts from it
   // instead of from nothing, so "Continue chats" does not read as unchecked until the next probe.
-  const lastKnown = new Map<string, { bin: string; version: string | null }>();
+  const lastKnown = new Map<string, { bin: string; cli: CursorCli }>();
   const cliOf = (ctx: SpaceContext): CursorCli => {
     let cli = clis.get(ctx.space.id);
     if (!cli) clis.set(ctx.space.id, (cli = createCursorCli()));
@@ -284,6 +324,13 @@ export function createCursorPlugin(o: { checkWaitMs?: number } = {}): Plugin {
   };
 
   const { checkContinue, checkTools } = createChecks(o.checkWaitMs);
+
+  const { enabledBy, locksOf } = createGates({
+    checks: { checkContinue, checkTools },
+    read: (ctx) => readCliVersion({ bin: binOf(ctx), searchPath: host.searchPath }),
+    lookMs: o.binLookMs,
+    freshMs: o.versionFreshMs,
+  });
 
   const harnessFor = (
     ctx: SpaceContext,
@@ -331,22 +378,23 @@ export function createCursorPlugin(o: { checkWaitMs?: number } = {}): Plugin {
       const cache = newModelCache(ctx);
       modelCaches.set(ctx.space.id, cache);
       // `enable` runs again on a settings save (maybe a new binary): a fresh CLI record, with the
-      // version the last scope knew when the binary is the same.
+      // version the last scope knew when the binary is the same (and what that binary looked like,
+      // so the watch still sees an update).
       const bin = binOf(ctx);
       const known = lastKnown.get(ctx.space.id);
-      const seeded = known?.bin === bin ? known.version : null;
-      const cli = createCursorCli(seeded);
+      const cli = known?.bin === bin ? { ...known.cli } : createCursorCli();
+      const seeded = cli.seen;
       clis.set(ctx.space.id, cli);
       ctx.onDispose(() => {
         if (modelCaches.get(ctx.space.id) === cache) modelCaches.delete(ctx.space.id);
-        lastKnown.set(ctx.space.id, { bin, version: cli.version });
+        lastKnown.set(ctx.space.id, { bin, cli: { ...cli } });
         if (clis.get(ctx.space.id) === cli) clis.delete(ctx.space.id);
       });
       ctx.register.harness(harnessFor(ctx, cache, cli));
       // Read the version now, so the capabilities are right before the first health check. A
       // probe that ran meanwhile wins.
-      void readCliVersion({ bin, searchPath: host.searchPath }).then((v) => {
-        if (cli.version === seeded && v !== null) cli.version = v;
+      void readCliVersion({ bin, searchPath: host.searchPath }).then((r) => {
+        if (r && r.version !== null && cli.seen === seeded) Object.assign(cli, r);
       });
     },
     async health(ctx) {
@@ -374,10 +422,7 @@ export function createCursorPlugin(o: { checkWaitMs?: number } = {}): Plugin {
     // "Continue chats" only with a passed check for the installed CLI: the kernel refuses to switch
     // it on otherwise, and switches it off when a check fails or a probe reads another version.
     // The same for "Polvo's tools" and "Check tools".
-    settingLocks: (ctx) => ({
-      [CONTINUE_CHATS]: continueLock(checkOf(checkContinue, ctx), cliOf(ctx).version),
-      [APP_TOOLS]: toolsLock(checkOf(checkTools, ctx), cliOf(ctx).version),
-    }),
+    settingLocks: (ctx) => locksOf(ctx, cliOf(ctx)),
     async action(ctx, id) {
       if (id !== "testPrompt" && id !== "checkResume" && id !== "checkTools")
         return { ok: false, message: `Unknown action ${id}.` };
