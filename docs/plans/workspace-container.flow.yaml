@@ -45,7 +45,7 @@ steps:
     title: "Spike S1: per-uid nftables and setpriv inside a container, on Docker Desktop (Mac) and Linux Docker. Gates everything on the Mac"
     depends_on: ["plan-approval"]
     artifacts: ["docs/research/workspace-container-spikes.md"]
-    status: done
+    status: doing
 
   - id: s6
     phase: implement
@@ -53,7 +53,7 @@ steps:
     title: "Spike S6: install both CLIs at run time from the vendor, pinned, into a folder agents cannot write (arm64 and amd64), with sizes"
     depends_on: ["plan-approval"]
     artifacts: ["docs/research/workspace-container-spikes.md"]
-    status: done
+    status: doing
 
   - id: s2
     phase: implement
