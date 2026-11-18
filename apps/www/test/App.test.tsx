@@ -89,7 +89,7 @@ describe("landing page", () => {
     expect(within(scene(container, ".foot")).getByText(content.DOMAIN)).toBeInTheDocument();
   });
 
-  it("draws the app as pictures: every screen is inert and has a caption", () => {
+  it("draws the app as pictures: every screen but the first fold is inert, and each has a caption", () => {
     const { container } = render(<App />);
     const figures = [...container.querySelectorAll<HTMLElement>(".mock-fig")];
     expect(figures.map((f) => f.dataset.mock)).toEqual([
@@ -104,7 +104,10 @@ describe("landing page", () => {
       "onboard",
     ]);
     for (const figure of figures) {
-      expect(figure.querySelector(":scope > [inert]")).not.toBeNull();
+      /* the first fold can be used: its places and chats open, and what you type into stays a picture */
+      if (figure.dataset.mock !== "demo") {
+        expect(figure.querySelector(":scope > [inert]")).not.toBeNull();
+      }
       expect(figure.querySelector("figcaption")?.textContent?.length).toBeGreaterThan(20);
     }
     /* nothing that takes typing or a switch lives outside a picture */

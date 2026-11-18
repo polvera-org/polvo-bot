@@ -101,4 +101,85 @@ describe("the first-fold demo", SCENES, () => {
     expect(d.queryByText(content.DEMO.thinking)).toBeNull();
     expect(demo.querySelectorAll(".beats .is-past")).toHaveLength(content.DEMO.beats.length);
   });
+
+  it("is yours once you press something: the job stops at the approval, and the places open", () => {
+    fakeClock();
+    const { container } = render(<App />);
+    const demo = scene(container, '[data-mock="demo"]');
+    const d = within(demo);
+    const places = within(d.getByRole("navigation", { name: content.PLACES_LABEL }));
+    /* every place of the app is in the strip, by name */
+    for (const place of content.PLACES) {
+      expect(places.getByRole("button", { name: place.label })).toBeInTheDocument();
+    }
+    expect(places.getByRole("button", { name: "Chats" })).toHaveAttribute("aria-current", "page");
+
+    playUntil(demo, "plan");
+    fireEvent.click(places.getByRole("button", { name: "Overview" }));
+    expect(demo.dataset.step).toBe("ask");
+    /* the script no longer moves it */
+    advance(30);
+    expect(demo.dataset.step).toBe("ask");
+    expect(d.getByText(content.DEMO.taken)).toBeInTheDocument();
+
+    /* the overview says what waits on you and who is working */
+    const overview = within(d.getByTestId("demo-overview"));
+    expect(overview.getByText(content.DEMO.approval.action)).toBeInTheDocument();
+    expect(overview.getByText(content.OVERVIEW.words.working)).toBeInTheDocument();
+    expect(d.getByText(`2 of ${content.OVERVIEW.slots} running`)).toBeInTheDocument();
+    /* while you are elsewhere, Chats says something waits */
+    expect(places.getByRole("button", { name: /^Chats, 1 waiting for you$/ })).toBeInTheDocument();
+
+    /* a row opens that agent's chat */
+    fireEvent.click(overview.getByRole("button", { name: /Publish page/ }));
+    fireEvent.click(d.getByRole("button", { name: content.DEMO.approval.allow }));
+    expect(demo.dataset.step).toBe("result");
+    expect(d.getByText(content.DEMO.receipt)).toBeInTheDocument();
+    fireEvent.click(places.getByRole("button", { name: "Overview" }));
+    expect(d.getByText(content.OVERVIEW.nothing)).toBeInTheDocument();
+
+    /* and the script takes it back */
+    fireEvent.click(d.getByRole("button", { name: content.DEMO.replay }));
+    expect(demo.dataset.step).toBe("plan");
+    playUntil(demo, "handoff");
+  });
+
+  it("opens each agent's chat, with a diagram you can read as code and the files handed over", () => {
+    const { container } = render(<App />);
+    const demo = scene(container, '[data-mock="demo"]');
+    const d = within(demo);
+    for (const who of ["scout", "pixel", "quill", "juno"] as const) {
+      fireEvent.click(demo.querySelector<HTMLElement>(`[data-chat="${who}"] button`)!);
+      expect(demo.querySelector(`[data-chat="${who}"]`)).toHaveAttribute("data-selected");
+      expect(d.getByText(content.TALKS[who].lines.at(-1)!.text)).toBeInTheDocument();
+      expect(d.getByPlaceholderText(content.TALKS[who].composer)).toBeInTheDocument();
+    }
+    /* Juno is open */
+    const plan = content.TALKS.juno;
+    expect(d.getByRole("img", { name: plan.diagram!.label })).toBeInTheDocument();
+    fireEvent.click(d.getByRole("radio", { name: content.TALK_WORDS.code }));
+    expect(demo.querySelector(".diagram__code")!.textContent).toBe(plan.diagram!.code);
+    expect(d.getByText(plan.files![0]!.name)).toBeInTheDocument();
+  });
+
+  it("says no when you say no: nothing is published", () => {
+    const { container } = render(<App />);
+    const demo = scene(container, '[data-mock="demo"]');
+    const d = within(demo);
+    fireEvent.pointerDown(demo.querySelector(".demo__app")!);
+    fireEvent.click(d.getByRole("button", { name: content.DEMO.approval.deny }));
+    expect(d.getByText(content.DEMO.approval.no)).toBeInTheDocument();
+    expect(d.getByText(content.DEMO.pixel.stopped)).toBeInTheDocument();
+    expect(d.queryByText(content.DEMO.pixel.done)).toBeNull();
+    expect(d.queryByText(content.DEMO.receipt)).toBeNull();
+  });
+
+  it("marks the usage rings as not there yet", () => {
+    const { container } = render(<App />);
+    const demo = scene(container, '[data-mock="demo"]');
+    const rings = within(demo).getAllByRole("meter");
+    expect(rings).toHaveLength(content.USAGE.items.length);
+    for (const ring of rings) expect(ring.getAttribute("aria-label")).toContain(content.USAGE.soon);
+    expect(content.DEMO.caption).toContain("not in the app yet");
+  });
 });

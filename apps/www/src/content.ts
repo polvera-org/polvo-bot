@@ -8,6 +8,8 @@
  */
 import type { PolvoExpression } from "@polvo/ui";
 
+import type { IconName } from "./icons";
+
 /**
  * Where "Open the app" goes: the root of the polvo web app on this machine, which decides between
  * first-run setup, sign-in and the chats. `VITE_APP_URL` at build time; the dev port otherwise.
@@ -71,7 +73,7 @@ export const DEMO_STEPS: readonly { id: DemoStepId; seconds: number }[] = [
 
 export const DEMO = {
   caption:
-    "The app, playing one job from the first message to the result: you ask, Polvo hands parts to Scout and Pixel, you approve publishing the page, and the answer comes back with what it took. A drawing of the real screens with a made-up job.",
+    "The app, playing one job from the first message to the result: you ask, Polvo hands parts to Scout and Pixel, you approve publishing the page, and the answer comes back with what it took. A drawing of the real screens with a made-up job. You can click around it: each agent's chat, the overview and the other places open. Soon, not in the app yet: the strip of places on the left (today they sit under the chat list), its usage rings, files handed over in a reply, and the Preview and Code switch on a diagram.",
   beats: [
     { label: "You ask", from: "typing" },
     { label: "Polvo plans", from: "plan" },
@@ -106,6 +108,7 @@ export const DEMO = {
     task: "Build a one-page price comparison",
     workingLine: "Working on it…",
     done: "Page built and published: class-prices, version 1.",
+    stopped: "Stopped. Nothing was published.",
   },
   others: [
     { who: "quill", name: "Quill", preview: "Writes in your voice.", time: "Tue" },
@@ -120,12 +123,212 @@ export const DEMO = {
     deny: "Not now",
     yes: "You said yes",
     yesNote: "Done as asked.",
+    no: "You said no",
+    noNote: "Nothing was published.",
   },
+  denied: "OK. The page stays a draft that only you can open. Tell me when you want it live.",
   answer:
     "Done. The page is live: three studios, three prices, each with its source. The cheapest beginner class is $45.",
   receipt: "Worked 4 min · 9 steps",
   cost: "about $0.31",
   time: "14:06",
+  /* what the line under the app says: playing, or stopped because you took over */
+  hint: "Click an agent or a place to look around. The job stops where it needs you.",
+  taken: "Stopped where the job needs you. Answer it, or look around.",
+  answered: "You answered. Look around, or hand the job back.",
+  replay: "Play the job again",
+  back: "Back to the finished job",
+} as const;
+
+/* ------------------------------------------------------------------ */
+/* The app's places, and what the hero shows when you open one         */
+/* ------------------------------------------------------------------ */
+
+/**
+ * The places of the app, in the app's own words and icons (apps/web/src/layout/places.ts), plus
+ * Overview, which the app reaches from the line above its chat list (`/office`). On the page they
+ * stand in a strip to the left of the chat list; `foot` puts one at the bottom of it.
+ */
+export type PlaceId = "chats" | "overview" | "review" | "automations" | "pages" | "settings";
+
+export const PLACES: readonly { id: PlaceId; label: string; icon: IconName; foot?: boolean }[] = [
+  { id: "chats", label: "Chats", icon: "chats" },
+  { id: "overview", label: "Overview", icon: "overview" },
+  { id: "review", label: "Review", icon: "plan" },
+  { id: "automations", label: "Automations", icon: "bolt" },
+  { id: "pages", label: "Pages", icon: "pages" },
+  { id: "settings", label: "Settings", icon: "settings", foot: true },
+];
+
+export const PLACES_LABEL = "Places";
+/** What the lime dot on Chats counts, for screen readers (the app's words). */
+export const PLACES_WAITING = "waiting for you";
+
+/** A chat with one agent of the team, as it stands. Each is short and about the same studio. */
+export interface Talk {
+  /** The line under the name while the agent has nothing going on. */
+  sub: string;
+  composer: string;
+  lines: readonly { from: "you" | "agent"; text: string }[];
+  /** A diagram at the end of the last answer: its boxes in order, and the source it is drawn from. */
+  diagram?: { label: string; steps: readonly (readonly [string, string])[]; code: string };
+  /** Files the agent hands over with its last answer. */
+  files?: readonly { name: string; size: string }[];
+}
+
+export const TALK_WORDS = {
+  view: "Diagram view",
+  preview: "Preview",
+  code: "Code",
+  files: "Files",
+  download: "Download",
+  open: "Open",
+} as const;
+
+export const TALKS: Readonly<Record<"scout" | "pixel" | "quill" | "juno", Talk>> = {
+  scout: {
+    sub: "Looks things up, with sources.",
+    composer: "Message Scout",
+    lines: [
+      { from: "you", text: "Which of the three studios is closest to us?" },
+      {
+        from: "agent",
+        text: "Clay Room, 1.2 km by road. Mud & Fire is 3.4 km and Kiln Street is 5 km. Distances are from the map, read today.",
+      },
+      { from: "you", text: "Does Clay Room list a price for a second class?" },
+      {
+        from: "agent",
+        text: "No. Its site lists the beginner class at $45 and nothing after it. I did not guess one.",
+      },
+    ],
+    files: [
+      { name: "class-prices.csv", size: "1 KB" },
+      { name: "sources.md", size: "2 KB" },
+    ],
+  },
+  pixel: {
+    sub: "Builds a small website.",
+    composer: "Message Pixel",
+    lines: [
+      { from: "you", text: "Make the opening hours page easier to read on a phone." },
+      {
+        from: "agent",
+        text: "Done as a draft: opening-hours, version 3. One column, larger type, today's hours first. It is not live. Publishing waits for your OK.",
+      },
+    ],
+  },
+  quill: {
+    sub: "Writes in your voice.",
+    composer: "Message Quill",
+    lines: [
+      { from: "you", text: "Two lines for the door: we are closed on Monday for a kiln repair." },
+      {
+        from: "agent",
+        text: "Closed Monday: the kiln is being repaired. Back on Tuesday at 10:00, classes as planned.",
+      },
+      { from: "you", text: "Shorter." },
+      { from: "agent", text: "Closed Monday for a kiln repair. Open again Tuesday at 10:00." },
+    ],
+  },
+  juno: {
+    sub: "Plans the next steps.",
+    composer: "Message Juno",
+    lines: [
+      { from: "you", text: "Plan the autumn classes. We start on September 1." },
+      {
+        from: "agent",
+        text: "Three steps before the first class. The clay supplier needs a week, so that order cannot slip.",
+      },
+    ],
+    diagram: {
+      label:
+        "Set prices by Friday, then open booking on the 18th, then order clay by the 25th, then the first class on September 1.",
+      steps: [
+        ["Set prices", "by Friday"],
+        ["Open booking", "on the 18th"],
+        ["Order clay", "by the 25th"],
+        ["First class", "September 1"],
+      ],
+      code: [
+        "flowchart LR",
+        "  A[Set prices by Friday] --> B[Open booking on the 18th]",
+        "  B --> C[Order clay by the 25th]",
+        "  C --> D([First class, September 1])",
+      ].join("\n"),
+    },
+    files: [{ name: "autumn-plan.md", size: "3 KB" }],
+  },
+};
+
+/**
+ * Soon: how much of each subscription's limit is used, low in the strip. The agents run on the
+ * harnesses you already pay for; the app does not read their limits yet. `used` is a share of 100.
+ */
+export const USAGE = {
+  soon: "Soon",
+  items: [
+    { id: "claude", name: "Claude", used: 62, of: "this week's limit", resets: "resets Friday" },
+    {
+      id: "cursor",
+      name: "Cursor",
+      used: 34,
+      of: "this month's limit",
+      resets: "resets on the 1st",
+    },
+  ],
+} as const;
+
+/**
+ * Overview: who is working and what waits on you. The app draws it as the team picture; here it
+ * is the same facts as a list. "2 of 4 running" is the app's own line.
+ */
+export const OVERVIEW = {
+  title: "Overview",
+  slots: 4,
+  running: "running",
+  waiting: "Waiting for you",
+  nothing: "Nothing waits on you.",
+  team: "Your team",
+  ask: "Polvo asks: version 1 of class-prices, visible only to you.",
+  forLead: "For Polvo:",
+  words: { needs: "Needs you", working: "Working" },
+} as const;
+
+/** The other places, each as a small picture of the app's own screen: its title and first words. */
+export const PLACE_NOTES = {
+  review: {
+    title: "Review",
+    description:
+      "Work your agents finished that needs your decision before it lands. Nothing here merges until you say so.",
+    emptyTitle: "Nothing to review",
+    empty:
+      "When a lead's child changes more than the limits allow, or touches a sensitive file, it waits here for you.",
+  },
+  automations: {
+    title: "Automations",
+    description:
+      "Work that starts by itself: on a schedule, or when something happens. One that is switched on reports in your chats.",
+  },
+  pages: {
+    title: "Pages",
+    description: "Web pages your agents built. Nobody but you can see a page until you publish it.",
+    live: "Live now",
+    rest: "Not live",
+    restNote: "Only you can see these.",
+    rows: [
+      { name: "class-prices", line: "Version 1 · built by Pixel" },
+      { name: "opening-hours", line: "Version 3 · built by Pixel", draft: true },
+    ],
+  },
+  settings: {
+    title: "Settings",
+    groups: [
+      { title: "Your team", items: ["Agents", "Skills", "Who can ask whom", "Leads and merging"] },
+      { title: "Add-ons", items: ["Plugins", "Marketplace"] },
+      { title: "This space", items: ["Folders", "Keys & logins", "Budget"] },
+      { title: "App", items: ["General", "Notifications", "About"] },
+    ],
+  },
 } as const;
 
 /* ------------------------------------------------------------------ */
