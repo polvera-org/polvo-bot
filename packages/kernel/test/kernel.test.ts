@@ -720,18 +720,36 @@ describe("setting locks", () => {
     await host.dispose();
   });
 
-  it("locks that throw count as none and are recorded", async () => {
+  it("locks that throw lock every toggle (not final), are recorded and logged", async () => {
     const sample = createSamplePlugin();
+    const broken = { current: true };
     const plugin: Plugin = {
       ...sample.plugin,
       settingLocks: () => {
-        throw new Error("locks exploded");
+        if (broken.current) throw new Error("locks exploded");
+        return {};
       },
     };
-    const host = await createTestHost({ plugins: [plugin] });
-    expect(await host.kernel.settingLocks(host.space.id, "sample")).toEqual({});
+    const host = await createTestHost({ plugins: [plugin], config: { sample: { loud: true } } });
+    // Every toggle shows off with a reason; the page can never show a stored "on" nobody vouched for.
+    expect(await host.kernel.settingLocks(host.space.id, "sample")).toEqual({
+      loud: expect.stringMatching(/could not check this switch/),
+    });
     const status = host.kernel.status(host.space.id).find((s) => s.pluginId === "sample");
     expect(status?.failures?.lastError).toMatch(/locks exploded/);
+    expect(host.log.entries.some((e) => /setting locks failed/.test(e.msg))).toBe(true);
+    // Not final: the stored on is kept (a health check does not switch it off), and a save of
+    // other fields keeps it too; a switch-on from off is refused.
+    await host.kernel.health(host.space.id, "sample");
+    expect(host.store.rows.get(host.space.id)?.[0]?.config.loud).toBe(true);
+    await host.kernel.reconfigure(host.space.id, "sample", { loud: true, greeting: "hey" });
+    await host.kernel.reconfigure(host.space.id, "sample", { loud: false });
+    await expect(
+      host.kernel.reconfigure(host.space.id, "sample", { loud: true }),
+    ).rejects.toBeInstanceOf(PluginConfigError);
+    // Once the plugin answers again, the lock is gone.
+    broken.current = false;
+    expect(await host.kernel.settingLocks(host.space.id, "sample")).toEqual({});
     await host.dispose();
   });
 });

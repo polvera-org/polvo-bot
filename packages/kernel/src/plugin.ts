@@ -136,7 +136,8 @@ export interface Plugin {
    * check first: by field key, why it cannot be on now (null or absent: it may be). Answered from
    * what the plugin already knows. The kernel refuses a settings save that switches a locked field
    * on, and after each `health` and `action` switches a stored "on" off when its lock is `final`.
-   * The plugins page shows a locked field off, with the reason.
+   * The plugins page shows a locked field off, with the reason. If this throws, every toggle is
+   * locked (not final) until it answers again.
    */
   settingLocks?(ctx: SpaceContext): Record<string, SettingLock | null>;
   /** What the plugins page shows: abilities, needs, contributions, setup guide. */
