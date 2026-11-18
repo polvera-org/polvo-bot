@@ -218,6 +218,13 @@ export const pluginManifests: PluginManifest[] = [
           help: "Each message continues the agent's Cursor chat instead of starting a new one. It can be switched on once Check continue has passed on the installed Cursor CLI version, and it switches off when a check fails or the CLI is updated.",
           default: false,
         },
+        {
+          key: "appTools",
+          kind: "toggle",
+          label: "Polvo's tools (experimental)",
+          help: "Agents on Cursor can use polvo's tools: hand work to other agents, merge their work, run checks. It can be switched on once Check tools has passed on the installed Cursor CLI version, and it switches off when a check fails or the CLI is updated.",
+          default: false,
+        },
       ],
       actions: [
         {
@@ -226,6 +233,7 @@ export const pluginManifests: PluginManifest[] = [
           help: "Sends one tiny prompt and shows the answer.",
         },
         { id: "checkResume", label: "Check continue" },
+        { id: "checkTools", label: "Check tools" },
       ],
     },
     needsCredentials: [],
@@ -484,6 +492,8 @@ export interface PluginRuntimeRow {
   checkedAt: string;
   /** Cursor: "Check continue" passed on the installed CLI, so Continue chats may be on. */
   resumeChecked?: boolean;
+  /** Cursor: "Check tools" passed on the installed CLI, so Polvo's tools may be on. */
+  toolsChecked?: boolean;
 }
 
 export const SCENARIOS: Record<string, { id: PluginScenario; label: string }[]> = {

@@ -309,9 +309,15 @@ export function programOptions(ctx: MockContext): AgentProgramOption[] {
 
 /** As the real API: toggles the plugin keeps off for now, by key, with why. */
 function locksOf(id: string, rt: PluginRuntimeRow): Record<string, string> {
-  return id === "cursor" && !rt.resumeChecked
-    ? { continueChats: "Not checked yet. Press Check continue to check this Cursor CLI." }
-    : {};
+  if (id !== "cursor") return {};
+  return {
+    ...(rt.resumeChecked
+      ? {}
+      : { continueChats: "Not checked yet. Press Check continue to check this Cursor CLI." }),
+    ...(rt.toolsChecked
+      ? {}
+      : { appTools: "Not checked yet. Press Check tools to check this Cursor CLI." }),
+  };
 }
 
 function toDto(ctx: MockContext, id: string): PluginDto {
@@ -456,6 +462,22 @@ async function runAction(
       ok: true,
       message: `Cursor continued a chat and remembered the first prompt. ${on ? "Continue chats is on" : "Switch on Continue chats and save to use it"} with Cursor 2026.11.10.`,
       tookMs: 9400,
+    };
+  }
+  if (id === "cursor" && actionId === "checkTools") {
+    const passed = rt.scenario !== "try_fails";
+    ctx.db.table<PluginRuntimeRow>(RUNTIME).update(rt.id, { toolsChecked: passed });
+    if (!passed)
+      return {
+        ok: false,
+        message:
+          "Cursor did not call polvo's test tool: it did not load the server or refused the call. Polvo's tools stays off.",
+      };
+    const on = dto.state.config.appTools === true;
+    return {
+      ok: true,
+      message: `Cursor called polvo's test tool, and could not call a tool polvo did not allow. ${on ? "Polvo's tools is on" : "Switch on Polvo's tools and save to use it"} with Cursor 2026.11.10.`,
+      tookMs: 7800,
     };
   }
   if (id === "claude" || id === "cursor") {

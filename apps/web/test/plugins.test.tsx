@@ -183,6 +183,10 @@ describe("settings", () => {
   });
 });
 
+/** The "Off for now." reason of a locked toggle, found by what its button is called. */
+const lockSaying = (button: string): HTMLElement | undefined =>
+  screen.queryAllByText(/Off for now\./).find((el) => el.textContent?.includes(`Press ${button}`));
+
 describe("Continue chats", () => {
   it("the switch is off and disabled with the reason until Check continue passes, then it can be saved on", async () => {
     const user = userEvent.setup();
@@ -190,7 +194,7 @@ describe("Continue chats", () => {
     const toggle = await screen.findByRole("switch", { name: "Continue chats (experimental)" });
     expect(toggle).toBeDisabled();
     expect(toggle).toHaveAttribute("aria-checked", "false");
-    expect(screen.getByText(/Off for now\./)).toHaveTextContent(/Not checked yet/);
+    expect(lockSaying("Check continue")).toHaveTextContent(/Not checked yet/);
     // The server refuses it too, whatever the page does.
     const refused = await server.fetch("/api/plugins/cursor", {
       method: "PATCH",
@@ -202,7 +206,7 @@ describe("Continue chats", () => {
     await user.click(screen.getByRole("button", { name: "Check continue" }));
     expect(await screen.findByText(/remembered the first prompt/)).toBeInTheDocument();
     await waitFor(() => expect(toggle).toBeEnabled());
-    expect(screen.queryByText(/Off for now\./)).toBeNull();
+    expect(lockSaying("Check continue")).toBeUndefined();
     await user.click(toggle);
     await user.click(screen.getByRole("button", { name: "Save settings" }));
     await waitFor(async () => {
@@ -210,6 +214,42 @@ describe("Continue chats", () => {
       expect(
         (after.find((p) => p.id === "cursor")?.state as { config?: Record<string, unknown> })
           ?.config?.continueChats,
+      ).toBe(true);
+    });
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+  });
+});
+
+describe("Polvo's tools", () => {
+  it("the switch is off and disabled until Check tools passes; Check continue does not unlock it", async () => {
+    const user = userEvent.setup();
+    const { server } = renderApp("/plugins/cursor", polvera);
+    const toggle = await screen.findByRole("switch", { name: "Polvo's tools (experimental)" });
+    expect(toggle).toBeDisabled();
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    expect(lockSaying("Check tools")).toHaveTextContent(/Not checked yet/);
+    const refused = await server.fetch("/api/plugins/cursor", {
+      method: "PATCH",
+      headers: { "x-space-id": SPACE.polvera, "content-type": "application/json" },
+      body: JSON.stringify({ config: { appTools: true } }),
+    });
+    expect(refused.status).toBe(400);
+
+    await user.click(screen.getByRole("button", { name: "Check continue" }));
+    expect(await screen.findByText(/remembered the first prompt/)).toBeInTheDocument();
+    expect(toggle).toBeDisabled();
+
+    await user.click(screen.getByRole("button", { name: "Check tools" }));
+    expect(await screen.findByText(/called polvo's test tool/)).toBeInTheDocument();
+    await waitFor(() => expect(toggle).toBeEnabled());
+    expect(lockSaying("Check tools")).toBeUndefined();
+    await user.click(toggle);
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(async () => {
+      const after = await plugins(server, SPACE.polvera);
+      expect(
+        (after.find((p) => p.id === "cursor")?.state as { config?: Record<string, unknown> })
+          ?.config?.appTools,
       ).toBe(true);
     });
     expect(toggle).toHaveAttribute("aria-checked", "true");
