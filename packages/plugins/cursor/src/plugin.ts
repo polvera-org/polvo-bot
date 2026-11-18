@@ -34,13 +34,7 @@ import {
   resolveBin,
   type CursorCli,
 } from "./harness.js";
-import {
-  APP_TOOLS,
-  TOOLS_CHECK_KEY,
-  TOOLS_LABELS,
-  toolsCheck,
-  toolsLock,
-} from "./mcp-check.js";
+import { APP_TOOLS, TOOLS_CHECK_KEY, TOOLS_LABELS, toolsCheck, toolsLock } from "./mcp-check.js";
 import { createModelCache, type ModelCache } from "./model-cache.js";
 import { CURSOR_DEFAULT_MODEL, CURSOR_MODELS } from "./models.js";
 import {
@@ -126,7 +120,9 @@ export function splitCommands(v: unknown): string[] {
  * returns, and the key is never handed back out of the callback.
  */
 function authLender(ctx: SpaceContext, host: HostSettings): AuthLender {
-  const fallback: CursorAuth = host.devLogin ? { kind: "login", ...host.devLogin } : { kind: "none" };
+  const fallback: CursorAuth = host.devLogin
+    ? { kind: "login", ...host.devLogin }
+    : { kind: "none" };
   return async (fn) => {
     if (await ctx.secrets.has(API_KEY_SLOT))
       return ctx.secrets.use(API_KEY_SLOT, (s) => {
@@ -223,6 +219,36 @@ const CURSOR_MANIFEST: PluginManifest = {
   },
 };
 
+/**
+ * "Check continue" and "Check tools", each proving one setting. The last check of a space is in
+ * the plugin's data, so it outlives a restart (see resume-check.ts). Read at every run: a check
+ * that passes or fails counts from the next run.
+ */
+function createChecks(waitMs: number | undefined) {
+  const checkContinue = {
+    checks: createResumeChecks({ waitMs }),
+    setting: CONTINUE_CHATS,
+    key: RESUME_CHECK_KEY,
+    run: resumeCheck,
+  };
+  const checkTools = {
+    checks: createResumeChecks({ waitMs, labels: TOOLS_LABELS }),
+    setting: APP_TOOLS,
+    key: TOOLS_CHECK_KEY,
+    run: toolsCheck,
+  };
+  return { checkContinue, checkTools };
+}
+type Check = ReturnType<typeof createChecks>["checkContinue"];
+
+/** A space's last check of `c`, as the plugin trusts it; none while its last result was not kept. */
+const checkOf = (c: Check, ctx: SpaceContext): ResumeCheckRecord | null =>
+  c.checks.unkept(ctx.space.id) ? null : parseCheckRecord(ctx.data.get(c.key));
+
+/** Whether `c`'s setting is in effect: on, with a passed check for this CLI version. */
+const enabledBy = (c: Check, ctx: SpaceContext, cli: CursorCli) =>
+  effectiveResume({ setting: ctx.config[c.setting], check: checkOf(c, ctx), version: cli.version });
+
 export function createCursorPlugin(o: { checkWaitMs?: number } = {}): Plugin {
   let host: HostSettings = hostSettings({});
 
@@ -257,32 +283,7 @@ export function createCursorPlugin(o: { checkWaitMs?: number } = {}): Plugin {
     return cli;
   };
 
-  // The last "Check continue" and "Check tools" of a space are in the plugin's data, so they
-  // outlive a restart (see resume-check.ts). Read at every run: a check that passes or fails
-  // counts from the next run.
-  const checkContinue = {
-    checks: createResumeChecks({ waitMs: o.checkWaitMs }),
-    setting: CONTINUE_CHATS,
-    key: RESUME_CHECK_KEY,
-    run: resumeCheck,
-  };
-  const checkTools = {
-    checks: createResumeChecks({
-      waitMs: o.checkWaitMs,
-      labels: TOOLS_LABELS,
-    }),
-    setting: APP_TOOLS,
-    key: TOOLS_CHECK_KEY,
-    run: toolsCheck,
-  };
-  const checkOf = (c: typeof checkContinue, ctx: SpaceContext): ResumeCheckRecord | null =>
-    c.checks.unkept(ctx.space.id) ? null : parseCheckRecord(ctx.data.get(c.key));
-  const enabledBy = (c: typeof checkContinue, ctx: SpaceContext, cli: CursorCli) =>
-    effectiveResume({
-      setting: ctx.config[c.setting],
-      check: checkOf(c, ctx),
-      version: cli.version,
-    });
+  const { checkContinue, checkTools } = createChecks(o.checkWaitMs);
 
   const harnessFor = (
     ctx: SpaceContext,
@@ -399,18 +400,20 @@ export function createCursorPlugin(o: { checkWaitMs?: number } = {}): Plugin {
               : { ok: false, message: health.message };
           },
           run: () =>
-            authLender(ctx, host)((auth) =>
-              withProbeEnv((env) => c.run({ bin, env: { ...env, ...authEnv(auth) } })),
-            ),
+            authLender(
+              ctx,
+              host,
+            )((auth) => withProbeEnv((env) => c.run({ bin, env: { ...env, ...authEnv(auth) } }))),
           save: (record) => ctx.data.set(c.key, record),
         });
       }
       const health = await probe();
       if (health.status !== "ok") return { ok: false, message: health.message };
       // The test prompt runs inside the loan; only its ok/message comes back.
-      return authLender(ctx, host)((auth) =>
-        withProbeEnv((env) => deepCheck({ bin, env: { ...env, ...authEnv(auth) } })),
-      );
+      return authLender(
+        ctx,
+        host,
+      )((auth) => withProbeEnv((env) => deepCheck({ bin, env: { ...env, ...authEnv(auth) } })));
     },
   });
 }

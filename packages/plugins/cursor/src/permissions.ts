@@ -23,7 +23,7 @@
 //   C §4) an `Mcp(<server>:<tool>)` allow in this file lets that one tool run, scoped by server;
 //   `--approve-mcps` is not needed and widens the shell, so it is never used.
 import { lstat, readdir } from "node:fs/promises";
-import { dirname, join, resolve, sep } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 
 import type { RunRequest } from "@polvo/kernel";
 import { execCapture, type SpawnFn } from "@polvo/kernel/harness";
@@ -346,6 +346,27 @@ export async function repoPermissionFiles(
 
 export const repoPermissionsRefused = (files: string[]): string =>
   `This folder holds ${files.length === 1 ? "a permission file" : "permission files"} Cursor would read as its own rules (${files.join(", ")}). polvo does not run Cursor here, because a repository could widen what Cursor may run that way. Remove ${files.length === 1 ? "it" : "them"}, or use Claude Code for this workspace.`;
+
+/**
+ * Throws `repoPermissionsRefused` when the workdir or an extra folder holds `repoPermissionFiles`
+ * (the scan stops at `stops`); files in the workdir are named relative to it.
+ */
+export async function refuseRepoPermissions(
+  req: Pick<RunRequest, "workdir" | "extraDirs">,
+  stops: string[],
+): Promise<void> {
+  const planted = (
+    await Promise.all(
+      [req.workdir, ...(req.extraDirs ?? [])].map((d) => repoPermissionFiles(d, stops)),
+    )
+  ).flat();
+  if (planted.length)
+    throw new Error(
+      repoPermissionsRefused(
+        planted.map((f) => (f.startsWith(req.workdir + sep) ? relative(req.workdir, f) : f)),
+      ),
+    );
+}
 
 /**
  * Files under `<HOME>/.cursor` that make cursor-agent start a program (review C, F1). The list is

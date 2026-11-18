@@ -3,7 +3,7 @@
 import { accessSync, constants } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { delimiter, join, relative, sep } from "node:path";
+import { delimiter, join } from "node:path";
 
 import type {
   Harness,
@@ -41,8 +41,7 @@ import {
   cursorCliConfig,
   extraDirsOf,
   refuseHomeExec,
-  repoPermissionFiles,
-  repoPermissionsRefused,
+  refuseRepoPermissions,
 } from "./permissions.js";
 import { composePrompt } from "./prompt.js";
 import {
@@ -162,27 +161,7 @@ export function cursorCapabilities(
   return caps;
 }
 
-/** The sentence the app shows about what Cursor runs cannot do. */
-export const CURSOR_LIMITS =
-  "Cursor can't ask before it acts: it edits files only inside the agent's folders, runs only a short list of build commands, can't use polvo's tools, and starts each message as a fresh chat.";
-
-/** The same in development (`POLVO_ISOLATION=none`), where Cursor has no shell sandbox. */
-export const CURSOR_DEV_LIMITS =
-  "On this computer Cursor runs as you with no sandbox around its commands: polvo can't stop an allowed command from reading or changing anything your account can, and Cursor can read files anywhere except a few credential folders. So it may not run node, npm, npx or pnpm here; polvo-site still runs and builds the page's own code. It can't ask before it acts, can't use polvo's tools, and starts each message as a fresh chat.";
-
-const FRESH_CHAT = "starts each message as a fresh chat";
-const NO_TOOLS = ", can't use polvo's tools";
-
-/**
- * The limits sentence; with "Continue chats" in effect it no longer says every message is fresh,
- * and with "Polvo's tools" in effect it no longer says the tools are out of reach.
- */
-export const cursorLimits = (development: boolean, resume = false, tools = false): string => {
-  let limits = development ? CURSOR_DEV_LIMITS : CURSOR_LIMITS;
-  if (resume) limits = limits.replace(FRESH_CHAT, "continues each chat (experimental)");
-  if (tools) limits = limits.replace(NO_TOOLS, "");
-  return limits;
-};
+export { CURSOR_DEV_LIMITS, CURSOR_LIMITS, cursorLimits } from "./limits.js";
 
 /**
  * Hosts the CLI talks to. Seen through a logging proxy on 2026.11.10 (one `-p` run): api2.cursor.sh
@@ -338,17 +317,7 @@ export function createCursorHarness(o: CursorHarnessOptions = {}): Harness {
     // S-02: cursor-agent merges allow rules from these files. Refused before anything is written.
     // The extra folders too: whether 2026.x merges `.cursor/cli.json` from an added root is unknown.
     const stops = [childEnv.HOME, req.home].filter((h): h is string => Boolean(h));
-    const planted = (
-      await Promise.all(
-        [req.workdir, ...(req.extraDirs ?? [])].map((d) => repoPermissionFiles(d, stops)),
-      )
-    ).flat();
-    if (planted.length)
-      throw new Error(
-        repoPermissionsRefused(
-          planted.map((f) => (f.startsWith(req.workdir + sep) ? relative(req.workdir, f) : f)),
-        ),
-      );
+    await refuseRepoPermissions(req, stops);
     // F1: the scan above stops at HOME, but the CLI reads `<HOME>/.cursor/mcp.json` itself and
     // starts what it lists. Checked on the HOME the run would otherwise use (and the space's)
     // before a tools run's own HOME is written: a planted file refuses every run, polvo's never.
