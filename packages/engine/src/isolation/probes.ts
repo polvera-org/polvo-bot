@@ -63,7 +63,10 @@ export function parseConnectLine(stdout: string, ms: number): ConnectOutcome {
   if (last === "timeout") return { kind: "timeout", ms };
   const m = /^error ([A-Z0-9_]+)$/.exec(last);
   if (m) return { kind: "error", code: m[1]! };
-  return { kind: "failed", reason: last ? `unexpected output "${last.slice(0, 80)}"` : "no output" };
+  return {
+    kind: "failed",
+    reason: last ? `unexpected output "${last.slice(0, 80)}"` : "no output",
+  };
 }
 
 export function defaultIsolationProbes(o: ProbeOptions = {}): IsolationProbes {
@@ -73,7 +76,12 @@ export function defaultIsolationProbes(o: ProbeOptions = {}): IsolationProbes {
     childCaps: (runAs) => probeChildCaps(runAs, o.setprivBin ? { setprivBin: o.setprivBin } : {}),
 
     async connectAs(runAs, host, port, timeoutMs) {
-      const cmd = dropPrivileges(nodeBin, ["-e", CONNECT_SCRIPT, host, String(port), String(timeoutMs)], runAs, o.setprivBin);
+      const cmd = dropPrivileges(
+        nodeBin,
+        ["-e", CONNECT_SCRIPT, host, String(port), String(timeoutMs)],
+        runAs,
+        o.setprivBin,
+      );
       // The command is already dropped: execCapture runs it as is, in its own process group,
       // killed as a tree at the outer bound.
       const res = await execCapture(cmd.bin, cmd.args, {
@@ -82,7 +90,11 @@ export function defaultIsolationProbes(o: ProbeOptions = {}): IsolationProbes {
         timeoutMs: timeoutMs + slack,
       });
       if (res.error === "timeout") return { kind: "timeout", ms: timeoutMs + slack };
-      if (!res.ok) return { kind: "failed", reason: `${res.error}${res.stderr.trim() ? `: ${res.stderr.trim().slice(0, 160)}` : ""}` };
+      if (!res.ok)
+        return {
+          kind: "failed",
+          reason: `${res.error}${res.stderr.trim() ? `: ${res.stderr.trim().slice(0, 160)}` : ""}`,
+        };
       return parseConnectLine(res.stdout, timeoutMs);
     },
 
@@ -96,7 +108,9 @@ export function defaultIsolationProbes(o: ProbeOptions = {}): IsolationProbes {
         };
         const timer = setTimeout(() => done({ kind: "timeout", ms: timeoutMs }), timeoutMs);
         s.on("connect", () => done({ kind: "connected" }));
-        s.on("error", (e: NodeJS.ErrnoException) => done({ kind: "error", code: e.code ?? "UNKNOWN" }));
+        s.on("error", (e: NodeJS.ErrnoException) =>
+          done({ kind: "error", code: e.code ?? "UNKNOWN" }),
+        );
       });
     },
 
@@ -121,7 +135,10 @@ export function defaultIsolationProbes(o: ProbeOptions = {}): IsolationProbes {
 
     async ephemeralRange() {
       try {
-        const [a, b] = (await readFile("/proc/sys/net/ipv4/ip_local_port_range", "utf8")).trim().split(/\s+/).map(Number);
+        const [a, b] = (await readFile("/proc/sys/net/ipv4/ip_local_port_range", "utf8"))
+          .trim()
+          .split(/\s+/)
+          .map(Number);
         return Number.isInteger(a) && Number.isInteger(b) ? [a!, b!] : null;
       } catch {
         return null;

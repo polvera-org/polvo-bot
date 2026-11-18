@@ -68,7 +68,9 @@ export async function checkIsolationAtBoot(
       `POLVO_REQUIRE_ISOLATION=1 and the isolation self-test did not pass, so the API does not start.\n${text}`,
     );
   if (r.status === "failed")
-    o.log.warn("isolation self-test failed: reported only (POLVO_REQUIRE_ISOLATION is off). The API starts and runs are built as before.");
+    o.log.warn(
+      "isolation self-test failed: reported only (POLVO_REQUIRE_ISOLATION is off). The API starts and runs are built as before.",
+    );
   return r;
 }
 
@@ -78,7 +80,11 @@ export interface OpsSocket {
 }
 
 /** The API's side of `polvo verify`: `POST /isolation/run` tests again; `GET /isolation` reads. */
-export function createOpsSocket(o: { socketPath: string; isolation: IsolationSelfTest; log: Pick<Logger, "warn"> }): OpsSocket {
+export function createOpsSocket(o: {
+  socketPath: string;
+  isolation: IsolationSelfTest;
+  log: Pick<Logger, "warn">;
+}): OpsSocket {
   let server: Server | null = null;
   const answer = (res: ServerResponse, code: number, body: unknown) => {
     res.writeHead(code, { "content-type": "application/json" });
@@ -92,11 +98,13 @@ export function createOpsSocket(o: { socketPath: string; isolation: IsolationSel
       // A socket left by a process that died: nothing answers on it.
       await rm(o.socketPath, { force: true });
       server = createServer((req, res) => {
-        if (req.url === "/isolation" && req.method === "GET") return answer(res, 200, o.isolation.report());
+        if (req.url === "/isolation" && req.method === "GET")
+          return answer(res, 200, o.isolation.report());
         if (req.url === "/isolation/run" && req.method === "POST") {
           o.isolation.run().then(
             (r) => answer(res, 200, r),
-            (err: unknown) => answer(res, 500, { error: err instanceof Error ? err.message : String(err) }),
+            (err: unknown) =>
+              answer(res, 500, { error: err instanceof Error ? err.message : String(err) }),
           );
           return;
         }
@@ -119,35 +127,53 @@ export function createOpsSocket(o: { socketPath: string; isolation: IsolationSel
       if (!s) return;
       await new Promise<void>((resolve) => s.close(() => resolve()));
       await rm(o.socketPath, { force: true }).catch((err: unknown) =>
-        o.log.warn({ err: err instanceof Error ? err.message : String(err) }, "could not remove the ops socket"),
+        o.log.warn(
+          { err: err instanceof Error ? err.message : String(err) },
+          "could not remove the ops socket",
+        ),
       );
     },
   };
 }
 
 /** `polvo verify`'s side: asks the running API to test again. Rejects with a sentence for a person. */
-export function askIsolation(socketPath: string, o: { timeoutMs?: number } = {}): Promise<IsolationReportDto> {
+export function askIsolation(
+  socketPath: string,
+  o: { timeoutMs?: number } = {},
+): Promise<IsolationReportDto> {
   return new Promise((resolve, reject) => {
-    const req = request({ socketPath, path: "/isolation/run", method: "POST", timeout: o.timeoutMs ?? 60_000 }, (res) => {
-      let body = "";
-      res.setEncoding("utf8");
-      res.on("data", (c: string) => (body += c));
-      res.on("end", () => {
-        try {
-          const parsed = JSON.parse(body) as IsolationReportDto & { error?: string };
-          if (res.statusCode !== 200) reject(new Error(parsed.error ?? `The API answered ${res.statusCode}.`));
-          else resolve(parsed);
-        } catch {
-          reject(new Error("The API's answer was not JSON."));
-        }
-      });
-    });
+    const req = request(
+      { socketPath, path: "/isolation/run", method: "POST", timeout: o.timeoutMs ?? 60_000 },
+      (res) => {
+        let body = "";
+        res.setEncoding("utf8");
+        res.on("data", (c: string) => (body += c));
+        res.on("end", () => {
+          try {
+            const parsed = JSON.parse(body) as IsolationReportDto & { error?: string };
+            if (res.statusCode !== 200)
+              reject(new Error(parsed.error ?? `The API answered ${res.statusCode}.`));
+            else resolve(parsed);
+          } catch {
+            reject(new Error("The API's answer was not JSON."));
+          }
+        });
+      },
+    );
     req.on("timeout", () => req.destroy(new Error("The API did not answer in time.")));
     req.on("error", (err: NodeJS.ErrnoException) => {
       if (err.code === "ENOENT" || err.code === "ECONNREFUSED")
-        reject(new Error(`The API is not running (nothing answers on ${socketPath}). \`polvo verify\` asks the running server; start it first.`));
+        reject(
+          new Error(
+            `The API is not running (nothing answers on ${socketPath}). \`polvo verify\` asks the running server; start it first.`,
+          ),
+        );
       else if (err.code === "EACCES")
-        reject(new Error(`No access to ${socketPath}: run \`polvo verify\` as the user the API runs as (polvo).`));
+        reject(
+          new Error(
+            `No access to ${socketPath}: run \`polvo verify\` as the user the API runs as (polvo).`,
+          ),
+        );
       else reject(err);
     });
     req.end();

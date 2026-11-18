@@ -13,7 +13,12 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { compose } from "../src/compose.js";
 import { ConfigError, loadConfig } from "../src/config.js";
 import { verify } from "../src/ops/cli.js";
-import { askIsolation, checkIsolationAtBoot, createOpsSocket, opsSocketPath } from "../src/ops/isolation.js";
+import {
+  askIsolation,
+  checkIsolationAtBoot,
+  createOpsSocket,
+  opsSocketPath,
+} from "../src/ops/isolation.js";
 import { freePort, removeDir, stackEnv, tempDir, throwawayDb } from "./e2e/support/stack.js";
 import { SKIP_MESSAGE, dbReachable, startWorld } from "./support/world.js";
 import type { World } from "./support/world.js";
@@ -22,11 +27,20 @@ const reachable = await dbReachable();
 if (!reachable) console.warn(SKIP_MESSAGE);
 
 const ZERO = "0000000000000000";
-const CONTAINER = { isolation: "users" as const, workspaceContainer: true, maxRuns: 4, testPgUrl: null };
+const CONTAINER = {
+  isolation: "users" as const,
+  workspaceContainer: true,
+  maxRuns: 4,
+  testPgUrl: null,
+};
 
 const holding = (over: Partial<IsolationProbes> = {}): IsolationProbes => ({
-  childCaps: () => Promise.resolve({ CapInh: ZERO, CapPrm: ZERO, CapEff: ZERO, CapBnd: ZERO, CapAmb: ZERO }),
-  connectAs: (_a, _h, port) => Promise.resolve(port === 4422 ? { kind: "connected" } : { kind: "error", code: "EHOSTUNREACH" }),
+  childCaps: () =>
+    Promise.resolve({ CapInh: ZERO, CapPrm: ZERO, CapEff: ZERO, CapBnd: ZERO, CapAmb: ZERO }),
+  connectAs: (_a, _h, port) =>
+    Promise.resolve(
+      port === 4422 ? { kind: "connected" } : { kind: "error", code: "EHOSTUNREACH" },
+    ),
   connectSelf: () => Promise.resolve({ kind: "connected" }),
   listen: (port) => Promise.resolve({ port, accepted: () => 0, close: () => Promise.resolve() }),
   ephemeralRange: () => Promise.resolve([32768, 60999]),
@@ -34,8 +48,16 @@ const holding = (over: Partial<IsolationProbes> = {}): IsolationProbes => ({
 });
 const failing = holding({ connectAs: () => Promise.resolve({ kind: "timeout", ms: 3000 }) });
 
-const selfTest = (probes: IsolationProbes, config: Parameters<typeof createIsolationSelfTest>[0]["config"] = CONTAINER) =>
-  createIsolationSelfTest({ config, probeAs: { uid: 61001, gid: 61001 }, egressPort: 4422, probes });
+const selfTest = (
+  probes: IsolationProbes,
+  config: Parameters<typeof createIsolationSelfTest>[0]["config"] = CONTAINER,
+) =>
+  createIsolationSelfTest({
+    config,
+    probeAs: { uid: 61001, gid: 61001 },
+    egressPort: 4422,
+    probes,
+  });
 
 const fakeLog = () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() });
 
@@ -44,7 +66,9 @@ describe("the boot verdict", () => {
     const log = fakeLog();
     const r = await checkIsolationAtBoot(selfTest(holding()), { requireIsolation: true, log });
     expect(r.passed).toBe(true);
-    expect(log.info).toHaveBeenCalledWith(expect.stringMatching(/^Isolation self-test passed, as uid 61001/));
+    expect(log.info).toHaveBeenCalledWith(
+      expect.stringMatching(/^Isolation self-test passed, as uid 61001/),
+    );
     expect(log.error).not.toHaveBeenCalled();
   });
 
@@ -54,26 +78,45 @@ describe("the boot verdict", () => {
     expect(r.status).toBe("failed");
     const text = String(log.error.mock.calls[0]?.[0]);
     expect(text).toMatch(/Isolation self-test FAILED/);
-    expect(text).toMatch(/FAIL {2}A run user is refused on a loopback port no rule allows: .*could not be proven/);
+    expect(text).toMatch(
+      /FAIL {2}A run user is refused on a loopback port no rule allows: .*could not be proven/,
+    );
     expect(text).toMatch(/FAIL {2}A run user reaches the egress proxy/);
     expect(log.warn).toHaveBeenCalledWith(expect.stringMatching(/reported only .* The API starts/));
   });
 
   it("stops the boot with POLVO_REQUIRE_ISOLATION=1 on a failure, and on not applicable", async () => {
-    await expect(checkIsolationAtBoot(selfTest(failing), { requireIsolation: true, log: fakeLog() })).rejects.toThrow(
+    await expect(
+      checkIsolationAtBoot(selfTest(failing), { requireIsolation: true, log: fakeLog() }),
+    ).rejects.toThrow(
       /POLVO_REQUIRE_ISOLATION=1 and the isolation self-test did not pass, so the API does not start\.\n.*FAILED/,
     );
     await expect(
-      checkIsolationAtBoot(selfTest(holding(), { ...CONTAINER, workspaceContainer: false }), { requireIsolation: true, log: fakeLog() }),
+      checkIsolationAtBoot(selfTest(holding(), { ...CONTAINER, workspaceContainer: false }), {
+        requireIsolation: true,
+        log: fakeLog(),
+      }),
     ).rejects.toThrow(/did not pass[\s\S]*not applicable[\s\S]*POLVO_WORKSPACE is not container/);
   });
 
   it("is one info line and nothing else outside the container (today's homelab) and with isolation none", async () => {
-    for (const config of [{ ...CONTAINER, workspaceContainer: false }, { ...CONTAINER, isolation: "none" as const }]) {
+    for (const config of [
+      { ...CONTAINER, workspaceContainer: false },
+      { ...CONTAINER, isolation: "none" as const },
+    ]) {
       const probe = vi.fn(() => Promise.reject(new Error("must not run")));
       const log = fakeLog();
       const r = await checkIsolationAtBoot(
-        selfTest({ childCaps: probe, connectAs: probe, connectSelf: probe, listen: probe, ephemeralRange: probe }, config),
+        selfTest(
+          {
+            childCaps: probe,
+            connectAs: probe,
+            connectSelf: probe,
+            listen: probe,
+            ephemeralRange: probe,
+          },
+          config,
+        ),
         { requireIsolation: false, log },
       );
       expect(r.status).toBe("not_applicable");
@@ -109,7 +152,9 @@ describe("POLVO_REQUIRE_ISOLATION", () => {
     expect(loadConfig({ ...BASE, POLVO_REQUIRE_ISOLATION: "0" }).requireIsolation).toBe(false);
     expect(loadConfig({ ...BASE, POLVO_REQUIRE_ISOLATION: "1" }).requireIsolation).toBe(true);
     expect(problems({ POLVO_REQUIRE_ISOLATION: "yes" })).toMatch(/must be 1 or 0/);
-    expect(problems({ POLVO_REQUIRE_ISOLATION: "1", POLVO_ISOLATION: "none" })).toMatch(/needs POLVO_ISOLATION=users/);
+    expect(problems({ POLVO_REQUIRE_ISOLATION: "1", POLVO_ISOLATION: "none" })).toMatch(
+      /needs POLVO_ISOLATION=users/,
+    );
   });
 });
 
@@ -118,13 +163,18 @@ describe("polvo verify", () => {
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
   const capture = () => {
     const lines: string[] = [];
-    return { lines, out: { log: (m: string) => lines.push(m), error: (m: string) => lines.push(m) } };
+    return {
+      lines,
+      out: { log: (m: string) => lines.push(m), error: (m: string) => lines.push(m) },
+    };
   };
   const env = { POLVO_ISOLATION: "users", POLVO_WORKSPACE: "container", POLVO_DATA_DIR: dir };
 
   it("asks the running API, which tests again; prints each line; exit 0 only on a pass", async () => {
     let probes = holding();
-    const childCaps = vi.fn((...a: Parameters<IsolationProbes["childCaps"]>) => probes.childCaps(...a));
+    const childCaps = vi.fn((...a: Parameters<IsolationProbes["childCaps"]>) =>
+      probes.childCaps(...a),
+    );
     const isolation = createIsolationSelfTest({
       config: CONTAINER,
       probeAs: { uid: 61001, gid: 61001 },
@@ -148,10 +198,14 @@ describe("polvo verify", () => {
       c = capture();
       expect(await verify(env, c.out)).toBe(1);
       expect(childCaps).toHaveBeenCalledTimes(2);
-      expect(c.lines.some((l) => l.startsWith("  FAIL  A run user reaches the egress proxy"))).toBe(true);
+      expect(c.lines.some((l) => l.startsWith("  FAIL  A run user reaches the egress proxy"))).toBe(
+        true,
+      );
       // The API now holds the failed result too.
       expect(isolation.report().status).toBe("failed");
-      expect(isolationReportSchema.parse(await askIsolation(opsSocketPath(dir)))).toMatchObject({ status: "failed" });
+      expect(isolationReportSchema.parse(await askIsolation(opsSocketPath(dir)))).toMatchObject({
+        status: "failed",
+      });
     } finally {
       await socket.close();
     }
@@ -164,7 +218,10 @@ describe("polvo verify", () => {
   });
 
   it("is not applicable, asks nothing and exits 1, outside the container or with isolation none", async () => {
-    for (const e of [{ ...env, POLVO_WORKSPACE: "" }, { ...env, POLVO_ISOLATION: "none" }]) {
+    for (const e of [
+      { ...env, POLVO_WORKSPACE: "" },
+      { ...env, POLVO_ISOLATION: "none" },
+    ]) {
       const c = capture();
       expect(await verify(e, c.out)).toBe(1);
       expect(c.lines[0]).toBe("Isolation self-test: not applicable.");
@@ -190,7 +247,10 @@ describe.skipIf(!reachable)("GET /api/instance/isolation", () => {
   it("shows the owner what this process holds, in the shared shape", async () => {
     let res = await w.call("GET", "/api/instance/isolation", { cookie });
     expect(res.statusCode).toBe(200);
-    expect(isolationReportSchema.parse(res.json())).toMatchObject({ status: "not_run", passed: false });
+    expect(isolationReportSchema.parse(res.json())).toMatchObject({
+      status: "not_run",
+      passed: false,
+    });
 
     const held: IsolationReport = await selfTest(failing).run();
     const isolation: IsolationSelfTest = { run: () => Promise.resolve(held), report: () => held };
@@ -210,7 +270,9 @@ describe.skipIf(!reachable)("GET /api/instance/isolation", () => {
   });
 
   it("refuses a signed-in user who is not the owner", async () => {
-    const { rows } = await w.deps.pool.query<{ owner_user_id: string }>("select owner_user_id from bootstrap where id = 1");
+    const { rows } = await w.deps.pool.query<{ owner_user_id: string }>(
+      "select owner_user_id from bootstrap where id = 1",
+    );
     const owner = rows[0]!.owner_user_id;
     await w.deps.pool.query("update bootstrap set owner_user_id = null where id = 1");
     try {
@@ -240,11 +302,15 @@ describe.skipIf(!reachable)("compose", () => {
       const seen: { uid: number; port: number; open: boolean }[] = [];
       const connectAs: IsolationProbes["connectAs"] = async (runAs, host, port) => {
         // The egress proxy must already listen when the self-test asks for it.
-        const open = await defaultIsolationProbes().connectSelf(host, port, 500).then((o) => o.kind === "connected");
+        const open = await defaultIsolationProbes()
+          .connectSelf(host, port, 500)
+          .then((o) => o.kind === "connected");
         seen.push({ uid: runAs.uid, port, open });
         return { kind: "error", code: "EHOSTUNREACH" };
       };
-      await expect(compose(loadConfig(env), { env, isolationProbes: { ...holding(), connectAs } })).rejects.toThrow(
+      await expect(
+        compose(loadConfig(env), { env, isolationProbes: { ...holding(), connectAs } }),
+      ).rejects.toThrow(
         /POLVO_REQUIRE_ISOLATION=1 and the isolation self-test did not pass[\s\S]*FAIL {2}A run user reaches the egress proxy/,
       );
       const egress = seen.find((s) => s.port !== 4429);
