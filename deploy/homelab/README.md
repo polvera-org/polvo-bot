@@ -74,6 +74,8 @@ app creates everything per space:
   scratch/<space>/<session>/             polvo:<space group> 2770
   memory/<space>/<agent>/                polvo:<space group> 2770   agent memory (its .git is polvo-only)
   agent-home/<space>/                    <pool user> 0700           harness HOME, conversation stores
+  harness-state/                         polvo:polvo 0711           run users pass through, never list
+    <space>/                             polvo:<space group> 2750   what harnesses keep across runs (Cursor's chats)
   runs/<run>/                            polvo:<space group> 0750   per-run files, removed at run end
   untrusted/                             polvo:polvo 0711
     <run>/                               polvo:<space group> 0710   an untrusted run's HOME parent
@@ -264,7 +266,7 @@ sudo groupadd --gid 61001 polvo-agent-01
 sudo useradd --uid 61001 --gid 61001 --no-create-home --home-dir /nonexistent \
   --shell /usr/sbin/nologin --comment "polvo harness user" polvo-agent-01
 sudo usermod -aG polvo-agent-01 polvo
-sudo install -d -o polvo -g polvo -m 0711 /var/lib/polvo /var/lib/polvo/{repos,checkouts,scratch,memory,agent-home,runs}
+sudo install -d -o polvo -g polvo -m 0711 /var/lib/polvo /var/lib/polvo/{repos,checkouts,scratch,memory,agent-home,harness-state,runs}
 sudo install -d -o polvo -g polvo -m 0700 /var/lib/polvo/{pages,policy}
 sudo install -d -o root -g root -m 0700 /var/backups/polvo
 sudo chown root:polvo /etc/polvo/polvo.env && sudo chmod 0640 /etc/polvo/polvo.env
@@ -587,9 +589,9 @@ not show in `ss`. `tailscale serve status` is the truth for those.
 | `/var/backups/polvo/data/polvo-data-<time>.tar.gz` | 3 | The data directory without `runs/` |
 
 The data archive holds `repos/` (the workspace mirrors with agent branches), `memory/`, `pages/`,
-`agent-home/` (conversation stores; resume needs them), `checkouts/` and `scratch/` (uncommitted
-agent work) and `policy/`. Change how many are kept with the `Environment=` lines in
-`polvo-backup.service`.
+`agent-home/` (conversation stores; resume needs them), `harness-state/` (Cursor's chats;
+continuing a chat needs them), `checkouts/` and `scratch/` (uncommitted agent work) and `policy/`.
+Change how many are kept with the `Environment=` lines in `polvo-backup.service`.
 
 **Not backed up, keep it yourself:** `/etc/polvo/polvo.env` (secrets: copy it off the machine
 once, step 4) and `/etc/polvo/postgres.env`. The code is not backed up; it is in git.
@@ -683,6 +685,30 @@ Then measure: with every slot running a check command, the load average should s
 number of CPUs and available memory above about 8 GiB (the test Postgres's 4 GiB of memory counts).
 If not, lower `POLVO_MAX_RUNS`, rerun `install`, and restart `polvo-api`.
 
+### Upgrading to the Cursor continuity release
+
+No new settings or services. `release` runs two migrations (`0011_plugin_data`, then
+`0012_subscription_billing`; both are additive and quick). `harness-state/` (section 1) is made at
+install and again at run time; on a host installed before this release, `sudo deploy/homelab/deploy.sh install`
+makes it, or the first Cursor run does.
+
+After the release, **Continue chats and Polvo's tools show off** on the Cursor plugin page, with
+"Not checked yet", even if Continue chats was on before. The setting is kept, but it counts only
+after a check passes on the installed CLI. In Settings › Plugins › Cursor:
+
+1. Press **Check continue**, then switch **Continue chats (experimental)** on and save.
+2. Press **Check tools**, then switch **Polvo's tools (experimental)** on and save.
+
+Each check sends real prompts, so it uses some of your Cursor quota. A Cursor CLI update turns
+both off again until the checks pass on the new version.
+
+A Cursor run, **Send a test prompt**, and both checks are refused with "Cursor's home folder holds
+a file ..." when a run's HOME holds `.cursor/mcp.json` or `.cursor/hooks.json`, or when a kept chat
+folder under `harness-state/<space>/cursor/` holds one. Nothing is deleted. Look first:
+`sudo ls -l /var/lib/polvo/agent-home/*/.cursor/`. If a space HOME has one and you did not put it
+there, find out why before moving it aside: it starts programs with the run's key in their
+environment.
+
 ## 13. Rolling back
 
 ```sh
@@ -742,6 +768,7 @@ Set `POLVO_LOG_LEVEL=debug` in `polvo.env` and restart for more detail.
 | Auto fix: "every sandbox slot is out of use" | A slot's processes survived every kill, or its folders could not be emptied | `pgrep -u <slot uid>`, `sudo ls -la /var/lib/polvo/untrusted/slot-<uid>/`; clean up, restart `polvo-api` |
 | Auto fix: install exits 127 | No `pnpm` and no `corepack` on the box | Node 22 from NodeSource ships `corepack`; or `sudo corepack enable` (Sandboxed checks) |
 | Untrusted (GitHub review) runs fail at start in users mode | The run's HOME cannot be reached by the pool user | `sudo deploy.sh verify` ("pool user can write an untrusted HOME") |
+| A Cursor run is refused: "Cursor's home folder holds a file ..." | `.cursor/mcp.json` or `.cursor/hooks.json` in the run's HOME or the kept chat folder | See "Upgrading to the Cursor continuity release". Look at what it starts, then remove it (in development, rename it) |
 | Disk fills | Backups, release folders, checkouts | `sudo du -sh /var/backups/polvo /opt/polvo/releases /var/lib/polvo/*`; lower the keep counts |
 | OOM kills inside the unit | More runs than memory | Lower `POLVO_MAX_RUNS`, or raise `MemoryMax` in the unit |
 | New pool users have no effect | `polvo` joined the groups but the process predates it | `sudo systemctl restart polvo-api` |

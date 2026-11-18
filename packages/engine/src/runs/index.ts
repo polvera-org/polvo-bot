@@ -1,4 +1,4 @@
-export { createRunner, outcomeOf } from "./runner.js";
+export { CHAT_RUNS_BOUND, createRunner, outcomeOf } from "./runner.js";
 export type {
   EngineRuns,
   EnvProvider,
@@ -14,5 +14,16 @@ export type {
 export { PORT_BASE, PORTS_PER_SLOT, createSlots, portBaseOf } from "./slots.js";
 export type { QueueClass, Slots } from "./slots.js";
 export { runInstructions } from "./instructions.js";
+export {
+  RECORD_ITEM_MAX,
+  RECORD_MAX,
+  boundRecord,
+  dataBlock,
+  handOverBlock,
+  recordBlock,
+  recordBody,
+  recordItems,
+} from "./record.js";
+export type { RecordMessage, RecordRun } from "./record.js";
 export { pickHarness } from "./routing.js";
 export type { Pick as HarnessPick } from "./routing.js";

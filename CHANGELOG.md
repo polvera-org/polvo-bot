@@ -2,6 +2,52 @@
 
 ## Unreleased
 
+### Cursor continuity, subscription billing and Polvo's tools on Cursor (new)
+
+- **A fresh conversation carries what came before.** When a harness starts a new conversation in a
+  chat with earlier runs (Cursor by default), the run's instructions hold a record of the earlier
+  turns: what was asked and what each run answered, redacted, newest kept within 32,000 characters,
+  marked as data and not as orders. Untrusted runs get none. The prompt is larger, so a fresh
+  Cursor run's estimate goes up. [docs/orchestration.md](docs/orchestration.md#what-a-fresh-conversation-is-given)
+- **Switching harness or model** after a run opens a new segment with a hand-over note. On Claude
+  Code the old agent is asked on a fork first, which is a short paid run and can take up to 60
+  seconds; otherwise the record is used. A switch while a run is going is refused as busy.
+- **A resumed run that fails before any output starts over once, fresh** (Claude Code too), with a
+  notice. Not when the harness refused the run before starting it. A resumed Cursor chat counts as
+  nearly full after 12 runs and the next run starts a new segment from a summary.
+- **Continue chats** (Cursor, experimental, off by default): each message resumes the agent's Cursor
+  chat. Chats are kept in `harness-state/<space>/`, outside the space HOME (new folder under the
+  data folder, in `backup.sh`, deleted with the space). It switches on only after **Check continue**
+  passes on the installed CLI, and off again when a check fails or the CLI updates.
+- **Polvo's tools on Cursor** (experimental, off by default): a Cursor agent can lead, spawn and
+  merge children, and use app tools, over MCP. Each run gets its own HOME with one `polvo` server
+  and exact `Mcp(polvo:<tool>)` allow rules; `--approve-mcps` and `--force` are never passed. It
+  switches on only after **Check tools** passes. [docs/security.md](docs/security.md#cursor-chats-and-polvos-tools)
+- **Subscription billing** per harness (Claude Code and Cursor): Billing in the plugin's settings,
+  pay per use by default. A subscription run counts $0 against the budgets, shows "Subscription ·
+  about $X API-equivalent", and stops on its own turn and minute limits (defaults 80 and 30, under
+  the server's limits) instead of the dollar meter. Paid tools still count. A used-up week does not
+  refuse it. Claude Code on an API key is always pay per use. Settings › Budget says so.
+  [packages/engine/README.md](packages/engine/README.md#budget-srcbudget)
+- Cursor's **Estimate factor** setting is applied now. It was read nowhere before.
+- Plugin page: it reads again every 5 seconds while open, and every button re-checks the status
+  afterwards. A toggle is shown on only while it is in effect, with the reason when it is off.
+- Plugin contract: `SpaceContext.data`, `Plugin.settingLocks`, `SpaceContext.locksChanged()`,
+  `RunRequest.stateDir`, `retry: false` on a harness error, and a `default` on a select field.
+  [docs/writing-a-plugin.md](docs/writing-a-plugin.md)
+- **Security.** A Cursor run, test prompt or check is refused when its HOME holds
+  `.cursor/mcp.json` or `.cursor/hooks.json` (the CLI starts the programs in them with the run's
+  key), and so is a kept chat folder that holds one. **In development, a global
+  `~/.cursor/mcp.json` now stops every Cursor run until you move it aside.** Accepted residuals:
+  the check runs once at spawn, and the run's own shell can read its MCP token.
+  [docs/security.md](docs/security.md#cursor-chats-and-polvos-tools). Reviews:
+  [a](docs/reviews/cursor-continuity-a.md), [b](docs/reviews/cursor-continuity-b.md),
+  [c](docs/reviews/cursor-continuity-c.md), [final](docs/reviews/cursor-continuity-final.md).
+- Migrations `0011_plugin_data` and `0012_subscription_billing` (additive, run on start).
+- Homelab: after this release Continue chats and Polvo's tools show off until Check continue and
+  Check tools are pressed, even if Continue chats was on before:
+  [deploy/homelab/README.md](deploy/homelab/README.md), "Upgrading to the Cursor continuity release".
+
 ### CI on GitHub (new)
 
 - **CI** (`.github/workflows/ci.yml`): one job, `check`, runs install, build, lint, typecheck and

@@ -26,7 +26,7 @@ criterion was written wrong — flag it.
 
 ## 3. Confirm behavior, don't just read
 
-Run the tests. For user-facing changes, exercise the running thing (Playwright /
+Run the tests. For user-facing changes, exercise the running thing (`agent-browser` /
 live). Reading code is not verification — observing behavior is. State what you ran
 and what you saw.
 

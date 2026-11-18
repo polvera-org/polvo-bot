@@ -111,6 +111,8 @@ fails, set `POLVO_MODEL_PROXY=off`, restart, and report which route or status fa
 | S-02 Cursor | The host refuses a Cursor run when the checkout or a parent holds `.cursor/*.json` or `.claude/settings*.json`. More shells and interpreters are on Cursor's deny list (a denylist, not a boundary). Cursor does not get the untrusted capability |
 | Cursor `--trust` | cursor-agent 2026.11 print mode stops on a workspace-trust prompt and exits without a result, so every Cursor run, and the test prompt, passes `--trust` (`packages/plugins/cursor/src/harness.ts`, `buildCursorArgs`). It trusts only the cwd, the run's own checkout or scratch folder, and grants no permission: shell commands and writes are still decided by the per-run `cli-config.json` allow and deny lists, and S-02's refusal of planted `.cursor/*.json` still runs first. `--force` and `--yolo`, which approve everything, are never passed. Not yet checked: whether a trusted folder also makes 2026.11 load more of the checkout's own agent files (rules, hooks) than 2025.09.12 did; Cursor is already kept off untrusted checkouts |
 | Cursor other folders | An agent with several workspaces gets the others on a Cursor run only when the CLI takes `--add-dir` (2026.x; the version is read at plugin start and by each health check), never on an untrusted run (`packages/plugins/cursor/src/permissions.ts`, `extraDirsOf`, `extraDirRules`). Print mode refuses writes outside the cwd, so an edit run gets an explicit `Write(<dir>/**)` per folder; that allow also lifts Cursor's dot-path protection, so deny rules (deny beats allow) put it back inside each folder: `.cursor/`, `.claude/`, `.git/`, `.vscode/`, `.polvo/`, `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `.cursorrules`, `.cursorignore`, `.mcp.json`, `cli.json`, `.env*` and every other dot path, at any depth. S-02's refusal of planted permission files checks each folder too. Not yet checked on 2026.x: that these denies hold inside an added folder (the allow was seen working on the homelab) |
+| Cursor HOME guard | cursor-agent 2026.11.10 reads `$HOME/.cursor/mcp.json` and starts every stdio server in it at start, whatever the run's permissions, with the run's key in their env. The repository scan stops at HOME, so the host refuses the run, "Send a test prompt", Check continue and Check tools when `<HOME>/.cursor/mcp.json` or `hooks.json` exists (`HOME_EXEC_FILES`, `packages/plugins/cursor/src/permissions.ts`). It checks the HOME the run would use and the space HOME, before polvo writes anything, as the run user in users mode (`setpriv` and `stat`), and fails closed. In development HOME is your own: a global `~/.cursor/mcp.json` stops every Cursor run until you move it aside. Nothing is deleted |
+| Cursor kept chat folder | With Continue chats on, the config dir `<data>/harness-state/<hex>/cursor/<sha16>` outlives the run and the run's group can write in it. The same refusal covers `mcp.json` and `hooks.json` there (`refuseConfigDirExec`), checked as the host. A refusal before a run starts is final: a resumed run is not retried as a fresh chat |
 | S-03 Shared identity | Run folders `0710` and run files `0600`, owned by the run's user. An untrusted run gets a fresh HOME. Partial: see limits |
 | S-04 Host header | Every request's `Host` must be the public URL's, the pages URL's, one in `POLVO_ALLOWED_HOSTS`, or a loopback name. The pages listener checks it too |
 | S-05 Host-side network tools | Untrusted runs get no app tools. `research_read` refuses query strings unless the URL is stored, refuses untrusted runs, and reads only stored URLs when the run's network is off |
@@ -118,6 +120,46 @@ fails, set `POLVO_MODEL_PROXY=off`, restart, and report which route or status fa
 | S-07 Rate-limit key | In users mode the API trusts `X-Forwarded-For` from loopback only; sign-in limits use the real client address; failures are also limited per account. This holds behind Caddy on the same machine |
 | S-08 Truncated approval | A command longer than 2000 characters is refused before an approval card exists, and cards show values in full |
 | S-09 Dependencies | better-auth 1.7.14, drizzle-orm 0.45.4, @fastify/static 10.1.8 |
+
+## Cursor: chats and Polvo's tools
+
+Both are off until the owner presses Check continue or Check tools and switches the setting on
+(see [the Cursor README](../packages/plugins/cursor/README.md)). A CLI update turns them off again
+until the check passes on the new version.
+
+**The chat store** (Continue chats). `<data>/harness-state/` is `polvo:polvo 0711`: run users pass
+through and cannot list it. Each space has `<hex>/` (`2750`, the space's group), and inside it
+`cursor/` (`2750`) and one `<sha16>/` per checkout (`2770`, the run's group). Another space's run
+user is not in the group and cannot enter. In users mode every session of a space shares one uid,
+so a run's shell can read a sibling session's chat; that is not a new boundary, and the agent's
+own tools are denied there. Never for an untrusted run. The agent's tools are denied the whole
+folder (`readWriteTree`), as they are the space HOME's credential folders. The folder goes with
+the space and is in `backup.sh`. `cli-config.json` in the config dir is made new each run.
+
+**Polvo's tools on Cursor** (over MCP).
+- **Per-run HOME.** The run gets its own HOME, `<runDir>/cursor-home-<random>`, made new for each
+  attempt and removed with the run, because 2026.11.10 reads MCP servers only from
+  `$HOME/.cursor/mcp.json`. Only the plugin writes it, and it lists only the `polvo` server. A
+  planted `mcp.json` there or in the repository is refused.
+- **Exact allow rules.** One `Mcp(polvo:<tool>)` per granted tool, never a wildcard. The server
+  name is fixed and each tool name must match `TOOL_NAME_RE`, so no `*`, `:`, `)` or space can
+  widen a rule. Summary and untrusted runs get none.
+- **No flags.** `--approve-mcps` and `--force` are never passed. On 2026.11.10 `--approve-mcps`
+  let `curl` run with no allow rule.
+- **The token.** The run's token is in `<runDir>/cursor-home-*/.cursor/mcp.json`, mode `0640`,
+  in a folder the run cannot replace. It is removed with the attempt and revoked with the run's
+  scope. A fresh retry reuses the same token in a new HOME. The agent's tools cannot read it
+  (`.cursor` is denied under the per-run HOME). **Accepted residual:** the run's own shell, such
+  as an allowed `npm` script, can read it. The token only reaches this run's grants, and the tool
+  pipeline (scope, approvals, budget) is the boundary, as it is for Claude Code.
+- **The Cursor API key** stays in the env inside the sign-in loan and is redacted from details.
+
+**Remaining residual (time of check).** The HOME and kept-folder checks run once, at spawn time.
+A process running as the same uid that plants `mcp.json` or `hooks.json` after the check, but
+before the CLI reads it, is not stopped. Doing so needs code already running as the space's uid.
+The CLI in use does not read a config dir `mcp.json`. Reviews:
+[reviews/cursor-continuity-c.md](reviews/cursor-continuity-c.md),
+[reviews/cursor-continuity-final.md](reviews/cursor-continuity-final.md).
 
 ## Known limits
 

@@ -1,0 +1,411 @@
+# ministack execution flow: cursor-continuity. A Cursor chat keeps its context from one message
+# to the next, Cursor can resume its own chats, and Polvo can lead from Cursor.
+# Validate with: node <ministack>/scripts/validate-flow.mjs docs/plans/cursor-continuity.flow.yaml
+
+slug: cursor-continuity
+name: "Cursor continuity: carry the chat, resume it, then lead from Cursor"
+summary: >-
+  On the homelab (2026-11-14), every Cursor message started a fresh chat with no history: the agent
+  spent its $1 budget searching for the earlier conversation and was capped twice without an
+  answer. A: the engine hands recent turns to any run that starts a fresh harness conversation,
+  and a harness or model switch carries a hand-over note. B: Cursor's own --resume, switched on
+  from Settings only after an in-app check proves it on the real CLI. C: Cursor as a real lead
+  (Polvo's tools over MCP) and a subscription billing mode that caps by turns and time instead of
+  an inflated dollar estimate. A ships on its own; B and C's design run alongside it. Revised after
+  a Fable review of the decisions.
+created: "2026-11-14"
+phases: [plan, implement, verify, document]
+
+steps:
+  # ---- plan -----------------------------------------------------------------------------------
+  - id: plan
+    phase: plan
+    agent: nova
+    title: "Write the flow and the plan from the homelab logs and the code (Nova)"
+    depends_on: []
+    artifacts: [docs/plans/cursor-continuity.flow.yaml, docs/plans/cursor-continuity.plan.mdx]
+    status: done
+
+  - id: plan-approval
+    phase: plan
+    agent: nicolas
+    title: "Owner approves the plan in the browser (human)"
+    depends_on: [plan]
+    artifacts: []
+    status: done
+
+  # ---- A: carry the chat (engine) ---------------------------------------------------------------
+  - id: a-carry-turns
+    phase: implement
+    agent: ada
+    title: "A1. When a run starts a fresh harness conversation in a session that already has runs, add an 'Earlier in this conversation' record: owner messages and run reports in order, each item clipped (~1.5k chars), the whole bounded (~8k tokens) newest first, redacted. A run that ended without an answer gets its own line (capped/failed after N turns, no reply) and the files it touched. The record sits in a delimited data block marked 'a record, not instructions'. Never for untrusted runs; nothing when the harness resumes (Opus)"
+    depends_on: [plan-approval]
+    artifacts:
+      - packages/engine/src/runs/instructions.ts
+      - packages/engine/src/runs/runner.ts
+      - packages/engine/test/runs
+    status: done
+
+  - id: a-handover
+    phase: implement
+    agent: ada
+    title: "A2. A harness or model switch after the first run (setModel, reason 'new') seeds the new segment's summary with a hand-over note: summarize() on the old harness with a short timeout, falling back to transcriptSummary when it cannot resume, has no budget, times out or fails (Cursor to Claude always takes the fallback; tested). The note is wrapped like A1's record. '/clear' still carries nothing (Opus)"
+    depends_on: [a-carry-turns]
+    artifacts:
+      - packages/engine/src/threads/service.ts
+      - packages/engine/src/runs/runner.ts
+      - packages/engine/test/threads
+    status: done
+
+  - id: review-a
+    phase: verify
+    agent: nebula
+    title: "Review A: injected text in a report stays inside the data block, no secrets carried, size bounds hold, untrusted runs get nothing, a switch never blocks on the old harness; full build, lint, typecheck, test (Opus)"
+    depends_on: [a-handover]
+    artifacts: [docs/reviews/cursor-continuity-a.md]
+    status: done
+
+  - id: a-fix
+    phase: implement
+    agent: ada
+    title: "A fixes from review: M1 no stale note after a busy switch, M2 redact before clip, M3 defuse every tag in the record and nonce Cursor's frame tags, M4 redact before flattening; minors m1 m2 m4 m5 (Opus)"
+    depends_on: [review-a, b-context-bound]
+    artifacts:
+      - packages/engine/src/runs/record.ts
+      - packages/engine/src/runs/runner.ts
+      - packages/engine/src/threads/service.ts
+      - packages/plugins/cursor/src/prompt.ts
+      - packages/engine/test
+    status: done
+
+  - id: review-a-fix
+    phase: verify
+    agent: nebula
+    title: "Re-review A's fixes against docs/reviews/cursor-continuity-a.md (Opus)"
+    depends_on: [a-fix]
+    artifacts: [docs/reviews/cursor-continuity-a.md]
+    status: done
+
+  - id: live-a
+    phase: verify
+    agent: nicolas
+    title: "Owner deploys A to the homelab and checks: three Cursor messages in a row keep context; switching Claude to Cursor mid-thread carries the note (human)"
+    depends_on: [review-a-fix]
+    artifacts: []
+    status: done
+
+  # ---- B: Cursor resume, proven in the app ------------------------------------------------------
+  - id: b-resume-check
+    phase: implement
+    agent: ada
+    title: "B1. Cursor plugin: a 'Check continue' action next to 'Send a test prompt' that runs two prompts through the real harness (start, then --resume with the same config dir) and passes only if the second answer knows the first; result and CLI version kept in plugin state. A 'Continue chats (experimental)' setting switches resume on, only while the last check passed on the installed CLI version. A failed resume falls back to a fresh chat (which A then carries). README and fixtures updated (Opus)"
+    depends_on: [plan-approval]
+    artifacts:
+      - packages/plugins/cursor/src/plugin.ts
+      - packages/plugins/cursor/src/harness.ts
+      - packages/plugins/cursor/src/files.ts
+      - packages/plugins/cursor/test
+      - packages/plugins/cursor/README.md
+    status: done
+
+  - id: b-context-bound
+    phase: implement
+    agent: ada
+    title: "B2. A resumed Cursor chat has no context usage, so the engine cannot see it fill up: start a fresh, carried conversation after a set number of resumed turns or a set estimated input size (Opus)"
+    depends_on: [b-resume-check, a-handover]
+    artifacts:
+      - packages/engine/src/runs/runner.ts
+      - packages/engine/src/threads/service.ts
+      - packages/engine/test
+    status: done
+
+  - id: review-b
+    phase: verify
+    agent: nebula
+    title: "Review B: resume off by default, a stale or old-version check cannot switch it on, fallback to fresh works, conformance suite passes both ways; full build, lint, typecheck, test (Opus)"
+    depends_on: [b-context-bound]
+    artifacts: [docs/reviews/cursor-continuity-b.md]
+    status: done
+
+  - id: b-fix
+    phase: implement
+    agent: ada
+    title: "B fixes from review (FAIL): M1 clear the stored chat id when a run starts fresh because resume is off, M2 a chat-id mismatch is fatal so the fresh retry runs, M3 bound by estimated chat size not summed billed input, M4 forget the old id only once a new one is reported, M5 deny Read of <home>/.polvo/cursor/**; minors m1 m3 m4 m5 (Opus)"
+    depends_on: [review-b]
+    artifacts:
+      - packages/plugins/cursor/src/harness.ts
+      - packages/plugins/cursor/src/permissions.ts
+      - packages/plugins/cursor/src/resume-check.ts
+      - packages/plugins/cursor/README.md
+      - packages/engine/src/runs/runner.ts
+      - packages/plugins/cursor/test
+      - packages/engine/test
+    status: done
+
+  - id: review-b-fix
+    phase: verify
+    agent: nebula
+    title: "Re-review B's fixes against docs/reviews/cursor-continuity-b.md (Opus)"
+    depends_on: [b-fix]
+    artifacts: [docs/reviews/cursor-continuity-b.md]
+    status: done
+
+  - id: b-fix2
+    phase: implement
+    agent: ada
+    title: "Re-review fixes: M5 add /** Read and Write denies on the chat store (nested chats), M6 the same /** depth for SENSITIVE_HOME, runDir and config-dir denies; tests for both glob styles; README line 103 (Opus)"
+    depends_on: [review-b-fix]
+    artifacts:
+      - packages/plugins/cursor/src/permissions.ts
+      - packages/plugins/cursor/test
+      - packages/plugins/cursor/README.md
+    status: done
+
+  - id: review-b-fix2
+    phase: verify
+    agent: nebula
+    title: "Re-check M5 and M6 only (Opus)"
+    depends_on: [b-fix2]
+    artifacts: [docs/reviews/cursor-continuity-b.md]
+    status: done
+
+  - id: b-fix3
+    phase: implement
+    agent: ada
+    title: "live-b failed in users mode: the host cannot mkdir the chat store inside the run-user-owned space HOME (EACCES). Move the persistent CURSOR_CONFIG_DIR to a host-owned, run-group-shared per-space folder under the data dir (engine path passed in the RunRequest), move the chat-store denies with it, and make Check continue use the real folder as the run user; then fix the refusal wording (Opus)"
+    depends_on: [review-b-fix2, live-a]
+    artifacts:
+      - packages/kernel/src
+      - packages/engine/src/core/context.ts
+      - packages/plugins/cursor/src/files.ts
+      - packages/plugins/cursor/src/permissions.ts
+      - packages/plugins/cursor/src/resume-check.ts
+      - packages/plugins/cursor/test
+    status: done
+
+  - id: review-b-fix3
+    phase: verify
+    agent: nebula
+    title: "Review the chat-store move: per-space isolation, modes, denies, Check continue on the real path, no data lost for existing chats (Opus)"
+    depends_on: [b-fix3]
+    artifacts: [docs/reviews/cursor-continuity-b.md]
+    status: done
+
+  - id: b-fix4
+    phase: implement
+    agent: ada
+    title: "Review b-fix3 follow-ups before merging to dev: M1 purge harness-state with the space, m1 README paths, m2 always chmod the state root (and deploy.sh ensure_dir), m3 Check continue wording, m4 runner fallback test (Opus)"
+    depends_on: [review-b-fix3]
+    artifacts:
+      - apps/api/src/purge.ts
+      - docs/deleting-data.md
+      - packages/engine/src/runs/harness-state.ts
+      - packages/plugins/cursor/src/resume-check.ts
+      - packages/plugins/cursor/README.md
+      - deploy/homelab/deploy.sh
+    status: done
+
+  - id: b-fix5
+    phase: implement
+    agent: ada
+    title: "The Check continue result is kept in memory, so a restart silently turns resume off while the toggle shows on: keep the passed check (CLI version) across restarts and show in Settings when Continue chats is not in effect; then review (Opus)"
+    depends_on: [b-fix4]
+    artifacts:
+      - packages/plugins/cursor/src/resume-check.ts
+      - packages/plugins/cursor/src/plugin.ts
+      - packages/kernel/src
+      - packages/plugins/cursor/test
+    status: done
+
+  - id: review-b-fix5
+    phase: verify
+    agent: nebula
+    title: "Review b-fix5 (plugin data store, setting locks, Continue chats real state) with agent-browser in light and dark (Opus)"
+    depends_on: [b-fix5]
+    artifacts: [docs/reviews/cursor-continuity-b.md]
+    status: done
+
+  - id: merge-c
+    phase: implement
+    agent: ada
+    title: "Merge feat/cursor-continuity into feat/cursor-c2: resolve the chat store (stateDir) vs C2's per-run HOME and Check continue, renumber the clashing 0011 tenant migrations, keep every fix from both sides (Opus)"
+    depends_on: [b-fix5, review-c-fix2]
+    artifacts: [packages]
+    status: done
+
+  - id: b-fix6
+    phase: implement
+    agent: ada
+    title: "Review b-fix5 minors: m1 a throwing settingLocks locks every toggle, m2 settle locks inside the space lock, m3 push plugin.reconfigured to the web so an open page updates, m4 re-read the CLI version before a resume (Opus)"
+    depends_on: [review-b-fix5]
+    artifacts:
+      - packages/kernel/src/kernel.ts
+      - apps/api/src
+      - apps/web/src
+      - packages/plugins/cursor/src
+    status: done
+
+  - id: review-final
+    phase: verify
+    agent: nebula
+    title: "Final review of everything going to dev (dev..feat/cursor-c2): A, B and C together after both merges; agent-browser on the Cursor plugin page and a run's cost footer, light and dark (Opus)"
+    depends_on: [merge-c, b-fix6]
+    artifacts: [docs/reviews/cursor-continuity-final.md]
+    status: done
+
+  - id: final-fix
+    phase: implement
+    agent: ada
+    title: "Final review fixes on feat/cursor-c2: M1 clear or refuse mcp.json/hooks.json in the kept chat config dir, m1 no fresh retry for a resume refused at prepare, m2 billing default metered (Opus)"
+    depends_on: [review-final]
+    artifacts:
+      - packages/plugins/cursor/src/files.ts
+      - packages/engine/src/runs/runner.ts
+      - packages/kernel/src/harness/billing.ts
+    status: done
+
+  - id: live-b
+    phase: verify
+    agent: nicolas
+    title: "Owner deploys B and checks: 'Check continue' passes, the toggle goes on, a chat resumes (human)"
+    depends_on: [review-b-fix3, live-a]
+    artifacts: []
+    status: done
+
+  - id: docs-ab
+    phase: document
+    agent: rosetta
+    title: "Docs for A and B: orchestration.md (what a fresh conversation is given, hand-over on a switch), Cursor README capability table, Settings help text (Sonnet)"
+    depends_on: [live-a, live-b, final-fix]
+    artifacts:
+      - docs/orchestration.md
+      - packages/plugins/cursor/README.md
+    status: done
+
+  # ---- C: Cursor as a lead, and subscription billing ---------------------------------------------
+  - id: c-design
+    phase: plan
+    agent: turing
+    title: "C design: (1) Polvo's tools on Cursor without --force: per-run mcp.json, Mcp(polvo:*) allow rules or --approve-mcps, threat model against S-02 and the dot-path denies; (2) a per-harness 'subscription' billing mode: caps by turns and wall-clock, the dollar estimate shown as API-equivalent only, how week caps behave. Read-only (Opus)"
+    depends_on: [plan-approval]
+    artifacts: [docs/plans/cursor-continuity.architecture.md]
+    status: done
+
+  - id: c-cli-check
+    phase: plan
+    agent: nicolas
+    title: "Owner runs README step 4 on the homelab CLI (2026.11.10): per-run mcp.json plus allow rules or --approve-mcps, without --force. A fail drops C2 (human)"
+    depends_on: [plan-approval]
+    artifacts: []
+    status: done
+
+  - id: c-approval
+    phase: plan
+    agent: nicolas
+    title: "Owner approves the C design in light of the CLI check (human)"
+    depends_on: [c-design, c-cli-check]
+    artifacts: []
+    status: done
+
+  - id: c-billing
+    phase: implement
+    agent: ada
+    title: "C1. Subscription billing mode: harness setting, budget planner caps a subscription run by turns and time, run and week dollar caps skip it, UI labels the estimate 'API-equivalent' (Opus)"
+    depends_on: [c-approval, b-context-bound]
+    artifacts:
+      - packages/engine/src/budget
+      - packages/plugins/cursor/src/plugin.ts
+      - packages/plugins/cursor/src/models.ts
+      - apps/web/src/routes/settings
+    status: done
+
+  - id: c-mcp
+    phase: implement
+    agent: ada
+    title: "C2. Cursor tools: true. The run gets Polvo's MCP proxy through a per-run config, allowed by name only, never --force; untrusted runs get none; capability gated on the checked CLI version (Opus)"
+    depends_on: [c-billing, review-b-fix2]
+    artifacts:
+      - packages/plugins/cursor/src/harness.ts
+      - packages/plugins/cursor/src/permissions.ts
+      - packages/plugins/cursor/src/files.ts
+      - packages/plugins/cursor/src/plugin.ts
+      - packages/plugins/cursor/test
+    status: done
+
+  - id: review-c
+    phase: verify
+    agent: nebula
+    title: "Security review of C: MCP allow rules cannot widen to other servers or shell, egress unchanged, untrusted path has no tools, a subscription run still stops; full build, lint, typecheck, test (Opus)"
+    depends_on: [c-mcp]
+    artifacts: [docs/reviews/cursor-continuity-c.md]
+    status: done
+
+  - id: f1-guard
+    phase: implement
+    agent: ada
+    title: "Review C F1 on the A+B branch (pre-existing): a Cursor run refuses to start when its HOME holds a .cursor/mcp.json (or other CLI files that start commands), so a planted stdio server never runs; test (Opus)"
+    depends_on: [review-c]
+    artifacts:
+      - packages/plugins/cursor/src/harness.ts
+      - packages/plugins/cursor/test
+    status: done
+
+  - id: c-fix
+    phase: implement
+    agent: ada
+    title: "Review C fixes on feat/cursor-c2 after merging f1-guard: F2 per-attempt mkdtemp HOME removed as the run user, caches back on the space HOME; F3 assert server name; F4 refuse a subscription Claude run with an API key in withUpstreamAuth (Opus)"
+    depends_on: [f1-guard]
+    artifacts:
+      - packages/plugins/cursor/src/files.ts
+      - packages/plugins/cursor/src/mcp.ts
+      - packages/plugins/claude/src
+      - packages/plugins/cursor/test
+    status: done
+
+  - id: review-c-fix
+    phase: verify
+    agent: nebula
+    title: "Re-check F1-F4 against docs/reviews/cursor-continuity-c.md (Opus)"
+    depends_on: [c-fix]
+    artifacts: [docs/reviews/cursor-continuity-c.md]
+    status: done
+
+  - id: c-fix2
+    phase: implement
+    agent: ada
+    title: "Re-check C fixes for users mode: R1 the HOME guard runs as the run user and fails closed on any error but ENOENT (on the A+B branch first, then merged into C), linkSignIn the same; R2 removeRunDir removes each runDir child as the run user, then the host removes runDir (Opus)"
+    depends_on: [review-c-fix]
+    artifacts:
+      - packages/plugins/cursor/src/permissions.ts
+      - packages/plugins/cursor/src/files.ts
+      - packages/engine/src/runs/run-dir.ts
+      - packages/plugins/cursor/test
+      - packages/engine/test/runs
+    status: done
+
+  - id: review-c-fix2
+    phase: verify
+    agent: nebula
+    title: "Re-check R1 and R2 (Opus)"
+    depends_on: [c-fix2]
+    artifacts: [docs/reviews/cursor-continuity-c.md]
+    status: done
+
+  - id: live-c
+    phase: verify
+    agent: nicolas
+    title: "Owner deploys and checks: Polvo on Cursor spawns a child and merges it; a long Cursor run is stopped by turns, not by an estimated dollar cap (human)"
+    depends_on: [review-c-fix2, live-b]
+    artifacts: []
+    status: todo
+
+  - id: docs-c
+    phase: document
+    agent: rosetta
+    title: "Docs for C: security.md (Cursor MCP row), Cursor README, budget docs, CHANGELOG (Sonnet)"
+    depends_on: [live-c, docs-ab]
+    artifacts:
+      - docs/security.md
+      - packages/plugins/cursor/README.md
+      - CHANGELOG.md
+    status: done

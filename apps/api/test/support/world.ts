@@ -10,7 +10,7 @@ import path from "node:path";
 import { createAutomations } from "@polvo/automations";
 import type { Automations } from "@polvo/automations";
 import { bundles, catalog } from "@polvo/bundles";
-import { closePool, createPool, listPluginStates, migrateAll, savePluginState, withSpaceDb } from "@polvo/db";
+import { closePool, createPool, listPluginStates, migrateAll, savePluginData, savePluginState, withSpaceDb } from "@polvo/db";
 import {
   DEFAULT_ENGINE_CONFIG,
   createBudgetService,
@@ -157,22 +157,37 @@ const echoPlugin = definePlugin({
         { key: "channel", kind: "text", label: "Channel", required: true },
         { key: "limit", kind: "number", label: "Limit" },
         { key: "token", kind: "secret", label: "Token", credentialType: "api_key" },
+        { key: "loud", kind: "toggle", label: "Loud" },
       ],
-      actions: [{ id: "ping", label: "Try it" }],
+      actions: [
+        { id: "ping", label: "Try it" },
+        { id: "check", label: "Check" },
+        { id: "uncheck", label: "Forget the check" },
+      ],
     },
   },
   health: () => Promise.resolve({ status: "ok", message: "Echo is fine." }),
-  action: (_ctx, id) => Promise.resolve({ ok: true, message: `did ${id}` }),
+  // "Loud" only after "Check" (kept in the plugin's data), like Cursor's Continue chats.
+  settingLocks: (ctx) => ({
+    loud: ctx.data.get("checked") === true ? null : { reason: "Press Check first.", final: true },
+  }),
+  async action(ctx, id) {
+    if (id === "check" || id === "uncheck") await ctx.data.set("checked", id === "check");
+    return { ok: true, message: `did ${id}` };
+  },
 });
 
 /** The kernel's plugin state in the space's `plugin_state` table (what `assemble` wires too). */
 const dbPluginStore: PluginStateStore = {
   async list(space) {
     const rows = await withSpaceDb({ spaceId: space.id, schemaName: space.schemaName }, (db) => listPluginStates(db));
-    return rows.map((r) => ({ pluginId: r.pluginId, enabled: r.enabled, config: (r.config as Record<string, unknown>) ?? {} }));
+    return rows.map((r) => ({ pluginId: r.pluginId, enabled: r.enabled, config: (r.config as Record<string, unknown>) ?? {}, data: (r.data as Record<string, unknown>) ?? {} }));
   },
   async save(space, s) {
     await withSpaceDb({ spaceId: space.id, schemaName: space.schemaName }, (db) => savePluginState(db, s));
+  },
+  async saveData(space, pluginId, data) {
+    await withSpaceDb({ spaceId: space.id, schemaName: space.schemaName }, (db) => savePluginData(db, pluginId, data));
   },
 };
 

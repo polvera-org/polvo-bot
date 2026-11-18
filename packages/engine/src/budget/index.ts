@@ -13,6 +13,14 @@ export type {
   Price,
   PriceSource,
 } from "./estimate.js";
+export {
+  billingOf,
+  billingQuery,
+  harnessCostCap,
+  isSubscription,
+  runLimitsFor,
+} from "./billing.js";
+export type { EngineLimits } from "./billing.js";
 export { BUDGET_END, remaining, resolveCaps, wouldExceed } from "./caps.js";
 export type { CapSettings, ResolvedCaps } from "./caps.js";
 export { createRunMeter } from "./meter.js";

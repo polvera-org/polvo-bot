@@ -5,6 +5,9 @@
 // that is `finalize`, which always runs and always in the same order: stop the child, cancel
 // what was waiting, fold the agent's commits under the checkout lease, write the report and the
 // terminal status, store the cost, release everything.
+//
+// A run that resumes the session's conversation and fails before it said or did anything starts
+// over once, as a fresh conversation that carries the record of the turns (`freshRetryAllowed`).
 import { randomBytes, randomUUID } from "node:crypto";
 import { chmod, chown, mkdir, rm } from "node:fs/promises";
 import path from "node:path";
@@ -24,6 +27,7 @@ import type {
   FinalReport,
   Grants,
   Harness,
+  HarnessBilling,
   HarnessEvent,
   HarnessModel,
   Origin,
@@ -74,12 +78,16 @@ import type { Release } from "@polvo/workspaces";
 import type { EngineApprovals } from "../approvals/index.js";
 import type { EngineAudit } from "../audit/index.js";
 import {
+  billingOf,
   createCostEstimator,
   createRunMeter,
   describeRefusal,
   formatMicrousd,
+  harnessCostCap,
+  isSubscription,
+  runLimitsFor,
 } from "../budget/index.js";
-import type { CostEstimator, RunMeter } from "../budget/index.js";
+import type { CostEstimator, CostSnapshot, EngineLimits, RunMeter } from "../budget/index.js";
 import { inSpace } from "../core/context.js";
 import type { EngineDeps, SpaceRuntime, Spaces } from "../core/context.js";
 import { EngineError, pausedError } from "../core/errors.js";
@@ -96,6 +104,9 @@ import { PERMISSION_TOOL } from "../tools/permission.js";
 import type { ToolProxy } from "../tools/proxy.js";
 import type { RunScope, ScopeRegistry } from "../tools/scope.js";
 import { runInstructions, untrustedInstructions } from "./instructions.js";
+import { recordBody, recordItems } from "./record.js";
+import { ensureHarnessState } from "./harness-state.js";
+import { removeRunDir } from "./run-dir.js";
 import { freshUntrustedHome, untrustedHomeOf } from "./untrusted-home.js";
 import { pickHarness } from "./routing.js";
 import { createSlots, portBaseOf } from "./slots.js";
@@ -151,6 +162,11 @@ export interface FinishedRun {
   /** Tokens the conversation held when the run ended, when the harness reports it. */
   contextTokens: number | null;
   contextLimitTokens: number | null;
+  /**
+   * The harness cannot report how full its resumed chat is, and the session passed the engine's
+   * bound for one (`CHAT_RUNS_BOUND`): treat the context as nearly full.
+   */
+  chatBound: boolean;
 }
 
 export interface RunHooks {
@@ -183,6 +199,13 @@ export interface EngineRuns extends RunService {
   activeRunIds(spaceId?: string): string[];
   /** The hand-over note of a session's conversation, for engine-driven compaction. */
   summarize(space: SpaceRef, sessionId: string): Promise<{ summary: string; fromHarness: boolean }>;
+  /**
+   * The hand-over note of a session the owner leaves for another harness or model (CHAT-6),
+   * redacted and bounded; null when it has nothing to hand over. With `askMs`, the session's own
+   * agent is asked first, on a fork, and given at most that long; without it, or when the ask
+   * gives nothing, the note is the record of the session's turns.
+   */
+  handOver(space: SpaceRef, sessionId: string, o: { askMs?: number }): Promise<string | null>;
   /**
    * A short answer from the session's own agent, in its own conversation (no tools, no edits):
    * the raw result text, not redacted. Null when it cannot be asked or the run failed. `ref` names
@@ -324,7 +347,29 @@ interface Active {
   /** The run's network policy, once its request is built (S-05: host-side tools ask). */
   network: "on" | "off" | null;
   profile: RunProfile;
+  /** This attempt continues the session's harness conversation (`harness.resume`). */
+  resumed: boolean;
+  /** A resumed attempt's fatal error, held back while a fresh start may still replace it. */
+  heldFatal: string | null;
+  /** The harness refused the run before it started (`retry: false`): never started over fresh. */
+  refused: boolean;
+  /** A fresh attempt after a failed resume: its chat id is stored only once it said or did something. */
+  holdConversation: boolean;
+  /** The session's earlier runs: how many (the chat bound). */
+  chat: { runs: number };
+  /** How the harness is paid for, read when the run starts (`Harness.billing`). */
+  billing: HarnessBilling;
+  /** The engine's limits, lowered by a subscription's own (`runLimitsFor`). */
+  limits: EngineLimits;
 }
+
+/**
+ * What the session's earlier runs cost on the harness's own count (it may report the
+ * conversation's cumulative cost). A subscription run stores 0 as its cost, so its
+ * API-equivalent figure stands in.
+ */
+const priorCostOf = (runs: Pick<Run, "costMicrousd" | "apiEquivMicrousd">[]): number =>
+  runs.reduce((sum, p) => sum + p.costMicrousd + (p.apiEquivMicrousd ?? 0), 0);
 
 const STATE_OF_REASON: Record<EndReason, RunState> = {
   user: "cancelled",
@@ -340,6 +385,44 @@ const STATE_OF_REASON: Record<EndReason, RunState> = {
 };
 
 const MAX_SUMMARY = 8000;
+
+/**
+ * The bound on a resumed chat whose harness cannot say how full it is (`contextUsage: false`):
+ * after this many runs in a session the chat is treated as nearly full and the next run starts
+ * from a summary (or the record) instead. Runs only: billed input tokens are the context summed
+ * over every model call, not the chat's size, and nothing stores what a chat holds.
+ */
+export const CHAT_RUNS_BOUND = 12;
+
+/** A run's estimator: its models, with the harness's estimate factor (`Harness.billing`). */
+const estimatorOf = (
+  a: Pick<Active, "models" | "billing">,
+  model: string | null,
+): CostEstimator =>
+  createCostEstimator({
+    models: a.models,
+    model,
+    ...(a.billing.estimateFactor !== undefined ? { estimateFactor: a.billing.estimateFactor } : {}),
+  });
+
+/** A second attempt's estimator on top of the first one's final snapshot: the run costs both. */
+function afterAttempt(first: CostSnapshot, next: CostEstimator): CostEstimator {
+  return {
+    seed: (text) => next.seed(text),
+    observe: (ev) => next.observe(ev),
+    snapshot() {
+      const s = next.snapshot();
+      return {
+        ...s,
+        costMicrousd: first.costMicrousd + s.costMicrousd,
+        estimated: first.estimated || s.estimated,
+        turns: first.turns + s.turns,
+        inputTokens: first.inputTokens + s.inputTokens,
+        outputTokens: first.outputTokens + s.outputTokens,
+      };
+    },
+  };
+}
 
 export function outcomeOf(
   run: Run,
@@ -795,6 +878,13 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       rolled: 0,
       network: null,
       profile: untrusted ? "untrusted" : "standard",
+      resumed: false,
+      heldFatal: null,
+      refused: false,
+      holdConversation: false,
+      chat: { runs: 0 },
+      billing: { mode: "metered" },
+      limits: { ...config.limits },
     };
     a.log = new RunLog({
       runId: run.id,
@@ -835,7 +925,8 @@ export function createRunner(r: RunnerDeps): EngineRuns {
               ? reason
               : "new",
         previousSessionId: previous?.id ?? null,
-        ...(reason === "compact" && created.session.summary
+        // A compaction's summary, or a switch's hand-over note (CHAT-6). /clear carries none.
+        ...((reason === "compact" || reason === "new") && created.session.summary
           ? { summary: created.session.summary }
           : {}),
       });
@@ -1077,6 +1168,10 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       mcp: RunRequest["mcp"];
       token: string;
       priorCostMicrousd: number;
+      /** The run's limits (`runLimitsFor`). Default: the engine's. */
+      limits?: EngineLimits;
+      /** Subscription: the harness gets no dollar cap of its own (`harnessCostCap`). */
+      billing?: HarnessBilling;
       /** Profile "untrusted" (design §6.1): set for a run in a pinned checkout. */
       untrusted?: PinnedWorkdir | null;
       /** The run's slot and providers' variables (design 8.4). */
@@ -1101,6 +1196,17 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     await chmod(runDir, 0o710);
     if (rt.gid !== null)
       await chown(runDir, process.getuid?.() ?? 0, rt.gid).catch(() => undefined);
+    // What a harness keeps across runs (a chat store): never for an untrusted run. A folder that
+    // cannot be made leaves the field out; the harness then keeps no state, or its old place.
+    const stateDir = untrusted
+      ? null
+      : await ensureHarnessState(spaces.paths(rt).harnessState, rt.gid).catch((err: unknown) => {
+          log.warn(
+            { runId: x.runId, err: redactor.redactError(err) },
+            "the space's harness state folder could not be made",
+          );
+          return null;
+        });
 
     // Extra folders (the session's checkouts of the agent's other workspaces): only for a harness
     // that can be given them, never for an untrusted run.
@@ -1164,6 +1270,12 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     const memoryDir = untrusted ? null : x.workdir.memoryDir;
     const conversationId =
       !untrusted && x.harness.capabilities.resume ? a.session.conversationId : null;
+    // A fresh harness conversation in a session with earlier turns: they come along as a record.
+    // (A summary ask resumes the conversation, so it never gets here with a null id.)
+    const record =
+      !untrusted && conversationId === null
+        ? await conversationRecord(space, a.session.id, x.runId)
+        : null;
     const prompt =
       x.attachments.length > 0
         ? `${x.prompt}\n\n${attachmentPromptLine(x.attachments.map((f) => f.path))}`
@@ -1188,6 +1300,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       memoryDir,
       ...(extras.length > 0 ? { extraDirs: extras.map((e) => e.path) } : {}),
       runDir,
+      ...(stateDir ? { stateDir } : {}),
       conversationId,
       model: x.model,
       instructions:
@@ -1206,6 +1319,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
             memoryDir,
             tools: mcp?.tools ?? [],
             carrySummary: conversationId === null,
+            record,
           }),
           ...guides,
         ].join("\n\n"),
@@ -1229,7 +1343,10 @@ export function createRunner(r: RunnerDeps): EngineRuns {
         ...(proxyUrl ? { proxyUrl } : {}),
         ...(x.extraEnv ? { extra: x.extraEnv } : {}),
       }),
-      limits: { ...config.limits, maxCostMicrousd: x.capMicrousd },
+      limits: {
+        ...(x.limits ?? config.limits),
+        maxCostMicrousd: harnessCostCap(x.billing ?? { mode: "metered" }, x.capMicrousd),
+      },
       priorCostMicrousd: x.priorCostMicrousd,
       runAs: rt.runAs,
     };
@@ -1251,10 +1368,13 @@ export function createRunner(r: RunnerDeps): EngineRuns {
         error: `The harness "${run.harness}" is not enabled in this space.`,
       });
     a.harness = harness;
+    a.billing = billingOf(harness);
+    a.limits = runLimitsFor(config.limits, a.billing);
 
     const parent = a.internal.parent;
     const plan = await budget.planRun(space, {
       agentId: a.agent.id,
+      billing: a.billing.mode,
       ...(a.internal.parentRemainingMicrousd !== undefined
         ? { parentRemainingMicrousd: a.internal.parentRemainingMicrousd }
         : parent
@@ -1323,7 +1443,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
 
     a.models = await harness.models().catch(() => []);
     a.contextLimit = a.models.find((m) => m.id === run.model)?.contextWindowTokens ?? null;
-    a.estimator = createCostEstimator({ models: a.models, model: run.model });
+    a.estimator = estimatorOf(a, run.model);
     a.meter = createRunMeter({
       capMicrousd: plan.capMicrousd,
       onCap: (_s, e) =>
@@ -1340,7 +1460,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
         }),
     });
     a.watchdog = createRunWatchdog(
-      { timeoutMs: config.limits.timeoutMs, idleTimeoutMs: config.limits.idleTimeoutMs },
+      { timeoutMs: a.limits.timeoutMs, idleTimeoutMs: a.limits.idleTimeoutMs },
       (reason) =>
         end(a, {
           state: "timed_out",
@@ -1396,26 +1516,34 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     a.extraEnv = extraEnv;
     if (a.ending) return;
     const guides = untrusted ? [] : await guidesOf(scope);
-    const { req, closeNetwork } = await buildRequest(a, {
-      extraEnv,
-      guides,
-      runId: run.id,
-      harness,
-      workdir,
-      prompt: a.prompt,
-      attachments: a.internal.attachments ?? [],
-      model: run.model,
-      capMicrousd: plan.capMicrousd,
-      mcp:
-        harness.capabilities.tools && !untrusted
-          ? { name: "polvo", url: proxy.url(), token: issued.token, tools: toolNames }
-          : null,
-      untrusted,
-      token: issued.token,
-      priorCostMicrousd: prior
-        .filter((p) => p.id !== run.id)
-        .reduce((sum, p) => sum + p.costMicrousd, 0),
-    });
+    const requestOf = () =>
+      buildRequest(a, {
+        extraEnv,
+        guides,
+        runId: run.id,
+        harness,
+        workdir,
+        prompt: a.prompt,
+        attachments: a.internal.attachments ?? [],
+        model: run.model,
+        capMicrousd: plan.capMicrousd,
+        limits: a.limits,
+        billing: a.billing,
+        mcp:
+          harness.capabilities.tools && !untrusted
+            ? { name: "polvo", url: proxy.url(), token: issued.token, tools: toolNames }
+            : null,
+        untrusted,
+        token: issued.token,
+        priorCostMicrousd: priorCostOf(prior.filter((p) => p.id !== run.id)),
+      });
+    a.chat = { runs: prior.filter((p) => p.id !== run.id).length };
+    // Resume is off (a restart or a CLI update in between): this run starts fresh and carries
+    // the record, and its own chat is not reported. The stored chat ends before these turns, so
+    // it is forgotten; resuming it later would skip them, instructions and record both.
+    if (!untrusted && !harness.capabilities.resume && a.session.conversationId !== null)
+      await forgetConversation(a);
+    let { req, closeNetwork } = await requestOf();
     a.runDir = req.runDir;
     a.env = req.env;
     a.network = req.network ? "on" : "off";
@@ -1447,30 +1575,60 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     }, config.checkpointEveryMs);
     a.checkpoint.unref();
 
-    const handle = req.conversationId ? await harness.resume(req) : await harness.start(req);
-    a.handle = handle;
-    // Recorded so that recovery can stop this process group if the host dies before it does.
-    if (handle.pid !== undefined) {
-      const proc = { pid: handle.pid, command: handle.command ?? null };
-      await inSpace(space, (db) => setRunProcess(db, run.id, proc)).catch((err: unknown) =>
-        log.warn(
-          { runId: run.id, err: redactor.redactError(err) },
-          "could not record the harness pid",
-        ),
+    a.resumed = req.conversationId !== null;
+    let played = await play(a, harness, req);
+    if (freshRetryAllowed(a)) {
+      // The chat could not be continued and nothing was said or done yet: once, a fresh
+      // conversation that carries the record of the turns (A1's path) instead.
+      log.warn(
+        {
+          runId: run.id,
+          harness: harness.id,
+          err:
+            "thrown" in played
+              ? redactor.redactError(played.thrown)
+              : redactor.redact(a.heldFatal ?? a.resultText ?? ""),
+        },
+        "a resumed run failed before any output; starting a fresh conversation",
       );
+      a.heldFatal = null;
+      a.log.append({
+        type: "notice",
+        code: "harness_note",
+        message: `${harness.name} could not continue the earlier chat; started a fresh one with the conversation so far.`,
+      });
+      // The stored chat is kept until the fresh attempt said or did something: if that fails too,
+      // the cause was likely not the chat (network, sign-in, a crash at start), and it may still
+      // work. Only this attempt starts without it.
+      const earlier = a.session.conversationId;
+      a.session = { ...a.session, conversationId: null };
+      a.holdConversation = true;
+      closeNetwork();
+      ({ req, closeNetwork } = await requestOf());
+      a.env = req.env;
+      // The run costs both attempts: a harness that reports totals restarts them.
+      a.estimator = afterAttempt(a.estimator.snapshot(), estimatorOf(a, run.model));
+      a.estimator.seed(req.prompt);
+      a.estimator.seed(req.instructions);
+      for (const s of req.skills) a.estimator.seed(s.body);
+      a.resultOk = null;
+      a.resultText = null;
+      a.fatal = null;
+      a.handle = null;
+      a.resumed = false;
+      const ended = a.ending;
+      if (!ended) played = await play(a, harness, req);
+      a.holdConversation = false;
+      if (!a.log.hasOutput && a.resultOk !== true)
+        a.session = { ...a.session, conversationId: earlier };
+      // The fresh chat went on; without an id of its own, the stored one ends before it.
+      else if (a.session.conversationId === null) await forgetConversation(a);
+      else await storeConversation(a, a.session.conversationId);
+      if (ended) return;
     }
-    if (a.ending) void handle.cancel(config.limits.killGraceMs).catch(() => undefined);
-
-    for await (const raw of handle.events) {
-      const parsed = harnessEventSchema.safeParse(raw);
-      if (!parsed.success) {
-        log.warn({ runId: run.id, harness: harness.id }, "dropped a malformed harness event");
-        continue;
-      }
-      watchdog.touch();
-      onEvent(a, parsed.data);
-    }
-    const exit = await handle.exit;
+    if ("thrown" in played) throw played.thrown;
+    if (a.heldFatal !== null) a.log.append({ type: "error", message: a.heldFatal });
+    const exit = played.exit;
     if (a.ending) return;
     if (a.resultOk === true) return end(a, { state: "succeeded", endReason: null });
     if (a.resultOk === false)
@@ -1491,6 +1649,83 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     });
   }
 
+  /** Starts or resumes the harness on `req` and feeds its events to `onEvent` until it exits. */
+  async function play(
+    a: Active,
+    harness: Harness,
+    req: RunRequest,
+  ): Promise<{ exit: Awaited<RunHandle["exit"]> } | { thrown: unknown }> {
+    let handle: RunHandle;
+    try {
+      handle = req.conversationId ? await harness.resume(req) : await harness.start(req);
+    } catch (err) {
+      return { thrown: err };
+    }
+    a.handle = handle;
+    // Recorded so that recovery can stop this process group if the host dies before it does.
+    if (handle.pid !== undefined) {
+      const proc = { pid: handle.pid, command: handle.command ?? null };
+      await inSpace(a.space, (db) => setRunProcess(db, a.run.id, proc)).catch((err: unknown) =>
+        log.warn(
+          { runId: a.run.id, err: redactor.redactError(err) },
+          "could not record the harness pid",
+        ),
+      );
+    }
+    if (a.ending) void handle.cancel(config.limits.killGraceMs).catch(() => undefined);
+
+    for await (const raw of handle.events) {
+      const parsed = harnessEventSchema.safeParse(raw);
+      if (!parsed.success) {
+        log.warn({ runId: a.run.id, harness: harness.id }, "dropped a malformed harness event");
+        continue;
+      }
+      a.watchdog?.touch();
+      onEvent(a, parsed.data);
+    }
+    return { exit: await handle.exit };
+  }
+
+  /**
+   * A resumed run that failed before it said or did anything may start over once as a fresh
+   * conversation. Never after a reply or a tool call (it could repeat them), never once the run's
+   * end is decided (the owner's stop, the budget, a cap, a timeout), never for an untrusted run,
+   * never after the harness refused the run (`retry: false`: a fresh attempt is refused too).
+   */
+  function freshRetryAllowed(a: Active): boolean {
+    return (
+      a.resumed &&
+      !a.ending &&
+      !a.refused &&
+      a.resultOk !== true &&
+      !a.log.hasOutput &&
+      a.profile !== "untrusted" &&
+      !a.internal.untrusted
+    );
+  }
+
+  /** The session forgets its harness conversation: its next run starts fresh, with the record. */
+  async function forgetConversation(a: Active): Promise<void> {
+    await storeConversation(a, null);
+  }
+
+  async function storeConversation(a: Active, conversationId: string | null): Promise<void> {
+    const sessionId = a.session.id;
+    a.session = { ...a.session, conversationId };
+    await inSpace(a.space, (db) => updateSession(db, sessionId, { conversationId }));
+  }
+
+  /**
+   * A harness that cannot report how full a resumed chat is (`contextUsage: false`): the chat is
+   * treated as nearly full once the session's runs reach `CHAT_RUNS_BOUND`. The current run counts.
+   */
+  function chatBoundReached(a: Active): boolean {
+    const h = a.harness;
+    if (!h || h.capabilities.contextUsage || !h.capabilities.resume) return false;
+    if (a.profile === "untrusted" || a.session.conversationId === null) return false;
+    return a.chat.runs + 1 >= CHAT_RUNS_BOUND;
+  }
+
   function closeMessage(a: Active): void {
     if (a.openMessage === null) return;
     a.log.append({ type: "text.done", messageId: a.openMessage });
@@ -1505,6 +1740,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       case "conversation":
         if (a.session.conversationId !== ev.id) {
           a.session = { ...a.session, conversationId: ev.id };
+          if (a.holdConversation) break;
           const sessionId = a.session.id;
           tasks.spawn(
             () => inSpace(a.space, (db) => updateSession(db, sessionId, { conversationId: ev.id })),
@@ -1557,11 +1793,11 @@ export function createRunner(r: RunnerDeps): EngineRuns {
         break;
       case "turn":
         a.turns = Math.max(a.turns, ev.n);
-        if (live && ev.n > config.limits.maxTurns)
+        if (live && ev.n > a.limits.maxTurns)
           end(a, {
             state: "capped",
             endReason: "turns",
-            error: `This run reached its limit of ${config.limits.maxTurns} turns.`,
+            error: `This run reached its limit of ${a.limits.maxTurns} turns.`,
           });
         break;
       case "context":
@@ -1584,7 +1820,11 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       case "error":
         if (ev.fatal) {
           a.fatal = ev.message;
-          if (live) a.log.append({ type: "error", message: ev.message });
+          // A refusal would refuse a fresh attempt too: it is final, and shown as it is.
+          if (ev.retry === false) a.refused = true;
+          // A resumed run with nothing said yet may start over fresh: its error waits until then.
+          if (live && a.resumed && !a.log.hasOutput && !a.refused) a.heldFatal = ev.message;
+          else if (live) a.log.append({ type: "error", message: ev.message });
         } else if (live) {
           a.log.append({ type: "notice", code: "harness_note", message: ev.message });
         }
@@ -1596,7 +1836,8 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     if (a.estimator && a.meter) {
       const snap = a.estimator.snapshot();
       a.turns = Math.max(a.turns, snap.turns);
-      a.meter.setOwn(snap.costMicrousd, snap.estimated);
+      // A subscription run's own tokens are not billed: only real money reaches its meter.
+      a.meter.setOwn(isSubscription(a.billing) ? 0 : snap.costMicrousd, snap.estimated);
     }
     emitUsage(a, false);
   }
@@ -1612,6 +1853,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       turns: a.turns,
       costMicrousd: state.spentMicrousd,
       estimated: snap.estimated,
+      ...(isSubscription(a.billing) ? { apiEquivalentMicrousd: snap.costMicrousd } : {}),
       ...(snap.inputTokens > 0 || snap.outputTokens > 0
         ? { inputTokens: snap.inputTokens, outputTokens: snap.outputTokens }
         : {}),
@@ -1639,6 +1881,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
         turns: a.turns,
         costMicrousd: state.ownMicrousd,
         costEstimated: snap.estimated,
+        ...(isSubscription(a.billing) ? { apiEquivMicrousd: snap.costMicrousd } : {}),
         inputTokens: snap.inputTokens,
         outputTokens: snap.outputTokens,
       });
@@ -1801,6 +2044,11 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       turns: a.turns,
       durationMs: Date.now() - a.startedAt,
     });
+    const chatBound = chatBoundReached(a);
+    // Without a thread to compact (or a harness the engine does not compact for), the session
+    // forgets the chat: its next run starts fresh and carries the record of the turns.
+    if (chatBound && (!a.threadId || a.harness?.capabilities.compaction !== "engine"))
+      await forgetConversation(a).catch(fail("could not forget a full chat"));
     hooks.beforeEnd?.({
       space,
       session: a.session,
@@ -1809,6 +2057,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       harness: a.harness,
       contextTokens: a.contextTokens,
       contextLimitTokens: a.contextLimit,
+      chatBound,
       end: e,
     });
     a.log.finish(report, {
@@ -1873,7 +2122,8 @@ export function createRunner(r: RunnerDeps): EngineRuns {
         .catch(fail("could not remove an untrusted run's HOME"));
     }
     if (a.workdir) await redactor.refreshDotenv(a.workdir.path).catch(() => undefined);
-    if (a.runDir) await rm(a.runDir, { recursive: true, force: true }).catch(() => undefined);
+    if (a.runDir)
+      await removeRunDir(a.runDir, a.rt.runAs, config.isolation === "users", workspaces);
     hub.close(run.id);
     active.delete(run.id);
     if (bySession.get(a.session.id) === run.id) bySession.delete(a.session.id);
@@ -1909,6 +2159,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       harness: a.harness,
       contextTokens: a.contextTokens,
       contextLimitTokens: a.contextLimit,
+      chatBound,
     };
     for (const fn of [...finished])
       tasks.spawn(async () => {
@@ -1942,6 +2193,40 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     );
   }
 
+  /**
+   * The session's earlier turns as a record body (`recordBody`), redacted, for a run that starts a
+   * fresh harness conversation. `currentRunId` and what came after it are left out. Null when the
+   * session has nothing before it.
+   */
+  async function conversationRecord(
+    space: SpaceRef,
+    sessionId: string,
+    currentRunId: string | null,
+  ): Promise<string | null> {
+    const { messages, runs, agentNames } = await inSpace(space, async (db) => {
+      const messages = await listSessionMessages(db, sessionId);
+      const runs = await listSessionRuns(db, sessionId);
+      // Who posted the messages another agent wrote (a helper's report in its lead's chat).
+      const agentNames = new Map<string, string>();
+      for (const m of messages) {
+        if (m.authorKind !== "agent" || !m.authorRef || agentNames.has(m.authorRef)) continue;
+        const agent = await getAgent(db, m.authorRef);
+        if (agent) agentNames.set(agent.id, agent.name);
+      }
+      return { messages, runs, agentNames };
+    });
+    if (!runs.some((x) => x.id !== currentRunId)) return null;
+    return recordBody(
+      recordItems({
+        messages,
+        runs,
+        currentRunId,
+        agentNames,
+        redact: (s) => redactor.redact(s),
+      }),
+    );
+  }
+
   async function summarize(
     space: SpaceRef,
     sessionId: string,
@@ -1950,10 +2235,44 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       prompt: SUMMARY_PROMPT,
       ref: `summary:${sessionId}`,
     });
-    const summary = text ? redactor.redact(clip(text, MAX_SUMMARY)) : "";
+    // Redacted whole, then clipped: a clip could cut a secret into a piece the redactor misses.
+    const summary = text ? clip(redactor.redact(text), MAX_SUMMARY) : "";
     return summary
       ? { summary, fromHarness: true }
       : { summary: await transcriptSummary(space, sessionId), fromHarness: false };
+  }
+
+  async function handOver(
+    space: SpaceRef,
+    sessionId: string,
+    o: { askMs?: number },
+  ): Promise<string | null> {
+    if (o.askMs !== undefined) {
+      // A fork, so the old conversation is left as it was. The ask caps its own run at `askMs`;
+      // the race also covers what comes before the run (budget, folder) and a harness that does
+      // not stop when told. A late answer is dropped.
+      const ask = askSession(space, sessionId, {
+        prompt: SUMMARY_PROMPT,
+        ref: `handover:${sessionId}`,
+        fork: true,
+        timeoutMs: o.askMs,
+      }).catch(() => null);
+      const text = await raceTimeout(ask, o.askMs, null);
+      const note = text ? clip(redactor.redact(text), MAX_SUMMARY) : "";
+      if (note) return note;
+    }
+    // No answer (no resume, no fork, no budget, too slow, failed): the record of the turns, the
+    // same one a harness without resume is given, after the note this session itself started from.
+    const session = await inSpace(space, (db) => getSession(db, sessionId));
+    const record = await conversationRecord(space, sessionId, null);
+    // Redacted again: a credential added since the note was stored is masked too.
+    const earlier = session?.summary?.trim()
+      ? clip(redactor.redact(session.summary.trim()), MAX_SUMMARY)
+      : "";
+    if (!record) return earlier || null;
+    return earlier
+      ? `It started from this earlier note:\n${earlier}\n\nWhat was said after it, oldest first:\n${record}`
+      : `What was said, oldest first:\n${record}`;
   }
 
   /**
@@ -1987,7 +2306,8 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     let closeNetwork = () => {};
     let runDir: string | null = null;
     try {
-      const plan = await budget.planRun(space, { agentId: agent.id });
+      const billing = billingOf(harness);
+      const plan = await budget.planRun(space, { agentId: agent.id, billing: billing.mode });
       if (!plan.ok) return null;
       const workdir = await workdirs.ensure(space, rt, session, agent);
       if (!o.fork) lease = await workspaces.acquireRun(workdir.path);
@@ -2004,9 +2324,10 @@ export function createRunner(r: RunnerDeps): EngineRuns {
           attachments: [],
           model: session.model,
           capMicrousd: plan.capMicrousd,
+          billing,
           mcp: null,
           token,
-          priorCostMicrousd: prior.reduce((sum, p) => sum + p.costMicrousd, 0),
+          priorCostMicrousd: priorCostOf(prior),
         },
       );
       closeNetwork = built.closeNetwork;
@@ -2024,7 +2345,11 @@ export function createRunner(r: RunnerDeps): EngineRuns {
         },
       };
       const models = await harness.models().catch(() => []);
-      const estimator = createCostEstimator({ models, model: session.model });
+      const estimator = createCostEstimator({
+        models,
+        model: session.model,
+        ...(billing.estimateFactor !== undefined ? { estimateFactor: billing.estimateFactor } : {}),
+      });
       estimator.seed(req.prompt);
       const handle = await harness.resume(req);
       const watchdog = createRunWatchdog(
@@ -2032,7 +2357,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
         () => void handle.cancel(config.limits.killGraceMs).catch(() => undefined),
       );
       let text: string | null = null;
-      try {
+      const consume = (async () => {
         for await (const raw of handle.events) {
           const parsed = harnessEventSchema.safeParse(raw);
           if (!parsed.success) continue;
@@ -2042,11 +2367,24 @@ export function createRunner(r: RunnerDeps): EngineRuns {
           if (ev.kind === "result" && ev.ok) text = ev.text;
         }
         await handle.exit;
+        return true;
+      })();
+      try {
+        // A capped ask also stops waiting for a harness that ignores its cancel, so the network
+        // grant and the run folder are given up below and not held for as long as it hangs.
+        const ended = o.timeoutMs
+          ? await raceTimeout(consume, o.timeoutMs + config.limits.killGraceMs, false)
+          : await consume;
+        if (!ended) {
+          log.warn({ sessionId, ref: o.ref }, "a short ask did not stop when told; left behind");
+          return null;
+        }
       } finally {
         watchdog.stop();
       }
       const snap = estimator.snapshot();
-      if (snap.costMicrousd > 0)
+      // A subscription bills nothing per token: there is nothing to record.
+      if (snap.costMicrousd > 0 && !isSubscription(billing))
         await budget.record(space, {
           kind: "assist",
           microusd: snap.costMicrousd,
@@ -2061,7 +2399,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     } finally {
       closeNetwork();
       lease?.();
-      if (runDir) await rm(runDir, { recursive: true, force: true }).catch(() => undefined);
+      if (runDir) await removeRunDir(runDir, rt.runAs, config.isolation === "users", workspaces);
     }
   }
 
@@ -2120,6 +2458,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     activeRunIds: (spaceId) =>
       [...active.values()].filter((a) => !spaceId || a.space.id === spaceId).map((a) => a.run.id),
     summarize,
+    handOver,
     ask: askSession,
     onFinished(fn) {
       finished.add(fn);

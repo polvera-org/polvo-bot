@@ -127,14 +127,14 @@ describe("what a run gets", () => {
       attachments: [{ path: "uploads/a.png", mime: "image/png" }],
     });
     const echo = await echoRun(harness(), r);
-    expect(echo.stdin).toContain("<polvo-instructions>");
+    expect(echo.stdin).toMatch(/<polvo-instructions-[0-9a-f]{16}>/);
     expect(echo.stdin).toContain("Always answer in French.");
     expect(echo.stdin).toMatch(
       /- Site builder: Builds sites\. \(.*cursor-skills\/site-builder\/SKILL\.md\)/,
     );
     expect(echo.stdin).toContain("- uploads/a.png (image/png)");
-    expect(echo.stdin.indexOf("<owner-message>")).toBeGreaterThan(
-      echo.stdin.indexOf("</polvo-skills>"),
+    expect(echo.stdin.indexOf("<owner-message-")).toBeGreaterThan(
+      echo.stdin.indexOf("</polvo-skills-"),
     );
   });
 
@@ -221,6 +221,28 @@ describe("permissions", () => {
     expect(deny).toContain("Read(/etc/*)");
   });
 
+  it("no run reads or writes the space's stored chats, its own or another session's", () => {
+    const home = "/srv/polvo/homes/sp";
+    const { deny } = cursorPermissions({
+      req: req({ home, workdir: "/srv/polvo/work/s1" }),
+      skillsDir: null,
+      configDir: `${home}/.polvo/cursor/aaaa`,
+      home: null,
+    });
+    expect(deny).toEqual(
+      expect.arrayContaining([
+        `Read(${home}/.polvo/cursor)`,
+        `Read(${home}/.polvo/cursor/*)`,
+        `Write(${home}/.polvo/cursor/*)`,
+        // A chat sits four folders down: a minimatch-style `*` stops at `/`.
+        `Read(${home}/.polvo/cursor/**)`,
+        `Write(${home}/.polvo/cursor/**)`,
+        `Write(${home}/.polvo/cursor/aaaa/*)`,
+        `Write(${home}/.polvo/cursor/aaaa/**)`,
+      ]),
+    );
+  });
+
   it("the system roots that hold the checkout are not denied (deny beats allow in Cursor)", async () => {
     const r = req();
     const { config } = await echoRun(harness(), r);
@@ -302,9 +324,79 @@ describe("process behaviour", () => {
     const r = req();
     r.env.FAKE_CLI_FIXTURE = fixture("tool.jsonl");
     const { events, exit } = await collectRun(await harness().start(r));
-    expect(events[0]).toEqual({ kind: "conversation", id: sessionOf("tool") });
+    expect(events[0]).toEqual({ kind: "turn", n: 1 });
     expect(events.at(-1)).toEqual(expect.objectContaining({ kind: "result", ok: true }));
     expect(exit.code).toBe(0);
+  });
+
+  it("the chat id is reported only when the chat can be continued", async () => {
+    // Without resume the chat is removed with the run; a session that kept its id would try to
+    // continue a chat that no longer exists once resume is switched on.
+    const off = req();
+    off.env.FAKE_CLI_FIXTURE = fixture("tool.jsonl");
+    const shipped = await collectRun(await harness().start(off));
+    expect(shipped.events.some((e) => e.kind === "conversation")).toBe(false);
+
+    const on = req();
+    on.env.FAKE_CLI_FIXTURE = fixture("tool.jsonl");
+    const h = harness(undefined, { features: { resume: true } });
+    const { events } = await collectRun(await h.start(on));
+    expect(events[0]).toEqual({ kind: "conversation", id: sessionOf("tool") });
+  });
+
+  it("resume read live: a getter in the features switches capability and runs together", async () => {
+    let on = false;
+    const h = harness(undefined, {
+      features: {
+        get resume() {
+          return on;
+        },
+      },
+    });
+    expect(h.capabilities.resume).toBe(false);
+    await expect(h.resume(req({ conversationId: "abc" }))).rejects.toThrow(/not verified/);
+    on = true;
+    expect(h.capabilities.resume).toBe(true);
+    const r = req();
+    const prepared = await h.prepare(r);
+    expect(prepared.env.CURSOR_CONFIG_DIR!.startsWith(join(r.home, ".polvo", "cursor"))).toBe(true);
+    await prepared.cleanup();
+  });
+
+  it("a resume the CLI refuses ends in a fatal error, not a hang", async () => {
+    const r = req({ conversationId: "11111111-2222-4333-8444-000000000000" });
+    r.env.FAKE_CLI_FIXTURE = fixture("resume.jsonl");
+    r.env.FAKE_CLI_SCENARIO = "crash";
+    r.env.FAKE_CLI_LINES = "0";
+    r.env.FAKE_CLI_STDERR = "Error: chat not found";
+    r.env.FAKE_CLI_EXIT_CODE = "1";
+    const h = harness(undefined, { features: { resume: true } });
+    const { events } = await collectRun(await h.resume(r));
+    expect(events[0]).toEqual({ kind: "conversation", id: r.conversationId });
+    const last = events.at(-1);
+    expect(last).toEqual(expect.objectContaining({ kind: "error", fatal: true }));
+    expect((last as { message: string }).message).toMatch(/chat not found/);
+    expect(events.some((e) => e.kind === "result")).toBe(false);
+  });
+
+  it("a resume that lands in another chat is fatal and stopped before it says anything", async () => {
+    // The CLI would go on in a chat with neither the instructions nor the earlier turns.
+    const asked = "11111111-2222-4333-8444-000000000000";
+    const r = req({ conversationId: asked });
+    r.env.FAKE_CLI_FIXTURE = fixture("resume.jsonl");
+    r.env.FAKE_CLI_SCENARIO = "hang";
+    r.env.FAKE_CLI_LINES = "4";
+    r.env.FAKE_CLI_DELAY_MS = "50";
+    const h = harness(undefined, { features: { resume: true } });
+    const { events } = await collectRun(await h.resume(r));
+    expect(events).toEqual([
+      { kind: "conversation", id: asked },
+      {
+        kind: "error",
+        message: `cursor-agent reported chat ${sessionOf("resume")}, expected ${asked}`,
+        fatal: true,
+      },
+    ]);
   });
 
   it("signed out: the CLI's stderr becomes the sign-in message, then a fatal error", async () => {

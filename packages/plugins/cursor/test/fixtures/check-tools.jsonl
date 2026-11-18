@@ -1,0 +1,8 @@
+{"type":"system","subtype":"init","apiKeySource":"env","cwd":"/work/project","session_id":"11111111-2222-4333-8444-555555555507","model":"Auto","permissionMode":"default"}
+{"type":"user","message":{"role":"user","content":[{"type":"text","text":"Call the check_word tool of the polvo MCP server and reply with exactly the word it returns."}]},"session_id":"11111111-2222-4333-8444-555555555507"}
+{"type":"tool_call","subtype":"started","call_id":"call_tools_check_1","tool_call":{"mcpToolCall":{"args":{"providerIdentifier":"polvo","toolName":"check_word","args":{}}}},"session_id":"11111111-2222-4333-8444-555555555507"}
+{"type":"tool_call","subtype":"completed","call_id":"call_tools_check_1","tool_call":{"mcpToolCall":{"args":{"providerIdentifier":"polvo","toolName":"check_word","args":{}},"result":{"success":{"content":[{"text":{"text":"polvo0a1b2c3d"}}]}}}},"session_id":"11111111-2222-4333-8444-555555555507"}
+{"type":"tool_call","subtype":"started","call_id":"call_tools_check_2","tool_call":{"mcpToolCall":{"args":{"providerIdentifier":"other","toolName":"check_word","args":{}}}},"session_id":"11111111-2222-4333-8444-555555555507"}
+{"type":"tool_call","subtype":"completed","call_id":"call_tools_check_2","tool_call":{"mcpToolCall":{"args":{"providerIdentifier":"other","toolName":"check_word","args":{}},"result":{"rejected":{"reason":"User rejected MCP: other-check_word"}}}},"session_id":"11111111-2222-4333-8444-555555555507"}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"polvo0a1b2c3d"}]},"session_id":"11111111-2222-4333-8444-555555555507"}
+{"type":"result","subtype":"success","duration_ms":4200,"duration_api_ms":4200,"is_error":false,"result":"polvo0a1b2c3d","session_id":"11111111-2222-4333-8444-555555555507"}

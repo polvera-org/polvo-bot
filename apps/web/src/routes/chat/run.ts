@@ -144,8 +144,11 @@ export interface WorkStep {
 
 export interface RunUsage {
   turns: number;
+  /** Money the run spent. A subscription run: only paid tools and helpers. */
   costMicrousd: number;
   estimated: boolean;
+  /** A subscription run: what its own work would cost at API prices. Null: pay per use. */
+  apiEquivalentMicrousd: number | null;
   contextTokens: number | null;
   contextLimitTokens: number | null;
 }
@@ -401,6 +404,7 @@ export function applyRunEvent(view: RunView, e: RunEvent): RunView {
         turns: e.turns,
         costMicrousd: e.costMicrousd,
         estimated: e.estimated,
+        apiEquivalentMicrousd: e.apiEquivalentMicrousd ?? null,
         contextTokens: e.contextTokens ?? null,
         contextLimitTokens: e.contextLimitTokens ?? null,
       };
@@ -503,6 +507,23 @@ export function formatCost(microusd: number, estimated = false): string {
     minimumFractionDigits: 2,
   }).format(usd);
   return estimated ? `about ${text}` : text;
+}
+
+/**
+ * What a run cost, for the line under its steps. Pay per use: "about $0.42". A subscription run is
+ * never "spent": "Subscription · about $1.20 API-equivalent", plus whatever paid tools and helpers
+ * did cost. Null when there is nothing to say.
+ */
+export function costLine(usage: RunUsage): string | null {
+  const paid = usage.costMicrousd > 0 ? formatCost(usage.costMicrousd, usage.estimated) : null;
+  if (usage.apiEquivalentMicrousd === null) return paid;
+  const parts = [
+    usage.apiEquivalentMicrousd > 0
+      ? `Subscription · ${formatCost(usage.apiEquivalentMicrousd, true)} API-equivalent`
+      : "Subscription",
+  ];
+  if (paid) parts.push(`${paid} for paid tools and helpers`);
+  return parts.join(" · ");
 }
 
 /** The quiet line a finished run leaves where its work was: "Worked 42s · 6 steps". */

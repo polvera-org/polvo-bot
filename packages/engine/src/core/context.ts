@@ -40,6 +40,11 @@ export interface EngineConfig {
   limits: Omit<RunLimits, "maxCostMicrousd">;
   /** Share of the context window at which a segment is compacted (direction 2). */
   compactAt: number;
+  /**
+   * How long a harness or model switch waits for the old agent's hand-over note before it falls
+   * back to the record of its turns. Default `HANDOVER_ASK_TIMEOUT_MS` (tests shorten it).
+   */
+  handOverAskMs?: number;
   /** `usage` events are emitted at most this often. */
   usageEveryMs: number;
   /** Cost is checkpointed to the run row at least this often. */
@@ -202,6 +207,8 @@ export interface EnginePaths {
   scratch(sessionId: string): string;
   memoryRoot: string;
   home: string;
+  /** `RunRequest.stateDir`: what harnesses keep across runs (runs/harness-state.ts). */
+  harnessState: string;
   runDir(runId: string): string;
   policyFile: string;
   checkoutsRoot: string;
@@ -216,6 +223,7 @@ export function enginePaths(dataDir: string, hex: string): EnginePaths {
     scratch: (sessionId) => path.join(root, "scratch", hex, sessionId),
     memoryRoot: path.join(root, "memory", hex),
     home: path.join(root, "agent-home", hex),
+    harnessState: path.join(root, "harness-state", hex),
     runDir: (runId) => path.join(root, "runs", runId),
     policyFile: path.join(root, "policy", hex, "permission-rules.json"),
     checkoutsRoot: path.join(root, "checkouts", hex),

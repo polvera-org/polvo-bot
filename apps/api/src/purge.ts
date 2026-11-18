@@ -11,6 +11,7 @@
 //   scratch/<hex>/        scratch folders of chats without a workspace
 //   memory/<hex>/         agents' memory
 //   agent-home/<hex>/     the harness's home for the space
+//   harness-state/<hex>/  what harnesses keep across runs (Cursor's chats)
 //   policy/<hex>/         the legacy permission-rules file
 //   pages/spaces/<hex>/   published pages, every version (stored read-only)
 //   runs/<run id>/        one folder per run (keyed by run id, so listed from the space's runs)
@@ -28,7 +29,7 @@ import type { ApiDeps } from "./deps.js";
 import { spaceRefOf } from "./routes/instance.js";
 
 /** Folders under the data folder that hold one sub-folder per space, named by its hex. */
-export const PER_SPACE_ROOTS = ["repos", "checkouts", "scratch", "memory", "agent-home", "policy", "pages/spaces"] as const;
+export const PER_SPACE_ROOTS = ["repos", "checkouts", "scratch", "memory", "agent-home", "harness-state", "policy", "pages/spaces"] as const;
 /** Folders whose every entry is install data (account deletion empties them, keeping the folder). */
 const INSTALL_ROOTS = [...PER_SPACE_ROOTS, "runs", "pages/staging"] as const;
 /** Single files of the install. */

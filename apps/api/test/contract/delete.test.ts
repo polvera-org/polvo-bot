@@ -18,7 +18,7 @@ const reachable = await dbReachable();
 if (!reachable) console.warn(SKIP_MESSAGE);
 
 const OWNER = { name: "Ana", email: "ana@test.invalid", password: "correct horse battery" };
-const PER_SPACE = ["repos", "checkouts", "scratch", "memory", "agent-home", "policy", "pages/spaces"];
+const PER_SPACE = ["repos", "checkouts", "scratch", "memory", "agent-home", "harness-state", "policy", "pages/spaces"];
 const TERMINAL = new Set(["succeeded", "failed", "cancelled", "capped", "timed_out"]);
 
 describe.skipIf(!reachable)("contract: hard delete", () => {

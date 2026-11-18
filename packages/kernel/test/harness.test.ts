@@ -19,7 +19,7 @@ import {
   spawnHarness,
   type SpawnFn,
 } from "../src/harness/index.js";
-import { summaryRequest, type RunRequest } from "../src/index.js";
+import { harnessEventSchema, summaryRequest, type RunRequest } from "../src/index.js";
 import {
   FAKE_CLI_PATH,
   collectRun,
@@ -312,6 +312,33 @@ describe("execCapture", () => {
       }),
     ).toMatchObject({ ok: false, error: "timeout" });
   });
+
+  it("runs as runAs through setpriv, like a harness child", async () => {
+    const spawned: { bin: string; args: string[] }[] = [];
+    const spawnFn: SpawnFn = (bin, args) => {
+      spawned.push({ bin, args });
+      const child = Object.assign(new EventEmitter(), {
+        stdout: new PassThrough(),
+        stderr: new PassThrough(),
+        stdin: new PassThrough(),
+        pid: undefined,
+      });
+      queueMicrotask(() => {
+        child.stdout.end();
+        child.emit("close", 0, null);
+      });
+      return child as never;
+    };
+    const out = await execCapture("/usr/bin/stat", ["--", "/x"], {
+      env: {},
+      runAs: { uid: 2001, gid: 2002 },
+      spawnFn,
+    });
+    expect(out.ok).toBe(true);
+    expect(spawned[0]).toEqual(
+      dropPrivileges("/usr/bin/stat", ["--", "/x"], { uid: 2001, gid: 2002 }),
+    );
+  });
 });
 
 describe("createRunWatchdog", () => {
@@ -513,6 +540,16 @@ describe("a process adapter built on runHarnessProcess", () => {
     const { events, exit } = await collectRun(failedHandle("nope"));
     expect(events).toEqual([{ kind: "error", message: "nope", fatal: true }]);
     expect(exit).toEqual({ code: null, signal: null, stderrTail: "" });
+  });
+
+  it("failedHandle with retry false marks a refusal, and the event schema accepts it", async () => {
+    const { events } = await collectRun(failedHandle("refused", undefined, { retry: false }));
+    expect(events).toEqual([{ kind: "error", message: "refused", fatal: true, retry: false }]);
+    expect(harnessEventSchema.safeParse(events[0]).success).toBe(true);
+    expect(
+      harnessEventSchema.safeParse({ kind: "error", message: "x", fatal: true, retry: true })
+        .success,
+    ).toBe(false);
   });
 });
 

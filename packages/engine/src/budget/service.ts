@@ -2,7 +2,7 @@
 // the database, never kept in a ledger (architecture 11.3): space week = runs' own + tool cost plus
 // `spend` rows since Monday 00:00 in the space's time zone; agent week = the same over that agent's
 // runs. Estimated costs count like any other (SAFE-9).
-import type { BudgetCap, BudgetService, SpaceRef } from "@polvo/kernel";
+import type { BillingMode, BudgetCap, BudgetService, SpaceRef } from "@polvo/kernel";
 import {
   agentSpendSince,
   automationSpendSince,
@@ -67,10 +67,14 @@ export interface EngineBudget extends BudgetService {
   /**
    * Before a run starts (SAFE-9): refused when the agent's or the space's week is used up, else the
    * run's cap. A delegated child passes its parent's remainder (DEL-5).
+   *
+   * `billing: "subscription"`: never refused. Its own cost is not a bill, so the weeks do not
+   * apply to it; the cap is still computed (and may be 0) and bounds only the real money it
+   * spends, paid tools and metered helpers.
    */
   planRun(
     space: BudgetSpace,
-    q: { agentId: string; parentRemainingMicrousd?: number },
+    q: { agentId: string; parentRemainingMicrousd?: number; billing?: BillingMode },
   ): Promise<RunPlan | BudgetRefusal>;
   /** AUTO-13: an automation's daily cap, then the space's week. */
   checkAutomation(
@@ -178,7 +182,8 @@ export function createBudgetService(o: { now?: () => Date } = {}): EngineBudget 
         const { start, next } = await weekBounds(db, space.timezone, now());
         const resetsAt = next.toISOString();
         const spaceSpent = await spaceSpendSince(db, start);
-        if (spaceSpent >= caps.spaceWeekMicrousd) {
+        const subscription = q.billing === "subscription";
+        if (!subscription && spaceSpent >= caps.spaceWeekMicrousd) {
           return {
             ok: false,
             cap: "space_week",
@@ -188,7 +193,7 @@ export function createBudgetService(o: { now?: () => Date } = {}): EngineBudget 
           } as const;
         }
         const agentSpent = await agentSpendSince(db, q.agentId, start, { includeSpend: true });
-        if (agentSpent >= caps.agentWeekMicrousd) {
+        if (!subscription && agentSpent >= caps.agentWeekMicrousd) {
           return {
             ok: false,
             cap: "agent_week",
@@ -207,7 +212,7 @@ export function createBudgetService(o: { now?: () => Date } = {}): EngineBudget 
         }
         // Ties go to the earlier entry: the run's own cap is the least surprising explanation.
         const [binding, capMicrousd] = options.reduce((a, b) => (b[1] < a[1] ? b : a));
-        if (capMicrousd <= 0) {
+        if (!subscription && capMicrousd <= 0) {
           return { ok: false, cap: "run", capMicrousd: 0, spentMicrousd: 0 } as const;
         }
         return { ok: true, capMicrousd, binding, caps } as const;

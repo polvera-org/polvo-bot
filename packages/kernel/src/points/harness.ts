@@ -137,6 +137,26 @@ export const DEFAULT_RUN_LIMITS: Omit<RunLimits, "maxCostMicrousd"> = {
   killGraceMs: 10_000,
 };
 
+/**
+ * How the owner pays for a harness. `metered`: per token, so the run's cost is real money and the
+ * dollar meter stops it. `subscription`: a flat plan, so the run's own cost is not a bill; it is
+ * kept as an API-equivalent figure, and turns and wall-clock stop the run instead.
+ */
+export const BILLING_MODES = ["metered", "subscription"] as const;
+export type BillingMode = (typeof BILLING_MODES)[number];
+
+/**
+ * The owner's declaration for a harness, from its plugin settings (not something the CLI can do,
+ * so not a capability). `maxTurns` and `timeoutMs` apply to subscription runs, under the engine's
+ * own limits. `estimateFactor` scales the engine's estimate for a harness that reports no cost.
+ */
+export interface HarnessBilling {
+  mode: BillingMode;
+  estimateFactor?: number;
+  maxTurns?: number;
+  timeoutMs?: number;
+}
+
 export interface RunAs {
   uid: number;
   gid: number;
@@ -173,6 +193,15 @@ export interface RunRequest {
   extraDirs?: string[];
   /** Private per-run directory for config files. Whatever `prepare` writes there is removed by `cleanup`. */
   runDir: string;
+  /**
+   * The space's folder for state a harness keeps across runs (a CLI's chat store), absolute.
+   * Outside `home`, owned by the host: the run's group (`runAs.gid`) may enter and read it but
+   * not write it, so the adapter makes the folders it needs inside and gives each to that group
+   * itself. Every run of the space gets the same one, whatever the harness: put state under a
+   * folder named for the harness. Never set for an untrusted run, nor by an engine that predates
+   * it: then keep no state across runs, or keep it where the adapter kept it before.
+   */
+  stateDir?: string;
   /** Null on the first run of a session (a thread segment). */
   conversationId: string | null;
   model: string | null;
@@ -212,7 +241,10 @@ export interface PreparedRun {
   /** Binary and arguments. Never contains the MCP token or any secret. */
   argv: string[];
   stdin?: string;
-  /** `req.env` plus adapter-specific variables (auth token, MCP timeout). */
+  /**
+   * `req.env` plus adapter-specific variables (auth token, MCP timeout). HOME may be replaced only
+   * by a directory inside `req.runDir` (a run's own HOME, removed by `cleanup`).
+   */
   env: Record<string, string>;
   /** Removes whatever `prepare` wrote, including files inside the workdir. Safe to call twice. */
   cleanup(): Promise<void>;
@@ -250,7 +282,11 @@ export type HarnessEvent =
       numTurns?: number;
       durationMs?: number;
     }
-  | { kind: "error"; message: string; fatal: boolean };
+  /**
+   * `retry: false`: a refusal before anything started (a planted file, a refused sign-in) that a
+   * fresh attempt would meet again, so a resumed run does not start over (`failedHandle`).
+   */
+  | { kind: "error"; message: string; fatal: boolean; retry?: false };
 
 export type HarnessEventKind = HarnessEvent["kind"];
 
@@ -300,6 +336,8 @@ export interface Harness {
    * `PluginSecrets.use`, whose guard refuses a result that carries it, so `fn` must not return it.
    */
   withUpstreamAuth?<T>(fn: (auth: UpstreamAuth) => T | Promise<T>): Promise<T | null>;
+  /** How the owner pays for this harness. Absent: `metered`. Read at the start of every run. */
+  billing?: HarnessBilling;
   /**
    * The harness contract the adapter implements. When set, the kernel refuses any value other
    * than `HARNESS_CONTRACT_VERSION` at registration. Absent: the current contract.
@@ -320,6 +358,8 @@ export function checkHarness(h: Harness): string[] {
     problems.push(
       `capabilities: ${caps.error.issues.map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`).join("; ")}`,
     );
+  if (h.billing !== undefined && !(BILLING_MODES as readonly string[]).includes(h.billing.mode))
+    problems.push(`billing.mode must be one of ${BILLING_MODES.join(", ")}`);
   if (!Array.isArray(h.modelHosts) || !h.modelHosts.every((x) => typeof x === "string"))
     problems.push("modelHosts must be a list of host names");
   for (const fn of ["models", "probe", "prepare", "start", "resume"] as const)
@@ -421,7 +461,12 @@ export const harnessEventSchema = z.discriminatedUnion("kind", [
     numTurns: count.optional(),
     durationMs: z.number().nonnegative().optional(),
   }),
-  z.strictObject({ kind: z.literal("error"), message: z.string(), fatal: z.boolean() }),
+  z.strictObject({
+    kind: z.literal("error"),
+    message: z.string(),
+    fatal: z.boolean(),
+    retry: z.literal(false).optional(),
+  }),
 ]);
 
 export const harnessCapabilitiesSchema = z.strictObject({

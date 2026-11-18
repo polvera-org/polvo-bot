@@ -23,6 +23,8 @@ export type SettingsField =
       required?: boolean;
       /** A fixed list, or ids the web app loads from the space. */
       options: { value: string; label: string }[] | { from: "agents" | "workspaces" };
+      /** The choice a missing value means; the form then offers no "Not set". */
+      default?: string;
     }
   /** Stored as a credential row, never in the plugin's config, and write-only in the API (PLG-9). */
   | {
@@ -58,6 +60,7 @@ export const settingsFieldSchema = z.discriminatedUnion("kind", [
       z.array(z.strictObject({ value: z.string(), label: z.string() })).min(1),
       z.strictObject({ from: z.enum(["agents", "workspaces"]) }),
     ]),
+    default: z.string().optional(),
   }),
   z.strictObject({ ...base, kind: z.literal("secret"), credentialType: z.enum(CREDENTIAL_TYPES) }),
 ]);

@@ -225,6 +225,8 @@ export async function checkpointRunUsage(
     turns?: number;
     costMicrousd?: number;
     costEstimated?: boolean;
+    /** A subscription run's API-equivalent figure (its own cost is stored as 0). */
+    apiEquivMicrousd?: number;
     inputTokens?: number;
     outputTokens?: number;
   },
@@ -235,6 +237,9 @@ export async function checkpointRunUsage(
       ...(u.turns !== undefined ? { turns: u.turns } : {}),
       ...(u.costMicrousd !== undefined ? { costMicrousd: Math.round(u.costMicrousd) } : {}),
       ...(u.costEstimated !== undefined ? { costEstimated: u.costEstimated } : {}),
+      ...(u.apiEquivMicrousd !== undefined
+        ? { apiEquivMicrousd: Math.max(0, Math.round(u.apiEquivMicrousd)) }
+        : {}),
       ...(u.inputTokens !== undefined ? { inputTokens: u.inputTokens } : {}),
       ...(u.outputTokens !== undefined ? { outputTokens: u.outputTokens } : {}),
       updatedAt: sql`now()`,

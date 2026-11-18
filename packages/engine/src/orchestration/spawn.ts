@@ -21,7 +21,7 @@ import {
 } from "@polvo/db";
 import type { Agent, Child, ChildKind, Workspace } from "@polvo/db";
 
-import { describeRefusal } from "../budget/index.js";
+import { billingQuery, describeRefusal } from "../budget/index.js";
 import { inSpace } from "../core/context.js";
 import { isEngineError } from "../core/errors.js";
 import { clip, firstLine } from "../core/util.js";
@@ -157,8 +157,12 @@ async function spawnLocked(
       ? "independent"
       : "stacked";
 
-  // 5. The child's budget: a run of its own agent (design 2.6).
-  const plan = await deps.budget.planRun(space, { agentId: target.id });
+  // 5. The child's budget: a run of its own agent (design 2.6), on its own harness's billing when
+  // the agent names one (a subscription child is not refused by a used-up week).
+  const plan = await deps.budget.planRun(space, {
+    agentId: target.id,
+    ...billingQuery(deps.registry(space.id).harness(target.harness ?? "")),
+  });
   if (!plan.ok)
     return refuse("budget", sentences.budget(target.name, describeRefusal(plan, space.timezone)));
 

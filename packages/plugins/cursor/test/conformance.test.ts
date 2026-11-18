@@ -34,7 +34,9 @@ afterAll(() => {
   rmSync(probeHome, { recursive: true, force: true });
 });
 
-function requestFor(fixtures: Record<HarnessScenario, string>) {
+const MCP_TOKEN = "mcp_token_conformance_0123456789";
+
+function requestFor(fixtures: Record<HarnessScenario, string>, o: { tools?: boolean } = {}) {
   return (scenario: HarnessScenario): RunRequest => {
     const name = fixtures[scenario];
     const req = tempRunRequest({
@@ -50,6 +52,13 @@ function requestFor(fixtures: Record<HarnessScenario, string>) {
       ],
     });
     made.push(req);
+    if (o.tools)
+      req.mcp = {
+        name: "polvo",
+        url: "http://127.0.0.1:4421/mcp",
+        token: MCP_TOKEN,
+        tools: ["spawn", "wait", "run_checks"],
+      };
     req.env.FAKE_CLI_FIXTURE = fixture(`${name}.jsonl`);
     // On resume the CLI reports the chat id it was given.
     req.env.FAKE_CLI_REPLACE = JSON.stringify({ [sessionOf(name)]: "@flag:--resume" });
@@ -58,7 +67,12 @@ function requestFor(fixtures: Record<HarnessScenario, string>) {
       req.env.FAKE_CLI_LINES = "4";
       req.env.FAKE_CLI_STDERR = "Error: stream closed";
     }
-    if (scenario === "hang") req.env.FAKE_CLI_SCENARIO = "hang";
+    if (scenario === "hang") {
+      req.env.FAKE_CLI_SCENARIO = "hang";
+      // Past `system/init`: with resume off the chat id is not reported, so the first event the
+      // suite waits for is the assistant's turn.
+      req.env.FAKE_CLI_LINES = "3";
+    }
     if (scenario === "resume") req.conversationId = sessionOf(name);
     return req;
   };
@@ -112,6 +126,28 @@ describe("cursor harness conformance, with resume and partial output switched on
       }),
       skip: ["error"],
       secrets: [API_KEY],
+      probe,
+    }),
+    it,
+  );
+});
+
+describe("cursor harness conformance, with polvo's tools switched on", () => {
+  registerConformance(
+    harnessConformance(make({ tools: true }), {
+      request: requestFor(
+        {
+          reply: "reply",
+          resume: "resume",
+          tool: "tool",
+          error: "reply",
+          crash: "tool",
+          hang: "reply",
+        },
+        { tools: true },
+      ),
+      skip: ["error"],
+      secrets: [API_KEY, MCP_TOKEN],
       probe,
     }),
     it,
