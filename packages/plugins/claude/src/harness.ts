@@ -121,6 +121,12 @@ export function effectiveBilling(
   return declared;
 }
 
+/**
+ * A run refused before anything started (no cap on an API key, a prepare that failed): a fresh
+ * attempt would be refused too, so the engine does not start a resumed run over (`retry: false`).
+ */
+const refused = (message: string): RunHandle => failedHandle(message, undefined, { retry: false });
+
 /** Records what a lent sign-in is; `none` (env or proxy carries it) tells nothing. */
 function observeCredential(credential: ClaudeCredential, auth: ClaudeAuth): void {
   if (auth.kind !== "none") credential.apiKey = isApiKeyAuth(auth);
@@ -267,12 +273,12 @@ export function createClaudeHarness(o: ClaudeHarnessOptions = {}): Harness {
     try {
       return await withRunAuth(r, async (auth) => {
         observe(auth);
-        if (uncappedOnApiKey(r, auth, credential)) return failedHandle(API_KEY_NOT_SUBSCRIPTION);
+        if (uncappedOnApiKey(r, auth, credential)) return refused(API_KEY_NOT_SUBSCRIPTION);
         let prepared: PreparedRun;
         try {
           prepared = await prepareWith(r, conversationId, auth);
         } catch (err) {
-          return failedHandle(
+          return refused(
             `claude: could not prepare the run (${err instanceof Error ? err.message : String(err)})`,
           );
         }

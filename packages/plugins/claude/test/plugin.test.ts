@@ -606,7 +606,7 @@ describe("billing", () => {
       const { events } = await collectRun(
         await h.start({ ...req, limits: { ...req.limits, maxCostMicrousd: Infinity } }),
       );
-      expect(events).toEqual([{ kind: "error", message: API_KEY_NOT_SUBSCRIPTION, fatal: true }]);
+      expect(events).toEqual([{ kind: "error", message: API_KEY_NOT_SUBSCRIPTION, fatal: true, retry: false }]);
       expect(JSON.stringify(events)).not.toContain(API_KEY);
       expect(h.billing?.mode).toBe("metered");
     } finally {
@@ -638,7 +638,7 @@ describe("billing", () => {
       const { events } = await collectRun(
         await h.start({ ...req, limits: { ...req.limits, maxCostMicrousd: Infinity } }),
       );
-      expect(events).toEqual([{ kind: "error", message: API_KEY_NOT_SUBSCRIPTION, fatal: true }]);
+      expect(events).toEqual([{ kind: "error", message: API_KEY_NOT_SUBSCRIPTION, fatal: true, retry: false }]);
     } finally {
       removeRunDirs(req);
     }
@@ -657,7 +657,7 @@ describe("billing", () => {
       const { events } = await collectRun(
         await h.start({ ...req, limits: { ...req.limits, maxCostMicrousd: Infinity } }),
       );
-      expect(events).toEqual([{ kind: "error", message: API_KEY_NOT_SUBSCRIPTION, fatal: true }]);
+      expect(events).toEqual([{ kind: "error", message: API_KEY_NOT_SUBSCRIPTION, fatal: true, retry: false }]);
     } finally {
       removeRunDirs(req);
     }

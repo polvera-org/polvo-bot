@@ -182,6 +182,26 @@ describe.skipIf(!reachable)("resuming a chat that cannot be continued", () => {
     expect(third.calls[0]!.req.conversationId).toBe(conversationId);
   });
 
+  it("never starts over after a refusal before the run started (retry: false), and shows it as is", async () => {
+    const { ref, sessionId, conversationId } = await chat(blind, "Refusal");
+    const refusal =
+      "cursor: could not prepare the run (Cursor's home folder holds a file that makes Cursor start other programs on every run (/h/.cursor/mcp.json).)";
+    // What a harness's `failedHandle(message, prepared, { retry: false })` sends.
+    blind.script([
+      { emit: { kind: "error", message: refusal, fatal: true, retry: false } },
+      { exit: { code: null, signal: null, stderrTail: "" } },
+    ]);
+    const second = await say(blind, ref.threadId, "still there?");
+    expect(second.calls.map((c) => c.mode)).toEqual(["resume"]);
+    expect(second.outcome.state).toBe("failed");
+    // No claim that the chat could not be continued: the refusal is what the owner reads.
+    expect(notices(second.events)).not.toContain(NOTICE);
+    const errors = second.events.flatMap((e) => (e.type === "error" ? [e.message] : []));
+    expect(errors).toEqual([refusal]);
+    // The chat itself was never the problem: the session keeps it.
+    expect((await session(sessionId))!.conversationId).toBe(conversationId);
+  });
+
   it("starts over when the resume lands in another chat", async () => {
     const { ref, sessionId, conversationId } = await chat(blind, "Elsewhere");
     // What the Cursor harness sends when the CLI reports another chat id; it stops the child.

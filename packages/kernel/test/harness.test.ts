@@ -19,7 +19,7 @@ import {
   spawnHarness,
   type SpawnFn,
 } from "../src/harness/index.js";
-import { summaryRequest, type RunRequest } from "../src/index.js";
+import { harnessEventSchema, summaryRequest, type RunRequest } from "../src/index.js";
 import {
   FAKE_CLI_PATH,
   collectRun,
@@ -540,6 +540,16 @@ describe("a process adapter built on runHarnessProcess", () => {
     const { events, exit } = await collectRun(failedHandle("nope"));
     expect(events).toEqual([{ kind: "error", message: "nope", fatal: true }]);
     expect(exit).toEqual({ code: null, signal: null, stderrTail: "" });
+  });
+
+  it("failedHandle with retry false marks a refusal, and the event schema accepts it", async () => {
+    const { events } = await collectRun(failedHandle("refused", undefined, { retry: false }));
+    expect(events).toEqual([{ kind: "error", message: "refused", fatal: true, retry: false }]);
+    expect(harnessEventSchema.safeParse(events[0]).success).toBe(true);
+    expect(
+      harnessEventSchema.safeParse({ kind: "error", message: "x", fatal: true, retry: true })
+        .success,
+    ).toBe(false);
   });
 });
 

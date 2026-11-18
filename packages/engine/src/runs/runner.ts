@@ -351,6 +351,8 @@ interface Active {
   resumed: boolean;
   /** A resumed attempt's fatal error, held back while a fresh start may still replace it. */
   heldFatal: string | null;
+  /** The harness refused the run before it started (`retry: false`): never started over fresh. */
+  refused: boolean;
   /** A fresh attempt after a failed resume: its chat id is stored only once it said or did something. */
   holdConversation: boolean;
   /** The session's earlier runs: how many (the chat bound). */
@@ -878,6 +880,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       profile: untrusted ? "untrusted" : "standard",
       resumed: false,
       heldFatal: null,
+      refused: false,
       holdConversation: false,
       chat: { runs: 0 },
       billing: { mode: "metered" },
@@ -1686,12 +1689,14 @@ export function createRunner(r: RunnerDeps): EngineRuns {
   /**
    * A resumed run that failed before it said or did anything may start over once as a fresh
    * conversation. Never after a reply or a tool call (it could repeat them), never once the run's
-   * end is decided (the owner's stop, the budget, a cap, a timeout), never for an untrusted run.
+   * end is decided (the owner's stop, the budget, a cap, a timeout), never for an untrusted run,
+   * never after the harness refused the run (`retry: false`: a fresh attempt is refused too).
    */
   function freshRetryAllowed(a: Active): boolean {
     return (
       a.resumed &&
       !a.ending &&
+      !a.refused &&
       a.resultOk !== true &&
       !a.log.hasOutput &&
       a.profile !== "untrusted" &&
@@ -1815,8 +1820,10 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       case "error":
         if (ev.fatal) {
           a.fatal = ev.message;
+          // A refusal would refuse a fresh attempt too: it is final, and shown as it is.
+          if (ev.retry === false) a.refused = true;
           // A resumed run with nothing said yet may start over fresh: its error waits until then.
-          if (live && a.resumed && !a.log.hasOutput) a.heldFatal = ev.message;
+          if (live && a.resumed && !a.log.hasOutput && !a.refused) a.heldFatal = ev.message;
           else if (live) a.log.append({ type: "error", message: ev.message });
         } else if (live) {
           a.log.append({ type: "notice", code: "harness_note", message: ev.message });

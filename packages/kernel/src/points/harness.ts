@@ -282,7 +282,11 @@ export type HarnessEvent =
       numTurns?: number;
       durationMs?: number;
     }
-  | { kind: "error"; message: string; fatal: boolean };
+  /**
+   * `retry: false`: a refusal before anything started (a planted file, a refused sign-in) that a
+   * fresh attempt would meet again, so a resumed run does not start over (`failedHandle`).
+   */
+  | { kind: "error"; message: string; fatal: boolean; retry?: false };
 
 export type HarnessEventKind = HarnessEvent["kind"];
 
@@ -457,7 +461,12 @@ export const harnessEventSchema = z.discriminatedUnion("kind", [
     numTurns: count.optional(),
     durationMs: z.number().nonnegative().optional(),
   }),
-  z.strictObject({ kind: z.literal("error"), message: z.string(), fatal: z.boolean() }),
+  z.strictObject({
+    kind: z.literal("error"),
+    message: z.string(),
+    fatal: z.boolean(),
+    retry: z.literal(false).optional(),
+  }),
 ]);
 
 export const harnessCapabilitiesSchema = z.strictObject({

@@ -228,13 +228,14 @@ type HarnessEvent =
   | { kind: "context"; usedTokens: number; limitTokens: number | null }    // tokens the conversation holds now
   | { kind: "compacted"; trigger: "auto" | "manual"; preTokens?: number }  // the CLI compacted itself
   | { kind: "result"; ok: boolean; text: string; stopReason: string; numTurns?: number; durationMs?: number }
-  | { kind: "error"; message: string; fatal: boolean };
+  | { kind: "error"; message: string; fatal: boolean; retry?: false };     // retry false: a refusal a fresh attempt would meet again
 ```
 
 - A run that ends by itself emits exactly one `result`, last. A crashed or cancelled run emits none; a crash ends with a fatal `error`.
 - Every tool `start` has an `end` with the same `callId`, and the `end` carries `ok`.
 - `cancel(graceMs)` sends SIGTERM to the process group and SIGKILL after the grace period, resolves when the tree is dead, and is safe to call twice or after the end.
 - `resume` without a conversation id is a fatal `error` event (`failedHandle`), not a throw and not a process.
+- A run refused before it started (`failedHandle(message, prepared, { retry: false })`) carries `retry: false`: the engine does not start a resumed run over as a fresh one, and shows the refusal as it is.
 - `harnessEventSchema` (zod) checks an event; the engine and the conformance suite use it.
 
 **Writing an adapter.** `start` and `resume` call `prepare`, then `runHarnessProcess`. All knowledge of the CLI sits in `prepare` (flags, files) and one mapping function (a stdout line to events).

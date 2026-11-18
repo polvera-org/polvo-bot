@@ -35,7 +35,7 @@ import {
   type AuthLender,
   type CursorAuth,
 } from "./auth.js";
-import { keepsChats, removeRunFiles, writeRunFilesKeeping } from "./files.js";
+import { ChatStoreError, keepsChats, removeRunFiles, writeRunFilesKeeping } from "./files.js";
 import { toolsRunEnv } from "./mcp.js";
 import { createModelCache, type ModelCache } from "./model-cache.js";
 import { CURSOR_DEFAULT_MODEL, mergeModels, parseModelList, RETIRED_MODELS } from "./models.js";
@@ -383,8 +383,13 @@ export function createCursorHarness(o: CursorHarnessOptions = {}): Harness {
         try {
           prepared = await prepareWith(r, auth);
         } catch (err) {
+          // A refusal (a planted file, a HOME or chat folder that cannot be checked) would refuse
+          // a fresh attempt too: final. Only a chat folder that could not be prepared lets the
+          // engine start a resumed run over, in a fresh chat that carries the conversation.
           return failedHandle(
             `cursor: could not prepare the run (${err instanceof Error ? err.message : String(err)})`,
+            undefined,
+            err instanceof ChatStoreError ? {} : { retry: false },
           );
         }
         return spawnRun({
