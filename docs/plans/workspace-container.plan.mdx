@@ -52,9 +52,10 @@ At most two agents work at once. Each stage leaves the product working.
 
 ## Decisions for the owner
 
-- **D1. Image name and visibility.** Proposed `ghcr.io/polvera-org/polvo`. A public image would
-  ship two proprietary CLIs (Claude Code, Cursor); the alternative is to download them on first
-  start.
+- **D1. Decided 2026-11-18:** the public image ships the open tools agents need, not the two
+  proprietary CLIs. Each harness CLI is downloaded from its vendor at a pinned version, with one
+  click on the plugin's settings page when the harness is enabled, into a folder agents cannot
+  write.
 - **D2. `POLVO_ISOLATION=none`. Decided 2026-11-18:** keep it as an explicit unsafe option.
   Every install defaults to isolated.
 - **D3. Cursor with permissions skipped.** Its API key sits in the run's environment.

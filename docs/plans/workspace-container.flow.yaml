@@ -37,7 +37,7 @@ steps:
     title: "Owner approves the plan in the browser, and answers D1 to D4 (human)"
     depends_on: ["plan"]
     artifacts: []
-    status: todo
+    status: done
 
   - id: s1
     phase: implement
@@ -45,15 +45,15 @@ steps:
     title: "Spike S1: per-uid nftables and setpriv inside a container, on Docker Desktop (Mac) and Linux Docker. Gates everything on the Mac"
     depends_on: ["plan-approval"]
     artifacts: ["docs/research/workspace-container-spikes.md"]
-    status: todo
+    status: done
 
   - id: s6
     phase: implement
     agent: ada
-    title: "Spike S6: pinned, root-owned installs of both CLIs on arm64 and amd64, with image sizes"
+    title: "Spike S6: install both CLIs at run time from the vendor, pinned, into a folder agents cannot write (arm64 and amd64), with sizes"
     depends_on: ["plan-approval"]
     artifacts: ["docs/research/workspace-container-spikes.md"]
-    status: todo
+    status: done
 
   - id: s2
     phase: implement
