@@ -13,6 +13,7 @@ import {
   readlinkSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { EventEmitter } from "node:events";
@@ -63,7 +64,12 @@ import {
 } from "../src/mcp-check.js";
 import { cursorPermissions, SENSITIVE_HOME } from "../src/permissions.js";
 import { createCursorPlugin } from "../src/plugin.js";
-import { parseCheckRecord, RESUME_CHECK_KEY, summarizeCheckRun } from "../src/resume-check.js";
+import {
+  CONTINUE_CHATS,
+  parseCheckRecord,
+  RESUME_CHECK_KEY,
+  summarizeCheckRun,
+} from "../src/resume-check.js";
 import { fixture, mapFixture } from "./support.js";
 
 const made: RunRequest[] = [];
@@ -740,9 +746,10 @@ describe("the Check tools button", () => {
     bin: string,
     config: Record<string, unknown> = {},
     data?: Record<string, unknown>,
+    plugin?: Parameters<typeof createCursorPlugin>[0],
   ) {
     return createTestHost({
-      plugins: [createCursorPlugin()],
+      plugins: [createCursorPlugin(plugin)],
       env: {},
       secrets: { cursor: { apiKey: KEY } },
       config: { cursor: { binaryPath: bin, ...config } },
@@ -869,6 +876,105 @@ describe("the Check tools button", () => {
       expect(toolsNow(host)).toBe(false);
       expect(toolsStored(host)).toBe(false);
       expect((await locks(host))[APP_TOOLS]).toMatch(/ran on Cursor .*is installed now/);
+    } finally {
+      await host.dispose();
+    }
+  });
+
+  /** `cursor-agent` as its installer lays it out: a link to the binary of one version folder. */
+  function linkedStandIn(version: string): { bin: string; update: (to: string) => void } {
+    const dir = temp();
+    const place = (v: string) => {
+      const folder = join(dir, "versions", v);
+      mkdirSync(folder, { recursive: true });
+      const target = join(folder, "cursor-agent");
+      writeFileSync(target, readFileSync(standIn("obeys", v).bin));
+      chmodSync(target, 0o755);
+      return target;
+    };
+    const bin = join(dir, "cursor-agent");
+    symlinkSync(place(version), bin);
+    return {
+      bin,
+      // What a self-update does: a new version folder, and the link moved to it.
+      update: (to) => {
+        const target = place(to);
+        rmSync(bin);
+        symlinkSync(target, bin);
+      },
+    };
+  }
+
+  /** Both toggles on, each with a passed check on V1, the version read before the test goes on. */
+  async function bothOn(bin: string) {
+    const host = await hosted(
+      bin,
+      { [APP_TOOLS]: true, [CONTINUE_CHATS]: true },
+      { [TOOLS_CHECK_KEY]: passedV1, [RESUME_CHECK_KEY]: passedV1 },
+      { binLookMs: 0 },
+    );
+    await vi.waitFor(async () => {
+      await host.kernel.health(host.space.id, "cursor");
+      expect(toolsNow(host)).toBe(true);
+    });
+    return host;
+  }
+  const stored = (host: TestHost) =>
+    host.store.rows.get(host.space.id)?.find((r) => r.pluginId === "cursor")?.config ?? {};
+
+  it("m4: a CLI that updated itself since the last probe: the next run gets no tools, and both switch-offs are stored", async () => {
+    const cli = linkedStandIn(V1);
+    const host = await bothOn(cli.bin);
+    try {
+      expect(host.registry.harness("cursor")!.capabilities.resume).toBe(true);
+      cli.update(V2);
+      // No probe since: the run about to start looks at the binary and goes without the tools.
+      expect(toolsNow(host)).toBe(false);
+      // `--version` is read again; the kernel stores both toggles off, each with its reason.
+      await vi.waitFor(() => expect(toolsStored(host)).toBe(false));
+      await vi.waitFor(() => expect(stored(host)[CONTINUE_CHATS]).toBe(false));
+      const l = await locks(host);
+      expect(l[APP_TOOLS]).toMatch(new RegExp(`ran on Cursor ${V1}.*; ${V2}.* is installed now`));
+      expect(l[CONTINUE_CHATS]).toMatch(/is installed now/);
+      expect(toolsNow(host)).toBe(false);
+      expect(host.registry.harness("cursor")!.capabilities.resume).toBe(false);
+      // Back only after Check tools passes on the new version and the owner switches it on.
+      await host.kernel.action(host.space.id, "cursor", "checkTools");
+      expect((await locks(host))[APP_TOOLS]).toBeUndefined();
+      expect(toolsNow(host)).toBe(false);
+    } finally {
+      await host.dispose();
+    }
+  });
+
+  it("m4: while the changed binary's version is unknown, tools stay off (fail closed)", async () => {
+    const cli = linkedStandIn(V1);
+    const host = await bothOn(cli.bin);
+    try {
+      // Replaced by a binary that does not answer --version: its version stays unknown.
+      writeFileSync(cli.bin, "#!/bin/sh\nexit 1\n");
+      expect(toolsNow(host)).toBe(false);
+      // The read behind it finds nothing; still no tools.
+      await new Promise((r) => setTimeout(r, 300));
+      expect(toolsNow(host)).toBe(false);
+      // Not read means not known: the page shows it off but the kernel does not switch it off.
+      expect((await locks(host))[APP_TOOLS]).toMatch(/Press Check tools again/);
+      expect(toolsStored(host)).toBe(true);
+    } finally {
+      await host.dispose();
+    }
+  });
+
+  it("m4: the same version installed again gets the tools again once read, and nothing is switched off", async () => {
+    const cli = linkedStandIn(V1);
+    const host = await bothOn(cli.bin);
+    try {
+      cli.update(V1);
+      expect(toolsNow(host)).toBe(false);
+      await vi.waitFor(() => expect(toolsNow(host)).toBe(true));
+      expect(toolsStored(host)).toBe(true);
+      expect(stored(host)[CONTINUE_CHATS]).toBe(true);
+      expect(await locks(host)).toEqual({});
     } finally {
       await host.dispose();
     }
