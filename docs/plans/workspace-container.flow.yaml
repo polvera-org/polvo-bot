@@ -42,7 +42,7 @@ steps:
   - id: s1
     phase: implement
     agent: ada
-    title: "Spike S1: per-uid nftables and setpriv inside a container, on Docker Desktop (Mac) and Linux Docker. Gates everything on the Mac"
+    title: "Spike S1: per-uid nftables and setpriv inside a container. Passed on Docker Desktop; the Linux Docker half waits for the homelab and gates the cutover"
     depends_on: ["plan-approval"]
     artifacts: ["docs/research/workspace-container-spikes.md"]
     status: doing
@@ -61,7 +61,7 @@ steps:
     title: "Spike S2: node --watch over a bind mount, and Mac node_modules under Linux"
     depends_on: ["s1"]
     artifacts: ["docs/research/workspace-container-spikes.md"]
-    status: doing
+    status: done
 
   - id: s4s5
     phase: implement
@@ -69,7 +69,7 @@ steps:
     title: "Spikes S4 and S5: test-db in the shared network namespace; peer address through a published port"
     depends_on: ["s1"]
     artifacts: ["docs/research/workspace-container-spikes.md"]
-    status: doing
+    status: done
 
   - id: s3
     phase: implement
@@ -91,9 +91,9 @@ steps:
     phase: verify
     agent: nova
     title: "Go or no-go on the spike results; revise the design if S1 fails (Nova, with the owner if no-go)"
-    depends_on: ["s1", "s2", "s3", "s4s5", "s6", "s7s8"]
+    depends_on: ["s1", "s2", "s3", "s4s5", "s6"]
     artifacts: ["docs/plans/workspace-container.design.md"]
-    status: todo
+    status: done
 
   - id: w1
     phase: implement
@@ -117,7 +117,7 @@ steps:
     title: "W2: POLVO_TRUSTED_PROXY and the pool-range check"
     depends_on: ["spike-gate"]
     artifacts: ["apps/api/src/config.ts"]
-    status: todo
+    status: doing
 
   - id: w3
     phase: implement
@@ -133,7 +133,7 @@ steps:
     title: "W4: Dockerfile and entrypoint (load nftables, drop NET_ADMIN, exec as polvo)"
     depends_on: ["spike-gate"]
     artifacts: ["deploy/workspace/Dockerfile", "deploy/workspace/entrypoint.sh"]
-    status: todo
+    status: doing
 
   - id: w5
     phase: implement
@@ -179,7 +179,7 @@ steps:
     phase: implement
     agent: ada
     title: "W8: installer script (detect Docker or Podman, help install, start, health check, open the browser), polvo wrapper, volume backup"
-    depends_on: ["w5", "live-mac"]
+    depends_on: ["w5", "live-mac", "s7s8"]
     artifacts: ["deploy/install.sh", "deploy/homelab/backup.sh"]
     status: todo
 
@@ -219,7 +219,7 @@ steps:
     phase: implement
     agent: ada
     title: "W11: autonomy setting, the fail-closed gate, and skip-permission flags for each harness"
-    depends_on: ["w3", "live-homelab"]
+    depends_on: ["w3", "live-homelab", "s7s8"]
     artifacts: ["packages/engine/src/runs/runner.ts", "packages/plugins/claude/src", "packages/plugins/cursor/src", "apps/web/src"]
     status: todo
 

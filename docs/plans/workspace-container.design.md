@@ -902,3 +902,49 @@ Only these four need the owner. Everything else above is a recommendation the bu
   window, licence terms for larger companies, kernel pending S1) or Colima through Homebrew (free,
   no window, stock kernel). Recommended: decide after S1; if both pass, Docker Desktop for the
   .dmg audience and "any working `docker`" for the terminal script. Needed before W8.
+
+## 14. Amendments after the spikes (2026-11-18)
+
+The spikes are in `docs/research/workspace-container-spike-*.md`. Where this section and an
+earlier one disagree, this section wins.
+
+**Run on Docker Desktop (arm64) and passed:** S1 (per-uid nftables, the privilege drop chain,
+tamper attempts, named-volume ownership), S2, S3 (also on Colima and Podman), S4, S5, S6.
+**Not run yet:** S1 and S3 on Linux Docker (the homelab was unreachable), S7 and S8 (they need a
+real CLI login, so they need the owner), amd64 installs of the CLIs.
+
+Decisions and corrections:
+
+1. **Harness CLIs are not in the image** (owner, D1). Each is downloaded from its vendor at a
+   pinned version when the owner clicks install on the plugin's settings page, as `polvo`, into
+   `/opt/polvo-harness/<name>/<version>/` with a `current` symlink swapped on upgrade. The
+   existing `POLVO_*_BIN` settings point at `current`. Claude Code is verified against the
+   vendor's signed manifest; Cursor has no signature, so we keep our own table of hashes per
+   build. `DISABLE_UPDATES=1` joins the Claude run environment. Section 4 changes accordingly.
+2. **`POLVO_ISOLATION=none` stays** as an explicit unsafe option (owner, D2). Every install
+   defaults to `users`.
+3. **Entrypoint order:** `chmod` before `chown` on the data folder; root has no `CAP_FOWNER`
+   after it gives the folder away (S1, item 5).
+4. **One seccomp profile ships in compose** for every runtime. Podman's default lets an agent
+   user create user namespaces; Docker's does not (S3, section 4.3).
+5. **The runtime is addressed explicitly** (`--context` or `DOCKER_HOST`), never by changing the
+   user's current context. Before Polvo starts on a runtime, a probe container must pass the S1
+   checks; the installer refuses otherwise. The installer installs a runtime only when none is
+   present (S3, section 6).
+6. **`test-db` needs a watchdog** that exits when the shared network namespace dies, plus
+   `restart: unless-stopped`; `depends_on: restart: true` alone leaves it orphaned after a crash
+   or `docker restart`. Recreating needs a whole-project `docker compose up -d` (S4).
+7. **Proxy trust (W2):** through a published port the API never sees `127.0.0.1`; it sees the
+   bridge gateway. `apps/api/src/app.ts:101`, the BetterAuth client address and the two rate
+   limiters all change behaviour. W2 takes a list of trusted proxy CIDRs, rejects wide prefixes,
+   and compose pins the bridge subnet and gateway (S5).
+8. **Developer loop:** host `tsc --watch`, the repo mounted read-only, `node --watch dist` in the
+   container, as designed. The API has no native dependency, but vitest and tsx do, so
+   `pnpm test:isolation` needs pnpm `supportedArchitectures` (current OS plus linux) in the
+   workspace config. The image needs `git` 2.38 or newer (S2).
+9. **Bind mounts from macOS give no ownership separation** between agent users (S1, item 5).
+   This binds the future host-folder workspaces: a mounted folder is shared by everything that
+   can reach it.
+10. **Dependencies changed:** the spike gate no longer waits for S7 and S8. S7 gates the
+    installer's login step (W8); S8 gates autonomy (W11). The Linux half of S1 gates the homelab
+    cutover (W10).
