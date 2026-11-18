@@ -28,6 +28,7 @@ describe("purge: a space's folders", () => {
       `scratch/${hex}`,
       `memory/${hex}`,
       `agent-home/${hex}`,
+      `harness-state/${hex}`,
       `policy/${hex}`,
       `pages/spaces/${hex}`,
       `runs/${run}`,
@@ -46,6 +47,21 @@ describe("purge: removeUnder", () => {
     chmodSync(v, 0o555);
     expect(await removeUnder(root, "pages/spaces/abc")).toBe(true);
     expect(existsSync(path.join(root, "pages/spaces/abc"))).toBe(false);
+  });
+
+  it("removes a space's harness state (Cursor's chats), keeping the shared root", async () => {
+    const root = temp();
+    const chats = path.join(root, "harness-state/abc/cursor/0123456789abcdef/chats/x");
+    mkdirSync(chats, { recursive: true });
+    writeFileSync(path.join(chats, "store.db"), "transcript");
+    chmodSync(path.join(chats, "store.db"), 0o600);
+    // The modes the engine gives them (harness-state.ts).
+    chmodSync(path.join(root, "harness-state/abc/cursor"), 0o2750);
+    chmodSync(path.join(root, "harness-state/abc"), 0o2750);
+    chmodSync(path.join(root, "harness-state"), 0o711);
+    expect(await removeUnder(root, "harness-state/abc")).toBe(true);
+    expect(existsSync(path.join(root, "harness-state/abc"))).toBe(false);
+    expect(existsSync(path.join(root, "harness-state"))).toBe(true);
   });
 
   it("is done when the folder is not there", async () => {

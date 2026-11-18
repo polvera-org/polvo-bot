@@ -31,6 +31,7 @@ transaction. Then its folders under the data folder:
 | `scratch/<hex>/` | scratch folders of chats without a workspace |
 | `memory/<hex>/` | the agents' memory |
 | `agent-home/<hex>/` | the harness's home for the space |
+| `harness-state/<hex>/` | what harnesses keep across runs (Cursor's chats) |
 | `policy/<hex>/` | the older permission-rules file |
 | `pages/spaces/<hex>/` | every page and every version (stored read-only; made writable to remove) |
 | `runs/<run id>/` | one folder per run of the space |
