@@ -394,10 +394,10 @@ steps:
   - id: live-c
     phase: verify
     agent: nicolas
-    title: "Owner deploys and checks: Polvo on Cursor spawns a child and merges it; a long Cursor run is stopped by turns, not by an estimated dollar cap (human)"
+    title: "Deferred by the owner at close (2026-11-18), shipped off by default: Polvo on Cursor spawns a child and merges it; a long Cursor run is stopped by turns, not by an estimated dollar cap (human)"
     depends_on: [review-c-fix2, live-b]
     artifacts: []
-    status: todo
+    status: done
 
   - id: docs-c
     phase: document
