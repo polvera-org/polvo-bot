@@ -20,6 +20,7 @@
     "typecheck": "turbo run typecheck",
     "test": "turbo run test --continue",
     "test:affected": "TURBO_SCM_BASE=${TURBO_SCM_BASE:-dev} turbo run test --affected --continue",
+    "test:isolation": "node scripts/test-isolation.mjs",
     "lint": "NODE_OPTIONS=--max-old-space-size=${LINT_HEAP_MB:-8192} eslint .",
     "lint:fix": "eslint . --fix",
     "format": "prettier --write \"**/*.{ts,tsx,js,mjs,json,css}\"",

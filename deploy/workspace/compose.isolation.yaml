@@ -1,0 +1,29 @@
+# The stack `pnpm test:isolation` runs the isolation suites in (scripts/test-isolation.mjs; design
+# 7.4). On top of compose.yaml, under its own project name (`polvo-isolation`), never the product's
+# or the development stack's:
+#
+# - The image is target `base` (the runtime without the app), and the repository is mounted
+#   read-only at /opt/polvo/current, where a release keeps the app: the API runs from the host's
+#   own build (apps/api/dist) and the suites from the host's node_modules (pnpm-workspace.yaml,
+#   supportedArchitectures). Design 7.1.
+# - Its own host ports, subnet and volumes, all passed in by the script. The volumes are the
+#   project's own (not external), so `down -v` deletes them and nothing else.
+# - No restart policy on the workspace: a crash during a run shows as a failure, not a loop.
+services:
+  workspace:
+    build:
+      target: base
+    restart: "no"
+    volumes:
+      - ../..:/opt/polvo/current:ro
+
+volumes:
+  data:
+    external: false
+    name: ${POLVO_DATA_VOLUME:?set by scripts/test-isolation.mjs}
+  harness:
+    external: false
+    name: ${POLVO_HARNESS_VOLUME:?set by scripts/test-isolation.mjs}
+  pgdata:
+    external: false
+    name: ${POLVO_PG_VOLUME:?set by scripts/test-isolation.mjs}
