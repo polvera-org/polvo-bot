@@ -141,7 +141,7 @@ steps:
     title: "W5: compose files and env examples (workspace, db, test-db; loopback ports only)"
     depends_on: ["w4"]
     artifacts: ["deploy/workspace/compose.yaml"]
-    status: doing
+    status: done
 
   - id: w6
     phase: implement
@@ -149,7 +149,7 @@ steps:
     title: "W6: isolation test suite run inside the container, pnpm test:isolation, CI job"
     depends_on: ["w1", "w3", "w5"]
     artifacts: ["packages/engine", "package.json"]
-    status: todo
+    status: doing
 
   - id: review-foundation
     phase: verify
