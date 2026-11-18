@@ -1,6 +1,7 @@
 // The API's configuration, parsed once from an env-like object (architecture 14.4 names).
 // Every problem is collected and reported together, so a misconfigured host fails at boot with
 // one clear message instead of one variable at a time.
+import { DEFAULT_TRUSTED_PROXY, parseTrustedProxy, trustsLoopback } from "./http/trusted-proxy.js";
 import { checkVapidKeys } from "./push/webpush.js";
 import type { VapidKeys } from "./push/webpush.js";
 
@@ -67,6 +68,12 @@ export interface ApiConfig {
    * always allowed on top. Unset (hand-built configs in tests): only loopback names.
    */
   allowedHosts?: string[];
+  /**
+   * `POLVO_TRUSTED_PROXY`: the peers whose `X-Forwarded-For` sets the client address, as
+   * `address/prefix`, with `users` isolation only. Default (and absent, in hand-built configs):
+   * `127.0.0.1/32`. See `http/trusted-proxy.ts`.
+   */
+  trustedProxy?: string[];
   /**
    * `POLVO_VAPID_PUBLIC_KEY`, `POLVO_VAPID_PRIVATE_KEY`, `POLVO_VAPID_SUBJECT`: Web Push. All
    * three or none. Null or absent: push is off, and Settings › Notifications says so.
@@ -218,6 +225,8 @@ export function loadConfig(env: Env): ApiConfig {
       );
   }
 
+  const trustedProxy = trustedProxyFrom(str, isolation, problems);
+
   const vapid = vapidFrom(str, problems);
 
   if (problems.length) throw new ConfigError(problems);
@@ -247,8 +256,30 @@ export function loadConfig(env: Env): ApiConfig {
     setupTokenRequired: !(isolation === "none" && isLoopbackHost(host)),
     authRateLimit: int("POLVO_AUTH_RATE_LIMIT", DEFAULT_AUTH_RATE_LIMIT, 0, 10_000),
     allowedHosts: [...allowedHosts],
+    trustedProxy,
     vapid,
   };
+}
+
+/**
+ * `POLVO_TRUSTED_PROXY`, default 127.0.0.1, plus the pool-range check (spike S5): in the
+ * workspace container loopback is the API's own processes and the agents' runs, never the proxy,
+ * so trusting it would let a run that reaches the API pick its own client address and dodge the
+ * per-address limits. Read only with `users` isolation; without it no proxy is trusted.
+ */
+function trustedProxyFrom(str: (name: string) => string | null, isolation: Isolation, problems: string[]): string[] {
+  let entries = [...DEFAULT_TRUSTED_PROXY];
+  const raw = str("POLVO_TRUSTED_PROXY");
+  if (raw) {
+    const parsed = parseTrustedProxy(raw);
+    problems.push(...parsed.problems);
+    entries = parsed.entries;
+  }
+  if (isolation === "users" && str("POLVO_WORKSPACE") === "container" && trustsLoopback(entries))
+    problems.push(
+      `POLVO_TRUSTED_PROXY ${raw ? "includes" : "is unset, so it defaults to"} loopback, which inside the workspace container is the agents' runs, not a proxy. Set it to the bridge gateway the proxy connects from.`,
+    );
+  return entries;
 }
 
 const VAPID_NAMES = ["POLVO_VAPID_PUBLIC_KEY", "POLVO_VAPID_PRIVATE_KEY", "POLVO_VAPID_SUBJECT"] as const;

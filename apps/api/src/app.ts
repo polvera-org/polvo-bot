@@ -22,6 +22,7 @@ import type { ApiDeps } from "./deps.js";
 import { userOf, spaceOf } from "./http/context.js";
 import { ApiError, errorBody, handleError } from "./http/errors.js";
 import { API_ROUTER_OPTIONS, createGuard, isPublicPath } from "./http/guard.js";
+import { DEFAULT_TRUSTED_PROXY, trustedProxyCheck } from "./http/trusted-proxy.js";
 import { pageMakers } from "./pages-makers.js";
 import { createMarket } from "./market/service.js";
 import type { Market } from "./market/service.js";
@@ -96,9 +97,13 @@ export async function createApp(deps: ApiDeps, opts: CreateAppOptions = {}): Pro
     loggerInstance: deps.log as FastifyBaseLogger,
     routerOptions: { ...API_ROUTER_OPTIONS },
     bodyLimit: 1024 * 1024,
-    // Only the local hop (`tailscale serve` on the homelab) may set the client address; a
-    // client-written `X-Forwarded-For` from anywhere else is ignored (S-07).
-    trustProxy: deps.config.isolation === "users" ? "127.0.0.1" : false,
+    // Only the proxies of POLVO_TRUSTED_PROXY (default: the local hop, `tailscale serve` on the
+    // homelab) may set the client address; a client-written `X-Forwarded-For` from anywhere else
+    // is ignored (S-07). `req.ip` is then the one client address every limiter reads.
+    trustProxy:
+      deps.config.isolation === "users"
+        ? trustedProxyCheck(deps.config.trustedProxy ?? DEFAULT_TRUSTED_PROXY)
+        : false,
     requestIdHeader: false,
     genReqId: (req) => {
       const sent = req.headers["x-request-id"];
