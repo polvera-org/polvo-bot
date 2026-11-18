@@ -92,7 +92,7 @@ steps:
     title: "Owner deploys A to the homelab and checks: three Cursor messages in a row keep context; switching Claude to Cursor mid-thread carries the note (human)"
     depends_on: [review-a-fix]
     artifacts: []
-    status: todo
+    status: done
 
   # ---- B: Cursor resume, proven in the app ------------------------------------------------------
   - id: b-resume-check
