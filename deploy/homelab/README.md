@@ -768,7 +768,7 @@ Set `POLVO_LOG_LEVEL=debug` in `polvo.env` and restart for more detail.
 | Auto fix: "every sandbox slot is out of use" | A slot's processes survived every kill, or its folders could not be emptied | `pgrep -u <slot uid>`, `sudo ls -la /var/lib/polvo/untrusted/slot-<uid>/`; clean up, restart `polvo-api` |
 | Auto fix: install exits 127 | No `pnpm` and no `corepack` on the box | Node 22 from NodeSource ships `corepack`; or `sudo corepack enable` (Sandboxed checks) |
 | Untrusted (GitHub review) runs fail at start in users mode | The run's HOME cannot be reached by the pool user | `sudo deploy.sh verify` ("pool user can write an untrusted HOME") |
-| A Cursor run is refused: "Cursor's home folder holds a file ..." | `.cursor/mcp.json` or `.cursor/hooks.json` in the run's HOME or the kept chat folder | See "Upgrading to the Cursor continuity release". Move the file aside once you know where it came from |
+| A Cursor run is refused: "Cursor's home folder holds a file ..." | `.cursor/mcp.json` or `.cursor/hooks.json` in the run's HOME or the kept chat folder | See "Upgrading to the Cursor continuity release". Look at what it starts, then remove it (in development, rename it) |
 | Disk fills | Backups, release folders, checkouts | `sudo du -sh /var/backups/polvo /opt/polvo/releases /var/lib/polvo/*`; lower the keep counts |
 | OOM kills inside the unit | More runs than memory | Lower `POLVO_MAX_RUNS`, or raise `MemoryMax` in the unit |
 | New pool users have no effect | `polvo` joined the groups but the process predates it | `sudo systemctl restart polvo-api` |
