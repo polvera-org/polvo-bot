@@ -9,7 +9,8 @@
 // make folders in it (live-b: EACCES on agent-home/<hex>/.polvo/cursor). Here the host owns every
 // level, and the run user can write none of them, so it cannot swap a folder the harness then
 // chowns for a link. Another space's run user is not in this space's group: it cannot enter.
-// Made at run time, so no deploy step is needed. Never for an untrusted run (the caller).
+// Made at run time; deploy.sh install also makes the root, as it does the other roots. Never for
+// an untrusted run (the caller).
 import path from "node:path";
 
 import type { HomeOps } from "./untrusted-home.js";
@@ -32,8 +33,15 @@ export async function ensureHarnessState(
         return false;
       },
     );
-  // The umask may have taken the x bits the run users need to pass through.
-  if (await made(path.dirname(dir), 0o711)) await ops.chmod(path.dirname(dir), 0o711);
+  // The umask may have taken the x bits the run users need to pass through. Every call, not only
+  // the one that made it: a root left 0710 (a crash between the two, or made by hand) would refuse
+  // every run user while the host still prepares everything. A root the host does not own (EPERM)
+  // is the install's to set (deploy.sh).
+  const root = path.dirname(dir);
+  await made(root, 0o711);
+  await ops.chmod(root, 0o711).catch((e: NodeJS.ErrnoException) => {
+    if (e.code !== "EPERM") throw e;
+  });
   await made(dir, 0o2750);
   // Group first: a chown may clear the setgid bit. Development has no run user: the host's alone.
   if (gid !== null) await ops.chown(dir, ops.selfUid, gid);

@@ -1,5 +1,15 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -363,5 +373,29 @@ describe.skipIf(!reachable)("sessions", () => {
       idempotencyKey: "post-1",
     });
     expect(again).toEqual(posted);
+  });
+
+  it("runs without a stateDir, with one warning, when the harness state folder cannot be made", async () => {
+    // A file where the root should be: ensureHarnessState fails (ENOTDIR) and the runner leaves
+    // the field out instead of failing the run (b-fix3).
+    const root = path.join(t.dataDir, "harness-state");
+    const aside = `${root}-aside`;
+    if (existsSync(root)) renameSync(root, aside);
+    writeFileSync(root, "not a folder");
+    const before = t.log.entries.length;
+    try {
+      const agent = await t.agent({ name: "Stateless" });
+      const ref = await t.kernel.services.get(Sessions).agentThread(t.space, agent.id);
+      const { req } = await say(ref.threadId, "hello", fakeScripts.reply("hi"));
+      expect(req.stateDir).toBeUndefined();
+      const warned = t.log.entries
+        .slice(before)
+        .filter((e) => e.msg === "the space's harness state folder could not be made");
+      expect(warned).toHaveLength(1);
+      expect(warned[0]).toMatchObject({ level: "warn", data: { runId: req.runId } });
+    } finally {
+      rmSync(root, { force: true });
+      if (existsSync(aside)) renameSync(aside, root);
+    }
   });
 });

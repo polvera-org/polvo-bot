@@ -10,8 +10,8 @@
 #   /var/backups/polvo/db/manual/polvo-db-<UTC time>-<label>.dump   --label dumps, newest 10 kept
 #   /var/backups/polvo/data/polvo-data-<UTC time>.tar.gz          data directory, newest POLVO_BACKUP_KEEP_DATA kept
 #
-# The data archive holds repos/, memory/, pages/, agent-home/, checkouts/, scratch/ and policy/,
-# with numeric owners kept. runs/ is left out: per-run files, removed when a run ends.
+# The data archive holds repos/, memory/, pages/, agent-home/, harness-state/, checkouts/, scratch/
+# and policy/, with numeric owners kept. runs/ is left out: per-run files, removed when a run ends.
 # Neither file holds /etc/polvo/polvo.env: CREDENTIALS_MASTER_KEY must be kept elsewhere, or the
 # saved secrets in the dump cannot be decrypted after a restore.
 #

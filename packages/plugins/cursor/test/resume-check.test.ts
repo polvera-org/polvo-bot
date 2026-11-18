@@ -84,6 +84,9 @@ describe("judging the check on fixture streams", () => {
       second: resumedRun("check-resumed", CHAT),
     });
     expect(r.passed).toBe(true);
+    // A pass proves the CLI continues a chat, not the space's folder rights: it says so.
+    expect(r.message).toMatch(/ran as polvo's own user in a throwaway folder/);
+    expect(r.message).toMatch(/cannot keep its chat says so and starts a fresh one/);
   });
 
   it("the word is matched without regard to case", () => {
