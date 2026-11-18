@@ -61,7 +61,7 @@ steps:
     title: "Spike S2: node --watch over a bind mount, and Mac node_modules under Linux"
     depends_on: ["s1"]
     artifacts: ["docs/research/workspace-container-spikes.md"]
-    status: todo
+    status: doing
 
   - id: s4s5
     phase: implement
@@ -69,7 +69,7 @@ steps:
     title: "Spikes S4 and S5: test-db in the shared network namespace; peer address through a published port"
     depends_on: ["s1"]
     artifacts: ["docs/research/workspace-container-spikes.md"]
-    status: todo
+    status: doing
 
   - id: s3
     phase: implement
@@ -77,7 +77,7 @@ steps:
     title: "Spike S3: container runtimes. Docker Desktop vs Colima on the Mac, Podman and rootless Docker, the get.docker.com script on Linux, and whether each can be installed beside an existing Docker without breaking it. Installer refuses what fails"
     depends_on: ["s1"]
     artifacts: ["docs/research/workspace-container-spikes.md"]
-    status: doing
+    status: done
 
   - id: s7s8
     phase: implement
