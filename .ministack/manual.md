@@ -61,7 +61,7 @@ specialists, what runs in parallel — is decided per task, at plan time.
 **3. Verify before "done."**
 - Nothing is done until it passes **both**:
   - **Nebula** → QA + security review against the acceptance criteria.
-  - A live behavior check — Playwright / actually running the thing.
+  - A live behavior check — `agent-browser` / actually running the thing.
 - If either fails → back to Ada with specific feedback. Repeat until green. Don't
   restart the whole flow for a localized failure; contain the blast radius.
 
