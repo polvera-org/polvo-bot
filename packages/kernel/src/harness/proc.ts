@@ -14,25 +14,42 @@ const HARD_STOP_MS = 5000;
 export const SETPRIV_BIN = "/usr/bin/setpriv";
 
 /**
- * The command line that runs `bin args` as `runAs` with every capability set emptied. Node's
- * `spawn({ uid, gid })` from a non-root parent holding ambient capabilities keeps them in the
- * child; setpriv clears the inheritable, ambient and bounding sets first.
+ * The one setpriv command line for running `bin args` as `runAs`. Every child that runs as a run
+ * user goes through here: harness spawns (`spawnHarness`, `execCapture`, `probeChildCaps`) and,
+ * through `@polvo/workspaces`' `privilegedCommand`, git, file helpers, checks and sandbox slots.
+ * `null` runs `bin args` as the current user (development, `POLVO_ISOLATION=none`). Linux only.
+ *
+ * The flags, and why:
+ * - `--inh-caps=-all --ambient-caps=-all --bounding-set=-all`: mandatory. Node's
+ *   `spawn({ uid, gid })` from a parent holding ambient capabilities (the unit's SETUID, SETGID,
+ *   SETPCAP, KILL, CHOWN) leaves them in the child; without these three flags the child keeps all
+ *   five (spike S1, item 3).
+ * - `--clear-groups`, not `--init-groups`: the run user reaches every shared folder through its
+ *   primary gid, which `--regid` sets (pool users are created with a group of their own number and
+ *   no other membership; space folders are `polvo:<space gid>` 2750/2770). Supplementary groups
+ *   would only add access nobody planned, and `--init-groups` also fails for a uid without a
+ *   passwd entry. Clearing needs no NSS lookup and gives a child exactly one group.
+ * - `--no-new-privs`: no run user legitimately runs a setuid or file-capability binary. The
+ *   homelab unit (`NoNewPrivileges=yes`) and the container (`no-new-privileges`) already set it on
+ *   the parent, so there it changes nothing; here it holds for any parent that forgot.
  */
 export function dropPrivileges(
   bin: string,
   args: string[],
   runAs: RunAs | null | undefined,
+  setprivBin: string = SETPRIV_BIN,
 ): { bin: string; args: string[] } {
   if (!runAs) return { bin, args };
   return {
-    bin: SETPRIV_BIN,
+    bin: setprivBin,
     args: [
       `--reuid=${runAs.uid}`,
       `--regid=${runAs.gid}`,
-      "--init-groups",
+      "--clear-groups",
       "--inh-caps=-all",
       "--ambient-caps=-all",
       "--bounding-set=-all",
+      "--no-new-privs",
       "--",
       bin,
       ...args,

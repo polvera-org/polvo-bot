@@ -247,21 +247,28 @@ describe("spawnHarness", () => {
   });
 
   it("drops privileges through setpriv with every capability set cleared, never node's uid/gid", () => {
+    // The one setpriv line for every run-user child, harness or workspace helper. This is the only
+    // place its exact flags are asserted; @polvo/workspaces' tests check they delegate here.
     expect(dropPrivileges("claude", ["-p"], null)).toEqual({ bin: "claude", args: ["-p"] });
-    expect(dropPrivileges("claude", ["-p"], { uid: 2001, gid: 2001 })).toEqual({
+    expect(dropPrivileges("claude", ["-p"], { uid: 2001, gid: 2002 })).toEqual({
       bin: SETPRIV_BIN,
       args: [
         "--reuid=2001",
-        "--regid=2001",
-        "--init-groups",
+        "--regid=2002",
+        "--clear-groups",
         "--inh-caps=-all",
         "--ambient-caps=-all",
         "--bounding-set=-all",
+        "--no-new-privs",
         "--",
         "claude",
         "-p",
       ],
     });
+    expect(SETPRIV_BIN).toBe("/usr/bin/setpriv");
+    expect(dropPrivileges("git", [], { uid: 1, gid: 1 }, "/opt/fake-setpriv").bin).toBe(
+      "/opt/fake-setpriv",
+    );
 
     const spawned: { bin: string; args: string[]; opts: Record<string, unknown> }[] = [];
     const spawnFn: SpawnFn = (bin, args, opts) => {
