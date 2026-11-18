@@ -3,13 +3,19 @@
 One image runs polvo: the API, the web app, the engine and its proxies, and every agent run as a
 child process dropped to a pool user. The design is
 [docs/plans/workspace-container.design.md](../../docs/plans/workspace-container.design.md)
-(sections 3, 4, 5 and the amendments in 14). The compose files that run it are not here yet.
+(sections 3, 4, 5 and the amendments in 14). `compose.yaml` runs it with its database; see
+[Run the stack](#run-the-stack).
 
 | File | What it is |
 | --- | --- |
 | `Dockerfile` | The image. Built from the repository root. |
 | `entrypoint.sh` | Starts the container: firewall first, then the app as `polvo`. |
 | `seccomp.json` | The seccomp profile to run it with, on every runtime. |
+| `compose.yaml` | The stack: `workspace` (this image), `db` (live Postgres), `test-db` (the runs' test Postgres). |
+| `compose.homelab.yaml` | The homelab's shape on top of it: bind-mounted data, Postgres on loopback, journald. Not yet used for a cutover. |
+| `env.example` | Template of `polvo.env`: the app's settings and secrets. |
+| `postgres.env.example` | Template of `postgres.env`: the live database's password. |
+| `test-postgres.env.example` | Template of `test-postgres.env`: the test database's superuser password. |
 | `../../.dockerignore` | Keeps secrets, host builds, data and docs out of the build context. |
 | `../homelab/polvo.nft` | The firewall template. Shared with `deploy.sh`, copied into the image unchanged. |
 
@@ -113,3 +119,123 @@ first argument, which is right on arm64 and amd64 (not on s390x).
 `HEALTHCHECK` calls `GET /health` on `127.0.0.1:${POLVO_PORT:-4420}` inside the container: 200
 with the database up, 503 without. Migrations run before the port opens, hence the 120 s start
 period.
+
+## Run the stack
+
+`compose.yaml` runs three services in the Compose project `polvo`:
+
+| Service | What | Reachable from |
+| --- | --- | --- |
+| `workspace` | This image: API and web app on 4420, pages on 4430. | The host, on `127.0.0.1` only (ports below). |
+| `db` | `pgvector/pgvector:0.8.0-pg17`, data in the volume `polvo_pgdata`. | The workspace only, as `db:5432`. Not published. |
+| `test-db` | The same image, data in memory, on `127.0.0.1:5442` inside the workspace's network namespace (`network_mode: service:workspace`). | Inside the workspace container only. |
+
+Run users (the pool uids) reach `test-db` on loopback and the proxies on 4421-4423, and nothing
+else: not `db`, not the API, not the internet (`polvo.nft`). The firewall knows nothing about
+`db`; it is out of reach because pool uids may leave only on loopback.
+
+### From scratch
+
+Docker Engine 25 or newer (health check `start_interval`) with Compose 2.17 or newer
+(`depends_on: restart`), from this folder:
+
+```sh
+# 1. Volumes, once. They are `external`: no compose command deletes them, `down -v` included.
+docker volume create polvo_data
+docker volume create polvo_harness
+docker volume create polvo_pgdata
+
+# 2. Settings and secrets, readable by you only (each template says what to generate).
+install -m 0600 env.example polvo.env
+install -m 0600 postgres.env.example postgres.env
+install -m 0600 test-postgres.env.example test-postgres.env
+#    openssl rand -hex 24 for each password (into the env file and the matching URL in polvo.env),
+#    openssl rand -hex 32 for BETTER_AUTH_SECRET and CREDENTIALS_MASTER_KEY,
+#    openssl rand -hex 16 for POLVO_SETUP_TOKEN.
+
+# 3. The image: built here from the repository (or set POLVO_IMAGE/POLVO_VERSION and pull).
+echo "POLVO_VERSION=dev" >> .env
+echo "POLVO_BUILD=$(git rev-parse --short=12 HEAD)" >> .env
+docker compose build workspace
+
+# 4. Start, and wait until all three are healthy.
+docker compose up -d --wait
+curl -fsS http://127.0.0.1:4420/health
+```
+
+Then open `POLVO_PUBLIC_URL` (`http://localhost:4420`) and enter `POLVO_SETUP_TOKEN` on the setup
+screen. `polvo.env`, `postgres.env`, `test-postgres.env` and `.env` are ignored by git and by the
+image build (`.gitignore` here, `../../.dockerignore`).
+
+The secrets reach the containers through `env_file`; nothing secret is in `compose.yaml`. Anyone
+who can use the Docker socket can read them (`docker inspect`); that person is already root on the
+machine. Run users cannot read them.
+
+### Recreate the whole project, never one service
+
+After any change (a new image, an edited env file), run `docker compose up -d` for the **whole
+project**. Never `docker compose up -d workspace` or `--force-recreate workspace` alone: `test-db`
+joins the workspace's namespace by container id, so a workspace recreated on its own leaves it
+stopped ("No such container") until the next whole-project `up -d` (spike S4).
+
+What already handles itself: when the workspace restarts in place (a crash or `docker restart`;
+tested with `kill -9` of the API process), `test-db`'s watchdog sees the namespace go and exits, and its restart policy
+rejoins the new one. On Docker Desktop that took 4.5 to 6.3 s, and `/health` answered again after
+7 to 8.5 s. The workspace waits up to 120 s for `test-db` before it starts the API (which connects
+to it at start); if it is still not there, the API starts without test databases and the log says
+so. `docker compose up -d --force-recreate` brings them back. `docker kill` or `docker stop` of the
+workspace is a deliberate stop: nothing restarts, and `docker compose up -d` starts it again.
+
+### Settings Compose reads
+
+In the shell or in `.env` beside `compose.yaml` (not in `polvo.env`):
+
+| Variable | Default | What |
+| --- | --- | --- |
+| `POLVO_VERSION` | none, required | The image tag. |
+| `POLVO_IMAGE` | `ghcr.io/polvera-org/polvo` | The image name. |
+| `POLVO_BUILD` | empty | Build id passed to `docker compose build` (`version.json`, image label). |
+| `POLVO_HOST_PORT` | `4420` | Host port of the app, on `127.0.0.1`. Change `POLVO_PUBLIC_URL` with it. |
+| `POLVO_HOST_PAGES_PORT` | `4430` | Host port of published pages, on `127.0.0.1`. Change `POLVO_PAGES_URL` with it. |
+| `POLVO_NET_SUBNET` | `172.30.44.0/24` | The stack's bridge network. Change it, and the gateway, when it collides with a network of yours or with another polvo stack on the same runtime (`docker network inspect`). |
+| `POLVO_NET_GATEWAY` | `172.30.44.1` | Its gateway: every request through a published port comes from it. |
+| `POLVO_TRUSTED_PROXY` | `POLVO_NET_GATEWAY` | The API's trusted proxies. The API refuses loopback in the container, `192.168.65.1` and anything wider than /24. |
+| `POLVO_ISOLATION` | `users` | `none` is the explicit unsafe option (design 14, amendment 2). |
+| `POLVO_MEMORY` | `6g` | The container's memory cap (`/tmp`, 2 GB of tmpfs, counts against it). |
+| `POLVO_CPUS` | `0` (no cap) | A CPU cap, like `2`. |
+| `POLVO_CONFIG_DIR` | `.` | Folder of `polvo.env`, `postgres.env` and `test-postgres.env`. |
+| `POLVO_DATA_VOLUME` | `polvo_data` | Volume mounted at `/var/lib/polvo`. |
+| `POLVO_HARNESS_VOLUME` | `polvo_harness` | Volume mounted at `/opt/polvo-harness`, so installed CLIs survive recreation. |
+| `POLVO_PG_VOLUME` | `polvo_pgdata` | The live database's volume (the homelab's existing one has this name). |
+| `POLVO_PG_IMAGE` | `pgvector/pgvector:0.8.0-pg17` | Image of `db` and `test-db`. |
+
+Fixed in `compose.yaml`, whatever `polvo.env` says: `POLVO_DATA_DIR`, `POLVO_WEB_DIST`,
+`POLVO_HOST=0.0.0.0`, `POLVO_PORT=4420`, `POLVO_PAGES_PORT=4430`. `POLVO_WORKSPACE` is set only by
+the entrypoint.
+
+A second stack next to this one (a development stack, a test run) needs its own project name
+(`docker compose -p <name>`), host ports, subnet and volume names.
+
+### The homelab shape
+
+```sh
+docker compose -f compose.yaml -f compose.homelab.yaml up -d
+```
+
+with `POLVO_CONFIG_DIR=/etc/polvo` in `.env`, and `POLVO_UID`/`POLVO_GID` in `polvo.env` set to
+the owner of `/var/lib/polvo`. It bind-mounts the existing data folder in place, publishes Postgres
+on `127.0.0.1:${POLVO_PG_PORT:-5432}` and logs to journald. Only `docker compose config` has
+checked it; the cutover is W10.
+
+### Which runtime
+
+Address the runtime explicitly; never change the user's current context (`docker context use`)
+for polvo (design 14, amendment 5):
+
+```sh
+docker --context desktop-linux compose up -d       # one command
+DOCKER_CONTEXT=colima docker compose up -d         # or the variable
+DOCKER_HOST=unix://<the runtime's socket> docker compose up -d
+```
+
+`docker context ls` lists the contexts. Checked so far only on Docker Desktop for Mac (arm64).
