@@ -109,7 +109,7 @@ steps:
     title: "W13: space purge removes agent-home/<hex> as the run user"
     depends_on: ["plan-approval"]
     artifacts: ["apps/api/src/purge.ts"]
-    status: doing
+    status: done
 
   - id: w2
     phase: implement
