@@ -53,7 +53,7 @@ steps:
     title: "Spike S6: install both CLIs at run time from the vendor, pinned, into a folder agents cannot write (arm64 and amd64), with sizes"
     depends_on: ["plan-approval"]
     artifacts: ["docs/research/workspace-container-spikes.md"]
-    status: doing
+    status: done
 
   - id: s2
     phase: implement
@@ -101,7 +101,7 @@ steps:
     title: "W1: one setpriv wrapper for kernel and workspaces"
     depends_on: ["plan-approval"]
     artifacts: ["packages/kernel/src/harness/proc.ts", "packages/workspaces/src/proc.ts"]
-    status: todo
+    status: doing
 
   - id: w13
     phase: implement
