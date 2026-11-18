@@ -74,13 +74,15 @@ function deniedBy(
 const home = "/srv/polvo/homes/sp";
 const devHome = "/Users/dev";
 const runDir = "/srv/polvo/run/r1";
-const configDir = `${home}/.polvo/cursor/aaaa`;
+const stateDir = "/srv/polvo/harness-state/sp";
+const configDir = `${stateDir}/cursor/aaaa`;
 
 function rules(permission: RunRequest["permission"]): string[] {
   const req = {
     workdir: "/srv/polvo/work/s1",
     runDir,
     home,
+    stateDir,
     env: {},
     permission,
     network: false,
@@ -90,6 +92,7 @@ function rules(permission: RunRequest["permission"]): string[] {
 
 const READ_AND_WRITE = [
   `${home}/.polvo/cursor/bbbbbbbbbbbbbbbb/chats/0123456789abcdef/11111111-2222/store.db`,
+  `${stateDir}/cursor/bbbbbbbbbbbbbbbb/chats/0123456789abcdef/11111111-2222/store.db`,
   `${configDir}/chats/0123456789abcdef/11111111-2222/store.db`,
   `${home}/.config/gh/hosts.yml`,
   `${home}/.config/gcloud/legacy_credentials/me/adc.json`,
@@ -108,6 +111,8 @@ const DOT_READ_AND_WRITE = [
   `${home}/.config/gh/.cache/token`,
   `${home}/.polvo/cursor/bbbbbbbbbbbbbbbb/chats/0123456789abcdef/11111111-2222/.store.db-wal`,
   `${home}/.polvo/cursor/bbbbbbbbbbbbbbbb/.state/x.json`,
+  `${stateDir}/cursor/bbbbbbbbbbbbbbbb/chats/0123456789abcdef/11111111-2222/.store.db-wal`,
+  `${stateDir}/cursor/bbbbbbbbbbbbbbbb/.state/x.json`,
   `${devHome}/.claude/.credentials.json`,
 ];
 const DOT_WRITE_ONLY = [`${runDir}/cursor-skills/a/.hidden`, `${configDir}/.cli/state.json`];
@@ -148,7 +153,7 @@ describe("deny rules reach nested files under both glob readings", () => {
   }
 
   it("the chat store needs the `/**` rules under minimatch: `/*` alone does not reach a chat", () => {
-    const chat = `${home}/.polvo/cursor/aaaa/chats/0123/11111111/store.db`;
+    const chat = `${stateDir}/cursor/aaaa/chats/0123/11111111/store.db`;
     const without = rules("edit").filter((r) => !r.endsWith("/**)"));
     expect(deniedBy(without, "Read", chat, "minimatch")).toEqual([]);
     expect(deniedBy(without, "Read", chat, "2025 regex")).not.toEqual([]);

@@ -11,6 +11,7 @@ import type { HarnessEvent, RunHandle, RunRequest } from "@polvo/kernel";
 import { createRunWatchdog } from "@polvo/kernel/harness";
 
 import { NOT_SIGNED_IN } from "./auth.js";
+import { CHAT_NOT_KEPT } from "./files.js";
 import { createCursorHarness } from "./harness.js";
 import { CHAT_MISMATCH } from "./stream.js";
 
@@ -53,6 +54,8 @@ export interface CheckRun {
   text: string;
   /** The fatal error, or the failed result's text. */
   error: string | null;
+  /** Why the chat was not kept (`chatNotKept`): its folder could not be prepared. */
+  notKept?: string;
 }
 
 export function summarizeCheckRun(events: HarnessEvent[]): CheckRun {
@@ -60,6 +63,7 @@ export function summarizeCheckRun(events: HarnessEvent[]): CheckRun {
   for (const ev of events) {
     if (ev.kind === "conversation") run.chatIds.push(ev.id);
     else if (ev.kind === "error" && ev.message.startsWith(CHAT_MISMATCH)) run.otherChat = true;
+    else if (ev.kind === "error" && ev.message.startsWith(CHAT_NOT_KEPT)) run.notKept = ev.message;
     // Comes before the kernel's fatal "exited without a result", and says more.
     else if (ev.kind === "error" && ev.message === NOT_SIGNED_IN) run.error = NOT_SIGNED_IN;
     else if (ev.kind === "error" && ev.fatal) run.error ??= ev.message;
@@ -89,7 +93,12 @@ export function judgeResumeCheck(o: {
   const fail = (message: string): ResumeCheckResult => ({ passed: false, message });
   if (!o.first.ok) return fail(`The first prompt failed (${o.first.error ?? "no result"}).`);
   const chatId = o.first.chatIds[0];
-  if (!chatId) return fail("Cursor reported no chat id for the first prompt.");
+  if (!chatId)
+    return fail(
+      o.first.notKept
+        ? `polvo could not keep the first prompt's chat. ${o.first.notKept}`
+        : "Cursor reported no chat id for the first prompt.",
+    );
   const second = o.second;
   if (!second) return fail("The second prompt did not run.");
   if (second.otherChat || second.chatIds.some((id) => id !== chatId))
@@ -138,9 +147,15 @@ async function readRun(handle: RunHandle, timeoutMs: number): Promise<HarnessEve
  * The check: does `--resume <chatId>` continue a chat on this CLI? Two prompts through the harness
  * itself with resume on, in an empty temporary folder with no shell and no writes allowed. The
  * first asks the model to remember a random word; the second resumes the chat the first reported
- * and asks for it. The chats are kept where real runs keep them with resume on (`configDirFor`:
- * `<HOME>/.polvo/cursor/<sha256(workdir)[:16]>`), under a throwaway HOME, and everything is
- * removed afterwards. Only run when the owner asks.
+ * and asks for it. The chats are kept the way real runs keep them with resume on (`configDirFor`
+ * and `writeRunFiles`: `<stateDir>/cursor/<sha256(workdir)[:16]>`), under a throwaway HOME and
+ * stateDir, and everything is removed afterwards. Only run when the owner asks.
+ *
+ * What it cannot show: a plugin action knows no space's run user nor its stateDir, so the check
+ * runs as the host in a folder of its own, and folder rights a real run meets (users mode: the
+ * host makes the folder, the run user writes in it) are not exercised. A real run whose chat
+ * folder cannot be prepared goes on without it, in a fresh chat that is not kept
+ * (`writeRunFilesKeeping`).
  */
 export async function resumeCheck(o: {
   bin: string;
@@ -153,10 +168,14 @@ export async function resumeCheck(o: {
   const nonce = o.nonce ?? `polvo${randomBytes(4).toString("hex")}`;
   const timeoutMs = o.timeoutMs ?? RESUME_CHECK_RUN_MS;
   try {
-    const [workdir, home, firstRunDir, secondRunDir] = ["work", "home", "run-1", "run-2"].map(
-      (name) => join(root, name),
-    ) as [string, string, string, string];
-    for (const dir of [workdir, home, firstRunDir, secondRunDir]) await mkdir(dir);
+    const [workdir, home, stateDir, firstRunDir, secondRunDir] = [
+      "work",
+      "home",
+      "state",
+      "run-1",
+      "run-2",
+    ].map((name) => join(root, name)) as [string, string, string, string, string];
+    for (const dir of [workdir, home, stateDir, firstRunDir, secondRunDir]) await mkdir(dir);
     const harness = createCursorHarness({ bin: o.bin, features: { resume: true } });
     const first: RunRequest = {
       runId: "resume-check-1",
@@ -164,6 +183,7 @@ export async function resumeCheck(o: {
       attachments: [],
       workdir,
       home,
+      stateDir,
       runDir: firstRunDir,
       conversationId: null,
       model: null,

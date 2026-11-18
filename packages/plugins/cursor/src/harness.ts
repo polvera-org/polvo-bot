@@ -11,6 +11,7 @@ import type {
   HarnessEvent,
   HarnessHealth,
   HarnessModel,
+  Logger,
   PreparedRun,
   RunHandle,
   RunRequest,
@@ -31,7 +32,7 @@ import {
   type AuthLender,
   type CursorAuth,
 } from "./auth.js";
-import { removeRunFiles, writeRunFiles } from "./files.js";
+import { keepsChats, removeRunFiles, writeRunFilesKeeping } from "./files.js";
 import { createModelCache, type ModelCache } from "./model-cache.js";
 import { CURSOR_DEFAULT_MODEL, mergeModels, parseModelList, RETIRED_MODELS } from "./models.js";
 import {
@@ -197,7 +198,12 @@ export interface CursorHarnessOptions {
   modelCache?: ModelCache;
   /** The CLI version seen by the last probe; the plugin passes one per space. */
   cli?: CursorCli;
+  /** Where a run that goes without its chat folder says so (the plugin's space log). */
+  log?: Pick<Logger, "warn">;
 }
+
+/** A run ready to spawn; `resumable`: its chat outlives it. `notice`: told at its start. */
+type Prepared = { run: PreparedRun; resumable: boolean; notice: string | null };
 
 /** How long `cursor-agent --list-models` may take before the curated list is used. */
 export const CURSOR_LIST_MODELS_TIMEOUT_MS = 20_000;
@@ -287,9 +293,9 @@ export function createCursorHarness(o: CursorHarnessOptions = {}): Harness {
   // Returns the child env: with a stored key that is the credential, and a guarded secret store
   // refuses it. The engine never calls this; it uses start/resume, which spawn inside the loan.
   const prepare = (req: RunRequest): Promise<PreparedRun> =>
-    withAuthFor(req.env, (auth) => prepareWith(req, auth));
+    withAuthFor(req.env, async (auth) => (await prepareWith(req, auth)).run);
 
-  async function prepareWith(asked: RunRequest, auth: CursorAuth): Promise<PreparedRun> {
+  async function prepareWith(asked: RunRequest, auth: CursorAuth): Promise<Prepared> {
     // Extra folders only when this CLI takes `--add-dir`; never for an untrusted run.
     const req: RunRequest = {
       ...asked,
@@ -318,9 +324,11 @@ export function createCursorHarness(o: CursorHarnessOptions = {}): Harness {
     const home = childEnv.HOME ?? req.home;
     // As the run user when there is one: the host cannot look inside a users-mode space HOME.
     const starters = await homeExecFiles(home, { runAs: req.runAs });
-    if (starters.length) throw new Error(homeExecRefused(starters));
-    const files = await writeRunFiles(req, {
-      persistentConfig: features.resume,
+    if (starters.length) throw new Error(homeExecRefused(starters, { space: req.runAs !== null }));
+    const { files, resumable, notice } = await writeRunFilesKeeping(req, {
+      keep: keepsChats(req, features.resume),
+      resuming: mode === "resume",
+      log: o.log,
       withSkills: !summary,
       config: ({ configDir, skillsDir }) =>
         cursorCliConfig({
@@ -333,18 +341,22 @@ export function createCursorHarness(o: CursorHarnessOptions = {}): Harness {
         }),
     });
     return {
-      argv: [
-        bin,
-        ...buildCursorArgs({ req, mode, features, defaultModel: o.defaultModel ?? null }),
-      ],
-      stdin: composePrompt(req, files.skills),
-      env: withPath({
-        ...childEnv,
-        // Config, permissions, chats and per-project state (CURSOR_DATA_DIR) stay out of ~/.cursor.
-        CURSOR_CONFIG_DIR: files.configDir,
-        CURSOR_DATA_DIR: files.configDir,
-      }),
-      cleanup: () => removeRunFiles(files),
+      resumable,
+      notice,
+      run: {
+        argv: [
+          bin,
+          ...buildCursorArgs({ req, mode, features, defaultModel: o.defaultModel ?? null }),
+        ],
+        stdin: composePrompt(req, files.skills),
+        env: withPath({
+          ...childEnv,
+          // Config, permissions, chats and per-project state (CURSOR_DATA_DIR) stay out of ~/.cursor.
+          CURSOR_CONFIG_DIR: files.configDir,
+          CURSOR_DATA_DIR: files.configDir,
+        }),
+        cleanup: () => removeRunFiles(files),
+      },
     };
   }
 
@@ -364,7 +376,7 @@ export function createCursorHarness(o: CursorHarnessOptions = {}): Harness {
     // returned. The handle that comes back holds no credential.
     try {
       return await withAuthFor(r.env, async (auth) => {
-        let prepared: PreparedRun;
+        let prepared: Prepared;
         try {
           prepared = await prepareWith(r, auth);
         } catch (err) {
@@ -372,7 +384,14 @@ export function createCursorHarness(o: CursorHarnessOptions = {}): Harness {
             `cursor: could not prepare the run (${err instanceof Error ? err.message : String(err)})`,
           );
         }
-        return spawnRun({ req: r, prepared, auth, features, notice: chosen.notice });
+        return spawnRun({
+          req: r,
+          prepared: prepared.run,
+          auth,
+          features,
+          resumable: prepared.resumable,
+          notices: [chosen.notice, prepared.notice].filter((n): n is string => n !== null),
+        });
       });
     } catch (err) {
       return failedHandle(
@@ -428,7 +447,9 @@ function spawnRun(o: {
   prepared: PreparedRun;
   auth: CursorAuth;
   features: CursorFeatures;
-  notice: string | null;
+  /** The chat is kept past the run (`Prepared.resumable`). */
+  resumable: boolean;
+  notices: string[];
 }): RunHandle {
   const { req, prepared, auth } = o;
   const state = createStreamState({
@@ -438,11 +459,11 @@ function spawnRun(o: {
   });
   const initial: HarnessEvent[] = [
     ...(req.conversationId ? [{ kind: "conversation" as const, id: req.conversationId }] : []),
-    ...(o.notice ? [{ kind: "error" as const, message: o.notice, fatal: false }] : []),
+    ...o.notices.map((message) => ({ kind: "error" as const, message, fatal: false })),
   ];
   // Without resume the chat lives in the runDir and is removed with the run: its id is not
   // reported, so a session never keeps an id that a later resume could not find.
-  const resumable = o.features.resume;
+  const resumable = o.resumable;
   let detail: string | null = null;
   // Set once the handle exists; a line is never read before that.
   let stopChild = (): void => undefined;

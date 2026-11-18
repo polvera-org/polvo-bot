@@ -200,6 +200,7 @@ interface Harness {
 | --- | --- |
 | `runId`, `prompt`, `attachments` | The prompt goes on stdin where the CLI allows, never on argv if avoidable |
 | `workdir`, `home`, `runDir` | cwd, the space's harness HOME, and a private per-run directory for config files |
+| `stateDir?` | The space's folder for state a harness keeps across runs (a chat store), host-owned, outside `home`; the run's group may enter it, not write it. The adapter makes its own folder inside (named for the harness) and gives it to `runAs.gid`. Never for an untrusted run |
 | `extraDirs?` | The session's checkouts of the agent's extra folders, absolute. Only for a harness with `capabilities.extraDirs`; allow each like `workdir` |
 | `conversationId` | Null on the first run of a session (a thread segment) |
 | `model`, `instructions`, `skills` | Where each goes is the adapter's knowledge |

@@ -102,6 +102,8 @@ describe.skipIf(!reachable)("untrusted runs", () => {
       network: false,
       conversationId: null,
     });
+    // No harness state (a kept chat store) for an untrusted run.
+    expect(req.stateDir).toBeUndefined();
     expect(req.instructions).toMatch(/nobody has vetted/);
     expect(req.instructions).toMatch(/CLAUDE\.md/);
     expect(seen).toEqual({ claude: false, dotClaude: false, diff: true });

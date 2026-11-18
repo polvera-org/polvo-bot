@@ -265,6 +265,7 @@ export function createCursorPlugin(o: { checkWaitMs?: number } = {}): Plugin {
           ? ctx.config.defaultModel
           : null,
       buildPath: host.buildPath,
+      log: ctx.log,
     });
 
   return definePlugin({
