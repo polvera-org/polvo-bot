@@ -5,6 +5,8 @@
 # Secrets: never in the context, so never in a layer.
 **/.env
 **/.env.*
+# polvo.env, postgres.env, test-postgres.env beside deploy/workspace/compose.yaml.
+**/*.env
 **/*.pem
 **/*.key
 

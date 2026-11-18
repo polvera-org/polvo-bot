@@ -1,0 +1,194 @@
+# The workspace stack: polvo in one container, its Postgres beside it, and the runs' test Postgres
+# inside the workspace's network namespace (docs/plans/workspace-container.design.md, sections 2.2,
+# 5, 6.1 and 9.1, with the amendments of section 14). README.md in this folder runs it.
+#
+# - Only two ports reach the host, both on 127.0.0.1: the app and API (4420) and published pages
+#   (4430). The database is not published. The MCP, egress and model proxies (4421-4423) and the
+#   test Postgres (5442) stay inside the workspace's namespace.
+# - Settings that shape the stack (image, host ports, subnet, volume names, memory) are read by
+#   Compose from the shell or from `.env` beside this file; every one has a default except
+#   POLVO_VERSION. README.md lists them. The app's own settings and secrets come from env files
+#   in POLVO_CONFIG_DIR (default: this folder), never from this file (design 6.1).
+# - The three volumes are `external`: no compose command, not even `down -v`, deletes them.
+#   Create them once (README.md).
+# - Recreate with `docker compose up -d` for the whole project, never `up -d workspace` alone:
+#   test-db joins the workspace's namespace by container id, and only a whole-project `up`
+#   brings it along when the workspace is recreated (spike S4).
+name: polvo
+
+services:
+  workspace:
+    image: ${POLVO_IMAGE:-ghcr.io/polvera-org/polvo}:${POLVO_VERSION:?set POLVO_VERSION (README.md)}
+    build:
+      # From a clone of the repository: `docker compose build workspace`. An install without the
+      # repository pulls the image instead and never builds.
+      context: ../..
+      dockerfile: deploy/workspace/Dockerfile
+      args:
+        POLVO_BUILD: ${POLVO_BUILD:-}
+    restart: unless-stopped
+    # Reaps orphaned harness grandchildren; the entrypoint stays the image's.
+    init: true
+    # The image's `serve` (migrate, then the API), after waiting for test-db. The API connects to
+    # POLVO_TEST_PG_URL when it starts and exits if it cannot, while test-db can only start once
+    # this container runs (it joins its namespace). Started at the same moment they race, and
+    # after a `docker restart` or a crash the API exits before test-db rejoins: the container
+    # restarts, the namespace dies again, and test-db gives up ("is restarting") for good. So:
+    # wait up to 120 s for the port, then start without test databases rather than not at all,
+    # and say so in the log. The entrypoint runs this as polvo, after the firewall.
+    command:
+      - /bin/bash
+      - -c
+      - |
+        set -u
+        if [[ -n $${POLVO_TEST_PG_URL:-} ]]; then
+          port=5432
+          [[ $$POLVO_TEST_PG_URL =~ @[^/]*:([0-9]+)/ ]] && port=$${BASH_REMATCH[1]}
+          for ((i = 0; i < 120; i++)); do
+            (exec 3<>"/dev/tcp/127.0.0.1/$$port") 2>/dev/null && break
+            sleep 1
+          done
+          if ((i == 120)); then
+            echo "[polvo-compose] test-db is not answering on 127.0.0.1:$$port after 120 s; starting WITHOUT test databases (runs get none). Fix test-db, then: docker compose up -d --force-recreate" >&2
+            unset POLVO_TEST_PG_URL
+          elif ((i > 0)); then
+            echo "[polvo-compose] test-db answered on 127.0.0.1:$$port after about $$i s"
+          fi
+        fi
+        node /opt/polvo/current/apps/api/bin/polvo.mjs migrate && exec node /opt/polvo/current/apps/api/dist/main.js
+    depends_on:
+      db: { condition: service_healthy }
+    env_file:
+      - ${POLVO_CONFIG_DIR:-.}/polvo.env # 0600; DATABASE_URL, secrets, pools (env.example)
+    environment:
+      # Fixed by the image and this file; polvo.env cannot change them.
+      POLVO_DATA_DIR: /var/lib/polvo
+      POLVO_WEB_DIST: /opt/polvo/current/apps/web/dist
+      POLVO_HOST: 0.0.0.0 # inside the container; the host side is 127.0.0.1 only (ports below)
+      POLVO_PORT: "4420"
+      POLVO_PAGES_PORT: "4430"
+      POLVO_ISOLATION: ${POLVO_ISOLATION:-users}
+      # Requests through a published port come from the bridge gateway (spike S5), so that is the
+      # proxy whose X-Forwarded-For counts. Never loopback: the API refuses it in the container.
+      POLVO_TRUSTED_PROXY: ${POLVO_TRUSTED_PROXY:-${POLVO_NET_GATEWAY:-172.30.44.1}}
+      # POLVO_WORKSPACE is never set here: the entrypoint sets it once the firewall loaded.
+    ports:
+      - "127.0.0.1:${POLVO_HOST_PORT:-4420}:4420"
+      - "127.0.0.1:${POLVO_HOST_PAGES_PORT:-4430}:4430"
+    volumes:
+      - data:/var/lib/polvo
+      - harness:/opt/polvo-harness # installed harness CLIs survive recreation (amendment 1)
+    tmpfs:
+      # Shared by every space, sticky, as the unit's PrivateTmp; counts against memory. `exec`
+      # because Docker mounts tmpfs noexec by default and builds run binaries from /tmp.
+      - /tmp:size=2g,mode=1777,exec
+      - /run:size=16m
+    cap_drop: [ALL]
+    # NET_ADMIN is the entrypoint's alone (it loads the firewall, then leaves every set);
+    # the app keeps the other five as ambient capabilities (README.md, Capabilities).
+    cap_add: [SETUID, SETGID, SETPCAP, KILL, CHOWN, NET_ADMIN]
+    security_opt:
+      - no-new-privileges:true
+      - seccomp=./seccomp.json # the same profile on every runtime (amendment 4)
+    mem_limit: ${POLVO_MEMORY:-6g}
+    cpus: ${POLVO_CPUS:-0} # 0: no cap
+    pids_limit: 2048
+    ulimits:
+      nofile: { soft: 65536, hard: 65536 }
+    stop_grace_period: 30s
+    healthcheck:
+      # 200 with the database up, 503 without. Migrations run before the port opens.
+      test: ["CMD", "curl", "-fsS", "--max-time", "4", "-o", "/dev/null", "http://127.0.0.1:4420/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 120s
+      start_interval: 3s
+    networks:
+      polvo_net: {}
+
+  db:
+    # Pulled, never built. The same image as the homelab's database.
+    image: ${POLVO_PG_IMAGE:-pgvector/pgvector:0.8.0-pg17}
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: polvo
+      POSTGRES_DB: polvo
+    env_file:
+      - ${POLVO_CONFIG_DIR:-.}/postgres.env # POSTGRES_PASSWORD; 0600 (postgres.env.example)
+    # No `ports`: only the workspace reaches it, over polvo_net. A run user cannot: polvo.nft
+    # lets pool uids out only to loopback ports, and the egress proxy refuses private addresses.
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    shm_size: 256mb
+    stop_grace_period: 60s
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U polvo -d polvo"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+      start_interval: 2s
+    networks:
+      polvo_net: {}
+
+  # The runs' throwaway test server (POLVO_TEST_PG_URL), never the live one. It shares the
+  # workspace's network namespace, so it listens on the workspace's 127.0.0.1:5442 and the
+  # `@TEST_PG_PORT@` rule of polvo.nft is unchanged. Data in memory; a restart empties it and the
+  # engine makes template1 and the roles again.
+  test-db:
+    image: ${POLVO_PG_IMAGE:-pgvector/pgvector:0.8.0-pg17}
+    network_mode: "service:workspace"
+    restart: unless-stopped
+    depends_on:
+      workspace: { condition: service_started, restart: true }
+    env_file:
+      - ${POLVO_CONFIG_DIR:-.}/test-postgres.env # POSTGRES_PASSWORD of the test server only
+    # The watchdog (spike S4): when the workspace's namespace goes away (a crash, `docker
+    # restart`), this container would keep running in the dead one. So it exits when its eth0
+    # vanishes or Postgres stops, and the restart policy rejoins the workspace's current
+    # namespace. Compose's `restart: true` above covers only Compose-driven restarts. The 3 s
+    # before the exit give a restarting workspace time to run again: Docker does not retry a
+    # start that fails because the namespace's container "is restarting".
+    entrypoint:
+      - sh
+      - -c
+      - >-
+        docker-entrypoint.sh postgres -c port=5442 -c listen_addresses=127.0.0.1
+        -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_connections=300 &
+        pg=$$!;
+        trap 'kill -TERM $$pg; wait $$pg; exit 0' TERM INT;
+        while grep -q 'eth0:' /proc/net/dev && kill -0 $$pg 2>/dev/null; do sleep 2; done;
+        echo 'test-db: workspace network namespace gone or postgres stopped, exiting';
+        kill -TERM $$pg 2>/dev/null; sleep 3; exit 75
+    tmpfs:
+      - /var/lib/postgresql/data:size=4g
+    shm_size: 1g
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 5442 -U postgres -d postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+      start_interval: 2s
+
+networks:
+  polvo_net:
+    # Pinned, so POLVO_TRUSTED_PROXY names a stable gateway. Change both when the subnet collides
+    # with a network of yours or with another polvo stack on the same runtime. /24 at most: the
+    # API refuses a wider trusted range.
+    ipam:
+      config:
+        - subnet: ${POLVO_NET_SUBNET:-172.30.44.0/24}
+          gateway: ${POLVO_NET_GATEWAY:-172.30.44.1}
+
+volumes:
+  data:
+    external: true
+    name: ${POLVO_DATA_VOLUME:-polvo_data}
+  harness:
+    external: true
+    name: ${POLVO_HARNESS_VOLUME:-polvo_harness}
+  pgdata:
+    external: true
+    name: ${POLVO_PG_VOLUME:-polvo_pgdata}
