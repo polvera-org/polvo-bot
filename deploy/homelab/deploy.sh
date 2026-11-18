@@ -335,7 +335,7 @@ install will make sure that (only what is missing or different changes):
     same number, no login, no password; 'polvo' is a member of every one of those groups
   - $( ((ufirst)) && echo "sandbox users polvo-untrusted-01.. exist for uids $ufirst-$ulast (same shape, polvo in no group of theirs)" || echo "no sandbox users (POLVO_UNTRUSTED_POOL empty)")
   - directories exist with these owners and modes (top level only, never recursive):
-      $DATA polvo:polvo 0711, its repos checkouts scratch memory agent-home runs untrusted 0711,
+      $DATA polvo:polvo 0711, its repos checkouts scratch memory agent-home harness-state runs untrusted 0711,
       pages policy 0700; $BACKUPS root:root 0700; $ETC root:polvo 0750;
       $PREFIX root 0755, $RELEASES $admin 0755, $STACK root 0755
   - $ETC/polvo.nft is rendered from polvo.nft for those uid ranges (checked with nft -c); pool
@@ -403,7 +403,7 @@ EOF
   log "directories"
   ensure_dir "$DATA" polvo:polvo 0711
   local d
-  for d in repos checkouts scratch memory agent-home runs untrusted; do ensure_dir "$DATA/$d" polvo:polvo 0711; done
+  for d in repos checkouts scratch memory agent-home harness-state runs untrusted; do ensure_dir "$DATA/$d" polvo:polvo 0711; done
   # Each slot's HOME and work folder are untrusted/slot-<uid>/{home,work}, made 0700 by the
   # engine and emptied around every batch. The slot traverses the levels above them; bin/ holds
   # the engine's pnpm shim, read by every slot.
