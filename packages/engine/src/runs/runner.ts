@@ -392,6 +392,17 @@ const MAX_SUMMARY = 8000;
  */
 export const CHAT_RUNS_BOUND = 12;
 
+/** A run's estimator: its models, with the harness's estimate factor (`Harness.billing`). */
+const estimatorOf = (
+  a: Pick<Active, "models" | "billing">,
+  model: string | null,
+): CostEstimator =>
+  createCostEstimator({
+    models: a.models,
+    model,
+    ...(a.billing.estimateFactor !== undefined ? { estimateFactor: a.billing.estimateFactor } : {}),
+  });
+
 /** A second attempt's estimator on top of the first one's final snapshot: the run costs both. */
 function afterAttempt(first: CostSnapshot, next: CostEstimator): CostEstimator {
   return {
@@ -1429,13 +1440,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
 
     a.models = await harness.models().catch(() => []);
     a.contextLimit = a.models.find((m) => m.id === run.model)?.contextWindowTokens ?? null;
-    a.estimator = createCostEstimator({
-      models: a.models,
-      model: run.model,
-      ...(a.billing.estimateFactor !== undefined
-        ? { estimateFactor: a.billing.estimateFactor }
-        : {}),
-    });
+    a.estimator = estimatorOf(a, run.model);
     a.meter = createRunMeter({
       capMicrousd: plan.capMicrousd,
       onCap: (_s, e) =>
@@ -1599,10 +1604,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       ({ req, closeNetwork } = await requestOf());
       a.env = req.env;
       // The run costs both attempts: a harness that reports totals restarts them.
-      a.estimator = afterAttempt(
-        a.estimator.snapshot(),
-        createCostEstimator({ models: a.models, model: run.model }),
-      );
+      a.estimator = afterAttempt(a.estimator.snapshot(), estimatorOf(a, run.model));
       a.estimator.seed(req.prompt);
       a.estimator.seed(req.instructions);
       for (const s of req.skills) a.estimator.seed(s.body);

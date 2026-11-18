@@ -5,7 +5,7 @@
 // does so after output, after the owner's stop or the budget. A harness that cannot report its
 // context (`contextUsage: false`) gets a bound instead: past it, the chat counts as nearly full.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { getSession, listThreadSegments, updateSession } from "@polvo/db";
+import { getRun, getSession, listThreadSegments, updateSession } from "@polvo/db";
 import { createFakeHarness, fakeScripts } from "@polvo/kernel/testing";
 import type { FakeHarness, FakeStep } from "@polvo/kernel/testing";
 import type { RunEvent } from "@polvo/kernel";
@@ -65,6 +65,10 @@ describe.skipIf(!reachable)("resuming a chat that cannot be continued", () => {
   let blind: FakeHarness;
   // Like Cursor with resume off.
   let fresh: FakeHarness;
+  // Like Cursor with resume on and no cost or token counts: the engine's estimate is all there
+  // is, once at factor 1 and once at the plugin's estimate factor 3.
+  let unpriced: FakeHarness;
+  let tripled: FakeHarness;
 
   beforeAll(async () => {
     db = await openTestDb();
@@ -74,7 +78,22 @@ describe.skipIf(!reachable)("resuming a chat that cannot be continued", () => {
       capabilities: { contextUsage: false, compaction: "engine" },
     });
     fresh = createFakeHarness({ id: "fresh", name: "Fresh", capabilities: { resume: false } });
-    t = await startEngine({ space: await db.space(), harnesses: [blind, fresh] });
+    const estimated = {
+      contextUsage: false,
+      compaction: "engine" as const,
+      cost: "none" as const,
+      usage: false,
+    };
+    unpriced = createFakeHarness({ id: "unpriced", capabilities: estimated });
+    tripled = createFakeHarness({
+      id: "tripled",
+      capabilities: estimated,
+      billing: { mode: "metered", estimateFactor: 3 },
+    });
+    t = await startEngine({
+      space: await db.space(),
+      harnesses: [blind, fresh, unpriced, tripled],
+    });
   });
   afterAll(async () => {
     await t?.dispose();
@@ -198,6 +217,29 @@ describe.skipIf(!reachable)("resuming a chat that cannot be continued", () => {
     const second = await say(blind, ref.threadId, "how much?");
     expect(second.calls.map((c) => c.mode)).toEqual(["resume", "start"]);
     expect(second.outcome).toMatchObject({ state: "succeeded", costMicrousd: 70_000 });
+  });
+
+  it("the fresh attempt keeps the estimate factor", async () => {
+    const reply = "x".repeat(40_000);
+    const costOf = async (harness: FakeHarness) => {
+      const { ref } = await chat(harness, `Factor ${harness.id}`);
+      harness.script(gone);
+      harness.script([
+        { emit: { kind: "text", messageId: "m1", text: reply, delta: false } },
+        { emit: { kind: "turn", n: 1 } },
+        { emit: { kind: "result", ok: true, text: "done", stopReason: "end_turn" } },
+      ]);
+      const second = await say(harness, ref.threadId, "again");
+      expect(second.calls.map((c) => c.mode)).toEqual(["resume", "start"]);
+      expect(second.outcome.state).toBe("succeeded");
+      return (await t.db((d) => getRun(d, second.runId)))!.costMicrousd;
+    };
+    const one = await costOf(unpriced);
+    const three = await costOf(tripled);
+    expect(one).toBeGreaterThan(0);
+    // Both attempts at the factor (names and ids in the instructions differ a little).
+    expect(three / one).toBeGreaterThan(2.9);
+    expect(three / one).toBeLessThan(3.1);
   });
 
   it("does not start over after a reply or a tool call", async () => {
