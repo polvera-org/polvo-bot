@@ -189,6 +189,20 @@ steps:
     title: "Review the chat-store move: per-space isolation, modes, denies, Check continue on the real path, no data lost for existing chats (Opus)"
     depends_on: [b-fix3]
     artifacts: [docs/reviews/cursor-continuity-b.md]
+    status: done
+
+  - id: b-fix4
+    phase: implement
+    agent: ada
+    title: "Review b-fix3 follow-ups before merging to dev: M1 purge harness-state with the space, m1 README paths, m2 always chmod the state root (and deploy.sh ensure_dir), m3 Check continue wording, m4 runner fallback test (Opus)"
+    depends_on: [review-b-fix3]
+    artifacts:
+      - apps/api/src/purge.ts
+      - docs/deleting-data.md
+      - packages/engine/src/runs/harness-state.ts
+      - packages/plugins/cursor/src/resume-check.ts
+      - packages/plugins/cursor/README.md
+      - deploy/homelab/deploy.sh
     status: doing
 
   - id: live-b
