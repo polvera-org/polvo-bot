@@ -1,0 +1,150 @@
+# syntax=docker/dockerfile:1
+#
+# The workspace image (docs/plans/workspace-container.design.md, sections 3, 4, 5 and 14): the
+# one Node process of polvo (API, web app, engine, proxies, pages) plus the tools its harness
+# children use. Built from the repository root:
+#
+#   docker build -f deploy/workspace/Dockerfile -t <name> .
+#
+# Stages:
+#   node     the official Node image for the TARGET platform; only its Node is used
+#   build    on the BUILD machine's platform: full install, compile what the API needs
+#   prod     on the TARGET platform: the built tree with production dependencies only
+#   base     the runtime without the app (Debian 12 slim, Node, tools, users, entrypoint);
+#            development mounts the source over /opt/polvo/current (design 7)
+#   app      base + the built app; the default target
+#
+# No secrets in any layer: no .env (the root .dockerignore keeps them out of the context), no
+# token, no login, no secret build argument. No harness CLI either (amendment 1): they are
+# installed at run time, as polvo, under /opt/polvo-harness.
+
+ARG NODE_IMAGE=node:22-bookworm-slim
+ARG DEBIAN_IMAGE=debian:bookworm-slim
+
+# ── node: the Node runtime for the target platform ────────────────────────────────────────────
+FROM ${NODE_IMAGE} AS node
+
+# ── build: install and compile, on the build machine's own platform ───────────────────────────
+# The same steps as `deploy.sh release` (install --frozen-lockfile, build), limited to what the
+# API serves: @polvo/api with the workspace packages it imports, and @polvo/web (its dist is the
+# web app). tsc and vite output is plain JavaScript, so it is the same on every platform.
+FROM --platform=$BUILDPLATFORM ${NODE_IMAGE} AS build
+ENV CI=true COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+RUN corepack enable pnpm
+WORKDIR /src
+COPY . .
+# The web app's build id (version.json): the context has no .git, so pass the commit.
+ARG POLVO_BUILD=
+RUN pnpm install --frozen-lockfile </dev/null
+RUN VITE_POLVO_BUILD="$POLVO_BUILD" pnpm turbo run build --filter=@polvo/api... --filter=@polvo/web </dev/null \
+ && test -f apps/api/dist/main.js && test -f apps/api/dist/ops/cli.js && test -f apps/web/dist/index.html
+# The tree without any node_modules: the prod stage installs those for the target platform.
+RUN mkdir /out && tar -C /src --exclude=node_modules --exclude=.turbo -cf - . | tar -C /out -xf -
+
+# ── prod: production dependencies, on the TARGET platform ─────────────────────────────────────
+# Platform-specific packages are installed here, not copied from build: @polvo/site-kit depends
+# on vite, which pulls esbuild and rollup binaries per platform, and agents run vite through
+# `polvo-site`. A cross-platform build therefore emulates this one stage.
+FROM node AS prod
+ENV CI=true COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+RUN corepack enable pnpm
+COPY --from=build /out /opt/polvo/current
+WORKDIR /opt/polvo/current
+RUN pnpm install --prod --frozen-lockfile --filter "@polvo/api..." --config.store-dir=/tmp/pnpm-store </dev/null \
+ && rm -rf /tmp/pnpm-store /root/.cache \
+ && chmod -R a+rX,go-w /opt/polvo/current
+
+# ── base: the runtime without the app ─────────────────────────────────────────────────────────
+FROM ${DEBIAN_IMAGE} AS base
+
+# One line per package, why it is here (spike S6 measured the sizes):
+#   ca-certificates  TLS for git, curl and the harness CLIs
+#   curl             the health check; harness installs download with it (S6)
+#   jq               harness installs read the Claude manifest with it (S6)
+#   gpgv             verifies the signed Claude manifest (S6); no full gnupg needed
+#   util-linux       /usr/bin/setpriv (privilege drop) and /usr/bin/prlimit (sandbox slots)
+#   nftables         the entrypoint loads the per-uid egress table (polvo.nft)
+#   git              repos and checkouts; bookworm has 2.39, the API needs 2.38 or newer (S2)
+#   openssh-client   git over ssh
+#   ripgrep          agents call rg from the shell (the CLIs carry their own)
+#   python3          agents run scripts and build tools that need it
+#   build-essential  agents build native packages (design 4.1; first to go if size matters, 4.3)
+#   xz-utils unzip zip  archives agents and package managers unpack
+#   less procps file    everyday shell tools agents expect (ps, file, a pager for git)
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      ca-certificates curl jq gpgv util-linux nftables git openssh-client ripgrep \
+      python3 build-essential xz-utils unzip zip less procps file \
+ && rm -rf /var/lib/apt/lists/*
+
+# Node from the official image of the same Debian release (glibc matches): the binary, npm and
+# corepack. `corepack enable` puts pnpm shims next to node, as `sudo corepack enable` does on the
+# homelab; the exact pnpm is fetched per HOME on first use.
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+ && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
+ && ln -s ../lib/node_modules/corepack/dist/corepack.js /usr/local/bin/corepack \
+ && corepack enable pnpm \
+ && node --version && git --version
+
+# Users (design 5.3). polvo is baked at POLVO_UID/POLVO_GID; the homelab passes its own numbers
+# at run time and the entrypoint rewrites that one line (so data on disk keeps matching). The pool
+# users are baked for fixed ranges, each with a group of the same number, as `deploy.sh install`
+# makes them (no login, no home, locked password); polvo is in every agent group and in no
+# untrusted group. POLVO_AGENT_POOL and POLVO_UNTRUSTED_POOL must lie inside these ranges.
+ARG POLVO_UID=60999
+ARG POLVO_GID=60999
+ARG AGENT_UIDS=61000-61255
+ARG UNTRUSTED_UIDS=62000-62063
+RUN set -eu; \
+    groupadd --gid "$POLVO_GID" polvo; \
+    useradd --no-log-init --uid "$POLVO_UID" --gid polvo --no-create-home --home-dir /var/lib/polvo \
+      --shell /usr/sbin/nologin --comment "polvo-bot service" polvo; \
+    groups=""; \
+    for uid in $(seq "${AGENT_UIDS%-*}" "${AGENT_UIDS#*-}"); do \
+      groupadd --gid "$uid" "polvo-agent-$uid"; \
+      useradd --no-log-init --uid "$uid" --gid "$uid" --no-create-home --home-dir /nonexistent \
+        --shell /usr/sbin/nologin --comment "polvo harness user" "polvo-agent-$uid"; \
+      groups="$groups${groups:+,}polvo-agent-$uid"; \
+    done; \
+    usermod --append --groups "$groups" polvo; \
+    for uid in $(seq "${UNTRUSTED_UIDS%-*}" "${UNTRUSTED_UIDS#*-}"); do \
+      groupadd --gid "$uid" "polvo-untrusted-$uid"; \
+      useradd --no-log-init --uid "$uid" --gid "$uid" --no-create-home --home-dir /nonexistent \
+        --shell /usr/sbin/nologin --comment "polvo sandbox slot" "polvo-untrusted-$uid"; \
+    done; \
+    # The harness CLIs' install root (amendment 1): written by polvo only, read by the pool.
+    install -d -o polvo -g polvo -m 0755 /opt/polvo-harness; \
+    install -d -o root -g root -m 0755 /opt/polvo/workspace; \
+    printf 'IMAGE_POLVO_UID=%s\nIMAGE_POLVO_GID=%s\nIMAGE_AGENT_UIDS=%s\nIMAGE_UNTRUSTED_UIDS=%s\n' \
+      "$POLVO_UID" "$POLVO_GID" "$AGENT_UIDS" "$UNTRUSTED_UIDS" >/opt/polvo/workspace/image.env
+
+# The firewall template stays where it is (deploy/homelab/polvo.nft); the entrypoint renders it.
+COPY --chmod=0644 deploy/homelab/polvo.nft /opt/polvo/workspace/polvo.nft
+COPY --chmod=0755 deploy/workspace/entrypoint.sh /opt/polvo/workspace/entrypoint.sh
+
+ENV NODE_ENV=production \
+    PATH=/usr/local/bin:/usr/bin:/bin \
+    POLVO_DATA_DIR=/var/lib/polvo \
+    POLVO_WEB_DIST=/opt/polvo/current/apps/web/dist
+WORKDIR /opt/polvo/current/apps/api
+EXPOSE 4420 4430
+
+# Runs as root on purpose: the entrypoint loads nftables (NET_ADMIN), then drops to polvo with
+# five capabilities before anything of the app runs. There is no USER line for that reason.
+ENTRYPOINT ["/opt/polvo/workspace/entrypoint.sh"]
+CMD ["serve"]
+
+# ── app: the runtime with the built app ───────────────────────────────────────────────────────
+FROM base AS app
+ARG POLVO_BUILD=
+LABEL org.opencontainers.image.title="polvo" \
+      org.opencontainers.image.description="Polvo workspace: the API, web app and agent harness host" \
+      org.opencontainers.image.source="https://github.com/polvera-org/polvo-bot" \
+      org.opencontainers.image.licenses="AGPL-3.0-only" \
+      org.opencontainers.image.revision="${POLVO_BUILD}"
+COPY --from=prod /opt/polvo/current /opt/polvo/current
+# /health answers 200 with the database up, 503 without; migrations run before the port opens.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --retries=3 \
+  CMD curl -fsS --max-time 4 -o /dev/null "http://127.0.0.1:${POLVO_PORT:-4420}/health" || exit 1

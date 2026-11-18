@@ -1,0 +1,37 @@
+# Build context of deploy/workspace/Dockerfile (built from the repository root). What stays out:
+# secrets, anything installed or built on the host (the image installs and builds its own, for
+# Linux), local data and logs, and what the image never uses.
+
+# Secrets: never in the context, so never in a layer.
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+
+# Installed and built on the host.
+**/node_modules
+**/dist
+**/.turbo
+**/*.tsbuildinfo
+**/.vite
+.pnpm-store
+
+# Local data, logs and test output.
+.dev
+.data
+**/*.log
+**/coverage
+**/test-results
+**/playwright-report
+e2e/screenshots
+apps/web/test/screenshots
+
+# Not used by the image.
+.git
+.github
+.claude
+.ministack
+.vscode
+.idea
+**/.DS_Store
+docs
