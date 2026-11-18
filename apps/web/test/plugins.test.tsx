@@ -183,6 +183,39 @@ describe("settings", () => {
   });
 });
 
+describe("Continue chats", () => {
+  it("the switch is off and disabled with the reason until Check continue passes, then it can be saved on", async () => {
+    const user = userEvent.setup();
+    const { server } = renderApp("/plugins/cursor", polvera);
+    const toggle = await screen.findByRole("switch", { name: "Continue chats (experimental)" });
+    expect(toggle).toBeDisabled();
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    expect(screen.getByText(/Off for now\./)).toHaveTextContent(/Not checked yet/);
+    // The server refuses it too, whatever the page does.
+    const refused = await server.fetch("/api/plugins/cursor", {
+      method: "PATCH",
+      headers: { "x-space-id": SPACE.polvera, "content-type": "application/json" },
+      body: JSON.stringify({ config: { continueChats: true } }),
+    });
+    expect(refused.status).toBe(400);
+
+    await user.click(screen.getByRole("button", { name: "Check continue" }));
+    expect(await screen.findByText(/remembered the first prompt/)).toBeInTheDocument();
+    await waitFor(() => expect(toggle).toBeEnabled());
+    expect(screen.queryByText(/Off for now\./)).toBeNull();
+    await user.click(toggle);
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(async () => {
+      const after = await plugins(server, SPACE.polvera);
+      expect(
+        (after.find((p) => p.id === "cursor")?.state as { config?: Record<string, unknown> })
+          ?.config?.continueChats,
+      ).toBe(true);
+    });
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+  });
+});
+
 describe("switching", () => {
   it("switching on without the keys is allowed and says what is missing", async () => {
     const user = userEvent.setup();

@@ -1,21 +1,38 @@
 // "Continue chats": when runs may resume a Cursor chat (the setting, a passed check, the same CLI
 // version), and the "Check continue" button itself, against fixtures and a stand-in CLI. No real
 // `cursor-agent`, no network.
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 
-import type { HarnessEvent } from "@polvo/kernel";
-import { createTestHost } from "@polvo/kernel/testing";
+import { PluginConfigError, type HarnessEvent, type RunRequest } from "@polvo/kernel";
+import {
+  collectRun,
+  createTestHost,
+  removeRunDirs,
+  tempRunRequest,
+  type TestHost,
+} from "@polvo/kernel/testing";
 
 import { NOT_SIGNED_IN } from "../src/auth.js";
 import { createCursorPlugin } from "../src/plugin.js";
 import {
   CONTINUE_CHATS,
+  continueLock,
   createResumeChecks,
   effectiveResume,
   judgeResumeCheck,
+  parseCheckRecord,
+  RESUME_CHECK_KEY,
   resumeCheck,
   summarizeCheckRun,
   type CheckRun,
@@ -84,6 +101,9 @@ describe("judging the check on fixture streams", () => {
       second: resumedRun("check-resumed", CHAT),
     });
     expect(r.passed).toBe(true);
+    // A pass proves the CLI continues a chat, not the space's folder rights: it says so.
+    expect(r.message).toMatch(/ran as polvo's own user in a throwaway folder/);
+    expect(r.message).toMatch(/cannot keep its chat says so and starts a fresh one/);
   });
 
   it("the word is matched without regard to case", () => {
@@ -170,6 +190,7 @@ function standIn(
       `[ "$CURSOR_API_KEY" = "${KEY}" ] || [ -f "$HOME/.cursor/auth.json" ] || { echo "Authentication required" >&2; exit 1; }`,
       'resume=""; prev=""',
       'for a in "$@"; do [ "$prev" = "--resume" ] && resume="$a"; prev="$a"; done',
+      '[ -n "$CONFIG_LOG" ] && echo "$CURSOR_CONFIG_DIR" >> "$CONFIG_LOG"',
       `store="${store}"`,
       'mkdir -p "$store"',
       'if [ -z "$resume" ]; then',
@@ -194,6 +215,17 @@ describe("the check against a stand-in CLI", () => {
     const { bin } = standIn("resumes");
     const r = await resumeCheck({ bin, env: checkEnv() });
     expect(r).toEqual({ passed: true, message: expect.stringMatching(/continued a chat/) });
+  });
+
+  it("keeps the chats where real runs do: <stateDir>/cursor/<key>, the same for both prompts", async () => {
+    const { bin } = standIn("resumes");
+    const log = join(temp(), "config-dirs");
+    const r = await resumeCheck({ bin, env: { ...checkEnv(), CONFIG_LOG: log } });
+    expect(r.passed).toBe(true);
+    const dirs = readFileSync(log, "utf8").trim().split("\n");
+    expect(dirs).toHaveLength(2);
+    expect(dirs[0]).toMatch(/polvo-cursor-resume-check-[^/]+\/state\/cursor\/[0-9a-f]{16}$/);
+    expect(dirs[1]).toBe(dirs[0]);
   });
 
   it("fails when the CLI starts a new chat, forgets the word or refuses to resume", async () => {
@@ -242,6 +274,16 @@ describe("the check against a stand-in CLI", () => {
   });
 });
 
+/** The stored "Continue chats" setting of the host's space. */
+const stored = (host: TestHost) =>
+  host.store.rows.get(host.space.id)?.find((r) => r.pluginId === "cursor")?.config[CONTINUE_CHATS];
+/** What the registered harness would do on the next run. */
+const resumeNow = (host: TestHost) => host.registry.harness("cursor")!.capabilities.resume;
+const locks = (host: TestHost) => host.kernel.settingLocks(host.space.id, "cursor");
+/** What the plugin keeps for itself in the host's space. */
+const dataOf = (host: TestHost) =>
+  host.store.rows.get(host.space.id)?.find((r) => r.pluginId === "cursor")?.data ?? {};
+
 describe("the Check continue button", () => {
   async function hosted(bin: string, config: Record<string, unknown> = {}, checkWaitMs?: number) {
     return createTestHost({
@@ -266,7 +308,7 @@ describe("the Check continue button", () => {
     }
   });
 
-  it("setting on and check passed: runs continue; a CLI update turns it off until checked again", async () => {
+  it("setting on and check passed: runs continue; a CLI update switches the setting off", async () => {
     const { bin } = standIn("resumes");
     const host = await hosted(bin, { [CONTINUE_CHATS]: true });
     try {
@@ -277,13 +319,27 @@ describe("the Check continue button", () => {
       expect(harness.capabilities.resume).toBe(true);
       const health = await host.kernel.health(host.space.id, "cursor");
       expect(health.detail?.limits).toMatch(/continues each chat/);
+      expect(stored(host)).toBe(true);
 
       writeFileSync(bin, standInScript(bin).replace(V1, V2));
       await host.kernel.health(host.space.id, "cursor");
       expect(harness.capabilities.resume).toBe(false);
+      // Saved off, with the reason, so the page never shows it on.
+      expect(stored(host)).toBe(false);
+      expect(resumeNow(host)).toBe(false);
+      expect(await locks(host)).toEqual({
+        [CONTINUE_CHATS]: expect.stringContaining(`${V2} is installed now`),
+      });
 
+      // A new check lets the owner switch it on again; it stays off until they do.
       await host.kernel.action(host.space.id, "cursor", "checkResume");
-      expect(harness.capabilities.resume).toBe(true);
+      expect(await locks(host)).toEqual({});
+      expect(resumeNow(host)).toBe(false);
+      await host.kernel.reconfigure(host.space.id, "cursor", {
+        binaryPath: bin,
+        [CONTINUE_CHATS]: true,
+      });
+      expect(resumeNow(host)).toBe(true);
     } finally {
       await host.dispose();
     }
@@ -305,6 +361,7 @@ describe("the Check continue button", () => {
       const r = await host.kernel.action(host.space.id, "cursor", "checkResume");
       expect(r).toEqual({ ok: false, message: expect.stringMatching(/stays off/) });
       expect(host.registry.harness("cursor")!.capabilities.resume).toBe(false);
+      expect(stored(host)).toBe(false);
     } finally {
       await host.dispose();
     }
@@ -317,9 +374,19 @@ describe("the Check continue button", () => {
     try {
       const first = await host.kernel.action(host.space.id, "cursor", "checkResume");
       expect(first).toEqual({ ok: false, message: expect.stringMatching(/Still checking/) });
+      // On with no check yet (stored before checks were kept): switched off, with the reason.
+      expect(stored(host)).toBe(false);
       await new Promise((r) => setTimeout(r, 3_000));
       const second = await host.kernel.action(host.space.id, "cursor", "checkResume");
-      expect(second).toEqual({ ok: true, message: expect.stringMatching(/Continue chats is on/) });
+      expect(second).toEqual({
+        ok: true,
+        message: expect.stringMatching(/Switch on Continue chats/),
+      });
+      expect(await locks(host)).toEqual({});
+      await host.kernel.reconfigure(host.space.id, "cursor", {
+        binaryPath: bin,
+        [CONTINUE_CHATS]: true,
+      });
       expect(host.registry.harness("cursor")!.capabilities.resume).toBe(true);
     } finally {
       await host.dispose();
@@ -350,6 +417,7 @@ describe("pressing Check continue, with a stand-in probe and check", () => {
     const r = await checks.press({
       space: "s",
       settingOn: true,
+      save: () => Promise.resolve(),
       probe: async () => {
         await sleep(300);
         return { ok: true, version: V1 };
@@ -372,6 +440,7 @@ describe("pressing Check continue, with a stand-in probe and check", () => {
         settingOn: true,
         probe: () => Promise.resolve({ ok: true, version: V1 }),
         run,
+        save: () => Promise.resolve(),
       });
     let runs = 0;
     const slow = async () => {
@@ -394,3 +463,230 @@ describe("pressing Check continue, with a stand-in probe and check", () => {
 });
 
 const standInScript = (bin: string): string => readFileSync(bin, "utf8");
+
+describe("a passed check is kept, and the setting never says on while runs start fresh chats", () => {
+  const passedV1: ResumeCheckRecord = {
+    passed: true,
+    cliVersion: V1,
+    checkedAt: "2026-11-18T13:00:00.000Z",
+  };
+  const runs: RunRequest[] = [];
+  afterAll(() => runs.forEach(removeRunDirs));
+
+  async function hosted(
+    bin: string,
+    o: { config?: Record<string, unknown>; data?: Record<string, unknown> } = {},
+  ) {
+    const host = await createTestHost({
+      plugins: [createCursorPlugin()],
+      env: {},
+      secrets: { cursor: { apiKey: KEY } },
+      config: { cursor: { binaryPath: bin, ...o.config } },
+      ...(o.data ? { data: { cursor: o.data } } : {}),
+    });
+    // `enable` reads the CLI version in the background; a run before that starts a fresh chat.
+    await vi.waitFor(async () => {
+      await host.kernel.health(host.space.id, "cursor");
+      expect(host.registry.harness("cursor")).toBeDefined();
+    });
+    return host;
+  }
+
+  it("regression (live, 13:23 deploy): a passed check survives a restart", async () => {
+    const { bin } = standIn("resumes");
+    const first = await createTestHost({
+      plugins: [createCursorPlugin()],
+      env: {},
+      secrets: { cursor: { apiKey: KEY } },
+      config: { cursor: { binaryPath: bin, [CONTINUE_CHATS]: true } },
+    });
+    let kept: Record<string, unknown>;
+    try {
+      await first.kernel.action(first.space.id, "cursor", "checkResume");
+      expect(resumeNow(first)).toBe(true);
+      kept = dataOf(first);
+      expect(parseCheckRecord(kept[RESUME_CHECK_KEY])).toMatchObject({
+        passed: true,
+        cliVersion: V1,
+      });
+    } finally {
+      await first.dispose();
+    }
+    // A new kernel and a new plugin object over what was stored: as after a deploy.
+    const host = await hosted(bin, { config: { [CONTINUE_CHATS]: true }, data: kept });
+    try {
+      expect(resumeNow(host)).toBe(true);
+      expect(stored(host)).toBe(true);
+      expect(await locks(host)).toEqual({});
+    } finally {
+      await host.dispose();
+    }
+  });
+
+  it("after a restart, another CLI version switches it off and says why", async () => {
+    const { bin } = standIn("resumes", V2);
+    const host = await hosted(bin, {
+      config: { [CONTINUE_CHATS]: true },
+      data: { [RESUME_CHECK_KEY]: passedV1 },
+    });
+    try {
+      expect(resumeNow(host)).toBe(false);
+      expect(stored(host)).toBe(false);
+      expect((await locks(host))[CONTINUE_CHATS]).toMatch(
+        /ran on Cursor 2026\.11\.10.*; 2026\.12\.01.* is installed now/,
+      );
+    } finally {
+      await host.dispose();
+    }
+  });
+
+  it("a stored check that is not exactly a check counts as none", async () => {
+    for (const bad of [
+      "passed",
+      { passed: "yes", cliVersion: V1, checkedAt: "x" },
+      { passed: true, cliVersion: 7, checkedAt: "x" },
+      [passedV1],
+      null,
+    ]) {
+      expect(parseCheckRecord(bad)).toBeNull();
+    }
+    const { bin } = standIn("resumes");
+    const host = await hosted(bin, {
+      config: { [CONTINUE_CHATS]: true },
+      data: { [RESUME_CHECK_KEY]: { ...passedV1, passed: "true" } },
+    });
+    try {
+      expect(resumeNow(host)).toBe(false);
+      expect(stored(host)).toBe(false);
+      expect((await locks(host))[CONTINUE_CHATS]).toMatch(/Not checked yet/);
+    } finally {
+      await host.dispose();
+    }
+  });
+
+  it("the lock: what the page says and when the kernel may switch it off", () => {
+    expect(continueLock(null, V1)).toMatchObject({
+      final: true,
+      reason: expect.stringMatching(/Press Check continue/),
+    });
+    expect(continueLock({ ...passedV1, passed: false }, V1)).toMatchObject({ final: true });
+    expect(continueLock({ ...passedV1, cliVersion: null }, V1)).toMatchObject({ final: true });
+    expect(continueLock(passedV1, V2)).toMatchObject({ final: true });
+    // The installed version is not read yet: shown off, not switched off.
+    expect(continueLock(passedV1, null)).toMatchObject({ final: false });
+    expect(continueLock(passedV1, V1)).toBeNull();
+  });
+
+  it("cannot be switched on without a passed check for the installed CLI", async () => {
+    const { bin } = standIn("resumes");
+    const host = await hosted(bin);
+    try {
+      const save = host.kernel.reconfigure(host.space.id, "cursor", {
+        binaryPath: bin,
+        [CONTINUE_CHATS]: true,
+      });
+      await expect(save).rejects.toBeInstanceOf(PluginConfigError);
+      await save.catch((err: PluginConfigError) =>
+        expect(err.issues).toEqual([
+          { key: CONTINUE_CHATS, message: expect.stringMatching(/Not checked yet/) },
+        ]),
+      );
+      await host.kernel.action(host.space.id, "cursor", "checkResume");
+      await host.kernel.reconfigure(host.space.id, "cursor", {
+        binaryPath: bin,
+        [CONTINUE_CHATS]: true,
+      });
+      expect(resumeNow(host)).toBe(true);
+    } finally {
+      await host.dispose();
+    }
+  });
+
+  it("the settings save cannot write the check: only the plugin can", async () => {
+    const { bin } = standIn("resumes");
+    const host = await hosted(bin);
+    try {
+      await expect(
+        host.kernel.reconfigure(host.space.id, "cursor", {
+          binaryPath: bin,
+          [RESUME_CHECK_KEY]: passedV1,
+        }),
+      ).rejects.toBeInstanceOf(PluginConfigError);
+      expect(dataOf(host)[RESUME_CHECK_KEY]).toBeUndefined();
+    } finally {
+      await host.dispose();
+    }
+  });
+
+  it("a result that cannot be kept counts as no check, not as the older one", async () => {
+    const { bin } = standIn("resumes");
+    const host = await hosted(bin, {
+      config: { [CONTINUE_CHATS]: true },
+      data: { [RESUME_CHECK_KEY]: passedV1 },
+    });
+    try {
+      expect(resumeNow(host)).toBe(true);
+      host.store.failDataWith = new Error("database down");
+      const r = await host.kernel.action(host.space.id, "cursor", "checkResume");
+      expect(r).toEqual({
+        ok: false,
+        message: expect.stringMatching(/could not keep the result \(database down\)/),
+      });
+      expect(resumeNow(host)).toBe(false);
+      host.store.failDataWith = null;
+    } finally {
+      await host.dispose();
+    }
+  });
+
+  it("live (b-fix5): setting on, Check continue through the kernel, then the next run keeps and continues its chat, no save between", async () => {
+    const { bin } = standIn("resumes");
+    const host = await createTestHost({
+      plugins: [createCursorPlugin()],
+      env: {},
+      secrets: { cursor: { apiKey: KEY } },
+      config: { cursor: { binaryPath: bin, [CONTINUE_CHATS]: true } },
+    });
+    try {
+      // What `POST /api/plugins/cursor/actions/checkResume` calls.
+      const r = await host.kernel.action(host.space.id, "cursor", "checkResume");
+      expect(r.ok).toBe(true);
+      // No settings save in between.
+      expect(host.store.saves.filter((s) => s.state.pluginId === "cursor")).toHaveLength(0);
+      // What the engine does: look the harness up for the space, then start a run in a folder.
+      const harness = host.kernel.registry(host.space.id).harness("cursor")!;
+      expect(harness.capabilities.resume).toBe(true);
+      const stateDir = temp();
+      const first = tempRunRequest({
+        stateDir,
+        prompt: `Remember the word ${WORD}. Reply with ok.`,
+      });
+      runs.push(first);
+      const started = await collectRun(await harness.start(first));
+      expect(started.events).toContainEqual({ kind: "conversation", id: CHAT });
+      expect(
+        readFileSync(join(stateDir, "cursor", readdirKey(stateDir), "chats", CHAT), "utf8").trim(),
+      ).toBe(WORD);
+      const second = {
+        ...tempRunRequest({ stateDir }),
+        workdir: first.workdir,
+        conversationId: CHAT,
+      };
+      runs.push(second);
+      const resumed = await collectRun(await harness.resume(second));
+      expect(resumed.events).toContainEqual(expect.objectContaining({ kind: "result", ok: true }));
+      expect(resumed.events.filter((e) => e.kind === "conversation")).toEqual([
+        { kind: "conversation", id: CHAT },
+      ]);
+    } finally {
+      await host.dispose();
+    }
+  });
+});
+
+/** The one chat folder key under `<stateDir>/cursor`. */
+function readdirKey(stateDir: string): string {
+  const keys = readdirSync(join(stateDir, "cursor"));
+  expect(keys).toHaveLength(1);
+  return keys[0]!;
+}

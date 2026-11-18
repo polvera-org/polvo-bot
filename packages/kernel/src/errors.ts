@@ -17,6 +17,8 @@ export type KernelErrorCode =
   | "invalid_registration"
   | "scope_disposed"
   | "invalid_config"
+  /** `PluginData.set` with a bad key, a value that is not JSON, or more than the size limit. */
+  | "invalid_data"
   | "unknown_action"
   | "disposed"
   /** A plugin call ran past its deadline (`guard`, see `PluginTimeout`). */

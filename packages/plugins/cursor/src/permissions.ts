@@ -74,10 +74,11 @@ export const SENSITIVE_HOME = [
 ];
 
 /**
- * Where runs that may be resumed keep their chats, under the space HOME (`configDirFor`): one
- * folder per checkout, every session and agent of the space side by side. A run reads none of
- * them, its own included (the CLI reads its chat itself, not through the agent's tools), and
- * writes none.
+ * Where runs that may be resumed kept their chats under the space HOME (`configDirFor` without a
+ * stateDir): one folder per checkout, every session and agent of the space side by side. A run
+ * reads none of them, its own included (the CLI reads its chat itself, not through the agent's
+ * tools), and writes none. The same holds for the whole `RunRequest.stateDir`, where they are
+ * kept now; this one stays denied too.
  */
 export const CHAT_STORE = ".polvo/cursor";
 
@@ -289,6 +290,7 @@ export function cursorPermissions(o: CursorConfigInput): { allow: string[]; deny
     // Other sessions' chats are whole transcripts: file contents and command output included.
     // They sit four folders down (`<sha16>/chats/<md5>/<id>/store.db`), hence the `/**` rules.
     ...homes.flatMap((h) => readWriteTree(resolve(h, CHAT_STORE))),
+    ...(req.stateDir ? readWriteTree(resolve(req.stateDir)) : []),
     ...writeTree(resolve(req.runDir)),
     ...writeTree(resolve(o.configDir)),
     // The agent's memory is linked into the workdir from outside it: its root stays open too.
@@ -440,10 +442,17 @@ export async function homeExecFiles(home: string, o: HomeCheckOptions = {}): Pro
   return files.filter((_, i) => present[i]);
 }
 
-/** Says which file and why, and how to move it aside; the same for a space and development. */
-export const homeExecRefused = (files: string[]): string => {
+/**
+ * Says which file and why, and what to do: in a space (a run user) an earlier run may have
+ * written it; in development (`space` false) it is the owner's own home folder.
+ */
+export const homeExecRefused = (files: string[], o: { space: boolean }): string => {
   const one = files.length === 1;
-  return `Cursor's home folder holds ${one ? "a file" : "files"} that make Cursor start other programs on every run (${files.join(", ")}). polvo does not run Cursor while ${one ? "it is" : "they are"} there: a program listed there would start with the run's Cursor key, whatever the run is allowed to do. polvo never writes ${one ? "this file" : "these files"} there: its own mcp.json goes only into a fresh home folder made for one run with polvo's tools. In development this is your own home folder: move ${one ? "it" : "them"} aside while polvo runs Cursor (for example, rename to ${files[0]}.off). In a space, an earlier run may have written ${one ? "it" : "them"}: look at what ${one ? "it starts" : "they start"}, then remove ${one ? "it" : "them"}.`;
+  const it = one ? "it" : "them";
+  const what = `Cursor's home folder holds ${one ? "a file that makes" : "files that make"} Cursor start other programs on every run (${files.join(", ")}). polvo does not run Cursor while ${one ? "it is" : "they are"} there: a program listed there would start with the run's Cursor key, whatever the run is allowed to do. polvo never writes ${one ? "this file" : "these files"} there: its own mcp.json goes only into a fresh home folder made for one run with polvo's tools.`;
+  return o.space
+    ? `${what} An earlier run in this space may have written ${it}: look at what ${one ? "it starts" : "they start"}, then remove ${it}.`
+    : `${what} This is your own home folder: move ${it} aside while polvo runs Cursor (for example, rename ${one ? "it" : "each"} to ${one ? `${files[0]}.off` : "<name>.off"}).`;
 };
 
 /**
@@ -452,7 +461,8 @@ export const homeExecRefused = (files: string[]): string => {
  */
 export async function refuseHomeExec(homes: string[], o: HomeCheckOptions = {}): Promise<void> {
   const found = (await Promise.all([...new Set(homes)].map((h) => homeExecFiles(h, o)))).flat();
-  if (found.length) throw new Error(homeExecRefused([...new Set(found)]));
+  if (found.length)
+    throw new Error(homeExecRefused([...new Set(found)], { space: Boolean(o.runAs) }));
 }
 
 /**

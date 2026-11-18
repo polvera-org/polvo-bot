@@ -34,14 +34,18 @@ import {
   resolveBin,
   type CursorCli,
 } from "./harness.js";
-import { APP_TOOLS, toolsCheck } from "./mcp-check.js";
+import { APP_TOOLS, TOOLS_CHECK_KEY, toolsCheck } from "./mcp-check.js";
 import { createModelCache, type ModelCache } from "./model-cache.js";
 import { CURSOR_DEFAULT_MODEL, CURSOR_MODELS } from "./models.js";
 import {
   CONTINUE_CHATS,
+  continueLock,
   createResumeChecks,
   effectiveResume,
+  parseCheckRecord,
+  RESUME_CHECK_KEY,
   resumeCheck,
+  type ResumeCheckRecord,
 } from "./resume-check.js";
 
 export const CURSOR_PLUGIN_ID = "cursor";
@@ -194,7 +198,7 @@ const CURSOR_MANIFEST: PluginManifest = {
         key: CONTINUE_CHATS,
         kind: "toggle",
         label: "Continue chats (experimental)",
-        help: "Each message continues the agent's Cursor chat instead of starting a new one. Works only after Check continue has passed on the installed Cursor CLI version; after a CLI update, run the check again.",
+        help: "Each message continues the agent's Cursor chat instead of starting a new one. It can be switched on once Check continue has passed on the installed Cursor CLI version, and it switches off when a check fails or the CLI is updated.",
         default: false,
       },
       {
@@ -238,16 +242,22 @@ export function createCursorPlugin(o: { checkWaitMs?: number } = {}): Plugin {
   // One CLI record per space: every probe (health, test prompt) writes the version it read, and the
   // registered harness reads it for the capabilities that depend on the CLI (`extraDirs`).
   const clis = new Map<string, CursorCli>();
+  // The version a space's last scope knew, by binary: a settings save (a new scope) starts from it
+  // instead of from nothing, so "Continue chats" does not read as unchecked until the next probe.
+  const lastKnown = new Map<string, { bin: string; version: string | null }>();
   const cliOf = (ctx: SpaceContext): CursorCli => {
     let cli = clis.get(ctx.space.id);
     if (!cli) clis.set(ctx.space.id, (cli = createCursorCli()));
     return cli;
   };
 
-  // The last "Check continue" and "Check tools" per space, in memory (see resume-check.ts).
+  // The last "Check continue" and "Check tools" of a space are in the plugin's data, so they
+  // outlive a restart (see resume-check.ts). Read at every run: a check that passes or fails
+  // counts from the next run.
   const checkContinue = {
     checks: createResumeChecks({ waitMs: o.checkWaitMs }),
     setting: CONTINUE_CHATS,
+    key: RESUME_CHECK_KEY,
     run: resumeCheck,
   };
   const checkTools = {
@@ -256,12 +266,15 @@ export function createCursorPlugin(o: { checkWaitMs?: number } = {}): Plugin {
       labels: { setting: "Polvo's tools", button: "Check tools" },
     }),
     setting: APP_TOOLS,
+    key: TOOLS_CHECK_KEY,
     run: toolsCheck,
   };
+  const checkOf = (c: typeof checkContinue, ctx: SpaceContext): ResumeCheckRecord | null =>
+    c.checks.unkept(ctx.space.id) ? null : parseCheckRecord(ctx.data.get(c.key));
   const enabledBy = (c: typeof checkContinue, ctx: SpaceContext, cli: CursorCli) =>
     effectiveResume({
       setting: ctx.config[c.setting],
-      check: c.checks.record(ctx.space.id),
+      check: checkOf(c, ctx),
       version: cli.version,
     });
 
@@ -298,6 +311,7 @@ export function createCursorPlugin(o: { checkWaitMs?: number } = {}): Plugin {
           ? { estimateFactor: ctx.config.estimateFactor }
           : {}),
       }),
+      log: ctx.log,
     });
 
   return definePlugin({
@@ -309,18 +323,23 @@ export function createCursorPlugin(o: { checkWaitMs?: number } = {}): Plugin {
     enable(ctx) {
       const cache = newModelCache(ctx);
       modelCaches.set(ctx.space.id, cache);
-      // `enable` runs again on a settings save (maybe a new binary): a fresh CLI record.
-      const cli = createCursorCli();
+      // `enable` runs again on a settings save (maybe a new binary): a fresh CLI record, with the
+      // version the last scope knew when the binary is the same.
+      const bin = binOf(ctx);
+      const known = lastKnown.get(ctx.space.id);
+      const seeded = known?.bin === bin ? known.version : null;
+      const cli = createCursorCli(seeded);
       clis.set(ctx.space.id, cli);
       ctx.onDispose(() => {
         if (modelCaches.get(ctx.space.id) === cache) modelCaches.delete(ctx.space.id);
+        lastKnown.set(ctx.space.id, { bin, version: cli.version });
         if (clis.get(ctx.space.id) === cli) clis.delete(ctx.space.id);
       });
       ctx.register.harness(harnessFor(ctx, cache, cli));
       // Read the version now, so the capabilities are right before the first health check. A
       // probe that ran meanwhile wins.
-      void readCliVersion({ bin: binOf(ctx), searchPath: host.searchPath }).then((v) => {
-        if (cli.version === null) cli.version = v;
+      void readCliVersion({ bin, searchPath: host.searchPath }).then((v) => {
+        if (cli.version === seeded && v !== null) cli.version = v;
       });
     },
     async health(ctx) {
@@ -345,6 +364,11 @@ export function createCursorPlugin(o: { checkWaitMs?: number } = {}): Plugin {
         },
       };
     },
+    // "Continue chats" only with a passed check for the installed CLI: the kernel refuses to switch
+    // it on otherwise, and switches it off when a check fails or a probe reads another version.
+    settingLocks: (ctx) => ({
+      [CONTINUE_CHATS]: continueLock(checkOf(checkContinue, ctx), cliOf(ctx).version),
+    }),
     async action(ctx, id) {
       if (id !== "testPrompt" && id !== "checkResume" && id !== "checkTools")
         return { ok: false, message: `Unknown action ${id}.` };
@@ -370,6 +394,7 @@ export function createCursorPlugin(o: { checkWaitMs?: number } = {}): Plugin {
             authLender(ctx, host)((auth) =>
               withProbeEnv((env) => c.run({ bin, env: { ...env, ...authEnv(auth) } })),
             ),
+          save: (record) => ctx.data.set(c.key, record),
         });
       }
       const health = await probe();

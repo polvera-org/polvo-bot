@@ -28,6 +28,7 @@ import {
   STAT_BIN,
   cursorPermissions,
   homeExecFiles,
+  homeExecRefused,
   repoPermissionFiles,
 } from "../src/permissions.js";
 import { toolsCheck } from "../src/mcp-check.js";
@@ -117,6 +118,26 @@ describe("the harness refuses a planted permission file", () => {
 // F1 (review C): the S-02 scan stops at HOME, but cursor-agent reads `<HOME>/.cursor/mcp.json`
 // itself and spawns its stdio servers, with the run's key in their env.
 describe("the harness refuses a HOME whose .cursor would start a program", () => {
+  it("the refusal: the verb agrees, and the advice fits development or a space", () => {
+    const one = ["/h/.cursor/mcp.json"];
+    const two = ["/h/.cursor/mcp.json", "/h/.cursor/hooks.json"];
+    const dev = homeExecRefused(one, { space: false });
+    expect(dev).toMatch(/holds a file that makes Cursor start other programs/);
+    expect(dev).toMatch(
+      /your own home folder: move it aside .*rename it to \/h\/\.cursor\/mcp\.json\.off/,
+    );
+    expect(dev).not.toMatch(/earlier run/);
+    const space = homeExecRefused(two, { space: true });
+    expect(space).toMatch(/holds files that make Cursor start other programs/);
+    expect(space).toMatch(
+      /An earlier run in this space may have written them: look at what they start, then remove them\./,
+    );
+    expect(space).not.toMatch(/own home folder|development/);
+    expect(homeExecRefused(two, { space: false })).toMatch(
+      /move them aside .*rename each to <name>\.off/,
+    );
+  });
+
   // A CLI that only leaves a mark: so a test can tell whether a child was spawned at all.
   const markingCli = () => {
     const dir = temp();

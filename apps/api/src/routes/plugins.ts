@@ -134,6 +134,11 @@ async function pluginDto(deps: ApiDeps, space: SpaceRef, id: string, stored: Map
     .map((c) => c.slot)
     .filter((s): s is string => typeof s === "string" && secretKeys.has(s));
   const row = stored.get(id);
+  // Toggles the plugin keeps off for now (Cursor's "Continue chats" without a passed check): sent
+  // as off, whatever is stored, with the reason, so the page never shows on what does not work.
+  const locked = await deps.kernel.settingLocks(space.id, id);
+  const config = { ...((row?.config as Record<string, unknown> | undefined) ?? {}) };
+  for (const k of Object.keys(locked)) config[k] = false;
   const key = `${space.id}:${id}`;
   const health = status?.health ? healthDto(manifest, status.health, checkedAt.get(key) ?? new Date().toISOString()) : null;
   let guide: unknown = null;
@@ -164,8 +169,9 @@ async function pluginDto(deps: ApiDeps, space: SpaceRef, id: string, stored: Map
       pluginId: id,
       enabled,
       enabledAt: row?.enabledAt ? row.enabledAt.toISOString() : null,
-      config: (row?.config as Record<string, unknown> | undefined) ?? {},
+      config,
       secretsSet: slots,
+      ...(Object.keys(locked).length ? { locked } : {}),
     },
     status: {
       enabled,

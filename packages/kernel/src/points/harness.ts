@@ -193,6 +193,15 @@ export interface RunRequest {
   extraDirs?: string[];
   /** Private per-run directory for config files. Whatever `prepare` writes there is removed by `cleanup`. */
   runDir: string;
+  /**
+   * The space's folder for state a harness keeps across runs (a CLI's chat store), absolute.
+   * Outside `home`, owned by the host: the run's group (`runAs.gid`) may enter and read it but
+   * not write it, so the adapter makes the folders it needs inside and gives each to that group
+   * itself. Every run of the space gets the same one, whatever the harness: put state under a
+   * folder named for the harness. Never set for an untrusted run, nor by an engine that predates
+   * it: then keep no state across runs, or keep it where the adapter kept it before.
+   */
+  stateDir?: string;
   /** Null on the first run of a session (a thread segment). */
   conversationId: string | null;
   model: string | null;

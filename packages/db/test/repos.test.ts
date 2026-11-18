@@ -61,6 +61,8 @@ import {
   recordSpend,
   runSpend,
   runWithTenant,
+  getPluginState,
+  savePluginData,
   savePluginState,
   setAgentCredentials,
   listGrantedCredentialIds,
@@ -263,6 +265,22 @@ describe.skipIf(!reachable)("repositories", () => {
       expect((await withSpaceDb(S, (db) => listPluginStates(db))).map((p) => p.pluginId)).toContain(
         "research",
       );
+    });
+
+    it("plugin data is kept apart from the settings: a settings save never writes it", async () => {
+      await withSpaceDb(S, (db) =>
+        savePluginState(db, { pluginId: "cursor", enabled: true, config: { a: 1 } }),
+      );
+      await withSpaceDb(S, (db) => savePluginData(db, "cursor", { check: { passed: true } }));
+      const saved = await withSpaceDb(S, (db) =>
+        savePluginState(db, { pluginId: "cursor", enabled: true, config: { a: 2 } }),
+      );
+      expect(saved).toMatchObject({ config: { a: 2 }, data: { check: { passed: true } } });
+      await withSpaceDb(S, (db) => savePluginData(db, "cursor", {}));
+      expect(await withSpaceDb(S, (db) => getPluginState(db, "cursor"))).toMatchObject({
+        config: { a: 2 },
+        data: {},
+      });
     });
   });
 

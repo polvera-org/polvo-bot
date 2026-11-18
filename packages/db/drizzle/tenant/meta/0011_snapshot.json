@@ -1,5 +1,5 @@
 {
-  "id": "d8f20f70-cc71-48fc-b68a-d0744175df37",
+  "id": "0bae811b-88a3-4cc8-8ff9-aec10c2894de",
   "prevId": "24a64013-10cf-4419-9f07-5b8ea9c3bcfb",
   "version": "7",
   "dialect": "postgresql",
@@ -2814,6 +2814,13 @@
           "primaryKey": false,
           "notNull": false
         },
+        "data": {
+          "name": "data",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -3223,12 +3230,6 @@
           "primaryKey": false,
           "notNull": true,
           "default": false
-        },
-        "api_equiv_microusd": {
-          "name": "api_equiv_microusd",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
         },
         "input_tokens": {
           "name": "input_tokens",

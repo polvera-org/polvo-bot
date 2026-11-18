@@ -27,6 +27,9 @@ import { createStreamState, flushStream, mapCursorMessage } from "./stream.js";
 /** The plugin setting that gives runs polvo's tools, once a check has passed. */
 export const APP_TOOLS = "appTools";
 
+/** The key of the last "Check tools" in the plugin's data (`SpaceContext.data`). */
+export const TOOLS_CHECK_KEY = "toolsCheck";
+
 /** The test tool both stub servers offer. */
 export const CHECK_TOOL = "check_word";
 

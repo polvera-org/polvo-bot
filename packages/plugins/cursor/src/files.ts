@@ -3,10 +3,10 @@
 // into the checkout or into the space's own HOME. The API key travels in the env; the one file
 // with a secret is the per-run `mcp.json` (the run's MCP token), removed with the run.
 import { createHash } from "node:crypto";
-import { chmod, chown, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, chown, mkdir, mkdtemp, open, rm, symlink, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
 
-import type { RunRequest, RunSkill } from "@polvo/kernel";
+import type { Logger, RunRequest, RunSkill } from "@polvo/kernel";
 
 import { checkMcpServer, mcpJson, RUN_HOME_PREFIX } from "./mcp.js";
 import { pathPresent, PathUncheckedError, type HomeCheckOptions } from "./permissions.js";
@@ -21,6 +21,8 @@ const CONFIG_DIR_MODE = 0o2770;
 // The per-run HOME and its `.cursor`: the CLI (the run user) may write there, so the run's group
 // can; the sticky bit keeps it from renaming or replacing what the host wrote (`mcp.json`).
 const RUN_HOME_MODE = 0o3770;
+/** `<stateDir>/cursor`: the run's group passes through to its checkout's folder, never writes. */
+const STORE_DIR_MODE = 0o2750;
 
 export interface RunFiles {
   /** CURSOR_CONFIG_DIR and CURSOR_DATA_DIR for the run. */
@@ -122,16 +124,60 @@ async function writePrivate(path: string, content: string, req: RunRequest): Pro
 }
 
 /**
+ * `cli-config.json`, in a folder the run user can write (a kept config dir outlives runs): what
+ * is there is removed, never followed, and the file is made new (O_EXCL), so a link left in its
+ * place cannot turn the host's write, chmod or chown on another file. A race fails the run.
+ */
+async function writeConfigFile(path: string, content: string, req: RunRequest): Promise<void> {
+  await rm(path, { recursive: true, force: true });
+  const fh = await open(path, "wx", FILE_MODE);
+  try {
+    await fh.writeFile(content);
+    if (req.runAs && typeof process.getuid === "function")
+      await fh.chown(process.getuid(), req.runAs.gid);
+    await fh.chmod(FILE_MODE);
+  } finally {
+    await fh.close();
+  }
+}
+
+/**
+ * The kept config dir could not be made or written (`writeRunFiles`). The harness then runs
+ * without it: a fresh chat that is not continued later, instead of no run at all.
+ */
+export class ChatStoreError extends Error {
+  constructor(
+    readonly configDir: string,
+    cause: unknown,
+  ) {
+    super(
+      `the folder Cursor keeps its chats in could not be prepared (${cause instanceof Error ? cause.message : String(cause)})`,
+      { cause },
+    );
+    this.name = "ChatStoreError";
+  }
+}
+
+/**
  * Where the CLI keeps its config and chats for a run. Chats live under
  * `<config dir>/chats/<md5 of the cwd>/<chat id>` (read from the 2025.09.12 bundle), so a run
- * that can be resumed needs a directory that outlives it: one per checkout under the space's
- * harness HOME. A run that cannot be resumed gets one inside its runDir, removed at the end.
+ * that can be resumed needs a directory that outlives it: one per checkout,
+ * `<stateDir>/cursor/<sha256(workdir)[:16]>`, in the space's harness state folder (host-owned,
+ * outside HOME; see `RunRequest.stateDir`). Without a stateDir (development before it, an engine
+ * that predates it) it is under the space's harness HOME as before; in users mode the host cannot
+ * make folders there (HOME is the run user's, 0700), so such a run goes without (`ChatStoreError`).
+ * No chat was ever kept under HOME in users mode (every such run failed with EACCES), so nothing
+ * is moved from there. A run that cannot be resumed gets one inside its runDir, removed at the end.
  */
 export function configDirFor(req: RunRequest, persistent: boolean): string {
   if (!persistent) return join(req.runDir, "cursor-config");
   const key = createHash("sha256").update(resolve(req.workdir)).digest("hex").slice(0, 16);
-  return join(req.home, ".polvo", "cursor", key);
+  return req.stateDir ? join(req.stateDir, "cursor", key) : join(req.home, ".polvo", "cursor", key);
 }
+
+/** Whether a run keeps its config dir (and so its chat) past its end: never an untrusted one. */
+export const keepsChats = (req: RunRequest, resume: boolean): boolean =>
+  resume && req.profile !== "untrusted";
 
 export function skillDirName(name: string): string {
   const slug = name
@@ -191,15 +237,8 @@ export async function writeRunFiles(
       files.written.push(files.home);
       await writeRunHome(files.home, req, o.tools);
     }
-    if (!o.persistentConfig) files.written.push(configDir);
-    await shareWithRun(configDir, req, CONFIG_DIR_MODE);
-    const configFile = join(configDir, "cli-config.json");
-    if (o.persistentConfig) files.written.push(configFile);
-    await writePrivate(
-      configFile,
-      `${JSON.stringify(o.config({ configDir, skillsDir: files.skillsDir, home: files.home }), null, 2)}\n`,
-      req,
-    );
+    const config = `${JSON.stringify(o.config({ configDir, skillsDir: files.skillsDir, home: files.home }), null, 2)}\n`;
+    await writeConfigDir(req, files, o.persistentConfig, config);
     if (files.skillsDir) {
       files.written.push(files.skillsDir);
       const used = new Set<string>();
@@ -226,6 +265,74 @@ export async function writeRunFiles(
     throw err;
   }
   return files;
+}
+
+/** The config dir and its cli-config.json; a kept one that fails throws `ChatStoreError`. */
+async function writeConfigDir(
+  req: RunRequest,
+  files: RunFiles,
+  persistent: boolean,
+  config: string,
+): Promise<void> {
+  const { configDir } = files;
+  const configFile = join(configDir, "cli-config.json");
+  if (!persistent) {
+    files.written.push(configDir);
+    await shareWithRun(configDir, req, CONFIG_DIR_MODE);
+    await writeConfigFile(configFile, config, req);
+    return;
+  }
+  try {
+    // `cursor/` first: the host's, in the host's stateDir; the run's group only passes through.
+    if (req.stateDir) await shareWithRun(dirname(configDir), req, STORE_DIR_MODE);
+    await shareWithRun(configDir, req, CONFIG_DIR_MODE);
+    files.written.push(configFile);
+    await writeConfigFile(configFile, config, req);
+  } catch (err) {
+    throw new ChatStoreError(configDir, err);
+  }
+}
+
+export const CHAT_NOT_KEPT =
+  "Cursor starts a fresh chat for this message that will not be continued";
+
+/** The notice of a run whose chat folder could not be prepared (`ChatStoreError`). */
+export const chatNotKept = (err: Error): string => `${CHAT_NOT_KEPT}: ${err.message}.`;
+
+/**
+ * `writeRunFiles` with the chat kept when `keep`. When its folder cannot be prepared, a resume
+ * fails (the chat is in that folder; the engine then starts a fresh chat that carries the
+ * conversation so far), and a new chat runs without it instead of not at all: logged, told to the
+ * owner (`notice`), its chat not kept (`resumable` false).
+ */
+export async function writeRunFilesKeeping(
+  req: RunRequest,
+  o: {
+    keep: boolean;
+    resuming: boolean;
+    log?: Pick<Logger, "warn"> | undefined;
+    withSkills: boolean;
+    tools?: RunTools | null;
+    config: (paths: { configDir: string; skillsDir: string | null; home: string | null }) => object;
+  },
+): Promise<{ files: RunFiles; resumable: boolean; notice: string | null }> {
+  const write = (persistentConfig: boolean) =>
+    writeRunFiles(req, {
+      persistentConfig,
+      withSkills: o.withSkills,
+      tools: o.tools ?? null,
+      config: o.config,
+    });
+  try {
+    return { files: await write(o.keep), resumable: o.keep, notice: null };
+  } catch (err) {
+    if (!(err instanceof ChatStoreError) || o.resuming) throw err;
+    o.log?.warn(
+      { runId: req.runId, err: err.message },
+      "cursor: the chat folder could not be prepared; the run starts a chat that is not kept",
+    );
+    return { files: await write(false), resumable: false, notice: chatNotKept(err) };
+  }
 }
 
 /**

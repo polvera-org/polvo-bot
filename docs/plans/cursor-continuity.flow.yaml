@@ -92,7 +92,7 @@ steps:
     title: "Owner deploys A to the homelab and checks: three Cursor messages in a row keep context; switching Claude to Cursor mid-thread carries the note (human)"
     depends_on: [review-a-fix]
     artifacts: []
-    status: todo
+    status: done
 
   # ---- B: Cursor resume, proven in the app ------------------------------------------------------
   - id: b-resume-check
@@ -169,13 +169,77 @@ steps:
     artifacts: [docs/reviews/cursor-continuity-b.md]
     status: done
 
+  - id: b-fix3
+    phase: implement
+    agent: ada
+    title: "live-b failed in users mode: the host cannot mkdir the chat store inside the run-user-owned space HOME (EACCES). Move the persistent CURSOR_CONFIG_DIR to a host-owned, run-group-shared per-space folder under the data dir (engine path passed in the RunRequest), move the chat-store denies with it, and make Check continue use the real folder as the run user; then fix the refusal wording (Opus)"
+    depends_on: [review-b-fix2, live-a]
+    artifacts:
+      - packages/kernel/src
+      - packages/engine/src/core/context.ts
+      - packages/plugins/cursor/src/files.ts
+      - packages/plugins/cursor/src/permissions.ts
+      - packages/plugins/cursor/src/resume-check.ts
+      - packages/plugins/cursor/test
+    status: done
+
+  - id: review-b-fix3
+    phase: verify
+    agent: nebula
+    title: "Review the chat-store move: per-space isolation, modes, denies, Check continue on the real path, no data lost for existing chats (Opus)"
+    depends_on: [b-fix3]
+    artifacts: [docs/reviews/cursor-continuity-b.md]
+    status: done
+
+  - id: b-fix4
+    phase: implement
+    agent: ada
+    title: "Review b-fix3 follow-ups before merging to dev: M1 purge harness-state with the space, m1 README paths, m2 always chmod the state root (and deploy.sh ensure_dir), m3 Check continue wording, m4 runner fallback test (Opus)"
+    depends_on: [review-b-fix3]
+    artifacts:
+      - apps/api/src/purge.ts
+      - docs/deleting-data.md
+      - packages/engine/src/runs/harness-state.ts
+      - packages/plugins/cursor/src/resume-check.ts
+      - packages/plugins/cursor/README.md
+      - deploy/homelab/deploy.sh
+    status: done
+
+  - id: b-fix5
+    phase: implement
+    agent: ada
+    title: "The Check continue result is kept in memory, so a restart silently turns resume off while the toggle shows on: keep the passed check (CLI version) across restarts and show in Settings when Continue chats is not in effect; then review (Opus)"
+    depends_on: [b-fix4]
+    artifacts:
+      - packages/plugins/cursor/src/resume-check.ts
+      - packages/plugins/cursor/src/plugin.ts
+      - packages/kernel/src
+      - packages/plugins/cursor/test
+    status: done
+
+  - id: review-b-fix5
+    phase: verify
+    agent: nebula
+    title: "Review b-fix5 (plugin data store, setting locks, Continue chats real state) with agent-browser in light and dark (Opus)"
+    depends_on: [b-fix5]
+    artifacts: [docs/reviews/cursor-continuity-b.md]
+    status: doing
+
+  - id: merge-c
+    phase: implement
+    agent: ada
+    title: "Merge feat/cursor-continuity into feat/cursor-c2: resolve the chat store (stateDir) vs C2's per-run HOME and Check continue, renumber the clashing 0011 tenant migrations, keep every fix from both sides (Opus)"
+    depends_on: [b-fix5, review-c-fix2]
+    artifacts: [packages]
+    status: doing
+
   - id: live-b
     phase: verify
     agent: nicolas
     title: "Owner deploys B and checks: 'Check continue' passes, the toggle goes on, a chat resumes (human)"
-    depends_on: [review-b-fix2, live-a]
+    depends_on: [review-b-fix3, live-a]
     artifacts: []
-    status: todo
+    status: done
 
   - id: docs-ab
     phase: document
@@ -286,7 +350,7 @@ steps:
       - packages/engine/src/runs/run-dir.ts
       - packages/plugins/cursor/test
       - packages/engine/test/runs
-    status: doing
+    status: done
 
   - id: review-c-fix2
     phase: verify
@@ -294,7 +358,7 @@ steps:
     title: "Re-check R1 and R2 (Opus)"
     depends_on: [c-fix2]
     artifacts: [docs/reviews/cursor-continuity-c.md]
-    status: todo
+    status: done
 
   - id: live-c
     phase: verify
