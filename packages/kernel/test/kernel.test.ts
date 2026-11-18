@@ -12,6 +12,7 @@ import {
   serviceKey,
   type Kernel,
   type Plugin,
+  type SettingLock,
 } from "../src/index.js";
 import {
   createFakeHarness,
@@ -563,6 +564,175 @@ describe("stored state", () => {
     await expect(kernel.openSpace(space)).rejects.toThrow(/already open/);
     await kernel.closeSpace(space.id);
     expect(store.rows.get(space.id)?.[0]?.enabled).toBe(true);
+  });
+});
+
+describe("plugin data", () => {
+  it("is kept across a restart, a settings save and a disable, and never by a settings save", async () => {
+    const sample = createSamplePlugin();
+    const { kernel, store } = rawKernel();
+    await kernel.load([sample.plugin]);
+    const space = testSpace();
+    await kernel.openSpace(space);
+    await kernel.enable(space.id, "sample");
+    const ctx = sample.contexts[0]!;
+    expect(ctx.data.get("check")).toBeUndefined();
+    await ctx.data.set("check", { passed: true, at: "now" });
+    expect(ctx.data.get("check")).toEqual({ passed: true, at: "now" });
+
+    // A settings save: a new scope sees the same data, and the save does not write it.
+    await kernel.reconfigure(space.id, "sample", { greeting: "hi" });
+    expect(sample.contexts[1]!.data.get("check")).toEqual({ passed: true, at: "now" });
+    // The owner's settings save cannot reach it: an unknown setting is refused.
+    await expect(
+      kernel.reconfigure(space.id, "sample", { check: { passed: true } }),
+    ).rejects.toBeInstanceOf(PluginConfigError);
+    await kernel.disable(space.id, "sample");
+    await kernel.dispose();
+
+    // A restart: a new kernel over the same store, a fresh plugin object.
+    const again = createSamplePlugin();
+    const restarted = createKernel({
+      store,
+      log: createMemoryLogger(),
+      secrets: () => createFakeSecrets(),
+    });
+    await restarted.load([again.plugin]);
+    await restarted.openSpace(space);
+    await restarted.enable(space.id, "sample");
+    expect(again.contexts[0]!.data.get("check")).toEqual({ passed: true, at: "now" });
+    await restarted.dispose();
+  });
+
+  it("hands out copies, removes a key with undefined, and is per plugin and per space", async () => {
+    const a = createSamplePlugin({ id: "first" });
+    const b = createSamplePlugin({ id: "second" });
+    const host = await createTestHost({ plugins: [a.plugin, b.plugin] });
+    const ctx = a.contexts[0]!;
+    await ctx.data.set("k", { n: 1 });
+    (ctx.data.get("k") as { n: number }).n = 2;
+    expect(ctx.data.get("k")).toEqual({ n: 1 });
+    expect(b.contexts[0]!.data.get("k")).toBeUndefined();
+    await host.openSpace();
+    expect(a.contexts[1]!.data.get("k")).toBeUndefined();
+    await ctx.data.set("k", undefined);
+    expect(ctx.data.get("k")).toBeUndefined();
+    expect(host.store.dataSaves.at(-1)).toMatchObject({ pluginId: "first", data: {} });
+    await host.dispose();
+  });
+
+  it("refuses a bad key, a value that is not JSON and too much; a failed store keeps the old value", async () => {
+    const sample = createSamplePlugin();
+    const host = await createTestHost({ plugins: [sample.plugin] });
+    const ctx = sample.contexts[0]!;
+    await expect(ctx.data.set("../x", 1)).rejects.toMatchObject({ code: "invalid_data" });
+    await expect(ctx.data.set("f", () => 1)).rejects.toMatchObject({ code: "invalid_data" });
+    await expect(ctx.data.set("big", "x".repeat(70_000))).rejects.toMatchObject({
+      code: "invalid_data",
+    });
+    await ctx.data.set("v", 1);
+    host.store.failDataWith = new Error("database down");
+    await expect(ctx.data.set("v", 2)).rejects.toThrow("database down");
+    expect(ctx.data.get("v")).toBe(1);
+    host.store.failDataWith = null;
+    await host.dispose();
+  });
+
+  it("a stored value that is not an object is read as nothing", async () => {
+    const sample = createSamplePlugin();
+    const space = testSpace();
+    const { kernel } = rawKernel({
+      [space.id]: [{ pluginId: "sample", enabled: true, config: {}, data: [1, 2] as never }],
+    });
+    await kernel.load([sample.plugin]);
+    await kernel.openSpace(space);
+    expect(sample.contexts[0]!.data.get("0")).toBeUndefined();
+    await kernel.dispose();
+  });
+});
+
+describe("setting locks", () => {
+  function locking(lock: { current: SettingLock | null }) {
+    const sample = createSamplePlugin();
+    const plugin: Plugin = {
+      ...sample.plugin,
+      settingLocks: () => ({ loud: lock.current, greeting: { reason: "not a toggle", final: true } }),
+    };
+    return { ...sample, plugin };
+  }
+
+  it("a locked toggle cannot be switched on; the reason comes back on the field", async () => {
+    const lock: { current: SettingLock | null } = {
+      current: { reason: "Press Check first.", final: true },
+    };
+    const sample = locking(lock);
+    const host = await createTestHost({ plugins: [sample.plugin] });
+    expect(await host.kernel.settingLocks(host.space.id, "sample")).toEqual({
+      loud: "Press Check first.",
+    });
+    const save = host.kernel.reconfigure(host.space.id, "sample", { loud: true });
+    await expect(save).rejects.toBeInstanceOf(PluginConfigError);
+    await save.catch((err: PluginConfigError) =>
+      expect(err.issues).toEqual([{ key: "loud", message: "Press Check first." }]),
+    );
+    // Off may always be saved; once the lock is gone, on too.
+    await host.kernel.reconfigure(host.space.id, "sample", { loud: false });
+    lock.current = null;
+    expect(await host.kernel.settingLocks(host.space.id, "sample")).toEqual({});
+    await host.kernel.reconfigure(host.space.id, "sample", { loud: true });
+    expect(sample.contexts.at(-1)!.config.loud).toBe(true);
+    await host.dispose();
+  });
+
+  it("after a health check or a button, a stored on with a final lock is switched off and saved", async () => {
+    const lock: { current: SettingLock | null } = { current: null };
+    const sample = locking(lock);
+    const host = await createTestHost({
+      plugins: [sample.plugin],
+      config: { sample: { loud: true } },
+    });
+    const events: string[] = [];
+    host.kernel.events.on("plugin.reconfigured", (e) => void events.push(e.pluginId));
+
+    // Not final (the plugin cannot tell yet): the stored value stays, the page still shows a reason.
+    lock.current = { reason: "Version unknown.", final: false };
+    await host.kernel.health(host.space.id, "sample");
+    expect(host.store.rows.get(host.space.id)?.[0]?.config.loud).toBe(true);
+    expect(await host.kernel.settingLocks(host.space.id, "sample")).toEqual({
+      loud: "Version unknown.",
+    });
+    // Saving it on again is allowed while not final, so a save of other fields keeps it.
+    await host.kernel.reconfigure(host.space.id, "sample", { loud: true, greeting: "hey" });
+
+    lock.current = { reason: "The check failed.", final: true };
+    await host.kernel.action(host.space.id, "sample", "ping");
+    expect(host.store.rows.get(host.space.id)?.[0]?.config.loud).toBe(false);
+    expect(sample.contexts.at(-1)!.config.loud).toBe(false);
+    await tick();
+    expect(events).toContain("sample");
+
+    // Health does the same.
+    lock.current = null;
+    await host.kernel.reconfigure(host.space.id, "sample", { loud: true });
+    lock.current = { reason: "Another version.", final: true };
+    await host.kernel.health(host.space.id, "sample");
+    expect(host.store.rows.get(host.space.id)?.[0]?.config.loud).toBe(false);
+    await host.dispose();
+  });
+
+  it("locks that throw count as none and are recorded", async () => {
+    const sample = createSamplePlugin();
+    const plugin: Plugin = {
+      ...sample.plugin,
+      settingLocks: () => {
+        throw new Error("locks exploded");
+      },
+    };
+    const host = await createTestHost({ plugins: [plugin] });
+    expect(await host.kernel.settingLocks(host.space.id, "sample")).toEqual({});
+    const status = host.kernel.status(host.space.id).find((s) => s.pluginId === "sample");
+    expect(status?.failures?.lastError).toMatch(/locks exploded/);
+    await host.dispose();
   });
 });
 

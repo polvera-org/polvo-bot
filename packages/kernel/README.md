@@ -102,7 +102,7 @@ Run the plugin conformance suite in the plugin's tests (see [Testing](#testing))
 import { createKernel } from "@polvo/kernel";
 
 const kernel = createKernel({
-  store,                                   // PluginStateStore: list(space), save(space, { pluginId, enabled, config })
+  store,                                   // PluginStateStore: list(space), save(space, { pluginId, enabled, config }), saveData(space, pluginId, data)
   log,                                     // Logger (pino fits)
   secrets: (space, pluginId) => pluginSecrets,   // PluginSecrets scoped to one (space, plugin)
   host: [engineHost, automationsHost],     // optional: host contributions, registered as plugin "core"

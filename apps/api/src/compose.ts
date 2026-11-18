@@ -23,6 +23,7 @@ import {
   listPluginStates,
   listSpaces,
   migrateAll,
+  savePluginData,
   savePluginState,
   withLandlordDb,
   withSpaceDb,
@@ -156,14 +157,22 @@ const PROBE_CACHE_MS = 60_000;
 
 const tenant = (space: Pick<SpaceRef, "id" | "schemaName">) => ({ spaceId: space.id, schemaName: space.schemaName });
 
-/** The kernel's plugin state in the space's `plugin_state` table. */
+/** The kernel's plugin state (settings and each plugin's own data) in the space's `plugin_state` table. */
 const dbPluginStore: PluginStateStore = {
   async list(space) {
     const rows = await withSpaceDb(tenant(space), (db) => listPluginStates(db));
-    return rows.map((r) => ({ pluginId: r.pluginId, enabled: r.enabled, config: (r.config as Record<string, unknown>) ?? {} }));
+    return rows.map((r) => ({
+      pluginId: r.pluginId,
+      enabled: r.enabled,
+      config: (r.config as Record<string, unknown>) ?? {},
+      data: (r.data as Record<string, unknown>) ?? {},
+    }));
   },
   async save(space, s) {
     await withSpaceDb(tenant(space), (db) => savePluginState(db, s));
+  },
+  async saveData(space, pluginId, data) {
+    await withSpaceDb(tenant(space), (db) => savePluginData(db, pluginId, data));
   },
 };
 

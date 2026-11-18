@@ -131,8 +131,28 @@ export interface Plugin {
   health?(ctx: SpaceContext): Promise<PluginHealth>;
   /** A settings-panel button from `manifest.settings.actions`. */
   action?(ctx: SpaceContext, id: string): Promise<{ ok: boolean; message: string }>;
+  /**
+   * Toggles that the plugin's own state lets on or not, such as a switch that needs a passed
+   * check first: by field key, why it cannot be on now (null or absent: it may be). Answered from
+   * what the plugin already knows. The kernel refuses a settings save that switches a locked field
+   * on, and after each `health` and `action` switches a stored "on" off when its lock is `final`.
+   * The plugins page shows a locked field off, with the reason.
+   */
+  settingLocks?(ctx: SpaceContext): Record<string, SettingLock | null>;
   /** What the plugins page shows: abilities, needs, contributions, setup guide. */
   facts?: PluginFacts;
+}
+
+/** Why a toggle cannot be on now (`Plugin.settingLocks`). */
+export interface SettingLock {
+  /** One sentence the owner reads next to the switch, with what to do. */
+  reason: string;
+  /**
+   * The plugin knows the field cannot be on (a check failed or is out of date): a stored "on" is
+   * switched off and saved. False while it cannot tell yet (say, before it read a version): the
+   * stored value is kept, and the page still shows the field off.
+   */
+  final: boolean;
 }
 
 /** Identity helper that types a plugin. The manifest is validated by `kernel.load`. */
@@ -159,6 +179,11 @@ export interface SpaceContext {
   /** Secret settings, by field key (architecture 7.5). */
   secrets: PluginSecrets;
   /**
+   * What the plugin keeps for itself in this space across restarts (`PluginData`). Shared by every
+   * scope of the (space, plugin): a settings save or a disable does not clear it.
+   */
+  data: PluginData;
+  /**
    * The host's services as this plugin may use them (design §5.2): bound to this space (another
    * space's `SpaceRef` throws `foreign_space`), `approvals` without `decide`, `tools.invoke`
    * without `plugin_slots`. No `provide`: process-wide services belong in `load`.
@@ -176,6 +201,21 @@ export interface SpaceContext {
   log: Logger;
   /** Runs when the plugin is disabled in this space, in reverse order of registration. */
   onDispose(d: Disposable | (() => void | Promise<void>)): void;
+}
+
+/**
+ * A plugin's own small store in one space, such as the result of a check the owner ran. Not a
+ * setting: the owner's settings save never writes it and the plugins page never shows it, and
+ * only the plugin's own code reaches it (runs and other plugins cannot). JSON values only.
+ */
+export interface PluginData {
+  /** A copy of the stored value; undefined when there is none. */
+  get(key: string): unknown;
+  /**
+   * Stores a JSON value; undefined removes it. Resolves once it is stored. Rejects when it cannot
+   * be stored (`invalid_data`, or the store's own error), and then `get` still answers the old value.
+   */
+  set(key: string, value: unknown): Promise<void>;
 }
 
 /** What a plugin's space scope will see of `Services`: no `provide`. */
