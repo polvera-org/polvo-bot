@@ -100,6 +100,7 @@ import type { ToolProxy } from "../tools/proxy.js";
 import type { RunScope, ScopeRegistry } from "../tools/scope.js";
 import { runInstructions, untrustedInstructions } from "./instructions.js";
 import { recordBody, recordItems } from "./record.js";
+import { ensureHarnessState } from "./harness-state.js";
 import { freshUntrustedHome, untrustedHomeOf } from "./untrusted-home.js";
 import { pickHarness } from "./routing.js";
 import { createSlots, portBaseOf } from "./slots.js";
@@ -1157,6 +1158,17 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     await chmod(runDir, 0o710);
     if (rt.gid !== null)
       await chown(runDir, process.getuid?.() ?? 0, rt.gid).catch(() => undefined);
+    // What a harness keeps across runs (a chat store): never for an untrusted run. A folder that
+    // cannot be made leaves the field out; the harness then keeps no state, or its old place.
+    const stateDir = untrusted
+      ? null
+      : await ensureHarnessState(spaces.paths(rt).harnessState, rt.gid).catch((err: unknown) => {
+          log.warn(
+            { runId: x.runId, err: redactor.redactError(err) },
+            "the space's harness state folder could not be made",
+          );
+          return null;
+        });
 
     // Extra folders (the session's checkouts of the agent's other workspaces): only for a harness
     // that can be given them, never for an untrusted run.
@@ -1250,6 +1262,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       memoryDir,
       ...(extras.length > 0 ? { extraDirs: extras.map((e) => e.path) } : {}),
       runDir,
+      ...(stateDir ? { stateDir } : {}),
       conversationId,
       model: x.model,
       instructions:

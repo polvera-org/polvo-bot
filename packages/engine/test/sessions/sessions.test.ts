@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -330,6 +330,12 @@ describe.skipIf(!reachable)("sessions", () => {
     // No repository of its own, no network by default, memory still linked.
     expect(existsSync(path.join(req.workdir, ".git"))).toBe(false);
     expect(req.network).toBe(false);
+    // b-fix3: the space's harness state folder (Cursor's chats), beside its HOME, not in it; in
+    // development the host's alone.
+    expect(req.stateDir).toBe(
+      path.join(t.dataDir, "harness-state", t.space.schemaName.slice("space_".length)),
+    );
+    expect(statSync(req.stateDir!).mode & 0o7777).toBe(0o700);
     expect(lstatSync(path.join(req.workdir, ".polvo", "memory", agent.slug)).isSymbolicLink()).toBe(
       true,
     );
