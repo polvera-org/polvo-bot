@@ -395,6 +395,12 @@ export function createKernel(deps: KernelDeps): Kernel {
         log: scopeLog,
         register,
         jobs: jobScope?.jobs ?? inertJobs,
+        locksChanged() {
+          if (isHost || !scope.live || spaces.get(space.id) !== state) return;
+          const slot = state.slots.get(pluginId);
+          // settleLocks never throws; it takes the space lock itself.
+          if (slot?.scope === scope) void settleLocks(state, slot);
+        },
         onDispose(d) {
           if (scope.disposed) throw closed();
           track(toDisposable(d));

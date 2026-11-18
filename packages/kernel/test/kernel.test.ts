@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
 import {
@@ -717,6 +717,34 @@ describe("setting locks", () => {
     lock.current = { reason: "Another version.", final: true };
     await host.kernel.health(host.space.id, "sample");
     expect(host.store.rows.get(host.space.id)?.[0]?.config.loud).toBe(false);
+    await host.dispose();
+  });
+
+  it("locksChanged: a plugin that learnt something on its own gets a final lock settled", async () => {
+    const lock: { current: SettingLock | null } = { current: null };
+    const sample = locking(lock);
+    const host = await createTestHost({
+      plugins: [sample.plugin],
+      config: { sample: { loud: true } },
+    });
+    const live = sample.contexts.at(-1)!;
+    // Not final: nothing is stored.
+    lock.current = { reason: "Version unknown.", final: false };
+    live.locksChanged();
+    await vi.waitFor(() => expect(host.store.rows.get(host.space.id)?.[0]?.config.loud).toBe(true));
+    lock.current = { reason: "Another version.", final: true };
+    live.locksChanged();
+    await vi.waitFor(() =>
+      expect(host.store.rows.get(host.space.id)?.[0]?.config.loud).toBe(false),
+    );
+    // The old scope was replaced by the switch-off: it can no longer ask.
+    lock.current = null;
+    await host.kernel.reconfigure(host.space.id, "sample", { loud: true });
+    lock.current = { reason: "Again.", final: true };
+    live.locksChanged();
+    await tick();
+    await tick();
+    expect(host.store.rows.get(host.space.id)?.[0]?.config.loud).toBe(true);
     await host.dispose();
   });
 

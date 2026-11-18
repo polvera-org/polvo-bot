@@ -200,6 +200,13 @@ export interface SpaceContext {
   /** Kernel-owned background work for this (space, plugin), stopped with the scope (contract G4). */
   jobs: JobRegistrar;
   log: Logger;
+  /**
+   * Tells the kernel that `settingLocks` may answer differently now, from something the plugin
+   * learnt outside a `health` or an `action` (a CLI that updated itself, say). The kernel reads the
+   * locks again and switches a stored "on" off when its lock is final, as after a health check.
+   * Returns at once; does nothing on a scope that is not live.
+   */
+  locksChanged(): void;
   /** Runs when the plugin is disabled in this space, in reverse order of registration. */
   onDispose(d: Disposable | (() => void | Promise<void>)): void;
 }
