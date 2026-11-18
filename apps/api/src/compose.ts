@@ -517,6 +517,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
     kernel,
     engine,
     credentials,
+    workspaces,
     automations,
     pages: { service: pages },
     catalog,

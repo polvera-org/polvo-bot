@@ -8,6 +8,7 @@ import type { Kernel, Redactor, SpaceRef } from "@polvo/kernel";
 import type { PagesService } from "@polvo/pages";
 import type { createAssist } from "@polvo/router";
 import type { HarnessCheck } from "@polvo/shared";
+import type { Workspaces } from "@polvo/workspaces";
 import type pg from "pg";
 import type { Logger } from "pino";
 
@@ -41,6 +42,11 @@ export interface ApiDeps {
   assist: Assist;
   /** Masks secrets in what the API logs or echoes. */
   redactor: Redactor;
+  /**
+   * The engine's `@polvo/workspaces`, for deleting a space: in users isolation its folders are
+   * removed as its run user (`removeDirectory`). Absent (tests): the host removes alone.
+   */
+  workspaces?: Pick<Workspaces, "removeDirectory">;
   /**
    * Opens and closes one space in every package, in order. The API calls `open` after it creates
    * a space (setup, `POST /spaces`); `assemble` calls it for each existing space at boot.
