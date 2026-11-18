@@ -124,3 +124,35 @@ export async function reachableOrFail(probe: () => Promise<void>, skipMessage: s
     await new Promise((resolve) => setTimeout(resolve, RETRY_EVERY_MS));
   }
 }
+
+// --- Isolation suites: skip, or fail ---------------------------------------------------------------
+//
+// The isolation suites (`test/isolation/` of the engine, the API and the Cursor plugin) test the
+// real walls: setpriv, the per-uid firewall, folder modes. They only mean something inside the
+// workspace container, started by its entrypoint, so they skip unless `POLVO_WORKSPACE=container`.
+// `pnpm test:isolation` (scripts/test-isolation.mjs) runs them there with
+// `POLVO_REQUIRE_ISOLATION=1`: then a suite that would skip fails instead, the same pattern as
+// `POLVO_REQUIRE_TEST_DB` above.
+
+/** True when `POLVO_REQUIRE_ISOLATION` is `1`, `true` or `yes`; a value it does not know throws. */
+export function isolationRequired(): boolean {
+  const raw = process.env.POLVO_REQUIRE_ISOLATION;
+  if (raw === undefined) return false;
+  const value = raw.trim().toLowerCase();
+  if (REQUIRE_ON.has(value)) return true;
+  if (REQUIRE_OFF.has(value)) return false;
+  throw new Error(`POLVO_REQUIRE_ISOLATION=${JSON.stringify(raw)} is not understood: use 1, true or yes (or 0, false, no).`);
+}
+
+/**
+ * Whether the isolation suites run here: `POLVO_WORKSPACE=container` on Linux. Otherwise `false`
+ * (skip), or a throw when `POLVO_REQUIRE_ISOLATION` is set.
+ */
+export function inWorkspaceOrFail(): boolean {
+  if (process.platform === "linux" && process.env.POLVO_WORKSPACE?.trim() === "container") return true;
+  if (isolationRequired())
+    throw new Error(
+      "Not inside the workspace container (POLVO_WORKSPACE is not container, or this is not Linux). POLVO_REQUIRE_ISOLATION is set, so this fails instead of skipping. Run `pnpm test:isolation`.",
+    );
+  return false;
+}
