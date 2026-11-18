@@ -1,5 +1,92 @@
 # Cursor continuity, part B review (Nebula)
 
+## Review b-fix3
+
+Branch `feat/cursor-continuity` at `79f8949`. Reviewed: `git diff b67e755 79f8949^ -- packages`
+(`b5c14bc` kernel `RunRequest.stateDir`, `115d504` engine `ensureHarnessState`, `bcbeb9c` Cursor
+chat store under `<stateDir>/cursor/<sha16>` with its denies, fallback and the O_EXCL
+`cli-config.json`, `2238ba7` wording). No real `cursor-agent` was run and nothing was looked at
+in a browser.
+
+### Verdict
+
+**PASS WITH FIXES.** The live-b failure is fixed for users mode. I checked that with real uids
+on Linux (see below): the host makes every level, the run user writes its chats, the host
+prepares the next run over files the CLI left, and a second space cannot get in. Claude runs
+cannot be broken by the new folder: a failure only drops `stateDir`. Deploying to the homelab
+for the live check is fine. **M1 must be fixed before the branch merges.** Deleting a space
+leaves its Cursor chats on disk. m1 to m4 are small.
+
+### Homelab checks
+
+I ran the built `ensureHarnessState` (engine dist) and `writeRunFilesKeeping` (cursor dist) in
+`agentos/workspace` (Debian 12, node 26). The run used the homelab's identities and limits:
+- Host: `polvo` uid 1100. It is in groups `polvo-agent-01` and `polvo-agent-02`. It holds only
+  `CAP_CHOWN` (CapEff `0x1`), as in `polvo-api.service`, with `UMask=0007`.
+- Run user: `setpriv --reuid/--regid <pool uid> --clear-groups`, as `privilegedCommand` does,
+  with umask 0007.
+- Space HOME: `agent-home/<hex>`, owned by the run user, mode 0700.
+
+The script is in the session scratchpad and is not committed.
+
+| Question | Result |
+| --- | --- |
+| Can the host chown to the space gid and set setgid? | **Yes.** The service has `CAP_CHOWN` (`deploy/homelab/systemd/polvo-api.service`), and `polvo` is in every pool group, so chmod keeps `S_ISGID`. Observed: `harness-state` `drwx--x--x polvo:polvo`, `<hex>` and `cursor/` `drwxr-s--- polvo:polvo-agent-01`, `<sha16>` `drwxrws---`, `cli-config.json` `-rw-r----- polvo:polvo-agent-01`. `runDir` (`runner.ts:1157-1160`) gets its group the same way. One difference: that chown swallows errors, while this one fails into the fallback. I also tested a pool group the running process is not in yet (the pool grew and the unit was not restarted). The chown still works through CAP_CHOWN, and chmod silently drops the setgid bit. Nothing breaks: the run user's egid is already the space gid, so the files it creates get that group anyway. |
+| UMask 0007 vs the 0711 root | Handled. `mkdir` gives 0710, and the chmod after it makes 0711 (`harness-state.ts:31`). That chmod only runs when this call made the folder. See m2. |
+| Can the run user traverse the parents and write `<sha16>`? | **Yes.** As `polvo-agent-01`, a script did what the CLI does: read `cli-config.json`, write a temp file and `mv -f` it over the host's file, make `chats/<md5>/<id>/store.db` (0600), `projects/` and `statsig-cache.json`. It could not create anything in `cursor/` or `<hex>/` (EACCES), and could not list `harness-state/`. `CURSOR_CONFIG_DIR` and `CURSOR_DATA_DIR` are both `<sha16>` (`harness.ts:461-462`). In the 2025.09.12 bundle, every path is built from those two variables (`cli-config.json`, `projects/`). I found nothing that writes to their parent. **2026.11.10 is not verified.** A lock or temp file next to the config dir would fail as EACCES at CLI start. That run would be a hard failure, not the fallback. The live check must cover it. |
+| CLI renames over the host's 0640 `cli-config.json` | **Works.** The folder is 2770 with no sticky bit, so the run user may replace the host's file. On the next run (a resume), the host removed the file the run user now owned and made a new one with O_EXCL: `polvo:polvo-agent-01 0640`. |
+| A symlink left as `cli-config.json` | **Safe.** The run user swapped in a link to a host-only 0600 file. The next run removed the link and made a new file, and the target kept its mode, owner and contents. |
+| A folder left as `cli-config.json` that the host cannot empty (0700) | A new chat falls back: the run goes on in `runs/<id>/cursor-config`, with `resumable: false`, a notice and a warning. A resume throws `ChatStoreError`, and the engine then starts fresh. Only the run user can cause this, and it only blocks its own space. Accepted. |
+| Does the host need to read the chats? | **No.** No host code reads `<sha16>` contents. With the homelab's UMask the CLI's files are 0660 in the space group anyway. A 0600 `store.db` was readable by its own run user on the resume. |
+| Isolation | `polvo-agent-02` gets EACCES on `ls harness-state/hex01` and on reading `store.db`. Untrusted slot users (`polvo-untrusted-NN`, own gid, `polvo` in none of their groups) cannot enter either. Cursor never runs untrusted (`capabilities.untrusted: false`). The engine gives an untrusted run no `stateDir` (`runner.ts:1163`). The Cursor deny now covers all of `stateDir` (`permissions.ts:273`). Note: an untrusted **Claude** run runs as the space uid, so the OS lets it read the store. Only Claude's untrusted profile keeps it out (file tools only, scoped to the workdir). That is the same position as the space HOME already has, so it is not a regression. |
+| Claude runs | Fail-safe. I tested the case where `harness-state` cannot be made (data dir 0511): `ensureHarnessState` throws EACCES, and the runner turns that into a warning and leaves `stateDir` out (`runner.ts:1163-1171`). Claude never reads `stateDir`. The Cursor run that follows falls back to the old HOME location, gets EACCES, and runs a chat that is not kept, with a notice. |
+| Check continue | It runs as the host in temp folders, so it does not test folder rights. The doc comment says so plainly (`resume-check.ts:150-158`). A real run that cannot keep its chat now says so and runs anyway, so a pass no longer hides a failure that stops runs. Its one gap is covered under the 2026 caveat above: a CLI that writes above the config dir. See m3 for the wording. |
+
+### Findings
+
+**M1 (major, data deletion). Deleting a space leaves its Cursor chats on disk.**
+`apps/api/src/purge.ts:31`: `PER_SPACE_ROOTS` lists `repos, checkouts, scratch, memory, agent-home, policy, pages/spaces`. It does not list `harness-state`. Deleting a space, or the account, therefore leaves `harness-state/<hex>/cursor/*/chats/**`. Those are whole transcripts, including file contents and command output. `docs/deleting-data.md:27-36` promises the space's folders go. Before this change the chats were under `agent-home/<hex>`, which purge removes, so this is a regression. Fix:
+1. Add `"harness-state"` to `PER_SPACE_ROOTS`, and to the layout comment at `purge.ts:6-16`.
+2. Add a row to `docs/deleting-data.md`: `harness-state/<hex>/` — what harnesses keep across runs (Cursor's chats).
+3. Extend the purge test that checks the per-space folders.
+
+Removing the folder as `polvo` works under the homelab UMask: the folders are host-owned or 2770 in a group `polvo` is in. If a CLI makes a 0700 folder, it is reported as a leftover, the same as `agent-home` today.
+
+**m1 (minor, docs). `packages/plugins/cursor/README.md` still names the old store.** Three places are out of date:
+- `:96` gives the config dir as `<space HOME>/.polvo/cursor/<sha16>`.
+- `:103` says the denied chat store is `<HOME>/.polvo/cursor`.
+- `:139` says Check continue uses `<HOME>/.polvo/cursor/...` "under a throwaway HOME".
+
+Change them to `<stateDir>/cursor/<sha256(workdir)[:16]>`, the space's `harness-state/<hex>` folder. Say that all of `stateDir` is denied, and that without a `stateDir` or in users mode a new chat is not kept (with a notice) and a resume starts fresh. This could also be left to Rosetta in Document, but it must not ship as is.
+
+**m2 (minor, robustness). The 0711 on the root is only set by the call that made it.**
+`packages/engine/src/runs/harness-state.ts:31`. Under `UMask=0007`, `mkdir` gives 0710. If the process dies between `mkdir` and `chmod`, or someone makes `harness-state/` by hand, the root stays 0710. After that, every run user is refused at `harness-state/`. The host still prepares everything fine, so there is no fallback: cursor-agent fails at start, every run, until someone runs chmod. Fix: always `chmod(root, 0o711)` after the `made()` call (the host owns the root). Or add `harness-state` to `deploy.sh install`'s `ensure_dir ... polvo:polvo 0711` loop (`deploy/homelab/deploy.sh:406`), next to the other roots.
+
+**m3 (minor, wording). The Check continue pass message claims more than the check shows.**
+`resume-check.ts:110`, "Cursor continued a chat and remembered the first prompt.", is true for polvo's own user. Suggested: "Cursor continued a chat and remembered the first prompt. This ran as polvo's own user; a run that cannot keep its chat says so and starts a fresh one." Not gating it is right: the plugin action knows no run user.
+
+**m4 (minor, test gap). The runner's fallback has no test.** `runner.ts:1163-1171` turns a failed `ensureHarnessState` into "no `stateDir`". The Docker run shows the throw, and the catch is plain, but no engine test covers it. Add one in `harness-state.test.ts` or `sessions.test.ts`: a data dir where `harness-state` cannot be made, the run still starts, `req.stateDir` is undefined, and one warning is logged.
+
+**n1 (note).** The notice and the warning include the absolute server path and the errno (`files.ts:254`). Only the owner sees them, and it helps them fix the problem. Fine.
+
+**n2 (note, existed before).** Chats are keyed by checkout and never removed with their session, only with the space (once M1 is fixed). The README's "the host should remove it with the session" (`:96`) is still unbuilt. This was true before b-fix3.
+
+### What I ran
+
+| Command | Result |
+| --- | --- |
+| `pnpm install --offline --frozen-lockfile`; `pnpm turbo run build` | 20/20 ok |
+| `pnpm typecheck` | 37/37 ok |
+| `pnpm lint` | 0 errors, 310 warnings (none new in the changed files) |
+| `pnpm --filter @polvo/plugin-cursor test` | 12 files, 223 passed |
+| `pnpm --filter @polvo/kernel test` | 9 files, 211 passed |
+| `pnpm --filter @polvo/plugin-claude test` | 7 files, 111 passed |
+| `pnpm --filter @polvo/engine test` (`TEST_DATABASE_URL=…/polvo_rbf3`, `POLVO_REQUIRE_TEST_DB=1`) | 59 files, 530 passed, 1 skipped |
+| `pnpm --filter @polvo/api test` (same DB) | 41 files, 298 passed |
+| Docker two-uid reproduction (above) | all cases as described |
+
+Scratch DB `polvo_rbf3` dropped afterwards.
+
 ## Re-check M5/M6
 
 Branch `feat/cursor-continuity` at `5b20de7`. Fixes: `66ea9bf`, `9fa89e0`, `fc5aef2`, `4d0243f`
