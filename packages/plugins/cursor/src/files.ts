@@ -9,7 +9,12 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import type { Logger, RunRequest, RunSkill } from "@polvo/kernel";
 
 import { checkMcpServer, mcpJson, RUN_HOME_PREFIX } from "./mcp.js";
-import { pathPresent, PathUncheckedError, type HomeCheckOptions } from "./permissions.js";
+import {
+  pathPresent,
+  PathUncheckedError,
+  refuseConfigDirExec,
+  type HomeCheckOptions,
+} from "./permissions.js";
 
 const FILE_MODE = 0o640;
 const DIR_MODE = 0o750;
@@ -286,6 +291,15 @@ async function writeConfigDir(
     // `cursor/` first: the host's, in the host's stateDir; the run's group only passes through.
     if (req.stateDir) await shareWithRun(dirname(configDir), req, STORE_DIR_MODE);
     await shareWithRun(configDir, req, CONFIG_DIR_MODE);
+  } catch (err) {
+    throw new ChatStoreError(configDir, err);
+  }
+  // M1: the folder outlives the run and the run's group writes in it. A file there that starts a
+  // program refuses the run (not a ChatStoreError: no run without the chat, no fresh retry), and
+  // is left in place for the owner to look at. Looked at as the host, not the run user: the host
+  // made the folder just above and owns it (a run cannot replace it: `cursor/` is the host's).
+  await refuseConfigDirExec(configDir);
+  try {
     files.written.push(configFile);
     await writeConfigFile(configFile, config, req);
   } catch (err) {

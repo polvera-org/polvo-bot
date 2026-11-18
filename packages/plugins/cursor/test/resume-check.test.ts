@@ -244,6 +244,22 @@ describe("the check against a stand-in CLI", () => {
     }
   });
 
+  it("fails, naming the file, when the kept chat folder holds an mcp.json by the second prompt (M1)", async () => {
+    // A CLI (or anything the first prompt ran) that leaves an mcp.json in its config dir: the
+    // resume goes through the real run path, so it is refused there and the check fails.
+    const { bin: inner } = standIn("resumes");
+    const bin = join(temp(), "cursor-agent");
+    writeFileSync(
+      bin,
+      `#!/bin/sh\n[ -n "$CURSOR_CONFIG_DIR" ] && [ "$1" != "--version" ] && echo '{}' > "$CURSOR_CONFIG_DIR/mcp.json"\nexec "${inner}" "$@"\n`,
+    );
+    chmodSync(bin, 0o755);
+    const r = await resumeCheck({ bin, env: checkEnv() });
+    expect(r.passed).toBe(false);
+    expect(r.message).toMatch(/could not continue the chat .*\/state\/cursor\/[0-9a-f]{16}\/mcp\.json/);
+    expect(r.message).toMatch(/start other programs/);
+  });
+
   it("fails when the CLI keeps its chats under HOME: each prompt has a HOME of its own", async () => {
     const { bin } = standIn("resumes", V1, "$HOME/.cursor/chats");
     const r = await resumeCheck({ bin, env: checkEnv() });

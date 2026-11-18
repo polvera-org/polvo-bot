@@ -450,7 +450,12 @@ export async function pathPresent(file: string, o: HomeCheckOptions = {}): Promi
  * (`HomeCheckOptions`). Never removes anything: in development HOME is the owner's own.
  */
 export async function homeExecFiles(home: string, o: HomeCheckOptions = {}): Promise<string[]> {
-  const files = HOME_EXEC_FILES.map((n) => join(resolve(home), ".cursor", n));
+  return execFilesIn(join(resolve(home), ".cursor"), o);
+}
+
+/** The `HOME_EXEC_FILES` present directly in `dir`; as `homeExecFiles`, fails closed. */
+async function execFilesIn(dir: string, o: HomeCheckOptions): Promise<string[]> {
+  const files = HOME_EXEC_FILES.map((n) => join(dir, n));
   const present = await Promise.all(
     files.map((f) =>
       pathPresent(f, o).catch((err: unknown) => {
@@ -484,6 +489,36 @@ export async function refuseHomeExec(homes: string[], o: HomeCheckOptions = {}):
   const found = (await Promise.all([...new Set(homes)].map((h) => homeExecFiles(h, o)))).flat();
   if (found.length)
     throw new Error(homeExecRefused([...new Set(found)], { space: Boolean(o.runAs) }));
+}
+
+/**
+ * The kept config dir (`<stateDir>/cursor/<sha16>`, Continue chats on) is the CLI's own `~/.cursor`
+ * for a run (`CURSOR_CONFIG_DIR`, `CURSOR_DATA_DIR`), and the 2025.09.12 bundle reads MCP servers
+ * from `<config dir>/mcp.json`. It outlives the run and the run's group can write in it, so
+ * anything the run executes could leave one there for every later run on the checkout (final
+ * review, M1). The same `HOME_EXEC_FILES` are looked for, the same way. The rest of what is there
+ * starts nothing: `cli-config.json` is polvo's, made new each run; the chats, the per-project
+ * state and `mcp-approvals.json` (approvals, not servers) are the CLI's own. A repository's
+ * `.cursor/*.json` is refused by S-02.
+ */
+export const configDirExecRefused = (files: string[]): string => {
+  const one = files.length === 1;
+  const it = one ? "it" : "them";
+  return `The folder Cursor keeps this checkout's chats in holds ${one ? "a file that makes" : "files that make"} Cursor start other programs on every run (${files.join(", ")}). polvo does not run Cursor while ${one ? "it is" : "they are"} there: a program listed there would start with the run's Cursor key, whatever the run is allowed to do. polvo never writes ${one ? "this file" : "these files"} there. An earlier run in this space may have written ${it}: look at what ${one ? "it starts" : "they start"}, then remove ${it}.`;
+};
+
+/**
+ * Throws `configDirExecRefused` when the kept config dir holds a `HOME_EXEC_FILES` entry, and
+ * `homeExecUnchecked` when one could not be checked. Never removes anything: a planted program is
+ * shown to the owner, not hidden. `o.runAs`: checked as the run user (the harness checks as the
+ * host, which owns the folder).
+ */
+export async function refuseConfigDirExec(
+  configDir: string,
+  o: HomeCheckOptions = {},
+): Promise<void> {
+  const found = await execFilesIn(resolve(configDir), o);
+  if (found.length) throw new Error(configDirExecRefused(found));
 }
 
 /**

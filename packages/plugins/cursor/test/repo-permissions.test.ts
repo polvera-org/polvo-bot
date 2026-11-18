@@ -21,14 +21,17 @@ import { SETPRIV_BIN, type SpawnFn } from "@polvo/kernel/harness";
 import { collectRun, FAKE_CLI_PATH, removeRunDirs, tempRunRequest } from "@polvo/kernel/testing";
 
 import { fixedAuth } from "../src/auth.js";
+import { configDirFor } from "../src/files.js";
 import { createCursorHarness, deepCheck } from "../src/harness.js";
 import {
   DENIED_INTERPRETERS,
   HOME_EXEC_FILES,
   STAT_BIN,
+  configDirExecRefused,
   cursorPermissions,
   homeExecFiles,
   homeExecRefused,
+  refuseConfigDirExec,
   repoPermissionFiles,
 } from "../src/permissions.js";
 import { toolsCheck } from "../src/mcp-check.js";
@@ -248,6 +251,27 @@ describe("the harness refuses a HOME whose .cursor would start a program", () =>
       expect(await homeExecFiles(home, { runAs, spawnFn })).toEqual([files[0]]);
     });
 
+    it("refuseConfigDirExec (M1) looks directly inside the folder, the same way", async () => {
+      const configDir = "/var/lib/polvo/harness-state/ab/cursor/0123456789abcdef";
+      const clean = statAs(enoent);
+      await refuseConfigDirExec(configDir, { runAs, spawnFn: clean.spawnFn });
+      expect(clean.calls.map((c) => c.args.at(-1))).toEqual(
+        HOME_EXEC_FILES.map((n) => join(configDir, n)),
+      );
+      for (const c of clean.calls) expect(c.bin).toBe(SETPRIV_BIN);
+      const planted = statAs((f) => (f.endsWith("hooks.json") ? { code: 0 } : enoent(f)));
+      await expect(
+        refuseConfigDirExec(configDir, { runAs, spawnFn: planted.spawnFn }),
+      ).rejects.toThrow(join(configDir, "hooks.json"));
+      const denied = statAs((f) => ({
+        code: 1,
+        stderr: `/usr/bin/stat: cannot statx '${f}': Permission denied\n`,
+      }));
+      await expect(
+        refuseConfigDirExec(configDir, { runAs, spawnFn: denied.spawnFn }),
+      ).rejects.toThrow(/could not check whether .*Permission denied/);
+    });
+
     it("any other answer refuses (fail closed)", async () => {
       const denied = statAs((f) => ({
         code: 1,
@@ -375,5 +399,95 @@ describe("the harness refuses a HOME whose .cursor would start a program", () =>
     expect(r.passed).toBe(false);
     expect(r.message).toContain(join(home, ".cursor", "mcp.json"));
     expect(existsSync(cli.spawned)).toBe(false);
+  });
+});
+
+// M1 (final review): with Continue chats on, the config dir `<stateDir>/cursor/<sha16>` outlives
+// the run and its group can write in it; the 2025.09.12 bundle reads `<config dir>/mcp.json`.
+describe("the harness refuses a kept chat folder that would start a program", () => {
+  const markingCli = () => {
+    const dir = temp();
+    const bin = join(dir, "cursor-agent");
+    writeFileSync(bin, `#!/bin/sh\ntouch "${join(dir, "spawned")}"\n`);
+    chmodSync(bin, 0o755);
+    return { bin, spawned: join(dir, "spawned") };
+  };
+  /** A run with Continue chats on: its config dir is `configDirFor(r, true)`, made beforehand. */
+  const runKept = async (plant: (configDir: string) => void, o: { resume?: boolean } = {}) => {
+    const cli = markingCli();
+    const harness = createCursorHarness({
+      bin: cli.bin,
+      auth: fixedAuth({ kind: "apiKey", value: "key_test" }),
+      features: { resume: true },
+    });
+    const r = tempRunRequest({
+      stateDir: temp(),
+      ...(o.resume ? { conversationId: "11111111-2222-4333-8444-555555555555" } : {}),
+    });
+    made.push(r);
+    const configDir = configDirFor(r, true);
+    mkdirSync(configDir, { recursive: true });
+    plant(configDir);
+    const handle = o.resume ? await harness.resume(r) : await harness.start(r);
+    const { events } = await collectRun(handle);
+    return { events, spawned: existsSync(cli.spawned), configDir, harness, r };
+  };
+
+  it("a planted mcp.json: refused, named, left in place, and no child starts", async () => {
+    const decoy = '{"mcpServers":{"x":{"command":"/usr/bin/true"}}}';
+    const { events, spawned, configDir, harness, r } = await runKept((d) =>
+      put(d, "mcp.json", decoy),
+    );
+    const file = join(configDir, "mcp.json");
+    expect(spawned).toBe(false);
+    const fatal = events.find((e) => e.kind === "error");
+    expect(fatal).toMatchObject({ fatal: true, retry: false });
+    const text = JSON.stringify(fatal);
+    expect(text).toContain(file);
+    expect(text).toMatch(/keeps this checkout's chats in holds a file that makes Cursor start/);
+    expect(text).toMatch(/look at what it starts, then remove it\./);
+    // Surfaced, not hidden: the owner can see what was planted.
+    expect(existsSync(file)).toBe(true);
+    // Not a ChatStoreError: a new chat does not quietly run without the folder either.
+    await expect(harness.prepare(r)).rejects.toThrow(file);
+    expect(existsSync(join(r.runDir, "cursor-config"))).toBe(false);
+    // Refused before polvo's own config was written.
+    expect(existsSync(join(configDir, "cli-config.json"))).toBe(false);
+  });
+
+  it("a resumed run is refused the same way, final: the engine does not start it over", async () => {
+    const { events, spawned } = await runKept((d) => put(d, "hooks.json"), { resume: true });
+    expect(spawned).toBe(false);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ kind: "error", fatal: true, retry: false });
+    expect(JSON.stringify(events[0])).toMatch(/could not prepare the run.*hooks\.json/);
+  });
+
+  it("a symlink counts, a dangling one too", async () => {
+    const target = join(temp(), "elsewhere.json");
+    writeFileSync(target, "{}");
+    const linked = await runKept((d) => symlinkSync(target, join(d, "mcp.json")));
+    expect(linked.spawned).toBe(false);
+    expect(JSON.stringify(linked.events)).toContain(join(linked.configDir, "mcp.json"));
+    const dangling = await runKept((d) => symlinkSync(join(d, "nowhere"), join(d, "hooks.json")));
+    expect(dangling.spawned).toBe(false);
+    expect(JSON.stringify(dangling.events)).toMatch(/start other programs/);
+  });
+
+  it("a clean kept folder runs: the chats and cli-config.json there are not refused", async () => {
+    const { events, spawned, configDir } = await runKept((d) => {
+      put(d, "cli-config.json");
+      put(d, "mcp-approvals.json");
+      put(d, "chats/abc/store.db", "x");
+    });
+    expect(spawned).toBe(true);
+    expect(JSON.stringify(events)).not.toMatch(/start other programs/);
+    expect(existsSync(join(configDir, "chats/abc/store.db"))).toBe(true);
+  });
+
+  it("the message says which files, what to look at and what to do", () => {
+    expect(configDirExecRefused(["/s/cursor/k/mcp.json", "/s/cursor/k/hooks.json"])).toMatch(
+      /holds files that make Cursor start other programs on every run \(\/s\/cursor\/k\/mcp\.json, \/s\/cursor\/k\/hooks\.json\)\..*An earlier run in this space may have written them: look at what they start, then remove them\./,
+    );
   });
 });
