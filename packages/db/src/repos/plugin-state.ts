@@ -4,7 +4,10 @@ import type { TenantDb } from "../pool.js";
 import { pluginState } from "../schema/tenant.js";
 import { one } from "./util.js";
 
-/** Per-space plugin toggles and non-secret settings (the kernel's PluginStateStore). */
+/**
+ * Per-space plugin toggles, non-secret settings and the plugin's own data (the kernel's
+ * PluginStateStore). `savePluginState` never touches `data`, nor `savePluginData` the rest.
+ */
 
 export type PluginStateRow = typeof pluginState.$inferSelect;
 
@@ -59,4 +62,16 @@ export async function setPluginError(
     .insert(pluginState)
     .values({ pluginId, error })
     .onConflictDoUpdate({ target: pluginState.pluginId, set: { error, updatedAt: new Date() } });
+}
+
+/** Replaces what the plugin keeps for itself (`SpaceContext.data`). Creates the row if absent. */
+export async function savePluginData(
+  db: TenantDb,
+  pluginId: string,
+  data: Record<string, unknown>,
+): Promise<void> {
+  await db
+    .insert(pluginState)
+    .values({ pluginId, data })
+    .onConflictDoUpdate({ target: pluginState.pluginId, set: { data, updatedAt: new Date() } });
 }

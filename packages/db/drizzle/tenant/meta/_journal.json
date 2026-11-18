@@ -78,6 +78,13 @@
       "when": 1794470616679,
       "tag": "0010_scratch_children",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1795010118216,
+      "tag": "0011_plugin_data",
+      "breakpoints": true
     }
   ]
 }

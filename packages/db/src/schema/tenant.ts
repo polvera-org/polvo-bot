@@ -543,6 +543,13 @@ export const pluginState = pgTable("plugin_state", {
     .default(sql`'{}'::jsonb`),
   error: text("error"),
   enabledAt: timestamp("enabled_at", { withTimezone: true }),
+  /**
+   * What the plugin keeps for itself (`SpaceContext.data`), such as the Cursor plugin's last
+   * "Check continue" result. Not a setting: a settings save never writes it.
+   */
+  data: jsonb("data")
+    .notNull()
+    .default(sql`'{}'::jsonb`),
   ...timestamps(),
 });
 
