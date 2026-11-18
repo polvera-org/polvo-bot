@@ -6,7 +6,13 @@ import {
   DEFAULT_SUBSCRIPTION_MAX_TURNS,
   DEFAULT_SUBSCRIPTION_TIMEOUT_MIN,
 } from "../src/harness/index.js";
-import { checkHarness, settingsSchemaSchema, type Harness } from "../src/index.js";
+import {
+  checkHarness,
+  resolvePluginConfig,
+  settingsSchemaSchema,
+  validatePluginConfig,
+  type Harness,
+} from "../src/index.js";
 import { createFakeHarness } from "../src/testing/index.js";
 
 describe("harness billing settings", () => {
@@ -20,6 +26,16 @@ describe("harness billing settings", () => {
     ]);
     expect(DEFAULT_SUBSCRIPTION_MAX_TURNS).toBe(80);
     expect(DEFAULT_SUBSCRIPTION_TIMEOUT_MIN).toBe(30);
+  });
+
+  it("billing defaults to metered, so the page shows pay per use rather than Not set (m2)", () => {
+    const fields = billingSettingsFields("How you pay.");
+    expect(fields[0]).toMatchObject({ key: "billing", kind: "select", default: "metered" });
+    // A saved config without a choice resolves to the default, and so to metered billing.
+    const saved = validatePluginConfig({ fields }, {});
+    expect(saved).toMatchObject({ ok: true, config: { billing: "metered" } });
+    expect(resolvePluginConfig({ fields }, {})).toMatchObject({ billing: "metered" });
+    expect(billingFromSettings(resolvePluginConfig({ fields }, {}))).toEqual({ mode: "metered" });
   });
 
   it("are metered unless subscription is chosen", () => {

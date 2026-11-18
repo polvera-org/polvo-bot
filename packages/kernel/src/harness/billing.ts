@@ -27,6 +27,8 @@ export function billingSettingsFields(billingHelp: string): SettingsField[] {
         { value: "metered", label: "Pay per use (API prices)" },
         { value: "subscription", label: "Subscription (flat plan)" },
       ],
+      // What `billingFromSettings` does with no choice: the page says so instead of "Not set".
+      default: "metered",
     },
     {
       key: SUBSCRIPTION_MAX_TURNS_KEY,

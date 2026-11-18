@@ -171,6 +171,19 @@ describe("settings", () => {
     expect(screen.getAllByText("optional").length).toBeGreaterThan(2);
   });
 
+  it("Billing shows pay per use when nothing was chosen, and offers no Not set (m2)", async () => {
+    const user = userEvent.setup();
+    renderApp("/plugins/cursor", polvera);
+    const billing = await screen.findByRole("combobox", { name: "Billing" });
+    expect(billing).toHaveTextContent("Pay per use (API prices)");
+    await user.click(billing);
+    const choices = within(await screen.findByRole("listbox")).getAllByRole("option");
+    expect(choices.map((o) => o.textContent)).toEqual([
+      "Pay per use (API prices)",
+      "Subscription (flat plan)",
+    ]);
+  });
+
   it("asks before leaving with unsaved settings", async () => {
     const user = userEvent.setup();
     const { router } = renderApp("/plugins/slack", polvera);

@@ -205,13 +205,15 @@ function ChoiceField({
         ? (workspaces.data ?? []).map((w) => ({ value: w.id, label: w.name }))
         : [];
   const options = Array.isArray(field.options) ? field.options : loaded;
-  const withNone = field.required ? options : [{ value: NONE, label: "Not set" }, ...options];
+  // A field with a default is never unset: no value means the default.
+  const unsettable = !field.required && field.default === undefined;
+  const withNone = unsettable ? [{ value: NONE, label: "Not set" }, ...options] : options;
   const current = String(form.values[field.key] ?? "");
   return (
     <Select
       aria-label={field.label}
       options={withNone}
-      value={current === "" ? (field.required ? "" : NONE) : current}
+      value={current === "" ? (unsettable ? NONE : "") : current}
       placeholder="Choose one"
       onChange={(v) => form.setValue(field.key, v === NONE ? "" : v)}
     />

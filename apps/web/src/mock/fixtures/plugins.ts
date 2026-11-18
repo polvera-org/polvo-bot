@@ -109,6 +109,7 @@ export const pluginManifests: PluginManifest[] = [
             { value: "metered", label: "Pay per use (API prices)" },
             { value: "subscription", label: "Subscription (flat plan)" },
           ],
+          default: "metered",
         },
         {
           key: "subscriptionMaxTurns",
@@ -196,6 +197,7 @@ export const pluginManifests: PluginManifest[] = [
             { value: "metered", label: "Pay per use (API prices)" },
             { value: "subscription", label: "Subscription (flat plan)" },
           ],
+          default: "metered",
         },
         {
           key: "subscriptionMaxTurns",
