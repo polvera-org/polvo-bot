@@ -307,6 +307,13 @@ export function programOptions(ctx: MockContext): AgentProgramOption[] {
   return out;
 }
 
+/** As the real API: toggles the plugin keeps off for now, by key, with why. */
+function locksOf(id: string, rt: PluginRuntimeRow): Record<string, string> {
+  return id === "cursor" && !rt.resumeChecked
+    ? { continueChats: "Not checked yet. Press Check continue to check this Cursor CLI." }
+    : {};
+}
+
 function toDto(ctx: MockContext, id: string): PluginDto {
   const manifest = manifestOf(id);
   const state = stateOf(ctx, id);
@@ -315,9 +322,18 @@ function toDto(ctx: MockContext, id: string): PluginDto {
     ...healthOf(manifest, effectiveConfig(manifest, state.config), rt),
     checkedAt: rt.checkedAt,
   };
+  // A locked toggle is sent off, whatever is stored, so the page never shows on what does not work.
+  const locked = locksOf(id, rt);
+  const config = { ...state.config };
+  for (const k of Object.keys(locked)) config[k] = false;
   return {
     ...manifest,
-    state: { ...state, secretsSet: rt.secretsSet },
+    state: {
+      ...state,
+      config,
+      secretsSet: rt.secretsSet,
+      ...(Object.keys(locked).length ? { locked } : {}),
+    },
     status: {
       enabled: state.enabled,
       health,
@@ -426,6 +442,22 @@ async function runAction(
       message: health.message,
       ...(health.fix ? { fix: health.fix } : {}),
     };
+  if (id === "cursor" && actionId === "checkResume") {
+    if (rt.scenario === "try_fails") {
+      ctx.db.table<PluginRuntimeRow>(RUNTIME).update(rt.id, { resumeChecked: false });
+      return {
+        ok: false,
+        message: "The first prompt failed (no result). Continue chats stays off.",
+      };
+    }
+    ctx.db.table<PluginRuntimeRow>(RUNTIME).update(rt.id, { resumeChecked: true });
+    const on = dto.state.config.continueChats === true;
+    return {
+      ok: true,
+      message: `Cursor continued a chat and remembered the first prompt. ${on ? "Continue chats is on" : "Switch on Continue chats and save to use it"} with Cursor 2026.11.10.`,
+      tookMs: 9400,
+    };
+  }
   if (id === "claude" || id === "cursor") {
     const name = m.name;
     if (rt.scenario === "try_fails")
@@ -471,6 +503,9 @@ export const routes = [
     const v = parse(pluginPatchInput, ctx.body);
     if (v.config || v.secrets) {
       const issues = validate(ctx, m, v);
+      // A locked toggle cannot be switched on (the kernel's `settingLocks`).
+      for (const [key, reason] of Object.entries(current.state.locked ?? {}))
+        if (v.config?.[key] === true) issues.push({ key, message: reason });
       if (issues.length > 0) throw invalid("Some settings need another look.", { issues });
     }
     const spaceId = ctx.space();

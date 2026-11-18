@@ -86,8 +86,9 @@ export function StatusPanel({ plugin }: { plugin: Plugin }) {
     try {
       const r = await run.mutateAsync({ id: plugin.id, action: a.id });
       setTrying({ action: a.id, result: r });
-      // A failed try often means the status above is out of date: look again.
-      if (!r.ok) check.mutate(plugin.id);
+      // A failed try often means the status above is out of date, and a button may change the
+      // settings (Check continue unlocks or switches off Continue chats): look again either way.
+      check.mutate(plugin.id);
     } catch {
       setTrying({ action: a.id, result: "lost" });
     }

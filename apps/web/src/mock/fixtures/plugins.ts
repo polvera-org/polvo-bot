@@ -163,6 +163,13 @@ export const pluginManifests: PluginManifest[] = [
           default: "cursor-agent",
           advanced: true,
         },
+        {
+          key: "continueChats",
+          kind: "toggle",
+          label: "Continue chats (experimental)",
+          help: "Each message continues the agent's Cursor chat instead of starting a new one. It can be switched on once Check continue has passed on the installed Cursor CLI version, and it switches off when a check fails or the CLI is updated.",
+          default: false,
+        },
       ],
       actions: [
         {
@@ -170,6 +177,7 @@ export const pluginManifests: PluginManifest[] = [
           label: "Try it",
           help: "Sends one tiny prompt and shows the answer.",
         },
+        { id: "checkResume", label: "Check continue" },
       ],
     },
     needsCredentials: [],
@@ -426,6 +434,8 @@ export interface PluginRuntimeRow {
   /** Keys of secret fields that hold a value. The values themselves are never kept. */
   secretsSet: string[];
   checkedAt: string;
+  /** Cursor: "Check continue" passed on the installed CLI, so Continue chats may be on. */
+  resumeChecked?: boolean;
 }
 
 export const SCENARIOS: Record<string, { id: PluginScenario; label: string }[]> = {
