@@ -203,13 +203,25 @@ steps:
       - packages/plugins/cursor/src/resume-check.ts
       - packages/plugins/cursor/README.md
       - deploy/homelab/deploy.sh
+    status: done
+
+  - id: b-fix5
+    phase: implement
+    agent: ada
+    title: "The Check continue result is kept in memory, so a restart silently turns resume off while the toggle shows on: keep the passed check (CLI version) across restarts and show in Settings when Continue chats is not in effect; then review (Opus)"
+    depends_on: [b-fix4]
+    artifacts:
+      - packages/plugins/cursor/src/resume-check.ts
+      - packages/plugins/cursor/src/plugin.ts
+      - packages/kernel/src
+      - packages/plugins/cursor/test
     status: doing
 
   - id: live-b
     phase: verify
     agent: nicolas
     title: "Owner deploys B and checks: 'Check continue' passes, the toggle goes on, a chat resumes (human)"
-    depends_on: [review-b-fix3, live-a]
+    depends_on: [b-fix5, live-a]
     artifacts: []
     status: todo
 
