@@ -117,7 +117,7 @@ steps:
     title: "W2: POLVO_TRUSTED_PROXY and the pool-range check"
     depends_on: ["spike-gate"]
     artifacts: ["apps/api/src/config.ts"]
-    status: doing
+    status: done
 
   - id: w3
     phase: implement
@@ -125,7 +125,7 @@ steps:
     title: "W3: boot self-test and the POLVO_WORKSPACE marker (fail closed outside the container)"
     depends_on: ["w1", "spike-gate"]
     artifacts: ["apps/api/src", "packages/engine/src/core/context.ts"]
-    status: todo
+    status: doing
 
   - id: w4
     phase: implement
