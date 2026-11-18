@@ -128,6 +128,56 @@ removes it in `ctx.onDispose` (`plugin.ts`). Tools and nodes look the scope up b
 
 `ctx.config` is a frozen snapshot. A settings save disposes the scope and calls `enable` again.
 
+### Plugin data: `ctx.data`
+
+`ctx.data` is a small store the plugin keeps for itself in a space, such as the result of a check
+the owner ran. It survives a restart, a settings save and a disable.
+
+```ts
+const last = ctx.data.get("lastCheck");               // a copy, or undefined
+await ctx.data.set("lastCheck", { passed: true });    // JSON only; undefined removes the key
+```
+
+- It is not a setting: a settings save never writes it, the plugins page never shows it, and runs
+  and other plugins cannot reach it.
+- Keys match `/^[A-Za-z][A-Za-z0-9_.-]{0,63}$/`, and all of a plugin's data in a space is at most
+  64 KB. A bad key, a value that is not JSON or too much data rejects with `invalid_data`, and
+  `get` still answers the old value.
+- Stored in `plugin_state.data` (tenant migration `0011_plugin_data`).
+- Treat a stored value as untrusted shape: check it before use. The Cursor plugin counts a record
+  that is not exactly `{ passed, cliVersion, checkedAt }` as no check.
+
+### Toggles that need something first: `settingLocks`
+
+A toggle that only works after a check (Cursor's "Continue chats" and "Polvo's tools") must not
+show on while it is not in effect. **The rule: a toggle is shown on only while it is in effect.**
+Implement `Plugin.settingLocks(ctx)`:
+
+```ts
+settingLocks: (ctx) => ({
+  continueChats: check.passed && check.cliVersion === cli.version
+    ? null
+    : { reason: "Not checked yet. Press Check continue.", final: true },
+}),
+```
+
+- It returns, by toggle key, why the toggle cannot be on now, or `null`. The page puts "Off for now." before the reason. Answer from what the
+  plugin already knows. It must not do slow work.
+- The kernel refuses a settings save that switches a locked toggle on. The plugins API sends a
+  locked toggle as off, with its reason, whatever is stored, and the page shows it off and
+  disabled.
+- `final: true` means the plugin knows it cannot be on (a check failed, the CLI changed): after
+  each `health` and `action` the kernel switches a stored "on" off and saves it. `final: false`
+  means it cannot tell yet (before it read a version): the stored value is kept and the page still
+  shows it off.
+- If `settingLocks` throws, every toggle is locked (not final) until it answers again. It fails
+  closed.
+- The page reads the plugins again every 5 seconds while it is open, so a lock that changes shows
+  without a reload.
+- `ctx.locksChanged()` tells the kernel the answer may have changed for a reason that is not a
+  `health` or an `action` (a CLI that updated itself). The kernel reads the locks again and
+  switches off what is now final. It returns at once and does nothing on a scope that is not live.
+
 ## 4. The guard, timeouts and the failure ledger
 
 Every call into plugin code runs under `guard()` (`packages/kernel/src/guard.ts`): a deadline,
@@ -403,12 +453,38 @@ The GitHub tests that need Postgres read `TEST_DATABASE_URL`
 (`postgres://polvo:polvo@127.0.0.1:5440/polvo_api` with the development stack) and are skipped
 without it.
 
+## 12. Harness plugins: state, refusals and billing
+
+The harness contract is in [packages/kernel/README.md](../packages/kernel/README.md). Three pieces
+a harness plugin needs to know.
+
+**`RunRequest.stateDir`.** The space's folder for what a harness keeps across runs (Cursor's chat
+store), at `<data>/harness-state/<hex>`. The host owns it: the run's group may enter and read it,
+not write it. Make your own folder inside, named for the harness, and give it to `runAs.gid`. It
+is never set for an untrusted run, nor by an older engine, so handle `undefined` by keeping
+nothing across runs. Do not use the space's HOME for this: in users mode the host cannot write
+there.
+
+### Harness errors
+
+A fatal `error` event may carry `retry: false`: a refusal before anything started (a planted
+file, a refused sign-in) that a fresh attempt would meet again. Without it, the engine starts a
+resumed run that failed before any output over once as a fresh conversation. Build it with
+`failedHandle(message, prepared, { retry: false })`.
+
+**Billing.** `billingSettingsFields(help)` gives the plugin the Billing select and the two
+subscription limits, and `billingFromSettings(config, { estimateFactor })` makes `Harness.billing`
+from them. A select field may have a `default`: the choice a missing value means, so the form
+offers no "Not set" (Billing's is `metered`). What billing does to a run:
+[architecture.md](architecture.md#safety-layer).
+
 ## Checklist
 
 - [ ] `apiVersion: 1`, `uses` with every service, secret, host and emitted event.
 - [ ] Per-space state in the closure of `enable`, cleaned up with `ctx.onDispose`.
 - [ ] Every outside call takes the `AbortSignal` it is given.
 - [ ] Background work through `ctx.jobs`, never a bare timer.
+- [ ] A toggle that needs a check first has a `settingLocks` entry, so it shows on only while in effect.
 - [ ] Outward tools have `confirm` and act on the binding only.
 - [ ] Safety rules inside the nodes, so custom automations keep them.
 - [ ] One entry in `apps/api/src/plugins/registry.ts`, and `facts` for the plugins page.
