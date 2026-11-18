@@ -26,11 +26,13 @@ import { MoonIcon } from "@phosphor-icons/react/dist/csr/Moon";
 import { NotebookIcon } from "@phosphor-icons/react/dist/csr/Notebook";
 import { PaperPlaneRightIcon } from "@phosphor-icons/react/dist/csr/PaperPlaneRight";
 import { PauseIcon } from "@phosphor-icons/react/dist/csr/Pause";
+import { PencilSimpleIcon } from "@phosphor-icons/react/dist/csr/PencilSimple";
 import { PlayIcon } from "@phosphor-icons/react/dist/csr/Play";
 import { SealCheckIcon } from "@phosphor-icons/react/dist/csr/SealCheck";
 import { SlackLogoIcon } from "@phosphor-icons/react/dist/csr/SlackLogo";
 import { SquaresFourIcon } from "@phosphor-icons/react/dist/csr/SquaresFour";
 import { SunIcon } from "@phosphor-icons/react/dist/csr/Sun";
+import { TargetIcon } from "@phosphor-icons/react/dist/csr/Target";
 import { TerminalWindowIcon } from "@phosphor-icons/react/dist/csr/TerminalWindow";
 import { UserIcon } from "@phosphor-icons/react/dist/csr/User";
 
@@ -64,6 +66,9 @@ const ICONS = {
   settings: GearSixIcon,
   replay: ArrowCounterClockwiseIcon,
   arrow: ArrowRightIcon,
+  /* skills in the marketplace */
+  write: PencilSimpleIcon,
+  done: TargetIcon,
   download: DownloadSimpleIcon,
   window: ArrowSquareOutIcon,
 } as const;

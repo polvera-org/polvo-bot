@@ -139,21 +139,39 @@ describe("phone and connections", SCENES, () => {
     expect(phone.textContent).not.toMatch(/https?:|polvo\.work/);
   });
 
-  it("lists the connections, with Google Workspace marked Soon", () => {
+  it("lists what you can add in three kinds, with Google Workspace the one marked Soon", () => {
     const { container } = render(<App />);
-    const rows = [...container.querySelectorAll<HTMLElement>(".conn")];
-    expect(rows.map((r) => r.dataset.connection)).toEqual([
+    const c = content.CONNECTIONS;
+    const market = scene(container, ".market");
+    const list = (kind: string) => scene(market, `.market__list[data-kind="${kind}"]`);
+    const rows = (kind: string) => [...list(kind).querySelectorAll<HTMLElement>(".conn")];
+
+    expect(rows("apps").map((r) => r.dataset.connection)).toEqual([
       "slack",
       "google",
       "search",
       "github",
       "program",
+      "research",
     ]);
-    for (const row of rows) {
+    expect(rows("agents")).toHaveLength(c.agents.length);
+    expect(rows("skills")).toHaveLength(c.skills.length);
+    for (const row of [...rows("apps"), ...rows("agents"), ...rows("skills")]) {
       expect(row.querySelector("svg")).not.toBeNull();
       const soon = row.dataset.connection === "google";
       expect(row.classList.contains("is-soon")).toBe(soon);
-      expect(within(row).queryByText(content.CONNECTIONS.soon) !== null).toBe(soon);
+      expect(within(row).queryByText(c.soon) !== null).toBe(soon);
     }
+
+    /* one kind shows at a time; the others stay in place, out of reach */
+    expect(list("apps")).not.toHaveAttribute("inert");
+    expect(list("agents")).toHaveAttribute("inert");
+    fireEvent.click(within(market).getByRole("radio", { name: /^Agents/ }));
+    expect(list("apps")).toHaveAttribute("inert");
+    expect(list("agents")).not.toHaveAttribute("inert");
+    expect(within(list("agents")).getByText("Bram")).toBeInTheDocument();
+    fireEvent.click(within(market).getByRole("radio", { name: /^Skills/ }));
+    expect(list("skills")).not.toHaveAttribute("inert");
+    expect(within(list("skills")).getByText(c.skillsMore)).toBeInTheDocument();
   });
 });

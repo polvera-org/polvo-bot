@@ -1694,18 +1694,40 @@ html.polvo-a:has(.no-motion) {
   column-gap: clamp(24px, 4vw, 56px);
 }
 /* connections: a mark, a name, one sentence */
+/* Connections: a small marketplace. Entries are printed on the page under one hairline each, in
+   columns; the three kinds lie in the same place and only the chosen one shows, so the section
+   is as tall as the longest and nothing moves when you switch. */
+.market {
+  display: grid;
+  gap: 18px;
+  justify-items: start;
+}
+.market__lists {
+  display: grid;
+  width: 100%;
+}
+.market__list {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+.market__list[inert] {
+  visibility: hidden;
+}
 .conns {
   display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
+  column-gap: clamp(20px, 3vw, 40px);
 }
 .conn {
   display: grid;
   grid-template-columns: 40px minmax(0, 1fr);
+  align-content: start;
   gap: 3px 12px;
   padding: 16px 0;
   border-top: 1px solid var(--polvo-border);
 }
 .conn__icon {
-  grid-row: 1 / span 2;
+  grid-row: 1 / span 3;
   padding-top: 1px;
 }
 .page .conn h3 {
@@ -1718,20 +1740,38 @@ html.polvo-a:has(.no-motion) {
   max-width: 56ch;
   color: var(--polvo-text-muted);
 }
-/* not here yet: quieter, and it says so in words */
-.conn.is-soon :is(.conn__icon, h3) {
+.conn .conn__note,
+.market__more,
+.market__legend {
+  font-family: var(--polvo-font-mono);
+  font-size: 12px;
+  letter-spacing: 0.02em;
   color: var(--polvo-text-subtle);
 }
-.soon {
-  padding: 1px 9px;
-  border: 1.5px solid var(--polvo-border-strong);
-  border-radius: 999px;
+.market__more {
+  padding-top: 12px;
+  border-top: 1px solid var(--polvo-border);
+}
+/* where an entry stands, in words: ink for built in, quiet for available, an edge for soon */
+.conn__state {
   font-family: var(--polvo-font-mono);
   font-size: 11px;
   font-weight: 500;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  color: var(--polvo-text-muted);
+  color: var(--polvo-text-subtle);
+}
+.conn__state--builtin {
+  color: var(--polvo-text);
+}
+.conn__state--soon {
+  padding: 1px 9px;
+  border: 1.5px solid var(--polvo-border-strong);
+  border-radius: 999px;
+}
+/* not here yet: quieter, and it says so in words */
+.conn.is-soon :is(.conn__icon, h3) {
+  color: var(--polvo-text-subtle);
 }
 .steps {
   display: grid;

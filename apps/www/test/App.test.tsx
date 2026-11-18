@@ -140,7 +140,8 @@ describe("landing page", () => {
     const { unmount } = render(<App />);
     expect(document.documentElement).toHaveAttribute("data-theme", "light");
     expect(document.documentElement).toHaveClass("polvo-a");
-    expect(screen.queryByRole("radiogroup")).toBeNull();
+    /* the theme is one button, not a choice of several (the page's other switches are not it) */
+    expect(screen.queryByRole("radiogroup", { name: /theme/i })).toBeNull();
     const toDark = screen.getByRole("button", { name: content.CONTROLS.toDark });
     /* an icon, no words */
     expect(toDark.textContent).toBe("");

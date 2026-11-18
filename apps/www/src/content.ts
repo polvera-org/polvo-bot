@@ -546,45 +546,228 @@ export const PHONE = {
 /* Connections                                                         */
 /* ------------------------------------------------------------------ */
 
-export type ConnectionIcon = "slack" | "google" | "search" | "github" | "program";
+export type ConnectionIcon = "slack" | "google" | "search" | "github" | "program" | "research";
 
+/** Where an entry stands: there after setup, added or switched on in the app, or not there yet. */
+export type MarketState = "builtin" | "available" | "soon";
+export type MarketKind = "apps" | "agents" | "skills";
+export type SkillIcon =
+  "research" | "build" | "write" | "plan" | "done" | "review" | "program" | "learn" | "pages";
+
+/**
+ * What you can add to polvo, in three kinds. Everything listed exists in the code today
+ * (packages/plugins, packages/web-tools, packages/bundles), in the catalog's own words, except
+ * what is marked Soon. `items` are the apps.
+ */
 export const CONNECTIONS = {
   eyebrow: "Connections",
-  heading: "It works with the tools you already use.",
-  lede: "A connection is switched on per space, with your own keys. Anything that sends something outside asks you first.",
+  heading: "Add what the work needs: apps, agents and skills.",
+  lede: "They are in the app today, under Plugins and Marketplace, unless one says Soon. An app is switched on per space, with your own keys. Anything that sends something outside asks you first.",
   soon: "Soon",
+  kindLabel: "Kind",
+  kinds: [
+    { id: "apps", label: "Apps" },
+    { id: "agents", label: "Agents" },
+    { id: "skills", label: "Skills" },
+  ] satisfies { id: MarketKind; label: string }[],
+  states: { builtin: "Built in", available: "Available", soon: "Soon" } satisfies Record<
+    MarketState,
+    string
+  >,
+  legend:
+    "Built in: there after setup. Available: you add it or switch it on in the app. Soon: not there yet.",
   items: [
     {
       icon: "slack",
       name: "Slack",
       text: "Message your agents from Slack. An agent posts to a channel only after you approve the exact text.",
+      note: "Channel",
+      state: "available",
       soon: false,
     },
     {
       icon: "google",
       name: "Google Workspace",
       text: "Next on the list.",
+      note: "Tools",
+      state: "soon",
       soon: true,
     },
     {
       icon: "search",
       name: "Web search",
       text: "Every agent can search the web, and ask a question that comes back with its sources.",
+      note: "Tools",
+      state: "builtin",
       soon: false,
     },
     {
       icon: "github",
       name: "GitHub",
       text: "An agent can open a pull request. It asks you first.",
+      note: "Tools",
+      state: "available",
       soon: false,
     },
     {
       icon: "program",
       name: "Claude Code and Cursor",
       text: "The AI programs your agents work through, signed in as you.",
+      note: "Harness",
+      state: "builtin",
       soon: false,
     },
-  ] satisfies { icon: ConnectionIcon; name: string; text: string; soon: boolean }[],
+    {
+      icon: "research",
+      name: "Research",
+      text: "Follows the topics you name and writes a digest. It brings its own agent and a routine, switched off until you turn it on.",
+      note: "Tools",
+      state: "available",
+      soon: false,
+    },
+  ] satisfies {
+    icon: ConnectionIcon;
+    name: string;
+    text: string;
+    note: string;
+    state: MarketState;
+    soon: boolean;
+  }[],
+  /* the bundled team (packages/bundles/content/agents). `seed` draws the ones not in cast.ts. */
+  agentNote: "Brings",
+  agents: [
+    {
+      seed: "polvo",
+      name: "Polvo",
+      text: "Your main agent. Talk to it, and it gets the team on the job.",
+      note: "Break down a request",
+      state: "builtin",
+    },
+    {
+      seed: "scout",
+      name: "Scout",
+      text: "Looks things up and answers in one page, with sources.",
+      note: "Research brief",
+      state: "available",
+    },
+    {
+      seed: "pixel",
+      name: "Pixel",
+      text: "Builds a small website and asks you before it goes live.",
+      note: "Build a page",
+      state: "available",
+    },
+    {
+      seed: "quill",
+      name: "Quill",
+      text: "Writes posts, emails, docs and changelogs in your voice.",
+      note: "Write in the house voice",
+      state: "available",
+    },
+    {
+      seed: "juno",
+      name: "Juno",
+      text: "Breaks a goal into small steps and says what to do first.",
+      note: "Break down a request",
+      state: "available",
+    },
+    {
+      seed: "bram-builder",
+      name: "Bram",
+      text: "Writes and fixes code in your workspace.",
+      note: "Make a code change",
+      state: "available",
+    },
+    {
+      seed: "noor-clarifier",
+      name: "Noor",
+      text: "Pins down what you mean, so everyone knows when it is done.",
+      note: "Define done",
+      state: "available",
+    },
+    {
+      seed: "wren-reviewer",
+      name: "Wren",
+      text: "Checks a change and says plainly what is wrong.",
+      note: "Review a change",
+      state: "available",
+    },
+    {
+      seed: "sweep-operator",
+      name: "Sweep",
+      text: "Tidies up notes, memory and loose ends, and asks before deleting.",
+      note: "Tidy a workspace",
+      state: "available",
+    },
+  ] satisfies { seed: string; name: string; text: string; note: string; state: MarketState }[],
+  /* nine of the catalog's eleven skills (packages/bundles/content/skills) */
+  skillNote: "Used by",
+  skillsMore: "Two more are in the app: Tidy a workspace and Update the docs.",
+  skills: [
+    {
+      icon: "research",
+      name: "Research brief",
+      text: "Researches a question and answers it in one page, with sources.",
+      note: "Scout",
+      state: "available",
+    },
+    {
+      icon: "build",
+      name: "Build a page",
+      text: "Builds a small website and asks you before it goes live.",
+      note: "Pixel",
+      state: "available",
+    },
+    {
+      icon: "write",
+      name: "Write in the house voice",
+      text: "Keeps everything you write sounding like you.",
+      note: "Quill, Pixel",
+      state: "available",
+    },
+    {
+      icon: "plan",
+      name: "Break down a request",
+      text: "Turns a big or fuzzy request into small steps in a sensible order.",
+      note: "Polvo, Juno",
+      state: "builtin",
+    },
+    {
+      icon: "done",
+      name: "Define done",
+      text: "Pins down what you mean, so everyone knows when the work is finished.",
+      note: "Noor",
+      state: "available",
+    },
+    {
+      icon: "review",
+      name: "Review a change",
+      text: "Checks a change and says plainly what is wrong and what is fine.",
+      note: "Wren",
+      state: "available",
+    },
+    {
+      icon: "program",
+      name: "Make a code change",
+      text: "Makes a small, tested change in the workspace and explains it.",
+      note: "Bram",
+      state: "available",
+    },
+    {
+      icon: "learn",
+      name: "Keep memory tidy",
+      text: "Keeps an agent's memory notes short, true and easy to find.",
+      note: "Every agent",
+      state: "builtin",
+    },
+    {
+      icon: "pages",
+      name: "Write a changelog",
+      text: "Turns what changed into a short note people will actually read.",
+      note: "Quill",
+      state: "available",
+    },
+  ] satisfies { icon: SkillIcon; name: string; text: string; note: string; state: MarketState }[],
 } as const;
 
 /* ------------------------------------------------------------------ */
