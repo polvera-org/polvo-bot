@@ -993,6 +993,422 @@ html.polvo-a:has(.no-motion) {
   color: var(--polvo-text);
 }
 
+/* Overview: the office under the water. Flat fills and line work only. The water is the sunken
+   paper tone, so it is darker than the air in both themes; caves (folders) and the seabed lift
+   out of it. Sky is only work in motion (bubbles, a line in use), lime only what waits on you. */
+.office {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+.office__measure {
+  flex: none;
+  overflow: hidden;
+}
+.office__scene {
+  position: relative;
+  overflow: hidden;
+}
+.office__water {
+  position: absolute;
+  inset: 0;
+  display: block;
+}
+.office__sea {
+  fill: var(--polvo-surface-2);
+}
+.office__waterline {
+  fill: none;
+  stroke: var(--polvo-border-strong);
+  stroke-width: 1.5;
+  animation: office-drift 14s linear infinite;
+}
+.office__contour {
+  stroke: var(--polvo-border);
+  stroke-width: 1;
+  stroke-dasharray: 4 6;
+}
+.office__cave {
+  fill: var(--polvo-bg);
+  stroke: transparent;
+  stroke-width: 1.5;
+}
+/* the pointer lays a tint on a cave; a pinned one has an ink edge: never the same look */
+.office__cave.is-hot {
+  fill: color-mix(in srgb, var(--polvo-text) 6%, var(--polvo-bg));
+}
+.office__cave.is-pinned {
+  stroke: var(--polvo-text);
+}
+.office__bed {
+  fill: var(--polvo-surface);
+}
+.office__sand {
+  stroke: var(--polvo-border);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-dasharray: 0.1 10;
+}
+.office__bedline {
+  stroke: var(--polvo-border-strong);
+  stroke-width: 1.5;
+}
+.office__kelp {
+  animation: office-sway 7s ease-in-out infinite alternate;
+  transition: opacity 0.16s ease-out;
+}
+.office__kelp path {
+  fill: var(--polvo-surface);
+  stroke: var(--polvo-border-strong);
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+.office__line,
+.office__you-line,
+.office__tether {
+  fill: none;
+  stroke-linecap: round;
+}
+.office__line {
+  stroke: var(--polvo-border-strong);
+  stroke-width: 1.5;
+}
+.office__line.is-hot {
+  stroke-width: 2.5;
+}
+.office__line.is-used {
+  stroke: var(--polvo-sky);
+  stroke-width: 3;
+}
+.office__you-line {
+  stroke: var(--polvo-solid);
+  stroke-width: 1.5;
+  stroke-dasharray: 1 5;
+}
+.office__tether {
+  stroke: var(--polvo-lime-line);
+  stroke-width: 2;
+  stroke-dasharray: 1 5;
+}
+.office__bubbles circle {
+  fill: none;
+  stroke: var(--polvo-sky-text);
+  stroke-width: 1.5;
+  animation: office-bubble 2.4s linear infinite;
+}
+.office__bubbles circle:nth-child(2) {
+  animation-delay: -0.8s;
+}
+.office__bubbles circle:nth-child(3) {
+  animation-delay: -1.6s;
+}
+@keyframes office-drift {
+  to {
+    transform: translateX(-28px);
+  }
+}
+@keyframes office-sway {
+  from {
+    transform: rotate(-2.5deg);
+  }
+  to {
+    transform: rotate(2.5deg);
+  }
+}
+@keyframes office-bubble {
+  from {
+    transform: translateY(8px);
+    opacity: 1;
+  }
+  to {
+    transform: translateY(-28px);
+    opacity: 0;
+  }
+}
+/* off screen, everything that moves holds still */
+.office[data-paused] :is(.office__waterline, .office__kelp, .office__bubbles circle) {
+  animation-play-state: paused;
+}
+/* motion off: two still bubbles keep the mark, and nothing travels */
+.no-motion .office__bubbles circle:nth-child(3),
+.no-motion .office__packets {
+  display: none;
+}
+.office__packets {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+/* a packet shows only while it travels: once per hand-off, once per result */
+.office__packets .packet {
+  opacity: 0;
+  animation: office-travel 1.1s cubic-bezier(0.45, 0, 0.3, 1) 1 none;
+}
+.office__packets .packet--up {
+  animation-direction: reverse;
+}
+@keyframes office-travel {
+  from {
+    offset-distance: 0%;
+    opacity: 1;
+  }
+  to {
+    offset-distance: 100%;
+    opacity: 1;
+  }
+}
+.office__you {
+  position: absolute;
+}
+.office__you-word {
+  position: absolute;
+  font-family: var(--polvo-font-mono);
+  font-size: 11.5px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--polvo-text-subtle);
+}
+.office__air {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+}
+.office__calm {
+  font-size: 13px;
+  white-space: nowrap;
+  color: var(--polvo-text-muted);
+}
+/* everything you can press in the picture is a plain button, printed on it */
+.office :is(.office__chip, .office__agent, .office__tab, .office__stand) {
+  margin: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.office :is(.office__chip, .office__agent, .office__tab, .office__stand):focus-visible {
+  outline: 2px solid var(--polvo-focus-ring);
+  outline-offset: 2px;
+}
+/* what waits on you, said exactly: lime under ink, with its rim */
+.office .office__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  max-width: 100%;
+  padding: 0 12px 0 9px;
+  border-radius: 999px;
+  background-color: var(--polvo-lime);
+  box-shadow: 0 0 0 1.5px var(--polvo-lime-line);
+  color: var(--polvo-on-lime);
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.office .office__chip:hover {
+  background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
+}
+.office .office__agent {
+  position: absolute;
+  display: grid;
+  padding: 0;
+  border-radius: 14px;
+  text-align: left;
+  transition: opacity 0.16s ease-out;
+}
+.office__agent--side {
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px;
+  align-items: start;
+}
+.office__agent--under {
+  justify-items: center;
+  gap: 2px;
+  text-align: center;
+}
+.office .office__agent--under {
+  text-align: center;
+}
+.office__agent:hover .office__name b {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.office__label {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  justify-items: start;
+}
+.office__agent--under :is(.office__label, .polvo-status) {
+  justify-items: center;
+  justify-self: center;
+}
+.office__name {
+  display: grid;
+  line-height: 1.2;
+}
+.office__name b {
+  font-size: 14px;
+  font-weight: 700;
+}
+.office__role {
+  font-family: var(--polvo-font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--polvo-text-subtle);
+}
+.office .polvo-status {
+  font-size: 12.5px;
+}
+.office__doing {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: 12.5px;
+  line-height: 1.3;
+  color: var(--polvo-text-muted);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+.office :is(.office__agent, .office__stand).is-dim,
+.office__kelp.is-dim {
+  opacity: 0.32;
+}
+/* a folder's tab, on the top edge of its cave */
+.office .office__tab {
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 9px 9px 0 0;
+  background-color: var(--polvo-bg);
+  font-family: var(--polvo-font-mono);
+  font-size: 11px;
+  white-space: nowrap;
+  color: var(--polvo-text-muted);
+}
+.office .office__tab:hover {
+  background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
+}
+.office .office__tab[aria-pressed="true"] {
+  background-color: var(--polvo-solid);
+  color: var(--polvo-on-solid);
+}
+.office__tab-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.office__tab-busy {
+  color: var(--polvo-text-subtle);
+}
+.office__tab[aria-pressed="true"] .office__tab-busy {
+  color: inherit;
+}
+/* what the team can reach: each stand's name at its root, and who reaches it */
+.office .office__stand {
+  position: absolute;
+  bottom: 8px;
+  /* on the sand: its own patch of seabed, so the words are not read through the dots */
+  background-color: var(--polvo-surface);
+  display: grid;
+  justify-items: center;
+  gap: 3px;
+  padding: 3px 6px;
+  border-radius: 9px;
+  transform: translateX(-50%);
+  transition: opacity 0.16s ease-out;
+}
+.office__stand-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--polvo-font-mono);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--polvo-text-muted);
+}
+.office .office__stand:hover {
+  background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
+}
+.office .office__stand[aria-pressed="true"] {
+  background-color: var(--polvo-solid);
+}
+.office__stand[aria-pressed="true"] .office__stand-name {
+  color: var(--polvo-on-solid);
+}
+.office__reach {
+  display: flex;
+  gap: 1px;
+}
+/* compact: the three stands' names in one row on the seabed */
+.office--compact .office__stands {
+  position: absolute;
+  inset: auto 4px 6px;
+  display: flex;
+  gap: 2px;
+}
+.office--compact .office__stand {
+  position: static;
+  transform: none;
+}
+.office--compact .office__stand:last-child {
+  margin-left: auto;
+}
+.office--compact .office__name b {
+  font-size: 13px;
+}
+.office--compact .polvo-status {
+  font-size: 11.5px;
+  gap: 4px;
+}
+.office--compact .office__chip {
+  height: 28px;
+  font-size: 12.5px;
+}
+/* under the picture: one printed line about whatever you are on. Its room is fixed, so the
+   picture does not move as the words change. */
+.office__foot {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-height: 46px;
+  padding: 4px 14px;
+  border-top: 1px solid var(--polvo-border);
+}
+.office__readout {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: var(--polvo-text-muted);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+.office--compact .office__foot {
+  min-height: 78px;
+}
+.office--compact .office__readout {
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
+}
+.office--compact .office__agent--side {
+  align-items: center;
+}
+.office__switch {
+  flex: none;
+}
+
 /* A diagram in an answer, printed on the message itself: no card, no fill. The steps are thin
    ink outlines joined by arrows; they share the message's width, and stand in a column on a
    narrow screen. Above them, two quiet words switch between the drawing and its source. */

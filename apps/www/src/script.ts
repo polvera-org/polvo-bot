@@ -11,10 +11,12 @@ import type { CastId } from "./cast";
 import {
   DEMO,
   DEMO_STEPS,
+  OFFICE,
   ORG_STEPS,
   PHONE,
   PHONE_STEPS,
   type DemoStepId,
+  type OfficeMember,
   type OrgStepId,
   type PhoneStepId,
 } from "./content";
@@ -86,6 +88,8 @@ export interface DemoView {
   handoffs: boolean;
   scout: HelperState;
   pixel: HelperState;
+  /** Pixel's helper: asked for the page's words once Scout is back. */
+  quill: HelperState;
   approval: ApprovalState;
   result: boolean;
   polvo: PolvoExpression;
@@ -104,6 +108,7 @@ export function demoView(step: DemoStepId): DemoView {
         : "none";
   const scout: HelperState = at("scout") ? "done" : at("handoff") ? "working" : "idle";
   const pixel: HelperState = at("allowed") ? "done" : at("handoff") ? "working" : "idle";
+  const quill: HelperState = at("ask") ? "done" : at("scout") ? "working" : "idle";
 
   let polvo: PolvoExpression = "idle";
   let status: string = DEMO.leadIdle;
@@ -143,12 +148,125 @@ export function demoView(step: DemoStepId): DemoView {
     handoffs: at("handoff"),
     scout,
     pixel,
+    quill,
     approval,
     result: at("result"),
     polvo,
     status,
     tone,
   };
+}
+
+/** Which place the first fold shows at each step while the job plays by itself. */
+export function demoPlace(step: DemoStepId): "chats" | "overview" {
+  /* it opens on the office, and comes back to watch the team work */
+  return step === "rest" || step === "handoff" || step === "scout" ? "overview" : "chats";
+}
+
+/* ------------------------------------------------------------------ */
+/* Overview: the office under the water, as the job stands             */
+/* ------------------------------------------------------------------ */
+
+export type OfficeState = "idle" | "working" | "needs" | "done" | "failed" | "paused";
+
+export interface OfficeAgentView extends OfficeMember {
+  name: string;
+  state: OfficeState;
+  /** One line of what it does now. */
+  line: string;
+  /** Who it works for, while it works for another agent. */
+  forWhom: CastId | null;
+}
+
+export interface OfficeLine {
+  from: CastId;
+  to: CastId;
+  inUse: boolean;
+  /** Work going down the line, or a result coming back up. */
+  packet: "none" | "down" | "up";
+}
+
+/** Plain data, so the app can feed the same picture from its own office later. */
+export interface OfficeView {
+  agents: readonly OfficeAgentView[];
+  lines: readonly OfficeLine[];
+  asks: readonly { who: CastId; action: string; summary: string }[];
+}
+
+/** How deep each agent swims: 1 for the lead, one more for each asker above it. */
+export function officeTiers(
+  lines: readonly Pick<OfficeLine, "from" | "to">[],
+): Map<CastId, number> {
+  const tiers = new Map<CastId, number>();
+  const tierOf = (who: CastId): number => {
+    const known = tiers.get(who);
+    if (known) return known;
+    const above = lines.filter((line) => line.to === who).map((line) => tierOf(line.from));
+    const tier = above.length ? Math.max(...above) + 1 : 1;
+    tiers.set(who, tier);
+    return tier;
+  };
+  for (const line of lines) {
+    tierOf(line.from);
+    tierOf(line.to);
+  }
+  return tiers;
+}
+
+export function officeView(view: DemoView): OfficeView {
+  const helpers = {
+    scout: { state: view.scout, words: DEMO.scout },
+    pixel: { state: view.pixel, words: DEMO.pixel },
+    quill: { state: view.quill, words: DEMO.quill },
+  };
+  const lead: OfficeState =
+    view.tone === "needs"
+      ? "needs"
+      : view.tone === "working"
+        ? "working"
+        : view.result
+          ? "done"
+          : "idle";
+  const leadLine =
+    lead === "needs"
+      ? DEMO.approval.action
+      : lead === "working"
+        ? view.status
+        : lead === "done"
+          ? DEMO.leadDone
+          : DEMO.leadIdle;
+  const agents = OFFICE.members.map((member): OfficeAgentView => {
+    if (member.who === "polvo") {
+      return { ...member, name: DEMO.lead, state: lead, line: leadLine, forWhom: null };
+    }
+    if (member.who === "juno") {
+      const juno = DEMO.others[0];
+      return { ...member, name: juno.name, state: "idle", line: juno.preview, forWhom: null };
+    }
+    const { state, words } = helpers[member.who];
+    const asker = OFFICE.edges.find(([, to]) => to === member.who)![0];
+    return {
+      ...member,
+      name: words.name,
+      state,
+      line: state === "working" ? words.task : state === "done" ? words.done : words.idle,
+      forWhom: state === "working" ? asker : null,
+    };
+  });
+  const lines = OFFICE.edges.map(([from, to]): OfficeLine => {
+    const state = to === "juno" ? "idle" : helpers[to].state;
+    return {
+      from,
+      to,
+      inUse: state === "working",
+      packet: state === "working" ? "down" : state === "done" ? "up" : "none",
+    };
+  });
+  const asks =
+    view.approval === "waiting" || view.approval === "pressed"
+      ? [{ who: "polvo" as const, action: DEMO.approval.action, summary: DEMO.approval.summary }]
+      : [];
+  return { agents, lines, asks };
 }
 
 /* ------------------------------------------------------------------ */

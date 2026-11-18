@@ -15,9 +15,16 @@ describe("the first-fold demo", SCENES, () => {
     const d = within(demo);
     expect(demo.dataset.step).toBe("rest");
     expect(d.queryByText(content.DEMO.you)).toBeNull();
+    /* it opens on the office: the strip says so, and nothing waits on you */
+    const place = () =>
+      demo.querySelector('.strip [aria-current="page"]')!.getAttribute("data-place");
+    expect(place()).toBe("overview");
+    expect(d.getByRole("group", { name: content.OFFICE.label })).toBeInTheDocument();
+    expect(d.getByText(content.OVERVIEW.nothing)).toBeInTheDocument();
 
-    /* you type the request */
+    /* you type the request, in the chat with Polvo */
     playUntil(demo, "typing");
+    expect(place()).toBe("chats");
     advance(1.2);
     const typed = d.getByPlaceholderText<HTMLInputElement>(content.DEMO.composer).value;
     expect(typed.length).toBeGreaterThan(5);
@@ -56,14 +63,26 @@ describe("the first-fold demo", SCENES, () => {
     const demo = scene(container, '[data-mock="demo"]');
     const d = within(demo);
 
+    /* the team works: watched in the office, where both lines from Polvo are in use */
     playUntil(demo, "handoff");
-    expect(d.getByText(content.DEMO.scout.title)).toBeInTheDocument();
-    expect(d.getByText(content.DEMO.pixel.title)).toBeInTheDocument();
-    expect(d.getAllByText(content.DEMO.scout.workingLine)).toHaveLength(2);
+    const office = d.getByRole("group", { name: content.OFFICE.label });
+    expect(demo.querySelector('.strip [aria-current="page"]')).toHaveAttribute(
+      "data-place",
+      "overview",
+    );
+    expect(office.querySelectorAll('[data-state="working"]')).toHaveLength(3);
+    expect(office.querySelectorAll(".office__line.is-used")).toHaveLength(2);
     /* the chat list shows who is busy */
     expect(d.getAllByText(content.DEMO.working)).toHaveLength(2);
+    playUntil(demo, "scout");
+    expect(office.querySelector('[data-agent="quill"]')).toHaveAttribute("data-state", "working");
+    expect(office.querySelector('[data-agent="scout"]')).toHaveAttribute("data-state", "done");
 
+    /* back in the chat when you are asked: the hand-offs are printed there */
     playUntil(demo, "ask");
+    expect(d.getByText(content.DEMO.scout.title)).toBeInTheDocument();
+    expect(d.getByText(content.DEMO.pixel.title)).toBeInTheDocument();
+    expect(d.getByText(content.DEMO.pixel.workingLine)).toBeInTheDocument();
     const card = d.getByTestId("demo-approval");
     expect(card.querySelector("svg.polvo-character, svg.polvo-icon")).toBeNull();
     expect(within(card).getByText(content.DEMO.approval.summary)).toBeInTheDocument();
@@ -112,7 +131,11 @@ describe("the first-fold demo", SCENES, () => {
     for (const place of content.PLACES) {
       expect(places.getByRole("button", { name: place.label })).toBeInTheDocument();
     }
-    expect(places.getByRole("button", { name: "Chats" })).toHaveAttribute("aria-current", "page");
+    /* it opens on the office */
+    expect(places.getByRole("button", { name: "Overview" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
 
     playUntil(demo, "plan");
     fireEvent.click(places.getByRole("button", { name: "Overview" }));
@@ -122,21 +145,42 @@ describe("the first-fold demo", SCENES, () => {
     expect(demo.dataset.step).toBe("ask");
     expect(d.getByText(content.DEMO.taken)).toBeInTheDocument();
 
-    /* the overview says what waits on you and who is working */
+    /* the office says what waits on you, in the air, and who is working */
     const overview = within(d.getByTestId("demo-overview"));
-    expect(overview.getByText(content.DEMO.approval.action)).toBeInTheDocument();
+    const chip = overview.getByRole("button", { name: /^Polvo needs your OK: Publish page/ });
+    expect(chip).toHaveTextContent(content.DEMO.approval.action);
     expect(overview.getByText(content.OVERVIEW.words.working)).toBeInTheDocument();
     expect(d.getByText(`2 of ${content.OVERVIEW.slots} running`)).toBeInTheDocument();
     /* while you are elsewhere, Chats says something waits */
     expect(places.getByRole("button", { name: /^Chats, 1 waiting for you$/ })).toBeInTheDocument();
 
-    /* a row opens that agent's chat */
-    fireEvent.click(overview.getByRole("button", { name: /Publish page/ }));
+    /* the same facts as a list, one press away */
+    fireEvent.click(d.getByRole("radio", { name: content.OFFICE.list }));
+    const list = within(d.getByTestId("demo-overview"));
+    expect(list.getByText(content.OVERVIEW.waiting)).toBeInTheDocument();
+    expect(list.getByText(content.OFFICE.words.folders)).toBeInTheDocument();
+    expect(list.getByText(content.OFFICE.words.reach)).toBeInTheDocument();
+    expect(list.getByText("studio-site")).toBeInTheDocument();
+    expect(list.getByText(content.OFFICE.words.hierarchy)).toBeInTheDocument();
+    fireEvent.click(d.getByRole("radio", { name: content.OFFICE.picture }));
+
+    /* what waits opens that agent's chat, where it can be answered */
+    fireEvent.click(
+      within(d.getByTestId("demo-overview")).getByRole("button", {
+        name: /^Polvo needs your OK: Publish page/,
+      }),
+    );
+    expect(d.getByTestId("demo-approval")).toBeInTheDocument();
     fireEvent.click(d.getByRole("button", { name: content.DEMO.approval.allow }));
     expect(demo.dataset.step).toBe("result");
     expect(d.getByText(content.DEMO.receipt)).toBeInTheDocument();
     fireEvent.click(places.getByRole("button", { name: "Overview" }));
     expect(d.getByText(content.OVERVIEW.nothing)).toBeInTheDocument();
+    /* an octopus opens its chat */
+    fireEvent.click(
+      within(d.getByTestId("demo-overview")).getByRole("button", { name: /^Pixel, pages\./ }),
+    );
+    expect(d.getByPlaceholderText(content.TALKS.pixel.composer)).toBeInTheDocument();
 
     /* and the script takes it back */
     fireEvent.click(d.getByRole("button", { name: content.DEMO.replay }));
@@ -166,7 +210,10 @@ describe("the first-fold demo", SCENES, () => {
     const { container } = render(<App />);
     const demo = scene(container, '[data-mock="demo"]');
     const d = within(demo);
+    /* a press anywhere takes it over where it stands: here, in the office */
     fireEvent.pointerDown(demo.querySelector(".demo__app")!);
+    expect(d.getByRole("group", { name: content.OFFICE.label })).toBeInTheDocument();
+    fireEvent.click(demo.querySelector<HTMLElement>('[data-chat="polvo"] button')!);
     fireEvent.click(d.getByRole("button", { name: content.DEMO.approval.deny }));
     expect(d.getByText(content.DEMO.approval.no)).toBeInTheDocument();
     expect(d.getByText(content.DEMO.pixel.stopped)).toBeInTheDocument();

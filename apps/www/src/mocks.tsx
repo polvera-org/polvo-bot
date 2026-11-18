@@ -74,6 +74,7 @@ export function MockHead({
   sub,
   tone = "plain",
   busy = false,
+  aside,
 }: {
   who?: CastId;
   expression?: PolvoExpression;
@@ -81,6 +82,8 @@ export function MockHead({
   sub?: string;
   tone?: StatusTone;
   busy?: boolean;
+  /** A control at the end of the header (a view switch). */
+  aside?: ReactNode;
 }) {
   return (
     <div className="m-head">
@@ -94,6 +97,7 @@ export function MockHead({
           </p>
         ) : null}
       </div>
+      {aside}
     </div>
   );
 }

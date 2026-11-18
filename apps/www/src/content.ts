@@ -59,12 +59,14 @@ export type DemoStepId =
 
 /** The loop the demo plays, in order, with how long each moment is held (seconds). */
 export const DEMO_STEPS: readonly { id: DemoStepId; seconds: number }[] = [
-  { id: "rest", seconds: 0.8 },
+  /* the office, still: the opening view */
+  { id: "rest", seconds: 2.6 },
   { id: "typing", seconds: 2.4 },
   { id: "sent", seconds: 0.9 },
   { id: "plan", seconds: 2.2 },
-  { id: "handoff", seconds: 1.9 },
-  { id: "scout", seconds: 2 },
+  /* these two are watched in the office: who got what, and who hands on */
+  { id: "handoff", seconds: 2.4 },
+  { id: "scout", seconds: 2.6 },
   { id: "ask", seconds: 2.4 },
   { id: "tap", seconds: 0.7 },
   { id: "allowed", seconds: 1.6 },
@@ -110,10 +112,15 @@ export const DEMO = {
     done: "Page built and published: class-prices, version 1.",
     stopped: "Stopped. Nothing was published.",
   },
-  others: [
-    { who: "quill", name: "Quill", preview: "Writes in your voice.", time: "Tue" },
-    { who: "juno", name: "Juno", preview: "Plans the next steps.", time: "Mon" },
-  ],
+  /* Pixel's helper: Pixel asks Quill for the words at the top of the page */
+  quill: {
+    name: "Quill",
+    idle: "Writes in your voice.",
+    task: "Write two lines for the top of the page",
+    done: "Two lines for the page, written.",
+  },
+  others: [{ who: "juno", name: "Juno", preview: "Plans the next steps.", time: "Mon" }],
+  leadDone: "Answered: the page is live.",
   approval: {
     status: "Needs your OK",
     action: "Publish page",
@@ -292,6 +299,130 @@ export const OVERVIEW = {
   ask: "Polvo asks: version 1 of class-prices, visible only to you.",
   forLead: "For Polvo:",
   words: { needs: "Needs you", working: "Working" },
+} as const;
+
+/* ------------------------------------------------------------------ */
+/* Overview: the office under the water                                */
+/* ------------------------------------------------------------------ */
+
+export type FolderId = "studio-site" | "class-plans";
+export type KelpId = "memory" | "skills" | "connections";
+type OfficeWho = "polvo" | "scout" | "pixel" | "quill" | "juno";
+
+export interface OfficeMember {
+  who: OfficeWho;
+  /** Its job in one word; "Lead" for Polvo. */
+  role: string;
+  /** Its default folder. Null: open water (a chat with no folder runs in a scratch copy). */
+  folder: FolderId | null;
+}
+export interface OfficeFolder {
+  id: FolderId;
+  name: string;
+  uses: readonly OfficeWho[];
+}
+export interface OfficeKelp {
+  id: KelpId;
+  name: string;
+  /** The short name on a narrow screen. */
+  short: string;
+  icon: IconName;
+  blades: readonly { name: string; reach: readonly OfficeWho[] }[];
+}
+
+/**
+ * The office of this page's made-up studio: who answers to whom (depth is rank), which folder
+ * each works in (a cave), and what the team can reach (kelp). The lines are the catalog's own
+ * ("Pixel asks Quill for page copy").
+ */
+export const OFFICE = {
+  label: "Your office, as a picture",
+  picture: "Picture",
+  list: "List",
+  view: "Overview as",
+  you: "You",
+  members: [
+    { who: "polvo", role: "Lead", folder: null },
+    { who: "scout", role: "Research", folder: null },
+    { who: "pixel", role: "Pages", folder: "studio-site" },
+    { who: "juno", role: "Planning", folder: "class-plans" },
+    { who: "quill", role: "Writing", folder: "studio-site" },
+  ] satisfies OfficeMember[],
+  /* who can ask whom, top down */
+  edges: [
+    ["polvo", "scout"],
+    ["polvo", "pixel"],
+    ["polvo", "juno"],
+    ["pixel", "quill"],
+  ] satisfies [OfficeWho, OfficeWho][],
+  folders: [
+    { id: "studio-site", name: "studio-site", uses: ["pixel", "quill", "polvo"] },
+    { id: "class-plans", name: "class-plans", uses: ["juno"] },
+  ] satisfies OfficeFolder[],
+  kelp: [
+    {
+      id: "memory",
+      name: "Memory",
+      short: "Memory",
+      icon: "learn",
+      blades: [
+        { name: "each agent's own notes", reach: ["polvo", "scout", "pixel", "quill", "juno"] },
+      ],
+    },
+    {
+      id: "skills",
+      name: "Skills",
+      short: "Skills",
+      icon: "skill",
+      blades: [
+        { name: "Build a page", reach: ["pixel"] },
+        { name: "Research brief", reach: ["scout"] },
+        { name: "Write in the house voice", reach: ["quill", "pixel"] },
+      ],
+    },
+    {
+      id: "connections",
+      name: "Connections",
+      short: "Conn.",
+      icon: "plug",
+      blades: [
+        { name: "Web search", reach: ["polvo", "scout", "pixel", "quill", "juno"] },
+        { name: "GitHub", reach: ["pixel"] },
+        { name: "Slack", reach: ["quill"] },
+      ],
+    },
+  ] satisfies OfficeKelp[],
+  /* the words the picture and its sentences are made of */
+  words: {
+    hierarchy: "You lead Polvo. Polvo asks Scout, Pixel and Juno. Pixel asks Quill.",
+    working: "Working",
+    needs: "Needs you",
+    done: "Done",
+    failed: "Couldn't finish its last task",
+    paused: "Paused",
+    workingIn: "Working in",
+    for: "for",
+    forLine: "For",
+    needsOk: "needs your OK",
+    needsOkCap: "Needs your OK",
+    worksIn: "Works in",
+    scratch: "Works in a scratch copy, not in a folder.",
+    youTalkTo: "You talk to",
+    asks: "asks",
+    canAsk: "can ask",
+    chatToo: "You can also chat with it directly.",
+    open: "Open the chat.",
+    folder: "Folder",
+    atWork: "at work",
+    hereNow: "Working here now:",
+    nobodyHere: "Nobody is working here now.",
+    canUseIt: "can use it.",
+    canUseThem: "can use them.",
+    and: "and",
+    more: "more waiting. Open the list.",
+    folders: "Folders",
+    reach: "What they can reach",
+  },
 } as const;
 
 /** The other places, each as a small picture of the app's own screen: its title and first words. */

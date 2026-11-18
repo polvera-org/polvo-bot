@@ -14,16 +14,16 @@ import { DEMO, DEMO_STEPS, PHONE, PHONE_STEPS, type DemoStepId, type PlaceId } f
 import { useInView, useScript, useTyped } from "./hooks";
 import { Icon } from "./icons";
 import { AskCard, Composer, Face, MockFigure, MockHead, Outcome, Thread } from "./mocks";
-import { beatAt, demoView, phoneView, type DemoView, type HelperState } from "./script";
 import {
-  OverviewStage,
-  PlaceStage,
-  PlaceStrip,
-  Roster,
-  TalkStage,
-  type Ask,
-  type SideRow,
-} from "./shell";
+  beatAt,
+  demoPlace,
+  demoView,
+  officeView,
+  phoneView,
+  type DemoView,
+  type HelperState,
+} from "./script";
+import { OverviewStage, PlaceStage, PlaceStrip, Roster, TalkStage, type SideRow } from "./shell";
 
 /**
  * The beats of a scene, in words, with the current one marked. It repeats what the picture
@@ -86,6 +86,7 @@ function sideRows(view: DemoView): SideRow[] {
     },
     helperRow("scout", view.scout, DEMO.scout),
     helperRow("pixel", view.pixel, DEMO.pixel),
+    helperRow("quill", view.quill, DEMO.quill),
     ...DEMO.others.map((other): SideRow => ({
       who: other.who,
       name: other.name,
@@ -273,19 +274,29 @@ function OtherStage({
   place,
   who,
   rows,
-  asks,
+  view,
+  paused,
   onOpen,
 }: {
   place: PlaceId;
   who: CastId;
   rows: readonly SideRow[];
-  asks: readonly Ask[];
+  view: DemoView;
+  paused: boolean;
   onOpen: (who: CastId) => void;
 }) {
   if (place === "overview") {
     /* a run that waits on you still holds its slot */
     const running = rows.filter((row) => row.typing || row.attention).length;
-    return <OverviewStage rows={rows} asks={asks} running={running} onOpen={onOpen} />;
+    return (
+      <OverviewStage
+        rows={rows}
+        office={officeView(view)}
+        running={running}
+        paused={paused}
+        onOpen={onOpen}
+      />
+    );
   }
   if (place !== "chats") return <PlaceStage place={place} />;
   if (who === "polvo") return null;
@@ -333,21 +344,22 @@ export function AppDemo({ onStep }: { onStep?: (step: DemoStepId) => void }) {
   const shown: DemoStepId = taken ? takenStep(taken.answer) : step.id;
   const view = taken ? takenView(taken.answer) : demoView(step.id);
   const typed = useTyped(DEMO.you, view.typing, step.seconds * 0.85, at.round);
-  const a = DEMO.approval;
   const live = taken !== null;
 
   useEffect(() => {
     onStep?.(shown);
   }, [onStep, shown]);
 
-  /* what is open: yours once you have taken over, the chat with Polvo until then */
-  const { place, who, pane } = taken ?? AT_REST;
+  /* what is open: yours once you have taken over; until then the script picks the place (the
+     office first, the chat when you ask and when you are asked). A still picture is the chat. */
+  const scripted: Taken = { ...AT_REST, place: motion ? demoPlace(step.id) : "chats" };
+  const { place, who, pane } = taken ?? scripted;
   const rows = sideRows(view);
-  const asks: Ask[] = view.approval === "waiting" ? [{ who: "polvo", action: a.action }] : [];
+  const waiting = view.approval === "waiting" ? 1 : 0;
 
   const take = (change: Partial<Taken> = {}) =>
     setTaken((now) => ({
-      ...(now ?? AT_REST),
+      ...(now ?? scripted),
       ...change,
     }));
   /* on a narrow screen Chats is the list, as on a phone; any other place fills the stage */
@@ -375,7 +387,7 @@ export function AppDemo({ onStep }: { onStep?: (step: DemoStepId) => void }) {
         data-pane={pane}
         onPointerDown={taken ? undefined : () => take()}
       >
-        <PlaceStrip current={place} waiting={asks.length} onOpen={openPlace} />
+        <PlaceStrip current={place} waiting={waiting} onOpen={openPlace} />
         <Roster rows={rows} selected={place === "chats" ? who : null} onOpen={openChat} />
         <div className="demo__main">
           {place === "chats" && who === "polvo" ? (
@@ -387,7 +399,14 @@ export function AppDemo({ onStep }: { onStep?: (step: DemoStepId) => void }) {
               onAnswer={(answer) => take({ answer })}
             />
           ) : (
-            <OtherStage place={place} who={who} rows={rows} asks={asks} onOpen={openChat} />
+            <OtherStage
+              place={place}
+              who={who}
+              rows={rows}
+              view={view}
+              paused={!inView}
+              onOpen={openChat}
+            />
           )}
         </div>
       </div>

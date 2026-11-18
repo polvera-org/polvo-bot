@@ -23,6 +23,7 @@ import type { CastId } from "./cast";
 import {
   DEMO,
   MOCK,
+  OFFICE,
   OVERVIEW,
   PLACES,
   PLACES_LABEL,
@@ -36,6 +37,9 @@ import {
 } from "./content";
 import { Icon } from "./icons";
 import { Composer, Face, MockHead, Thread } from "./mocks";
+import { OfficeScene } from "./office";
+import { folderSentence, kelpSentence } from "./office-model";
+import type { OfficeView } from "./script";
 
 /** One row of the chat list: who, what is going on, and how it reads. */
 export interface SideRow {
@@ -308,90 +312,148 @@ export function TalkStage({ who, row }: { who: keyof typeof TALKS; row: SideRow 
   );
 }
 
-/** What waits on you, as the overview prints it. */
-export interface Ask {
-  who: CastId;
-  action: string;
-}
-
 /**
- * Overview: how many runs go at once, what waits on you, and what each agent is doing. A press on
- * a row opens that agent's chat, as a tap does in the app. Lime is your turn, sky is work in
- * motion; an agent with nothing going on has no word at all.
+ * Overview: the office under the water (office.tsx), with the same facts as a list one press
+ * away (the switch in the header). The header says how many runs go at once, in the app's own words. A press on an agent
+ * opens its chat, as a tap does in the app.
  */
 export function OverviewStage({
   rows,
-  asks,
+  office,
   running,
+  paused,
   onOpen,
 }: {
   rows: readonly SideRow[];
-  asks: readonly Ask[];
+  office: OfficeView;
   running: number;
+  /** Off screen: the picture holds still. */
+  paused: boolean;
+  onOpen: (who: CastId) => void;
+}) {
+  const o = OVERVIEW;
+  const [show, setShow] = useState("picture");
+  const pick = (
+    <SegmentedControl
+      size="sm"
+      className="office__switch"
+      aria-label={OFFICE.view}
+      value={show}
+      onValueChange={setShow}
+      options={[
+        { value: "picture", label: OFFICE.picture },
+        { value: "list", label: OFFICE.list },
+      ]}
+    />
+  );
+  return (
+    <>
+      <MockHead title={o.title} sub={`${running} of ${o.slots} ${o.running}`} aside={pick} />
+      <div className="demo__body polvo-scroll" data-testid="demo-overview">
+        {show === "picture" ? (
+          <OfficeScene
+            view={office}
+            paused={paused}
+            onOpen={onOpen}
+            onList={() => setShow("list")}
+          />
+        ) : (
+          <OfficeList rows={rows} office={office} onOpen={onOpen} />
+        )}
+      </div>
+    </>
+  );
+}
+
+/** The office in words: what waits on you, the team, the folders, and what they can reach. */
+function OfficeList({
+  rows,
+  office,
+  onOpen,
+}: {
+  rows: readonly SideRow[];
+  office: OfficeView;
   onOpen: (who: CastId) => void;
 }) {
   const o = OVERVIEW;
   /* work handed over says who it is for, as the app's team list does */
-  const tasks = { scout: DEMO.scout.task, pixel: DEMO.pixel.task };
+  const working = new Map(
+    office.agents
+      .filter((agent) => agent.forWhom)
+      .map((agent) => [
+        agent.who,
+        `${OFFICE.words.forLine} ${office.agents.find((a) => a.who === agent.forWhom)!.name}: ${agent.line}`,
+      ]),
+  );
   return (
     <>
-      <MockHead title={o.title} sub={`${running} of ${o.slots} ${o.running}`} />
-      <div className="demo__body polvo-scroll" data-testid="demo-overview">
-        <p className="m-group">
-          <span>{o.waiting}</span>
-          <span>{asks.length}</span>
-        </p>
-        {asks.length === 0 ? (
-          <p className="demo__quiet">{o.nothing}</p>
-        ) : (
-          <ul className="demo__rows" aria-label={o.waiting}>
-            {asks.map((ask) => (
-              <li key={ask.action}>
-                <NavRow
-                  icon={<Face who={ask.who} size={40} expression="needs" />}
-                  label={ask.action}
-                  description={o.ask}
-                  value={
-                    <StatusPill tone="needs" icon={null}>
-                      {DEMO.needs}
-                    </StatusPill>
-                  }
-                  onClick={() => onOpen(ask.who)}
-                />
-              </li>
-            ))}
-          </ul>
-        )}
-        <p className="m-group">
-          <span>{o.team}</span>
-          <span>{rows.length}</span>
-        </p>
-        <ul className="demo__rows" aria-label={o.team}>
-          {rows.map((row) => (
-            <li key={row.who} data-agent={row.who}>
+      <p className="m-group">
+        <span>{o.waiting}</span>
+        <span>{office.asks.length}</span>
+      </p>
+      {office.asks.length === 0 ? (
+        <p className="demo__quiet">{o.nothing}</p>
+      ) : (
+        <ul className="demo__rows" aria-label={o.waiting}>
+          {office.asks.map((ask) => (
+            <li key={ask.action}>
               <NavRow
-                icon={<Face who={row.who} size={40} expression={row.expression} />}
-                label={row.name}
-                description={
-                  row.typing && row.who in tasks
-                    ? `${o.forLead} ${tasks[row.who as keyof typeof tasks]}`
-                    : row.preview
-                }
+                icon={<Face who={ask.who} size={40} expression="needs" />}
+                label={ask.action}
+                description={o.ask}
                 value={
-                  row.tone === "warning" ? (
-                    <StatusPill tone="needs" icon={null}>
-                      {o.words.needs}
-                    </StatusPill>
-                  ) : row.tone === "accent" ? (
-                    <StatusPill tone="working">{o.words.working}</StatusPill>
-                  ) : undefined
+                  <StatusPill tone="needs" icon={null}>
+                    {DEMO.needs}
+                  </StatusPill>
                 }
-                onClick={() => onOpen(row.who)}
+                onClick={() => onOpen(ask.who)}
               />
             </li>
           ))}
         </ul>
-      </div>
+      )}
+      <p className="m-group">
+        <span>{o.team}</span>
+        <span>{rows.length}</span>
+      </p>
+      <ul className="demo__rows" aria-label={o.team}>
+        {rows.map((row) => (
+          <li key={row.who} data-agent={row.who}>
+            <NavRow
+              icon={<Face who={row.who} size={40} expression={row.expression} />}
+              label={row.name}
+              description={working.get(row.who) ?? row.preview}
+              value={
+                row.tone === "warning" ? (
+                  <StatusPill tone="needs" icon={null}>
+                    {o.words.needs}
+                  </StatusPill>
+                ) : row.tone === "accent" ? (
+                  <StatusPill tone="working">{o.words.working}</StatusPill>
+                ) : undefined
+              }
+              onClick={() => onOpen(row.who)}
+            />
+          </li>
+        ))}
+      </ul>
+      <Rows title={OFFICE.words.folders} count={OFFICE.folders.length}>
+        {OFFICE.folders.map((folder) => (
+          <li key={folder.id}>
+            <b>{folder.name}</b>
+            <span>{folderSentence(folder.id, office).split(". ").slice(1).join(". ")}</span>
+          </li>
+        ))}
+      </Rows>
+      <Rows title={OFFICE.words.reach} count={OFFICE.kelp.length}>
+        {OFFICE.kelp.map((kelp) => (
+          <li key={kelp.id}>
+            <b>{kelp.name}</b>
+            <span>{kelpSentence(kelp.id, office).split(": ").slice(1).join(": ")}</span>
+          </li>
+        ))}
+      </Rows>
+      <p className="demo__quiet">{OFFICE.words.hierarchy}</p>
     </>
   );
 }

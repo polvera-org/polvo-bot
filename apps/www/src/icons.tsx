@@ -14,6 +14,7 @@ import { ClockIcon } from "@phosphor-icons/react/dist/csr/Clock";
 import { DownloadSimpleIcon } from "@phosphor-icons/react/dist/csr/DownloadSimple";
 import { ExclamationMarkIcon } from "@phosphor-icons/react/dist/csr/ExclamationMark";
 import { FileTextIcon } from "@phosphor-icons/react/dist/csr/FileText";
+import { FolderIcon } from "@phosphor-icons/react/dist/csr/Folder";
 import { GearSixIcon } from "@phosphor-icons/react/dist/csr/GearSix";
 import { GithubLogoIcon } from "@phosphor-icons/react/dist/csr/GithubLogo";
 import { GlobeIcon } from "@phosphor-icons/react/dist/csr/Globe";
@@ -28,6 +29,8 @@ import { PaperPlaneRightIcon } from "@phosphor-icons/react/dist/csr/PaperPlaneRi
 import { PauseIcon } from "@phosphor-icons/react/dist/csr/Pause";
 import { PencilSimpleIcon } from "@phosphor-icons/react/dist/csr/PencilSimple";
 import { PlayIcon } from "@phosphor-icons/react/dist/csr/Play";
+import { PlugIcon } from "@phosphor-icons/react/dist/csr/Plug";
+import { PuzzlePieceIcon } from "@phosphor-icons/react/dist/csr/PuzzlePiece";
 import { SealCheckIcon } from "@phosphor-icons/react/dist/csr/SealCheck";
 import { SlackLogoIcon } from "@phosphor-icons/react/dist/csr/SlackLogo";
 import { SquaresFourIcon } from "@phosphor-icons/react/dist/csr/SquaresFour";
@@ -66,6 +69,10 @@ const ICONS = {
   settings: GearSixIcon,
   replay: ArrowCounterClockwiseIcon,
   arrow: ArrowRightIcon,
+  /* the office: a folder, and two kinds of context the team can reach */
+  folder: FolderIcon,
+  skill: PuzzlePieceIcon,
+  plug: PlugIcon,
   /* skills in the marketplace */
   write: PencilSimpleIcon,
   done: TargetIcon,
