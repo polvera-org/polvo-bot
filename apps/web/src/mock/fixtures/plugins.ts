@@ -436,6 +436,8 @@ export interface PluginRuntimeRow {
   checkedAt: string;
   /** Cursor: "Check continue" passed on the installed CLI, so Continue chats may be on. */
   resumeChecked?: boolean;
+  /** Cursor: the last "Check continue" failed (the page says so instead of "Not checked yet"). */
+  resumeFailed?: boolean;
 }
 
 export const SCENARIOS: Record<string, { id: PluginScenario; label: string }[]> = {
