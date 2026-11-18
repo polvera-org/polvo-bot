@@ -3,7 +3,7 @@
 // only reach a package through what is listed here.
 import type { Automations } from "@polvo/automations";
 import type { Catalog } from "@polvo/bundles";
-import type { CredentialStore, Engine } from "@polvo/engine";
+import type { CredentialStore, Engine, IsolationSelfTest } from "@polvo/engine";
 import type { Kernel, Redactor, SpaceRef } from "@polvo/kernel";
 import type { PagesService } from "@polvo/pages";
 import type { createAssist } from "@polvo/router";
@@ -65,6 +65,11 @@ export interface ApiDeps {
    * not `kernel.health` (which needs an open space). `recheck` skips any cached answer.
    */
   harnessProbe(opts: { recheck: boolean }): Promise<HarnessCheck[]>;
+  /**
+   * The boot self-test of the walls (design 9.3), already run once by `compose`. Read by
+   * `GET /api/instance/isolation` and `polvo verify`. Absent (tests): reported as not run.
+   */
+  isolation?: IsolationSelfTest;
   /** The app version, for `GET /about` and `GET /health`. */
   version: string;
   /** Where the server runs, in plain words, for Settings › About. Default "This computer". */

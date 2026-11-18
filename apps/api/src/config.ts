@@ -1,6 +1,8 @@
 // The API's configuration, parsed once from an env-like object (architecture 14.4 names).
 // Every problem is collected and reported together, so a misconfigured host fails at boot with
 // one clear message instead of one variable at a time.
+import { isWorkspaceContainer } from "@polvo/engine";
+
 import { DEFAULT_TRUSTED_PROXY, parseTrustedProxy, trustsLoopback } from "./http/trusted-proxy.js";
 import { checkVapidKeys } from "./push/webpush.js";
 import type { VapidKeys } from "./push/webpush.js";
@@ -74,6 +76,12 @@ export interface ApiConfig {
    * `127.0.0.1/32`. See `http/trusted-proxy.ts`.
    */
   trustedProxy?: string[];
+  /**
+   * `POLVO_REQUIRE_ISOLATION=1`: the boot self-test of the walls (`@polvo/engine`'s `isolation/`)
+   * must pass, or the API does not start. Needs `users` isolation. Off (and absent): a failed
+   * self-test is logged and shown, and the API starts.
+   */
+  requireIsolation?: boolean;
   /**
    * `POLVO_VAPID_PUBLIC_KEY`, `POLVO_VAPID_PRIVATE_KEY`, `POLVO_VAPID_SUBJECT`: Web Push. All
    * three or none. Null or absent: push is off, and Settings › Notifications says so.
@@ -225,7 +233,8 @@ export function loadConfig(env: Env): ApiConfig {
       );
   }
 
-  const trustedProxy = trustedProxyFrom(str, isolation, problems);
+  const trustedProxy = trustedProxyFrom(str, isolation, isWorkspaceContainer(env), problems);
+  const requireIsolation = requireIsolationFrom(str, isolation, problems);
 
   const vapid = vapidFrom(str, problems);
 
@@ -257,6 +266,7 @@ export function loadConfig(env: Env): ApiConfig {
     authRateLimit: int("POLVO_AUTH_RATE_LIMIT", DEFAULT_AUTH_RATE_LIMIT, 0, 10_000),
     allowedHosts: [...allowedHosts],
     trustedProxy,
+    requireIsolation,
     vapid,
   };
 }
@@ -267,7 +277,12 @@ export function loadConfig(env: Env): ApiConfig {
  * so trusting it would let a run that reaches the API pick its own client address and dodge the
  * per-address limits. Read only with `users` isolation; without it no proxy is trusted.
  */
-function trustedProxyFrom(str: (name: string) => string | null, isolation: Isolation, problems: string[]): string[] {
+function trustedProxyFrom(
+  str: (name: string) => string | null,
+  isolation: Isolation,
+  container: boolean,
+  problems: string[],
+): string[] {
   let entries = [...DEFAULT_TRUSTED_PROXY];
   const raw = str("POLVO_TRUSTED_PROXY");
   if (raw) {
@@ -275,11 +290,20 @@ function trustedProxyFrom(str: (name: string) => string | null, isolation: Isola
     problems.push(...parsed.problems);
     entries = parsed.entries;
   }
-  if (isolation === "users" && str("POLVO_WORKSPACE") === "container" && trustsLoopback(entries))
+  if (isolation === "users" && container && trustsLoopback(entries))
     problems.push(
       `POLVO_TRUSTED_PROXY ${raw ? "includes" : "is unset, so it defaults to"} loopback, which inside the workspace container is the agents' runs, not a proxy. Set it to the bridge gateway the proxy connects from.`,
     );
   return entries;
+}
+
+/** `POLVO_REQUIRE_ISOLATION`: 1 or 0, default 0. 1 makes sense only with `users` isolation. */
+function requireIsolationFrom(str: (name: string) => string | null, isolation: Isolation, problems: string[]): boolean {
+  const raw = str("POLVO_REQUIRE_ISOLATION");
+  if (raw && raw !== "0" && raw !== "1") problems.push(`POLVO_REQUIRE_ISOLATION must be 1 or 0 (got "${raw}").`);
+  if (raw === "1" && isolation === "none")
+    problems.push("POLVO_REQUIRE_ISOLATION=1 needs POLVO_ISOLATION=users: with none there is no wall to require.");
+  return raw === "1";
 }
 
 const VAPID_NAMES = ["POLVO_VAPID_PUBLIC_KEY", "POLVO_VAPID_PRIVATE_KEY", "POLVO_VAPID_SUBJECT"] as const;

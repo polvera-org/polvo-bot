@@ -36,6 +36,7 @@ import {
   createEgressProxy,
   createEngine,
   createOrchestration,
+  createIsolationSelfTest,
   createSecretRedactor,
   engineConfigFromEnv,
   isSensitivePath,
@@ -44,6 +45,7 @@ import type {
   EgressProxy,
   Engine,
   EngineConfig,
+  IsolationProbes,
   OrchestrationConfig,
   RouterCandidate,
   RouterHook,
@@ -77,6 +79,7 @@ import type { ApiDeps } from "./deps.js";
 import { createApiLogger } from "./logger.js";
 import { createBundledAgents, createMarket, installPluginBundleDeps } from "./market/service.js";
 import { ensureHarnessUser } from "./ops/harness-user.js";
+import { checkIsolationAtBoot, createOpsSocket, opsSocketPath } from "./ops/isolation.js";
 import { firstPartyPlugins, harnessesForProbe } from "./plugins/registry.js";
 import { createHostNotifier } from "./push/index.js";
 import type { PushSender } from "./push/index.js";
@@ -114,6 +117,8 @@ export interface ComposeOptions {
   hostLabel?: string;
   /** Replaces the Web Push sender (tests: a fake that records; never a real push service). */
   pushSender?: PushSender;
+  /** Replaces probes of the isolation self-test (tests: this machine has no setpriv or nftables). */
+  isolationProbes?: Partial<IsolationProbes>;
 }
 
 export interface Listening {
@@ -388,9 +393,40 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
     ...(loopbackGitBase ? { allowLoopbackHttp: { base: loopbackGitBase } } : {}),
   });
   let egress: EgressProxy | null = null;
+  let egressPort: number | null = null;
   if (config.isolation === "users") {
     egress = createEgressProxy({ port: ports.egress, log: log.child({ area: "egress" }) });
-    await egress.listen();
+    egressPort = (await egress.listen()).port;
+  }
+
+  const engineConfig = engineConfigFromEnv(
+    { ...env, POLVO_ISOLATION: config.isolation },
+    {
+      dataDir,
+      isolation: config.isolation,
+      maxRuns: config.maxRuns,
+      mcpPort: ports.mcp,
+      egressAllow: config.egressAllow,
+      toolTimeoutMs: TOOL_TIMEOUT_MS,
+      ...opts.engine,
+    },
+  );
+  // The walls, tested as the first pool uid now that the egress proxy listens (design 9.3). Not
+  // applicable (nothing privileged runs) with isolation none or outside the workspace container.
+  // Reported only, unless POLVO_REQUIRE_ISOLATION=1.
+  const isolation = createIsolationSelfTest({
+    config: engineConfig,
+    probeAs: config.agentPool ? { uid: config.agentPool.first, gid: config.agentPool.first } : null,
+    egressPort,
+    log: log.child({ area: "isolation" }),
+    ...(opts.isolationProbes ? { probes: opts.isolationProbes } : {}),
+  });
+  try {
+    await checkIsolationAtBoot(isolation, { requireIsolation: config.requireIsolation ?? false, log });
+  } catch (err) {
+    if (egress) await egress.close();
+    await closePool();
+    throw err;
   }
 
   const buildPath = harnessBuildPath(env, dataDir);
@@ -442,18 +478,6 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
     POLVO_ROUTER_FALLBACK: config.routerFallback ?? undefined,
   });
   const redact = (t: string) => redactor.redact(t);
-  const engineConfig = engineConfigFromEnv(
-    { ...env, POLVO_ISOLATION: config.isolation },
-    {
-      dataDir,
-      isolation: config.isolation,
-      maxRuns: config.maxRuns,
-      mcpPort: ports.mcp,
-      egressAllow: config.egressAllow,
-      toolTimeoutMs: TOOL_TIMEOUT_MS,
-      ...opts.engine,
-    },
-  );
   const engineOptions = {
     config: engineConfig,
     log: log.child({ area: "engine" }),
@@ -465,6 +489,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
     budget,
     workspaces,
     egress,
+    isolation,
     router: routerHook(createRouter({ ...routerCfg, redact })),
   };
   const engine = createEngine(engineOptions);
@@ -554,6 +579,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
       },
       degraded: () => [...degraded.values()].map((d) => ({ spaceId: d.space.id, error: d.error, since: d.since })),
     },
+    isolation,
     harnessProbe: opts.harnessProbe ?? createHarnessProbe(env, config, buildPath),
     version: opts.version ?? API_VERSION,
     hostLabel: opts.hostLabel ?? (config.isolation === "none" ? "This computer (development mode)" : "This computer"),
@@ -606,6 +632,13 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
     },
   });
 
+  // `polvo verify` asks this process over a socket only the API's own user can open. Only where
+  // the self-test applies (users isolation in the workspace container): elsewhere nothing changes.
+  const opsSocket =
+    engineConfig.isolation === "users" && engineConfig.workspaceContainer
+      ? createOpsSocket({ socketPath: opsSocketPath(dataDir), isolation, log })
+      : null;
+
   let stopped: Promise<void> | null = null;
   let listening = false;
   const composed: Composed = {
@@ -620,6 +653,10 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
     async start() {
       const api = await app.listen({ host: config.host, port: config.port });
       const pagesPort = await pagesServer.listen(ports.pages, config.host);
+      // Reported, not gating (W3): without the socket only `polvo verify` is lost.
+      await opsSocket?.listen().catch((err: unknown) =>
+        log.error({ err: err instanceof Error ? err.message : String(err) }, "the ops socket for `polvo verify` did not open"),
+      );
       listening = true;
       const host = config.host.includes(":") ? `[${config.host}]` : config.host;
       return { api, pages: `http://${host}:${pagesPort}`, mcp: mcpUrl };
@@ -629,6 +666,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
         // Stop taking requests; long-lived streams are cut once the runs behind them have ended.
         const closing = listening ? app.close() : Promise.resolve();
         const pagesClosing = listening ? pagesServer.close() : Promise.resolve();
+        const opsClosing = opsSocket ? opsSocket.close() : Promise.resolve();
         await automations.stop();
         // No report is delivered while the engine shuts down: the next start delivers it.
         orchestration.dispose();
@@ -638,6 +676,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
         app.server.closeAllConnections();
         await closing;
         await pagesClosing;
+        await opsClosing;
         if (!listening) await app.close();
         await kernel.dispose();
         if (egress) await egress.close();
