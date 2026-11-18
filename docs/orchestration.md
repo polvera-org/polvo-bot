@@ -61,7 +61,8 @@ A child runs as its own agent (the lead itself, or an agent on the lead's team),
 intersection of its own grants and the lead's grants at spawn. That intersection also holds when
 the owner writes to the child directly. Its budget is an ordinary run cap of its agent: the
 space's and the agent's weekly caps and the limit of live children bound what children spend,
-not the lead's own run cap. A child's cost shows under the lead.
+not the lead's own run cap. A child's cost shows under the lead. A child is planned with its own
+agent's harness billing, so a subscription child is not refused for a used-up week.
 
 ## Children with no folder (scratch)
 

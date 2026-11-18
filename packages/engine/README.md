@@ -193,6 +193,26 @@ describeRefusal(refusal, timezone, { estimated? }) -> "The space's weekly budget
   events, `runs.cost_estimated` and the report.
 - **Run meter**: own + tool + delegated; fires `onCap` once with `BUDGET_END`, `onWarn` once at
   80 %. Cost never goes down within a run.
+- **Billing mode** (`src/budget/billing.ts`). Each harness plugin has a Billing setting, shown on
+  its page in Settings › Plugins, as `Harness.billing`. Default and when unset: **pay per use**
+  (`metered`), which works as everything above says. With **subscription**:
+  - The run's own cost is stored as 0 in `runs.cost_microusd`, so every week and day sum stays
+    right. The figure the same tokens would cost at API prices is kept in
+    `runs.api_equiv_microusd` (migration `0012_subscription_billing`) and the chat shows "Subscription
+    · about $X API-equivalent". Paid tools and metered helpers still count, and the dollar meter
+    still caps them.
+  - Turns and time stop the run instead: the plugin's "Subscription: most turns per run" (default
+    80) and "Subscription: longest run, in minutes" (default 30). The engine's own limits stay the
+    ceiling: the lower one applies (`runLimitsFor`). The run ends `capped` or `timed_out`.
+  - `planRun` never refuses it for a used-up week (the week is counted in dollars, and this run
+    adds none). A pay-per-use run in the same space still is refused. There is no weekly turn cap.
+  - Claude Code gets no `--max-budget-usd` (`harnessCostCap`). **Claude Code on an API key is
+    always pay per use**, since an API key is billed per token: subscription counts only while the
+    plugin knows the sign-in is not an API key (a `claude setup-token` token, or your own sign-in in
+    development). Cursor has no such rule.
+  - A child chat is planned with its own agent's harness billing (`billingQuery`).
+  - `estimateFactor` (Cursor's setting) scales the engine's estimate for a harness that reports no
+    cost. It is applied now; before this release the setting was read nowhere.
 
 ### Egress proxy (`src/egress/`)
 
