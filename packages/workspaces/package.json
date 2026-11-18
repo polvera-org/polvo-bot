@@ -15,6 +15,9 @@
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run"
   },
+  "dependencies": {
+    "@polvo/kernel": "workspace:*"
+  },
   "devDependencies": {
     "@types/node": "^22.0.0",
     "vitest": "^3.2.0"

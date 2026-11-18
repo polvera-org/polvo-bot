@@ -2,23 +2,24 @@
 // Every child gets an env built from scratch, never process.env.
 import { spawn } from "node:child_process";
 
+import type { RunAs } from "@polvo/kernel";
+import { dropPrivileges, SETPRIV_BIN } from "@polvo/kernel/harness";
+
 import { WorkspaceError } from "./errors.js";
 
 /** The harness OS user a command runs as. `null` means the current user (POLVO_ISOLATION=none). */
-export interface RunAs {
-  uid: number;
-  gid: number;
-}
+export type { RunAs } from "@polvo/kernel";
 
-export const SETPRIV_BIN = "/usr/bin/setpriv";
+export { SETPRIV_BIN };
 export const SAFE_PATH = "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin";
 const DEFAULT_TIMEOUT_MS = 60_000;
 const MAX_OUTPUT_BYTES = 64 * 1024 * 1024;
 
 /**
- * The command line that runs `bin args` as `runAs`, with every capability set emptied. The flags are
- * fixed by architecture 14.2 so the kernel's harness spawn and this package agree. Linux only:
- * `setpriv` does not exist on macOS, where runAs is always null.
+ * The command line that runs `bin args` as `runAs`: the kernel's `dropPrivileges`, the one setpriv
+ * line every run-user child gets (its comment gives the flags and why), after refusing an id that
+ * is not a non-negative integer. Linux only: `setpriv` does not exist on macOS, where runAs is
+ * always null.
  */
 export function privilegedCommand(
   bin: string,
@@ -35,23 +36,7 @@ export function privilegedCommand(
   ) {
     throw new WorkspaceError("config", "invalid runAs");
   }
-  return {
-    bin: setprivBin,
-    args: [
-      "--reuid",
-      String(runAs.uid),
-      "--regid",
-      String(runAs.gid),
-      "--clear-groups",
-      "--inh-caps=-all",
-      "--ambient-caps=-all",
-      "--bounding-set=-all",
-      "--no-new-privs",
-      "--",
-      bin,
-      ...args,
-    ],
-  };
+  return dropPrivileges(bin, args, runAs, setprivBin);
 }
 
 export interface ExecResult {

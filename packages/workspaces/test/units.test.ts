@@ -1,9 +1,11 @@
 import { existsSync, readFileSync, readlinkSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
+import { dropPrivileges } from "@polvo/kernel/harness";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
 import {
+  SETPRIV_BIN,
   CheckoutLocks,
   KeyedMutex,
   assertPushable,
@@ -36,26 +38,18 @@ const WEBP = Buffer.concat([
 ]);
 
 describe("pure helpers", () => {
-  test("privilege drop matches architecture 14.2", () => {
+  test("privilege drop is the kernel's dropPrivileges, whose flags its own test asserts", () => {
+    const runAs = { uid: 1001, gid: 2001 };
     expect(privilegedCommand("git", ["status"], null)).toEqual({ bin: "git", args: ["status"] });
-    expect(privilegedCommand("git", ["status"], { uid: 1001, gid: 2001 })).toEqual({
-      bin: "/usr/bin/setpriv",
-      args: [
-        "--reuid",
-        "1001",
-        "--regid",
-        "2001",
-        "--clear-groups",
-        "--inh-caps=-all",
-        "--ambient-caps=-all",
-        "--bounding-set=-all",
-        "--no-new-privs",
-        "--",
-        "git",
-        "status",
-      ],
-    });
+    expect(privilegedCommand("git", ["status"], runAs)).toEqual(
+      dropPrivileges("git", ["status"], runAs),
+    );
+    expect(privilegedCommand("git", ["status"], runAs).bin).toBe(SETPRIV_BIN);
+    expect(privilegedCommand("git", ["status"], runAs, "/fake/setpriv")).toEqual(
+      dropPrivileges("git", ["status"], runAs, "/fake/setpriv"),
+    );
     expect(() => privilegedCommand("git", [], { uid: -1, gid: 0 })).toThrow();
+    expect(() => privilegedCommand("git", [], { uid: 1.5, gid: 0 })).toThrow();
   });
 
   test("git env is built from scratch with hooks, fsmonitor and protocols off", () => {
