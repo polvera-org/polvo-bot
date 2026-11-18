@@ -74,10 +74,10 @@ steps:
   - id: s3
     phase: implement
     agent: ada
-    title: "Spike S3: the S1 check on Podman (rootful, rootless) and rootless Docker. Installer refuses what fails"
+    title: "Spike S3: container runtimes. Docker Desktop vs Colima on the Mac, Podman and rootless Docker, the get.docker.com script on Linux, and whether each can be installed beside an existing Docker without breaking it. Installer refuses what fails"
     depends_on: ["s1"]
     artifacts: ["docs/research/workspace-container-spikes.md"]
-    status: todo
+    status: doing
 
   - id: s7s8
     phase: implement
