@@ -752,6 +752,40 @@ describe("setting locks", () => {
     expect(await host.kernel.settingLocks(host.space.id, "sample")).toEqual({});
     await host.dispose();
   });
+
+  it("a switch-off from a health check never undoes a save queued ahead of it that the lock allows", async () => {
+    const sample = createSamplePlugin();
+    const lock: { current: SettingLock | null } = { current: null };
+    let pending: Promise<void> | null = null;
+    let hostRef: Awaited<ReturnType<typeof createTestHost>> | null = null;
+    const plugin: Plugin = {
+      ...sample.plugin,
+      settingLocks: () => {
+        const now = lock.current;
+        if (now && !pending && hostRef) {
+          // Right after the health check read the final lock (outside the space lock): a new check
+          // passes and the owner saves on, queued on the space lock ahead of the switch-off.
+          lock.current = null;
+          pending = hostRef.kernel.reconfigure(hostRef.space.id, "sample", {
+            loud: true,
+            greeting: "saved",
+          });
+        }
+        return { loud: now };
+      },
+    };
+    const host = await createTestHost({ plugins: [plugin], config: { sample: { loud: true } } });
+    hostRef = host;
+    lock.current = { reason: "The check failed.", final: true };
+    await host.kernel.health(host.space.id, "sample");
+    await pending;
+    expect(host.store.rows.get(host.space.id)?.[0]?.config).toMatchObject({
+      loud: true,
+      greeting: "saved",
+    });
+    expect(sample.contexts.at(-1)!.config.loud).toBe(true);
+    await host.dispose();
+  });
 });
 
 describe("requires", () => {

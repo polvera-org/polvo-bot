@@ -595,21 +595,21 @@ export function createKernel(deps: KernelDeps): Kernel {
    * so the setting never says on while the plugin cannot do it. Never throws.
    */
   async function settleLocks(state: SpaceState, slot: Slot): Promise<void> {
-    try {
-      const locks = await locksOf(state, slot);
-      const off = Object.entries(locks)
+    const finalOn = (locks: Record<string, SettingLock>) =>
+      Object.entries(locks)
         .filter(([key, lock]) => lock.final && slot.config[key] === true)
         .map(([key]) => key);
-      if (!off.length || spaces.get(state.space.id) !== state) return;
+    try {
+      // A first look outside the lock, so a check with nothing to switch off never waits on it.
+      if (!finalOn(await locksOf(state, slot)).length || spaces.get(state.space.id) !== state)
+        return;
       await locked(state, async () => {
+        // Read again under the lock: a save queued ahead of this one may have cleared the lock.
+        if (spaces.get(state.space.id) !== state) return;
+        const off = finalOn(await locksOf(state, slot));
+        if (!off.length) return;
         const next = { ...slot.config };
-        let changed = false;
-        for (const key of off)
-          if (next[key] === true) {
-            next[key] = false;
-            changed = true;
-          }
-        if (!changed) return;
+        for (const key of off) next[key] = false;
         log.info(
           { plugin: slot.plugin.manifest.id, space: state.space.id, keys: off },
           "setting switched off: the plugin says it cannot be on",
