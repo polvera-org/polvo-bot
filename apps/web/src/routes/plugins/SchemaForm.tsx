@@ -76,19 +76,39 @@ function Field({
     optional: !field.required && field.kind !== "toggle",
   };
 
-  if (field.kind === "toggle")
+  if (field.kind === "toggle") {
+    // The plugin keeps it off for now (Cursor's Continue chats before a passed check): off and
+    // disabled, with why, so the switch never says on while it does not work.
+    const locked = plugin.state.locked?.[field.key];
     return (
-      <FormField {...common} layout="row">
+      <FormField
+        {...common}
+        description={
+          locked ? (
+            <>
+              {field.help ? <Rich text={field.help} /> : null}{" "}
+              <span className="schema-form__locked">
+                Off for now. <Rich text={locked} />
+              </span>
+            </>
+          ) : (
+            common.description
+          )
+        }
+        layout="row"
+      >
         {(ids) => (
           <Switch
             aria-label={field.label}
             aria-describedby={ids.describedBy}
-            checked={form.values[field.key] === true}
+            checked={!locked && form.values[field.key] === true}
+            disabled={Boolean(locked)}
             onCheckedChange={(v) => form.setValue(field.key, v)}
           />
         )}
       </FormField>
     );
+  }
 
   if (field.kind === "select")
     return (

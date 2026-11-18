@@ -461,3 +461,8 @@
   flex-wrap: wrap;
   gap: var(--polvo-space-2);
 }
+/* A toggle the plugin keeps off for now: the reason, on its own line under the help. */
+.schema-form__locked {
+  display: block;
+  margin-top: var(--polvo-space-1);
+}

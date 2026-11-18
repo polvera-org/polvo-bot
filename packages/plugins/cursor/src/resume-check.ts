@@ -2,12 +2,19 @@
 // Off in code (CURSOR_VERIFIED_FEATURES), because no run in development has shown it. The owner
 // proves it on the installed CLI with the "Check continue" button (`resumeCheck`), then switches
 // the setting on. A check counts only for the CLI version it ran on, so an update turns it off.
+//
+// The last check is kept in the plugin's own data (`SpaceContext.data`, the `plugin_state.data`
+// column), so it outlives a restart. Only the plugin writes it: a settings save cannot (the kernel
+// refuses an unknown setting) and runs have no way to the database. The setting cannot be switched
+// on without a passed check for the installed version, and is switched off when the check fails
+// or the CLI changes (`continueLock`, the plugin's `settingLocks`), so it never says on while runs
+// start fresh chats.
 import { randomBytes } from "node:crypto";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import type { HarnessEvent, RunHandle, RunRequest } from "@polvo/kernel";
+import type { HarnessEvent, RunHandle, RunRequest, SettingLock } from "@polvo/kernel";
 import { createRunWatchdog } from "@polvo/kernel/harness";
 
 import { NOT_SIGNED_IN } from "./auth.js";
@@ -17,6 +24,9 @@ import { CHAT_MISMATCH } from "./stream.js";
 
 /** The plugin setting that lets runs continue a Cursor chat, once a check has passed. */
 export const CONTINUE_CHATS = "continueChats";
+
+/** The key of the last check in the plugin's data (`SpaceContext.data`). */
+export const RESUME_CHECK_KEY = "resumeCheck";
 
 /** What the last "Check continue" found in a space. */
 export interface ResumeCheckRecord {
@@ -42,6 +52,45 @@ export function effectiveResume(o: {
     o.check.cliVersion !== null &&
     o.check.cliVersion === o.version
   );
+}
+
+/** A stored check as the plugin trusts it: exactly this shape, or nothing (fail closed). */
+export function parseCheckRecord(v: unknown): ResumeCheckRecord | null {
+  if (v === null || typeof v !== "object" || Array.isArray(v)) return null;
+  const r = v as Record<string, unknown>;
+  if (typeof r.passed !== "boolean" || typeof r.checkedAt !== "string") return null;
+  if (r.cliVersion !== null && typeof r.cliVersion !== "string") return null;
+  return { passed: r.passed, cliVersion: r.cliVersion, checkedAt: r.checkedAt };
+}
+
+/**
+ * Why "Continue chats" cannot be on now, or null when it may be. `final` when the check says so
+ * (none, failed, or for another version): the kernel then switches a stored "on" off. Not final
+ * while the installed version is unread: the setting stays as stored, shown off with the reason.
+ */
+export function continueLock(
+  check: ResumeCheckRecord | null,
+  version: string | null,
+): SettingLock | null {
+  const press = "Press Check continue to check this Cursor CLI.";
+  if (!check) return { reason: `Not checked yet. ${press}`, final: true };
+  if (!check.passed) return { reason: `The last check did not pass. ${press}`, final: true };
+  if (check.cliVersion === null)
+    return {
+      reason: `polvo could not read the Cursor CLI version when it checked. ${press}`,
+      final: true,
+    };
+  if (version === null)
+    return {
+      reason: "polvo has not read the installed Cursor CLI version yet. Press Check again.",
+      final: false,
+    };
+  if (check.cliVersion !== version)
+    return {
+      reason: `The check ran on Cursor ${check.cliVersion}; ${version} is installed now. ${press}`,
+      final: true,
+    };
+  return null;
 }
 
 /** What one run of the check came back with. */
@@ -246,17 +295,21 @@ type CheckOutcome = ResumeCheckResult & {
   version: string | null;
   /** The probe failed: nothing was checked or recorded, and what it said is told as is. */
   probeFailed?: true;
+  /** The result could not be kept: Continue chats stays off, and the message says why. */
+  notSaved?: string;
 };
 type Probe = { ok: true; version: string | null } | { ok: false; message: string };
 
 function checkMessage(r: CheckOutcome, settingOn: boolean): string {
   if (r.probeFailed) return r.message;
+  if (r.notSaved)
+    return `${r.message} polvo could not keep the result (${r.notSaved}). Press Check continue again.`;
   if (!r.passed) return `${r.message} Continue chats stays off.`;
   if (r.version === null)
     return `${r.message} polvo could not read the Cursor CLI version, so Continue chats stays off.`;
   return settingOn
     ? `${r.message} Continue chats is on for Cursor ${r.version}.`
-    : `${r.message} Switch on Continue chats to use it with Cursor ${r.version}.`;
+    : `${r.message} Switch on Continue chats and save to use it with Cursor ${r.version}.`;
 }
 
 const failure = (err: unknown): ResumeCheckResult => ({
@@ -265,27 +318,28 @@ const failure = (err: unknown): ResumeCheckResult => ({
 });
 
 /**
- * The checks of every space, for one plugin instance. Kept in memory: plugins have no store of
- * their own (the kernel saves only settings), so after a restart runs start fresh chats until the
- * check is run again. A settings save rebuilds a space's scope, not this.
+ * The "Check continue" presses of every space, for one plugin instance: which check is running
+ * and which result waits to be told. The result itself is kept by `save` (the plugin's data).
  */
 export function createResumeChecks(o: { waitMs?: number } = {}) {
-  const records = new Map<string, ResumeCheckRecord>();
   const running = new Map<string, Promise<CheckOutcome>>();
   // A check's result until a press tells it: set by the check itself, once, before any press
   // can see the result, so a press that tells it always clears it (no late callback re-adds it).
   const untold = new Map<string, CheckOutcome>();
+  // Spaces whose last result could not be kept: an older passed check must not count instead.
+  const unkept = new Set<string>();
   const tell = (space: string, r: CheckOutcome, settingOn: boolean) => {
     if (untold.get(space) === r) untold.delete(space);
-    return { ok: r.passed, message: checkMessage(r, settingOn) };
+    return { ok: r.passed && !r.notSaved, message: checkMessage(r, settingOn) };
   };
 
   return {
-    record: (space: string): ResumeCheckRecord | undefined => records.get(space),
+    /** The last check of this space could not be kept: nothing counts until one is. */
+    unkept: (space: string): boolean => unkept.has(space),
 
     /**
      * The "Check continue" button: `probe` first (as the test prompt does), then `run`, and the
-     * result recorded with the version the probe read. Answers within `waitMs` of the press,
+     * result kept by `save` with the version the probe read. Answers within `waitMs` of the press,
      * probe included; a check still running then goes on, and the next press tells its result.
      */
     async press(p: {
@@ -293,6 +347,7 @@ export function createResumeChecks(o: { waitMs?: number } = {}) {
       settingOn: boolean;
       probe: () => Promise<Probe>;
       run: () => Promise<ResumeCheckResult>;
+      save: (record: ResumeCheckRecord) => Promise<void>;
     }): Promise<{ ok: boolean; message: string }> {
       const pressed = Date.now();
       const late = untold.get(p.space);
@@ -307,12 +362,15 @@ export function createResumeChecks(o: { waitMs?: number } = {}) {
             return { passed: false, message: probed.message, version: null, probeFailed: true };
           const { version } = probed;
           const r = await p.run().catch(failure);
-          records.set(p.space, {
-            passed: r.passed,
-            cliVersion: version,
-            checkedAt: new Date().toISOString(),
-          });
-          return { ...r, version };
+          const kept = await p
+            .save({ passed: r.passed, cliVersion: version, checkedAt: new Date().toISOString() })
+            .then(
+              () => null,
+              (err: unknown) => (err instanceof Error ? err.message : String(err)),
+            );
+          if (kept === null) unkept.delete(p.space);
+          else unkept.add(p.space);
+          return kept === null ? { ...r, version } : { ...r, version, notSaved: kept };
         })().then((r) => {
           if (running.get(p.space) === mine) running.delete(p.space);
           // Only a real result waits for the next press; a failed probe is simply tried again.

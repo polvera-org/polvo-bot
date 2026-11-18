@@ -161,8 +161,15 @@ export const pluginStateSchema = z.object({
 });
 export type PluginState = z.infer<typeof pluginStateSchema>;
 
-/** What `GET /plugins` sends as `state`: the stored state plus which secrets are saved (never values). */
-export type PluginStateDto = PluginState & { secretsSet: string[] };
+/**
+ * What `GET /plugins` sends as `state`: the stored state plus which secrets are saved (never
+ * values), and the toggles the plugin keeps off for now (`locked`, by key: why). A locked toggle is
+ * sent as off whatever is stored, so the page never shows on what does not work.
+ */
+export type PluginStateDto = PluginState & {
+  secretsSet: string[];
+  locked?: Record<string, string>;
+};
 
 /**
  * One line of health: installed, version, signed in. `PluginHealth` in the kernel has `status`,
@@ -222,7 +229,10 @@ export type PluginStatusOutput = z.infer<typeof pluginStatusSchema>;
 
 /** `GET /plugins`: manifest joined with this space's state and last health result. */
 export const pluginDtoSchema = pluginManifestSchema.extend({
-  state: pluginStateSchema.extend({ secretsSet: z.array(z.string()) }),
+  state: pluginStateSchema.extend({
+    secretsSet: z.array(z.string()),
+    locked: z.record(z.string(), z.string()).optional(),
+  }),
   status: pluginStatusSchema,
 });
 export type PluginDto = PluginManifest & { state: PluginStateDto; status: PluginStatus };

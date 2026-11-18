@@ -112,6 +112,11 @@ export interface Kernel {
   status(spaceId: string): PluginStatus[];
   /** Runs the plugin's `health` in this space and caches the result for `status`. Never throws for a plugin failure. */
   health(spaceId: string, pluginId: string): Promise<PluginHealth>;
+  /**
+   * The plugin's `settingLocks` in this space: by field key, why that toggle cannot be on now.
+   * Empty when nothing is locked, the plugin has no locks, or they could not be read.
+   */
+  settingLocks(spaceId: string, pluginId: string): Promise<Record<string, string>>;
   /** Runs a settings-panel button (`manifest.settings.actions`). */
   action(
     spaceId: string,
@@ -178,12 +183,17 @@ export interface StoredPluginState {
   enabled: boolean;
   /** Non-secret settings only. Secret fields are credential rows. */
   config: Record<string, unknown>;
+  /** What the plugin keeps for itself (`SpaceContext.data`). Absent: nothing. */
+  data?: Record<string, unknown>;
 }
 
 /** Persistence is injected, so the kernel never imports the database. */
 export interface PluginStateStore {
   list(space: SpaceRef): Promise<StoredPluginState[]>;
-  save(space: SpaceRef, s: StoredPluginState): Promise<void>;
+  /** Toggle and settings. Leaves `data` as it is. */
+  save(space: SpaceRef, s: Omit<StoredPluginState, "data">): Promise<void>;
+  /** Replaces the plugin's own data (`SpaceContext.data`). Leaves the rest as it is. */
+  saveData(space: SpaceRef, pluginId: string, data: Record<string, unknown>): Promise<void>;
 }
 
 export interface KernelDeps {

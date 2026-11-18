@@ -21,8 +21,10 @@ import {
   type HostContext,
   type JobRegistrar,
   type Plugin,
+  type PluginData,
   type PluginHealth,
   type Registrar,
+  type SettingLock,
   type SpaceContext,
 } from "../plugin.js";
 import { checkBundle, type Bundle } from "../points/bundle.js";
@@ -62,6 +64,10 @@ interface Slot {
   plugin: Plugin;
   enabled: boolean;
   config: Record<string, unknown>;
+  /** What the plugin keeps for itself (`SpaceContext.data`), as stored. Outlives every scope. */
+  data: Record<string, unknown>;
+  /** Serialises `data` writes, so they are stored in the order they were made. */
+  dataTail: Promise<unknown>;
   scope: Scope | null;
   /** Bumped on every start and stop: a `health` or `action` result from an older scope is dropped. */
   gen: number;
@@ -92,6 +98,23 @@ const inertRegistrar: Registrar = {
   node: notAvailable("register"),
 };
 const inertJobs: JobRegistrar = { poller: notAvailable("jobs"), run: notAvailable("jobs") };
+
+/** The host's own scope keeps nothing: its code has the database itself. */
+const noData: PluginData = {
+  get: () => undefined,
+  set: () => Promise.reject(new KernelError("invalid_data", "the host keeps no plugin data")),
+};
+
+/** `PluginData` keys: short names. */
+const DATA_KEY_RE = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/;
+/** All of one plugin's data in one space, as JSON. */
+const PLUGIN_DATA_MAX_BYTES = 64 * 1024;
+
+/** A stored `data` column as the kernel uses it: a plain object, or nothing. */
+const storedData = (v: unknown): Record<string, unknown> =>
+  v !== null && typeof v === "object" && !Array.isArray(v)
+    ? { ...(v as Record<string, unknown>) }
+    : {};
 
 const seconds = (ms: number) => (ms >= 1000 ? `${Math.round(ms / 100) / 10} s` : `${ms} ms`);
 
@@ -173,6 +196,43 @@ export function createKernel(deps: KernelDeps): Kernel {
     }
     return out;
   };
+
+  /** `SpaceContext.data` of one (space, plugin): reads the slot, writes through the store. */
+  function dataOf(state: SpaceState, slot: Slot): PluginData {
+    const pluginId = slot.plugin.manifest.id;
+    const bad = (why: string) => new KernelError("invalid_data", `plugin "${pluginId}": ${why}`);
+    return {
+      get(key) {
+        const v = slot.data[key];
+        return v === undefined ? undefined : structuredClone(v);
+      },
+      set(key, value) {
+        const write = async () => {
+          if (typeof key !== "string" || !DATA_KEY_RE.test(key))
+            throw bad(`invalid data key ${JSON.stringify(key)}`);
+          const next = { ...slot.data };
+          if (value === undefined) delete next[key];
+          else {
+            let json: string | undefined;
+            try {
+              json = JSON.stringify(value);
+            } catch {
+              json = undefined;
+            }
+            if (json === undefined) throw bad(`the value of "${key}" is not JSON`);
+            next[key] = JSON.parse(json) as unknown;
+          }
+          if (new TextEncoder().encode(JSON.stringify(next)).length > PLUGIN_DATA_MAX_BYTES)
+            throw bad(`data over ${PLUGIN_DATA_MAX_BYTES} bytes`);
+          await store.saveData(state.space, pluginId, next);
+          slot.data = next;
+        };
+        const done = slot.dataTail.then(write, write);
+        slot.dataTail = done.catch(() => undefined);
+        return done;
+      },
+    };
+  }
 
   const save = (state: SpaceState, slot: Slot) =>
     store.save(state.space, {
@@ -310,6 +370,7 @@ export function createKernel(deps: KernelDeps): Kernel {
         pluginId,
         config: Object.freeze({ ...config }),
         secrets: deps.secrets(space, pluginId),
+        data: isHost ? noData : dataOf(state, state.slots.get(pluginId)!),
         // The host's own contributions are trusted: the process-wide services, unscoped.
         services: isHost
           ? trackedServices(services, track)
@@ -435,7 +496,7 @@ export function createKernel(deps: KernelDeps): Kernel {
   async function withContext<T>(
     state: SpaceState,
     slot: Slot,
-    op: "health" | "action",
+    op: "health" | "action" | "settings.locks",
     fn: (ctx: SpaceContext) => Promise<T>,
   ): Promise<{ value: T; stale: boolean }> {
     const gen = slot.gen;
@@ -472,6 +533,81 @@ export function createKernel(deps: KernelDeps): Kernel {
     if (slot.health?.status === "degraded") return "degraded";
     if (ledger.of(spaceId, slot.plugin.manifest.id)?.degradedSince) return "degraded";
     return "ok";
+  }
+
+  // --- setting locks -------------------------------------------------------------------------
+
+  /** The plugin's locks that hold now (`Plugin.settingLocks`). A failure is recorded: no locks. */
+  async function locksOf(state: SpaceState, slot: Slot): Promise<Record<string, SettingLock>> {
+    const { plugin } = slot;
+    if (!plugin.settingLocks || loadErrors.has(plugin.manifest.id)) return {};
+    try {
+      const r = await withContext(state, slot, "settings.locks", (ctx) =>
+        Promise.resolve(plugin.settingLocks!(ctx)),
+      );
+      const out: Record<string, SettingLock> = {};
+      const toggles = new Set(
+        (plugin.manifest.settings?.fields ?? []).filter((f) => f.kind === "toggle").map((f) => f.key),
+      );
+      for (const [key, lock] of Object.entries(r.value ?? {}))
+        if (toggles.has(key) && lock && typeof lock.reason === "string")
+          out[key] = { reason: lock.reason, final: lock.final === true };
+      return out;
+    } catch (err) {
+      ledger.report(state.space.id, plugin.manifest.id, "settings.locks", err);
+      return {};
+    }
+  }
+
+  /** Stores settings and restarts the scope (and what requires it) when the plugin is on. Under the lock. */
+  async function applyConfig(state: SpaceState, slot: Slot, config: Record<string, unknown>) {
+    const pluginId = slot.plugin.manifest.id;
+    slot.config = config;
+    await save(state, slot);
+    if (slot.enabled) {
+      const running = dependentsOf(pluginId)
+        .map((id) => state.slots.get(id)!)
+        .filter((s) => s.scope);
+      for (const dep of [...running].reverse()) await stopPlugin(state, dep);
+      await stopPlugin(state, slot);
+      await startPlugin(state, slot);
+      await startDependents(state, pluginId);
+    }
+    events.emit("plugin.reconfigured", { spaceId: state.space.id, pluginId });
+  }
+
+  /**
+   * After a `health` or an `action`: a stored "on" whose lock is final is switched off and saved,
+   * so the setting never says on while the plugin cannot do it. Never throws.
+   */
+  async function settleLocks(state: SpaceState, slot: Slot): Promise<void> {
+    try {
+      const locks = await locksOf(state, slot);
+      const off = Object.entries(locks)
+        .filter(([key, lock]) => lock.final && slot.config[key] === true)
+        .map(([key]) => key);
+      if (!off.length || spaces.get(state.space.id) !== state) return;
+      await locked(state, async () => {
+        const next = { ...slot.config };
+        let changed = false;
+        for (const key of off)
+          if (next[key] === true) {
+            next[key] = false;
+            changed = true;
+          }
+        if (!changed) return;
+        log.info(
+          { plugin: slot.plugin.manifest.id, space: state.space.id, keys: off },
+          "setting switched off: the plugin says it cannot be on",
+        );
+        await applyConfig(state, slot, next);
+      });
+    } catch (err) {
+      log.error(
+        { plugin: slot.plugin.manifest.id, space: state.space.id, err: errorMessage(err) },
+        "could not switch a locked setting off",
+      );
+    }
   }
 
   // --- registry ------------------------------------------------------------------------------
@@ -612,6 +748,8 @@ export function createKernel(deps: KernelDeps): Kernel {
               plugin,
               enabled: row ? row.enabled : (plugin.manifest.defaultEnabled ?? false),
               config: row ? row.config : {},
+              data: storedData(row?.data),
+              dataTail: Promise.resolve(),
               scope: null,
               gen: 0,
             };
@@ -693,18 +831,13 @@ export function createKernel(deps: KernelDeps): Kernel {
         const slot = slotOf(state, pluginId);
         const checked = validatePluginConfig(slot.plugin.manifest.settings, config);
         if (!checked.ok) throw new PluginConfigError(pluginId, checked.issues);
-        slot.config = checked.config;
-        await save(state, slot);
-        if (slot.enabled) {
-          const running = dependentsOf(pluginId)
-            .map((id) => state.slots.get(id)!)
-            .filter((s) => s.scope);
-          for (const dep of [...running].reverse()) await stopPlugin(state, dep);
-          await stopPlugin(state, slot);
-          await startPlugin(state, slot);
-          await startDependents(state, pluginId);
-        }
-        events.emit("plugin.reconfigured", { spaceId, pluginId });
+        // A locked toggle cannot be switched on. One already on stays while its lock is not final.
+        const locks = await locksOf(state, slot);
+        const refused = Object.entries(locks)
+          .filter(([key, lock]) => checked.config[key] === true && (lock.final || slot.config[key] !== true))
+          .map(([key, lock]) => ({ key, message: lock.reason }));
+        if (refused.length) throw new PluginConfigError(pluginId, refused);
+        await applyConfig(state, slot, checked.config);
       });
     },
 
@@ -754,7 +887,15 @@ export function createKernel(deps: KernelDeps): Kernel {
       }
       // A result from a scope that was replaced meanwhile describes nothing that exists now.
       if (!stale && spaces.get(spaceId) === state) slot.health = health;
+      // A probe may have learnt that a setting cannot be on (another CLI version, say).
+      await settleLocks(state, slot);
       return health;
+    },
+
+    async settingLocks(spaceId, pluginId) {
+      const state = stateOf(spaceId);
+      const locks = await locksOf(state, slotOf(state, pluginId));
+      return Object.fromEntries(Object.entries(locks).map(([key, lock]) => [key, lock.reason]));
     },
 
     async action(spaceId, pluginId, actionId) {
@@ -784,6 +925,9 @@ export function createKernel(deps: KernelDeps): Kernel {
       } catch (err) {
         ledger.report(spaceId, pluginId, "action", err);
         return { ok: false, message: failureText("action", err) };
+      } finally {
+        // A button may have changed what the plugin knows (a check that failed, say).
+        await settleLocks(state, slot);
       }
     },
 

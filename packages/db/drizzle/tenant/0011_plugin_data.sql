@@ -1,0 +1,1 @@
+ALTER TABLE "plugin_state" ADD COLUMN "data" jsonb DEFAULT '{}'::jsonb NOT NULL;
