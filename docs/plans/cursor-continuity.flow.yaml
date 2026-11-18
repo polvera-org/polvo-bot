@@ -251,6 +251,17 @@ steps:
     title: "Final review of everything going to dev (dev..feat/cursor-c2): A, B and C together after both merges; agent-browser on the Cursor plugin page and a run's cost footer, light and dark (Opus)"
     depends_on: [merge-c, b-fix6]
     artifacts: [docs/reviews/cursor-continuity-final.md]
+    status: done
+
+  - id: final-fix
+    phase: implement
+    agent: ada
+    title: "Final review fixes on feat/cursor-c2: M1 clear or refuse mcp.json/hooks.json in the kept chat config dir, m1 no fresh retry for a resume refused at prepare, m2 billing default metered (Opus)"
+    depends_on: [review-final]
+    artifacts:
+      - packages/plugins/cursor/src/files.ts
+      - packages/engine/src/runs/runner.ts
+      - packages/kernel/src/harness/billing.ts
     status: doing
 
   - id: live-b
@@ -265,7 +276,7 @@ steps:
     phase: document
     agent: rosetta
     title: "Docs for A and B: orchestration.md (what a fresh conversation is given, hand-over on a switch), Cursor README capability table, Settings help text (Sonnet)"
-    depends_on: [live-a, live-b, review-final]
+    depends_on: [live-a, live-b, final-fix]
     artifacts:
       - docs/orchestration.md
       - packages/plugins/cursor/README.md
