@@ -101,7 +101,7 @@ steps:
     title: "W1: one setpriv wrapper for kernel and workspaces"
     depends_on: ["plan-approval"]
     artifacts: ["packages/kernel/src/harness/proc.ts", "packages/workspaces/src/proc.ts"]
-    status: doing
+    status: done
 
   - id: w13
     phase: implement
@@ -109,7 +109,7 @@ steps:
     title: "W13: space purge removes agent-home/<hex> as the run user"
     depends_on: ["plan-approval"]
     artifacts: ["apps/api/src/purge.ts"]
-    status: todo
+    status: doing
 
   - id: w2
     phase: implement
