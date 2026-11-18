@@ -165,6 +165,7 @@ function standIn(behaviour: Behaviour, version = V1): { bin: string; dir: string
       `[ "$CURSOR_API_KEY" = "${KEY}" ] || { echo "Authentication required" >&2; exit 1; }`,
       'resume=""; prev=""',
       'for a in "$@"; do [ "$prev" = "--resume" ] && resume="$a"; prev="$a"; done',
+      '[ -n "$CONFIG_LOG" ] && echo "$CURSOR_CONFIG_DIR" >> "$CONFIG_LOG"',
       'store="$CURSOR_CONFIG_DIR/chats"',
       'mkdir -p "$store"',
       'if [ -z "$resume" ]; then',
@@ -189,6 +190,17 @@ describe("the check against a stand-in CLI", () => {
     const { bin } = standIn("resumes");
     const r = await resumeCheck({ bin, env: checkEnv() });
     expect(r).toEqual({ passed: true, message: expect.stringMatching(/continued a chat/) });
+  });
+
+  it("keeps the chats where real runs do: <stateDir>/cursor/<key>, the same for both prompts", async () => {
+    const { bin } = standIn("resumes");
+    const log = join(temp(), "config-dirs");
+    const r = await resumeCheck({ bin, env: { ...checkEnv(), CONFIG_LOG: log } });
+    expect(r.passed).toBe(true);
+    const dirs = readFileSync(log, "utf8").trim().split("\n");
+    expect(dirs).toHaveLength(2);
+    expect(dirs[0]).toMatch(/polvo-cursor-resume-check-[^/]+\/state\/cursor\/[0-9a-f]{16}$/);
+    expect(dirs[1]).toBe(dirs[0]);
   });
 
   it("fails when the CLI starts a new chat, forgets the word or refuses to resume", async () => {

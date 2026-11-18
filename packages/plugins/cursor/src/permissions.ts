@@ -70,10 +70,11 @@ export const SENSITIVE_HOME = [
 ];
 
 /**
- * Where runs that may be resumed keep their chats, under the space HOME (`configDirFor`): one
- * folder per checkout, every session and agent of the space side by side. A run reads none of
- * them, its own included (the CLI reads its chat itself, not through the agent's tools), and
- * writes none.
+ * Where runs that may be resumed kept their chats under the space HOME (`configDirFor` without a
+ * stateDir): one folder per checkout, every session and agent of the space side by side. A run
+ * reads none of them, its own included (the CLI reads its chat itself, not through the agent's
+ * tools), and writes none. The same holds for the whole `RunRequest.stateDir`, where they are
+ * kept now; this one stays denied too.
  */
 export const CHAT_STORE = ".polvo/cursor";
 
@@ -269,6 +270,7 @@ export function cursorPermissions(o: CursorConfigInput): { allow: string[]; deny
     // Other sessions' chats are whole transcripts: file contents and command output included.
     // They sit four folders down (`<sha16>/chats/<md5>/<id>/store.db`), hence the `/**` rules.
     ...homes.flatMap((h) => readWriteTree(resolve(h, CHAT_STORE))),
+    ...(req.stateDir ? readWriteTree(resolve(req.stateDir)) : []),
     ...writeTree(resolve(req.runDir)),
     ...writeTree(resolve(o.configDir)),
     // The agent's memory is linked into the workdir from outside it: its root stays open too.
