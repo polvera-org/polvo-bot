@@ -22,6 +22,7 @@ import {
 import { buildHarnessEnv } from "@polvo/kernel/harness";
 
 import { authEnv, type AuthLender, type CursorAuth } from "./auth.js";
+import { createVersionWatch, type CursorCli } from "./cli.js";
 import {
   createCursorCli,
   createCursorHarness,
@@ -32,7 +33,6 @@ import {
   listLiveModels,
   readCliVersion,
   resolveBin,
-  type CursorCli,
 } from "./harness.js";
 import { createModelCache, type ModelCache } from "./model-cache.js";
 import { CURSOR_DEFAULT_MODEL, CURSOR_MODELS } from "./models.js";
@@ -205,7 +205,10 @@ const CURSOR_MANIFEST: PluginManifest = {
   },
 };
 
-export function createCursorPlugin(o: { checkWaitMs?: number } = {}): Plugin {
+export function createCursorPlugin(
+  o: { checkWaitMs?: number; binLookMs?: number; versionFreshMs?: number } = {},
+): Plugin {
+
   let host: HostSettings = hostSettings({});
 
   const binOf = (ctx: SpaceContext) =>
@@ -232,7 +235,7 @@ export function createCursorPlugin(o: { checkWaitMs?: number } = {}): Plugin {
   const clis = new Map<string, CursorCli>();
   // The version a space's last scope knew, by binary: a settings save (a new scope) starts from it
   // instead of from nothing, so "Continue chats" does not read as unchecked until the next probe.
-  const lastKnown = new Map<string, { bin: string; version: string | null }>();
+  const lastKnown = new Map<string, { bin: string; cli: CursorCli }>();
   const cliOf = (ctx: SpaceContext): CursorCli => {
     let cli = clis.get(ctx.space.id);
     if (!cli) clis.set(ctx.space.id, (cli = createCursorCli()));
@@ -244,12 +247,26 @@ export function createCursorPlugin(o: { checkWaitMs?: number } = {}): Plugin {
   const resumeChecks = createResumeChecks({ waitMs: o.checkWaitMs });
   const checkOf = (ctx: SpaceContext): ResumeCheckRecord | null =>
     resumeChecks.unkept(ctx.space.id) ? null : parseCheckRecord(ctx.data.get(RESUME_CHECK_KEY));
-  const resumeOn = (ctx: SpaceContext, cli: CursorCli) =>
-    effectiveResume({
+
+  // A self-update is noticed before the version counts (see cli.ts); the kernel settles the lock.
+  const watch = createVersionWatch<SpaceContext>({
+    read: (ctx) => readCliVersion({ bin: binOf(ctx), searchPath: host.searchPath }),
+    changed: (ctx, from, to) => {
+      ctx.log.info({ from, to }, "the Cursor CLI changed since its version was last read");
+      ctx.locksChanged();
+    },
+    lookMs: o.binLookMs,
+    freshMs: o.versionFreshMs,
+  });
+  const resumeOn = (ctx: SpaceContext, cli: CursorCli) => {
+    const on = effectiveResume({
       setting: ctx.config[CONTINUE_CHATS],
       check: checkOf(ctx),
-      version: cli.version,
+      version: watch.versionOf(cli, ctx),
     });
+    if (on) watch.refreshIfOld(cli, ctx);
+    return on;
+  };
 
   const harnessFor = (
     ctx: SpaceContext,
@@ -288,22 +305,23 @@ export function createCursorPlugin(o: { checkWaitMs?: number } = {}): Plugin {
       const cache = newModelCache(ctx);
       modelCaches.set(ctx.space.id, cache);
       // `enable` runs again on a settings save (maybe a new binary): a fresh CLI record, with the
-      // version the last scope knew when the binary is the same.
+      // version the last scope knew when the binary is the same (and what that binary looked like,
+      // so the watch still sees an update).
       const bin = binOf(ctx);
       const known = lastKnown.get(ctx.space.id);
-      const seeded = known?.bin === bin ? known.version : null;
-      const cli = createCursorCli(seeded);
+      const cli = known?.bin === bin ? { ...known.cli } : createCursorCli();
+      const seeded = cli.seen;
       clis.set(ctx.space.id, cli);
       ctx.onDispose(() => {
         if (modelCaches.get(ctx.space.id) === cache) modelCaches.delete(ctx.space.id);
-        lastKnown.set(ctx.space.id, { bin, version: cli.version });
+        lastKnown.set(ctx.space.id, { bin, cli: { ...cli } });
         if (clis.get(ctx.space.id) === cli) clis.delete(ctx.space.id);
       });
       ctx.register.harness(harnessFor(ctx, cache, cli));
       // Read the version now, so the capabilities are right before the first health check. A
       // probe that ran meanwhile wins.
-      void readCliVersion({ bin, searchPath: host.searchPath }).then((v) => {
-        if (cli.version === seeded && v !== null) cli.version = v;
+      void readCliVersion({ bin, searchPath: host.searchPath }).then((r) => {
+        if (r && r.version !== null && cli.seen === seeded) Object.assign(cli, r);
       });
     },
     async health(ctx) {
@@ -326,7 +344,9 @@ export function createCursorPlugin(o: { checkWaitMs?: number } = {}): Plugin {
     },
     // "Continue chats" only with a passed check for the installed CLI: the kernel refuses to switch
     // it on otherwise, and switches it off when a check fails or a probe reads another version.
-    settingLocks: (ctx) => ({ [CONTINUE_CHATS]: continueLock(checkOf(ctx), cliOf(ctx).version) }),
+    settingLocks: (ctx) => ({
+      [CONTINUE_CHATS]: continueLock(checkOf(ctx), watch.versionOf(cliOf(ctx), ctx)),
+    }),
     async action(ctx, id) {
       if (id !== "testPrompt" && id !== "checkResume")
         return { ok: false, message: `Unknown action ${id}.` };

@@ -23,6 +23,8 @@ import {
   runHarnessProcess,
 } from "@polvo/kernel/harness";
 
+import { binIdentity, createCursorCli, type CliSeen, type CursorCli } from "./cli.js";
+export { createCursorCli, type CursorCli } from "./cli.js";
 import {
   authEnv,
   hasKeyEnv,
@@ -91,16 +93,6 @@ export function liveFeatures(f: Partial<CursorFeatures> = {}): CursorFeatures {
 
 /** Unknown for this CLI; the architecture's default for a harness whose timeout is unknown. */
 export const CURSOR_TOOL_CALL_HOLD_MS = 45_000;
-
-/**
- * What the plugin last learnt about the installed CLI, shared by the harness a space registers and
- * the ones its health checks build: each probe records the version it read.
- */
-export interface CursorCli {
-  version: string | null;
-}
-
-export const createCursorCli = (version: string | null = null): CursorCli => ({ version });
 
 /**
  * `--add-dir <path>` ("Add an additional workspace root directory", repeatable): in 2026.11.10,
@@ -636,11 +628,12 @@ async function probeWith(
   env: Record<string, string>,
   cli?: CursorCli,
 ): Promise<HarnessHealth> {
+  const id = binIdentity(bin);
   const version = await execCapture(bin, ["--version"], { env, timeoutMs: 15_000 });
   if (!version.ok)
     return { status: "unavailable", message: `The Cursor CLI did not start (${version.error}).` };
   const v = parseVersion(version.stdout);
-  if (cli) cli.version = v;
+  if (cli) Object.assign(cli, { version: v, seen: { bin, id, at: Date.now() } });
   const named = v ? `Cursor Agent ${v}` : "Cursor Agent";
   const withVersion = (h: HarnessHealth): HarnessHealth => (v ? { ...h, version: v } : h);
   if (hasKeyEnv(env))
@@ -660,24 +653,30 @@ async function probeWith(
 
 /**
  * `cursor-agent --version` alone, without a sign-in: so a space knows its CLI's flags before the
- * first health check. A throwaway HOME and config dir, as a probe. Null when it cannot tell.
+ * first health check, and sees a self-update before a run continues a chat. A throwaway HOME and
+ * config dir, as a probe. `version` is null when it cannot tell; the whole answer is null when the
+ * binary is not there.
  */
 export async function readCliVersion(o: {
   bin: string;
   searchPath?: string | undefined;
   timeoutMs?: number;
-}): Promise<string | null> {
+}): Promise<{ version: string | null; seen: CliSeen } | null> {
   const home = await mkdtemp(join(tmpdir(), "polvo-cursor-version-"));
   try {
     const env = buildHarnessEnv({ home });
     const bin = resolveBin(o.bin, [env.PATH, o.searchPath]);
     if (!bin.includes("/") || !isExecutable(bin)) return null;
+    const id = binIdentity(bin);
     const out = await execCapture(bin, ["--version"], {
       env: { ...env, CURSOR_CONFIG_DIR: home, CURSOR_DATA_DIR: home },
       cwd: home,
       timeoutMs: o.timeoutMs ?? 15_000,
     });
-    return out.ok ? parseVersion(out.stdout) : null;
+    return {
+      version: out.ok ? parseVersion(out.stdout) : null,
+      seen: { bin, id, at: Date.now() },
+    };
   } catch {
     return null;
   } finally {

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
 import {
@@ -720,18 +720,98 @@ describe("setting locks", () => {
     await host.dispose();
   });
 
-  it("locks that throw count as none and are recorded", async () => {
+  it("locksChanged: a plugin that learnt something on its own gets a final lock settled", async () => {
+    const lock: { current: SettingLock | null } = { current: null };
+    const sample = locking(lock);
+    const host = await createTestHost({
+      plugins: [sample.plugin],
+      config: { sample: { loud: true } },
+    });
+    const live = sample.contexts.at(-1)!;
+    // Not final: nothing is stored.
+    lock.current = { reason: "Version unknown.", final: false };
+    live.locksChanged();
+    await vi.waitFor(() => expect(host.store.rows.get(host.space.id)?.[0]?.config.loud).toBe(true));
+    lock.current = { reason: "Another version.", final: true };
+    live.locksChanged();
+    await vi.waitFor(() =>
+      expect(host.store.rows.get(host.space.id)?.[0]?.config.loud).toBe(false),
+    );
+    // The old scope was replaced by the switch-off: it can no longer ask.
+    lock.current = null;
+    await host.kernel.reconfigure(host.space.id, "sample", { loud: true });
+    lock.current = { reason: "Again.", final: true };
+    live.locksChanged();
+    await tick();
+    await tick();
+    expect(host.store.rows.get(host.space.id)?.[0]?.config.loud).toBe(true);
+    await host.dispose();
+  });
+
+  it("locks that throw lock every toggle (not final), are recorded and logged", async () => {
     const sample = createSamplePlugin();
+    const broken = { current: true };
     const plugin: Plugin = {
       ...sample.plugin,
       settingLocks: () => {
-        throw new Error("locks exploded");
+        if (broken.current) throw new Error("locks exploded");
+        return {};
       },
     };
-    const host = await createTestHost({ plugins: [plugin] });
-    expect(await host.kernel.settingLocks(host.space.id, "sample")).toEqual({});
+    const host = await createTestHost({ plugins: [plugin], config: { sample: { loud: true } } });
+    // Every toggle shows off with a reason; the page can never show a stored "on" nobody vouched for.
+    expect(await host.kernel.settingLocks(host.space.id, "sample")).toEqual({
+      loud: expect.stringMatching(/could not check this switch/),
+    });
     const status = host.kernel.status(host.space.id).find((s) => s.pluginId === "sample");
     expect(status?.failures?.lastError).toMatch(/locks exploded/);
+    expect(host.log.entries.some((e) => /setting locks failed/.test(e.msg))).toBe(true);
+    // Not final: the stored on is kept (a health check does not switch it off), and a save of
+    // other fields keeps it too; a switch-on from off is refused.
+    await host.kernel.health(host.space.id, "sample");
+    expect(host.store.rows.get(host.space.id)?.[0]?.config.loud).toBe(true);
+    await host.kernel.reconfigure(host.space.id, "sample", { loud: true, greeting: "hey" });
+    await host.kernel.reconfigure(host.space.id, "sample", { loud: false });
+    await expect(
+      host.kernel.reconfigure(host.space.id, "sample", { loud: true }),
+    ).rejects.toBeInstanceOf(PluginConfigError);
+    // Once the plugin answers again, the lock is gone.
+    broken.current = false;
+    expect(await host.kernel.settingLocks(host.space.id, "sample")).toEqual({});
+    await host.dispose();
+  });
+
+  it("a switch-off from a health check never undoes a save queued ahead of it that the lock allows", async () => {
+    const sample = createSamplePlugin();
+    const lock: { current: SettingLock | null } = { current: null };
+    const queued: { save?: Promise<void> } = {};
+    let hostRef: Awaited<ReturnType<typeof createTestHost>> | null = null;
+    const plugin: Plugin = {
+      ...sample.plugin,
+      settingLocks: () => {
+        const now = lock.current;
+        if (now && !queued.save && hostRef) {
+          // Right after the health check read the final lock (outside the space lock): a new check
+          // passes and the owner saves on, queued on the space lock ahead of the switch-off.
+          lock.current = null;
+          queued.save = hostRef.kernel.reconfigure(hostRef.space.id, "sample", {
+            loud: true,
+            greeting: "saved",
+          });
+        }
+        return { loud: now };
+      },
+    };
+    const host = await createTestHost({ plugins: [plugin], config: { sample: { loud: true } } });
+    hostRef = host;
+    lock.current = { reason: "The check failed.", final: true };
+    await host.kernel.health(host.space.id, "sample");
+    await queued.save;
+    expect(host.store.rows.get(host.space.id)?.[0]?.config).toMatchObject({
+      loud: true,
+      greeting: "saved",
+    });
+    expect(sample.contexts.at(-1)!.config.loud).toBe(true);
     await host.dispose();
   });
 });

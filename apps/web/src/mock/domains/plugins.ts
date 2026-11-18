@@ -33,6 +33,9 @@ export function enabledPlugins(ctx: MockContext): Set<string> {
 /** Mock-only table: pretend machine state and which secrets are saved. Values are never kept. */
 const RUNTIME = "pluginRuntime";
 
+/** The Cursor CLI version the mock plays: health and Check continue name the same one. */
+const CURSOR_MOCK_VERSION = "2025.11.06";
+
 function manifestOf(id: string): PluginManifest {
   const m = pluginManifests.find((x) => x.id === id);
   if (!m) throw notFound("Plugin");
@@ -156,7 +159,7 @@ function healthOf(
     return programHealth(rt, cfg, {
       name: "Cursor",
       bin: "cursor-agent",
-      version: "2025.11.06",
+      version: CURSOR_MOCK_VERSION,
       tokenKey: "apiKey",
       loginCommand: "cursor-agent login",
       where: "cursor.com/cli",
@@ -307,11 +310,15 @@ export function programOptions(ctx: MockContext): AgentProgramOption[] {
   return out;
 }
 
-/** As the real API: toggles the plugin keeps off for now, by key, with why. */
+/** As the real API (the Cursor plugin's `continueLock`): toggles kept off for now, by key, with why. */
 function locksOf(id: string, rt: PluginRuntimeRow): Record<string, string> {
-  return id === "cursor" && !rt.resumeChecked
-    ? { continueChats: "Not checked yet. Press Check continue to check this Cursor CLI." }
-    : {};
+  if (id !== "cursor" || rt.resumeChecked) return {};
+  const press = "Press Check continue to check this Cursor CLI.";
+  return {
+    continueChats: rt.resumeFailed
+      ? `The last check did not pass. ${press}`
+      : `Not checked yet. ${press}`,
+  };
 }
 
 function toDto(ctx: MockContext, id: string): PluginDto {
@@ -444,17 +451,27 @@ async function runAction(
     };
   if (id === "cursor" && actionId === "checkResume") {
     if (rt.scenario === "try_fails") {
-      ctx.db.table<PluginRuntimeRow>(RUNTIME).update(rt.id, { resumeChecked: false });
+      ctx.db
+        .table<PluginRuntimeRow>(RUNTIME)
+        .update(rt.id, { resumeChecked: false, resumeFailed: true });
+      // As the kernel after a button: a stored "on" whose lock is final is switched off and saved.
+      const row = ctx.db.table<PluginStateRow>(T.pluginStates).get(`${ctx.space()}:${id}`);
+      if (row?.config.continueChats === true)
+        ctx.db
+          .table<PluginStateRow>(T.pluginStates)
+          .update(row.id, { config: { ...row.config, continueChats: false } });
       return {
         ok: false,
         message: "The first prompt failed (no result). Continue chats stays off.",
       };
     }
-    ctx.db.table<PluginRuntimeRow>(RUNTIME).update(rt.id, { resumeChecked: true });
-    const on = dto.state.config.continueChats === true;
+    ctx.db
+      .table<PluginRuntimeRow>(RUNTIME)
+      .update(rt.id, { resumeChecked: true, resumeFailed: false });
+    const on = stateOf(ctx, id).config.continueChats === true;
     return {
       ok: true,
-      message: `Cursor continued a chat and remembered the first prompt. ${on ? "Continue chats is on" : "Switch on Continue chats and save to use it"} with Cursor 2026.11.10.`,
+      message: `Cursor continued a chat and remembered the first prompt. ${on ? "Continue chats is on" : "Switch on Continue chats and save to use it"} with Cursor ${CURSOR_MOCK_VERSION}.`,
       tookMs: 9400,
     };
   }

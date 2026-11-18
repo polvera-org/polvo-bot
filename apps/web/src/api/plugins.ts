@@ -5,7 +5,7 @@ import type {
   PluginDto,
   PluginPatchInput,
 } from "@polvo/shared";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { ApiError, request } from "./client";
 import { useInvalidateSpace, useSpaceQuery } from "./hooks";
@@ -33,7 +33,27 @@ export const runPluginAction = (id: string, action: string) =>
 /** Harnesses contributed by the plugins enabled in this space, with their models. */
 export const listHarnesses = async () => (await request<{ items: Harness[] }>("/harnesses")).items;
 
-export const usePlugins = () => useSpaceQuery(["plugins"], listPlugins);
+/**
+ * How often an open plugin page reads the plugins again. The server can switch a setting off on
+ * its own (a check that failed, another CLI version), and the app has no push channel for that, so
+ * the page asks again rather than keep showing on what no longer works.
+ */
+export const PLUGINS_REFRESH_MS = 5000;
+
+/**
+ * The plugins of the active space. `live`: read again every `PLUGINS_REFRESH_MS` while the screen
+ * is mounted and the tab is visible (the plugin page). Same key either way, so screens share it.
+ */
+export function usePlugins({ live = false }: { live?: boolean } = {}) {
+  const spaceId = useActiveSpaceId();
+  return useQuery({
+    queryKey: spaceKey(spaceId, "plugins"),
+    queryFn: listPlugins,
+    enabled: spaceId !== null,
+    refetchInterval: live ? PLUGINS_REFRESH_MS : false,
+    refetchIntervalInBackground: false,
+  });
+}
 export const useHarnesses = () => useSpaceQuery(["harnesses"], listHarnesses);
 
 /** Settings problems the server found, by field key. Empty when the error is something else. */

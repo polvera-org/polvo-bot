@@ -114,7 +114,8 @@ export interface Kernel {
   health(spaceId: string, pluginId: string): Promise<PluginHealth>;
   /**
    * The plugin's `settingLocks` in this space: by field key, why that toggle cannot be on now.
-   * Empty when nothing is locked, the plugin has no locks, or they could not be read.
+   * Empty when nothing is locked or the plugin has no locks. When they could not be read, every
+   * toggle of the plugin, with a reason that says so.
    */
   settingLocks(spaceId: string, pluginId: string): Promise<Record<string, string>>;
   /** Runs a settings-panel button (`manifest.settings.actions`). */
