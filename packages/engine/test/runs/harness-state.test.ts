@@ -59,15 +59,39 @@ describe("the space's harness state folder", () => {
     expect(statSync(path.dirname(dir)).mode & 0o7777).toBe(0o711);
     expect(statSync(dir).mode & 0o7777).toBe(0o2750);
 
-    // Every run: what exists is kept, its group and mode set again.
+    // Every run: what exists is kept, its group and modes set again.
     calls.splice(0);
     await ensureHarnessState(dir, 61001, recording(calls));
     expect(calls).toEqual([
       "mkdir harness-state 711",
+      "chmod harness-state 711",
       "mkdir harness-state/abc123 2750",
       "chown harness-state/abc123 999:61001",
       "chmod harness-state/abc123 2750",
     ]);
+  });
+
+  it("sets the root back to 0711 when a run finds it 0710 (umask, a crash before the chmod)", async () => {
+    const root = path.join(dataDir, "harness-state");
+    mkdirSync(root, { mode: 0o700 });
+    await chmod(root, 0o710);
+    await ensureHarnessState(path.join(root, "abc123"), 61001, recording([]));
+    expect(statSync(root).mode & 0o7777).toBe(0o711);
+  });
+
+  it("leaves a root it does not own to the install (EPERM), and goes on", async () => {
+    const calls: string[] = [];
+    const ops = recording(calls);
+    const dir = path.join(dataDir, "harness-state", "abc123");
+    const denied = Object.assign(new Error("not owner"), { code: "EPERM" });
+    const chmodOwn = ops.chmod;
+    ops.chmod = (p, mode) => (p === path.dirname(dir) ? Promise.reject(denied) : chmodOwn(p, mode));
+    expect(await ensureHarnessState(dir, 61001, ops)).toBe(dir);
+    expect(statSync(dir).mode & 0o7777).toBe(0o2750);
+    // Any other error still fails, and the runner then leaves `stateDir` out.
+    ops.chmod = (p, mode) =>
+      p === path.dirname(dir) ? Promise.reject(Object.assign(new Error("io"), { code: "EIO" })) : chmodOwn(p, mode);
+    await expect(ensureHarnessState(dir, 61001, ops)).rejects.toMatchObject({ code: "EIO" });
   });
 
   it("development: no group, the host's alone", async () => {
