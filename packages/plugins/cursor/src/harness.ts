@@ -324,7 +324,7 @@ export function createCursorHarness(o: CursorHarnessOptions = {}): Harness {
     const home = childEnv.HOME ?? req.home;
     // As the run user when there is one: the host cannot look inside a users-mode space HOME.
     const starters = await homeExecFiles(home, { runAs: req.runAs });
-    if (starters.length) throw new Error(homeExecRefused(starters));
+    if (starters.length) throw new Error(homeExecRefused(starters, { space: req.runAs !== null }));
     const { files, resumable, notice } = await writeRunFilesKeeping(req, {
       keep: keepsChats(req, features.resume),
       resuming: mode === "resume",

@@ -407,10 +407,17 @@ export async function homeExecFiles(home: string, o: HomeCheckOptions = {}): Pro
   return files.filter((_, i) => present[i]);
 }
 
-/** Says which file and why, and how to move it aside; the same for a space and development. */
-export const homeExecRefused = (files: string[]): string => {
+/**
+ * Says which file and why, and what to do: in a space (a run user) an earlier run may have
+ * written it; in development (`space` false) it is the owner's own home folder.
+ */
+export const homeExecRefused = (files: string[], o: { space: boolean }): string => {
   const one = files.length === 1;
-  return `Cursor's home folder holds ${one ? "a file" : "files"} that make Cursor start other programs on every run (${files.join(", ")}). polvo does not run Cursor while ${one ? "it is" : "they are"} there: a program listed there would start with the run's Cursor key, whatever the run is allowed to do. polvo never writes ${one ? "this file" : "these files"}. In development this is your own home folder: move ${one ? "it" : "them"} aside while polvo runs Cursor (for example, rename to ${files[0]}.off). In a space, an earlier run may have written ${one ? "it" : "them"}: look at what ${one ? "it starts" : "they start"}, then remove ${one ? "it" : "them"}.`;
+  const it = one ? "it" : "them";
+  const what = `Cursor's home folder holds ${one ? "a file that makes" : "files that make"} Cursor start other programs on every run (${files.join(", ")}). polvo does not run Cursor while ${one ? "it is" : "they are"} there: a program listed there would start with the run's Cursor key, whatever the run is allowed to do. polvo never writes ${one ? "this file" : "these files"}.`;
+  return o.space
+    ? `${what} An earlier run in this space may have written ${it}: look at what ${one ? "it starts" : "they start"}, then remove ${it}.`
+    : `${what} This is your own home folder: move ${it} aside while polvo runs Cursor (for example, rename ${one ? "it" : "each"} to ${one ? `${files[0]}.off` : "<name>.off"}).`;
 };
 
 /**
