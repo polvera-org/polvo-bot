@@ -1,7 +1,18 @@
 // "Continue chats": when runs may resume a Cursor chat (the setting, a passed check, the same CLI
 // version), and the "Check continue" button itself, against fixtures and a stand-in CLI. No real
 // `cursor-agent`, no network.
-import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
@@ -447,10 +458,14 @@ describe("a passed check is kept, and the setting never says on while runs start
 
   async function hosted(
     bin: string,
-    o: { config?: Record<string, unknown>; data?: Record<string, unknown> } = {},
+    o: {
+      config?: Record<string, unknown>;
+      data?: Record<string, unknown>;
+      plugin?: Parameters<typeof createCursorPlugin>[0];
+    } = {},
   ) {
     const host = await createTestHost({
-      plugins: [createCursorPlugin()],
+      plugins: [createCursorPlugin(o.plugin)],
       env: {},
       secrets: { cursor: { apiKey: KEY } },
       config: { cursor: { binaryPath: bin, ...o.config } },
@@ -507,6 +522,93 @@ describe("a passed check is kept, and the setting never says on while runs start
       expect((await locks(host))[CONTINUE_CHATS]).toMatch(
         /ran on Cursor 2026\.11\.10.*; 2026\.12\.01.* is installed now/,
       );
+    } finally {
+      await host.dispose();
+    }
+  });
+
+  /** `cursor-agent` as its installer lays it out: a link to the binary of one version folder. */
+  function linkedStandIn(version: string): { bin: string; update: (to: string) => void } {
+    const dir = temp();
+    const place = (v: string) => {
+      const real = standIn("resumes", v).bin;
+      const folder = join(dir, "versions", v);
+      mkdirSync(folder, { recursive: true });
+      const target = join(folder, "cursor-agent");
+      writeFileSync(target, readFileSync(real));
+      chmodSync(target, 0o755);
+      return target;
+    };
+    const bin = join(dir, "cursor-agent");
+    symlinkSync(place(version), bin);
+    return {
+      bin,
+      // What a self-update does: a new version folder, and the link moved to it.
+      update: (to) => {
+        const target = place(to);
+        rmSync(bin);
+        symlinkSync(target, bin);
+      },
+    };
+  }
+
+  it("m4: a CLI that updated itself since the last probe: the next run does not continue, and the switch-off is stored", async () => {
+    const cli = linkedStandIn(V1);
+    const host = await hosted(cli.bin, {
+      config: { [CONTINUE_CHATS]: true },
+      data: { [RESUME_CHECK_KEY]: passedV1 },
+      plugin: { binLookMs: 0 },
+    });
+    try {
+      expect(resumeNow(host)).toBe(true);
+      cli.update(V2);
+      // No probe since: the run about to start looks at the binary and does not resume.
+      expect(resumeNow(host)).toBe(false);
+      // `--version` is read again and the kernel stores the switch-off, with the reason.
+      await vi.waitFor(() => expect(stored(host)).toBe(false));
+      expect((await locks(host))[CONTINUE_CHATS]).toMatch(
+        /ran on Cursor 2026\.11\.10.*; 2026\.12\.01.* is installed now/,
+      );
+      expect(resumeNow(host)).toBe(false);
+    } finally {
+      await host.dispose();
+    }
+  });
+
+  it("m4: the same version installed again resumes again once read, and nothing is switched off", async () => {
+    const cli = linkedStandIn(V1);
+    const host = await hosted(cli.bin, {
+      config: { [CONTINUE_CHATS]: true },
+      data: { [RESUME_CHECK_KEY]: passedV1 },
+      plugin: { binLookMs: 0 },
+    });
+    try {
+      cli.update(V1);
+      expect(resumeNow(host)).toBe(false);
+      await vi.waitFor(() => expect(resumeNow(host)).toBe(true));
+      expect(stored(host)).toBe(true);
+      expect(await locks(host)).toEqual({});
+    } finally {
+      await host.dispose();
+    }
+  });
+
+  it("m4: a version read too long ago is read again when a run continues a chat, even if the binary looks the same", async () => {
+    const { bin } = standIn("resumes");
+    const host = await hosted(bin, {
+      config: { [CONTINUE_CHATS]: true },
+      data: { [RESUME_CHECK_KEY]: passedV1 },
+      plugin: { binLookMs: 60_000, versionFreshMs: 0 },
+    });
+    try {
+      // Rewritten in place with the same size, and its times put back: it looks the same.
+      const before = statSync(bin);
+      writeFileSync(bin, standInScript(bin).replace(V1, V2));
+      utimesSync(bin, before.atime, before.mtime);
+      // This run still continues (nothing seen yet); the read behind it finds the update.
+      expect(resumeNow(host)).toBe(true);
+      await vi.waitFor(() => expect(stored(host)).toBe(false));
+      expect(resumeNow(host)).toBe(false);
     } finally {
       await host.dispose();
     }
