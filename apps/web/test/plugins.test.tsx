@@ -334,6 +334,41 @@ describe("Polvo's tools", () => {
     });
     expect(toggle).toHaveAttribute("aria-checked", "true");
   });
+
+  it("as the real kernel: a failed Check tools says so and switches the stored on off; Continue chats keeps its own state", async () => {
+    const user = userEvent.setup();
+    const { server } = renderApp("/plugins/cursor", polvera);
+    const tools = await screen.findByRole("switch", { name: "Polvo's tools (experimental)" });
+    const resume = screen.getByRole("switch", { name: "Continue chats (experimental)" });
+    await user.click(screen.getByRole("button", { name: "Check tools" }));
+    await waitFor(() => expect(tools).toBeEnabled());
+    await user.click(screen.getByRole("button", { name: "Check continue" }));
+    await waitFor(() => expect(resume).toBeEnabled());
+    await user.click(tools);
+    await user.click(resume);
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(tools).toHaveAttribute("aria-checked", "true"));
+
+    await server.fetch("/api/plugins/cursor/demo", {
+      method: "POST",
+      headers: { "x-space-id": SPACE.polvera, "content-type": "application/json" },
+      body: JSON.stringify({ scenario: "try_fails" }),
+    });
+    await user.click(screen.getByRole("button", { name: "Check tools" }));
+    expect(await screen.findByText(/Polvo's tools stays off/)).toBeInTheDocument();
+    await waitFor(() =>
+      expect(lockSaying("Check tools")).toHaveTextContent(/The last check did not pass/),
+    );
+    const config = async () =>
+      (
+        (await plugins(server, SPACE.polvera)).find((p) => p.id === "cursor")?.state as {
+          config?: Record<string, unknown>;
+        }
+      )?.config;
+    expect((await config())?.appTools).toBe(false);
+    expect((await config())?.continueChats).toBe(true);
+    expect(lockSaying("Check continue")).toBeUndefined();
+  });
 });
 
 describe("switching", () => {
