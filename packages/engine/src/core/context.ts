@@ -19,6 +19,7 @@ import type { Workspaces } from "@polvo/workspaces";
 
 import type { EngineBudget } from "../budget/index.js";
 import type { EgressProxy } from "../egress/index.js";
+import type { IsolationSelfTest } from "../isolation/index.js";
 import type { SecretRedactor } from "../redact/index.js";
 import type { CredentialStore } from "../secrets/index.js";
 import type { RouterHook } from "../routing/index.js";
@@ -29,6 +30,12 @@ export interface EngineConfig {
   dataDir: string;
   /** `users`: one OS user per space (Linux). `none`: the harness runs as the API's own user (development). */
   isolation: "none" | "users";
+  /**
+   * `POLVO_WORKSPACE=container` ({@link isWorkspaceContainer}): the workspace entrypoint started
+   * this process after the firewall loaded. A marker, not a proof: the boot self-test is the proof
+   * (`isolation/`, `isolationProven`). Absent: false.
+   */
+  workspaceContainer?: boolean;
   /**
    * `POLVO_MAX_RUNS` (1 to 64, default 4): run slots, so harness processes at once. Extra runs wait
    * in `queued`. Background runs (children) hold at most `maxRuns - 1` of them (design 8.1).
@@ -91,6 +98,15 @@ export interface EngineConfig {
   testPgUrl: string | null;
 }
 
+/**
+ * The one definition of "this process runs in the workspace container": the entrypoint sets
+ * `POLVO_WORKSPACE=container` only after it loaded the firewall (design 3.1, step 5). The API's
+ * configuration (`POLVO_TRUSTED_PROXY`'s loopback check) and the engine both read it through here.
+ */
+export function isWorkspaceContainer(env: Readonly<Record<string, string | undefined>>): boolean {
+  return env.POLVO_WORKSPACE?.trim() === "container";
+}
+
 /** `first-last`, both positive integers, first <= last. Null for unset; throws on a bad value. */
 export function parseUidPool(raw: string | undefined, name: string): { first: number; last: number } | null {
   if (!raw?.trim()) return null;
@@ -137,6 +153,7 @@ export function engineConfigFromEnv(
   return {
     ...DEFAULT_ENGINE_CONFIG,
     isolation,
+    workspaceContainer: isWorkspaceContainer(env),
     maxRuns:
       Number.isInteger(maxRuns) && maxRuns > 0 ? Math.min(maxRuns, 64) : DEFAULT_ENGINE_CONFIG.maxRuns,
     egressAllow: (env.POLVO_EGRESS_ALLOW ?? "").split(/[\s,]+/).filter(Boolean),
@@ -174,6 +191,11 @@ export interface EngineDeps {
   egress?: EgressProxy | null;
   /** Absent: every segment uses its agent's default harness and model. */
   router?: RouterHook | null;
+  /**
+   * The boot self-test of the walls (`isolation/`), already run by the host. Read it only through
+   * `isolationProven(config, isolation)`. Absent: isolation is not proven.
+   */
+  isolation?: IsolationSelfTest | null;
   now?: () => Date;
 }
 

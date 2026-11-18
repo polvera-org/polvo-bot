@@ -36,6 +36,7 @@ area's folder. Tests live in `test/<area>/`.
 | `src/orchestration` | `orchestration` | Leads and children: the lead's tools, reports, merges, the review queue (registers through `src/extension/`) |
 | `src/checks`     | `orchestration` | The folder's check command (`createChecks`)                   |
 | `src/testdb`     | `orchestration` | A test database per run slot (`POLVO_TEST_PG_URL`)            |
+| `src/isolation`  | `workspace-container` | The boot self-test of the walls; `isolationProven` (design 9.3) |
 
 Tests that need Postgres read `TEST_DATABASE_URL` (else `POLVO_TEST_DATABASE_URL`, which a run
 slot provides) and skip (saying so) without it:
