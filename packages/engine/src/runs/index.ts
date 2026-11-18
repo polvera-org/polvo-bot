@@ -11,6 +11,8 @@ export type {
   RunnerDeps,
   SlotInfo,
 } from "./runner.js";
+export { removeRunDir } from "./run-dir.js";
+export type { RunDirOps } from "./run-dir.js";
 export { PORT_BASE, PORTS_PER_SLOT, createSlots, portBaseOf } from "./slots.js";
 export type { QueueClass, Slots } from "./slots.js";
 export { runInstructions } from "./instructions.js";
