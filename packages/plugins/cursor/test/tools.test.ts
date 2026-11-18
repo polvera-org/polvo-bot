@@ -357,6 +357,43 @@ describe("what a run with polvo's tools gets", () => {
     expect(homesIn(r)).toEqual([]);
   });
 
+  it("with a stateDir, a run with tools keeps its chat in <stateDir>/cursor; the HOME is per attempt", async () => {
+    const stateDir = temp();
+    const r = req({ stateDir });
+    const h = harness({ tools: true, resume: true });
+    const first = await h.prepare(r);
+    const configDir = configDirFor(r, true);
+    expect(configDir.startsWith(join(stateDir, "cursor") + "/")).toBe(true);
+    expect(first.env.CURSOR_CONFIG_DIR).toBe(configDir);
+    expect(first.env.CURSOR_DATA_DIR).toBe(configDir);
+    expect(first.env.HOME).not.toBe(r.home);
+    expect(first.env.HOME!.startsWith(r.runDir)).toBe(true);
+    // The chats are under CURSOR_CONFIG_DIR, not HOME: the next attempt's new HOME finds them.
+    mkdirSync(join(configDir, "chats"), { recursive: true });
+    await first.cleanup();
+    expect(existsSync(join(configDir, "chats"))).toBe(true);
+    const second = await h.prepare(r);
+    expect(second.env.CURSOR_CONFIG_DIR).toBe(configDir);
+    expect(second.env.HOME).not.toBe(first.env.HOME);
+    // The stateDir stays denied to the agent's own tools, as for a run without tools.
+    expect(configOf(configDir).permissions.deny).toContain(`Read(${resolve(stateDir)}/**)`);
+    await second.cleanup();
+    expect(homesIn(r)).toEqual([]);
+  });
+
+  it("a stateDir that cannot be prepared: the tools run goes on in a chat that is not kept", async () => {
+    const parent = temp();
+    chmodSync(parent, 0o500);
+    const r = req({ stateDir: join(parent, "state") });
+    const p = await harness({ tools: true, resume: true }).prepare(r);
+    expect(p.env.CURSOR_CONFIG_DIR).toBe(join(r.runDir, "cursor-config"));
+    // One HOME: the failed attempt's was removed before the fallback made its own.
+    expect(homesIn(r)).toEqual([p.env.HOME]);
+    expect(existsSync(join(p.env.HOME!, ".cursor", "mcp.json"))).toBe(true);
+    await p.cleanup();
+    expect(homesIn(r)).toEqual([]);
+  });
+
   it("an API key: nothing linked in (the CLI exchanges it under the run's HOME)", async () => {
     const r = req();
     mkdirSync(join(r.env.HOME!, ".config", "cursor"), { recursive: true });
