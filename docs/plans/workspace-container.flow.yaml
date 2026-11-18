@@ -1,0 +1,273 @@
+# ministack execution flow: workspace-container. One Linux workspace container runs the engine and
+# the harness CLIs on every OS, with the pooled-users isolation inside it.
+# Validate with: node <ministack>/scripts/validate-flow.mjs docs/plans/workspace-container.flow.yaml
+
+slug: workspace-container
+name: "Workspace container: one isolated code path on Mac and Linux"
+summary: >-
+  Today the Mac runs agents with almost no isolation and the Linux isolation cannot run on the Mac.
+  This moves the engine and both harness CLIs into one long-lived Linux container that uses the
+  existing pooled users, so development and production run the same path and an agent's damage is
+  confined to its space's data. Then an installer, the homelab cutover, and an autonomy setting
+  that skips harness permissions only inside the container. Host-folder workspaces, per-run
+  namespaces and Windows are later work.
+created: "2026-11-18"
+phases: [plan, implement, verify, document]
+
+steps:
+  - id: design
+    phase: plan
+    agent: turing
+    title: "Design: one workspace container, pooled users inside, on every OS"
+    depends_on: []
+    artifacts: ["docs/plans/workspace-container.design.md"]
+    status: done
+
+  - id: plan
+    phase: plan
+    agent: nova
+    title: "Write the flow and the plan from the design"
+    depends_on: ["design"]
+    artifacts: ["docs/plans/workspace-container.flow.yaml", "docs/plans/workspace-container.plan.mdx"]
+    status: done
+
+  - id: plan-approval
+    phase: plan
+    agent: nicolas
+    title: "Owner approves the plan in the browser, and answers D1 to D4 (human)"
+    depends_on: ["plan"]
+    artifacts: []
+    status: todo
+
+  - id: s1
+    phase: implement
+    agent: ada
+    title: "Spike S1: per-uid nftables and setpriv inside a container, on Docker Desktop (Mac) and Linux Docker. Gates everything on the Mac"
+    depends_on: ["plan-approval"]
+    artifacts: ["docs/research/workspace-container-spikes.md"]
+    status: todo
+
+  - id: s6
+    phase: implement
+    agent: ada
+    title: "Spike S6: pinned, root-owned installs of both CLIs on arm64 and amd64, with image sizes"
+    depends_on: ["plan-approval"]
+    artifacts: ["docs/research/workspace-container-spikes.md"]
+    status: todo
+
+  - id: s2
+    phase: implement
+    agent: ada
+    title: "Spike S2: node --watch over a bind mount, and Mac node_modules under Linux"
+    depends_on: ["s1"]
+    artifacts: ["docs/research/workspace-container-spikes.md"]
+    status: todo
+
+  - id: s4s5
+    phase: implement
+    agent: ada
+    title: "Spikes S4 and S5: test-db in the shared network namespace; peer address through a published port"
+    depends_on: ["s1"]
+    artifacts: ["docs/research/workspace-container-spikes.md"]
+    status: todo
+
+  - id: s3
+    phase: implement
+    agent: ada
+    title: "Spike S3: the S1 check on Podman (rootful, rootless) and rootless Docker. Installer refuses what fails"
+    depends_on: ["s1"]
+    artifacts: ["docs/research/workspace-container-spikes.md"]
+    status: todo
+
+  - id: s7s8
+    phase: implement
+    agent: ada
+    title: "Spikes S7 and S8: Claude login with no browser; both skip-permission flags on the pinned CLI versions"
+    depends_on: ["s6"]
+    artifacts: ["docs/research/workspace-container-spikes.md"]
+    status: todo
+
+  - id: spike-gate
+    phase: verify
+    agent: nova
+    title: "Go or no-go on the spike results; revise the design if S1 fails (Nova, with the owner if no-go)"
+    depends_on: ["s1", "s2", "s3", "s4s5", "s6", "s7s8"]
+    artifacts: ["docs/plans/workspace-container.design.md"]
+    status: todo
+
+  - id: w1
+    phase: implement
+    agent: ada
+    title: "W1: one setpriv wrapper for kernel and workspaces"
+    depends_on: ["plan-approval"]
+    artifacts: ["packages/kernel/src/harness/proc.ts", "packages/workspaces/src/proc.ts"]
+    status: todo
+
+  - id: w13
+    phase: implement
+    agent: ada
+    title: "W13: space purge removes agent-home/<hex> as the run user"
+    depends_on: ["plan-approval"]
+    artifacts: ["apps/api/src/purge.ts"]
+    status: todo
+
+  - id: w2
+    phase: implement
+    agent: ada
+    title: "W2: POLVO_TRUSTED_PROXY and the pool-range check"
+    depends_on: ["spike-gate"]
+    artifacts: ["apps/api/src/config.ts"]
+    status: todo
+
+  - id: w3
+    phase: implement
+    agent: ada
+    title: "W3: boot self-test and the POLVO_WORKSPACE marker (fail closed outside the container)"
+    depends_on: ["w1", "spike-gate"]
+    artifacts: ["apps/api/src", "packages/engine/src/core/context.ts"]
+    status: todo
+
+  - id: w4
+    phase: implement
+    agent: ada
+    title: "W4: Dockerfile and entrypoint (load nftables, drop NET_ADMIN, exec as polvo)"
+    depends_on: ["spike-gate"]
+    artifacts: ["deploy/workspace/Dockerfile", "deploy/workspace/entrypoint.sh"]
+    status: todo
+
+  - id: w5
+    phase: implement
+    agent: ada
+    title: "W5: compose files and env examples (workspace, db, test-db; loopback ports only)"
+    depends_on: ["w4"]
+    artifacts: ["deploy/workspace/compose.yaml"]
+    status: todo
+
+  - id: w6
+    phase: implement
+    agent: ada
+    title: "W6: isolation test suite run inside the container, pnpm test:isolation, CI job"
+    depends_on: ["w1", "w3", "w5"]
+    artifacts: ["packages/engine", "package.json"]
+    status: todo
+
+  - id: review-foundation
+    phase: verify
+    agent: nebula
+    title: "Review W1 to W6 and W13: privileges, fail-closed start, what the suite really proves"
+    depends_on: ["w2", "w6", "w13"]
+    artifacts: ["docs/reviews/workspace-container-foundation.md"]
+    status: todo
+
+  - id: w7
+    phase: implement
+    agent: ada
+    title: "W7: the Mac dev stack runs harnesses through the container (pnpm dev:stack)"
+    depends_on: ["review-foundation"]
+    artifacts: ["scripts", "docs/dev.md"]
+    status: todo
+
+  - id: live-mac
+    phase: verify
+    agent: nova
+    title: "Live check on the Mac: a Claude run and a Cursor run inside the container; a run cannot reach host files or another space (agent-browser, then the owner)"
+    depends_on: ["w7"]
+    artifacts: []
+    status: todo
+
+  - id: w8
+    phase: implement
+    agent: ada
+    title: "W8: installer script (detect Docker or Podman, help install, start, health check, open the browser), polvo wrapper, volume backup"
+    depends_on: ["w5", "live-mac"]
+    artifacts: ["deploy/install.sh", "deploy/homelab/backup.sh"]
+    status: todo
+
+  - id: w9
+    phase: implement
+    agent: ada
+    title: "W9: multi-arch image publishing; POLVO_ISOLATION=none behind an explicit unsafe flag"
+    depends_on: ["w4", "w2", "live-mac"]
+    artifacts: [".github/workflows", "apps/api/src/config.ts"]
+    status: todo
+
+  - id: review-install
+    phase: verify
+    agent: nebula
+    title: "Review W8 and W9: installer safety, upgrade and uninstall, nothing secret in the image"
+    depends_on: ["w8", "w9"]
+    artifacts: ["docs/reviews/workspace-container-install.md"]
+    status: todo
+
+  - id: w10
+    phase: implement
+    agent: nova
+    title: "W10: homelab cutover in place, with backup first and a tested rollback (owner go-ahead needed)"
+    depends_on: ["review-install"]
+    artifacts: ["deploy/homelab"]
+    status: todo
+
+  - id: live-homelab
+    phase: verify
+    agent: nicolas
+    title: "Owner checks the homelab after cutover: existing spaces, chats and logins still work (human)"
+    depends_on: ["w10"]
+    artifacts: []
+    status: todo
+
+  - id: w11
+    phase: implement
+    agent: ada
+    title: "W11: autonomy setting, the fail-closed gate, and skip-permission flags for each harness"
+    depends_on: ["w3", "live-homelab"]
+    artifacts: ["packages/engine/src/runs/runner.ts", "packages/plugins/claude/src", "packages/plugins/cursor/src", "apps/web/src"]
+    status: todo
+
+  - id: w12
+    phase: implement
+    agent: ada
+    title: "W12: per-run limits with prlimit, and a disk watermark that pauses runs"
+    depends_on: ["w11"]
+    artifacts: ["packages/engine/src/runs/runner.ts"]
+    status: todo
+
+  - id: review-autonomy
+    phase: verify
+    agent: nebula
+    title: "Review W11 and W12: try to turn autonomy on outside the container; try to escape a space with permissions skipped"
+    depends_on: ["w12"]
+    artifacts: ["docs/reviews/workspace-container-autonomy.md"]
+    status: todo
+
+  - id: live-overnight
+    phase: verify
+    agent: nicolas
+    title: "Owner runs a long unattended task with permissions skipped and inspects the damage radius (human)"
+    depends_on: ["review-autonomy"]
+    artifacts: []
+    status: todo
+
+  - id: w14
+    phase: implement
+    agent: ada
+    title: "W14: delete the none-mode branches and shrink deploy.sh (after D2)"
+    depends_on: ["live-overnight"]
+    artifacts: ["deploy/homelab/deploy.sh", "packages", "apps/api/src"]
+    status: todo
+
+  - id: review-final
+    phase: verify
+    agent: nebula
+    title: "Final review of the whole branch"
+    depends_on: ["w14"]
+    artifacts: ["docs/reviews/workspace-container-final.md"]
+    status: todo
+
+  - id: docs
+    phase: document
+    agent: rosetta
+    title: "Docs: security model, dev guide, install guide, homelab README, changelog"
+    depends_on: ["review-final"]
+    artifacts: ["docs/security.md", "docs/dev.md", "docs/install.md", "deploy/homelab/README.md", "CHANGELOG.md"]
+    status: todo
+

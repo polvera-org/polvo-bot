@@ -1,0 +1,75 @@
+---
+slug: workspace-container
+name: "Workspace container: one isolated code path on Mac and Linux"
+---
+
+import { ExecutionFlowchart, TodoList, PhaseTimeline } from "ministack/components";
+
+# Workspace container — Execution Plan
+
+Today the Mac runs agents with almost no isolation, and the Linux isolation cannot run on the Mac.
+This plan moves the engine and both harness CLIs into one long-lived Linux container that uses the
+pooled users we already have. Development and production then run the same path, and an agent's
+damage is confined to its own space's data. The design is in
+[workspace-container.design.md](./workspace-container.design.md).
+
+<PhaseTimeline src="./workspace-container.flow.yaml" />
+
+## Shape
+
+| Piece | Where it runs |
+| --- | --- |
+| API, web, pages, tool proxy, egress proxy, model proxy, every harness run | `workspace` container |
+| Postgres | `db` container, not published |
+| Data (`/var/lib/polvo`) | named volume on a new install; the existing folder on the homelab |
+| Vite in development; Caddy, Tailscale and backups on the homelab | host |
+
+Only the app (4420) and published pages (4430) are reachable from the host, on loopback.
+
+## Order of work
+
+1. **Spikes.** Nothing was run in a container during design. S1 (per-user firewall rules and
+   `setpriv` inside a container on Docker Desktop) decides whether the approach works on the Mac.
+   If it fails, the plan stops and the design is revised.
+2. **Foundation.** One `setpriv` wrapper, the image, compose files, a start-up self-test, and an
+   isolation test suite that runs inside the container. No such suite exists today: users mode is
+   only checked by hand with `deploy.sh verify`.
+3. **Mac development on the container**, checked live.
+4. **Installer and image publishing.**
+5. **Homelab cutover**, in place, with a backup first and a rollback.
+6. **Autonomy.** A setting that skips harness permissions, allowed only inside the container.
+7. **Clean-up.** Remove the `none` mode branches and shrink `deploy.sh`.
+
+At most two agents work at once. Each stage leaves the product working.
+
+## Flow
+
+<ExecutionFlowchart src="./workspace-container.flow.yaml" />
+
+## Work
+
+<TodoList src="./workspace-container.flow.yaml" />
+
+## Decisions for the owner
+
+- **D1. Image name and visibility.** Proposed `ghcr.io/polvera-org/polvo`. A public image would
+  ship two proprietary CLIs (Claude Code, Cursor); the alternative is to download them on first
+  start.
+- **D2. `POLVO_ISOLATION=none`.** Delete it in the last stage (recommended), or keep it as an
+  explicit unsafe option.
+- **D3. Cursor with permissions skipped.** Its API key sits in the run's environment.
+  Recommended: allow it only when the space's network is off.
+- **D4. What the installer installs on a Mac with no runtime.** Docker Desktop or Colima. Decide
+  after S1.
+
+## Risks & open questions
+
+- **S1 may fail on Docker Desktop.** Then per-user network rules need another mechanism and the
+  design changes before any product code.
+- **Podman and rootless Docker are unproven.** The installer refuses them until S3 passes.
+- **Spaces can see each other's process lists inside the container.** The systemd setting that
+  hides them today does not apply there. Per-run namespaces fix it; they are later work.
+- **What the guarantee is.** Damage is confined to that space's data, plus whatever the space's
+  network setting lets out. A token an agent holds can still be misused.
+- **Homelab cutover touches live data.** User and group ids must keep matching the files on disk.
+- **Disk.** Building images on this Mac needs space we barely have (11 GB free).
