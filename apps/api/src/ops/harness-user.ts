@@ -3,13 +3,15 @@ import { getSpace, isUniqueViolation, listSpaces, updateSpace, withLandlordDb } 
 import type { SpaceRef } from "@polvo/kernel";
 
 import type { ApiConfig } from "../config.js";
+import { heldUids } from "./held-uids.js";
 
 /**
  * With `users` isolation a space needs its own harness uid. A space without one gets the lowest
  * free uid of `POLVO_AGENT_POOL` (gid = uid). A full pool refuses with a sentence that says how to
- * extend it. Race-safe: `harness_uid` is unique, so a lost race retries with the next free uid.
+ * extend it. Race-safe: `harness_uid` is unique, so a lost race retries with the next free uid. A
+ * uid a deleted space still has files under is not free (held-uids.ts).
  */
-export async function ensureHarnessUser(config: Pick<ApiConfig, "isolation" | "agentPool">, space: SpaceRef): Promise<void> {
+export async function ensureHarnessUser(config: Pick<ApiConfig, "isolation" | "agentPool" | "dataDir">, space: SpaceRef): Promise<void> {
   if (config.isolation !== "users") return;
   for (let attempt = 0; attempt < 8; attempt++) {
     const row = await withLandlordDb((db) => getSpace(db, space.id));
@@ -17,11 +19,9 @@ export async function ensureHarnessUser(config: Pick<ApiConfig, "isolation" | "a
     if (row.harnessUid !== null && row.harnessGid !== null) return;
     if (!config.agentPool)
       throw new Error(`The space ${space.slug} has no harness user and POLVO_AGENT_POOL is not set: set it to a uid range like 61000-61099.`);
-    const taken = new Set(
-      (await withLandlordDb((db) => listSpaces(db, { includeArchived: true })))
-        .map((s) => s.harnessUid)
-        .filter((u): u is number => u !== null),
-    );
+    const taken = await heldUids(config.dataDir);
+    for (const s of await withLandlordDb((db) => listSpaces(db, { includeArchived: true })))
+      if (s.harnessUid !== null) taken.add(s.harnessUid);
     let uid: number | null = null;
     for (let u = config.agentPool.first; u <= config.agentPool.last; u++)
       if (!taken.has(u)) {
