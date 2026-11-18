@@ -16,6 +16,7 @@ import {
   execCapture,
   failedHandle,
   parseJsonLine,
+  probeChildCaps,
   spawnHarness,
   type SpawnFn,
 } from "../src/harness/index.js";
@@ -296,6 +297,26 @@ describe("spawnHarness", () => {
     expect(spawned[0]!.opts).toMatchObject({ detached: true, env: {} });
     expect(spawned[0]!.opts).not.toHaveProperty("uid");
     expect(spawned[0]!.opts).not.toHaveProperty("gid");
+  });
+
+  it("probes a child's capabilities through the same drop, with a setpriv override for tests", async () => {
+    const spawned: { bin: string; args: string[] }[] = [];
+    const spawnFn: SpawnFn = (bin, args) => {
+      spawned.push({ bin, args });
+      const child = Object.assign(new EventEmitter(), {
+        stdout: new PassThrough(),
+        stderr: new PassThrough(),
+        pid: undefined,
+      });
+      queueMicrotask(() => {
+        child.stdout.end("Name:\tcat\nCapInh:\t0000000000000000\nCapEff:\t00000000000001e1\n");
+        setTimeout(() => child.emit("close", 0, null), 5);
+      });
+      return child as never;
+    };
+    const caps = await probeChildCaps({ uid: 2001, gid: 2002 }, { spawnFn, setprivBin: "/opt/fake-setpriv" });
+    expect(caps).toEqual({ CapInh: "0000000000000000", CapEff: "00000000000001e1" });
+    expect(spawned[0]).toEqual(dropPrivileges("/bin/cat", ["/proc/self/status"], { uid: 2001, gid: 2002 }, "/opt/fake-setpriv"));
   });
 });
 

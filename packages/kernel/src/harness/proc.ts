@@ -62,12 +62,13 @@ const CAP_FIELDS = ["CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb"];
 /**
  * Capability sets of a process started exactly like a harness child (Linux: reads its own
  * /proc/self/status). Resolves e.g. `{ CapEff: '0000000000000000', ... }`; rejects when the probe fails.
+ * `setprivBin` is for tests, like `dropPrivileges`' own.
  */
 export function probeChildCaps(
   runAs: RunAs | null | undefined,
-  { spawnFn = spawn }: { spawnFn?: SpawnFn } = {},
+  { spawnFn = spawn, setprivBin = SETPRIV_BIN }: { spawnFn?: SpawnFn; setprivBin?: string } = {},
 ): Promise<Record<string, string>> {
-  const cmd = dropPrivileges("/bin/cat", ["/proc/self/status"], runAs);
+  const cmd = dropPrivileges("/bin/cat", ["/proc/self/status"], runAs, setprivBin);
   return new Promise((resolve, reject) => {
     const child = spawnFn(cmd.bin, cmd.args, {
       env: { PATH: "/usr/bin:/bin" },
