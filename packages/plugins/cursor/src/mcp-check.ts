@@ -1,7 +1,10 @@
 // "Polvo's tools": whether a space's Cursor runs get polvo's app tools (MCP). Off in code
 // (CURSOR_VERIFIED_FEATURES). The owner proves it on the installed CLI with the "Check tools"
 // button (`toolsCheck`), then switches the setting on. As with "Continue chats" (resume-check.ts),
-// a check counts only for the CLI version it ran on, so an update turns the tools off.
+// a check counts only for the CLI version it ran on, so an update turns the tools off. The last
+// check is kept in the plugin's data (`TOOLS_CHECK_KEY`), and the setting cannot be on without a
+// passed check for the installed version (`toolsLock`, the plugin's `settingLocks`): the page
+// never shows it on while runs go without the tools.
 import { randomBytes } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server } from "node:http";
@@ -9,15 +12,17 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import type { HarnessEvent, RunRequest } from "@polvo/kernel";
+import type { HarnessEvent, RunRequest, SettingLock } from "@polvo/kernel";
 import { runHarnessProcess } from "@polvo/kernel/harness";
 
 import { NOT_SIGNED_IN, SIGNED_OUT_STDERR } from "./auth.js";
 import { createCursorHarness } from "./harness.js";
 import {
+  checkLock,
   effectiveResume,
   readRun,
   summarizeCheckRun,
+  type CheckLabels,
   type CheckRun,
   type ResumeCheckRecord,
   type ResumeCheckResult,
@@ -47,6 +52,14 @@ export function effectiveTools(o: {
 }): boolean {
   return effectiveResume(o);
 }
+
+export const TOOLS_LABELS: CheckLabels = { setting: "Polvo's tools", button: "Check tools" };
+
+/** Why "Polvo's tools" cannot be on now: the same rule as "Continue chats" (`checkLock`). */
+export const toolsLock = (
+  check: ToolsCheckRecord | null,
+  version: string | null,
+): SettingLock | null => checkLock(check, version, TOOLS_LABELS);
 
 /** What the stub MCP servers saw. */
 export interface StubSeen {

@@ -64,16 +64,29 @@ export function parseCheckRecord(v: unknown): ResumeCheckRecord | null {
   return { passed: r.passed, cliVersion: r.cliVersion, checkedAt: r.checkedAt };
 }
 
+/** What a check's messages call its setting and its button. */
+export interface CheckLabels {
+  setting: string;
+  button: string;
+}
+
+export const CONTINUE_LABELS: CheckLabels = {
+  setting: "Continue chats",
+  button: "Check continue",
+};
+
 /**
- * Why "Continue chats" cannot be on now, or null when it may be. `final` when the check says so
- * (none, failed, or for another version): the kernel then switches a stored "on" off. Not final
- * while the installed version is unread: the setting stays as stored, shown off with the reason.
+ * Why a setting proved by a check ("Continue chats", "Polvo's tools") cannot be on now, or null
+ * when it may be. `final` when the check says so (none, failed, or for another version): the
+ * kernel then switches a stored "on" off. Not final while the installed version is unread: the
+ * setting stays as stored, shown off with the reason.
  */
-export function continueLock(
+export function checkLock(
   check: ResumeCheckRecord | null,
   version: string | null,
+  l: CheckLabels,
 ): SettingLock | null {
-  const press = "Press Check continue to check this Cursor CLI.";
+  const press = `Press ${l.button} to check this Cursor CLI.`;
   if (!check) return { reason: `Not checked yet. ${press}`, final: true };
   if (!check.passed) return { reason: `The last check did not pass. ${press}`, final: true };
   if (check.cliVersion === null)
@@ -83,7 +96,7 @@ export function continueLock(
     };
   if (version === null)
     return {
-      reason: "polvo has not read the installed Cursor CLI version yet. Press Check again.",
+      reason: `polvo has not read the installed Cursor CLI version yet. Press ${l.button} again.`,
       final: false,
     };
   if (check.cliVersion !== version)
@@ -93,6 +106,12 @@ export function continueLock(
     };
   return null;
 }
+
+/** Why "Continue chats" cannot be on now (`checkLock` with its labels). */
+export const continueLock = (
+  check: ResumeCheckRecord | null,
+  version: string | null,
+): SettingLock | null => checkLock(check, version, CONTINUE_LABELS);
 
 /** What one run of the check came back with. */
 export interface CheckRun {
@@ -321,14 +340,6 @@ type CheckOutcome = ResumeCheckResult & {
   notSaved?: string;
 };
 type Probe = { ok: true; version: string | null } | { ok: false; message: string };
-
-/** What a check's messages call its setting and its button. */
-export interface CheckLabels {
-  setting: string;
-  button: string;
-}
-
-const CONTINUE_LABELS: CheckLabels = { setting: "Continue chats", button: "Check continue" };
 
 function checkMessage(r: CheckOutcome, settingOn: boolean, l: CheckLabels): string {
   if (r.probeFailed) return r.message;

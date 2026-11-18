@@ -327,13 +327,13 @@ describe("the Check continue button", () => {
       // Saved off, with the reason, so the page never shows it on.
       expect(stored(host)).toBe(false);
       expect(resumeNow(host)).toBe(false);
-      expect(await locks(host)).toEqual({
+      expect(await locks(host)).toMatchObject({
         [CONTINUE_CHATS]: expect.stringContaining(`${V2} is installed now`),
       });
 
       // A new check lets the owner switch it on again; it stays off until they do.
       await host.kernel.action(host.space.id, "cursor", "checkResume");
-      expect(await locks(host)).toEqual({});
+      expect((await locks(host))[CONTINUE_CHATS]).toBeUndefined();
       expect(resumeNow(host)).toBe(false);
       await host.kernel.reconfigure(host.space.id, "cursor", {
         binaryPath: bin,
@@ -382,7 +382,7 @@ describe("the Check continue button", () => {
         ok: true,
         message: expect.stringMatching(/Switch on Continue chats/),
       });
-      expect(await locks(host)).toEqual({});
+      expect((await locks(host))[CONTINUE_CHATS]).toBeUndefined();
       await host.kernel.reconfigure(host.space.id, "cursor", {
         binaryPath: bin,
         [CONTINUE_CHATS]: true,
@@ -517,7 +517,7 @@ describe("a passed check is kept, and the setting never says on while runs start
     try {
       expect(resumeNow(host)).toBe(true);
       expect(stored(host)).toBe(true);
-      expect(await locks(host)).toEqual({});
+      expect((await locks(host))[CONTINUE_CHATS]).toBeUndefined();
     } finally {
       await host.dispose();
     }

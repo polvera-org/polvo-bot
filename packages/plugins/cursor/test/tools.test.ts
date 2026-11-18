@@ -19,9 +19,9 @@ import { EventEmitter } from "node:events";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { PassThrough } from "node:stream";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 
-import { MCP_SERVER_NAME, type RunRequest } from "@polvo/kernel";
+import { MCP_SERVER_NAME, PluginConfigError, type RunRequest } from "@polvo/kernel";
 import { buildHarnessEnv, SETPRIV_BIN, type SpawnFn } from "@polvo/kernel/harness";
 import {
   collectRun,
@@ -29,6 +29,7 @@ import {
   FAKE_CLI_PATH,
   removeRunDirs,
   tempRunRequest,
+  type TestHost,
 } from "@polvo/kernel/testing";
 
 import { fixedAuth, NOT_SIGNED_IN, type CursorAuth } from "../src/auth.js";
@@ -54,13 +55,15 @@ import {
   APP_TOOLS,
   effectiveTools,
   judgeToolsCheck,
+  TOOLS_CHECK_KEY,
   toolsCheck,
+  toolsLock,
   type StubSeen,
   type ToolsCheckRecord,
 } from "../src/mcp-check.js";
 import { cursorPermissions, SENSITIVE_HOME } from "../src/permissions.js";
 import { createCursorPlugin } from "../src/plugin.js";
-import { summarizeCheckRun } from "../src/resume-check.js";
+import { parseCheckRecord, RESUME_CHECK_KEY, summarizeCheckRun } from "../src/resume-check.js";
 import { fixture, mapFixture } from "./support.js";
 
 const made: RunRequest[] = [];
@@ -726,15 +729,31 @@ describe("Check tools against a stand-in CLI", () => {
   });
 });
 
+/** The stored "Polvo's tools" setting, what the next run gets, and the page's reasons. */
+const toolsStored = (host: TestHost) =>
+  host.store.rows.get(host.space.id)?.find((r) => r.pluginId === "cursor")?.config[APP_TOOLS];
+const toolsNow = (host: TestHost) => host.registry.harness("cursor")!.capabilities.tools;
+const locks = (host: TestHost) => host.kernel.settingLocks(host.space.id, "cursor");
+
 describe("the Check tools button", () => {
-  async function hosted(bin: string, config: Record<string, unknown> = {}) {
+  async function hosted(
+    bin: string,
+    config: Record<string, unknown> = {},
+    data?: Record<string, unknown>,
+  ) {
     return createTestHost({
       plugins: [createCursorPlugin()],
       env: {},
       secrets: { cursor: { apiKey: KEY } },
       config: { cursor: { binaryPath: bin, ...config } },
+      ...(data ? { data: { cursor: data } } : {}),
     });
   }
+  const passedV1: ToolsCheckRecord = {
+    passed: true,
+    cliVersion: V1,
+    checkedAt: "2026-11-18T13:00:00.000Z",
+  };
 
   it("a passed check alone does not give runs the tools: the setting is off", async () => {
     const { bin } = standIn("obeys");
@@ -743,38 +762,129 @@ describe("the Check tools button", () => {
       const r = await host.kernel.action(host.space.id, "cursor", "checkTools");
       expect(r).toEqual({ ok: true, message: expect.stringMatching(/Switch on Polvo's tools/) });
       expect(JSON.stringify(r)).not.toContain(KEY);
-      expect(host.registry.harness("cursor")!.capabilities.tools).toBe(false);
+      expect(toolsNow(host)).toBe(false);
     } finally {
       await host.dispose();
     }
   });
 
-  it("setting on and check passed: tools on; a CLI update or a failed check turns them off", async () => {
+  it("cannot be switched on without a passed Check tools for the installed CLI", async () => {
+    const { bin } = standIn("obeys");
+    const host = await hosted(bin);
+    try {
+      expect((await locks(host))[APP_TOOLS]).toMatch(/Not checked yet\. Press Check tools/);
+      const save = host.kernel.reconfigure(host.space.id, "cursor", {
+        binaryPath: bin,
+        [APP_TOOLS]: true,
+      });
+      await expect(save).rejects.toBeInstanceOf(PluginConfigError);
+      // Check tools unlocks it; Continue chats keeps its own lock (its own check).
+      await host.kernel.action(host.space.id, "cursor", "checkTools");
+      expect(Object.keys(await locks(host))).toEqual(["continueChats"]);
+      await host.kernel.reconfigure(host.space.id, "cursor", {
+        binaryPath: bin,
+        [APP_TOOLS]: true,
+      });
+      expect(toolsNow(host)).toBe(true);
+      expect(host.registry.harness("cursor")!.capabilities.resume).toBe(false);
+    } finally {
+      await host.dispose();
+    }
+  });
+
+  it("setting on and check passed: tools on; a CLI update or a failed check switches the setting off", async () => {
     const { bin } = standIn("obeys");
     const host = await hosted(bin, { [APP_TOOLS]: true });
     try {
-      const harness = host.registry.harness("cursor")!;
-      expect(harness.capabilities.tools).toBe(false);
+      expect(toolsNow(host)).toBe(false);
       const r = await host.kernel.action(host.space.id, "cursor", "checkTools");
       expect(r).toEqual({ ok: true, message: expect.stringMatching(/Polvo's tools is on/) });
-      expect(harness.capabilities.tools).toBe(true);
+      expect(toolsNow(host)).toBe(true);
       // Continue chats is a separate check.
-      expect(harness.capabilities.resume).toBe(false);
+      expect(host.registry.harness("cursor")!.capabilities.resume).toBe(false);
       const health = await host.kernel.health(host.space.id, "cursor");
       expect(health.detail?.limits).not.toMatch(/polvo's tools/);
 
       writeFileSync(bin, readFileSync(bin, "utf8").replace(V1, V2));
       await host.kernel.health(host.space.id, "cursor");
-      expect(harness.capabilities.tools).toBe(false);
+      // Saved off, with the reason, so the page never shows it on.
+      expect(toolsNow(host)).toBe(false);
+      expect(toolsStored(host)).toBe(false);
+      expect((await locks(host))[APP_TOOLS]).toMatch(new RegExp(`${V2} is installed now`));
+      // A new check lets the owner switch it on again; it stays off until they do.
       await host.kernel.action(host.space.id, "cursor", "checkTools");
-      expect(harness.capabilities.tools).toBe(true);
+      expect((await locks(host))[APP_TOOLS]).toBeUndefined();
+      expect(toolsNow(host)).toBe(false);
+      await host.kernel.reconfigure(host.space.id, "cursor", {
+        binaryPath: bin,
+        [APP_TOOLS]: true,
+      });
+      expect(toolsNow(host)).toBe(true);
 
       writeFileSync(bin, readFileSync(bin, "utf8").replace('"obeys"', '"ignoresRules"'));
       const failed = await host.kernel.action(host.space.id, "cursor", "checkTools");
       expect(failed).toEqual({ ok: false, message: expect.stringMatching(/stays off/) });
-      expect(harness.capabilities.tools).toBe(false);
+      expect(toolsNow(host)).toBe(false);
+      expect(toolsStored(host)).toBe(false);
+      expect((await locks(host))[APP_TOOLS]).toMatch(/did not pass\. Press Check tools/);
     } finally {
       await host.dispose();
     }
+  });
+
+  it("a passed check is kept in the plugin's data and survives a restart", async () => {
+    const { bin } = standIn("obeys");
+    const first = await hosted(bin, { [APP_TOOLS]: true });
+    let kept: Record<string, unknown>;
+    try {
+      await first.kernel.action(first.space.id, "cursor", "checkTools");
+      kept = first.store.rows.get(first.space.id)!.find((r) => r.pluginId === "cursor")!.data ?? {};
+      expect(parseCheckRecord(kept[TOOLS_CHECK_KEY])).toMatchObject({
+        passed: true,
+        cliVersion: V1,
+      });
+      // Its own key: a passed Check tools is not a passed Check continue.
+      expect(kept[RESUME_CHECK_KEY]).toBeUndefined();
+    } finally {
+      await first.dispose();
+    }
+    const host = await hosted(bin, { [APP_TOOLS]: true }, kept);
+    try {
+      await vi.waitFor(async () => {
+        await host.kernel.health(host.space.id, "cursor");
+        expect(toolsNow(host)).toBe(true);
+      });
+      expect(toolsStored(host)).toBe(true);
+    } finally {
+      await host.dispose();
+    }
+  });
+
+  it("after a restart, another CLI version switches it off and says why", async () => {
+    const { bin } = standIn("obeys");
+    writeFileSync(bin, readFileSync(bin, "utf8").replace(V1, V2));
+    const host = await hosted(bin, { [APP_TOOLS]: true }, { [TOOLS_CHECK_KEY]: passedV1 });
+    try {
+      await host.kernel.health(host.space.id, "cursor");
+      expect(toolsNow(host)).toBe(false);
+      expect(toolsStored(host)).toBe(false);
+      expect((await locks(host))[APP_TOOLS]).toMatch(/ran on Cursor .*is installed now/);
+    } finally {
+      await host.dispose();
+    }
+  });
+
+  it("the lock: what the page says and when the kernel may switch it off", () => {
+    expect(toolsLock(null, V1)).toMatchObject({
+      final: true,
+      reason: expect.stringMatching(/Press Check tools/),
+    });
+    expect(toolsLock({ ...passedV1, passed: false }, V1)).toMatchObject({ final: true });
+    expect(toolsLock(passedV1, V2)).toMatchObject({ final: true });
+    expect(toolsLock(passedV1, null)).toMatchObject({
+      final: false,
+      reason: expect.stringMatching(/Press Check tools again/),
+    });
+    expect(toolsLock(passedV1, V1)).toBeNull();
   });
 });

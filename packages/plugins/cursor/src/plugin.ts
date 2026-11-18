@@ -34,7 +34,13 @@ import {
   resolveBin,
   type CursorCli,
 } from "./harness.js";
-import { APP_TOOLS, TOOLS_CHECK_KEY, toolsCheck } from "./mcp-check.js";
+import {
+  APP_TOOLS,
+  TOOLS_CHECK_KEY,
+  TOOLS_LABELS,
+  toolsCheck,
+  toolsLock,
+} from "./mcp-check.js";
 import { createModelCache, type ModelCache } from "./model-cache.js";
 import { CURSOR_DEFAULT_MODEL, CURSOR_MODELS } from "./models.js";
 import {
@@ -205,7 +211,7 @@ const CURSOR_MANIFEST: PluginManifest = {
         key: APP_TOOLS,
         kind: "toggle",
         label: "Polvo's tools (experimental)",
-        help: "Agents on Cursor can use polvo's tools: hand work to other agents, merge their work, run checks. Works only after Check tools has passed on the installed Cursor CLI version; after a CLI update, run the check again.",
+        help: "Agents on Cursor can use polvo's tools: hand work to other agents, merge their work, run checks. It can be switched on once Check tools has passed on the installed Cursor CLI version, and it switches off when a check fails or the CLI is updated.",
         default: false,
       },
     ],
@@ -263,7 +269,7 @@ export function createCursorPlugin(o: { checkWaitMs?: number } = {}): Plugin {
   const checkTools = {
     checks: createResumeChecks({
       waitMs: o.checkWaitMs,
-      labels: { setting: "Polvo's tools", button: "Check tools" },
+      labels: TOOLS_LABELS,
     }),
     setting: APP_TOOLS,
     key: TOOLS_CHECK_KEY,
@@ -366,8 +372,10 @@ export function createCursorPlugin(o: { checkWaitMs?: number } = {}): Plugin {
     },
     // "Continue chats" only with a passed check for the installed CLI: the kernel refuses to switch
     // it on otherwise, and switches it off when a check fails or a probe reads another version.
+    // The same for "Polvo's tools" and "Check tools".
     settingLocks: (ctx) => ({
       [CONTINUE_CHATS]: continueLock(checkOf(checkContinue, ctx), cliOf(ctx).version),
+      [APP_TOOLS]: toolsLock(checkOf(checkTools, ctx), cliOf(ctx).version),
     }),
     async action(ctx, id) {
       if (id !== "testPrompt" && id !== "checkResume" && id !== "checkTools")
