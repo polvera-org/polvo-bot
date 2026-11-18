@@ -180,10 +180,12 @@ stopped ("No such container") until the next whole-project `up -d` (spike S4).
 
 What already handles itself: when the workspace restarts in place (a crash or `docker restart`;
 tested with `kill -9` of the API process), `test-db`'s watchdog sees the namespace go and exits, and its restart policy
-rejoins the new one. On Docker Desktop that took 4.5 to 6.3 s, and `/health` answered again after
-7 to 8.5 s. The workspace waits up to 120 s for `test-db` before it starts the API (which connects
-to it at start); if it is still not there, the API starts without test databases and the log says
-so. `docker compose up -d --force-recreate` brings them back. `docker kill` or `docker stop` of the
+rejoins the new one. The API does not wait for it: when `test-db` does not answer at start it runs
+without test databases (the log says `test databases unavailable`, and a run gets a
+`test_db_unavailable` notice instead of `POLVO_TEST_DATABASE_URL`) and keeps trying, after 1, 2,
+5, 10, 30 s, then every 60 s, until it does (`test databases: started after retrying`). On Docker
+Desktop, after `kill -9` of the API (twice) and a `docker restart`, `/health` answered again after
+3 to 4 s and the test databases were back within about 10 s. `docker kill` or `docker stop` of the
 workspace is a deliberate stop: nothing restarts, and `docker compose up -d` starts it again.
 
 ### Settings Compose reads

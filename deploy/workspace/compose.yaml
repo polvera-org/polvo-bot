@@ -29,33 +29,11 @@ services:
     restart: unless-stopped
     # Reaps orphaned harness grandchildren; the entrypoint stays the image's.
     init: true
-    # The image's `serve` (migrate, then the API), after waiting for test-db. The API connects to
-    # POLVO_TEST_PG_URL when it starts and exits if it cannot, while test-db can only start once
-    # this container runs (it joins its namespace). Started at the same moment they race, and
-    # after a `docker restart` or a crash the API exits before test-db rejoins: the container
-    # restarts, the namespace dies again, and test-db gives up ("is restarting") for good. So:
-    # wait up to 120 s for the port, then start without test databases rather than not at all,
-    # and say so in the log. The entrypoint runs this as polvo, after the firewall.
-    command:
-      - /bin/bash
-      - -c
-      - |
-        set -u
-        if [[ -n $${POLVO_TEST_PG_URL:-} ]]; then
-          port=5432
-          [[ $$POLVO_TEST_PG_URL =~ @[^/]*:([0-9]+)/ ]] && port=$${BASH_REMATCH[1]}
-          for ((i = 0; i < 120; i++)); do
-            (exec 3<>"/dev/tcp/127.0.0.1/$$port") 2>/dev/null && break
-            sleep 1
-          done
-          if ((i == 120)); then
-            echo "[polvo-compose] test-db is not answering on 127.0.0.1:$$port after 120 s; starting WITHOUT test databases (runs get none). Fix test-db, then: docker compose up -d --force-recreate" >&2
-            unset POLVO_TEST_PG_URL
-          elif ((i > 0)); then
-            echo "[polvo-compose] test-db answered on 127.0.0.1:$$port after about $$i s"
-          fi
-        fi
-        node /opt/polvo/current/apps/api/bin/polvo.mjs migrate && exec node /opt/polvo/current/apps/api/dist/main.js
+    # The image's `serve`: migrate, then the API. test-db can only start once this container runs
+    # (it joins its namespace), so the API often starts before it answers: the engine then runs
+    # without test databases, says so in the log, and connects in the background as soon as test-db
+    # is there (startTestDatabases, packages/engine/src/testdb). The same after a crash or a
+    # `docker restart`, when test-db's watchdog rejoins the new namespace a few seconds later.
     depends_on:
       db: { condition: service_healthy }
     env_file:
