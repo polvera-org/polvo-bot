@@ -165,9 +165,11 @@
 
 .harness-sign-in {
   display: grid;
+  /* one column that may shrink: an auto column grows to the link's full length and overflows */
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--polvo-space-3);
   min-width: 0;
-  max-width: 40rem;
+  max-width: min(40rem, 100%);
 }
 .harness-sign-in__line {
   margin: 0;
@@ -184,6 +186,7 @@
 }
 .harness-sign-in__link {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--polvo-space-2);
   min-width: 0;
 }
