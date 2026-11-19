@@ -23,6 +23,12 @@
 # POLVO_DOCKER_HOST), for that one process. Your current Docker context, ~/.docker/config.json and
 # your shell's settings are never changed. Compose settings exported in your shell (POLVO_VERSION,
 # COMPOSE_PROJECT_NAME, ...) are ignored: .env beside compose.yaml is the only source.
+#
+# It only ever acts on what this install created: containers and the network carry the label
+# org.polvera.polvo.install=<POLVO_INSTALL_ID in .env>, and so do the volumes. When the project
+# holds a container or network without it (another stack that has the same project name), every
+# command that starts, stops or removes anything refuses, and `uninstall --delete-data` deletes
+# only volumes that carry this install's id.
 set -euo pipefail
 umask 077
 
@@ -72,7 +78,10 @@ load_cfg() {
   RT_KIND=$(kv_get "$ENV_FILE" POLVO_RUNTIME)
   RT_OWNED=$(kv_get "$ENV_FILE" POLVO_RUNTIME_OWNED)
   SOURCE=$(kv_get "$ENV_FILE" POLVO_SOURCE)
-  : "${PROJECT:=polvo}" "${IMAGE:=ghcr.io/polvera-org/polvo}" "${PORT:=4420}" "${PAGES_PORT:=4430}"
+  INSTALL_ID=$(kv_get "$ENV_FILE" POLVO_INSTALL_ID)
+  LEGACY=0
+  if [ -z "$INSTALL_ID" ] || [ "$(kv_get "$ENV_FILE" POLVO_INSTALL_LEGACY)" = 1 ]; then LEGACY=1; fi
+  : "${PROJECT:=polvo-ws}" "${IMAGE:=ghcr.io/polvera-org/polvo}" "${PORT:=4420}" "${PAGES_PORT:=4430}"
   : "${DATA_VOLUME:=${PROJECT}_data}" "${HARNESS_VOLUME:=${PROJECT}_harness}" "${PG_VOLUME:=${PROJECT}_pgdata}"
   : "${PG_IMAGE:=pgvector/pgvector:0.8.0-pg17}" "${RT_CLI:=docker}" "${RT_COMPOSE:=plugin}"
   [ -n "$VERSION" ] || die "POLVO_VERSION is not set in $ENV_FILE (run install.sh to repair)"
@@ -88,7 +97,8 @@ run_rt() {
     -u POLVO_VERSION -u POLVO_IMAGE -u POLVO_IMAGE_DIGEST -u POLVO_BUILD -u POLVO_HOST_PORT
     -u POLVO_HOST_PAGES_PORT -u POLVO_NET_SUBNET -u POLVO_NET_GATEWAY -u POLVO_TRUSTED_PROXY
     -u POLVO_MEMORY -u POLVO_CPUS -u POLVO_CONFIG_DIR -u POLVO_DATA_VOLUME
-    -u POLVO_HARNESS_VOLUME -u POLVO_PG_VOLUME -u POLVO_PG_IMAGE -u POLVO_PG_PORT)
+    -u POLVO_HARNESS_VOLUME -u POLVO_PG_VOLUME -u POLVO_PG_IMAGE -u POLVO_PG_PORT
+    -u POLVO_INSTALL_ID -u POLVO_INSTALL_LEGACY)
   if [ -n "$RT_HOST" ]; then
     a+=(-u DOCKER_CONTEXT "DOCKER_HOST=$RT_HOST" "CONTAINER_HOST=$RT_HOST")
   elif [ -n "$RT_CONTEXT" ]; then
@@ -102,10 +112,44 @@ compose_cmd() {
 }
 dc() {
   if [ "$RT_COMPOSE" = standalone ]; then
-    run_rt docker-compose --project-directory "$DIR" -f "$DIR/compose.yaml" "$@"
+    run_rt docker-compose --project-directory "$DIR" -f "$DIR/compose.yaml" -p "$PROJECT" "$@"
   else
-    run_rt "$RT_CLI" compose --project-directory "$DIR" -f "$DIR/compose.yaml" "$@"
+    run_rt "$RT_CLI" compose --project-directory "$DIR" -f "$DIR/compose.yaml" -p "$PROJECT" "$@"
   fi
+}
+
+# ── What is this install's ─────────────────────────────────────────────────────────────────
+LABEL=org.polvera.polvo.install
+# is_ours <label value>: this install's id; unlabelled counts only for an install made before
+# labels existed (no POLVO_INSTALL_ID, or POLVO_INSTALL_LEGACY=1).
+is_ours() {
+  if [ -n "$1" ]; then [ -n "$INSTALL_ID" ] && [ "$1" = "$INSTALL_ID" ]; else [ "$LEGACY" -eq 1 ]; fi
+}
+clean_label() { printf '%s' "$1" | sed 's/^<no value>$//'; }
+# The volume's install label; fails when the volume does not exist.
+volume_label() {
+  local l
+  l=$(rt volume inspect "$1" --format "{{index .Labels \"$LABEL\"}}" 2>/dev/null) || return 1
+  clean_label "$l"
+}
+# Containers and networks of the project that are not this install's, one per line.
+foreign_in_project() {
+  local id line
+  for id in $(rt ps -a -q --filter "label=com.docker.compose.project=$PROJECT" 2>/dev/null); do
+    line=$(rt container inspect "$id" --format "{{.Name}}|{{index .Config.Labels \"$LABEL\"}}" 2>/dev/null) || continue
+    is_ours "$(clean_label "${line#*|}")" || printf 'container %s\n' "${line%%|*}" | sed 's#container /#container #'
+  done
+  for id in $(rt network ls -q --filter "label=com.docker.compose.project=$PROJECT" 2>/dev/null); do
+    line=$(rt network inspect "$id" --format "{{.Name}}|{{index .Labels \"$LABEL\"}}" 2>/dev/null) || continue
+    is_ours "$(clean_label "${line#*|}")" || printf 'network %s\n' "${line%%|*}"
+  done
+}
+# Refuses when the project holds anything this install did not create. Called before every
+# command that starts, stops, recreates or removes containers.
+require_own() {
+  local bad
+  bad=$(foreign_in_project | tr '\n' ',' | sed -e 's/,$//' -e 's/,/, /g')
+  [ -z "$bad" ] || die "the Compose project $PROJECT holds objects this install did not create: $bad. Not touching them, so nothing was done. Another stack uses this project name; polvo's own install id is in $ENV_FILE (POLVO_INSTALL_ID)."
 }
 
 # unique_tar <path without .tar>: that path with .tar, or with -2, -3 ... when it exists.
@@ -172,9 +216,10 @@ start_hint() {
 }
 
 require_volumes() {
-  local v
+  local v l
   for v in "$DATA_VOLUME" "$HARNESS_VOLUME" "$PG_VOLUME"; do
-    rt volume inspect "$v" >/dev/null 2>&1 || die "volume $v is missing: run $DIR/install.sh to repair (it creates missing volumes, never deletes one)"
+    l=$(volume_label "$v") || die "volume $v is missing: run $DIR/install.sh to repair (it creates missing volumes, never deletes one)"
+    is_ours "$l" || die "volume $v was not created by this install (its label is ${l:-missing}); not using it"
   done
 }
 
@@ -196,6 +241,7 @@ cmd_pull() {
 
 cmd_start() {
   ensure_runtime
+  require_own
   require_volumes
   cmd_pull
   say "starting the stack (project $PROJECT)"
@@ -207,12 +253,14 @@ cmd_start() {
 
 cmd_stop() {
   ensure_runtime
+  require_own
   dc stop
   say "stopped (containers and volumes kept; polvo start starts it again)"
 }
 
 cmd_restart() {
   ensure_runtime
+  require_own
   # The whole project, never one service: test-db joins the workspace's namespace (README.md).
   dc stop
   dc up -d --wait --no-build || die "the stack did not become healthy. See: polvo logs workspace"
@@ -301,7 +349,7 @@ run_backup_script() {
   run_rt POLVO_COMPOSE_FILE="$DIR/compose.yaml" POLVO_CONFIG_DIR="$DIR" \
     POLVO_COMPOSE_BIN="$(compose_cmd)" POLVO_DOCKER_BIN="$RT_CLI" \
     POLVO_DATA_VOLUME="$DATA_VOLUME" POLVO_PG_IMAGE="$PG_IMAGE" POLVO_BACKUP_DIR="$DIR/backups" \
-    POLVO_HEALTH_URL="$HEALTH_URL" POLVO_VERSION_LABEL="$VERSION" \
+    POLVO_HEALTH_URL="$HEALTH_URL" POLVO_VERSION_LABEL="$VERSION" POLVO_COMPOSE_PROJECT="$PROJECT" \
     bash "$DIR/$script" "$@"
 }
 
@@ -325,6 +373,8 @@ cmd_backup() {
 cmd_restore() {
   [ $# -ge 1 ] || die "usage: polvo restore <file> [--force] [--yes]"
   ensure_runtime
+  require_own
+  require_volumes
   mkdir -p "$DIR/backups"
   chmod 0700 "$DIR/backups"
   run_backup_script restore.sh --volume "$@"
@@ -386,6 +436,7 @@ cmd_upgrade() {
     return 0
   fi
   ensure_runtime
+  require_own
   say "upgrade $old -> $new"
   # 1. A backup first (as deploy.sh release does). No secrets in it.
   mkdir -p "$DIR/backups"
@@ -435,6 +486,7 @@ cmd_rollback() {
   [ -f "$DIR/rollback/.env" ] || die "nothing to roll back to: no upgrade has run here"
   to=$(kv_get "$DIR/rollback/.env" POLVO_VERSION)
   ensure_runtime
+  require_own
   say "rolling back $VERSION -> $to (migrations are not undone)"
   restore_snapshot
   load_cfg
@@ -450,7 +502,7 @@ tty_ok() {
 }
 
 cmd_uninstall() {
-  local delete=0 yes=0 answer v
+  local delete=0 yes=0 answer v l kept
   while [ $# -gt 0 ]; do
     case $1 in
       --delete-data) delete=1 ;;
@@ -460,6 +512,8 @@ cmd_uninstall() {
     shift
   done
   ensure_runtime
+  # --remove-orphans only after this: every container of the project is this install's.
+  require_own
   say "stopping and removing the containers and the network of project $PROJECT"
   dc down --remove-orphans
   say "containers and network removed"
@@ -487,14 +541,21 @@ EOF
       die "deleting data needs --delete-data --yes, or a terminal to confirm; the volumes are kept"
     fi
     [ "$answer" = delete ] || die "cancelled; the volumes are kept"
+    # Only a volume that carries this install's id; never an unlabelled one, even of an install
+    # made before labels (it may have been another stack's, adopted by an older installer).
+    kept=""
     for v in "$DATA_VOLUME" "$PG_VOLUME" "$HARNESS_VOLUME"; do
-      if rt volume inspect "$v" >/dev/null 2>&1; then
+      if ! l=$(volume_label "$v"); then
+        say "volume $v does not exist"
+      elif [ -n "$INSTALL_ID" ] && [ "$l" = "$INSTALL_ID" ]; then
         rt volume rm "$v" >/dev/null
         say "deleted volume $v"
       else
-        say "volume $v does not exist"
+        warn "volume $v does not carry this install's id (label: ${l:-none}); not deleted"
+        kept="$kept $v"
       fi
     done
+    [ -z "$kept" ] || warn "if you are sure that$kept belong to this polvo and to nothing else, delete them yourself: $RT_CLI volume rm$kept"
   else
     say "kept the volumes $DATA_VOLUME, $PG_VOLUME and $HARNESS_VOLUME"
     say "to delete the data later (cannot be undone): $(printf '%s ' "$RT_CLI" volume rm "$DATA_VOLUME" "$PG_VOLUME" "$HARNESS_VOLUME")"

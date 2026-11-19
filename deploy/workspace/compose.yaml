@@ -11,6 +11,9 @@
 #   in POLVO_CONFIG_DIR (default: this folder), never from this file (design 6.1).
 # - The three volumes are `external`: no compose command, not even `down -v`, deletes them.
 #   Create them once (README.md).
+# - Every container and the network carry `org.polvera.polvo.install`, the install id install.sh
+#   writes to `.env` (POLVO_INSTALL_ID; empty when run by hand). The installer and `polvo` use it to
+#   tell their own objects from another stack's of the same project name, and never touch those.
 # - Recreate with `docker compose up -d` for the whole project, never `up -d workspace` alone:
 #   test-db joins the workspace's namespace by container id, and only a whole-project `up`
 #   brings it along when the workspace is recreated (spike S4).
@@ -31,6 +34,8 @@ services:
       args:
         POLVO_BUILD: ${POLVO_BUILD:-}
     restart: unless-stopped
+    labels:
+      org.polvera.polvo.install: ${POLVO_INSTALL_ID:-}
     # Reaps orphaned harness grandchildren; the entrypoint stays the image's.
     init: true
     # The image's `serve`: migrate, then the API. test-db can only start once this container runs
@@ -100,6 +105,8 @@ services:
     # Pulled, never built. The same image as the homelab's database.
     image: ${POLVO_PG_IMAGE:-pgvector/pgvector:0.8.0-pg17}
     restart: unless-stopped
+    labels:
+      org.polvera.polvo.install: ${POLVO_INSTALL_ID:-}
     environment:
       POSTGRES_USER: polvo
       POSTGRES_DB: polvo
@@ -129,6 +136,8 @@ services:
     image: ${POLVO_PG_IMAGE:-pgvector/pgvector:0.8.0-pg17}
     network_mode: "service:workspace"
     restart: unless-stopped
+    labels:
+      org.polvera.polvo.install: ${POLVO_INSTALL_ID:-}
     depends_on:
       workspace: { condition: service_started, restart: true }
     env_file:
@@ -163,6 +172,8 @@ services:
 
 networks:
   polvo_net:
+    labels:
+      org.polvera.polvo.install: ${POLVO_INSTALL_ID:-}
     # Pinned, so POLVO_TRUSTED_PROXY names a stable gateway. Change both when the subnet collides
     # with a network of yours or with another polvo stack on the same runtime. /24 at most: the
     # API refuses a wider trusted range.

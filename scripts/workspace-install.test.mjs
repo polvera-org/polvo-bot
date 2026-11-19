@@ -48,6 +48,10 @@ reachable() {
   esac
 }
 key() { printf '%s' "$*" | tr -c 'A-Za-z0-9._-' '_'; }
+# Containers and networks live in $S/objects, one per line:
+#   <kind> <id> <name> <project> <service> <install label or -> <running|exited|->
+objects() { cat "$S/objects" 2>/dev/null || true; }
+set_objects() { cat >"$S/objects.new"; mv "$S/objects.new" "$S/objects"; }
 case $1 in
   --version) if [ "$me" = podman ]; then echo "podman version 6.2.0"; else echo "Docker version 29.1.3, build stub"; fi; exit 0 ;;
   context)
@@ -69,12 +73,24 @@ case $1 in
   version) echo "Docker Engine"; exit 0 ;;
   compose)
     shift
-    while [ $# -gt 0 ]; do case $1 in --project-directory | -f) shift 2 ;; *) break ;; esac; done
+    proj=""
+    while [ $# -gt 0 ]; do case $1 in --project-directory | -f) shift 2 ;; -p) proj=$2; shift 2 ;; *) break ;; esac; done
     case $1 in
       version) if [ "$mode" = colima ] || [ "$mode" = podman ]; then exit 1; fi; echo "2.40.3-desktop.1"; exit 0 ;;
       ps) [ -f "$S/up" ] && echo "abc123"; exit 0 ;;
-      up) [ -f "$S/up-fail" ] && exit 1; touch "$S/up"; exit 0 ;;
-      stop | down) rm -f "$S/up"; exit 0 ;;
+      up)
+        [ -f "$S/up-fail" ] && exit 1
+        if [ -f "$S/boot-isolation-fail" ]; then touch "$S/crash-loop"; exit 1; fi
+        touch "$S/up"
+        id=$(sed -n 's/^POLVO_INSTALL_ID=//p' "$STUB_DIR_ENV" 2>/dev/null | tail -n 1)
+        { objects | awk -v p="$proj" '$4 != p'
+          for svc in workspace db test-db; do echo "container $proj-$svc-1 $proj-$svc-1 $proj $svc ${"${id:--}"} running"; done
+          echo "network ${"${proj}"}_polvo_net ${"${proj}"}_polvo_net $proj - ${"${id:--}"} -"
+        } | set_objects
+        exit 0 ;;
+      stop) rm -f "$S/up" "$S/crash-loop"; objects | awk -v p="$proj" '$1 == "container" && $4 == p { $7 = "exited" } { print }' | set_objects; exit 0 ;;
+      down) rm -f "$S/up" "$S/crash-loop"; objects | awk -v p="$proj" '$4 != p' | set_objects; exit 0 ;;
+      logs) [ -f "$S/boot-isolation-fail" ] && echo "workspace-1  | Error: POLVO_REQUIRE_ISOLATION=1 and the isolation self-test did not pass, so the API does not start."; exit 0 ;;
       exec)
         case "$*" in
           *verify*) if [ -f "$S/verify-fail" ] && [ "$(grep -c '^POLVO_VERSION=0.2.0' "$STUB_DIR_ENV" 2>/dev/null)" != 0 ]; then echo "FAIL a pool uid reached 1.1.1.1:443"; exit 1; fi; echo "ok  every wall"; exit 0 ;;
@@ -86,18 +102,50 @@ case $1 in
     esac ;;
   volume)
     case $2 in
-      inspect) [ -f "$S/vol-$(key "$3")" ]; exit ;;
-      create) touch "$S/vol-$(key "$3")"; echo "$3"; exit 0 ;;
+      inspect) f="$S/vol-$(key "$3")"; [ -f "$f" ] || exit 1; case "$*" in *--format*) cat "$f" ;; esac; exit 0 ;;
+      create)
+        shift 2; label=""
+        while [ $# -gt 1 ]; do case $1 in --label) label=${"${2#*=}"}; shift ;; esac; shift; done
+        printf '%s' "$label" >"$S/vol-$(key "$1")"; echo "$1"; exit 0 ;;
       rm) rm -f "$S/vol-$(key "$3")"; exit 0 ;;
     esac ;;
+  container)
+    [ "$2" = inspect ] || exit 0
+    objects | awk -v i="$3" '$1 == "container" && $2 == i { l = $6 == "-" ? "" : $6; print "/" $3 "|" l; f = 1 } END { exit !f }'
+    exit ;;
   image) [ -f "$S/img-$(key "$3")" ]; exit ;;
   pull) if [ -f "$S/pull-fail" ]; then echo "denied" >&2; exit 1; fi; touch "$S/img-$(key "$2")"; exit 0 ;;
   network)
     case $2 in
-      ls) cat "$S/networks" 2>/dev/null; exit 0 ;;
-      inspect) grep "^$3 " "$S/networks-inspect" 2>/dev/null | cut -d' ' -f2-; exit 0 ;;
+      ls)
+        case "$*" in
+          *label=com.docker.compose.project=*) p=${"${*##*label=com.docker.compose.project=}"}; objects | awk -v p="${"${p%% *}"}" '$1 == "network" && $4 == p { print $2 }' ;;
+          *) cat "$S/networks" 2>/dev/null ;;
+        esac
+        exit 0 ;;
+      inspect)
+        case "$*" in
+          *org.polvera.polvo.install*) objects | awk -v i="$3" '$1 == "network" && $2 == i { l = $6 == "-" ? "" : $6; print $3 "|" l }' ;;
+          *) grep "^$3 " "$S/networks-inspect" 2>/dev/null | cut -d' ' -f2- ;;
+        esac
+        exit 0 ;;
     esac ;;
-  ps) [ -f "$S/up" ] && echo "abc123"; exit 0 ;;
+  ps)
+    shift; all=0; filters=""
+    while [ $# -gt 0 ]; do case $1 in -a) all=1 ;; --filter) filters="$filters $2"; shift ;; esac; shift; done
+    objects | while read -r kind id name proj svc inst state; do
+      [ "$kind" = container ] || continue
+      [ "$all" = 1 ] || [ "$state" = running ] || continue
+      ok=1
+      for f in $filters; do
+        case $f in
+          label=com.docker.compose.project=*) [ "$proj" = "${"${f#label=com.docker.compose.project=}"}" ] || ok=0 ;;
+          label=com.docker.compose.service=*) [ "$svc" = "${"${f#label=com.docker.compose.service=}"}" ] || ok=0 ;;
+        esac
+      done
+      [ "$ok" = 1 ] && echo "$id"
+    done
+    exit 0 ;;
   run)
     case "$*" in
       *--create*) mkdir -p "$S/empty"; tar -czf - -C "$S/empty" .; exit 0 ;;
@@ -328,12 +376,14 @@ test("runtime present: uses it as it is, scoped to its own processes, and instal
   assert.equal(env.POLVO_HOST_PORT, String(p1));
   assert.equal(env.POLVO_MEMORY, "5g");
   const l = log(w);
-  assert.match(l, /docker volume create t1_data/);
-  assert.match(l, /docker volume create t1_pgdata/);
+  assert.match(env.POLVO_INSTALL_ID, /^[0-9a-f]{32}$/);
+  const label = `--label org.polvera.polvo.install=${env.POLVO_INSTALL_ID}`;
+  assert.ok(l.includes(`docker volume create ${label} t1_data`), l);
+  assert.ok(l.includes(`docker volume create ${label} t1_pgdata`), l);
   assert.match(l, /docker pull ghcr\.io\/polvera-org\/polvo:0\.1\.0/);
   assert.match(
     l,
-    /docker compose --project-directory \S+ -f \S+compose\.yaml up -d --wait --no-build/,
+    /docker compose --project-directory \S+ -f \S+compose\.yaml -p t1 up -d --wait --no-build/,
   );
   assert.match(
     l,
@@ -434,7 +484,10 @@ test("no runtime, colima: Homebrew, own profile, context and ~/.ssh/config untou
   assert.equal(env.POLVO_DOCKER_CONTEXT, "");
   assert.equal(env.POLVO_RUNTIME_OWNED, "colima:polvo");
   assert.equal(env.POLVO_COMPOSE, "standalone");
-  assert.match(l, /^docker-compose --project-directory \S+ -f \S+ up -d --wait --no-build$/m);
+  assert.match(
+    l,
+    /^docker-compose --project-directory \S+ -f \S+ -p polvo-ws up -d --wait --no-build$/m,
+  );
 });
 
 test("colima without --ssh-config: its edit of ~/.ssh/config is put back byte for byte", async () => {
@@ -517,7 +570,10 @@ test("Podman only: its socket, the podman CLI, standalone compose, a warning", a
   assert.equal(env.POLVO_DOCKER_HOST, `unix://${w.state}/podman.sock`);
   assert.equal(env.POLVO_COMPOSE, "standalone");
   assert.match(r.all, /Podman: supported with polvo's seccomp profile/);
-  assert.match(log(w), /^podman volume create polvo_data$/m);
+  assert.match(
+    log(w),
+    /^podman volume create --label org\.polvera\.polvo\.install=[0-9a-f]{32} polvo-ws_data$/m,
+  );
 });
 
 test("port conflict: the busy port is left alone and the next free one is offered (taken with --yes)", async () => {
@@ -567,7 +623,7 @@ test("dry run: prints every action and touches nothing", async () => {
   assert.equal(r.code, 0, r.all);
   assert.match(r.all, /\[dry-run\] would copy \S+compose\.yaml/);
   assert.match(r.all, /\[dry-run\] would generate/);
-  assert.match(r.all, /\[dry-run\] would create volume polvo_data/);
+  assert.match(r.all, /\[dry-run\] would create volume polvo-ws_data/);
   assert.match(r.all, /\[dry-run\] would run: \S+\/bin\/polvo start/);
   assert.ok(!existsSync(w.dir), "the install dir was created");
   assert.doesNotMatch(log(w), MUTATING);
@@ -637,6 +693,139 @@ test("no release yet: fetching from the release URL fails clearly", () => {
   assert.match(r.all, /no release is published yet/);
 });
 
+// ── B1: never adopt or remove another stack's project or volumes ────────────────────────────
+
+/** Another stack's container (and optionally volume) under `project`, as the homelab's would be. */
+function foreign(w, project, { volume = `${project}_pgdata`, container = true } = {}) {
+  if (container)
+    writeFileSync(
+      path.join(w.state, "objects"),
+      `container fx1 ${project}-db-1 ${project} db - running\n`,
+      { flag: "a" },
+    );
+  if (volume) writeFileSync(path.join(w.state, `vol-${volume}`), "");
+}
+const objects = (w) =>
+  existsSync(path.join(w.state, "objects"))
+    ? readFileSync(path.join(w.state, "objects"), "utf8")
+    : "";
+
+test("B1: a project of that name made by something else is refused (exit 6); nothing is created or touched", async () => {
+  const w = world();
+  foreign(w, "b1x");
+  const [p1, p2] = await ports();
+  const r = run(w, [
+    "--yes",
+    "--no-open",
+    "--project",
+    "b1x",
+    "--port",
+    String(p1),
+    "--pages-port",
+    String(p2),
+  ]);
+  assert.equal(r.code, 6, r.all);
+  assert.match(r.all, /container b1x-db-1/);
+  assert.match(r.all, /volume b1x_pgdata/);
+  assert.match(r.all, /--project <name>/);
+  assert.ok(!existsSync(w.dir), "the install dir was created");
+  assert.doesNotMatch(log(w), MUTATING);
+  assert.match(objects(w), /^container fx1 b1x-db-1 b1x db - running$/m);
+  assert.ok(existsSync(path.join(w.state, "vol-b1x_pgdata")));
+});
+
+test("B1: a volume of that name alone is refused too, and --json reports it as a fail step", async () => {
+  const w = world();
+  foreign(w, "b1y", { container: false });
+  const [p1, p2] = await ports();
+  const r = run(w, [
+    "--json",
+    "--yes",
+    "--no-open",
+    "--project",
+    "b1y",
+    "--port",
+    String(p1),
+    "--pages-port",
+    String(p2),
+  ]);
+  assert.equal(r.code, 6, r.all);
+  const last = JSON.parse(r.out.trim().split("\n").at(-1));
+  assert.equal(last.step, "ownership");
+  assert.equal(last.status, "fail");
+  assert.match(last.message, /volume b1y_pgdata/);
+});
+
+test("B1: the default project is polvo-ws, so the homelab's polvo project and polvo_pgdata are never in reach", async () => {
+  const w = world();
+  foreign(w, "polvo");
+  const [p1, p2] = await ports();
+  const r = run(w, ["--yes", "--no-open", "--port", String(p1), "--pages-port", String(p2)]);
+  assert.equal(r.code, 0, r.all);
+  assert.equal(envOf(path.join(w.dir, ".env")).COMPOSE_PROJECT_NAME, "polvo-ws");
+  const l = log(w);
+  assert.doesNotMatch(l, / polvo_pgdata/);
+  assert.doesNotMatch(l, / -p polvo /);
+  run(w, ["--uninstall", "--delete-data", "--yes"]);
+  assert.match(objects(w), /^container fx1 polvo-db-1 polvo db - running$/m);
+  assert.ok(existsSync(path.join(w.state, "vol-polvo_pgdata")));
+});
+
+test("B1: polvo refuses to start, stop or uninstall when the project holds a container it did not create", async () => {
+  const w = await installed();
+  foreign(w, "polvo-ws", { volume: null });
+  for (const args of [["start"], ["stop"], ["uninstall", "--delete-data", "--yes"]]) {
+    const r = polvo(w, args);
+    assert.equal(r.code, 1, `${args.join(" ")}: ${r.all}`);
+    assert.match(r.all, /holds objects this install did not create: container polvo-ws-db-1/);
+  }
+  assert.doesNotMatch(log(w), /compose .* (down|stop)\b/);
+  assert.doesNotMatch(log(w), /volume rm/);
+});
+
+test("B1: uninstall --delete-data deletes only volumes that carry this install's id", async () => {
+  const w = await installed();
+  writeFileSync(path.join(w.state, "vol-polvo-ws_pgdata"), "someone-else");
+  const r = polvo(w, ["uninstall", "--delete-data", "--yes"]);
+  assert.equal(r.code, 0, r.all);
+  const l = log(w);
+  assert.match(l, /^docker volume rm polvo-ws_data$/m);
+  assert.match(l, /^docker volume rm polvo-ws_harness$/m);
+  assert.doesNotMatch(l, /volume rm polvo-ws_pgdata/);
+  assert.match(
+    r.all,
+    /volume polvo-ws_pgdata does not carry this install's id \(label: someone-else\); not deleted/,
+  );
+});
+
+test("B1: a re-run refuses a volume that another install labelled; an install from before labels is kept, never deleted", async () => {
+  const w = await installed();
+  writeFileSync(path.join(w.state, "vol-polvo-ws_data"), "0123456789abcdef0123456789abcdef");
+  let r = run(w, ["--yes", "--no-open"]);
+  assert.equal(r.code, 6, r.all);
+  assert.match(r.all, /were not created by it/);
+  // An install made before labels: no POLVO_INSTALL_ID, unlabelled volumes and containers.
+  const w2 = await installed();
+  const envFile = path.join(w2.dir, ".env");
+  writeFileSync(envFile, readFileSync(envFile, "utf8").replace(/^POLVO_INSTALL_ID=.*\n/m, ""));
+  for (const v of ["data", "harness", "pgdata"])
+    writeFileSync(path.join(w2.state, `vol-polvo-ws_${v}`), "");
+  writeFileSync(path.join(w2.state, "objects"), objects(w2).replace(/ [0-9a-f]{32} /g, " - "));
+  r = run(w2, ["--yes", "--no-open"]);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, /made before install labels/);
+  const env = envOf(envFile);
+  assert.equal(env.POLVO_INSTALL_LEGACY, "1");
+  assert.match(env.POLVO_INSTALL_ID, /^[0-9a-f]{32}$/);
+  r = polvo(w2, ["uninstall", "--delete-data", "--yes"]);
+  assert.equal(r.code, 0, r.all);
+  assert.doesNotMatch(log(w2), /volume rm/);
+  assert.match(
+    r.all,
+    /delete them yourself: docker volume rm polvo-ws_data polvo-ws_pgdata polvo-ws_harness/,
+  );
+});
+
 // ── The polvo command: backup, restore, upgrade, uninstall ──────────────────────────────────
 
 async function installed() {
@@ -662,7 +851,7 @@ test("backup: one 0600 archive, no secrets by default; --include-secrets adds ex
   assert.match(manifest, /^master_key_fingerprint=[0-9a-f]{16}$/m);
   assert.match(
     log(w),
-    /^docker run --rm --network none --entrypoint tar -v polvo_data:\/var\/lib\/polvo:ro pgvector\/pgvector:0\.8\.0-pg17 --create --gzip --file - --numeric-owner --acls --xattrs --exclude=\.\/runs --exclude=\.\/tmp /m,
+    /^docker run --rm --network none --entrypoint tar -v polvo-ws_data:\/var\/lib\/polvo:ro pgvector\/pgvector:0\.8\.0-pg17 --create --gzip --file - --numeric-owner --acls --xattrs --exclude=\.\/runs --exclude=\.\/tmp /m,
   );
   const b = path.join(w.base, "b.tar");
   r = polvo(w, ["backup", b, "--include-secrets"]);
@@ -695,7 +884,7 @@ test("restore: refuses onto an install with an account without --force; with --f
   assert.match(l, /stop workspace test-db/);
   assert.match(
     l,
-    /^docker run --rm -i --network none --entrypoint sh -v polvo_data:\/var\/lib\/polvo /m,
+    /^docker run --rm -i --network none --entrypoint sh -v polvo-ws_data:\/var\/lib\/polvo /m,
   );
   assert.ok(
     spawnSync("/bin/sh", ["-c", `ls ${w.dir}/backups/pre-restore-*.tar`]).status === 0,
@@ -747,6 +936,6 @@ test("uninstall: containers go, volumes stay; --delete-data --yes deletes exactl
   r = run(w, ["--uninstall", "--delete-data", "--yes"]);
   assert.equal(r.code, 0, r.all);
   assert.match(r.all, /the database: every account/);
-  for (const v of ["polvo_data", "polvo_pgdata", "polvo_harness"])
+  for (const v of ["polvo-ws_data", "polvo-ws_pgdata", "polvo-ws_harness"])
     assert.match(log(w), new RegExp(`^docker volume rm ${v}$`, "m"));
 });

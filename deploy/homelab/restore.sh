@@ -29,7 +29,7 @@
 # Volume mode (--volume), for an install whose data is a named volume. Runs as you, on macOS (bash
 # 3.2) or Linux, with the settings `polvo restore` passes (POLVO_COMPOSE_FILE, POLVO_CONFIG_DIR,
 # POLVO_DATA_VOLUME, POLVO_PG_IMAGE, POLVO_DOCKER_BIN, POLVO_COMPOSE_BIN, POLVO_BACKUP_DIR,
-# POLVO_HEALTH_URL) and the runtime from DOCKER_CONTEXT/DOCKER_HOST. In order:
+# POLVO_HEALTH_URL, POLVO_COMPOSE_PROJECT) and the runtime from DOCKER_CONTEXT/DOCKER_HOST. In order:
 #   1. reads the archive (only its four known members), checks the dump and the data archive;
 #   2. refuses when this install already has an account, unless --force; with --force it first
 #      takes a full backup of this install (polvo backup) into POLVO_BACKUP_DIR;
@@ -95,7 +95,7 @@ volume_restore() {
   [[ -r $conf/polvo.env ]] || die "POLVO_CONFIG_DIR must hold polvo.env (run it as: polvo restore)"
   [[ -r $file ]] || die "cannot read $file"
   [[ -n $bdir ]] || bdir=$(dirname "$compose_file")/backups
-  compose() { "${vcompose[@]}" --project-directory "$(dirname "$compose_file")" -f "$compose_file" "$@"; }
+  compose() { "${vcompose[@]}" --project-directory "$(dirname "$compose_file")" -f "$compose_file" ${POLVO_COMPOSE_PROJECT:+-p "$POLVO_COMPOSE_PROJECT"} "$@"; }
   psql_admin() { compose exec -T db psql -U polvo -d postgres -v ON_ERROR_STOP=1 -q; }
 
   # 1. Only the four names polvo backup writes; nothing with a path in it is ever unpacked.

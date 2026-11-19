@@ -18,14 +18,18 @@
 # stderr, so a GUI can follow along.
 #
 # On your machine it only ever writes: the install dir (default ~/.polvo, mode 0700), the three
-# Docker volumes and the containers of its own Compose project. It never: changes your current
+# Docker volumes and the containers of its own Compose project, each labelled with this install's
+# id (org.polvera.polvo.install=<POLVO_INSTALL_ID in .env>). A project, network or volume of that
+# name it did not create is never adopted, stopped or removed: it stops with exit 6 instead, and
+# --project <name> picks other names. It never: changes your current
 # Docker context (`docker context use`), edits ~/.docker/config.json, ~/.ssh/config or a shell rc
 # file, installs a second runtime next to one you have, starts, stops or upgrades a runtime it did
 # not install, adds you to the `docker` group, runs sudo without your yes, or prints a secret.
 #
 # Exit codes: 0 done; 1 failed; 2 bad usage; 3 no usable runtime (none, declined, or not running);
 # 4 a runtime was installed and needs a step of yours (licence, group, login) before a re-run;
-# 5 the isolation check failed (the stack was stopped).
+# 5 the isolation check failed (the stack was stopped); 6 the Compose project or a volume of that
+# name exists on the runtime and is not this install's (choose --project).
 set -euo pipefail
 umask 077
 
@@ -48,6 +52,12 @@ GET_DOCKER_URL=https://get.docker.com
 DESKTOP_URL=https://docs.docker.com/desktop/setup/install/mac-install/
 ROOTLESS_URL=https://docs.docker.com/engine/security/rootless/
 PG_IMAGE_DEFAULT=pgvector/pgvector:0.8.0-pg17
+# The Compose project when --project is not given. Not `polvo`: that is the homelab stack's name
+# (deploy/homelab/compose.yaml), and its volume polvo_pgdata would be <project>_pgdata here.
+PROJECT_DEFAULT=polvo-ws
+# Every container, network and volume this install creates carries this label, with the install's
+# own random id as its value (POLVO_INSTALL_ID in .env).
+INSTALL_LABEL=org.polvera.polvo.install
 # What an install dir holds, and where each comes from in a clone.
 SHIPPED_FILES="compose.yaml seccomp.json env.example postgres.env.example test-postgres.env.example polvo install.sh backup.sh restore.sh"
 
@@ -150,8 +160,9 @@ install.sh: install, repair, upgrade or remove polvo in a container (deploy/work
   --version <v>             polvo version (default: the clone's, or this release's)
   --digest sha256:<hex>     pin the image to this digest (from the release notes)
   --image <name>            image name (default ghcr.io/polvera-org/polvo)
-  --project <name>          Compose project name (default polvo); volumes are <name>_data,
-                            <name>_harness, <name>_pgdata
+  --project <name>          Compose project name (default polvo-ws); volumes are <name>_data,
+                            <name>_harness, <name>_pgdata. A project or volume of that name
+                            that this install did not create is refused (exit 6)
   --port <n>                host port of the app on 127.0.0.1 (default 4420)
   --pages-port <n>          host port of published pages on 127.0.0.1 (default 4430)
   --subnet <a.b.c.0/24>     the stack's bridge network (default 172.30.44.0/24)
@@ -887,7 +898,7 @@ prepare_dir() {
   run mkdir -p "$DIR/bin" "$DIR/backups"
   run chmod 0700 "$DIR" "$DIR/backups"
   if [ "$DRY" -eq 0 ] && [ ! -f "$DIR/.polvo-install" ]; then
-    printf 'This folder is a polvo install (install.sh). Settings and secrets: .env, polvo.env, postgres.env,\ntest-postgres.env. Commands: bin/polvo help. Remove the stack first: bin/polvo uninstall\n' >"$DIR/.polvo-install"
+    printf 'This folder is a polvo install (install.sh). Settings and secrets: .env, polvo.env, postgres.env,\ntest-postgres.env. Its containers, network and volumes carry the label %s=<POLVO_INSTALL_ID in .env>.\nCommands: bin/polvo help. Remove the stack first: bin/polvo uninstall\n' "$INSTALL_LABEL" >"$DIR/.polvo-install"
   fi
   [ "$EXISTING" -eq 1 ] || step dir ok "created, readable by you only"
 }
@@ -943,6 +954,68 @@ fetch_files() {
   rm -rf -- "$stage"
   trap - EXIT
   step files ok "files of $VERSION in place"
+}
+
+# ── 4b. Ownership: never adopt what this install did not create ─────────────────────────────
+INSTALL_ID=""
+LEGACY=0
+# The three volume names: as .env records them, else <project>_data, _harness, _pgdata.
+volume_names() {
+  local data harness pgdata
+  data=$(kv_get "$DIR/.env" POLVO_DATA_VOLUME)
+  harness=$(kv_get "$DIR/.env" POLVO_HARNESS_VOLUME)
+  pgdata=$(kv_get "$DIR/.env" POLVO_PG_VOLUME)
+  printf '%s\n' "${data:-${PROJECT}_data}" "${harness:-${PROJECT}_harness}" "${pgdata:-${PROJECT}_pgdata}"
+}
+# is_ours <label value>: the object carries this install's id; an unlabelled one counts only for an
+# install made before labels existed (POLVO_INSTALL_LEGACY=1), whose objects were never labelled.
+is_ours() {
+  if [ -n "$1" ]; then [ "$1" = "$INSTALL_ID" ]; else [ "$LEGACY" -eq 1 ]; fi
+}
+# Prints one line per container, network or volume that has this install's project or volume
+# names but is not this install's. Read-only.
+foreign_objects() {
+  local id line v
+  for id in $(rt ps -a -q --filter "label=com.docker.compose.project=$PROJECT" 2>/dev/null); do
+    line=$(rt container inspect "$id" --format "{{.Name}}|{{index .Config.Labels \"$INSTALL_LABEL\"}}" 2>/dev/null) || continue
+    is_ours "$(printf '%s' "${line#*|}" | sed 's/^<no value>$//')" || printf 'container %s\n' "${line%%|*}" | sed 's#container /#container #'
+  done
+  for id in $(rt network ls -q --filter "label=com.docker.compose.project=$PROJECT" 2>/dev/null); do
+    line=$(rt network inspect "$id" --format "{{.Name}}|{{index .Labels \"$INSTALL_LABEL\"}}" 2>/dev/null) || continue
+    is_ours "$(printf '%s' "${line#*|}" | sed 's/^<no value>$//')" || printf 'network %s\n' "${line%%|*}"
+  done
+  for v in $(volume_names); do
+    line=$(rt volume inspect "$v" --format "{{index .Labels \"$INSTALL_LABEL\"}}" 2>/dev/null) || continue
+    is_ours "$(printf '%s' "$line" | sed 's/^<no value>$//')" || printf 'volume %s\n' "$v"
+  done
+}
+
+# Before anything is written: the project and volume names must be free, or this install's own.
+check_ownership() {
+  local bad
+  CUR_STEP=ownership
+  INSTALL_ID=""
+  LEGACY=0
+  if [ -f "$DIR/.polvo-install" ] && [ -f "$DIR/.env" ]; then
+    INSTALL_ID=$(kv_get "$DIR/.env" POLVO_INSTALL_ID)
+    if [ -z "$INSTALL_ID" ] || [ "$(kv_get "$DIR/.env" POLVO_INSTALL_LEGACY)" = 1 ]; then LEGACY=1; fi
+  fi
+  if [ -z "$INSTALL_ID" ]; then
+    INSTALL_ID=$(openssl rand -hex 16)
+  fi
+  case $INSTALL_ID in *[!0-9a-f]* | "") fail "POLVO_INSTALL_ID in $DIR/.env is not hex; restore it from your copy of .env" ;; esac
+  bad=$(foreign_objects | tr '\n' ',' | sed -e 's/,$//' -e 's/,/, /g')
+  if [ -n "$bad" ]; then
+    if [ "$EXISTING_DIR" -eq 1 ]; then
+      fail "these carry this install's names but were not created by it (install id $INSTALL_ID): $bad. polvo does not use, stop or remove them; nothing was changed. Check what they are (docker ps -a, docker volume inspect)." 6
+    fi
+    fail "the Compose project \"$PROJECT\" or its volume names are already in use on this runtime by something this installer did not create: $bad. polvo never adopts, stops or removes another stack's containers or volumes; nothing was changed. Install under another name: --project <name> (volumes <name>_data, <name>_harness, <name>_pgdata)." 6
+  fi
+  if [ "$LEGACY" -eq 1 ]; then
+    step ownership warn "this install was made before install labels: its volumes carry none and are taken as its own because .env names them. polvo uninstall --delete-data does not delete an unlabelled volume (it prints the command instead)"
+  else
+    step ownership ok "project $PROJECT and its volumes are free or this install's own (install id $INSTALL_ID)"
+  fi
 }
 
 # ── 5. Ports and network ────────────────────────────────────────────────────────────────────
@@ -1042,6 +1115,8 @@ write_settings() {
     kv_set "$env" POLVO_PREVIOUS_DIGEST "$old_digest"
   fi
   kv_set "$env" COMPOSE_PROJECT_NAME "$PROJECT"
+  kv_set "$env" POLVO_INSTALL_ID "$INSTALL_ID"
+  [ "$LEGACY" -eq 0 ] || kv_set "$env" POLVO_INSTALL_LEGACY 1
   kv_set "$env" POLVO_VERSION "$VERSION"
   kv_set "$env" POLVO_IMAGE "$IMAGE"
   kv_set "$env" POLVO_IMAGE_DIGEST "$DIGEST"
@@ -1137,17 +1212,13 @@ start_stack() {
   run "$POLVO_CMD" pull || fail "the image could not be pulled (see above). Nothing was started; volumes were not created"
   step image ok "image ready"
   CUR_STEP=volumes
-  local data harness pgdata
-  data=$(kv_get "$env" POLVO_DATA_VOLUME)
-  harness=$(kv_get "$env" POLVO_HARNESS_VOLUME)
-  pgdata=$(kv_get "$env" POLVO_PG_VOLUME)
-  for v in "${data:-${PROJECT}_data}" "${harness:-${PROJECT}_harness}" "${pgdata:-${PROJECT}_pgdata}"; do
+  for v in $(volume_names); do
     if rt volume inspect "$v" >/dev/null 2>&1; then
-      note "volume $v exists (kept)"
+      note "volume $v exists and is this install's (kept)"
     elif [ "$DRY" -eq 1 ]; then
-      note "[dry-run] would create volume $v"
+      note "[dry-run] would create volume $v (label $INSTALL_LABEL=$INSTALL_ID)"
     else
-      rt volume create "$v" >/dev/null || fail "could not create volume $v"
+      rt volume create --label "$INSTALL_LABEL=$INSTALL_ID" "$v" >/dev/null || fail "could not create volume $v"
       note "created volume $v"
     fi
   done
@@ -1205,6 +1276,8 @@ uninstall() {
 
 # ── Main ────────────────────────────────────────────────────────────────────────────────────
 EXISTING=0
+EXISTING_DIR=0
+[ ! -f "$DIR/.polvo-install" ] || EXISTING_DIR=1
 main() {
   [ "$UNINSTALL" -eq 0 ] || uninstall
   [ "$DRY" -eq 0 ] || human "Dry run: nothing will be changed; every change is printed instead."
@@ -1212,7 +1285,7 @@ main() {
   check_tools
   choose_source
   PROJECT=${PROJECT:-$(kv_get "$DIR/.env" COMPOSE_PROJECT_NAME)}
-  PROJECT=${PROJECT:-polvo}
+  PROJECT=${PROJECT:-$PROJECT_DEFAULT}
   IMAGE=${IMAGE:-$(kv_get "$DIR/.env" POLVO_IMAGE)}
   IMAGE=${IMAGE:-$DEFAULT_IMAGE}
   # A different version on an install that runs goes through polvo upgrade: backup first, and back
@@ -1231,6 +1304,7 @@ main() {
   if ! detect_runtime; then
     install_runtime
   fi
+  check_ownership
   size_resources
   prepare_dir
   fetch_files

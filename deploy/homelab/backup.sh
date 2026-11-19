@@ -39,8 +39,9 @@
 # Without --include-secrets (the default) the archive holds no key to the saved logins in the
 # dump: whoever gets a copy of the file cannot use those logins. Keep polvo.env elsewhere.
 # It reads POLVO_COMPOSE_FILE, POLVO_CONFIG_DIR (polvo.env), POLVO_DATA_VOLUME, POLVO_PG_IMAGE,
-# POLVO_DOCKER_BIN (docker or podman), POLVO_COMPOSE_BIN ("docker compose" or docker-compose) and
-# POLVO_VERSION_LABEL, all set by `polvo backup`, and the runtime from DOCKER_CONTEXT/DOCKER_HOST.
+# POLVO_DOCKER_BIN (docker or podman), POLVO_COMPOSE_BIN ("docker compose" or docker-compose),
+# POLVO_VERSION_LABEL and POLVO_COMPOSE_PROJECT, all set by `polvo backup`, and the runtime from
+# DOCKER_CONTEXT/DOCKER_HOST.
 set -euo pipefail
 umask 077
 
@@ -116,7 +117,7 @@ volume_backup() {
   case $file in /*) ;; *) file=$PWD/$file ;; esac
   [[ -d $(dirname "$file") ]] || die "$(dirname "$file") does not exist"
   [[ ! -e $file ]] || die "$file exists; choose another name"
-  vc() { "${vcompose[@]}" --project-directory "$(dirname "$compose_file")" -f "$compose_file" "$@"; }
+  vc() { "${vcompose[@]}" --project-directory "$(dirname "$compose_file")" -f "$compose_file" ${POLVO_COMPOSE_PROJECT:+-p "$POLVO_COMPOSE_PROJECT"} "$@"; }
 
   work=$(mktemp -d "$(dirname "$file")/.polvo-backup.XXXXXX") || die "cannot write in $(dirname "$file")"
   # shellcheck disable=SC2064 # both paths are fixed now
