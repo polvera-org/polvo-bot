@@ -165,13 +165,29 @@ steps:
     title: "Review W1 to W6 and W13: privileges, fail-closed start, what the suite really proves"
     depends_on: ["w2", "w6", "w6-fix", "w13"]
     artifacts: ["docs/reviews/workspace-container-foundation.md"]
+    status: done
+
+  - id: foundation-fix
+    phase: implement
+    agent: ada
+    title: "Foundation fixes from the review (failed): DNS still open on the resolver's real port and the self-test passes anyway (B1); a deleted space's uid released while its processes run (M1); seccomp wider than Docker's default (M2); minors m1 to m7"
+    depends_on: ["review-foundation"]
+    artifacts: ["deploy/homelab/polvo.nft", "deploy/workspace/seccomp.json", "apps/api/src/purge.ts", "packages/engine/src/isolation"]
     status: doing
+
+  - id: review-foundation-fix
+    phase: verify
+    agent: nebula
+    title: "Re-check the foundation fixes, with the full isolation suite run in the real image"
+    depends_on: ["foundation-fix"]
+    artifacts: ["docs/reviews/workspace-container-foundation.md"]
+    status: todo
 
   - id: w7
     phase: implement
     agent: ada
     title: "W7: the Mac dev stack runs harnesses through the container (pnpm dev:stack)"
-    depends_on: ["review-foundation"]
+    depends_on: ["review-foundation-fix"]
     artifacts: ["scripts", "docs/dev.md"]
     status: todo
 
