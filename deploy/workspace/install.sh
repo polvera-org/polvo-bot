@@ -8,7 +8,8 @@
 #   ./install.sh --dry-run            prints every action and changes nothing
 #   ./install.sh --yes --no-open      unattended. --yes answers the questions about polvo's own
 #                                     files and ports; it never installs a container runtime
-#                                     (that needs --install-runtime=<choice>) and never deletes data
+#                                     (that needs --install-runtime=<choice>). It deletes data only
+#                                     together with --uninstall --delete-data, which is the ask
 #   ./install.sh --uninstall [--delete-data]
 #   ./install.sh --help               every flag
 #
@@ -25,6 +26,10 @@
 # Docker context (`docker context use`), edits ~/.docker/config.json, ~/.ssh/config or a shell rc
 # file, installs a second runtime next to one you have, starts, stops or upgrades a runtime it did
 # not install, adds you to the `docker` group, runs sudo without your yes, or prints a secret.
+#
+# Run it as yourself, not root or sudo (--allow-root overrides). POLVO_TTY and POLVO_NONINTERACTIVE
+# are hooks for its tests: POLVO_TTY (a file of answers) counts only with POLVO_INSTALL_TEST=1, and
+# POLVO_NONINTERACTIVE=1 only ever turns the questions off.
 #
 # Exit codes: 0 done; 1 failed; 2 bad usage; 3 no usable runtime (none, declined, or not running);
 # 4 a runtime was installed and needs a step of yours (licence, group, login) before a re-run;
@@ -106,11 +111,18 @@ have() { command -v "$1" >/dev/null 2>&1; }
 
 # ── Questions ───────────────────────────────────────────────────────────────────────────────
 YES=0
-TTY=${POLVO_TTY:-/dev/tty}
+# The test hook POLVO_TTY stands in for the terminal only under POLVO_INSTALL_TEST=1: an answer in
+# a file must never pass for your yes (ask_explicit) in a real run.
+TTY=/dev/tty
+TEST_TTY=""
+if [ "${POLVO_INSTALL_TEST:-}" = 1 ] && [ -n "${POLVO_TTY:-}" ]; then
+  TTY=$POLVO_TTY
+  TEST_TTY=1
+fi
 interactive() {
   [ "$JSON" -eq 0 ] || return 1
   [ -z "${POLVO_NONINTERACTIVE:-}" ] || return 1
-  [ -n "${POLVO_TTY:-}" ] && return 0
+  [ -z "$TEST_TTY" ] || return 0
   [ -t 2 ] && { : </dev/tty; } 2>/dev/null
 }
 # ask <question>: yes with --yes; else the answer typed on the terminal; no terminal: no.
@@ -151,6 +163,7 @@ FROM_UPGRADE=0
 WAIT_RUNTIME=""
 UNINSTALL=0
 DELETE_DATA=0
+ALLOW_ROOT=0
 
 usage() {
   cat <<'EOF'
@@ -178,8 +191,10 @@ install.sh: install, repair, upgrade or remove polvo in a container (deploy/work
   --no-start                write files and settings only
   --json                    one JSON line per step on stdout; no questions (use the flags)
   --uninstall               stop and remove the containers (volumes and dir kept)
-  --delete-data             with --uninstall: also delete the volumes (asks again; with --yes
-                            it does not ask)
+  --delete-data             with --uninstall: also delete the volumes that carry this
+                            install's label (asks you to type "delete"; --yes is that answer)
+  --allow-root              run as root anyway (refused by default: the install lands in your
+                            HOME, and must be yours)
 EOF
   exit 0
 }
@@ -225,6 +240,7 @@ while [ $# -gt 0 ]; do
     --json) JSON=1 ;;
     --uninstall) UNINSTALL=1 ;;
     --delete-data) DELETE_DATA=1 ;;
+    --allow-root) ALLOW_ROOT=1 ;;
     -h | --help) usage ;;
     *) usage_fail "unknown option $1" ;;
   esac
@@ -240,9 +256,38 @@ done
 case $PROJECT in "") ;; *[!a-z0-9_-]* | [!a-z0-9]*) usage_fail "--project: lower-case letters, digits, '-' and '_', starting with a letter or digit" ;; esac
 case $DIGEST in "" | sha256:[0-9a-f]*) ;; *) usage_fail "--digest is sha256:<64 hex>" ;; esac
 [ -z "$DIGEST" ] || [ ${#DIGEST} -eq 71 ] || usage_fail "--digest is sha256:<64 hex>"
-case $SUBNET in "" | [0-9]*.[0-9]*.[0-9]*.0/24) ;; *) usage_fail "--subnet is a /24 ending in .0/24, like 172.30.50.0/24" ;; esac
+# Every value below ends up in .env (one KEY=value line each) or in a URL: nothing but the
+# characters each one needs.
+VERSION_RE='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
+[ -z "$VERSION" ] || [[ $VERSION =~ $VERSION_RE ]] || usage_fail "--version is like 1.2.3 or 1.2.3-rc.1"
+[ -z "$IMAGE" ] || [[ $IMAGE =~ ^[a-z0-9][a-z0-9.:/_-]*$ ]] || usage_fail "--image: lower-case letters, digits and . : / _ - only, like ghcr.io/polvera-org/polvo"
+if [ -n "$SUBNET" ]; then
+  [[ $SUBNET =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.0/24$ ]] &&
+    [ "${BASH_REMATCH[1]}" -le 255 ] && [ "${BASH_REMATCH[2]}" -le 255 ] && [ "${BASH_REMATCH[3]}" -le 255 ] ||
+    usage_fail "--subnet is a /24 ending in .0/24, like 172.30.50.0/24"
+fi
+case $DIR in *[[:cntrl:]]*) usage_fail "--dir has a control character in it" ;; esac
 case $DIR in /*) ;; *) DIR=$PWD/$DIR ;; esac
 DIR=${DIR%/}
+
+# m8: as yourself. Under sudo the install would be root's, in your HOME.
+if [ "$(id -u)" -eq 0 ] && [ "$ALLOW_ROOT" -eq 0 ]; then
+  usage_fail "do not run this as root or with sudo: polvo installs into your HOME as you, and asks for sudo itself when it needs it (only to install Docker on Linux, after your yes). To install as root anyway: --allow-root"
+fi
+if [ -e "$DIR" ] && [ ! -O "$DIR" ]; then
+  usage_fail "$DIR belongs to another user; run this as that user, or choose another --dir"
+fi
+
+# Temp paths, removed on any exit. Each trap expands its variable when it fires.
+STAGE=""
+SECRETS_STAGE=""
+GD_TMP=""
+cleanup() {
+  [ -z "$STAGE" ] || rm -rf -- "$STAGE"
+  [ -z "$SECRETS_STAGE" ] || rm -rf -- "$SECRETS_STAGE"
+  [ -z "$GD_TMP" ] || rm -rf -- "$GD_TMP"
+}
+trap cleanup EXIT
 
 # ── Small helpers ───────────────────────────────────────────────────────────────────────────
 kv_get() {
@@ -252,6 +297,7 @@ kv_get() {
 # kv_set <file> <key> <value>: replace the key's line or append it; never for secrets.
 kv_set() {
   local tmp=$1.tmp.$$
+  case $3 in *[[:cntrl:]]*) fail "refusing to write $2 with a control character (a newline would add lines to $1)" ;; esac
   if [ "$DRY" -eq 1 ]; then
     note "[dry-run] would set $2=$3 in $1"
     return 0
@@ -784,21 +830,21 @@ install_get_docker() {
   if have snap && snap list docker >/dev/null 2>&1; then fail "Docker from snap is installed; not installing a second Docker next to it"; fi
   step runtime-install start "Downloading Docker's install script ($GET_DOCKER_URL)"
   if [ "$DRY" -eq 1 ]; then
-    note "[dry-run] would download $GET_DOCKER_URL, show its sha256, run it with --dry-run, then: sudo sh <file>"
+    note "[dry-run] would download $GET_DOCKER_URL, show its size and sha256, then after your yes: sudo sh <file>"
     step runtime-install finished "dry run: stopping here"
     exit 0
   fi
+  # Nothing of the download runs before your yes, not even its own --dry-run. It is removed on exit.
   tmpd=$(mktemp -d "${TMPDIR:-/tmp}/polvo-get-docker.XXXXXX")
+  GD_TMP=$tmpd
   script=$tmpd/get-docker.sh
   curl -fsSL --proto '=https' --tlsv1.2 -o "$script" "$GET_DOCKER_URL" || fail "could not download $GET_DOCKER_URL"
   sum=$(sha256_of "$script")
-  note "saved to $script ($(wc -l <"$script" | tr -d ' ') lines), sha256 $sum"
-  note "read it before you go on: less $script"
-  note "what it will do (its own --dry-run):"
-  sh "$script" --dry-run 2>&1 | sed 's/^/      /' || true
+  note "saved to $script ($(wc -l <"$script" | tr -d ' ') lines), sha256 $sum (for your records: Docker publishes no checksum to compare it with)"
+  note "read it before you answer, from another terminal: less $script"
   note "the command: sudo sh $script"
   if [ "$INSTALL_RUNTIME" != get-docker ] && ! ask_explicit "Run it now with sudo?"; then
-    fail "not run. To install later: sudo sh $script" 3
+    fail "not run, and the download was removed. To install Docker later: run this installer again with --install-runtime=get-docker" 3
   fi
   sudo sh "$script" || fail "Docker's install script failed"
   step runtime-install finished "Docker Engine is installed. You are NOT in the docker group: membership is equivalent to root on this machine, so it is your call. Either: sudo usermod -aG docker $(id -un) and log in again; or set up rootless Docker ($ROOTLESS_URL). Then run this installer again."
@@ -861,7 +907,9 @@ choose_source() {
   case $SOURCE_ARG in
     release) SOURCE=release ;;
     "")
-      if SOURCE=$(clone_root_of "$SCRIPT_DIR/../.."); then
+      # The installed copy ($DIR/install.sh) never looks at $DIR/../..: a folder above the install
+      # may be anyone's (m4). It uses what the install recorded.
+      if [ ! -f "$SCRIPT_DIR/.polvo-install" ] && SOURCE=$(clone_root_of "$SCRIPT_DIR/../.."); then
         :
       elif [ -n "$recorded" ] && [ "$recorded" != release ]; then
         SOURCE=$(clone_root_of "$recorded") || usage_fail "the recorded source $recorded is not a clone any more; use --source release or --source <clone>"
@@ -880,6 +928,7 @@ choose_source() {
     fi
   fi
   [ -n "$VERSION" ] || fail "could not tell which version to install; give --version"
+  [[ $VERSION =~ $VERSION_RE ]] || fail "the version \"$VERSION\" is not like 1.2.3; give --version"
 }
 
 prepare_dir() {
@@ -926,8 +975,7 @@ fetch_files() {
     return 0
   fi
   stage=$(mktemp -d "$DIR/.stage.XXXXXX")
-  # shellcheck disable=SC2064 # the path is fixed now
-  trap "rm -rf -- '$stage'" EXIT
+  STAGE=$stage
   if [ "$SOURCE" = release ]; then
     for f in SHA256SUMS $SHIPPED_FILES; do
       url=$RELEASE_BASE_URL/v$VERSION/$f
@@ -952,7 +1000,7 @@ fetch_files() {
     note "wrote $(dest_path "$f")"
   done
   rm -rf -- "$stage"
-  trap - EXIT
+  STAGE=""
   step files ok "files of $VERSION in place"
 }
 
@@ -1070,6 +1118,49 @@ in_list() {
   return 1
 }
 
+# ip_int <a.b.c.d>: the address as one number.
+ip_int() {
+  local IFS=.
+  # shellcheck disable=SC2086 # split on the dots on purpose
+  set -- $1
+  echo $(((${1:-0} << 24) + (${2:-0} << 16) + (${3:-0} << 8) + ${4:-0}))
+}
+# Host routes (a VPN, a LAN) that overlap SUBNET, one per line; Docker's own networks (in $1) and
+# the default route left out. Linux: ip route; macOS: netstat -rn, whose short forms ("172.30",
+# "10.8/16") are read as the network they stand for.
+overlapping_routes() {
+  local used=$1 routes dst addr len n want r m
+  if have ip; then
+    routes=$(ip -4 route show 2>/dev/null | awk '{ print $1 }') || routes=""
+  elif have netstat; then
+    routes=$(netstat -rn -f inet 2>/dev/null | awk '$1 ~ /^[0-9]/ { print $1 }') || routes=""
+  else
+    return 0
+  fi
+  want=$(ip_int "${SUBNET%/24}")
+  for dst in $routes; do
+    case $dst in *[!0-9./]*) continue ;; esac
+    addr=${dst%%/*}
+    n=$(printf '%s' "$addr" | awk -F. '{ print NF }')
+    [ "$n" -ge 1 ] && [ "$n" -le 4 ] || continue
+    if [ "$dst" != "$addr" ]; then len=${dst#*/}; else len=$((n * 8)); fi
+    case $len in "" | *[!0-9]*) continue ;; esac
+    [ "$len" -ge 1 ] && [ "$len" -le 32 ] || continue
+    while [ "$n" -lt 4 ]; do
+      addr=$addr.0
+      n=$((n + 1))
+    done
+    case $addr in 127.* | 169.254.*) continue ;; esac
+    in_list "$dst" "$used" && continue
+    # Overlap: the shorter prefix of the two is the same.
+    m=$len
+    [ "$m" -le 24 ] || m=24
+    r=$(((0xFFFFFFFF << (32 - m)) & 0xFFFFFFFF))
+    [ $(($(ip_int "$addr") & r)) -eq $((want & r)) ] && printf '%s\n' "$dst"
+  done
+  return 0
+}
+
 choose_subnet() {
   local used n old
   old=$(kv_get "$DIR/.env" POLVO_NET_SUBNET)
@@ -1091,11 +1182,18 @@ choose_subnet() {
       if ! in_list "172.30.$n.0/24" "$used"; then
         step ports warn "the network $SUBNET is taken by another Docker network; using 172.30.$n.0/24"
         SUBNET=172.30.$n.0/24
+        warn_routes "$used $old"
         return 0
       fi
     done
     fail "no free 172.30.x.0/24 network; choose one with --subnet"
   fi
+  warn_routes "$used $old"
+}
+warn_routes() {
+  local over
+  over=$(overlapping_routes "$1" | tr '\n' ' ' | sed 's/ $//')
+  [ -z "$over" ] || step ports warn "the network $SUBNET overlaps a route of this machine ($over: a VPN or a LAN?). The app's ports or the agents' traffic may misbehave; if so, run again with another --subnet"
 }
 
 # ── 6. Settings (.env) and secrets ──────────────────────────────────────────────────────────
@@ -1164,6 +1262,7 @@ write_secrets() {
   [ ${#pg} -eq 48 ] && [ ${#tpg} -eq 48 ] && [ ${#auth} -eq 64 ] && [ ${#key} -eq 64 ] && [ ${#token} -eq 32 ] ||
     fail "openssl rand did not give the expected output"
   stage=$(mktemp -d "$DIR/.secrets.XXXXXX")
+  SECRETS_STAGE=$stage
   PG="$pg" TPG="$tpg" AUTH="$auth" KEY="$key" TOKEN="$token" PORT="$PORT" PAGES="$PAGES_PORT" RUNS="$MAX_RUNS" \
     awk '
       /^DATABASE_URL=/ { print "DATABASE_URL=postgres://polvo:" ENVIRON["PG"] "@db:5432/polvo"; next }
@@ -1188,6 +1287,7 @@ write_secrets() {
     mv "$stage/$f" "$DIR/$f"
   done
   rm -rf -- "$stage"
+  SECRETS_STAGE=""
   step secrets ok "generated in $DIR (polvo.env, postgres.env, test-postgres.env; 0600, never printed)"
   step secrets warn "keep a copy of $DIR/polvo.env in your password manager: its CREDENTIALS_MASTER_KEY is the only key to the saved logins, and backups leave it out unless you ask (polvo backup --include-secrets)"
 }

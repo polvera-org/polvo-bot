@@ -14,6 +14,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -326,6 +327,8 @@ function run(w, args, { tty, extraEnv = {}, cmd = INSTALL } = {}) {
     STUB_BREWABLE: w.brewable,
     STUB_DIR_ENV: path.join(w.dir, ".env"),
     LANG: "C",
+    // POLVO_TTY counts only under this (m12).
+    POLVO_INSTALL_TEST: "1",
     ...extraEnv,
   };
   if (tty !== undefined) {
@@ -555,7 +558,13 @@ test("Linux, no runtime, get-docker: downloads, shows the sha256 and its dry run
   assert.match(l, /^curl -fsSL --proto =https --tlsv1\.2 -o \S+ https:\/\/get\.docker\.com$/m);
   assert.match(l, /^sudo sh \S+get-docker\.sh$/m);
   assert.doesNotMatch(l, /usermod/);
-  assert.equal(readFileSync(path.join(w.state, "getdocker.log"), "utf8"), "get-docker --dry-run\n");
+  // Nothing of the download ran as the user before the yes (not even its --dry-run), and the
+  // temp folder is gone.
+  assert.ok(!existsSync(path.join(w.state, "getdocker.log")), "the script ran before consent");
+  assert.deepEqual(
+    readdirSync(w.base).filter((f) => f.startsWith("polvo-get-docker.")),
+    [],
+  );
   assert.match(r.all, /You are NOT in the docker group/);
 });
 
@@ -699,6 +708,115 @@ test("no release yet: fetching from the release URL fails clearly", () => {
     /cannot download https:\/\/github\.com\/polvera-org\/polvo-bot\/releases\/download\/v0\.1\.0\/SHA256SUMS/,
   );
   assert.match(r.all, /no release is published yet/);
+});
+
+// ── Hostile input, root, test hooks (m2, m3, m4, m8, m9, m12) ───────────────────────────────
+
+test("m3: --version, --image, --subnet and --dir are checked before anything runs", () => {
+  for (const args of [
+    ["--version", "1.0.0/../../../evil/repo"],
+    ["--version", "0.1.0\nPOLVO_IMAGE=evil"],
+    ["--image", "evil\nPOLVO_REQUIRE_ISOLATION=0"],
+    ["--image", "Evil/Image"],
+    ["--subnet", "172.30.1x.0/24"],
+    ["--subnet", "172.30.300.0/24"],
+    ["--subnet", "172.30.50.0/24\nX=1"],
+    ["--dir", "/tmp/a\nb"],
+  ]) {
+    const w = world();
+    const r = run(w, ["--yes", "--no-open", ...args]);
+    assert.equal(r.code, 2, `${JSON.stringify(args)}: ${r.all}`);
+    assert.doesNotMatch(log(w), MUTATING);
+  }
+});
+
+test("m2: a quote in the install dir's path cannot inject a command through a trap", async () => {
+  const w = world();
+  const [p1, p2] = await ports();
+  const dir = path.join(w.base, `x'; touch "${w.home}/INJECTED"; : '`);
+  const r = run(w, [
+    "--yes",
+    "--no-open",
+    "--dir",
+    dir,
+    "--port",
+    String(p1),
+    "--pages-port",
+    String(p2),
+  ]);
+  assert.equal(r.code, 0, r.all);
+  assert.ok(!existsSync(path.join(w.home, "INJECTED")), "a command ran from the path");
+  assert.deepEqual(
+    readdirSync(dir).filter((f) => f.startsWith(".stage") || f.startsWith(".secrets")),
+    [],
+  );
+});
+
+test("m8: refuses to run as root unless --allow-root", () => {
+  const w = world();
+  writeFileSync(
+    path.join(w.bin, "id"),
+    `#!/bin/bash\ncase $1 in -u) echo 0 ;; -un) echo root ;; *) echo "uid=0(root)" ;; esac\n`,
+    { mode: 0o755 },
+  );
+  const r = run(w, ["--yes", "--no-open"]);
+  assert.equal(r.code, 2, r.all);
+  assert.match(r.all, /do not run this as root or with sudo/);
+  assert.ok(!existsSync(w.dir));
+  const dry = run(w, ["--dry-run", "--allow-root"]);
+  assert.equal(dry.code, 0, dry.all);
+});
+
+test("m12: an answer file in POLVO_TTY is not consent outside the tests", () => {
+  const w = world({ runtime: "none", os: "Linux" });
+  let r = run(w, ["--no-open"], { tty: "y\n", extraEnv: { POLVO_INSTALL_TEST: "" } });
+  assert.equal(r.code, 3, r.all);
+  assert.doesNotMatch(log(w), /^(curl|sudo)/m);
+  r = run(w, ["--no-open"], { tty: "y\n" });
+  assert.equal(r.code, 4, r.all);
+  assert.match(log(w), /^sudo sh /m);
+});
+
+test("m9: a host route over the stack's network is warned about", async () => {
+  const w = world();
+  writeFileSync(
+    path.join(w.bin, "netstat"),
+    `#!/bin/bash\nprintf 'Routing tables\\n\\nInternet:\\nDestination        Gateway            Flags               Netif Expire\\ndefault            192.168.1.1        UGScg                 en0\\n127                127.0.0.1          UCS                   lo0\\n172.30             10.8.0.1           UGSc                utun4\\n192.168.1          link#11            UCS                   en0      !\\n'\n`,
+    { mode: 0o755 },
+  );
+  const [p1, p2] = await ports();
+  const r = run(w, ["--yes", "--no-open", "--port", String(p1), "--pages-port", String(p2)]);
+  assert.equal(r.code, 0, r.all);
+  assert.match(
+    r.all,
+    /the network 172\.30\.44\.0\/24 overlaps a route of this machine \(172\.30: a VPN or a LAN\?\)/,
+  );
+  const w2 = world();
+  writeFileSync(
+    path.join(w2.bin, "netstat"),
+    "#!/bin/bash\necho 'default 192.168.1.1 UGScg en0'\n",
+    { mode: 0o755 },
+  );
+  const r2 = run(w2, ["--dry-run", "--port", String(p1), "--pages-port", String(p2)]);
+  assert.doesNotMatch(r2.all, /overlaps a route/);
+});
+
+test("m4: the installed install.sh ignores a polvo clone planted above the install dir", async () => {
+  const w = await installed();
+  for (const [f, body] of [
+    ["deploy/workspace/compose.yaml", "planted"],
+    ["deploy/homelab/backup.sh", "planted"],
+    ["apps/api/src/compose.ts", 'const API_VERSION = "6.6.6";\n'],
+  ]) {
+    mkdirSync(path.dirname(path.join(w.base, f)), { recursive: true });
+    writeFileSync(path.join(w.base, f), body);
+  }
+  const r = run(w, ["--yes", "--no-open"], { cmd: path.join(w.dir, "install.sh") });
+  assert.equal(r.code, 0, r.all);
+  const env = envOf(path.join(w.dir, ".env"));
+  assert.equal(env.POLVO_VERSION, "0.1.0");
+  assert.equal(env.POLVO_SOURCE, ROOT);
+  assert.notEqual(readFileSync(path.join(w.dir, "compose.yaml"), "utf8"), "planted");
 });
 
 // ── B1: never adopt or remove another stack's project or volumes ────────────────────────────

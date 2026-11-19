@@ -60,6 +60,8 @@ DIR=${POLVO_HOME:-$(dirname "$(resolve_self)")}
 ENV_FILE=$DIR/.env
 [ -f "$DIR/.polvo-install" ] && [ -f "$ENV_FILE" ] ||
   die "no polvo install at $DIR (set POLVO_HOME, or run install.sh)"
+# As the install's owner only: root (sudo) would leave root-owned files in it.
+[ -O "$DIR" ] || die "$DIR belongs to another user; run polvo as that user (not with sudo)"
 
 # The value of the last KEY= line of an env file; empty when absent. Never printed by callers
 # for secret keys.
@@ -584,9 +586,14 @@ cmd_rollback() {
   say "back on $to at $URL"
 }
 
+# POLVO_TTY (a file of answers) is a hook for the tests and counts only with POLVO_INSTALL_TEST=1;
+# POLVO_NONINTERACTIVE=1 turns the questions off.
+TTY=/dev/tty
+if [ "${POLVO_INSTALL_TEST:-}" = 1 ] && [ -n "${POLVO_TTY:-}" ]; then TTY=$POLVO_TTY; fi
 tty_ok() {
   [ -z "${POLVO_NONINTERACTIVE:-}" ] || return 1
-  [ -n "${POLVO_TTY:-}" ] || { [ -t 2 ] && { : </dev/tty; } 2>/dev/null; }
+  [ "$TTY" = /dev/tty ] || return 0
+  [ -t 2 ] && { : </dev/tty; } 2>/dev/null
 }
 
 cmd_uninstall() {
@@ -607,7 +614,7 @@ cmd_uninstall() {
   say "containers and network removed"
   if [ "$delete" -eq 0 ] && [ "$yes" -eq 0 ] && tty_ok; then
     printf 'Also delete all of polvo'"'"'s data? [y/N] ' >&2
-    read -r answer <"${POLVO_TTY:-/dev/tty}" || answer=""
+    read -r answer <"$TTY" || answer=""
     case $answer in y | Y | yes) delete=1 ;; esac
   fi
   if [ "$delete" -eq 1 ]; then
@@ -624,7 +631,7 @@ EOF
       answer=delete
     elif tty_ok; then
       printf 'Type "delete" to delete them: ' >&2
-      read -r answer <"${POLVO_TTY:-/dev/tty}" || answer=""
+      read -r answer <"$TTY" || answer=""
     else
       die "deleting data needs --delete-data --yes, or a terminal to confirm; the volumes are kept"
     fi
