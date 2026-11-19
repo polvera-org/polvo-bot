@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, readlinkSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
@@ -23,6 +24,7 @@ import {
   sniffImage,
   stripUserInfo,
 } from "../src/index.js";
+import { uploadPackFor } from "../src/proc.js";
 import { makeFixture, newCheckout, sh, type Fixture } from "./helpers.js";
 
 const PNG = Buffer.concat([
@@ -78,6 +80,27 @@ describe("pure helpers", () => {
     });
     expect(env.HOME).toBe("/nonexistent");
     expect(Object.keys(env).some((k) => k === "GIT_DIR" || k === "GIT_WORK_TREE")).toBe(false);
+  });
+
+  test("upload-pack trusts exactly the given paths, read back by sh as single words", () => {
+    // git runs the value with `sh -c`, appending the source path. Swap `git` for printf to see the
+    // argv upload-pack would get, with paths an owner's folder name could hold.
+    const odd = '/data/it\'s a $HOME `x` "q"\nrepo=1.git';
+    const value = uploadPackFor(["/data/repos/m.git", odd]);
+    expect(value.startsWith("--upload-pack=git -c ")).toBe(true);
+    expect(value.endsWith(" upload-pack")).toBe(true);
+    const cmd = value.slice("--upload-pack=git".length);
+    const argv = execFileSync("/bin/sh", ["-c", `printf '%s\\0' ${cmd} "$@"`, "sh", "/src"], {
+      encoding: "utf8",
+    }).split("\0");
+    expect(argv.slice(0, -1)).toEqual([
+      "-c",
+      "safe.directory=/data/repos/m.git",
+      "-c",
+      `safe.directory=${odd}`,
+      "upload-pack",
+      "/src",
+    ]);
   });
 
   test("slugs", () => {

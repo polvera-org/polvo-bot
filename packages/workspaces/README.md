@@ -183,8 +183,12 @@ Not verifiable here (one OS user, no `setpriv`), to check on the homelab:
 
 - `setpriv` exists only on Linux; on macOS `runAs` must be null. The flags follow architecture 14.2.
 - The harness user must pass git's ownership check: `safe.directory` for the mirror (owned by
-  `polvo`) is set on every harness-user command (git 2.45.1 refuses local clones of repos owned by
-  another user, CVE-2024-32004). The checkout is created by the clone as the harness user, so it owns
+  `polvo`) is set on every harness-user command (git 2.45.1, and 2.39.4 in the older lines, refuses
+  local clones of repos owned by another user, CVE-2024-32004). Over the local transport git starts
+  upload-pack without the command-scope config (`GIT_CONFIG_COUNT` is dropped from its env), so
+  local clones and fetches also pass `--upload-pack="git -c safe.directory=<source> upload-pack"`
+  (`uploadPackFor`), naming only the mirror or the owner's source folder. Checked in a container
+  with git 2.39.5 and 2.47.3. The checkout is created by the clone as the harness user, so it owns
   its directory. The agent's own git in the checkout needs no `safe.directory`.
 - The mirror must be group-readable for alternates: `core.sharedRepository=0640` and setgid dirs
   when `gid` is set (tested with the current user's group).

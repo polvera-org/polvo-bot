@@ -23,6 +23,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { WorkspaceError } from "./errors.js";
 import { CheckoutLocks, KeyedMutex, type LeaseOption, type Release } from "./locks.js";
@@ -44,7 +45,7 @@ import {
   safeRepoRel,
 } from "./paths.js";
 import { FETCH_REF_RE, MAX_STRIPPED, strippedOf } from "./pinned.js";
-import { git, util, type GitCall, type RunAs } from "./proc.js";
+import { git, uploadPackFor, util, type GitCall, type RunAs } from "./proc.js";
 import {
   classifyRemoteUrl,
   isLoopbackHttpUrl,
@@ -190,6 +191,16 @@ const exists = (p: string) =>
     () => true,
     () => false,
   );
+
+/**
+ * Where upload-pack finds a local source's repository, for `uploadPackFor`: the folder itself (a
+ * bare repository) and its `.git` (a working tree). Both are the owner's source folder, never a
+ * folder an agent can write.
+ */
+function localSourceDirs(url: string): string[] {
+  const p = url.startsWith("file://") ? fileURLToPath(url) : url;
+  return [p, path.join(p, ".git")];
+}
 
 function chunks<T>(xs: T[], n = ARG_CHUNK): T[][] {
   const out: T[][] = [];
@@ -846,7 +857,17 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
                 : null;
             // --no-local: objects are packed and copied, never hard-linked to the owner's repository.
             await git(
-              ["clone", "--bare", "--no-local", "--template=", "--progress", "--", src, target],
+              [
+                "clone",
+                "--bare",
+                "--no-local",
+                "--template=",
+                "--progress",
+                uploadPackFor([src, srcGitDir]),
+                "--",
+                src,
+                target,
+              ],
               {
                 protocols: ["file"],
                 safeDirs: [src, srcGitDir],
@@ -931,6 +952,7 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
               "fetch",
               "--quiet",
               "--no-write-fetch-head",
+              ...(protocols.includes("file") ? [uploadPackFor(localSourceDirs(remote))] : []),
               "--",
               remote,
               "+refs/heads/*:refs/heads/*",
@@ -1029,6 +1051,7 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
             "--no-checkout",
             "--quiet",
             `--template=${path.join(mirror, "polvo", "template")}`,
+            uploadPackFor([mirror]),
             "--",
             mirror,
             target,
@@ -1140,6 +1163,7 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
               "--no-tags",
               "--no-write-fetch-head",
               "--no-recurse-submodules",
+              ...(protocols.includes("file") ? [uploadPackFor(localSourceDirs(url))] : []),
               "--",
               url,
               `+${o.fetchRef}:${pinRef}`,
@@ -1166,6 +1190,7 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
                 "--no-tags",
                 "--no-write-fetch-head",
                 "--no-recurse-submodules",
+                ...(protocols.includes("file") ? [uploadPackFor(localSourceDirs(url))] : []),
                 "--",
                 url,
                 `+refs/heads/${o.baseBranch}:refs/heads/${o.baseBranch}`,
@@ -1198,6 +1223,7 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
             "--no-recurse-submodules",
             "--quiet",
             `--template=${path.join(mirror, "polvo", "template")}`,
+            uploadPackFor([mirror]),
             "--",
             mirror,
             target,

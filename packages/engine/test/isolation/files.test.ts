@@ -48,26 +48,20 @@ describe.skipIf(!IN_CONTAINER)(
       await removeSource();
     }, 60_000);
 
-    /** The path, or skip: only a checkout can be missing, and the known-defect test says why. */
+    /** The path, or skip: only a checkout can be missing, and the createCheckout test fails then. */
     const need = (p: string | null, skip: () => void): string => {
       if (p === null) skip();
       return p!;
     };
 
-    // KNOWN DEFECT, found by this suite (W6): `createCheckout` as a run user fails in the container.
-    // git 2.39.5 (Debian 12, with the 2024 security fixes) checks the owner of a local clone's
-    // source in upload-pack, and a local clone does not pass the command-scope config
-    // (GIT_CONFIG_COUNT, where `safe.directory` is) to upload-pack. The mirror is polvo's, the
-    // clone runs as the run user: "detected dubious ownership in repository". Marked `fails` so the
-    // run stays readable; when workspaces.ts is fixed (for example `--upload-pack "git -c
-    // safe.directory=<mirror> upload-pack"`, checked by hand in the container), this turns red:
-    // remove the mark.
-    it.fails(
-      "KNOWN DEFECT: a run user can make a checkout of its space's mirror (createCheckout)",
-      () => {
-        expect(a.checkoutError).toBeNull();
-      },
-    );
+    // Found by this suite (W6): over the local transport git strips GIT_CONFIG_COUNT from
+    // upload-pack's env, so the command-scope `safe.directory` never reached it, and upload-pack
+    // (git 2.39.4 and later) refuses a mirror another uid owns. `createCheckout` now passes it with
+    // `--upload-pack` (`uploadPackFor` in @polvo/workspaces).
+    it("a run user makes a checkout of its space's mirror (createCheckout)", () => {
+      expect(a.checkoutError).toBeNull();
+      expect(b.checkoutError).toBeNull();
+    });
 
     it.for(KINDS)(
       "the owner's run user reads its own %s file (the control)",

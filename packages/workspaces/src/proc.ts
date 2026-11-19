@@ -176,6 +176,30 @@ export function hardenedConfig(safeDirs: string[], protocols: Protocol[]): Array
   ];
 }
 
+/** One shell word: `sh` reads it back as exactly `s`. */
+const shellWord = (s: string): string => `'${s.replaceAll("'", `'\\''`)}'`;
+
+/**
+ * `--upload-pack` for a clone or fetch whose source is a local repository: `safe.directory` for
+ * exactly that source, in the upload-pack process itself.
+ *
+ * Why: over the local transport git starts upload-pack in the source with the repository-local
+ * variables removed from its env (`local_repo_env`), and GIT_CONFIG_COUNT and
+ * GIT_CONFIG_PARAMETERS are among them, so the command-scope `safe.directory` of `buildGitEnv`
+ * never reaches it. Since the fix for CVE-2024-32004 (git 2.45.1, backported to 2.39.4 and the
+ * other maintained lines) upload-pack refuses a source another uid owns: "detected dubious
+ * ownership". `git -c` puts the setting back at command scope, which git honours for
+ * `safe.directory`, for this one process. Only paths the host chose go here (a mirror, the
+ * owner's source folder), never a folder an agent can write; a repository at any other path, a
+ * `.git` an agent planted inside the source included, is still refused.
+ *
+ * The value is run by `sh -c` (git appends the source path, quoted), hence the quoting.
+ */
+export function uploadPackFor(safeDirs: string[]): string {
+  const trust = safeDirs.map((d) => `-c ${shellWord(`safe.directory=${d}`)}`).join(" ");
+  return `--upload-pack=git ${trust} upload-pack`;
+}
+
 /** The git env, from scratch. `extra` adds auth variables or a temporary index. */
 export function buildGitEnv(o: {
   safeDirs?: string[];
