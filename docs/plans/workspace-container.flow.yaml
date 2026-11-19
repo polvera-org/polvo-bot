@@ -245,7 +245,7 @@ steps:
     title: "Re-check the dev mount allowlist, per-run TMPDIR and compile cache, and the reserved check uid"
     depends_on: ["dev-harness-fix"]
     artifacts: ["docs/reviews/workspace-container-dev-harness.md"]
-    status: doing
+    status: done
 
   - id: live-mac
     phase: verify
