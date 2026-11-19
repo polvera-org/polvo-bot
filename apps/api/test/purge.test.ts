@@ -149,7 +149,8 @@ describe("purge: users isolation", () => {
     const lines = readFileSync(log, "utf8").trim().split("\n");
     const drop = "--reuid=61001 --regid=61001 --clear-groups --inh-caps=-all --ambient-caps=-all --bounding-set=-all --no-new-privs --";
     // Only the HOME went to the run user; the scratch link was unlinked by the host, never followed.
-    expect(lines).toEqual([`${drop} /bin/chmod -R u+rwX -- ${home}`, `${drop} /bin/rm -rf -- ${home}`]);
+    // It empties the HOME with find, which follows no link (review N1); the host then only rmdirs.
+    expect(lines).toEqual([`${drop} /bin/chmod -R u+rwX -- ${home}`, `${drop} /usr/bin/find -P ${home} -xdev -mindepth 1 -delete`]);
     expect(existsSync(home)).toBe(false);
     expect(existsSync(path.join(root, "scratch", HEX))).toBe(false);
     expect(existsSync(path.join(outside, "keep.txt"))).toBe(true);
