@@ -197,8 +197,8 @@ describe("harness sign-in sessions", () => {
 
     const sent = await l.submit("fake", OWNER, s.id, `  ${GOOD}\n`);
     // The fake answers at once: on a fast machine the token is already saved by the time submit returns.
-    expect(sent!.session.url).toBeNull();
-    expect(["checking", "signed_in"]).toContain(sent!.session.state);
+    expect(sent!.session!.url).toBeNull();
+    expect(["checking", "signed_in"]).toContain(sent!.session!.state);
     await l.settled("fake");
     expect((await l.status("fake", OWNER))!.session).toMatchObject({
       state: "signed_in",
