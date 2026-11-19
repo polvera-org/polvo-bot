@@ -70,7 +70,7 @@ shows server errors while debugging.
 | Workspaces | `GET/POST /api/workspaces`, `PATCH/DELETE /api/workspaces/:id`, `POST /api/workspaces/:id/check` |
 | Credentials | `GET/POST /api/credentials`, `PATCH/DELETE /api/credentials/:id` (write-only secrets) |
 | Budget | `GET/PATCH /api/budget` |
-| Plugins | `GET /api/plugins`, `GET/PATCH /api/plugins/:id`, `POST /api/plugins/:id/health`, `POST /api/plugins/:id/actions/:action` |
+| Plugins | `GET /api/plugins`, `GET/PATCH /api/plugins/:id`, `POST /api/plugins/:id/health`, `POST /api/plugins/:id/actions/:action`, `GET/POST /api/plugins/:id/install`, `GET/POST /api/plugins/:id/sign-in`, `POST /api/plugins/:id/sign-in/code`, `POST /api/plugins/:id/sign-in/cancel` |
 | Market | `GET /api/market`, `GET /api/market/extras`, `POST /api/market/team`, `GET/DELETE /api/market/:id`, `POST /api/market/:id/install`, `POST /api/market/:id/undo`, `POST /api/market/:id/update` |
 | Automations | `GET/POST /api/automations`, `GET/PATCH/DELETE /api/automations/:id`, `GET /api/automations/node-types`, `GET /api/automations/catalog`, `POST /api/automations/validate`, `GET /api/automations/bundled`, `POST /api/automations/bundled/install`, `POST /api/automations/:id/run`, `GET /api/automations/:id/runs`, `POST /api/automations/:id/duplicate`, `GET /api/automations/:id/update-preview`, `POST /api/automations/:id/update`, `GET /api/automation-runs/:id`, `POST /api/automation-runs/:id/cancel`, `POST /api/automation-runs/:id/retry`, `POST /api/automation-runs/:id/steps/:nodeId/decision` |
 | Pages | Mounted from `@polvo/pages` (`pagesRoutes`) under `/api/pages`; publishing asks for approval (202 `needs_approval`) |

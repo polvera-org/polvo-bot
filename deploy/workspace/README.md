@@ -153,7 +153,11 @@ It runs as root, and every failure exits non-zero before any app code runs.
 4. Renders `polvo.nft` into `/run/polvo/polvo.nft` from `POLVO_AGENT_POOL` (required),
    `POLVO_UNTRUSTED_POOL`, `POLVO_MAX_RUNS` (default 4), the port of `POLVO_TEST_PG_URL` (which
    must name a loopback address) and the container's `net.ipv4.ip_local_port_range`, with the same
-   refusals as `deploy.sh install`. Then `nft -c -f`, `nft -f` and `nft list table inet polvo`.
+   refusals as `deploy.sh install`, and fills in the image's two reserved uids:
+   `polvo-harness-check` (`IMAGE_CHECK_UID`, refused every packet) and `polvo-harness-login`
+   (`IMAGE_LOGIN_UID`, the egress proxy on 127.0.0.1/::1 port 4422 only). Then `nft -c -f`,
+   `nft -f` and `nft list table inet polvo`. Both uids are passed to the API as
+   `POLVO_HARNESS_CHECK_UID` and `POLVO_HARNESS_LOGIN_UID`.
 5. `umask 0007`, sets `POLVO_WORKSPACE=container` (any value passed in from outside is dropped
    at the start), and execs the command as `polvo` through `setpriv` with exactly five ambient
    capabilities and no-new-privs. The bounding set is cut to the same five, so `NET_ADMIN` is gone
@@ -360,15 +364,36 @@ runs and says what went wrong if it fails.
   `polvo.env` installs those CLIs in the background after the API starts, when none is installed
   yet. Off by default: it downloads about 330 MB (Claude) and 530 MB (Cursor) unasked.
 
-Signing in is separate and is yours; polvo does not log a CLI in. Per space:
+Signing in is per space:
 
-- **Claude Code:** on a computer where you use Claude Code, run `claude setup-token`, then paste the
-  token into **Claude Code token** on the plugin's page and save. An
-  `sk-ant-api…` API key works in the same field, billed per use.
+- **Claude Code:** press **Log in with your Claude account** under "What it needs from you". A new
+  tab opens on Claude's sign-in page (the link is also shown, with Copy, if the tab was blocked).
+  Sign in, copy the code Claude shows, paste it into **Code from the Claude page** and press
+  **Submit**. The page says **Signed in** and the token is saved in **Claude Code token**, as if you
+  had pasted it. The link works for 10 minutes; **Cancel** ends it. Only the space's owner who also
+  owns the server can start it, one at a time on the server.
+  Or, under **Paste a token instead**: run `claude setup-token` on any computer with Claude Code and
+  paste the token. An `sk-ant-api…` API key works in the same field, billed per use.
 - **Cursor:** create an API key in the Cursor dashboard (API Keys), then paste it into **Cursor API
   key** on the plugin's page and save.
 
 Then **Check again** on the same page should say it is installed and signed in.
+
+How **Log in with your Claude account** runs, so nothing of the API reaches it:
+
+- **As whom.** `polvo-harness-login` (uid 60997, Dockerfile `LOGIN_UID`): no space holds it and it
+  is in no group `polvo` is in. The firewall (`login_out`) lets it reach the egress proxy and
+  nothing else; the proxy allows that sign-in `platform.claude.com` and `api.anthropic.com` only.
+  The boot self-test line `login-refused` checks the firewall refuses it a run slot's port.
+- **What it runs.** The installed CLI (`/opt/polvo-harness/claude/current/claude`, read-only to it)
+  as `claude setup-token` inside `script`, with an env built from nothing: a new HOME under
+  `/var/lib/polvo/harness-login/`, removed when the sign-in ends, `DISABLE_UPDATES=1`, the proxy.
+  None of the API's settings or secrets.
+- **What is kept.** Only the token, encrypted in the plugin's `token` slot. The code and the token
+  never reach a log line, an error, the run log or the model; logs say `harness-login` with the
+  sign-in's state.
+- **Not here.** Outside the workspace container, or with an image older than this code (no
+  `POLVO_HARNESS_LOGIN_UID`), the page says why and offers pasting a token.
 
 ### Recreate the whole project, never one service
 

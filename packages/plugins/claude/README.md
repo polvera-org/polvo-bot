@@ -46,6 +46,32 @@ Chosen per run, in order:
 
 In development the conversation store is therefore the developer's own `~/.claude/projects`.
 
+### Signing in from the page
+
+In the workspace container, **Log in with your Claude account** on the plugin's page fills the
+`token` secret without a terminal. The API runs the pinned CLI's `claude setup-token`, shows the
+link it prints, and types the code the owner pastes back; the token the CLI then prints is saved in
+the `token` slot exactly like a pasted one. `src/setup-token.ts` has the parts the API uses:
+
+- `setupTokenCommand`: `script --command 'stty cols 1000 rows 200; exec "$POLVO_SETUP_BIN" setup-token'`
+  (`setup-token` is an Ink screen and needs a terminal). The env is built from nothing: a fresh
+  `HOME` and `TMPDIR`, `TERM`, `DISABLE_AUTOUPDATER=1`, `DISABLE_UPDATES=1`,
+  `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, and the egress proxy as `HTTPS_PROXY`. No
+  `DISPLAY` and no `BROWSER`: on Linux with no display the CLI does not try to open a browser and
+  asks for the code at once.
+- `createScreen` and `readSetupToken`: a small terminal screen (the CLI places words with cursor
+  moves, draws later frames as diffs, and wraps the link). The link comes from the OSC 8 targets of
+  the link text, and must be Claude's authorize page with a code callback on `platform.claude.com`
+  or `console.anthropic.com`. The token must match `sk-ant-oat01-…` and appear once. Anything else
+  fails closed with a fixed message (`SETUP_TOKEN_FAILURES`); the screen text is never logged.
+- `checkSignInCode`: the pasted code must be `<code>#<state>`, base64url, with the state of the
+  link this sign-in showed. Refusals never repeat what was pasted.
+
+Fixtures (`test/fixtures/setup-token-*.ansi`) are real 2.1.325 screens up to the link, with the
+PKCE challenge and state replaced by fake values, plus made-up screens for the success and refusal
+parts with a fake token. Everything after the code is written from the CLI's code, not from a real
+sign-in.
+
 ## Command line
 
 ```
