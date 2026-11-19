@@ -61,6 +61,18 @@ function collect(): Alias[] {
 /** `resolve.alias` entries: every `@polvo/*` export to its source file. */
 export const workspaceSource: Alias[] = collect();
 
+// --- jsdom suites on Node 25 and later ----------------------------------------------------------
+//
+// Node 25 turned Web Storage on: `localStorage` and `sessionStorage` are globals of the test process
+// itself (undefined without `--localstorage-file`). Vitest's jsdom environment does not replace a
+// global that already exists, so tests never see jsdom's Storage (vitest issues 8757 and 10867).
+// With the flag off in the test processes, jsdom's Storage is the one tests get, as on Node 22.
+
+/** Spread into `test` of a jsdom config. Forks only (the default pool): workers refuse the flag. */
+export const jsdomStorage = {
+  poolOptions: { forks: { execArgv: ["--no-experimental-webstorage"] } },
+};
+
 // --- Test database: skip, or fail -----------------------------------------------------------------
 //
 // The database suites skip when Postgres is not configured or does not answer, so a laptop with no

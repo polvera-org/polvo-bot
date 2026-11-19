@@ -4,7 +4,7 @@ import react from "@vitejs/plugin-react";
 import { loadEnv, type Plugin } from "vite";
 import { defineConfig } from "vitest/config";
 
-import { workspaceSource } from "../../vitest.shared.js";
+import { jsdomStorage, workspaceSource } from "../../vitest.shared.js";
 
 /**
  * This build's id: VITE_POLVO_BUILD when the build is given one (deploy.sh release passes the
@@ -66,6 +66,7 @@ export default defineConfig(({ mode }) => {
     server: { port: 4410, strictPort: true, proxy: { "/api": { target: apiTarget } } },
     preview: { port: 4410, strictPort: true },
     test: {
+      ...jsdomStorage,
       environment: "jsdom",
       setupFiles: ["./test/setup.ts"],
       css: false,
