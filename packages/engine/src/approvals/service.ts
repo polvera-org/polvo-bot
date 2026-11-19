@@ -149,10 +149,7 @@ export function createApprovals(deps: {
         await fn();
       },
       (err: unknown) =>
-        log.error(
-          { approvalId, err: deps.redactor.redactError(err) },
-          "approval listener failed",
-        ),
+        log.error({ approvalId, err: deps.redactor.redactError(err) }, "approval listener failed"),
     );
   const waiters = new Map<string, Set<() => void>>();
   const origins = new Map<string, Origin>(); // approvals raised in this process
@@ -400,30 +397,49 @@ export function createApprovals(deps: {
     async wait(space, approvalId, opts) {
       const deadline = Date.now() + Math.max(0, opts.timeoutMs);
       for (;;) {
-        const current = await view(space, approvalId);
-        if (current.status !== "pending") return current;
+        // Listen before reading: a decision settled between the read and the listen would wake
+        // no one, and the wait would sleep to its timeout or the approval's expiry.
+        let woken = false;
+        let wake = () => {
+          woken = true;
+        };
+        const set = waiters.get(approvalId) ?? new Set<() => void>();
+        waiters.set(approvalId, set);
+        const listener = () => wake();
+        set.add(listener);
+        const unlisten = () => {
+          set.delete(listener);
+          if (set.size === 0) waiters.delete(approvalId);
+        };
+        let current: ApprovalView;
+        try {
+          current = await view(space, approvalId);
+        } catch (err) {
+          unlisten();
+          throw err;
+        }
         const left = deadline - Date.now();
-        if (left <= 0 || opts.signal?.aborted) return null;
+        if (current.status !== "pending" || left <= 0 || opts.signal?.aborted) {
+          unlisten();
+          return current.status !== "pending" ? current : null;
+        }
         const untilExpiry = new Date(current.expiresAt).getTime() - Date.now();
         const woke = await new Promise<"woke" | "expiry" | "timeout" | "abort">((resolve) => {
-          const set = waiters.get(approvalId) ?? new Set<() => void>();
-          waiters.set(approvalId, set);
           const finish = (why: "woke" | "expiry" | "timeout" | "abort") => {
             clearTimeout(timer);
-            set.delete(wake);
-            if (set.size === 0) waiters.delete(approvalId);
+            unlisten();
             opts.signal?.removeEventListener("abort", onAbort);
             resolve(why);
           };
-          const wake = () => finish("woke");
           const onAbort = () => finish("abort");
           const expiresFirst = untilExpiry <= left;
           const timer = setTimeout(
             () => finish(expiresFirst ? "expiry" : "timeout"),
             Math.max(0, Math.min(left, untilExpiry + 5)),
           );
-          set.add(wake);
           opts.signal?.addEventListener("abort", onAbort);
+          wake = () => finish("woke");
+          if (woken) finish("woke");
         });
         if (woke === "abort") return null;
         if (woke === "expiry") await sweep(space);

@@ -204,6 +204,22 @@ describe.skipIf(!reachable)("approvals", () => {
     await t.engine.approvals.cancel(t.space, [keep.approvalId]);
   });
 
+  it("a decision that lands while wait is still reading the row wakes it", async () => {
+    // wait reads the row, then listens: a decision settled in between used to wake no one, and
+    // the wait slept to its timeout (a run held on its approval, pipeline tests).
+    // The window is about one database round trip wide: the decision is sent a varying number of
+    // event-loop turns before the wait starts, so some rounds land in it.
+    for (let round = 0; round < 60; round += 1) {
+      const { approvalId } = await t.engine.approvals.request(t.space, draft());
+      const deciding = t.engine.approvals.decide(t.space, approvalId, "deny", by());
+      for (let turn = 0; turn < round % 12; turn += 1) await new Promise(setImmediate);
+      const waiting = t.engine.approvals.wait(t.space, approvalId, { timeoutMs: 20_000 });
+      await deciding;
+      const got = await Promise.race([waiting, sleep(2000).then(() => "asleep" as const)]);
+      expect(got === "asleep" ? got : got?.status, `round ${round}`).toBe("denied");
+    }
+  });
+
   it("wait gives up without touching the approval", async () => {
     const { approvalId } = await t.engine.approvals.request(t.space, draft());
     expect(await t.engine.approvals.wait(t.space, approvalId, { timeoutMs: 60 })).toBeNull();
