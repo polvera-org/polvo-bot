@@ -18,6 +18,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
+import { gzipSync } from "node:zlib";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -25,6 +26,7 @@ import { execCapture } from "@polvo/kernel/harness";
 import { createMemoryLogger } from "@polvo/kernel/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
+import { fetchBytes, fetchToFile } from "../../src/harness-install/fetch.js";
 import {
   claudeRecipe,
   createHarnessInstaller,
@@ -55,15 +57,30 @@ let base = "";
 /** Requests to this path wait until `release()`. */
 let holdPath: string | null = null;
 let release: () => void = () => undefined;
+/** Path -> where it redirects (302). */
+const redirects = new Map<string, string>();
+/** Paths served without content-length, in small chunks. */
+const chunked = new Set<string>();
 
 beforeAll(async () => {
   server = createServer((req, res) => {
     const p = req.url ?? "";
     hits.set(p, (hits.get(p) ?? 0) + 1);
     const send = () => {
+      const to = redirects.get(p);
+      if (to) {
+        res.writeHead(302, { location: to }).end();
+        return;
+      }
       const f = files.get(p);
       if (f === undefined || typeof f === "number") {
         res.writeHead(typeof f === "number" ? f : 404).end();
+        return;
+      }
+      if (chunked.has(p)) {
+        res.writeHead(200);
+        for (let i = 0; i < f.length; i += 16) res.write(f.subarray(i, i + 16));
+        res.end();
         return;
       }
       res.writeHead(200, { "content-length": String(f.length) }).end(f);
@@ -118,13 +135,24 @@ afterAll(async () => {
 /** Publishes a Claude release on the fake server, its manifest signed by `signer`. */
 async function publishClaude(
   v: string,
-  o: { signer?: string; body?: Buffer; checksum?: string } = {},
+  o: {
+    signer?: string;
+    body?: Buffer;
+    checksum?: string;
+    manifestVersion?: string;
+    platform?: string;
+    size?: number;
+  } = {},
 ) {
   const body = o.body ?? script(`${v} (Claude Code)`);
   const manifest = JSON.stringify({
-    version: v,
+    version: o.manifestVersion ?? v,
     platforms: {
-      [`linux-${arch}`]: { binary: "claude", checksum: o.checksum ?? sha(body), size: body.length },
+      [o.platform ?? `linux-${arch}`]: {
+        binary: "claude",
+        checksum: o.checksum ?? sha(body),
+        size: o.size ?? body.length,
+      },
     },
   });
   const dir = await mkdtemp(path.join(tmpdir(), "polvo-manifest-"));
@@ -152,6 +180,8 @@ beforeEach(async () => {
   files.clear();
   hits.clear();
   holdPath = null;
+  redirects.clear();
+  chunked.clear();
   return () => rm(root, { recursive: true, force: true });
 });
 
@@ -311,6 +341,30 @@ describe.skipIf(!GPG)("harness installer: Claude Code (signed manifest)", () => 
   });
 });
 
+describe.skipIf(!GPG)("harness installer: Claude Code manifest checks (review m5)", () => {
+  it("refuses a signed manifest for another version", async () => {
+    await publishClaude("2.1.322", { manifestVersion: "2.1.400" });
+    const s = await installed(installerFor([claude("2.1.322")]), "claude");
+    expect(s.error).toMatch(/release list is not for version 2\.1\.322/);
+    expect(s.installed).toBeNull();
+  });
+
+  it("refuses a signed manifest with no build for this platform", async () => {
+    await publishClaude("2.1.322", { platform: "linux-riscv64" });
+    const s = await installed(installerFor([claude("2.1.322")]), "claude");
+    expect(s.error).toMatch(new RegExp(`has no build for linux-${arch}`));
+    expect(s.installed).toBeNull();
+  });
+
+  it("refuses a binary with the signed hash but not the signed size", async () => {
+    // Bigger than the body: the download ends short of the signed size.
+    await publishClaude("2.1.322", { size: 100_000 });
+    const s = await installed(installerFor([claude("2.1.322")]), "claude");
+    expect(s.error).toMatch(/does not match its signed checksum/);
+    expect(s.installed).toBeNull();
+  });
+});
+
 describe("harness installer: Cursor CLI (pinned hash)", () => {
   async function publishCursor(build: string, out = build): Promise<string> {
     const src = await mkdtemp(path.join(tmpdir(), "polvo-cursor-src-"));
@@ -338,6 +392,147 @@ describe("harness installer: Cursor CLI (pinned hash)", () => {
     expect((await stat(path.join(v, "lib"))).mode & 0o777).toBe(0o755);
     expect((await stat(path.join(v, "lib", "index.js"))).mode & 0o777).toBe(0o644);
     expect(execFileSync(s.bin, [], { encoding: "utf8" }).trim()).toBe("2026.11.17-f532c45");
+  });
+
+  /** A tar archive (ustar) of `members`, gzipped: members a normal `tar -c` would not write. */
+  function tarball(
+    members: {
+      name: string;
+      type?: "file" | "symlink";
+      mode?: number;
+      body?: string;
+      link?: string;
+    }[],
+  ): Buffer {
+    const blocks: Buffer[] = [];
+    for (const m of members) {
+      const body = Buffer.from(m.body ?? "");
+      const h = Buffer.alloc(512);
+      const put = (s: string, at: number, len: number) => h.write(s, at, len, "latin1");
+      const field = (n: number, at: number, len: number) =>
+        put(`${n.toString(8).padStart(len - 1, "0")}\0`, at, len);
+      put(m.name, 0, 100);
+      field(m.mode ?? 0o644, 100, 8);
+      field(0, 108, 8);
+      field(0, 116, 8);
+      field(m.type === "symlink" ? 0 : body.length, 124, 12);
+      field(0, 136, 12);
+      put("        ", 148, 8);
+      put(m.type === "symlink" ? "2" : "0", 156, 1);
+      if (m.link) put(m.link, 157, 100);
+      put("ustar\0", 257, 6);
+      put("00", 263, 2);
+      let sum = 0;
+      for (const b of h) sum += b;
+      put(`${sum.toString(8).padStart(6, "0")}\0 `, 148, 8);
+      blocks.push(h);
+      if (m.type !== "symlink" && body.length) {
+        blocks.push(body, Buffer.alloc((512 - (body.length % 512)) % 512));
+      }
+    }
+    blocks.push(Buffer.alloc(1024));
+    return gzipSync(Buffer.concat(blocks));
+  }
+  const publishTar = (build: string, body: Buffer) => {
+    files.set(`/cursor/${build}/linux/${arch}/agent-cli-package.tar.gz`, body);
+    return sha(body);
+  };
+
+  it("hostile tar members (.., an absolute path, a write through a symlink) land nowhere outside (review m5)", async () => {
+    const outside = await mkdtemp(path.join(tmpdir(), "polvo-tar-target-"));
+    const abs = path.join(outside, "abs-escape");
+    try {
+      const build = "2026.11.17-hostile";
+      const hash = publishTar(
+        build,
+        tarball([
+          { name: "dist-package/cursor-agent", mode: 0o755, body: `#!/bin/sh\necho ${build}\n` },
+          { name: "dist-package/../../escape-dotdot", body: "x" },
+          { name: abs, body: "x" },
+          { name: "dist-package/link", type: "symlink", link: outside },
+          { name: "dist-package/link/pwned", body: "x" },
+        ]),
+      );
+      await installed(installerFor([cursor(build, hash)]), "cursor");
+      for (const p of [
+        path.join(root, "escape-dotdot"),
+        path.join(root, "cursor", "escape-dotdot"),
+        path.join(path.dirname(root), "escape-dotdot"),
+        abs,
+        path.join(outside, "pwned"),
+      ])
+        expect(
+          await lstat(p).then(
+            () => true,
+            () => false,
+          ),
+          p,
+        ).toBe(false);
+    } finally {
+      await rm(outside, { recursive: true, force: true });
+    }
+  });
+
+  it("setuid and setgid bits in the archive never reach the installed files (review m5)", async () => {
+    const build = "2026.11.17-setuid";
+    const hash = publishTar(
+      build,
+      tarball([
+        { name: "dist-package/cursor-agent", mode: 0o4755, body: `#!/bin/sh\necho ${build}\n` },
+        { name: "dist-package/lib/index.js", mode: 0o6644, body: "// x\n" },
+      ]),
+    );
+    const s = await installed(installerFor([cursor(build, hash)]), "cursor");
+    expect(s.installed).toBe(build);
+    const v = path.join(root, "cursor", build);
+    expect((await stat(path.join(v, "cursor-agent"))).mode & 0o7777).toBe(0o755);
+    expect((await stat(path.join(v, "lib", "index.js"))).mode & 0o7777).toBe(0o644);
+  });
+
+  it("follows a redirect to another host: the pinned hash decides, not the host (review m5)", async () => {
+    const build = "2026.11.17-f532c45";
+    const hash = await publishCursor(build);
+    const real = `/cursor/${build}/linux/${arch}/agent-cli-package.tar.gz`;
+    files.set(`/mirror${real}`, files.get(real)!);
+    files.delete(real);
+    // 127.0.0.1 -> localhost: another host name, same scheme.
+    redirects.set(real, `${base.replace("127.0.0.1", "localhost")}/mirror${real}`);
+    const s = await installed(installerFor([cursor(build, hash)]), "cursor");
+    expect(s.installed).toBe(build);
+    expect(hits.get(`/mirror${real}`)).toBe(1);
+
+    // The same redirect to other bytes is refused by the hash.
+    files.set(`/mirror${real}`, Buffer.from("something else"));
+    const other = "2026.11.18-other";
+    redirects.set(
+      `/cursor/${other}/linux/${arch}/agent-cli-package.tar.gz`,
+      `${base}/mirror${real}`,
+    );
+    const t = await installed(installerFor([cursor(other, hash)]), "cursor");
+    expect(t.error).toMatch(/does not match the checksum pinned/);
+  });
+
+  it("refuses a body larger than the limit when no content-length announces it (review m5)", async () => {
+    const big = Buffer.alloc(4096, 1);
+    files.set("/big", big);
+    chunked.add("/big");
+    const dir = await mkdtemp(path.join(tmpdir(), "polvo-big-"));
+    try {
+      await expect(
+        fetchToFile(
+          `${base}/big`,
+          path.join(dir, "f"),
+          1000,
+          { stallMs: 5_000, scheme: "http:" },
+          () => undefined,
+        ),
+      ).rejects.toThrow(/larger than expected/);
+      await expect(
+        fetchBytes(`${base}/big`, 1000, { stallMs: 5_000, scheme: "http:" }),
+      ).rejects.toThrow(/larger than expected/);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   it("refuses a tarball whose hash is not the pinned one", async () => {
