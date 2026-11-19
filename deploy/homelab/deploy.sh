@@ -335,7 +335,7 @@ install will make sure that (only what is missing or different changes):
   - $( ((ufirst)) && echo "sandbox users polvo-untrusted-01.. exist for uids $ufirst-$ulast (same shape, polvo in no group of theirs)" || echo "no sandbox users (POLVO_UNTRUSTED_POOL empty)")
   - directories exist with these owners and modes (top level only, never recursive):
       $DATA polvo:polvo 0711, its repos checkouts scratch memory agent-home harness-state runs untrusted 0711,
-      pages policy tmp 0700; $BACKUPS root:root 0700; $ETC root:polvo 0750;
+      pages policy 0700; $BACKUPS root:root 0700; $ETC root:polvo 0750;
       $PREFIX root 0755, $RELEASES $admin 0755, $STACK root 0755
   - $ETC/polvo.nft is rendered from polvo.nft for those uid ranges (checked with nft -c); pool
     users may also reach loopback ports $run_first-$run_last (run slots, POLVO_MAX_RUNS=$maxruns)$( [[ -n $testurl ]] && echo " and $testport (test Postgres)")
@@ -410,8 +410,14 @@ EOF
     for ((uid = ufirst; uid <= ulast; uid++)); do ensure_dir "$DATA/untrusted/slot-$uid" polvo:polvo 0711; done
     ensure_dir "$DATA/untrusted/bin" polvo:polvo 0755
   fi
-  # tmp: polvo's own TMPDIR (polvo-api.service), never the /tmp the pool users share.
-  for d in pages policy tmp; do ensure_dir "$DATA/$d" polvo:polvo 0700; done
+  for d in pages policy; do ensure_dir "$DATA/$d" polvo:polvo 0700; done
+  # An earlier install kept polvo's TMPDIR here (review N7): it now lives in /run/polvo
+  # (polvo-api.service, RuntimeDirectory), never in the backed-up data folder. coreutils rm walks
+  # without following links.
+  if [[ -d $DATA/tmp && ! -L $DATA/tmp ]]; then
+    rm -rf --one-file-system -- "$DATA/tmp"
+    log "  removed: $DATA/tmp (polvo's TMPDIR is /run/polvo now)"
+  fi
   ensure_dir "$BACKUPS" root:root 0700
   ensure_dir "$ETC" root:polvo 0750
   ensure_dir "$PREFIX" root:root 0755
@@ -812,6 +818,14 @@ cmd_verify() {
 
   # Firewall table.
   if nft list table inet polvo >/dev/null 2>&1; then pass "nftables table inet polvo is loaded"; else fail "nftables table inet polvo is NOT loaded"; fi
+
+  # polvo's TMPDIR (review N7): systemd's RuntimeDirectory, tmpfs, polvo 0700; never the data folder.
+  if systemctl is-active --quiet polvo-api; then
+    if [[ $(stat -c %U:%a /run/polvo 2>/dev/null) == polvo:700 && $(findmnt -no FSTYPE -T /run/polvo 2>/dev/null) == tmpfs ]]; then
+      pass "polvo's TMPDIR /run/polvo is a tmpfs folder, polvo 0700"
+    else fail "/run/polvo is not polvo's 0700 tmpfs folder: is polvo-api.service the one install writes?"; fi
+  else note "polvo-api is not running: its TMPDIR /run/polvo was not checked"; fi
+  if [[ -e $DATA/tmp ]]; then fail "$DATA/tmp still exists (an older TMPDIR, may hold keys): rerun install"; else pass "no TMPDIR left in the data folder"; fi
 
   # The exact privilege drop of architecture 14.2, started the way polvo-api starts it: as polvo,
   # with the unit's ambient capabilities and no_new_privs.

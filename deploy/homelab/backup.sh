@@ -12,6 +12,8 @@
 #
 # The data archive holds repos/, memory/, pages/, agent-home/, harness-state/, checkouts/, scratch/
 # and policy/, with numeric owners kept. runs/ is left out: per-run files, removed when a run ends.
+# tmp/ is left out too: an older install kept polvo's TMPDIR there (git keys, probe HOMEs); it is
+# /run/polvo now, and `deploy.sh install` removes the old folder.
 # Neither file holds /etc/polvo/polvo.env: CREDENTIALS_MASTER_KEY must be kept elsewhere, or the
 # saved secrets in the dump cannot be decrypted after a restore.
 #
@@ -131,6 +133,7 @@ rc=0
 tar --create --gzip --file "$tmp" \
   --numeric-owner --acls --xattrs \
   --exclude=./runs \
+  --exclude=./tmp \
   --warning=no-file-changed --warning=no-file-removed \
   -C "$DATA_DIR" . || rc=$?
 case $rc in

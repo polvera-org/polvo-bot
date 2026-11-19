@@ -30,11 +30,17 @@ WorkingDirectory=/opt/polvo/current/apps/api
 EnvironmentFile=/etc/polvo/polvo.env
 Environment=NODE_ENV=production
 Environment=PATH=/usr/local/bin:/usr/bin:/bin
-# polvo's own temp folder (0700, made by `deploy.sh install`): what the API and the CLIs it checks
-# write as temp files never sits in the /tmp every pool user shares. No node compile cache: the
-# first uid to make its folder would decide what the others load (review N4, M2).
-Environment=TMPDIR=/var/lib/polvo/tmp
+# polvo's own temp folder: RuntimeDirectory below, /run/polvo, polvo 0700 on tmpfs. What the API
+# and the CLIs it checks write as temp files (git's SSH key and askpass for a fetch, a probe's
+# throwaway HOME) never sits in the /tmp every pool user shares (review N4), never in the data
+# folder that polvo-backup archives, and is gone when the unit stops (review N7). No node compile
+# cache: the first uid to make its folder would decide what the others load (review M2).
+Environment=TMPDIR=/run/polvo
 Environment=NODE_DISABLE_COMPILE_CACHE=1
+RuntimeDirectory=polvo
+RuntimeDirectoryMode=0700
+# /run is mounted noexec on Debian; git runs the askpass script it finds there.
+ExecPaths=/run/polvo
 
 # Fail closed: refuse to start when the egress table is not loaded. "+" runs this one line with
 # full privileges (listing nftables needs CAP_NET_ADMIN, which the service itself does not get).
@@ -83,7 +89,7 @@ ReadWritePaths=/var/lib/polvo
 ProtectHome=yes
 # A /tmp private to this unit. Shared by all harness users of all spaces, with the sticky bit;
 # UMask=0007 keeps one pool user's temp files unreadable to another. polvo itself uses TMPDIR
-# above; each run gets its own TMPDIR in its run folder.
+# (/run/polvo) above; each run gets its own TMPDIR in its run folder.
 PrivateTmp=yes
 PrivateDevices=yes
 ProtectKernelTunables=yes

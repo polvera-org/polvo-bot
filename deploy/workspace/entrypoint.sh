@@ -141,8 +141,7 @@ if ((ufirst)); then
   for ((uid = ufirst; uid <= ulast; uid++)); do dirs+=("untrusted/slot-$uid 0711"); done
   dirs+=("untrusted/bin 0755")
 fi
-# tmp: polvo's own TMPDIR (dev-harness review N4), never the /tmp every run user shares.
-dirs+=("pages 0700" "policy 0700" "tmp 0700")
+dirs+=("pages 0700" "policy 0700")
 # shellcheck disable=SC2016  # the script expands its own arguments
 "$SETPRIV" --reuid=polvo --regid=polvo --init-groups --no-new-privs \
   --inh-caps=-all --ambient-caps=-all --bounding-set=-all -- \
@@ -153,6 +152,25 @@ dirs+=("pages 0700" "policy 0700" "tmp 0700")
       [[ -e $d ]] || mkdir -m "${spec#* }" "$d"
       [[ -d $d ]] || { echo "$d exists and is not a folder" >&2; exit 1; }
     done' _ "$DATA" "${dirs[@]}" || die "could not create the data folders as polvo under $DATA"
+
+# polvo's TMPDIR (review N4, N7): its own tmpfs (compose.yaml), polvo 0700. Never the /tmp every
+# run user shares, never in the data volume, which is backed up and outlives the container.
+TMP_DIR=/run/polvo-tmp
+[[ -d $TMP_DIR && ! -L $TMP_DIR ]] && mountpoint -q "$TMP_DIR" && [[ $(stat -f -c %T "$TMP_DIR") == tmpfs ]] ||
+  die "$TMP_DIR is not a tmpfs mount (compose.yaml tmpfs:); refusing to start"
+# Mode first, then owner (no CAP_FOWNER after the chown).
+chmod 0700 "$TMP_DIR"
+chown polvo:polvo "$TMP_DIR"
+[[ $(stat -c %u:%a "$TMP_DIR") == "$want_uid:700" ]] || die "$TMP_DIR is not polvo's 0700 folder; refusing to start"
+log "TMPDIR $TMP_DIR: tmpfs, polvo 0700"
+# An earlier image kept it in the data volume: emptied as polvo (find follows no link), then gone.
+if [[ -d $DATA/tmp && ! -L $DATA/tmp ]]; then
+  "$SETPRIV" --reuid=polvo --regid=polvo --init-groups --no-new-privs \
+    --inh-caps=-all --ambient-caps=-all --bounding-set=-all -- \
+    /bin/sh -c '/usr/bin/find "$1" -xdev -mindepth 1 -delete && rmdir "$1"' _ "$DATA/tmp" ||
+    die "could not remove the old $DATA/tmp"
+  log "$DATA/tmp: removed (polvo's TMPDIR is $TMP_DIR now)"
+fi
 
 # ── 3. The firewall table ──────────────────────────────────────────────────────────────────────
 maxruns=${POLVO_MAX_RUNS:-4}
@@ -202,10 +220,10 @@ log "firewall loaded: pool $pool_first-$pool_last, sandbox $sandbox, check uid $
 umask 0007
 # The harness installer's `--version` check runs as this uid (review M3), the image's own.
 export POLVO_HARNESS_CHECK_UID=$IMAGE_CHECK_UID
-# TMPDIR: polvo's private folder (made above, 0700). What polvo and the CLIs it checks write as
-# temp files never sits where a pool uid could have made the name first (review N4).
+# TMPDIR: polvo's private tmpfs (checked above). What polvo and the CLIs it checks write as temp
+# files never sits where a pool uid could have made the name first (review N4), nor on disk (N7).
 export HOME=$DATA USER=polvo LOGNAME=polvo POLVO_WORKSPACE=container NODE_DISABLE_COMPILE_CACHE=1
-export TMPDIR=$DATA/tmp
+export TMPDIR=$TMP_DIR
 if [[ $# -eq 0 || $1 == serve ]]; then
   set -- /bin/sh -c 'node /opt/polvo/current/apps/api/bin/polvo.mjs migrate && exec node /opt/polvo/current/apps/api/dist/main.js'
 fi

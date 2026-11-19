@@ -61,6 +61,11 @@ services:
       # because Docker mounts tmpfs noexec by default and builds run binaries from /tmp.
       - /tmp:size=2g,mode=1777,exec
       - /run:size=16m
+      # polvo's own TMPDIR (review N4, N7): git's SSH key and askpass for a fetch, the harness
+      # probes' throwaway HOMEs. Never the shared /tmp, never the data volume (backed up, kept
+      # across restarts); gone with the container. The entrypoint gives it to polvo, 0700, and
+      # refuses to start when it is not a tmpfs. `exec`: git runs the askpass script there.
+      - /run/polvo-tmp:size=256m,mode=0700,exec
     cap_drop: [ALL]
     # NET_ADMIN is the entrypoint's alone (it loads the firewall, then leaves every set);
     # the app keeps the other five as ambient capabilities (README.md, Capabilities).

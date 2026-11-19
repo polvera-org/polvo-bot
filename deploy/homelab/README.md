@@ -87,6 +87,13 @@ app creates everything per space:
   policy/                                polvo 0700                 permission rules
 ```
 
+polvo's own temp files (git's SSH key and askpass for a fetch or push, the harness probes'
+throwaway HOMEs) go to `/run/polvo`: systemd makes it for `polvo-api.service`
+(`RuntimeDirectory=polvo`, 0700, tmpfs, `TMPDIR=/run/polvo`) and removes it when the unit stops.
+It is never in the data folder, so never in a backup. An older install kept it in
+`/var/lib/polvo/tmp`; `install` removes that folder, `polvo-backup` skips it, and `verify` fails
+while it exists.
+
 **Users.** `polvo` runs the app and owns the data. `polvo-agent-01` to `-08` are the pool of
 harness users: one per space, each with its own group of the same number, no password, no login
 shell. `polvo` is a member of all their groups (to read what agents write), they are members of
@@ -900,6 +907,8 @@ READMEs as they are. Where they differ, these files follow the code.
 - That Claude Code works with proxy-only egress and no DNS (architecture 7.4, verified by
   `plugin-claude` on macOS through a proxy, not behind this firewall).
 - `ProtectProc=invisible` and `PrivateTmp=yes` with the harness CLIs.
+- `ExecPaths=/run/polvo`: Debian mounts `/run` noexec, and git runs its askpass script from
+  polvo's TMPDIR there. An HTTPS fetch with a token is the test.
 - Shared clones across OS users (`packages/workspaces`, "to check on the homelab").
 - Sandboxed checks (GitHub Auto fix) as a slot user. See **Sandboxed checks** below; one real
   install and check must run through it on the box before Auto fix is switched on.
