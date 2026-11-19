@@ -41,6 +41,20 @@ describe.skipIf(!reachable)("ensureHarnessUser", () => {
     expect(stop.mock.calls.map((c) => c[0])).toEqual([61001, 61002]);
   });
 
+  it("claims the uid before it kills (review m1): a uid is only signalled once it is this space's", async () => {
+    await clear();
+    const owners: (number | null | undefined)[] = [];
+    const stop = vi.fn(async (uid: number) => {
+      owners.push(await uidOf());
+      return uid !== 61001;
+    });
+    await ensureHarnessUser(config(), await w.spaceRef(spaceId), { stop });
+    // At each kill the space already held that uid; 61001 was given back, then 61002 kept.
+    expect(stop.mock.calls.map((c) => c[0])).toEqual([61001, 61002]);
+    expect(owners).toEqual([61001, 61002]);
+    expect(await uidOf()).toBe(61002);
+  });
+
   it("gives no uid when the kill fails", async () => {
     await clear();
     await expect(
