@@ -189,7 +189,7 @@ steps:
     title: "Full run on the homelab (Linux Docker, amd64, Node 26): build, every test suite, and pnpm test:isolation in the real image"
     depends_on: ["foundation-fix", "node26"]
     artifacts: ["docs/research/workspace-container-homelab-run.md"]
-    status: doing
+    status: done
 
   - id: review-foundation-fix
     phase: verify
@@ -197,7 +197,7 @@ steps:
     title: "Re-check the foundation fixes, with the full isolation suite run in the real image"
     depends_on: ["foundation-fix", "homelab-suite"]
     artifacts: ["docs/reviews/workspace-container-foundation.md"]
-    status: todo
+    status: doing
 
   - id: w7
     phase: implement
