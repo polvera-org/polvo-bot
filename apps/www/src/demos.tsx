@@ -341,7 +341,7 @@ export function AppDemo({ onStep }: { onStep?: (step: DemoStepId) => void }) {
   }, [onStep, shown]);
 
   /* what is open: yours once you have taken over; until then the script picks the place (the
-     office first, the chat when you ask and when you are asked). A still picture is the chat. */
+     overview first, the chat when you ask and when you are asked). A still picture is the chat. */
   const scripted: Taken = { ...AT_REST, place: motion ? demoPlace(step.id) : "chats" };
   const { place, who, pane } = taken ?? scripted;
   const rows = sideRows(view);

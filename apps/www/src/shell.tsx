@@ -37,9 +37,9 @@ import {
 } from "./content";
 import { Icon } from "./icons";
 import { Composer, Face, MockHead, Thread } from "./mocks";
-import { OfficeScene } from "./office";
-import { folderSentence, kelpSentence, officeCount } from "./office-model";
 import type { OfficeView } from "./script";
+import { TeamChart } from "./team-chart";
+import { folderSentence, officeCount, reachSentence } from "./team-model";
 
 /** One row of the chat list: who, what is going on, and how it reads. */
 export interface SideRow {
@@ -313,9 +313,9 @@ export function TalkStage({ who, row }: { who: keyof typeof TALKS; row: SideRow 
 }
 
 /**
- * Overview: the office under the water (office.tsx), with the same facts as a list one press
- * away (the switch in the header). The header says how many of the octopuses drawn are at work,
- * the lead among them. A press on an agent opens its chat, as a tap does in the app.
+ * Overview: the team chart (team-chart.tsx), with the same facts as a list one press away (the
+ * switch in the header). The header says how many of the octopuses drawn are at work, the lead
+ * among them. A press on an agent opens its chat, as a tap does in the app.
  */
 export function OverviewStage({
   rows,
@@ -325,23 +325,23 @@ export function OverviewStage({
 }: {
   rows: readonly SideRow[];
   office: OfficeView;
-  /** Off screen: the picture holds still. */
+  /** Off screen: the chart holds still. */
   paused: boolean;
   onOpen: (who: CastId) => void;
 }) {
   const o = OVERVIEW;
-  /* counted from what the picture draws, so the line and the picture cannot disagree */
+  /* counted from what the chart draws, so the line and the chart cannot disagree */
   const count = officeCount(office);
-  const [show, setShow] = useState("picture");
+  const [show, setShow] = useState("chart");
   const pick = (
     <SegmentedControl
       size="sm"
-      className="office__switch"
+      className="demo__switch"
       aria-label={OFFICE.view}
       value={show}
       onValueChange={setShow}
       options={[
-        { value: "picture", label: OFFICE.picture },
+        { value: "chart", label: OFFICE.chart },
         { value: "list", label: OFFICE.list },
       ]}
     />
@@ -349,13 +349,13 @@ export function OverviewStage({
   return (
     <>
       <MockHead title={o.title} sub={`${count.working} of ${count.of} ${o.working}`} aside={pick} />
-      {/* the picture is fitted to this pane and never scrolls it; the list does */}
+      {/* the chart is fitted to this pane and never scrolls it; the list does */}
       <div
-        className={show === "picture" ? "demo__body demo__body--fit" : "demo__body polvo-scroll"}
+        className={show === "chart" ? "demo__body demo__body--fit" : "demo__body polvo-scroll"}
         data-testid="demo-overview"
       >
-        {show === "picture" ? (
-          <OfficeScene view={office} paused={paused} onOpen={onOpen} />
+        {show === "chart" ? (
+          <TeamChart view={office} paused={paused} onOpen={onOpen} />
         ) : (
           <OfficeList rows={rows} office={office} onOpen={onOpen} />
         )}
@@ -364,7 +364,7 @@ export function OverviewStage({
   );
 }
 
-/** The office in words: what waits on you, the team, the folders, and what they can reach. */
+/** The team in words: what waits on you, who is working, the folders, and what they can reach. */
 function OfficeList({
   rows,
   office,
@@ -444,11 +444,11 @@ function OfficeList({
           </li>
         ))}
       </Rows>
-      <Rows title={OFFICE.words.reach} count={OFFICE.kelp.length}>
-        {OFFICE.kelp.map((kelp) => (
-          <li key={kelp.id}>
-            <b>{kelp.name}</b>
-            <span>{kelpSentence(kelp.id, office).split(": ").slice(1).join(": ")}</span>
+      <Rows title={OFFICE.words.reach} count={OFFICE.reach.length}>
+        {OFFICE.reach.map((reach) => (
+          <li key={reach.id}>
+            <b>{reach.name}</b>
+            <span>{reachSentence(reach.id, office).split(": ").slice(1).join(": ")}</span>
           </li>
         ))}
       </Rows>

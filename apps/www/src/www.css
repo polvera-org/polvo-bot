@@ -999,492 +999,89 @@ html.polvo-a:has(.no-motion) {
   color: var(--polvo-text);
 }
 
-/* Overview: the office on a reef. Flat fills and line work only: no gradient, no shadow, no
-   glow. The water is the sky tint, one tone; a rock is three tones (top, left, right). The
-   tones are made of tokens here, once for light and once for dark, because a rock's top must be
-   its lightest face in both. Sky is only work in motion (a lit screen), lime only what waits on
-   you, flame only what failed.
-
-   In dark the rocks are dark too: an octopus is a bright crayon, and on the pale floors the rooms
-   once had in dark it had almost no contrast (leaf on the floor 1.08 to 1, lilac on a wall 1.07),
-   so whoever stood in a room looked washed out. On these every body is 2.8 to 1 or more against
-   its floor and its walls. */
-.office {
-  --office-water: var(--polvo-sky-tint);
-  --office-far: color-mix(in srgb, var(--polvo-sky) 12%, var(--polvo-sky-tint));
-  --office-rock: var(--polvo-surface-2);
-  --office-floor: var(--polvo-surface);
-  --office-wall-l: var(--polvo-surface-2);
-  --office-wall-r: var(--polvo-bg);
-  --office-side-l: var(--polvo-char-stone);
-  --office-side-r: color-mix(in srgb, var(--polvo-char-stone) 60%, var(--polvo-border-strong));
-  --office-lip-l: var(--polvo-border);
-  --office-lip-r: var(--polvo-char-stone);
-  --office-off-floor: var(--polvo-border);
-  --office-off-l: var(--polvo-char-stone);
-  --office-off-r: color-mix(in srgb, var(--polvo-border) 50%, var(--polvo-char-stone));
-  --office-lime-line: var(--polvo-lime-line);
-  /* line work and names drawn on the rocks */
-  --office-ink: var(--polvo-char-ink);
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-  /* nothing drawn here can reach the pane's scrollable size */
-  overflow: clip;
-}
-:root[data-theme="dark"] .office {
-  --office-rock: color-mix(in srgb, var(--polvo-text) 20%, var(--polvo-bg));
-  --office-floor: color-mix(in srgb, var(--polvo-text) 26%, var(--polvo-bg));
-  --office-wall-l: color-mix(in srgb, var(--polvo-text) 14%, var(--polvo-bg));
-  --office-wall-r: color-mix(in srgb, var(--polvo-text) 19%, var(--polvo-bg));
-  --office-side-l: var(--polvo-bg);
-  --office-side-r: var(--polvo-surface-2);
-  --office-lip-l: var(--polvo-border);
-  --office-lip-r: var(--polvo-surface);
-  --office-off-floor: color-mix(in srgb, var(--polvo-text) 13%, var(--polvo-bg));
-  --office-off-l: color-mix(in srgb, var(--polvo-text) 6%, var(--polvo-bg));
-  --office-off-r: color-mix(in srgb, var(--polvo-text) 9%, var(--polvo-bg));
-  --office-lime-line: var(--polvo-lime);
-  --office-ink: var(--polvo-text);
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .office {
-    --office-rock: color-mix(in srgb, var(--polvo-text) 20%, var(--polvo-bg));
-    --office-floor: color-mix(in srgb, var(--polvo-text) 26%, var(--polvo-bg));
-    --office-wall-l: color-mix(in srgb, var(--polvo-text) 14%, var(--polvo-bg));
-    --office-wall-r: color-mix(in srgb, var(--polvo-text) 19%, var(--polvo-bg));
-    --office-side-l: var(--polvo-bg);
-    --office-side-r: var(--polvo-surface-2);
-    --office-lip-l: var(--polvo-border);
-    --office-lip-r: var(--polvo-surface);
-    --office-off-floor: color-mix(in srgb, var(--polvo-text) 13%, var(--polvo-bg));
-    --office-off-l: color-mix(in srgb, var(--polvo-text) 6%, var(--polvo-bg));
-    --office-off-r: color-mix(in srgb, var(--polvo-text) 9%, var(--polvo-bg));
-    --office-lime-line: var(--polvo-lime);
-    --office-ink: var(--polvo-text);
-  }
-}
-/* The picture's window. The wide picture is fitted to the pane (office-model.ts) and clipped, so
-   it has no scrollbar to gain or lose. The compact one is taller than a phone's pane and scrolls
-   here, in a gutter that is kept either way, so its width never depends on the scrollbar. */
-.office__view {
-  flex: none;
-  overflow: clip;
-  background: var(--office-water);
-}
-.office--compact .office__view {
-  flex: 1;
-  min-height: 0;
-  overflow: hidden auto;
-  scrollbar-gutter: stable;
-}
-.office__measure {
-  overflow: clip;
-}
-.office__scene {
+/* Overview: the team chart (team-chart.tsx), printed on the pane: no boxes. Its box takes the
+   pane's size and everything in it is placed in pixels from that size (team-model.ts), so what is
+   drawn can never change the pane's size, and the pane never scrolls. It shares the lines, the
+   names and the disc that is you with the page's own team picture (.org__*, .you-dot). */
+.chart {
   position: relative;
-  overflow: clip;
-  contain: layout paint;
-  background: var(--office-water);
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  user-select: none;
 }
-/* three layers, far to near: each shifts with the pointer by its depth */
-.office__layer {
+.chart__sheet {
   position: absolute;
-  inset: 0;
-  pointer-events: none;
-  transform: translate3d(
-    calc(var(--look-x, 0) * var(--depth) * -1px),
-    calc(var(--look-y, 0) * var(--depth) * -0.4px),
-    0
-  );
-  transition: transform 0.35s cubic-bezier(0.2, 0.8, 0.3, 1);
-}
-.office__layer[data-depth="far"] {
-  --depth: 3;
-}
-.office__layer[data-depth="back"] {
-  --depth: 6;
-}
-.office__layer[data-depth="near"] {
-  --depth: 10;
-}
-.office__art-layer {
-  position: absolute;
-  inset: 0;
-  display: block;
-  overflow: visible;
-}
-/* the desks: in front of whoever sits at them */
-.office__art-layer--front {
-  z-index: 2;
-}
-.office__far {
-  fill: var(--office-far);
-}
-.office__air {
-  fill: var(--polvo-bg);
-}
-.office__waterline {
-  fill: none;
-  stroke: var(--polvo-surface);
-  stroke-width: 4;
-}
-.office__side-l {
-  fill: var(--office-side-l);
-}
-.office__side-r {
-  fill: var(--office-side-r);
-}
-.office__lip-l {
-  fill: var(--office-lip-l);
-}
-.office__lip-r {
-  fill: var(--office-lip-r);
-}
-.office__rock {
-  fill: var(--office-rock);
-}
-.office__floor {
-  fill: var(--office-floor);
-}
-.office__tile {
-  fill: none;
-  stroke: var(--office-wall-l);
-  stroke-width: 1.2;
-}
-.office__wall-l {
-  fill: var(--office-wall-l);
-}
-.office__wall-r {
-  fill: var(--office-wall-r);
-}
-.office__wall-top {
-  fill: none;
-  stroke: var(--polvo-border-strong);
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-/* a room nobody is awake in drops one tone; a room you are on, or pinned, takes an ink edge */
-.office__room.is-off .office__floor {
-  fill: var(--office-off-floor);
-}
-.office__room.is-off .office__wall-l {
-  fill: var(--office-off-l);
-}
-.office__room.is-off .office__wall-r {
-  fill: var(--office-off-r);
-}
-.office__room.is-off .office__tile {
-  stroke: var(--office-off-l);
-}
-.office__room:is(.is-hot, .is-pinned) .office__wall-top {
-  stroke: var(--polvo-char-ink);
-}
-.office__room.is-pinned .office__wall-top {
-  stroke-width: 3;
-}
-.office__tab-name {
-  fill: var(--office-ink);
-  font-family: var(--polvo-font-mono);
-  letter-spacing: 0.06em;
-}
-.office__art {
-  fill: none;
-  stroke: var(--polvo-border-strong);
-  stroke-width: 1.4;
-}
-.office__post {
-  stroke: var(--office-ink);
-  stroke-width: 2;
-  stroke-linecap: round;
-}
-.office__lamp {
-  fill: var(--polvo-paper);
-  stroke: var(--office-ink);
-  stroke-width: 1.5;
-}
-.office__room.is-off .office__lamp {
-  fill: var(--polvo-border-strong);
-}
-.office__desk {
-  fill: var(--polvo-char-sand);
-}
-.office__desk-side {
-  fill: color-mix(in srgb, var(--polvo-char-sand) 76%, var(--polvo-char-ink));
-}
-.office__page {
-  fill: var(--polvo-paper);
-  stroke: var(--polvo-char-ink);
-  stroke-width: 1;
-}
-.office__screen {
-  fill: var(--polvo-char-ink);
-  stroke: var(--polvo-char-ink);
-  stroke-width: 1.5;
-  stroke-linejoin: round;
-}
-[data-screen="working"] > .office__screen {
-  fill: var(--polvo-sky);
-}
-[data-screen="needs"] > .office__screen {
-  fill: var(--polvo-lime);
-}
-[data-screen="failed"] > .office__screen {
-  fill: var(--polvo-flame);
-}
-.office__seat {
-  fill: var(--office-wall-r);
-}
-.office__seat-rib {
-  fill: none;
-  stroke: var(--polvo-border-strong);
-  stroke-width: 1.5;
-  stroke-linecap: round;
-}
-.office__hull {
-  fill: var(--polvo-border-strong);
-}
-.office__rope {
-  fill: none;
-  stroke: var(--polvo-border-strong);
-  stroke-width: 2.5;
-  stroke-dasharray: 1 6;
-  stroke-linecap: round;
-}
-.office__you {
-  position: absolute;
-}
-/* where an octopus touches its floor: one flat tone, not a shadow */
-.office__contact {
-  fill: var(--office-lip-l);
-}
-.office__room.is-off .office__contact {
-  fill: var(--office-off-l);
-}
-/* the two loud states, flat: a pad, a ring that widens, a flag */
-.office__pad {
-  fill: var(--polvo-lime);
-  stroke: var(--polvo-lime-line);
-  stroke-width: 2.5;
-}
-.office__ring {
-  fill: none;
-  stroke: var(--office-lime-line);
-  stroke-width: 3;
-  transform-box: fill-box;
-  transform-origin: center;
-  animation: office-ring 1.6s ease-out infinite;
-}
-.office__pole {
-  stroke: var(--polvo-char-ink);
-  stroke-width: 2;
-  stroke-linecap: round;
-}
-.office__flag {
-  fill: var(--polvo-lime);
-  stroke: var(--polvo-char-ink);
-  stroke-width: 1.5;
-  stroke-linejoin: round;
-}
-[data-mark="failed"] > .office__pad {
-  fill: var(--polvo-flame);
-  stroke: var(--polvo-char-ink);
-  stroke-width: 1.5;
-}
-[data-mark="failed"] > .office__ring {
-  stroke: var(--polvo-flame);
-  animation-duration: 2.6s;
-}
-[data-mark="failed"] > .office__flag {
-  fill: var(--polvo-flame);
-}
-.office__tether {
-  fill: none;
-  stroke: var(--office-lime-line);
-  stroke-width: 3;
-  stroke-dasharray: 3 9;
-  stroke-linecap: round;
-  animation: office-dash 1.2s linear infinite;
-}
-@keyframes office-ring {
-  from {
-    opacity: 0.95;
-    transform: scale(0.6);
-  }
-  to {
-    opacity: 0;
-    transform: scale(1.25);
-  }
-}
-@keyframes office-dash {
-  to {
-    stroke-dashoffset: -24;
-  }
-}
-@keyframes office-bob {
-  50% {
-    transform: translateY(2px);
-  }
-}
-.office[data-paused] :is(.office__ring, .office__tether, .office__buoy) {
-  animation-play-state: paused;
-}
-
-/* what can be pressed: octopuses, rooms, buoys */
-.office__agent,
-.office__room-press,
-.office__buoy {
-  position: absolute;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-  pointer-events: auto;
-}
-.office__room-press {
-  z-index: 1;
-  border-radius: 12px;
-}
-.office__agent {
-  z-index: 2;
-  display: block;
-  border-radius: 50%;
-  transition: opacity 0.2s;
-}
-/* quieter while you look at another room, but still plainly there */
-.office__agent.is-dim {
-  opacity: 0.5;
-}
-.office__agent .polvo-character {
-  display: block;
-  transition: transform 0.18s;
-  transform-origin: 50% 88%;
-}
-.office__agent:is(:hover, :focus-visible) .polvo-character {
-  transform: scale(1.07);
-}
-.office__buoy {
-  z-index: 3;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  border-radius: var(--polvo-radius-pill);
-  animation: office-bob 2.4s ease-in-out infinite;
-}
-.office__float {
-  display: grid;
-  place-items: center;
-  flex: none;
-  box-sizing: border-box;
-  border: 2px solid var(--polvo-char-ink);
-  border-radius: 50%;
-  background: var(--polvo-lime);
-  color: var(--polvo-on-lime);
-}
-.office__ask {
-  padding: 3px 9px 4px;
-  border-radius: var(--polvo-radius-pill);
-  background: var(--polvo-lime);
-  box-shadow: 0 0 0 1.5px var(--polvo-lime-line);
-  color: var(--polvo-on-lime);
-  font-size: 12.5px;
-  font-weight: 700;
-  line-height: 1.2;
-  white-space: nowrap;
-}
-.office :is(.office__agent, .office__room-press, .office__buoy):focus-visible {
-  outline: 2px solid var(--polvo-focus-ring);
-  outline-offset: 2px;
-}
-/* the last step of a working agent's run: one quiet mono line; the last four when you are on it */
-/* where it hangs and how wide it may be come from the model (stepSpot), which keeps it off the
-   folders' tabs and inside the picture; its words are cut with an ellipsis to fit */
-.office__step {
-  position: absolute;
-  display: flex;
-  flex-direction: column;
-  box-sizing: border-box;
-  width: max-content;
-  padding: 3px 8px 4px;
-  border-radius: 6px;
-  background: var(--polvo-surface-2);
-  color: var(--polvo-text-muted);
-  font-family: var(--polvo-font-mono);
-  font-size: 10.5px;
-  line-height: 1.4;
-  text-align: left;
+  left: 50%;
   transform: translateX(-50%);
+}
+/* the lines of the agent under the pointer: thicker, same colour; work on a line is thickest */
+.chart .org__curve[data-lit] {
+  stroke-width: 4.5;
+}
+.chart .org__curve.is-busy {
+  stroke-width: 5.5;
+}
+/* one agent: its octopus, its name and one status word, all of it the target */
+.chart__agent {
+  position: absolute;
+  display: grid;
+  justify-items: center;
+  align-content: start;
+  gap: 2px;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0 2px;
+  border: 0;
+  border-radius: var(--polvo-radius-card);
+  background-color: transparent;
+  color: var(--polvo-text);
+  font: inherit;
+  text-align: center;
+  cursor: pointer;
+  transform: translateX(-50%);
+  touch-action: manipulation;
+}
+.chart__agent:hover {
+  background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
+}
+.chart__agent:active {
+  background-image: linear-gradient(var(--polvo-active-overlay), var(--polvo-active-overlay));
+}
+.chart__agent:focus-visible {
+  outline: 2px solid var(--polvo-focus-ring);
+  outline-offset: -2px;
+}
+.chart__agent .polvo-character {
+  display: block;
   pointer-events: none;
 }
-.office__step[data-align="left"] {
-  transform: none;
-}
-.office__step[data-align="right"] {
-  transform: translateX(-100%);
-}
-.office__step > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
+.chart__agent .org__name {
+  max-width: 100%;
   white-space: nowrap;
 }
-.office__step > span::before {
-  content: "› ";
-  opacity: 0.7;
+/* the word under a name is the kit's StatusPill (its colour is the state's); here it only takes
+   the chart's mono label type */
+.chart__tag {
+  justify-self: center;
+  font-family: var(--polvo-font-mono);
+  font-size: 11px;
+  line-height: 1.4;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
 }
-.office__step.is-open {
-  z-index: 4;
+.chart[data-compact] .org__name:not(.org__name--lead) {
+  font-size: 14.5px;
 }
-.office__step.is-open > span:last-child {
-  color: var(--polvo-text);
+.chart[data-compact] :is(.chart__tag, .org__role) {
+  font-size: 10px;
+  letter-spacing: 0.02em;
 }
-.office--compact .office__step {
-  font-size: 9.5px;
+.chart[data-compact] .chart__tag.polvo-status--needs {
+  padding-inline: 7px;
 }
-.office--compact .office__ask {
-  font-size: 11.5px;
-}
-.office__calm {
-  position: absolute;
-  top: 8px;
-  left: 14px;
-  font-size: 12.5px;
-  color: var(--polvo-text-muted);
-}
-.office__foot {
-  display: flex;
-  flex: 1 0 auto;
-  align-items: center;
-  box-sizing: border-box;
-  min-height: var(--office-foot, 46px);
-  padding: 4px 14px;
-  border-top: 1px solid var(--polvo-border);
-}
-.office__readout {
-  display: -webkit-box;
-  overflow: hidden;
-  font-size: 12.5px;
-  line-height: 1.35;
-  color: var(--polvo-text-muted);
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
-}
-/* one fixed height, so the window over it is the same whatever the readout says */
-.office--compact .office__foot {
-  flex: none;
-  height: var(--office-foot, 78px);
-  overflow: hidden;
-}
-.office--compact .office__readout {
-  -webkit-line-clamp: 4;
-  line-clamp: 4;
-}
-.office__switch {
+.demo__switch {
   flex: none;
 }
 
@@ -1952,6 +1549,10 @@ html.polvo-a:has(.no-motion) {
 }
 .packet--up {
   animation-direction: reverse;
+}
+/* work that is still on the line: it keeps travelling */
+.packet--loop {
+  animation: travel 1.6s cubic-bezier(0.45, 0, 0.3, 1) infinite;
 }
 @keyframes travel {
   to {

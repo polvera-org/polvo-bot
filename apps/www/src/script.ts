@@ -159,12 +159,12 @@ export function demoView(step: DemoStepId): DemoView {
 
 /** Which place the first fold shows at each step while the job plays by itself. */
 export function demoPlace(step: DemoStepId): "chats" | "overview" {
-  /* it opens on the office, and comes back to watch the team work */
+  /* it opens on the overview, and comes back to watch the team work */
   return step === "rest" || step === "handoff" || step === "scout" ? "overview" : "chats";
 }
 
 /* ------------------------------------------------------------------ */
-/* Overview: the office under the water, as the job stands             */
+/* Overview: the team, as the job stands                               */
 /* ------------------------------------------------------------------ */
 
 export type OfficeState = "idle" | "working" | "needs" | "done" | "failed" | "paused";
@@ -176,26 +176,23 @@ export interface OfficeAgentView extends OfficeMember {
   line: string;
   /** Who it works for, while it works for another agent. */
   forWhom: CastId | null;
-  /** While it works: the steps of its run so far, oldest first. The picture tails them. */
-  steps: readonly string[];
 }
 
 export interface OfficeLine {
   from: CastId;
   to: CastId;
+  /** Work is on this line right now. */
   inUse: boolean;
-  /** Work going down the line, or a result coming back up. */
-  packet: "none" | "down" | "up";
 }
 
-/** Plain data, so the app can feed the same picture from its own office later. */
+/** Plain data, so the app can feed the same chart from its own team later. */
 export interface OfficeView {
   agents: readonly OfficeAgentView[];
   lines: readonly OfficeLine[];
   asks: readonly { who: CastId; action: string; summary: string }[];
 }
 
-/** How deep each agent swims: 1 for the lead, one more for each asker above it. */
+/** Which row each agent is on: 1 for the lead, one more for each asker above it. */
 export function officeTiers(
   lines: readonly Pick<OfficeLine, "from" | "to">[],
 ): Map<CastId, number> {
@@ -245,7 +242,6 @@ export function officeView(view: DemoView): OfficeView {
         state: lead,
         line: leadLine,
         forWhom: null,
-        steps: lead === "working" ? OFFICE.steps.polvo : [],
       };
     }
     if (member.who === "juno") {
@@ -256,7 +252,6 @@ export function officeView(view: DemoView): OfficeView {
         state: "idle",
         line: juno.preview,
         forWhom: null,
-        steps: [],
       };
     }
     const { state, words } = helpers[member.who];
@@ -267,17 +262,11 @@ export function officeView(view: DemoView): OfficeView {
       state,
       line: state === "working" ? words.task : state === "done" ? words.done : words.idle,
       forWhom: state === "working" ? asker : null,
-      steps: state === "working" ? OFFICE.steps[member.who] : [],
     };
   });
   const lines = OFFICE.edges.map(([from, to]): OfficeLine => {
     const state = to === "juno" ? "idle" : helpers[to].state;
-    return {
-      from,
-      to,
-      inUse: state === "working",
-      packet: state === "working" ? "down" : state === "done" ? "up" : "none",
-    };
+    return { from, to, inUse: state === "working" };
   });
   const asks =
     view.approval === "waiting" || view.approval === "pressed"

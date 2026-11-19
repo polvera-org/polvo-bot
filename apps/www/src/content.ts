@@ -59,12 +59,12 @@ export type DemoStepId =
 
 /** The loop the demo plays, in order, with how long each moment is held (seconds). */
 export const DEMO_STEPS: readonly { id: DemoStepId; seconds: number }[] = [
-  /* the office, still: the opening view */
+  /* the overview, still: the opening view */
   { id: "rest", seconds: 2.6 },
   { id: "typing", seconds: 2.4 },
   { id: "sent", seconds: 0.9 },
   { id: "plan", seconds: 2.2 },
-  /* these two are watched in the office: who got what, and who hands on */
+  /* these two are watched in the overview: who got what, and who hands on */
   { id: "handoff", seconds: 2.4 },
   { id: "scout", seconds: 2.6 },
   { id: "ask", seconds: 2.4 },
@@ -287,7 +287,7 @@ export const USAGE = {
 
 /**
  * Overview: who is working and what waits on you. The app draws it as the team picture; here it
- * is the same facts as a list. The header counts the octopuses in the picture ("3 of 5 working"),
+ * is that chart, with the same facts as a list. The header counts the octopuses drawn ("3 of 5 working"),
  * the lead among them. The app's own line counts runs against its limit ("2 of 4 running"),
  * which next to five octopuses read as a miscount.
  */
@@ -303,18 +303,18 @@ export const OVERVIEW = {
 } as const;
 
 /* ------------------------------------------------------------------ */
-/* Overview: the office under the water                                */
+/* Overview: the team, as a chart and as a list                        */
 /* ------------------------------------------------------------------ */
 
 export type FolderId = "studio-site" | "class-plans";
-export type KelpId = "memory" | "skills" | "connections";
+export type ReachId = "memory" | "skills" | "connections";
 type OfficeWho = "polvo" | "scout" | "pixel" | "quill" | "juno";
 
 export interface OfficeMember {
   who: OfficeWho;
   /** Its job in one word; "Lead" for Polvo. */
   role: string;
-  /** Its default folder. Null: open water (a chat with no folder runs in a scratch copy). */
+  /** Its default folder. Null: a chat with no folder runs in a scratch copy. */
   folder: FolderId | null;
 }
 export interface OfficeFolder {
@@ -322,23 +322,20 @@ export interface OfficeFolder {
   name: string;
   uses: readonly OfficeWho[];
 }
-export interface OfficeKelp {
-  id: KelpId;
+export interface OfficeReach {
+  id: ReachId;
   name: string;
-  /** The short name on a narrow screen. */
-  short: string;
-  icon: IconName;
-  blades: readonly { name: string; reach: readonly OfficeWho[] }[];
+  items: readonly { name: string; reach: readonly OfficeWho[] }[];
 }
 
 /**
- * The office of this page's made-up studio: who answers to whom (depth is rank), which folder
- * each works in (a cave), and what the team can reach (kelp). The lines are the catalog's own
- * ("Pixel asks Quill for page copy").
+ * The team of this page's made-up studio: who can ask whom (the chart), which folder each works
+ * in, and what the team can reach. The lines are the catalog's own ("Pixel asks Quill for page
+ * copy").
  */
 export const OFFICE = {
-  label: "Your office, as a picture",
-  picture: "Picture",
+  label: "Your team: who can ask whom",
+  chart: "Team",
   list: "List",
   view: "Overview as",
   you: "You",
@@ -360,22 +357,18 @@ export const OFFICE = {
     { id: "studio-site", name: "studio-site", uses: ["pixel", "quill", "polvo"] },
     { id: "class-plans", name: "class-plans", uses: ["juno"] },
   ] satisfies OfficeFolder[],
-  kelp: [
+  reach: [
     {
       id: "memory",
       name: "Memory",
-      short: "Memory",
-      icon: "learn",
-      blades: [
+      items: [
         { name: "each agent's own notes", reach: ["polvo", "scout", "pixel", "quill", "juno"] },
       ],
     },
     {
       id: "skills",
       name: "Skills",
-      short: "Skills",
-      icon: "skill",
-      blades: [
+      items: [
         { name: "Build a page", reach: ["pixel"] },
         { name: "Research brief", reach: ["scout"] },
         { name: "Write in the house voice", reach: ["quill", "pixel"] },
@@ -384,71 +377,37 @@ export const OFFICE = {
     {
       id: "connections",
       name: "Connections",
-      short: "Conn.",
-      icon: "plug",
-      blades: [
+      items: [
         { name: "Web search", reach: ["polvo", "scout", "pixel", "quill", "juno"] },
         { name: "GitHub", reach: ["pixel"] },
         { name: "Slack", reach: ["quill"] },
       ],
     },
-  ] satisfies OfficeKelp[],
-  /* What each agent's run is doing, step by step, while it works on the hero's job: the tail of
-     its log. The picture shows the latest one over a working octopus. */
-  steps: {
-    polvo: [
-      "reading your request",
-      "splitting it into two parts",
-      "asking Scout for the prices",
-      "asking Pixel for the page",
-      "waiting for the team",
-    ],
-    scout: [
-      "searching: beginner pottery classes nearby",
-      "reading studio 1 of 3",
-      "reading studio 2 of 3",
-      "reading studio 3 of 3",
-      "checking each price against its source",
-    ],
-    pixel: [
-      "reading Scout's three prices",
-      "creating class-prices/index.html",
-      "laying out three price cards",
-      "asking Quill for the top two lines",
-      "checking the page at phone width",
-    ],
-    quill: ["reading the three prices", "drafting two lines", "trimming them to your voice"],
-    juno: [],
-  } satisfies Record<OfficeWho, readonly string[]>,
-  lastStep: "Last step:",
-  /* the words the picture and its sentences are made of */
+  ] satisfies OfficeReach[],
+  /* the words the chart, its sentences and its list are made of */
   words: {
     hierarchy: "You lead Polvo. Polvo asks Scout, Pixel and Juno. Pixel asks Quill.",
     working: "Working",
     needs: "Needs you",
     done: "Done",
     failed: "Couldn't finish its last task",
+    failedWord: "Failed",
     paused: "Paused",
     workingIn: "Working in",
     for: "for",
     forLine: "For",
-    needsOk: "needs your OK",
     needsOkCap: "Needs your OK",
     worksIn: "Works in",
     scratch: "Works in a scratch copy, not in a folder.",
     youTalkTo: "You talk to",
     asks: "asks",
     canAsk: "can ask",
-    chatToo: "You can also chat with it directly.",
-    open: "Open the chat.",
     folder: "Folder",
-    atWork: "at work",
     hereNow: "Working here now:",
     nobodyHere: "Nobody is working here now.",
     canUseIt: "can use it.",
     canUseThem: "can use them.",
     and: "and",
-    more: "more waiting. Open the list.",
     folders: "Folders",
     reach: "What they can reach",
   },

@@ -20,17 +20,10 @@ import { Beats } from "./demos";
 import { useInView, useScript, useWidth } from "./hooks";
 import { Icon } from "./icons";
 import { beatAt, orgView, type OrgAgentId, type ScriptStep } from "./script";
+import { curve, px } from "./team-model";
 
 /** jsdom has no layout, and the first paint has not measured yet. */
 const FALLBACK_WIDTH = 720;
-
-const px = (n: number) => Math.round(n * 10) / 10;
-
-/** A soft S from a point down to a point: the same curve the app's team picture draws. */
-export function curve(x1: number, y1: number, x2: number, y2: number): string {
-  const bend = Math.max(28, (y2 - y1) / 2);
-  return `M ${px(x1)} ${px(y1)} C ${px(x1)} ${px(y1 + bend)}, ${px(x2)} ${px(y2 - bend)}, ${px(x2)} ${px(y2)}`;
-}
 
 export interface OrgLayout {
   width: number;
