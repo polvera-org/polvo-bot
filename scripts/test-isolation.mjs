@@ -34,7 +34,7 @@
 // Needs Docker with Compose 2.17 or newer. Never changes the Docker context.
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -147,6 +147,18 @@ function writeEnvFiles() {
     writeFileSync(path.join(configDir, name), body, { mode: 0o600 });
 }
 
+/**
+ * polvo's TMPDIR tmpfs, exactly as compose.yaml mounts it (one source: read from that file). The
+ * entrypoint refuses to start without it (review N7).
+ */
+function polvoTmpfs() {
+  const m = /^\s*-\s*(\/run\/polvo-tmp:\S+)\s*$/m.exec(
+    readFileSync(path.join(COMPOSE_DIR, "compose.yaml"), "utf8"),
+  );
+  if (!m) throw new Error("compose.yaml mounts no /run/polvo-tmp tmpfs");
+  return m[1];
+}
+
 /** A container of the image started like the workspace, without the stack: the entrypoint alone. */
 function entrypointRun(o) {
   const a = ["run", "--rm", "--init", "--cap-drop=ALL"];
@@ -158,6 +170,7 @@ function entrypointRun(o) {
     `seccomp=${path.join(COMPOSE_DIR, "seccomp.json")}`,
   );
   a.push("--tmpfs", "/run:size=16m");
+  if (o.tmpfs !== false) a.push("--tmpfs", polvoTmpfs());
   for (const [k, v] of Object.entries(o.env)) a.push("-e", `${k}=${v}`);
   a.push(
     `${IMAGE}:${TAG}`,
@@ -197,6 +210,14 @@ function entrypointChecks() {
       env: {},
       ok: false,
       want: /POLVO_AGENT_POOL must look like/,
+    },
+    {
+      name: "refuses to start without its TMPDIR tmpfs",
+      caps: full,
+      env: pool,
+      tmpfs: false,
+      ok: false,
+      want: /\/run\/polvo-tmp is not a tmpfs mount/,
     },
     {
       name: "drops a POLVO_WORKSPACE passed in from outside when it refuses",
