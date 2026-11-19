@@ -9,6 +9,20 @@
 **/*.env
 **/*.pem
 **/*.key
+# Token and key files tools leave in a working tree (foundation review m7). The root .npmrc is
+# tracked and holds only engine-strict, which the image's pinned Node never trips: out as well,
+# so a token added to it later stays out too.
+**/.npmrc
+**/.netrc
+**/.git-credentials
+**/.pgpass
+**/auth.json
+**/*.p12
+**/*.pfx
+**/id_rsa*
+**/id_dsa*
+**/id_ecdsa*
+**/id_ed25519*
 
 # Installed and built on the host.
 **/node_modules
