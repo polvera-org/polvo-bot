@@ -1,0 +1,532 @@
+#!/usr/bin/env bash
+# polvo: run the polvo stack that install.sh set up (README.md in deploy/workspace, "The polvo
+# command"). Installed as <install dir>/bin/polvo; the install dir is the folder above bin/
+# (POLVO_HOME overrides it).
+#
+#   polvo start                    pull the pinned image when missing, start, wait for /health
+#   polvo stop                     stop the containers (kept, with their volumes)
+#   polvo restart                  stop, then start the whole project
+#   polvo status                   containers, address, health
+#   polvo logs [service] [-f]      the last 200 lines (workspace, db or test-db; all by default)
+#   polvo verify                   the running API tests its walls again, line by line
+#   polvo doctor                   runtime, versions, ports, disk, isolation; never a secret
+#   polvo pull                     fetch the pinned image when it is missing
+#   polvo upgrade [version] [--digest sha256:...]
+#                                  backup, new files and image, start, health and verify;
+#                                  back to the previous version when any of it fails
+#   polvo rollback                 back to the version before the last upgrade
+#   polvo backup [file] [--include-secrets]
+#   polvo restore <file> [--force] [--yes]
+#   polvo uninstall [--delete-data] [--yes]
+#
+# Every call addresses the runtime install.sh recorded in .env (POLVO_DOCKER_CONTEXT or
+# POLVO_DOCKER_HOST), for that one process. Your current Docker context, ~/.docker/config.json and
+# your shell's settings are never changed. Compose settings exported in your shell (POLVO_VERSION,
+# COMPOSE_PROJECT_NAME, ...) are ignored: .env beside compose.yaml is the only source.
+set -euo pipefail
+umask 077
+
+say() { printf 'polvo: %s\n' "$*"; }
+warn() { printf 'polvo: WARN: %s\n' "$*" >&2; }
+die() {
+  printf 'polvo: ERROR: %s\n' "$*" >&2
+  exit 1
+}
+
+resolve_self() {
+  local p=$0 d
+  while [ -L "$p" ]; do
+    d=$(cd "$(dirname "$p")" && pwd)
+    p=$(readlink "$p")
+    case $p in /*) ;; *) p=$d/$p ;; esac
+  done
+  cd "$(dirname "$p")" && pwd
+}
+DIR=${POLVO_HOME:-$(dirname "$(resolve_self)")}
+ENV_FILE=$DIR/.env
+[ -f "$DIR/.polvo-install" ] && [ -f "$ENV_FILE" ] ||
+  die "no polvo install at $DIR (set POLVO_HOME, or run install.sh)"
+
+# The value of the last KEY= line of an env file; empty when absent. Never printed by callers
+# for secret keys.
+kv_get() {
+  [ -f "$1" ] || return 0
+  sed -n "s/^$2=//p" "$1" | tail -n 1
+}
+
+load_cfg() {
+  PROJECT=$(kv_get "$ENV_FILE" COMPOSE_PROJECT_NAME)
+  VERSION=$(kv_get "$ENV_FILE" POLVO_VERSION)
+  IMAGE=$(kv_get "$ENV_FILE" POLVO_IMAGE)
+  DIGEST=$(kv_get "$ENV_FILE" POLVO_IMAGE_DIGEST)
+  PORT=$(kv_get "$ENV_FILE" POLVO_HOST_PORT)
+  PAGES_PORT=$(kv_get "$ENV_FILE" POLVO_HOST_PAGES_PORT)
+  DATA_VOLUME=$(kv_get "$ENV_FILE" POLVO_DATA_VOLUME)
+  HARNESS_VOLUME=$(kv_get "$ENV_FILE" POLVO_HARNESS_VOLUME)
+  PG_VOLUME=$(kv_get "$ENV_FILE" POLVO_PG_VOLUME)
+  PG_IMAGE=$(kv_get "$ENV_FILE" POLVO_PG_IMAGE)
+  RT_CLI=$(kv_get "$ENV_FILE" POLVO_RUNTIME_CLI)
+  RT_CONTEXT=$(kv_get "$ENV_FILE" POLVO_DOCKER_CONTEXT)
+  RT_HOST=$(kv_get "$ENV_FILE" POLVO_DOCKER_HOST)
+  RT_COMPOSE=$(kv_get "$ENV_FILE" POLVO_COMPOSE)
+  RT_KIND=$(kv_get "$ENV_FILE" POLVO_RUNTIME)
+  RT_OWNED=$(kv_get "$ENV_FILE" POLVO_RUNTIME_OWNED)
+  SOURCE=$(kv_get "$ENV_FILE" POLVO_SOURCE)
+  : "${PROJECT:=polvo}" "${IMAGE:=ghcr.io/polvera-org/polvo}" "${PORT:=4420}" "${PAGES_PORT:=4430}"
+  : "${DATA_VOLUME:=${PROJECT}_data}" "${HARNESS_VOLUME:=${PROJECT}_harness}" "${PG_VOLUME:=${PROJECT}_pgdata}"
+  : "${PG_IMAGE:=pgvector/pgvector:0.8.0-pg17}" "${RT_CLI:=docker}" "${RT_COMPOSE:=plugin}"
+  [ -n "$VERSION" ] || die "POLVO_VERSION is not set in $ENV_FILE (run install.sh to repair)"
+  URL=http://localhost:$PORT
+  HEALTH_URL=http://127.0.0.1:$PORT/health
+}
+
+# Runs a command addressed at the recorded runtime, with none of the stack's settings taken from
+# the calling shell. The endpoint is passed to this one process only.
+run_rt() {
+  local a
+  a=(-u COMPOSE_PROJECT_NAME -u COMPOSE_FILE -u COMPOSE_PROFILES -u COMPOSE_ENV_FILES
+    -u POLVO_VERSION -u POLVO_IMAGE -u POLVO_IMAGE_DIGEST -u POLVO_BUILD -u POLVO_HOST_PORT
+    -u POLVO_HOST_PAGES_PORT -u POLVO_NET_SUBNET -u POLVO_NET_GATEWAY -u POLVO_TRUSTED_PROXY
+    -u POLVO_MEMORY -u POLVO_CPUS -u POLVO_CONFIG_DIR -u POLVO_DATA_VOLUME
+    -u POLVO_HARNESS_VOLUME -u POLVO_PG_VOLUME -u POLVO_PG_IMAGE -u POLVO_PG_PORT)
+  if [ -n "$RT_HOST" ]; then
+    a+=(-u DOCKER_CONTEXT "DOCKER_HOST=$RT_HOST" "CONTAINER_HOST=$RT_HOST")
+  elif [ -n "$RT_CONTEXT" ]; then
+    a+=(-u DOCKER_HOST -u CONTAINER_HOST "DOCKER_CONTEXT=$RT_CONTEXT")
+  fi
+  env "${a[@]}" "$@"
+}
+rt() { run_rt "$RT_CLI" "$@"; }
+compose_cmd() {
+  if [ "$RT_COMPOSE" = standalone ]; then echo docker-compose; else echo "$RT_CLI compose"; fi
+}
+dc() {
+  if [ "$RT_COMPOSE" = standalone ]; then
+    run_rt docker-compose --project-directory "$DIR" -f "$DIR/compose.yaml" "$@"
+  else
+    run_rt "$RT_CLI" compose --project-directory "$DIR" -f "$DIR/compose.yaml" "$@"
+  fi
+}
+
+# unique_tar <path without .tar>: that path with .tar, or with -2, -3 ... when it exists.
+unique_tar() {
+  local p=$1 i=1
+  while [ -e "$p.tar" ]; do
+    i=$((i + 1))
+    p=$1-$i
+  done
+  printf '%s.tar' "$p"
+}
+
+image_ref() { printf '%s:%s%s' "$IMAGE" "$VERSION" "${DIGEST:+@$DIGEST}"; }
+
+wait_health() {
+  local i=0 limit=${1:-180}
+  while [ "$i" -lt "$limit" ]; do
+    curl -fsS --max-time 3 -o /dev/null "$HEALTH_URL" 2>/dev/null && return 0
+    sleep 2
+    i=$((i + 2))
+  done
+  return 1
+}
+
+# The runtime must answer. Only a Colima profile install.sh created (POLVO_RUNTIME_OWNED) is
+# started from here; any other runtime is yours, and this only says how to start it.
+ensure_runtime() {
+  rt info >/dev/null 2>&1 && return 0
+  case $RT_OWNED in
+    colima:*)
+      local profile=${RT_OWNED#colima:} flags
+      command -v colima >/dev/null || die "colima is not installed any more (brew install colima)"
+      flags=(--activate=false)
+      # Captured first: `grep -q` stops reading early, and under pipefail the writer's SIGPIPE
+      # would count as a failure.
+      case $(colima start --help 2>&1 || true) in *--ssh-config*) flags+=(--ssh-config=false) ;; esac
+      say "starting polvo's own Colima VM ($profile)"
+      colima start "$profile" "${flags[@]}" || die "colima start $profile failed"
+      rt info >/dev/null 2>&1 || die "Colima ($profile) started but does not answer at $RT_HOST"
+      ;;
+    *)
+      die "the container runtime does not answer ($(endpoint_desc)). $(start_hint)"
+      ;;
+  esac
+}
+
+endpoint_desc() {
+  if [ -n "$RT_HOST" ]; then
+    printf 'DOCKER_HOST=%s' "$RT_HOST"
+  elif [ -n "$RT_CONTEXT" ]; then
+    printf 'context %s' "$RT_CONTEXT"
+  else printf '%s default' "$RT_CLI"; fi
+}
+
+start_hint() {
+  case "$RT_KIND:$RT_CONTEXT" in
+    docker-desktop:* | *:desktop-linux) echo "Open Docker Desktop and wait until it says the engine is running." ;;
+    colima:* | *:colima*) echo "Start Colima: colima start ${RT_CONTEXT#colima-}" ;;
+    orbstack:*) echo "Open OrbStack." ;;
+    rancher:*) echo "Open Rancher Desktop." ;;
+    podman:*) echo "Start Podman: podman machine start (macOS), or systemctl --user start podman.socket (Linux)." ;;
+    *) echo "Start Docker: sudo systemctl start docker (Linux), or open your Docker app (macOS)." ;;
+  esac
+}
+
+require_volumes() {
+  local v
+  for v in "$DATA_VOLUME" "$HARNESS_VOLUME" "$PG_VOLUME"; do
+    rt volume inspect "$v" >/dev/null 2>&1 || die "volume $v is missing: run $DIR/install.sh to repair (it creates missing volumes, never deletes one)"
+  done
+}
+
+cmd_pull() {
+  local ref
+  ensure_runtime
+  ref=$(image_ref)
+  if rt image inspect "$ref" >/dev/null 2>&1; then
+    say "image $ref is present"
+  else
+    say "pulling $ref"
+    rt pull "$ref" >&2 || die "could not pull $ref. Check the version and digest; no release is published yet, and a private package needs: docker login ghcr.io"
+  fi
+  if ! rt image inspect "$PG_IMAGE" >/dev/null 2>&1; then
+    say "pulling $PG_IMAGE"
+    rt pull "$PG_IMAGE" >&2 || die "could not pull $PG_IMAGE"
+  fi
+}
+
+cmd_start() {
+  ensure_runtime
+  require_volumes
+  cmd_pull
+  say "starting the stack (project $PROJECT)"
+  # --no-build: the compose file's build section is for a clone; here the image is pulled.
+  dc up -d --wait --no-build || die "the stack did not become healthy. See: polvo logs workspace"
+  wait_health 180 || die "$HEALTH_URL did not answer within 180 s. See: polvo logs workspace"
+  say "running at $URL"
+}
+
+cmd_stop() {
+  ensure_runtime
+  dc stop
+  say "stopped (containers and volumes kept; polvo start starts it again)"
+}
+
+cmd_restart() {
+  ensure_runtime
+  # The whole project, never one service: test-db joins the workspace's namespace (README.md).
+  dc stop
+  dc up -d --wait --no-build || die "the stack did not become healthy. See: polvo logs workspace"
+  wait_health 180 || die "$HEALTH_URL did not answer within 180 s"
+  say "running at $URL"
+}
+
+cmd_status() {
+  ensure_runtime
+  dc ps
+  if curl -fsS --max-time 3 -o /dev/null "$HEALTH_URL" 2>/dev/null; then
+    say "healthy at $URL (version $VERSION)"
+  else
+    say "not answering at $HEALTH_URL"
+    return 1
+  fi
+}
+
+cmd_logs() {
+  local follow=() svc=()
+  while [ $# -gt 0 ]; do
+    case $1 in
+      -f | --follow) follow=(--follow) ;;
+      workspace | db | test-db) svc=("$1") ;;
+      *) die "usage: polvo logs [workspace|db|test-db] [-f]" ;;
+    esac
+    shift
+  done
+  ensure_runtime
+  dc logs --tail 200 ${follow[@]+"${follow[@]}"} ${svc[@]+"${svc[@]}"}
+}
+
+cmd_verify() {
+  ensure_runtime
+  dc exec -T -u polvo workspace node /opt/polvo/current/apps/api/bin/polvo.mjs verify
+}
+
+cmd_doctor() {
+  local info compose_v free mode f v rc
+  say "install:   $DIR (project $PROJECT)"
+  say "system:    $(uname -s) $(uname -m)"
+  say "runtime:   ${RT_KIND:-unknown} via $(endpoint_desc)${RT_OWNED:+ (installed by polvo: $RT_OWNED)}"
+  if rt info >/dev/null 2>&1; then
+    if [ "$RT_CLI" = podman ]; then
+      info=$(rt info --format 'server {{.Version.Version}}, {{.Host.CPUs}} CPUs, {{.Host.MemTotal}} bytes, rootless {{.Host.Security.Rootless}}' 2>/dev/null || true)
+    else
+      info=$(rt info --format 'server {{.ServerVersion}} ({{.OperatingSystem}}), {{.NCPU}} CPUs, {{.MemTotal}} bytes, {{.SecurityOptions}}' 2>/dev/null || true)
+    fi
+    say "engine:    ${info:-answers}"
+  else
+    say "engine:    NOT answering. $(start_hint)"
+  fi
+  compose_v=$(dc version --short 2>/dev/null || echo "not found")
+  say "compose:   $(compose_cmd) $compose_v"
+  say "image:     $(image_ref)$(rt image inspect "$(image_ref)" >/dev/null 2>&1 && echo ' (present)' || echo ' (not pulled)')"
+  say "address:   $URL (pages: http://localhost:$PAGES_PORT)"
+  for v in "$DATA_VOLUME" "$HARNESS_VOLUME" "$PG_VOLUME"; do
+    if rt volume inspect "$v" >/dev/null 2>&1; then say "volume:    $v"; else say "volume:    $v MISSING"; fi
+  done
+  free=$(df -Pk "$DIR" 2>/dev/null | awk 'NR==2 {printf "%.1f GB free", $4/1048576}')
+  say "disk:      ${free:-unknown} on the install's disk (a Mac runtime's VM disk is separate: docker system df)"
+  for f in polvo.env postgres.env test-postgres.env; do
+    if [ -f "$DIR/$f" ]; then
+      if [ -n "$(find "$DIR/$f" -prune -perm 0600)" ]; then mode="mode 0600"; else mode="NOT mode 0600 (chmod 0600 $DIR/$f)"; fi
+      say "secrets:   $f, $mode"
+    else
+      say "secrets:   $f MISSING"
+    fi
+  done
+  if curl -fsS --max-time 3 -o /dev/null "$HEALTH_URL" 2>/dev/null; then
+    say "health:    ok"
+    say "isolation: the self-test, line by line:"
+    rc=0
+    dc exec -T -u polvo workspace node /opt/polvo/current/apps/api/bin/polvo.mjs verify || rc=$?
+    if [ "$rc" -eq 0 ]; then say "isolation: passed"; else say "isolation: FAILED (exit $rc)"; fi
+  else
+    say "health:    not answering at $HEALTH_URL (polvo start; polvo logs workspace)"
+    say "isolation: not tested (the stack is not running)"
+  fi
+}
+
+# The scripts in the install dir that backup and restore run, with the stack's settings.
+run_backup_script() {
+  local script=$1
+  shift
+  run_rt POLVO_COMPOSE_FILE="$DIR/compose.yaml" POLVO_CONFIG_DIR="$DIR" \
+    POLVO_COMPOSE_BIN="$(compose_cmd)" POLVO_DOCKER_BIN="$RT_CLI" \
+    POLVO_DATA_VOLUME="$DATA_VOLUME" POLVO_PG_IMAGE="$PG_IMAGE" POLVO_BACKUP_DIR="$DIR/backups" \
+    POLVO_HEALTH_URL="$HEALTH_URL" POLVO_VERSION_LABEL="$VERSION" \
+    bash "$DIR/$script" "$@"
+}
+
+cmd_backup() {
+  local file="" secrets=()
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --include-secrets) secrets=(--include-secrets) ;;
+      -*) die "usage: polvo backup [file] [--include-secrets]" ;;
+      *) file=$1 ;;
+    esac
+    shift
+  done
+  ensure_runtime
+  mkdir -p "$DIR/backups"
+  chmod 0700 "$DIR/backups"
+  [ -n "$file" ] || file=$(unique_tar "$DIR/backups/polvo-$PROJECT-$(date -u +%Y%m%dT%H%M%SZ)")
+  run_backup_script backup.sh --volume --out "$file" ${secrets[@]+"${secrets[@]}"}
+}
+
+cmd_restore() {
+  [ $# -ge 1 ] || die "usage: polvo restore <file> [--force] [--yes]"
+  ensure_runtime
+  mkdir -p "$DIR/backups"
+  chmod 0700 "$DIR/backups"
+  run_backup_script restore.sh --volume "$@"
+}
+
+# The files an upgrade replaces, kept so a failed one can be undone.
+SNAPSHOT_FILES=".env compose.yaml seccomp.json env.example postgres.env.example test-postgres.env.example install.sh backup.sh restore.sh bin/polvo"
+
+take_snapshot() {
+  local f
+  rm -rf "$DIR/rollback.new"
+  mkdir -p "$DIR/rollback.new/bin"
+  for f in $SNAPSHOT_FILES; do
+    [ -f "$DIR/$f" ] && cp -p "$DIR/$f" "$DIR/rollback.new/$f"
+  done
+  rm -rf "$DIR/rollback"
+  mv "$DIR/rollback.new" "$DIR/rollback"
+}
+
+# Puts the snapshot's files back, each by rename, so a script that is running keeps its own copy.
+restore_snapshot() {
+  local f
+  [ -f "$DIR/rollback/.env" ] || die "nothing to roll back to ($DIR/rollback is empty)"
+  for f in $SNAPSHOT_FILES; do
+    [ -f "$DIR/rollback/$f" ] || continue
+    cp -p "$DIR/rollback/$f" "$DIR/$f.rollback.$$"
+    mv "$DIR/$f.rollback.$$" "$DIR/$f"
+  done
+}
+
+clone_version() {
+  [ -f "$1/apps/api/src/compose.ts" ] || return 1
+  sed -n 's/^const API_VERSION = "\([^"]*\)";.*/\1/p' "$1/apps/api/src/compose.ts" | head -n 1
+}
+
+cmd_upgrade() {
+  local new="" digest="" old=$VERSION old_digest=$DIGEST backup_file why=""
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --digest)
+        [ $# -ge 2 ] || die "--digest needs a value"
+        digest=$2
+        shift
+        ;;
+      --digest=*) digest=${1#--digest=} ;;
+      -*) die "usage: polvo upgrade [version] [--digest sha256:...]" ;;
+      *) new=$1 ;;
+    esac
+    shift
+  done
+  if [ -z "$new" ]; then
+    case $SOURCE in
+      release | "") die "give the version to upgrade to: polvo upgrade <version> [--digest sha256:...] (the release notes list both)" ;;
+      *) new=$(clone_version "$SOURCE") || die "cannot read the version of the clone at $SOURCE" ;;
+    esac
+  fi
+  if [ "$new" = "$old" ] && [ "$digest" = "$old_digest" ]; then
+    say "already on $old; use polvo restart to restart"
+    return 0
+  fi
+  ensure_runtime
+  say "upgrade $old -> $new"
+  # 1. A backup first (as deploy.sh release does). No secrets in it.
+  mkdir -p "$DIR/backups"
+  chmod 0700 "$DIR/backups"
+  backup_file=$(unique_tar "$DIR/backups/pre-upgrade-$old-to-$new-$(date -u +%Y%m%dT%H%M%SZ)")
+  if [ -n "$(dc ps --status running -q db 2>/dev/null || true)" ]; then
+    run_backup_script backup.sh --volume --out "$backup_file" || die "the backup before the upgrade failed; nothing was changed"
+  else
+    warn "the database is not running: no backup taken before the upgrade"
+    backup_file=""
+  fi
+  # 2. The files and settings of now, to come back to.
+  take_snapshot
+  # 3. The new version's files and .env, through the installer (secrets are never rewritten).
+  if ! bash "$DIR/install.sh" --dir "$DIR" --version "$new" ${digest:+--digest "$digest"} \
+    --yes --no-open --no-start --from-upgrade; then
+    restore_snapshot
+    die "could not fetch $new; still on $old, nothing restarted"
+  fi
+  load_cfg
+  # 4. Pull before anything stops.
+  if ! (cmd_pull); then
+    restore_snapshot
+    die "could not pull $new; still on $old, nothing restarted"
+  fi
+  # 5. Start, health, the wall check. Any failure goes back.
+  if ! dc up -d --wait --no-build; then
+    why="the stack did not become healthy"
+  elif ! wait_health 180; then
+    why="$HEALTH_URL did not answer"
+  elif ! cmd_verify; then
+    why="the isolation check failed"
+  fi
+  if [ -n "$why" ]; then
+    warn "$why on $new; rolling back to $old"
+    restore_snapshot
+    load_cfg
+    dc up -d --wait --no-build || die "the rollback to $old did not become healthy either. See: polvo logs workspace"
+    wait_health 180 || warn "$old did not answer $HEALTH_URL after the rollback"
+    die "upgrade to $new failed ($why); back on $old. Migrations $new ran are not undone${backup_file:+; the database as it was before: $backup_file (polvo restore --force)}"
+  fi
+  say "upgraded to $new at $URL${backup_file:+ (backup from before: $backup_file)}"
+}
+
+cmd_rollback() {
+  local to
+  [ -f "$DIR/rollback/.env" ] || die "nothing to roll back to: no upgrade has run here"
+  to=$(kv_get "$DIR/rollback/.env" POLVO_VERSION)
+  ensure_runtime
+  say "rolling back $VERSION -> $to (migrations are not undone)"
+  restore_snapshot
+  load_cfg
+  cmd_pull
+  dc up -d --wait --no-build || die "$to did not become healthy. See: polvo logs workspace"
+  wait_health 180 || die "$HEALTH_URL did not answer"
+  say "back on $to at $URL"
+}
+
+tty_ok() {
+  [ -z "${POLVO_NONINTERACTIVE:-}" ] || return 1
+  [ -n "${POLVO_TTY:-}" ] || { [ -t 2 ] && { : </dev/tty; } 2>/dev/null; }
+}
+
+cmd_uninstall() {
+  local delete=0 yes=0 answer v
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --delete-data) delete=1 ;;
+      --yes | -y) yes=1 ;;
+      *) die "usage: polvo uninstall [--delete-data] [--yes]" ;;
+    esac
+    shift
+  done
+  ensure_runtime
+  say "stopping and removing the containers and the network of project $PROJECT"
+  dc down --remove-orphans
+  say "containers and network removed"
+  if [ "$delete" -eq 0 ] && [ "$yes" -eq 0 ] && tty_ok; then
+    printf 'Also delete all of polvo'"'"'s data? [y/N] ' >&2
+    read -r answer <"${POLVO_TTY:-/dev/tty}" || answer=""
+    case $answer in y | Y | yes) delete=1 ;; esac
+  fi
+  if [ "$delete" -eq 1 ]; then
+    cat >&2 <<EOF
+
+Deleting the data cannot be undone. Lost for good:
+  $PG_VOLUME   the database: every account, space, agent, chat, task and setting, and every
+                saved login (Claude token, Cursor key, GitHub, Slack), encrypted
+  $DATA_VOLUME     every space's repositories and checkouts, memory, published pages, agent homes
+  $HARNESS_VOLUME  the installed Claude Code and Cursor CLIs (only these can be installed again)
+Backups made with polvo backup are files and are not touched.
+EOF
+    if [ "$yes" -eq 1 ]; then
+      answer=delete
+    elif tty_ok; then
+      printf 'Type "delete" to delete them: ' >&2
+      read -r answer <"${POLVO_TTY:-/dev/tty}" || answer=""
+    else
+      die "deleting data needs --delete-data --yes, or a terminal to confirm; the volumes are kept"
+    fi
+    [ "$answer" = delete ] || die "cancelled; the volumes are kept"
+    for v in "$DATA_VOLUME" "$PG_VOLUME" "$HARNESS_VOLUME"; do
+      if rt volume inspect "$v" >/dev/null 2>&1; then
+        rt volume rm "$v" >/dev/null
+        say "deleted volume $v"
+      else
+        say "volume $v does not exist"
+      fi
+    done
+  else
+    say "kept the volumes $DATA_VOLUME, $PG_VOLUME and $HARNESS_VOLUME"
+    say "to delete the data later (cannot be undone): $(printf '%s ' "$RT_CLI" volume rm "$DATA_VOLUME" "$PG_VOLUME" "$HARNESS_VOLUME")"
+  fi
+  say "the settings and secrets stay in $DIR. CREDENTIALS_MASTER_KEY in $DIR/polvo.env is the only key to the saved logins in any backup made without --include-secrets; keep a copy before you remove the folder: rm -rf $DIR"
+  case $RT_OWNED in
+    colima:*) say "polvo installed Colima (profile ${RT_OWNED#colima:}). To remove it: colima delete ${RT_OWNED#colima:}; brew uninstall colima docker docker-compose" ;;
+  esac
+}
+
+usage() {
+  sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'
+  exit 2
+}
+
+load_cfg
+cmd=${1:-}
+[ $# -gt 0 ] && shift
+case $cmd in
+  start) cmd_start ;;
+  stop) cmd_stop ;;
+  restart) cmd_restart ;;
+  status) cmd_status ;;
+  logs) cmd_logs "$@" ;;
+  verify) cmd_verify ;;
+  doctor) cmd_doctor ;;
+  pull) cmd_pull ;;
+  upgrade) cmd_upgrade "$@" ;;
+  rollback) cmd_rollback ;;
+  backup) cmd_backup "$@" ;;
+  restore) cmd_restore "$@" ;;
+  uninstall) cmd_uninstall "$@" ;;
+  -h | --help | help | "") usage ;;
+  *) die "unknown command $cmd (polvo help)" ;;
+esac

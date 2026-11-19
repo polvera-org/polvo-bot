@@ -1,0 +1,1262 @@
+#!/usr/bin/env bash
+# install.sh: install polvo on a Mac or a Linux machine, in a container, isolated; or repair,
+# upgrade or remove that install. README.md in this folder, "Install", explains each step; the
+# design is docs/plans/workspace-container.design.md, sections 8 and 14. Read this file before you
+# run it.
+#
+#   ./install.sh                      asks before anything that changes your machine
+#   ./install.sh --dry-run            prints every action and changes nothing
+#   ./install.sh --yes --no-open      unattended. --yes answers the questions about polvo's own
+#                                     files and ports; it never installs a container runtime
+#                                     (that needs --install-runtime=<choice>) and never deletes data
+#   ./install.sh --uninstall [--delete-data]
+#   ./install.sh --help               every flag
+#
+# Steps: platform, tools, runtime (detect; install only with your yes), compose, resources, dir,
+# files, ports, config, secrets, image, volumes, start, verify, open. With --json, each step prints
+# one JSON line on stdout ({"step":..,"status":..,"message":..}) and everything else goes to
+# stderr, so a GUI can follow along.
+#
+# On your machine it only ever writes: the install dir (default ~/.polvo, mode 0700), the three
+# Docker volumes and the containers of its own Compose project. It never: changes your current
+# Docker context (`docker context use`), edits ~/.docker/config.json, ~/.ssh/config or a shell rc
+# file, installs a second runtime next to one you have, starts, stops or upgrades a runtime it did
+# not install, adds you to the `docker` group, runs sudo without your yes, or prints a secret.
+#
+# Exit codes: 0 done; 1 failed; 2 bad usage; 3 no usable runtime (none, declined, or not running);
+# 4 a runtime was installed and needs a step of yours (licence, group, login) before a re-run;
+# 5 the isolation check failed (the stack was stopped).
+set -euo pipefail
+umask 077
+
+# ── Settings a release or the owner changes ─────────────────────────────────────────────────
+# The version a release installs. A clone reads API_VERSION from apps/api/src/compose.ts instead.
+DEFAULT_VERSION=0.1.0
+DEFAULT_IMAGE=ghcr.io/polvera-org/polvo
+# Release assets live at <base>/v<version>/<file>, with a SHA256SUMS beside them. No release is
+# published yet, so this fails clearly until one is.
+RELEASE_BASE_URL=${POLVO_RELEASE_BASE_URL:-https://github.com/polvera-org/polvo-bot/releases/download}
+# Owner decision D4, still open: what to install on a Mac with no container runtime.
+#   auto            Colima when Homebrew is there (free, no GUI, no password), else Docker Desktop
+#   colima          always Colima (needs Homebrew)
+#   docker-desktop  always Docker Desktop (its licence: free under 250 employees and $10M revenue)
+# --install-runtime=<choice> overrides it for one run.
+MAC_RUNTIME_DEFAULT=auto
+COMPOSE_MIN=2.17.0
+COLIMA_PROFILE=polvo
+GET_DOCKER_URL=https://get.docker.com
+DESKTOP_URL=https://docs.docker.com/desktop/setup/install/mac-install/
+ROOTLESS_URL=https://docs.docker.com/engine/security/rootless/
+PG_IMAGE_DEFAULT=pgvector/pgvector:0.8.0-pg17
+# What an install dir holds, and where each comes from in a clone.
+SHIPPED_FILES="compose.yaml seccomp.json env.example postgres.env.example test-postgres.env.example polvo install.sh backup.sh restore.sh"
+
+# ── Output ──────────────────────────────────────────────────────────────────────────────────
+JSON=0
+DRY=0
+# fd 3 is the original stdout: the JSON lines go there. With --json, stdout is sent to stderr
+# (after the flags are read), so nothing else, not even a command's own output, lands among them.
+exec 3>&1
+human() { printf '%s\n' "$*"; }
+json_str() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | tr '\t\n' '  '; }
+# step <name> <start|ok|skip|warn|ask|fail|finished> <message>
+step() {
+  case "$DRY:$2" in 1:ok | 1:finished) set -- "$1" "$2" "(dry run, not done) $3" ;; esac
+  if [ "$JSON" -eq 1 ]; then
+    printf '{"step":"%s","status":"%s","message":"%s"}\n' "$1" "$2" "$(json_str "$3")" >&3
+  fi
+  case $2 in
+    start) human "==> $3" ;;
+    warn) human "    WARN: $3" ;;
+    fail) human "    FAILED: $3" ;;
+    *) human "    $3" ;;
+  esac
+}
+note() { human "    $*"; }
+CUR_STEP=setup
+fail() {
+  step "$CUR_STEP" fail "$1"
+  exit "${2:-1}"
+}
+usage_fail() {
+  printf 'install.sh: %s (install.sh --help)\n' "$1" >&2
+  exit 2
+}
+
+# Runs a command that changes something, or only prints it with --dry-run.
+run() {
+  if [ "$DRY" -eq 1 ]; then
+    note "[dry-run] would run: $*"
+    return 0
+  fi
+  "$@"
+}
+
+have() { command -v "$1" >/dev/null 2>&1; }
+
+# ── Questions ───────────────────────────────────────────────────────────────────────────────
+YES=0
+TTY=${POLVO_TTY:-/dev/tty}
+interactive() {
+  [ "$JSON" -eq 0 ] || return 1
+  [ -z "${POLVO_NONINTERACTIVE:-}" ] || return 1
+  [ -n "${POLVO_TTY:-}" ] && return 0
+  [ -t 2 ] && { : </dev/tty; } 2>/dev/null
+}
+# ask <question>: yes with --yes; else the answer typed on the terminal; no terminal: no.
+ask() {
+  local answer
+  [ "$YES" -eq 1 ] && return 0
+  interactive || return 1
+  printf '%s [y/N] ' "$1" >&2
+  read -r answer <"$TTY" || answer=""
+  case $answer in y | Y | yes | Yes) return 0 ;; esac
+  return 1
+}
+# ask_explicit <question>: like ask, but --yes does not count.
+ask_explicit() {
+  local answer
+  interactive || return 1
+  printf '%s [y/N] ' "$1" >&2
+  read -r answer <"$TTY" || answer=""
+  case $answer in y | Y | yes | Yes) return 0 ;; esac
+  return 1
+}
+
+# ── Flags ───────────────────────────────────────────────────────────────────────────────────
+DIR=${POLVO_HOME:-$HOME/.polvo}
+VERSION=""
+DIGEST=""
+DIGEST_SET=0
+IMAGE=""
+PROJECT=""
+PORT=""
+PAGES_PORT=""
+SUBNET=""
+INSTALL_RUNTIME=""
+SOURCE_ARG=""
+NO_OPEN=0
+NO_START=0
+FROM_UPGRADE=0
+WAIT_RUNTIME=""
+UNINSTALL=0
+DELETE_DATA=0
+
+usage() {
+  cat <<'EOF'
+install.sh: install, repair, upgrade or remove polvo in a container (deploy/workspace/README.md).
+
+  --dir <path>              install dir (default ~/.polvo; POLVO_HOME sets it too)
+  --version <v>             polvo version (default: the clone's, or this release's)
+  --digest sha256:<hex>     pin the image to this digest (from the release notes)
+  --image <name>            image name (default ghcr.io/polvera-org/polvo)
+  --project <name>          Compose project name (default polvo); volumes are <name>_data,
+                            <name>_harness, <name>_pgdata
+  --port <n>                host port of the app on 127.0.0.1 (default 4420)
+  --pages-port <n>          host port of published pages on 127.0.0.1 (default 4430)
+  --subnet <a.b.c.0/24>     the stack's bridge network (default 172.30.44.0/24)
+  --install-runtime=<x>     with no runtime present, install: colima or docker-desktop (macOS),
+                            get-docker (Linux), or none. This is your consent; --yes is not.
+  --wait-runtime[=<secs>]   when the runtime is installed but not running, wait for it (300 s)
+  --source <clone|release>  where the files come from: a clone's root folder, or "release"
+                            (POLVO_RELEASE_BASE_URL/v<version>/). Default: the clone this
+                            script is in, else what the install recorded, else release
+  --yes, -y                 answer yes to questions about polvo's own files and ports
+  --dry-run                 print every action; change nothing
+  --no-open                 do not open the browser at the end
+  --no-start                write files and settings only
+  --json                    one JSON line per step on stdout; no questions (use the flags)
+  --uninstall               stop and remove the containers (volumes and dir kept)
+  --delete-data             with --uninstall: also delete the volumes (asks again; with --yes
+                            it does not ask)
+EOF
+  exit 0
+}
+
+while [ $# -gt 0 ]; do
+  opt=$1
+  val=""
+  case $opt in
+    --*=*)
+      val=${opt#*=}
+      opt=${opt%%=*}
+      ;;
+  esac
+  case $opt in
+    --dir | --version | --digest | --image | --project | --port | --pages-port | --subnet | --source | --install-runtime)
+      if [ -z "$val" ]; then
+        [ $# -ge 2 ] || usage_fail "$opt needs a value"
+        val=$2
+        shift
+      fi
+      ;;
+  esac
+  case $opt in
+    --dir) DIR=$val ;;
+    --version) VERSION=$val ;;
+    --digest)
+      DIGEST=$val
+      DIGEST_SET=1
+      ;;
+    --image) IMAGE=$val ;;
+    --project) PROJECT=$val ;;
+    --port) PORT=$val ;;
+    --pages-port) PAGES_PORT=$val ;;
+    --subnet) SUBNET=$val ;;
+    --source) SOURCE_ARG=$val ;;
+    --install-runtime) INSTALL_RUNTIME=$val ;;
+    --wait-runtime) WAIT_RUNTIME=${val:-300} ;;
+    --yes | -y) YES=1 ;;
+    --dry-run) DRY=1 ;;
+    --no-open) NO_OPEN=1 ;;
+    --no-start) NO_START=1 ;;
+    --from-upgrade) FROM_UPGRADE=1 ;;
+    --json) JSON=1 ;;
+    --uninstall) UNINSTALL=1 ;;
+    --delete-data) DELETE_DATA=1 ;;
+    -h | --help) usage ;;
+    *) usage_fail "unknown option $1" ;;
+  esac
+  shift
+done
+[ "$JSON" -eq 0 ] || exec 1>&2
+
+case $INSTALL_RUNTIME in "" | colima | docker-desktop | get-docker | none) ;; *) usage_fail "--install-runtime is colima, docker-desktop, get-docker or none" ;; esac
+case $WAIT_RUNTIME in "" | *[!0-9]*) [ -z "$WAIT_RUNTIME" ] || usage_fail "--wait-runtime takes seconds" ;; esac
+for p in "$PORT" "$PAGES_PORT"; do
+  case $p in "") ;; *[!0-9]*) usage_fail "a port is a number" ;; *) [ "$p" -ge 1024 ] && [ "$p" -le 65535 ] || usage_fail "ports must be 1024-65535" ;; esac
+done
+case $PROJECT in "") ;; *[!a-z0-9_-]* | [!a-z0-9]*) usage_fail "--project: lower-case letters, digits, '-' and '_', starting with a letter or digit" ;; esac
+case $DIGEST in "" | sha256:[0-9a-f]*) ;; *) usage_fail "--digest is sha256:<64 hex>" ;; esac
+[ -z "$DIGEST" ] || [ ${#DIGEST} -eq 71 ] || usage_fail "--digest is sha256:<64 hex>"
+case $SUBNET in "" | [0-9]*.[0-9]*.[0-9]*.0/24) ;; *) usage_fail "--subnet is a /24 ending in .0/24, like 172.30.50.0/24" ;; esac
+case $DIR in /*) ;; *) DIR=$PWD/$DIR ;; esac
+DIR=${DIR%/}
+
+# ── Small helpers ───────────────────────────────────────────────────────────────────────────
+kv_get() {
+  [ -f "$1" ] || return 0
+  sed -n "s/^$2=//p" "$1" | tail -n 1
+}
+# kv_set <file> <key> <value>: replace the key's line or append it; never for secrets.
+kv_set() {
+  local tmp=$1.tmp.$$
+  if [ "$DRY" -eq 1 ]; then
+    note "[dry-run] would set $2=$3 in $1"
+    return 0
+  fi
+  if [ -f "$1" ]; then
+    awk -v k="$2" -v v="$3" 'index($0, k "=") == 1 { if (!d) { print k "=" v; d = 1 }; next } { print } END { if (!d) print k "=" v }' "$1" >"$tmp"
+  else
+    printf '%s=%s\n' "$2" "$3" >"$tmp"
+  fi
+  chmod 0600 "$tmp"
+  mv "$tmp" "$1"
+}
+sha256_of() {
+  if have sha256sum; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi
+}
+file_sig() { if [ -f "$1" ]; then sha256_of "$1"; else echo absent; fi; }
+# version_ge <a> <b>: a >= b, for dotted numbers; a leading v and a -suffix are ignored.
+version_ge() {
+  local a=${1#v} b=${2#v} i x y
+  a=${a%%[-+]*}
+  b=${b%%[-+]*}
+  for i in 1 2 3; do
+    x=$(printf '%s' "$a" | cut -d. -f"$i")
+    y=$(printf '%s' "$b" | cut -d. -f"$i")
+    x=${x:-0}
+    y=${y:-0}
+    case $x$y in *[!0-9]*) return 1 ;; esac
+    [ "$x" -gt "$y" ] && return 0
+    [ "$x" -lt "$y" ] && return 1
+  done
+  return 0
+}
+port_busy() { (exec 5<>"/dev/tcp/127.0.0.1/$1") >/dev/null 2>&1; }
+
+# ── 1. Platform ─────────────────────────────────────────────────────────────────────────────
+OS=""
+ARCH=""
+check_platform() {
+  CUR_STEP=platform
+  step platform start "Checking this machine"
+  case $(uname -s) in
+    Darwin) OS=macos ;;
+    Linux) OS=linux ;;
+    *) fail "$(uname -s) is not supported: polvo installs on macOS and Linux (Windows is planned)" ;;
+  esac
+  case $(uname -m) in
+    arm64 | aarch64) ARCH=arm64 ;;
+    x86_64 | amd64) ARCH=amd64 ;;
+    *) fail "the $(uname -m) processor is not supported (arm64 and amd64 only)" ;;
+  esac
+  step platform ok "$OS $ARCH"
+}
+
+check_tools() {
+  local t missing=""
+  CUR_STEP=tools
+  for t in curl openssl tar awk sed grep mktemp; do have "$t" || missing="$missing $t"; done
+  have sha256sum || have shasum || missing="$missing sha256sum"
+  [ -z "$missing" ] || fail "missing tools:$missing (install them, then run this again)"
+  step tools ok "curl, openssl, tar and friends are here"
+}
+
+# ── 2. The runtime ──────────────────────────────────────────────────────────────────────────
+RT_CLI=""
+RT_CONTEXT=""
+RT_HOST=""
+RT_COMPOSE=""
+RT_COMPOSE_VERSION=""
+RT_KIND=""
+RT_OWNED=""
+RT_ROOTLESS=0
+RT_MEM=0
+RT_NCPU=0
+STOPPED_HINT=""
+
+run_rt() {
+  local a
+  a=(-u COMPOSE_PROJECT_NAME -u COMPOSE_FILE -u COMPOSE_PROFILES -u COMPOSE_ENV_FILES)
+  if [ -n "$RT_HOST" ]; then
+    a+=(-u DOCKER_CONTEXT "DOCKER_HOST=$RT_HOST" "CONTAINER_HOST=$RT_HOST")
+  elif [ -n "$RT_CONTEXT" ]; then
+    a+=(-u DOCKER_HOST -u CONTAINER_HOST "DOCKER_CONTEXT=$RT_CONTEXT")
+  fi
+  env "${a[@]}" "$@"
+}
+rt() { run_rt "$RT_CLI" "$@"; }
+
+# Reads the server's facts into RT_*; returns 1 when it does not answer.
+probe_server() {
+  local line os name secopts
+  if [ "$RT_CLI" = podman ]; then
+    line=$(rt info --format '{{.Host.Distribution.Distribution}}|{{.Host.Hostname}}|{{.Version.Version}}|{{.Host.MemTotal}}|{{.Host.CPUs}}|{{.Host.Security.Rootless}}' 2>/dev/null) || return 1
+  else
+    line=$(rt info --format '{{.OperatingSystem}}|{{.Name}}|{{.ServerVersion}}|{{.MemTotal}}|{{.NCPU}}|{{.SecurityOptions}}' 2>/dev/null) || return 1
+  fi
+  [ -n "$line" ] || return 1
+  os=$(printf '%s' "$line" | cut -d'|' -f1)
+  name=$(printf '%s' "$line" | cut -d'|' -f2)
+  RT_MEM=$(printf '%s' "$line" | cut -d'|' -f4)
+  RT_NCPU=$(printf '%s' "$line" | cut -d'|' -f5)
+  secopts=$(printf '%s' "$line" | cut -d'|' -f6)
+  case $RT_MEM in "" | *[!0-9]*) RT_MEM=0 ;; esac
+  case $RT_NCPU in "" | *[!0-9]*) RT_NCPU=0 ;; esac
+  RT_ROOTLESS=0
+  case $secopts in *rootless* | true) RT_ROOTLESS=1 ;; esac
+  if [ "$RT_CLI" = podman ] || [ "$RT_KIND" = podman ]; then
+    RT_KIND=podman
+  else
+    case "$os|$name" in
+      "Docker Desktop"*) RT_KIND=docker-desktop ;;
+      *"|colima"*) RT_KIND=colima ;;
+      *"|lima"*) RT_KIND=lima ;;
+      OrbStack* | *orbstack*) RT_KIND=orbstack ;;
+      "Rancher Desktop"* | *rancher-desktop*) RT_KIND=rancher ;;
+      *)
+        # Captured, then matched: `grep -q` in a pipe fails under pipefail on the writer's SIGPIPE.
+        RT_KIND=docker-engine
+        case $(rt version --format '{{range .Server.Components}}{{.Name}} {{end}}' 2>/dev/null || true) in *Podman*) RT_KIND=podman ;; esac
+        ;;
+    esac
+  fi
+  [ "$OS" = linux ] && case $(command -v docker 2>/dev/null) in /snap/*) RT_KIND=snap-docker ;; esac
+  return 0
+}
+
+# Compose v2, at least COMPOSE_MIN: the plugin of the CLI, or a standalone docker-compose.
+probe_compose() {
+  local v
+  RT_COMPOSE=""
+  if [ "$RT_CLI" = docker ] && v=$(rt compose version --short 2>/dev/null) && version_ge "$v" "$COMPOSE_MIN"; then
+    RT_COMPOSE=plugin
+    RT_COMPOSE_VERSION=$v
+    return 0
+  fi
+  if have docker-compose && v=$(docker-compose version --short 2>/dev/null) && version_ge "$v" "$COMPOSE_MIN"; then
+    # The standalone binary is addressed by DOCKER_HOST; a context is turned into its host.
+    if [ -n "$RT_CONTEXT" ] && [ -z "$RT_HOST" ]; then
+      RT_HOST=$(docker context inspect "$RT_CONTEXT" --format '{{.Endpoints.docker.Host}}' 2>/dev/null) || return 1
+      RT_CONTEXT=""
+    fi
+    RT_COMPOSE=standalone
+    RT_COMPOSE_VERSION=$v
+    return 0
+  fi
+  return 1
+}
+
+hint_for_docker() {
+  local ctx=$1
+  case $ctx in
+    desktop-linux) echo "Docker Desktop is installed but not running: open it (open -a Docker) and wait until it says the engine is running." ;;
+    colima) echo "Colima is installed but not running: colima start" ;;
+    colima-*) echo "Colima is installed but not running: colima start ${ctx#colima-}" ;;
+    orbstack) echo "OrbStack is installed but not running: open it." ;;
+    rancher-desktop) echo "Rancher Desktop is installed but not running: open it." ;;
+    *)
+      if [ "$OS" = linux ]; then
+        case $RT_HOST in
+          *"/run/user/"*) echo "Rootless Docker is not running: systemctl --user start docker" ;;
+          *) echo "Docker is installed but not running: sudo systemctl start docker" ;;
+        esac
+      else
+        echo "docker is installed but its engine does not answer (context ${ctx:-default}): start the app that provides it (Docker Desktop, Colima, OrbStack)."
+      fi
+      ;;
+  esac
+}
+
+# Tries the docker CLI at the user's own current endpoint (DOCKER_HOST, else the current context).
+try_docker() {
+  have docker || return 1
+  RT_CLI=docker
+  RT_KIND=""
+  RT_CONTEXT=""
+  RT_HOST=""
+  case $(docker --version 2>/dev/null || true) in *[Pp]odman*) RT_KIND=podman ;; esac
+  if [ -n "${DOCKER_HOST:-}" ]; then
+    RT_HOST=$DOCKER_HOST
+  else
+    RT_CONTEXT=$(docker context show 2>/dev/null || true)
+  fi
+  if ! probe_server; then
+    STOPPED_HINT=$(hint_for_docker "$RT_CONTEXT")
+    return 2
+  fi
+  return 0
+}
+
+# Sets PODMAN_SOCK; 1: no machine at all, 2: there but not running.
+PODMAN_SOCK=""
+podman_socket() {
+  local line state path dir
+  PODMAN_SOCK=""
+  if [ "$OS" = macos ]; then
+    line=$(podman machine inspect --format '{{.State}}|{{.ConnectionInfo.PodmanSocket.Path}}' 2>/dev/null | head -n 1) || return 1
+    state=${line%%|*}
+    path=${line#*|}
+    [ -n "$path" ] || return 1
+    if [ "$state" != running ]; then
+      STOPPED_HINT="Podman is installed but its machine is not running: podman machine start"
+      return 2
+    fi
+    PODMAN_SOCK=unix://$path
+    return 0
+  fi
+  if [ -S /run/podman/podman.sock ] && [ -w /run/podman/podman.sock ]; then
+    PODMAN_SOCK=unix:///run/podman/podman.sock
+    return 0
+  fi
+  dir=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+  if [ -S "$dir/podman/podman.sock" ]; then
+    PODMAN_SOCK=unix://$dir/podman/podman.sock
+    return 0
+  fi
+  STOPPED_HINT="Podman is installed but its API socket is not on: systemctl --user enable --now podman.socket"
+  return 2
+}
+
+try_podman() {
+  local sock rc=0
+  have podman || return 1
+  podman_socket || rc=$?
+  [ "$rc" -eq 0 ] || return "$rc"
+  sock=$PODMAN_SOCK
+  RT_HOST=$sock
+  RT_CONTEXT=""
+  RT_KIND=podman
+  if have docker; then RT_CLI=docker; else RT_CLI=podman; fi
+  probe_server || {
+    STOPPED_HINT="Podman's socket $sock does not answer: podman machine start (macOS), systemctl --user start podman.socket (Linux)"
+    return 2
+  }
+  return 0
+}
+
+# A runtime this install recorded before (a re-run) is tried first, as it was recorded.
+try_recorded() {
+  local env=$DIR/.env
+  [ -f "$env" ] || return 1
+  RT_CLI=$(kv_get "$env" POLVO_RUNTIME_CLI)
+  RT_CONTEXT=$(kv_get "$env" POLVO_DOCKER_CONTEXT)
+  RT_HOST=$(kv_get "$env" POLVO_DOCKER_HOST)
+  RT_KIND=$(kv_get "$env" POLVO_RUNTIME)
+  RT_OWNED=$(kv_get "$env" POLVO_RUNTIME_OWNED)
+  [ -n "$RT_CLI" ] && have "$RT_CLI" || return 1
+  [ -n "$RT_CONTEXT$RT_HOST" ] || return 1
+  probe_server && return 0
+  case $RT_OWNED in
+    colima:*)
+      step runtime start "Starting polvo's own Colima VM (${RT_OWNED#colima:})"
+      colima_start "${RT_OWNED#colima:}"
+      probe_server && return 0
+      ;;
+  esac
+  STOPPED_HINT=$(hint_for_docker "$RT_CONTEXT")
+  return 2
+}
+
+detect_runtime() {
+  local rc stopped=0 hint="" waited=0
+  CUR_STEP=runtime
+  step runtime start "Looking for a container runtime (Docker or Podman)"
+  while :; do
+    rc=0
+    try_recorded || rc=$?
+    if [ "$rc" -eq 0 ]; then
+      probe_compose && break
+      fail "the runtime this install uses ($(endpoint_desc)) answers, but Compose v2 ($COMPOSE_MIN or newer) is gone; install it again"
+    fi
+    [ "$rc" -eq 2 ] && {
+      stopped=1
+      hint=$STOPPED_HINT
+    }
+    if [ "$rc" -eq 1 ]; then
+      RT_OWNED=""
+      rc=0
+      try_docker || rc=$?
+      if [ "$rc" -eq 0 ]; then
+        if probe_compose; then break; fi
+        fail "the docker CLI works but Compose v2 ($COMPOSE_MIN or newer) is missing: install the Docker Compose plugin (https://docs.docker.com/compose/install/). Compose v1 and podman-compose are not supported."
+      fi
+      [ "$rc" -eq 2 ] && {
+        stopped=1
+        hint=$STOPPED_HINT
+      }
+      rc=0
+      try_podman || rc=$?
+      if [ "$rc" -eq 0 ]; then
+        if probe_compose; then break; fi
+        fail "Podman works but no Compose v2 ($COMPOSE_MIN or newer) is installed: install docker-compose (brew install docker-compose, or your distribution's docker-compose v2). podman-compose is not supported."
+      fi
+      if [ "$rc" -eq 2 ]; then
+        stopped=1
+        [ -n "$hint" ] || hint=$STOPPED_HINT
+      fi
+    fi
+    [ "$stopped" -eq 1 ] || return 1
+    # Installed but not running: say how to start it, and wait only when asked to.
+    if [ "$waited" -eq 0 ]; then
+      step runtime ask "$hint"
+      if [ -n "$WAIT_RUNTIME" ] || ask_explicit "Wait here until it runs (up to 300 s)?"; then
+        waited=${WAIT_RUNTIME:-300}
+        note "waiting for the runtime (checking every 3 s)"
+      else
+        fail "the runtime is not running. $hint Then run this again." 3
+      fi
+    fi
+    [ "$waited" -gt 0 ] || fail "the runtime did not start in time. $hint" 3
+    sleep 3
+    waited=$((waited - 3))
+    [ "$waited" -gt 0 ] || fail "the runtime did not start in time. $hint" 3
+    stopped=0
+  done
+  step runtime ok "using $RT_KIND through $(endpoint_desc) (compose $RT_COMPOSE $RT_COMPOSE_VERSION); nothing about it is changed"
+  case $RT_KIND in
+    orbstack) step runtime warn "OrbStack has not been tested with polvo, and its licence is free for personal use only. The isolation check at the end decides." ;;
+    rancher) step runtime warn "Rancher Desktop (moby) has not been tested with polvo. The isolation check at the end decides." ;;
+    podman) step runtime warn "Podman: supported with polvo's seccomp profile (compose.yaml sets it). Not tested as much as Docker; the isolation check at the end decides." ;;
+    snap-docker) step runtime warn "Docker from snap has not been tested with polvo. The isolation check at the end decides." ;;
+    lima) step runtime warn "plain Lima has not been tested with polvo. The isolation check at the end decides." ;;
+  esac
+  if [ "$RT_ROOTLESS" -eq 1 ]; then
+    step runtime warn "rootless runtime: memory and CPU limits may not apply, and the API sees the container's own address for every client"
+    check_subuid
+  fi
+  return 0
+}
+
+endpoint_desc() {
+  if [ -n "$RT_HOST" ]; then
+    printf 'DOCKER_HOST=%s' "$RT_HOST"
+  elif [ -n "$RT_CONTEXT" ]; then
+    printf 'context %s' "$RT_CONTEXT"
+  else printf 'the default endpoint'; fi
+}
+
+# Rootless: the pool uids (up to 62063 inside) must fit the user's subordinate id range.
+check_subuid() {
+  local count
+  [ "$OS" = linux ] && [ -r /etc/subuid ] || return 0
+  count=$(awk -F: -v u="$(id -un)" '$1 == u { print $3; exit }' /etc/subuid)
+  [ -n "$count" ] || fail "rootless runtime, but $(id -un) has no range in /etc/subuid; polvo's run users (uids up to 62063) need at least 62100 ids"
+  [ "$count" -ge 62100 ] || fail "rootless runtime with $count subordinate ids in /etc/subuid; polvo's run users (uids up to 62063) need at least 62100 (usermod --add-subuids)"
+}
+
+# ── 2b. No runtime: explain, ask, and install only with a yes ───────────────────────────────
+mac_default_runtime() {
+  case $MAC_RUNTIME_DEFAULT in
+    colima | docker-desktop) echo "$MAC_RUNTIME_DEFAULT" ;;
+    *) if have brew; then echo colima; else echo docker-desktop; fi ;;
+  esac
+}
+
+explain_runtimes() {
+  if [ "$OS" = macos ]; then
+    human ""
+    human "polvo runs in a Linux container, so it needs a container runtime. None was found."
+    human "Two ways to get one (this installer never installs a second runtime next to one you have):"
+    human ""
+    human "  colima          Colima, a small Linux VM with the Docker engine, from Homebrew"
+    human "                  (brew install colima docker docker-compose). Free and open source,"
+    human "                  no window, no password. Runs in its own profile, \"$COLIMA_PROFILE\"; your"
+    human "                  Docker context and ~/.ssh/config are left as they are.$(have brew || printf ' Needs Homebrew, which is not installed.')"
+    human "  docker-desktop  Docker Desktop, the app. Free for personal use, education and companies"
+    human "                  under 250 employees and \$10M revenue; larger ones need a paid plan."
+    human "                  You accept its licence yourself in its window on first start."
+    human ""
+  else
+    human ""
+    human "polvo runs in a Linux container, so it needs Docker or Podman. None was found."
+    human ""
+    human "  get-docker      Docker Engine from Docker's own repository, through Docker's script"
+    human "                  ($GET_DOCKER_URL). It needs sudo. The script is downloaded first and"
+    human "                  its checksum shown; it runs only after your yes."
+    human "  by hand         your distribution's instructions: https://docs.docker.com/engine/install/"
+    human "  rootless        Docker without root: $ROOTLESS_URL"
+    human "                  (dockerd-rootless-setuptool.sh install). polvo runs on it with warnings."
+    human ""
+  fi
+}
+
+choose_runtime() {
+  local def answer
+  if [ "$OS" = macos ]; then def=$(mac_default_runtime); else def=get-docker; fi
+  if [ -n "$INSTALL_RUNTIME" ]; then
+    echo "$INSTALL_RUNTIME"
+    return 0
+  fi
+  if ! interactive; then
+    echo ""
+    return 0
+  fi
+  if [ "$OS" = macos ]; then
+    printf 'Install which? [colima/docker-desktop/none] (suggested: %s) ' "$def" >&2
+  else
+    printf 'Install Docker Engine with get.docker.com? [get-docker/none] (suggested: %s) ' "$def" >&2
+  fi
+  read -r answer <"$TTY" || answer=""
+  case $answer in
+    colima | docker-desktop | get-docker) echo "$answer" ;;
+    y | Y | yes) echo "$def" ;;
+    *) echo none ;;
+  esac
+}
+
+install_runtime() {
+  local choice def
+  CUR_STEP=runtime-install
+  explain_runtimes
+  if [ "$OS" = macos ]; then def=$(mac_default_runtime); else def=get-docker; fi
+  step runtime-install ask "no container runtime; suggested here: $def"
+  choice=$(choose_runtime)
+  case $choice in
+    "") fail "no container runtime. Install one, or run again with --install-runtime=$def (your consent to install it)" 3 ;;
+    none) fail "no container runtime, and none installed. Run again when you have one." 3 ;;
+    colima)
+      [ "$OS" = macos ] || fail "colima is offered on macOS only; on Linux use get-docker"
+      install_colima
+      ;;
+    docker-desktop)
+      [ "$OS" = macos ] || fail "Docker Desktop is offered on macOS only; on Linux use get-docker"
+      install_docker_desktop
+      ;;
+    get-docker)
+      [ "$OS" = linux ] || fail "get.docker.com supports Linux only"
+      install_get_docker
+      ;;
+  esac
+}
+
+COLIMA_HELP=""
+colima_flags() {
+  COLIMA_FLAGS=(--activate=false)
+  # Keeps ~/.ssh/config untouched. Newer Colima has the flag; without it, the file is checked
+  # before and after start, and put back byte for byte if Colima changed it.
+  case $COLIMA_HELP in *--ssh-config*) COLIMA_FLAGS+=(--ssh-config=false) ;; esac
+}
+
+# Starts polvo's own Colima profile without changing the current context or ~/.ssh/config.
+colima_start() {
+  local profile=$1 ssh_cfg=$HOME/.ssh/config before after keep="" docker_before docker_after
+  shift
+  COLIMA_HELP=$(colima start --help 2>&1 || true)
+  case $COLIMA_HELP in *--activate*) ;; *) fail "this Colima has no --activate flag, so starting it would switch your Docker context; upgrade Colima (brew upgrade colima)" ;; esac
+  colima_flags
+  before=$(file_sig "$ssh_cfg")
+  docker_before=$(file_sig "$HOME/.docker/config.json")
+  if [ "$DRY" -eq 0 ] && [ -f "$ssh_cfg" ]; then
+    keep=$(mktemp "${TMPDIR:-/tmp}/polvo-ssh-config.XXXXXX")
+    cp -p "$ssh_cfg" "$keep"
+  fi
+  run colima start "$profile" "${COLIMA_FLAGS[@]}" "$@" || {
+    [ -z "$keep" ] || rm -f "$keep"
+    fail "colima start $profile failed"
+  }
+  after=$(file_sig "$ssh_cfg")
+  if [ "$DRY" -eq 0 ] && [ "$before" != "$after" ]; then
+    if [ -n "$keep" ]; then
+      cp -p "$keep" "$ssh_cfg"
+      step runtime warn "Colima changed ~/.ssh/config; it was put back exactly as it was"
+    else
+      step runtime warn "Colima created ~/.ssh/config (there was none before); it is left in place"
+    fi
+  fi
+  [ -z "$keep" ] || rm -f "$keep"
+  docker_after=$(file_sig "$HOME/.docker/config.json")
+  [ "$docker_before" = "$docker_after" ] || step runtime warn "$HOME/.docker/config.json changed while Colima started (it should not have); check your current context: docker context show"
+}
+
+colima_size() {
+  local mem cpu
+  mem=$(sysctl -n hw.memsize 2>/dev/null || echo 8589934592)
+  cpu=$(sysctl -n hw.ncpu 2>/dev/null || echo 4)
+  mem=$((mem / 1073741824 / 2))
+  [ "$mem" -ge 4 ] || mem=4
+  [ "$mem" -le 8 ] || mem=8
+  cpu=$((cpu / 2))
+  [ "$cpu" -ge 2 ] || cpu=2
+  [ "$cpu" -le 4 ] || cpu=4
+  COLIMA_SIZE=(--cpu "$cpu" --memory "$mem" --disk 40)
+}
+
+install_colima() {
+  local sock=$HOME/.colima/$COLIMA_PROFILE/docker.sock
+  have brew || fail "Colima is installed with Homebrew, which is not here. Install Homebrew (https://brew.sh) or choose docker-desktop."
+  have docker && fail "a docker CLI is already on PATH; Homebrew's would shadow it. Not installing Colima next to it."
+  colima_size
+  step runtime-install start "Installing Colima, the docker CLI and docker-compose with Homebrew"
+  run brew install colima docker docker-compose || fail "brew install failed"
+  step runtime-install start "Starting Colima profile $COLIMA_PROFILE (${COLIMA_SIZE[*]}; the disk grows as needed)"
+  if [ "$DRY" -eq 1 ]; then
+    note "[dry-run] would run: colima start $COLIMA_PROFILE --activate=false --ssh-config=false --runtime docker ${COLIMA_SIZE[*]}"
+    step runtime-install finished "dry run: stopping here; the rest depends on the new runtime"
+    exit 0
+  fi
+  colima_start "$COLIMA_PROFILE" --runtime docker "${COLIMA_SIZE[@]}"
+  RT_CLI=docker
+  RT_CONTEXT=""
+  RT_HOST=unix://$sock
+  RT_KIND=colima
+  RT_OWNED=colima:$COLIMA_PROFILE
+  probe_server || fail "Colima started but its engine does not answer at $RT_HOST"
+  probe_compose || fail "docker-compose from Homebrew does not work against Colima"
+  step runtime-install ok "Colima runs in profile $COLIMA_PROFILE ($RT_HOST). Your current Docker context was not changed. To start it after a reboot: polvo start"
+}
+
+install_docker_desktop() {
+  step runtime-install start "Docker Desktop"
+  human "    Docker Desktop's licence: free for personal use, education, non-commercial open source"
+  human "    and companies under 250 employees and \$10M revenue; others need a paid plan."
+  if have brew; then
+    run brew install --cask docker-desktop || fail "brew install --cask docker-desktop failed"
+  else
+    if have open; then run open "$DESKTOP_URL"; fi
+    note "download it from $DESKTOP_URL"
+  fi
+  step runtime-install finished "Open Docker Desktop from Applications, accept its licence, wait until it says the engine is running, then run this installer again."
+  exit 4
+}
+
+install_get_docker() {
+  local tmpd script sum p
+  have docker && fail "docker is already installed; get.docker.com would replace its packages. Not running it."
+  have podman && fail "podman is installed; get.docker.com would install a second runtime next to it. Not running it."
+  if have dpkg; then
+    for p in docker.io podman-docker docker-compose docker-compose-v2 containerd runc; do
+      if dpkg -s "$p" >/dev/null 2>&1; then fail "the package $p is installed, which conflicts with Docker's packages; remove it first (https://docs.docker.com/engine/install/)"; fi
+    done
+  fi
+  if have snap && snap list docker >/dev/null 2>&1; then fail "Docker from snap is installed; not installing a second Docker next to it"; fi
+  step runtime-install start "Downloading Docker's install script ($GET_DOCKER_URL)"
+  if [ "$DRY" -eq 1 ]; then
+    note "[dry-run] would download $GET_DOCKER_URL, show its sha256, run it with --dry-run, then: sudo sh <file>"
+    step runtime-install finished "dry run: stopping here"
+    exit 0
+  fi
+  tmpd=$(mktemp -d "${TMPDIR:-/tmp}/polvo-get-docker.XXXXXX")
+  script=$tmpd/get-docker.sh
+  curl -fsSL --proto '=https' --tlsv1.2 -o "$script" "$GET_DOCKER_URL" || fail "could not download $GET_DOCKER_URL"
+  sum=$(sha256_of "$script")
+  note "saved to $script ($(wc -l <"$script" | tr -d ' ') lines), sha256 $sum"
+  note "read it before you go on: less $script"
+  note "what it will do (its own --dry-run):"
+  sh "$script" --dry-run 2>&1 | sed 's/^/      /' || true
+  note "the command: sudo sh $script"
+  if [ "$INSTALL_RUNTIME" != get-docker ] && ! ask_explicit "Run it now with sudo?"; then
+    fail "not run. To install later: sudo sh $script" 3
+  fi
+  sudo sh "$script" || fail "Docker's install script failed"
+  step runtime-install finished "Docker Engine is installed. You are NOT in the docker group: membership is equivalent to root on this machine, so it is your call. Either: sudo usermod -aG docker $(id -un) and log in again; or set up rootless Docker ($ROOTLESS_URL). Then run this installer again."
+  exit 4
+}
+
+# ── 3. Resources ────────────────────────────────────────────────────────────────────────────
+POLVO_MEMORY=""
+MAX_RUNS=4
+size_resources() {
+  local gib free_kb
+  CUR_STEP=resources
+  gib=$((RT_MEM / 1073741824))
+  if [ "$RT_MEM" -eq 0 ]; then
+    POLVO_MEMORY=6g
+    step resources warn "the runtime did not report its memory; using the default cap of 6g"
+  else
+    POLVO_MEMORY=$((RT_MEM * 3 / 4 / 1073741824))
+    [ "$POLVO_MEMORY" -ge 2 ] || POLVO_MEMORY=2
+    [ "$POLVO_MEMORY" -le 6 ] || POLVO_MEMORY=6
+    [ "$POLVO_MEMORY" -ge 6 ] && MAX_RUNS=4
+    [ "$POLVO_MEMORY" -lt 6 ] && MAX_RUNS=2
+    [ "$POLVO_MEMORY" -lt 4 ] && MAX_RUNS=1
+    POLVO_MEMORY=${POLVO_MEMORY}g
+    if [ "$RT_MEM" -lt 6442450944 ]; then
+      step resources warn "the runtime has $gib GiB of memory; 6 GiB or more is recommended. polvo gets $POLVO_MEMORY and $MAX_RUNS run(s) at once"
+    else
+      step resources ok "$gib GiB and ${RT_NCPU} CPUs in the runtime: polvo gets $POLVO_MEMORY and up to $MAX_RUNS runs at once"
+    fi
+  fi
+  free_kb=$(df -Pk "$(existing_parent "$DIR")" 2>/dev/null | awk 'NR == 2 { print $4 }')
+  case $free_kb in "" | *[!0-9]*) free_kb=0 ;; esac
+  if [ "$free_kb" -gt 0 ] && [ "$free_kb" -lt 20971520 ]; then
+    step resources warn "$((free_kb / 1048576)) GB free on this disk; 20 GB or more is recommended (the image, the database, repositories and the CLIs)"
+  fi
+}
+existing_parent() {
+  local d=$1
+  while [ ! -d "$d" ]; do d=$(dirname "$d"); done
+  echo "$d"
+}
+
+# ── 4. The install dir and its files ────────────────────────────────────────────────────────
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+SOURCE=""
+clone_root_of() {
+  local root
+  root=$(cd "$1" 2>/dev/null && pwd) || return 1
+  [ -f "$root/deploy/workspace/compose.yaml" ] && [ -f "$root/deploy/homelab/backup.sh" ] &&
+    [ -f "$root/apps/api/src/compose.ts" ] || return 1
+  echo "$root"
+}
+clone_version() {
+  sed -n 's/^const API_VERSION = "\([^"]*\)";.*/\1/p' "$1/apps/api/src/compose.ts" | head -n 1
+}
+
+choose_source() {
+  local recorded
+  recorded=$(kv_get "$DIR/.env" POLVO_SOURCE)
+  case $SOURCE_ARG in
+    release) SOURCE=release ;;
+    "")
+      if SOURCE=$(clone_root_of "$SCRIPT_DIR/../.."); then
+        :
+      elif [ -n "$recorded" ] && [ "$recorded" != release ]; then
+        SOURCE=$(clone_root_of "$recorded") || usage_fail "the recorded source $recorded is not a clone any more; use --source release or --source <clone>"
+      else
+        SOURCE=release
+      fi
+      ;;
+    *) SOURCE=$(clone_root_of "$SOURCE_ARG") || usage_fail "--source $SOURCE_ARG is not a polvo clone (no deploy/workspace/compose.yaml)" ;;
+  esac
+  if [ -z "$VERSION" ]; then
+    if [ "$FROM_UPGRADE" -eq 0 ] && [ -f "$DIR/.env" ] && [ "$SOURCE" = release ]; then
+      VERSION=$(kv_get "$DIR/.env" POLVO_VERSION)
+    fi
+    if [ -z "$VERSION" ]; then
+      if [ "$SOURCE" = release ]; then VERSION=$DEFAULT_VERSION; else VERSION=$(clone_version "$SOURCE"); fi
+    fi
+  fi
+  [ -n "$VERSION" ] || fail "could not tell which version to install; give --version"
+}
+
+prepare_dir() {
+  CUR_STEP=dir
+  step dir start "Install dir $DIR"
+  if [ -e "$DIR" ] && [ ! -d "$DIR" ]; then fail "$DIR exists and is not a folder"; fi
+  if [ -d "$DIR" ] && [ ! -f "$DIR/.polvo-install" ] && [ -n "$(ls -A "$DIR" 2>/dev/null)" ]; then
+    fail "$DIR exists, is not empty and is not a polvo install; choose another with --dir"
+  fi
+  if [ -f "$DIR/.polvo-install" ]; then
+    step dir ok "existing install: this run repairs or upgrades it; your secrets and data are kept"
+    EXISTING=1
+  else
+    EXISTING=0
+  fi
+  run mkdir -p "$DIR/bin" "$DIR/backups"
+  run chmod 0700 "$DIR" "$DIR/backups"
+  if [ "$DRY" -eq 0 ] && [ ! -f "$DIR/.polvo-install" ]; then
+    printf 'This folder is a polvo install (install.sh). Settings and secrets: .env, polvo.env, postgres.env,\ntest-postgres.env. Commands: bin/polvo help. Remove the stack first: bin/polvo uninstall\n' >"$DIR/.polvo-install"
+  fi
+  [ "$EXISTING" -eq 1 ] || step dir ok "created, readable by you only"
+}
+
+src_path() {
+  case $1 in
+    backup.sh | restore.sh) echo "$SOURCE/deploy/homelab/$1" ;;
+    *) echo "$SOURCE/deploy/workspace/$1" ;;
+  esac
+}
+dest_path() { if [ "$1" = polvo ]; then echo "$DIR/bin/polvo"; else echo "$DIR/$1"; fi; }
+
+fetch_files() {
+  local stage f url sum want
+  CUR_STEP=files
+  if [ "$SOURCE" = release ]; then
+    step files start "Fetching the files of polvo $VERSION from $RELEASE_BASE_URL/v$VERSION/"
+  else
+    step files start "Copying the files of polvo $VERSION from the clone at $SOURCE"
+  fi
+  if [ "$DRY" -eq 1 ]; then
+    for f in $SHIPPED_FILES; do
+      if [ "$SOURCE" = release ]; then note "[dry-run] would download $RELEASE_BASE_URL/v$VERSION/$f -> $(dest_path "$f")"; else note "[dry-run] would copy $(src_path "$f") -> $(dest_path "$f")"; fi
+    done
+    return 0
+  fi
+  stage=$(mktemp -d "$DIR/.stage.XXXXXX")
+  # shellcheck disable=SC2064 # the path is fixed now
+  trap "rm -rf -- '$stage'" EXIT
+  if [ "$SOURCE" = release ]; then
+    for f in SHA256SUMS $SHIPPED_FILES; do
+      url=$RELEASE_BASE_URL/v$VERSION/$f
+      curl -fsSL --proto '=https' --tlsv1.2 -o "$stage/$f" "$url" ||
+        fail "cannot download $url. Either release v$VERSION does not exist (no release is published yet), or this machine is offline. From a clone, run deploy/workspace/install.sh there; or set POLVO_RELEASE_BASE_URL."
+    done
+    for f in $SHIPPED_FILES; do
+      want=$(awk -v f="$f" '$2 == f || $2 == "*" f { print $1; exit }' "$stage/SHA256SUMS")
+      sum=$(sha256_of "$stage/$f")
+      [ -n "$want" ] && [ "$want" = "$sum" ] || fail "$f does not match the release's SHA256SUMS; nothing was installed"
+    done
+  else
+    for f in $SHIPPED_FILES; do
+      cp "$(src_path "$f")" "$stage/$f" || fail "cannot read $(src_path "$f")"
+    done
+  fi
+  for f in $SHIPPED_FILES; do
+    case $f in polvo | *.sh) chmod 0700 "$stage/$f" ;; *) chmod 0600 "$stage/$f" ;; esac
+    if [ -f "$(dest_path "$f")" ] && cmp -s "$stage/$f" "$(dest_path "$f")"; then continue; fi
+    # By rename: a script that is running (polvo upgrade) keeps reading its own copy.
+    mv "$stage/$f" "$(dest_path "$f")"
+    note "wrote $(dest_path "$f")"
+  done
+  rm -rf -- "$stage"
+  trap - EXIT
+  step files ok "files of $VERSION in place"
+}
+
+# ── 5. Ports and network ────────────────────────────────────────────────────────────────────
+own_stack_running() {
+  [ -n "$(rt ps -q --filter "label=com.docker.compose.project=$PROJECT" --filter "label=com.docker.compose.service=workspace" 2>/dev/null)" ]
+}
+
+# pick_port <wanted> <other port to avoid>: sets PICKED to the port to use.
+PICKED=""
+pick_port() {
+  local want=$1 avoid=$2 p i=0
+  if [ "$want" != "$avoid" ] && ! port_busy "$want"; then
+    PICKED=$want
+    return 0
+  fi
+  p=$want
+  while [ "$i" -lt 100 ]; do
+    p=$((p + 1))
+    i=$((i + 1))
+    [ "$p" != "$avoid" ] || continue
+    port_busy "$p" || break
+  done
+  [ "$i" -lt 100 ] || fail "no free port near $want"
+  step ports ask "port $want on 127.0.0.1 is in use by something else (it is left alone); $p is free"
+  ask "Use $p instead of $want?" || fail "port $want is in use. Free it, or choose one: --port / --pages-port"
+  PICKED=$p
+}
+
+choose_ports() {
+  local old_port old_pages
+  CUR_STEP=ports
+  old_port=$(kv_get "$DIR/.env" POLVO_HOST_PORT)
+  old_pages=$(kv_get "$DIR/.env" POLVO_HOST_PAGES_PORT)
+  PORT=${PORT:-${old_port:-4420}}
+  PAGES_PORT=${PAGES_PORT:-${old_pages:-4430}}
+  [ "$PORT" != "$PAGES_PORT" ] || usage_fail "--port and --pages-port must differ"
+  if own_stack_running && [ "$PORT" = "$old_port" ] && [ "$PAGES_PORT" = "$old_pages" ]; then
+    step ports ok "$PORT and $PAGES_PORT (this install's running stack holds them)"
+    return 0
+  fi
+  pick_port "$PORT" "$PAGES_PORT"
+  PORT=$PICKED
+  pick_port "$PAGES_PORT" "$PORT"
+  PAGES_PORT=$PICKED
+  step ports ok "app on 127.0.0.1:$PORT, pages on 127.0.0.1:$PAGES_PORT"
+}
+
+# in_list <word> <newline-separated list>
+in_list() {
+  local x
+  for x in $2; do [ "$x" = "$1" ] && return 0; done
+  return 1
+}
+
+choose_subnet() {
+  local used n old
+  old=$(kv_get "$DIR/.env" POLVO_NET_SUBNET)
+  if [ -n "$SUBNET" ]; then
+    :
+  elif [ -n "$old" ]; then
+    SUBNET=$old
+    return 0
+  else
+    SUBNET=172.30.44.0/24
+  fi
+  used=$(rt network ls -q 2>/dev/null | while read -r id; do
+    rt network inspect "$id" --format '{{.Name}} {{range .IPAM.Config}}{{.Subnet}} {{end}}' 2>/dev/null
+  done | awk -v own="${PROJECT}_polvo_net" '$1 != own { for (i = 2; i <= NF; i++) print $i }')
+  if in_list "$SUBNET" "$used"; then
+    [ -z "$(kv_get "$DIR/.env" POLVO_NET_SUBNET)" ] || fail "the network $SUBNET is used by another Docker network; choose one with --subnet"
+    # 172.30.46 is the development stack's, 172.30.48 the isolation suite's.
+    for n in 50 51 52 53 54 55 56 57 58 59; do
+      if ! in_list "172.30.$n.0/24" "$used"; then
+        step ports warn "the network $SUBNET is taken by another Docker network; using 172.30.$n.0/24"
+        SUBNET=172.30.$n.0/24
+        return 0
+      fi
+    done
+    fail "no free 172.30.x.0/24 network; choose one with --subnet"
+  fi
+}
+
+# ── 6. Settings (.env) and secrets ──────────────────────────────────────────────────────────
+write_settings() {
+  local env=$DIR/.env old_version old_digest gw
+  CUR_STEP=config
+  gw=${SUBNET%.0/24}.1
+  old_version=$(kv_get "$env" POLVO_VERSION)
+  old_digest=$(kv_get "$env" POLVO_IMAGE_DIGEST)
+  [ "$DIGEST_SET" -eq 1 ] || [ "$old_version" != "$VERSION" ] || DIGEST=$old_digest
+  if [ "$DRY" -eq 0 ] && [ ! -f "$env" ]; then
+    printf '# Settings Compose reads for this install (README.md in the repository'"'"'s deploy/workspace,\n# "Settings Compose reads"). Written by install.sh; a re-run keeps what you changed. No secrets here.\n' >"$env"
+    chmod 0600 "$env"
+  fi
+  if [ -n "$old_version" ] && [ "$old_version$old_digest" != "$VERSION$DIGEST" ]; then
+    kv_set "$env" POLVO_PREVIOUS_VERSION "$old_version"
+    kv_set "$env" POLVO_PREVIOUS_DIGEST "$old_digest"
+  fi
+  kv_set "$env" COMPOSE_PROJECT_NAME "$PROJECT"
+  kv_set "$env" POLVO_VERSION "$VERSION"
+  kv_set "$env" POLVO_IMAGE "$IMAGE"
+  kv_set "$env" POLVO_IMAGE_DIGEST "$DIGEST"
+  kv_set "$env" POLVO_HOST_PORT "$PORT"
+  kv_set "$env" POLVO_HOST_PAGES_PORT "$PAGES_PORT"
+  kv_set "$env" POLVO_NET_SUBNET "$SUBNET"
+  kv_set "$env" POLVO_NET_GATEWAY "$gw"
+  [ -n "$(kv_get "$env" POLVO_MEMORY)" ] || kv_set "$env" POLVO_MEMORY "$POLVO_MEMORY"
+  [ -n "$(kv_get "$env" POLVO_DATA_VOLUME)" ] || kv_set "$env" POLVO_DATA_VOLUME "${PROJECT}_data"
+  [ -n "$(kv_get "$env" POLVO_HARNESS_VOLUME)" ] || kv_set "$env" POLVO_HARNESS_VOLUME "${PROJECT}_harness"
+  [ -n "$(kv_get "$env" POLVO_PG_VOLUME)" ] || kv_set "$env" POLVO_PG_VOLUME "${PROJECT}_pgdata"
+  [ -n "$(kv_get "$env" POLVO_PG_IMAGE)" ] || kv_set "$env" POLVO_PG_IMAGE "$PG_IMAGE_DEFAULT"
+  # How the polvo command reaches the runtime: for its own processes only.
+  kv_set "$env" POLVO_RUNTIME "$RT_KIND"
+  kv_set "$env" POLVO_RUNTIME_CLI "$RT_CLI"
+  kv_set "$env" POLVO_DOCKER_CONTEXT "$RT_CONTEXT"
+  kv_set "$env" POLVO_DOCKER_HOST "$RT_HOST"
+  kv_set "$env" POLVO_COMPOSE "$RT_COMPOSE"
+  kv_set "$env" POLVO_RUNTIME_OWNED "$RT_OWNED"
+  kv_set "$env" POLVO_SOURCE "$SOURCE"
+  step config ok "settings in $env (polvo $VERSION${DIGEST:+@$DIGEST}, project $PROJECT)"
+}
+
+# Writes the three secret files once, 0600. Secrets go through the environment of awk, never
+# its arguments (visible to ps), and are never printed. A re-run never rewrites a secret.
+write_secrets() {
+  local have_n=0 f pg tpg auth key token stage
+  CUR_STEP=secrets
+  for f in polvo.env postgres.env test-postgres.env; do [ -f "$DIR/$f" ] && have_n=$((have_n + 1)); done
+  if [ "$have_n" -eq 3 ]; then
+    update_urls
+    step secrets ok "kept the existing secrets (polvo.env, postgres.env, test-postgres.env; never rewritten)"
+    return 0
+  fi
+  [ "$have_n" -eq 0 ] || fail "only some of polvo.env, postgres.env, test-postgres.env are in $DIR. Not overwriting any: restore the missing ones from your copy, or move all three away to make new ones (saved logins in the database then become unreadable)"
+  if [ "$DRY" -eq 1 ]; then
+    note "[dry-run] would generate the database passwords, BETTER_AUTH_SECRET, CREDENTIALS_MASTER_KEY and POLVO_SETUP_TOKEN with openssl rand into polvo.env, postgres.env and test-postgres.env (0600)"
+    return 0
+  fi
+  pg=$(openssl rand -hex 24)
+  tpg=$(openssl rand -hex 24)
+  auth=$(openssl rand -hex 32)
+  key=$(openssl rand -hex 32)
+  token=$(openssl rand -hex 16)
+  [ ${#pg} -eq 48 ] && [ ${#tpg} -eq 48 ] && [ ${#auth} -eq 64 ] && [ ${#key} -eq 64 ] && [ ${#token} -eq 32 ] ||
+    fail "openssl rand did not give the expected output"
+  stage=$(mktemp -d "$DIR/.secrets.XXXXXX")
+  PG="$pg" TPG="$tpg" AUTH="$auth" KEY="$key" TOKEN="$token" PORT="$PORT" PAGES="$PAGES_PORT" RUNS="$MAX_RUNS" \
+    awk '
+      /^DATABASE_URL=/ { print "DATABASE_URL=postgres://polvo:" ENVIRON["PG"] "@db:5432/polvo"; next }
+      /^POLVO_TEST_PG_URL=/ { print "POLVO_TEST_PG_URL=postgres://postgres:" ENVIRON["TPG"] "@127.0.0.1:5442/postgres"; next }
+      /^POLVO_PUBLIC_URL=/ { print "POLVO_PUBLIC_URL=http://localhost:" ENVIRON["PORT"]; next }
+      /^POLVO_PAGES_URL=/ { print "POLVO_PAGES_URL=http://localhost:" ENVIRON["PAGES"]; next }
+      /^BETTER_AUTH_SECRET=/ { print "BETTER_AUTH_SECRET=" ENVIRON["AUTH"]; next }
+      /^CREDENTIALS_MASTER_KEY=/ { print "CREDENTIALS_MASTER_KEY=" ENVIRON["KEY"]; next }
+      /^POLVO_SETUP_TOKEN=/ { print "POLVO_SETUP_TOKEN=" ENVIRON["TOKEN"]; next }
+      /^POLVO_MAX_RUNS=/ { print "POLVO_MAX_RUNS=" ENVIRON["RUNS"]; next }
+      /^#POLVO_REQUIRE_ISOLATION=1/ { print "POLVO_REQUIRE_ISOLATION=1"; next }
+      { print }
+    ' "$DIR/env.example" >"$stage/polvo.env"
+  PG="$pg" awk '/^POSTGRES_PASSWORD=/ { print "POSTGRES_PASSWORD=" ENVIRON["PG"]; next } { print }' "$DIR/postgres.env.example" >"$stage/postgres.env"
+  TPG="$tpg" awk '/^POSTGRES_PASSWORD=/ { print "POSTGRES_PASSWORD=" ENVIRON["TPG"]; next } { print }' "$DIR/test-postgres.env.example" >"$stage/test-postgres.env"
+  pg="" tpg="" auth="" key="" token=""
+  if ! grep -q '^CREDENTIALS_MASTER_KEY=[0-9a-f]\{64\}$' "$stage/polvo.env" || ! grep -q '^POLVO_REQUIRE_ISOLATION=1$' "$stage/polvo.env"; then
+    fail "env.example has an unexpected shape; secrets not written"
+  fi
+  for f in polvo.env postgres.env test-postgres.env; do
+    chmod 0600 "$stage/$f"
+    mv "$stage/$f" "$DIR/$f"
+  done
+  rm -rf -- "$stage"
+  step secrets ok "generated in $DIR (polvo.env, postgres.env, test-postgres.env; 0600, never printed)"
+  step secrets warn "keep a copy of $DIR/polvo.env in your password manager: its CREDENTIALS_MASTER_KEY is the only key to the saved logins, and backups leave it out unless you ask (polvo backup --include-secrets)"
+}
+
+# A changed host port changes the addresses in polvo.env (not secrets); only the localhost form
+# install.sh wrote is updated, anything you set yourself stays.
+update_urls() {
+  local f=$DIR/polvo.env cur
+  cur=$(kv_get "$f" POLVO_PUBLIC_URL)
+  case $cur in http://localhost:[0-9]*) [ "$cur" = "http://localhost:$PORT" ] || kv_set "$f" POLVO_PUBLIC_URL "http://localhost:$PORT" ;; esac
+  cur=$(kv_get "$f" POLVO_PAGES_URL)
+  case $cur in http://localhost:[0-9]*) [ "$cur" = "http://localhost:$PAGES_PORT" ] || kv_set "$f" POLVO_PAGES_URL "http://localhost:$PAGES_PORT" ;; esac
+}
+
+# ── 7. Image, volumes, start, verify ────────────────────────────────────────────────────────
+POLVO_CMD=""
+start_stack() {
+  local v rc env=$DIR/.env
+  POLVO_CMD=$DIR/bin/polvo
+  CUR_STEP=image
+  step image start "Getting the image $IMAGE:$VERSION${DIGEST:+@$DIGEST}"
+  run "$POLVO_CMD" pull || fail "the image could not be pulled (see above). Nothing was started; volumes were not created"
+  step image ok "image ready"
+  CUR_STEP=volumes
+  local data harness pgdata
+  data=$(kv_get "$env" POLVO_DATA_VOLUME)
+  harness=$(kv_get "$env" POLVO_HARNESS_VOLUME)
+  pgdata=$(kv_get "$env" POLVO_PG_VOLUME)
+  for v in "${data:-${PROJECT}_data}" "${harness:-${PROJECT}_harness}" "${pgdata:-${PROJECT}_pgdata}"; do
+    if rt volume inspect "$v" >/dev/null 2>&1; then
+      note "volume $v exists (kept)"
+    elif [ "$DRY" -eq 1 ]; then
+      note "[dry-run] would create volume $v"
+    else
+      rt volume create "$v" >/dev/null || fail "could not create volume $v"
+      note "created volume $v"
+    fi
+  done
+  step volumes ok "volumes ready"
+  CUR_STEP=start
+  step start start "Starting polvo and waiting for it to be healthy (the first start runs the migrations)"
+  run "$POLVO_CMD" start || fail "polvo did not start. See: $POLVO_CMD logs workspace"
+  step start ok "healthy"
+  CUR_STEP=verify
+  step verify start "Checking the walls between agents (the isolation self-test)"
+  rc=0
+  run "$POLVO_CMD" verify || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    run "$POLVO_CMD" stop || true
+    fail "the isolation check failed on this runtime ($RT_KIND), so polvo was stopped: agents would not be walled off. The failing line is above. $POLVO_CMD doctor shows more." 5
+  fi
+  step verify ok "every wall holds"
+}
+
+open_browser() {
+  local url=http://localhost:$PORT
+  CUR_STEP=open
+  if [ "$NO_OPEN" -eq 1 ]; then
+    step open skip "not opening the browser (--no-open): $url"
+  elif [ "$OS" = macos ] && have open; then
+    run open "$url" || true
+    step open ok "opened $url"
+  elif have xdg-open && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+    run xdg-open "$url" >/dev/null 2>&1 || true
+    step open ok "opened $url"
+  else
+    step open skip "no browser here; open $url"
+  fi
+}
+
+# ── Uninstall ───────────────────────────────────────────────────────────────────────────────
+uninstall() {
+  local a
+  CUR_STEP=uninstall
+  [ -x "$DIR/bin/polvo" ] && [ -f "$DIR/.polvo-install" ] || fail "no polvo install at $DIR (give --dir)"
+  a=()
+  [ "$DELETE_DATA" -eq 0 ] || a+=(--delete-data)
+  [ "$YES" -eq 0 ] || a+=(--yes)
+  step uninstall start "Removing polvo's containers from $DIR"
+  if [ "$DRY" -eq 1 ]; then
+    note "[dry-run] would run: $DIR/bin/polvo uninstall ${a[*]-}"
+    note "[dry-run] that stops and removes the containers and network; volumes are deleted only with --delete-data and a second yes"
+    exit 0
+  fi
+  if [ "$JSON" -eq 1 ] || ! interactive; then export POLVO_NONINTERACTIVE=1; fi
+  "$DIR/bin/polvo" uninstall ${a[@]+"${a[@]}"} || fail "uninstall stopped (see above)"
+  step uninstall finished "the containers are removed"
+  exit 0
+}
+
+# ── Main ────────────────────────────────────────────────────────────────────────────────────
+EXISTING=0
+main() {
+  [ "$UNINSTALL" -eq 0 ] || uninstall
+  [ "$DRY" -eq 0 ] || human "Dry run: nothing will be changed; every change is printed instead."
+  check_platform
+  check_tools
+  choose_source
+  PROJECT=${PROJECT:-$(kv_get "$DIR/.env" COMPOSE_PROJECT_NAME)}
+  PROJECT=${PROJECT:-polvo}
+  IMAGE=${IMAGE:-$(kv_get "$DIR/.env" POLVO_IMAGE)}
+  IMAGE=${IMAGE:-$DEFAULT_IMAGE}
+  # A different version on an install that runs goes through polvo upgrade: backup first, and back
+  # to this version when the new one fails.
+  local installed
+  installed=$(kv_get "$DIR/.env" POLVO_VERSION)
+  if [ "$FROM_UPGRADE" -eq 0 ] && [ "$NO_START" -eq 0 ] && [ -n "$installed" ] && [ "$installed" != "$VERSION" ] && [ -x "$DIR/bin/polvo" ]; then
+    CUR_STEP=upgrade
+    step upgrade start "polvo $installed is installed here; upgrading to $VERSION with polvo upgrade"
+    if [ "$DRY" -eq 1 ]; then
+      note "[dry-run] would run: $DIR/bin/polvo upgrade $VERSION${DIGEST:+ --digest $DIGEST}"
+      exit 0
+    fi
+    exec "$DIR/bin/polvo" upgrade "$VERSION" ${DIGEST:+--digest "$DIGEST"}
+  fi
+  if ! detect_runtime; then
+    install_runtime
+  fi
+  size_resources
+  prepare_dir
+  fetch_files
+  choose_ports
+  choose_subnet
+  write_settings
+  write_secrets
+  if [ "$NO_START" -eq 1 ]; then
+    CUR_STEP=finish
+    step finish finished "files and settings written (--no-start)"
+    exit 0
+  fi
+  start_stack
+  open_browser
+  CUR_STEP=finish
+  step finish finished "polvo $VERSION runs at http://localhost:$PORT"
+  [ "$DRY" -eq 0 ] || exit 0
+  human ""
+  human "Next:"
+  human "  1. Open http://localhost:$PORT and enter the one-time setup code. It is the POLVO_SETUP_TOKEN"
+  human "     line of $DIR/polvo.env (readable by you only):"
+  human "       grep '^POLVO_SETUP_TOKEN=' $DIR/polvo.env"
+  human "  2. Install Claude Code or Cursor from the plugin's page and paste its token or key."
+  human "  3. The polvo command: $DIR/bin/polvo help. To type just \`polvo\`, add this line to your"
+  human "     shell's startup file (~/.zshrc on a Mac) yourself:"
+  human "       export PATH=\"$DIR/bin:\$PATH\""
+}
+
+main
