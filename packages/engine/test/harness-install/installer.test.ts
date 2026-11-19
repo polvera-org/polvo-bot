@@ -155,7 +155,10 @@ beforeEach(async () => {
   return () => rm(root, { recursive: true, force: true });
 });
 
-const installerFor = (recipes: HarnessRecipe[], over: { managed?: boolean } = {}) =>
+const installerFor = (
+  recipes: HarnessRecipe[],
+  over: { managed?: boolean; retainMs?: number } = {},
+) =>
   createHarnessInstaller({
     root,
     managed: over.managed ?? true,
@@ -164,6 +167,7 @@ const installerFor = (recipes: HarnessRecipe[], over: { managed?: boolean } = {}
     arch,
     scheme: "http:",
     stallMs: 5_000,
+    retainMs: over.retainMs ?? 0,
   });
 
 async function installed(i: ReturnType<typeof installerFor>, id: string) {
@@ -268,6 +272,30 @@ describe.skipIf(!GPG)("harness installer: Claude Code (signed manifest)", () => 
       "current",
     ]);
     expect((await lstat(path.join(root, "claude", "current"))).isSymbolicLink()).toBe(true);
+  });
+
+  it("an older version is kept while a run may still use it, then removed (review m3)", async () => {
+    const day = 24 * 3_600_000;
+    for (const v of ["2.1.300", "2.1.310", "2.1.322"]) {
+      await publishClaude(v);
+      await installed(installerFor([claude(v)], { retainMs: day }), "claude");
+    }
+    // 2.1.300 is neither current nor previous: retired, not removed.
+    expect((await readdir(path.join(root, "claude"))).sort()).toEqual([
+      ".retired-2.1.300",
+      "2.1.300",
+      "2.1.310",
+      "2.1.322",
+      "current",
+    ]);
+    // A later upgrade, once the retention has passed, removes it and its mark.
+    await publishClaude("2.1.330");
+    await installed(installerFor([claude("2.1.330")], { retainMs: 0 }), "claude");
+    expect((await readdir(path.join(root, "claude"))).sort()).toEqual([
+      "2.1.322",
+      "2.1.330",
+      "current",
+    ]);
   });
 
   it("a failure clears on the next good install", async () => {

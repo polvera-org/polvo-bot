@@ -12,7 +12,9 @@
 // - One install per CLI at a time, in this process (the only writer): a second click while one
 //   runs gets the running one's status. Installing what is already current does nothing.
 // - The current version and the one before it are kept (a run that started on the old one keeps
-//   its files); older versions are removed after a switch.
+//   its files). An older one is marked retired at a switch and removed at a later switch once it
+//   has been retired for `retainMs` (default a day, beyond any run's time limit): a long run that
+//   started two upgrades ago still finds the files its CLI loads lazily (review m3).
 import { randomBytes } from "node:crypto";
 import {
   chmod,
@@ -27,6 +29,7 @@ import {
   rmdir,
   stat,
   symlink,
+  writeFile,
 } from "node:fs/promises";
 import { arch as osArch, tmpdir } from "node:os";
 import path from "node:path";
@@ -117,6 +120,8 @@ export interface HarnessInstallerOptions {
   fetch?: typeof fetch;
   /** No byte for this long: the download is given up. Default 60 s. */
   stallMs?: number;
+  /** How long a version neither current nor previous is kept before removal. Default 24 h. */
+  retainMs?: number;
 }
 
 export interface HarnessInstaller {
@@ -253,6 +258,63 @@ async function checkRuns(r: HarnessRecipe, bin: string, c: CheckContext): Promis
   }
 }
 
+/**
+ * Keeps `keep`; marks any other version retired (`.retired-<version>`, its mtime the moment) and
+ * removes it once it has been retired for `retainMs`.
+ */
+async function sweep(
+  o: Pick<HarnessInstallerOptions, "retainMs" | "log">,
+  r: HarnessRecipe,
+  dir: string,
+  keep: Set<string>,
+): Promise<void> {
+  const retainMs = o.retainMs ?? 24 * 3_600_000;
+  const now = Date.now();
+  for (const v of keep) await rm(path.join(dir, `.retired-${v}`), { force: true });
+  for (const e of await readdir(dir)) {
+    if (e === "current" || e.startsWith(".") || keep.has(e)) continue;
+    const marker = path.join(dir, `.retired-${e}`);
+    let since = await stat(marker).then(
+      (st) => st.mtimeMs,
+      () => null,
+    );
+    if (since === null) {
+      await writeFile(marker, "");
+      since = now;
+    }
+    if (now - since < retainMs) continue;
+    await rm(path.join(dir, e), { recursive: true, force: true }).then(
+      () => rm(marker, { force: true }),
+      (err: unknown) =>
+        o.log.warn(
+          { harness: r.id, version: e, err: err instanceof Error ? err.message : String(err) },
+          "could not remove an old harness CLI",
+        ),
+    );
+  }
+}
+
+/** `checkRuns`, one at a time: the check uid is shared, and each check kills its processes. */
+function serialChecks(
+  root: string,
+  o: HarnessInstallerOptions,
+): (r: HarnessRecipe, bin: string) => Promise<void> {
+  const check: CheckContext = {
+    root,
+    versionAs: o.versionAs ?? null,
+    stopUid: o.stopUid ?? null,
+    exec: o.ops?.exec ?? execCapture,
+    chown: o.ops?.chown ?? ((p, uid, gid) => chown(p, uid, gid)),
+    log: o.log,
+  };
+  let checking: Promise<void> = Promise.resolve();
+  return (r, bin) => {
+    const next = checking.then(() => checkRuns(r, bin, check));
+    checking = next.catch(() => undefined);
+    return next;
+  };
+}
+
 /** What the owner reads when an install fails. */
 function messageOf(r: HarnessRecipe, root: string, err: unknown): string {
   if (err instanceof InstallFailure) return err.message;
@@ -272,21 +334,7 @@ export function createHarnessInstaller(o: HarnessInstallerOptions): HarnessInsta
     ...(o.fetch ? { fetch: o.fetch } : {}),
   };
 
-  const check: CheckContext = {
-    root,
-    versionAs: o.versionAs ?? null,
-    stopUid: o.stopUid ?? null,
-    exec: o.ops?.exec ?? execCapture,
-    chown: o.ops?.chown ?? ((p, uid, gid) => chown(p, uid, gid)),
-    log: o.log,
-  };
-  // One check at a time: the check uid is shared, and each check kills its processes.
-  let checking: Promise<void> = Promise.resolve();
-  const checkOnce = (r: HarnessRecipe, bin: string): Promise<void> => {
-    const next = checking.then(() => checkRuns(r, bin, check));
-    checking = next.catch(() => undefined);
-    return next;
-  };
+  const checkOnce = serialChecks(root, o);
 
   const dirOf = (r: HarnessRecipe) => path.join(root, r.id);
   const binOf = (r: HarnessRecipe) => path.join(dirOf(r), "current", r.bin);
@@ -371,16 +419,7 @@ export function createHarnessInstaller(o: HarnessInstallerOptions): HarnessInsta
     await symlink(r.version, tmp);
     await rename(tmp, path.join(dir, "current"));
     o.log.info({ harness: r.id, version: r.version, previous: before }, "harness CLI installed");
-    // Keep the new and the previous version; remove the rest.
-    for (const e of await readdir(dir)) {
-      if (e === "current" || e.startsWith(".") || e === r.version || e === before) continue;
-      await rm(path.join(dir, e), { recursive: true, force: true }).catch((err: unknown) =>
-        o.log.warn(
-          { harness: r.id, version: e, err: err instanceof Error ? err.message : String(err) },
-          "could not remove an old harness CLI",
-        ),
-      );
-    }
+    await sweep(o, r, dir, new Set([r.version, ...(before ? [before] : [])]));
   }
 
   return {
