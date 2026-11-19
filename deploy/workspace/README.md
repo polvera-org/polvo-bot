@@ -113,7 +113,9 @@ After `publish`, the `release` job makes the files `install.sh --source release`
   templates, `polvo`, `install.sh`, `backup.sh`, `restore.sh`);
 - `install.sh` stamped with `DEFAULT_VERSION`, `DEFAULT_DIGEST` (the image digest just published)
   and `RELEASE_SUMS` (the sha256 of the eight other files), so the one file you fetch over TLS
-  pins the image and anchors the rest;
+  pins the image and anchors the rest, provided that file is the release's own: someone who can
+  replace the release's files can replace it too, with sums and a digest to match. Check it with
+  `gh attestation verify` (below) before you run it;
 - `SHA256SUMS` of all nine.
 
 It signs them with a GitHub artifact attestation (`actions/attest-build-provenance`: keyless
