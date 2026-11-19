@@ -53,7 +53,7 @@ everyone else. No harness CLI is in the image: they are installed at run time, a
 It runs as root, and every failure exits non-zero before any app code runs.
 
 1. Checks it is root, that `POLVO_DATA_DIR` is unset or `/var/lib/polvo`, and that
-   `fs.protected_hardlinks` is 1.
+   `fs.protected_hardlinks` and `fs.protected_symlinks` are 1.
 2. If `POLVO_UID` or `POLVO_GID` differ from the image's, rewrites the `polvo` line in
    `/etc/passwd` and `/etc/group` (the homelab sets them to the owner of its existing data).
 3. Data folder `/var/lib/polvo`: when root owns it (a new volume), `chmod 0711` and then

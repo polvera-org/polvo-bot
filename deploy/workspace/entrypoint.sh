@@ -49,8 +49,12 @@ unset POLVO_WORKSPACE
 [[ ${POLVO_DATA_DIR:-$DATA} == "$DATA" ]] || die "POLVO_DATA_DIR must be $DATA inside the container (got \"$POLVO_DATA_DIR\")"
 export POLVO_DATA_DIR=$DATA
 
-# Design 3.2: hard links to files of another uid stay refused (a host or VM sysctl).
-[[ $(cat /proc/sys/fs/protected_hardlinks) == 1 ]] || die "fs.protected_hardlinks is not 1 on this host; refusing to start"
+# Design 3.2: hard links to files of another uid stay refused (a host or VM sysctl). And polvo
+# never follows a pool uid's symbolic link in a sticky world-writable folder (/tmp is shared by
+# every space and by polvo: foundation review m6).
+for s in protected_hardlinks protected_symlinks; do
+  [[ $(cat /proc/sys/fs/$s) == 1 ]] || die "fs.$s is not 1 on this host; refusing to start"
+done
 
 # parse_range <NAME> <value> <allowed first-last>: sets RANGE_FIRST/RANGE_LAST, or dies.
 parse_range() {
