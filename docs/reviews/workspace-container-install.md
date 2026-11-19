@@ -543,3 +543,29 @@ for a in docker/login-action@v4.8.0 docker/setup-buildx-action@v4.4.1 docker/bui
 ```
 
 Compare the output with the SHAs in `image.yml`.
+
+## Fixes
+
+Step `fix-install` (Ada). Stub suite: 25 tests before, 50 after in
+`scripts/workspace-install.test.mjs` (60 with the other script tests, `pnpm test:scripts`), all
+passing on macOS; `shellcheck -S warning` clean on the five scripts. Nothing below has run against
+a real runtime yet.
+
+| # | Status | Commit | How |
+| --- | --- | --- | --- |
+| B1 | fixed | `b269a4c` | Install id (`POLVO_INSTALL_ID` in `.env`); volumes created with label `org.polvera.polvo.install=<id>`, compose puts it on every container and the network. `install.sh` refuses (exit 6, `--project` hint, nothing written) a container, network or volume of its names without that id, fresh or re-run. `polvo` refuses start/stop/restart/upgrade/rollback/restore/uninstall when the project holds anything not its own; `--delete-data` deletes only volumes with its id. Default project `polvo-ws`; every compose call passes `-p`. Installs from before labels: kept (`POLVO_INSTALL_LEGACY=1`), their volumes never deleted by `polvo`. |
+| M1 | fixed | `1b3a10a` | `secrets.env`: exactly one `CREDENTIALS_MASTER_KEY` and one `BETTER_AUTH_SECRET` of 64 hex or the archive is refused; other lines ignored, named, never written. `polvo restore` ends with health and `polvo verify` (fail: stop, exit 5). Not done: the optional entrypoint `unset`; `BASH_ENV` of a bash entrypoint is read before its first line, so it needs an `env -u` ENTRYPOINT in the Dockerfile and an image rebuild (deferred, not testable here). |
+| M2 | fixed | `8d164d0` | Default backup excludes the known sign-in files under `agent-home/*/` and `untrusted/*/`; `--include-secrets` keeps them; manifest `agent_sign_ins=`. Wording: a default backup is still sensitive. Restore says what it lacks. Not done: encrypting the archive. The homelab's nightly host backup (`backup.sh` without `--volume`, root-only, same disk) is unchanged: owner's call. |
+| M3 | fixed in code; owner steps remain | `bc58e18`, `008f694` | `release-assets.sh` stamps `DEFAULT_VERSION`, `DEFAULT_DIGEST`, `RELEASE_SUMS` into the released `install.sh` and writes `SHA256SUMS`. Release install: built-in sums, then `SHA256SUMS`, then `gh attestation verify --bundle` (signer `image.yml`, `refs/tags/v<version>`, hosted runner) when `gh` exists, else a plain "NOT verified". No digest: refused unless `--allow-unpinned`. `image.yml` job `release` attests the files (keyless) and attaches them and `SHA256SUMS.sigstore.json` to a draft release. Owner: create environment `release` with reviewers and a `v*` rule, a `v*` tag ruleset, confirm attestations are available (public repo or Enterprise Cloud), run the workflow once, and check whether `gh attestation verify --bundle` needs a login. |
+| m1 | fixed | `b9a0987` | A start whose workspace log shows the boot self-test refusal stops the stack and exits 5 (`polvo start` and `install.sh`); any other failed install start is stopped too; "stopped" only when the stop worked. |
+| m2 | fixed | `1b3a10a`, `8d164d0`, `5dfba15` | Traps expand a variable when they fire; archive written inside the 0700 temp dir and renamed. |
+| m3 | fixed | `5dfba15` | `--version`, `--image`, `--subnet` (four octets) and `--dir` checked; `kv_set` refuses control characters. |
+| m4 | fixed | `5dfba15` | The installed copy (`.polvo-install` beside it) never probes `$DIR/../..`. |
+| m5 | fixed (d documented) | `b9a0987` | (a) db started for the backup, else refused unless `--no-backup`; (b) INT/TERM/HUP trap restores the snapshot; (c) `mkdir` lock; (e) rollback verifies; (f) `polvo.env` in the snapshot (manual rollback keeps today's). (d) not checked: old code on a migrated schema stays documented. |
+| m6 | fixed | `1b3a10a` | Account count fails closed; newer backup refused; members must be plain files, each once; terminal check before the db starts. |
+| m7 | fixed | `5dfba15` | Nothing downloaded runs before the yes (dry run removed); sha256 shown "for your records"; temp dir removed on exit. |
+| m8 | fixed | `5dfba15` | `install.sh` refuses `id -u` 0 unless `--allow-root`, and an install dir owned by someone else; `polvo` refuses another user's install dir. |
+| m9 | fixed | `5dfba15` | Warning when `ip route` / `netstat -rn` has a route overlapping the subnet (Docker's own networks and the default route left out). |
+| m10 | partly fixed | `008f694` | (a) tag-only runs, environment `release` on `publish` and `release` (owner sets its rules); (c) scan adds credential names, allows `.env.example` and kin; (d) all six SHAs checked against their tags with `gh api`: they match; (e) one concurrency group `image-v<version>`. Deferred: (b) pinning `node`, `debian` and buildkit by digest (needs digests from the registries and a Dependabot `docker` entry; not testable here). (f) stays documented. |
+| m11 | fixed | `04d4127` and the tests in each commit | CI job `scripts` runs `node --test scripts/*.test.mjs` on ubuntu-24.04 and macos-15 and shellcheck on Linux; `pnpm test:scripts`. Every case in the list is covered except an upgrade whose new version fails health (the stub would wait 180 s; same rollback path as a failed verify). |
+| m12 | fixed | `5dfba15`, `2f11304` | `--yes`/`--delete-data` wording made one rule; "other projects not touched" rewritten to what holds; `POLVO_TTY` counts only with `POLVO_INSTALL_TEST=1`, both hooks documented. |
