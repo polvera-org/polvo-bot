@@ -28,7 +28,7 @@
 #
 # Exit codes: 0 done; 1 failed; 2 bad usage; 3 no usable runtime (none, declined, or not running);
 # 4 a runtime was installed and needs a step of yours (licence, group, login) before a re-run;
-# 5 the isolation check failed (the stack was stopped); 6 the Compose project or a volume of that
+# 5 the isolation check failed (the stack was stopped, or the message says to stop it); 6 the Compose project or a volume of that
 # name exists on the runtime and is not this install's (choose --project).
 set -euo pipefail
 umask 077
@@ -1225,15 +1225,29 @@ start_stack() {
   step volumes ok "volumes ready"
   CUR_STEP=start
   step start start "Starting polvo and waiting for it to be healthy (the first start runs the migrations)"
-  run "$POLVO_CMD" start || fail "polvo did not start. See: $POLVO_CMD logs workspace"
+  rc=0
+  run "$POLVO_CMD" start || rc=$?
+  # polvo start exits 5, and has stopped the stack, when the API refused to boot because its
+  # self-test of the walls failed (POLVO_REQUIRE_ISOLATION=1). Any other failure is stopped here,
+  # so `restart: unless-stopped` does not loop it, even across a reboot.
+  if [ "$rc" -eq 5 ]; then
+    fail "the isolation self-test failed on this runtime ($RT_KIND) when polvo started, so the API refused to run and the stack was stopped: agents would not be walled off. See: $POLVO_CMD logs workspace; $POLVO_CMD doctor shows more." 5
+  elif [ "$rc" -ne 0 ]; then
+    if run "$POLVO_CMD" stop; then
+      fail "polvo did not start, so the stack was stopped (it would restart in a loop). See: $POLVO_CMD logs workspace"
+    fi
+    fail "polvo did not start, and stopping it failed too; stop it yourself: $POLVO_CMD stop. See: $POLVO_CMD logs workspace"
+  fi
   step start ok "healthy"
   CUR_STEP=verify
   step verify start "Checking the walls between agents (the isolation self-test)"
   rc=0
   run "$POLVO_CMD" verify || rc=$?
   if [ "$rc" -ne 0 ]; then
-    run "$POLVO_CMD" stop || true
-    fail "the isolation check failed on this runtime ($RT_KIND), so polvo was stopped: agents would not be walled off. The failing line is above. $POLVO_CMD doctor shows more." 5
+    if run "$POLVO_CMD" stop; then
+      fail "the isolation check failed on this runtime ($RT_KIND), so polvo was stopped: agents would not be walled off. The failing line is above. $POLVO_CMD doctor shows more." 5
+    fi
+    fail "the isolation check failed on this runtime ($RT_KIND), and stopping polvo failed too: stop it yourself ($POLVO_CMD stop). Agents would not be walled off. The failing line is above." 5
   fi
   step verify ok "every wall holds"
 }

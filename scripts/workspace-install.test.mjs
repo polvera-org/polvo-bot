@@ -116,7 +116,10 @@ case $1 in
     objects | awk -v i="$3" '$1 == "container" && $2 == i { l = $6 == "-" ? "" : $6; print "/" $3 "|" l; f = 1 } END { exit !f }'
     exit ;;
   image) [ -f "$S/img-$(key "$3")" ]; exit ;;
-  pull) if [ -f "$S/pull-fail" ]; then echo "denied" >&2; exit 1; fi; touch "$S/img-$(key "$2")"; exit 0 ;;
+  pull)
+    if [ -f "$S/pull-interrupt" ]; then kill -TERM "$(cat "$(dirname "$STUB_DIR_ENV")/.polvo.lock/pid")"; exit 1; fi
+    if [ -f "$S/pull-fail" ]; then echo "denied" >&2; exit 1; fi
+    touch "$S/img-$(key "$2")"; exit 0 ;;
   network)
     case $2 in
       ls)
@@ -1105,6 +1108,86 @@ test("upgrade: backup first; a failed wall check rolls back to the previous vers
   assert.equal(env.POLVO_VERSION, "0.2.0");
   assert.equal(env.POLVO_PREVIOUS_VERSION, "0.1.0");
   assert.match(log(w), /docker pull ghcr\.io\/polvera-org\/polvo:0\.2\.0/);
+});
+
+test("m1: a failed boot self-test stops the stack and exits 5 (no crash loop); any other failed start is stopped too", async () => {
+  const w = world();
+  writeFileSync(path.join(w.state, "boot-isolation-fail"), "");
+  const [p1, p2] = await ports();
+  let r = run(w, ["--yes", "--no-open", "--port", String(p1), "--pages-port", String(p2)]);
+  assert.equal(r.code, 5, r.all);
+  assert.match(r.all, /isolation self-test failed .* when polvo started/);
+  assert.match(log(w), /compose .* stop$/m);
+  assert.ok(!existsSync(path.join(w.state, "crash-loop")), "the stack was left looping");
+  // polvo start on its own does the same.
+  r = polvo(w, ["start"]);
+  assert.equal(r.code, 5, r.all);
+  assert.match(r.all, /the stack was stopped/);
+  const w2 = world();
+  writeFileSync(path.join(w2.state, "up-fail"), "");
+  r = run(w2, ["--yes", "--no-open", "--port", String(p1), "--pages-port", String(p2)]);
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.all, /polvo did not start, so the stack was stopped/);
+  assert.match(log(w2), /compose .* stop$/m);
+});
+
+const pre = (w) =>
+  spawnSync("/bin/sh", ["-c", `ls "$1"/backups/pre-upgrade-* 2>/dev/null`, "sh", w.dir], {
+    encoding: "utf8",
+  }).stdout.trim();
+
+test("m5: a failed pull puts .env back; an interrupted upgrade puts it back too and releases the lock", async () => {
+  const w = await installed();
+  writeFileSync(path.join(w.state, "pull-fail"), "");
+  let r = polvo(w, ["upgrade", "0.2.0"]);
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.all, /could not pull 0\.2\.0; still on 0\.1\.0/);
+  assert.equal(envOf(path.join(w.dir, ".env")).POLVO_VERSION, "0.1.0");
+  rmSync(path.join(w.state, "pull-fail"));
+  writeFileSync(path.join(w.state, "pull-interrupt"), "");
+  r = polvo(w, ["upgrade", "0.2.0"]);
+  assert.equal(r.code, 130, r.all);
+  assert.match(r.all, /upgrade interrupted; the files and settings of 0\.1\.0 are back/);
+  assert.equal(envOf(path.join(w.dir, ".env")).POLVO_VERSION, "0.1.0");
+  assert.ok(!existsSync(path.join(w.dir, ".polvo.lock")), "the lock was left behind");
+});
+
+test("m5: no backup, no upgrade: a database that does not start refuses it; --no-backup goes on without one", async () => {
+  const w = await installed();
+  rmSync(path.join(w.state, "up"));
+  writeFileSync(path.join(w.state, "up-fail"), "");
+  let r = polvo(w, ["upgrade", "0.2.0"]);
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.all, /no backup can be taken and nothing was changed/);
+  assert.equal(envOf(path.join(w.dir, ".env")).POLVO_VERSION, "0.1.0");
+  assert.ok(!existsSync(path.join(w.dir, "rollback")), "the upgrade went on");
+  rmSync(path.join(w.state, "up-fail"));
+  // The database is down but starts: it is started for the backup.
+  r = polvo(w, ["upgrade", "0.2.0"]);
+  assert.equal(r.code, 0, r.all);
+  assert.match(log(w), /compose .* up -d --wait --no-build db$/m);
+  assert.ok(pre(w), "no backup before the upgrade");
+  // --no-backup: explicit, and said.
+  const w2 = await installed();
+  rmSync(path.join(w2.state, "up"));
+  r = polvo(w2, ["upgrade", "0.2.0", "--no-backup"]);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, /--no-backup: no backup before the upgrade/);
+  assert.equal(pre(w2), "");
+});
+
+test("m5: polvo rollback verifies the walls; a held lock refuses a second upgrade", async () => {
+  const w = await installed();
+  assert.equal(polvo(w, ["upgrade", "0.2.0"]).code, 0);
+  const verifies = (log(w).match(/polvo\.mjs verify/g) ?? []).length;
+  let r = polvo(w, ["rollback"]);
+  assert.equal(r.code, 0, r.all);
+  assert.equal(envOf(path.join(w.dir, ".env")).POLVO_VERSION, "0.1.0");
+  assert.equal((log(w).match(/polvo\.mjs verify/g) ?? []).length, verifies + 1);
+  mkdirSync(path.join(w.dir, ".polvo.lock"));
+  r = polvo(w, ["upgrade", "0.2.0"]);
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.all, /another upgrade, rollback or restore is running/);
 });
 
 test("uninstall: containers go, volumes stay; --delete-data --yes deletes exactly the three volumes", async () => {

@@ -11,10 +11,11 @@
 #   polvo verify                   the running API tests its walls again, line by line
 #   polvo doctor                   runtime, versions, ports, disk, isolation; never a secret
 #   polvo pull                     fetch the pinned image when it is missing
-#   polvo upgrade [version] [--digest sha256:...]
+#   polvo upgrade [version] [--digest sha256:...] [--no-backup]
 #                                  backup, new files and image, start, health and verify;
-#                                  back to the previous version when any of it fails
-#   polvo rollback                 back to the version before the last upgrade
+#                                  back to the previous version when any of it fails or is
+#                                  interrupted. No backup, no upgrade, unless --no-backup
+#   polvo rollback                 back to the version before the last upgrade, then verify
 #   polvo backup [file] [--include-secrets]
 #   polvo restore <file> [--force] [--yes]
 #   polvo uninstall [--delete-data] [--yes]
@@ -37,6 +38,13 @@ warn() { printf 'polvo: WARN: %s\n' "$*" >&2; }
 die() {
   printf 'polvo: ERROR: %s\n' "$*" >&2
   exit 1
+}
+# die_with <code> <message>: 5 is a failed isolation check (the stack was stopped).
+die_with() {
+  local code=$1
+  shift
+  printf 'polvo: ERROR: %s\n' "$*" >&2
+  exit "$code"
 }
 
 resolve_self() {
@@ -239,6 +247,23 @@ cmd_pull() {
   fi
 }
 
+# With POLVO_REQUIRE_ISOLATION=1 the API refuses to boot when its self-test of the walls fails,
+# and `restart: unless-stopped` would start it again and again. So a start that failed that way
+# stops the stack and exits 5; any other failure exits 1 and leaves it for polvo logs.
+start_failed() {
+  local out
+  out=$(dc logs --no-color --tail 300 workspace 2>&1 || true)
+  case $out in
+    *"isolation self-test did not pass"*)
+      if dc stop; then
+        die_with 5 "the isolation self-test failed when polvo started (POLVO_REQUIRE_ISOLATION=1): the API refused to run, so the stack was stopped. Agents would not be walled off on this runtime. polvo logs workspace shows the failing line; polvo doctor shows more."
+      fi
+      die_with 5 "the isolation self-test failed when polvo started, and stopping the stack failed too: it may restart in a loop. Stop it: polvo stop"
+      ;;
+  esac
+  die "$1"
+}
+
 cmd_start() {
   ensure_runtime
   require_own
@@ -246,8 +271,8 @@ cmd_start() {
   cmd_pull
   say "starting the stack (project $PROJECT)"
   # --no-build: the compose file's build section is for a clone; here the image is pulled.
-  dc up -d --wait --no-build || die "the stack did not become healthy. See: polvo logs workspace"
-  wait_health 180 || die "$HEALTH_URL did not answer within 180 s. See: polvo logs workspace"
+  dc up -d --wait --no-build || start_failed "the stack did not become healthy. See: polvo logs workspace"
+  wait_health 180 || start_failed "$HEALTH_URL did not answer within 180 s. See: polvo logs workspace"
   say "running at $URL"
 }
 
@@ -263,8 +288,8 @@ cmd_restart() {
   require_own
   # The whole project, never one service: test-db joins the workspace's namespace (README.md).
   dc stop
-  dc up -d --wait --no-build || die "the stack did not become healthy. See: polvo logs workspace"
-  wait_health 180 || die "$HEALTH_URL did not answer within 180 s"
+  dc up -d --wait --no-build || start_failed "the stack did not become healthy. See: polvo logs workspace"
+  wait_health 180 || start_failed "$HEALTH_URL did not answer within 180 s"
   say "running at $URL"
 }
 
@@ -392,12 +417,14 @@ cmd_restore() {
   require_volumes
   mkdir -p "$DIR/backups"
   chmod 0700 "$DIR/backups"
+  take_lock
   run_backup_script restore.sh --volume "$@"
   verify_or_stop "the restore"
 }
 
-# The files an upgrade replaces, kept so a failed one can be undone.
-SNAPSHOT_FILES=".env compose.yaml seccomp.json env.example postgres.env.example test-postgres.env.example install.sh backup.sh restore.sh bin/polvo"
+# The files an upgrade replaces, kept so a failed one can be undone. polvo.env too: the installer
+# may change its addresses. It holds secrets; rollback/ is inside the 0700 install dir, 0600.
+SNAPSHOT_FILES=".env polvo.env compose.yaml seccomp.json env.example postgres.env.example test-postgres.env.example install.sh backup.sh restore.sh bin/polvo"
 
 take_snapshot() {
   local f
@@ -410,15 +437,34 @@ take_snapshot() {
   mv "$DIR/rollback.new" "$DIR/rollback"
 }
 
-# Puts the snapshot's files back, each by rename, so a script that is running keeps its own copy.
+# restore_snapshot [keep-secrets]: puts the snapshot's files back, each by rename, so a script that
+# is running keeps its own copy. keep-secrets (polvo rollback, maybe long after the upgrade) leaves
+# polvo.env as it is now: a restore since may have put other keys in it.
 restore_snapshot() {
   local f
   [ -f "$DIR/rollback/.env" ] || die "nothing to roll back to ($DIR/rollback is empty)"
   for f in $SNAPSHOT_FILES; do
+    [ "$f:${1:-}" != polvo.env:keep-secrets ] || continue
     [ -f "$DIR/rollback/$f" ] || continue
     cp -p "$DIR/rollback/$f" "$DIR/$f.rollback.$$"
     mv "$DIR/$f.rollback.$$" "$DIR/$f"
   done
+}
+
+# One upgrade, rollback or restore at a time on an install.
+LOCK=""
+take_lock() {
+  local l=$DIR/.polvo.lock
+  if ! mkdir "$l" 2>/dev/null; then
+    die "another upgrade, rollback or restore is running on this install (pid $(cat "$l/pid" 2>/dev/null || echo unknown)). If none is, remove the stale lock: rm -r $l"
+  fi
+  LOCK=$l
+  echo "$$" >"$LOCK/pid"
+  trap release_lock EXIT
+}
+release_lock() {
+  [ -z "$LOCK" ] || rm -rf -- "$LOCK"
+  LOCK=""
 }
 
 clone_version() {
@@ -426,8 +472,18 @@ clone_version() {
   sed -n 's/^const API_VERSION = "\([^"]*\)";.*/\1/p' "$1/apps/api/src/compose.ts" | head -n 1
 }
 
+# Ctrl-C, a closed terminal or a kill between the new files and the end: the files and settings of
+# the version before come back, whatever step it was in.
+UPGRADE_FROM=""
+upgrade_interrupted() {
+  trap - INT TERM HUP
+  restore_snapshot
+  release_lock
+  die_with 130 "upgrade interrupted; the files and settings of $UPGRADE_FROM are back. If the new version had started already, run: polvo start"
+}
+
 cmd_upgrade() {
-  local new="" digest="" old=$VERSION old_digest=$DIGEST backup_file why=""
+  local new="" digest="" old=$VERSION old_digest=$DIGEST backup_file why="" no_backup=0 extra=()
   while [ $# -gt 0 ]; do
     case $1 in
       --digest)
@@ -436,7 +492,9 @@ cmd_upgrade() {
         shift
         ;;
       --digest=*) digest=${1#--digest=} ;;
-      -*) die "usage: polvo upgrade [version] [--digest sha256:...]" ;;
+      --no-backup) no_backup=1 ;;
+      --allow-unpinned) extra+=(--allow-unpinned) ;;
+      -*) die "usage: polvo upgrade [version] [--digest sha256:...] [--no-backup] [--allow-unpinned]" ;;
       *) new=$1 ;;
     esac
     shift
@@ -453,28 +511,39 @@ cmd_upgrade() {
   fi
   ensure_runtime
   require_own
+  take_lock
   say "upgrade $old -> $new"
-  # 1. A backup first (as deploy.sh release does). No secrets in it.
+  # 1. A backup first (as deploy.sh release does). No secrets in it. The new version's migrations
+  #    cannot be undone, so no backup means no upgrade, unless you say so.
   mkdir -p "$DIR/backups"
   chmod 0700 "$DIR/backups"
   backup_file=$(unique_tar "$DIR/backups/pre-upgrade-$old-to-$new-$(date -u +%Y%m%dT%H%M%SZ)")
-  if [ -n "$(dc ps --status running -q db 2>/dev/null || true)" ]; then
-    run_backup_script backup.sh --volume --out "$backup_file" || die "the backup before the upgrade failed; nothing was changed"
-  else
-    warn "the database is not running: no backup taken before the upgrade"
+  if [ "$no_backup" -eq 1 ]; then
+    warn "--no-backup: no backup before the upgrade; the new version's migrations cannot be undone"
     backup_file=""
+  else
+    if [ -z "$(dc ps --status running -q db 2>/dev/null || true)" ]; then
+      say "the database is not running; starting it to take the backup"
+      dc up -d --wait --no-build db ||
+        die "the database does not start, so no backup can be taken and nothing was changed. See: polvo logs db. To upgrade without a backup: polvo upgrade $new --no-backup"
+    fi
+    run_backup_script backup.sh --volume --out "$backup_file" || die "the backup before the upgrade failed; nothing was changed"
   fi
-  # 2. The files and settings of now, to come back to.
+  # 2. The files and settings of now, to come back to; from here an interrupt puts them back.
   take_snapshot
+  UPGRADE_FROM=$old
+  trap upgrade_interrupted INT TERM HUP
   # 3. The new version's files and .env, through the installer (secrets are never rewritten).
   if ! bash "$DIR/install.sh" --dir "$DIR" --version "$new" ${digest:+--digest "$digest"} \
-    --yes --no-open --no-start --from-upgrade; then
+    ${extra[@]+"${extra[@]}"} --yes --no-open --no-start --from-upgrade; then
+    trap - INT TERM HUP
     restore_snapshot
     die "could not fetch $new; still on $old, nothing restarted"
   fi
   load_cfg
   # 4. Pull before anything stops.
   if ! (cmd_pull); then
+    trap - INT TERM HUP
     restore_snapshot
     die "could not pull $new; still on $old, nothing restarted"
   fi
@@ -487,6 +556,7 @@ cmd_upgrade() {
     why="the isolation check failed"
   fi
   if [ -n "$why" ]; then
+    trap - INT TERM HUP
     warn "$why on $new; rolling back to $old"
     restore_snapshot
     load_cfg
@@ -494,6 +564,7 @@ cmd_upgrade() {
     wait_health 180 || warn "$old did not answer $HEALTH_URL after the rollback"
     die "upgrade to $new failed ($why); back on $old. Migrations $new ran are not undone${backup_file:+; the database as it was before: $backup_file (polvo restore --force)}"
   fi
+  trap - INT TERM HUP
   say "upgraded to $new at $URL${backup_file:+ (backup from before: $backup_file)}"
 }
 
@@ -503,12 +574,13 @@ cmd_rollback() {
   to=$(kv_get "$DIR/rollback/.env" POLVO_VERSION)
   ensure_runtime
   require_own
-  say "rolling back $VERSION -> $to (migrations are not undone)"
-  restore_snapshot
+  take_lock
+  say "rolling back $VERSION -> $to (migrations are not undone; polvo.env is kept as it is)"
+  restore_snapshot keep-secrets
   load_cfg
   cmd_pull
-  dc up -d --wait --no-build || die "$to did not become healthy. See: polvo logs workspace"
-  wait_health 180 || die "$HEALTH_URL did not answer"
+  dc up -d --wait --no-build || start_failed "$to did not become healthy. See: polvo logs workspace"
+  verify_or_stop "the rollback"
   say "back on $to at $URL"
 }
 
@@ -583,7 +655,7 @@ EOF
 }
 
 usage() {
-  sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,/^#   polvo uninstall/p' "$0" | sed 's/^# \{0,1\}//'
   exit 2
 }
 
