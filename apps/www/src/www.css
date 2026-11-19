@@ -1003,7 +1003,12 @@ html.polvo-a:has(.no-motion) {
    glow. The water is the sky tint, one tone; a rock is three tones (top, left, right). The
    tones are made of tokens here, once for light and once for dark, because a rock's top must be
    its lightest face in both. Sky is only work in motion (a lit screen), lime only what waits on
-   you, flame only what failed. */
+   you, flame only what failed.
+
+   In dark the rocks are dark too: an octopus is a bright crayon, and on the pale floors the rooms
+   once had in dark it had almost no contrast (leaf on the floor 1.08 to 1, lilac on a wall 1.07),
+   so whoever stood in a room looked washed out. On these every body is 2.8 to 1 or more against
+   its floor and its walls. */
 .office {
   --office-water: var(--polvo-sky-tint);
   --office-far: color-mix(in srgb, var(--polvo-sky) 12%, var(--polvo-sky-tint));
@@ -1019,6 +1024,8 @@ html.polvo-a:has(.no-motion) {
   --office-off-l: var(--polvo-char-stone);
   --office-off-r: color-mix(in srgb, var(--polvo-border) 50%, var(--polvo-char-stone));
   --office-lime-line: var(--polvo-lime-line);
+  /* line work and names drawn on the rocks */
+  --office-ink: var(--polvo-char-ink);
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -1028,33 +1035,35 @@ html.polvo-a:has(.no-motion) {
   overflow: clip;
 }
 :root[data-theme="dark"] .office {
-  --office-rock: color-mix(in srgb, var(--polvo-text) 45%, var(--polvo-bg));
-  --office-floor: color-mix(in srgb, var(--polvo-text) 75%, var(--polvo-bg));
-  --office-wall-l: color-mix(in srgb, var(--polvo-text) 55%, var(--polvo-bg));
-  --office-wall-r: color-mix(in srgb, var(--polvo-text) 65%, var(--polvo-bg));
-  --office-side-l: var(--polvo-border);
-  --office-side-r: var(--polvo-surface);
-  --office-lip-l: var(--polvo-border-strong);
-  --office-lip-r: color-mix(in srgb, var(--polvo-border-strong) 55%, var(--polvo-border));
-  --office-off-floor: color-mix(in srgb, var(--polvo-text) 26%, var(--polvo-bg));
-  --office-off-l: var(--polvo-border);
-  --office-off-r: color-mix(in srgb, var(--polvo-text) 18%, var(--polvo-bg));
+  --office-rock: color-mix(in srgb, var(--polvo-text) 20%, var(--polvo-bg));
+  --office-floor: color-mix(in srgb, var(--polvo-text) 26%, var(--polvo-bg));
+  --office-wall-l: color-mix(in srgb, var(--polvo-text) 14%, var(--polvo-bg));
+  --office-wall-r: color-mix(in srgb, var(--polvo-text) 19%, var(--polvo-bg));
+  --office-side-l: var(--polvo-bg);
+  --office-side-r: var(--polvo-surface-2);
+  --office-lip-l: var(--polvo-border);
+  --office-lip-r: var(--polvo-surface);
+  --office-off-floor: color-mix(in srgb, var(--polvo-text) 13%, var(--polvo-bg));
+  --office-off-l: color-mix(in srgb, var(--polvo-text) 6%, var(--polvo-bg));
+  --office-off-r: color-mix(in srgb, var(--polvo-text) 9%, var(--polvo-bg));
   --office-lime-line: var(--polvo-lime);
+  --office-ink: var(--polvo-text);
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .office {
-    --office-rock: color-mix(in srgb, var(--polvo-text) 45%, var(--polvo-bg));
-    --office-floor: color-mix(in srgb, var(--polvo-text) 75%, var(--polvo-bg));
-    --office-wall-l: color-mix(in srgb, var(--polvo-text) 55%, var(--polvo-bg));
-    --office-wall-r: color-mix(in srgb, var(--polvo-text) 65%, var(--polvo-bg));
-    --office-side-l: var(--polvo-border);
-    --office-side-r: var(--polvo-surface);
-    --office-lip-l: var(--polvo-border-strong);
-    --office-lip-r: color-mix(in srgb, var(--polvo-border-strong) 55%, var(--polvo-border));
-    --office-off-floor: color-mix(in srgb, var(--polvo-text) 26%, var(--polvo-bg));
-    --office-off-l: var(--polvo-border);
-    --office-off-r: color-mix(in srgb, var(--polvo-text) 18%, var(--polvo-bg));
+    --office-rock: color-mix(in srgb, var(--polvo-text) 20%, var(--polvo-bg));
+    --office-floor: color-mix(in srgb, var(--polvo-text) 26%, var(--polvo-bg));
+    --office-wall-l: color-mix(in srgb, var(--polvo-text) 14%, var(--polvo-bg));
+    --office-wall-r: color-mix(in srgb, var(--polvo-text) 19%, var(--polvo-bg));
+    --office-side-l: var(--polvo-bg);
+    --office-side-r: var(--polvo-surface-2);
+    --office-lip-l: var(--polvo-border);
+    --office-lip-r: var(--polvo-surface);
+    --office-off-floor: color-mix(in srgb, var(--polvo-text) 13%, var(--polvo-bg));
+    --office-off-l: color-mix(in srgb, var(--polvo-text) 6%, var(--polvo-bg));
+    --office-off-r: color-mix(in srgb, var(--polvo-text) 9%, var(--polvo-bg));
     --office-lime-line: var(--polvo-lime);
+    --office-ink: var(--polvo-text);
   }
 }
 /* The picture's window. The wide picture is fitted to the pane (office-model.ts) and clipped, so
@@ -1178,7 +1187,7 @@ html.polvo-a:has(.no-motion) {
   stroke-width: 3;
 }
 .office__tab-name {
-  fill: var(--polvo-char-ink);
+  fill: var(--office-ink);
   font-family: var(--polvo-font-mono);
   letter-spacing: 0.06em;
 }
@@ -1188,13 +1197,13 @@ html.polvo-a:has(.no-motion) {
   stroke-width: 1.4;
 }
 .office__post {
-  stroke: var(--polvo-char-ink);
+  stroke: var(--office-ink);
   stroke-width: 2;
   stroke-linecap: round;
 }
 .office__lamp {
   fill: var(--polvo-paper);
-  stroke: var(--polvo-char-ink);
+  stroke: var(--office-ink);
   stroke-width: 1.5;
 }
 .office__room.is-off .office__lamp {
@@ -1347,8 +1356,9 @@ html.polvo-a:has(.no-motion) {
   border-radius: 50%;
   transition: opacity 0.2s;
 }
+/* quieter while you look at another room, but still plainly there */
 .office__agent.is-dim {
-  opacity: 0.3;
+  opacity: 0.5;
 }
 .office__agent .polvo-character {
   display: block;
