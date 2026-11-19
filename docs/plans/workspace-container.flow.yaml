@@ -42,10 +42,10 @@ steps:
   - id: s1
     phase: implement
     agent: ada
-    title: "Spike S1: per-uid nftables and setpriv inside a container. Passed on Docker Desktop; the Linux Docker half waits for the homelab and gates the cutover"
+    title: "Spike S1: per-uid nftables and setpriv inside a container. Passed on Docker Desktop (arm64) and on Linux Docker (homelab, amd64)"
     depends_on: ["plan-approval"]
     artifacts: ["docs/research/workspace-container-spikes.md"]
-    status: doing
+    status: done
 
   - id: s6
     phase: implement

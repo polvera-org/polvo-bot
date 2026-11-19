@@ -360,3 +360,31 @@ Scripts and logs of the runs:
 `/private/tmp/claude-501/-Users-nicolas-workspace-code-polvera-org-polvo-bot/0857cfd6-cb14-46d7-9bbc-c3dca9af45f0/scratchpad/s1/`
 (`entrypoint.sh`, `entrypoint2.sh`, `as-polvo.sh`, `as-polvo2.sh`, `run-nnp.log`,
 `run-no-nnp.log`).
+
+## Addendum: the Linux Docker half (2026-11-18, homelab)
+
+Run on the homelab: Docker Engine 29.9.3 (rootful), x86_64, kernel 7.0.0-42, cgroup v2, the same
+image and scripts as above, the same `docker run` flags with `no-new-privileges`. This is also
+the first run on amd64.
+
+**Result: pass.** The output matches the Docker Desktop run line for line on items 1 to 4, 6 and
+7: the ruleset loads, `meta skuid` rules are enforced for both pools, the privilege drop chain
+ends with no capability, and neither `polvo` nor a pool user can change the rules.
+
+Two differences, both on the bind mount (item 5):
+
+- **Ownership is real on a Linux bind mount.** Pool 61002 was refused 61001's file
+  (`Permission denied`), where Docker Desktop's macOS file sharing let it through. So on Linux a
+  bind-mounted data folder keeps the separation between spaces; the macOS limitation stands.
+- **Root in the container could not `chmod` the bind-mounted folder** (`Operation not
+  permitted`): it was owned by the host user who created it, and the container's root holds
+  `CAP_CHOWN` but not `CAP_FOWNER`. On the named volume the same step passed. For the homelab
+  cutover (W10) this means the data folder must already have the owner and mode the entrypoint
+  expects before the container starts, or the entrypoint must `chown` to itself first; test the
+  entrypoint against the real `/var/lib/polvo` layout before cutting over.
+
+One operational note: `docker build` on the homelab could not resolve names on the default
+bridge (`Temporary failure resolving 'deb.debian.org'`) while the host could; the build worked
+with `--network=host`. Building the workspace image there will hit the same thing.
+
+Not run here: Podman, rootless Docker.
