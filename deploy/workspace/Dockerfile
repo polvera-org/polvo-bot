@@ -14,23 +14,37 @@
 #            development mounts the source over /opt/polvo/current (design 7)
 #   app      base + the built app; the default target
 #
-# No secrets in any layer: no .env (the root .dockerignore keeps them out of the context), no
-# token, no login, no secret build argument. No harness CLI either (amendment 1): they are
+# No secrets in any layer: no .env (the root .dockerignore, an allowlist, keeps them out of the
+# context), no token, no login, no secret build argument. No harness CLI either (amendment 1): they are
 # installed at run time, as polvo, under /opt/polvo-harness.
 
 ARG NODE_IMAGE=node:26-bookworm-slim
 ARG DEBIAN_IMAGE=debian:bookworm-slim
+# The sha512 of the pnpm tarball package.json's packageManager names (foundation review RN1):
+# `npm view pnpm@<version> dist.integrity`. npm cannot pin a global install by hash itself, so the
+# stages below `npm pack` the version, compare its sha512 with this, and install that file. pnpm
+# has no dependencies, so the tarball is all of it. A new packageManager version without a new
+# value here fails the build, on purpose.
+ARG PNPM_INTEGRITY=sha512-yWHR4KLY41TsqlFmuCJRZmi39Ey1vZUSLVkN2Bki9gb1RzttI+xKW+Bef80Y6EiNR9l4u+mBhy8RRdBumnQAFw==
 
 # ── node: the Node runtime for the target platform ────────────────────────────────────────────
 # Plus pnpm. Node 26 ships no corepack, so pnpm is installed here, once, as root: the exact version
-# package.json's packageManager pins (read from the file, so it cannot drift), into
-# /usr/local/lib/node_modules, which every user can run and no agent can write. The build stage
-# repeats the same line. No agent, harness or sandbox slot downloads pnpm at run time.
+# package.json's packageManager pins (read from the file, so it cannot drift), checked against
+# PNPM_INTEGRITY, into /usr/local/lib/node_modules, which every user can run and no agent can
+# write. The build stage repeats the same line. No agent, harness or sandbox slot downloads pnpm at
+# run time.
 FROM ${NODE_IMAGE} AS node
+ARG PNPM_INTEGRITY
 COPY package.json /tmp/polvo-package.json
 RUN pm=$(node -p 'require("/tmp/polvo-package.json").packageManager.split("+")[0]') \
  && case "$pm" in pnpm@[0-9]*) ;; *) echo "packageManager is not a pinned pnpm: $pm" >&2; exit 1 ;; esac \
- && npm install -g --no-fund --no-audit "$pm" && rm -rf /tmp/polvo-package.json /root/.npm \
+ && mkdir /tmp/pnpm-pack && npm pack --silent --pack-destination /tmp/pnpm-pack "$pm" >/dev/null \
+ && node -e 'const [f, want] = process.argv.slice(1); \
+      const got = "sha512-" + require("crypto").createHash("sha512").update(require("fs").readFileSync(f)).digest("base64"); \
+      if (got !== want) { console.error(`${f}: sha512 ${got}, PNPM_INTEGRITY says ${want}. A new packageManager needs its own value (Dockerfile, PNPM_INTEGRITY).`); process.exit(1); }' \
+      /tmp/pnpm-pack/*.tgz "$PNPM_INTEGRITY" \
+ && npm install -g --no-fund --no-audit /tmp/pnpm-pack/*.tgz \
+ && rm -rf /tmp/polvo-package.json /tmp/pnpm-pack /root/.npm \
  && pnpm --version
 
 # ── build: install and compile, on the build machine's own platform ───────────────────────────
@@ -38,11 +52,18 @@ RUN pm=$(node -p 'require("/tmp/polvo-package.json").packageManager.split("+")[0
 # API serves: @polvo/api with the workspace packages it imports, and @polvo/web (its dist is the
 # web app). tsc and vite output is plain JavaScript, so it is the same on every platform.
 FROM --platform=$BUILDPLATFORM ${NODE_IMAGE} AS build
+ARG PNPM_INTEGRITY
 ENV CI=true
 COPY package.json /tmp/polvo-package.json
 RUN pm=$(node -p 'require("/tmp/polvo-package.json").packageManager.split("+")[0]') \
  && case "$pm" in pnpm@[0-9]*) ;; *) echo "packageManager is not a pinned pnpm: $pm" >&2; exit 1 ;; esac \
- && npm install -g --no-fund --no-audit "$pm" && rm -rf /tmp/polvo-package.json /root/.npm
+ && mkdir /tmp/pnpm-pack && npm pack --silent --pack-destination /tmp/pnpm-pack "$pm" >/dev/null \
+ && node -e 'const [f, want] = process.argv.slice(1); \
+      const got = "sha512-" + require("crypto").createHash("sha512").update(require("fs").readFileSync(f)).digest("base64"); \
+      if (got !== want) { console.error(`${f}: sha512 ${got}, PNPM_INTEGRITY says ${want}. A new packageManager needs its own value (Dockerfile, PNPM_INTEGRITY).`); process.exit(1); }' \
+      /tmp/pnpm-pack/*.tgz "$PNPM_INTEGRITY" \
+ && npm install -g --no-fund --no-audit /tmp/pnpm-pack/*.tgz \
+ && rm -rf /tmp/polvo-package.json /tmp/pnpm-pack /root/.npm
 WORKDIR /src
 COPY . .
 # The web app's build id (version.json): the context has no .git, so pass the commit.
