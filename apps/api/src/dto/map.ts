@@ -2,7 +2,7 @@
 // result with shared's zod schemas, so a drift here fails a test instead of reaching the web app.
 import { createHash } from "node:crypto";
 
-import type { ApprovalView } from "@polvo/engine";
+import type { ApprovalView, HarnessInstallStatus } from "@polvo/engine";
 import type {
   Agent,
   CredentialMeta,
@@ -21,6 +21,7 @@ import type {
   ApprovalDto,
   AttachmentDto,
   CredentialDto,
+  HarnessInstallDto,
   MessageDto,
   RunDto,
   SessionDto,
@@ -419,3 +420,19 @@ export function approvalDto(a: ApprovalView): ApprovalDto {
 
 // Automation runs: `dto/automation.ts` (the automations domain).
 export { automationRunDto, automationRunStatus } from "./automation.js";
+
+/** The installer's status of one harness CLI, without its host path. */
+export function harnessInstallDto(s: HarnessInstallStatus): HarnessInstallDto {
+  return {
+    pluginId: s.id,
+    name: s.name,
+    managed: s.managed,
+    pinned: s.pinned,
+    installed: s.installed,
+    state: s.state,
+    phase: s.phase,
+    receivedBytes: s.receivedBytes,
+    totalBytes: s.totalBytes,
+    error: s.error,
+  };
+}

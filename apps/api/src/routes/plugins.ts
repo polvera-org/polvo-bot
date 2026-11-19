@@ -1,18 +1,26 @@
 // Plugins, through the kernel: status, health, settings (non-secret config through
 // `kernel.reconfigure`, secret fields through the credential store's plugin slots), actions,
 // enable and disable. `requiredBy` comes from `@polvo/automations`. What a switched-off plugin
-// would give (abilities, needs, contributions) comes from `../plugins/facts.ts`.
+// would give (abilities, needs, contributions) comes from `../plugins/facts.ts`. A harness
+// plugin's CLI install (the workspace container's one-click install) is `/install`.
 import { listPluginStates } from "@polvo/db";
 import { guard, validatePluginConfig } from "@polvo/kernel";
 import type { PluginHealth as KernelHealth, PluginManifest as KernelManifest, SecretValue, SpaceRef } from "@polvo/kernel";
-import { pluginActionResultSchema, pluginDtoSchema, pluginPatchInput, pluginSetupGuideSchema } from "@polvo/shared";
+import {
+  harnessInstallSchema,
+  pluginActionResultSchema,
+  pluginDtoSchema,
+  pluginPatchInput,
+  pluginSetupGuideSchema,
+} from "@polvo/shared";
 import type { PluginActionResult, PluginDto, PluginDtoOutput, PluginHealth, SettingsField } from "@polvo/shared";
 import { z } from "zod";
 
 import type { RouteContext, ZApp } from "../app.js";
 import type { ApiDeps } from "../deps.js";
-import { inSpace, spaceOf } from "../http/context.js";
-import { ApiError, SETTINGS_ISSUES_MESSAGE, notFound } from "../http/errors.js";
+import { harnessInstallDto } from "../dto/map.js";
+import { inSpace, requireSpaceOwner, spaceOf } from "../http/context.js";
+import { ApiError, SETTINGS_ISSUES_MESSAGE, conflict, notFound } from "../http/errors.js";
 import { MARKET_PLUGIN } from "../market/service.js";
 import { factsOf, offContributes } from "../plugins/facts.js";
 
@@ -284,4 +292,24 @@ export function pluginRoutes(app: ZApp, ctx: RouteContext): void {
       return { ok: false, message, ...(fix ? { fix } : {}), tookMs };
     },
   );
+
+  // The harness CLI this server installs (workspace container only; elsewhere `managed: false`).
+  // Reading is open to the space's members; installing is the owner's, as it changes what every
+  // space runs. The download is this process's own, never a run's (no egress rule applies).
+  const installStatus = async (id: string) => {
+    const s = await deps.harnessInstaller?.status(id);
+    if (!s) throw notFound("A CLI to install for that plugin");
+    return s;
+  };
+
+  app.get("/api/plugins/:id/install", { schema: { params: idParam, response: { 200: harnessInstallSchema } } }, async (req) =>
+    harnessInstallDto(await installStatus(req.params.id)),
+  );
+
+  app.post("/api/plugins/:id/install", { schema: { params: idParam, response: { 200: harnessInstallSchema } } }, async (req) => {
+    const s = await installStatus(req.params.id);
+    await requireSpaceOwner(req, `Only the space's owner can install ${s.name}.`);
+    if (!s.managed) throw conflict(`On this machine you install ${s.name} yourself; polvo uses the one on its PATH or the path in the settings.`);
+    return harnessInstallDto((await deps.harnessInstaller!.install(req.params.id))!);
+  });
 }

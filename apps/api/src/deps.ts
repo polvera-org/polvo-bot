@@ -3,7 +3,7 @@
 // only reach a package through what is listed here.
 import type { Automations } from "@polvo/automations";
 import type { Catalog } from "@polvo/bundles";
-import type { CredentialStore, Engine, IsolationSelfTest } from "@polvo/engine";
+import type { CredentialStore, Engine, HarnessInstaller, IsolationSelfTest } from "@polvo/engine";
 import type { Kernel, Redactor, SpaceRef } from "@polvo/kernel";
 import type { PagesService } from "@polvo/pages";
 import type { createAssist } from "@polvo/router";
@@ -70,6 +70,12 @@ export interface ApiDeps {
    * `GET /api/instance/isolation` and `polvo verify`. Absent (tests): reported as not run.
    */
   isolation?: IsolationSelfTest;
+  /**
+   * Installs the harness plugins' pinned CLIs in the workspace container (`managed`); elsewhere it
+   * only reports that the owner installs them. Absent (hand-built test deps): the install routes
+   * answer 404.
+   */
+  harnessInstaller?: HarnessInstaller;
   /** The app version, for `GET /about` and `GET /health`. */
   version: string;
   /** Where the server runs, in plain words, for Settings › About. Default "This computer". */

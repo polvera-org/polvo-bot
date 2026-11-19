@@ -275,3 +275,26 @@ export type PluginActionResult = z.infer<typeof pluginActionResultSchema>;
 /** `GET /harnesses`: what a session can run on in this space (enabled harness plugins). */
 export type HarnessDto = HarnessContribution & { pluginId: string };
 export const harnessDtoSchema = harnessContribution.extend({ pluginId: z.string() });
+
+/**
+ * `GET|POST /plugins/:id/install`: the harness CLI this server installs for a harness plugin (the
+ * workspace container: pinned, under /opt/polvo-harness). `managed: false` on any other host,
+ * where the owner installs the CLI and nothing here applies.
+ */
+export const harnessInstallSchema = z.object({
+  pluginId: z.string(),
+  /** "Claude Code", "Cursor CLI". */
+  name: z.string(),
+  managed: z.boolean(),
+  /** The version this release of polvo installs. */
+  pinned: z.string(),
+  /** The version installed and in use; null when none is (or not managed). */
+  installed: z.string().nullable(),
+  state: z.enum(["idle", "installing", "failed"]),
+  phase: z.enum(["download", "verify", "unpack", "switch"]).nullable(),
+  receivedBytes: z.number().int().nonnegative(),
+  totalBytes: z.number().int().nonnegative().nullable(),
+  /** The last install's failure, written for the owner. */
+  error: z.string().nullable(),
+});
+export type HarnessInstallDto = z.infer<typeof harnessInstallSchema>;

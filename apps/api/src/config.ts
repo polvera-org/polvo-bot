@@ -87,6 +87,12 @@ export interface ApiConfig {
    * three or none. Null or absent: push is off, and Settings › Notifications says so.
    */
   vapid?: VapidKeys | null;
+  /**
+   * `POLVO_HARNESS_AUTO_INSTALL`: harness CLIs (`claude`, `cursor`) the workspace container
+   * installs in the background after start when none is installed yet. Empty (and absent): none;
+   * the owner installs from the plugin's page. Ignored outside the container.
+   */
+  harnessAutoInstall?: string[];
 }
 
 export class ConfigError extends Error {
@@ -95,6 +101,9 @@ export class ConfigError extends Error {
     this.name = "ConfigError";
   }
 }
+
+/** The harness CLIs `POLVO_HARNESS_AUTO_INSTALL` may name: the harness plugins' ids. */
+const AUTO_INSTALLABLE = ["claude", "cursor"];
 
 /** Sign-in and setup tries per client address per minute. */
 export const DEFAULT_AUTH_RATE_LIMIT = 10;
@@ -236,7 +245,8 @@ export function loadConfig(env: Env): ApiConfig {
   const trustedProxy = trustedProxyFrom(str, isolation, isWorkspaceContainer(env), problems);
   const requireIsolation = requireIsolationFrom(str, isolation, problems);
 
-  const vapid = vapidFrom(str, problems);
+  // Web Push and the harness CLIs installed at start: off unless set.
+  const optional = optionalFrom(str, problems);
 
   if (problems.length) throw new ConfigError(problems);
   return {
@@ -267,7 +277,7 @@ export function loadConfig(env: Env): ApiConfig {
     allowedHosts: [...allowedHosts],
     trustedProxy,
     requireIsolation,
-    vapid,
+    ...optional,
   };
 }
 
@@ -295,6 +305,22 @@ function trustedProxyFrom(
       `POLVO_TRUSTED_PROXY ${raw ? "includes" : "is unset, so it defaults to"} loopback, which inside the workspace container is the agents' runs, not a proxy. Set it to the bridge gateway the proxy connects from.`,
     );
   return entries;
+}
+
+function optionalFrom(
+  str: (name: string) => string | null,
+  problems: string[],
+): Pick<ApiConfig, "vapid" | "harnessAutoInstall"> {
+  return { vapid: vapidFrom(str, problems), harnessAutoInstall: harnessAutoInstallFrom(str, problems) };
+}
+
+/** `POLVO_HARNESS_AUTO_INSTALL`: harness plugin ids, comma-separated, each at most once. */
+function harnessAutoInstallFrom(str: (name: string) => string | null, problems: string[]): string[] {
+  const ids = [...new Set((str("POLVO_HARNESS_AUTO_INSTALL") ?? "").split(",").map((h) => h.trim().toLowerCase()).filter(Boolean))];
+  for (const h of ids)
+    if (!AUTO_INSTALLABLE.includes(h))
+      problems.push(`POLVO_HARNESS_AUTO_INSTALL holds "${h}": it takes ${AUTO_INSTALLABLE.join(" and ")}, comma-separated.`);
+  return ids;
 }
 
 /** `POLVO_REQUIRE_ISOLATION`: 1 or 0, default 0. 1 makes sense only with `users` isolation. */

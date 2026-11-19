@@ -4,9 +4,21 @@
 // new plugin is one entry here; `test/kernel-registry.test.ts` fails if another `src` file imports
 // a plugin package.
 import { bundles } from "@polvo/bundles";
+import { claudeRecipe, cursorRecipe } from "@polvo/engine";
+import type { HarnessRecipe } from "@polvo/engine";
 import type { Harness, Plugin } from "@polvo/kernel";
-import { claudePlugin, createClaudeHarness, fixedAuth as fixedClaudeAuth } from "@polvo/plugin-claude";
-import { createCursorHarness, cursorPlugin, fixedAuth as fixedCursorAuth } from "@polvo/plugin-cursor";
+import {
+  CLAUDE_CLI_PIN,
+  claudePlugin,
+  createClaudeHarness,
+  fixedAuth as fixedClaudeAuth,
+} from "@polvo/plugin-claude";
+import {
+  CURSOR_CLI_PIN,
+  createCursorHarness,
+  cursorPlugin,
+  fixedAuth as fixedCursorAuth,
+} from "@polvo/plugin-cursor";
 import { createGithubPlugin } from "@polvo/plugin-github";
 import { createResearchPlugin } from "@polvo/plugin-research";
 import { slackPlugin } from "@polvo/plugin-slack";
@@ -70,4 +82,12 @@ export function harnessesForProbe(o: {
       buildPath: o.buildPath,
     }),
   ];
+}
+
+/**
+ * How the workspace container installs each harness plugin's CLI: the plugin's own pin (`pin.ts`)
+ * with the engine's recipe for that vendor. The ids are the plugin ids.
+ */
+export function harnessRecipes(): HarnessRecipe[] {
+  return [claudeRecipe(CLAUDE_CLI_PIN), cursorRecipe(CURSOR_CLI_PIN)];
 }

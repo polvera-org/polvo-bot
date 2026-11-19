@@ -37,14 +37,17 @@ import {
   createEngine,
   createOrchestration,
   createIsolationSelfTest,
+  createHarnessInstaller,
   createSecretRedactor,
   engineConfigFromEnv,
   isSensitivePath,
+  isWorkspaceContainer,
 } from "@polvo/engine";
 import type {
   EgressProxy,
   Engine,
   EngineConfig,
+  HarnessInstaller,
   IsolationProbes,
   OrchestrationConfig,
   RouterCandidate,
@@ -80,7 +83,7 @@ import { createApiLogger } from "./logger.js";
 import { createBundledAgents, createMarket, installPluginBundleDeps } from "./market/service.js";
 import { ensureHarnessUser } from "./ops/harness-user.js";
 import { checkIsolationAtBoot, createOpsSocket, opsSocketPath } from "./ops/isolation.js";
-import { firstPartyPlugins, harnessesForProbe } from "./plugins/registry.js";
+import { firstPartyPlugins, harnessRecipes, harnessesForProbe } from "./plugins/registry.js";
 import { createHostNotifier } from "./push/index.js";
 import type { PushSender } from "./push/index.js";
 import { spaceRefOf } from "./routes/instance.js";
@@ -119,6 +122,8 @@ export interface ComposeOptions {
   pushSender?: PushSender;
   /** Replaces probes of the isolation self-test (tests: this machine has no setpriv or nftables). */
   isolationProbes?: Partial<IsolationProbes>;
+  /** Replaces the harness CLI installer (tests: one over a temporary folder and a fake server). */
+  harnessInstaller?: HarnessInstaller;
 }
 
 export interface Listening {
@@ -250,6 +255,17 @@ function siteKitPaths(dataDir: string): { wrapperBin: string; readable: string[]
   return { wrapperBin, readable };
 }
 
+/** POLVO_CLAUDE_BIN and POLVO_CURSOR_BIN default to the installed CLIs' `current` paths. */
+function withInstalledBins(env: Env, installer: HarnessInstaller): Env {
+  const out: Record<string, string | undefined> = { ...env };
+  for (const [name, id] of [
+    ["POLVO_CLAUDE_BIN", "claude"],
+    ["POLVO_CURSOR_BIN", "cursor"],
+  ] as const)
+    if (!env[name]?.trim()) out[name] = installer.binPath(id) ?? undefined;
+  return out;
+}
+
 /** What plugins see as `HostContext.env` (the harness plugins' table in their READMEs). */
 function kernelEnv(env: Env, config: ApiConfig, buildPath: string[]): Record<string, string | undefined> {
   const out: Record<string, string | undefined> = {
@@ -360,6 +376,22 @@ function createHarnessProbe(env: Env, config: ApiConfig, buildPath: string[]): A
   };
 }
 
+/**
+ * `POLVO_HARNESS_AUTO_INSTALL`: each named CLI with nothing installed yet is installed in the
+ * background, as if the owner had clicked Install. Never on a host that does not manage them.
+ */
+function autoInstallHarnesses(installer: HarnessInstaller, ids: string[], log: Logger): void {
+  for (const id of ids)
+    void (async () => {
+      const s = await installer.status(id);
+      if (!s?.managed || s.installed !== null) return;
+      log.info({ harness: id, version: s.pinned }, "installing a harness CLI at start (POLVO_HARNESS_AUTO_INSTALL)");
+      await installer.install(id);
+    })().catch((err: unknown) =>
+      log.warn({ harness: id, err: err instanceof Error ? err.message : String(err) }, "harness CLI install at start did not begin"),
+    );
+}
+
 // ── The composition ───────────────────────────────────────────────────────────────────────────
 
 export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Promise<Composed> {
@@ -434,6 +466,20 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
 
   const buildPath = harnessBuildPath(env, dataDir);
 
+  // The harness CLIs: in the workspace container this process installs them (design amendment
+  // 1), and the plugins run `/opt/polvo-harness/<id>/current/<bin>` unless POLVO_*_BIN says
+  // otherwise. The new CLI's `--version` runs as the first pool uid. Elsewhere the owner installs.
+  const managedHarness = isWorkspaceContainer(env);
+  const harnessInstaller =
+    opts.harnessInstaller ??
+    createHarnessInstaller({
+      managed: managedHarness,
+      recipes: harnessRecipes(),
+      log: log.child({ area: "harness-install" }),
+      versionAs: managedHarness && config.agentPool ? { uid: config.agentPool.first, gid: config.agentPool.first } : null,
+    });
+  const harnessEnv = managedHarness ? withInstalledBins(env, harnessInstaller) : env;
+
   // Pages: the store, the service, the target. The listener starts in `start()`.
   const pagesBase = (config.pagesUrl ?? `http://127.0.0.1:${ports.pages}`).replace(/\/+$/, "");
   const store = createDeployStore(path.join(dataDir, "pages"));
@@ -470,7 +516,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
       // `search_web` and `ask_web`: every agent has them (a sandboxed run cannot reach the web).
       webToolsHost({ keys: webKeys(config, credentials, log), ...(opts.webFetch ? { fetch: opts.webFetch } : {}) }),
     ],
-    env: kernelEnv(env, config, buildPath),
+    env: kernelEnv(harnessEnv, config, buildPath),
     // Plugin `uses` declarations are audited; POLVO_PLUGIN_STRICT=1 refuses undeclared services.
     strictPlugins: env.POLVO_PLUGIN_STRICT === "1",
   });
@@ -583,7 +629,8 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
       degraded: () => [...degraded.values()].map((d) => ({ spaceId: d.space.id, error: d.error, since: d.since })),
     },
     isolation,
-    harnessProbe: opts.harnessProbe ?? createHarnessProbe(env, config, buildPath),
+    harnessProbe: opts.harnessProbe ?? createHarnessProbe(harnessEnv, config, buildPath),
+    harnessInstaller,
     version: opts.version ?? API_VERSION,
     hostLabel: opts.hostLabel ?? (config.isolation === "none" ? "This computer (development mode)" : "This computer"),
   };
@@ -661,6 +708,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
         log.error({ err: err instanceof Error ? err.message : String(err) }, "the ops socket for `polvo verify` did not open"),
       );
       listening = true;
+      autoInstallHarnesses(harnessInstaller, config.harnessAutoInstall ?? [], log);
       const host = config.host.includes(":") ? `[${config.host}]` : config.host;
       return { api, pages: `http://${host}:${pagesPort}`, mcp: mcpUrl };
     },
