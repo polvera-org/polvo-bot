@@ -16,15 +16,23 @@
  * It takes plain data (`OfficeView`), so the app's own office can feed it later.
  */
 import { usePolvoMotion, type PolvoExpression } from "@polvo/ui";
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+  type PointerEvent,
+} from "react";
 
 import type { CastId } from "./cast";
 import { OFFICE, OVERVIEW, type FolderId } from "./content";
-import { useWidth } from "./hooks";
+import { useBox, useWidth } from "./hooks";
 import { Icon } from "./icons";
 import { Face } from "./mocks";
 import { BackArt, FarArt, FrontArt, NearArt } from "./office-art";
 import {
+  OFFICE_FOOT,
   agentSentence,
   askSentence,
   folderSentence,
@@ -275,8 +283,10 @@ export function OfficeScene({
   paused?: boolean;
   onOpen: (who: CastId) => void;
 }) {
+  /* the pane's size is set from outside; the picture is fitted to it, so it cannot change it */
+  const [paneRef, pane] = useBox<HTMLDivElement>();
   const [boxRef, width] = useWidth<HTMLDivElement>(678);
-  const layout = officeLayout(width);
+  const layout = officeLayout(width, pane ?? undefined);
   const motion = usePolvoMotion();
   const box = useRef<HTMLDivElement>(null);
   const [hot, setHot] = useState<Mark | null>(null);
@@ -348,24 +358,35 @@ export function OfficeScene({
 
   return (
     <div
+      ref={paneRef}
       className={layout.wide ? "office" : "office office--compact"}
       data-paused={paused ? "" : undefined}
       data-testid="demo-office"
+      style={
+        { "--office-foot": `${OFFICE_FOOT[layout.wide ? "wide" : "compact"]}px` } as CSSProperties
+      }
     >
-      <div ref={boxRef} className="office__measure">
-        <div
-          ref={box}
-          className="office__scene"
-          role="group"
-          aria-label={OFFICE.label}
-          style={{ width: layout.width, height: layout.height }}
-          onKeyDown={onKeyDown}
-          onPointerMove={onPointerMove}
-          onPointerLeave={() => look(0, 0)}
-        >
-          <p className="polvo-sr-only">{w.hierarchy}</p>
-          <Layers scene={scene} hot={hot} />
-          {view.asks.length === 0 ? <p className="office__calm">{OVERVIEW.nothing}</p> : null}
+      {/* the picture's window: the wide picture is fitted to it and clipped; only the compact
+          one scrolls, in a gutter that is kept whether or not the scrollbar shows */}
+      <div
+        className={layout.wide ? "office__view" : "office__view polvo-scroll"}
+        data-testid="office-view"
+      >
+        <div ref={boxRef} className="office__measure">
+          <div
+            ref={box}
+            className="office__scene"
+            role="group"
+            aria-label={OFFICE.label}
+            style={{ width: layout.width, height: layout.height }}
+            onKeyDown={onKeyDown}
+            onPointerMove={onPointerMove}
+            onPointerLeave={() => look(0, 0)}
+          >
+            <p className="polvo-sr-only">{w.hierarchy}</p>
+            <Layers scene={scene} hot={hot} />
+            {view.asks.length === 0 ? <p className="office__calm">{OVERVIEW.nothing}</p> : null}
+          </div>
         </div>
       </div>
       <div className="office__foot">

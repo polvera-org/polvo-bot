@@ -349,7 +349,11 @@ export function OverviewStage({
   return (
     <>
       <MockHead title={o.title} sub={`${running} of ${o.slots} ${o.running}`} aside={pick} />
-      <div className="demo__body polvo-scroll" data-testid="demo-overview">
+      {/* the picture is fitted to this pane and never scrolls it; the list does */}
+      <div
+        className={show === "picture" ? "demo__body demo__body--fit" : "demo__body polvo-scroll"}
+        data-testid="demo-overview"
+      >
         {show === "picture" ? (
           <OfficeScene view={office} paused={paused} onOpen={onOpen} />
         ) : (

@@ -803,6 +803,12 @@ html.polvo-a:has(.no-motion) {
   min-height: 0;
   overflow-y: auto;
 }
+/* a pane whose content is fitted to it: it never scrolls */
+.demo__body--fit {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
 .demo .thread {
   flex: 1;
   height: auto;
@@ -1014,8 +1020,12 @@ html.polvo-a:has(.no-motion) {
   --office-off-r: color-mix(in srgb, var(--polvo-border) 50%, var(--polvo-char-stone));
   --office-lime-line: var(--polvo-lime-line);
   display: flex;
+  flex: 1;
   flex-direction: column;
-  min-height: 100%;
+  min-width: 0;
+  min-height: 0;
+  /* nothing drawn here can reach the pane's scrollable size */
+  overflow: clip;
 }
 :root[data-theme="dark"] .office {
   --office-rock: color-mix(in srgb, var(--polvo-text) 45%, var(--polvo-bg));
@@ -1047,13 +1057,27 @@ html.polvo-a:has(.no-motion) {
     --office-lime-line: var(--polvo-lime);
   }
 }
-.office__measure {
+/* The picture's window. The wide picture is fitted to the pane (office-model.ts) and clipped, so
+   it has no scrollbar to gain or lose. The compact one is taller than a phone's pane and scrolls
+   here, in a gutter that is kept either way, so its width never depends on the scrollbar. */
+.office__view {
   flex: none;
-  overflow: hidden;
+  overflow: clip;
+  background: var(--office-water);
+}
+.office--compact .office__view {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden auto;
+  scrollbar-gutter: stable;
+}
+.office__measure {
+  overflow: clip;
 }
 .office__scene {
   position: relative;
-  overflow: hidden;
+  overflow: clip;
+  contain: layout paint;
   background: var(--office-water);
 }
 /* three layers, far to near: each shifts with the pointer by its depth */
@@ -1418,9 +1442,10 @@ html.polvo-a:has(.no-motion) {
 }
 .office__foot {
   display: flex;
-  flex: 1;
+  flex: 1 0 auto;
   align-items: center;
-  min-height: 46px;
+  box-sizing: border-box;
+  min-height: var(--office-foot, 46px);
   padding: 4px 14px;
   border-top: 1px solid var(--polvo-border);
 }
@@ -1434,8 +1459,11 @@ html.polvo-a:has(.no-motion) {
   -webkit-line-clamp: 2;
   line-clamp: 2;
 }
+/* one fixed height, so the window over it is the same whatever the readout says */
 .office--compact .office__foot {
-  min-height: 78px;
+  flex: none;
+  height: var(--office-foot, 78px);
+  overflow: hidden;
 }
 .office--compact .office__readout {
   -webkit-line-clamp: 4;

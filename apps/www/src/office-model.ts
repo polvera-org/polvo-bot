@@ -59,6 +59,19 @@ export interface OfficeLayout {
 /** At this pane width and up, the wide picture; under it, the compact one. */
 export const OFFICE_WIDE = 560;
 
+/** How high the readout under the picture is, at the least (wide) or exactly (compact). */
+export const OFFICE_FOOT = { wide: 46, compact: 78 } as const;
+
+/**
+ * The room the office has: the outer size of its pane. It is set from outside (the mock's fixed
+ * height, the column's width) and nothing drawn in the pane can change it, a scrollbar least of
+ * all. Every choice that could feed back into the layout is made from it alone.
+ */
+export interface OfficePane {
+  width: number;
+  height: number;
+}
+
 interface Plan {
   w: number;
   h: number;
@@ -123,12 +136,24 @@ export function onTile(tile: Tile, x: number, y: number): boolean {
   return Math.abs(x - tile.c[0]) / tile.r[0] + Math.abs(y - tile.c[1]) / tile.r[1] <= 1;
 }
 
-export function officeLayout(width: number): OfficeLayout {
+/**
+ * Where everything is, `width` pixels across. With a `pane`, the picture is fitted to it:
+ *
+ * - wide or compact is decided by the pane's own width, never by `width`, which is narrower by a
+ *   scrollbar when the compact picture scrolls;
+ * - the wide picture is also held to the pane's height less the readout, so it always fits and
+ *   its pane never scrolls. (Sized by width alone it could be a few pixels too tall: a scrollbar
+ *   came, the picture got narrower and so shorter, it fitted, the scrollbar left, and round
+ *   again, many times a second.)
+ */
+export function officeLayout(width: number, pane?: OfficePane): OfficeLayout {
   const W = Math.max(260, Math.round(width));
-  const wide = W >= OFFICE_WIDE;
+  const wide = (pane ? Math.round(pane.width) : W) >= OFFICE_WIDE;
   const plan = wide ? WIDE_PLAN : COMPACT_PLAN;
+  /* the tallest the wide picture may be; the compact one scrolls in a gutter kept for it */
+  const room = wide && pane ? Math.max(120, Math.floor(pane.height) - OFFICE_FOOT.wide) : Infinity;
   /* the compact plan never grows past its own size: on a wide phone it sits in the middle */
-  const s = wide ? W / plan.w : Math.min(1, W / plan.w);
+  const s = wide ? Math.min(W / plan.w, room / plan.h) : Math.min(1, W / plan.w);
   const left = (W - plan.w * s) / 2;
   const unit = plan.k * s;
   const scale = ({ c, r }: Tile): Tile => ({
@@ -152,7 +177,7 @@ export function officeLayout(width: number): OfficeLayout {
   return {
     wide,
     width: W,
-    height: Math.round(plan.h * s),
+    height: Math.min(Math.round(plan.h * s), room),
     unit,
     waterline: plan.surf * s,
     you: { cx: left + plan.boat * s, cy: plan.surf * s - youSize / 2 - 4 * unit, size: youSize },

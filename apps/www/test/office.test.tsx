@@ -1,10 +1,14 @@
 // The office on the reef: its data, its layout and its picture.
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { DEMO_STEPS, OFFICE } from "../src/content";
 import { OfficeScene } from "../src/office";
 import {
+  OFFICE_FOOT,
   OFFICE_WIDE,
   TAB_MAX,
   agentSentence,
@@ -144,6 +148,36 @@ describe("the office layout", () => {
     expect(l.height).toBeLessThanOrEqual(width < OFFICE_WIDE ? 760 : 520);
   });
 
+  /* The picture once flickered: sized by width alone it could be a little taller than its pane,
+     so a scrollbar came, took width, the picture shrank and fitted, the scrollbar left, and round
+     again. These hold the two things that make that impossible. */
+  it("fits the wide picture and its readout in the pane, whatever the pane", () => {
+    for (let width = OFFICE_WIDE; width <= 1000; width += 7) {
+      for (const height of [300, 480, 506, 535, 536, 537, 600, 900]) {
+        const l = officeLayout(width, { width, height });
+        expect(l.wide).toBe(true);
+        expect(l.height + OFFICE_FOOT.wide, `${width}x${height}`).toBeLessThanOrEqual(height);
+        /* and it is still the whole picture: everyone in it, under the water */
+        for (const spot of Object.values(l.agents)) {
+          expect(spot.box.x).toBeGreaterThanOrEqual(0);
+          expect(spot.box.x + spot.box.w).toBeLessThanOrEqual(l.width);
+          expect(spot.y).toBeLessThan(l.height);
+        }
+      }
+    }
+    /* with room to spare it is sized by the width, as before */
+    expect(officeLayout(678, { width: 678, height: 900 }).height).toBe(officeLayout(678).height);
+  });
+
+  it("picks wide or compact by the pane, not by the width a scrollbar leaves", () => {
+    for (const bar of [0, 8, 11, 15, 17]) {
+      for (let pane = OFFICE_WIDE - 30; pane <= OFFICE_WIDE + 30; pane += 1) {
+        const l = officeLayout(pane - bar, { width: pane, height: 506 });
+        expect(l.wide, `${pane} less ${bar}`).toBe(pane >= OFFICE_WIDE);
+      }
+    }
+  });
+
   it("cuts a folder's name to fit its tab, and only when it must", () => {
     expect(fitLabel("api", 12, 100)).toMatchObject({ text: "api" });
     const long = fitLabel("quarterly-investor-update-2026", 12, 100);
@@ -177,6 +211,29 @@ const EVERY: OfficeView = {
 };
 
 describe("the office picture", () => {
+  it("clips the wide picture, and scrolls only the compact one in a kept gutter", () => {
+    render(<OfficeScene view={officeView(demoView("scout"))} onOpen={() => {}} />);
+    /* wide: a window with no scrollbar to gain or lose */
+    const view = screen.getByTestId("office-view");
+    expect(view).not.toHaveClass("polvo-scroll");
+    expect(view).toContainElement(screen.getByRole("group", { name: OFFICE.label }));
+    expect(view).not.toContainElement(
+      screen.getByText(OFFICE.words.hierarchy, { selector: ".office__readout" }),
+    );
+
+    const rule = (selector: string) => {
+      /* vitest runs from the package's own folder */
+      const css = readFileSync(resolve(process.cwd(), "src/www.css"), "utf8");
+      const at = css.indexOf(`\n${selector} {`);
+      expect(at, selector).toBeGreaterThan(-1);
+      return css.slice(at, css.indexOf("}", at));
+    };
+    expect(rule(".office__view")).toContain("overflow: clip");
+    expect(rule(".office__scene")).toContain("overflow: clip");
+    expect(rule(".office--compact .office__view")).toContain("scrollbar-gutter: stable");
+    expect(rule(".demo__body--fit")).toContain("overflow: hidden");
+  });
+
   it("shows every state with the engine's own face, and the loud ones with a flat mark", () => {
     render(<OfficeScene view={EVERY} onOpen={() => {}} />);
     const scene = screen.getByRole("group", { name: OFFICE.label });
