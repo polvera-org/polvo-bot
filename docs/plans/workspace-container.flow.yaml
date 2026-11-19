@@ -261,7 +261,7 @@ steps:
     title: "W8: installer script (detect Docker or Podman, help install, start, health check, open the browser), polvo wrapper, volume backup"
     depends_on: ["w5", "w9", "review-dev-harness-fix"]
     artifacts: ["deploy/install.sh", "deploy/homelab/backup.sh"]
-    status: doing
+    status: done
 
   - id: w9
     phase: implement
@@ -277,7 +277,7 @@ steps:
     title: "Review W8 and W9: installer safety, upgrade and uninstall, nothing secret in the image"
     depends_on: ["w8", "w9"]
     artifacts: ["docs/reviews/workspace-container-install.md"]
-    status: todo
+    status: doing
 
   - id: w10
     phase: implement
