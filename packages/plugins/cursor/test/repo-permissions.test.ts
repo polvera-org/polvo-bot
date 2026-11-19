@@ -194,7 +194,10 @@ describe("the harness refuses a HOME whose .cursor would start a program", () =>
     expect(spawned).toBe(false);
     const fatal = events.find((e) => e.kind === "error");
     expect(fatal).toMatchObject({ fatal: true });
-    expect(JSON.stringify(fatal)).toMatch(/could not check whether .*mcp\.json exists \(EACCES\)/);
+    // Both files are checked at once (Promise.all): the one named is whichever fails first.
+    expect(JSON.stringify(fatal)).toMatch(
+      /could not check whether .*\.cursor\/(mcp|hooks)\.json exists \(EACCES\)/,
+    );
   });
 
   it("absent files (ENOENT, ENOTDIR) are absent", async () => {
