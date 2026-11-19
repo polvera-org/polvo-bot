@@ -141,7 +141,8 @@ if ((ufirst)); then
   for ((uid = ufirst; uid <= ulast; uid++)); do dirs+=("untrusted/slot-$uid 0711"); done
   dirs+=("untrusted/bin 0755")
 fi
-dirs+=("pages 0700" "policy 0700")
+# tmp: polvo's own TMPDIR (dev-harness review N4), never the /tmp every run user shares.
+dirs+=("pages 0700" "policy 0700" "tmp 0700")
 # shellcheck disable=SC2016  # the script expands its own arguments
 "$SETPRIV" --reuid=polvo --regid=polvo --init-groups --no-new-privs \
   --inh-caps=-all --ambient-caps=-all --bounding-set=-all -- \
@@ -201,7 +202,10 @@ log "firewall loaded: pool $pool_first-$pool_last, sandbox $sandbox, check uid $
 umask 0007
 # The harness installer's `--version` check runs as this uid (review M3), the image's own.
 export POLVO_HARNESS_CHECK_UID=$IMAGE_CHECK_UID
+# TMPDIR: polvo's private folder (made above, 0700). What polvo and the CLIs it checks write as
+# temp files never sits where a pool uid could have made the name first (review N4).
 export HOME=$DATA USER=polvo LOGNAME=polvo POLVO_WORKSPACE=container NODE_DISABLE_COMPILE_CACHE=1
+export TMPDIR=$DATA/tmp
 if [[ $# -eq 0 || $1 == serve ]]; then
   set -- /bin/sh -c 'node /opt/polvo/current/apps/api/bin/polvo.mjs migrate && exec node /opt/polvo/current/apps/api/dist/main.js'
 fi

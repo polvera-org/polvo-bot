@@ -137,7 +137,7 @@ function authLender(ctx: SpaceContext, host: HostSettings): AuthLender {
 async function withProbeEnv<T>(fn: (env: Record<string, string>) => Promise<T>): Promise<T> {
   const home = await mkdtemp(join(tmpdir(), "polvo-cursor-home-"));
   try {
-    return await fn(buildHarnessEnv({ home }));
+    return await fn(buildHarnessEnv({ home, tmpdir: home }));
   } finally {
     await rm(home, { recursive: true, force: true });
   }

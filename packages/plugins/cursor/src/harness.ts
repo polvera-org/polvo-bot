@@ -562,7 +562,7 @@ export async function listLiveModels(o: {
 }): Promise<HarnessModel[] | null> {
   const home = await mkdtemp(join(tmpdir(), "polvo-cursor-models-"));
   try {
-    const base = buildHarnessEnv({ home });
+    const base = buildHarnessEnv({ home, tmpdir: home });
     const bin = resolveBin(o.bin, [base.PATH, o.searchPath]);
     if (!bin.includes("/") || !isExecutable(bin)) return null;
     const live = await o.lend(async (auth) => {
@@ -681,7 +681,7 @@ export async function readCliVersion(o: {
 }): Promise<{ version: string | null; seen: CliSeen } | null> {
   const home = await mkdtemp(join(tmpdir(), "polvo-cursor-version-"));
   try {
-    const env = buildHarnessEnv({ home });
+    const env = buildHarnessEnv({ home, tmpdir: home });
     const bin = resolveBin(o.bin, [env.PATH, o.searchPath]);
     if (!bin.includes("/") || !isExecutable(bin)) return null;
     const id = binIdentity(bin);

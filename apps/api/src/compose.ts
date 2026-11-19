@@ -349,7 +349,7 @@ function createHarnessProbe(env: Env, config: ApiConfig, buildPath: string[]): A
   async function probeAll(): Promise<HarnessCheck[]> {
     const home = mkdtempSync(path.join(tmpdir(), "polvo-probe-"));
     try {
-      const probeEnv = buildHarnessEnv({ home });
+      const probeEnv = buildHarnessEnv({ home, tmpdir: home });
       const results = await Promise.all(
         harnessesForProbe({ env, devLogin, buildPath }).map(async (h) => ({ h, health: await h.probe({ env: probeEnv }) })),
       );

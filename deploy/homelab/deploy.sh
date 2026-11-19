@@ -335,7 +335,7 @@ install will make sure that (only what is missing or different changes):
   - $( ((ufirst)) && echo "sandbox users polvo-untrusted-01.. exist for uids $ufirst-$ulast (same shape, polvo in no group of theirs)" || echo "no sandbox users (POLVO_UNTRUSTED_POOL empty)")
   - directories exist with these owners and modes (top level only, never recursive):
       $DATA polvo:polvo 0711, its repos checkouts scratch memory agent-home harness-state runs untrusted 0711,
-      pages policy 0700; $BACKUPS root:root 0700; $ETC root:polvo 0750;
+      pages policy tmp 0700; $BACKUPS root:root 0700; $ETC root:polvo 0750;
       $PREFIX root 0755, $RELEASES $admin 0755, $STACK root 0755
   - $ETC/polvo.nft is rendered from polvo.nft for those uid ranges (checked with nft -c); pool
     users may also reach loopback ports $run_first-$run_last (run slots, POLVO_MAX_RUNS=$maxruns)$( [[ -n $testurl ]] && echo " and $testport (test Postgres)")
@@ -410,7 +410,8 @@ EOF
     for ((uid = ufirst; uid <= ulast; uid++)); do ensure_dir "$DATA/untrusted/slot-$uid" polvo:polvo 0711; done
     ensure_dir "$DATA/untrusted/bin" polvo:polvo 0755
   fi
-  for d in pages policy; do ensure_dir "$DATA/$d" polvo:polvo 0700; done
+  # tmp: polvo's own TMPDIR (polvo-api.service), never the /tmp the pool users share.
+  for d in pages policy tmp; do ensure_dir "$DATA/$d" polvo:polvo 0700; done
   ensure_dir "$BACKUPS" root:root 0700
   ensure_dir "$ETC" root:polvo 0750
   ensure_dir "$PREFIX" root:root 0755
