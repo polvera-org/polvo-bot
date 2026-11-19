@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { createIsolationSelfTest } from "@polvo/engine";
+import { ISOLATION_CHECK_IDS, createIsolationSelfTest } from "@polvo/engine";
 import { execCapture } from "@polvo/kernel/harness";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -60,7 +60,7 @@ describe.skipIf(!IN_CONTAINER)("isolation: polvo verify against the running API"
     const r = await verify(IN_WORKSPACE);
     expect(r.code, r.stderr).toBe(0);
     expect(r.stdout).toMatch(/Isolation self-test passed, as uid \d+/);
-    expect(r.stdout.match(/^ {2}pass {2}/gm)).toHaveLength(3);
+    expect(r.stdout.match(/^ {2}pass {2}/gm)).toHaveLength(ISOLATION_CHECK_IDS.length);
   });
 
   it("exits 1 when the API answers with a failed line", async () => {
@@ -87,8 +87,8 @@ describe.skipIf(!IN_CONTAINER)("isolation: polvo verify against the running API"
     expect(r.stderr).toMatch(
       /FAIL {2}A run user reaches the egress proxy: The egress proxy is not running/,
     );
-    // The two other lines still ran, and passed, against the real walls.
-    expect(r.stderr.match(/^ {2}pass {2}/gm)).toHaveLength(2);
+    // Every other line still ran, and passed, against the real walls.
+    expect(r.stderr.match(/^ {2}pass {2}/gm)).toHaveLength(ISOLATION_CHECK_IDS.length - 1);
   });
 
   it("exits 1 where the test does not apply (not started by the workspace entrypoint)", async () => {

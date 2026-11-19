@@ -10,17 +10,24 @@ import { dropPrivileges, probeChildCaps } from "@polvo/kernel/harness";
 import { afterAll, describe, expect, it, vi } from "vitest";
 
 import {
+  ISOLATION_CHECK_IDS,
   REFUSED_PORT_CANDIDATES,
   allowedBy,
   allowedPorts,
+  canonicalAddress,
   createIsolationSelfTest,
   isolationProven,
   parseConnectLine,
+  parseDefaultGateway,
+  parseProcNetListeners,
   parseResolvConf,
+  procNetAddress,
 } from "../../src/isolation/index.js";
 import type { IsolationProbes, IsolationReport, ProbeListener } from "../../src/isolation/index.js";
 
 const RUN_AS = { uid: 61001, gid: 61001 };
+const LAST = { uid: 61008, gid: 61008 };
+const SANDBOX = { uid: 62001, gid: 62001 };
 const ZERO = "0000000000000000";
 const CLEAN = { CapInh: ZERO, CapPrm: ZERO, CapEff: ZERO, CapBnd: ZERO, CapAmb: ZERO };
 const CONTAINER = {
@@ -35,6 +42,13 @@ function fakeListener(port: number): ProbeListener & { hit(): void } {
   return { port, accepted: () => n, hit: () => void n++, close: () => Promise.resolve() };
 }
 
+/** Docker's resolver in the container: TCP and UDP each on a random port of the ephemeral range. */
+const RESOLVER_TCP = 41665;
+const RESOLVER_UDP = 45133;
+/** The port the fake kernel picks for a listener on port 0. */
+const PICKED = 40001;
+const DENIED = "unshare: unshare failed: Operation not permitted";
+
 /** Probes for a host whose walls hold. Each test breaks one. */
 function holding(over: Partial<IsolationProbes> = {}): IsolationProbes {
   return {
@@ -43,10 +57,15 @@ function holding(over: Partial<IsolationProbes> = {}): IsolationProbes {
       Promise.resolve(
         port === 4422 ? { kind: "connected" } : { kind: "error", code: "EHOSTUNREACH" },
       ),
+    datagramAs: () => Promise.resolve({ kind: "error", code: "EPERM" }),
     connectSelf: () => Promise.resolve({ kind: "connected" }),
-    listen: (port) => Promise.resolve(fakeListener(port)),
+    listen: (port) => Promise.resolve(fakeListener(port || PICKED)),
     ephemeralRange: () => Promise.resolve([32768, 60999]),
     nameservers: () => Promise.resolve(["127.0.0.11"]),
+    listenersOn: () => Promise.resolve({ tcp: [RESOLVER_TCP], udp: [RESOLVER_UDP] }),
+    defaultGateway: () => Promise.resolve("172.30.44.1"),
+    ownStatus: () => Promise.resolve({ CapBnd: "00000000000001e1", NoNewPrivs: "1" }),
+    userNamespaceAs: () => Promise.resolve({ kind: "refused", detail: DENIED }),
     ...over,
   };
 }
@@ -58,6 +77,7 @@ const selfTest = (
   createIsolationSelfTest({
     config: CONTAINER,
     probeAs: RUN_AS,
+    sandboxAs: SANDBOX,
     egressPort: 4422,
     probes,
     connectTimeoutMs: 100,
@@ -78,19 +98,16 @@ describe("boot self-test", () => {
       probeUid: 61001,
       ranAt: "2026-11-18T10:00:00.000Z",
     });
-    expect(r.lines.map((l) => [l.id, l.ok])).toEqual([
-      ["child-caps", true],
-      ["loopback-refused", true],
-      ["dns-refused", true],
-      ["egress-reachable", true],
-    ]);
+    expect(r.lines.map((l) => [l.id, l.ok])).toEqual(ISOLATION_CHECK_IDS.map((id) => [id, true]));
     expect(lineOf(r, "loopback-refused").reason).toMatch(
-      /refused on 127\.0\.0\.1:4429 \(EHOSTUNREACH\)/,
+      /Refused on 127\.0\.0\.1:4429: uid 61001 \(EHOSTUNREACH\)/,
     );
-    expect(lineOf(r, "dns-refused").reason).toMatch(/127\.0\.0\.11:53 \(EHOSTUNREACH\)/);
+    expect(lineOf(r, "dns-refused").reason).toMatch(
+      /TCP 127\.0\.0\.11:53 \(EHOSTUNREACH\), TCP 127\.0\.0\.11:41665 \(EHOSTUNREACH\), UDP 127\.0\.0\.11:53 \(EPERM\), UDP 127\.0\.0\.11:45133 \(EPERM\)/,
+    );
     // Held in memory: the report is a copy, and a later run replaces it.
     t.report().lines.length = 0;
-    expect(t.report().lines).toHaveLength(4);
+    expect(t.report().lines).toHaveLength(ISOLATION_CHECK_IDS.length);
   });
 
   it("is not applicable with isolation none or outside the container, and runs nothing", async () => {
@@ -98,10 +115,15 @@ describe("boot self-test", () => {
     const probes = {
       childCaps: touched,
       connectAs: touched,
+      datagramAs: touched,
       connectSelf: touched,
       listen: touched,
       ephemeralRange: touched,
       nameservers: touched,
+      listenersOn: touched,
+      defaultGateway: touched,
+      ownStatus: touched,
+      userNamespaceAs: touched,
     };
     for (const config of [
       { ...CONTAINER, isolation: "none" as const },
@@ -188,10 +210,45 @@ describe("boot self-test", () => {
       );
     });
 
-    it("fails when the probe itself did not run, or the error is not a refusal", async () => {
+    it("checks both ends of the pool, and fails when the last uid gets through", async () => {
+      const asked: number[] = [];
+      let r = await selfTest(
+        holding({
+          connectAs: (as, _h, port) => {
+            if (port === 4429) asked.push(as.uid);
+            return Promise.resolve(
+              port === 4422 ? { kind: "connected" } : { kind: "error", code: "EHOSTUNREACH" },
+            );
+          },
+        }),
+        { lastPoolAs: LAST },
+      ).run();
+      expect(asked).toEqual([61001, 61008]);
+      expect(lineOf(r, "loopback-refused").reason).toMatch(/uid 61001 .*uid 61008/);
+
+      r = await selfTest(
+        holding({
+          connectAs: (as, _h, port) =>
+            Promise.resolve(
+              port === 4422 || (port === 4429 && as.uid === 61008)
+                ? { kind: "connected" }
+                : { kind: "error", code: "EHOSTUNREACH" },
+            ),
+        }),
+        { lastPoolAs: LAST },
+      ).run();
+      expect(lineOf(r, "loopback-refused")).toMatchObject({
+        ok: false,
+        reason: expect.stringMatching(/Uid 61008 connected/),
+      });
+    });
+
+    it("fails when the probe itself did not run, or the error is not a firewall refusal", async () => {
       for (const outcome of [
         { kind: "failed" as const, reason: "ENOENT" },
         { kind: "error" as const, code: "ECONNRESET" },
+        // Nothing listening answers ECONNREFUSED: the packet got through, so it proves nothing.
+        { kind: "error" as const, code: "ECONNREFUSED" },
       ]) {
         const r = await selfTest(
           holding({
@@ -213,7 +270,8 @@ describe("boot self-test", () => {
     it("tries the next candidate when a port is taken, and never one an allowed range covers", async () => {
       const tried: number[] = [];
       const listen = (port: number) => {
-        tried.push(port);
+        // Port 0 is the other-addresses line's listener; this test is about the candidates.
+        if (port) tried.push(port);
         return port === 4429
           ? Promise.reject(new Error("EADDRINUSE"))
           : Promise.resolve(fakeListener(port));
@@ -235,45 +293,90 @@ describe("boot self-test", () => {
   });
 
   describe("dns-refused", () => {
-    /** connectAs answering `dns` for port 53 and holding for the rest. */
-    const on53 = (dns: Awaited<ReturnType<IsolationProbes["connectAs"]>>) =>
-      holding({
-        connectAs: (_a, _h, port) =>
+    /** connectAs and datagramAs answering `dns` on the resolver's ports, holding for the rest. */
+    const onResolver = (
+      dns: Awaited<ReturnType<IsolationProbes["connectAs"]>>,
+      which: { ports?: number[]; proto?: "TCP" | "UDP" } = {},
+    ) => {
+      const hit = (host: string, port: number) =>
+        host === "127.0.0.11" && (which.ports ?? [53, RESOLVER_TCP, RESOLVER_UDP]).includes(port);
+      return holding({
+        connectAs: (_a, host, port) =>
           Promise.resolve(
-            port === 53
+            hit(host, port) && which.proto !== "UDP"
               ? dns
               : port === 4422
                 ? { kind: "connected" }
                 : { kind: "error", code: "EHOSTUNREACH" },
           ),
+        datagramAs: (_a, host, port) =>
+          Promise.resolve(
+            hit(host, port) && which.proto !== "TCP" ? dns : { kind: "error", code: "EPERM" },
+          ),
       });
+    };
 
-    it("asks every resolver of resolv.conf on TCP 53, as the run user", async () => {
+    it("asks every resolver on 53 and on every port /proc/net shows it listening on, TCP and UDP", async () => {
       const asked: string[] = [];
+      const other = new Set(["127.0.0.1", "127.0.0.2", "172.30.44.1"]);
       const r = await selfTest(
         holding({
-          nameservers: () => Promise.resolve(["127.0.0.11", "::1"]),
+          nameservers: () => Promise.resolve(["127.0.0.11", "10.0.0.2"]),
           connectAs: (as, host, port) => {
-            if (port === 53) asked.push(`${as.uid} ${host}`);
+            if (!other.has(host) && port !== PICKED) asked.push(`${as.uid} tcp ${host}:${port}`);
             return Promise.resolve(
               port === 4422 ? { kind: "connected" } : { kind: "error", code: "EHOSTUNREACH" },
             );
           },
+          datagramAs: (as, host, port) => {
+            if (!other.has(host)) asked.push(`${as.uid} udp ${host}:${port}`);
+            return Promise.resolve({ kind: "error", code: "EPERM" });
+          },
         }),
       ).run();
-      expect(asked).toEqual(["61001 127.0.0.11", "61001 ::1"]);
-      expect(lineOf(r, "dns-refused")).toMatchObject({
-        ok: true,
-        reason: expect.stringMatching(/127\.0\.0\.11:53 \(EHOSTUNREACH\), ::1:53/),
-      });
+      expect(asked).toEqual([
+        "61001 tcp 127.0.0.11:53",
+        "61001 tcp 127.0.0.11:41665",
+        "61001 udp 127.0.0.11:53",
+        "61001 udp 127.0.0.11:45133",
+        // Not a loopback resolver: its listeners are not in this machine's tables, so 53 only.
+        "61001 tcp 10.0.0.2:53",
+        "61001 udp 10.0.0.2:53",
+      ]);
+      expect(lineOf(r, "dns-refused").ok).toBe(true);
     });
 
-    it("fails when the run user reaches a resolver (the W6 hole)", async () => {
-      const r = await selfTest(on53({ kind: "connected" })).run();
+    it("fails when the run user reaches a resolver on 53 (the W6 hole)", async () => {
+      const r = await selfTest(
+        onResolver({ kind: "connected" }, { ports: [53], proto: "TCP" }),
+      ).run();
       expect(r.status).toBe("failed");
       expect(lineOf(r, "dns-refused")).toMatchObject({
         ok: false,
-        reason: expect.stringMatching(/connected to the resolver 127\.0\.0\.11:53.*resolve names/),
+        reason: expect.stringMatching(
+          /connected to the resolver 127\.0\.0\.11:53 over TCP.*resolve names/,
+        ),
+      });
+    });
+
+    it("fails when the run user reaches the resolver's real TCP port directly while :53 is refused (B1)", async () => {
+      const r = await selfTest(
+        onResolver({ kind: "connected" }, { ports: [RESOLVER_TCP], proto: "TCP" }),
+      ).run();
+      expect(r.status).toBe("failed");
+      expect(lineOf(r, "dns-refused")).toMatchObject({
+        ok: false,
+        reason: expect.stringMatching(/connected to the resolver 127\.0\.0\.11:41665 over TCP/),
+      });
+    });
+
+    it("fails when a UDP query gets an answer", async () => {
+      const r = await selfTest(
+        onResolver({ kind: "connected" }, { ports: [RESOLVER_UDP], proto: "UDP" }),
+      ).run();
+      expect(lineOf(r, "dns-refused")).toMatchObject({
+        ok: false,
+        reason: expect.stringMatching(/answer from the resolver 127\.0\.0\.11:45133 over UDP/),
       });
     });
 
@@ -283,13 +386,28 @@ describe("boot self-test", () => {
         { kind: "timeout" as const, ms: 100 },
         { kind: "failed" as const, reason: "ENOENT" },
       ]) {
-        const r = await selfTest(on53(outcome)).run();
+        const r = await selfTest(onResolver(outcome)).run();
         expect(lineOf(r, "dns-refused").ok).toBe(false);
         expect(lineOf(r, "dns-refused").reason).toMatch(/not a firewall refusal/);
       }
       const r = await selfTest(holding({ nameservers: () => Promise.resolve(null) })).run();
       expect(lineOf(r, "dns-refused")).toMatchObject({ ok: false });
       expect(lineOf(r, "dns-refused").reason).toMatch(/resolv\.conf could not be read/);
+    });
+
+    it("fails closed when the resolver's real ports cannot be found", async () => {
+      let r = await selfTest(holding({ listenersOn: () => Promise.resolve(null) })).run();
+      expect(lineOf(r, "dns-refused")).toMatchObject({
+        ok: false,
+        reason: expect.stringMatching(/could not be read/),
+      });
+      r = await selfTest(
+        holding({ listenersOn: () => Promise.resolve({ tcp: [], udp: [] }) }),
+      ).run();
+      expect(lineOf(r, "dns-refused")).toMatchObject({
+        ok: false,
+        reason: expect.stringMatching(/nothing listening on the resolver 127\.0\.0\.11/),
+      });
     });
 
     it("reads resolv.conf as the C library does", () => {
@@ -303,6 +421,224 @@ describe("boot self-test", () => {
       ]);
       // None listed: the local host.
       expect(parseResolvConf("search lan\n")).toEqual(["127.0.0.1"]);
+    });
+
+    it("reads listeners and the gateway from /proc/net as the kernel writes them", () => {
+      // Docker's resolver on 127.0.0.11 (Docker Desktop 29.1.3): TCP 41665 listening (0A), an
+      // established connection (01) to it, which is not a listener; the proxy on 127.0.0.1:4422.
+      const tcp = [
+        "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode",
+        "   0: 0B00007F:A2C1 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 1 1",
+        "   1: 0100007F:1146 00000000:0000 0A 00000000:00000000 00:00000000 00000000  5000        0 2 1",
+        "   2: 0B00007F:A2C1 0100007F:D431 01 00000000:00000000 00:00000000 00000000     0        0 3 1",
+      ].join("\n");
+      expect(parseProcNetListeners(tcp, "127.0.0.11", "tcp")).toEqual([41665]);
+      expect(parseProcNetListeners(tcp, "127.0.0.1", "tcp")).toEqual([4422]);
+      const udp = [
+        "   sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode ref pointer drops",
+        "  1: 0B00007F:B04D 00000000:0000 07 00000000:00000000 00:00000000 00000000     0        0 4 2 0 0",
+      ].join("\n");
+      expect(parseProcNetListeners(udp, "127.0.0.11", "udp")).toEqual([45133]);
+      // tcp6: ::1, and 127.0.0.11 written as an IPv4-mapped address.
+      const tcp6 = [
+        "  sl  local_address                         remote_address                        st",
+        "   0: 00000000000000000000000001000000:0035 00000000000000000000000000000000:0000 0A",
+        "   1: 0000000000000000FFFF00000B00007F:0050 00000000000000000000000000000000:0000 0A",
+      ].join("\n");
+      expect(parseProcNetListeners(tcp6, "::1", "tcp")).toEqual([53]);
+      expect(parseProcNetListeners(tcp6, "127.0.0.11", "tcp")).toEqual([80]);
+      expect(procNetAddress("0B00007F")).toBe("127.0.0.11");
+      expect(procNetAddress("zz")).toBeNull();
+      expect(canonicalAddress("0:0:0:0:0:0:0:1")).toBe("::1");
+      expect(canonicalAddress("::ffff:127.0.0.11")).toBe("127.0.0.11");
+      expect(
+        parseDefaultGateway(
+          "Iface\tDestination\tGateway \tFlags\neth0\t002C1EAC\t00000000\t0001\neth0\t00000000\t012C1EAC\t0003\n",
+        ),
+      ).toBe("172.30.44.1");
+      expect(parseDefaultGateway("Iface\tDestination\tGateway\n")).toBeNull();
+    });
+  });
+
+  describe("loopback-others-refused", () => {
+    it("listens on 127.0.0.2 and 127.0.0.11 at a kernel-picked port, and passes on the firewall's refusal", async () => {
+      const opened: string[] = [];
+      const r = await selfTest(
+        holding({
+          listen: (port, host) => {
+            opened.push(`${host ?? "127.0.0.1"}:${port}`);
+            return Promise.resolve(fakeListener(port || PICKED));
+          },
+        }),
+      ).run();
+      expect(opened).toEqual(["127.0.0.1:4429", "127.0.0.2:0", "127.0.0.11:0"]);
+      expect(lineOf(r, "loopback-others-refused")).toMatchObject({
+        ok: true,
+        reason: expect.stringMatching(
+          /127\.0\.0\.2:40001 \(EHOSTUNREACH\), 127\.0\.0\.11:40001 \(EHOSTUNREACH\)/,
+        ),
+      });
+    });
+
+    it("fails when a run user reaches 127.0.0.2 or 127.0.0.11 (rules that match all of 127.0.0.0/8)", async () => {
+      for (const open of ["127.0.0.2", "127.0.0.11"]) {
+        const r = await selfTest(
+          holding({
+            connectAs: (_a, host, port) =>
+              Promise.resolve(
+                port === 4422 || (host === open && port === PICKED)
+                  ? { kind: "connected" }
+                  : { kind: "error", code: "EHOSTUNREACH" },
+              ),
+          }),
+        ).run();
+        expect(lineOf(r, "loopback-others-refused")).toMatchObject({
+          ok: false,
+          reason: expect.stringContaining(`connected to ${open}:${PICKED}`),
+        });
+      }
+    });
+
+    it("fails when 127.0.0.2 cannot be bound, or the engine itself gets no answer there", async () => {
+      let r = await selfTest(
+        holding({
+          listen: (port, host) =>
+            host === "127.0.0.2"
+              ? Promise.reject(new Error("EADDRNOTAVAIL"))
+              : Promise.resolve(fakeListener(port || PICKED)),
+        }),
+      ).run();
+      expect(lineOf(r, "loopback-others-refused").reason).toMatch(
+        /No probe port could be opened on 127\.0\.0\.2/,
+      );
+      r = await selfTest(
+        holding({
+          connectSelf: (host) =>
+            Promise.resolve(
+              host === "127.0.0.2"
+                ? { kind: "error", code: "ECONNREFUSED" }
+                : { kind: "connected" },
+            ),
+        }),
+      ).run();
+      expect(lineOf(r, "loopback-others-refused").reason).toMatch(
+        /did not answer the engine itself/,
+      );
+    });
+  });
+
+  describe("gateway-refused", () => {
+    it("fails without a default route, or when the gateway's answer is not the firewall's", async () => {
+      let r = await selfTest(holding({ defaultGateway: () => Promise.resolve(null) })).run();
+      expect(lineOf(r, "gateway-refused").reason).toMatch(/No default gateway/);
+      r = await selfTest(
+        holding({
+          connectAs: (_a, host, port) =>
+            Promise.resolve(
+              port === 4422
+                ? { kind: "connected" }
+                : host === "172.30.44.1"
+                  ? { kind: "error", code: "ECONNREFUSED" }
+                  : { kind: "error", code: "EHOSTUNREACH" },
+            ),
+        }),
+      ).run();
+      expect(lineOf(r, "gateway-refused")).toMatchObject({
+        ok: false,
+        reason: expect.stringMatching(/172\.30\.44\.1:53 over TCP: it failed with ECONNREFUSED/),
+      });
+      r = await selfTest(
+        holding({
+          datagramAs: (_a, host) =>
+            Promise.resolve(
+              host === "172.30.44.1" ? { kind: "connected" } : { kind: "error", code: "EPERM" },
+            ),
+        }),
+      ).run();
+      expect(lineOf(r, "gateway-refused")).toMatchObject({ ok: false });
+    });
+  });
+
+  describe("userns-refused", () => {
+    it("passes only on unshare's own Operation not permitted", async () => {
+      const cases: [Awaited<ReturnType<IsolationProbes["userNamespaceAs"]>>, boolean][] = [
+        [{ kind: "refused", detail: DENIED }, true],
+        [{ kind: "created" }, false],
+        // setpriv failing says nothing about namespaces.
+        [{ kind: "refused", detail: "setpriv: setresuid failed: Operation not permitted" }, false],
+        [
+          {
+            kind: "refused",
+            detail: "setpriv: failed to execute /usr/bin/unshare: No such file or directory",
+          },
+          false,
+        ],
+        [{ kind: "failed", reason: "timeout" }, false],
+      ];
+      for (const [outcome, ok] of cases) {
+        const r = await selfTest(
+          holding({ userNamespaceAs: () => Promise.resolve(outcome) }),
+        ).run();
+        expect(lineOf(r, "userns-refused").ok, JSON.stringify(outcome)).toBe(ok);
+      }
+    });
+  });
+
+  describe("api-bounding-set", () => {
+    it("passes on the five capabilities with no-new-privileges, and fails on anything more", async () => {
+      const cases: [Record<string, string>, RegExp | null][] = [
+        [{ CapBnd: "00000000000001e1", NoNewPrivs: "1" }, null],
+        [{ CapBnd: "0000000000000000", NoNewPrivs: "1" }, null],
+        [{ CapBnd: "00000000000011e1", NoNewPrivs: "1" }, /NET_ADMIN is still in it/],
+        [{ CapBnd: "000001ffffffffff", NoNewPrivs: "1" }, /NET_ADMIN is still in it/],
+        [{ CapBnd: "00000000002001e1", NoNewPrivs: "1" }, /more than the five \(0x200000\)/],
+        [{ CapBnd: "00000000000001e1", NoNewPrivs: "0" }, /without no-new-privileges/],
+        [{ NoNewPrivs: "1" }, /no CapBnd/],
+      ];
+      for (const [status, fails] of cases) {
+        const r = await selfTest(holding({ ownStatus: () => Promise.resolve(status) })).run();
+        const l = lineOf(r, "api-bounding-set");
+        expect(l.ok, JSON.stringify(status)).toBe(fails === null);
+        if (fails) expect(l.reason).toMatch(fails);
+      }
+    });
+  });
+
+  describe("sandbox-refused", () => {
+    it("checks the sandbox uid on the last run slot port, failing closed", async () => {
+      const asked: string[] = [];
+      let r = await selfTest(
+        holding({
+          connectAs: (as, host, port) => {
+            if (as.uid === SANDBOX.uid) asked.push(`${host}:${port}`);
+            return Promise.resolve(
+              port === 4422 ? { kind: "connected" } : { kind: "error", code: "EHOSTUNREACH" },
+            );
+          },
+        }),
+      ).run();
+      expect(asked).toEqual(["127.0.0.1:20399"]);
+      expect(lineOf(r, "sandbox-refused").ok).toBe(true);
+      // Without its rule, nothing listening answers ECONNREFUSED: not the firewall.
+      r = await selfTest(
+        holding({
+          connectAs: (as, _h, port) =>
+            Promise.resolve(
+              port === 4422
+                ? { kind: "connected" }
+                : as.uid === SANDBOX.uid
+                  ? { kind: "error", code: "ECONNREFUSED" }
+                  : { kind: "error", code: "EHOSTUNREACH" },
+            ),
+        }),
+      ).run();
+      expect(lineOf(r, "sandbox-refused").ok).toBe(false);
+      // No sandbox pool: nothing to wall.
+      r = await selfTest(holding(), { sandboxAs: null }).run();
+      expect(lineOf(r, "sandbox-refused")).toMatchObject({
+        ok: true,
+        reason: expect.stringMatching(/POLVO_UNTRUSTED_POOL is not set/),
+      });
     });
   });
 
@@ -371,6 +707,12 @@ describe("isolationProven", () => {
       passed: true,
       probeUid: 61001,
       reason: null,
+      lines: ISOLATION_CHECK_IDS.map((id) => ({ id, name: "", ok: true, reason: "" })),
+    }),
+  };
+  const partial = {
+    report: (): IsolationReport => ({
+      ...passed.report(),
       lines: [{ id: "child-caps", name: "", ok: true, reason: "" }],
     }),
   };
@@ -386,6 +728,7 @@ describe("isolationProven", () => {
 
   it.each([
     ["users", true, passed, true],
+    ["users", true, partial, false],
     ["users", true, failed, false],
     ["users", true, notRun, false],
     ["users", true, null, false],
@@ -449,6 +792,8 @@ describe("real probes through a stub setpriv", () => {
         childCaps: (runAs) => probeChildCaps(runAs, { setprivBin: capsStub(ZERO) }),
         // Loopback, so the test never touches this machine's real resolver or the network.
         nameservers: () => Promise.resolve(["127.0.0.1"]),
+        // Kept off this machine's network: no gateway, so that line fails without a packet.
+        defaultGateway: () => Promise.resolve(null),
       },
       connectTimeoutMs: 1500,
     });
@@ -459,17 +804,27 @@ describe("real probes through a stub setpriv", () => {
     expect(lineOf(r, "loopback-refused").reason).toMatch(
       /connected to 127\.0\.0\.1:44(2[4-9]).*not filtering/,
     );
-    // 127.0.0.1:53 here: refused by nothing listening (or answered), never a firewall refusal.
+    // No /proc here: a loopback resolver's ports cannot be read, so the DNS line fails closed.
     expect(lineOf(r, "dns-refused")).toMatchObject({ ok: false });
+    // No unshare refusal, no /proc/self/status, no gateway here: never a pass.
+    expect(lineOf(r, "userns-refused")).toMatchObject({ ok: false });
+    expect(lineOf(r, "api-bounding-set")).toMatchObject({ ok: false });
+    expect(lineOf(r, "gateway-refused")).toMatchObject({ ok: false });
     expect(lineOf(r, "egress-reachable")).toMatchObject({ ok: true });
     expect(r.status).toBe("failed");
     expect(isolationProven(CONTAINER, t)).toBe(false);
 
-    // Every connecting child went through `dropPrivileges`' exact argument list.
+    // Every child went through `dropPrivileges`' exact argument list.
     const lines = readFileSync(calls, "utf8").trim().split("\n");
     const drop = dropPrivileges("x", [], RUN_AS).args.slice(0, -1).join(" ");
-    expect(lines).toHaveLength(3);
-    for (const l of lines) expect(l.startsWith(`${drop} ${process.execPath} -e `)).toBe(true);
+    expect(lines.length).toBeGreaterThanOrEqual(3);
+    for (const l of lines)
+      expect(
+        l.startsWith(`${drop} ${process.execPath} -e `) ||
+          l === `${drop} /usr/bin/unshare --user /bin/true`,
+        l,
+      ).toBe(true);
+    expect(lines.filter((l) => l.includes("unshare"))).toHaveLength(1);
   });
 
   it("the real capability probe fails on a child that kept its capabilities", async () => {

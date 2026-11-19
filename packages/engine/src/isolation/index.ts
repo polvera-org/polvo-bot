@@ -1,5 +1,6 @@
 // The boot self-test of the walls and the predicate later steps read (design 9.3). See self-test.ts.
 export {
+  ISOLATION_CHECK_IDS,
   REFUSED_PORT_CANDIDATES,
   allowedBy,
   allowedPorts,
@@ -15,5 +16,20 @@ export type {
   IsolationSelfTestOptions,
   IsolationStatus,
 } from "./self-test.js";
-export { defaultIsolationProbes, parseConnectLine, parseResolvConf } from "./probes.js";
-export type { ConnectOutcome, IsolationProbes, ProbeListener, ProbeOptions } from "./probes.js";
+export {
+  canonicalAddress,
+  defaultIsolationProbes,
+  parseConnectLine,
+  parseDefaultGateway,
+  parseProcNetListeners,
+  parseResolvConf,
+  parseStatus,
+  procNetAddress,
+} from "./probes.js";
+export type {
+  ConnectOutcome,
+  IsolationProbes,
+  ProbeListener,
+  ProbeOptions,
+  UserNamespaceOutcome,
+} from "./probes.js";

@@ -46,6 +46,8 @@ const runAs = (uid: number): RunAs => ({ uid, gid: uid });
 export const A = runAs(pool?.first ?? 61001);
 export const B = runAs((pool?.first ?? 61001) + 1);
 export const UNTRUSTED = runAs(untrusted?.first ?? 62001);
+/** The last uid of the pool: the firewall matches the whole range, so both ends are checked. */
+export const LAST = runAs(pool?.last ?? 61008);
 /**
  * A uid the image has (Dockerfile, AGENT_UIDS 61000-61255) but the pool does not: the firewall
  * has no rule for it. The top of the image's range, which `pnpm test:isolation`'s pool never reaches.

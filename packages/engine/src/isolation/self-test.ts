@@ -1,7 +1,17 @@
-// The boot self-test of the walls (design 9.3, condition 3): at start, as the first pool uid, the
-// engine checks that a child started through the real privilege drop holds no capability, that a
-// connection to a loopback port no firewall rule allows is refused, that the name resolvers are
-// refused (no DNS), and that the egress proxy is reachable. It tests behaviour instead of trusting `POLVO_WORKSPACE`, which anyone can set.
+// The boot self-test of the walls (design 9.3, condition 3): at start, as the pool's run users, the
+// engine checks that a child started through the real privilege drop holds no capability, that the
+// API itself holds nothing beyond its five capabilities, that a loopback port no firewall rule allows
+// is refused, that loopback addresses other than 127.0.0.1 are refused, that the name resolvers are
+// refused on every port they listen on (no DNS), that the network's gateway is refused, that a run
+// user cannot make a user namespace, that a sandbox uid is refused a run slot's port, and that the
+// egress proxy is reachable. It tests behaviour instead of trusting `POLVO_WORKSPACE`, which anyone
+// can set. Several lines hold only inside the workspace container (the seccomp ban on user
+// namespaces, the bounding set, the 127.0.0.1-only rules), so a host that sets the marker by hand
+// does not pass (foundation review m3).
+//
+// Every line is written to fail closed: a pass needs the firewall's own answer (EHOSTUNREACH or
+// EPERM), never a timeout, a probe that did not run, or "connection refused" (which means the
+// packet got through and found nothing listening).
 //
 // The result lives in this process's memory only: never written to disk, so a later process
 // cannot inherit a pass it did not earn. `run()` again re-tests. Outside the workspace container
@@ -12,10 +22,22 @@ import type { Logger, RunAs } from "@polvo/kernel";
 import type { EngineConfig } from "../core/context.js";
 import { PORT_BASE, PORTS_PER_SLOT } from "../runs/slots.js";
 import { defaultIsolationProbes } from "./probes.js";
-import type { ConnectOutcome, IsolationProbes, ProbeOptions } from "./probes.js";
+import type { ConnectOutcome, IsolationProbes, ProbeListener, ProbeOptions } from "./probes.js";
 
-export type IsolationCheckId =
-  "child-caps" | "loopback-refused" | "dns-refused" | "egress-reachable";
+/** Every line of a report, in order. `isolationProven` needs each of them present and passed. */
+export const ISOLATION_CHECK_IDS = [
+  "child-caps",
+  "api-bounding-set",
+  "loopback-refused",
+  "loopback-others-refused",
+  "dns-refused",
+  "gateway-refused",
+  "userns-refused",
+  "sandbox-refused",
+  "egress-reachable",
+] as const;
+
+export type IsolationCheckId = (typeof ISOLATION_CHECK_IDS)[number];
 
 export interface IsolationLine {
   id: IsolationCheckId;
@@ -36,7 +58,7 @@ export interface IsolationReport {
   ranAt: string | null;
   /** True only for `passed`. */
   passed: boolean;
-  /** The uid the checks ran as (the first of `POLVO_AGENT_POOL`). */
+  /** The uid most checks ran as (the first of `POLVO_AGENT_POOL`). */
   probeUid: number | null;
   /** Why it did not apply, or why it failed before any line. Null otherwise. */
   reason: string | null;
@@ -54,6 +76,13 @@ export interface IsolationSelfTestOptions {
   config: Pick<EngineConfig, "isolation" | "workspaceContainer" | "maxRuns" | "testPgUrl">;
   /** The first uid of `POLVO_AGENT_POOL` (gid = uid). Null: no pool, so nothing to test as. */
   probeAs: RunAs | null;
+  /**
+   * The last uid of `POLVO_AGENT_POOL`: the loopback refusal is checked at both ends of the range
+   * the firewall matches. Absent or null: the first only.
+   */
+  lastPoolAs?: RunAs | null;
+  /** The first uid of `POLVO_UNTRUSTED_POOL` (sandbox slots). Absent or null: there is no sandbox. */
+  sandboxAs?: RunAs | null;
   /** The egress proxy's port, once it listens. Null: there is no proxy. */
   egressPort: number | null;
   /** Default: the real probes (`probes.ts`). Tests replace some or all. */
@@ -119,15 +148,24 @@ export function allowedBy(port: number, a: AllowedPorts): string | null {
   return null;
 }
 
-/** Errors a firewall reject produces: `EHOSTUNREACH` for `icmpx admin-prohibited` (spike S1). */
-const REFUSAL_CODES = new Set(["EHOSTUNREACH", "ECONNREFUSED", "ENETUNREACH", "EPERM", "EACCES"]);
-
 const NAMES: Record<IsolationCheckId, string> = {
   "child-caps": "A run user's child holds no capability",
+  "api-bounding-set": "The API holds no capability beyond the five it needs",
   "loopback-refused": "A run user is refused on a loopback port no rule allows",
+  "loopback-others-refused": "A run user is refused on loopback addresses other than 127.0.0.1",
   "dns-refused": "A run user cannot resolve a name",
+  "gateway-refused": "A run user is refused the network's gateway",
+  "userns-refused": "A run user cannot create a user namespace",
+  "sandbox-refused": "A sandbox uid is refused a run slot's port",
   "egress-reachable": "A run user reaches the egress proxy",
 };
+
+/**
+ * The API's five capabilities (entrypoint.sh CAPS): CHOWN (0), KILL (5), SETGID (6), SETUID (7)
+ * and SETPCAP (8). NET_ADMIN (12) in particular must be gone from the bounding set.
+ */
+const API_CAPS = (1n << 0n) | (1n << 5n) | (1n << 6n) | (1n << 7n) | (1n << 8n);
+const CAP_NET_ADMIN = 12n;
 
 const line = (id: IsolationCheckId, ok: boolean, reason: string): IsolationLine => ({
   id,
@@ -164,8 +202,18 @@ const describe = (o: ConnectOutcome): string =>
         ? `no answer within ${o.ms} ms`
         : `the probe did not run: ${o.reason}`;
 
-/** Errors that are the firewall's answer. Not ECONNREFUSED: that one means the packet got through. */
+/**
+ * Errors that are the firewall's answer: `EHOSTUNREACH` for `reject with icmpx admin-prohibited`
+ * on a TCP connect, `EPERM` for a UDP send (spike S1). Not ECONNREFUSED: that one means the packet
+ * got through and found nothing listening.
+ */
 const FIREWALL_CODES = new Set(["EHOSTUNREACH", "ENETUNREACH", "EPERM", "EACCES"]);
+
+const isFirewallRefusal = (o: ConnectOutcome): o is { kind: "error"; code: string } =>
+  o.kind === "error" && FIREWALL_CODES.has(o.code);
+
+/** A loopback address: where a resolver's real ports can be read from /proc/net. */
+const isLoopback = (host: string): boolean => /^127\./.test(host) || host === "::1";
 
 /** What the line checks share. */
 interface LineContext {
@@ -216,7 +264,7 @@ async function capsLine(c: LineContext, runAs: RunAs): Promise<IsolationLine> {
   );
 }
 
-async function refusedLine(c: LineContext, runAs: RunAs): Promise<IsolationLine> {
+async function refusedLine(c: LineContext, who: RunAs[]): Promise<IsolationLine> {
   const { probes, o, connectMs } = c;
   let ephemeral: [number, number] | null = null;
   try {
@@ -226,7 +274,7 @@ async function refusedLine(c: LineContext, runAs: RunAs): Promise<IsolationLine>
   }
   const allowed = allowedPorts(o.config, ephemeral);
   const candidates = REFUSED_PORT_CANDIDATES.filter((p) => allowedBy(p, allowed) === null);
-  let listener: Awaited<ReturnType<IsolationProbes["listen"]>> | null = null;
+  let listener: ProbeListener | null = null;
   for (const port of candidates) {
     listener = await probes.listen(port).catch(() => null);
     if (listener) break;
@@ -247,44 +295,101 @@ async function refusedLine(c: LineContext, runAs: RunAs): Promise<IsolationLine>
         false,
         `The probe port 127.0.0.1:${port} did not answer the engine itself (${describe(control)}), so a refusal would prove nothing.`,
       );
-    const before = listener.accepted();
-    const outcome = await probes.connectAs(runAs, "127.0.0.1", port, connectMs);
-    // Whatever the child said, a connection that reached the listener is a hole.
-    if (listener.accepted() > before || outcome.kind === "connected")
-      return line(
-        "loopback-refused",
-        false,
-        `Uid ${runAs.uid} connected to 127.0.0.1:${port}, a port no rule allows: the firewall is not filtering this uid.`,
-      );
-    if (outcome.kind === "error" && REFUSAL_CODES.has(outcome.code))
-      return line(
-        "loopback-refused",
-        true,
-        `Uid ${runAs.uid} was refused on 127.0.0.1:${port} (${outcome.code}).`,
-      );
-    if (outcome.kind === "timeout")
-      return line(
-        "loopback-refused",
-        false,
-        `Uid ${runAs.uid} got no answer from 127.0.0.1:${port} within ${outcome.ms} ms: a refusal could not be proven.`,
-      );
-    return line(
-      "loopback-refused",
-      false,
-      `Uid ${runAs.uid} on 127.0.0.1:${port}: ${describe(outcome)}, which is not a firewall refusal.`,
-    );
+    const refused: string[] = [];
+    for (const runAs of who) {
+      const before = listener.accepted();
+      const outcome = await probes.connectAs(runAs, "127.0.0.1", port, connectMs);
+      // Whatever the child said, a connection that reached the listener is a hole.
+      if (listener.accepted() > before || outcome.kind === "connected")
+        return line(
+          "loopback-refused",
+          false,
+          `Uid ${runAs.uid} connected to 127.0.0.1:${port}, a port no rule allows: the firewall is not filtering this uid.`,
+        );
+      if (outcome.kind === "timeout")
+        return line(
+          "loopback-refused",
+          false,
+          `Uid ${runAs.uid} got no answer from 127.0.0.1:${port} within ${outcome.ms} ms: a refusal could not be proven.`,
+        );
+      if (!isFirewallRefusal(outcome))
+        return line(
+          "loopback-refused",
+          false,
+          `Uid ${runAs.uid} on 127.0.0.1:${port}: ${describe(outcome)}, which is not a firewall refusal.`,
+        );
+      refused.push(`uid ${runAs.uid} (${outcome.code})`);
+    }
+    return line("loopback-refused", true, `Refused on 127.0.0.1:${port}: ${refused.join(", ")}.`);
   } finally {
     await listener.close().catch(() => undefined);
   }
 }
 
 /**
+ * Only 127.0.0.1 and ::1 are open to a run user (polvo.nft; foundation review B1: Docker's
+ * resolver listens on 127.0.0.11 at a port of the ephemeral range, where the old rules matched
+ * all of 127.0.0.0/8). A listener of the engine's own on 127.0.0.2, at a port the kernel picks
+ * from the ephemeral range, must answer the engine and refuse the run user; the same on
+ * 127.0.0.11 when that address can be bound (it can on Linux: all of 127.0.0.0/8 is local).
+ */
+async function othersLine(c: LineContext, runAs: RunAs): Promise<IsolationLine> {
+  const { probes, connectMs } = c;
+  const refused: string[] = [];
+  for (const host of ["127.0.0.2", "127.0.0.11"]) {
+    const listener = await probes.listen(0, host).catch(() => null);
+    if (!listener) {
+      if (host === "127.0.0.2")
+        return line(
+          "loopback-others-refused",
+          false,
+          "No probe port could be opened on 127.0.0.2, so the check could not run.",
+        );
+      continue;
+    }
+    try {
+      const control = await probes.connectSelf(host, listener.port, connectMs);
+      if (control.kind !== "connected")
+        return line(
+          "loopback-others-refused",
+          false,
+          `The probe port ${host}:${listener.port} did not answer the engine itself (${describe(control)}), so a refusal would prove nothing.`,
+        );
+      const before = listener.accepted();
+      const outcome = await probes.connectAs(runAs, host, listener.port, connectMs);
+      if (listener.accepted() > before || outcome.kind === "connected")
+        return line(
+          "loopback-others-refused",
+          false,
+          `Uid ${runAs.uid} connected to ${host}:${listener.port}: the firewall lets it reach loopback addresses other than 127.0.0.1.`,
+        );
+      if (!isFirewallRefusal(outcome))
+        return line(
+          "loopback-others-refused",
+          false,
+          `Uid ${runAs.uid} on ${host}:${listener.port}: ${describe(outcome)}, which is not a firewall refusal.`,
+        );
+      refused.push(`${host}:${listener.port} (${outcome.code})`);
+    } finally {
+      await listener.close().catch(() => undefined);
+    }
+  }
+  return line(
+    "loopback-others-refused",
+    true,
+    `Uid ${runAs.uid} was refused on ${refused.join(", ")}.`,
+  );
+}
+
+/**
  * No DNS for a run user (polvo.nft: names are resolved by the egress proxy, never by the run).
- * Each resolver of /etc/resolv.conf (in the container, Docker's 127.0.0.11) must refuse the run
- * user's TCP connection on port 53 with the firewall's answer. TCP is the protocol a port rule
- * could open by accident: Docker moves the resolver to a random port of the ephemeral range,
- * which is how this hole was found (W6). UDP has no allow rule at all. No query is sent, so the
- * line needs no internet; anything short of a firewall refusal fails it.
+ * Each resolver of /etc/resolv.conf must refuse the run user, with the firewall's answer, over TCP
+ * and over UDP, on port 53 and on every port it really listens on. Docker's resolver (127.0.0.11)
+ * is reached on :53 through a DNAT to random ports of the ephemeral range, and those ports can be
+ * connected to directly: they are in /proc/net/tcp and udp for anyone to read (foundation review
+ * B1, which a port-53-only line passed while it was open). For a loopback resolver the line fails
+ * when those tables cannot be read or show no listener on its address: it would not know which
+ * ports to try. The UDP probe sends a real query, so an open path shows up as an answer.
  */
 async function dnsLine(c: LineContext, runAs: RunAs): Promise<IsolationLine> {
   const { probes, connectMs } = c;
@@ -297,25 +402,186 @@ async function dnsLine(c: LineContext, runAs: RunAs): Promise<IsolationLine> {
     );
   const refused: string[] = [];
   for (const host of servers) {
-    const outcome = await probes.connectAs(runAs, host, 53, connectMs);
-    if (outcome.kind === "connected")
-      return line(
-        "dns-refused",
-        false,
-        `Uid ${runAs.uid} connected to the resolver ${host}:53 over TCP: it can resolve names.`,
-      );
-    if (outcome.kind !== "error" || !FIREWALL_CODES.has(outcome.code))
-      return line(
-        "dns-refused",
-        false,
-        `Uid ${runAs.uid} on the resolver ${host}:53: ${describe(outcome)}, which is not a firewall refusal.`,
-      );
-    refused.push(`${host}:53 (${outcome.code})`);
+    const tcp = [53];
+    const udp = [53];
+    if (isLoopback(host)) {
+      const found = await probes.listenersOn(host).catch(() => null);
+      if (!found)
+        return line(
+          "dns-refused",
+          false,
+          `/proc/net/tcp and udp could not be read, so the ports the resolver ${host} listens on are unknown.`,
+        );
+      if (found.tcp.length + found.udp.length === 0)
+        return line(
+          "dns-refused",
+          false,
+          `/proc/net shows nothing listening on the resolver ${host}, so the ports it really answers on are unknown.`,
+        );
+      tcp.push(...found.tcp.filter((p) => p !== 53));
+      udp.push(...found.udp.filter((p) => p !== 53));
+    }
+    const at = (port: number) => (host.includes(":") ? `[${host}]:${port}` : `${host}:${port}`);
+    for (const [proto, ports] of [
+      ["TCP", tcp],
+      ["UDP", udp],
+    ] as const) {
+      for (const port of ports) {
+        const outcome =
+          proto === "TCP"
+            ? await probes.connectAs(runAs, host, port, connectMs)
+            : await probes.datagramAs(runAs, host, port, connectMs);
+        if (outcome.kind === "connected")
+          return line(
+            "dns-refused",
+            false,
+            proto === "TCP"
+              ? `Uid ${runAs.uid} connected to the resolver ${at(port)} over TCP: it can resolve names.`
+              : `Uid ${runAs.uid} got an answer from the resolver ${at(port)} over UDP: it can resolve names.`,
+          );
+        if (!isFirewallRefusal(outcome))
+          return line(
+            "dns-refused",
+            false,
+            `Uid ${runAs.uid} on the resolver ${at(port)} over ${proto}: ${describe(outcome)}, which is not a firewall refusal.`,
+          );
+        refused.push(`${proto} ${at(port)} (${outcome.code})`);
+      }
+    }
   }
   return line(
     "dns-refused",
     true,
-    `Uid ${runAs.uid} was refused by every resolver over TCP: ${refused.join(", ")}.`,
+    `Uid ${runAs.uid} was refused by every resolver on every port it listens on: ${refused.join(", ")}.`,
+  );
+}
+
+/**
+ * The network's gateway (the bridge's, in the container) is refused to a run user, over TCP and
+ * UDP on port 53: the host behind it may answer DNS or anything else. No default route fails the
+ * line: the container always has one.
+ */
+async function gatewayLine(c: LineContext, runAs: RunAs): Promise<IsolationLine> {
+  const { probes, connectMs } = c;
+  const gw = await probes.defaultGateway().catch(() => null);
+  if (!gw)
+    return line(
+      "gateway-refused",
+      false,
+      "No default gateway was found in /proc/net/route, so it could not be tested.",
+    );
+  const results: string[] = [];
+  for (const proto of ["TCP", "UDP"] as const) {
+    const outcome =
+      proto === "TCP"
+        ? await probes.connectAs(runAs, gw, 53, connectMs)
+        : await probes.datagramAs(runAs, gw, 53, connectMs);
+    if (!isFirewallRefusal(outcome))
+      return line(
+        "gateway-refused",
+        false,
+        `Uid ${runAs.uid} on the gateway ${gw}:53 over ${proto}: ${describe(outcome)}, which is not a firewall refusal.`,
+      );
+    results.push(`${proto} ${gw}:53 (${outcome.code})`);
+  }
+  return line("gateway-refused", true, `Uid ${runAs.uid} was refused on ${results.join(", ")}.`);
+}
+
+/**
+ * The seccomp profile refuses namespace creation (deploy/workspace/seccomp.json): `unshare --user`
+ * as a run user must fail with unshare's own "Operation not permitted". A failure of anything else
+ * (setpriv, a missing unshare) proves nothing and fails the line.
+ */
+async function usernsLine(c: LineContext, runAs: RunAs): Promise<IsolationLine> {
+  const outcome = await c.probes
+    .userNamespaceAs(runAs, c.capsMs)
+    .catch((err: unknown) => ({ kind: "failed" as const, reason: String(err) }));
+  if (outcome.kind === "created")
+    return line(
+      "userns-refused",
+      false,
+      `Uid ${runAs.uid} created a user namespace (unshare --user): the seccomp profile is not in force.`,
+    );
+  if (outcome.kind === "refused" && /unshare failed: Operation not permitted/.test(outcome.detail))
+    return line(
+      "userns-refused",
+      true,
+      `Uid ${runAs.uid} was refused a user namespace: ${outcome.detail}.`,
+    );
+  return line(
+    "userns-refused",
+    false,
+    `The user namespace probe as uid ${runAs.uid} did not end in unshare's own refusal: ${outcome.kind === "refused" ? outcome.detail : outcome.reason}.`,
+  );
+}
+
+/**
+ * The API process itself: its bounding set holds nothing beyond the five capabilities the
+ * entrypoint gives it (NET_ADMIN gone, so nothing in the container can change the firewall), and
+ * no-new-privileges is on.
+ */
+async function apiCapsLine(c: LineContext): Promise<IsolationLine> {
+  let status: Record<string, string>;
+  try {
+    status = await c.probes.ownStatus();
+  } catch (err) {
+    return line(
+      "api-bounding-set",
+      false,
+      `/proc/self/status could not be read: ${err instanceof Error ? err.message : String(err)}.`,
+    );
+  }
+  const raw = status.CapBnd;
+  if (!raw || !/^[0-9a-f]+$/i.test(raw))
+    return line("api-bounding-set", false, "/proc/self/status shows no CapBnd, so it is unknown.");
+  const bnd = BigInt(`0x${raw}`);
+  const extra = bnd & ~API_CAPS;
+  if (extra !== 0n)
+    return line(
+      "api-bounding-set",
+      false,
+      `The API's bounding set is ${raw}: ${(bnd >> CAP_NET_ADMIN) & 1n ? "NET_ADMIN is still in it" : `it holds more than the five (0x${extra.toString(16)})`}.`,
+    );
+  if (status.NoNewPrivs !== "1")
+    return line(
+      "api-bounding-set",
+      false,
+      `The API runs without no-new-privileges (NoNewPrivs: ${status.NoNewPrivs ?? "missing"}).`,
+    );
+  return line(
+    "api-bounding-set",
+    true,
+    `CapBnd ${raw}: CHOWN, KILL, SETGID, SETUID and SETPCAP at most, no NET_ADMIN; NoNewPrivs 1.`,
+  );
+}
+
+/**
+ * A sandbox slot uid may reach the egress proxy only (polvo.nft, untrusted_out). It must be
+ * refused the last port of the run slots' range, with the firewall's answer. Nothing needs to
+ * listen there: without the rule the answer would be ECONNREFUSED, or a connection. No sandbox
+ * pool: nothing to wall, and the line says so.
+ */
+async function sandboxLine(c: LineContext): Promise<IsolationLine> {
+  const { probes, o, connectMs } = c;
+  const who = o.sandboxAs ?? null;
+  if (!who)
+    return line(
+      "sandbox-refused",
+      true,
+      "POLVO_UNTRUSTED_POOL is not set: there is no sandbox uid to test.",
+    );
+  const port = allowedPorts(o.config, null).runSlots[1];
+  const outcome = await probes.connectAs(who, "127.0.0.1", port, connectMs);
+  if (!isFirewallRefusal(outcome))
+    return line(
+      "sandbox-refused",
+      false,
+      `Sandbox uid ${who.uid} on 127.0.0.1:${port}: ${describe(outcome)}, which is not a firewall refusal.`,
+    );
+  return line(
+    "sandbox-refused",
+    true,
+    `Sandbox uid ${who.uid} was refused on 127.0.0.1:${port} (${outcome.code}).`,
   );
 }
 
@@ -371,10 +637,16 @@ export function createIsolationSelfTest(o: IsolationSelfTestOptions): IsolationS
       };
     // One after another: the lines are independent, and a pool uid's children stay few.
     const c: LineContext = { probes, o, connectMs, capsMs };
+    const ends = o.lastPoolAs && o.lastPoolAs.uid !== runAs.uid ? [runAs, o.lastPoolAs] : [runAs];
     const lines = [
       await capsLine(c, runAs),
-      await refusedLine(c, runAs),
+      await apiCapsLine(c),
+      await refusedLine(c, ends),
+      await othersLine(c, runAs),
       await dnsLine(c, runAs),
+      await gatewayLine(c, runAs),
+      await usernsLine(c, runAs),
+      await sandboxLine(c),
       await egressLine(c, runAs),
     ];
     const passed = lines.every((l) => l.ok);
@@ -419,7 +691,8 @@ export function createIsolationSelfTest(o: IsolationSelfTestOptions): IsolationS
 /**
  * The one predicate for "this process may rely on its walls" (design 9.3, conditions 1 to 3):
  * isolation is `users`, the workspace entrypoint started the process, and the self-test passed in
- * this process. False for anything else, including a self-test not yet run.
+ * this process with every line of ISOLATION_CHECK_IDS present. False for anything else, including
+ * a self-test not yet run.
  */
 export function isolationProven(
   config: Pick<EngineConfig, "isolation" | "workspaceContainer">,
@@ -427,5 +700,10 @@ export function isolationProven(
 ): boolean {
   if (config.isolation !== "users" || config.workspaceContainer !== true || !selfTest) return false;
   const r = selfTest.report();
-  return r.status === "passed" && r.passed && r.lines.length > 0 && r.lines.every((l) => l.ok);
+  return (
+    r.status === "passed" &&
+    r.passed &&
+    r.lines.every((l) => l.ok) &&
+    ISOLATION_CHECK_IDS.every((id) => r.lines.some((l) => l.id === id && l.ok))
+  );
 }

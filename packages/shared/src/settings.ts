@@ -61,7 +61,18 @@ export const isolationReportSchema = z.object({
   reason: z.string().nullable(),
   lines: z.array(
     z.object({
-      id: z.enum(["child-caps", "loopback-refused", "dns-refused", "egress-reachable"]),
+      // The engine's ISOLATION_CHECK_IDS (packages/engine/src/isolation/self-test.ts), in order.
+      id: z.enum([
+        "child-caps",
+        "api-bounding-set",
+        "loopback-refused",
+        "loopback-others-refused",
+        "dns-refused",
+        "gateway-refused",
+        "userns-refused",
+        "sandbox-refused",
+        "egress-reachable",
+      ]),
       name: z.string(),
       ok: z.boolean(),
       reason: z.string(),

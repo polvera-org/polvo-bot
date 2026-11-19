@@ -5,7 +5,11 @@ import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { createIsolationSelfTest, defaultIsolationProbes } from "@polvo/engine";
+import {
+  ISOLATION_CHECK_IDS,
+  createIsolationSelfTest,
+  defaultIsolationProbes,
+} from "@polvo/engine";
 import type { IsolationProbes, IsolationReport, IsolationSelfTest } from "@polvo/engine";
 import { isolationReportSchema } from "@polvo/shared";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -41,10 +45,20 @@ const holding = (over: Partial<IsolationProbes> = {}): IsolationProbes => ({
     Promise.resolve(
       port === 4422 ? { kind: "connected" } : { kind: "error", code: "EHOSTUNREACH" },
     ),
+  datagramAs: () => Promise.resolve({ kind: "error", code: "EPERM" }),
   connectSelf: () => Promise.resolve({ kind: "connected" }),
-  listen: (port) => Promise.resolve({ port, accepted: () => 0, close: () => Promise.resolve() }),
+  listen: (port) =>
+    Promise.resolve({ port: port || 40001, accepted: () => 0, close: () => Promise.resolve() }),
   ephemeralRange: () => Promise.resolve([32768, 60999]),
   nameservers: () => Promise.resolve(["127.0.0.11"]),
+  listenersOn: () => Promise.resolve({ tcp: [41665], udp: [45133] }),
+  defaultGateway: () => Promise.resolve("172.30.44.1"),
+  ownStatus: () => Promise.resolve({ CapBnd: "00000000000001e1", NoNewPrivs: "1" }),
+  userNamespaceAs: () =>
+    Promise.resolve({
+      kind: "refused",
+      detail: "unshare: unshare failed: Operation not permitted",
+    }),
   ...over,
 });
 const failing = holding({ connectAs: () => Promise.resolve({ kind: "timeout", ms: 3000 }) });
@@ -112,10 +126,15 @@ describe("the boot verdict", () => {
           {
             childCaps: probe,
             connectAs: probe,
+            datagramAs: probe,
             connectSelf: probe,
             listen: probe,
             ephemeralRange: probe,
             nameservers: probe,
+            listenersOn: probe,
+            defaultGateway: probe,
+            ownStatus: probe,
+            userNamespaceAs: probe,
           },
           config,
         ),
@@ -194,7 +213,10 @@ describe("polvo verify", () => {
       expect(await verify(env, c.out)).toBe(0);
       expect(childCaps).toHaveBeenCalledTimes(1);
       expect(c.lines[0]).toMatch(/^Isolation self-test passed, as uid 61001/);
-      expect(c.lines.filter((l) => l.startsWith("  pass  "))).toHaveLength(4);
+      expect(c.lines.filter((l) => l.startsWith("  pass  "))).toHaveLength(
+        ISOLATION_CHECK_IDS.length,
+      );
+
 
       probes = failing;
       c = capture();
@@ -263,8 +285,14 @@ describe.skipIf(!reachable)("GET /api/instance/isolation", () => {
       expect(body).toMatchObject({ status: "failed", probeUid: 61001 });
       expect(body.lines.map((l) => [l.id, l.ok])).toEqual([
         ["child-caps", true],
+        ["api-bounding-set", true],
         ["loopback-refused", false],
+        ["loopback-others-refused", false],
         ["dns-refused", false],
+        ["gateway-refused", false],
+        ["userns-refused", true],
+        // No sandbox uid given to this self-test: nothing to wall.
+        ["sandbox-refused", true],
         ["egress-reachable", false],
       ]);
     } finally {
@@ -316,8 +344,8 @@ describe.skipIf(!reachable)("compose", () => {
       ).rejects.toThrow(
         /POLVO_REQUIRE_ISOLATION=1 and the isolation self-test did not pass[\s\S]*FAIL {2}A run user reaches the egress proxy/,
       );
-      // Not the refused probe port, not the resolver (the DNS line): the egress proxy.
-      const egress = seen.find((s) => s.port !== 4429 && s.port !== 53);
+      // The last line's connection is the egress proxy's (the others go to refused ports).
+      const egress = seen[seen.length - 1];
       expect(egress).toMatchObject({ uid: 61001, open: true });
       expect(egress!.port).toBeGreaterThan(0);
     } finally {

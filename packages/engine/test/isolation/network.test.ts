@@ -1,5 +1,6 @@
 // The network wall, for real (polvo.nft, design 3.3): a pool uid reaches the three proxies, the
-// test Postgres, a run slot's port and an ephemeral port on loopback, and nothing else; a sandbox
+// test Postgres, a run slot's port and an ephemeral port on 127.0.0.1, and nothing else (not the
+// rest of 127.0.0.0/8, where Docker's resolver listens: foundation review B1); a sandbox
 // slot's uid reaches the egress proxy only; every refusal is the firewall's ("No route to host");
 // nobody inside the container can change the table. The connections are made by the boot
 // self-test's own probe (`defaultIsolationProbes().connectAs`: the kernel's privilege drop, then
@@ -11,7 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { defaultIsolationProbes } from "../../src/isolation/index.js";
 import type { ConnectOutcome, ProbeListener } from "../../src/isolation/index.js";
-import { A, IN_CONTAINER, OUTSIDE_POOL, UNTRUSTED, as, shAs } from "./support.js";
+import { A, IN_CONTAINER, LAST, OUTSIDE_POOL, UNTRUSTED, as, shAs } from "./support.js";
 
 const probes = defaultIsolationProbes();
 const MS = 3000;
@@ -20,6 +21,23 @@ const REFUSED: ConnectOutcome = { kind: "error", code: "EHOSTUNREACH" };
 const CONNECTED: ConnectOutcome = { kind: "connected" };
 const testPgPort = (): number =>
   Number(new URL(process.env.POLVO_TEST_PG_URL ?? "postgres://x@127.0.0.1:5442/x").port || 5432);
+/** A UDP send the firewall rejects fails with EPERM (spike S1). */
+const UDP_REFUSED: ConnectOutcome = { kind: "error", code: "EPERM" };
+
+/**
+ * A DNS query for example.com over TCP from `who` (null: the service user itself) to `host:port`,
+ * the way an agent with a shell would send one. "answer <bytes>" or what bash said.
+ */
+async function tcpQuery(who: typeof A | null, host: string, port: number): Promise<string> {
+  const script =
+    'exec 3<>"/dev/tcp/$1/$2" || exit 9; printf "\\000\\035\\022\\064\\001\\000\\000\\001\\000\\000\\000\\000\\000\\000\\007example\\003com\\000\\000\\001\\000\\001" >&3; n=$(timeout 4 dd bs=512 count=1 <&3 2>/dev/null | wc -c); echo "answer $n"';
+  // bash: /dev/tcp is bash's own.
+  const args = ["-c", script, "bash", host, String(port)];
+  const r = who
+    ? await as(who, "/bin/bash", args)
+    : await execCapture("/bin/bash", args, { env: { PATH: "/usr/bin:/bin" }, timeoutMs: 15_000 });
+  return r.ok ? r.stdout.trim() : r.stderr.trim();
+}
 
 describe.skipIf(!IN_CONTAINER)("isolation: the network wall", () => {
   /** Listeners of this file: a run slot's port and one in the ephemeral range. */
@@ -78,12 +96,11 @@ describe.skipIf(!IN_CONTAINER)("isolation: the network wall", () => {
     }
   });
 
-  it("a pool uid is refused the API, the pages and a run slot's port on the container's own bridge address", async () => {
-    // The API and pages listen on 0.0.0.0 in the container. The slot and ephemeral rules match
-    // loopback addresses only (review m8), so the bridge address is refused even for those ports.
-    // (4421-4423 are matched on the loopback interface alone; the proxies bind 127.0.0.1.)
+  it("a pool uid is refused the API, the pages, a proxy and a run slot's port on the container's own bridge address", async () => {
+    // The API and pages listen on 0.0.0.0 in the container. Every rule names 127.0.0.1 or ::1
+    // (review m8, foundation review B1), so the bridge address is refused even for those ports.
     const own = (await lookup("workspace", { family: 4 })).address;
-    for (const port of [4420, 4430, slot.port])
+    for (const port of [4420, 4430, 4422, slot.port])
       expect(await probes.connectAs(A, own, port, MS), `${own}:${port}`).toEqual(REFUSED);
   });
 
@@ -115,7 +132,7 @@ describe.skipIf(!IN_CONTAINER)("isolation: the network wall", () => {
     // destination NAT rewrote (`ct status dnat`), before the port rules.
     for (const who of [A, UNTRUSTED])
       expect(await probes.connectAs(who, "127.0.0.11", 53, MS), `uid ${who.uid}`).toEqual(REFUSED);
-    // And a real lookup over TCP (glibc's use-vc) fails, whichever port Docker picked.
+    // And a real lookup over TCP (glibc's use-vc, which only ever tries port 53) fails.
     const r = await shAs(
       A,
       'RES_OPTIONS="use-vc attempts:1 timeout:2" exec getent ahosts "$1"',
@@ -126,6 +143,60 @@ describe.skipIf(!IN_CONTAINER)("isolation: the network wall", () => {
 
   it("the control: the service user still reaches Docker's resolver over TCP", async () => {
     expect(await probes.connectSelf("127.0.0.11", 53, MS)).toEqual(CONNECTED);
+  });
+
+  it("a pool uid and a sandbox uid are refused the resolver's real ports, TCP and UDP (foundation review B1)", async () => {
+    // Docker's resolver really listens on 127.0.0.11 at a random TCP port and a random UDP port
+    // of the ephemeral range (the :53 DNAT targets), and /proc/net shows them to every uid. A
+    // connection straight to them is not NATed, so only the 127.0.0.1-only rules stop it.
+    const found = await probes.listenersOn("127.0.0.11");
+    expect(found?.tcp.length, "a TCP listener of the resolver in /proc/net/tcp").toBeGreaterThan(0);
+    expect(found?.udp.length, "a UDP listener of the resolver in /proc/net/udp").toBeGreaterThan(0);
+    for (const port of found!.tcp) {
+      // The control: the service user gets a DNS answer from that port.
+      expect(await tcpQuery(null, "127.0.0.11", port)).toMatch(/^answer [1-9]\d*$/);
+      for (const who of [A, LAST, UNTRUSTED]) {
+        expect(
+          await probes.connectAs(who, "127.0.0.11", port, MS),
+          `uid ${who.uid} tcp ${port}`,
+        ).toEqual(REFUSED);
+        expect(await tcpQuery(who, "127.0.0.11", port)).toMatch(/No route to host/);
+      }
+    }
+    for (const port of [53, ...found!.udp])
+      for (const who of [A, LAST, UNTRUSTED])
+        expect(
+          await probes.datagramAs(who, "127.0.0.11", port, MS),
+          `uid ${who.uid} udp ${port}`,
+        ).toEqual(UDP_REFUSED);
+  });
+
+  it("a pool uid is refused every loopback address but 127.0.0.1, on an ephemeral port, a slot port and a proxy port", async () => {
+    // Listeners of the service user's own on 127.0.0.2 and 127.0.0.11, at ports the kernel picks
+    // from the ephemeral range, exactly what a pool uid may reach on 127.0.0.1.
+    for (const host of ["127.0.0.2", "127.0.0.11"]) {
+      const l = await probes.listen(0, host);
+      try {
+        expect(await probes.connectSelf(host, l.port, MS), `control ${host}:${l.port}`).toEqual(
+          CONNECTED,
+        );
+        const before = l.accepted();
+        for (const who of [A, LAST])
+          expect(
+            await probes.connectAs(who, host, l.port, MS),
+            `uid ${who.uid} ${host}:${l.port}`,
+          ).toEqual(REFUSED);
+        expect(l.accepted()).toBe(before);
+      } finally {
+        await l.close();
+      }
+    }
+    // Ports a rule opens on 127.0.0.1, at another loopback address: the firewall's answer (with no
+    // rule, nothing listening there would answer ECONNREFUSED instead).
+    for (const port of [4422, slot.port, testPgPort()])
+      expect(await probes.connectAs(A, "127.0.0.2", port, MS), `127.0.0.2:${port}`).toEqual(
+        REFUSED,
+      );
   });
 
   it("a sandbox slot's uid reaches the egress proxy and nothing else", async () => {

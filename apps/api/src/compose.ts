@@ -417,6 +417,10 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
   const isolation = createIsolationSelfTest({
     config: engineConfig,
     probeAs: config.agentPool ? { uid: config.agentPool.first, gid: config.agentPool.first } : null,
+    lastPoolAs: config.agentPool ? { uid: config.agentPool.last, gid: config.agentPool.last } : null,
+    sandboxAs: engineConfig.untrustedPool
+      ? { uid: engineConfig.untrustedPool.first, gid: engineConfig.untrustedPool.first }
+      : null,
     egressPort,
     log: log.child({ area: "isolation" }),
     ...(opts.isolationProbes ? { probes: opts.isolationProbes } : {}),

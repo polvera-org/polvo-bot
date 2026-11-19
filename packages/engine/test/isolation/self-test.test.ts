@@ -1,9 +1,10 @@
-// The boot self-test (design 9.3, W3) against the real walls: it passes here, and each of its
-// three lines fails when the wall it checks is missing. The walls cannot be taken down inside the
+// The boot self-test (design 9.3, W3) against the real walls: it passes here, every line, and the
+// lines fail when the wall they check is missing. The walls cannot be taken down inside the
 // running container (nothing in it holds NET_ADMIN, by design), so each failure is arranged for
 // the probe alone: a privilege drop that keeps the capabilities (a setpriv wrapper without the
 // cap flags), a uid the firewall has no rule for, an egress port nothing listens on. A container
 // started without the firewall is the entrypoint's to refuse: scripts/test-isolation.mjs checks it.
+// The lines' fail-closed logic for every other way a wall can be missing is in boot-self-test.test.ts.
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -11,9 +12,13 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { DEFAULT_ENGINE_CONFIG } from "../../src/core/context.js";
-import { createIsolationSelfTest, isolationProven } from "../../src/isolation/index.js";
+import {
+  ISOLATION_CHECK_IDS,
+  createIsolationSelfTest,
+  isolationProven,
+} from "../../src/isolation/index.js";
 import type { IsolationSelfTestOptions } from "../../src/isolation/index.js";
-import { A, IN_CONTAINER, OUTSIDE_POOL } from "./support.js";
+import { A, IN_CONTAINER, LAST, OUTSIDE_POOL, UNTRUSTED } from "./support.js";
 
 const CONFIG = {
   isolation: "users" as const,
@@ -23,7 +28,14 @@ const CONFIG = {
 };
 
 const selfTest = (o: Partial<IsolationSelfTestOptions> = {}) =>
-  createIsolationSelfTest({ config: CONFIG, probeAs: A, egressPort: 4422, ...o });
+  createIsolationSelfTest({
+    config: CONFIG,
+    probeAs: A,
+    lastPoolAs: LAST,
+    sandboxAs: UNTRUSTED,
+    egressPort: 4422,
+    ...o,
+  });
 
 const lineOf = (r: Awaited<ReturnType<ReturnType<typeof selfTest>["run"]>>, id: string) =>
   r.lines.find((l) => l.id === id)!;
@@ -50,12 +62,21 @@ describe.skipIf(!IN_CONTAINER)("isolation: the boot self-test against the real w
   it("passes, every line, as the first pool uid", async () => {
     const t = selfTest();
     const r = await t.run();
-    expect(r.lines.map((l) => [l.id, l.ok, l.reason])).toEqual([
-      ["child-caps", true, expect.any(String)],
-      ["loopback-refused", true, expect.stringMatching(/EHOSTUNREACH/)],
-      ["dns-refused", true, expect.stringMatching(/127\.0\.0\.11:53 \(EHOSTUNREACH\)/)],
-      ["egress-reachable", true, expect.any(String)],
-    ]);
+    expect(r.lines.map((l) => [l.id, l.ok])).toEqual(ISOLATION_CHECK_IDS.map((id) => [id, true]));
+    expect(lineOf(r, "loopback-refused").reason).toMatch(
+      new RegExp(`uid ${A.uid} \\(EHOSTUNREACH\\), uid ${LAST.uid} \\(EHOSTUNREACH\\)`),
+    );
+    expect(lineOf(r, "loopback-others-refused").reason).toMatch(
+      /127\.0\.0\.2:\d+ \(EHOSTUNREACH\), 127\.0\.0\.11:\d+ \(EHOSTUNREACH\)/,
+    );
+    // Port 53 and the resolver's real ports (B1), TCP and UDP.
+    const dns = lineOf(r, "dns-refused").reason;
+    expect(dns).toMatch(/TCP 127\.0\.0\.11:53 \(EHOSTUNREACH\)/);
+    expect(dns).toMatch(/TCP 127\.0\.0\.11:(?!53 )\d+ \(EHOSTUNREACH\)/);
+    expect(dns).toMatch(/UDP 127\.0\.0\.11:53 \(EPERM\)/);
+    expect(dns).toMatch(/UDP 127\.0\.0\.11:(?!53 )\d+ \(EPERM\)/);
+    expect(lineOf(r, "userns-refused").reason).toMatch(/unshare failed: Operation not permitted/);
+    expect(lineOf(r, "sandbox-refused").reason).toMatch(/Sandbox uid \d+ was refused/);
     expect(r.status).toBe("passed");
     expect(isolationProven(CONFIG, t)).toBe(true);
   });
@@ -71,17 +92,23 @@ describe.skipIf(!IN_CONTAINER)("isolation: the boot self-test against the real w
     expect(isolationProven(CONFIG, t)).toBe(false);
   });
 
-  it("fails the loopback and DNS lines for a uid the firewall does not filter", async () => {
-    const t = selfTest({ probeAs: OUTSIDE_POOL });
+  it("fails the network lines for a uid the firewall does not filter", async () => {
+    const t = selfTest({ probeAs: OUTSIDE_POOL, lastPoolAs: null, sandboxAs: OUTSIDE_POOL });
     const r = await t.run();
     expect(lineOf(r, "loopback-refused")).toMatchObject({
       ok: false,
       reason: expect.stringMatching(/the firewall is not filtering this uid/),
     });
+    expect(lineOf(r, "loopback-others-refused")).toMatchObject({
+      ok: false,
+      reason: expect.stringMatching(/connected to 127\.0\.0\.2:\d+/),
+    });
     expect(lineOf(r, "dns-refused")).toMatchObject({
       ok: false,
-      reason: expect.stringMatching(/connected to the resolver 127\.0\.0\.11:53/),
+      reason: expect.stringMatching(/connected to the resolver 127\.0\.0\.11:53 over TCP/),
     });
+    expect(lineOf(r, "gateway-refused").ok).toBe(false);
+    expect(lineOf(r, "sandbox-refused").ok).toBe(false);
     expect(isolationProven(CONFIG, t)).toBe(false);
   });
 
