@@ -162,7 +162,9 @@ checkout is never mounted. The container sees an allowlist of it:
   fails on anything beyond the allowlist, on a probe it can see, on a hardlink in a `dist`, on a
   file in a `dist` whose name a build does not write (a dotfile, or an ending other than the
   scripts, maps, types, styles, pages, images and fonts in `BUILD_FILE`), and on a non-store entry
-  in `node_modules/.pnpm` two levels deep. The probes are removed afterwards.
+  in `node_modules/.pnpm` two levels deep. The probes are removed afterwards. From the host it
+  then reads the workspace container's mounts (`docker inspect`) and fails on any bind that is not
+  one of the allowlist's, read-only, wherever its source is.
 
 What stays visible is build output and installed dependencies, live: a file saved into a bound
 folder after the start is readable by every run user at once. The check runs at start and when

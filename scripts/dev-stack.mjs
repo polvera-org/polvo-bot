@@ -10,7 +10,8 @@
 //   node scripts/dev-stack.mjs status   what is running, and where the database is published
 //   node scripts/dev-stack.mjs check    the wall check again: as a run user, only the allowlist is
 //                                       mounted and probes planted in the checkout stay invisible,
-//                                       node/pnpm/git run; `polvo verify`
+//                                       node/pnpm/git run; from the host, the container has no
+//                                       bind but the allowlist's; `polvo verify`
 //   node scripts/dev-stack.mjs restart  restart the API's container (after a migration, or when a
 //                                       rebuild was missed: tools that save by rename defeat --watch)
 //                                       After `pnpm install` or a new migration: stop, then start
@@ -50,7 +51,14 @@ import net from "node:net";
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { mountOverride, plan, plantProbes, staleTrees, writeTree } from "./dev-stack-mounts.mjs";
+import {
+  checkBinds,
+  mountOverride,
+  plan,
+  plantProbes,
+  staleTrees,
+  writeTree,
+} from "./dev-stack-mounts.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DEV = path.join(ROOT, ".dev");
@@ -418,6 +426,30 @@ function writeMounts() {
 
 // ── Checks ──────────────────────────────────────────────────────────────────────────────────────
 
+/**
+ * From the host: the workspace container's binds are exactly the override's, read-only (review
+ * N3). The pool uid's walk only sees under /opt/polvo/current; a bind added elsewhere (a compose
+ * file edited by hand) would not show there. `docker inspect` lists every mount with its source.
+ */
+function bindCheck(env) {
+  const id = capture(compose(["ps", "-q", "workspace"]), env).out;
+  const r = id ? capture(["inspect", "-f", "{{json .Mounts}}", id]) : null;
+  let problems;
+  try {
+    if (!r || r.code !== 0) throw new Error(r?.err || "no workspace container");
+    problems = checkBinds(JSON.parse(r.out), readFileSync(MOUNTS, "utf8"));
+  } catch (err) {
+    problems = [
+      `the mounts could not be read: ${err instanceof Error ? err.message : String(err)}`,
+    ];
+  }
+  say(
+    `  ${problems.length ? "FAIL" : "pass"}  the container's binds are the allowlist's, read-only`,
+  );
+  for (const p of problems) say(`        ${p}`);
+  return problems.length === 0;
+}
+
 function ensureBuilt() {
   for (const f of [
     "apps/api/dist/main.js",
@@ -508,6 +540,7 @@ function wallCheck(env) {
   } finally {
     probes.undo();
   }
+  const binds = bindCheck(env);
   say("\n== polvo verify (the API's boot self-test of the walls, run again)");
   const verify = run(
     compose([
@@ -522,7 +555,7 @@ function wallCheck(env) {
     ]),
     env,
   );
-  return pool === 0 && verify === 0;
+  return pool === 0 && binds && verify === 0;
 }
 
 // ── Commands ────────────────────────────────────────────────────────────────────────────────────

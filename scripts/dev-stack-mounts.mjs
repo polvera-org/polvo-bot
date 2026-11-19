@@ -283,6 +283,36 @@ export function mountOverride(root, p, tree, target) {
 }
 
 /**
+ * The container's binds against the override (review N3): `actual` is `docker inspect`'s `Mounts`
+ * of the running workspace container, `override` the text `mountOverride` wrote. Every bind must
+ * be one of the override's, at its target and read-only, and every one of the override's must be
+ * there. A bind from anywhere else (a compose file edited by hand, an extra `-v`) is a problem
+ * whatever its source: the checkout's walls are only the allowlist. Volumes and tmpfs are not
+ * binds. One line per problem, empty when they match.
+ */
+export function checkBinds(actual, override) {
+  const want = new Map(
+    JSON.parse(override).services.workspace.volumes.map((v) => [v.target, path.resolve(v.source)]),
+  );
+  const problems = [];
+  const seen = new Set();
+  for (const m of actual) {
+    if (m.Type !== "bind") continue;
+    const source = path.resolve(String(m.Source));
+    const at = String(m.Destination);
+    if (want.get(at) !== source) {
+      problems.push(`${at}: a bind of ${source} that is not in the allowlist`);
+      continue;
+    }
+    seen.add(at);
+    if (m.RW !== false) problems.push(`${at}: bound writable, the allowlist says read-only`);
+  }
+  for (const at of want.keys())
+    if (!seen.has(at)) problems.push(`${at}: in the allowlist but not bound in the container`);
+  return problems;
+}
+
+/**
  * What a build writes into a `dist` (tsc, Vite, the ui kit's copied docs and fonts): never a
  * dotfile, and one of these endings. A secret saved there by hand (`x.env`, `.npmrc`, `key.pem`)
  * fails the check; one named like build output (`secret.json`) does not (docs/dev.md).

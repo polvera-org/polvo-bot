@@ -20,6 +20,7 @@ import path from "node:path";
 import { after, test } from "node:test";
 import {
   CHECK_FILES,
+  checkBinds,
   checkShape,
   closure,
   mountOverride,
@@ -226,6 +227,43 @@ test("the shape check passes on the allowlist and fails on anything else", () =>
   assert.match(problems, /fastify@5\.0\.0\/x\.env: not an entry of pnpm's store layout/);
   assert.match(problems, /fastify@5\.0\.0\/node_modules\/\.vite: a dot-entry/);
   assert.doesNotMatch(problems, /\.bin/);
+});
+
+test("the container's binds must be exactly the override's, read-only (review N3)", () => {
+  const root = checkout("binds");
+  const parent = path.join(tmp, "trees-binds");
+  mkdirSync(parent);
+  const p = plan(root);
+  const tree = writeTree(root, p, parent);
+  const override = mountOverride(root, p, tree, "/opt/polvo/current");
+  const asInspect = JSON.parse(override).services.workspace.volumes.map((v) => ({
+    Type: "bind",
+    Source: v.source,
+    Destination: v.target,
+    RW: false,
+  }));
+  const volumes = [
+    { Type: "volume", Name: "polvo-dev_data", Destination: "/var/lib/polvo", RW: true },
+    { Type: "tmpfs", Destination: "/tmp", RW: true },
+  ];
+  assert.deepEqual(checkBinds([...asInspect, ...volumes], override), []);
+
+  const extra = { Type: "bind", Source: root, Destination: "/src", RW: true };
+  const writable = { ...asInspect[1], RW: true };
+  const problems = checkBinds(
+    [asInspect[0], writable, ...asInspect.slice(2), extra, ...volumes],
+    override,
+  ).join("\n");
+  assert.match(problems, /^\/src: a bind of .* that is not in the allowlist$/m);
+  assert.match(problems, new RegExp(`^${asInspect[1].Destination}: bound writable`, "m"));
+  // A bind moved to another source, or one gone, fails too.
+  const moved = { ...asInspect[0], Source: path.join(root, "apps") };
+  const missing = checkBinds([moved, ...asInspect.slice(2)], override).join("\n");
+  assert.match(missing, /^\/opt\/polvo\/current: a bind of .*apps that is not in the allowlist$/m);
+  assert.match(
+    missing,
+    new RegExp(`^${asInspect[1].Destination}: in the allowlist but not bound`, "m"),
+  );
 });
 
 test("probes planted in the checkout (late, renamed, in src, hardlinked) never reach the view", () => {
