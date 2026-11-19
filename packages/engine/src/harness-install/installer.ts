@@ -181,7 +181,15 @@ async function checkRuns(r: HarnessRecipe, bin: string, versionAs: RunAs | null)
         `The downloaded ${r.name} did not start on this server (${res.error ?? `it printed "${res.stdout.trim().slice(0, 80)}"`}). Nothing was changed.`,
       );
   } finally {
-    await rm(home, { recursive: true, force: true });
+    // What the CLI wrote there belongs to the pool uid, which this process cannot list: that uid
+    // removes it. A leftover in /tmp is not worth failing a checked install for.
+    if (versionAs)
+      await execCapture("/bin/rm", ["-rf", home], {
+        env: { PATH: "/usr/bin:/bin" },
+        runAs: versionAs,
+        timeoutMs: 30_000,
+      });
+    await rm(home, { recursive: true, force: true }).catch(() => undefined);
   }
 }
 
