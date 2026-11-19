@@ -569,3 +569,285 @@ a real runtime yet.
 | m10 | partly fixed | `008f694` | (a) tag-only runs, environment `release` on `publish` and `release` (owner sets its rules); (c) scan adds credential names, allows `.env.example` and kin; (d) all six SHAs checked against their tags with `gh api`: they match; (e) one concurrency group `image-v<version>`. Deferred: (b) pinning `node`, `debian` and buildkit by digest (needs digests from the registries and a Dependabot `docker` entry; not testable here). (f) stays documented. |
 | m11 | fixed | `04d4127` and the tests in each commit | CI job `scripts` runs `node --test scripts/*.test.mjs` on ubuntu-24.04 and macos-15 and shellcheck on Linux; `pnpm test:scripts`. Every case in the list is covered except an upgrade whose new version fails health (the stub would wait 180 s; same rollback path as a failed verify). |
 | m12 | fixed | `5dfba15`, `2f11304` | `--yes`/`--delete-data` wording made one rule; "other projects not touched" rewritten to what holds; `POLVO_TTY` counts only with `POLVO_INSTALL_TEST=1`, both hooks documented. |
+
+## Re-check
+
+Step `review-install`, second pass (Nebula), at `9f9bf6d`. Scope:
+`git diff 939ef8c..9f9bf6d -- deploy .github scripts package.json`, read against the findings
+above. I did not take the Fixes table on trust: each row below cites the code that closes it. The
+orchestrator's Linux run (Docker 29.9.3, amd64, throwaway projects) counts as observed; it is
+cited as "Linux run".
+
+### Verdict
+
+**PASS WITH FIXES.**
+
+- B1, M1 and M2 are closed. M3 is closed in code; the owner's settings remain.
+- One new major, N2: a piped or downloaded `install.sh` still treats `$PWD/../..` as a clone,
+  which skips every release check. It does not affect a clone install, which is the only path
+  that works today. It must be fixed before the first public release, together with the M3 owner
+  steps.
+- N1, N3, N4 and N8 are minors to fix soon. The rest are notes.
+- Nothing found blocks merging the branch.
+
+### Run on this Mac
+
+- `node --test scripts/*.test.mjs` (Node v26.12.0): **60 of 60 pass**, 114 s.
+- `shellcheck -S warning` on the five scripts: clean. A full `shellcheck` gives one info,
+  SC2015 at `release-assets.sh:63`. It is harmless: both sides of the `&&` are `grep -q`, and the
+  branch after `||` is `die`.
+- bsdtar 3.5.3: a hardlink member is listed as `hrw-r--r-- … link to manifest`. The type check
+  at `restore.sh:140-142` therefore refuses it, and GNU tar uses the same `h`.
+- `echo '…SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)…' | bash` from `<scratch>/w/a/b` gives
+  `$0=bash`, and the probe resolves to `<scratch>/w` (N2).
+- `gh api`: `actions/attest-build-provenance@v4.2.2` is `4d101475…` and
+  `actions/setup-node@v7.1.0` is `949feb24…`. Both match the pins.
+- **Read only:** everything else, including the workflows, Podman, Colima, rootless and release
+  mode.
+
+### Original findings
+
+| # | Now | Evidence |
+| --- | --- | --- |
+| B1 | **closed** (legacy gap N1; fail-open listing N3) | **Default project:** `install.sh:72` sets it to `polvo-ws`. **The id:** `check_ownership` (`install.sh:1066-1091`) reads it from `.env`, or makes a new one when `.env` is missing. It then lists project containers (`ps -a`, so stopped ones too), project networks and the three volume names before anything is written, and exits 6 on a foreign one, fresh install or re-run (`:1080-1084`). **Labels:** volumes are created with the id (`:1386`); compose puts it on all three services and the network. **`polvo`:** `require_own` (`polvo:159-163`) runs before start, stop, restart, restore, upgrade, rollback and uninstall (`:271, 283, 290, 418, 515, 578, 611`). `--remove-orphans` runs only after it (`:611-613`). `--delete-data` deletes only volumes whose label equals the id (`:641-652`). **Failure cases:** a partly created install has no volumes before `.env` holds the id (`write_settings` `:1281` runs before `start_stack` `:1386`). A lost `.env` means a new id, so the old volumes count as foreign: exit 6, not adopted (N4 covers the message). `--project` naming another polvo install: that install's id differs, so exit 6. **Linux run:** a foreign container and volume gave exit 6 with nothing touched; an intruder in the project made `uninstall --delete-data` exit 1 with the volumes kept. |
+| M1 | **closed** | **secrets.env:** exactly one of each key, 64 hex, else refused (`restore.sh:171-174`). Only those two lines reach `secrets.ok` (`:175`). Other key names are reduced to `[A-Za-z0-9_]`, listed in the plan (`:223`) and in a warning (`:238`), and the file is deleted (`:178`). The merge reads only `secrets.ok` (`:266-272`). **After the restore:** `polvo restore` ends with health and verify, stopping the stack with exit 5 on failure (`polvo:424`, `:330-341`). **Manifest:** values are printed only through `printable` (`:89`, `:157-158`, `:204`), and `polvo_version` is checked against a regex before it is compared. **Linux run:** 0 injected lines; a short secret was refused. The "IGNORED" plan line has not been seen live (command R1). |
+| M2 | **closed** (as specified; list can grow, N6) | **Exclusions:** `--exclude=./{agent-home,untrusted}/*/<path>` for twelve paths (`backup.sh:115-146`). They run under GNU tar in the pg image: BusyBox is never used, and a BusyBox image would fail on `--acls`/`--warning`, not pass silently. Untrusted homes are `untrusted/<run>/home` (`packages/engine/src/runs/untrusted-home.ts:41`), and `*` matches `/` in GNU tar excludes. **Manifest:** `agent_sign_ins=` is written. **Wording:** honest (`README.md:667-679`, `backup.sh:197`). **Restore:** says which sign-ins are missing (`restore.sh:232-236`). Claude and Cursor sign in again from the app's stored token or key; nothing else in the app reads those files. **Linux run:** only `notes.txt` was archived by default; all three files with `--include-secrets`. |
+| M3 | **closed in code; owner steps remain** (bypass N2; scope N5) | **Order** (`install.sh:1101-1132`), all on staged files before any `mv` (`:1005-1025`): the built-in sums (own version only), then `SHA256SUMS`, then `gh attestation verify --bundle` with the signer workflow, `refs/tags/v<v>` and `--deny-self-hosted-runners`. **Failure modes:** with `gh` present, any verify failure is fatal unless `--allow-unverified`, so a missing bundle, a `gh` that is not logged in or a `gh` too old for `attestation` all fail closed. Without `gh` it warns and goes on. No digest is refused unless `--allow-unpinned` (`:956-958`). **`release-assets.sh`:** validates the version and digest (`:29-30`) and stamps exactly three lines (`n == 3`, `:56-64`). **`image.yml`:** runs from tags only, checked at `:105`. `publish` and `release` are in environment `release` (`:387`, `:476`). Only `release` gets `id-token`, `attestations` and `contents: write` (`:477-480`). It attests all nine files and `SHA256SUMS` (so `gh attestation verify install.sh` works), creates a draft with `--verify-tag`, and the checkout uses the tag. **Non-admin tag push:** it still publishes until the owner sets reviewers on `release` and a `v*` tag ruleset. A tag runs the workflow file of its own commit, so the `:105` check can be edited away; only the environment gate holds. |
+| m1 | **closed** | `start_failed` matches the API's own string (`apps/api/src/ops/isolation.ts:83`), stops the stack and exits 5 (`polvo:255-267`). `install.sh:1393-1405` stops the stack on any failed start and says "stopped" only when the stop worked. Not forced live. |
+| m2 | **closed** | Every trap expands its variable when it fires (`install.sh:302-307`, `backup.sh:139`, `restore.sh:146`). The archive is written inside the `mktemp -d` dir and renamed (`backup.sh:189-192`). No `eval` anywhere. |
+| m3 | **closed** (`--digest` still a glob, N7) | `install.sh:278-286` checks `--version`, `--image`, the `--subnet` octets and `--dir`; `kv_set` refuses control characters (`:317`). |
+| m4 | **partly** | The installed copy skips the probe (`install.sh:929`). A piped or downloaded copy does not (N2). |
+| m5 | **closed** (d documented) | The backup is required: db is started for it, else refused unless `--no-backup` (`polvo:523-533`). INT, TERM and HUP restore the snapshot (`:477-485`, `:537`). There is an `mkdir` lock (`:458-470`). Rollback verifies (`:585`). `polvo.env` is in the snapshot (`:429`). **Linux run:** a missing version, the db stopped, `--no-backup` and a SIGTERM mid-backup all stayed on 0.1.0 with no lock left. A `kill -9` leaves the lock; the refusal names the `rm -r`, which is acceptable (see N8). |
+| m6 | **closed** | Only the four names, each once, each type `-` (`restore.sh:129-142`), re-checked after extraction (`:152-154`). The account count fails closed (`:189-198`). A newer backup is refused (`:160-165`). The terminal check comes before the db starts (`:123-125`). Absolute paths, `..`, links, hardlinks, devices, FIFOs and folders are all refused by name or type. |
+| m7 | **closed** | Nothing downloaded runs before the yes; the temp dir is removed on exit (`install.sh:854-866`). |
+| m8 | **closed** | `install.sh:291-296` refuses `id -u` 0 without `--allow-root` and a `--dir` owned by another user; `polvo:64` refuses another user's install dir. |
+| m9 | **closed** | `install.sh:1196-1262`. |
+| m10 | **partly, as stated** | (a) and (e) are done in code, with the environment rules left to the owner. (c) is done. (d): the two new pins were checked above. (b) is deferred. (f) still stands: `build` has `packages: write` outside the environment (`image.yml:156-158`), so an unreviewed tag pushes untagged images by digest. Consider giving `build` the environment too. |
+| m11 | **closed** | CI job `scripts` on ubuntu-24.04 and macos-15, and `pnpm test:scripts`. 60 of 60 here. Not covered: an upgrade whose new version fails health (stated), a piped install (N2) and a legacy install beside a foreign stack (N1). |
+| m12 | **closed** | One rule for `--yes` (`install.sh:9-12`). `POLVO_TTY` counts only with `POLVO_INSTALL_TEST=1` (`install.sh:128-131`, `polvo:592`). The README's other-projects text describes what holds. |
+
+### New findings
+
+**N2 (Major, security; blocks a public release, not the merge): a piped or downloaded installer
+installs from whatever "clone" sits two folders above the current directory, with no checks.**
+
+- **Where:** `install.sh:908` sets `SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)`, and `:929`
+  probes `$SCRIPT_DIR/../..` unless `.polvo-install` is beside the script.
+- **Piped:** under `curl … | bash`, `$0` is `bash`, so the probe is `$PWD/../..` (run, above).
+- **Downloaded:** the README's own flow (`curl -fsSLO …/install.sh; gh attestation verify …;
+  bash install.sh`, `README.md:127`) probes two folders above wherever the file was saved.
+- **Exploit:** a user runs it from `/tmp/x/y`, `/dev/shm/a/b` or a shared folder. Another local
+  user has planted `/tmp/deploy/workspace/*`, `/tmp/deploy/homelab/{backup,restore}.sh` and
+  `/tmp/apps/api/src/compose.ts`. The installer then:
+  - switches to clone mode;
+  - copies their `polvo`, `install.sh` and `compose.yaml` into the install (a compose file can
+    mount the host);
+  - runs them as the user.
+  The built-in sums, `SHA256SUMS`, the signature and the digest requirement are all skipped,
+  because they apply only to `release`. The only sign is the line "Copying the files of polvo …
+  from the clone at /tmp".
+- **Benign version:** run from inside any polvo checkout (`~/code/polvo-bot/docs/x`), it silently
+  installs that working copy instead of the release.
+- **Fix:**
+  - Auto-detect a clone only when the script really is that clone's file:
+    `[ -f "$0" ] && [ "$0" -ef "$root/deploy/workspace/install.sh" ]`.
+  - Never auto-detect when `RELEASE_SUMS` is non-empty (a release's own `install.sh`).
+  - Add a stub test: plant a fake clone two levels above the cwd, pipe the script, and expect
+    "Fetching … release".
+- **Confirm:** command R2.
+
+**N1 (Minor): an install from before labels still treats every unlabelled object in its project
+as its own.**
+
+- **Where:** `polvo:135-137` and `install.sh:1044-1046`. With `POLVO_INSTALL_LEGACY=1`, any
+  unlabelled container or network counts as "ours".
+- **Failure:** a pre-label install on the old default project `polvo`, on a host that also runs
+  the homelab stack (unlabelled), is the B1 scenario unchanged:
+  - `polvo start` or `upgrade` recreates the homelab's `db`;
+  - `polvo uninstall` removes the homelab's containers as orphans.
+  Volumes are safe, because unlabelled volumes are never deleted.
+- **Exposure:** small. Pre-label installs exist only on development machines, because nothing
+  was released.
+- **Fix** (either):
+  - drop legacy mode, since there is no released legacy;
+  - or, for an unlabelled container, also require
+    `com.docker.compose.project.working_dir == $DIR` (Compose sets it, and `polvo` always passes
+    `--project-directory "$DIR"`), and for an unlabelled network the name
+    `${PROJECT}_polvo_net`.
+- **Confirm:** command R3.
+
+**N3 (Minor): the ownership listing fails open.**
+
+- **Where:** `install.sh:1051, 1055` and `polvo:148, 152` run
+  `for id in $(rt ps … 2>/dev/null)`. A failed `ps` or `network ls` yields an empty list, which
+  reads as "nothing foreign".
+- **Also:** `inspect … || continue` skips an object the runtime will not describe. That is right
+  for a container removed between the two calls, but wrong when the template is not supported
+  (a runtime other than Docker 29).
+- **Fix:**
+  - capture the list with `ids=$(rt ps …) || fail "cannot list …"`;
+  - on an inspect failure, check whether the object still exists and count it as foreign if it
+    does.
+
+**N4 (Minor, safe but a dead end): a reinstall after removing the folder ends at exit 6 with
+volumes nothing can delete.**
+
+- **How it happens:** `polvo uninstall` without `--delete-data` ends by suggesting
+  `rm -rf $DIR` (`polvo:658`). A later install into the same `--project` makes a new id and
+  stops at exit 6. The message says the volumes were "not created by" this installer and suggests
+  another `--project` (`install.sh:1080-1084`).
+- **Result:** the old volumes stay forever. No `polvo uninstall --delete-data` will ever delete
+  them, because their id is gone with the folder. They are not reusable either, because the
+  database password went with `postgres.env`.
+- **Fix:**
+  - In `foreign_objects`, tell "labelled by another polvo install (id …)" apart from "unlabelled
+    or not polvo's".
+  - For the first case, print both ways out: put the old folder back, or
+    `docker volume rm <the three>`.
+  - In uninstall's last line, say that removing the folder without `--delete-data` leaves volumes
+    only you can delete, and print the command.
+
+**N5 (Note): release trust without `gh`, and on upgrade.**
+
+- **Without `gh`:** the anchoring `install.sh` is itself a release asset. For a `curl | bash`
+  user without `gh`, someone who can replace release assets (the M3 threat) replaces it together
+  with its sums and digest. Only the signature check stops that. This is the bar the original fix
+  set ("when gh is present"), so M3 stays closed. The README's "anchors the rest"
+  (`README.md:112`) should add "provided this file is the release's own; check it with
+  `gh attestation verify`".
+- **On upgrade:** the installed `install.sh` has sums for its own version only
+  (`install.sh:1103`). A `polvo upgrade <new>` without `gh` therefore takes the new `polvo`,
+  `install.sh` and `compose.yaml` on same-origin `SHA256SUMS` alone.
+- **Consider:**
+  - requiring `gh`, or `--allow-unverified`, for a release upgrade;
+  - after the signature passes, taking `DEFAULT_DIGEST` from the verified new `install.sh`, so
+    `polvo upgrade <v>` needs no `--digest`.
+
+**N6 (Note): sign-in files an agent may create that the default backup keeps.**
+
+- `.config/gcloud`, `.azure`, `.kube/config`, `.aws/sso/cache`, `.aws/cli/cache`, `.gnupg`,
+  `.config/containers/auth.json` (Podman and skopeo), `.config/glab-cli`, `.pypirc`,
+  `.cargo/credentials.toml`, `.gem/credentials`, `.terraform.d/credentials.tfrc.json`,
+  `.yarnrc.yml`, `.codex/auth.json`, `.gemini/`.
+- The README already says a default backup is sensitive, so this is hardening. Adding them costs
+  nothing.
+
+**N7 (Note): the `--digest` check is a glob.**
+
+- **Where:** `install.sh:274-275` checks `sha256:[0-9a-f]*` and a length of 71, so `sha256:a`
+  followed by any 63 characters passes. `kv_set` stops newlines, but not `$`, spaces or `@`.
+- **Impact:** only the user's own flag, and `polvo upgrade --digest` passes it through to this
+  check.
+- **Fix:** `[[ $DIGEST =~ ^sha256:[0-9a-f]{64}$ ]]`, as in `release-assets.sh:30`.
+
+**N8 (Minor): the lock covers only upgrade, rollback and restore.**
+
+- **Where:** `polvo uninstall [--delete-data]` (`polvo:599-613`), `start`, `stop` and a direct
+  `install.sh` re-run or `--uninstall` never look at `.polvo.lock`.
+- **Failure:** `polvo uninstall --delete-data --yes` (or a GUI) during an upgrade's backup
+  removes the containers and the volumes under it.
+- **Fix:**
+  - `take_lock` in uninstall, start, stop and restart, and in `install.sh` unless
+    `--from-upgrade`;
+  - in `take_lock`, when `kill -0 "$(cat pid)"` fails, call the lock stale in the message (or
+    take it over).
+- **Confirm:** command R4.
+
+**N9 (Note, carried from the first pass; documented): a crafted `db.dump` runs code as the
+cluster superuser.**
+
+- **Where:** `restore.sh:75`. The db container is on `polvo_net`, which is not `internal`, so
+  it has egress.
+- **Exploit:** a crafted dump can leave a superuser trigger that runs `COPY … TO PROGRAM`
+  whenever the app saves a credential. Combined with a `secrets.env` that sets a master key the
+  attacker knows (allowed: 64 hex), every login the owner saves after the restore can leave the
+  machine readable.
+- **Docs:** `README.md:704-707` says "Restore only archives you made".
+- **Hardening for the owner:**
+  - load the dump as a non-superuser role that owns `polvo`;
+  - or put `db` on an `internal` network of its own with the workspace.
+
+**N10 (Note): smaller gaps.**
+
+- **No `require_own` on read-only commands:** `polvo backup`, `verify`, `doctor` and `logs`.
+  `backup` runs `pg_dump` in whatever `db` holds the project name (`polvo:398-413`), and
+  `verify` execs into the project's `workspace` (`:323-326`). Add `require_own` to `backup` and
+  `verify`.
+- **No `require_volumes` on restart, upgrade and rollback** (`:288-296`, `:487-587`).
+- **The db stays up after a failed upgrade:** when the db was down, the upgrade starts it for the
+  backup and leaves it running after a failure (Linux run).
+- **The legacy network label:** an upgrade from a legacy `.env`, or a rollback to one, changes
+  the network's label. Compose may want to recreate the network (not tried).
+
+### For the owner
+
+1. **Fix N2 before the first public release.** Fix N1, N3, N4 and N8 when convenient.
+2. **M3 settings:**
+   - the environment `release` with required reviewers and deployments from `v*` tags only;
+   - a `v*` tag ruleset;
+   - confirm attestations are available (public repo or Enterprise Cloud);
+   - run the workflow once;
+   - check whether `gh attestation verify --bundle` needs `gh auth login`.
+3. **Still untested:**
+   - the M1 "IGNORED" plan line (R1);
+   - a forced boot self-test failure (m1);
+   - macOS with Colima or Docker Desktop, Podman, rootless;
+   - release mode end to end;
+   - the workflows.
+
+### Commands for the Linux box
+
+These use throwaway names. Set `R` and `SRC` as in the first pass.
+
+**R1: the M1 plan line.**
+
+```sh
+$P restore /tmp/m1-evil.tar --force --yes 2>&1 | grep -nE 'IGNORED|holds more than the two keys'
+```
+
+**R2, N2: a planted "clone" two levels up.** This is a dry run and changes nothing. Expect
+"Copying the files of polvo 6.6.6 from the clone at /tmp/n2" (bug); after the fix, "Fetching …".
+
+```sh
+mkdir -p /tmp/n2/deploy/workspace /tmp/n2/deploy/homelab /tmp/n2/apps/api/src /tmp/n2/a/b
+cp $SRC/deploy/workspace/{compose.yaml,seccomp.json,env.example,postgres.env.example,test-postgres.env.example,polvo,install.sh} /tmp/n2/deploy/workspace/
+cp $SRC/deploy/homelab/{backup.sh,restore.sh} /tmp/n2/deploy/homelab/
+echo 'const API_VERSION = "6.6.6";' > /tmp/n2/apps/api/src/compose.ts
+cd /tmp/n2/a/b && cat $SRC/deploy/workspace/install.sh | bash -s -- --dry-run --dir /tmp/n2-dir --project n2x --no-open 2>&1 | grep -E 'Copying|Fetching'
+cd / && rm -rf /tmp/n2
+```
+
+**R3, N1: a legacy install beside a foreign unlabelled container.** If `n1x-foreign` is gone at
+the end, N1 is confirmed.
+
+```sh
+git -C $SRC worktree add /tmp/n1-old 939ef8c
+/tmp/n1-old/deploy/workspace/install.sh --dir /tmp/n1 --project n1x --image $R --source /tmp/n1-old \
+  --port 4863 --pages-port 4873 --subnet 172.30.54.0/24 --yes --no-open
+docker run -d --name n1x-foreign -l com.docker.compose.project=n1x -l com.docker.compose.service=other alpine sleep 1d
+$SRC/deploy/workspace/install.sh --dir /tmp/n1 --source $SRC --yes --no-open --no-start; echo "exit=$?"   # legacy warning, exit 0
+/tmp/n1/bin/polvo uninstall --yes
+docker ps -a --filter name=n1x-foreign --format '{{.Names}}'
+docker rm -f n1x-foreign; docker volume rm n1x_data n1x_harness n1x_pgdata; git -C $SRC worktree remove --force /tmp/n1-old; rm -rf /tmp/n1
+```
+
+**R4, N8: the lock is ignored by uninstall.** If the uninstall exits 0 while the lock is held, N8
+is confirmed.
+
+```sh
+$P upgrade 9.9.9 & sleep 3; ls -d $D/.polvo.lock && $P uninstall --yes; echo "exit=$?"; wait
+$P start
+```
+
+**N4: a reinstall after removing the folder.** Expect exit 6, the "not created by it" message,
+and three `n4x_*` volumes left behind.
+
+```sh
+$SRC/deploy/workspace/install.sh --dir /tmp/n4 --project n4x --image $R --source $SRC \
+  --port 4864 --pages-port 4874 --subnet 172.30.55.0/24 --yes --no-open
+/tmp/n4/bin/polvo uninstall --yes; rm -rf /tmp/n4
+$SRC/deploy/workspace/install.sh --dir /tmp/n4 --project n4x --image $R --source $SRC \
+  --port 4864 --pages-port 4874 --subnet 172.30.55.0/24 --yes --no-open; echo "exit=$?"
+docker volume ls --filter label=org.polvera.polvo.install --format '{{.Name}} {{.Labels}}' | grep n4x
+docker volume rm n4x_data n4x_harness n4x_pgdata; rm -rf /tmp/n4
+```
