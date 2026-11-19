@@ -815,8 +815,11 @@ describe("real probes through a stub setpriv", () => {
     } else {
       expect(lineOf(r, "userns-refused")).toMatchObject({ ok: false });
     }
-    // No gateway found here, and the bounding set of this process is not the API's: never a pass.
-    expect(lineOf(r, "api-bounding-set")).toMatchObject({ ok: false });
+    // The bounding set is read from this process. The isolation suite runs inside the workspace
+    // container holding exactly the API's capabilities, so there it is the API's (a pass); anywhere
+    // else it is not.
+    expect(lineOf(r, "api-bounding-set")).toMatchObject({ ok: isWorkspaceContainer(process.env) });
+    // No gateway found here: never a pass.
     expect(lineOf(r, "gateway-refused")).toMatchObject({ ok: false });
     expect(lineOf(r, "egress-reachable")).toMatchObject({ ok: true });
     expect(r.status).toBe("failed");
