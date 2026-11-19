@@ -12,7 +12,8 @@ export const CURSOR_CLI_PIN = {
   sha256: {
     // Hashed after a download (spike S6) and equal to Cursor's own .sha256 file on 2026-11-19.
     arm64: "dff929e5e5ace2ced880290095df5938545267d73fd1d84be669be75dbdc1558",
-    // Cursor's .sha256 file on 2026-11-18 and 2026-11-19; not hashed from a download of ours.
+    // Cursor's .sha256 file on 2026-11-18 and 2026-11-19. A download of ours matched it: the
+    // install on Linux amd64 checked against this pin succeeded (dev-harness review m6, 2026-11-19).
     x64: "189ed41d8963cd22dcdafbbd62f072cc55ac08374c922dbd04aee525f4018ab6",
   },
 } as const;
