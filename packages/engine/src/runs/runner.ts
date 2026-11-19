@@ -9,7 +9,7 @@
 // A run that resumes the session's conversation and fails before it said or did anything starts
 // over once, as a fresh conversation that carries the record of the turns (`freshRetryAllowed`).
 import { randomBytes, randomUUID } from "node:crypto";
-import { chmod, chown, mkdir, rm } from "node:fs/promises";
+import { chmod, chown, mkdir, rmdir } from "node:fs/promises";
 import path from "node:path";
 
 import {
@@ -107,7 +107,7 @@ import { runInstructions, untrustedInstructions } from "./instructions.js";
 import { recordBody, recordItems } from "./record.js";
 import { ensureHarnessState } from "./harness-state.js";
 import { makeRunTmp, removeRunDir } from "./run-dir.js";
-import { freshUntrustedHome, untrustedHomeOf } from "./untrusted-home.js";
+import { defaultHomeOps, freshUntrustedHome, untrustedHomeOf } from "./untrusted-home.js";
 import { pickHarness } from "./routing.js";
 import { createSlots, portBaseOf } from "./slots.js";
 import type { QueueClass } from "./slots.js";
@@ -1151,9 +1151,33 @@ export function createRunner(r: RunnerDeps): EngineRuns {
 
   const untrustedHome = (runId: string) => untrustedHomeOf(config.dataDir, runId);
 
-  // R-02: <runId>/ carries the space's group too, else the pool user cannot reach its HOME.
+  /**
+   * An untrusted run's HOME, emptied as the run user (`removeDirectory`: never a recursive delete
+   * by the host, review N1), then its folder, the host's alone, with `rmdir`.
+   */
+  async function removeUntrustedHome(runId: string, runAs: SpaceRuntime["runAs"]): Promise<void> {
+    const home = untrustedHome(runId);
+    await workspaces.removeDirectory({ path: home, runAs });
+    await rmdir(path.dirname(home)).catch((e: NodeJS.ErrnoException) => {
+      if (e.code !== "ENOENT") throw e;
+    });
+  }
+
+  // R-02: <runId>/ carries the space's group too, else the pool user cannot reach its HOME. One
+  // an earlier attempt left goes as the run user first.
   const freshHome = (rt: SpaceRuntime, runId: string): Promise<string> =>
-    freshUntrustedHome(config.dataDir, runId, rt.gid);
+    freshUntrustedHome(config.dataDir, runId, rt.gid, {
+      ...defaultHomeOps(),
+      rm: () => removeUntrustedHome(runId, rt.runAs),
+    });
+
+  /** `removeRunDir`'s removal as the run user; what stays is logged. */
+  const runDirOps = (runId: string) => ({
+    removeDirectory: (o: { path: string; runAs: SpaceRuntime["runAs"] }) =>
+      workspaces.removeDirectory(o),
+    left: (name: string, code: string) =>
+      log.warn({ runId, name, code }, "a run folder entry could not be removed"),
+  });
 
   async function buildRequest(
     a: Pick<Active, "space" | "rt" | "session" | "agent">,
@@ -2118,16 +2142,14 @@ export function createRunner(r: RunnerDeps): EngineRuns {
         .removePinned(a.rt, pinned, false)
         .catch(fail("could not remove an untrusted run's checkout"));
     if (pinned && config.isolation === "users") {
-      // What the run user wrote there goes as that user; then the host's own folders.
-      const dir = path.dirname(untrustedHome(run.id));
-      await workspaces
-        .removeDirectory({ path: untrustedHome(run.id), runAs: a.rt.runAs })
-        .then(() => rm(dir, { recursive: true, force: true }))
-        .catch(fail("could not remove an untrusted run's HOME"));
+      // What the run user wrote there goes as that user; then the host's own folder.
+      await removeUntrustedHome(run.id, a.rt.runAs).catch(
+        fail("could not remove an untrusted run's HOME"),
+      );
     }
     if (a.workdir) await redactor.refreshDotenv(a.workdir.path).catch(() => undefined);
     if (a.runDir)
-      await removeRunDir(a.runDir, a.rt.runAs, config.isolation === "users", workspaces);
+      await removeRunDir(a.runDir, a.rt.runAs, config.isolation === "users", runDirOps(run.id));
     hub.close(run.id);
     active.delete(run.id);
     if (bySession.get(a.session.id) === run.id) bySession.delete(a.session.id);
@@ -2403,7 +2425,8 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     } finally {
       closeNetwork();
       lease?.();
-      if (runDir) await removeRunDir(runDir, rt.runAs, config.isolation === "users", workspaces);
+      if (runDir)
+        await removeRunDir(runDir, rt.runAs, config.isolation === "users", runDirOps(runId));
     }
   }
 

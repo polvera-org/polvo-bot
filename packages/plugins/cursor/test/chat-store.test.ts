@@ -152,6 +152,37 @@ describe("making the chat store (users mode, chowns recorded)", () => {
     expect(lstatSync(join(dir, "cli-config.json")).isFile()).toBe(true);
   });
 
+  // Review N1: a folder the run user put in its place is never walked by the host.
+  it("users mode: a folder the run user left as cli-config.json fails the run, not deleted", async () => {
+    const stateDir = temp();
+    const r = req({ stateDir, runAs: { uid: process.getuid!(), gid: process.getgid!() } });
+    const dir = configDirFor(r, true);
+    mkdirSync(join(dir, "cli-config.json", "sub"), { recursive: true });
+    writeFileSync(join(dir, "cli-config.json", "sub", "f"), "kept");
+    await expect(write(r)).rejects.toMatchObject({ name: "ChatStoreError" });
+    expect(readFileSync(join(dir, "cli-config.json", "sub", "f"), "utf8")).toBe("kept");
+  });
+
+  it("users mode: the end of a run removes files and empty folders, never a folder's contents", async () => {
+    const d = temp();
+    mkdirSync(join(d, "empty"));
+    mkdirSync(join(d, "full", "deep"), { recursive: true });
+    writeFileSync(join(d, "full", "deep", "f"), "kept");
+    writeFileSync(join(d, "file"), "x");
+    const { removeRunFiles } = await import("../src/files.js");
+    await removeRunFiles({
+      configDir: d,
+      skillsDir: null,
+      skills: [],
+      home: null,
+      written: [join(d, "file"), join(d, "empty"), join(d, "full"), join(d, "gone")],
+      shared: true,
+    });
+    expect(existsSync(join(d, "file"))).toBe(false);
+    expect(existsSync(join(d, "empty"))).toBe(false);
+    expect(readFileSync(join(d, "full", "deep", "f"), "utf8")).toBe("kept");
+  });
+
   it("a folder that cannot be made fails with ChatStoreError, and nothing is left", async () => {
     const parent = temp();
     chmodSync(parent, 0o500);

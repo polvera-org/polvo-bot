@@ -120,6 +120,8 @@ export async function util(
   o: { runAs: RunAs | null; input?: string | Buffer; setprivBin?: string; ok?: number[] },
 ): Promise<ExecResult> {
   const res = await exec(bin, args, {
+    // From /: the child never starts in a folder of the host's (every path given is absolute).
+    cwd: "/",
     env: { PATH: SAFE_PATH, LC_ALL: "C", HOME: "/nonexistent" },
     runAs: o.runAs,
     input: o.input,

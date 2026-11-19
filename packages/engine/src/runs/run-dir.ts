@@ -5,7 +5,11 @@
 // removes what it made first, as for an untrusted run's HOME, then the host removes the rest.
 // The run user only has search (x) on the runDir itself, not read: it could not list it. So the
 // host lists it and hands the run user one child folder at a time; the runDir's mode stays 0710.
-import { chown, lstat, mkdir, readdir, rm } from "node:fs/promises";
+// Review N1: the host never deletes a child folder recursively by path. Another run of the space
+// (the same uid) may still write in it and swap a folder for a link mid-walk. `removeDirectory`
+// empties each child without following a link; the runDir itself, which only the host can write,
+// then loses its own files with `unlink` and its folders with `rmdir`, never a recursive delete.
+import { chown, lstat, mkdir, readdir, rm, rmdir, unlink } from "node:fs/promises";
 import path from "node:path";
 
 import type { RunAs } from "@polvo/kernel";
@@ -16,6 +20,8 @@ export interface RunDirOps {
   rm(p: string): Promise<void>;
   /** The names of the runDir's child folders, listed by the host (no symlinks, no files). */
   childDirs(p: string): Promise<string[]>;
+  /** Told of what could not be removed (a name in the runDir and an error code). */
+  left(name: string, code: string): void;
 }
 
 const hostChildDirs = async (p: string): Promise<string[]> =>
@@ -58,18 +64,46 @@ export async function makeRunTmp(
   return tmp;
 }
 
+const codeOf = (err: unknown): string => (err as NodeJS.ErrnoException).code ?? "error";
+
+/**
+ * The runDir's own entries, one level: files and links with `unlink` (never followed), folders
+ * with `rmdir` (only when empty), then the runDir. Safe by path: only the host writes the runDir.
+ */
+async function removeOwnEntries(runDir: string, left: (name: string, code: string) => void) {
+  const entries = await readdir(runDir, { withFileTypes: true }).catch((err: unknown) => {
+    if (codeOf(err) !== "ENOENT") left(".", codeOf(err));
+    return null;
+  });
+  if (!entries) return;
+  for (const e of entries) {
+    const p = path.join(runDir, e.name);
+    await (e.isDirectory() ? rmdir(p) : unlink(p)).catch((err: unknown) => {
+      if (codeOf(err) !== "ENOENT") left(e.name, codeOf(err));
+    });
+  }
+  await rmdir(runDir).catch((err: unknown) => {
+    if (codeOf(err) !== "ENOENT") left(".", codeOf(err));
+  });
+}
+
 /** Never throws: a cleanup error must not turn a finished run into a failed one. */
 export async function removeRunDir(
   runDir: string,
   runAs: RunAs | null,
   users: boolean,
-  ops: Pick<RunDirOps, "removeDirectory"> & Partial<Pick<RunDirOps, "rm" | "childDirs">>,
+  ops: Pick<RunDirOps, "removeDirectory"> & Partial<Pick<RunDirOps, "rm" | "childDirs" | "left">>,
 ): Promise<void> {
-  const hostRm = ops.rm ?? ((p: string) => rm(p, { recursive: true, force: true }));
   if (users && runAs) {
+    const left = ops.left ?? (() => undefined);
     const children = await (ops.childDirs ?? hostChildDirs)(runDir).catch(() => [] as string[]);
     for (const name of children)
-      await ops.removeDirectory({ path: path.join(runDir, name), runAs }).catch(() => undefined);
+      await ops
+        .removeDirectory({ path: path.join(runDir, name), runAs })
+        .catch((err: unknown) => left(name, codeOf(err)));
+    await removeOwnEntries(runDir, left);
+    return;
   }
+  const hostRm = ops.rm ?? ((p: string) => rm(p, { recursive: true, force: true }));
   await hostRm(runDir).catch(() => undefined);
 }

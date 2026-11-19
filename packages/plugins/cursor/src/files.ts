@@ -3,7 +3,18 @@
 // into the checkout or into the space's own HOME. The API key travels in the env; the one file
 // with a secret is the per-run `mcp.json` (the run's MCP token), removed with the run.
 import { createHash } from "node:crypto";
-import { chmod, chown, mkdir, mkdtemp, open, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  chown,
+  mkdir,
+  mkdtemp,
+  open,
+  rm,
+  rmdir,
+  symlink,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
 
 import type { Logger, RunRequest, RunSkill } from "@polvo/kernel";
@@ -39,6 +50,21 @@ export interface RunFiles {
   home: string | null;
   /** Paths to remove at the end. */
   written: string[];
+  /** Users mode: the run user writes in these folders, so none is deleted recursively here. */
+  shared: boolean;
+}
+
+/**
+ * Removes one entry without following or walking it: a file or link with `unlink`, a folder only
+ * when empty. Gone already is fine. For a place the run user can write (review N1): a recursive
+ * delete by path there could be steered out of it by a folder swapped for a link mid-walk.
+ */
+async function removeEntry(path: string): Promise<void> {
+  await unlink(path).catch(async (e: NodeJS.ErrnoException) => {
+    if (e.code === "ENOENT") return;
+    if (e.code !== "EISDIR" && e.code !== "EPERM") throw e;
+    await rmdir(path);
+  });
 }
 
 /** The MCP server a run with polvo's tools gets, and where the sign-in is linked from. */
@@ -134,7 +160,7 @@ async function writePrivate(path: string, content: string, req: RunRequest): Pro
  * place cannot turn the host's write, chmod or chown on another file. A race fails the run.
  */
 async function writeConfigFile(path: string, content: string, req: RunRequest): Promise<void> {
-  await rm(path, { recursive: true, force: true });
+  await removeEntry(path);
   const fh = await open(path, "wx", FILE_MODE);
   try {
     await fh.writeFile(content);
@@ -234,6 +260,7 @@ export async function writeRunFiles(
     skills: [],
     home: null,
     written: [],
+    shared: req.runAs != null,
   };
   try {
     if (o.tools) {
@@ -350,11 +377,14 @@ export async function writeRunFilesKeeping(
 }
 
 /**
- * Best effort: the run user may have left folders the host cannot empty (its umask), and a
- * cleanup error must not turn a finished run into a failed one. What stays is inside the runDir,
- * which the engine removes as the run user in users mode (`removeRunDir`).
+ * Best effort: a cleanup error must not turn a finished run into a failed one. In users mode the
+ * run user writes in these folders (and may still, from another run of the space): each entry
+ * goes only when it is a file or an empty folder, never by a recursive delete (review N1). What
+ * stays is inside the runDir, which the engine empties as the run user (`removeRunDir`).
  */
 export async function removeRunFiles(files: RunFiles): Promise<void> {
   for (const p of files.written.splice(0))
-    await rm(p, { recursive: true, force: true }).catch(() => undefined);
+    await (files.shared ? removeEntry(p) : rm(p, { recursive: true, force: true })).catch(
+      () => undefined,
+    );
 }

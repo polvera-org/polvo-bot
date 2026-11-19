@@ -19,6 +19,7 @@ import {
   readdir,
   realpath,
   rm,
+  rmdir,
   unlink,
   writeFile,
 } from "node:fs/promises";
@@ -185,6 +186,12 @@ function checkPinnedInput(o: {
 const MESSAGE_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const ARG_CHUNK = 200;
 const DAY_MS = 86_400_000;
+const FIND = "/usr/bin/find";
+/**
+ * Empties `dir` and never leaves it: `-P` follows no link, the start included; `-xdev` stays on
+ * its file system; `-delete` walks depth first. Run as the harness user, then as the host.
+ */
+const emptyArgs = (dir: string) => ["-P", dir, "-xdev", "-mindepth", "1", "-delete"];
 
 const exists = (p: string) =>
   lstat(p).then(
@@ -362,7 +369,16 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
     }
   }
 
-  /** Remove a directory an agent could write into. Contents go as the harness user. */
+  /**
+   * Remove a directory an agent could write into (review N1). The harness user empties it first;
+   * then the host removes what is left (its own files in a sticky folder) with `find -delete`,
+   * whose walk opens each folder relative to the one above with O_NOFOLLOW and deletes with
+   * `unlinkat`: a folder swapped for a link mid-walk is removed as a link, never followed. Never a
+   * path-based recursive delete by the host (Node's `rm`), which a process of that user, still
+   * alive (another run of the space), could steer elsewhere by renaming a folder under it. The
+   * folder itself goes with `rmdir`; refilled meanwhile, it stays and this throws. Without a
+   * harness user (development) nothing else writes there, and the host removes it alone.
+   */
   async function removeTree(p: string, runAs: RunAs | null): Promise<void> {
     const st = await lstat(p).catch(() => null);
     if (!st) return;
@@ -371,9 +387,20 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
       return;
     }
     const real = await realDir(p, await dataDir(), "directory");
+    if (!runAs) {
+      await rm(real, { recursive: true, force: true });
+      return;
+    }
     await util("/bin/chmod", ["-R", "u+rwX", "--", real], { runAs, setprivBin, ok: [0, 1] });
-    await util("/bin/rm", ["-rf", "--", real], { runAs, setprivBin, ok: [0, 1] });
-    await rm(real, { recursive: true, force: true });
+    await util(FIND, emptyArgs(real), { runAs, setprivBin, ok: [0, 1] });
+    await util(FIND, emptyArgs(real), { runAs: null, ok: [0, 1] });
+    await rmdir(real).catch((e: NodeJS.ErrnoException) => {
+      if (e.code === "ENOENT") return;
+      throw new WorkspaceError(
+        "conflict",
+        `a folder could not be removed (${e.code ?? "error"}): a process may still write in it`,
+      );
+    });
   }
 
   /** mkdir inside an agent-writable directory, as the harness user. */
@@ -1315,9 +1342,13 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
           mode: o.mode,
           hidden: roots,
         };
+        // As the run user, who made `.polvo/pr` above and so could replace these files anyway:
+        // another of its processes swapping a link in can only lead the write where that user
+        // may write. The host never writes or chowns by path in its folder (review N1).
         const share = async (file: string, body: string) => {
-          await writeFile(file, body, { flag: "wx", mode: 0o644 });
-          if (gid !== null) await chown(file, process.getuid?.() ?? -1, gid);
+          if (o.runAs)
+            await util("/usr/bin/tee", ["--", file], { runAs: o.runAs, input: body, setprivBin });
+          else await writeFile(file, body, { flag: "wx", mode: 0o644 });
         };
         await share(p("pr/diff.patch"), diff);
         await share(p("pr/meta.json"), `${JSON.stringify(meta, null, 2)}\n`);

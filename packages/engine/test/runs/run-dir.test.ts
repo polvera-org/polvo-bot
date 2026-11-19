@@ -6,6 +6,7 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -24,8 +25,9 @@ afterEach(() => temps.splice(0).forEach((t) => rmSync(t, { recursive: true, forc
 
 describe("removeRunDir", () => {
   // R2: the runDir is the host's, 0710: the run user cannot list it, so it is never handed the
-  // runDir itself, only each child folder (2770/3770, the run's group), which it can.
-  it("users mode: the host lists the runDir, the run user removes each child folder, then the host the rest", async () => {
+  // runDir itself, only each child folder (2770/3770, the run's group), which it can. N1: the host
+  // then removes the runDir's own entries one level deep, never a recursive delete by path.
+  it("users mode: the run user removes each child folder, then the host its own entries, one level", async () => {
     const root = mkdtempSync(path.join(tmpdir(), "polvo-run-dir-"));
     temps.push(root);
     const runDir = path.join(root, "r1");
@@ -33,37 +35,47 @@ describe("removeRunDir", () => {
     mkdirSync(path.join(runDir, "cursor-home-def"));
     mkdirSync(path.join(runDir, "cursor-config"));
     writeFileSync(path.join(runDir, "prompt.txt"), "x");
+    writeFileSync(path.join(root, "keep"), "host's");
     symlinkSync(root, path.join(runDir, "link"));
     const calls: string[] = [];
     await removeRunDir(runDir, RUN_AS, true, {
-      removeDirectory: (o) =>
-        Promise.resolve(void calls.push(`as ${o.runAs?.uid ?? "host"}: ${o.path}`)),
-      rm: (p) => Promise.resolve(void calls.push(`host: ${p}`)),
+      removeDirectory: (o) => {
+        calls.push(`as ${o.runAs?.uid ?? "host"}: ${o.path}`);
+        rmSync(o.path, { recursive: true });
+        return Promise.resolve();
+      },
+      rm: (p) => Promise.resolve(void calls.push(`host rm: ${p}`)),
     });
-    expect(calls.slice(0, -1).sort()).toEqual(
+    expect(calls.sort()).toEqual(
       ["cursor-config", "cursor-home-abc", "cursor-home-def"].map(
         (n) => `as 61001: ${path.join(runDir, n)}`,
       ),
     );
-    expect(calls.at(-1)).toBe(`host: ${runDir}`);
-    expect(calls).not.toContain(`as 61001: ${runDir}`);
+    expect(existsSync(runDir)).toBe(false);
+    expect(readFileSync(path.join(root, "keep"), "utf8")).toBe("host's");
   });
 
-  it("users mode: one child's failure does not stop the others or the host", async () => {
+  it("users mode: a child the run user could not empty stays whole; the host never recurses", async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "polvo-run-dir-"));
+    temps.push(root);
+    const runDir = path.join(root, "r5");
+    mkdirSync(path.join(runDir, "a", "deep"), { recursive: true });
+    writeFileSync(path.join(runDir, "a", "deep", "f"), "x");
+    mkdirSync(path.join(runDir, "b"));
     const calls: string[] = [];
-    await removeRunDir("/data/runs/r5", RUN_AS, true, {
-      childDirs: () => Promise.resolve(["a", "b"]),
+    const left: string[] = [];
+    await removeRunDir(runDir, RUN_AS, true, {
       removeDirectory: (o) => {
-        calls.push(`as run user: ${o.path}`);
+        calls.push(`as run user: ${path.basename(o.path)}`);
         return o.path.endsWith("a") ? Promise.reject(new Error("EACCES")) : Promise.resolve();
       },
-      rm: (p) => Promise.resolve(void calls.push(`host: ${p}`)),
+      left: (name, code) => void left.push(`${name} ${code}`),
     });
-    expect(calls).toEqual([
-      "as run user: /data/runs/r5/a",
-      "as run user: /data/runs/r5/b",
-      "host: /data/runs/r5",
-    ]);
+    expect(calls.sort()).toEqual(["as run user: a", "as run user: b"]);
+    expect(readFileSync(path.join(runDir, "a", "deep", "f"), "utf8")).toBe("x");
+    // b was empty: the host's rmdir took it. a and the runDir are left, and said so.
+    expect(existsSync(path.join(runDir, "b"))).toBe(false);
+    expect(left).toEqual(["a error", "a ENOTEMPTY", ". ENOTEMPTY"]);
   });
 
   it("development (no run user) or no isolation: the host alone", async () => {
@@ -80,27 +92,28 @@ describe("removeRunDir", () => {
     }
   });
 
-  it("never throws, and the host still tries when the run user's removal fails", async () => {
+  it("never throws, and never hands the runDir to a recursive host delete in users mode", async () => {
     const calls: string[] = [];
+    const left: string[] = [];
     await expect(
       removeRunDir("/data/runs/r3", RUN_AS, true, {
         childDirs: () => Promise.resolve(["cursor-home-abc"]),
         removeDirectory: () => Promise.reject(new Error("setpriv: permission denied")),
-        rm: (p) => {
-          calls.push(`host: ${p}`);
-          return Promise.reject(new Error("EACCES"));
-        },
+        rm: (p) => Promise.resolve(void calls.push(`host rm: ${p}`)),
+        left: (name, code) => void left.push(`${name} ${code}`),
       }),
     ).resolves.toBeUndefined();
-    expect(calls).toEqual(["host: /data/runs/r3"]);
-    // A runDir that cannot be listed: nothing for the run user, the host still tries.
-    calls.length = 0;
+    expect(calls).toEqual([]);
+    expect(left).toEqual(["cursor-home-abc error"]);
+    // A runDir that cannot be listed (gone): nothing for the run user, nothing left to say.
+    left.length = 0;
     await removeRunDir("/data/runs/missing", RUN_AS, true, {
       childDirs: () => Promise.reject(new Error("ENOENT")),
       removeDirectory: () => Promise.resolve(void calls.push("as run user")),
-      rm: (p) => Promise.resolve(void calls.push(`host: ${p}`)),
+      left: (name, code) => void left.push(`${name} ${code}`),
     });
-    expect(calls).toEqual(["host: /data/runs/missing"]);
+    expect(calls).toEqual([]);
+    expect(left).toEqual([]);
   });
 
   it("removes a real folder with the default host rm", async () => {
