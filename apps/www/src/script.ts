@@ -176,6 +176,8 @@ export interface OfficeAgentView extends OfficeMember {
   line: string;
   /** Who it works for, while it works for another agent. */
   forWhom: CastId | null;
+  /** While it works: the steps of its run so far, oldest first. The picture tails them. */
+  steps: readonly string[];
 }
 
 export interface OfficeLine {
@@ -237,11 +239,25 @@ export function officeView(view: DemoView): OfficeView {
           : DEMO.leadIdle;
   const agents = OFFICE.members.map((member): OfficeAgentView => {
     if (member.who === "polvo") {
-      return { ...member, name: DEMO.lead, state: lead, line: leadLine, forWhom: null };
+      return {
+        ...member,
+        name: DEMO.lead,
+        state: lead,
+        line: leadLine,
+        forWhom: null,
+        steps: lead === "working" ? OFFICE.steps.polvo : [],
+      };
     }
     if (member.who === "juno") {
       const juno = DEMO.others[0];
-      return { ...member, name: juno.name, state: "idle", line: juno.preview, forWhom: null };
+      return {
+        ...member,
+        name: juno.name,
+        state: "idle",
+        line: juno.preview,
+        forWhom: null,
+        steps: [],
+      };
     }
     const { state, words } = helpers[member.who];
     const asker = OFFICE.edges.find(([, to]) => to === member.who)![0];
@@ -251,6 +267,7 @@ export function officeView(view: DemoView): OfficeView {
       state,
       line: state === "working" ? words.task : state === "done" ? words.done : words.idle,
       forWhom: state === "working" ? asker : null,
+      steps: state === "working" ? OFFICE.steps[member.who] : [],
     };
   });
   const lines = OFFICE.edges.map(([from, to]): OfficeLine => {

@@ -993,13 +993,59 @@ html.polvo-a:has(.no-motion) {
   color: var(--polvo-text);
 }
 
-/* Overview: the office under the water. Flat fills and line work only. The water is the sunken
-   paper tone, so it is darker than the air in both themes; caves (folders) and the seabed lift
-   out of it. Sky is only work in motion (bubbles, a line in use), lime only what waits on you. */
+/* Overview: the office on a reef. Flat fills and line work only: no gradient, no shadow, no
+   glow. The water is the sky tint, one tone; a rock is three tones (top, left, right). The
+   tones are made of tokens here, once for light and once for dark, because a rock's top must be
+   its lightest face in both. Sky is only work in motion (a lit screen), lime only what waits on
+   you, flame only what failed. */
 .office {
+  --office-water: var(--polvo-sky-tint);
+  --office-far: color-mix(in srgb, var(--polvo-sky) 12%, var(--polvo-sky-tint));
+  --office-rock: var(--polvo-surface-2);
+  --office-floor: var(--polvo-surface);
+  --office-wall-l: var(--polvo-surface-2);
+  --office-wall-r: var(--polvo-bg);
+  --office-side-l: var(--polvo-char-stone);
+  --office-side-r: color-mix(in srgb, var(--polvo-char-stone) 60%, var(--polvo-border-strong));
+  --office-lip-l: var(--polvo-border);
+  --office-lip-r: var(--polvo-char-stone);
+  --office-off-floor: var(--polvo-border);
+  --office-off-l: var(--polvo-char-stone);
+  --office-off-r: color-mix(in srgb, var(--polvo-border) 50%, var(--polvo-char-stone));
+  --office-lime-line: var(--polvo-lime-line);
   display: flex;
   flex-direction: column;
   min-height: 100%;
+}
+:root[data-theme="dark"] .office {
+  --office-rock: color-mix(in srgb, var(--polvo-text) 45%, var(--polvo-bg));
+  --office-floor: color-mix(in srgb, var(--polvo-text) 75%, var(--polvo-bg));
+  --office-wall-l: color-mix(in srgb, var(--polvo-text) 55%, var(--polvo-bg));
+  --office-wall-r: color-mix(in srgb, var(--polvo-text) 65%, var(--polvo-bg));
+  --office-side-l: var(--polvo-border);
+  --office-side-r: var(--polvo-surface);
+  --office-lip-l: var(--polvo-border-strong);
+  --office-lip-r: color-mix(in srgb, var(--polvo-border-strong) 55%, var(--polvo-border));
+  --office-off-floor: color-mix(in srgb, var(--polvo-text) 26%, var(--polvo-bg));
+  --office-off-l: var(--polvo-border);
+  --office-off-r: color-mix(in srgb, var(--polvo-text) 18%, var(--polvo-bg));
+  --office-lime-line: var(--polvo-lime);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .office {
+    --office-rock: color-mix(in srgb, var(--polvo-text) 45%, var(--polvo-bg));
+    --office-floor: color-mix(in srgb, var(--polvo-text) 75%, var(--polvo-bg));
+    --office-wall-l: color-mix(in srgb, var(--polvo-text) 55%, var(--polvo-bg));
+    --office-wall-r: color-mix(in srgb, var(--polvo-text) 65%, var(--polvo-bg));
+    --office-side-l: var(--polvo-border);
+    --office-side-r: var(--polvo-surface);
+    --office-lip-l: var(--polvo-border-strong);
+    --office-lip-r: color-mix(in srgb, var(--polvo-border-strong) 55%, var(--polvo-border));
+    --office-off-floor: color-mix(in srgb, var(--polvo-text) 26%, var(--polvo-bg));
+    --office-off-l: var(--polvo-border);
+    --office-off-r: color-mix(in srgb, var(--polvo-text) 18%, var(--polvo-bg));
+    --office-lime-line: var(--polvo-lime);
+  }
 }
 .office__measure {
   flex: none;
@@ -1008,375 +1054,368 @@ html.polvo-a:has(.no-motion) {
 .office__scene {
   position: relative;
   overflow: hidden;
+  background: var(--office-water);
 }
-.office__water {
-  position: absolute;
-  inset: 0;
-  display: block;
-}
-.office__sea {
-  fill: var(--polvo-surface-2);
-}
-.office__waterline {
-  fill: none;
-  stroke: var(--polvo-border-strong);
-  stroke-width: 1.5;
-  animation: office-drift 14s linear infinite;
-}
-.office__contour {
-  stroke: var(--polvo-border);
-  stroke-width: 1;
-  stroke-dasharray: 4 6;
-}
-.office__cave {
-  fill: var(--polvo-bg);
-  stroke: transparent;
-  stroke-width: 1.5;
-}
-/* the pointer lays a tint on a cave; a pinned one has an ink edge: never the same look */
-.office__cave.is-hot {
-  fill: color-mix(in srgb, var(--polvo-text) 6%, var(--polvo-bg));
-}
-.office__cave.is-pinned {
-  stroke: var(--polvo-text);
-}
-.office__bed {
-  fill: var(--polvo-surface);
-}
-.office__sand {
-  stroke: var(--polvo-border);
-  stroke-width: 1.8;
-  stroke-linecap: round;
-  stroke-dasharray: 0.1 10;
-}
-.office__bedline {
-  stroke: var(--polvo-border-strong);
-  stroke-width: 1.5;
-}
-.office__kelp {
-  animation: office-sway 7s ease-in-out infinite alternate;
-  transition: opacity 0.16s ease-out;
-}
-.office__kelp path {
-  fill: var(--polvo-surface);
-  stroke: var(--polvo-border-strong);
-  stroke-width: 2;
-  stroke-linejoin: round;
-}
-.office__line,
-.office__you-line,
-.office__tether {
-  fill: none;
-  stroke-linecap: round;
-}
-.office__line {
-  stroke: var(--polvo-border-strong);
-  stroke-width: 1.5;
-}
-.office__line.is-hot {
-  stroke-width: 2.5;
-}
-.office__line.is-used {
-  stroke: var(--polvo-sky);
-  stroke-width: 3;
-}
-.office__you-line {
-  stroke: var(--polvo-solid);
-  stroke-width: 1.5;
-  stroke-dasharray: 1 5;
-}
-.office__tether {
-  stroke: var(--polvo-lime-line);
-  stroke-width: 2;
-  stroke-dasharray: 1 5;
-}
-.office__bubbles circle {
-  fill: none;
-  stroke: var(--polvo-sky-text);
-  stroke-width: 1.5;
-  animation: office-bubble 2.4s linear infinite;
-}
-.office__bubbles circle:nth-child(2) {
-  animation-delay: -0.8s;
-}
-.office__bubbles circle:nth-child(3) {
-  animation-delay: -1.6s;
-}
-@keyframes office-drift {
-  to {
-    transform: translateX(-28px);
-  }
-}
-@keyframes office-sway {
-  from {
-    transform: rotate(-2.5deg);
-  }
-  to {
-    transform: rotate(2.5deg);
-  }
-}
-@keyframes office-bubble {
-  from {
-    transform: translateY(8px);
-    opacity: 1;
-  }
-  to {
-    transform: translateY(-28px);
-    opacity: 0;
-  }
-}
-/* off screen, everything that moves holds still */
-.office[data-paused] :is(.office__waterline, .office__kelp, .office__bubbles circle) {
-  animation-play-state: paused;
-}
-/* motion off: two still bubbles keep the mark, and nothing travels */
-.no-motion .office__bubbles circle:nth-child(3),
-.no-motion .office__packets {
-  display: none;
-}
-.office__packets {
+/* three layers, far to near: each shifts with the pointer by its depth */
+.office__layer {
   position: absolute;
   inset: 0;
   pointer-events: none;
+  transform: translate3d(
+    calc(var(--look-x, 0) * var(--depth) * -1px),
+    calc(var(--look-y, 0) * var(--depth) * -0.4px),
+    0
+  );
+  transition: transform 0.35s cubic-bezier(0.2, 0.8, 0.3, 1);
 }
-/* a packet shows only while it travels: once per hand-off, once per result */
-.office__packets .packet {
-  opacity: 0;
-  animation: office-travel 1.1s cubic-bezier(0.45, 0, 0.3, 1) 1 none;
+.office__layer[data-depth="far"] {
+  --depth: 3;
 }
-.office__packets .packet--up {
-  animation-direction: reverse;
+.office__layer[data-depth="back"] {
+  --depth: 6;
 }
-@keyframes office-travel {
-  from {
-    offset-distance: 0%;
-    opacity: 1;
-  }
-  to {
-    offset-distance: 100%;
-    opacity: 1;
-  }
+.office__layer[data-depth="near"] {
+  --depth: 10;
+}
+.office__art-layer {
+  position: absolute;
+  inset: 0;
+  display: block;
+  overflow: visible;
+}
+/* the desks: in front of whoever sits at them */
+.office__art-layer--front {
+  z-index: 2;
+}
+.office__far {
+  fill: var(--office-far);
+}
+.office__air {
+  fill: var(--polvo-bg);
+}
+.office__waterline {
+  fill: none;
+  stroke: var(--polvo-surface);
+  stroke-width: 4;
+}
+.office__side-l {
+  fill: var(--office-side-l);
+}
+.office__side-r {
+  fill: var(--office-side-r);
+}
+.office__lip-l {
+  fill: var(--office-lip-l);
+}
+.office__lip-r {
+  fill: var(--office-lip-r);
+}
+.office__rock {
+  fill: var(--office-rock);
+}
+.office__floor {
+  fill: var(--office-floor);
+}
+.office__tile {
+  fill: none;
+  stroke: var(--office-wall-l);
+  stroke-width: 1.2;
+}
+.office__wall-l {
+  fill: var(--office-wall-l);
+}
+.office__wall-r {
+  fill: var(--office-wall-r);
+}
+.office__wall-top {
+  fill: none;
+  stroke: var(--polvo-border-strong);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+/* a room nobody is awake in drops one tone; a room you are on, or pinned, takes an ink edge */
+.office__room.is-off .office__floor {
+  fill: var(--office-off-floor);
+}
+.office__room.is-off .office__wall-l {
+  fill: var(--office-off-l);
+}
+.office__room.is-off .office__wall-r {
+  fill: var(--office-off-r);
+}
+.office__room.is-off .office__tile {
+  stroke: var(--office-off-l);
+}
+.office__room:is(.is-hot, .is-pinned) .office__wall-top {
+  stroke: var(--polvo-char-ink);
+}
+.office__room.is-pinned .office__wall-top {
+  stroke-width: 3;
+}
+.office__tab-name {
+  fill: var(--polvo-char-ink);
+  font-family: var(--polvo-font-mono);
+  letter-spacing: 0.06em;
+}
+.office__art {
+  fill: none;
+  stroke: var(--polvo-border-strong);
+  stroke-width: 1.4;
+}
+.office__post {
+  stroke: var(--polvo-char-ink);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+.office__lamp {
+  fill: var(--polvo-paper);
+  stroke: var(--polvo-char-ink);
+  stroke-width: 1.5;
+}
+.office__room.is-off .office__lamp {
+  fill: var(--polvo-border-strong);
+}
+.office__desk {
+  fill: var(--polvo-char-sand);
+}
+.office__desk-side {
+  fill: color-mix(in srgb, var(--polvo-char-sand) 76%, var(--polvo-char-ink));
+}
+.office__page {
+  fill: var(--polvo-paper);
+  stroke: var(--polvo-char-ink);
+  stroke-width: 1;
+}
+.office__screen {
+  fill: var(--polvo-char-ink);
+  stroke: var(--polvo-char-ink);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+[data-screen="working"] > .office__screen {
+  fill: var(--polvo-sky);
+}
+[data-screen="needs"] > .office__screen {
+  fill: var(--polvo-lime);
+}
+[data-screen="failed"] > .office__screen {
+  fill: var(--polvo-flame);
+}
+.office__seat {
+  fill: var(--office-wall-r);
+}
+.office__seat-rib {
+  fill: none;
+  stroke: var(--polvo-border-strong);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+.office__hull {
+  fill: var(--polvo-border-strong);
+}
+.office__rope {
+  fill: none;
+  stroke: var(--polvo-border-strong);
+  stroke-width: 2.5;
+  stroke-dasharray: 1 6;
+  stroke-linecap: round;
 }
 .office__you {
   position: absolute;
 }
-.office__you-word {
+/* where an octopus touches its floor: one flat tone, not a shadow */
+.office__contact {
+  fill: var(--office-lip-l);
+}
+.office__room.is-off .office__contact {
+  fill: var(--office-off-l);
+}
+/* the two loud states, flat: a pad, a ring that widens, a flag */
+.office__pad {
+  fill: var(--polvo-lime);
+  stroke: var(--polvo-lime-line);
+  stroke-width: 2.5;
+}
+.office__ring {
+  fill: none;
+  stroke: var(--office-lime-line);
+  stroke-width: 3;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: office-ring 1.6s ease-out infinite;
+}
+.office__pole {
+  stroke: var(--polvo-char-ink);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+.office__flag {
+  fill: var(--polvo-lime);
+  stroke: var(--polvo-char-ink);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+[data-mark="failed"] > .office__pad {
+  fill: var(--polvo-flame);
+  stroke: var(--polvo-char-ink);
+  stroke-width: 1.5;
+}
+[data-mark="failed"] > .office__ring {
+  stroke: var(--polvo-flame);
+  animation-duration: 2.6s;
+}
+[data-mark="failed"] > .office__flag {
+  fill: var(--polvo-flame);
+}
+.office__tether {
+  fill: none;
+  stroke: var(--office-lime-line);
+  stroke-width: 3;
+  stroke-dasharray: 3 9;
+  stroke-linecap: round;
+  animation: office-dash 1.2s linear infinite;
+}
+@keyframes office-ring {
+  from {
+    opacity: 0.95;
+    transform: scale(0.6);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.25);
+  }
+}
+@keyframes office-dash {
+  to {
+    stroke-dashoffset: -24;
+  }
+}
+@keyframes office-bob {
+  50% {
+    transform: translateY(2px);
+  }
+}
+.office[data-paused] :is(.office__ring, .office__tether, .office__buoy) {
+  animation-play-state: paused;
+}
+
+/* what can be pressed: octopuses, rooms, buoys */
+.office__agent,
+.office__room-press,
+.office__buoy {
   position: absolute;
-  font-family: var(--polvo-font-mono);
-  font-size: 11.5px;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--polvo-text-subtle);
-}
-.office__air {
-  position: absolute;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: 34px;
-}
-.office__calm {
-  font-size: 13px;
-  white-space: nowrap;
-  color: var(--polvo-text-muted);
-}
-/* everything you can press in the picture is a plain button, printed on it */
-.office :is(.office__chip, .office__agent, .office__tab, .office__stand) {
-  margin: 0;
+  padding: 0;
   border: 0;
   background: none;
-  font: inherit;
   color: inherit;
+  font: inherit;
   cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
+  pointer-events: auto;
 }
-.office :is(.office__chip, .office__agent, .office__tab, .office__stand):focus-visible {
+.office__room-press {
+  z-index: 1;
+  border-radius: 12px;
+}
+.office__agent {
+  z-index: 2;
+  display: block;
+  border-radius: 50%;
+  transition: opacity 0.2s;
+}
+.office__agent.is-dim {
+  opacity: 0.3;
+}
+.office__agent .polvo-character {
+  display: block;
+  transition: transform 0.18s;
+  transform-origin: 50% 88%;
+}
+.office__agent:is(:hover, :focus-visible) .polvo-character {
+  transform: scale(1.07);
+}
+.office__buoy {
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: var(--polvo-radius-pill);
+  animation: office-bob 2.4s ease-in-out infinite;
+}
+.office__float {
+  display: grid;
+  place-items: center;
+  flex: none;
+  box-sizing: border-box;
+  border: 2px solid var(--polvo-char-ink);
+  border-radius: 50%;
+  background: var(--polvo-lime);
+  color: var(--polvo-on-lime);
+}
+.office__ask {
+  padding: 3px 9px 4px;
+  border-radius: var(--polvo-radius-pill);
+  background: var(--polvo-lime);
+  box-shadow: 0 0 0 1.5px var(--polvo-lime-line);
+  color: var(--polvo-on-lime);
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.office :is(.office__agent, .office__room-press, .office__buoy):focus-visible {
   outline: 2px solid var(--polvo-focus-ring);
   outline-offset: 2px;
 }
-/* what waits on you, said exactly: lime under ink, with its rim */
-.office .office__chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 30px;
-  max-width: 100%;
-  padding: 0 12px 0 9px;
-  border-radius: 999px;
-  background-color: var(--polvo-lime);
-  box-shadow: 0 0 0 1.5px var(--polvo-lime-line);
-  color: var(--polvo-on-lime);
-  font-size: 13px;
-  font-weight: 700;
-  white-space: nowrap;
-}
-.office .office__chip:hover {
-  background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
-}
-.office .office__agent {
+/* the last step of a working agent's run: one quiet mono line; the last four when you are on it */
+.office__step {
   position: absolute;
-  display: grid;
-  padding: 0;
-  border-radius: 14px;
-  text-align: left;
-  transition: opacity 0.16s ease-out;
-}
-.office__agent--side {
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 8px;
-  align-items: start;
-}
-.office__agent--under {
-  justify-items: center;
-  gap: 2px;
-  text-align: center;
-}
-.office .office__agent--under {
-  text-align: center;
-}
-.office__agent:hover .office__name b {
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-.office__label {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-  justify-items: start;
-}
-.office__agent--under :is(.office__label, .polvo-status) {
-  justify-items: center;
-  justify-self: center;
-}
-.office__name {
-  display: grid;
-  line-height: 1.2;
-}
-.office__name b {
-  font-size: 14px;
-  font-weight: 700;
-}
-.office__role {
+  bottom: 97%;
+  left: 50%;
+  display: flex;
+  flex-direction: column;
+  max-width: 200px;
+  padding: 3px 8px 4px;
+  border-radius: 6px;
+  background: var(--polvo-surface-2);
+  color: var(--polvo-text-muted);
   font-family: var(--polvo-font-mono);
   font-size: 10.5px;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--polvo-text-subtle);
+  line-height: 1.4;
+  text-align: left;
+  transform: translateX(-50%);
+  pointer-events: none;
 }
-.office .polvo-status {
-  font-size: 12.5px;
-}
-.office__doing {
-  display: -webkit-box;
-  overflow: hidden;
-  font-size: 12.5px;
-  line-height: 1.3;
-  color: var(--polvo-text-muted);
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
-}
-.office :is(.office__agent, .office__stand).is-dim,
-.office__kelp.is-dim {
-  opacity: 0.32;
-}
-/* a folder's tab, on the top edge of its cave */
-.office .office__tab {
-  position: absolute;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 22px;
-  padding: 0 9px;
-  border-radius: 9px 9px 0 0;
-  background-color: var(--polvo-bg);
-  font-family: var(--polvo-font-mono);
-  font-size: 11px;
-  white-space: nowrap;
-  color: var(--polvo-text-muted);
-}
-.office .office__tab:hover {
-  background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
-}
-.office .office__tab[aria-pressed="true"] {
-  background-color: var(--polvo-solid);
-  color: var(--polvo-on-solid);
-}
-.office__tab-name {
+.office__step > span {
   overflow: hidden;
   text-overflow: ellipsis;
-}
-.office__tab-busy {
-  color: var(--polvo-text-subtle);
-}
-.office__tab[aria-pressed="true"] .office__tab-busy {
-  color: inherit;
-}
-/* what the team can reach: each stand's name at its root, and who reaches it */
-.office .office__stand {
-  position: absolute;
-  bottom: 8px;
-  /* on the sand: its own patch of seabed, so the words are not read through the dots */
-  background-color: var(--polvo-surface);
-  display: grid;
-  justify-items: center;
-  gap: 3px;
-  padding: 3px 6px;
-  border-radius: 9px;
-  transform: translateX(-50%);
-  transition: opacity 0.16s ease-out;
-}
-.office__stand-name {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-family: var(--polvo-font-mono);
-  font-size: 11px;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
   white-space: nowrap;
+}
+.office__step > span::before {
+  content: "› ";
+  opacity: 0.7;
+}
+.office__step.is-open {
+  z-index: 4;
+  max-width: 230px;
+}
+.office__step.is-open > span:last-child {
+  color: var(--polvo-text);
+}
+.office--compact .office__step {
+  max-width: 132px;
+  font-size: 9.5px;
+}
+.office--compact .office__ask {
+  font-size: 11.5px;
+}
+.office__calm {
+  position: absolute;
+  top: 8px;
+  left: 14px;
+  font-size: 12.5px;
   color: var(--polvo-text-muted);
 }
-.office .office__stand:hover {
-  background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
-}
-.office .office__stand[aria-pressed="true"] {
-  background-color: var(--polvo-solid);
-}
-.office__stand[aria-pressed="true"] .office__stand-name {
-  color: var(--polvo-on-solid);
-}
-.office__reach {
-  display: flex;
-  gap: 1px;
-}
-/* compact: the three stands' names in one row on the seabed */
-.office--compact .office__stands {
-  position: absolute;
-  inset: auto 4px 6px;
-  display: flex;
-  gap: 2px;
-}
-.office--compact .office__stand {
-  position: static;
-  transform: none;
-}
-.office--compact .office__stand:last-child {
-  margin-left: auto;
-}
-.office--compact .office__name b {
-  font-size: 13px;
-}
-.office--compact .polvo-status {
-  font-size: 11.5px;
-  gap: 4px;
-}
-.office--compact .office__chip {
-  height: 28px;
-  font-size: 12.5px;
-}
-/* under the picture: one printed line about whatever you are on. Its room is fixed, so the
-   picture does not move as the words change. */
 .office__foot {
   display: flex;
   flex: 1;
@@ -1401,9 +1440,6 @@ html.polvo-a:has(.no-motion) {
 .office--compact .office__readout {
   -webkit-line-clamp: 4;
   line-clamp: 4;
-}
-.office--compact .office__agent--side {
-  align-items: center;
 }
 .office__switch {
   flex: none;

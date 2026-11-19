@@ -392,6 +392,34 @@ export const OFFICE = {
       ],
     },
   ] satisfies OfficeKelp[],
+  /* What each agent's run is doing, step by step, while it works on the hero's job: the tail of
+     its log. The picture shows the latest one over a working octopus. */
+  steps: {
+    polvo: [
+      "reading your request",
+      "splitting it into two parts",
+      "asking Scout for the prices",
+      "asking Pixel for the page",
+      "waiting for the team",
+    ],
+    scout: [
+      "searching: beginner pottery classes nearby",
+      "reading studio 1 of 3",
+      "reading studio 2 of 3",
+      "reading studio 3 of 3",
+      "checking each price against its source",
+    ],
+    pixel: [
+      "reading Scout's three prices",
+      "creating class-prices/index.html",
+      "laying out three price cards",
+      "asking Quill for the top two lines",
+      "checking the page at phone width",
+    ],
+    quill: ["reading the three prices", "drafting two lines", "trimming them to your voice"],
+    juno: [],
+  } satisfies Record<OfficeWho, readonly string[]>,
+  lastStep: "Last step:",
   /* the words the picture and its sentences are made of */
   words: {
     hierarchy: "You lead Polvo. Polvo asks Scout, Pixel and Juno. Pixel asks Quill.",

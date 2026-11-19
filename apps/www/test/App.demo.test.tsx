@@ -63,7 +63,7 @@ describe("the first-fold demo", SCENES, () => {
     const demo = scene(container, '[data-mock="demo"]');
     const d = within(demo);
 
-    /* the team works: watched in the office, where both lines from Polvo are in use */
+    /* the team works: watched in the office */
     playUntil(demo, "handoff");
     const office = d.getByRole("group", { name: content.OFFICE.label });
     expect(demo.querySelector('.strip [aria-current="page"]')).toHaveAttribute(
@@ -71,7 +71,8 @@ describe("the first-fold demo", SCENES, () => {
       "overview",
     );
     expect(office.querySelectorAll('[data-state="working"]')).toHaveLength(3);
-    expect(office.querySelectorAll(".office__line.is-used")).toHaveLength(2);
+    /* each of them wears the last step of its run */
+    expect(office.querySelectorAll(".office__step")).toHaveLength(3);
     /* the chat list shows who is busy */
     expect(d.getAllByText(content.DEMO.working)).toHaveLength(2);
     playUntil(demo, "scout");
@@ -145,11 +146,13 @@ describe("the first-fold demo", SCENES, () => {
     expect(demo.dataset.step).toBe("ask");
     expect(d.getByText(content.DEMO.taken)).toBeInTheDocument();
 
-    /* the office says what waits on you, in the air, and who is working */
+    /* the office says what waits on you, on a buoy at the surface, and who is working */
     const overview = within(d.getByTestId("demo-overview"));
     const chip = overview.getByRole("button", { name: /^Polvo needs your OK: Publish page/ });
     expect(chip).toHaveTextContent(content.DEMO.approval.action);
-    expect(overview.getByText(content.OVERVIEW.words.working)).toBeInTheDocument();
+    expect(
+      overview.getByTestId("demo-office").querySelector('[data-screen="working"]'),
+    ).not.toBeNull();
     expect(d.getByText(`2 of ${content.OVERVIEW.slots} running`)).toBeInTheDocument();
     /* while you are elsewhere, Chats says something waits */
     expect(places.getByRole("button", { name: /^Chats, 1 waiting for you$/ })).toBeInTheDocument();

@@ -18,14 +18,23 @@ export interface Box {
   h: number;
 }
 
+export type Pt = readonly [number, number];
+
+/** The top of a rock, seen from three quarters: a diamond, by its middle and its half-widths. */
+export interface Tile {
+  c: Pt;
+  r: Pt;
+}
+
+/** The rocks of the office: the lead's, the open one, a room per folder, and the step under one. */
+export type TileId = "lookout" | "open" | FolderId | "nook";
+
 export interface AgentSpot {
-  /** The middle of the octopus. */
-  cx: number;
-  cy: number;
+  /** Where it stands on its floor. */
+  x: number;
+  y: number;
   size: number;
-  /** Where its words go: beside it, or under it. */
-  label: "side" | "under";
-  /** The octopus and its words together. */
+  /** The octopus itself: what a pointer or a press lands on. */
   box: Box;
 }
 
@@ -34,103 +43,145 @@ export interface OfficeLayout {
   width: number;
   /** The picture's height, without the readout under it. */
   height: number;
+  /** One unit of the drawing in pixels: props and line work are sized in it. */
+  unit: number;
   waterline: number;
-  /** The dashed lines between the depths. */
-  contours: readonly number[];
-  seabed: number;
+  /** Your boat, on the water. */
   you: { cx: number; cy: number; size: number };
-  /** Where the first "waiting for you" chip starts. */
-  chips: { x: number; y: number };
+  tiles: Record<TileId, Tile>;
+  /** How high a room's back walls stand. */
+  wall: number;
   agents: Record<CastId, AgentSpot>;
-  caves: Record<FolderId, Box>;
-  kelp: Record<KelpId, { x: number; height: number }>;
+  /** Where each agent's buoy surfaces when it waits on you. */
+  buoys: Record<CastId, number>;
 }
 
 /** At this pane width and up, the wide picture; under it, the compact one. */
 export const OFFICE_WIDE = 560;
 
-interface SpotAt {
-  cx: number;
-  cy: number;
-  size: number;
+interface Plan {
+  w: number;
+  h: number;
+  /** Size of props and line work, against the wide plan. */
+  k: number;
+  surf: number;
+  boat: number;
+  tiles: Record<TileId, Tile>;
+  size: Record<CastId, number>;
+  buoys: Record<CastId, number>;
 }
 
-/** An octopus at a point, with room for its words beside or under it. */
-function spot(at: SpotAt, label: "side" | "under", labelW: number, labelH: number): AgentSpot {
-  const { cx, cy, size } = at;
-  return {
-    ...at,
-    label,
-    box:
-      label === "side"
-        ? { x: cx - size / 2, y: cy - size / 2, w: size + 8 + labelW, h: Math.max(size, labelH) }
-        : { x: cx - labelW / 2, y: cy - size / 2, w: labelW, h: size + 2 + labelH },
-  };
+/* Drawn at 940 x 680 and at 440 x 700, then scaled to the pane. Height is rank: the lead's rock
+   is the highest, the agents it asks stand one level down, their helper one more. */
+const WIDE_PLAN: Plan = {
+  w: 940,
+  h: 680,
+  k: 1,
+  surf: 66,
+  boat: 470,
+  tiles: {
+    lookout: { c: [470, 238], r: [120, 50] },
+    open: { c: [156, 408], r: [128, 54] },
+    "class-plans": { c: [788, 414], r: [146, 61] },
+    "studio-site": { c: [486, 456], r: [178, 74] },
+    nook: { c: [318, 570], r: [102, 42] },
+  },
+  size: { polvo: 124, scout: 96, pixel: 96, juno: 96, quill: 88 },
+  buoys: { polvo: 570, scout: 96, pixel: 668, juno: 838, quill: 240 },
+};
+const COMPACT_PLAN: Plan = {
+  w: 440,
+  h: 700,
+  k: 0.62,
+  surf: 56,
+  boat: 220,
+  tiles: {
+    lookout: { c: [220, 190], r: [84, 35] },
+    open: { c: [70, 356], r: [64, 27] },
+    "class-plans": { c: [354, 356], r: [84, 35] },
+    "studio-site": { c: [222, 432], r: [116, 48] },
+    nook: { c: [132, 552], r: [72, 30] },
+  },
+  size: { polvo: 92, scout: 72, pixel: 72, juno: 72, quill: 68 },
+  buoys: { polvo: 286, scout: 40, pixel: 300, juno: 396, quill: 150 },
+};
+
+/** Where each agent stands: on which rock, and how far from its middle (in plan units). */
+const STANDS: Record<CastId, { tile: TileId; dx: number; dy: number }> = {
+  polvo: { tile: "lookout", dx: 0, dy: 8 },
+  scout: { tile: "open", dx: 4, dy: 8 },
+  pixel: { tile: "studio-site", dx: 34, dy: 4 },
+  quill: { tile: "nook", dx: 2, dy: 6 },
+  juno: { tile: "class-plans", dx: 4, dy: 6 },
+};
+
+/** The rock an agent stands on. Quill's is the step cut into the room of its folder. */
+export const tileOf = (who: CastId): TileId => STANDS[who].tile;
+
+/** Whether a point is on the top of a rock. */
+export function onTile(tile: Tile, x: number, y: number): boolean {
+  return Math.abs(x - tile.c[0]) / tile.r[0] + Math.abs(y - tile.c[1]) / tile.r[1] <= 1;
 }
 
 export function officeLayout(width: number): OfficeLayout {
   const W = Math.max(260, Math.round(width));
-  const mid = W / 2;
-  if (W >= OFFICE_WIDE) {
-    const studio: Box = { x: 0.36 * W, y: 176, w: 0.28 * W, h: 228 };
-    const plans: Box = { x: 0.68 * W, y: 176, w: 0.29 * W, h: 124 };
-    const inCave = (cave: Box) => cave.w - 36 - 26 - 8 - 8;
-    return {
-      wide: true,
-      width: W,
-      height: 492,
-      waterline: 44,
-      contours: [168, 300],
-      seabed: 412,
-      you: { cx: mid, cy: 22, size: 32 },
-      chips: { x: mid + 62, y: 5 },
-      agents: {
-        polvo: spot({ cx: mid, cy: 104, size: 72 }, "side", 132, 72),
-        scout: spot({ cx: 0.16 * W, cy: 204, size: 52 }, "under", Math.min(150, 0.3 * W), 70),
-        pixel: spot({ cx: studio.x + 36, cy: 212, size: 52 }, "side", inCave(studio), 92),
-        quill: spot({ cx: studio.x + 36, cy: 340, size: 52 }, "side", inCave(studio), 86),
-        juno: spot({ cx: plans.x + 36, cy: 214, size: 52 }, "side", inCave(plans), 76),
-      },
-      caves: { "studio-site": studio, "class-plans": plans },
-      kelp: {
-        memory: { x: 0.09 * W, height: 92 },
-        skills: { x: 0.27 * W, height: 92 },
-        connections: { x: 0.84 * W, height: 92 },
-      },
-    };
-  }
-  const studio: Box = { x: 0.31 * W, y: 160, w: 0.32 * W, h: 202 };
-  const plans: Box = { x: 0.66 * W, y: 160, w: 0.32 * W, h: 102 };
-  const labelW = Math.min(96, studio.w - 4);
+  const wide = W >= OFFICE_WIDE;
+  const plan = wide ? WIDE_PLAN : COMPACT_PLAN;
+  /* the compact plan never grows past its own size: on a wide phone it sits in the middle */
+  const s = wide ? W / plan.w : Math.min(1, W / plan.w);
+  const left = (W - plan.w * s) / 2;
+  const unit = plan.k * s;
+  const scale = ({ c, r }: Tile): Tile => ({
+    c: [left + c[0] * s, c[1] * s],
+    r: [r[0] * s, r[1] * s],
+  });
+  const tiles = Object.fromEntries(
+    Object.entries(plan.tiles).map(([id, tile]) => [id, scale(tile)]),
+  ) as Record<TileId, Tile>;
+  const agents = Object.fromEntries(
+    (Object.keys(STANDS) as CastId[]).map((who) => {
+      const stand = STANDS[who];
+      const tile = tiles[stand.tile];
+      const size = Math.round(plan.size[who] * s);
+      const x = tile.c[0] + stand.dx * unit;
+      const y = tile.c[1] + stand.dy * unit;
+      return [who, { x, y, size, box: { x: x - size / 2, y: y - size * 0.9, w: size, h: size } }];
+    }),
+  ) as Record<CastId, AgentSpot>;
+  const youSize = Math.round(30 * unit + 6);
   return {
-    wide: false,
+    wide,
     width: W,
-    height: 428,
-    waterline: 42,
-    contours: [140, 264],
-    seabed: 368,
-    you: { cx: 24, cy: 21, size: 28 },
-    chips: { x: 78, y: 4 },
-    agents: {
-      polvo: spot({ cx: mid - 36, cy: 92, size: 56 }, "side", 100, 56),
-      scout: spot(
-        { cx: Math.max(38, 0.15 * W), cy: 190, size: 46 },
-        "under",
-        Math.min(96, 0.3 * W - 4),
-        40,
-      ),
-      pixel: spot({ cx: studio.x + studio.w / 2, cy: 190, size: 46 }, "under", labelW, 40),
-      quill: spot({ cx: studio.x + studio.w / 2, cy: 296, size: 46 }, "under", labelW, 40),
-      juno: spot({ cx: plans.x + plans.w / 2, cy: 190, size: 46 }, "under", labelW, 40),
-    },
-    caves: { "studio-site": studio, "class-plans": plans },
-    kelp: {
-      memory: { x: 0.08 * W, height: 62 },
-      skills: { x: 0.22 * W, height: 62 },
-      connections: { x: 0.84 * W, height: 62 },
-    },
+    height: Math.round(plan.h * s),
+    unit,
+    waterline: plan.surf * s,
+    you: { cx: left + plan.boat * s, cy: plan.surf * s - youSize / 2 - 4 * unit, size: youSize },
+    tiles,
+    wall: 74 * unit,
+    agents,
+    buoys: Object.fromEntries(
+      Object.entries(plan.buoys).map(([who, x]) => [who, left + x * s]),
+    ) as Record<CastId, number>,
   };
 }
+
+/** One character of the mono label face is about this wide, with its tracking, in ems. */
+const MONO_EM = 0.66;
+
+/**
+ * A folder's name cut to fit its tab: as it is when it fits in `max` pixels at `size`, else cut
+ * with an ellipsis. Returns the words to print and how wide they are.
+ */
+export function fitLabel(name: string, size: number, max: number): { text: string; width: number } {
+  const widthOf = (text: string) => text.length * size * MONO_EM;
+  if (widthOf(name) <= max) return { text: name, width: widthOf(name) };
+  let cut = name;
+  while (cut.length > 1 && widthOf(`${cut}…`) > max) cut = cut.slice(0, -1);
+  return { text: `${cut}…`, width: widthOf(`${cut}…`) };
+}
+
+/** How wide a room's folder tab may be, as a share of its back wall: past it the name is cut. */
+export const TAB_MAX = 0.92;
 
 /* ------------------------------------------------------------------ */
 /* Words: each thing in the picture as one sentence                    */

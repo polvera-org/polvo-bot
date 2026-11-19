@@ -1,4 +1,4 @@
-// The office under the water: its data, its layout and its picture, without a clock.
+// The office on the reef: its data, its layout and its picture.
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
@@ -6,10 +6,15 @@ import { DEMO_STEPS, OFFICE } from "../src/content";
 import { OfficeScene } from "../src/office";
 import {
   OFFICE_WIDE,
+  TAB_MAX,
   agentSentence,
+  askSentence,
+  fitLabel,
   folderSentence,
   kelpSentence,
   officeLayout,
+  onTile,
+  tileOf,
   type Box,
 } from "../src/office-model";
 import { demoPlace, demoView, officeTiers, officeView, type OfficeView } from "../src/script";
@@ -63,6 +68,17 @@ describe("the office, as the job stands", () => {
     expect(open).toEqual(["rest", "handoff", "scout"]);
   });
 
+  it("gives a working agent the steps of its run, and nobody else any", () => {
+    for (const step of DEMO_STEPS) {
+      for (const agent of officeView(demoView(step.id)).agents) {
+        if (agent.state === "working") {
+          expect(agent.steps, `${agent.who} at ${step.id}`).toBe(OFFICE.steps[agent.who]);
+          expect(agent.steps.length).toBeGreaterThan(0);
+        } else expect(agent.steps, `${agent.who} at ${step.id}`).toEqual([]);
+      }
+    }
+  });
+
   it("says each thing in one sentence", () => {
     const view = officeView(demoView("ask"));
     const pixel = view.agents.find((a) => a.who === "pixel")!;
@@ -86,8 +102,6 @@ describe("the office, as the job stands", () => {
 
 const overlap = (a: Box, b: Box) =>
   a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
-const inside = (a: Box, b: Box) =>
-  a.x >= b.x && a.y >= b.y && a.x + a.w <= b.x + b.w && a.y + a.h <= b.y + b.h;
 
 describe("the office layout", () => {
   it("is wide from 560px and compact under it", () => {
@@ -98,38 +112,55 @@ describe("the office layout", () => {
   it.each([274, 296, 430, 559, 560, 678])("keeps everything apart at %i px", (width) => {
     const l = officeLayout(width);
     const who = Object.keys(l.agents) as (keyof typeof l.agents)[];
-    /* no octopus, with its words, on another */
     for (const a of who) {
+      /* no octopus on another, all of them in the picture and under the water */
       for (const b of who) {
         if (a < b) expect(overlap(l.agents[a].box, l.agents[b].box), `${a}/${b}`).toBe(false);
       }
       expect(l.agents[a].box.x).toBeGreaterThanOrEqual(0);
       expect(l.agents[a].box.x + l.agents[a].box.w).toBeLessThanOrEqual(l.width);
-      /* everyone is in the water, above the seabed */
       expect(l.agents[a].box.y).toBeGreaterThan(l.waterline);
-      expect(l.agents[a].box.y + l.agents[a].box.h).toBeLessThanOrEqual(l.seabed);
+      expect(l.agents[a].y).toBeLessThan(l.height);
+      /* each stands on its own rock, and on no other */
+      for (const [id, tile] of Object.entries(l.tiles)) {
+        expect(onTile(tile, l.agents[a].x, l.agents[a].y), `${a} on ${id}`).toBe(id === tileOf(a));
+      }
+      /* its buoy surfaces inside the picture */
+      expect(l.buoys[a]).toBeGreaterThan(0);
+      expect(l.buoys[a]).toBeLessThan(l.width);
     }
-    /* whoever has a folder sits inside its cave; the others are outside every cave */
-    for (const member of OFFICE.members) {
-      const box = l.agents[member.who].box;
+    /* whoever has a folder stands in its room; Quill on the step cut into Pixel's */
+    expect(tileOf("pixel")).toBe("studio-site");
+    expect(tileOf("juno")).toBe("class-plans");
+    expect(tileOf("quill")).toBe("nook");
+    /* height is rank: the lead highest, the agents it asks under it, their helper lowest */
+    for (const tier2 of ["scout", "pixel", "juno"] as const) {
+      expect(l.agents.polvo.y).toBeLessThan(l.agents[tier2].box.y);
+      expect(l.agents[tier2].y).toBeLessThan(l.agents.quill.y);
+    }
+    expect(l.tiles.nook.c[1]).toBeGreaterThan(l.tiles["studio-site"].c[1] + l.tiles.nook.r[1]);
+    /* you are on the water, above the lead */
+    expect(l.you.cy).toBeLessThan(l.waterline);
+    expect(l.height).toBeLessThanOrEqual(width < OFFICE_WIDE ? 760 : 520);
+  });
+
+  it("cuts a folder's name to fit its tab, and only when it must", () => {
+    expect(fitLabel("api", 12, 100)).toMatchObject({ text: "api" });
+    const long = fitLabel("quarterly-investor-update-2026", 12, 100);
+    expect(long.text.endsWith("…")).toBe(true);
+    expect(long.text.length).toBeLessThan(30);
+    expect(long.width).toBeLessThanOrEqual(100);
+    /* the two folders of the story fit their own tabs whole, at the hero's size and on a phone */
+    for (const width of [274, 430, 678]) {
+      const l = officeLayout(width);
+      const size = Math.max(7.5, 11 * l.unit + 1);
       for (const folder of OFFICE.folders) {
-        const cave = l.caves[folder.id];
-        if (member.folder === folder.id) expect(inside(box, cave), member.who).toBe(true);
-        else expect(overlap(box, cave), `${member.who}/${folder.id}`).toBe(false);
+        const room =
+          TAB_MAX * l.tiles[folder.id].r[0] - 2 * (4 * l.unit + 2) - 2 * (3 * l.unit + 2);
+        if (width >= OFFICE_WIDE) expect(fitLabel(folder.name, size, room).text).toBe(folder.name);
+        expect(fitLabel(folder.name, size, room).width).toBeLessThanOrEqual(room);
       }
     }
-    expect(overlap(l.caves["studio-site"], l.caves["class-plans"])).toBe(false);
-    /* depth is rank */
-    expect(l.agents.polvo.cy).toBeLessThan(l.contours[0]!);
-    for (const tier2 of ["scout", "pixel", "juno"] as const) {
-      expect(l.agents[tier2].cy).toBeGreaterThan(l.contours[0]!);
-      expect(l.agents[tier2].cy).toBeLessThan(l.contours[1]!);
-    }
-    expect(l.agents.quill.cy).toBeGreaterThan(l.contours[1]!);
-    /* the stands stand apart, on the seabed */
-    const roots = Object.values(l.kelp).map((k) => k.x);
-    expect(roots[1]! - roots[0]!).toBeGreaterThan(30);
-    expect(roots[2]! - roots[1]!).toBeGreaterThan(30);
   });
 });
 
@@ -146,31 +177,125 @@ const EVERY: OfficeView = {
 };
 
 describe("the office picture", () => {
-  it("shows every state in words, with the colour that has that job", () => {
+  it("shows every state with the engine's own face, and the loud ones with a flat mark", () => {
     render(<OfficeScene view={EVERY} onOpen={() => {}} />);
     const scene = screen.getByRole("group", { name: OFFICE.label });
-    const pill = (who: string) =>
-      scene.querySelector(`[data-agent="${who}"] .polvo-status`)?.getAttribute("data-tone");
-    expect(pill("polvo")).toBe("needs");
-    expect(pill("pixel")).toBe("working");
-    expect(pill("scout")).toBe("done");
-    expect(pill("juno")).toBe("failed");
-    expect(pill("quill")).toBe("quiet");
-    expect(within(scene).getByText(OFFICE.words.failed)).toBeInTheDocument();
-    /* bubbles rise only from work in motion; the tether only from what waits on you */
-    expect(scene.querySelectorAll(".office__bubbles")).toHaveLength(1);
+    const face = (who: string) =>
+      scene
+        .querySelector(`[data-agent="${who}"] .polvo-character`)
+        ?.getAttribute("data-expression");
+    expect(face("polvo")).toBe("needs");
+    expect(face("pixel")).toBe("working");
+    expect(face("scout")).toBe("done");
+    expect(face("juno")).toBe("failed");
+    expect(face("quill")).toBe("sleeping");
+    /* a pad, a ring and a flag under what waits on you and under what failed; nothing else */
+    expect(
+      [...scene.querySelectorAll("[data-mark]")].map((m) => m.getAttribute("data-mark")),
+    ).toEqual(["needs", "failed"]);
+    /* what waits surfaces as a buoy, tied to whoever asks by one line */
+    expect(scene.querySelectorAll(".office__buoy")).toHaveLength(1);
     expect(scene.querySelectorAll(".office__tether")).toHaveLength(1);
-    expect(scene.querySelectorAll(".office__line.is-used")).toHaveLength(1);
-    /* the backdrop says nothing to a screen reader; the hierarchy is said in words */
-    expect(scene.querySelector("svg.office__water")).toHaveAttribute("aria-hidden", "true");
+    expect(within(scene).getByText(EVERY.asks[0]!.action)).toBeInTheDocument();
+    /* a desk screen takes the state's colour */
+    expect(scene.querySelector('[data-screen="working"]')).not.toBeNull();
+    /* no kelp, no seabed */
+    expect(scene.querySelector('[class*="kelp"], [class*="bed"]')).toBeNull();
+    /* the drawing says nothing to a screen reader; the hierarchy is said in words */
+    for (const svg of scene.querySelectorAll("svg.office__art-layer")) {
+      expect(svg).toHaveAttribute("aria-hidden", "true");
+    }
     expect(within(scene).getByText(OFFICE.words.hierarchy)).toBeInTheDocument();
+  });
+
+  it("prints each folder's name on its tab", () => {
+    render(<OfficeScene view={EVERY} onOpen={() => {}} />);
+    const scene = screen.getByRole("group", { name: OFFICE.label });
+    expect(
+      [...scene.querySelectorAll(".office__tab-name")].map((t) => t.textContent).sort(),
+    ).toEqual(OFFICE.folders.map((f) => f.name).sort());
+  });
+
+  it("tails a working agent's run: one step, the next after a while, four when you are on it", () => {
+    vi.useFakeTimers();
+    try {
+      const view = officeView(demoView("handoff"));
+      render(<OfficeScene view={view} onOpen={() => {}} />);
+      const scene = screen.getByRole("group", { name: OFFICE.label });
+      const lines = (who: string) =>
+        [...scene.querySelectorAll(`[data-agent="${who}"] .office__step > span`)].map(
+          (line) => line.textContent,
+        );
+      /* only who works wears a step, and the ticking line is not announced */
+      expect(scene.querySelectorAll(".office__step")).toHaveLength(3);
+      expect(scene.querySelector('[data-agent="juno"] .office__step')).toBeNull();
+      expect(scene.querySelector(".office__step")).toHaveAttribute("aria-live", "off");
+      expect(lines("scout")).toEqual([OFFICE.steps.scout[0]]);
+      act(() => void vi.advanceTimersByTime(2400));
+      expect(lines("scout")).toEqual([OFFICE.steps.scout[1]]);
+      act(() => void vi.advanceTimersByTime(2400 * 3));
+      expect(lines("scout")).toEqual([OFFICE.steps.scout[4]]);
+      /* on it: the last four, newest last; and its name carries the last one */
+      const scout = scene.querySelector<HTMLElement>('[data-agent="scout"]')!;
+      act(() => scout.focus());
+      expect(lines("scout")).toEqual(OFFICE.steps.scout.slice(1, 5));
+      expect(scout.getAttribute("aria-label")).toContain(
+        `${OFFICE.lastStep} ${OFFICE.steps.scout[4]}.`,
+      );
+      /* the run holds on its last step */
+      act(() => void vi.advanceTimersByTime(2400 * 4));
+      expect(lines("scout").at(-1)).toBe(OFFICE.steps.scout[4]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("holds still when it is off screen", () => {
+    vi.useFakeTimers();
+    try {
+      render(<OfficeScene view={officeView(demoView("handoff"))} paused onOpen={() => {}} />);
+      const scene = screen.getByRole("group", { name: OFFICE.label });
+      act(() => void vi.advanceTimersByTime(10_000));
+      expect(scene.querySelector('[data-agent="scout"] .office__step')!.textContent).toBe(
+        OFFICE.steps.scout[0],
+      );
+      expect(screen.getByTestId("demo-office")).toHaveAttribute("data-paused");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("wears only the lead's step in the compact picture, until you are on another", () => {
+    const narrow = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+      width: 300,
+      height: 0,
+      x: 0,
+      y: 0,
+      top: 0,
+      left: 0,
+      right: 300,
+      bottom: 0,
+    } as DOMRect);
+    try {
+      const view = officeView(demoView("handoff"));
+      render(<OfficeScene view={view} onOpen={() => {}} />);
+      const scene = screen.getByRole("group", { name: OFFICE.label });
+      expect(screen.getByTestId("demo-office")).toHaveClass("office--compact");
+      expect(
+        [...scene.querySelectorAll(".office__step")].map((s) => s.parentElement!.dataset.agent),
+      ).toEqual(["polvo"]);
+      const pixel = scene.querySelector<HTMLElement>('[data-agent="pixel"]')!;
+      act(() => pixel.focus());
+      expect(pixel.querySelector(".office__step")).not.toBeNull();
+    } finally {
+      narrow.mockRestore();
+    }
   });
 
   it("is one tab stop, walked with the arrow keys in reading order", () => {
     render(<OfficeScene view={EVERY} onOpen={() => {}} />);
     const scene = screen.getByRole("group", { name: OFFICE.label });
-    const items = [...scene.querySelectorAll<HTMLElement>("[data-item]")];
-    expect(items.map((item) => item.dataset.item)).toEqual([
+    const order = [
       "ask:polvo",
       "agent:polvo",
       "agent:scout",
@@ -179,24 +304,26 @@ describe("the office picture", () => {
       "agent:quill",
       "cave:studio-site",
       "cave:class-plans",
-      "kelp:memory",
-      "kelp:skills",
-      "kelp:connections",
-    ]);
-    expect(items.filter((item) => item.tabIndex === 0)).toHaveLength(1);
-    act(() => items[0]!.focus());
-    fireEvent.keyDown(items[0]!, { key: "ArrowRight" });
-    expect(document.activeElement).toBe(items[1]);
-    fireEvent.keyDown(items[1]!, { key: "End" });
-    expect(document.activeElement).toBe(items.at(-1));
-    fireEvent.keyDown(items.at(-1)!, { key: "Home" });
-    expect(document.activeElement).toBe(items[0]);
+    ];
+    const all = [...scene.querySelectorAll<HTMLElement>("[data-item]")];
+    expect(all.map((item) => item.dataset.item).sort()).toEqual([...order].sort());
+    const item = (key: string) => scene.querySelector<HTMLElement>(`[data-item="${key}"]`)!;
+    expect(all.filter((el) => el.tabIndex === 0)).toEqual([item("ask:polvo")]);
+    act(() => item(order[0]!).focus());
+    for (let i = 1; i < order.length; i++) {
+      fireEvent.keyDown(document.activeElement!, { key: "ArrowRight" });
+      expect((document.activeElement as HTMLElement).dataset.item).toBe(order[i]);
+    }
+    fireEvent.keyDown(document.activeElement!, { key: "Home" });
+    expect(document.activeElement).toBe(item("ask:polvo"));
+    fireEvent.keyDown(document.activeElement!, { key: "End" });
+    expect(document.activeElement).toBe(item("cave:class-plans"));
     /* the stop follows the focus */
-    act(() => items[3]!.focus());
-    expect(items.filter((item) => item.tabIndex === 0)).toEqual([items[3]]);
+    act(() => item("agent:pixel").focus());
+    expect(all.filter((el) => el.tabIndex === 0)).toEqual([item("agent:pixel")]);
   });
 
-  it("opens a chat from an octopus or from what waits, and pins a folder or a stand", () => {
+  it("opens a chat from an octopus or from a buoy, and pins a room", () => {
     const onOpen = vi.fn();
     render(<OfficeScene view={EVERY} onOpen={onOpen} />);
     const scene = screen.getByRole("group", { name: OFFICE.label });
@@ -205,25 +332,24 @@ describe("the office picture", () => {
 
     fireEvent.click(scene.querySelector('[data-item="agent:pixel"]')!);
     expect(onOpen).toHaveBeenLastCalledWith("pixel");
-    fireEvent.click(scene.querySelector('[data-item="ask:polvo"]')!);
+    const buoy = scene.querySelector<HTMLElement>('[data-item="ask:polvo"]')!;
+    expect(buoy).toHaveAttribute("aria-label", askSentence(EVERY.asks[0]!, EVERY));
+    fireEvent.click(buoy);
     expect(onOpen).toHaveBeenLastCalledWith("polvo");
 
-    const stand = scene.querySelector<HTMLElement>('[data-item="kelp:skills"]')!;
-    fireEvent.click(stand);
-    expect(stand).toHaveAttribute("aria-pressed", "true");
-    expect(readout()).toBe(kelpSentence("skills", EVERY));
-    /* whoever cannot reach it steps back */
-    expect(scene.querySelector('[data-agent="polvo"]')).toHaveClass("is-dim");
-    expect(scene.querySelector('[data-agent="pixel"]')).not.toHaveClass("is-dim");
-    fireEvent.keyDown(stand, { key: "Escape" });
-    expect(stand).toHaveAttribute("aria-pressed", "false");
-    expect(readout()).toBe(OFFICE.words.hierarchy);
-
-    const tab = scene.querySelector<HTMLElement>('[data-item="cave:studio-site"]')!;
-    fireEvent.click(tab);
+    const room = scene.querySelector<HTMLElement>('[data-item="cave:studio-site"]')!;
+    fireEvent.click(room);
+    expect(room).toHaveAttribute("aria-pressed", "true");
     expect(readout()).toBe(folderSentence("studio-site", EVERY));
-    expect(scene.querySelector(".office__cave.is-pinned")).not.toBeNull();
-    fireEvent.click(tab);
-    expect(scene.querySelector(".office__cave.is-pinned")).toBeNull();
+    expect(scene.querySelector(".office__room.is-pinned")).not.toBeNull();
+    /* whoever does not work in it steps back */
+    expect(scene.querySelector('[data-agent="juno"]')).toHaveClass("is-dim");
+    expect(scene.querySelector('[data-agent="pixel"]')).not.toHaveClass("is-dim");
+    fireEvent.keyDown(room, { key: "Escape" });
+    expect(room).toHaveAttribute("aria-pressed", "false");
+    expect(readout()).toBe(OFFICE.words.hierarchy);
+    fireEvent.click(room);
+    fireEvent.click(room);
+    expect(scene.querySelector(".office__room.is-pinned")).toBeNull();
   });
 });
