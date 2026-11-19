@@ -2,6 +2,7 @@ import {
   pluginPatchInput,
   type AgentProgramOption,
   type HarnessDto,
+  type HarnessInstallDto,
   type PluginActionResult,
   type PluginDto,
   type PluginHealth,
@@ -50,6 +51,74 @@ function runtimeOf(ctx: MockContext, id: string): PluginRuntimeRow {
   return table.insert(defaultRuntime(ctx.space(), id));
 }
 
+/**
+ * The mock plays the workspace container, which installs the harness CLIs itself: the pinned
+ * version, a pretend download that takes `INSTALL_MS`, then "installed, not signed in" (or a
+ * failure, in the "install_fails" demo state).
+ */
+const PINNED: Record<string, { name: string; version: string; bytes: number; host: string }> = {
+  claude: {
+    name: "Claude Code",
+    version: "2.1.322",
+    bytes: 341_501_368,
+    host: "downloads.claude.ai",
+  },
+  cursor: {
+    name: "Cursor CLI",
+    version: CURSOR_MOCK_VERSION,
+    bytes: 175_500_000,
+    host: "downloads.cursor.com",
+  },
+};
+export const INSTALL_MS = 2000;
+
+function installDto(ctx: MockContext, id: string): HarnessInstallDto {
+  const pin = PINNED[id];
+  if (!pin) throw notFound("A CLI to install for that plugin");
+  const rt = runtimeOf(ctx, id);
+  const base = {
+    pluginId: id,
+    name: pin.name,
+    managed: true,
+    pinned: pin.version,
+    phase: null,
+    receivedBytes: 0,
+    totalBytes: null,
+  };
+  const missing = rt.scenario === "not_installed" || rt.scenario === "install_fails";
+  if (rt.installStartedAt) {
+    const elapsed = Date.parse(ctx.now()) - Date.parse(rt.installStartedAt);
+    if (elapsed < INSTALL_MS) {
+      const share = Math.max(0, elapsed) / INSTALL_MS;
+      return {
+        ...base,
+        installed: missing ? null : pin.version,
+        state: "installing",
+        phase: share < 0.8 ? "download" : "verify",
+        receivedBytes: Math.round(pin.bytes * Math.min(1, share / 0.8)),
+        totalBytes: pin.bytes,
+        error: null,
+      };
+    }
+    const failed = rt.scenario === "install_fails";
+    ctx.db.table<PluginRuntimeRow>(RUNTIME).update(rt.id, {
+      installStartedAt: undefined,
+      ...(failed
+        ? {
+            installError: `Could not reach ${pin.host}. Check that this server can reach the internet, then try again.`,
+          }
+        : { scenario: "not_signed_in", checkedAt: ctx.now() }),
+    });
+    return installDto(ctx, id);
+  }
+  return {
+    ...base,
+    installed: missing ? null : pin.version,
+    state: rt.installError ? "failed" : "idle",
+    error: rt.installError ?? null,
+  };
+}
+
 function stateOf(ctx: MockContext, id: string) {
   const row = ctx.db.table<PluginStateRow>(T.pluginStates).get(`${ctx.space()}:${id}`);
   return row
@@ -93,7 +162,9 @@ function programHealth(
 ): Omit<PluginHealth, "checkedAt"> {
   const configured = typeof cfg.binaryPath === "string" && cfg.binaryPath ? cfg.binaryPath : p.bin;
   const found =
-    rt.scenario !== "not_installed" && (configured === p.bin || configured.endsWith(`/${p.bin}`));
+    rt.scenario !== "not_installed" &&
+    rt.scenario !== "install_fails" &&
+    (configured === p.bin || configured.endsWith(`/${p.bin}`));
   if (!found) {
     return {
       status: "unavailable",
@@ -620,8 +691,23 @@ export const routes = [
       patch.scenario = v.scenario as PluginScenario;
     }
     if (v.forgetSecrets) patch.secretsSet = [];
+    // A new demo state starts without a pretend install running or failed.
+    if (v.scenario !== undefined)
+      Object.assign(patch, { installStartedAt: undefined, installError: undefined });
     ctx.db.table<PluginRuntimeRow>(RUNTIME).update(rt.id, { ...patch, checkedAt: ctx.now() });
     return toDto(ctx, id);
+  }),
+
+  route("GET", "/plugins/:id/install", (ctx) => installDto(ctx, ctx.params.id ?? "")),
+
+  route("POST", "/plugins/:id/install", (ctx) => {
+    const id = ctx.params.id ?? "";
+    const now = installDto(ctx, id);
+    if (now.state !== "installing" && now.installed !== now.pinned)
+      ctx.db
+        .table<PluginRuntimeRow>(RUNTIME)
+        .update(runtimeOf(ctx, id).id, { installStartedAt: ctx.now(), installError: undefined });
+    return installDto(ctx, id);
   }),
 
   route("GET", "/harnesses", (ctx) => {

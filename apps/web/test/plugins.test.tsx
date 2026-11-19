@@ -5,7 +5,8 @@ import { describe, expect, it, vi } from "vitest";
 import { PLUGINS_REFRESH_MS } from "../src/api";
 import { spaceKey } from "../src/api/queryClient";
 import { SPACE } from "../src/mock/fixtures/ids";
-import { renderApp } from "./helpers";
+import { setActiveSpaceId } from "../src/state/activeSpace";
+import { mountApp, renderApp, startMockServer } from "./helpers";
 
 const polvera = { spaceId: SPACE.polvera };
 const caci = { spaceId: SPACE.caci };
@@ -503,5 +504,81 @@ describe("plugins in direction A", () => {
     const ready = await screen.findByRole("region", { name: "Ready-made" });
     const row = await within(ready).findByRole("link", { name: /Support Triage/ });
     expect(row.querySelector(".polvo-agent-avatar")).not.toBeNull();
+  });
+});
+
+describe("the harness CLI this server installs (the mock plays the workspace container)", () => {
+  /** A fresh mock in this demo state, then the page. */
+  async function openIn(scenario: string, id = "claude") {
+    const server = startMockServer();
+    setActiveSpaceId(SPACE.polvera);
+    await server.fetch(`/api/plugins/${id}/demo`, {
+      method: "POST",
+      headers: { "x-space-id": SPACE.polvera, "content-type": "application/json" },
+      body: JSON.stringify({ scenario }),
+    });
+    return { server, ...mountApp(`/plugins/${id}`) };
+  }
+
+  it("says which version is installed when it is", async () => {
+    renderApp("/plugins/claude", polvera);
+    expect(
+      await screen.findByText("Claude Code 2.1.322 is installed on this server."),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Install Claude Code/ })).toBeNull();
+  });
+
+  it("switched on and missing: leads to Install, shows progress, then the plugin checks itself again", async () => {
+    const user = userEvent.setup();
+    await openIn("not_installed");
+    const banner = await screen.findByText("Claude Code is not installed on this server yet.");
+    expect(banner.closest(".polvo-banner")).toHaveClass("polvo-banner--warning");
+    await user.click(screen.getByRole("button", { name: "Install Claude Code" }));
+    expect(
+      await screen.findByText("Installing Claude Code 2.1.322 on this server."),
+    ).toBeInTheDocument();
+    expect(await screen.findByText(/^(Downloading|Checking the download)/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        "Claude Code 2.1.322 is installed on this server.",
+        {},
+        { timeout: 6000 },
+      ),
+    ).toBeInTheDocument();
+    // The check ran again: the CLI is there now, and it waits on a sign-in.
+    expect(await screen.findByText(/installed but not signed in/)).toBeInTheDocument();
+  }, 15_000);
+
+  it("a failed install says what went wrong and offers to try again", async () => {
+    const user = userEvent.setup();
+    await openIn("install_fails");
+    await user.click(await screen.findByRole("button", { name: "Install Claude Code" }));
+    const title = await screen.findByText(
+      "Claude Code 2.1.322 was not installed.",
+      {},
+      { timeout: 6000 },
+    );
+    expect(title.closest(".polvo-banner")).toHaveClass("polvo-banner--danger");
+    expect(screen.getByText(/Could not reach downloads\.claude\.ai/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+  }, 15_000);
+
+  it("switched off and missing: a quiet line and the button, no banner", async () => {
+    await openIn("not_installed", "cursor");
+    expect(
+      await screen.findByText(
+        /Cursor CLI is not installed on this server\. polvo installs version/,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Install Cursor CLI" })).toBeInTheDocument();
+    expect(screen.queryByText("Cursor CLI is not installed on this server yet.")).toBeNull();
+  });
+
+  it("a plugin with no CLI shows no install line", async () => {
+    renderApp("/plugins/slack", polvera);
+    await screen.findByRole("heading", { level: 1, name: "Slack" });
+    await screen.findByRole("heading", { level: 2, name: "Is it working?" });
+    expect(screen.queryByText(/installed on this server/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Install / })).toBeNull();
   });
 });

@@ -479,6 +479,7 @@ export type PluginScenario =
   | "ok"
   | "not_installed"
   | "not_signed_in"
+  | "install_fails"
   | "try_fails"
   | "connection_lost"
   | "source_down"
@@ -496,6 +497,10 @@ export interface PluginRuntimeRow {
   resumeChecked?: boolean;
   /** Cursor: the last "Check continue" failed (the page says so instead of "Not checked yet"). */
   resumeFailed?: boolean;
+  /** Claude, Cursor: when the pretend install of the CLI started (`POST /plugins/:id/install`). */
+  installStartedAt?: string;
+  /** Claude, Cursor: what the last pretend install said when it failed. */
+  installError?: string;
   /** Cursor: "Check tools" passed on the installed CLI, so Polvo's tools may be on. */
   toolsChecked?: boolean;
   /** Cursor: the last "Check tools" failed. */
@@ -506,12 +511,14 @@ export const SCENARIOS: Record<string, { id: PluginScenario; label: string }[]> 
   claude: [
     { id: "ok", label: "Working" },
     { id: "not_installed", label: "Not installed" },
+    { id: "install_fails", label: "Not installed, and the install fails" },
     { id: "not_signed_in", label: "Installed, not signed in" },
     { id: "try_fails", label: "Working, but Try it fails" },
   ],
   cursor: [
     { id: "ok", label: "Working" },
     { id: "not_installed", label: "Not installed" },
+    { id: "install_fails", label: "Not installed, and the install fails" },
     { id: "not_signed_in", label: "Installed, not signed in" },
     { id: "try_fails", label: "Working, but Try it fails" },
   ],

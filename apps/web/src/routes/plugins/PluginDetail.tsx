@@ -31,6 +31,7 @@ import { Section } from "../../components/Section";
 import { useActiveSpaceId } from "../../state/activeSpace";
 import { Brought } from "./Brought";
 import { DemoStates } from "./DemoStates";
+import { HarnessInstall } from "./HarnessInstall";
 import { SwitchOffDialog } from "./Dialogs";
 import { hasImpact, impactOf, joinNames, markOf, PluginIcon, Rich, type Impact } from "./model";
 import { SchemaForm } from "./SchemaForm";
@@ -264,6 +265,7 @@ function Loaded({ plugin, all }: { plugin: Plugin; all: Plugin[] }) {
         </Section>
 
         <Section title="Is it working?" id="status">
+          <HarnessInstall plugin={plugin} />
           <StatusPanel plugin={plugin} />
         </Section>
 

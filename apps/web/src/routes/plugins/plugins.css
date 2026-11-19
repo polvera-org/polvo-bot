@@ -139,6 +139,28 @@
   color: var(--polvo-text-subtle);
 }
 
+/* ---- the harness CLI this server installs (workspace container): words and one button ---- */
+
+.harness-install {
+  display: grid;
+  gap: var(--polvo-space-2);
+  min-width: 0;
+}
+.harness-install__line {
+  margin: 0;
+  font-weight: var(--polvo-weight-bold);
+  color: var(--polvo-text);
+}
+.harness-install__sub {
+  display: flex;
+  align-items: center;
+  gap: var(--polvo-space-2);
+  margin: 0;
+  max-width: 40rem;
+  color: var(--polvo-text-muted);
+  overflow-wrap: anywhere;
+}
+
 /* ---- is it working? One line with a mark, the fix, then the checks as ruled facts ---- */
 
 .plugin-status {

@@ -1,5 +1,6 @@
 import type {
   HarnessDto,
+  HarnessInstallDto,
   PluginActionResult,
   PluginConfigIssues,
   PluginDto,
@@ -14,6 +15,7 @@ import { useActiveSpaceId } from "../state/activeSpace";
 import { isMockTransport } from "./transport";
 
 export type Plugin = PluginDto;
+export type HarnessInstall = HarnessInstallDto;
 export type Harness = HarnessDto;
 export type { PluginActionResult };
 
@@ -130,5 +132,45 @@ export function usePretendPluginState() {
     mutationFn: ({ id, ...body }: { id: string; scenario?: string; forgetSecrets?: boolean }) =>
       request<Plugin>(`${path(id)}/demo`, { method: "POST", body }),
     onSuccess: () => invalidate("plugins"),
+  });
+}
+
+/** The harness CLI this server installs for a harness plugin (workspace container only). */
+export const getHarnessInstall = (id: string) => request<HarnessInstall>(`${path(id)}/install`);
+/** Start installing the pinned CLI (the space's owner only); answers the status at once. */
+export const installHarness = (id: string) =>
+  request<HarnessInstall>(`${path(id)}/install`, { method: "POST" });
+
+/** How often the page asks again while an install runs. */
+export const HARNESS_INSTALL_POLL_MS = 1000;
+
+/**
+ * The install status of a harness plugin's CLI. Null when the plugin has none to install (404).
+ * Read again every second while an install runs.
+ */
+export function useHarnessInstall(id: string, enabled = true) {
+  const spaceId = useActiveSpaceId();
+  return useQuery({
+    queryKey: spaceKey(spaceId, "harness-install", id),
+    queryFn: async () => {
+      try {
+        return await getHarnessInstall(id);
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 404) return null;
+        throw err;
+      }
+    },
+    enabled: spaceId !== null && enabled,
+    refetchInterval: (q) =>
+      q.state.data?.state === "installing" ? HARNESS_INSTALL_POLL_MS : false,
+  });
+}
+
+export function useInstallHarness() {
+  const qc = useQueryClient();
+  const spaceId = useActiveSpaceId();
+  return useMutation({
+    mutationFn: installHarness,
+    onSuccess: (dto, id) => qc.setQueryData(spaceKey(spaceId, "harness-install", id), dto),
   });
 }
