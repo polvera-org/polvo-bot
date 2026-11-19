@@ -290,6 +290,7 @@ start_failed() {
 
 cmd_start() {
   ensure_runtime
+  take_lock
   require_own
   require_volumes
   cmd_pull
@@ -302,6 +303,7 @@ cmd_start() {
 
 cmd_stop() {
   ensure_runtime
+  take_lock
   require_own
   dc stop
   say "stopped (containers and volumes kept; polvo start starts it again)"
@@ -309,6 +311,7 @@ cmd_stop() {
 
 cmd_restart() {
   ensure_runtime
+  take_lock
   require_own
   # The whole project, never one service: test-db joins the workspace's namespace (README.md).
   dc stop
@@ -475,15 +478,37 @@ restore_snapshot() {
   done
 }
 
-# One upgrade, rollback or restore at a time on an install.
+# One command that changes the stack at a time on an install: upgrade, rollback, restore,
+# uninstall, start, stop, restart, and install.sh (N8). A child of the holder (the polvo start
+# install.sh runs, the install.sh polvo upgrade runs) shares it through POLVO_LOCK_OWNER, the
+# holder's pid. A lock whose pid no longer runs (kill -9, a crash, a reboot) is taken over, with a
+# warning, so it never blocks you for good.
 LOCK=""
 take_lock() {
-  local l=$DIR/.polvo.lock
+  local l=$DIR/.polvo.lock pid
+  pid=$(cat "$l/pid" 2>/dev/null || true)
+  if [ -n "${POLVO_LOCK_OWNER:-}" ] && [ "$pid" = "$POLVO_LOCK_OWNER" ]; then return 0; fi
   if ! mkdir "$l" 2>/dev/null; then
-    die "another upgrade, rollback or restore is running on this install (pid $(cat "$l/pid" 2>/dev/null || echo unknown)). If none is, remove the stale lock: rm -r $l"
+    pid=$(cat "$l/pid" 2>/dev/null || true)
+    case $pid in
+      "" | *[!0-9]*) die "another polvo command holds this install's lock ($l, no pid recorded). If none is running, remove it: rm -r $l" ;;
+    esac
+    if kill -0 "$pid" 2>/dev/null; then
+      die "another polvo command (upgrade, rollback, restore, uninstall, start, stop, restart or install.sh) is running on this install, pid $pid. Wait for it to end. If pid $pid is not polvo, remove the lock: rm -r $l"
+    fi
+    # Stale. Moved aside first, so two commands that both found it stale cannot both take it.
+    mv "$l" "$l.stale.$$" 2>/dev/null || die "the lock $l changed while it was checked; run this again"
+    if [ "$(cat "$l.stale.$$/pid" 2>/dev/null || true)" != "$pid" ]; then
+      mv "$l.stale.$$" "$l" 2>/dev/null || true
+      die "another polvo command took the lock just now; run this again"
+    fi
+    rm -rf -- "$l.stale.$$"
+    warn "took over a stale lock: pid $pid, which held it, no longer runs (killed or crashed). If it was an upgrade or a restore, check the install: polvo status; polvo doctor"
+    mkdir "$l" 2>/dev/null || die "another polvo command took the lock just now; run this again"
   fi
   LOCK=$l
   echo "$$" >"$LOCK/pid"
+  export POLVO_LOCK_OWNER=$$
   trap release_lock EXIT
 }
 release_lock() {
@@ -629,6 +654,7 @@ cmd_uninstall() {
     shift
   done
   ensure_runtime
+  take_lock
   # --remove-orphans only after this: every container of the project is this install's.
   require_own
   say "stopping and removing the containers and the network of project $PROJECT"

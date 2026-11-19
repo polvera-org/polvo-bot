@@ -312,10 +312,12 @@ fi
 STAGE=""
 SECRETS_STAGE=""
 GD_TMP=""
+LOCK=""
 cleanup() {
   [ -z "$STAGE" ] || rm -rf -- "$STAGE"
   [ -z "$SECRETS_STAGE" ] || rm -rf -- "$SECRETS_STAGE"
   [ -z "$GD_TMP" ] || rm -rf -- "$GD_TMP"
+  [ -z "$LOCK" ] || rm -rf -- "$LOCK"
 }
 trap cleanup EXIT
 
@@ -1634,6 +1636,42 @@ delete_orphan_volumes() {
   exit 0
 }
 
+# ── The install's lock ──────────────────────────────────────────────────────────────────────
+# The same lock as polvo's (bin/polvo, take_lock): one command that changes the stack at a time
+# (N8). Under polvo upgrade this script shares the upgrade's (POLVO_LOCK_OWNER); the polvo start it
+# runs shares this one. A lock whose pid no longer runs is taken over, with a warning.
+LOCK_HELD=0
+take_lock() {
+  local l=$DIR/.polvo.lock pid
+  [ "$DRY" -eq 0 ] && [ "$LOCK_HELD" -eq 0 ] || return 0
+  pid=$(cat "$l/pid" 2>/dev/null || true)
+  if [ -n "${POLVO_LOCK_OWNER:-}" ] && [ "$pid" = "$POLVO_LOCK_OWNER" ]; then
+    LOCK_HELD=1
+    return 0
+  fi
+  if ! mkdir "$l" 2>/dev/null; then
+    pid=$(cat "$l/pid" 2>/dev/null || true)
+    case $pid in
+      "" | *[!0-9]*) fail "another polvo command holds this install's lock ($l, no pid recorded). If none is running, remove it: rm -r $l" ;;
+    esac
+    if kill -0 "$pid" 2>/dev/null; then
+      fail "another polvo command (upgrade, rollback, restore, uninstall, start, stop, restart or install.sh) is running on this install, pid $pid. Wait for it to end, then run this again. If pid $pid is not polvo, remove the lock: rm -r $l"
+    fi
+    mv "$l" "$l.stale.$$" 2>/dev/null || fail "the lock $l changed while it was checked; run this again"
+    if [ "$(cat "$l.stale.$$/pid" 2>/dev/null || true)" != "$pid" ]; then
+      mv "$l.stale.$$" "$l" 2>/dev/null || true
+      fail "another polvo command took the lock just now; run this again"
+    fi
+    rm -rf -- "$l.stale.$$"
+    step "$CUR_STEP" warn "took over a stale lock: pid $pid, which held it, no longer runs (killed or crashed)"
+    mkdir "$l" 2>/dev/null || fail "another polvo command took the lock just now; run this again"
+  fi
+  LOCK=$l
+  LOCK_HELD=1
+  echo "$$" >"$LOCK/pid"
+  export POLVO_LOCK_OWNER=$$
+}
+
 # ── Main ────────────────────────────────────────────────────────────────────────────────────
 EXISTING=0
 EXISTING_DIR=0
@@ -1662,12 +1700,16 @@ main() {
     fi
     exec "$DIR/bin/polvo" upgrade "$VERSION" ${DIGEST:+--digest "$DIGEST"}
   fi
+  # An existing install is locked before anything is read for a change; a new one once its
+  # folder exists (a lock inside an empty folder would make it look taken).
+  [ "$EXISTING_DIR" -eq 0 ] || take_lock
   if ! detect_runtime; then
     install_runtime
   fi
   check_ownership
   size_resources
   prepare_dir
+  take_lock
   fetch_files
   choose_ports
   choose_subnet

@@ -7,7 +7,7 @@
 //
 //   node --test scripts/workspace-install.test.mjs
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   existsSync,
@@ -1702,7 +1702,50 @@ test("m5: polvo rollback verifies the walls; a held lock refuses a second upgrad
   mkdirSync(path.join(w.dir, ".polvo.lock"));
   r = polvo(w, ["upgrade", "0.2.0"]);
   assert.equal(r.code, 1, r.all);
-  assert.match(r.all, /another upgrade, rollback or restore is running/);
+  assert.match(r.all, /another polvo command holds this install's lock \(.*, no pid recorded\)/);
+});
+
+test("N8: a held lock stops uninstall, start, stop, restart and an install.sh re-run; nothing is touched", async () => {
+  const w = await installed();
+  const holder = spawn("/bin/sleep", ["30"]);
+  try {
+    const lock = path.join(w.dir, ".polvo.lock");
+    mkdirSync(lock);
+    writeFileSync(path.join(lock, "pid"), `${holder.pid}\n`);
+    const before = log(w).length;
+    for (const args of [["uninstall", "--delete-data", "--yes"], ["start"], ["stop"], ["restart"]]) {
+      const r = polvo(w, args);
+      assert.equal(r.code, 1, `${args.join(" ")}: ${r.all}`);
+      assert.match(r.all, new RegExp(`another polvo command .* is running on this install, pid ${holder.pid}`));
+    }
+    let r = run(w, ["--yes", "--no-open"]);
+    assert.equal(r.code, 1, r.all);
+    assert.match(r.all, /is running on this install, pid/);
+    r = run(w, ["--uninstall", "--yes"]);
+    assert.equal(r.code, 1, r.all);
+    assert.doesNotMatch(log(w).slice(before), /compose .* (down|stop|up)\b|volume rm|volume create/);
+    assert.ok(existsSync(path.join(lock, "pid")), "the holder's lock was removed");
+  } finally {
+    holder.kill();
+  }
+});
+
+test("N8: a lock left by a killed command (its pid gone) is taken over with a warning, then released", async () => {
+  const w = await installed();
+  const dead = spawnSync("/bin/sh", ["-c", "exit 0"]).pid;
+  const lock = path.join(w.dir, ".polvo.lock");
+  mkdirSync(lock);
+  writeFileSync(path.join(lock, "pid"), `${dead}\n`);
+  let r = polvo(w, ["stop"]);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, new RegExp(`took over a stale lock: pid ${dead}, which held it, no longer runs`));
+  assert.ok(!existsSync(lock), "the lock was left behind");
+  mkdirSync(lock);
+  writeFileSync(path.join(lock, "pid"), `${dead}\n`);
+  r = run(w, ["--yes", "--no-open"]);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, /took over a stale lock/);
+  assert.ok(!existsSync(lock), "install.sh left its lock behind");
 });
 
 test("uninstall: containers go, volumes stay; --delete-data --yes deletes exactly the three volumes", async () => {

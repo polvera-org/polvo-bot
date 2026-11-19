@@ -626,6 +626,13 @@ project holds a container or network without it, `start`, `stop`, `restart`, `up
 `rollback`, `restore` and `uninstall` refuse and change nothing. A start that fails because the
 API's boot self-test of the walls failed stops the stack and exits 5.
 
+One command that changes the stack runs at a time on an install: `start`, `stop`, `restart`,
+`upgrade`, `rollback`, `restore`, `uninstall` and an `install.sh` run (not `--dry-run`) take
+`<install dir>/.polvo.lock`, and a second one stops with the pid of the first (exit 1). What one
+of them runs itself (the `polvo start` of `install.sh`, the `install.sh` of `polvo upgrade`)
+shares its lock. A lock whose pid no longer runs (after a `kill -9` or a crash) is taken over with
+a warning; one with no pid in it is refused, with the `rm -r` to remove it.
+
 | Command | What |
 | --- | --- |
 | `polvo start` | Pull the image when missing, `up -d --wait` for the whole project, wait for `/health`. Starts polvo's own Colima profile first when the installer created it. |
@@ -657,8 +664,8 @@ the new image pulled before anything stops; `up -d --wait`, `/health` and `polvo
 pull fails nothing has stopped and `.env` is put back. When start, health or verify fails, the
 files from `rollback/` come back and the previous image starts again. Ctrl-C, a closed terminal or
 a kill after the snapshot puts the files and `.env` back too (if the new version had started, run
-`polvo start`). One upgrade, rollback or restore runs at a time (`<install dir>/.polvo.lock`; the
-message says how to remove a stale one). The migrations the new version ran are not undone (as on
+`polvo start`). One command that changes the stack runs at a time on an install (see
+[The polvo command](#the-polvo-command)). The migrations the new version ran are not undone (as on
 the homelab), and nothing checks that the previous version runs on the migrated schema; the backup
 taken first is the way back for the database (`polvo restore --force`). `polvo rollback` does the
 switch by hand and keeps today's `polvo.env`. On an install from a clone, `polvo upgrade` with no
