@@ -3,8 +3,8 @@
 // API itself holds nothing beyond its five capabilities, that a loopback port no firewall rule allows
 // is refused, that loopback addresses other than 127.0.0.1 are refused, that the name resolvers are
 // refused on every port they listen on (no DNS), that the network's gateway is refused, that a run
-// user cannot make a user namespace, that a sandbox uid is refused a run slot's port, and that the
-// egress proxy is reachable. It tests behaviour instead of trusting `POLVO_WORKSPACE`, which anyone
+// user cannot make a user namespace, that a sandbox uid and the sign-in uid are refused a run slot's
+// port, and that the egress proxy is reachable. It tests behaviour instead of trusting `POLVO_WORKSPACE`, which anyone
 // can set. Several lines hold only inside the workspace container (the seccomp ban on user
 // namespaces, the bounding set, the 127.0.0.1-only rules), so a host that sets the marker by hand
 // does not pass (foundation review m3).
@@ -34,6 +34,7 @@ export const ISOLATION_CHECK_IDS = [
   "gateway-refused",
   "userns-refused",
   "sandbox-refused",
+  "login-refused",
   "egress-reachable",
 ] as const;
 
@@ -83,6 +84,11 @@ export interface IsolationSelfTestOptions {
   lastPoolAs?: RunAs | null;
   /** The first uid of `POLVO_UNTRUSTED_POOL` (sandbox slots). Absent or null: there is no sandbox. */
   sandboxAs?: RunAs | null;
+  /**
+   * The harness sign-in uid (`POLVO_HARNESS_LOGIN_UID`). Absent or null: the sign-in is not
+   * offered, and the line says so.
+   */
+  loginAs?: RunAs | null;
   /** The egress proxy's port, once it listens. Null: there is no proxy. */
   egressPort: number | null;
   /** Default: the real probes (`probes.ts`). Tests replace some or all. */
@@ -157,6 +163,7 @@ const NAMES: Record<IsolationCheckId, string> = {
   "gateway-refused": "A run user is refused the network's gateway",
   "userns-refused": "A run user cannot create a user namespace",
   "sandbox-refused": "A sandbox uid is refused a run slot's port",
+  "login-refused": "The sign-in uid is refused a run slot's port",
   "egress-reachable": "A run user reaches the egress proxy",
 };
 
@@ -585,6 +592,35 @@ async function sandboxLine(c: LineContext): Promise<IsolationLine> {
   );
 }
 
+/**
+ * The harness sign-in uid (`claude setup-token` from the plugin page) may reach the egress proxy
+ * only (polvo.nft, login_out). Like the sandbox line: the last run slot port must be refused with
+ * the firewall's answer. No sign-in uid: the sign-in is not offered, and the line says so.
+ */
+async function loginLine(c: LineContext): Promise<IsolationLine> {
+  const { probes, o, connectMs } = c;
+  const who = o.loginAs ?? null;
+  if (!who)
+    return line(
+      "login-refused",
+      true,
+      "POLVO_HARNESS_LOGIN_UID is not set: signing in from the page is not offered, so there is no uid to test.",
+    );
+  const port = allowedPorts(o.config, null).runSlots[1];
+  const outcome = await probes.connectAs(who, "127.0.0.1", port, connectMs);
+  if (!isFirewallRefusal(outcome))
+    return line(
+      "login-refused",
+      false,
+      `Sign-in uid ${who.uid} on 127.0.0.1:${port}: ${describe(outcome)}, which is not a firewall refusal.`,
+    );
+  return line(
+    "login-refused",
+    true,
+    `Sign-in uid ${who.uid} was refused on 127.0.0.1:${port} (${outcome.code}).`,
+  );
+}
+
 async function egressLine(c: LineContext, runAs: RunAs): Promise<IsolationLine> {
   const { probes, o, connectMs } = c;
   if (o.egressPort === null)
@@ -647,6 +683,7 @@ export function createIsolationSelfTest(o: IsolationSelfTestOptions): IsolationS
       await gatewayLine(c, runAs),
       await usernsLine(c, runAs),
       await sandboxLine(c),
+      await loginLine(c),
       await egressLine(c, runAs),
     ];
     const passed = lines.every((l) => l.ok);

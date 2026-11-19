@@ -457,6 +457,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
     sandboxAs: engineConfig.untrustedPool
       ? { uid: engineConfig.untrustedPool.first, gid: engineConfig.untrustedPool.first }
       : null,
+    loginAs: config.harnessLoginUid != null ? { uid: config.harnessLoginUid, gid: config.harnessLoginUid } : null,
     egressPort,
     log: log.child({ area: "isolation" }),
     ...(opts.isolationProbes ? { probes: opts.isolationProbes } : {}),

@@ -189,6 +189,16 @@ describe("POLVO_REQUIRE_ISOLATION", () => {
     expect(problems({ POLVO_HARNESS_CHECK_UID: "abc" })).toMatch(/must be a uid/);
     expect(problems({ POLVO_HARNESS_CHECK_UID: "0" })).toMatch(/must be a uid/);
   });
+
+  it("POLVO_HARNESS_LOGIN_UID is a uid outside both pools, not the check uid", () => {
+    expect(loadConfig(BASE).harnessLoginUid).toBeNull();
+    expect(loadConfig({ ...BASE, POLVO_HARNESS_LOGIN_UID: "60997" }).harnessLoginUid).toBe(60997);
+    expect(problems({ POLVO_HARNESS_LOGIN_UID: "61003" })).toMatch(/POLVO_HARNESS_LOGIN_UID must lie outside/);
+    expect(problems({ POLVO_HARNESS_LOGIN_UID: "x" })).toMatch(/POLVO_HARNESS_LOGIN_UID must be a uid/);
+    expect(problems({ POLVO_HARNESS_LOGIN_UID: "60998", POLVO_HARNESS_CHECK_UID: "60998" })).toMatch(
+      /must differ from POLVO_HARNESS_CHECK_UID/,
+    );
+  });
 });
 
 // The owner's rule (design 14, amendment 2): isolated by default on every install; `none` only as
@@ -386,6 +396,8 @@ describe.skipIf(!reachable)("GET /api/instance/isolation", () => {
         ["userns-refused", true],
         // No sandbox uid given to this self-test: nothing to wall.
         ["sandbox-refused", true],
+        // Nor a sign-in uid.
+        ["login-refused", true],
         ["egress-reachable", false],
       ]);
     } finally {

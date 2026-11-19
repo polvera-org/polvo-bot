@@ -24,11 +24,17 @@ import {
   parseResolvConf,
   procNetAddress,
 } from "../../src/isolation/index.js";
-import type { IsolationProbes, IsolationReport, ProbeListener } from "../../src/isolation/index.js";
+import type {
+  ConnectOutcome,
+  IsolationProbes,
+  IsolationReport,
+  ProbeListener,
+} from "../../src/isolation/index.js";
 
 const RUN_AS = { uid: 61001, gid: 61001 };
 const LAST = { uid: 61008, gid: 61008 };
 const SANDBOX = { uid: 62001, gid: 62001 };
+const LOGIN = { uid: 60997, gid: 60997 };
 const ZERO = "0000000000000000";
 const CLEAN = { CapInh: ZERO, CapPrm: ZERO, CapEff: ZERO, CapBnd: ZERO, CapAmb: ZERO };
 const CONTAINER = {
@@ -640,6 +646,44 @@ describe("boot self-test", () => {
         ok: true,
         reason: expect.stringMatching(/POLVO_UNTRUSTED_POOL is not set/),
       });
+    });
+  });
+
+  describe("login-refused", () => {
+    it("checks the sign-in uid on the last run slot port, failing closed", async () => {
+      const asked: string[] = [];
+      const firewall = (port: number) =>
+        Promise.resolve<ConnectOutcome>(
+          port === 4422 ? { kind: "connected" } : { kind: "error", code: "EHOSTUNREACH" },
+        );
+      let r = await selfTest(
+        holding({
+          connectAs: (as, host, port) => {
+            if (as.uid === LOGIN.uid) asked.push(`${host}:${port}`);
+            return firewall(port);
+          },
+        }),
+        { loginAs: LOGIN },
+      ).run();
+      expect(asked).toEqual(["127.0.0.1:20399"]);
+      expect(lineOf(r, "login-refused").ok).toBe(true);
+      expect(lineOf(r, "login-refused").reason).toMatch(/Sign-in uid 60997 was refused/);
+      // Without its rule, nothing listening answers ECONNREFUSED: not the firewall.
+      r = await selfTest(
+        holding({
+          connectAs: (as, _h, port) =>
+            as.uid === LOGIN.uid
+              ? Promise.resolve<ConnectOutcome>({ kind: "error", code: "ECONNREFUSED" })
+              : firewall(port),
+        }),
+        { loginAs: LOGIN },
+      ).run();
+      expect(lineOf(r, "login-refused").ok).toBe(false);
+      expect(r.status).toBe("failed");
+      // No sign-in uid: the sign-in is not offered.
+      r = await selfTest(holding()).run();
+      expect(lineOf(r, "login-refused").ok).toBe(true);
+      expect(lineOf(r, "login-refused").reason).toMatch(/POLVO_HARNESS_LOGIN_UID is not set/);
     });
   });
 

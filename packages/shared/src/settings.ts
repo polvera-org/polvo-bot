@@ -71,6 +71,7 @@ export const isolationReportSchema = z.object({
         "gateway-refused",
         "userns-refused",
         "sandbox-refused",
+        "login-refused",
         "egress-reachable",
       ]),
       name: z.string(),
