@@ -96,24 +96,35 @@ any host where you are root. It has no `DAC_OVERRIDE`, so it cannot read `polvo`
 
 ## The seccomp profile
 
-`seccomp.json` is Podman's default profile (`containers/common`) with three changes, as tested in
-spike S3 (`docs/research/workspace-container-spike-s3.md`, section 4.3):
+`seccomp.json` is Docker's default profile with three changes, and nothing else. The base is
+`seccomp/default.json` of `github.com/moby/profiles/seccomp` v0.1.0, the version Docker Engine
+29.1.3 builds in (its `go.mod`). The changes refuse namespace creation even to a process that
+holds `CAP_SYS_ADMIN`; Docker's default already refuses it to everyone else, and this container
+never has that capability:
 
-- `clone` is allowed only without namespace flags (`(flags & 0x7E020000) == 0`);
-- `clone3` returns `ENOSYS`, so the C library falls back to `clone`;
-- `unshare` returns `EPERM`.
+- `clone`, `clone3` and `unshare` are taken out of the rule that allows a list of syscalls to
+  holders of `CAP_SYS_ADMIN`;
+- the rule that allows `clone` without namespace flags (`(flags & 0x7E020000) == 0`, both the
+  general and the s390 form) no longer excludes holders of `CAP_SYS_ADMIN`;
+- the rule that makes `clone3` return `ENOSYS` (the C library then falls back to `clone`) no
+  longer excludes holders of `CAP_SYS_ADMIN`.
 
-Why: Podman's default lets any process create user namespaces (`clone`, `clone3` and `unshare`
-are allowed unconditionally). Docker's default allows namespace creation only with
-`CAP_SYS_ADMIN`, which this container never has. Shipping one profile makes the result the same
-on every runtime: no pool user can make a namespace, whichever engine runs the container.
-Compared with Docker's default, these three rules refuse namespace creation even when
-`CAP_SYS_ADMIN` is present. The rest of the allow list is Podman's and was not diffed line by line
-against Docker's; syscalls it allows that Docker gates on a capability (`mount`, for example) are
-still refused by the kernel without that capability. `setns` stays allowed, as in Podman's default (Docker's
-allows it only with `CAP_SYS_ADMIN`); the kernel still refuses it without `CAP_SYS_ADMIN` over the
-namespace to join, and no pool user can create one. The `clone` rule reads the flags from the
-first argument, which is right on arm64 and amd64 (not on s390x).
+Diffed by script against that `default.json`, rule by rule: `defaultAction`, `defaultErrnoRet`
+(`EPERM`) and `archMap` are equal, both have 31 rules, and only rules 15 to 18 differ, as above.
+Re-diff when Docker Engine moves to another `moby/profiles/seccomp` version.
+
+Why ship a profile at all: Podman's default lets any process create user namespaces, and the
+result must be the same on every runtime (design 14, amendment 4). Why Docker's and not Podman's
+(the first version of this file, foundation review M2): Podman's allowed what Docker's refuses.
+`keyctl` (the kernel keyring is not namespaced; a pool uid could list the keyring of the same uid
+on the host and in every other container), `syslog` and `fanotify_init` were reachable without a
+capability, and `mount`, `umount2`, `pivot_root`, `setns`, `reboot`, `ptrace` (Docker allows it
+from kernel 4.8), `process_vm_readv`/`writev`, `pidfd_getfd`, `get_mempolicy`, `mbind`,
+`set_mempolicy` and the `fs*`/`open_tree`/`move_mount` family were allowed where Docker gates them
+on a capability. All of those now follow Docker's rules. The `clone` rule reads the flags from the
+first argument, which is right on arm64 and amd64; s390 has its own rule. Checked on Docker Desktop
+(arm64): with this profile and no-new-privileges, `keyctl show @u` as a pool uid is refused, and
+`unshare --user` is refused. Not yet run under Podman.
 
 ## Health
 
