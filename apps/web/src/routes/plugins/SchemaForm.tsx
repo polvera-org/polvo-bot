@@ -17,16 +17,27 @@ export function SchemaForm({
   plugin,
   form,
   onSubmit,
+  tucked,
 }: {
   plugin: Plugin;
   form: SchemaFormState;
   onSubmit: () => void;
+  /**
+   * Fields another way fills (a sign-in fills the token): kept, but behind a toggle with this
+   * summary, so the page leads with the easier way.
+   */
+  tucked?: { keys: string[]; summary: string };
 }) {
-  const main = form.fields.filter((f) => !f.advanced);
-  const advanced = form.fields.filter((f) => f.advanced);
+  const isTucked = (f: SettingsField) => tucked?.keys.includes(f.key) ?? false;
+  const main = form.fields.filter((f) => !f.advanced && !isTucked(f));
+  const advanced = form.fields.filter((f) => f.advanced && !isTucked(f));
+  const aside = form.fields.filter(isTucked);
   // Open "Advanced" the first time a problem is inside it, and leave it open after that.
   const [opened, setOpened] = useState(false);
   if (!opened && advanced.some((f) => form.issues[f.key])) setOpened(true);
+  // The same for the tucked fields.
+  const [asideOpened, setAsideOpened] = useState(false);
+  if (!asideOpened && aside.some((f) => form.issues[f.key])) setAsideOpened(true);
   return (
     <FormStack
       className="schema-form"
@@ -38,6 +49,19 @@ export function SchemaForm({
       {main.map((f) => (
         <Field key={f.key} field={f} plugin={plugin} form={form} />
       ))}
+      {aside.length > 0 && tucked ? (
+        <Disclosure
+          key={asideOpened ? "aside-open" : "aside-closed"}
+          summary={tucked.summary}
+          defaultOpen={asideOpened}
+        >
+          <div className="schema-form__advanced">
+            {aside.map((f) => (
+              <Field key={f.key} field={f} plugin={plugin} form={form} />
+            ))}
+          </div>
+        </Disclosure>
+      ) : null}
       {advanced.length > 0 ? (
         <Disclosure key={opened ? "open" : "closed"} summary="Advanced" defaultOpen={opened}>
           <div className="schema-form__advanced">

@@ -1,6 +1,7 @@
 import type {
   HarnessDto,
   HarnessInstallDto,
+  HarnessSignInDto,
   PluginActionResult,
   PluginConfigIssues,
   PluginDto,
@@ -16,6 +17,7 @@ import { isMockTransport } from "./transport";
 
 export type Plugin = PluginDto;
 export type HarnessInstall = HarnessInstallDto;
+export type HarnessSignIn = HarnessSignInDto;
 export type Harness = HarnessDto;
 export type { PluginActionResult };
 
@@ -173,4 +175,62 @@ export function useInstallHarness() {
     mutationFn: installHarness,
     onSuccess: (dto, id) => qc.setQueryData(spaceKey(spaceId, "harness-install", id), dto),
   });
+}
+
+/**
+ * Signing a harness CLI in from the page ("Log in with your Claude account", workspace container
+ * only): the server runs the CLI's own sign-in, shows its link, and takes the code.
+ */
+export const getHarnessSignIn = (id: string) => request<HarnessSignIn>(`${path(id)}/sign-in`);
+export const startHarnessSignIn = (id: string) =>
+  request<HarnessSignIn>(`${path(id)}/sign-in`, { method: "POST" });
+export const sendHarnessSignInCode = (id: string, sessionId: string, code: string) =>
+  request<HarnessSignIn>(`${path(id)}/sign-in/code`, { method: "POST", body: { sessionId, code } });
+export const cancelHarnessSignIn = (id: string, sessionId: string) =>
+  request<HarnessSignIn>(`${path(id)}/sign-in/cancel`, { method: "POST", body: { sessionId } });
+
+/** How often the page asks again while a sign-in runs. */
+export const HARNESS_SIGN_IN_POLL_MS = 1000;
+const SIGN_IN_RUNNING = new Set(["starting", "waiting", "checking"]);
+
+/**
+ * A harness plugin's sign-in from the page. Null when the plugin has none (404). Read again every
+ * second while one runs, so the link, the check and the end show without a reload.
+ */
+export function useHarnessSignIn(id: string, enabled = true) {
+  const spaceId = useActiveSpaceId();
+  return useQuery({
+    queryKey: spaceKey(spaceId, "harness-sign-in", id),
+    queryFn: async () => {
+      try {
+        return await getHarnessSignIn(id);
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 404) return null;
+        throw err;
+      }
+    },
+    enabled: spaceId !== null && enabled,
+    refetchInterval: (q) =>
+      SIGN_IN_RUNNING.has(q.state.data?.session?.state ?? "") ? HARNESS_SIGN_IN_POLL_MS : false,
+  });
+}
+
+/** Start, send the code, cancel: each answers the fresh status, which replaces the cached one. */
+export function useHarnessSignInActions(id: string) {
+  const qc = useQueryClient();
+  const spaceId = useActiveSpaceId();
+  const put = (dto: HarnessSignIn) =>
+    qc.setQueryData(spaceKey(spaceId, "harness-sign-in", id), dto);
+  return {
+    start: useMutation({ mutationFn: () => startHarnessSignIn(id), onSuccess: put }),
+    send: useMutation({
+      mutationFn: ({ sessionId, code }: { sessionId: string; code: string }) =>
+        sendHarnessSignInCode(id, sessionId, code),
+      onSuccess: put,
+    }),
+    cancel: useMutation({
+      mutationFn: (sessionId: string) => cancelHarnessSignIn(id, sessionId),
+      onSuccess: put,
+    }),
+  };
 }

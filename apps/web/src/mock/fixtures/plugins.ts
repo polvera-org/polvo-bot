@@ -47,7 +47,7 @@ export const pluginManifests: PluginManifest[] = [
     ],
     needs: [
       "Claude Code installed on this machine.",
-      "A Claude sign-in: either signed in on this machine, or a token pasted below.",
+      "A Claude sign-in: signed in on this machine, signed in from this page, or a token pasted below.",
     ],
     requires: [],
     contributes: {
@@ -74,7 +74,7 @@ export const pluginManifests: PluginManifest[] = [
           key: "token",
           kind: "secret",
           label: "Claude sign-in token",
-          help: "Not needed on your own computer: polvo uses the Claude Code you are signed in with. On a server, run `claude setup-token` in a terminal and paste the result. An Anthropic API key (starts with sk-ant-) works too.",
+          help: "A token from `claude setup-token`, run on any computer with Claude Code, or an Anthropic API key. Signing in with your Claude account on this page fills it for you where the page offers that. In development the account you are signed in with is used when this is empty.",
           credentialType: "api_key",
         },
         {
@@ -501,6 +501,17 @@ export interface PluginRuntimeRow {
   installStartedAt?: string;
   /** Claude, Cursor: what the last pretend install said when it failed. */
   installError?: string;
+  /** Claude: the pretend "Log in with your Claude account" (`/plugins/:id/sign-in`). */
+  signIn?: {
+    id: string;
+    state: "starting" | "waiting" | "checking" | "signed_in" | "failed" | "cancelled" | "expired";
+    /** When it entered this state. */
+    at: string;
+    expiresAt: string;
+    error: string | null;
+    /** Set once a code was sent: whether Claude "accepts" it. */
+    accepted?: boolean;
+  };
   /** Cursor: "Check tools" passed on the installed CLI, so Polvo's tools may be on. */
   toolsChecked?: boolean;
   /** Cursor: the last "Check tools" failed. */

@@ -3,6 +3,9 @@ import {
   type AgentProgramOption,
   type HarnessDto,
   type HarnessInstallDto,
+  type HarnessSignInDto,
+  harnessSignInCancelInput,
+  harnessSignInCodeInput,
   type PluginActionResult,
   type PluginDto,
   type PluginHealth,
@@ -17,7 +20,7 @@ import {
   type PluginScenario,
 } from "../fixtures/plugins";
 import { connectionFor, isGithubScenario } from "../fixtures/github";
-import { HttpError, invalid, notFound, parse, route, type MockContext } from "../http";
+import { HttpError, conflict, invalid, notFound, parse, route, type MockContext } from "../http";
 import { T, type AgentRow, type AutomationRow, type PluginStateRow } from "../types";
 import { installEntry } from "./market";
 import { inSpace } from "./util";
@@ -116,6 +119,66 @@ function installDto(ctx: MockContext, id: string): HarnessInstallDto {
     installed: missing ? null : pin.version,
     state: rt.installError ? "failed" : "idle",
     error: rt.installError ?? null,
+  };
+}
+
+/**
+ * The mock plays "Log in with your Claude account" in the workspace container: the link after
+ * `SIGN_IN_LINK_MS`, then the code. A code `<8 or more characters>#<MOCK_SIGN_IN_STATE>` is
+ * accepted, one starting with "refused" is turned down the way Claude does, any other shape is a
+ * 400 on the field. The token is never kept: only that the slot holds one.
+ */
+export const SIGN_IN_LINK_MS = 400;
+export const SIGN_IN_CHECK_MS = 600;
+const SIGN_IN_SLOT: Record<string, string> = { claude: "token" };
+export const MOCK_SIGN_IN_STATE = "mockStateMockStateMockState00";
+export const MOCK_SIGN_IN_URL = `https://claude.com/cai/oauth/authorize?code=true&client_id=9d1c250a-e61b-44d9-88ed-5944d1962f5e&response_type=code&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback&scope=user%3Ainference&code_challenge=mockChallengeMockChallengeMockChallenge00&code_challenge_method=S256&state=${MOCK_SIGN_IN_STATE}`;
+const WHOLE_CODE = "Paste the whole code from the Claude page: two parts joined by #.";
+
+function signInDto(ctx: MockContext, id: string): HarnessSignInDto {
+  const slot = SIGN_IN_SLOT[id];
+  const pin = PINNED[id];
+  if (!slot || !pin) throw notFound("A sign-in for that plugin");
+  const rt = runtimeOf(ctx, id);
+  let s = rt.signIn;
+  const since = s ? Date.parse(ctx.now()) - Date.parse(s.at) : 0;
+  const move = (next: Partial<NonNullable<PluginRuntimeRow["signIn"]>>, extra = {}) => {
+    s = { ...s!, ...next, at: ctx.now() };
+    ctx.db.table<PluginRuntimeRow>(RUNTIME).update(rt.id, { signIn: s, ...extra });
+  };
+  if (s?.state === "starting" && since >= SIGN_IN_LINK_MS) move({ state: "waiting" });
+  if (s?.state === "waiting" && Date.parse(ctx.now()) > Date.parse(s.expiresAt))
+    move({ state: "expired" });
+  if (s?.state === "checking" && since >= SIGN_IN_CHECK_MS)
+    move(
+      s.accepted
+        ? { state: "signed_in" }
+        : {
+            state: "failed",
+            error:
+              "Claude did not accept that code. It may be incomplete, used already, or from an earlier try. Start again to get a new link.",
+          },
+      s.accepted
+        ? { secretsSet: [...new Set([...rt.secretsSet, slot])], checkedAt: ctx.now() }
+        : {},
+    );
+  const missing = rt.scenario === "not_installed" || rt.scenario === "install_fails";
+  return {
+    pluginId: id,
+    name: pin.name,
+    available: true,
+    reason: null,
+    installed: !missing,
+    slot,
+    session: s
+      ? {
+          id: s.id,
+          state: s.state,
+          url: s.state === "waiting" ? MOCK_SIGN_IN_URL : null,
+          expiresAt: s.expiresAt,
+          error: s.error,
+        }
+      : null,
   };
 }
 
@@ -693,7 +756,11 @@ export const routes = [
     if (v.forgetSecrets) patch.secretsSet = [];
     // A new demo state starts without a pretend install running or failed.
     if (v.scenario !== undefined)
-      Object.assign(patch, { installStartedAt: undefined, installError: undefined });
+      Object.assign(patch, {
+        installStartedAt: undefined,
+        installError: undefined,
+        signIn: undefined,
+      });
     ctx.db.table<PluginRuntimeRow>(RUNTIME).update(rt.id, { ...patch, checkedAt: ctx.now() });
     return toDto(ctx, id);
   }),
@@ -708,6 +775,69 @@ export const routes = [
         .table<PluginRuntimeRow>(RUNTIME)
         .update(runtimeOf(ctx, id).id, { installStartedAt: ctx.now(), installError: undefined });
     return installDto(ctx, id);
+  }),
+
+  route("GET", "/plugins/:id/sign-in", (ctx) => signInDto(ctx, ctx.params.id ?? "")),
+
+  route("POST", "/plugins/:id/sign-in", (ctx) => {
+    const id = ctx.params.id ?? "";
+    const now = signInDto(ctx, id);
+    if (!now.installed)
+      throw conflict(`${now.name} is not installed on this server yet. Install it first.`);
+    const running = ["starting", "waiting", "checking"].includes(now.session?.state ?? "");
+    if (!running)
+      ctx.db.table<PluginRuntimeRow>(RUNTIME).update(runtimeOf(ctx, id).id, {
+        signIn: {
+          id: ctx.uuid(),
+          state: "starting",
+          at: ctx.now(),
+          expiresAt: new Date(Date.parse(ctx.now()) + 10 * 60_000).toISOString(),
+          error: null,
+        },
+      });
+    return signInDto(ctx, id);
+  }),
+
+  route("POST", "/plugins/:id/sign-in/code", (ctx) => {
+    const id = ctx.params.id ?? "";
+    const v = parse(harnessSignInCodeInput, ctx.body);
+    const now = signInDto(ctx, id);
+    if (!now.session || now.session.id !== v.sessionId)
+      throw new HttpError("not_found", "That sign-in is over. Start again to get a new link.");
+    if (now.session.state !== "waiting") throw conflict("That sign-in is not waiting for a code.");
+    const [first, second, ...rest] = v.code.trim().split("#");
+    const bad = (message: string) =>
+      invalid(message, { reason: "bad_code", issues: [{ key: "code", message }] });
+    if (!first || !second || rest.length > 0 || first.length < 8) throw bad(WHOLE_CODE);
+    if (second !== MOCK_SIGN_IN_STATE)
+      throw bad(
+        "That code belongs to another sign-in. Open the link shown here, then paste the code it gives you.",
+      );
+    const rt = runtimeOf(ctx, id);
+    ctx.db.table<PluginRuntimeRow>(RUNTIME).update(rt.id, {
+      signIn: {
+        ...rt.signIn!,
+        state: "checking",
+        at: ctx.now(),
+        accepted: !first.startsWith("refused"),
+      },
+    });
+    return signInDto(ctx, id);
+  }),
+
+  route("POST", "/plugins/:id/sign-in/cancel", (ctx) => {
+    const id = ctx.params.id ?? "";
+    const v = parse(harnessSignInCancelInput, ctx.body);
+    const now = signInDto(ctx, id);
+    if (!now.session || now.session.id !== v.sessionId)
+      throw new HttpError("not_found", "That sign-in is over.");
+    if (["starting", "waiting", "checking"].includes(now.session.state)) {
+      const rt = runtimeOf(ctx, id);
+      ctx.db.table<PluginRuntimeRow>(RUNTIME).update(rt.id, {
+        signIn: { ...rt.signIn!, state: "cancelled", at: ctx.now() },
+      });
+    }
+    return signInDto(ctx, id);
   }),
 
   route("GET", "/harnesses", (ctx) => {

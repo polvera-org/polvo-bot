@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { PLUGINS_REFRESH_MS } from "../src/api";
 import { spaceKey } from "../src/api/queryClient";
+import { MOCK_SIGN_IN_STATE, MOCK_SIGN_IN_URL } from "../src/mock/domains/plugins";
 import { SPACE } from "../src/mock/fixtures/ids";
 import { setActiveSpaceId } from "../src/state/activeSpace";
 import { mountApp, renderApp, startMockServer } from "./helpers";
@@ -580,5 +581,131 @@ describe("the harness CLI this server installs (the mock plays the workspace con
     await screen.findByRole("heading", { level: 2, name: "Is it working?" });
     expect(screen.queryByText(/installed on this server/)).toBeNull();
     expect(screen.queryByRole("button", { name: /^Install / })).toBeNull();
+  });
+});
+
+describe("Log in with your Claude account (the mock plays the workspace container)", () => {
+  async function openIn(scenario: string) {
+    const server = startMockServer();
+    setActiveSpaceId(SPACE.polvera);
+    await server.fetch(`/api/plugins/claude/demo`, {
+      method: "POST",
+      headers: { "x-space-id": SPACE.polvera, "content-type": "application/json" },
+      body: JSON.stringify({ scenario }),
+    });
+    return { server, ...mountApp(`/plugins/claude`) };
+  }
+  /** A stand-in for the tab the click opens: blank, then sent to the link. */
+  function fakeTab() {
+    const tab = {
+      opener: {} as unknown,
+      closed: false,
+      close: vi.fn(),
+      location: { replace: vi.fn() },
+    };
+    const open = vi.spyOn(window, "open").mockReturnValue(tab as unknown as Window);
+    return { tab, open };
+  }
+
+  it("leads with the button, opens the tab in the click, shows the link, takes the code, and saves", async () => {
+    const user = userEvent.setup();
+    const { tab, open } = fakeTab();
+    const { server } = await openIn("not_signed_in");
+    const button = await screen.findByRole("button", { name: "Log in with your Claude account" });
+    // Pasting a token is still there, tucked away.
+    expect(screen.getByRole("button", { name: /Paste a token instead/ })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+    expect(screen.queryByPlaceholderText("Paste it here")).toBeNull();
+
+    await user.click(button);
+    expect(open).toHaveBeenCalledWith("", "_blank");
+    expect(tab.opener).toBeNull();
+    const field = await screen.findByLabelText("Code from the Claude page", {}, { timeout: 4000 });
+    expect(tab.location.replace).toHaveBeenCalledWith(MOCK_SIGN_IN_URL);
+    expect(screen.getByRole("group", { name: "Link to sign in to Claude" })).toHaveTextContent(
+      MOCK_SIGN_IN_URL,
+    );
+    expect(screen.getByRole("button", { name: "Copy link" })).toBeInTheDocument();
+    expect(screen.getByText(/The link works until/)).toBeInTheDocument();
+
+    // "Open the Claude page" opens the link itself, with no opener.
+    await user.click(screen.getByRole("button", { name: "Open the Claude page" }));
+    expect(open).toHaveBeenLastCalledWith(MOCK_SIGN_IN_URL, "_blank", "noopener,noreferrer");
+
+    // A code of the wrong shape is refused on the field and the sign-in keeps waiting.
+    await user.type(field, "not-a-code");
+    await user.click(screen.getByRole("button", { name: "Submit" }));
+    expect(
+      await screen.findByText(/Paste the whole code from the Claude page/),
+    ).toBeInTheDocument();
+
+    await user.clear(field);
+    await user.type(field, `abcdefgh12#${MOCK_SIGN_IN_STATE}`);
+    await user.click(screen.getByRole("button", { name: "Submit" }));
+    expect(await screen.findByText("Signed in", {}, { timeout: 4000 })).toBeInTheDocument();
+    // The token is in the plugin's token field now, and the check says so.
+    await waitFor(async () =>
+      expect(
+        (await plugins(server, SPACE.polvera)).find((p) => p.id === "claude")?.state.secretsSet,
+      ).toContain("token"),
+    );
+    expect(
+      await screen.findByText("With the token you saved", {}, { timeout: 4000 }),
+    ).toBeInTheDocument();
+    open.mockRestore();
+  }, 15_000);
+
+  it("a code Claude turns down ends the sign-in with why, and offers to start again", async () => {
+    const user = userEvent.setup();
+    const { open } = fakeTab();
+    await openIn("not_signed_in");
+    await user.click(
+      await screen.findByRole("button", { name: "Log in with your Claude account" }),
+    );
+    const field = await screen.findByLabelText("Code from the Claude page", {}, { timeout: 4000 });
+    await user.type(field, `refusedcode#${MOCK_SIGN_IN_STATE}`);
+    await user.click(screen.getByRole("button", { name: "Submit" }));
+    const title = await screen.findByText("The sign-in did not finish.", {}, { timeout: 4000 });
+    expect(title.closest(".polvo-banner")).toHaveClass("polvo-banner--danger");
+    expect(screen.getByText(/Claude did not accept that code/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Start again" })).toBeInTheDocument();
+    open.mockRestore();
+  }, 15_000);
+
+  it("Cancel ends it and brings the button back; a blocked tab still leaves the link to open", async () => {
+    const user = userEvent.setup();
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    await openIn("not_signed_in");
+    await user.click(
+      await screen.findByRole("button", { name: "Log in with your Claude account" }),
+    );
+    await screen.findByRole("button", { name: "Open the Claude page" }, { timeout: 4000 });
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(
+      await screen.findByRole("button", { name: "Log in with your Claude account" }),
+    ).toBeInTheDocument();
+    open.mockRestore();
+  }, 15_000);
+
+  it("offers the install first when the CLI is not on the server", async () => {
+    await openIn("not_installed");
+    expect(
+      await screen.findByText(
+        /To log in with your Claude account, install Claude Code on this server first/,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Log in with your Claude account" })).toBeNull();
+    // The one Install button, under "Is it working?".
+    expect(screen.getAllByRole("button", { name: "Install Claude Code" })).toHaveLength(1);
+  });
+
+  it("a plugin with no sign-in keeps its token field in the open", async () => {
+    renderApp("/plugins/cursor", polvera);
+    await screen.findByRole("heading", { level: 1, name: /Cursor/ });
+    await screen.findByRole("heading", { level: 2, name: "What it needs from you" });
+    expect(screen.queryByRole("button", { name: /Log in with your/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Paste a token instead/ })).toBeNull();
   });
 });

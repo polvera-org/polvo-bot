@@ -161,6 +161,38 @@
   overflow-wrap: anywhere;
 }
 
+/* ---- signing the CLI in from the page (workspace container): button, link, code ---- */
+
+.harness-sign-in {
+  display: grid;
+  gap: var(--polvo-space-3);
+  min-width: 0;
+  max-width: 40rem;
+}
+.harness-sign-in__line {
+  margin: 0;
+  font-weight: var(--polvo-weight-bold);
+  color: var(--polvo-text);
+}
+.harness-sign-in__sub {
+  display: flex;
+  align-items: center;
+  gap: var(--polvo-space-2);
+  margin: 0;
+  color: var(--polvo-text-muted);
+  overflow-wrap: anywhere;
+}
+.harness-sign-in__link {
+  display: grid;
+  gap: var(--polvo-space-2);
+  min-width: 0;
+}
+.harness-sign-in__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--polvo-space-2);
+}
+
 /* ---- is it working? One line with a mark, the fix, then the checks as ruled facts ---- */
 
 .plugin-status {

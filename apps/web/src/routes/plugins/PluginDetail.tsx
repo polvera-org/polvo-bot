@@ -32,6 +32,7 @@ import { useActiveSpaceId } from "../../state/activeSpace";
 import { Brought } from "./Brought";
 import { DemoStates } from "./DemoStates";
 import { HarnessInstall } from "./HarnessInstall";
+import { HarnessSignIn, useSignInFor } from "./HarnessSignIn";
 import { SwitchOffDialog } from "./Dialogs";
 import { hasImpact, impactOf, joinNames, markOf, PluginIcon, Rich, type Impact } from "./model";
 import { SchemaForm } from "./SchemaForm";
@@ -83,6 +84,8 @@ function Loaded({ plugin, all }: { plugin: Plugin; all: Plugin[] }) {
   const spaceId = useActiveSpaceId();
   const spaceName = spaces.data?.find((s) => s.id === spaceId)?.name ?? "this space";
   const form = useSchemaForm(plugin);
+  // Where the server can sign the CLI in, that leads; pasting a token is tucked away below it.
+  const signIn = useSignInFor(plugin);
   const [saving, setSaving] = useState(false);
   const [confirmOff, setConfirmOff] = useState<Impact | null>(null);
   const m = markOf(plugin);
@@ -285,8 +288,18 @@ function Loaded({ plugin, all }: { plugin: Plugin; all: Plugin[] }) {
           }
         >
           <SetupGuide plugin={plugin} />
+          {signIn ? <HarnessSignIn plugin={plugin} signIn={signIn} /> : null}
           {plugin.settings.fields.length > 0 ? (
-            <SchemaForm plugin={plugin} form={form} onSubmit={() => void save()} />
+            <SchemaForm
+              plugin={plugin}
+              form={form}
+              onSubmit={() => void save()}
+              tucked={
+                signIn?.available
+                  ? { keys: [signIn.slot], summary: "Paste a token instead" }
+                  : undefined
+              }
+            />
           ) : (
             <p className="plugin__quiet">Nothing to set up. It works as soon as it is on.</p>
           )}
