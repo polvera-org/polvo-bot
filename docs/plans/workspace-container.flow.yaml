@@ -173,13 +173,29 @@ steps:
     title: "Foundation fixes from the review (failed): DNS still open on the resolver's real port and the self-test passes anyway (B1); a deleted space's uid released while its processes run (M1); seccomp wider than Docker's default (M2); minors m1 to m7"
     depends_on: ["review-foundation"]
     artifacts: ["deploy/homelab/polvo.nft", "deploy/workspace/seccomp.json", "apps/api/src/purge.ts", "packages/engine/src/isolation"]
+    status: done
+
+  - id: node26
+    phase: implement
+    agent: ada
+    title: "Node 26: require it everywhere (.nvmrc, engines, image, CI, docs). Node 26 no longer ships corepack, so pnpm comes another way in deploy.sh and the engine's sandbox shim"
+    depends_on: ["foundation-fix"]
+    artifacts: [".nvmrc", "package.json", "deploy/workspace/Dockerfile", "deploy/homelab/deploy.sh"]
     status: doing
+
+  - id: homelab-suite
+    phase: verify
+    agent: nova
+    title: "Full run on the homelab (Linux Docker, amd64, Node 26): build, every test suite, and pnpm test:isolation in the real image"
+    depends_on: ["foundation-fix", "node26"]
+    artifacts: ["docs/research/workspace-container-homelab-run.md"]
+    status: todo
 
   - id: review-foundation-fix
     phase: verify
     agent: nebula
     title: "Re-check the foundation fixes, with the full isolation suite run in the real image"
-    depends_on: ["foundation-fix"]
+    depends_on: ["foundation-fix", "homelab-suite"]
     artifacts: ["docs/reviews/workspace-container-foundation.md"]
     status: todo
 
