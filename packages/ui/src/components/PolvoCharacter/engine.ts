@@ -353,7 +353,9 @@ const EYES: Readonly<Record<EyeName, EyeShape>> = {
   up: { w: 0, h: 0, t: 1, s: 1, x: 0.9, y: -0.9, r: 0 },
   arc: { w: 1.45, h: 1.15, t: 0, s: 1, x: 0, y: 0.2, r: 0 },
   closed: { w: 1.45, h: -0.75, t: 0, s: 1, x: 0, y: 0.3, r: 0 },
-  focus: { w: 1.0, h: 0, t: 0.3, s: 1, x: 0, y: 0.25, r: 0 },
+  /* awake and on its work: open dots, a touch smaller, looking down at what the hands do. (It
+     was a short flat line, which read as shut eyes: asleep at the desk.) */
+  focus: { w: 0, h: 0, t: 1, s: 0.9, x: 0, y: 0.55, r: 0 },
   worry: { w: 1.15, h: 0, t: 0, s: 1, x: 0, y: 0.1, r: 20 },
 };
 
