@@ -439,13 +439,14 @@ export function harnessInstallDto(s: HarnessInstallStatus): HarnessInstallDto {
 }
 
 /** A harness sign-in's status. The link is the one the CLI printed, already checked by the recipe. */
-export function harnessSignInDto(s: LoginStatus): HarnessSignInDto {
+export function harnessSignInDto(s: LoginStatus, slot: string): HarnessSignInDto {
   return {
     pluginId: s.pluginId,
     name: s.name,
     available: s.available,
     reason: s.reason,
     installed: s.installed,
+    slot,
     session: s.session
       ? {
           id: s.session.id,

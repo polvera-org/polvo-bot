@@ -80,6 +80,7 @@ describe.skipIf(!reachable)("harness sign-in routes", () => {
     expect(harnessSignInSchema.parse(before.json())).toMatchObject({
       available: true,
       installed: true,
+      slot: "token",
       session: null,
     });
 

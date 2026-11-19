@@ -338,23 +338,23 @@ export function pluginRoutes(app: ZApp, ctx: RouteContext): void {
   };
   const signIn = async (req: FastifyRequest & { params: { id: string } }) => {
     const login = deps.harnessLogin;
-    if (!login?.ids().includes(req.params.id)) throw notFound("A sign-in for that plugin");
+    const slot = deps.harnessLoginSlots?.[req.params.id];
+    if (!login?.ids().includes(req.params.id) || !slot) throw notFound("A sign-in for that plugin");
     await requireSpaceOwner(req, "Only the space's owner can sign this in.");
-    return { login, id: req.params.id, owner: { spaceId: spaceOf(req).id, userId: userOf(req).id } };
+    return { login, id: req.params.id, slot, owner: { spaceId: spaceOf(req).id, userId: userOf(req).id } };
   };
 
   app.get("/api/plugins/:id/sign-in", { schema: { params: idParam, response: { 200: harnessSignInSchema } } }, async (req) => {
-    const { login, id, owner } = await signIn(req);
-    return harnessSignInDto((await login.status(id, owner))!);
+    const { login, id, slot, owner } = await signIn(req);
+    return harnessSignInDto((await login.status(id, owner))!, slot);
   });
 
   app.post("/api/plugins/:id/sign-in", { schema: { params: idParam, response: { 200: harnessSignInSchema } } }, async (req, reply) => {
-    const { login, id, owner } = await signIn(req);
+    const { login, id, slot, owner } = await signIn(req);
     const claim = await withLandlordDb((db) => getBootstrap(db));
     const manifest = deps.kernel.manifests().find((m) => m.id === id);
-    const slot = deps.harnessLoginSlots?.[id];
-    const field = manifest && slot ? fieldsOf(manifest).find((f) => f.key === slot && f.kind === "secret") : undefined;
-    if (!manifest || !slot || !field) throw notFound("A sign-in for that plugin");
+    const field = manifest ? fieldsOf(manifest).find((f) => f.key === slot && f.kind === "secret") : undefined;
+    if (!manifest || !field) throw notFound("A sign-in for that plugin");
     if (claim?.ownerUserId !== owner.userId)
       throw new ApiError("forbidden", `Only the owner of this server can sign ${manifest.name} in from here: it runs on the server.`);
     limit(startLimit, req, reply);
@@ -370,16 +370,16 @@ export function pluginRoutes(app: ZApp, ctx: RouteContext): void {
       const on = deps.kernel.status(space.id).find((s) => s.pluginId === id)?.enabled ?? false;
       if (on) await checkNow(deps, space, id).catch(() => undefined);
     };
-    return harnessSignInDto((await login.start(id, owner, save))!);
+    return harnessSignInDto((await login.start(id, owner, save))!, slot);
   });
 
   app.post(
     "/api/plugins/:id/sign-in/code",
     { schema: { params: idParam, body: harnessSignInCodeInput, response: { 200: harnessSignInSchema } } },
     async (req, reply) => {
-      const { login, id, owner } = await signIn(req);
+      const { login, id, slot, owner } = await signIn(req);
       limit(codeLimit, req, reply);
-      return harnessSignInDto((await login.submit(id, owner, req.body.sessionId, req.body.code))!);
+      return harnessSignInDto((await login.submit(id, owner, req.body.sessionId, req.body.code))!, slot);
     },
   );
 
@@ -387,8 +387,8 @@ export function pluginRoutes(app: ZApp, ctx: RouteContext): void {
     "/api/plugins/:id/sign-in/cancel",
     { schema: { params: idParam, body: harnessSignInCancelInput, response: { 200: harnessSignInSchema } } },
     async (req) => {
-      const { login, id, owner } = await signIn(req);
-      return harnessSignInDto((await login.cancel(id, owner, req.body.sessionId))!);
+      const { login, id, slot, owner } = await signIn(req);
+      return harnessSignInDto((await login.cancel(id, owner, req.body.sessionId))!, slot);
     },
   );
 }

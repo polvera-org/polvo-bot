@@ -322,6 +322,8 @@ export const harnessSignInSchema = z.object({
   reason: z.string().nullable(),
   /** The CLI is installed where the sign-in runs it; false: install it first. */
   installed: z.boolean(),
+  /** The plugin's secret field the token is saved in: the one a pasted token goes to. */
+  slot: z.string(),
   session: z
     .object({
       id: z.string().uuid(),
