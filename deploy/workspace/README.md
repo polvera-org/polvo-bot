@@ -469,7 +469,10 @@ From a release, the script fetches its files from `POLVO_RELEASE_BASE_URL` (defa
 [Releases](#releases)), and checks them before anything is installed:
 
 1. a release's own `install.sh` checks the eight other files against the sums built into it, and
-   pins the image by the digest built into it;
+   pins the image by the digest built into it. For another version (`polvo upgrade <version>`,
+   `--version`), the files are checked against the sums built into that release's `install.sh`.
+   Those come from the same place as the files, so they catch files swapped without their
+   `install.sh`, not a release replaced whole: only the signature (3) does that;
 2. every file against the release's `SHA256SUMS` (from the same place, so this only catches a
    broken download);
 3. with the GitHub CLI (`gh`) installed, the signature: `gh attestation verify SHA256SUMS

@@ -774,9 +774,13 @@ function release(w) {
   assert.equal(r.status, 0, r.stderr);
   return out;
 }
-/** The other files changed, and SHA256SUMS made to match them (what a swapped release would do). */
+/** One file changed, and SHA256SUMS made to match it (what a swapped release would do). */
 function tamper(dir, file) {
   writeFileSync(path.join(dir, file), `${readFileSync(path.join(dir, file), "utf8")}\n# changed\n`);
+  rehash(dir);
+}
+/** SHA256SUMS rewritten for the files as they are now. */
+function rehash(dir) {
   const files = readFileSync(path.join(dir, "SHA256SUMS"), "utf8")
     .trim()
     .split("\n")
@@ -835,7 +839,11 @@ test("M3: from a clone's install.sh: SHA256SUMS mismatch refused; no digest refu
     extraEnv: RELEASE_ENV,
   });
   assert.equal(r.code, 1, r.all);
-  assert.match(r.all, /polvo does not match the release's SHA256SUMS/);
+  // The release's own install.sh carries sums too (N5): whichever check comes first refuses it.
+  assert.match(
+    r.all,
+    /polvo does not match (the release's SHA256SUMS|the checksum built into the release's own install\.sh)/,
+  );
   const w2 = world();
   release(w2);
   r = run(w2, ["--yes", "--no-open", "--source", "release"], { extraEnv: RELEASE_ENV });
@@ -890,6 +898,48 @@ test("M3: with gh, the signature is checked against image.yml on the tag; a fail
   });
   assert.equal(r.code, 0, r.all);
   assert.match(r.all, /the release's signature was NOT verified/);
+});
+
+test("N5: another version's files (an upgrade) are checked against the sums stamped into that release's install.sh", () => {
+  const w = world();
+  const v1 = release(w);
+  // Release 0.2.0: the same files, its install.sh stamped for 0.2.0 (as release-assets.sh would),
+  // and one file changed afterwards with SHA256SUMS made to match.
+  const v2 = path.join(path.dirname(v1), "v0.2.0");
+  mkdirSync(v2);
+  for (const f of readdirSync(v1)) writeFileSync(path.join(v2, f), readFileSync(path.join(v1, f)));
+  writeFileSync(
+    path.join(v2, "install.sh"),
+    readFileSync(path.join(v1, "install.sh"), "utf8").replace(
+      /^DEFAULT_VERSION=.*$/m,
+      "DEFAULT_VERSION=0.2.0",
+    ),
+  );
+  tamper(v2, "seccomp.json");
+  const args = [
+    "--yes",
+    "--no-open",
+    "--no-start",
+    "--source",
+    "release",
+    "--version",
+    "0.2.0",
+    "--digest",
+    DIGEST,
+  ];
+  let r = run(w, args, { extraEnv: RELEASE_ENV });
+  assert.equal(r.code, 1, r.all);
+  assert.match(
+    r.all,
+    /seccomp\.json does not match the checksum built into the release's own install\.sh/,
+  );
+  assert.ok(!existsSync(path.join(w.dir, "seccomp.json")));
+  // As released, it installs, and says what it checked.
+  writeFileSync(path.join(v2, "seccomp.json"), readFileSync(path.join(v1, "seccomp.json")));
+  rehash(v2);
+  r = run(w, args, { extraEnv: RELEASE_ENV });
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, /match the checksums built into the release's own install\.sh and SHA256SUMS/);
 });
 
 // ── Hostile input, root, test hooks (m2, m3, m4, m8, m9, m12) ───────────────────────────────

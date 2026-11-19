@@ -1193,17 +1193,35 @@ check_ownership() {
 #   3. the signature: a GitHub artifact attestation of SHA256SUMS made by image.yml on the tag
 #      v<version>, checked with gh when it is installed. Without gh this says plainly that the
 #      signature was not checked.
+# check_stamped <stage> <sums> <whose>: the eight files other than install.sh against
+# "<sha256>:<file> ..." sums.
+check_stamped() {
+  local stage=$1 sums=$2 f want sum entry
+  for f in $SHIPPED_FILES; do
+    [ "$f" != install.sh ] || continue
+    want=""
+    for entry in $sums; do [ "${entry#*:}" != "$f" ] || want=${entry%%:*}; done
+    sum=$(sha256_of "$stage/$f")
+    [[ $want =~ ^[0-9a-f]{64}$ ]] && [ "$want" = "$sum" ] || fail "$f does not match the checksum built into $3; the release's files were changed after it was made. Nothing was installed."
+  done
+}
+
 verify_release() {
-  local stage=$1 f want sum entry anchored=0 out
+  local stage=$1 f want sum anchored=0 out new_sums new_version
   if [ -n "$RELEASE_SUMS" ] && [ "$VERSION" = "$DEFAULT_VERSION" ]; then
-    for f in $SHIPPED_FILES; do
-      [ "$f" != install.sh ] || continue
-      want=""
-      for entry in $RELEASE_SUMS; do [ "${entry#*:}" != "$f" ] || want=${entry%%:*}; done
-      sum=$(sha256_of "$stage/$f")
-      [ -n "$want" ] && [ "$want" = "$sum" ] || fail "$f does not match the checksum built into this install.sh; the release's files were changed after it was made. Nothing was installed."
-    done
+    check_stamped "$stage" "$RELEASE_SUMS" "this install.sh"
     anchored=1
+  else
+    # Another version (polvo upgrade, --version): this script has no sums for it, but that
+    # release's own install.sh has, stamped by release-assets.sh. It comes from the same place, so
+    # this catches files swapped without their install.sh, not a release replaced whole: only
+    # the signature below does that (N5).
+    new_version=$(sed -n 's/^DEFAULT_VERSION=//p' "$stage/install.sh" | head -n 1)
+    new_sums=$(sed -n 's/^RELEASE_SUMS="\(.*\)"$/\1/p' "$stage/install.sh" | head -n 1)
+    if [ -n "$new_sums" ] && [ "$new_version" = "$VERSION" ]; then
+      check_stamped "$stage" "$new_sums" "the release's own install.sh"
+      anchored=2
+    fi
   fi
   for f in $SHIPPED_FILES; do
     want=$(awk -v f="$f" '$2 == f || $2 == "*" f { print $1; exit }' "$stage/SHA256SUMS")
@@ -1222,7 +1240,11 @@ verify_release() {
       step files warn "--allow-unverified: the release's signature was NOT verified"
     fi
   else
-    step files warn "NOT verified: the GitHub CLI (gh) is not installed, so the release's signature was not checked. The files match $([ "$anchored" -eq 1 ] && printf 'the checksums built into this install.sh and ')SHA256SUMS, which catches a broken download, not a changed release. To check the signature: install gh (https://cli.github.com) and run this again"
+    # (No case inside $(...): bash 3.2, the Mac's, cannot parse it.)
+    out=""
+    [ "$anchored" -ne 1 ] || out="the checksums built into this install.sh and "
+    [ "$anchored" -ne 2 ] || out="the checksums built into the release's own install.sh and "
+    step files warn "NOT verified: the GitHub CLI (gh) is not installed, so the release's signature was not checked. The files match ${out}SHA256SUMS, which catches a broken download, not a changed release. To check the signature: install gh (https://cli.github.com) and run this again"
   fi
 }
 
