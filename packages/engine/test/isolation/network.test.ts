@@ -213,7 +213,12 @@ describe.skipIf(!IN_CONTAINER)("isolation: the network wall", () => {
       expect(await probes.connectAs(CHECK, "127.0.0.1", port, MS), `127.0.0.1:${port}`).toEqual(
         REFUSED,
       );
-    expect(await probes.connectAs(CHECK, "::1", 4422, MS)).toEqual(REFUSED);
+    // The same reject rule over IPv6: ICMPv6 "administratively prohibited" reads as EACCES on some
+    // kernels and EHOSTUNREACH on others. Both are the firewall's refusal; nothing listening would
+    // be ECONNREFUSED.
+    const v6 = await probes.connectAs(CHECK, "::1", 4422, MS);
+    expect(v6.kind).toBe("error");
+    expect(["EACCES", "EHOSTUNREACH"]).toContain((v6 as { code?: string }).code);
     expect(await probes.connectAs(CHECK, "1.1.1.1", 443, MS)).toEqual(REFUSED);
     expect(await probes.datagramAs(CHECK, "127.0.0.11", 53, MS)).toEqual(UDP_REFUSED);
   });
