@@ -699,7 +699,10 @@ HOMEs (Cursor exchanges its API key for tokens it stores there), and agents can 
 default archive leaves out the known ones under `agent-home/*/` and `untrusted/*/`:
 `.config/cursor`, `.cursor/auth.json`, `.claude/.credentials.json`, `.git-credentials`,
 `.config/git/credentials`, `.config/gh`, `.ssh`, `.npmrc`, `.netrc`, `.pgpass`,
-`.docker/config.json`, `.aws/credentials`. Claude and Cursor sign in again from the token or key
+`.docker/config.json`, `.aws/credentials`, `.aws/sso/cache`, `.aws/cli/cache`, `.config/gcloud`,
+`.azure`, `.kube/config`, `.gnupg`, `.config/containers/auth.json`, `.config/glab-cli`, `.pypirc`,
+`.cargo/credentials.toml`, `.gem/credentials`, `.terraform.d/credentials.tfrc.json`, `.yarnrc.yml`,
+`.codex/auth.json`, `.gemini`. Claude and Cursor sign in again from the token or key
 saved in the app after a restore; anything an agent signed into by hand must be signed in again.
 **A default backup is still sensitive**: agents can write a credential anywhere in their files,
 and those are in it. Treat every backup like the data it holds.

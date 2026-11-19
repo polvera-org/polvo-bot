@@ -115,7 +115,10 @@ master_key_fingerprint() {
 # Sign-in files under a HOME, left out of a volume backup without --include-secrets. Cursor's list
 # is packages/plugins/cursor/src/files.ts SIGN_IN_PATHS.
 SIGN_IN_FILES=".config/cursor .cursor/auth.json .claude/.credentials.json .git-credentials
-.config/git/credentials .config/gh .ssh .npmrc .netrc .pgpass .docker/config.json .aws/credentials"
+.config/git/credentials .config/gh .ssh .npmrc .netrc .pgpass .docker/config.json .aws/credentials
+.aws/sso/cache .aws/cli/cache .config/gcloud .azure .kube/config .gnupg .config/containers/auth.json
+.config/glab-cli .pypirc .cargo/credentials.toml .gem/credentials .terraform.d/credentials.tfrc.json
+.yarnrc.yml .codex/auth.json .gemini"
 BACKUP_WORK=""
 volume_backup() {
   local compose_file=${POLVO_COMPOSE_FILE:-} conf=${POLVO_CONFIG_DIR:-}

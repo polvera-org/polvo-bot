@@ -1410,6 +1410,15 @@ test("M2: a default backup leaves out the agents' sign-in files; --include-secre
     "agent-home/a1/.netrc",
     "agent-home/a1/.docker/config.json",
     "untrusted/r1/home/.git-credentials",
+    // N6
+    "agent-home/a1/.config/gcloud/credentials.db",
+    "agent-home/a1/.kube/config",
+    "agent-home/a1/.aws/sso/cache/token.json",
+    "agent-home/a1/.gnupg/private-keys-v1.d/k.key",
+    "agent-home/a1/.config/containers/auth.json",
+    "agent-home/a1/.cargo/credentials.toml",
+    "agent-home/a1/.codex/auth.json",
+    "untrusted/r1/home/.gemini/oauth_creds.json",
   ];
   const kept = [
     "agent-home/a1/.claude/projects/x.jsonl",
