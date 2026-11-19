@@ -185,10 +185,22 @@ under `/var/lib/polvo` in its own volume, and chats keyed by the old paths do no
 
 ## Trying an agent run
 
-No harness CLI is in the image (they are installed from the plugin's settings page, into
-`polvo-dev_harness`), and a run needs a login: a Claude token from `claude setup-token` or a
-Cursor API key, pasted into the plugin's settings. Your Claude Code login on the Mac is not used.
-That path has not been run in the development stack yet.
+No harness CLI is in the image. Install one from its plugin's page in the app
+(http://localhost:4410/plugins/claude, **Install Claude Code** under "Is it working?"); it lands in
+the stack's `polvo-dev_harness` volume and survives `stop` (`reset --yes` deletes it). The API
+downloads the pinned version from the vendor, checks it, and switches to it; the details are in
+[deploy/workspace/README.md](../deploy/workspace/README.md#harness-clis-install-then-sign-in).
+To have it installed at start instead, add `POLVO_HARNESS_AUTO_INSTALL=claude` to
+`~/.polvo-dev-stack/polvo.env` and start again.
+
+A run then needs a login, per space: a token from `claude setup-token` (run on your Mac, where you
+use Claude Code) pasted into **Claude Code token**, or a Cursor API key pasted into **Cursor API
+key**, on the plugin's page. Your Claude Code login on the Mac is not used. **Check again** on that
+page should then say it is installed and signed in, and **Send a test prompt** sends one prompt.
+
+Checked on the development stack (Docker Desktop, arm64, 2026-11-19): both CLIs installed from
+their pages, run as pool uid 61001 and could not be changed by it. No login and no agent run were
+tried.
 
 ## Without the container (unsafe)
 

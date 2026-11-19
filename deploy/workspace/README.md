@@ -47,7 +47,8 @@ docker build -f deploy/workspace/Dockerfile \
 The app lives at `/opt/polvo/current` with the same layout as a homelab release (the repository
 tree, `apps/api/dist`, `apps/web/dist`, production `node_modules`), root-owned and read-only to
 everyone else. No harness CLI is in the image: they are installed at run time, as `polvo`, under
-`/opt/polvo-harness` (owned by `polvo`, mode 0755, so pool users can run but not change them).
+`/opt/polvo-harness` (owned by `polvo`, mode 0755, so pool users can run but not change them); see
+[Harness CLIs](#harness-clis-install-then-sign-in).
 
 Node is 26 (`node:26-bookworm-slim`), which has no corepack. pnpm is installed at build time with
 `npm install -g`, at the version `package.json`'s `packageManager` pins (read from the file, so a
@@ -233,6 +234,46 @@ image build (`.gitignore` here, `../../.dockerignore`).
 The secrets reach the containers through `env_file`; nothing secret is in `compose.yaml`. Anyone
 who can use the Docker socket can read them (`docker inspect`); that person is already root on the
 machine. Run users cannot read them.
+
+### Harness CLIs: install, then sign in
+
+The image has no Claude Code or Cursor CLI. Each is installed into the `harness` volume
+(`/opt/polvo-harness`) from its plugin's page (`/plugins/claude`, `/plugins/cursor`): **Install
+Claude Code** under "Is it working?". Only the space's owner can press it. The page shows the download as it
+runs and says what went wrong if it fails.
+
+- **Who downloads.** The API process, as `polvo`, straight from the vendor over HTTPS
+  (`downloads.claude.ai`, `downloads.cursor.com`). The firewall and the egress proxy apply to the
+  pool uids only, so the download is not an agent's and needs no `POLVO_EGRESS_ALLOW` entry.
+- **What is checked.** Claude Code: the release manifest's signature (`gpgv`, against the key pinned
+  in `packages/plugins/claude/src/pin.ts`), then the binary's SHA-256 and size against the
+  manifest. Cursor publishes no signature: the tarball's SHA-256 must equal the one pinned in
+  `packages/plugins/cursor/src/pin.ts`. Then the new CLI must print the pinned version with
+  `--version`, run as the first pool uid.
+- **Where it goes.** `/opt/polvo-harness/<claude|cursor>/<version>/`, folders and executables
+  0755, other files 0644, all `polvo`'s; `current` is a symbolic link to the version in use,
+  swapped in one rename. A pool uid can run it and cannot change it. Everything happens in a
+  `.stage-*` folder first, so a failure (no network, a checksum that does not match, a full disk)
+  leaves the version before it in use. The version in use and the one before are kept.
+- **Which binary runs.** Unless `POLVO_CLAUDE_BIN` or `POLVO_CURSOR_BIN` (or the plugin's binary
+  setting) says otherwise, `/opt/polvo-harness/claude/current/claude` and
+  `/opt/polvo-harness/cursor/current/cursor-agent`.
+- **Updates.** Only to the version this release of polvo pins, when you press **Update**. The CLIs'
+  own updaters cannot touch the install (`DISABLE_UPDATES=1` for Claude; Cursor writes any
+  self-update into the run's HOME). Raising a pin is a code change in the plugin's `pin.ts`.
+- **At first start**, optionally: `POLVO_HARNESS_AUTO_INSTALL=claude` (or `claude,cursor`) in
+  `polvo.env` installs those CLIs in the background after the API starts, when none is installed
+  yet. Off by default: it downloads about 330 MB (Claude) and 530 MB (Cursor) unasked.
+
+Signing in is separate and is yours; polvo does not log a CLI in. Per space:
+
+- **Claude Code:** on a computer where you use Claude Code, run `claude setup-token`, then paste the
+  token into **Claude Code token** on the plugin's page and save. An
+  `sk-ant-api…` API key works in the same field, billed per use.
+- **Cursor:** create an API key in the Cursor dashboard (API Keys), then paste it into **Cursor API
+  key** on the plugin's page and save.
+
+Then **Check again** on the same page should say it is installed and signed in.
 
 ### Recreate the whole project, never one service
 
