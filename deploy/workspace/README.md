@@ -92,10 +92,13 @@ prints the digest to pin (`POLVO_IMAGE_DIGEST`). A failed run leaves its untagge
 package; delete them there.
 
 A run by hand must run on the tag itself ("Use workflow from: `v<version>`"); a run from a branch
-is refused. `publish` and `release` run in the GitHub environment `release`. Its protection is the
-owner's to set in the repository's settings, and until it is, anyone who can push a `v*` tag can
-publish: required reviewers on the environment, deployments only from tags `v*`, and a tag
-ruleset that lets only maintainers create `v*` tags.
+is refused. Every job that pushes or writes (`build`, which pushes untagged digests, `publish` and
+`release`) runs in the GitHub environment `release`, so nothing reaches the registry before its
+rules pass; the workflow's own tag check is not a gate, since a tag runs its own commit's copy of
+the workflow. The environment's protection is the owner's to set in the repository's settings,
+and until it is, anyone who can push a `v*` tag can publish: required reviewers on the
+environment, deployments only from tags `v*`, and a tag ruleset that lets only maintainers create
+`v*` tags.
 
 Whether the package is public is the owner's decision (design D1), set in the package's settings
 on GitHub, not by the workflow. Until then it is private, and pulling it needs a `docker login

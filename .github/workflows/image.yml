@@ -6,10 +6,13 @@
 # - Runs on a version tag `v<version>`, or by hand with the version, and then only from that tag
 #   (Use workflow from: v<version>); a run from a branch is refused. Never on pull requests: no PR
 #   code ever holds a token that can write packages.
-# - `publish` and `release` run in the environment `release`. Its protection is set by the owner in
-#   the repository's settings, not here: required reviewers, and deployments only from tags `v*`.
-#   A tag ruleset that lets only maintainers create `v*` tags belongs with it. Until those exist,
-#   anyone who can push a tag can publish.
+# - Every job that can write to the registry or the release (`build`, `publish`, `release`) runs in
+#   the environment `release`, so nothing is pushed, not even an untagged digest, before its rules
+#   pass. The `version` job's tag check is no gate on its own: a tag runs the workflow file of its
+#   own commit, which could drop it. The environment's protection is set by the owner in the
+#   repository's settings, not here: required reviewers, and deployments only from tags `v*`. A tag
+#   ruleset that lets only maintainers create `v*` tags belongs with it. Until those exist, anyone
+#   who can push a tag can publish.
 # - <version> must equal API_VERSION in apps/api/src/compose.ts (what /health and /api/about
 #   report). package.json's 0.0.0 is not a version anything reads. A version already published is
 #   refused: a tag is never moved, and there is no `latest`.
@@ -153,6 +156,9 @@ jobs:
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
+    # It pushes (by digest), so it waits for the environment's rules like publish and release. With
+    # required reviewers, a run asks for approval here and again at publish and release (not tried).
+    environment: release
     permissions:
       contents: read
       packages: write
