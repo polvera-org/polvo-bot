@@ -243,6 +243,11 @@ export function manifestOf(p) {
  * changed one gets a new path (compose then recreates the container).
  */
 export function writeTree(root, p, parent) {
+  // A tracked symbolic link would be followed by the copy and its target written into the tree
+  // (review N6): refused, whatever it points at.
+  for (const f of p.files)
+    if (!lstatSync(path.join(root, f.from)).isFile())
+      failClosed(`${f.from} is not a plain file (a link is never copied into the container)`);
   const manifest = `${JSON.stringify(manifestOf(p), null, 2)}\n`;
   const h = createHash("sha256").update(manifest);
   for (const f of p.files) h.update(`\0${f.path}\0`).update(readFileSync(path.join(root, f.from)));

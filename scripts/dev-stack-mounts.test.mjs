@@ -229,6 +229,18 @@ test("the shape check passes on the allowlist and fails on anything else", () =>
   assert.doesNotMatch(problems, /\.bin/);
 });
 
+test("a tracked symbolic link among the copied files fails the start (review N6)", () => {
+  const root = checkout("tracked-link");
+  symlinkSync("../../../.env", path.join(root, "packages/db/drizzle/0002.sql"));
+  execFileSync("git", ["add", "packages/db/drizzle/0002.sql"], { cwd: root });
+  const parent = path.join(tmp, "trees-tracked-link");
+  mkdirSync(parent);
+  assert.throws(
+    () => writeTree(root, plan(root), parent),
+    /packages\/db\/drizzle\/0002\.sql is not a plain file/,
+  );
+});
+
 test("the container's binds must be exactly the override's, read-only (review N3)", () => {
   const root = checkout("binds");
   const parent = path.join(tmp, "trees-binds");
