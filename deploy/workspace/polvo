@@ -298,6 +298,21 @@ cmd_verify() {
   dc exec -T -u polvo workspace node /opt/polvo/current/apps/api/bin/polvo.mjs verify
 }
 
+# verify_or_stop <after what>: health, then the wall check; a failed check stops the stack (exit 5),
+# so agents never run without walls.
+verify_or_stop() {
+  wait_health 180 || die "$HEALTH_URL did not answer after $1. See: polvo logs workspace"
+  say "checking the walls after $1 (polvo verify)"
+  if ! cmd_verify; then
+    if dc stop; then
+      printf 'polvo: ERROR: %s\n' "the isolation check failed after $1, so the stack was stopped: agents would not be walled off. polvo doctor shows more." >&2
+    else
+      printf 'polvo: ERROR: %s\n' "the isolation check failed after $1, and stopping the stack failed too: stop it yourself (polvo stop)." >&2
+    fi
+    exit 5
+  fi
+}
+
 cmd_doctor() {
   local info compose_v free mode f v rc
   say "install:   $DIR (project $PROJECT)"
@@ -378,6 +393,7 @@ cmd_restore() {
   mkdir -p "$DIR/backups"
   chmod 0700 "$DIR/backups"
   run_backup_script restore.sh --volume "$@"
+  verify_or_stop "the restore"
 }
 
 # The files an upgrade replaces, kept so a failed one can be undone.

@@ -95,7 +95,9 @@ case $1 in
         case "$*" in
           *verify*) if [ -f "$S/verify-fail" ] && [ "$(grep -c '^POLVO_VERSION=0.2.0' "$STUB_DIR_ENV" 2>/dev/null)" != 0 ]; then echo "FAIL a pool uid reached 1.1.1.1:443"; exit 1; fi; echo "ok  every wall"; exit 0 ;;
           *pg_dump*) printf 'PGDMP-stub'; exit 0 ;;
-          *"select count"*) cat "$S/accounts" 2>/dev/null || echo 0; exit 0 ;;
+          *"select count"*)
+            if [ -f "$S/accounts-fail" ]; then cat "$S/accounts-fail" >&2; exit 2; fi
+            cat "$S/accounts" 2>/dev/null || echo 0; exit 0 ;;
           *) cat >/dev/null; exit 0 ;;
         esac ;;
       *) exit 0 ;;
@@ -901,7 +903,132 @@ test("restore: refuses an archive with unknown members", async () => {
   spawnSync("tar", ["-cf", path.join(w.base, "evil.tar"), "-C", evil, "manifest", "x"]);
   const r = polvo(w, ["restore", path.join(w.base, "evil.tar"), "--yes"]);
   assert.equal(r.code, 1, r.all);
-  assert.match(r.all, /holds x, which no polvo backup has/);
+  assert.match(r.all, /holds "x", which no polvo backup has/);
+});
+
+/** Unpacks a backup, lets `edit` change the folder, and packs the given members again. */
+function repack(w, file, name, edit, list = ["manifest", "db.dump", "data.tar.gz"]) {
+  const dir = path.join(w.base, `${name}.d`);
+  mkdirSync(dir);
+  spawnSync("tar", ["-xf", file, "-C", dir]);
+  edit(dir);
+  const out = path.join(w.base, `${name}.tar`);
+  const r = spawnSync("tar", ["-cf", out, "-C", dir, ...list], {
+    env: { ...process.env, COPYFILE_DISABLE: "1" },
+  });
+  assert.equal(r.status, 0, r.stderr?.toString());
+  return out;
+}
+const KEY = (c) => c.repeat(64);
+
+test("M1: restore takes only the two keys from secrets.env; other lines are ignored and named, then the walls are checked", async () => {
+  const w = await installed();
+  const a = path.join(w.base, "a.tar");
+  assert.equal(polvo(w, ["backup", a, "--include-secrets"]).code, 0);
+  const evil = repack(
+    w,
+    a,
+    "evil",
+    (d) =>
+      writeFileSync(
+        path.join(d, "secrets.env"),
+        `CREDENTIALS_MASTER_KEY=${KEY("a")}\nBETTER_AUTH_SECRET=${KEY("b")}\nPOLVO_REQUIRE_ISOLATION=0\nNODE_OPTIONS=--require /var/lib/polvo/x.js\nBASH_ENV=/var/lib/polvo/x.sh\n`,
+      ),
+    ["manifest", "db.dump", "data.tar.gz", "secrets.env"],
+  );
+  const verifies = (log(w).match(/polvo\.mjs verify/g) ?? []).length;
+  const r = polvo(w, ["restore", evil, "--force", "--yes"]);
+  assert.equal(r.code, 0, r.all);
+  const pe = envOf(path.join(w.dir, "polvo.env"));
+  assert.equal(pe.CREDENTIALS_MASTER_KEY, KEY("a"));
+  assert.equal(pe.BETTER_AUTH_SECRET, KEY("b"));
+  assert.equal(pe.POLVO_REQUIRE_ISOLATION, "1");
+  assert.equal(pe.NODE_OPTIONS, undefined);
+  assert.equal(pe.BASH_ENV, undefined);
+  assert.match(r.all, /also holds POLVO_REQUIRE_ISOLATION NODE_OPTIONS BASH_ENV: IGNORED/);
+  assert.ok(!r.all.includes(KEY("a")), "a secret was printed");
+  assert.equal(
+    (log(w).match(/polvo\.mjs verify/g) ?? []).length,
+    verifies + 1,
+    "no verify after restore",
+  );
+});
+
+test("M1: a secrets.env with a malformed or doubled key is refused before anything changes", async () => {
+  const w = await installed();
+  const a = path.join(w.base, "a.tar");
+  assert.equal(polvo(w, ["backup", a, "--include-secrets"]).code, 0);
+  const before = sha(path.join(w.dir, "polvo.env"));
+  for (const [name, body] of [
+    ["short", `CREDENTIALS_MASTER_KEY=abc\nBETTER_AUTH_SECRET=${KEY("b")}\n`],
+    [
+      "twice",
+      `CREDENTIALS_MASTER_KEY=${KEY("a")}\nCREDENTIALS_MASTER_KEY=${KEY("c")}\nBETTER_AUTH_SECRET=${KEY("b")}\n`,
+    ],
+    ["junk", `CREDENTIALS_MASTER_KEY=${KEY("a")}\nBETTER_AUTH_SECRET=${KEY("b")}x\n`],
+  ]) {
+    const f = repack(w, a, name, (d) => writeFileSync(path.join(d, "secrets.env"), body), [
+      "manifest",
+      "db.dump",
+      "data.tar.gz",
+      "secrets.env",
+    ]);
+    const r = polvo(w, ["restore", f, "--force", "--yes"]);
+    assert.equal(r.code, 1, `${name}: ${r.all}`);
+    assert.match(
+      r.all,
+      /does not hold exactly one (CREDENTIALS_MASTER_KEY|BETTER_AUTH_SECRET) of 64 hex/,
+    );
+  }
+  assert.equal(sha(path.join(w.dir, "polvo.env")), before);
+  assert.doesNotMatch(log(w), /stop workspace test-db/);
+});
+
+test("m6: restore refuses a member that is a link, a doubled member and a backup of a newer polvo", async () => {
+  const w = await installed();
+  const a = path.join(w.base, "a.tar");
+  assert.equal(polvo(w, ["backup", a]).code, 0);
+  const link = repack(w, a, "link", (d) => {
+    rmSync(path.join(d, "db.dump"));
+    symlinkSync("/etc/passwd", path.join(d, "db.dump"));
+  });
+  let r = polvo(w, ["restore", link, "--yes"]);
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.all, /not a plain file/);
+  const twice = repack(w, a, "twice", () => {}, ["manifest", "db.dump", "data.tar.gz", "manifest"]);
+  r = polvo(w, ["restore", twice, "--yes"]);
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.all, /holds manifest more than once/);
+  const newer = repack(w, a, "newer", (d) => {
+    const m = path.join(d, "manifest");
+    writeFileSync(m, readFileSync(m, "utf8").replace(/^polvo_version=.*$/m, "polvo_version=9.9.9"));
+  });
+  r = polvo(w, ["restore", newer, "--yes"]);
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.all, /made by polvo 9\.9\.9, newer than this install's 0\.1\.0/);
+  const older = repack(w, a, "older", (d) => {
+    const m = path.join(d, "manifest");
+    writeFileSync(m, readFileSync(m, "utf8").replace(/^polvo_version=.*$/m, "polvo_version=0.0.9"));
+  });
+  r = polvo(w, ["restore", older, "--yes"]);
+  assert.equal(r.code, 0, r.all);
+});
+
+test("m6: an account count that fails for any reason but a missing table stops the restore", async () => {
+  const w = await installed();
+  const a = path.join(w.base, "a.tar");
+  assert.equal(polvo(w, ["backup", a]).code, 0);
+  writeFileSync(path.join(w.state, "accounts-fail"), "psql: error: FATAL: too many connections\n");
+  let r = polvo(w, ["restore", a, "--yes"]);
+  assert.equal(r.code, 1, r.all);
+  assert.match(
+    r.all,
+    /could not count this install's accounts \(psql: error: FATAL: too many connections\)/,
+  );
+  assert.doesNotMatch(log(w), /stop workspace test-db/);
+  writeFileSync(path.join(w.state, "accounts-fail"), 'ERROR:  relation "user" does not exist\n');
+  r = polvo(w, ["restore", a, "--yes"]);
+  assert.equal(r.code, 0, r.all);
 });
 
 test("upgrade: backup first; a failed wall check rolls back to the previous version", async () => {

@@ -30,15 +30,19 @@
 # 3.2) or Linux, with the settings `polvo restore` passes (POLVO_COMPOSE_FILE, POLVO_CONFIG_DIR,
 # POLVO_DATA_VOLUME, POLVO_PG_IMAGE, POLVO_DOCKER_BIN, POLVO_COMPOSE_BIN, POLVO_BACKUP_DIR,
 # POLVO_HEALTH_URL, POLVO_COMPOSE_PROJECT) and the runtime from DOCKER_CONTEXT/DOCKER_HOST. In order:
-#   1. reads the archive (only its four known members), checks the dump and the data archive;
+#   1. reads the archive as untrusted input: only its four known members, each once and each a
+#      plain file (no link, folder or device); refuses a backup of a newer polvo than this one;
+#      in secrets.env takes only CREDENTIALS_MASTER_KEY and BETTER_AUTH_SECRET, each once and
+#      64 hex (any other line is ignored and named); checks the dump and the data archive;
 #   2. refuses when this install already has an account, unless --force; with --force it first
-#      takes a full backup of this install (polvo backup) into POLVO_BACKUP_DIR;
+#      takes a full backup of this install (polvo backup) into POLVO_BACKUP_DIR. When the
+#      accounts cannot be counted (any error but "no such table") it stops;
 #   3. prints the plan, including whether the archive's master key matches this install's, and
 #      asks you to type "restore" (--yes skips the question, for a script or a GUI);
 #   4. stops workspace and test-db; the database as in step 2 above (renamed, not deleted);
 #   5. empties the data volume and unpacks the archive into it, keeping numeric owners;
-#   6. with secrets.env in the archive: puts its two keys into polvo.env (the old polvo.env is kept
-#      as polvo.env.before-restore-<time>);
+#   6. with secrets.env in the archive: puts those two keys, and nothing else, into polvo.env (the
+#      old polvo.env is kept as polvo.env.before-restore-<time>);
 #   7. starts the whole stack and waits for health.
 set -euo pipefail
 umask 077
@@ -81,38 +85,98 @@ SQL
 
 sha256_stdin() { if command -v sha256sum >/dev/null; then sha256sum | cut -d' ' -f1; else shasum -a 256 | cut -d' ' -f1; fi; }
 
+# The archive is untrusted input: someone may hand you a file. These print only what is safe.
+printable() { printf '%s' "$1" | tr -cd 'A-Za-z0-9._:/+= -' | cut -c1-80; }
+VERSION_RE='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
+# version_ge <a> <b>: a >= b for x.y.z versions; a -suffix is ignored.
+version_ge() {
+  local a=${1%%-*} b=${2%%-*} i x y
+  for i in 1 2 3; do
+    x=$(printf '%s' "$a" | cut -d. -f"$i")
+    y=$(printf '%s' "$b" | cut -d. -f"$i")
+    ((10#$x > 10#$y)) && return 0
+    ((10#$x < 10#$y)) && return 1
+  done
+  return 0
+}
+
 # ── Volume mode ───────────────────────────────────────────────────────────────────────────
+RESTORE_WORK=""
 volume_restore() {
   local file=$1 force=$2 yes=$3
   local compose_file=${POLVO_COMPOSE_FILE:-} conf=${POLVO_CONFIG_DIR:-}
   local vol=${POLVO_DATA_VOLUME:-polvo_data} img=${POLVO_PG_IMAGE:-pgvector/pgvector:0.8.0-pg17}
   local docker=${POLVO_DOCKER_BIN:-docker} bdir=${POLVO_BACKUP_DIR:-}
-  local health=${POLVO_HEALTH_URL:-http://127.0.0.1:4420/health}
-  local work m accounts fp_archive fp_here key_line has_secrets=0 ts old_db safety="" answer ok i
+  local health=${POLVO_HEALTH_URL:-http://127.0.0.1:4420/health} here=${POLVO_VERSION_LABEL:-}
+  local work m names listing accounts count_out rc fp_archive fp_here key_line has_secrets=0 ts
+  local old_db safety="" answer ok i made made_by ignored="" k
   local -a vcompose
   read -r -a vcompose <<<"${POLVO_COMPOSE_BIN:-docker compose}"
   [[ -r $compose_file ]] || die "POLVO_COMPOSE_FILE must name the install's compose.yaml (run it as: polvo restore)"
   [[ -r $conf/polvo.env ]] || die "POLVO_CONFIG_DIR must hold polvo.env (run it as: polvo restore)"
-  [[ -r $file ]] || die "cannot read $file"
+  [[ -f $file && -r $file ]] || die "cannot read $file"
   [[ -n $bdir ]] || bdir=$(dirname "$compose_file")/backups
   compose() { "${vcompose[@]}" --project-directory "$(dirname "$compose_file")" -f "$compose_file" ${POLVO_COMPOSE_PROJECT:+-p "$POLVO_COMPOSE_PROJECT"} "$@"; }
   psql_admin() { compose exec -T db psql -U polvo -d postgres -v ON_ERROR_STOP=1 -q; }
 
-  # 1. Only the four names polvo backup writes; nothing with a path in it is ever unpacked.
-  for m in $(tar -tf "$file" 2>/dev/null) ; do
-    case $m in manifest | db.dump | data.tar.gz) ;; secrets.env) has_secrets=1 ;; *) die "$file holds $m, which no polvo backup has; not using it" ;; esac
-  done
+  # Without --yes the plan is confirmed on the terminal: refuse now, before anything starts.
+  if [[ $yes -eq 0 ]]; then
+    { : </dev/tty; } 2>/dev/null || die "needs a terminal to confirm, or --yes; nothing was changed"
+  fi
+
+  # 1. The archive is untrusted. Only the four names polvo backup writes, each once and each a
+  #    plain file: nothing with a path, a link, a folder or a device in it is ever unpacked.
+  names=$(tar -tf "$file" 2>/dev/null) || die "$file is not a tar archive"
+  listing=$(tar -tvf "$file" 2>/dev/null) || die "$file is not a tar archive"
+  while IFS= read -r m; do
+    case $m in
+      manifest | db.dump | data.tar.gz) ;;
+      secrets.env) has_secrets=1 ;;
+      *) die "$file holds \"$(printable "$m")\", which no polvo backup has; not using it" ;;
+    esac
+  done <<<"$names"
+  m=$(printf '%s\n' "$names" | awk 'seen[$0]++ { print; exit }')
+  [[ -z $m ]] || die "$file holds $m more than once; not using it"
+  while IFS= read -r m; do
+    [[ ${m:0:1} == - ]] || die "$file holds a member that is not a plain file (a link, a folder or a device); not using it"
+  done <<<"$listing"
   mkdir -p "$bdir"
   work=$(mktemp -d "$bdir/.polvo-restore.XXXXXX")
-  # shellcheck disable=SC2064 # the path is fixed now
-  trap "rm -rf -- '$work'" EXIT
+  RESTORE_WORK=$work
+  trap 'rm -rf -- "$RESTORE_WORK"' EXIT
   if [[ $has_secrets -eq 1 ]]; then
     tar -xf "$file" -C "$work" manifest db.dump data.tar.gz secrets.env || die "$file cannot be read"
   else
     tar -xf "$file" -C "$work" manifest db.dump data.tar.gz || die "$file is not a polvo backup (manifest, db.dump, data.tar.gz)"
   fi
+  for m in manifest db.dump data.tar.gz; do
+    [[ -f $work/$m && ! -L $work/$m ]] || die "$file has no plain $m; not using it"
+  done
   grep -qx 'format=polvo-volume-backup/1' "$work/manifest" || die "$file is not a polvo volume backup (manifest format)"
   tar -tzf "$work/data.tar.gz" >/dev/null || die "the data archive in $file is not readable"
+  made=$(printable "$(sed -n 's/^created=//p' "$work/manifest" | head -n 1)")
+  made_by=$(printable "$(sed -n 's/^polvo_version=//p' "$work/manifest" | head -n 1)")
+
+  # A backup of a newer polvo holds a schema this version does not know.
+  if [[ $made_by =~ $VERSION_RE && $here =~ $VERSION_RE ]]; then
+    version_ge "$here" "$made_by" || die "$file was made by polvo $made_by, newer than this install's $here. Upgrade first (polvo upgrade $made_by), then restore. Nothing was changed."
+  else
+    warn "cannot compare versions (backup: ${made_by:-unknown}, this install: ${here:-unknown}); restoring anyway"
+  fi
+
+  # Only the two keys, each once and 64 hex; anything else in secrets.env is ignored, never
+  # written anywhere, and named in the plan.
+  if [[ $has_secrets -eq 1 ]]; then
+    [[ -f $work/secrets.env && ! -L $work/secrets.env ]] || die "$file has no plain secrets.env; not using it"
+    for k in CREDENTIALS_MASTER_KEY BETTER_AUTH_SECRET; do
+      [[ $(grep -c "^$k=" "$work/secrets.env" || true) -eq 1 && $(grep -cE "^$k=[0-9a-f]{64}\$" "$work/secrets.env" || true) -eq 1 ]] ||
+        die "secrets.env in $file does not hold exactly one $k of 64 hex characters; not using it. Nothing was changed."
+    done
+    grep -E '^(CREDENTIALS_MASTER_KEY|BETTER_AUTH_SECRET)=[0-9a-f]{64}$' "$work/secrets.env" >"$work/secrets.ok"
+    ignored=$({ grep -vE '^(CREDENTIALS_MASTER_KEY|BETTER_AUTH_SECRET)=' "$work/secrets.env" || true; } |
+      { grep -vE '^[[:space:]]*(#|$)' || true; } | sed 's/=.*//' | tr -cd 'A-Za-z0-9_\n' | cut -c1-64 | sed '/^$/d' | tr '\n' ' ' | sed 's/ $//')
+    rm -f -- "$work/secrets.env"
+  fi
 
   if [[ -z $(compose ps --status running -q db 2>/dev/null) ]]; then
     log "starting the database"
@@ -120,22 +184,31 @@ volume_restore() {
   fi
   compose exec -T db pg_restore --list <"$work/db.dump" >/dev/null || die "the dump in $file is not a readable pg_dump -Fc file"
 
-  # 2. An install with an account is not empty.
-  accounts=$(compose exec -T db psql -U polvo -d polvo -tA -c 'select count(*) from "user"' 2>/dev/null | tr -d '[:space:]') || accounts=0
-  case $accounts in "" | *[!0-9]*) accounts=0 ;; esac
+  # 2. An install with an account is not empty. Only "no such table" counts as none: any other
+  #    error stops here, so a broken query never passes for an empty install.
+  rc=0
+  count_out=$(compose exec -T db psql -U polvo -d polvo -tA -c 'select count(*) from "user"' 2>&1) || rc=$?
+  if [[ $rc -eq 0 ]]; then
+    accounts=$(printf '%s' "$count_out" | tr -d '[:space:]')
+    [[ $accounts =~ ^[0-9]+$ ]] || die "could not count this install's accounts (got \"$(printable "$accounts")\"); nothing was changed"
+  elif grep -q 'relation "user" does not exist' <<<"$count_out"; then
+    accounts=0
+  else
+    die "could not count this install's accounts ($(printable "$(printf '%s' "$count_out" | head -n 1)")); nothing was changed"
+  fi
   if [[ $accounts -gt 0 && $force -eq 0 ]]; then
     die "this install has $accounts account(s); a restore replaces all of its data. Nothing was changed. To replace it anyway: polvo restore $file --force (a backup of this install is taken first)"
   fi
 
   # 3. The plan.
-  fp_archive=$(sed -n 's/^master_key_fingerprint=//p' "$work/manifest")
+  fp_archive=$(printable "$(sed -n 's/^master_key_fingerprint=//p' "$work/manifest" | head -n 1)")
   key_line=$(sed -n 's/^CREDENTIALS_MASTER_KEY=//p' "$conf/polvo.env" | tail -n 1)
   if [[ -n $key_line ]]; then fp_here=$(printf 'polvo-master-key:%s' "$key_line" | sha256_stdin | cut -c1-16); else fp_here=none; fi
   key_line=""
   ts=$(date -u +%Y%m%dT%H%M%SZ)
   old_db=polvo_before_restore_$(date -u +%Y%m%d_%H%M%S)
   echo
-  echo "polvo restore will, from $file ($(sed -n 's/^created=//p' "$work/manifest"), polvo $(sed -n 's/^polvo_version=//p' "$work/manifest")):"
+  echo "polvo restore will, from $file ($made, polvo $made_by):"
   if [[ $accounts -gt 0 ]]; then
     safety=$bdir/pre-restore-$ts.tar
     [[ ! -e $safety ]] || safety=$bdir/pre-restore-$ts-$$.tar
@@ -145,8 +218,9 @@ volume_restore() {
   echo "  2. rename database polvo -> $old_db, create an empty polvo and load the backup's dump"
   echo "  3. EMPTY the volume $vol and unpack the backup's data into it"
   if [[ $has_secrets -eq 1 ]]; then
-    echo "  4. put the backup's CREDENTIALS_MASTER_KEY and BETTER_AUTH_SECRET into polvo.env"
+    echo "  4. put the backup's CREDENTIALS_MASTER_KEY and BETTER_AUTH_SECRET into polvo.env, nothing else"
     echo "     (the current file is kept as polvo.env.before-restore-$ts)"
+    [[ -z $ignored ]] || echo "     secrets.env also holds $ignored: IGNORED, never written to polvo.env"
   elif [[ $fp_archive != "$fp_here" ]]; then
     echo "  4. WARNING: the backup was made with another CREDENTIALS_MASTER_KEY and does not hold it."
     echo "     Saved logins (Claude token, Cursor key, GitHub, Slack) will be unreadable until you"
@@ -156,8 +230,8 @@ volume_restore() {
   fi
   echo "  5. start the stack and wait for $health"
   echo
+  [[ -z $ignored ]] || warn "secrets.env in $file holds more than the two keys ($ignored); those lines are ignored. A backup made by polvo never has them: be wary of where this file came from."
   if [[ $yes -eq 0 ]]; then
-    { : </dev/tty; } 2>/dev/null || die "needs a terminal to confirm, or --yes"
     printf 'Type "restore" to continue: ' >/dev/tty
     read -r answer </dev/tty
     [[ $answer == restore ]] || die "cancelled; nothing was changed"
@@ -183,7 +257,8 @@ volume_restore() {
   if [[ $has_secrets -eq 1 ]]; then
     cp -p "$conf/polvo.env" "$conf/polvo.env.before-restore-$ts"
     chmod 0600 "$conf/polvo.env.before-restore-$ts"
-    awk -v src="$work/secrets.env" '
+    # secrets.ok holds exactly the two checked lines.
+    awk -v src="$work/secrets.ok" '
       BEGIN { while ((getline l < src) > 0) { k = substr(l, 1, index(l, "=") - 1); v[k] = l } }
       { k = substr($0, 1, index($0, "=") - 1) }
       (k in v) { print v[k]; seen[k] = 1; next }
@@ -209,7 +284,7 @@ volume_restore() {
   echo
   log "kept for you to check, then remove when you are satisfied:"
   log "  database $old_db:"
-  log "    ${vcompose[*]} --project-directory $(dirname "$compose_file") exec -T db dropdb -U polvo $old_db"
+  log "    ${vcompose[*]} --project-directory $(dirname "$compose_file") ${POLVO_COMPOSE_PROJECT:+-p $POLVO_COMPOSE_PROJECT }exec -T db dropdb -U polvo $old_db"
   log "    (with the same DOCKER_CONTEXT or DOCKER_HOST as POLVO_DOCKER_CONTEXT/POLVO_DOCKER_HOST in .env)"
   [[ -z $safety ]] || log "  the install as it was before: $safety"
   [[ $has_secrets -eq 0 ]] || log "  the previous settings: $conf/polvo.env.before-restore-$ts (holds the old secrets)"
