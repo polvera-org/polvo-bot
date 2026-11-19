@@ -39,7 +39,7 @@ die() {
 }
 
 # Set only below, after the firewall loaded; never trusted from outside.
-unset POLVO_WORKSPACE POLVO_HARNESS_CHECK_UID
+unset POLVO_WORKSPACE POLVO_HARNESS_CHECK_UID POLVO_HARNESS_LOGIN_UID
 
 [[ $(id -u) -eq 0 ]] || die "must start as root (it loads the firewall, then drops to polvo); do not set a user on the container"
 # shellcheck source=/dev/null  # written by the Dockerfile
@@ -49,6 +49,12 @@ unset POLVO_WORKSPACE POLVO_HARNESS_CHECK_UID
 for r in "$IMAGE_AGENT_UIDS" "$IMAGE_UNTRUSTED_UIDS"; do
   ((IMAGE_CHECK_UID < ${r%-*} || IMAGE_CHECK_UID > ${r#*-})) || die "the harness check uid $IMAGE_CHECK_UID lies inside $r"
 done
+# The harness sign-in uid (Dockerfile LOGIN_UID): the same, and not the check uid.
+[[ ${IMAGE_LOGIN_UID:-} =~ ^[0-9]+$ ]] || die "image.env has no IMAGE_LOGIN_UID: rebuild the image"
+for r in "$IMAGE_AGENT_UIDS" "$IMAGE_UNTRUSTED_UIDS"; do
+  ((IMAGE_LOGIN_UID < ${r%-*} || IMAGE_LOGIN_UID > ${r#*-})) || die "the harness sign-in uid $IMAGE_LOGIN_UID lies inside $r"
+done
+((IMAGE_LOGIN_UID != IMAGE_CHECK_UID)) || die "the harness sign-in uid is the check uid"
 
 # The data path is fixed: Claude and Cursor key their stored chats by absolute paths (design 5.1).
 [[ ${POLVO_DATA_DIR:-$DATA} == "$DATA" ]] || die "POLVO_DATA_DIR must be $DATA inside the container (got \"$POLVO_DATA_DIR\")"
@@ -91,6 +97,7 @@ for v in "$want_uid" "$want_gid"; do
   ((v < ${IMAGE_AGENT_UIDS%-*} || v > ${IMAGE_AGENT_UIDS#*-})) || die "POLVO_UID/POLVO_GID $v is a pool uid"
   ((v < ${IMAGE_UNTRUSTED_UIDS%-*} || v > ${IMAGE_UNTRUSTED_UIDS#*-})) || die "POLVO_UID/POLVO_GID $v is a sandbox uid"
   ((v != IMAGE_CHECK_UID)) || die "POLVO_UID/POLVO_GID $v is the harness check uid"
+  ((v != IMAGE_LOGIN_UID)) || die "POLVO_UID/POLVO_GID $v is the harness sign-in uid"
 done
 cur_uid=$(id -u polvo)
 cur_gid=$(getent group polvo | cut -d: -f3)
@@ -206,20 +213,22 @@ install -d -m 0755 "${RENDERED%/*}"
 sed -e "s/@POOL_FIRST@/$pool_first/g" -e "s/@POOL_LAST@/$pool_last/g" "${untrusted_sed[@]}" "${testpg_sed[@]}" \
   -e "s/@RUN_PORT_FIRST@/$run_first/g" -e "s/@RUN_PORT_LAST@/$run_last/g" \
   -e "s/@EPHEMERAL_FIRST@/$eph_first/g" -e "s/@EPHEMERAL_LAST@/$eph_last/g" \
-  -e "s/@CHECK_UID@/$IMAGE_CHECK_UID/g" "$WS/polvo.nft" >"$RENDERED"
+  -e "s/@CHECK_UID@/$IMAGE_CHECK_UID/g" -e "s/@LOGIN_UID@/$IMAGE_LOGIN_UID/g" "$WS/polvo.nft" >"$RENDERED"
 chmod 0644 "$RENDERED"
-! grep -q '@POOL_\|@UNTRUSTED_\|@TEST_PG_PORT@\|@RUN_PORT_\|@EPHEMERAL_\|@CHECK_UID@' "$RENDERED" || die "polvo.nft: a placeholder was left unreplaced"
+! grep -q '@POOL_\|@UNTRUSTED_\|@TEST_PG_PORT@\|@RUN_PORT_\|@EPHEMERAL_\|@CHECK_UID@\|@LOGIN_UID@' "$RENDERED" || die "polvo.nft: a placeholder was left unreplaced"
 "$NFT" -c -f "$RENDERED" || die "nft -c failed (a bad table, or no NET_ADMIN: nft needs it even to check); nothing loaded, not starting"
 "$NFT" -f "$RENDERED" || die "nft could not load the table (does the container have NET_ADMIN?); not starting"
 "$NFT" list table inet polvo >/dev/null || die "the table inet polvo is not loaded after nft -f; not starting"
 sandbox=none
 ((ufirst)) && sandbox=$ufirst-$ulast
-log "firewall loaded: pool $pool_first-$pool_last, sandbox $sandbox, check uid $IMAGE_CHECK_UID (refused everything), test Postgres ${testport:-none}, run slots $run_first-$run_last, ephemeral $eph_first-$eph_last"
+log "firewall loaded: pool $pool_first-$pool_last, sandbox $sandbox, check uid $IMAGE_CHECK_UID (refused everything), sign-in uid $IMAGE_LOGIN_UID (egress proxy only), test Postgres ${testport:-none}, run slots $run_first-$run_last, ephemeral $eph_first-$eph_last"
 
 # ── 4 and 5. Drop to polvo and run ─────────────────────────────────────────────────────────────
 umask 0007
 # The harness installer's `--version` check runs as this uid (review M3), the image's own.
 export POLVO_HARNESS_CHECK_UID=$IMAGE_CHECK_UID
+# "Log in with your Claude account" runs the CLI's sign-in as this uid, the image's own.
+export POLVO_HARNESS_LOGIN_UID=$IMAGE_LOGIN_UID
 # TMPDIR: polvo's private tmpfs (checked above). What polvo and the CLIs it checks write as temp
 # files never sits where a pool uid could have made the name first (review N4), nor on disk (N7).
 export HOME=$DATA USER=polvo LOGNAME=polvo POLVO_WORKSPACE=container NODE_DISABLE_COMPILE_CACHE=1

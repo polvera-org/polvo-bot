@@ -135,11 +135,17 @@ ARG UNTRUSTED_UIDS=62000-62063
 # The harness installer's `--version` check (review M3): a uid of its own, outside both ranges, so
 # no space ever holds it; polvo.nft refuses it every packet. No group polvo is in.
 ARG CHECK_UID=60998
+# "Log in with your Claude account" runs `claude setup-token` as this uid: outside both ranges, no
+# group polvo is in, and polvo.nft lets it reach the egress proxy only (login_out).
+ARG LOGIN_UID=60997
 RUN set -eu; \
-    for r in "$AGENT_UIDS" "$UNTRUSTED_UIDS"; do \
-      if [ "$CHECK_UID" -ge "${r%-*}" ] && [ "$CHECK_UID" -le "${r#*-}" ]; then echo "CHECK_UID $CHECK_UID lies in $r" >&2; exit 1; fi; \
+    for u in "$CHECK_UID" "$LOGIN_UID"; do \
+      for r in "$AGENT_UIDS" "$UNTRUSTED_UIDS"; do \
+        if [ "$u" -ge "${r%-*}" ] && [ "$u" -le "${r#*-}" ]; then echo "uid $u lies in $r" >&2; exit 1; fi; \
+      done; \
+      [ "$u" != "$POLVO_UID" ] || { echo "uid $u is POLVO_UID" >&2; exit 1; }; \
     done; \
-    [ "$CHECK_UID" != "$POLVO_UID" ] || { echo "CHECK_UID is POLVO_UID" >&2; exit 1; }; \
+    [ "$CHECK_UID" != "$LOGIN_UID" ] || { echo "LOGIN_UID is CHECK_UID" >&2; exit 1; }; \
     groupadd --gid "$POLVO_GID" polvo; \
     useradd --no-log-init --uid "$POLVO_UID" --gid polvo --no-create-home --home-dir /var/lib/polvo \
       --shell /usr/sbin/nologin --comment "polvo-bot service" polvo; \
@@ -159,11 +165,14 @@ RUN set -eu; \
     groupadd --gid "$CHECK_UID" polvo-harness-check; \
     useradd --no-log-init --uid "$CHECK_UID" --gid "$CHECK_UID" --no-create-home --home-dir /nonexistent \
       --shell /usr/sbin/nologin --comment "polvo harness version check" polvo-harness-check; \
+    groupadd --gid "$LOGIN_UID" polvo-harness-login; \
+    useradd --no-log-init --uid "$LOGIN_UID" --gid "$LOGIN_UID" --no-create-home --home-dir /nonexistent \
+      --shell /usr/sbin/nologin --comment "polvo harness sign-in" polvo-harness-login; \
     # The harness CLIs' install root (amendment 1): written by polvo only, read by the pool.
     install -d -o polvo -g polvo -m 0755 /opt/polvo-harness; \
     install -d -o root -g root -m 0755 /opt/polvo/workspace; \
-    printf 'IMAGE_POLVO_UID=%s\nIMAGE_POLVO_GID=%s\nIMAGE_AGENT_UIDS=%s\nIMAGE_UNTRUSTED_UIDS=%s\nIMAGE_CHECK_UID=%s\n' \
-      "$POLVO_UID" "$POLVO_GID" "$AGENT_UIDS" "$UNTRUSTED_UIDS" "$CHECK_UID" >/opt/polvo/workspace/image.env
+    printf 'IMAGE_POLVO_UID=%s\nIMAGE_POLVO_GID=%s\nIMAGE_AGENT_UIDS=%s\nIMAGE_UNTRUSTED_UIDS=%s\nIMAGE_CHECK_UID=%s\nIMAGE_LOGIN_UID=%s\n' \
+      "$POLVO_UID" "$POLVO_GID" "$AGENT_UIDS" "$UNTRUSTED_UIDS" "$CHECK_UID" "$LOGIN_UID" >/opt/polvo/workspace/image.env
 
 # The firewall template stays where it is (deploy/homelab/polvo.nft); the entrypoint renders it.
 COPY --chmod=0644 deploy/homelab/polvo.nft /opt/polvo/workspace/polvo.nft

@@ -54,13 +54,19 @@ export const LAST = runAs(pool?.last ?? 61008);
  * POLVO_HARNESS_CHECK_UID): no space holds it, and the firewall refuses it everything (review M3).
  * The suites run through `docker compose exec`, not the entrypoint, so it is read from the image.
  */
-function imageCheckUid(): number {
-  const m = /^IMAGE_CHECK_UID=(\d+)$/m.exec(readFileSync("/opt/polvo/workspace/image.env", "utf8"));
-  if (!m)
-    throw new Error("/opt/polvo/workspace/image.env has no IMAGE_CHECK_UID: rebuild the image");
+function imageUid(key: "IMAGE_CHECK_UID" | "IMAGE_LOGIN_UID"): number {
+  const m = new RegExp(`^${key}=(\\d+)$`, "m").exec(
+    readFileSync("/opt/polvo/workspace/image.env", "utf8"),
+  );
+  if (!m) throw new Error(`/opt/polvo/workspace/image.env has no ${key}: rebuild the image`);
   return Number(m[1]);
 }
-export const CHECK = runAs(IN_CONTAINER ? imageCheckUid() : 60998);
+export const CHECK = runAs(IN_CONTAINER ? imageUid("IMAGE_CHECK_UID") : 60998);
+/**
+ * The harness sign-in uid (Dockerfile LOGIN_UID; POLVO_HARNESS_LOGIN_UID): "Log in with your
+ * Claude account" runs `claude setup-token` as it. The firewall lets it reach the egress proxy only.
+ */
+export const LOGIN = runAs(IN_CONTAINER ? imageUid("IMAGE_LOGIN_UID") : 60997);
 
 /**
  * A uid the image has (Dockerfile, AGENT_UIDS 61000-61255) but the pool does not: the firewall

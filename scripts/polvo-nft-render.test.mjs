@@ -1,7 +1,7 @@
 // The firewall template (deploy/homelab/polvo.nft) has two renderers: `deploy.sh install` on the
-// homelab, which drops the harness check uid's line, and the workspace entrypoint, which fills it
-// (dev-harness review N5). Each renderer's own sed lines are cut from its script and run here on
-// the same values, so a change to one that the other lacks shows. No nft is needed.
+// homelab, which drops the harness check and sign-in uids' lines, and the workspace entrypoint,
+// which fills them (dev-harness review N5). Each renderer's own sed lines are cut from its script
+// and run here on the same values, so a change to one that the other lacks shows. No nft is needed.
 //
 //   node --test scripts/polvo-nft-render.test.mjs
 import assert from "node:assert/strict";
@@ -18,6 +18,7 @@ const tmp = mkdtempSync(path.join(tmpdir(), "polvo-nft-render-"));
 after(() => rmSync(tmp, { recursive: true, force: true }));
 
 const CHECK_UID = 60998;
+const LOGIN_UID = 60997;
 
 /** The lines of `file` from the one matching `from` to the one matching `to`, both included. */
 function cut(file, from, to) {
@@ -70,6 +71,7 @@ const values = (untrusted, testport) => ({
   eph_first: 32768,
   eph_last: 60999,
   IMAGE_CHECK_UID: CHECK_UID,
+  IMAGE_LOGIN_UID: LOGIN_UID,
   HERE: path.dirname(TEMPLATE),
   WS: path.dirname(TEMPLATE),
 });
@@ -78,15 +80,22 @@ for (const [label, untrusted, testport] of [
   ["with sandbox users and a test Postgres", true, "5442"],
   ["without either", false, ""],
 ]) {
-  test(`both renderers agree except the check uid's line, ${label}`, () => {
+  test(`both renderers agree except the check and sign-in uids' lines, ${label}`, () => {
     const h = render("homelab", homelab, values(untrusted, testport)).split("\n");
     const c = render("container", container, values(untrusted, testport)).split("\n");
     const checkLine = new RegExp(`^\\s*meta skuid ${CHECK_UID} counter reject`);
-    // The container refuses the check uid everything; the homelab has no such uid.
+    const loginLine = new RegExp(`^\\s*meta skuid ${LOGIN_UID} jump login_out$`);
+    const uidLine = (l) => checkLine.test(l) || loginLine.test(l);
+    // The container refuses the check uid everything and sends the sign-in uid to login_out; the
+    // homelab has neither uid.
     assert.equal(c.filter((l) => checkLine.test(l)).length, 1);
-    assert.equal(h.filter((l) => /meta skuid (60998|@CHECK_UID@)/.test(l)).length, 0);
+    assert.equal(c.filter((l) => loginLine.test(l)).length, 1);
+    assert.equal(
+      h.filter((l) => /meta skuid (60998|60997|@CHECK_UID@|@LOGIN_UID@)/.test(l)).length,
+      0,
+    );
     assert.deepEqual(
-      c.filter((l) => !checkLine.test(l)),
+      c.filter((l) => !uidLine(l)),
       h,
     );
     for (const out of [h, c]) {

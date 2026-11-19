@@ -4,8 +4,8 @@
 # TEMPLATE. Placeholders are names between at signs; no comment holds one, since a renderer deletes
 # whole lines by placeholder. `deploy.sh install` replaces POOL_FIRST and POOL_LAST with the range
 # in POLVO_AGENT_POOL, and UNTRUSTED_FIRST/UNTRUSTED_LAST with POLVO_UNTRUSTED_POOL (lines with
-# those two are removed when it is empty), removes the CHECK_UID line (the workspace entrypoint
-# fills it with the image's harness check uid instead), checks the result with `nft -c -f`, and writes
+# those two are removed when it is empty), removes the CHECK_UID and LOGIN_UID lines (the
+# workspace entrypoint fills them with the image's harness check and sign-in uids instead), checks the result with `nft -c -f`, and writes
 # /etc/polvo/polvo.nft. polvo-firewall.service loads it; polvo-api.service refuses to start while
 # the table is missing. It also fills in the test Postgres port from POLVO_TEST_PG_PORT (that
 # line is removed when POLVO_TEST_PG_URL is empty) and the run slots' port range from
@@ -101,6 +101,16 @@ table inet polvo {
 		counter reject with icmpx type admin-prohibited
 	}
 
+	chain login_out {
+		# The harness sign-in uid ("Log in with your Claude account": `claude setup-token`): the
+		# egress proxy only, where its grant allows the sign-in hosts and nothing else. As above:
+		# nothing reached through destination NAT, 127.0.0.1 or ::1 only.
+		oifname "lo" ct status dnat counter reject with icmpx type admin-prohibited
+		oifname "lo" ip daddr 127.0.0.1 tcp dport 4422 accept
+		oifname "lo" ip6 daddr ::1 tcp dport 4422 accept
+		counter reject with icmpx type admin-prohibited
+	}
+
 	chain output {
 		type filter hook output priority filter; policy accept;
 		meta skuid @POOL_FIRST@-@POOL_LAST@ jump harness_out
@@ -109,5 +119,7 @@ table inet polvo {
 		# image, deploy.sh removes the line): it runs a just-downloaded CLI's `--version` and needs
 		# no network at all, loopback included.
 		meta skuid @CHECK_UID@ counter reject with icmpx type admin-prohibited
+		# The harness sign-in uid (the workspace container fills it in, deploy.sh removes the line).
+		meta skuid @LOGIN_UID@ jump login_out
 	}
 }

@@ -441,9 +441,10 @@ EOF
   sed -e "s/@POOL_FIRST@/$first/g" -e "s/@POOL_LAST@/$last/g" "${untrusted_sed[@]}" "${testpg_sed[@]}" \
     -e "s/@RUN_PORT_FIRST@/$run_first/g" -e "s/@RUN_PORT_LAST@/$run_last/g" \
     -e "s/@EPHEMERAL_FIRST@/$eph_first/g" -e "s/@EPHEMERAL_LAST@/$eph_last/g" \
-    -e '/@CHECK_UID@/d' "$HERE/polvo.nft" >"$rendered"
-  # No check uid here: only the workspace container installs harness CLIs (its entrypoint fills it).
-  grep -q '@POOL_\|@UNTRUSTED_\|@TEST_PG_PORT@\|@RUN_PORT_\|@EPHEMERAL_\|@CHECK_UID@' "$rendered" && die "polvo.nft: a placeholder was left unreplaced"
+    -e '/@CHECK_UID@/d' -e '/@LOGIN_UID@/d' "$HERE/polvo.nft" >"$rendered"
+  # No check or sign-in uid here: only the workspace container installs and signs in harness CLIs
+  # (its entrypoint fills them).
+  grep -q '@POOL_\|@UNTRUSTED_\|@TEST_PG_PORT@\|@RUN_PORT_\|@EPHEMERAL_\|@CHECK_UID@\|@LOGIN_UID@' "$rendered" && die "polvo.nft: a placeholder was left unreplaced"
   nft -c -f "$rendered" || die "nft rejected the rendered table; nothing loaded"
   CHANGED=0
   install_file "$rendered" "$ETC/polvo.nft" 0644

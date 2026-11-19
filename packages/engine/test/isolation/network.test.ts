@@ -12,7 +12,17 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { defaultIsolationProbes } from "../../src/isolation/index.js";
 import type { ConnectOutcome, ProbeListener } from "../../src/isolation/index.js";
-import { A, CHECK, IN_CONTAINER, LAST, OUTSIDE_POOL, UNTRUSTED, as, shAs } from "./support.js";
+import {
+  A,
+  CHECK,
+  IN_CONTAINER,
+  LAST,
+  LOGIN,
+  OUTSIDE_POOL,
+  UNTRUSTED,
+  as,
+  shAs,
+} from "./support.js";
 
 const probes = defaultIsolationProbes();
 const MS = 3000;
@@ -221,6 +231,18 @@ describe.skipIf(!IN_CONTAINER)("isolation: the network wall", () => {
     expect(["EACCES", "EHOSTUNREACH"]).toContain((v6 as { code?: string }).code);
     expect(await probes.connectAs(CHECK, "1.1.1.1", 443, MS)).toEqual(REFUSED);
     expect(await probes.datagramAs(CHECK, "127.0.0.11", 53, MS)).toEqual(UDP_REFUSED);
+  });
+
+  it("the harness sign-in uid reaches the egress proxy and nothing else", async () => {
+    expect(await probes.connectAs(LOGIN, "127.0.0.1", 4422, MS)).toEqual(CONNECTED);
+    for (const port of [4420, 4421, 4423, testPgPort(), slot.port, ephemeral.port])
+      expect(await probes.connectAs(LOGIN, "127.0.0.1", port, MS), `127.0.0.1:${port}`).toEqual(
+        REFUSED,
+      );
+    // Docker's resolver and the rest of 127.0.0.0/8: refused, so no DNS of its own.
+    expect(await probes.connectAs(LOGIN, "127.0.0.2", 4422, MS)).toEqual(REFUSED);
+    expect(await probes.datagramAs(LOGIN, "127.0.0.11", 53, MS)).toEqual(UDP_REFUSED);
+    expect(await probes.connectAs(LOGIN, "1.1.1.1", 443, MS)).toEqual(REFUSED);
   });
 
   it('the refusal reads as "No route to host" in the run\'s own shell', async () => {
