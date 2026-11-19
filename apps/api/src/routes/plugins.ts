@@ -2,25 +2,31 @@
 // `kernel.reconfigure`, secret fields through the credential store's plugin slots), actions,
 // enable and disable. `requiredBy` comes from `@polvo/automations`. What a switched-off plugin
 // would give (abilities, needs, contributions) comes from `../plugins/facts.ts`. A harness
-// plugin's CLI install (the workspace container's one-click install) is `/install`.
+// plugin's CLI install (the workspace container's one-click install) is `/install`, and signing
+// that CLI in from the page ("Log in with your Claude account") is `/sign-in`.
 import { getBootstrap, listPluginStates, withLandlordDb } from "@polvo/db";
 import { guard, validatePluginConfig } from "@polvo/kernel";
 import type { PluginHealth as KernelHealth, PluginManifest as KernelManifest, SecretValue, SpaceRef } from "@polvo/kernel";
 import {
   harnessInstallSchema,
+  harnessSignInCancelInput,
+  harnessSignInCodeInput,
+  harnessSignInSchema,
   pluginActionResultSchema,
   pluginDtoSchema,
   pluginPatchInput,
   pluginSetupGuideSchema,
 } from "@polvo/shared";
 import type { PluginActionResult, PluginDto, PluginDtoOutput, PluginHealth, SettingsField } from "@polvo/shared";
+import type { FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 
 import type { RouteContext, ZApp } from "../app.js";
 import type { ApiDeps } from "../deps.js";
-import { harnessInstallDto } from "../dto/map.js";
+import { harnessInstallDto, harnessSignInDto } from "../dto/map.js";
 import { inSpace, requireSpaceOwner, spaceOf, userOf } from "../http/context.js";
 import { ApiError, SETTINGS_ISSUES_MESSAGE, conflict, notFound } from "../http/errors.js";
+import { createRateLimiter } from "../http/rate-limit.js";
 import { MARKET_PLUGIN } from "../market/service.js";
 import { factsOf, offContributes } from "../plugins/facts.js";
 
@@ -316,4 +322,73 @@ export function pluginRoutes(app: ZApp, ctx: RouteContext): void {
     if (!s.managed) throw conflict(`On this machine you install ${s.name} yourself; polvo uses the one on its PATH or the path in the settings.`);
     return harnessInstallDto((await deps.harnessInstaller!.install(req.params.id))!);
   });
+
+  // Signing the CLI in from the page (workspace container only): the server runs the CLI's own
+  // sign-in as the reserved sign-in uid, shows the link, takes the code and stores the token in
+  // the plugin's secret slot, exactly as a pasted one. Everything is the space owner's, the start
+  // also the server owner's (it runs a process on the server, like an install). Only the person
+  // who started a sign-in sees it. Starting and sending a code are rate limited per account.
+  const startLimit = createRateLimiter({ limit: 6, windowMs: 10 * 60_000 });
+  const codeLimit = createRateLimiter({ limit: 10, windowMs: 60_000 });
+  const limit = (l: typeof startLimit, req: FastifyRequest, reply: FastifyReply) => {
+    const hit = l.hit(userOf(req).id);
+    if (hit.ok) return;
+    void reply.header("retry-after", String(hit.retryAfterS));
+    throw new ApiError("rate_limited", "Too many tries. Wait a few minutes and try again.");
+  };
+  const signIn = async (req: FastifyRequest & { params: { id: string } }) => {
+    const login = deps.harnessLogin;
+    if (!login?.ids().includes(req.params.id)) throw notFound("A sign-in for that plugin");
+    await requireSpaceOwner(req, "Only the space's owner can sign this in.");
+    return { login, id: req.params.id, owner: { spaceId: spaceOf(req).id, userId: userOf(req).id } };
+  };
+
+  app.get("/api/plugins/:id/sign-in", { schema: { params: idParam, response: { 200: harnessSignInSchema } } }, async (req) => {
+    const { login, id, owner } = await signIn(req);
+    return harnessSignInDto((await login.status(id, owner))!);
+  });
+
+  app.post("/api/plugins/:id/sign-in", { schema: { params: idParam, response: { 200: harnessSignInSchema } } }, async (req, reply) => {
+    const { login, id, owner } = await signIn(req);
+    const claim = await withLandlordDb((db) => getBootstrap(db));
+    const manifest = deps.kernel.manifests().find((m) => m.id === id);
+    const slot = deps.harnessLoginSlots?.[id];
+    const field = manifest && slot ? fieldsOf(manifest).find((f) => f.key === slot && f.kind === "secret") : undefined;
+    if (!manifest || !slot || !field) throw notFound("A sign-in for that plugin");
+    if (claim?.ownerUserId !== owner.userId)
+      throw new ApiError("forbidden", `Only the owner of this server can sign ${manifest.name} in from here: it runs on the server.`);
+    limit(startLimit, req, reply);
+    const space = spaceOf(req);
+    // The token goes where a pasted one goes (the PATCH above), then the check runs as after a save.
+    const save = async (token: string) => {
+      await deps.credentials.setSlot(space, {
+        pluginId: id,
+        slot,
+        secret: slotSecret(slot, "token", token),
+        label: `${manifest.name}: ${field.label}`,
+      });
+      const on = deps.kernel.status(space.id).find((s) => s.pluginId === id)?.enabled ?? false;
+      if (on) await checkNow(deps, space, id).catch(() => undefined);
+    };
+    return harnessSignInDto((await login.start(id, owner, save))!);
+  });
+
+  app.post(
+    "/api/plugins/:id/sign-in/code",
+    { schema: { params: idParam, body: harnessSignInCodeInput, response: { 200: harnessSignInSchema } } },
+    async (req, reply) => {
+      const { login, id, owner } = await signIn(req);
+      limit(codeLimit, req, reply);
+      return harnessSignInDto((await login.submit(id, owner, req.body.sessionId, req.body.code))!);
+    },
+  );
+
+  app.post(
+    "/api/plugins/:id/sign-in/cancel",
+    { schema: { params: idParam, body: harnessSignInCancelInput, response: { 200: harnessSignInSchema } } },
+    async (req) => {
+      const { login, id, owner } = await signIn(req);
+      return harnessSignInDto((await login.cancel(id, owner, req.body.sessionId))!);
+    },
+  );
 }

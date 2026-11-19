@@ -62,6 +62,12 @@ export interface ApiConfig {
    * holds it, and the firewall refuses it everything. Null outside the container.
    */
   harnessCheckUid?: number | null;
+  /**
+   * `POLVO_HARNESS_LOGIN_UID`: the uid "Log in with your Claude account" runs `claude setup-token`
+   * as. The workspace entrypoint sets it from the image (`polvo-harness-login`); no space holds it,
+   * and the firewall lets it reach the egress proxy only. Null: the sign-in is not offered.
+   */
+  harnessLoginUid?: number | null;
   /** `POLVO_EGRESS_ALLOW`: extra hosts runs may reach with network off. */
   egressAllow: string[];
   /** `POLVO_WEB_DIST`: the built web app to serve. Null: the API serves no static files. */
@@ -202,20 +208,25 @@ export function loadConfig(env: Env): ApiConfig {
     else if (agentPool && first <= agentPool.last && last >= agentPool.first)
       problems.push("POLVO_UNTRUSTED_POOL must not overlap POLVO_AGENT_POOL.");
   }
-  let harnessCheckUid: number | null = null;
-  const rawCheck = str("POLVO_HARNESS_CHECK_UID");
-  if (rawCheck) {
-    const uid = /^\d+$/.test(rawCheck) ? Number(rawCheck) : NaN;
+  /** A reserved uid from `name`: a uid outside both pools. Null when unset. */
+  const reservedUid = (name: string): number | null => {
+    const raw = str(name);
+    if (!raw) return null;
+    const uid = /^\d+$/.test(raw) ? Number(raw) : NaN;
     const inRange = (r: string | null) => {
       const m = r ? /^(\d+)-(\d+)$/.exec(r) : null;
       return m ? uid >= Number(m[1]) && uid <= Number(m[2]) : false;
     };
-    if (!Number.isInteger(uid) || uid < 1 || uid > 65533)
-      problems.push(`POLVO_HARNESS_CHECK_UID must be a uid (got "${rawCheck}").`);
+    if (!Number.isInteger(uid) || uid < 1 || uid > 65533) problems.push(`${name} must be a uid (got "${raw}").`);
     else if (inRange(rawPool) || inRange(rawUntrusted))
-      problems.push("POLVO_HARNESS_CHECK_UID must lie outside POLVO_AGENT_POOL and POLVO_UNTRUSTED_POOL.");
-    else harnessCheckUid = uid;
-  }
+      problems.push(`${name} must lie outside POLVO_AGENT_POOL and POLVO_UNTRUSTED_POOL.`);
+    else return uid;
+    return null;
+  };
+  const harnessCheckUid = reservedUid("POLVO_HARNESS_CHECK_UID");
+  const harnessLoginUid = reservedUid("POLVO_HARNESS_LOGIN_UID");
+  if (harnessLoginUid !== null && harnessLoginUid === harnessCheckUid)
+    problems.push("POLVO_HARNESS_LOGIN_UID must differ from POLVO_HARNESS_CHECK_UID.");
 
   const egressAllow = (str("POLVO_EGRESS_ALLOW") ?? "")
     .split(",")
@@ -285,6 +296,7 @@ export function loadConfig(env: Env): ApiConfig {
     isolation,
     agentPool,
     harnessCheckUid,
+    harnessLoginUid,
     egressAllow,
     webDist: str("POLVO_WEB_DIST"),
     production: env.NODE_ENV === "production",

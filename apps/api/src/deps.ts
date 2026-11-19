@@ -3,7 +3,7 @@
 // only reach a package through what is listed here.
 import type { Automations } from "@polvo/automations";
 import type { Catalog } from "@polvo/bundles";
-import type { CredentialStore, Engine, HarnessInstaller, IsolationSelfTest } from "@polvo/engine";
+import type { CredentialStore, Engine, HarnessInstaller, HarnessLogin, IsolationSelfTest } from "@polvo/engine";
 import type { Kernel, Redactor, SpaceRef } from "@polvo/kernel";
 import type { PagesService } from "@polvo/pages";
 import type { createAssist } from "@polvo/router";
@@ -76,6 +76,14 @@ export interface ApiDeps {
    * answer 404.
    */
   harnessInstaller?: HarnessInstaller;
+  /**
+   * "Log in with your Claude account": runs the CLI's sign-in on the server as the reserved
+   * sign-in uid (the workspace container). Elsewhere it reports why not. Absent (hand-built test
+   * deps): the sign-in routes answer 404.
+   */
+  harnessLogin?: HarnessLogin;
+  /** Each sign-in recipe's secret slot, by plugin id: where the token is stored. */
+  harnessLoginSlots?: Record<string, string>;
   /** The app version, for `GET /about` and `GET /health`. */
   version: string;
   /** Where the server runs, in plain words, for Settings › About. Default "This computer". */

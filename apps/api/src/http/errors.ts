@@ -2,8 +2,8 @@
 // status from shared's `API_ERROR_STATUS`. Package errors are mapped here and nowhere else, so a
 // route only throws. Ported from dex `lib/errors.ts` and the error handler of `app.ts`.
 import { AutomationError } from "@polvo/automations";
-import { EngineError } from "@polvo/engine";
-import type { EngineErrorCode } from "@polvo/engine";
+import { EngineError, HarnessLoginError } from "@polvo/engine";
+import type { EngineErrorCode, HarnessLoginErrorCode } from "@polvo/engine";
 import { KernelError, PluginConfigError } from "@polvo/kernel";
 import type { KernelErrorCode } from "@polvo/kernel";
 import { API_ERROR_STATUS } from "@polvo/shared";
@@ -106,6 +106,15 @@ const CREDENTIAL_CODES: Record<string, ErrorCode> = {
 
 export const SETTINGS_ISSUES_MESSAGE = "Some settings need another look.";
 
+const HARNESS_LOGIN_CODES: Record<HarnessLoginErrorCode, ErrorCode> = {
+  unavailable: "conflict",
+  not_installed: "conflict",
+  busy: "conflict",
+  no_session: "not_found",
+  not_waiting: "conflict",
+  bad_code: "validation_error",
+};
+
 /** Turns anything a route threw into an {@link ApiError}, or null for an unexpected error. */
 export function toApiError(err: unknown): ApiError | null {
   if (err instanceof ApiError) return err;
@@ -119,6 +128,13 @@ export function toApiError(err: unknown): ApiError | null {
     const code = ENGINE_CODES[err.code];
     return new ApiError(code, err.message, err.detail ? { reason: err.code, ...err.detail } : { reason: err.code });
   }
+  // A sign-in's refusals: fixed sentences that never repeat the pasted code.
+  if (err instanceof HarnessLoginError)
+    return new ApiError(
+      HARNESS_LOGIN_CODES[err.code],
+      err.message,
+      err.code === "bad_code" ? { reason: err.code, issues: [{ key: "code", message: err.message }] } : { reason: err.code },
+    );
   if (err instanceof AutomationError) {
     const code = AUTOMATION_CODES[err.code];
     return new ApiError(

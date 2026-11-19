@@ -2,7 +2,7 @@
 // result with shared's zod schemas, so a drift here fails a test instead of reaching the web app.
 import { createHash } from "node:crypto";
 
-import type { ApprovalView, HarnessInstallStatus } from "@polvo/engine";
+import type { ApprovalView, HarnessInstallStatus, LoginStatus } from "@polvo/engine";
 import type {
   Agent,
   CredentialMeta,
@@ -22,6 +22,7 @@ import type {
   AttachmentDto,
   CredentialDto,
   HarnessInstallDto,
+  HarnessSignInDto,
   MessageDto,
   RunDto,
   SessionDto,
@@ -434,5 +435,25 @@ export function harnessInstallDto(s: HarnessInstallStatus): HarnessInstallDto {
     receivedBytes: s.receivedBytes,
     totalBytes: s.totalBytes,
     error: s.error,
+  };
+}
+
+/** A harness sign-in's status. The link is the one the CLI printed, already checked by the recipe. */
+export function harnessSignInDto(s: LoginStatus): HarnessSignInDto {
+  return {
+    pluginId: s.pluginId,
+    name: s.name,
+    available: s.available,
+    reason: s.reason,
+    installed: s.installed,
+    session: s.session
+      ? {
+          id: s.session.id,
+          state: s.session.state,
+          url: s.session.url,
+          expiresAt: s.session.expiresAt,
+          error: s.session.error,
+        }
+      : null,
   };
 }

@@ -38,6 +38,7 @@ import {
   createOrchestration,
   createIsolationSelfTest,
   createHarnessInstaller,
+  createHarnessLogin,
   createSecretRedactor,
   engineConfigFromEnv,
   isSensitivePath,
@@ -49,6 +50,7 @@ import type {
   Engine,
   EngineConfig,
   HarnessInstaller,
+  HarnessLogin,
   IsolationProbes,
   OrchestrationConfig,
   RouterCandidate,
@@ -84,7 +86,7 @@ import { createApiLogger } from "./logger.js";
 import { createBundledAgents, createMarket, installPluginBundleDeps } from "./market/service.js";
 import { ensureHarnessUser } from "./ops/harness-user.js";
 import { checkIsolationAtBoot, createOpsSocket, opsSocketPath } from "./ops/isolation.js";
-import { firstPartyPlugins, harnessRecipes, harnessesForProbe } from "./plugins/registry.js";
+import { firstPartyPlugins, harnessLoginRecipes, harnessRecipes, harnessesForProbe } from "./plugins/registry.js";
 import { createHostNotifier } from "./push/index.js";
 import type { PushSender } from "./push/index.js";
 import { spaceRefOf } from "./routes/instance.js";
@@ -125,6 +127,8 @@ export interface ComposeOptions {
   isolationProbes?: Partial<IsolationProbes>;
   /** Replaces the harness CLI installer (tests: one over a temporary folder and a fake server). */
   harnessInstaller?: HarnessInstaller;
+  /** Replaces the harness sign-in (tests: one over a fake CLI). */
+  harnessLogin?: HarnessLogin;
 }
 
 export interface Listening {
@@ -486,6 +490,32 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
     });
   const harnessEnv = managedHarness ? withInstalledBins(env, harnessInstaller) : env;
 
+  // "Log in with your Claude account": the CLI's own sign-in, run on this server as the reserved
+  // sign-in uid (POLVO_HARNESS_LOGIN_UID, the image's `polvo-harness-login`), through the egress
+  // proxy with the sign-in hosts only. Only in the workspace container with users isolation;
+  // anywhere else the page says why and offers pasting a token. A missing uid (an image older
+  // than this code) is not a boot error: the sign-in is just not offered.
+  const loginUid = config.harnessLoginUid ?? null;
+  const loginRecipes = harnessLoginRecipes();
+  const harnessLogin =
+    opts.harnessLogin ??
+    createHarnessLogin({
+      recipes: loginRecipes.map((r) => r.recipe),
+      unavailable: !managedHarness
+        ? "Signing in from this page works when polvo runs in its workspace container. On this machine, paste a token instead."
+        : config.isolation !== "users" || !egress
+          ? "Signing in from this page needs the workspace container's isolation. Paste a token instead."
+          : loginUid === null
+            ? "This server has no sign-in user (POLVO_HARNESS_LOGIN_UID): update the polvo image, or paste a token instead."
+            : null,
+      loginAs: loginUid !== null ? { uid: loginUid, gid: loginUid } : null,
+      homeRoot: path.join(dataDir, "harness-login"),
+      binPath: (id) => harnessInstaller.binPath(id),
+      egress,
+      stopUid: killUidProcesses,
+      log: log.child({ area: "harness-login" }),
+    });
+
   // Pages: the store, the service, the target. The listener starts in `start()`.
   const pagesBase = (config.pagesUrl ?? `http://127.0.0.1:${ports.pages}`).replace(/\/+$/, "");
   const store = createDeployStore(path.join(dataDir, "pages"));
@@ -637,6 +667,8 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
     isolation,
     harnessProbe: opts.harnessProbe ?? createHarnessProbe(harnessEnv, config, buildPath),
     harnessInstaller,
+    harnessLogin,
+    harnessLoginSlots: Object.fromEntries(loginRecipes.map((r) => [r.recipe.id, r.slot])),
     version: opts.version ?? API_VERSION,
     hostLabel: opts.hostLabel ?? (config.isolation === "none" ? "This computer (no isolation, unsafe)" : "This computer"),
   };
@@ -736,6 +768,8 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
         await opsClosing;
         if (!listening) await app.close();
         await kernel.dispose();
+        // A sign-in still running is ended: its child killed, its HOME removed, its grant ended.
+        await harnessLogin.close();
         if (egress) await egress.close();
         await closePool();
       })();
