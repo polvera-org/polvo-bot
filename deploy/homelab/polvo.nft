@@ -57,6 +57,18 @@ table inet polvo {
 		# test server answering its own client (the SYN-ACK and data go to the client's ephemeral
 		# port). Only the reply direction: what a pool user opens stays limited to the rules below.
 		oifname "lo" ct direction reply accept
+		# A connection whose destination NAT rewrote is refused before any port is looked at. Docker's
+		# embedded DNS resolver (a container on a user-defined network: the workspace image) answers
+		# on 127.0.0.11:53, and Docker's nat output chain (priority -100, before this filter at 0)
+		# DNATs that to 127.0.0.11:<a random port of the ephemeral range>, TCP and UDP each their own.
+		# This chain sees the rewritten address and port, so without this line the ephemeral rule
+		# below let a pool user resolve names over TCP: a DNS channel out, around the egress proxy
+		# (which resolves names itself). `ct status dnat` is set on the connection by any DNAT, so it
+		# holds for TCP and UDP, IPv4 and IPv6, and whatever port Docker picked. None of the allowed
+		# destinations is reached through NAT: the proxies, the test Postgres, the run slots and a
+		# run's own port-0 server are plain loopback listeners. On a plain host it matches nothing
+		# polvo needs (systemd-resolved's 127.0.0.53:53 is not NATed and port 53 is not allowed).
+		oifname "lo" ct status dnat counter reject with icmpx type admin-prohibited
 		oifname "lo" tcp dport { 4421, 4422, 4423 } accept
 		# The test Postgres (compose service test-db, POLVO_TEST_PG_PORT), loopback addresses only
 		# (review m8: oifname "lo" alone also matches the host's own LAN and tailnet addresses).
@@ -74,6 +86,8 @@ table inet polvo {
 	}
 
 	chain untrusted_out {
+		# As in harness_out: nothing reached through destination NAT (Docker's DNS resolver).
+		oifname "lo" ct status dnat counter reject with icmpx type admin-prohibited
 		oifname "lo" tcp dport 4422 accept
 		counter reject with icmpx type admin-prohibited
 	}

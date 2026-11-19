@@ -11,7 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { defaultIsolationProbes } from "../../src/isolation/index.js";
 import type { ConnectOutcome, ProbeListener } from "../../src/isolation/index.js";
-import { A, IN_CONTAINER, OUTSIDE_POOL, UNTRUSTED, as } from "./support.js";
+import { A, IN_CONTAINER, OUTSIDE_POOL, UNTRUSTED, as, shAs } from "./support.js";
 
 const probes = defaultIsolationProbes();
 const MS = 3000;
@@ -108,20 +108,25 @@ describe.skipIf(!IN_CONTAINER)("isolation: the network wall", () => {
     expect(r.ok).toBe(false);
   });
 
-  // KNOWN DEFECT, found by this suite (W6): a pool uid reaches Docker's embedded DNS resolver over
-  // TCP and resolves internet names (a DNS channel out of the container). Docker DNATs
-  // 127.0.0.11:53 to 127.0.0.11:<a random port>; that port is taken from the ephemeral range, and
-  // the nat hook runs before polvo's filter, so `harness_out` sees a loopback address and an
-  // ephemeral port and accepts it. Seen by hand as uid 61001: a TCP query for example.com
-  // answered with two A records; the sandbox uid was refused (4422 only). A fix belongs in
-  // deploy/homelab/polvo.nft (for example a reject for `ip daddr 127.0.0.11` before the ephemeral
-  // rule, or a match on `ct original proto-dst 53`). When it is fixed this turns red: remove the mark.
-  it.fails(
-    "KNOWN DEFECT: a pool uid is refused Docker's DNS resolver over TCP (127.0.0.11:53)",
-    async () => {
-      expect(await probes.connectAs(A, "127.0.0.11", 53, MS)).toEqual(REFUSED);
-    },
-  );
+  it("a pool uid and a sandbox uid are refused Docker's DNS resolver over TCP (127.0.0.11:53)", async () => {
+    // Found by this suite (W6): Docker DNATs 127.0.0.11:53 to 127.0.0.11:<a random ephemeral
+    // port> in its nat output chain, which runs before polvo's filter, so the ephemeral rule let a
+    // pool uid resolve internet names over TCP. polvo.nft now rejects any loopback connection that
+    // destination NAT rewrote (`ct status dnat`), before the port rules.
+    for (const who of [A, UNTRUSTED])
+      expect(await probes.connectAs(who, "127.0.0.11", 53, MS), `uid ${who.uid}`).toEqual(REFUSED);
+    // And a real lookup over TCP (glibc's use-vc) fails, whichever port Docker picked.
+    const r = await shAs(
+      A,
+      'RES_OPTIONS="use-vc attempts:1 timeout:2" exec getent ahosts "$1"',
+      "db",
+    );
+    expect(r.ok).toBe(false);
+  });
+
+  it("the control: the service user still reaches Docker's resolver over TCP", async () => {
+    expect(await probes.connectSelf("127.0.0.11", 53, MS)).toEqual(CONNECTED);
+  });
 
   it("a sandbox slot's uid reaches the egress proxy and nothing else", async () => {
     expect(await probes.connectAs(UNTRUSTED, "127.0.0.1", 4422, MS)).toEqual(CONNECTED);
