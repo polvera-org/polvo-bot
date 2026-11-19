@@ -237,13 +237,21 @@ steps:
     title: "Review failed (dev mount): mount only what the API needs (M1); compile cache and TMPDIR per run (M2); version check as a reserved uid, rmdir only (M3); assign the uid before the kill"
     depends_on: ["review-dev-harness"]
     artifacts: ["deploy/workspace/compose.dev.yaml", "deploy/workspace/entrypoint.sh", "scripts/dev-stack.mjs", "packages/engine/src"]
+    status: done
+
+  - id: review-dev-harness-fix
+    phase: verify
+    agent: nebula
+    title: "Re-check the dev mount allowlist, per-run TMPDIR and compile cache, and the reserved check uid"
+    depends_on: ["dev-harness-fix"]
+    artifacts: ["docs/reviews/workspace-container-dev-harness.md"]
     status: doing
 
   - id: live-mac
     phase: verify
     agent: nova
     title: "Live check on the Mac: a Claude run and a Cursor run inside the container; a run cannot reach host files or another space (agent-browser, then the owner)"
-    depends_on: ["w7", "harness-install", "dev-harness-fix"]
+    depends_on: ["w7", "harness-install", "review-dev-harness-fix"]
     artifacts: []
     status: blocked
 
