@@ -398,8 +398,12 @@ How `Sandbox.exec` runs a fix's checks (review R-01, R-04, R-08; `packages/engin
 - PATH is `/usr/local/bin:/usr/bin:/bin`, then Node's folder, then `untrusted/bin/`. The slot
   runs the global pnpm (Prerequisites); nothing downloads pnpm. The engine's `untrusted/bin/pnpm`
   is found only when no pnpm is installed, and it says so and exits 127. The step env sets
-  `npm_config_manage_package_manager_versions=false`, so a repo whose `packageManager` names
-  another pnpm runs the installed one instead of fetching its own.
+  `npm_config_manage_package_manager_versions=false` and `npm_config_ignore_scripts=true`, so by
+  default a repo whose `packageManager` names another pnpm runs the installed one instead of
+  fetching its own, and no lifecycle script runs. These are defaults, not walls: a repo's
+  `pnpm-workspace.yaml` overrides both (`managePackageManagerVersions`, `ignoreScripts`), and pnpm
+  then fetches the pinned version through the registry egress when the step has it. That gains a
+  repo nothing its own step command could not do; the walls are the slot uid and the egress filter.
 - Limits per process (`prlimit`): 512 processes for the uid, 4 GiB of data memory
   (`RLIMIT_DATA`), 1 GiB per file, 4096 open files, and `NODE_OPTIONS=--max-old-space-size=3072`.
   There is no address-space cap (`--as`): Node reserves far more address space than it uses and

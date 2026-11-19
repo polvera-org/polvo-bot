@@ -109,9 +109,10 @@ if left "$1"; then echo busy; else echo free; fi`;
 /**
  * Node 26 ships no corepack, so pnpm is installed once by a privileged step, where a slot can run
  * it and never write it: the image runs `npm install -g` with the version from package.json's
- * packageManager, the plain host's operator does the same (deploy/homelab/README.md). A slot never
- * downloads pnpm. This file only stands last on the PATH so that a host without pnpm fails with a
- * sentence instead of `pnpm: not found`.
+ * packageManager, the plain host's operator does the same (deploy/homelab/README.md). By default a
+ * slot downloads no pnpm (sandboxEnv); a repo can change that default, and the wall is the slot uid
+ * and the egress filter, not this binary. This file only stands last on the PATH so that a host
+ * without pnpm fails with a sentence instead of `pnpm: not found`.
  */
 const SHIM = `#!/bin/sh
 # polvo sandbox: found only when no pnpm is installed on this host. Written by polvo-api.
@@ -150,9 +151,12 @@ export function sandboxEnv(dataDir: string, p: SlotPaths, nodeBin?: string): Rec
     TMPDIR: p.tmp,
     LANG: "C.UTF-8",
     CI: "1",
+    // Defaults, not walls: no lifecycle scripts, and the installed pnpm runs whatever version the
+    // repo's packageManager names (pnpm 10 would otherwise download that version into HOME, which
+    // needs the network a slot may not have). A repo's pnpm-workspace.yaml overrides both
+    // (`ignoreScripts`, `managePackageManagerVersions`); that gains it nothing a step's own command
+    // could not do. The walls are the slot uid and the egress filter (re-check R3).
     npm_config_ignore_scripts: "true",
-    // The installed pnpm runs whatever version the repo's packageManager names: pnpm 10 would
-    // otherwise download that version into HOME, which needs the network a slot may not have.
     npm_config_manage_package_manager_versions: "false",
     NODE_OPTIONS: `--max-old-space-size=${NODE_HEAP_MB}`,
   };

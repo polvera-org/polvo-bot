@@ -11,10 +11,11 @@
   operator runs `sudo npm install -g pnpm@10.30.3`. `deploy.sh release` stops when there is no
   pnpm or it is not the version the release pins, and prints the command. CI already reads the pin
   through pnpm/action-setup. [deploy/homelab/README.md](deploy/homelab/README.md#upgrading-to-the-node-26-release)
-- **Sandboxed checks never download pnpm.** The engine's `untrusted/bin/pnpm` no longer runs
-  corepack: it is found only when no pnpm is installed, says so and exits 127. Steps run with
+- **Sandboxed checks download no pnpm by default.** The engine's `untrusted/bin/pnpm` no longer
+  runs corepack: it is found only when no pnpm is installed, says so and exits 127. Steps run with
   `npm_config_manage_package_manager_versions=false`, so a repo that pins another pnpm runs the
-  installed one. `deploy.sh verify` runs `pnpm --version` as a slot user.
+  installed one, unless its `pnpm-workspace.yaml` sets `managePackageManagerVersions: true`; that
+  is a default, not a wall. `deploy.sh verify` runs `pnpm --version` as a slot user.
 - Tests: jsdom suites (`apps/web`, `apps/www`, `packages/ui`) run with
   `--no-experimental-webstorage`, because Node 25 and later define their own `localStorage`,
   which hid jsdom's.

@@ -90,8 +90,10 @@ RUN apt-get update \
 
 # Node from the official image of the same Debian release (glibc matches): the binary, npm and
 # the pinned pnpm the node stage installed (root-owned, 0755: agents run it, never replace it).
-# Node 26 has no corepack. The sandbox gives pnpm `manage-package-manager-versions=false`, so a
-# repo that pins another pnpm runs this one rather than fetching its own (engine sandbox/slot.ts).
+# Node 26 has no corepack. The sandbox gives pnpm `manage-package-manager-versions=false`, so by
+# default a repo that pins another pnpm runs this one rather than fetching its own. It is a default
+# the repo's pnpm-workspace.yaml can turn off; the wall is the slot uid and the egress filter
+# (engine sandbox/slot.ts).
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
 RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
