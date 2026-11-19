@@ -181,6 +181,10 @@ done
 case $url in
   */health) [ -f "$STUB_STATE/health-fail" ] && exit 7; exit 0 ;;
   https://get.docker.com) printf '#!/bin/sh\necho "get-docker $*" >>"%s/getdocker.log"\n' "$STUB_STATE" >"$out"; exit 0 ;;
+  https://example.test/rel/*)
+    f="$STUB_STATE/release/${"${url#https://example.test/rel/}"}"
+    [ -f "$f" ] || { echo "curl: (22) The requested URL returned error: 404" >&2; exit 22; }
+    cp "$f" "$out"; exit 0 ;;
   *) echo "curl: (22) The requested URL returned error: 404" >&2; exit 22 ;;
 esac
 `,
@@ -701,13 +705,156 @@ test("a failed isolation check stops the stack and exits 5", async () => {
 
 test("no release yet: fetching from the release URL fails clearly", () => {
   const w = world();
-  const r = run(w, ["--yes", "--no-open", "--source", "release"]);
+  const r = run(w, [
+    "--yes",
+    "--no-open",
+    "--source",
+    "release",
+    "--digest",
+    `sha256:${"d".repeat(64)}`,
+  ]);
   assert.equal(r.code, 1, r.all);
   assert.match(
     r.all,
     /cannot download https:\/\/github\.com\/polvera-org\/polvo-bot\/releases\/download\/v0\.1\.0\/SHA256SUMS/,
   );
-  assert.match(r.all, /no release is published yet/);
+  assert.match(r.all, /does not exist \(or is still a draft\)/);
+});
+
+// ── M3: release mode ────────────────────────────────────────────────────────────────────────
+
+const DIGEST = `sha256:${"e".repeat(64)}`;
+const RELEASE_ENV = { POLVO_RELEASE_BASE_URL: "https://example.test/rel" };
+/** A release of 0.1.0 as image.yml makes it, served by the stub curl; returns its folder. */
+function release(w) {
+  const out = path.join(w.state, "release", "v0.1.0");
+  mkdirSync(path.dirname(out), { recursive: true });
+  const r = spawnSync(
+    "/bin/bash",
+    [path.join(ROOT, "deploy/workspace/release-assets.sh"), "0.1.0", DIGEST, out],
+    {
+      encoding: "utf8",
+    },
+  );
+  assert.equal(r.status, 0, r.stderr);
+  return out;
+}
+/** The other files changed, and SHA256SUMS made to match them (what a swapped release would do). */
+function tamper(dir, file) {
+  writeFileSync(path.join(dir, file), `${readFileSync(path.join(dir, file), "utf8")}\n# changed\n`);
+  const files = readFileSync(path.join(dir, "SHA256SUMS"), "utf8")
+    .trim()
+    .split("\n")
+    .map((l) => l.split(/\s+/)[1]);
+  writeFileSync(
+    path.join(dir, "SHA256SUMS"),
+    files.map((f) => `${sha(path.join(dir, f))}  ${f}\n`).join(""),
+  );
+}
+function gh(w) {
+  writeFileSync(
+    path.join(w.bin, "gh"),
+    `#!/bin/bash\nprintf 'gh %s\\n' "$*" >>"$STUB_STATE/log"\nif [ -f "$STUB_STATE/gh-fail" ]; then echo "X verification failed: no matching attestation" >&2; exit 1; fi\necho "Verification succeeded!"\n`,
+    { mode: 0o755 },
+  );
+}
+
+test("M3: a release's own install.sh pins its digest, checks its built-in sums and SHA256SUMS, and says it did not verify without gh", async () => {
+  const w = world();
+  const rel = release(w);
+  const stamped = readFileSync(path.join(rel, "install.sh"), "utf8");
+  assert.match(stamped, new RegExp(`^DEFAULT_DIGEST=${DIGEST}$`, "m"));
+  assert.match(stamped, /^RELEASE_SUMS="([0-9a-f]{64}:\S+ ){7}[0-9a-f]{64}:\S+"$/m);
+  const [p1, p2] = await ports();
+  const r = run(w, ["--yes", "--no-open", "--port", String(p1), "--pages-port", String(p2)], {
+    cmd: path.join(rel, "install.sh"),
+    extraEnv: RELEASE_ENV,
+  });
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, /NOT verified: the GitHub CLI \(gh\) is not installed/);
+  assert.match(r.all, /match the checksums built into this install\.sh and SHA256SUMS/);
+  const env = envOf(path.join(w.dir, ".env"));
+  assert.equal(env.POLVO_SOURCE, "release");
+  assert.equal(env.POLVO_IMAGE_DIGEST, DIGEST);
+  assert.ok(log(w).includes(`docker pull ghcr.io/polvera-org/polvo:0.1.0@${DIGEST}`), log(w));
+});
+
+test("M3: a changed file is refused by the built-in sums even when SHA256SUMS was changed to match", () => {
+  const w = world();
+  const rel = release(w);
+  tamper(rel, "compose.yaml");
+  const r = run(w, ["--yes", "--no-open"], {
+    cmd: path.join(rel, "install.sh"),
+    extraEnv: RELEASE_ENV,
+  });
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.all, /compose\.yaml does not match the checksum built into this install\.sh/);
+  assert.ok(!existsSync(path.join(w.dir, "compose.yaml")));
+});
+
+test("M3: from a clone's install.sh: SHA256SUMS mismatch refused; no digest refused unless --allow-unpinned", () => {
+  const w = world();
+  const rel = release(w);
+  writeFileSync(path.join(rel, "polvo"), "#!/bin/sh\necho changed\n");
+  let r = run(w, ["--yes", "--no-open", "--source", "release", "--digest", DIGEST], {
+    extraEnv: RELEASE_ENV,
+  });
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.all, /polvo does not match the release's SHA256SUMS/);
+  const w2 = world();
+  release(w2);
+  r = run(w2, ["--yes", "--no-open", "--source", "release"], { extraEnv: RELEASE_ENV });
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.all, /no image digest for polvo 0\.1\.0/);
+  assert.doesNotMatch(log(w2), /^curl/m);
+  r = run(w2, ["--yes", "--no-open", "--source", "release", "--allow-unpinned", "--no-start"], {
+    extraEnv: RELEASE_ENV,
+  });
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, /--allow-unpinned: the image is pulled by tag only/);
+});
+
+test("M3: with gh, the signature is checked against image.yml on the tag; a failure stops unless --allow-unverified", async () => {
+  const w = world();
+  gh(w);
+  const rel = release(w);
+  writeFileSync(path.join(rel, "SHA256SUMS.sigstore.json"), "{}");
+  const [p1, p2] = await ports();
+  const args = [
+    "--yes",
+    "--no-open",
+    "--no-start",
+    "--port",
+    String(p1),
+    "--pages-port",
+    String(p2),
+  ];
+  let r = run(w, args, { cmd: path.join(rel, "install.sh"), extraEnv: RELEASE_ENV });
+  assert.equal(r.code, 0, r.all);
+  assert.match(
+    r.all,
+    /signature verified: SHA256SUMS was signed by \.github\/workflows\/image\.yml on the tag v0\.1\.0/,
+  );
+  assert.match(
+    log(w),
+    /^gh attestation verify \S+\/SHA256SUMS --repo polvera-org\/polvo-bot --bundle \S+ --signer-workflow polvera-org\/polvo-bot\/\.github\/workflows\/image\.yml --source-ref refs\/tags\/v0\.1\.0 --deny-self-hosted-runners$/m,
+  );
+  const w2 = world();
+  gh(w2);
+  const rel2 = release(w2);
+  writeFileSync(path.join(rel2, "SHA256SUMS.sigstore.json"), "{}");
+  writeFileSync(path.join(w2.state, "gh-fail"), "");
+  r = run(w2, args, { cmd: path.join(rel2, "install.sh"), extraEnv: RELEASE_ENV });
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.all, /no matching attestation/);
+  assert.match(r.all, /signature could not be verified/);
+  assert.ok(!existsSync(path.join(w2.dir, "compose.yaml")));
+  r = run(w2, [...args, "--allow-unverified"], {
+    cmd: path.join(rel2, "install.sh"),
+    extraEnv: RELEASE_ENV,
+  });
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, /the release's signature was NOT verified/);
 });
 
 // ── Hostile input, root, test hooks (m2, m3, m4, m8, m9, m12) ───────────────────────────────

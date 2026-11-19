@@ -39,12 +39,22 @@ set -euo pipefail
 umask 077
 
 # ── Settings a release or the owner changes ─────────────────────────────────────────────────
-# The version a release installs. A clone reads API_VERSION from apps/api/src/compose.ts instead.
+# The version a release installs, the image digest it pins and the sha256 of the eight other
+# files it fetches: a release's install.sh has all three stamped in by release-assets.sh (run by
+# .github/workflows/image.yml). In a clone they stay as below, and API_VERSION in
+# apps/api/src/compose.ts is the version.
 DEFAULT_VERSION=0.1.0
+DEFAULT_DIGEST=
+RELEASE_SUMS=""
 DEFAULT_IMAGE=ghcr.io/polvera-org/polvo
-# Release assets live at <base>/v<version>/<file>, with a SHA256SUMS beside them. No release is
-# published yet, so this fails clearly until one is.
+# Release assets live at <base>/v<version>/<file>, with SHA256SUMS and its signature bundle
+# SHA256SUMS.sigstore.json beside them (a GitHub artifact attestation made by the workflow below,
+# on the tag v<version>). With the GitHub CLI (gh) present the signature is checked; without it the
+# installer says so. Setting POLVO_RELEASE_BASE_URL fetches from elsewhere (tests, mirrors): the
+# embedded sums and the signature still apply.
 RELEASE_BASE_URL=${POLVO_RELEASE_BASE_URL:-https://github.com/polvera-org/polvo-bot/releases/download}
+RELEASE_REPO=polvera-org/polvo-bot
+RELEASE_WORKFLOW=.github/workflows/image.yml
 # Owner decision D4, still open: what to install on a Mac with no container runtime.
 #   auto            Colima when Homebrew is there (free, no GUI, no password), else Docker Desktop
 #   colima          always Colima (needs Homebrew)
@@ -164,6 +174,8 @@ WAIT_RUNTIME=""
 UNINSTALL=0
 DELETE_DATA=0
 ALLOW_ROOT=0
+ALLOW_UNPINNED=0
+ALLOW_UNVERIFIED=0
 
 usage() {
   cat <<'EOF'
@@ -171,7 +183,8 @@ install.sh: install, repair, upgrade or remove polvo in a container (deploy/work
 
   --dir <path>              install dir (default ~/.polvo; POLVO_HOME sets it too)
   --version <v>             polvo version (default: the clone's, or this release's)
-  --digest sha256:<hex>     pin the image to this digest (from the release notes)
+  --digest sha256:<hex>     pin the image to this digest (from the release notes; a release's
+                            install.sh has its own version's built in)
   --image <name>            image name (default ghcr.io/polvera-org/polvo)
   --project <name>          Compose project name (default polvo-ws); volumes are <name>_data,
                             <name>_harness, <name>_pgdata. A project or volume of that name
@@ -193,6 +206,8 @@ install.sh: install, repair, upgrade or remove polvo in a container (deploy/work
   --uninstall               stop and remove the containers (volumes and dir kept)
   --delete-data             with --uninstall: also delete the volumes that carry this
                             install's label (asks you to type "delete"; --yes is that answer)
+  --allow-unpinned          release install with no image digest (the tag could be moved)
+  --allow-unverified        release install although gh could not check its signature
   --allow-root              run as root anyway (refused by default: the install lands in your
                             HOME, and must be yours)
 EOF
@@ -241,6 +256,8 @@ while [ $# -gt 0 ]; do
     --uninstall) UNINSTALL=1 ;;
     --delete-data) DELETE_DATA=1 ;;
     --allow-root) ALLOW_ROOT=1 ;;
+    --allow-unpinned) ALLOW_UNPINNED=1 ;;
+    --allow-unverified) ALLOW_UNVERIFIED=1 ;;
     -h | --help) usage ;;
     *) usage_fail "unknown option $1" ;;
   esac
@@ -929,6 +946,17 @@ choose_source() {
   fi
   [ -n "$VERSION" ] || fail "could not tell which version to install; give --version"
   [[ $VERSION =~ $VERSION_RE ]] || fail "the version \"$VERSION\" is not like 1.2.3; give --version"
+  [ "$SOURCE" = release ] || return 0
+  # A release pins the image by digest: the one stamped into this install.sh for its own version,
+  # else --digest, else what .env pinned for this same version. A tag alone can be moved.
+  if [ "$DIGEST_SET" -eq 0 ] && [ "$VERSION" = "$DEFAULT_VERSION" ] && [ -n "$DEFAULT_DIGEST" ]; then
+    DIGEST=$DEFAULT_DIGEST
+    DIGEST_SET=1
+  fi
+  if [ -z "$DIGEST" ] && { [ "$(kv_get "$DIR/.env" POLVO_VERSION)" != "$VERSION" ] || [ -z "$(kv_get "$DIR/.env" POLVO_IMAGE_DIGEST)" ]; }; then
+    [ "$ALLOW_UNPINNED" -eq 1 ] || fail "no image digest for polvo $VERSION: a tag alone can be moved under you. Give --digest sha256:<hex> from the release notes (or use that release's own install.sh, which has it built in); --allow-unpinned installs by tag anyway"
+    step files warn "--allow-unpinned: the image is pulled by tag only ($VERSION), not pinned by digest"
+  fi
 }
 
 prepare_dir() {
@@ -980,13 +1008,9 @@ fetch_files() {
     for f in SHA256SUMS $SHIPPED_FILES; do
       url=$RELEASE_BASE_URL/v$VERSION/$f
       curl -fsSL --proto '=https' --tlsv1.2 -o "$stage/$f" "$url" ||
-        fail "cannot download $url. Either release v$VERSION does not exist (no release is published yet), or this machine is offline. From a clone, run deploy/workspace/install.sh there; or set POLVO_RELEASE_BASE_URL."
+        fail "cannot download $url. Either release v$VERSION does not exist (or is still a draft), or this machine is offline. From a clone, run deploy/workspace/install.sh there; or set POLVO_RELEASE_BASE_URL."
     done
-    for f in $SHIPPED_FILES; do
-      want=$(awk -v f="$f" '$2 == f || $2 == "*" f { print $1; exit }' "$stage/SHA256SUMS")
-      sum=$(sha256_of "$stage/$f")
-      [ -n "$want" ] && [ "$want" = "$sum" ] || fail "$f does not match the release's SHA256SUMS; nothing was installed"
-    done
+    verify_release "$stage"
   else
     for f in $SHIPPED_FILES; do
       cp "$(src_path "$f")" "$stage/$f" || fail "cannot read $(src_path "$f")"
@@ -1063,6 +1087,47 @@ check_ownership() {
     step ownership warn "this install was made before install labels: its volumes carry none and are taken as its own because .env names them. polvo uninstall --delete-data does not delete an unlabelled volume (it prints the command instead)"
   else
     step ownership ok "project $PROJECT and its volumes are free or this install's own (install id $INSTALL_ID)"
+  fi
+}
+
+# The release's files, checked three ways before anything is installed:
+#   1. RELEASE_SUMS stamped into this install.sh (only when it is that release's own install.sh):
+#      the file you fetched over TLS anchors the eight others;
+#   2. SHA256SUMS, fetched beside them: catches a broken download only, as it comes from the same
+#      place;
+#   3. the signature: a GitHub artifact attestation of SHA256SUMS made by image.yml on the tag
+#      v<version>, checked with gh when it is installed. Without gh this says plainly that the
+#      signature was not checked.
+verify_release() {
+  local stage=$1 f want sum entry anchored=0 out
+  if [ -n "$RELEASE_SUMS" ] && [ "$VERSION" = "$DEFAULT_VERSION" ]; then
+    for f in $SHIPPED_FILES; do
+      [ "$f" != install.sh ] || continue
+      want=""
+      for entry in $RELEASE_SUMS; do [ "${entry#*:}" != "$f" ] || want=${entry%%:*}; done
+      sum=$(sha256_of "$stage/$f")
+      [ -n "$want" ] && [ "$want" = "$sum" ] || fail "$f does not match the checksum built into this install.sh; the release's files were changed after it was made. Nothing was installed."
+    done
+    anchored=1
+  fi
+  for f in $SHIPPED_FILES; do
+    want=$(awk -v f="$f" '$2 == f || $2 == "*" f { print $1; exit }' "$stage/SHA256SUMS")
+    sum=$(sha256_of "$stage/$f")
+    [ -n "$want" ] && [ "$want" = "$sum" ] || fail "$f does not match the release's SHA256SUMS; nothing was installed"
+  done
+  if have gh; then
+    curl -fsSL --proto '=https' --tlsv1.2 -o "$stage/SHA256SUMS.sigstore.json" "$RELEASE_BASE_URL/v$VERSION/SHA256SUMS.sigstore.json" 2>/dev/null || rm -f "$stage/SHA256SUMS.sigstore.json"
+    if [ -f "$stage/SHA256SUMS.sigstore.json" ] && out=$(gh attestation verify "$stage/SHA256SUMS" --repo "$RELEASE_REPO" \
+      --bundle "$stage/SHA256SUMS.sigstore.json" --signer-workflow "$RELEASE_REPO/$RELEASE_WORKFLOW" \
+      --source-ref "refs/tags/v$VERSION" --deny-self-hosted-runners 2>&1); then
+      step files ok "signature verified: SHA256SUMS was signed by $RELEASE_WORKFLOW on the tag v$VERSION of $RELEASE_REPO"
+    else
+      printf '%s\n' "${out:-the release has no SHA256SUMS.sigstore.json}" | sed 's/^/      /'
+      [ "$ALLOW_UNVERIFIED" -eq 1 ] || fail "the release's signature could not be verified with gh (above), so nothing was installed. If gh asks for a login: gh auth login, then run this again. To install with checksums only: --allow-unverified"
+      step files warn "--allow-unverified: the release's signature was NOT verified"
+    fi
+  else
+    step files warn "NOT verified: the GitHub CLI (gh) is not installed, so the release's signature was not checked. The files match $([ "$anchored" -eq 1 ] && printf 'the checksums built into this install.sh and ')SHA256SUMS, which catches a broken download, not a changed release. To check the signature: install gh (https://cli.github.com) and run this again"
   fi
 }
 
