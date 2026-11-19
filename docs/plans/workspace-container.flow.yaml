@@ -215,11 +215,19 @@ steps:
     artifacts: ["scripts", "docs/dev.md"]
     status: done
 
+  - id: harness-install
+    phase: implement
+    agent: ada
+    title: "Harness CLIs in the container: pinned install into /opt/polvo-harness from the plugin settings page (one click) and on first start; nothing agents can write"
+    depends_on: ["w7"]
+    artifacts: ["apps/api/src", "apps/web/src", "packages/plugins"]
+    status: doing
+
   - id: live-mac
     phase: verify
     agent: nova
     title: "Live check on the Mac: a Claude run and a Cursor run inside the container; a run cannot reach host files or another space (agent-browser, then the owner)"
-    depends_on: ["w7"]
+    depends_on: ["w7", "harness-install"]
     artifacts: []
     status: blocked
 
