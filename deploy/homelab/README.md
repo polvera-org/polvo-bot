@@ -30,7 +30,7 @@ phone / laptop ── HTTPS on the tailnet ──▶ tailscale serve (section 8)
                                        or ▶ your Caddy (section 8b)
                                             <domain>       → 127.0.0.1:4420
                                             pages.<domain> → 127.0.0.1:4430
-polvo-api.service   one Node 22 process, user `polvo`
+polvo-api.service   one Node 26 process, user `polvo`
   127.0.0.1:4420 app + API     127.0.0.1:4430 pages
   127.0.0.1:4421 MCP tool proxy   127.0.0.1:4422 egress proxy   127.0.0.1:4423 model proxy
   └─ harness children (claude, cursor-agent), one per run slot (POLVO_MAX_RUNS),
@@ -107,18 +107,20 @@ sudo apt-get install -y ca-certificates curl git openssl rsync nftables util-lin
 git --version                        # 2.38 or newer: polvo-api does not start with an older git
                                      # (merging children uses git merge-tree --write-tree)
 
-# Node 22 from NodeSource, so it lands in /usr/bin/node where the unit expects it.
+# Node 26 from NodeSource, so it lands in /usr/bin/node where the unit expects it.
 # (A per-user Node from nvm is invisible to the service.) Read the script before piping it.
-curl -fsSL https://deb.nodesource.com/setup_22.x -o /tmp/nodesource_setup.sh
+curl -fsSL https://deb.nodesource.com/setup_26.x -o /tmp/nodesource_setup.sh
 sudo bash /tmp/nodesource_setup.sh
 sudo apt-get install -y nodejs
-node --version                       # v22.x
+node --version                       # v26.x
 
-# pnpm: not needed globally. `deploy.sh release` runs `corepack pnpm` when there is no `pnpm` on
-# PATH (corepack ships with Node 22; the repo's packageManager field pins the exact version, and
-# the download question is turned off). Optional, so agents' shell commands find a `pnpm` too:
-#   sudo corepack enable                 # puts pnpm shims next to /usr/bin/node
-corepack --version
+# pnpm, once, as root, at the exact version the repo pins (package.json, "packageManager").
+# Node 26 ships no corepack, and nothing downloads pnpm for you: this one global pnpm builds
+# releases and runs the sandboxed checks of every slot user, who can run it but not change it.
+# With NodeSource's Node it lands in /usr/bin/pnpm. `deploy.sh release` stops when the installed
+# pnpm is not the version the release pins, and prints this command with the right version.
+sudo npm install -g pnpm@10.30.3     # the "packageManager" version in the repo's package.json
+pnpm --version                       # 10.30.3
 
 # Docker Engine with the compose plugin, for Postgres only. Docker's own apt repository:
 # https://docs.docker.com/engine/install/ (Ubuntu or Debian page). Then:
@@ -315,8 +317,8 @@ deploy/homelab/deploy.sh release <git-ref>
 As `<admin>`, not root: it refuses to run as root, because building runs package scripts. It:
 
 1. exports `<git-ref>` to `/opt/polvo/releases/<sha12>/`, runs `pnpm install --frozen-lockfile`
-   and `pnpm build` (`corepack pnpm` when there is no global pnpm; needs internet; takes a few
-   minutes);
+   and `pnpm build` with the global pnpm, which must be the version the release pins (it
+   stops otherwise and prints the `npm install -g` command; needs internet; takes a few minutes);
 2. dumps the database (`polvo-backup --db-only --label pre-<sha12>`);
 3. points `/opt/polvo/current` at the new folder (sudo);
 4. restarts `polvo-api` (sudo). The unit runs `polvo migrate` first, then
@@ -332,7 +334,7 @@ curl -s http://127.0.0.1:4420/health  # {"status":"ok",...}
 ### Running it unattended
 
 Everything that asks goes through one yes/no question, and `--yes` answers it. Nothing else
-waits for input: pnpm runs with `CI=true`, corepack's download question is off, and `git fetch`
+waits for input: pnpm runs with `CI=true` and `git fetch`
 fails instead of asking for credentials. Over SSH with no terminal:
 
 ```sh
@@ -362,8 +364,8 @@ slot user reaches none of the internet, Postgres, 4421 or 4423; that the pool us
 `/etc/polvo/polvo.env` or list the data directory; and that every polvo port listens on
 127.0.0.1 only. For the untrusted paths it also checks that a pool user can write an untrusted
 run's HOME made the way the engine makes it (review R-02); that a slot user can reach and write
-its own `home/` and `work/` but cannot list `checkouts/`; that `pnpm` or `corepack` resolves on
-the sandbox PATH and `/usr/bin/prlimit` exists (R-04); and that no slot user has a process
+its own `home/` and `work/` but cannot list `checkouts/`; that `pnpm --version` runs on the
+sandbox PATH and `/usr/bin/prlimit` exists (R-04); and that no slot user has a process
 left (R-08).
 
 For leads and children it checks, as the first pool user:
@@ -393,11 +395,11 @@ How `Sandbox.exec` runs a fix's checks (review R-01, R-04, R-08; `packages/engin
   `untrusted/slot-<uid>/work/`. The host chowns nothing but the slot's two empty folders, so a
   symlink in a pull request cannot hand the slot anything outside its own folder. The checks
   see the committed fix, without `.git`.
-- PATH is `/usr/local/bin:/usr/bin:/bin`, then Node's folder, then `untrusted/bin/`, where the
-  engine writes a `pnpm` shim that runs `corepack pnpm`. A global pnpm (`sudo corepack enable`)
-  wins over the shim. Corepack keeps its download in the slot's HOME (`COREPACK_HOME`), never
-  asks, and never pins `packageManager` into the repo. Corepack fetches pnpm in the install step,
-  the only one with registry access.
+- PATH is `/usr/local/bin:/usr/bin:/bin`, then Node's folder, then `untrusted/bin/`. The slot
+  runs the global pnpm (Prerequisites); nothing downloads pnpm. The engine's `untrusted/bin/pnpm`
+  is found only when no pnpm is installed, and it says so and exits 127. The step env sets
+  `npm_config_manage_package_manager_versions=false`, so a repo whose `packageManager` names
+  another pnpm runs the installed one instead of fetching its own.
 - Limits per process (`prlimit`): 512 processes for the uid, 4 GiB of data memory
   (`RLIMIT_DATA`), 1 GiB per file, 4096 open files, and `NODE_OPTIONS=--max-old-space-size=3072`.
   There is no address-space cap (`--as`): Node reserves far more address space than it uses and
@@ -414,7 +416,7 @@ How `Sandbox.exec` runs a fix's checks (review R-01, R-04, R-08; `packages/engin
    open a small PR with a minor finding, and let one fix run.
 3. The fix PR body says the checks passed. If it escalates with `checks_failed`, its summary
    names the step and exit code; `journalctl -u polvo-api | grep sandbox` shows slot problems.
-   Exit 127 on the install: no pnpm and no corepack. A `Permission denied` now points at a slot
+   Exit 127 on the install: no pnpm installed. A `Permission denied` now points at a slot
    folder, not at the checkout.
 4. `pgrep -u 62001,62002,62003,62004` prints nothing, and
    `sudo find /var/lib/polvo/untrusted/slot-* -mindepth 2 | head` prints nothing.
@@ -663,6 +665,30 @@ Running `release` again with the same ref is safe: it reuses the build and resta
 that is the owner's choice, because the tailnet is shared with other machines and no CI runner
 joins it. After a merge into `main`, run `deploy/homelab/deploy.sh release main` on the homelab.
 
+### Upgrading to the Node 26 release
+
+This release requires Node 26 (`package.json` engines `>=26`), and Node 26 ships no corepack, so
+the host needs a global pnpm before the next `release`. `release` stops, before it changes
+anything, while `/usr/bin/node` or the `node` on your PATH is older than 26, while there is no
+`pnpm` on PATH, or while it is not the version the release pins.
+
+1. In the clone: `git fetch --tags && git checkout <git-ref>`.
+2. Node 26 from NodeSource, as in Prerequisites (`setup_26.x`, then
+   `sudo apt-get install -y nodejs`). The running `polvo-api` keeps its old Node until it
+   restarts; a restart before step 5 runs the old release on Node 26.
+3. If you once ran `sudo corepack enable`, its links are left pointing at a corepack that is
+   gone: `ls -l /usr/bin/pnpm /usr/bin/pnpx`, and if they lead into `corepack`,
+   `sudo rm /usr/bin/pnpm /usr/bin/pnpx`. Then `sudo npm install -g pnpm@10.30.3` and
+   `pnpm --version`.
+4. `sudo deploy/homelab/deploy.sh install`: checks Node 26 and applies the unit file.
+5. `deploy/homelab/deploy.sh release <git-ref>`.
+6. `sudo deploy/homelab/deploy.sh verify`: the sandbox line reads "pnpm 10.30.3 runs on the
+   sandbox PATH".
+
+Rolling back (section 13) to a release built before this one still runs on Node 26: those
+releases ask for Node 22 or newer, and their sandbox finds the global pnpm before their corepack
+shim.
+
 ### Upgrading to the leads-and-children release
 
 This release adds settings, a container and firewall rules, so the order matters. `install` uses
@@ -752,7 +778,7 @@ Set `POLVO_LOG_LEVEL=debug` in `polvo.env` and restart for more detail.
 | `polvo-api` fails at once, "Configuration problems" | A missing or malformed variable | Fix `/etc/polvo/polvo.env`, `sudo systemctl restart polvo-api` |
 | `polvo-api` fails in `ExecStartPre` with `nft` | The firewall table is not loaded (e.g. `nftables.service` flushed it) | `sudo systemctl restart polvo-firewall polvo-api` |
 | `polvo-api` fails in `ExecStartPre` with `migrate` | A migration failed, or Postgres is down | Journal shows the SQL error. Fix, or roll back and restore the pre-release dump |
-| `status=203/EXEC` | `/usr/bin/node` missing, or `/opt/polvo/current` points nowhere | Reinstall Node 22 from NodeSource; `deploy.sh status` |
+| `status=203/EXEC` | `/usr/bin/node` missing, or `/opt/polvo/current` points nowhere | Reinstall Node 26 from NodeSource; `deploy.sh status` |
 | Runs fail with "Operation not permitted" at start | `SystemCallFilter` or a capability missing for `setpriv` | `sudo deploy.sh verify`; comment out `SystemCallFilter=` in the unit, `daemon-reload`, restart, and report it |
 | Runs fail "not logged in" | No Claude token saved, or it expired | Settings › Plugins › Claude Code: paste a new `claude setup-token` token |
 | Runs cannot reach the model | The CLI ignored `HTTPS_PROXY`, or the model host is not on the egress allowlist | Journal shows the egress proxy's refusals; the nft counter rising means the CLI tried to go direct (architecture risk 6) |
@@ -768,7 +794,8 @@ Set `POLVO_LOG_LEVEL=debug` in `polvo.env` and restart for more detail.
 | `release` stops: "no terminal for the sudo password" | Run over SSH without a terminal | `SUDO_ASKPASS` (section 6, "Running it unattended") |
 | Auto fix says checks cannot run: "no sandbox users" | `POLVO_UNTRUSTED_POOL` empty, or its users missing | Set it, `sudo deploy.sh install`, restart `polvo-api` |
 | Auto fix: "every sandbox slot is out of use" | A slot's processes survived every kill, or its folders could not be emptied | `pgrep -u <slot uid>`, `sudo ls -la /var/lib/polvo/untrusted/slot-<uid>/`; clean up, restart `polvo-api` |
-| Auto fix: install exits 127 | No `pnpm` and no `corepack` on the box | Node 22 from NodeSource ships `corepack`; or `sudo corepack enable` (Sandboxed checks) |
+| Auto fix: install exits 127 | No global `pnpm` on the box | `sudo npm install -g pnpm@<packageManager version>` (Prerequisites) |
+| `release` stops: "pnpm X is installed; this release pins pnpm Y" | The repo moved its pnpm pin | Run the `sudo npm install -g pnpm@Y` it prints, then release again |
 | Untrusted (GitHub review) runs fail at start in users mode | The run's HOME cannot be reached by the pool user | `sudo deploy.sh verify` ("pool user can write an untrusted HOME") |
 | A Cursor run is refused: "Cursor's home folder holds a file ..." | `.cursor/mcp.json` or `.cursor/hooks.json` in the run's HOME or the kept chat folder | See "Upgrading to the Cursor continuity release". Look at what it starts, then remove it (in development, rename it) |
 | Disk fills | Backups, release folders, checkouts | `sudo du -sh /var/backups/polvo /opt/polvo/releases /var/lib/polvo/*`; lower the keep counts |

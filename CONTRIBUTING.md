@@ -19,8 +19,9 @@ By taking part you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 You need:
 
-- Node 22 or newer (`.nvmrc` says 22; the install refuses an older Node).
-- pnpm 10. The repository pins `pnpm@10.30.3` in `package.json`.
+- Node 26 or newer (`.nvmrc` says 26; the install refuses an older Node).
+- pnpm 10. The repository pins `pnpm@10.30.3` in `package.json`. Node 26 ships no corepack:
+  install that version yourself (`npm install -g pnpm@10.30.3`, or pnpm's standalone installer).
 - Docker, for Postgres.
 - Optional: Claude Code (`claude`) or the Cursor CLI (`cursor-agent`), installed and signed in.
   You only need one to talk to a real agent. The tests never call a model.

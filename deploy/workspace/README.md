@@ -48,6 +48,11 @@ tree, `apps/api/dist`, `apps/web/dist`, production `node_modules`), root-owned a
 everyone else. No harness CLI is in the image: they are installed at run time, as `polvo`, under
 `/opt/polvo-harness` (owned by `polvo`, mode 0755, so pool users can run but not change them).
 
+Node is 26 (`node:26-bookworm-slim`), which has no corepack. pnpm is installed at build time with
+`npm install -g`, at the version `package.json`'s `packageManager` pins (read from the file, so a
+pin change rebuilds it), into `/usr/local/lib/node_modules` with `/usr/local/bin/pnpm`: root-owned,
+run by every user, written by none. No agent or sandbox slot downloads pnpm.
+
 ## What the entrypoint does, in order
 
 It runs as root, and every failure exits non-zero before any app code runs.

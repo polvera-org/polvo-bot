@@ -6,7 +6,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--only-blue" alt="Licence: AGPL-3.0-only"></a>
-  <img src="https://img.shields.io/badge/node-%3E%3D22-brightgreen" alt="Node 22 or newer">
+  <img src="https://img.shields.io/badge/node-%3E%3D26-brightgreen" alt="Node 26 or newer">
 </p>
 
 ## What it is
@@ -72,7 +72,8 @@ been run.
 
 ### You need
 
-- **Node 22 or newer** and **pnpm 10** (the repo pins `pnpm@10.30.3`).
+- **Node 26 or newer** and **pnpm 10** (the repo pins `pnpm@10.30.3`; Node 26 has no corepack,
+  so install it with `npm install -g pnpm@10.30.3`).
 - **Docker**, to run Postgres.
 - **Claude Code** (`claude`), installed and signed in. Or the Cursor CLI (`cursor-agent`); see the
   note on Cursor under [Status](#status).

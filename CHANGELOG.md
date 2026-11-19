@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### Node 26 required; pnpm without corepack
+
+- **Node 26 or newer** (`package.json` engines `>=26`, `.nvmrc` 26, `@types/node` 26, the image
+  on `node:26-bookworm-slim`). `deploy.sh install` and `deploy.sh release` stop on an older Node.
+- **pnpm is installed once, at the pinned version.** Node 26 ships no corepack. The image runs
+  `npm install -g` with the version `package.json`'s `packageManager` names; a plain host's
+  operator runs `sudo npm install -g pnpm@10.30.3`. `deploy.sh release` stops when there is no
+  pnpm or it is not the version the release pins, and prints the command. CI already reads the pin
+  through pnpm/action-setup. [deploy/homelab/README.md](deploy/homelab/README.md#upgrading-to-the-node-26-release)
+- **Sandboxed checks never download pnpm.** The engine's `untrusted/bin/pnpm` no longer runs
+  corepack: it is found only when no pnpm is installed, says so and exits 127. Steps run with
+  `npm_config_manage_package_manager_versions=false`, so a repo that pins another pnpm runs the
+  installed one. `deploy.sh verify` runs `pnpm --version` as a slot user.
+- Tests: jsdom suites (`apps/web`, `apps/www`, `packages/ui`) run with
+  `--no-experimental-webstorage`, because Node 25 and later define their own `localStorage`,
+  which hid jsdom's.
+
 ### Cursor continuity, subscription billing and Polvo's tools on Cursor (new)
 
 - **A fresh conversation carries what came before.** When a harness starts a new conversation in a
