@@ -234,7 +234,9 @@ pnpm dev:api                            # the API, in the foreground
 VITE_MOCK=0 VITE_DEV_API_TARGET=http://127.0.0.1:4420 pnpm --filter @polvo/web dev
 ```
 
-The container stack never reads `apps/api/.env`, and covers it inside the container.
+The container stack reads `apps/api/.env` once, at its first start, to carry the keys listed in
+"Start" over into `~/.polvo-dev-stack/polvo.env`; after that it never reads it. The container never
+sees it: it is not on the mount allowlist.
 
 ## Tests
 
