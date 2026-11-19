@@ -217,11 +217,16 @@ describe("polvo verify", () => {
         ISOLATION_CHECK_IDS.length,
       );
 
+      // `docker compose exec` gets the container's environment, not the API's: no POLVO_WORKSPACE.
+      // The socket is there, so the API is asked and its own answer printed (review m2).
+      c = capture();
+      expect(await verify({ POLVO_ISOLATION: "users", POLVO_DATA_DIR: dir }, c.out)).toBe(0);
+      expect(c.lines[0]).toMatch(/^Isolation self-test passed/);
 
       probes = failing;
       c = capture();
       expect(await verify(env, c.out)).toBe(1);
-      expect(childCaps).toHaveBeenCalledTimes(2);
+      expect(childCaps).toHaveBeenCalledTimes(3);
       expect(c.lines.some((l) => l.startsWith("  FAIL  A run user reaches the egress proxy"))).toBe(
         true,
       );
@@ -241,7 +246,7 @@ describe("polvo verify", () => {
     expect(c.lines.join("\n")).toMatch(/The API is not running/);
   });
 
-  it("is not applicable, asks nothing and exits 1, outside the container or with isolation none", async () => {
+  it("is not applicable, asks nothing and exits 1, with no socket, outside the container or with isolation none", async () => {
     for (const e of [
       { ...env, POLVO_WORKSPACE: "" },
       { ...env, POLVO_ISOLATION: "none" },

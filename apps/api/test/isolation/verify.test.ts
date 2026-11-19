@@ -91,8 +91,15 @@ describe.skipIf(!IN_CONTAINER)("isolation: polvo verify against the running API"
     expect(r.stderr.match(/^ {2}pass {2}/gm)).toHaveLength(ISOLATION_CHECK_IDS.length - 1);
   });
 
-  it("exits 1 where the test does not apply (not started by the workspace entrypoint)", async () => {
+  it("asks the running API from a shell without the entrypoint's marker, as `docker compose exec` runs it", async () => {
+    // The container's environment, not the API's: POLVO_WORKSPACE is the API's alone (review m2).
     const r = await verify({ POLVO_DATA_DIR: "/var/lib/polvo", POLVO_ISOLATION: "users" });
+    expect(r.code, r.stderr).toBe(0);
+    expect(r.stdout).toMatch(/Isolation self-test passed/);
+  });
+
+  it("exits 1 where the test does not apply (no socket, not started by the workspace entrypoint)", async () => {
+    const r = await verify({ POLVO_DATA_DIR: path.join(dir, "nobody"), POLVO_ISOLATION: "users" });
     expect(r.code).toBe(1);
     expect(r.stdout).toMatch(/not applicable/);
   });

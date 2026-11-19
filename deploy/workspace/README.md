@@ -132,6 +132,22 @@ first argument, which is right on arm64 and amd64; s390 has its own rule. Checke
 with the database up, 503 without. Migrations run before the port opens, hence the 120 s start
 period.
 
+## Check the walls
+
+At start the API tests its walls as the pool's run users (the boot self-test, design 9.3): no
+capability in a run user's child, the firewall's refusals (a closed loopback port, loopback
+addresses other than 127.0.0.1, every port Docker's DNS resolver listens on, the gateway), no user
+namespace, a sandbox uid refused a run slot's port, and the egress proxy reachable. The verdict is
+in the log. To run it again on the running API and print each line, from this folder:
+
+```sh
+docker compose exec -u polvo workspace node /opt/polvo/current/apps/api/bin/polvo.mjs verify
+```
+
+Exit 0: every line passed. 1: a line failed, or the test does not apply. 2: the API did not
+answer. It asks the running API over its ops socket (`/var/lib/polvo/ops/api.sock`, the `polvo`
+user's alone), so it must run as `polvo`.
+
 ## Run the stack
 
 `compose.yaml` runs three services in the Compose project `polvo`:
