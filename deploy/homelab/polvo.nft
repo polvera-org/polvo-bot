@@ -1,9 +1,10 @@
 #!/usr/sbin/nft -f
 # polvo: egress filter for the harness user pool (architecture 7.4, wall 3; 14.2 "Firewall").
 #
-# TEMPLATE. `deploy.sh install` replaces @POOL_FIRST@ and @POOL_LAST@ with the range in
-# POLVO_AGENT_POOL, and @UNTRUSTED_FIRST@/@UNTRUSTED_LAST@ with POLVO_UNTRUSTED_POOL (lines with
-# those two are removed when it is empty), removes the @CHECK_UID@ line (the workspace entrypoint
+# TEMPLATE. Placeholders are names between at signs; no comment holds one, since a renderer deletes
+# whole lines by placeholder. `deploy.sh install` replaces POOL_FIRST and POOL_LAST with the range
+# in POLVO_AGENT_POOL, and UNTRUSTED_FIRST/UNTRUSTED_LAST with POLVO_UNTRUSTED_POOL (lines with
+# those two are removed when it is empty), removes the CHECK_UID line (the workspace entrypoint
 # fills it with the image's harness check uid instead), checks the result with `nft -c -f`, and writes
 # /etc/polvo/polvo.nft. polvo-firewall.service loads it; polvo-api.service refuses to start while
 # the table is missing. It also fills in the test Postgres port from POLVO_TEST_PG_PORT (that
