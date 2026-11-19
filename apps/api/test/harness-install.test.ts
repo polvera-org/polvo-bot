@@ -202,6 +202,7 @@ describe("POLVO_HARNESS_AUTO_INSTALL", () => {
     POLVO_PUBLIC_URL: "http://127.0.0.1:4420",
     BETTER_AUTH_SECRET: "test-secret-test-secret-test-secret-0123",
     POLVO_ISOLATION: "none",
+    POLVO_UNSAFE_NO_ISOLATION: "1",
   };
 
   it("is empty by default and takes claude and cursor, comma-separated", () => {

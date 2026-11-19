@@ -48,7 +48,11 @@ export interface ApiConfig {
    * reads the same variable (`engineConfigFromEnv`).
    */
   testPgUrl?: string | null;
-  /** `POLVO_ISOLATION`: `users` on the homelab, `none` only in development. Must be set. */
+  /**
+   * `POLVO_ISOLATION`, default `users` on every install. `none` (agents run as this OS user, no
+   * wall) is the explicit unsafe option: accepted only with `POLVO_UNSAFE_NO_ISOLATION=1`, and
+   * never inside the workspace container (design 7.3 and 14, amendment 2).
+   */
   isolation: Isolation;
   /** `POLVO_AGENT_POOL`: the OS user pool range, `first-last` uids. Null with isolation `none`. */
   agentPool: { first: number; last: number } | null;
@@ -174,15 +178,7 @@ export function loadConfig(env: Env): ApiConfig {
   if (credentialsMasterKey && !/^[0-9a-fA-F]{64}$/.test(credentialsMasterKey))
     problems.push("CREDENTIALS_MASTER_KEY must be 64 hex characters (32 bytes).");
 
-  const rawIsolation = str("POLVO_ISOLATION");
-  let isolation: Isolation = "users";
-  if (rawIsolation === "none" || rawIsolation === "users") isolation = rawIsolation;
-  else
-    problems.push(
-      rawIsolation
-        ? `POLVO_ISOLATION must be "users" or "none" (got "${rawIsolation}").`
-        : 'POLVO_ISOLATION is missing: "users" on a deployed host, "none" only in development.',
-    );
+  const { isolation, valid: isolationValid } = isolationFrom(str, isWorkspaceContainer(env), problems);
 
   let agentPool: ApiConfig["agentPool"] = null;
   const rawPool = str("POLVO_AGENT_POOL");
@@ -192,7 +188,7 @@ export function loadConfig(env: Env): ApiConfig {
     const last = m ? Number(m[2]) : NaN;
     if (!m || first > last) problems.push(`POLVO_AGENT_POOL must look like 61000-61099 (got "${rawPool}").`);
     else agentPool = { first, last };
-  } else if (isolation === "users" && rawIsolation === "users") {
+  } else if (isolation === "users" && isolationValid) {
     problems.push("POLVO_AGENT_POOL is missing: the uid range of the agent users, like 61000-61099.");
   }
   // S-03: untrusted slots (design §6.4) must be uids of their own.
@@ -300,6 +296,41 @@ export function loadConfig(env: Env): ApiConfig {
     requireIsolation,
     ...optional,
   };
+}
+
+/** The acknowledgement `POLVO_ISOLATION=none` needs. Nothing in the repository sets it. */
+export const UNSAFE_NO_ISOLATION = "POLVO_UNSAFE_NO_ISOLATION";
+
+/**
+ * `POLVO_ISOLATION`. Unset: `users`, on every install. `none` runs every agent as this OS user,
+ * with its files, its logins and its network, so it is refused unless `POLVO_UNSAFE_NO_ISOLATION=1`
+ * says the owner means it; inside the workspace container it is refused even then, since the
+ * container exists to isolate. The flag has no effect with `users`. `valid`: the value itself
+ * was readable (an unreadable one is not also reported as a missing pool).
+ */
+function isolationFrom(
+  str: (name: string) => string | null,
+  container: boolean,
+  problems: string[],
+): { isolation: Isolation; valid: boolean } {
+  const raw = str("POLVO_ISOLATION");
+  const ack = str(UNSAFE_NO_ISOLATION);
+  if (ack !== null && ack !== "0" && ack !== "1")
+    problems.push(`${UNSAFE_NO_ISOLATION} must be 1 or 0 (got "${ack}").`);
+  if (raw === null || raw === "users") return { isolation: "users", valid: true };
+  if (raw !== "none") {
+    problems.push(`POLVO_ISOLATION must be "users" or "none" (got "${raw}"). Leave it unset for "users".`);
+    return { isolation: "users", valid: false };
+  }
+  if (container)
+    problems.push(
+      "POLVO_ISOLATION=none is refused inside the workspace container: the container exists to keep agents apart. Remove it (the default is users).",
+    );
+  else if (ack !== "1")
+    problems.push(
+      `POLVO_ISOLATION=none is unsafe: every agent runs as this OS user, with its files, its logins and its network, and no wall between spaces. Remove it to run isolated (the default), or set ${UNSAFE_NO_ISOLATION}=1 as well if you mean it.`,
+    );
+  return { isolation: "none", valid: true };
 }
 
 /**

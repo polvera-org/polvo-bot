@@ -99,10 +99,10 @@ describe("POLVO_TRUSTED_PROXY in loadConfig", () => {
     expect(loadConfig({ ...BASE_ENV, POLVO_WORKSPACE: "container", POLVO_TRUSTED_PROXY: "172.30.44.1" }).trustedProxy).toEqual([
       "172.30.44.1/32",
     ]);
-    // Without isolation nothing trusts a proxy, so there is nothing to refuse.
-    expect(loadConfig({ ...BASE_ENV, POLVO_ISOLATION: "none", POLVO_WORKSPACE: "container" }).trustedProxy).toEqual([
-      "127.0.0.1/32",
-    ]);
+    // Isolation none never runs in the container, acknowledged or not (config.ts, isolationFrom).
+    expect(
+      problemsOf({ POLVO_ISOLATION: "none", POLVO_UNSAFE_NO_ISOLATION: "1", POLVO_WORKSPACE: "container" }),
+    ).toMatch(/POLVO_ISOLATION=none is refused inside the workspace container/);
   });
 });
 

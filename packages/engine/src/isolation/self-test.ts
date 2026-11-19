@@ -225,7 +225,7 @@ interface LineContext {
 
 function notApplicable(o: IsolationSelfTestOptions): string | null {
   if (o.config.isolation !== "users")
-    return "POLVO_ISOLATION is none: agents run as this OS user, so there is no wall to test.";
+    return "POLVO_ISOLATION is none, the unsafe option (POLVO_UNSAFE_NO_ISOLATION=1): agents run as this OS user, so there is no wall to test.";
   if (!o.config.workspaceContainer)
     return "POLVO_WORKSPACE is not container: this process was not started by the workspace entrypoint, so the self-test does not run here.";
   return null;

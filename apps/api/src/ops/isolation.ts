@@ -51,6 +51,21 @@ export function reportLines(r: IsolationReport | IsolationReportDto): string[] {
 }
 
 /**
+ * May a run skip its harness's permission prompts on this host? The hook autonomy (design 9.3,
+ * W11) builds on, not autonomy itself: yes only with `users` isolation and a self-test that ran in
+ * this process and passed, so the walls were tested, not assumed. Never with `none` (the unsafe
+ * option has no wall), a failed or skipped self-test, or outside the workspace container (the
+ * self-test is not applicable there). W11 adds its own conditions on top (profile, data folder,
+ * the agent's setting); none of them can turn this answer from false to true.
+ */
+export function permissionsMaySkip(
+  isolation: "none" | "users",
+  report: Pick<IsolationReport | IsolationReportDto, "status" | "passed"> | null | undefined,
+): boolean {
+  return isolation === "users" && report?.status === "passed" && report.passed;
+}
+
+/**
  * Runs the self-test at boot (after the egress proxy listens) and logs the verdict. Throws only
  * when `requireIsolation` is set and the test did not pass (failed, or not applicable).
  */

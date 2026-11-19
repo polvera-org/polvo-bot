@@ -20,6 +20,7 @@ describe("loadConfig", () => {
     POLVO_PUBLIC_URL: "http://127.0.0.1:4420/",
     BETTER_AUTH_SECRET: "a".repeat(32),
     POLVO_ISOLATION: "none",
+    POLVO_UNSAFE_NO_ISOLATION: "1",
   };
 
   it("parses a development environment and asks for no setup token on loopback", () => {
@@ -41,7 +42,7 @@ describe("loadConfig", () => {
     } catch (err) {
       expect(err).toBeInstanceOf(ConfigError);
       const problems = (err as ConfigError).problems.join("\n");
-      for (const name of ["DATABASE_URL", "POLVO_DATA_DIR", "POLVO_PUBLIC_URL", "BETTER_AUTH_SECRET", "POLVO_ISOLATION", "POLVO_PORT", "CREDENTIALS_MASTER_KEY"])
+      for (const name of ["DATABASE_URL", "POLVO_DATA_DIR", "POLVO_PUBLIC_URL", "BETTER_AUTH_SECRET", "POLVO_AGENT_POOL", "POLVO_PORT", "CREDENTIALS_MASTER_KEY"])
         expect(problems).toContain(name);
     }
   });

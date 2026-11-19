@@ -225,7 +225,10 @@ tried.
 
 ## Without the container (unsafe)
 
-`POLVO_ISOLATION=none` still works by hand, on the host. It is the explicit unsafe option:
+`POLVO_ISOLATION=none` still works by hand, on the host. It is the explicit unsafe option, so
+the API refuses it unless `POLVO_UNSAFE_NO_ISOLATION=1` is set as well (and refuses it inside the
+workspace container whatever the flag says). Left unset, `POLVO_ISOLATION` is `users`. With
+`none`:
 
 - **Agents run as you.** They use your user account and your own Claude Code login.
 - **There is no separate user and no network filter.** What still protects you: Claude Code's
@@ -239,7 +242,7 @@ such as `polvo-pg` (the stack's `db` is removed by `pnpm dev:stack:stop`):
 cp apps/api/.env.example apps/api/.env && chmod 600 apps/api/.env
 #   fill in DATABASE_URL, POLVO_DATA_DIR (an absolute folder that exists), POLVO_PUBLIC_URL=
 #   http://localhost:4410, BETTER_AUTH_SECRET and CREDENTIALS_MASTER_KEY (openssl rand -hex 32);
-#   POLVO_ISOLATION=none is already set
+#   uncomment POLVO_ISOLATION=none and POLVO_UNSAFE_NO_ISOLATION=1 (you accept the above)
 node --env-file=apps/api/.env apps/api/bin/polvo.mjs migrate
 pnpm dev:api                            # the API, in the foreground
 VITE_MOCK=0 VITE_DEV_API_TARGET=http://127.0.0.1:4420 pnpm --filter @polvo/web dev

@@ -245,6 +245,7 @@ export async function startWorld(o: WorldOptions = {}): Promise<World> {
     POLVO_PUBLIC_URL: PUBLIC_URL,
     BETTER_AUTH_SECRET: "test-secret-test-secret-test-secret-0123",
     POLVO_ISOLATION: "none",
+    POLVO_UNSAFE_NO_ISOLATION: "1",
     POLVO_HOST: "127.0.0.1",
     ...o.env,
   });

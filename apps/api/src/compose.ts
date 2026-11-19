@@ -406,7 +406,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
   const log: Logger = createApiLogger({ level: config.logLevel, redactor }, opts.logDestination);
   if (config.isolation === "none")
     log.warn(
-      "Development mode (POLVO_ISOLATION=none): agents run as this OS user with its own Claude Code login. Only the no-credentials wall applies; there is no separate user and no egress filter.",
+      "UNSAFE: no isolation (POLVO_ISOLATION=none with POLVO_UNSAFE_NO_ISOLATION=1). Agents run as this OS user with its own files, logins and network. Only the no-credentials wall applies; there is no separate user and no egress filter.",
     );
 
   // Migrations run before anything opens a space (architecture 11.4).
@@ -638,7 +638,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
     harnessProbe: opts.harnessProbe ?? createHarnessProbe(harnessEnv, config, buildPath),
     harnessInstaller,
     version: opts.version ?? API_VERSION,
-    hostLabel: opts.hostLabel ?? (config.isolation === "none" ? "This computer (development mode)" : "This computer"),
+    hostLabel: opts.hostLabel ?? (config.isolation === "none" ? "This computer (no isolation, unsafe)" : "This computer"),
   };
   market = createMarket(deps);
 

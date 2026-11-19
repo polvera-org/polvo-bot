@@ -22,6 +22,7 @@ import {
   checkIsolationAtBoot,
   createOpsSocket,
   opsSocketPath,
+  permissionsMaySkip,
 } from "../src/ops/isolation.js";
 import { freePort, removeDir, stackEnv, tempDir, throwawayDb } from "./e2e/support/stack.js";
 import { SKIP_MESSAGE, dbReachable, startWorld } from "./support/world.js";
@@ -187,6 +188,82 @@ describe("POLVO_REQUIRE_ISOLATION", () => {
     ).toMatch(/must lie outside/);
     expect(problems({ POLVO_HARNESS_CHECK_UID: "abc" })).toMatch(/must be a uid/);
     expect(problems({ POLVO_HARNESS_CHECK_UID: "0" })).toMatch(/must be a uid/);
+  });
+});
+
+// The owner's rule (design 14, amendment 2): isolated by default on every install; `none` only as
+// an explicit unsafe option, and never inside the workspace container.
+describe("POLVO_ISOLATION and POLVO_UNSAFE_NO_ISOLATION", () => {
+  const BASE = {
+    DATABASE_URL: "postgres://x@127.0.0.1/x",
+    POLVO_DATA_DIR: "/tmp/x",
+    POLVO_PUBLIC_URL: "http://127.0.0.1:4420",
+    BETTER_AUTH_SECRET: "test-secret-test-secret-test-secret-0123",
+    POLVO_AGENT_POOL: "61000-61009",
+  };
+  const IN_CONTAINER = { POLVO_WORKSPACE: "container", POLVO_TRUSTED_PROXY: "172.30.44.1" };
+  const problems = (env: Record<string, string>) => {
+    try {
+      loadConfig({ ...BASE, ...env });
+      return "";
+    } catch (err) {
+      expect(err).toBeInstanceOf(ConfigError);
+      return (err as ConfigError).problems.join("\n");
+    }
+  };
+
+  it("defaults to users when unset or empty, and then wants the agent pool", () => {
+    expect(loadConfig(BASE).isolation).toBe("users");
+    expect(loadConfig({ ...BASE, POLVO_ISOLATION: " " }).isolation).toBe("users");
+    expect(loadConfig({ ...BASE, POLVO_ISOLATION: "users" }).isolation).toBe("users");
+    expect(loadConfig({ ...BASE, ...IN_CONTAINER }).isolation).toBe("users");
+    expect(problems({ POLVO_AGENT_POOL: "" })).toMatch(/POLVO_AGENT_POOL is missing/);
+  });
+
+  it("refuses none without the flag, saying what none means and how to opt in", () => {
+    for (const flag of [{}, { POLVO_UNSAFE_NO_ISOLATION: "0" }] as Record<string, string>[]) {
+      const p = problems({ POLVO_ISOLATION: "none", ...flag });
+      expect(p).toMatch(/POLVO_ISOLATION=none is unsafe: every agent runs as this OS user/);
+      expect(p).toMatch(/set POLVO_UNSAFE_NO_ISOLATION=1 as well/);
+    }
+  });
+
+  it("accepts none with POLVO_UNSAFE_NO_ISOLATION=1 outside the container", () => {
+    const c = loadConfig({ ...BASE, POLVO_ISOLATION: "none", POLVO_UNSAFE_NO_ISOLATION: "1" });
+    expect(c.isolation).toBe("none");
+  });
+
+  it("refuses none inside the workspace container, with or without the flag", () => {
+    for (const flag of [{}, { POLVO_UNSAFE_NO_ISOLATION: "1" }] as Record<string, string>[])
+      expect(problems({ POLVO_ISOLATION: "none", ...IN_CONTAINER, ...flag })).toMatch(
+        /POLVO_ISOLATION=none is refused inside the workspace container/,
+      );
+  });
+
+  it("the flag changes nothing with users, and takes only 1 or 0", () => {
+    expect(loadConfig({ ...BASE, POLVO_UNSAFE_NO_ISOLATION: "1" }).isolation).toBe("users");
+    expect(problems({ POLVO_UNSAFE_NO_ISOLATION: "yes" })).toMatch(/POLVO_UNSAFE_NO_ISOLATION must be 1 or 0/);
+    expect(problems({ POLVO_ISOLATION: "none", POLVO_UNSAFE_NO_ISOLATION: "true" })).toMatch(
+      /POLVO_ISOLATION=none is unsafe/,
+    );
+  });
+
+  it("refuses any other value, without also asking for the pool", () => {
+    const p = problems({ POLVO_AGENT_POOL: "", POLVO_ISOLATION: "off" });
+    expect(p).toMatch(/POLVO_ISOLATION must be "users" or "none" \(got "off"\)/);
+    expect(p).not.toMatch(/POLVO_AGENT_POOL/);
+  });
+});
+
+describe("permissionsMaySkip (the autonomy hook)", () => {
+  const passed = { status: "passed", passed: true } as const;
+  it("is yes only with users isolation and a self-test that passed", () => {
+    expect(permissionsMaySkip("users", passed)).toBe(true);
+    expect(permissionsMaySkip("none", passed)).toBe(false);
+    for (const status of ["not_run", "not_applicable", "failed"] as const)
+      expect(permissionsMaySkip("users", { status, passed: false })).toBe(false);
+    expect(permissionsMaySkip("users", null)).toBe(false);
+    expect(permissionsMaySkip("users", undefined)).toBe(false);
   });
 });
 
