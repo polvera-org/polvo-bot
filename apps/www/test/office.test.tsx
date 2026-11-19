@@ -17,7 +17,9 @@ import {
   folderSentence,
   kelpSentence,
   officeLayout,
+  officeTabs,
   onTile,
+  stepSpot,
   tileOf,
   type Box,
 } from "../src/office-model";
@@ -174,6 +176,40 @@ describe("the office layout", () => {
       for (let pane = OFFICE_WIDE - 30; pane <= OFFICE_WIDE + 30; pane += 1) {
         const l = officeLayout(pane - bar, { width: pane, height: 506 });
         expect(l.wide, `${pane} less ${bar}`).toBe(pane >= OFFICE_WIDE);
+      }
+    }
+  });
+
+  it("keeps every agent's step off the folders' tabs and inside the picture, at any width", () => {
+    const panes = [506, 536];
+    for (let width = 260; width <= 1000; width += 3) {
+      for (const height of panes) {
+        const l = officeLayout(width, { width, height });
+        const tabs = Object.values(officeTabs(l));
+        for (const who of Object.keys(l.agents) as (keyof typeof l.agents)[]) {
+          const spot = stepSpot(who, l);
+          const at = `${who} at ${width}x${height}`;
+          /* pixel by pixel across the line: the tab there is a band over its wall's top */
+          for (const tab of tabs) {
+            for (let x = Math.ceil(spot.box.x); x <= spot.box.x + spot.box.w; x += 1) {
+              if (x < tab.box.x || x > tab.box.x + tab.box.w) continue;
+              const wall = tab.y0 + tab.slope * (x - tab.box.x);
+              const off = spot.box.y >= wall || spot.box.y + spot.box.h <= wall - tab.tab;
+              expect(off, `${at}, x ${x}`).toBe(true);
+            }
+          }
+          expect(spot.box.x, at).toBeGreaterThanOrEqual(0);
+          expect(spot.box.x + spot.box.w, at).toBeLessThanOrEqual(l.width);
+          expect(spot.box.y, at).toBeGreaterThanOrEqual(0);
+          /* still wide enough to read */
+          expect(spot.max, at).toBeGreaterThanOrEqual(84);
+          /* and, in the wide picture, hung right over its own agent */
+          if (l.wide) {
+            expect(spot.box.x, at).toBeLessThanOrEqual(l.agents[who].x);
+            expect(spot.box.x + spot.box.w, at).toBeGreaterThanOrEqual(l.agents[who].x);
+            expect(spot.bottom, at).toBeLessThanOrEqual(l.agents[who].box.y + l.agents[who].size);
+          }
+        }
       }
     }
   });

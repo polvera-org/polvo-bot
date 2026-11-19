@@ -7,7 +7,7 @@ import type { ReactNode } from "react";
 
 import type { CastId } from "./cast";
 import type { FolderId } from "./content";
-import { TAB_MAX, fitLabel, type OfficeLayout, type Pt, type Tile } from "./office-model";
+import { officeTab, type OfficeLayout, type Pt, type Tile } from "./office-model";
 import type { OfficeAgentView, OfficeState, OfficeView } from "./script";
 
 const n = (value: number) => Math.round(value * 10) / 10;
@@ -74,13 +74,7 @@ function Walls({
   const rx = tile.r[0];
   const slope = (d.T[1] - d.L[1]) / rx;
   const angle = (Math.atan2(d.T[1] - d.L[1], rx) * 180) / Math.PI;
-  const size = n(Math.max(7.5, 11 * u + 1));
-  const pad = 4 * u + 2;
-  const slant = 3 * u + 2;
-  const tab = size + 7 * u + 3;
-  const start = 0.08;
-  const label = fitLabel(name, size, TAB_MAX * rx - 2 * pad - 2 * slant);
-  const span = Math.max(0.3, (label.width + 2 * pad + 2 * slant) / rx);
+  const { size, pad, slant, tab, start, span, label } = officeTab(tile, name, layout);
   const a = lerp(d.L, d.T, start);
   const b = lerp(d.L, d.T, start + span);
   const e0 = lerp(a, b, slant / (span * rx));

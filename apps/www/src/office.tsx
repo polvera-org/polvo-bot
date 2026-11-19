@@ -37,6 +37,7 @@ import {
   askSentence,
   folderSentence,
   officeLayout,
+  stepSpot,
   type OfficeLayout,
 } from "./office-model";
 import { officeTiers, type OfficeAgentView, type OfficeState, type OfficeView } from "./script";
@@ -88,6 +89,8 @@ function Agent({ agent, scene }: { agent: OfficeAgentView; scene: Scene }) {
   /* in the compact picture only the lead and the one you are on wear their step */
   const worn = steps.length > 0 && (layout.wide || hot || agent.who === "polvo");
   const last = steps.at(-1);
+  /* kept off the folders' tabs and inside the picture: placed by the model, cut by its width */
+  const spot = worn ? stepSpot(agent.who, layout) : null;
   return (
     <button
       type="button"
@@ -101,8 +104,17 @@ function Agent({ agent, scene }: { agent: OfficeAgentView; scene: Scene }) {
       )}
       onClick={() => onOpen(agent.who)}
     >
-      {worn ? (
-        <span className={hot ? "office__step is-open" : "office__step"} aria-live="off">
+      {spot ? (
+        <span
+          className={hot ? "office__step is-open" : "office__step"}
+          data-align={spot.align}
+          style={{
+            left: spot.x - at.box.x,
+            bottom: at.box.y + at.box.h - spot.bottom,
+            maxWidth: spot.max,
+          }}
+          aria-live="off"
+        >
           {(hot ? steps.slice(-4) : steps.slice(-1)).map((step) => (
             <span key={step}>{step}</span>
           ))}

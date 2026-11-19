@@ -208,6 +208,169 @@ export function fitLabel(name: string, size: number, max: number): { text: strin
 /** How wide a room's folder tab may be, as a share of its back wall: past it the name is cut. */
 export const TAB_MAX = 0.92;
 
+/** A folder's tab on the left back wall of its room: what the drawing needs, and the box it fills. */
+export interface TabShape {
+  /** The name's type size. */
+  size: number;
+  pad: number;
+  slant: number;
+  /** How far the tab stands over the wall. */
+  tab: number;
+  /** Where it starts and how far it runs along the wall's top, as shares of the wall. */
+  start: number;
+  span: number;
+  label: { text: string; width: number };
+  /** Everything the tab and its name cover, upright. */
+  box: Box;
+  /** The wall's top under the tab: its height at the box's left edge, and how it climbs per pixel
+      to the right (negative: up). At any x the tab covers from that line up to `tab` over it. */
+  y0: number;
+  slope: number;
+}
+
+export function officeTab(
+  tile: Tile,
+  name: string,
+  layout: Pick<OfficeLayout, "unit" | "wall">,
+): TabShape {
+  const u = layout.unit;
+  const rx = tile.r[0];
+  const size = Math.round(Math.max(7.5, 11 * u + 1) * 10) / 10;
+  const pad = 4 * u + 2;
+  const slant = 3 * u + 2;
+  const tab = size + 7 * u + 3;
+  const start = 0.08;
+  const label = fitLabel(name, size, TAB_MAX * rx - 2 * pad - 2 * slant);
+  const span = Math.max(0.3, (label.width + 2 * pad + 2 * slant) / rx);
+  /* the wall's top runs from the rock's left corner up to its back corner */
+  const left = tile.c[0] - rx;
+  const rise = (share: number) => tile.c[1] - tile.r[1] * share - layout.wall;
+  return {
+    size,
+    pad,
+    slant,
+    tab,
+    start,
+    span,
+    label,
+    box: {
+      x: left + rx * start,
+      y: rise(start + span) - tab,
+      w: rx * span,
+      h: rise(start) - (rise(start + span) - tab),
+    },
+    y0: rise(start),
+    slope: -tile.r[1] / rx,
+  };
+}
+
+/** The tab of each folder's room. */
+export function officeTabs(layout: OfficeLayout): Record<FolderId, TabShape> {
+  return Object.fromEntries(
+    OFFICE.folders.map((folder) => [
+      folder.id,
+      officeTab(layout.tiles[folder.id], folder.name, layout),
+    ]),
+  ) as Record<FolderId, TabShape>;
+}
+
+/** The step a working agent wears over its head: its type, and the most room it may take. */
+export const OFFICE_STEP = {
+  wide: { max: 200, size: 10.5 },
+  compact: { max: 132, size: 9.5 },
+  /** Under this width it is not worth reading, so it is never cut shorter. */
+  min: 84,
+  lineHeight: 1.4,
+  pad: 7,
+  /** How far it keeps from a tab and from the picture's edge. */
+  gap: 5,
+} as const;
+
+/** Where an agent's step is printed: from which point, grown which way, and how wide at most. */
+export interface StepSpot {
+  /** The point it is hung from, in the picture. */
+  x: number;
+  /** Its lower edge. */
+  bottom: number;
+  /** Centred on `x`, or growing right from it, or growing left from it. */
+  align: "center" | "left" | "right";
+  max: number;
+  /** The most its one line can cover, however long its words. */
+  box: Box;
+}
+
+/** Whether a box keeps `gap` clear of a tab: of the slanted band it is, not of the box around it. */
+function clearOf(box: Box, tab: TabShape, gap: number): boolean {
+  const from = Math.max(box.x, tab.box.x - gap);
+  const to = Math.min(box.x + box.w, tab.box.x + tab.box.w + gap);
+  if (from >= to) return true;
+  const edge = (x: number) => tab.y0 + tab.slope * (x - tab.box.x);
+  /* over those pixels the tab runs from its top at the far end down to the wall at the near end */
+  return box.y >= edge(from) + gap || box.y + box.h <= edge(to) - tab.tab - gap;
+}
+
+/**
+ * Where an agent's step goes so that it never lies on a folder's tab and never leaves the
+ * picture: over its head when there is room; else moved along to where the tab's wall has climbed
+ * clear of it, or beside the tab; narrower (cut with an ellipsis) when that is what it takes; and
+ * on a very narrow picture, over the tab. Its one line is what is placed: when you are on its
+ * agent the earlier steps open upward from there, over whatever is behind them.
+ */
+export function stepSpot(who: CastId, layout: OfficeLayout): StepSpot {
+  const k = OFFICE_STEP;
+  const mode = layout.wide ? k.wide : k.compact;
+  const head = layout.agents[who];
+  const bottom = head.box.y + head.box.h * 0.03;
+  const height = mode.size * k.lineHeight + k.pad;
+  const tabs = Object.values(officeTabs(layout));
+  const lo = k.gap;
+  const hi = layout.width - k.gap;
+  const spot = (x: number, align: StepSpot["align"], max: number, low = bottom): StepSpot => {
+    const from = align === "center" ? x - max / 2 : align === "left" ? x : x - max;
+    return { x, bottom: low, align, max, box: { x: from, y: low - height, w: max, h: height } };
+  };
+  const free = (s: StepSpot) =>
+    s.box.x >= lo &&
+    s.box.x + s.box.w <= hi &&
+    s.box.y >= 0 &&
+    tabs.every((tab) => clearOf(s.box, tab, k.gap));
+  const most = Math.min(mode.max, hi - lo);
+  const sizes = [most, most * 0.8, most * 0.62, k.min].filter((max) => max >= k.min);
+  const over = (max: number, low = bottom) =>
+    spot(Math.max(lo + max / 2, Math.min(hi - max / 2, head.x)), "center", max, low);
+  /* over its head, moved in from the picture's edge */
+  if (free(over(most))) return over(most);
+  /* else narrower, or along from a tab in its way: to where the wall under the tab has climbed
+     clear of the line, or past either end of the tab */
+  const beside = sizes
+    .flatMap((max) => [
+      over(max),
+      ...tabs.flatMap((tab) => {
+        const climbed = tab.box.x + (bottom - height - 2 * k.gap - tab.y0) / tab.slope;
+        const end = tab.box.x + tab.box.w + 2 * k.gap;
+        return [
+          spot(Math.min(Math.max(climbed, tab.box.x), end), "left", max),
+          spot(end, "left", max),
+          spot(tab.box.x - 2 * k.gap, "right", max),
+        ];
+      }),
+    ])
+    .filter(free);
+  /* how far a line is from being over its agent: nothing, when it is */
+  const away = (s: StepSpot) => Math.max(s.box.x - head.x, head.x - (s.box.x + s.box.w), 0);
+  /* the nearest, then the widest; `sort` keeps the order they were tried in for the rest */
+  const best = (spots: StepSpot[]) =>
+    [...spots].sort((a, b) => away(a) - away(b) || b.max - a.max)[0];
+  const level = best(beside.filter((s) => away(s) === 0));
+  if (level) return level;
+  /* no room over its agent on its own level (a narrow phone): over the tab, the lowest that fits */
+  const raised = sizes
+    .flatMap((max) => tabs.map((tab) => over(max, tab.box.y - 2 * k.gap)))
+    .filter((s) => s.bottom < bottom && free(s) && away(s) === 0)
+    .sort((a, b) => b.bottom - a.bottom || b.max - a.max)[0];
+  return raised ?? best(beside) ?? over(sizes.at(-1) ?? k.min);
+}
+
 /* ------------------------------------------------------------------ */
 /* Words: each thing in the picture as one sentence                    */
 /* ------------------------------------------------------------------ */

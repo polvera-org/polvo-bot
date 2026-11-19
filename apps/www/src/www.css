@@ -1392,13 +1392,14 @@ html.polvo-a:has(.no-motion) {
   outline-offset: 2px;
 }
 /* the last step of a working agent's run: one quiet mono line; the last four when you are on it */
+/* where it hangs and how wide it may be come from the model (stepSpot), which keeps it off the
+   folders' tabs and inside the picture; its words are cut with an ellipsis to fit */
 .office__step {
   position: absolute;
-  bottom: 97%;
-  left: 50%;
   display: flex;
   flex-direction: column;
-  max-width: 200px;
+  box-sizing: border-box;
+  width: max-content;
   padding: 3px 8px 4px;
   border-radius: 6px;
   background: var(--polvo-surface-2);
@@ -1409,6 +1410,12 @@ html.polvo-a:has(.no-motion) {
   text-align: left;
   transform: translateX(-50%);
   pointer-events: none;
+}
+.office__step[data-align="left"] {
+  transform: none;
+}
+.office__step[data-align="right"] {
+  transform: translateX(-100%);
 }
 .office__step > span {
   overflow: hidden;
@@ -1421,13 +1428,11 @@ html.polvo-a:has(.no-motion) {
 }
 .office__step.is-open {
   z-index: 4;
-  max-width: 230px;
 }
 .office__step.is-open > span:last-child {
   color: var(--polvo-text);
 }
 .office--compact .office__step {
-  max-width: 132px;
   font-size: 9.5px;
 }
 .office--compact .office__ask {
