@@ -323,11 +323,15 @@ export function pluginRoutes(app: ZApp, ctx: RouteContext): void {
     return harnessInstallDto((await deps.harnessInstaller!.install(req.params.id))!);
   });
 
-  // Signing the CLI in from the page (workspace container only): the server runs the CLI's own
-  // sign-in as the reserved sign-in uid, shows the link, takes the code and stores the token in
-  // the plugin's secret slot, exactly as a pasted one. Everything is the space owner's, the start
-  // also the server owner's (it runs a process on the server, like an install). Only the person
-  // who started a sign-in sees it. Starting and sending a code are rate limited per account.
+  signInRoutes(app, deps);
+}
+
+// Signing the CLI in from the page (workspace container only): the server runs the CLI's own
+// sign-in as the reserved sign-in uid, shows the link, takes the code and stores the token in
+// the plugin's secret slot, exactly as a pasted one. Everything is the space owner's, the start
+// also the server owner's (it runs a process on the server, like an install). Only the person
+// who started a sign-in sees it. Starting and sending a code are rate limited per account.
+function signInRoutes(app: ZApp, deps: ApiDeps): void {
   const startLimit = createRateLimiter({ limit: 6, windowMs: 10 * 60_000 });
   const codeLimit = createRateLimiter({ limit: 10, windowMs: 60_000 });
   const limit = (l: typeof startLimit, req: FastifyRequest, reply: FastifyReply) => {
