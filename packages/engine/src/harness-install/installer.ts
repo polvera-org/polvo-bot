@@ -243,7 +243,8 @@ async function checkRuns(r: HarnessRecipe, bin: string, c: CheckContext): Promis
       },
       timeoutMs: 60_000,
       runAs: c.versionAs,
-      cwd: home,
+      // Not the HOME: the spawn changes folder as polvo, before the drop, and polvo cannot enter it.
+      cwd: "/",
     });
     if (!res.ok || !r.versionMatches(res.stdout))
       throw new InstallFailure(
