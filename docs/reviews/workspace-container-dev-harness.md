@@ -352,3 +352,153 @@ image was built, no download was triggered and no prune was run.
 For the Linux box, after the M2 fix:
 `docker compose -p polvo-isolation exec -T -u 61001 workspace sh -c 'ls -ld /tmp/node-compile-cache'`
 should show root ownership, or nothing.
+
+---
+
+## Re-check, 2026-11-19 (Nebula)
+
+Scope: `c18806f..f2aeda9` outside `apps/www` and `docs/plans`. The fix commits are 055cb8c, 9e070d7,
+3901732, 11eb7a1, ae62a67, c374caa, 616350e, 8941070, 58a5158, aff57be and f2aeda9. I re-attacked
+each old finding and reviewed the diff as new code.
+
+### Verdict
+
+**FAIL, narrowly, on one new Major (N1).** M1, M2 and M3 are closed as stated, and so are m1 to m6.
+The allowlist is a real allowlist: on the running stack, no file made outside a bind reaches a pool
+uid, under any name or at any time. N1 is the M3 pattern again, in a new place. The M2 fix gives
+every users-mode run a pool-owned `<runDir>/tmp`. polvo then deletes that folder recursively by
+path, while another run of the same space (same uid) can still be alive. One change closes it (N1,
+smallest fix). The other new findings are Minor or Notes.
+
+### Old findings
+
+| # | Status | Evidence |
+| --- | --- | --- |
+| M1 | **Closed** | Run: as 61001, `/proc/self/mountinfo` under `/opt/polvo/current` shows only the tree (`~/.polvo-dev-stack/mounts/tree-<hash>`) and 20 read-only binds: 17 package `dist`, `packages/ui/dist` (via site-kit), `apps/web/dist` and `node_modules/.pnpm`. There is no `.git`, `.claude`, `.env` or `src` by construction (`/opt/polvo/current/.env` is absent). The start's wall check passed with its 4 probes. Symlinks I planted in a `dist` (`../../../.env` and `/Users/…/.ssh/config`) dangle in the container. `/host_mnt` and `/Users` are absent, there is no docker socket, and CapEff is 0. What still shows is whatever lands in a bind later (N2). |
+| M2 | **Closed** (see N1, N4) | Run: `/tmp/node-compile-cache` is `root:root 0755`, and `mkdir …/x` as 61001 gave EACCES. The check line passes. `NODE_DISABLE_COMPILE_CACHE=1` is set in `buildHarnessEnv` (probes included), `sandboxEnv`, the installer's check, the wall check and the API's env (`entrypoint.sh:204`). Per-run `TMPDIR` is in `runner.ts:1200`, and MCP servers, git and pnpm inherit it through the harness env. |
+| M3 | **Closed** | Read and tested by unit. The check uid is 60998, outside both image ranges, enforced 3 times: Dockerfile, `entrypoint.sh:47-51` and `config.ts:209-222`. A pool comes from `parse_range` inside the image's ranges, so no `POLVO_AGENT_POOL`/`POLVO_MAX_RUNS` value can reach 60998. Rendered nft rule (run): `meta skuid 60998 counter reject` in the container. HOME is under polvo's `.check` 0711. The uid itself empties it with `find -delete` (no link follow), and polvo only `rmdir`s it, which on a symlink fails with ENOTDIR. The check is killed before and after with the same `kill -9 -1`-as-uid primitive (sound, re-check R2). It runs one at a time through the promise chain in `serialChecks` (one API process per container). On a plain host, `managed` is false, so `/install` returns 409 and the check never runs. |
+| m1 | **Closed** | `harness-user.ts:50-68`: claim, then `stop`. A unique violation `continue`s without signalling, and a uid that does not clear is released and skipped. 4 tests pass on polvo-pg. |
+| m2 | **Closed** | `plugins.ts:313-315`: bootstrap `ownerUserId` must equal the caller. Tested (403). |
+| m3 | **Closed** | `sweep` with `.retired-<v>` markers and `retainMs` 24 h. Tested. |
+| m4 | **Closed** | `docs/dev.md` says the first start reads `apps/api/.env` and the container never sees it. The `compose.dev.yaml` claim was rewritten. |
+| m5 | **Closed** | 9 new tests: version and platform mismatch, size, hostile tar, setuid, redirect, an oversized body without a length, and the check uid. The HOME override of `DISABLE_UPDATES` is still untested (accepted: its blast radius is the space's own HOME). |
+| m6 | **Closed** | `pin.ts` records the matching amd64 install. |
+| R2 ordering | **Closed** | Same as m1. Kill only after the unique index has given this space the uid. |
+| f2aeda9 | **Honest** | Linux maps ICMPv6 admin-prohibited to EACCES and ICMPv4 pkt-filtered to EHOSTUNREACH. The test still excludes success and ECONNREFUSED (a listener reached), so it still proves the refusal. |
+
+### New findings
+
+**N1 (Major, security): polvo recursively deletes the run's pool-owned TMPDIR by path**
+
+- **Where:** `packages/engine/src/runs/runner.ts:1200-1201` (new), `run-dir.ts:72-74`, and
+  `packages/workspaces/src/workspaces.ts:376` (`removeTree`, pre-existing).
+- **Attack:**
+  1. `<runDir>/tmp` belongs to the run uid, and that uid can `chmod 777` it.
+  2. At run end, `removeDirectory` empties it as the uid. Then polvo runs
+     `rm(real, {recursive: true})`, and after that `hostRm(runDir)` recursively.
+  3. Another run of the same space (same uid, `/proc/<pid>/environ` readable because the uid is the
+     same), or a `setsid` daemon of this run, refills `tmp` meanwhile. It then swaps subfolders for
+     symlinks while Node's path-based walk runs (`rmdir` ENOTEMPTY, then `readdir`, then child
+     paths). polvo then deletes through the link into anything polvo can write: other spaces'
+     data, or `/opt/polvo-harness`.
+  4. This is the exact M3 mechanism. It is now present in every users-mode run.
+- **Evidence:** by reading. The race is unproven, as it was for M3.
+- **Smallest fix:** remove the run TMPDIR (and, in `removeTree`, any tree a run uid wrote) with the
+  M3 pattern. The uid empties it, then polvo calls `rmdir` only, ignores ENOTEMPTY and logs. In
+  `removeRunDir`, replace `hostRm(runDir)` by `rmdir` of each child, then `rmdir(runDir)`. Add a
+  unit test like the installer's: "never deletes the uid's tree itself".
+
+**N2 (Minor): the live binds show any file that lands in them later, and the check sees little of that**
+
+- **Where:** `scripts/dev-stack-mounts.mjs:309-327`.
+- **Attack (run):** on the Mac I wrote `apps/api/dist/.nebula-probe.env` and
+  `node_modules/.pnpm/node_modules/.nebula/x.env`. As 61001, both were read at once.
+- **What the check catches:**
+  - `check` flagged only links and hardlinks.
+  - A plain secret-named file in a `dist` passes.
+  - `checkStore` looks at `.pnpm`'s top level only, so a deep entry is never seen.
+  - Through virtiofs, nlink stays stale after an unlink (a false positive until restart).
+- **No routine tool writes there today:**
+  - the `dist` folders hold only js/map/d.ts (ui also has css/md);
+  - no `*.tsbuildinfo`;
+  - no `/Users` paths in the web dist;
+  - Vite loads `VITE_` only (MOCK, API_URL);
+  - `.pnpm` has no `.cache`, `.vite` or `.env`.
+
+  So this needs an unusual action by the owner.
+- **Fix:**
+  - in `walkDist`, refuse any name that does not match the build's extensions, and dotfiles;
+  - in `checkStore`, walk `.pnpm/node_modules` one level and refuse dot-entries other than `.bin`;
+  - run `check` periodically while the stack is up.
+
+**N3 (Minor): the 4 probes cannot fail unless the whole checkout is mounted again**
+
+- **Where:** `dev-stack-mounts.mjs:379-404`.
+- **Problem:** all 4 probes sit outside every bind (the root and `apps/api/src`). They guard
+  against a regression to M1, which is worth keeping, but they prove nothing about the binds. An
+  extra bind added to compose outside `/opt/polvo/current` (for example `../..:/src`) is invisible
+  to `checkShape`, which only walks the mount.
+- **Fix:** in `dev-stack-check.mjs`, read `/proc/self/mountinfo`. Fail on any mount whose source
+  sits under the host checkout or the host HOME and is neither the tree nor a manifest bind. The
+  sources are visible there (observed: `/nicolas/workspace/...`).
+
+**N4 (Minor): the service user, and the CLIs it runs, still use the shared 1777 /tmp**
+
+- **Where:** `entrypoint.sh:204`, `polvo-api.service`. In both, `PrivateTmp` is shared with every
+  run.
+- **What is safe:** all of polvo's own temp files are `mkdtemp`, which is safe.
+- **What is not:** Claude's deep check and Cursor's probes run as polvo with `TMPDIR` unset. They
+  may use predictable names that a pool uid can pre-create.
+- **The sysctls do not stop it:** in the Docker Desktop VM, `fs.protected_regular` and
+  `fs.protected_fifos` are 0 (run), and `protected_symlinks` covers only links.
+- **On the homelab:** `NODE_DISABLE_COMPILE_CACHE` is not in `polvo-api.service`, and nothing makes
+  `/tmp/node-compile-cache` root's there. Today that is harmless, because no polvo process enables
+  the cache and every run env disables it.
+- **Fix:**
+  - `install -d -o polvo -m 0700 /var/lib/polvo/tmp` and export `TMPDIR` for polvo, both in the
+    entrypoint and in the unit (`Environment=TMPDIR=…`, `NODE_DISABLE_COMPILE_CACHE=1`);
+  - optionally, require `protected_regular=2`.
+
+**N5 (Note): the placeholder sed also hits a header comment**
+
+`deploy.sh:437` (`/@CHECK_UID@/d`) also deletes the header comment line `polvo.nft:6`, which
+breaks a sentence in `/etc/polvo/polvo.nft`. The entrypoint writes `60998` into that comment.
+Cosmetic. Reword the comment so it does not contain the placeholder.
+
+**N6 (Note): smaller hardening and observations**
+
+- `writeTree` uses `copyFileSync`, which follows a git-tracked symlink and would copy its target.
+  There are none today (`git ls-files -s | grep ^120000` is empty). Fail closed on a tracked
+  symlink.
+- Host paths, and so the username, show in the container's mountinfo. Information only.
+- `compose.isolation.yaml` still mounts the whole checkout. It is acceptable as test-only: its pool
+  uids run only test fixtures. Never point real tokens or real agents at that project.
+
+### What I verified
+
+**By running** (Node 26.12.0; forks, maxForks 2):
+
+| Check | Result |
+| --- | --- |
+| `node --test scripts/dev-stack-mounts.test.mjs` | 6 passed |
+| engine `installer`, `run-dir`, `sandbox` tests | 44 passed |
+| kernel `harness.test.ts` | 40 passed |
+| api `harness-user`, `harness-install` (polvo-pg) | 12 passed |
+| `node scripts/dev-stack.mjs` (existing image) | up; wall check and `polvo verify` all pass (www skipped: 4400 busy) |
+| as 61001: mountinfo, `/host_mnt`, `/Users`, docker socket, caps, compile-cache dir | as in M1 and M2 above |
+| live-bind probes (plain file, rel/abs link, hardlink in `dist`; dot-folder in `.pnpm`) | file and `.pnpm` readable; links dangle; `check` flags links and hardlinks only (N2) |
+| rendered nft as root | `meta skuid 60998 … reject` present |
+
+The probes were removed and the stack was stopped. No image was built, nothing was downloaded and
+nothing was pruned.
+
+**By reading:** every fix commit, `removeTree`, the Claude and Cursor probe paths, and
+`polvo-api.service`.
+
+**Not tested:**
+- the N1 race;
+- the Linux suites (the owner reported 38 tasks and the isolation suites green);
+- a real CLI's use of `/tmp` as polvo (N4).
+
+For the Linux box, after the N1 fix:
+`pnpm --filter @polvo/engine exec vitest run test/runs/run-dir.test.ts && pnpm test:isolation`.
