@@ -221,7 +221,7 @@ steps:
     title: "Harness CLIs in the container: pinned install into /opt/polvo-harness from the plugin settings page (one click) and on first start; nothing agents can write"
     depends_on: ["w7"]
     artifacts: ["apps/api/src", "apps/web/src", "packages/plugins"]
-    status: doing
+    status: done
 
   - id: live-mac
     phase: verify
