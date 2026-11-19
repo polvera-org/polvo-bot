@@ -197,13 +197,21 @@ steps:
     title: "Re-check the foundation fixes, with the full isolation suite run in the real image"
     depends_on: ["foundation-fix", "homelab-suite"]
     artifacts: ["docs/reviews/workspace-container-foundation.md"]
+    status: done
+
+  - id: foundation-fix2
+    phase: implement
+    agent: ada
+    title: "Re-check findings (pass with fixes): the shipped seccomp profile is wider than newer Docker defaults (R1, AF_ALG sockets); uid-busy check misses non-dumpable processes (R2); pnpm docs overclaim (R3); shipped image target never built on Linux (R4); no test that deletes stop the run user (R5)"
+    depends_on: ["review-foundation-fix"]
+    artifacts: ["deploy/workspace/seccomp.json", "deploy/workspace/compose.yaml", "apps/api/src/ops/held-uids.ts"]
     status: doing
 
   - id: w7
     phase: implement
     agent: ada
     title: "W7: the Mac dev stack runs harnesses through the container (pnpm dev:stack)"
-    depends_on: ["review-foundation-fix"]
+    depends_on: ["review-foundation-fix", "foundation-fix2"]
     artifacts: ["scripts", "docs/dev.md"]
     status: todo
 
