@@ -213,7 +213,7 @@ steps:
     title: "W7: the Mac dev stack runs harnesses through the container (pnpm dev:stack)"
     depends_on: ["review-foundation-fix", "foundation-fix2"]
     artifacts: ["scripts", "docs/dev.md"]
-    status: doing
+    status: done
 
   - id: live-mac
     phase: verify
@@ -221,7 +221,7 @@ steps:
     title: "Live check on the Mac: a Claude run and a Cursor run inside the container; a run cannot reach host files or another space (agent-browser, then the owner)"
     depends_on: ["w7"]
     artifacts: []
-    status: todo
+    status: blocked
 
   - id: w8
     phase: implement
