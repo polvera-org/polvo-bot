@@ -233,6 +233,42 @@ jobs:
         continue-on-error: true
         run: pnpm audit --prod --audit-level=high
 
+  # The script tests (scripts/*.test.mjs): the container installer, its polvo command and the
+  # volume backup and restore against stubbed runtimes (no Docker, no network, no sudo), the dev
+  # stack's mount allowlist and the firewall renderers. On Linux and macOS, because install.sh
+  # runs on both (bash 3.2 and BSD tools on a Mac). Plus shellcheck of the shell scripts they cover.
+  scripts:
+    name: scripts (${{ matrix.os }})
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.pull_request.draft == false && github.head_ref != 'dev')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - name: Script tests
+        run: node --test scripts/*.test.mjs
+      - name: shellcheck
+        if: runner.os == 'Linux'
+        run: |
+          shellcheck --version | head -n 2
+          shellcheck -S warning deploy/workspace/install.sh deploy/workspace/polvo \
+            deploy/workspace/release-assets.sh deploy/homelab/backup.sh deploy/homelab/restore.sh
+
   # The isolation suites inside the workspace container (design 7.4, step W6): the real privilege
   # drop, per-uid firewall and folder modes, which every job above only stubs. Not a required
   # check yet: the first runs measure its time (design R11), and it is the first run of the walls
