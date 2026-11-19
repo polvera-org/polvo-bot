@@ -781,12 +781,17 @@ Run with stubs for every runtime, Homebrew, curl, gh and sudo
 CI's `scripts` job runs them on Linux and macOS, not `pnpm test`): runtime present, present but
 stopped, none and declined, none with each install choice, Podman only, a busy port, a re-run, a
 dry run, `--json`, a failed wall check, a failed boot self-test, another stack's project or
-volumes (fresh, re-run, uninstall, an install from before labels), hostile `--version`, `--image`,
-`--subnet` and `--dir`, root, a planted clone above the install, a route over the subnet, the
-`POLVO_TTY` hook, release mode (built-in sums, `SHA256SUMS`, the signature with and without `gh`,
-no digest), backup (sign-in files left out), restore (extra keys in `secrets.env`, a link member,
-a doubled member, a newer backup, a failed account count), upgrade (a failed pull, an interrupt,
-the database down, `--no-backup`, a failed wall check), rollback, the upgrade lock, uninstall.
+volumes (fresh, re-run, uninstall, an install from before labels, an unlabelled container from
+another folder beside one), a runtime that cannot list or read them, volumes a removed install
+left (the refusal, `--delete-orphan-volumes` and what it keeps), hostile `--version`, `--image`,
+`--subnet`, `--dir` and `--digest`, root, a planted clone above the install, above a download and
+above the current folder of a piped script, a release's `install.sh` inside a clone, a route over
+the subnet, the `POLVO_TTY` hook, release mode (built-in sums, the new version's sums,
+`SHA256SUMS`, the signature with and without `gh`, no digest), backup (sign-in files left out),
+restore (extra keys in `secrets.env`, a link member, a doubled member, a newer backup, a failed
+account count), upgrade (a failed pull, an interrupt, the database down, `--no-backup`, a failed
+wall check), rollback, the lock (held by a live pid for every command that takes it, and a stale
+one taken over), uninstall.
 Not covered: an upgrade whose new version fails health (same path as a failed wall check, but the
 stub would wait 180 s).
 
