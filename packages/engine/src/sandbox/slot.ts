@@ -159,6 +159,8 @@ export function sandboxEnv(dataDir: string, p: SlotPaths, nodeBin?: string): Rec
     npm_config_ignore_scripts: "true",
     npm_config_manage_package_manager_versions: "false",
     NODE_OPTIONS: `--max-old-space-size=${NODE_HEAP_MB}`,
+    // No node compile cache (dev-harness review M2); TMPDIR is the slot's own anyway.
+    NODE_DISABLE_COMPILE_CACHE: "1",
   };
 }
 

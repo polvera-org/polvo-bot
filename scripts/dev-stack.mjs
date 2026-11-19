@@ -497,6 +497,7 @@ function wallCheck(env) {
         "-i",
         "PATH=/usr/local/bin:/usr/bin:/bin",
         "HOME=/tmp",
+        "NODE_DISABLE_COMPILE_CACHE=1",
         "node",
         `${MOUNT}/scripts/dev-stack-check.mjs`,
         MOUNT,

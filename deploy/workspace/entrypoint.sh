@@ -56,6 +56,17 @@ for s in protected_hardlinks protected_symlinks; do
   [[ $(cat /proc/sys/fs/$s) == 1 ]] || die "fs.$s is not 1 on this host; refusing to start"
 done
 
+# Node's compile cache lives in $TMPDIR/node-compile-cache/<version>-<uid>/. In the shared /tmp,
+# whichever uid made that folder first would decide what every other uid's node (polvo's own
+# included) loads as code cache (dev-harness review M2). Root makes it first, 0755: every uid then
+# fails to make its subfolder and node runs without a cache. /tmp is a fresh tmpfs at each start
+# (compose.yaml); a folder already there that root does not own is refused, not cleaned (root
+# cannot remove another uid's entries from the sticky /tmp).
+cache=/tmp/node-compile-cache
+[[ -e $cache || -L $cache ]] || install -d -o root -g root -m 0755 "$cache"
+[[ ! -L $cache && -d $cache && $(stat -c %u:%a "$cache") == 0:755 ]] ||
+  die "$cache exists and is not root's 0755 folder; refusing to start"
+
 # parse_range <NAME> <value> <allowed first-last>: sets RANGE_FIRST/RANGE_LAST, or dies.
 parse_range() {
   local name=$1 v=$2 allowed=$3
@@ -181,7 +192,7 @@ log "firewall loaded: pool $pool_first-$pool_last, sandbox $sandbox, test Postgr
 
 # ── 4 and 5. Drop to polvo and run ─────────────────────────────────────────────────────────────
 umask 0007
-export HOME=$DATA USER=polvo LOGNAME=polvo POLVO_WORKSPACE=container
+export HOME=$DATA USER=polvo LOGNAME=polvo POLVO_WORKSPACE=container NODE_DISABLE_COMPILE_CACHE=1
 if [[ $# -eq 0 || $1 == serve ]]; then
   set -- /bin/sh -c 'node /opt/polvo/current/apps/api/bin/polvo.mjs migrate && exec node /opt/polvo/current/apps/api/dist/main.js'
 fi

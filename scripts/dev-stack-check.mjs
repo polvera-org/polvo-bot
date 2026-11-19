@@ -4,11 +4,12 @@
 //   - finds anything under the mount beyond the allowlist dev-stack wrote (dev-stack-mounts.mjs,
 //     checkShape), or sees one of the probes dev-stack planted in the checkout just before;
 //   - can read the environment of a process of another uid (the API's holds the stack's secrets);
+//   - finds a node compile cache folder in /tmp that is not root's (dev-harness review M2);
 // or when node, pnpm or git do not run for it. Prints one line per check, never a value.
 //
 //   node dev-stack-check.mjs [<mount> [<probe path>...]]      default /opt/polvo/current
 import { execFileSync } from "node:child_process";
-import { readdirSync, readFileSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { checkShape } from "./dev-stack-mounts.mjs";
 
 const root = process.argv[2] ?? "/opt/polvo/current";
@@ -45,6 +46,19 @@ for (const pid of readdirSync("/proc").filter((d) => /^\d+$/.test(d))) {
 }
 line(leaked.length === 0, `uid ${uid} reads no other uid's environment`);
 for (const p of leaked) process.stdout.write(`        ${p}\n`);
+
+// Node keeps its compile cache in $TMPDIR/node-compile-cache/<version>-<uid>/: whoever owns that
+// folder decides what every other uid's node loads as code cache. The entrypoint makes it root's.
+let cache = null;
+try {
+  cache = lstatSync("/tmp/node-compile-cache");
+} catch {
+  /* absent: node then makes one per uid, and the next uid fails */
+}
+line(
+  cache !== null && cache.isDirectory() && cache.uid === 0 && (cache.mode & 0o022) === 0,
+  "/tmp/node-compile-cache belongs to root and no one else can write it",
+);
 
 for (const [cmd, args] of [
   ["node", ["--version"]],

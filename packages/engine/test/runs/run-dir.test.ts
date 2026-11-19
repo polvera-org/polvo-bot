@@ -1,13 +1,22 @@
 // Review C, F2: in users mode the host cannot empty what the run user made inside a runDir (a
 // Cursor HOME per attempt), so the run user removes its own first. Two uids cannot be had here, so
 // the calls are recorded; the real removal is checked on the homelab.
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { removeRunDir } from "../../src/runs/run-dir.js";
+import { makeRunTmp, removeRunDir, runTmpOf } from "../../src/runs/run-dir.js";
 
 const RUN_AS = { uid: 61001, gid: 61001 };
 const temps: string[] = [];
@@ -102,5 +111,43 @@ describe("removeRunDir", () => {
     writeFileSync(path.join(runDir, "cursor-home-abc", ".cursor", "mcp.json"), "{}");
     await removeRunDir(runDir, null, false, { removeDirectory: () => Promise.resolve() });
     expect(existsSync(runDir)).toBe(false);
+  });
+});
+
+describe("makeRunTmp", () => {
+  // Review M2: a run's TMPDIR is its own, made by the host in the runDir and given to the run user.
+  it("makes <runDir>/tmp 0700 and chowns only that folder to the run user", async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "polvo-run-tmp-"));
+    temps.push(root);
+    const runDir = path.join(root, "r1");
+    mkdirSync(runDir);
+    const chowned: string[] = [];
+    const ops = {
+      mkdir: (p: string, mode: number) => Promise.resolve(void mkdirSync(p, { mode })),
+      lstat: (p: string) => Promise.resolve(lstatSync(p, { throwIfNoEntry: false }) ?? null),
+      chown: (p: string, uid: number, gid: number) =>
+        Promise.resolve(void chowned.push(`${p} ${uid}:${gid}`)),
+    };
+    const tmp = await makeRunTmp(runDir, RUN_AS, ops);
+    expect(tmp).toBe(runTmpOf(runDir));
+    expect(statSync(tmp).mode & 0o777).toBe(0o700);
+    expect(chowned).toEqual([`${tmp} 61001:61001`]);
+  });
+
+  it("refuses a link in its place and chowns nothing", async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "polvo-run-tmp-"));
+    temps.push(root);
+    const runDir = path.join(root, "r1");
+    mkdirSync(runDir);
+    symlinkSync(root, runTmpOf(runDir));
+    const chowned: string[] = [];
+    await expect(
+      makeRunTmp(runDir, RUN_AS, {
+        mkdir: () => Promise.resolve(),
+        lstat: (p) => Promise.resolve(lstatSync(p, { throwIfNoEntry: false }) ?? null),
+        chown: (p) => Promise.resolve(void chowned.push(p)),
+      }),
+    ).rejects.toThrow(/not a folder/);
+    expect(chowned).toEqual([]);
   });
 });

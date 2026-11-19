@@ -345,6 +345,9 @@ describe("Sandbox.exec in a slot-owned copy (R-01, R-04, R-08)", () => {
     const env = sandboxEnv(dataDir, slotPaths(dataDir, SLOT));
     // The installed pnpm never fetches the version a repo's packageManager names.
     expect(env.npm_config_manage_package_manager_versions).toBe("false");
+    // Review M2: no node compile cache, and TMPDIR is the slot's own.
+    expect(env.NODE_DISABLE_COMPILE_CACHE).toBe("1");
+    expect(env.TMPDIR).toBe(slotPaths(dataDir, SLOT).tmp);
     expect(Object.keys(env).some((k) => k.startsWith("COREPACK_"))).toBe(false);
     expect(Object.keys(env).some((k) => /TOKEN|KEY|SECRET|DATABASE/.test(k))).toBe(false);
   });

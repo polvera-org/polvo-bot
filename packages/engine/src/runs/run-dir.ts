@@ -5,7 +5,7 @@
 // removes what it made first, as for an untrusted run's HOME, then the host removes the rest.
 // The run user only has search (x) on the runDir itself, not read: it could not list it. So the
 // host lists it and hands the run user one child folder at a time; the runDir's mode stays 0710.
-import { readdir, rm } from "node:fs/promises";
+import { chown, lstat, mkdir, readdir, rm } from "node:fs/promises";
 import path from "node:path";
 
 import type { RunAs } from "@polvo/kernel";
@@ -20,6 +20,43 @@ export interface RunDirOps {
 
 const hostChildDirs = async (p: string): Promise<string[]> =>
   (await readdir(p, { withFileTypes: true })).filter((e) => e.isDirectory()).map((e) => e.name);
+
+/** The run's own TMPDIR: `<runDir>/tmp`. */
+export const runTmpOf = (runDir: string) => path.join(runDir, "tmp");
+
+/**
+ * Users isolation: the run's private TMPDIR, `<runDir>/tmp`, 0700 and owned by the run user. The
+ * host makes it fresh in the runDir (its own folder, which the run user cannot write) and chowns
+ * only that empty folder; nothing else of /tmp is shared with other spaces or with polvo (review
+ * M2). It is a child folder of the runDir, so `removeRunDir` empties it as the run user.
+ */
+export async function makeRunTmp(
+  runDir: string,
+  runAs: RunAs,
+  ops: {
+    mkdir(p: string, mode: number): Promise<void>;
+    lstat(p: string): Promise<{ isDirectory(): boolean; isSymbolicLink(): boolean } | null>;
+    chown(p: string, uid: number, gid: number): Promise<void>;
+  } = {
+    // A second attempt of the same run finds it: the run user cannot have replaced it (it cannot
+    // write the runDir), and the lstat below still refuses anything but a folder.
+    mkdir: async (p, mode) => {
+      await mkdir(p, { mode }).catch((e: NodeJS.ErrnoException) => {
+        if (e.code !== "EEXIST") throw e;
+      });
+    },
+    lstat: (p) => lstat(p).catch(() => null),
+    chown: (p, uid, gid) => chown(p, uid, gid),
+  },
+): Promise<string> {
+  const tmp = runTmpOf(runDir);
+  await ops.mkdir(tmp, 0o700);
+  const st = await ops.lstat(tmp);
+  if (!st || st.isSymbolicLink() || !st.isDirectory())
+    throw new Error("the run's temporary folder is not a folder");
+  await ops.chown(tmp, runAs.uid, runAs.gid);
+  return tmp;
+}
 
 /** Never throws: a cleanup error must not turn a finished run into a failed one. */
 export async function removeRunDir(

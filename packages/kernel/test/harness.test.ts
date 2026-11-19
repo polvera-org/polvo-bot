@@ -97,6 +97,18 @@ describe("buildHarnessEnv", () => {
     expect(git["core.hooksPath"]).toBe("/dev/null");
   });
 
+  it("turns node's compile cache off and sets TMPDIR only when given one (review M2)", () => {
+    const shared = buildHarnessEnv({ home: "/h" });
+    expect(shared.NODE_DISABLE_COMPILE_CACHE).toBe("1");
+    expect(shared.TMPDIR).toBeUndefined();
+    const own = buildHarnessEnv({ home: "/h", tmpdir: "/data/runs/r1/tmp" });
+    expect(own.TMPDIR).toBe("/data/runs/r1/tmp");
+    expect(own.NODE_DISABLE_COMPILE_CACHE).toBe("1");
+    expect(() =>
+      buildHarnessEnv({ home: "/h", extra: { NODE_DISABLE_COMPILE_CACHE: "" } }),
+    ).toThrow(/cannot be overridden/);
+  });
+
   it("sets the egress proxy in both cases and keeps loopback direct", () => {
     const env = buildHarnessEnv({ home: "/h", proxyUrl: "http://run:tok@127.0.0.1:4422" });
     expect(env.HTTPS_PROXY).toBe("http://run:tok@127.0.0.1:4422");

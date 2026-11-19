@@ -106,7 +106,7 @@ import type { RunScope, ScopeRegistry } from "../tools/scope.js";
 import { runInstructions, untrustedInstructions } from "./instructions.js";
 import { recordBody, recordItems } from "./record.js";
 import { ensureHarnessState } from "./harness-state.js";
-import { removeRunDir } from "./run-dir.js";
+import { makeRunTmp, removeRunDir } from "./run-dir.js";
 import { freshUntrustedHome, untrustedHomeOf } from "./untrusted-home.js";
 import { pickHarness } from "./routing.js";
 import { createSlots, portBaseOf } from "./slots.js";
@@ -1196,6 +1196,9 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     await chmod(runDir, 0o710);
     if (rt.gid !== null)
       await chown(runDir, process.getuid?.() ?? 0, rt.gid).catch(() => undefined);
+    // Users isolation: a TMPDIR of the run's own, never the /tmp every space and polvo share.
+    const tmpdir =
+      config.isolation === "users" && rt.runAs ? await makeRunTmp(runDir, rt.runAs) : null;
     // What a harness keeps across runs (a chat store): never for an untrusted run. A folder that
     // cannot be made leaves the field out; the harness then keeps no state, or its old place.
     const stateDir = untrusted
@@ -1338,6 +1341,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       network: network === "on",
       env: buildHarnessEnv({
         home,
+        ...(tmpdir ? { tmpdir } : {}),
         ...(config.harnessPath ? { path: config.harnessPath } : {}),
         ...(config.harnessUser ? { user: config.harnessUser } : {}),
         ...(proxyUrl ? { proxyUrl } : {}),

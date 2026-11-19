@@ -16,6 +16,11 @@ const GIT_CONFIG: [string, string][] = [
 export interface HarnessEnvOptions {
   /** The space's harness HOME (architecture 6.5). */
   home: string;
+  /**
+   * TMPDIR: a folder only the run user can write (users isolation: the run's own, under its run
+   * folder). Unset: the child's tools use the shared /tmp.
+   */
+  tmpdir?: string;
   /** Default: the directory of the running node binary, then `/usr/local/bin:/usr/bin:/bin`. */
   path?: string;
   /** Sets USER and LOGNAME. Identity only: the macOS keychain login lookup fails without it. */
@@ -45,7 +50,12 @@ export function buildHarnessEnv(o: HarnessEnvOptions): Record<string, string> {
     GIT_ASKPASS: "/bin/false",
     GIT_SSH_COMMAND: "/bin/false",
     GIT_CONFIG_COUNT: String(GIT_CONFIG.length),
+    // Node keeps a compile cache in $TMPDIR/node-compile-cache/<version>-<uid>/ when a tool turns
+    // it on (pnpm does). Whoever made that folder first decides what other uids' node load as code
+    // cache (dev-harness review M2), so a run never reads or writes one.
+    NODE_DISABLE_COMPILE_CACHE: "1",
   };
+  if (o.tmpdir) env.TMPDIR = o.tmpdir;
   GIT_CONFIG.forEach(([key, value], i) => {
     env[`GIT_CONFIG_KEY_${i}`] = key;
     env[`GIT_CONFIG_VALUE_${i}`] = value;
