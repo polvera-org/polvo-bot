@@ -424,6 +424,18 @@ export function askSentence(ask: OfficeView["asks"][number], view: OfficeView): 
   return `${name} ${w.needsOk}: ${ask.action}. ${ask.summary}`;
 }
 
+/**
+ * How many of the octopuses in the picture are at work, and how many there are: the header's
+ * count, taken from what the picture draws so the two cannot disagree. The lead is one of them:
+ * it is drawn like the rest, and its own run is going while it works.
+ */
+export function officeCount(view: OfficeView): { working: number; of: number } {
+  return {
+    working: view.agents.filter((agent) => agent.state === "working").length,
+    of: view.agents.length,
+  };
+}
+
 /** Who is at work in a folder right now. */
 export const workingIn = (folder: FolderId, view: OfficeView) =>
   view.agents.filter((a) => a.folder === folder && a.state === "working");

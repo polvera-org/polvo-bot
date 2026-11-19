@@ -286,17 +286,7 @@ function OtherStage({
   onOpen: (who: CastId) => void;
 }) {
   if (place === "overview") {
-    /* a run that waits on you still holds its slot */
-    const running = rows.filter((row) => row.typing || row.attention).length;
-    return (
-      <OverviewStage
-        rows={rows}
-        office={officeView(view)}
-        running={running}
-        paused={paused}
-        onOpen={onOpen}
-      />
-    );
+    return <OverviewStage rows={rows} office={officeView(view)} paused={paused} onOpen={onOpen} />;
   }
   if (place !== "chats") return <PlaceStage place={place} />;
   if (who === "polvo") return null;

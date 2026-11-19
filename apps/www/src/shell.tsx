@@ -38,7 +38,7 @@ import {
 import { Icon } from "./icons";
 import { Composer, Face, MockHead, Thread } from "./mocks";
 import { OfficeScene } from "./office";
-import { folderSentence, kelpSentence } from "./office-model";
+import { folderSentence, kelpSentence, officeCount } from "./office-model";
 import type { OfficeView } from "./script";
 
 /** One row of the chat list: who, what is going on, and how it reads. */
@@ -314,24 +314,24 @@ export function TalkStage({ who, row }: { who: keyof typeof TALKS; row: SideRow 
 
 /**
  * Overview: the office under the water (office.tsx), with the same facts as a list one press
- * away (the switch in the header). The header says how many runs go at once, in the app's own words. A press on an agent
- * opens its chat, as a tap does in the app.
+ * away (the switch in the header). The header says how many of the octopuses drawn are at work,
+ * the lead among them. A press on an agent opens its chat, as a tap does in the app.
  */
 export function OverviewStage({
   rows,
   office,
-  running,
   paused,
   onOpen,
 }: {
   rows: readonly SideRow[];
   office: OfficeView;
-  running: number;
   /** Off screen: the picture holds still. */
   paused: boolean;
   onOpen: (who: CastId) => void;
 }) {
   const o = OVERVIEW;
+  /* counted from what the picture draws, so the line and the picture cannot disagree */
+  const count = officeCount(office);
   const [show, setShow] = useState("picture");
   const pick = (
     <SegmentedControl
@@ -348,7 +348,7 @@ export function OverviewStage({
   );
   return (
     <>
-      <MockHead title={o.title} sub={`${running} of ${o.slots} ${o.running}`} aside={pick} />
+      <MockHead title={o.title} sub={`${count.working} of ${count.of} ${o.working}`} aside={pick} />
       {/* the picture is fitted to this pane and never scrolls it; the list does */}
       <div
         className={show === "picture" ? "demo__body demo__body--fit" : "demo__body polvo-scroll"}

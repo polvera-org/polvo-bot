@@ -287,12 +287,13 @@ export const USAGE = {
 
 /**
  * Overview: who is working and what waits on you. The app draws it as the team picture; here it
- * is the same facts as a list. "2 of 4 running" is the app's own line.
+ * is the same facts as a list. The header counts the octopuses in the picture ("3 of 5 working"),
+ * the lead among them. The app's own line counts runs against its limit ("2 of 4 running"),
+ * which next to five octopuses read as a miscount.
  */
 export const OVERVIEW = {
   title: "Overview",
-  slots: 4,
-  running: "running",
+  working: "working",
   waiting: "Waiting for you",
   nothing: "Nothing waits on you.",
   team: "Your team",

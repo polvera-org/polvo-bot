@@ -153,7 +153,11 @@ describe("the first-fold demo", SCENES, () => {
     expect(
       overview.getByTestId("demo-office").querySelector('[data-screen="working"]'),
     ).not.toBeNull();
-    expect(d.getByText(`2 of ${content.OVERVIEW.slots} running`)).toBeInTheDocument();
+    /* the header counts the octopuses the picture draws: Pixel works, Polvo waits on you */
+    const office = overview.getByTestId("demo-office");
+    expect(office.querySelectorAll("[data-agent]")).toHaveLength(5);
+    expect(office.querySelectorAll('[data-agent][data-state="working"]')).toHaveLength(1);
+    expect(d.getByText(`1 of 5 ${content.OVERVIEW.working}`)).toBeInTheDocument();
     /* while you are elsewhere, Chats says something waits */
     expect(places.getByRole("button", { name: /^Chats, 1 waiting for you$/ })).toBeInTheDocument();
 

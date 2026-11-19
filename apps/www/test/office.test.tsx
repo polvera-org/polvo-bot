@@ -16,6 +16,7 @@ import {
   fitLabel,
   folderSentence,
   kelpSentence,
+  officeCount,
   officeLayout,
   officeTabs,
   onTile,
@@ -212,6 +213,21 @@ describe("the office layout", () => {
         }
       }
     }
+  });
+
+  it("counts in the header exactly the octopuses the picture draws, the lead among them", () => {
+    for (const { id } of DEMO_STEPS) {
+      const view = officeView(demoView(id));
+      const { container, unmount } = render(<OfficeScene view={view} onOpen={() => {}} />);
+      const count = officeCount(view);
+      expect(count.of, id).toBe(container.querySelectorAll("[data-agent]").length);
+      expect(count.working, id).toBe(
+        container.querySelectorAll('[data-agent][data-state="working"]').length,
+      );
+      unmount();
+    }
+    const busy = officeCount(officeView(demoView("scout")));
+    expect(busy).toEqual({ working: 3, of: 5 });
   });
 
   it("cuts a folder's name to fit its tab, and only when it must", () => {
