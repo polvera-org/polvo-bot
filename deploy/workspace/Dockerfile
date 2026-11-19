@@ -18,19 +18,31 @@
 # token, no login, no secret build argument. No harness CLI either (amendment 1): they are
 # installed at run time, as polvo, under /opt/polvo-harness.
 
-ARG NODE_IMAGE=node:22-bookworm-slim
+ARG NODE_IMAGE=node:26-bookworm-slim
 ARG DEBIAN_IMAGE=debian:bookworm-slim
 
 # ── node: the Node runtime for the target platform ────────────────────────────────────────────
+# Plus pnpm. Node 26 ships no corepack, so pnpm is installed here, once, as root: the exact version
+# package.json's packageManager pins (read from the file, so it cannot drift), into
+# /usr/local/lib/node_modules, which every user can run and no agent can write. The build stage
+# repeats the same line. No agent, harness or sandbox slot downloads pnpm at run time.
 FROM ${NODE_IMAGE} AS node
+COPY package.json /tmp/polvo-package.json
+RUN pm=$(node -p 'require("/tmp/polvo-package.json").packageManager.split("+")[0]') \
+ && case "$pm" in pnpm@[0-9]*) ;; *) echo "packageManager is not a pinned pnpm: $pm" >&2; exit 1 ;; esac \
+ && npm install -g --no-fund --no-audit "$pm" && rm -rf /tmp/polvo-package.json /root/.npm \
+ && pnpm --version
 
 # ── build: install and compile, on the build machine's own platform ───────────────────────────
 # The same steps as `deploy.sh release` (install --frozen-lockfile, build), limited to what the
 # API serves: @polvo/api with the workspace packages it imports, and @polvo/web (its dist is the
 # web app). tsc and vite output is plain JavaScript, so it is the same on every platform.
 FROM --platform=$BUILDPLATFORM ${NODE_IMAGE} AS build
-ENV CI=true COREPACK_ENABLE_DOWNLOAD_PROMPT=0
-RUN corepack enable pnpm
+ENV CI=true
+COPY package.json /tmp/polvo-package.json
+RUN pm=$(node -p 'require("/tmp/polvo-package.json").packageManager.split("+")[0]') \
+ && case "$pm" in pnpm@[0-9]*) ;; *) echo "packageManager is not a pinned pnpm: $pm" >&2; exit 1 ;; esac \
+ && npm install -g --no-fund --no-audit "$pm" && rm -rf /tmp/polvo-package.json /root/.npm
 WORKDIR /src
 COPY . .
 # The web app's build id (version.json): the context has no .git, so pass the commit.
@@ -46,8 +58,7 @@ RUN mkdir /out && tar -C /src --exclude=node_modules --exclude=.turbo -cf - . | 
 # on vite, which pulls esbuild and rollup binaries per platform, and agents run vite through
 # `polvo-site`. A cross-platform build therefore emulates this one stage.
 FROM node AS prod
-ENV CI=true COREPACK_ENABLE_DOWNLOAD_PROMPT=0
-RUN corepack enable pnpm
+ENV CI=true
 COPY --from=build /out /opt/polvo/current
 WORKDIR /opt/polvo/current
 RUN pnpm install --prod --frozen-lockfile --filter "@polvo/api..." --config.store-dir=/tmp/pnpm-store </dev/null \
@@ -78,15 +89,16 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 
 # Node from the official image of the same Debian release (glibc matches): the binary, npm and
-# corepack. `corepack enable` puts pnpm shims next to node, as `sudo corepack enable` does on the
-# homelab; the exact pnpm is fetched per HOME on first use.
+# the pinned pnpm the node stage installed (root-owned, 0755: agents run it, never replace it).
+# Node 26 has no corepack. The sandbox gives pnpm `manage-package-manager-versions=false`, so a
+# repo that pins another pnpm runs this one rather than fetching its own (engine sandbox/slot.ts).
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
 RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
  && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
- && ln -s ../lib/node_modules/corepack/dist/corepack.js /usr/local/bin/corepack \
- && corepack enable pnpm \
- && node --version && git --version
+ && ln -s ../lib/node_modules/pnpm/bin/pnpm.cjs /usr/local/bin/pnpm \
+ && ln -s ../lib/node_modules/pnpm/bin/pnpx.cjs /usr/local/bin/pnpx \
+ && node --version && pnpm --version && git --version
 
 # Users (design 5.3). polvo is baked at POLVO_UID/POLVO_GID; the homelab passes its own numbers
 # at run time and the entrypoint rewrites that one line (so data on disk keeps matching). The pool

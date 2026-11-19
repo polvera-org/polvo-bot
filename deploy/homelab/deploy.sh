@@ -45,6 +45,8 @@ PG_VOLUME=polvo_pgdata
 STACK_ENV=$STACK/.env
 HEALTH_URL=http://127.0.0.1:4420/health
 KEEP_RELEASES=3
+# The Node major the unit, the build and the sandbox need (package.json engines, .nvmrc).
+NODE_MAJOR=26
 POOL_MAX=99
 # The app's own loopback ports (API, MCP proxy, egress proxy, model proxy, pages); the Postgres
 # host port (POLVO_PG_PORT) is added where it is known.
@@ -203,10 +205,7 @@ cmd_install() {
   [[ -x /usr/bin/setpriv ]] || die "/usr/bin/setpriv missing (package util-linux)"
   for c in nft docker git curl node getent useradd groupadd usermod sed awk diff cmp ss; do need_cmd "$c"; done
   docker compose version >/dev/null 2>&1 || die "docker compose v2 missing (package docker-compose-plugin)"
-  [[ -x /usr/bin/node ]] || die "/usr/bin/node missing: the unit runs /usr/bin/node (README.md, Node 22)"
-  local nodemajor
-  nodemajor=$(/usr/bin/node -p 'process.versions.node.split(".")[0]')
-  [[ $nodemajor -ge 22 ]] || die "Node 22 or newer needed at /usr/bin/node, found $nodemajor"
+  check_node /usr/bin/node
 
   [[ -f $ENV_FILE ]] || die "$ENV_FILE missing: write it first (README.md, step 4)"
   [[ -f $PG_ENV_FILE ]] || die "$PG_ENV_FILE missing: write it first (README.md, step 4)"
@@ -563,24 +562,40 @@ check_sudo() {
   as_root true || die "sudo failed; release needs sudo for 4 steps (README.md, step 6)"
 }
 
-# pnpm: a global one if present, else through corepack (ships with Node 22; the repo's
-# packageManager field pins the version). Never prompts: corepack's download question is off.
+# Node at `bin` must be NODE_MAJOR or newer. The unit runs /usr/bin/node; a release builds with the
+# `node` on PATH.
+check_node() {
+  local bin=$1 major
+  [[ -x $bin ]] || bin=$(command -v "$bin" 2>/dev/null) || true
+  [[ -n $bin && -x $bin ]] || die "$1 missing: the unit runs /usr/bin/node (README.md, Node $NODE_MAJOR)"
+  major=$("$bin" -p 'process.versions.node.split(".")[0]')
+  [[ $major -ge $NODE_MAJOR ]] || die "Node $NODE_MAJOR or newer needed at $bin, found $major (README.md, Node $NODE_MAJOR)"
+}
+
+# pnpm: installed once by the operator, as root, at the version the repo's packageManager field
+# pins (`sudo npm install -g pnpm@<version>`, README.md, Prerequisites). Node 26 ships no corepack,
+# and nothing here downloads pnpm: the same global pnpm builds releases and runs the sandboxed
+# checks of every slot user, who can run it and never write it.
 PNPM=()
 find_pnpm() {
-  if command -v pnpm >/dev/null 2>&1; then
-    PNPM=(pnpm)
-  elif command -v corepack >/dev/null 2>&1; then
-    # turbo looks for a `pnpm` binary on PATH, so put corepack's shims in a private folder
-    # for this run instead of `corepack enable` system-wide (which needs root).
-    local shims
-    shims=$(mktemp -d "${TMPDIR:-/tmp}/polvo-corepack.XXXXXX")
-    corepack enable --install-directory "$shims" pnpm
-    export PATH="$shims:$PATH"
-    PNPM=(pnpm)
-  else
-    die "neither pnpm nor corepack found (Node 22 ships corepack: README.md, Prerequisites)"
-  fi
-  export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+  command -v pnpm >/dev/null 2>&1 ||
+    die "pnpm is not installed: sudo npm install -g pnpm@<packageManager in package.json> (README.md, Prerequisites)"
+  PNPM=(pnpm)
+}
+
+# The installed pnpm must be the one the release pins, or the build and the sandbox would run a
+# different pnpm than CI (and pnpm 10 would fetch the pinned one into your HOME).
+check_pnpm_pin() {
+  local src=$1 sha=$2 pin have
+  pin=$(git -C "$src" show "$sha:package.json" | node -e '
+    let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => {
+      const pm = String(JSON.parse(s).packageManager ?? "").split("+")[0];
+      process.stdout.write(/^pnpm@\d/.test(pm) ? pm.slice(5) : "");
+    });') || true
+  [[ -n $pin ]] || die "the release's package.json pins no pnpm (packageManager)"
+  have=$(cd / && npm_config_manage_package_manager_versions=false pnpm --version 2>/dev/null) || die "pnpm --version failed"
+  [[ $have == "$pin" ]] ||
+    die "pnpm $have is installed; this release pins pnpm $pin: sudo npm install -g pnpm@$pin (README.md, Prerequisites)"
 }
 
 check_installed_copies() {
@@ -621,6 +636,8 @@ cmd_release() {
   [[ $# -eq 1 ]] || die "usage: $ME release <git-ref>   (a tag, branch or commit)"
   local ref=$1
   for c in git tar node curl sudo pgrep; do need_cmd "$c"; done
+  check_node /usr/bin/node
+  check_node node
   find_pnpm
   [[ -d $RELEASES && -w $RELEASES ]] || die "$RELEASES missing or not writable by $(id -un): run sudo $HERE/deploy.sh install first"
 
@@ -633,6 +650,7 @@ cmd_release() {
       git -C "$src" fetch --tags --quiet || die "git fetch failed (POLVO_NO_FETCH=1 to build from what is local)"
   fi
   sha=$(git -C "$src" rev-parse --verify --quiet "$ref^{commit}") || die "'$ref' is not a commit in $src"
+  check_pnpm_pin "$src" "$sha"
   short=${sha:0:12}
   dir=$RELEASES/$short
   prev=$(readlink "$CURRENT" 2>/dev/null || true)
@@ -939,11 +957,13 @@ setTimeout(() => { console.error("timed out"); process.exit(1); }, 5000);'
       elif as_pool "$suid" test -w "$sdir/$sd"; then pass "$slot_user can write its $sd/"; else fail "$slot_user cannot write $sdir/$sd (owner $(stat -c %U "$sdir/$sd"))"; fi
     done
     if as_pool "$suid" ls "$DATA/checkouts" >/dev/null 2>&1; then fail "$slot_user can list $DATA/checkouts"; else pass "$slot_user cannot list the checkouts"; fi
-    # pnpm as the sandbox finds it: a global one, or corepack behind the engine's shim (R-04).
-    if as_pool "$suid" env -i PATH="/usr/local/bin:/usr/bin:/bin:$DATA/untrusted/bin" HOME=/nonexistent \
-      sh -c 'command -v pnpm >/dev/null || command -v corepack >/dev/null'; then
-      pass "pnpm or corepack resolves on the sandbox PATH for $slot_user"
-    else fail "neither pnpm nor corepack on the sandbox PATH: Node 22 from NodeSource ships corepack (README.md, Sandboxed checks)"; fi
+    # pnpm as the sandbox finds it (R-04): a global one runs. The engine's shim, last on the
+    # PATH, only says that pnpm is missing and exits 127, so this runs pnpm rather than look for it.
+    local spnpm
+    if spnpm=$(as_pool "$suid" env -i PATH="/usr/local/bin:/usr/bin:/bin:$DATA/untrusted/bin" HOME=/nonexistent CI=1 \
+      npm_config_manage_package_manager_versions=false pnpm --version 2>/dev/null); then
+      pass "pnpm $spnpm runs on the sandbox PATH for $slot_user"
+    else fail "no pnpm on the sandbox PATH: sudo npm install -g pnpm@<packageManager in package.json> (README.md, Sandboxed checks)"; fi
     if [[ -x /usr/bin/prlimit ]]; then pass "/usr/bin/prlimit exists (sandbox limits)"; else fail "/usr/bin/prlimit is missing (util-linux)"; fi
     # Nothing of a finished batch lives on (R-08). A fix running right now shows up here too.
     local left=0 su

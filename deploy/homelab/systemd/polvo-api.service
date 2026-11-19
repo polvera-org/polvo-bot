@@ -1,4 +1,4 @@
-# polvo-api: the one Node 22 process of polvo-bot (architecture 1.2, 14.1). API and web app on
+# polvo-api: the one Node 26 process of polvo-bot (architecture 1.2, 14.1). API and web app on
 # 127.0.0.1:4420, pages on 127.0.0.1:4430, MCP tool proxy on 127.0.0.1:4421, egress proxy on
 # 127.0.0.1:4422. Harness CLIs (claude, cursor-agent) run as its children, each dropped to the
 # space's pool user (polvo-agent-NN) through /usr/bin/setpriv.
