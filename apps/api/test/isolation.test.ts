@@ -44,6 +44,7 @@ const holding = (over: Partial<IsolationProbes> = {}): IsolationProbes => ({
   connectSelf: () => Promise.resolve({ kind: "connected" }),
   listen: (port) => Promise.resolve({ port, accepted: () => 0, close: () => Promise.resolve() }),
   ephemeralRange: () => Promise.resolve([32768, 60999]),
+  nameservers: () => Promise.resolve(["127.0.0.11"]),
   ...over,
 });
 const failing = holding({ connectAs: () => Promise.resolve({ kind: "timeout", ms: 3000 }) });
@@ -114,6 +115,7 @@ describe("the boot verdict", () => {
             connectSelf: probe,
             listen: probe,
             ephemeralRange: probe,
+            nameservers: probe,
           },
           config,
         ),
@@ -192,7 +194,7 @@ describe("polvo verify", () => {
       expect(await verify(env, c.out)).toBe(0);
       expect(childCaps).toHaveBeenCalledTimes(1);
       expect(c.lines[0]).toMatch(/^Isolation self-test passed, as uid 61001/);
-      expect(c.lines.filter((l) => l.startsWith("  pass  "))).toHaveLength(3);
+      expect(c.lines.filter((l) => l.startsWith("  pass  "))).toHaveLength(4);
 
       probes = failing;
       c = capture();
@@ -262,6 +264,7 @@ describe.skipIf(!reachable)("GET /api/instance/isolation", () => {
       expect(body.lines.map((l) => [l.id, l.ok])).toEqual([
         ["child-caps", true],
         ["loopback-refused", false],
+        ["dns-refused", false],
         ["egress-reachable", false],
       ]);
     } finally {
@@ -313,7 +316,8 @@ describe.skipIf(!reachable)("compose", () => {
       ).rejects.toThrow(
         /POLVO_REQUIRE_ISOLATION=1 and the isolation self-test did not pass[\s\S]*FAIL {2}A run user reaches the egress proxy/,
       );
-      const egress = seen.find((s) => s.port !== 4429);
+      // Not the refused probe port, not the resolver (the DNS line): the egress proxy.
+      const egress = seen.find((s) => s.port !== 4429 && s.port !== 53);
       expect(egress).toMatchObject({ uid: 61001, open: true });
       expect(egress!.port).toBeGreaterThan(0);
     } finally {

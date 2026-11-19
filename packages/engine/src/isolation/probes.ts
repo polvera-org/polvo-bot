@@ -33,6 +33,8 @@ export interface IsolationProbes {
   listen(port: number): Promise<ProbeListener>;
   /** `net.ipv4.ip_local_port_range`. Null when it cannot be read. */
   ephemeralRange(): Promise<[number, number] | null>;
+  /** The resolvers a lookup would ask (`/etc/resolv.conf`). Null when it cannot be read. */
+  nameservers(): Promise<string[] | null>;
 }
 
 export interface ProbeOptions {
@@ -67,6 +69,19 @@ export function parseConnectLine(stdout: string, ms: number): ConnectOutcome {
     kind: "failed",
     reason: last ? `unexpected output "${last.slice(0, 80)}"` : "no output",
   };
+}
+
+/**
+ * The `nameserver` lines of a resolv.conf, at most three (the C library asks no more). None
+ * listed means the C library's default, the local host.
+ */
+export function parseResolvConf(text: string): string[] {
+  const found: string[] = [];
+  for (const raw of text.split("\n")) {
+    const m = /^\s*nameserver\s+(\S+)/.exec(raw);
+    if (m) found.push(m[1]!);
+  }
+  return found.length ? found.slice(0, 3) : ["127.0.0.1"];
 }
 
 export function defaultIsolationProbes(o: ProbeOptions = {}): IsolationProbes {
@@ -140,6 +155,14 @@ export function defaultIsolationProbes(o: ProbeOptions = {}): IsolationProbes {
           .split(/\s+/)
           .map(Number);
         return Number.isInteger(a) && Number.isInteger(b) ? [a!, b!] : null;
+      } catch {
+        return null;
+      }
+    },
+
+    async nameservers() {
+      try {
+        return parseResolvConf(await readFile("/etc/resolv.conf", "utf8"));
       } catch {
         return null;
       }

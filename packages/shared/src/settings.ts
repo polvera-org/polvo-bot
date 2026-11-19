@@ -61,7 +61,7 @@ export const isolationReportSchema = z.object({
   reason: z.string().nullable(),
   lines: z.array(
     z.object({
-      id: z.enum(["child-caps", "loopback-refused", "egress-reachable"]),
+      id: z.enum(["child-caps", "loopback-refused", "dns-refused", "egress-reachable"]),
       name: z.string(),
       ok: z.boolean(),
       reason: z.string(),

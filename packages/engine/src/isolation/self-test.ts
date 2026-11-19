@@ -1,7 +1,7 @@
 // The boot self-test of the walls (design 9.3, condition 3): at start, as the first pool uid, the
 // engine checks that a child started through the real privilege drop holds no capability, that a
-// connection to a loopback port no firewall rule allows is refused, and that the egress proxy is
-// reachable. It tests behaviour instead of trusting `POLVO_WORKSPACE`, which anyone can set.
+// connection to a loopback port no firewall rule allows is refused, that the name resolvers are
+// refused (no DNS), and that the egress proxy is reachable. It tests behaviour instead of trusting `POLVO_WORKSPACE`, which anyone can set.
 //
 // The result lives in this process's memory only: never written to disk, so a later process
 // cannot inherit a pass it did not earn. `run()` again re-tests. Outside the workspace container
@@ -14,7 +14,8 @@ import { PORT_BASE, PORTS_PER_SLOT } from "../runs/slots.js";
 import { defaultIsolationProbes } from "./probes.js";
 import type { ConnectOutcome, IsolationProbes, ProbeOptions } from "./probes.js";
 
-export type IsolationCheckId = "child-caps" | "loopback-refused" | "egress-reachable";
+export type IsolationCheckId =
+  "child-caps" | "loopback-refused" | "dns-refused" | "egress-reachable";
 
 export interface IsolationLine {
   id: IsolationCheckId;
@@ -124,6 +125,7 @@ const REFUSAL_CODES = new Set(["EHOSTUNREACH", "ECONNREFUSED", "ENETUNREACH", "E
 const NAMES: Record<IsolationCheckId, string> = {
   "child-caps": "A run user's child holds no capability",
   "loopback-refused": "A run user is refused on a loopback port no rule allows",
+  "dns-refused": "A run user cannot resolve a name",
   "egress-reachable": "A run user reaches the egress proxy",
 };
 
@@ -162,7 +164,10 @@ const describe = (o: ConnectOutcome): string =>
         ? `no answer within ${o.ms} ms`
         : `the probe did not run: ${o.reason}`;
 
-/** What the three line checks share. */
+/** Errors that are the firewall's answer. Not ECONNREFUSED: that one means the packet got through. */
+const FIREWALL_CODES = new Set(["EHOSTUNREACH", "ENETUNREACH", "EPERM", "EACCES"]);
+
+/** What the line checks share. */
 interface LineContext {
   probes: IsolationProbes;
   o: IsolationSelfTestOptions;
@@ -273,6 +278,47 @@ async function refusedLine(c: LineContext, runAs: RunAs): Promise<IsolationLine>
   }
 }
 
+/**
+ * No DNS for a run user (polvo.nft: names are resolved by the egress proxy, never by the run).
+ * Each resolver of /etc/resolv.conf (in the container, Docker's 127.0.0.11) must refuse the run
+ * user's TCP connection on port 53 with the firewall's answer. TCP is the protocol a port rule
+ * could open by accident: Docker moves the resolver to a random port of the ephemeral range,
+ * which is how this hole was found (W6). UDP has no allow rule at all. No query is sent, so the
+ * line needs no internet; anything short of a firewall refusal fails it.
+ */
+async function dnsLine(c: LineContext, runAs: RunAs): Promise<IsolationLine> {
+  const { probes, connectMs } = c;
+  const servers = await probes.nameservers().catch(() => null);
+  if (!servers)
+    return line(
+      "dns-refused",
+      false,
+      "/etc/resolv.conf could not be read, so the resolvers to test are unknown.",
+    );
+  const refused: string[] = [];
+  for (const host of servers) {
+    const outcome = await probes.connectAs(runAs, host, 53, connectMs);
+    if (outcome.kind === "connected")
+      return line(
+        "dns-refused",
+        false,
+        `Uid ${runAs.uid} connected to the resolver ${host}:53 over TCP: it can resolve names.`,
+      );
+    if (outcome.kind !== "error" || !FIREWALL_CODES.has(outcome.code))
+      return line(
+        "dns-refused",
+        false,
+        `Uid ${runAs.uid} on the resolver ${host}:53: ${describe(outcome)}, which is not a firewall refusal.`,
+      );
+    refused.push(`${host}:53 (${outcome.code})`);
+  }
+  return line(
+    "dns-refused",
+    true,
+    `Uid ${runAs.uid} was refused by every resolver over TCP: ${refused.join(", ")}.`,
+  );
+}
+
 async function egressLine(c: LineContext, runAs: RunAs): Promise<IsolationLine> {
   const { probes, o, connectMs } = c;
   if (o.egressPort === null)
@@ -328,6 +374,7 @@ export function createIsolationSelfTest(o: IsolationSelfTestOptions): IsolationS
     const lines = [
       await capsLine(c, runAs),
       await refusedLine(c, runAs),
+      await dnsLine(c, runAs),
       await egressLine(c, runAs),
     ];
     const passed = lines.every((l) => l.ok);

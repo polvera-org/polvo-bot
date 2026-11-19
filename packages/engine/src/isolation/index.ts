@@ -15,5 +15,5 @@ export type {
   IsolationSelfTestOptions,
   IsolationStatus,
 } from "./self-test.js";
-export { defaultIsolationProbes, parseConnectLine } from "./probes.js";
+export { defaultIsolationProbes, parseConnectLine, parseResolvConf } from "./probes.js";
 export type { ConnectOutcome, IsolationProbes, ProbeListener, ProbeOptions } from "./probes.js";

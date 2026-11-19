@@ -53,6 +53,7 @@ describe.skipIf(!IN_CONTAINER)("isolation: the boot self-test against the real w
     expect(r.lines.map((l) => [l.id, l.ok, l.reason])).toEqual([
       ["child-caps", true, expect.any(String)],
       ["loopback-refused", true, expect.stringMatching(/EHOSTUNREACH/)],
+      ["dns-refused", true, expect.stringMatching(/127\.0\.0\.11:53 \(EHOSTUNREACH\)/)],
       ["egress-reachable", true, expect.any(String)],
     ]);
     expect(r.status).toBe("passed");
@@ -70,12 +71,16 @@ describe.skipIf(!IN_CONTAINER)("isolation: the boot self-test against the real w
     expect(isolationProven(CONFIG, t)).toBe(false);
   });
 
-  it("fails the loopback line for a uid the firewall does not filter", async () => {
+  it("fails the loopback and DNS lines for a uid the firewall does not filter", async () => {
     const t = selfTest({ probeAs: OUTSIDE_POOL });
     const r = await t.run();
     expect(lineOf(r, "loopback-refused")).toMatchObject({
       ok: false,
       reason: expect.stringMatching(/the firewall is not filtering this uid/),
+    });
+    expect(lineOf(r, "dns-refused")).toMatchObject({
+      ok: false,
+      reason: expect.stringMatching(/connected to the resolver 127\.0\.0\.11:53/),
     });
     expect(isolationProven(CONFIG, t)).toBe(false);
   });
