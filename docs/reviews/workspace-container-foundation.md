@@ -348,3 +348,350 @@ and held uids, the git quoting, the env templates and READMEs, and the two rende
 10 GB floor. So the two converted DNS and checkout tests, and the whole in-image suite, remain
 unrun in the real image; m1 says they would be red anyway. Linux Docker and amd64 were not
 probed, and neither was the homelab.
+
+---
+
+## Re-check (2026-11-19)
+
+Step `review-foundation-fix`. Scope: `git diff 662fe9e..80d251a -- . ':!apps/www' ':!docs/plans'`
+(49 files): the fix commits cd6631e to e2c5578, the Node 26 change 6ca92c2 to 223e12e, the
+test-only follow-ups bf6948b, 0358f3b, e2ec2fe, c9450ff, and the homelab run report 80d251a. I
+re-attacked each old finding rather than reading the commit message, then reviewed the new code
+as a fresh diff.
+
+### Verdict
+
+**PASS WITH FIXES.** The blocker is closed, and I confirmed that by replaying the attack. M1's
+kill is sound, and the old findings m1 to m7 are closed. One new **Major** is open: the seccomp
+profile is again wider than Docker's default, this time on the engine the homelab actually runs.
+It touches only `deploy/workspace/seccomp.json` and its README, and does not block work that
+builds on the API or engine (W7). It must be fixed before the container runs on the homelab
+engine (W10) and before anything relies on `isolationProven` (W11).
+
+| # | Grade | Status | One line |
+| --- | --- | --- | --- |
+| B1 | Blocker | **closed** | Every accept names 127.0.0.1 or ::1. The resolver's real TCP and UDP ports are refused to pool and sandbox uids. Replayed. |
+| M1 | Major | **closed** (one weak layer: R2) | The `kill -9 -1` sweep as the uid runs before the hold and the purge. It is fork-safe. If it fails, nothing is deleted. |
+| M2 | Major | **closed for engine 29.1.3; reopened as R1 for 29.9.3** | Equal to moby/profiles v0.1.0 apart from the three namespace rules. Docker 29.9.3 builds in v0.2.4, which refuses AF_ALG. |
+| m1 | Minor | closed | The verify tests count `ISOLATION_CHECK_IDS.length`. |
+| m2 | Minor | closed | When the socket exists, the CLI asks the API. compose sets `POLVO_DATA_DIR` for exec. A test covers the exec environment. |
+| m3 | Minor | closed | New lines `api-bounding-set`, `loopback-others-refused`, `gateway-refused`, `userns-refused` and `sandbox-refused`. The loopback refusal is probed at both ends of the pool. |
+| m4 | Minor | closed | README: a root exec shell can read everything. |
+| m5 | Minor | closed | env.example describes the background retry. |
+| m6 | Minor | closed | The entrypoint requires `protected_symlinks=1` too. |
+| m7 | Minor | closed as asked | The listed token files are excluded. It is still a denylist (see RN4). |
+| R1 | **Major** | new | `seccomp.json` allows `socket(AF_ALG)`, which Docker 29.9.3's default refuses. |
+| R2 | Minor | new | `uidHasProcesses` reports "free" for a non-dumpable process under `ProtectProc=invisible` (the plain host). |
+| R3 | Minor | new | The repo's `pnpm-workspace.yaml` overrides the sandbox's `npm_config_manage_package_manager_versions=false` and `npm_config_ignore_scripts=true`. |
+| R4 | Minor | new | The homelab run report overclaims: the shipped image target was never built, and the seccomp profile was not diffed for 29.9.3. |
+| R5 | Minor | new | No test proves that `deleteSpace`/`deleteInstall` call `stopRunUser` in users mode. |
+
+### Old findings, re-attacked
+
+**B1: closed.**
+- **Ruleset** (`deploy/homelab/polvo.nft:72-99`):
+  - Every accept in `harness_out` and `untrusted_out` names `ip daddr 127.0.0.1` or
+    `ip6 daddr ::1`, and only for TCP.
+  - UDP and ICMP of every family reach only the final reject. So do the bridge address, the
+    gateway and the rest of 127.0.0.0/8.
+  - An IPv4-mapped connect from an AF_INET6 socket is an IPv4 packet, so it meets the
+    `ip daddr` rules and is refused.
+  - `ct status dnat` stays as a first layer.
+- **Renderers**: the two still agree. `entrypoint.sh:166-174` and `deploy.sh:431-437` use the
+  same placeholders and the same sed lists. Both delete the two `@TEST_PG_PORT@` lines when
+  there is no test URL.
+- **Self-test DNS line** (`self-test.ts`, `dnsLine`):
+  - It reads `/proc/net/{tcp,tcp6,udp,udp6}` for listeners on each loopback resolver, and
+    probes 53 plus every listener port, over TCP and UDP.
+  - It passes only on EHOSTUNREACH or EPERM.
+- **Can the DNS line pass with the hole open? No.**
+  - `/proc/net` is per network namespace, not per uid. hidepid does not filter it, and
+    Docker's resolver sockets live in the container's own namespace, so the API sees them.
+  - If the resolver listens on UDP only, the TCP list is empty and the UDP port is still probed.
+  - If `resolv.conf` names a non-loopback server, only :53 is probed, and the final reject
+    covers it.
+  - Independently of resolver discovery, `othersLine` binds its own listeners on 127.0.0.2 and
+    127.0.0.11 at kernel-picked ephemeral ports and requires the firewall's refusal. So even a
+    hidden resolver port could not make a 127/8 hole pass.
+- **"Fails closed when the ports cannot be found":** the self-test never runs on a plain host
+  (`notApplicable`). On a host-network setup the resolver is `127.0.0.53` (systemd-resolved),
+  whose :53 listener is found and refused, so the line passes truthfully; the container-only
+  lines then fail, which is right. The one odd case is RN3.
+- **Replayed** on Docker Desktop 29.1.3 arm64, in `polvo-review-b1` on the user-defined
+  network `polvo-review-net` (both removed). Rendered as the entrypoint does, with ephemeral
+  range 32768-60999.
+  - Root got a 63-byte answer from `127.0.0.11:37459`, the resolver's real TCP port.
+  - Uids 61001, 61008 and 61101 (sandbox) each got "No route to host" on `:37459` and on `:53`.
+  - Each got EPERM on UDP `:56228`, and "No route to host" on `127.0.0.2:60999`.
+  - The loaded chain has no `127.0.0.0/8` rule left.
+  - `network.test.ts` now sends a real TCP query to the resolver's real port, with root as the
+    control. That suite passed on the homelab, per the run report; I did not re-run it.
+
+**M1: closed. One defence-in-depth layer is weak (R2).**
+- **Order** (`apps/api/src/purge.ts:187-195`): `stopRunUser` → `holdSpaceUid` → `purgeSpace`
+  → `removeAll`. On any throw, the space is reopened (unless archived) and nothing is held or
+  removed. `deleteInstall` does the same per space. A failure part-way leaves extra hold lines
+  for spaces that still exist; they are harmless, because a live space owns its uid anyway. The
+  state is recoverable, and the error text tells the owner to retry.
+- **Fork races:** `kill(-1)` walks the task list under `tasklist_lock`. `copy_process` restarts
+  a fork that sees a pending signal, so a fork bomb cannot outrun one sweep.
+  - The delete path does no `/proc` check before the kill. The `left` loop only confirms
+    afterwards.
+  - Observed with `/proc` mounted `hidepid=invisible`: a non-dumpable `setsid` daemon of uid
+    61001 that `left` could not see was still killed by the sweep.
+- **Processes that start after the sweep:** possible only if `spaces.close` fails ("deleting
+  anyway", `purge.ts:185`), or if an `open` of the same space is still in flight. In those
+  cases a run can spawn as the uid again.
+  - In the container, `ensureHarnessUser` then skips the busy uid.
+  - On the plain host it may not (R2).
+  - Git as the run user cannot be turned into a spawner: hooks and fsmonitor are off in command
+    scope (`workspaces/src/proc.ts:155-156`).
+- **Can it be turned against the service?** `refuseOwnUid` refuses uid ≤ 0, non-integers and
+  the API's own uid. `kill -1` never reaches pid 1, and setpriv drops every capability, so the
+  signal reaches only processes whose real or saved uid is the target. A uid outside the pools
+  is not refused (RN2).
+- **The kill or the check fails:** `killUidProcesses` returns false, `stopRunUser` throws, the
+  space is reopened and nothing is deleted. `uidHasProcesses` throws on anything other than
+  `busy`/`free`, and `ensureHarnessUser` then refuses to assign a uid. Both fail closed.
+- **0e5bb10's diagnosis is right.**
+  - `kill_something_info(-1)` returns 0 whenever it iterated any process other than pid 1 and
+    itself, even if every send was EPERM. Observed: `kill -9 -1` as 61001, with only a root
+    `sleep` beside init, exited 0. With nothing else present, it exited 1 (ESRCH).
+  - So the old `kill -9 -1 || exit 0` loop could never succeed on a real host, and every slot
+    was quarantined.
+- **The `/proc` check is sound where `/proc` is not hidepid.**
+  - Builtins only, apart from `sleep`, which has exited before the next scan. It skips its own
+    `$$` and zombies (`State` precedes `Uid` in `status`), and matches the real, effective,
+    saved and fs uid.
+  - It exits 3 without `/proc`.
+
+**M2: closed against the profile it names. Reopened for the homelab engine as R1.** I fetched
+moby/profiles `seccomp/default.json` at `seccomp/v0.1.0` (git blob `dafe5cf`, hash checked) and
+diffed it rule by rule with a script, both by index and as a set of (name, rule) pairs.
+- `defaultAction`, `defaultErrnoRet` and `archMap` are equal (x86_64 with x86/x32, aarch64 with
+  arm, …).
+- The only differences are rules 15 to 18, exactly as the README says:
+  - `clone`, `clone3` and `unshare` are out of the CAP_SYS_ADMIN list;
+  - the masked-flags `clone` rules no longer exclude CAP_SYS_ADMIN;
+  - `clone3` is always ENOSYS.
+- That makes it narrower than Docker's default, never wider.
+- `keyctl`, `syslog` and `fanotify_init` are gone from every allow rule.
+- moby's `go.mod` at `docker-v29.1.3` pins `profiles/seccomp v0.1.0`, which confirms the README
+  for Docker Desktop. But at `docker-v29.9.3` (the homelab) it pins **v0.2.4**: see R1.
+
+**m1 to m7: closed.**
+- m2: `apps/api/src/ops/cli.ts:120-147` asks whenever the socket exists. `compose.yaml:43` and
+  `Dockerfile:141` give `docker compose exec` a `POLVO_DATA_DIR`. `verify.test.ts:94-99` covers it.
+- Ops socket (point 4): unchanged, a 0700 folder holding a 0600 socket, owned by polvo.
+  - Pool uids cannot create anything in the 0711 data folder, so they can neither reach nor
+    plant the socket.
+  - `present()` treats EACCES as "there", so an agent who runs the CLI gets "No access"
+    (tested, `verify.test.ts:113-117`).
+  - The only thing it can trigger is a re-run of the self-test.
+
+### New findings
+
+#### R1 (Major, security, defence in depth): the profile allows AF_ALG sockets, which Docker 29.9.3's default refuses
+
+**Where:** `deploy/workspace/seccomp.json:436-446`, the `socket` rule `arg0 != 40`. The README
+says "Re-diff when Docker Engine moves" (`deploy/workspace/README.md:108-122`); the homelab has
+already moved.
+
+**Problem:** moby/profiles `seccomp/v0.2.4` (blob `77df9d1`, hash checked), which Docker Engine
+29.9.3 builds in, replaces `socket arg0 != 40` with `arg0 < 38` plus `== 39, 41, 42, 43, 44, 45`.
+So it refuses AF_ALG (38, the kernel crypto API, a recurring source of local kernel bugs) as
+well as AF_VSOCK (40). Apart from that rule and the three intended namespace rules, the set diff
+between the two is empty. On the homelab, any pool or sandbox uid in the container can open
+AF_ALG sockets, which a plain `docker run` there would refuse. This is the same class as M2:
+kernel attack surface reachable without a capability, beyond Docker's default.
+
+**Evidence (run):** on Docker Desktop 29.1.3, `docker run -u 61001 --security-opt
+no-new-privileges --security-opt seccomp=deploy/workspace/seccomp.json debian:bookworm-slim perl
+-e 'socket(S,38,5,0) …'` printed "AF_ALG socket opened". Not run on the homelab. To confirm
+there, run this from the repo and compare:
+
+```sh
+docker run --rm -u 61001 --security-opt no-new-privileges debian:bookworm-slim \
+  perl -e 'socket(S,38,5,0) or die "refused: $!\n"; print "opened\n"'          # expect: refused
+docker run --rm -u 61001 --security-opt no-new-privileges \
+  --security-opt seccomp=deploy/workspace/seccomp.json debian:bookworm-slim \
+  perl -e 'socket(S,38,5,0) or die "refused: $!\n"; print "opened\n"'          # today: opened
+```
+
+**Smallest fix:**
+1. Rebase `seccomp.json` on `seccomp/v0.2.4` (the newest version among the engines in use),
+   keeping the three namespace changes.
+2. In the README, name v0.2.4 and both engine versions.
+3. Commit the diff script with a pinned upstream hash, so the next re-diff is mechanical.
+4. Optional: a `network.test.ts`-style isolation assertion that `socket(AF_ALG)` is refused to a
+   pool uid.
+
+#### R2 (Minor, security, defence in depth): the "busy uid" check cannot see a non-dumpable process on the plain host
+
+**Where:** `packages/engine/src/sandbox/slot.ts:70-87` (`LEFT_FN`), `:225-233`
+(`uidHasProcesses`), and its use in `apps/api/src/ops/harness-user.ts:23-48`.
+
+**Attack:**
+1. On the homelab unit (`ProtectProc=invisible`), the API and its setpriv children see `/proc`
+   with `hidepid=invisible`. A process is listed to its own uid only if `ptrace_may_access`
+   succeeds, which fails once it calls `prctl(PR_SET_DUMPABLE, 0)`.
+2. If a process of a deleted space's uid starts after the sweep (a failed `spaces.close`,
+   "deleting anyway", or an open of that space still in flight), it can make itself
+   non-dumpable.
+3. `ensureHarnessUser` then hands the uid to the next space as "free".
+
+**Evidence (run):** in `polvo-review-m1` (removed), with `/proc` remounted
+`hidepid=invisible`, a non-dumpable daemon of uid 61001 was alive per root's view. The exact
+`BUSY_SCRIPT` as 61001 printed `free`. With a second, dumpable daemon it printed `busy`. In the
+container, `/proc` is not hidepid, so the check is sound there.
+
+**Smallest fix:** for a pool uid that no space owns, kill rather than look. In
+`ensureHarnessUser`, replace `busy(u)` with `killUidProcesses(u)`, and skip the uid unless it
+returns true. A free uid has no legitimate process, and the sweep does not depend on `/proc`
+visibility. Keep `uidHasProcesses` for diagnostics only, or have it refuse to answer `free` when
+`/proc` is mounted with `hidepid` other than 0.
+
+#### R3 (Minor, docs and defence in depth): a repository's `pnpm-workspace.yaml` overrides the sandbox's pnpm settings
+
+**Where:** `packages/engine/src/sandbox/slot.ts:153-156`, and the claims in
+`deploy/workspace/Dockerfile:91-94` and `slot.ts:107-113`.
+
+**Problem:** pnpm 10.30.3 applies every key of `pnpm-workspace.yaml` after environment and
+`.npmrc` config, and only CLI flags beat it (`config/src/index.ts`, the
+`getOptionsFromPnpmSettings` merge). So a repo controls both settings:
+- `managePackageManagerVersions: true` restores the version switch: the installed pnpm
+  downloads and runs the version `packageManager` names, through the registry egress when the
+  step has it.
+- `ignoreScripts: false` restores lifecycle scripts.
+
+**Is this a wall?** No. A sandbox step is already a free-form command with at most registry
+egress, so a repo choosing a published pnpm version or running scripts gains nothing it could
+not do with `node x.js`. But the comments and README present these settings as controls.
+
+**Evidence (run, pnpm 10.30.3, scratch dir, offline):**
+- With env `false` and no yaml setting: `pnpm --version` gave 10.30.3.
+- With `managePackageManagerVersions: true` in the yaml: pnpm tried
+  `pnpm add @pnpm/exe@10.29.1` (the switch).
+- `.npmrc` with `=true`: env wins, 10.30.3.
+- `ignoreScripts: false` in the yaml: `pnpm config get ignore-scripts` gave `false` despite
+  `npm_config_ignore_scripts=true`.
+
+**Fix:** reword the three places. Say these are defaults that the repository can change, and
+that the wall is the slot uid plus the egress filter, not the pnpm binary. Do not claim that "a
+repo that pins another pnpm runs this one".
+
+#### R4 (Minor, report accuracy): `docs/research/workspace-container-homelab-run.md`
+
+- **The image built was `--target base` only** (`:45`; `test-isolation.mjs` builds `base` and
+  mounts the host build). The `build`, `prod` and `app` stages were not built on Linux amd64:
+  the build stage's `npm install -g pnpm`, the `prod` stage's
+  `pnpm install --prod --frozen-lockfile`, and the shipped image as a whole. "Not covered"
+  does not say so, and the title "full run … passes" reads as if it does. Add it to "Not
+  covered", or build `--target app` once with `--network=host`.
+- **The seccomp profile was not compared with engine 29.9.3's default** (R1). The run's pass of
+  `userns-refused` proves the namespace ban only.
+- **The commits are ambiguous:** "Run at `e2ec2fe` (the test suites at `c9450ff`)". The
+  container-conditional assertion e2ec2fe adds would fail in the isolation suite at c9450ff. Say
+  which row ran at which commit (I read it as: `pnpm test` at c9450ff, the isolation suite at
+  e2ec2fe).
+
+#### R5 (Minor, tests): wiring of `stopRunUser` into the deletes is untested in users mode
+
+**Where:** `apps/api/test/purge.test.ts:192-206` tests `stopRunUser` alone, with an injected
+kill. `apps/api/test/isolation/purge.test.ts:128-164` calls `stopRunUser` directly. The contract
+delete tests run with isolation `none`, where it is a no-op.
+
+**Problem:** deleting `await stopRunUser(as)` from `deleteSpace` or `deleteInstall` fails no
+test.
+
+**Fix:** let `deleteSpace`/`deleteInstall` take the kill function through `deps` (the same
+seam as `ensureHarnessUser`'s `busy`). Add one unit test each: kill returns false → the delete
+rejects, `purgeSpace` is not called, and the space is reopened.
+
+#### Notes
+
+- **RN1. How pnpm is trusted** (`Dockerfile:30-34, 42-45`; homelab README): `npm install -g
+  pnpm@10.30.3` trusts TLS to the registry and npm's immutable versions. The `+sha512` part of
+  `packageManager` is split off and never checked (and none is set). Acceptable for a pinned
+  version. Cheap hardening: add the hash to `packageManager`, and check
+  `npm view pnpm@<v> dist.integrity` against it before the install, or run
+  `npm audit signatures`.
+- **Who can write it:** root owns the global prefix in the image (`COPY --from=node` keeps
+  root:root 0755), and NodeSource's `/usr/lib/node_modules` on the host.
+- **The service user's PATH** (`Dockerfile:140`: `/usr/local/bin:/usr/bin:/bin`, and the build
+  path from `which`) holds no agent-writable folder.
+- **The new shim** only prints and exits 127; it is replaced atomically by `ensureShim`'s rename.
+- **RN2. Pool bounds:** `refuseOwnUid` (`slot.ts:202-205`) does not limit the uid to
+  `POLVO_AGENT_POOL ∪ POLVO_UNTRUSTED_POOL`. The uid comes from `harness_uid`, which only
+  `ensureHarnessUser` writes, so this is defence in depth: pass the pool and refuse anything
+  outside it.
+- **Other containers:** on the plain host, `kill -1` as 61001 also reaches any container
+  process running as 61001 (host PID namespace). Keep the homelab's other containers off the
+  pool's uid range.
+- **RN3. A resolver on 127.0.0.1 makes the DNS line fail falsely.** If `resolv.conf` names
+  127.0.0.1 or nothing at all (glibc's default), `listenersOn("127.0.0.1")` returns the proxies,
+  4422 connects, and the line says "can resolve names". This fails safe, but the message
+  misleads. Exclude the firewall's own allowed ports when building the probe list for 127.0.0.1
+  and ::1, or say "a loopback resolver on an allowed address" instead.
+- **RN4. `.dockerignore` is still a denylist.** `.mcp.json`, `**/.aws`, `**/.config/gh` and
+  `*.sqlite` are not excluded. The allowlist or `git archive` route from m7 is still the robust one.
+- **RN5. For W7 (Mac dev stack, Node 26):** the Claude plugin still documents and forwards
+  `COREPACK_HOME` and claims "node's `pnpm` shim runs offline" (`packages/plugins/claude/README.md:23,73`,
+  `settings.ts:29-33,94-95`, `compose.ts:271`). On Node 26 there is no corepack. pnpm comes from
+  wherever `which pnpm` points (here `~/Library/pnpm`, a wrapper into `.tools/`). `harnessBuildPath`
+  makes that folder readable, so it should work, but this is unverified. A repo pinning another pnpm
+  would make pnpm try to write `~/Library/pnpm/.tools`, which the sandbox refuses. W7 should run
+  `pnpm --version` from an agent's Bash under the dev sandbox once, then drop the corepack text.
+- **RN6. A stale comment:** `boot-self-test.test.ts:806` says "No /proc here". In the container
+  there is a `/proc`, and the DNS line fails there because `listenersOn("127.0.0.1")` finds
+  connectable ports (RN3), not because `/proc` is missing. The assertion (`ok: false`) is still
+  right. The two conditional assertions (0358f3b, e2ec2fe) are honest:
+  - each wall they flip is real only in the container (seccomp; the suite's bounding set);
+  - the else branch still expects a failure everywhere else.
+  - bf6948b only changes the test realm (a browser has one realm); it hides no app bug.
+- **RN7. deploy.sh on the plain host, if the operator does nothing:**
+  - `release` stops before touching anything: `check_node /usr/bin/node`, then `check_node node`,
+    `find_pnpm` and `check_pnpm_pin`, each with the exact command to run.
+  - The running service is untouched.
+  - A dangling corepack `pnpm` link fails `command -v` with a clear message. README §"Upgrading
+    to the Node 26 release" covers it.
+  - One risk: upgrading Node before `release` and restarting runs the old release on Node 26,
+    where its sandbox shim finds no corepack and exits 127, so sandboxed checks fail until the
+    release. The README says so (step 2).
+
+### What I verified
+
+**By running** (Node 26.12.0, `--pool=forks --poolOptions.forks.maxForks=2`):
+
+| Check | Result |
+| --- | --- |
+| engine `boot-self-test`, `self-test`, `network`, `sandbox` tests | 52 passed, 23 skipped (container-only) |
+| api `purge`, `harness-user`, `isolation` tests, with `TEST_DATABASE_URL=…/polvo_api` and `POLVO_REQUIRE_TEST_DB=1` | 28 passed |
+| B1 replay against the new ruleset (`polvo-review-b1`, user-defined network) | refused for 61001, 61008, 61101 on TCP real port, TCP 53, UDP real port and 127.0.0.2; root answered |
+| `kill -9 -1` exit status with only foreign processes | 0 (confirms the 0e5bb10 diagnosis) |
+| `BUSY_SCRIPT` and `KILL_SCRIPT` under `hidepid=invisible` (`polvo-review-m1`) | busy check: `free` with a non-dumpable daemon alive (R2); the kill sweep still killed it |
+| seccomp diff against moby/profiles v0.1.0 and v0.2.4 (fetched, blob hashes checked), and moby `go.mod` at docker-v29.1.3 / v29.9.3 | as in M2 and R1 |
+| AF_ALG under the shipped profile, uid 61001, Docker Desktop 29.1.3 | opened |
+| pnpm 10.30.3: env versus `.npmrc` versus `pnpm-workspace.yaml` | the yaml wins (R3) |
+
+Every throwaway container and the network were removed by exact name. No image was built and no
+prune was run.
+
+**By reading only:** the ruleset and both renderers, the self-test lines, cli/ops socket,
+purge/harness-user/held-uids, slot.ts, Dockerfile, deploy.sh (`check_node`, `find_pnpm`,
+`check_pnpm_pin`, `verify`), entrypoint, `.dockerignore`, READMEs, env.example, the test diffs
+and the homelab report.
+
+**Not tested here:**
+- `pnpm test:isolation` and the image build, not run on this Mac; I rely on the homelab report,
+  with R4's caveats.
+- AF_ALG on engine 29.9.3 (the command is under R1).
+- `deploy.sh release`/`verify` on a Node 26 plain host.
+- Podman and rootless Docker.
+- The dev-mode Claude sandbox on Node 26 (RN5).
+- Walls with no test at all:
+  - AF_ALG and other socket families;
+  - `keyctl` refusal (verified once by hand on Docker Desktop, per the README, but no
+    regression test);
+  - the busy check under hidepid;
+  - the delete wiring (R5).
