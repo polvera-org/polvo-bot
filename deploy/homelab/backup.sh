@@ -33,11 +33,18 @@
 #   data.tar.gz     the data volume, by GNU tar in a throwaway container of POLVO_PG_IMAGE (it has
 #                   GNU tar and is always present), streamed out on stdout: the same flags and
 #                   excludes as the data archive above. The harness volume is not in it (the CLIs
-#                   are installed again from the plugin's page), nor runs/ and tmp/.
+#                   are installed again from the plugin's page), nor runs/ and tmp/. Without
+#                   --include-secrets it also leaves out the sign-in files the CLIs and agents
+#                   write in their HOMEs (SIGN_IN_FILES below, under agent-home/*/ and
+#                   untrusted/*/): Cursor's exchanged tokens, Claude's, git, gh, SSH, npm, netrc,
+#                   pgpass, Docker and AWS credentials.
 #   secrets.env     only with --include-secrets: the CREDENTIALS_MASTER_KEY and BETTER_AUTH_SECRET
 #                   lines of polvo.env, nothing else (a restore keeps its own database password)
 # Without --include-secrets (the default) the archive holds no key to the saved logins in the
-# dump: whoever gets a copy of the file cannot use those logins. Keep polvo.env elsewhere.
+# dump, and none of the known sign-in files. It is still not harmless: agents can write a
+# credential anywhere in their HOME or a checkout, and those files are in it. Treat every backup
+# as sensitive, and keep polvo.env elsewhere. With --include-secrets the sign-in files are kept,
+# so a restore elsewhere needs no new sign-in.
 # It reads POLVO_COMPOSE_FILE, POLVO_CONFIG_DIR (polvo.env), POLVO_DATA_VOLUME, POLVO_PG_IMAGE,
 # POLVO_DOCKER_BIN (docker or podman), POLVO_COMPOSE_BIN ("docker compose" or docker-compose),
 # POLVO_VERSION_LABEL and POLVO_COMPOSE_PROJECT, all set by `polvo backup`, and the runtime from
@@ -105,11 +112,17 @@ master_key_fingerprint() {
 }
 
 # ── Volume mode ───────────────────────────────────────────────────────────────────────────
+# Sign-in files under a HOME, left out of a volume backup without --include-secrets. Cursor's list
+# is packages/plugins/cursor/src/files.ts SIGN_IN_PATHS.
+SIGN_IN_FILES=".config/cursor .cursor/auth.json .claude/.credentials.json .git-credentials
+.config/git/credentials .config/gh .ssh .npmrc .netrc .pgpass .docker/config.json .aws/credentials"
+BACKUP_WORK=""
 volume_backup() {
   local compose_file=${POLVO_COMPOSE_FILE:-} conf=${POLVO_CONFIG_DIR:-}
   local vol=${POLVO_DATA_VOLUME:-polvo_data} img=${POLVO_PG_IMAGE:-pgvector/pgvector:0.8.0-pg17}
-  local docker=${POLVO_DOCKER_BIN:-docker} file=$out work rc members secrets_in=no fp
-  local -a vcompose
+  local docker=${POLVO_DOCKER_BIN:-docker} file=$out work rc members secrets_in=no fp p root
+  local sign_ins=left-out
+  local -a vcompose excl=()
   read -r -a vcompose <<<"${POLVO_COMPOSE_BIN:-docker compose}"
   [[ -n $file ]] || die "--volume needs --out <file>"
   [[ -r $compose_file ]] || die "POLVO_COMPOSE_FILE must name the install's compose.yaml (run it as: polvo backup)"
@@ -120,8 +133,17 @@ volume_backup() {
   vc() { "${vcompose[@]}" --project-directory "$(dirname "$compose_file")" -f "$compose_file" ${POLVO_COMPOSE_PROJECT:+-p "$POLVO_COMPOSE_PROJECT"} "$@"; }
 
   work=$(mktemp -d "$(dirname "$file")/.polvo-backup.XXXXXX") || die "cannot write in $(dirname "$file")"
-  # shellcheck disable=SC2064 # both paths are fixed now
-  trap "rm -rf -- '$work' '$file.partial'" EXIT
+  BACKUP_WORK=$work
+  # Expanded when it fires, never pasted into the trap's text. The archive is written inside
+  # $work (mode 0700, a fresh name) and renamed into place: no predictable file beside $file.
+  trap 'rm -rf -- "$BACKUP_WORK"' EXIT
+  if [[ $include_secrets -eq 1 ]]; then
+    sign_ins=included
+  else
+    for root in agent-home untrusted; do
+      for p in $SIGN_IN_FILES; do excl+=("--exclude=./$root/*/$p"); done
+    done
+  fi
 
   log "dumping the database"
   vc exec -T db pg_dump -U polvo -d polvo -Fc >"$work/db.dump" || die "pg_dump failed (is the stack running? polvo status)"
@@ -135,6 +157,7 @@ volume_backup() {
     --numeric-owner --acls --xattrs \
     --exclude=./runs \
     --exclude=./tmp \
+    ${excl[@]+"${excl[@]}"} \
     --warning=no-file-changed --warning=no-file-removed \
     -C /var/lib/polvo . >"$work/data.tar.gz" || rc=$?
   case $rc in
@@ -159,17 +182,19 @@ volume_backup() {
     echo "polvo_version=${POLVO_VERSION_LABEL:-unknown}"
     echo "data_volume=$vol"
     echo "includes_secrets=$secrets_in"
+    echo "agent_sign_ins=$sign_ins"
     echo "master_key_fingerprint=$fp"
   } >"$work/manifest"
   # shellcheck disable=SC2086 # fixed member names
-  COPYFILE_DISABLE=1 tar -cf "$file.partial" -C "$work" $members || die "writing $file failed"
-  chmod 0600 "$file.partial"
-  mv -- "$file.partial" "$file"
+  COPYFILE_DISABLE=1 tar -cf "$work/archive.tar" -C "$work" $members || die "writing $file failed"
+  chmod 0600 "$work/archive.tar"
+  [[ ! -e $file ]] || die "$file appeared while the backup ran; not replacing it"
+  mv -- "$work/archive.tar" "$file"
   log "backup ok: $file ($(du -h "$file" | cut -f1), mode 0600)"
   if [[ $secrets_in == yes ]]; then
-    warn "this file holds CREDENTIALS_MASTER_KEY: anyone with it can read every saved login in it. Store it like a password."
+    warn "this file holds CREDENTIALS_MASTER_KEY and the agents' sign-in files: anyone with it can read every saved login in it and use those sign-ins. Store it like a password."
   else
-    log "no secrets in it. A restore needs this install's CREDENTIALS_MASTER_KEY (polvo.env) to read the saved logins; keep a copy of polvo.env apart from the backup."
+    log "no master key and no known sign-in files in it (CLI tokens, git, gh, SSH and the like were left out); agents may still have written a credential elsewhere in their files, so treat it as sensitive. A restore needs this install's CREDENTIALS_MASTER_KEY (polvo.env) to read the saved logins; keep a copy of polvo.env apart from the backup."
   fi
 }
 

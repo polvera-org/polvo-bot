@@ -150,7 +150,10 @@ case $1 in
     exit 0 ;;
   run)
     case "$*" in
-      *--create*) mkdir -p "$S/empty"; tar -czf - -C "$S/empty" .; exit 0 ;;
+      *--create*)
+        # The real tar of this machine, with the excludes it was given, over $S/volume.
+        excl=(); for a in "$@"; do case $a in --exclude=*) excl+=("$a") ;; esac; done
+        mkdir -p "$S/volume"; tar -czf - "${"${excl[@]}"}" -C "$S/volume" .; exit 0 ;;
       *) cat >/dev/null; exit 0 ;;
     esac ;;
 esac
@@ -868,6 +871,59 @@ test("backup: one 0600 archive, no secrets by default; --include-secrets adds ex
     ["BETTER_AUTH_SECRET", "CREDENTIALS_MASTER_KEY"],
   );
   assert.match(r.all, /holds CREDENTIALS_MASTER_KEY/);
+});
+
+test("M2: a default backup leaves out the agents' sign-in files; --include-secrets keeps them", async () => {
+  const w = await installed();
+  const vol = path.join(w.state, "volume");
+  const signIns = [
+    "agent-home/a1/.config/cursor/auth.json",
+    "agent-home/a1/.cursor/auth.json",
+    "agent-home/a1/.claude/.credentials.json",
+    "agent-home/a1/.git-credentials",
+    "agent-home/a1/.config/gh/hosts.yml",
+    "agent-home/a1/.ssh/id_ed25519",
+    "agent-home/a1/.npmrc",
+    "agent-home/a1/.netrc",
+    "agent-home/a1/.docker/config.json",
+    "untrusted/r1/home/.git-credentials",
+  ];
+  const kept = [
+    "agent-home/a1/.claude/projects/x.jsonl",
+    "agent-home/a1/notes.txt",
+    "repos/s/w.git/HEAD",
+  ];
+  for (const f of [...signIns, ...kept]) {
+    mkdirSync(path.dirname(path.join(vol, f)), { recursive: true });
+    writeFileSync(path.join(vol, f), "x");
+  }
+  const inside = (file) =>
+    spawnSync("/bin/sh", ["-c", `tar -xOf "$1" data.tar.gz | tar -tzf -`, "sh", file], {
+      encoding: "utf8",
+    })
+      .stdout.split("\n")
+      .map((l) => l.replace(/^\.\//, "").replace(/\/$/, ""));
+  const a = path.join(w.base, "a.tar");
+  let r = polvo(w, ["backup", a]);
+  assert.equal(r.code, 0, r.all);
+  let names = inside(a);
+  for (const f of signIns) assert.ok(!names.includes(f), `${f} is in a default backup`);
+  for (const f of kept) assert.ok(names.includes(f), `${f} is missing`);
+  const manifest = spawnSync("tar", ["-xOf", a, "manifest"], { encoding: "utf8" }).stdout;
+  assert.match(manifest, /^agent_sign_ins=left-out$/m);
+  assert.match(r.all, /treat it as sensitive/);
+  const b = path.join(w.base, "b.tar");
+  r = polvo(w, ["backup", b, "--include-secrets"]);
+  assert.equal(r.code, 0, r.all);
+  names = inside(b);
+  for (const f of signIns) assert.ok(names.includes(f), `${f} is missing with --include-secrets`);
+  // No predictable file beside the target, and the temp dir is gone.
+  assert.deepEqual(
+    spawnSync("/bin/sh", ["-c", `ls -A "$1"`, "sh", w.base], { encoding: "utf8" })
+      .stdout.split("\n")
+      .filter((f) => /partial|\.polvo-backup/.test(f)),
+    [],
+  );
 });
 
 test("restore: refuses onto an install with an account without --force; with --force backs it up first", async () => {

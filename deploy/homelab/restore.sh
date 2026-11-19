@@ -229,6 +229,11 @@ volume_restore() {
     echo "  4. the master key matches this install's: saved logins stay readable"
   fi
   echo "  5. start the stack and wait for $health"
+  if grep -qx 'agent_sign_ins=left-out' "$work/manifest"; then
+    echo "  The backup leaves out the agents' sign-in files (CLI tokens, git, gh, SSH and the like)."
+    echo "  Claude and Cursor sign in again from the token or key saved in the app; anything an agent"
+    echo "  signed into by hand in its HOME must be signed in again."
+  fi
   echo
   [[ -z $ignored ]] || warn "secrets.env in $file holds more than the two keys ($ignored); those lines are ignored. A backup made by polvo never has them: be wary of where this file came from."
   if [[ $yes -eq 0 ]]; then
