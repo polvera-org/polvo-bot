@@ -690,3 +690,216 @@ nothing wipes it**
 For the Linux box, after N7 and m7: `pnpm --filter @polvo/engine exec vitest run
 test/isolation/run-dir.test.ts` in the isolation container, and `dpkg -s findutils | grep Version`
 in the image (expect `4.9.0-4`).
+
+## Third re-check, 2026-11-19 (Nebula)
+
+Scope: `01b1798..58c1b21` outside `apps/www`, `docs/plans` and `packages/ui`. That covers
+3512572 (N7), 80424b1 and 8d9243b (m7), 7b6005f (isolation script), and 58c1b21 (the approvals
+wait). I read every change. I did not start the dev stack, build an image or run the isolation
+suite (owner's constraint). Linux results at HEAD are the owner's.
+
+### Verdict
+
+**PASS.** N7 and m7 are closed, and 58c1b21 is correct and complete. No Major or higher is open
+in this file. The only new findings are notes.
+
+| # | Status | One line |
+| --- | --- | --- |
+| N7 | **Closed** | TMPDIR is `/run/polvo` (systemd RuntimeDirectory, tmpfs, 0700) on the host and `/run/polvo-tmp` (its own tmpfs) in the container. It is never in the data folder, and both places are wiped at stop. The backup leaves out `./tmp`, `install` removes the old folder, `verify` checks both. |
+| m7 | **Closed** | The race now has a control that must lose a canary file. The real test must reach 50 swaps and 20 host passes that start on attacker content. Every way the race can stop early fails the test. |
+| 58c1b21 | **Correct** | Subscribe, then read. Every path unsubscribes, and a wake that arrives before the promise exists is not lost. No other wait in the engine reads first and then listens. |
+
+### 1. N7
+
+**Plain host (`polvo-api.service`).**
+- **Exec on `/run/polvo` widens nothing.**
+  - The folder is polvo 0700, so pool and sandbox uids cannot enter it. None of them has
+    `CAP_DAC_OVERRIDE`/`CAP_DAC_READ_SEARCH`: the bounding set is SETUID SETGID SETPCAP KILL
+    CHOWN, and setpriv clears it for children.
+  - polvo could already write and execute under `/var/lib/polvo`, because the unit has no
+    `NoExecPaths`. So a writable folder that also allows exec gives polvo nothing it did not
+    have.
+  - `ExecPaths` without `NoExecPaths` only clears noexec on that one bind. The rest of `/run` stays
+    as the host mounts it.
+- **Interaction with the other hardening is fine.**
+  - `ProtectSystem=strict` makes `/run` read-only for the unit, but systemd adds
+    RuntimeDirectory to the writable set on its own.
+  - `ReadWritePaths` does not need to change.
+  - `PrivateTmp` is still `/tmp` for the harness children, and polvo never uses it.
+  - systemd creates RuntimeDirectory before it sets up the namespace and before `ExecStartPre`, so
+    `migrate` already runs with a valid TMPDIR.
+  - README:910 correctly lists exec on `/run/polvo` as something still to check on the box. The
+    HTTPS fetch with a token is the right test.
+- **No collisions.**
+  - Nothing else on the host uses `/run/polvo`. The ops socket lives under
+    `POLVO_DATA_DIR/ops`, and `git grep` finds no other user of the path.
+  - The container's `/run/polvo/polvo.nft` is inside the container only, and its TMPDIR is
+    deliberately a different path (`/run/polvo-tmp`).
+  - No other polvo unit declares `RuntimeDirectory=polvo`, so stopping another unit cannot
+    delete the folder.
+- **Removed at stop: nothing depends on it surviving.** Everything polvo puts there is
+  `mkdtemp` plus `finally rm`:
+  - git auth (`remote.ts:177`);
+  - the probe HOMEs (`compose.ts:350`, Claude `plugin.ts:174`, Cursor `harness.ts:563/626/682`);
+  - `deepCheck` (`claude/harness.ts:462`);
+  - the installer's check HOME when it does not run as another uid.
+
+  The probe cache is in memory, and the installer's stage and `.check` folders are under the data
+  folder. `Restart=on-failure` goes through stop, so a crash's leftovers are gone at the next
+  start. That is the property N7 asked for.
+- **`deploy.sh`.**
+  - `install` removes `$DATA/tmp` (`rm -rf --one-file-system`, not when it is a symlink) before
+    it installs and restarts the units.
+  - `verify` checks that `/run/polvo` is `polvo:700` on tmpfs while the unit runs, and fails
+    while `$DATA/tmp` exists.
+  - The old TMPDIR was never on `main`: `git show main:` of the unit and of `deploy.sh` has no
+    `TMPDIR` folder. So no deployed box and no existing backup holds `tmp/`.
+- **`backup.sh`** passes `--exclude=./tmp`.
+- **Restore.** `restore.sh` unpacks whatever the archive holds. Only an archive made from this
+  branch before 3512572 could hold `tmp/`. If one is restored, `verify` flags it and `install`
+  removes it (Note n1).
+
+**Container.**
+- **The tmpfs mount** (`/run/polvo-tmp:size=256m,mode=0700,exec`).
+  - The entrypoint refuses to start unless the path is a real folder (not a link), a mountpoint
+    and `tmpfs`. It then runs `chmod 0700` before `chown polvo` (no `CAP_FOWNER` after the chown)
+    and re-checks `uid:700`.
+  - The isolation script reads the mount line from `compose.yaml` itself (one source), and a new
+    case covers "no tmpfs → refuses". The owner reports that the case passes on Linux.
+  - None of the compose override files (`dev`, `homelab`, `isolation`) redefines `tmpfs:`.
+- **The old `$DATA/tmp` in the volume is removed safely.** polvo empties it (`find -xdev
+  -mindepth 1 -delete`, which follows no link) and then runs `rmdir`. Only polvo could ever write
+  there.
+- **ENOSPC as a denial of service: not reachable by a pool uid.** No pool or sandbox uid can enter
+  0700 polvo (no DAC override in the ambient set). Only polvo's own short-lived files land
+  there. The tmpfs counts against the container's memory limit. 256 MB is far more than a key,
+  an askpass or a probe HOME needs.
+- **What children inherit.** Children never inherit the service's TMPDIR:
+  - `buildHarnessEnv` (`kernel/harness/env.ts`) and `buildGitEnv` (`workspaces/proc.ts`) build
+    the environment from scratch, and set `TMPDIR` only when it is passed;
+  - in users mode, `runner.ts:1224` passes the run's own `makeRunTmp`;
+  - the sandbox slot sets `TMPDIR: p.tmp` (`slot.ts:151`);
+  - the probes and the check pass `tmpdir: home`.
+- **Secrets stay out of the run's TMPDIR.** No service secret moved into a per-run TMPDIR. git
+  auth is written by `hostGit` as polvo, under polvo's TMPDIR, because no caller passes `tmpDir`
+  to `createWorkspaces`.
+
+### 2. m7
+
+The race test now proves what its comment says.
+
+- **The control.** It runs the old primitive: Node `rm` by path, as the host, against
+  `cursor-config` (2770). The attacker opens its tree 0777 and swaps `a/b` for a link to the
+  canary, so a walk along the path reaches `canary/c/f<i>`. The control loops until a canary
+  file is gone, and fails if it hits the cap ("the tests below would prove nothing here"). So
+  when the race cannot be shown on a machine, the test is red, not falsely green.
+- **The real test, for each location** (`tmp`, made 0777 by the attacker so the host really walks
+  it, and `cursor-config`). It must reach `swaps >= 50 && entered >= 20` before 90 s, and the
+  canary must be whole.
+  - `entered` comes from a stand-in setpriv. It counts the host passes that start on a folder that
+    is not empty. If the real call ever stopped passing `-P <dir>`, the count would stay at 0 and
+    the test would fail at the cap. It would not pass silently.
+  - If the attacker exits early (`over`), the cap fires and the test fails. `r.error` is
+    asserted.
+- **Can it pass vacuously?**
+  - The attacker cannot delete the canary itself: the canary is the host's, 0755/0644.
+  - The canary path matches what a steered walk would reach.
+  - The thresholds count evidence that the race happened, not proof that a particular
+    interleaving occurred. The comment says so, and the guarantee rests on fts. That is
+    acceptable.
+- One thing to confirm: the owner's Linux run shows "engine 120 (1 skipped)". Confirm the
+  skipped test is not one of the three race tests. Their `describe` skips only when
+  `!IN_CONTAINER`, which would skip all of them at once, so a single skip is very likely
+  something else.
+
+### 3. 58c1b21 (`approvals/service.ts` `wait`)
+
+- **Correct.** Each round registers its listener before `view()`:
+  - If a decision lands during the read, `woken = true`.
+  - The promise executor runs synchronously after the read (there is no `await` in between). It
+    swaps `wake` for `finish("woke")` and fires at once if `woken`.
+  - `settled()` wakes the waiters before its announce-once check, so a sweep or a late decision
+    also wakes them.
+  - So a decision that lands after the subscribe and before the read finishes can no longer be
+    lost. A decision before the subscribe is seen by the read.
+- **Double delivery:** none. `finish` is idempotent (`clearTimeout`, set delete, `resolve`).
+- **Unsubscribe:** on every path. The read throws → `unlisten` and rethrow. Not pending, or no
+  time left, or aborted → `unlisten`. Each promise exit (woke, expiry, timeout, abort) goes
+  through `finish` → `unlisten` and removes the abort listener. Each loop round makes its own
+  closures.
+- **Timeouts and expiry:** unchanged. On expiry the loop sweeps and then re-reads.
+- **Regression test.** It sends the decision 0 to 11 event-loop turns before `wait`, over 60
+  rounds, and uses a 2 s "asleep" sentinel. I ran it on polvo-pg: 8/8 pass. It depends on
+  timing, and the commit says it failed on the old code at round 43 on Linux. Accepted.
+- **Other waits in the engine (grep `wait(`, `waiters`):**
+  - `runs.wait` (`runner.ts:2458`) checks the in-memory `active` map synchronously and races
+    `a.done.promise` (a deferred). There is no gap where a wake could be lost.
+    - The terminal row is stored before `active.delete`, so when the run is no longer active,
+      `outcome()` reads the final state.
+    - Delegation's `outcomeOf` loops with a 250 ms back-off, and orchestration's stop wait only
+      takes a snapshot.
+  - The approval paths (permission `permission.ts:221`, MCP proxy `proxy.ts:223`, a child's
+    approvals through delegation) all go through the fixed `approvals.wait`.
+  - Automations resume on `run.finished` / `approval.resolved` and also on the tick
+    (`automations/README.md:193`), so a missed event costs at most one tick.
+  - `SlotPool.lease/release` is synchronous, so it has no read-then-listen gap.
+  - The hold or `wait` tool is `raceTimeout` on a stored promise.
+  - The kernel's poller is driven by timers.
+  - There is no MCP elicitation code (`git grep -i elicit` finds nothing).
+
+  **No other instance of the bug.**
+
+### Notes (no action needed to proceed)
+
+- **n1.** `restore.sh` does not drop `./tmp` from an archive. Only archives made from this branch
+  before 3512572 could contain it, and none exist on a deployed box (`main` never had the
+  folder). `verify` and `install` cover it if one is restored.
+- **n2.** On the host, `/run/polvo` shares the size of the host's `/run` tmpfs (about 10% of RAM on
+  Debian) and has no cap of its own. Only polvo writes there, in small and short-lived files, so a
+  per-unit cap is not worth adding now.
+- **n3.** The entrypoint checks that `/run/polvo-tmp` is a tmpfs but not that it has `exec`. A
+  compose override that drops `exec` would make token fetches fail loudly (`askpass` gets
+  EACCES). That is fail-closed and functional only.
+- **n4.** The entrypoint lives in the base image. Rebuild the dev image before the live check, or
+  the stack runs the old entrypoint. That would be harmless on the dev stack, but it is not what
+  was reviewed.
+- **n5.** `approvals.wait` only wakes on decisions made in the same process. The design runs one
+  API process, and the `polvo` CLI goes through the ops socket, so this is not a defect today.
+  It becomes one if the API ever runs as more than one process.
+
+### Readiness
+
+- **(a) The owner's live check with real tokens on the Mac: yes.** The dev stack had no open Major
+  even before this round (N7 was a plain-host issue). Rebuild the image first (n4).
+- **(b) Going on to W8 (installer) and W9 (image publishing): yes.** W9 must close foundation R4:
+  the shipped `app`/`prod` target has never been built on Linux amd64. Before W10 (homelab
+  engine): replay foundation R1 on Docker 29.9.3 with the `perl` AF_ALG probe. The profile at
+  4aa7f2f has no socket rule for family 38, so R1 is closed by reading the profile. It has not
+  been replayed. Also check `ExecPaths=/run/polvo` with an HTTPS token fetch on the box.
+
+### Backlog across both review files
+
+| Id | Grade | State |
+| --- | --- | --- |
+| foundation R1 | Major | Fixed in 4aa7f2f (closed by reading the profile). Replay on Docker 29.9.3 before W10. |
+| foundation R4 | Minor | Open: the homelab run report overclaims. The `app` target was never built on Linux amd64 (gates W9). |
+| foundation R3 | Minor | Documented in 48c8fd6. A repo can still override the sandbox's pnpm settings (accepted risk). |
+| foundation RN4 | Note | The image's secret exclusions are a denylist. |
+| dev-harness N2 gaps | Note | A secret named like build output, and files deeper in the store (accepted). |
+| dev-harness 2nd-round notes | Note | `checkBinds` skips `Type: volume`. List Cursor's `mcp.json` in `written` first. |
+| dev-harness n1-n5 | Note | Above. |
+| live checks | n/a | `ExecPaths=/run/polvo` with an HTTPS token fetch on the box. `findutils` version in the image. |
+
+### What I verified
+
+- I read the full diff of the five commits, the unit, `deploy.sh` install and verify, `backup.sh`,
+  `restore.sh`, `entrypoint.sh`, `compose*.yaml`, `test-isolation.mjs`, `remote.ts`, `proc.ts`,
+  `kernel/harness/env.ts`, `runner.ts` (TMPDIR, finalize order, `runs.wait`),
+  `installer.ts:checkRuns`, the probes, `run-dir.test.ts`, `approvals/service.ts` (`wait`,
+  `settled`), and the other waits listed above.
+- I ran engine `test/approvals/approvals.test.ts` on polvo-pg (Node 26.12.0, forks, maxForks 2):
+  8 passed, including the new race test.
+- I checked `deploy/workspace/seccomp.json` with a script: no `socket` allow rule for family 38
+  (AF_ALG).
+- Not done: the container, the isolation suite, Linux, and the systemd behaviour on a real box
+  (constraints). Those rest on the owner's Linux run and on the live checks above.
