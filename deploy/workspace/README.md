@@ -12,6 +12,7 @@ child process dropped to a pool user. The design is
 | `entrypoint.sh` | Starts the container: firewall first, then the app as `polvo`. |
 | `seccomp.json` | The seccomp profile to run it with, on every runtime. |
 | `compose.yaml` | The stack: `workspace` (this image), `db` (live Postgres), `test-db` (the runs' test Postgres). |
+| `compose.dev.yaml` | The development stack `pnpm dev:stack` runs (target `base`, the repository mounted read-only with its secret files covered, project `polvo-dev`). See docs/dev.md. |
 | `compose.isolation.yaml` | The stack `pnpm test:isolation` runs the isolation suites in (target `base`, the repository mounted read-only, project `polvo-isolation`). See CONTRIBUTING.md. |
 | `compose.homelab.yaml` | The homelab's shape on top of it: bind-mounted data, Postgres on loopback, journald. Not yet used for a cutover. |
 | `env.example` | Template of `polvo.env`: the app's settings and secrets. |
