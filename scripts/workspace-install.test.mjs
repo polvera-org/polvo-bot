@@ -108,11 +108,26 @@ case $1 in
     esac ;;
   volume)
     case $2 in
-      inspect) f="$S/vol-$(key "$3")"; [ -f "$f" ] || exit 1; case "$*" in *--format*) cat "$f" ;; esac; exit 0 ;;
+      inspect)
+        f="$S/vol-$(key "$3")"; [ -f "$f" ] || exit 1
+        case "$*" in
+          *org.polvera.polvo.dir*) cat "$S/voldir-$(key "$3")" 2>/dev/null || printf '<no value>' ;;
+          *--format*) cat "$f" ;;
+        esac
+        exit 0 ;;
       create)
-        shift 2; label=""
-        while [ $# -gt 1 ]; do case $1 in --label) label=${"${2#*=}"}; shift ;; esac; shift; done
-        printf '%s' "$label" >"$S/vol-$(key "$1")"; echo "$1"; exit 0 ;;
+        shift 2; label=""; dir=""
+        while [ $# -gt 1 ]; do
+          case $1 in
+            --label)
+              case $2 in org.polvera.polvo.dir=*) dir=${"${2#*=}"} ;; *) label=${"${2#*=}"} ;; esac
+              shift ;;
+          esac
+          shift
+        done
+        printf '%s' "$label" >"$S/vol-$(key "$1")"
+        [ -z "$dir" ] || printf '%s' "$dir" >"$S/voldir-$(key "$1")"
+        echo "$1"; exit 0 ;;
       rm) rm -f "$S/vol-$(key "$3")" "$S/voldir-$(key "$3")"; exit 0 ;;
       ls)
         [ -f "$S/volls-fail" ] && { echo "Cannot connect to the Docker daemon" >&2; exit 1; }
@@ -412,7 +427,7 @@ test("runtime present: uses it as it is, scoped to its own processes, and instal
   assert.equal(env.POLVO_MEMORY, "5g");
   const l = log(w);
   assert.match(env.POLVO_INSTALL_ID, /^[0-9a-f]{32}$/);
-  const label = `--label org.polvera.polvo.install=${env.POLVO_INSTALL_ID}`;
+  const label = `--label org.polvera.polvo.install=${env.POLVO_INSTALL_ID} --label org.polvera.polvo.dir=${w.dir}`;
   assert.ok(l.includes(`docker volume create ${label} t1_data`), l);
   assert.ok(l.includes(`docker volume create ${label} t1_pgdata`), l);
   assert.match(l, /docker pull ghcr\.io\/polvera-org\/polvo:0\.1\.0/);
@@ -613,7 +628,7 @@ test("Podman only: its socket, the podman CLI, standalone compose, a warning", a
   assert.match(r.all, /Podman: supported with polvo's seccomp profile/);
   assert.match(
     log(w),
-    /^podman volume create --label org\.polvera\.polvo\.install=[0-9a-f]{32} polvo-ws_data$/m,
+    /^podman volume create --label org\.polvera\.polvo\.install=[0-9a-f]{32} --label org\.polvera\.polvo\.dir=\S+ polvo-ws_data$/m,
   );
 });
 
@@ -1169,7 +1184,10 @@ test("B1: a re-run refuses a volume that another install labelled; an install fr
   writeFileSync(path.join(w.state, "vol-polvo-ws_data"), "0123456789abcdef0123456789abcdef");
   let r = run(w, ["--yes", "--no-open"]);
   assert.equal(r.code, 6, r.all);
-  assert.match(r.all, /were not created by it/);
+  assert.match(
+    r.all,
+    /the volumes polvo-ws_data \(install 0123456789abcdef0123456789abcdef\) were made by another polvo install/,
+  );
   // An install made before labels: no POLVO_INSTALL_ID, unlabelled volumes and containers.
   const w2 = await legacyInstall();
   const envFile = path.join(w2.dir, ".env");
@@ -1257,6 +1275,78 @@ test("N3: a container that is there but cannot be read counts as not this instal
   assert.equal(r.code, 6, r.all);
   assert.match(r.all, /container polvo-ws-workspace-1 \(cannot be read\)/);
   assert.doesNotMatch(log(w), /compose .* down\b/);
+});
+
+test("N4: after uninstall and rm -rf of the folder, a reinstall names the left volumes and --delete-orphan-volumes removes only them", async () => {
+  const w = await installed();
+  let r = polvo(w, ["uninstall", "--yes"]);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, /if you remove .* without that, the volumes stay, and only you can delete them/);
+  assert.match(r.all, /install\.sh --project polvo-ws --delete-orphan-volumes/);
+  const oldId = envOf(path.join(w.dir, ".env")).POLVO_INSTALL_ID;
+  rmSync(w.dir, { recursive: true, force: true });
+  // Beside them, another project's unlabelled volume, which must survive.
+  writeFileSync(path.join(w.state, "vol-other_pgdata"), "");
+  r = run(w, ["--yes", "--no-open"]);
+  assert.equal(r.code, 6, r.all);
+  assert.match(r.all, new RegExp(`polvo-ws_data \\(install ${oldId}\\)`));
+  assert.match(r.all, /were made by another polvo install/);
+  assert.match(r.all, /--delete-orphan-volumes/);
+  assert.ok(!existsSync(w.dir));
+  // No terminal and no --yes: nothing deleted.
+  r = run(w, ["--delete-orphan-volumes"]);
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.all, /Deleting these volumes cannot be undone: polvo-ws_data polvo-ws_harness polvo-ws_pgdata/);
+  assert.match(r.all, /needs a terminal to type "delete", or --yes; nothing was deleted/);
+  // The wrong word: nothing deleted.
+  r = run(w, ["--delete-orphan-volumes"], { tty: "yes\n" });
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.all, /cancelled; nothing was deleted/);
+  assert.doesNotMatch(log(w), /volume rm/);
+  // Dry run: nothing deleted.
+  r = run(w, ["--delete-orphan-volumes", "--dry-run", "--yes"]);
+  assert.equal(r.code, 0, r.all);
+  assert.doesNotMatch(log(w), /volume rm/);
+  r = run(w, ["--delete-orphan-volumes"], { tty: "delete\n" });
+  assert.equal(r.code, 0, r.all);
+  for (const v of ["polvo-ws_data", "polvo-ws_harness", "polvo-ws_pgdata"])
+    assert.match(log(w), new RegExp(`^docker volume rm ${v}$`, "m"));
+  assert.ok(existsSync(path.join(w.state, "vol-other_pgdata")));
+  const [p1, p2] = await ports();
+  r = run(w, ["--yes", "--no-open", "--port", String(p1), "--pages-port", String(p2)]);
+  assert.equal(r.code, 0, r.all);
+});
+
+test("N4: --delete-orphan-volumes never deletes an unlabelled volume, a live install's, or one whose containers remain", async () => {
+  // Unlabelled and foreign-labelled volumes under the default names.
+  const w = world();
+  writeFileSync(path.join(w.state, "vol-polvo-ws_data"), "");
+  writeFileSync(path.join(w.state, "vol-polvo-ws_pgdata"), "homelab");
+  let r = run(w, ["--delete-orphan-volumes", "--yes"]);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, /polvo-ws_data: no polvo install label/);
+  assert.match(r.all, /polvo-ws_pgdata: its label \(homelab\) is not a polvo install id; kept/);
+  assert.match(r.all, /no volume to delete/);
+  assert.doesNotMatch(log(w), /volume rm/);
+  // A live install elsewhere made these (its folder still holds its id): kept.
+  const a = await installed();
+  const other = path.join(a.base, "other");
+  r = run(a, ["--delete-orphan-volumes", "--yes", "--dir", other]);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, /the install at .* is still there; kept/);
+  // Its folder gone, but its containers are still there: kept.
+  rmSync(a.dir, { recursive: true, force: true });
+  r = run(a, ["--delete-orphan-volumes", "--yes", "--dir", other]);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, /containers of install [0-9a-f]{32} still exist/);
+  assert.doesNotMatch(log(a), /volume rm/);
+  // This install's own: kept, pointing at polvo uninstall --delete-data.
+  const b = await installed();
+  r = run(b, ["--delete-orphan-volumes", "--yes"]);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, /this install's own .*polvo uninstall --delete-data/);
+  assert.doesNotMatch(log(b), /volume rm/);
+  assert.equal(run(b, ["--uninstall", "--delete-orphan-volumes"]).code, 2);
 });
 
 // ── The polvo command: backup, restore, upgrade, uninstall ──────────────────────────────────

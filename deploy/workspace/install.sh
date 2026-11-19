@@ -11,6 +11,7 @@
 #                                     (that needs --install-runtime=<choice>). It deletes data only
 #                                     together with --uninstall --delete-data, which is the ask
 #   ./install.sh --uninstall [--delete-data]
+#   ./install.sh --project <name> --delete-orphan-volumes   volumes a removed install left behind
 #   ./install.sh --help               every flag
 #
 # Steps: platform, tools, runtime (detect; install only with your yes), compose, resources, dir,
@@ -73,6 +74,9 @@ PROJECT_DEFAULT=polvo-ws
 # Every container, network and volume this install creates carries this label, with the install's
 # own random id as its value (POLVO_INSTALL_ID in .env).
 INSTALL_LABEL=org.polvera.polvo.install
+# Volumes also carry the install dir they were made for, so a later run can tell that install is
+# gone (--delete-orphan-volumes).
+DIR_LABEL=org.polvera.polvo.dir
 # What an install dir holds, and where each comes from in a clone.
 SHIPPED_FILES="compose.yaml seccomp.json env.example postgres.env.example test-postgres.env.example polvo install.sh backup.sh restore.sh"
 
@@ -173,6 +177,7 @@ FROM_UPGRADE=0
 WAIT_RUNTIME=""
 UNINSTALL=0
 DELETE_DATA=0
+ORPHANS=0
 ALLOW_ROOT=0
 ALLOW_UNPINNED=0
 ALLOW_UNVERIFIED=0
@@ -208,6 +213,10 @@ install.sh: install, repair, upgrade or remove polvo in a container (deploy/work
   --uninstall               stop and remove the containers (volumes and dir kept)
   --delete-data             with --uninstall: also delete the volumes that carry this
                             install's label (asks you to type "delete"; --yes is that answer)
+  --delete-orphan-volumes   delete the volumes of --project's names that a removed polvo
+                            install left (its folder gone, none of its containers left). Only
+                            volumes with a polvo install label; names them and asks you to type
+                            "delete" (--yes is that answer). Nothing else runs
   --allow-unpinned          release install with no image digest (the tag could be moved)
   --allow-unverified        release install although gh could not check its signature
   --allow-root              run as root anyway (refused by default: the install lands in your
@@ -257,6 +266,7 @@ while [ $# -gt 0 ]; do
     --json) JSON=1 ;;
     --uninstall) UNINSTALL=1 ;;
     --delete-data) DELETE_DATA=1 ;;
+    --delete-orphan-volumes) ORPHANS=1 ;;
     --allow-root) ALLOW_ROOT=1 ;;
     --allow-unpinned) ALLOW_UNPINNED=1 ;;
     --allow-unverified) ALLOW_UNVERIFIED=1 ;;
@@ -266,6 +276,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 [ "$JSON" -eq 0 ] || exec 1>&2
+[ "$ORPHANS" -eq 0 ] || [ "$UNINSTALL" -eq 0 ] || usage_fail "--delete-orphan-volumes is a command of its own; not with --uninstall"
 
 case $INSTALL_RUNTIME in "" | colima | docker-desktop | get-docker | none) ;; *) usage_fail "--install-runtime is colima, docker-desktop, get-docker or none" ;; esac
 case $WAIT_RUNTIME in "" | *[!0-9]*) [ -z "$WAIT_RUNTIME" ] || usage_fail "--wait-runtime takes seconds" ;; esac
@@ -1151,6 +1162,12 @@ check_ownership() {
     fail "cannot list the containers, networks or volumes on the runtime ($(endpoint_desc)), so it is not known whether the project $PROJECT and its volume names are free. Nothing was changed. Check that the runtime answers ($RT_CLI ps -a; $RT_CLI volume ls), then run this again."
   bad=$(printf '%s\n' "$lines" | sed '/^$/d' | tr '\n' ',' | sed -e 's/,$//' -e 's/,/, /g')
   if [ -n "$bad" ]; then
+    # Only volumes another polvo install labelled (N4): most likely this place's earlier install,
+    # removed with its folder but without --delete-data. Their data cannot be read without that
+    # folder's postgres.env and polvo.env.
+    if [ -z "$(printf '%s\n' "$lines" | sed '/^$/d' | grep -v '^volume [^ ]* (polvo install [0-9a-f]*)$')" ]; then
+      fail "the volumes $(printf '%s\n' "$lines" | sed -n 's/^volume \([^ ]*\) (polvo install \([0-9a-f]*\))$/\1 (install \2)/p' | tr '\n' ',' | sed -e 's/,$//' -e 's/,/, /g') were made by another polvo install, not this one (install id $INSTALL_ID). Most likely an earlier install with project $PROJECT was removed, its folder deleted, without polvo uninstall --delete-data. Nothing was changed. Either put that install's folder back (its .env holds that POLVO_INSTALL_ID) and run install.sh --dir <that folder>; or delete these volumes and their data for good: install.sh --project $PROJECT --delete-orphan-volumes (it names them and asks); or install under another name: --project <name>." 6
+    fi
     hint=""
     if [ "$LEGACY" -eq 1 ] && case $lines in *"(no install label)"*) true ;; *) false ;; esac; then
       hint=" This install was made before install labels: a container without the label counts as its own only when Compose made it from $DIR. If the unlabelled ones are this install's (made from another folder), remove them yourself ($RT_CLI rm -f <name>; containers hold no data, the volumes stay) and run this again."
@@ -1460,7 +1477,7 @@ start_stack() {
     elif [ "$DRY" -eq 1 ]; then
       note "[dry-run] would create volume $v (label $INSTALL_LABEL=$INSTALL_ID)"
     else
-      rt volume create --label "$INSTALL_LABEL=$INSTALL_ID" "$v" >/dev/null || fail "could not create volume $v"
+      rt volume create --label "$INSTALL_LABEL=$INSTALL_ID" --label "$DIR_LABEL=$DIR" "$v" >/dev/null || fail "could not create volume $v"
       note "created volume $v"
     fi
   done
@@ -1530,12 +1547,100 @@ uninstall() {
   exit 0
 }
 
+# ── Volumes a removed install left behind (N4) ──────────────────────────────────────────────
+# An install whose folder was deleted without `polvo uninstall --delete-data` leaves its three
+# volumes, labelled with an id nothing knows any more, so no polvo command deletes them. This
+# deletes those of this project's names, and only when each one: carries a polvo install id (32
+# hex) that is not this install's; was made for a folder (DIR_LABEL, on volumes made since that
+# label exists) that no longer holds an install with that id; and has no container with that id
+# left. Unlabelled volumes and any other label are never touched. The names are listed, then you
+# type "delete" (--yes is that answer).
+delete_orphan_volumes() {
+  local vols v label home ids cur_id doomed="" answer
+  check_platform
+  CUR_STEP=orphans
+  detect_runtime || fail "no container runtime answers; nothing was deleted" 3
+  CUR_STEP=orphans
+  PROJECT=${PROJECT:-$(kv_get "$DIR/.env" COMPOSE_PROJECT_NAME)}
+  PROJECT=${PROJECT:-$PROJECT_DEFAULT}
+  cur_id=$(kv_get "$DIR/.env" POLVO_INSTALL_ID)
+  step orphans start "Volumes of project $PROJECT that a removed polvo install left behind"
+  vols=$(rt volume ls -q 2>/dev/null) || fail "cannot list the volumes on the runtime; nothing was deleted"
+  for v in $(volume_names); do
+    in_list "$v" "$vols" || continue
+    if ! label=$(rt volume inspect "$v" --format "{{index .Labels \"$INSTALL_LABEL\"}}" 2>/dev/null); then
+      note "$v: cannot be read; kept"
+      continue
+    fi
+    label=$(no_value "$label")
+    if [ -z "$label" ]; then
+      note "$v: no polvo install label (made before labels, or not polvo's); kept. Not polvo's to delete"
+      continue
+    fi
+    case $label in *[!0-9a-f]*)
+      note "$v: its label ($label) is not a polvo install id; kept"
+      continue
+      ;;
+    esac
+    if [ "${#label}" -ne 32 ]; then
+      note "$v: its label ($label) is not a polvo install id; kept"
+      continue
+    fi
+    if [ "$label" = "$cur_id" ]; then
+      note "$v: this install's own (install id $label); kept. To delete it: $DIR/bin/polvo uninstall --delete-data"
+      continue
+    fi
+    home=$(no_value "$(rt volume inspect "$v" --format "{{index .Labels \"$DIR_LABEL\"}}" 2>/dev/null || true)")
+    if [ -n "$home" ] && [ "$(kv_get "$home/.env" POLVO_INSTALL_ID)" = "$label" ]; then
+      note "$v: the install at $home is still there; kept. To delete it: $home/bin/polvo uninstall --delete-data"
+      continue
+    fi
+    ids=$(rt ps -a -q --filter "label=$INSTALL_LABEL=$label" 2>/dev/null) || fail "cannot list the containers on the runtime; nothing was deleted"
+    if [ -n "$ids" ]; then
+      note "$v: containers of install $label still exist ($RT_CLI ps -a --filter label=$INSTALL_LABEL=$label); kept"
+      continue
+    fi
+    note "$v: made by polvo install $label${home:+ for $home}, which is gone"
+    doomed="$doomed $v"
+  done
+  if [ -z "$doomed" ]; then
+    step orphans finished "no volume to delete"
+    exit 0
+  fi
+  human ""
+  human "Deleting these volumes cannot be undone:$doomed"
+  human "They hold that install's database (every account, chat and saved login), its repositories,"
+  human "memory and agent homes, and its CLIs. Without its folder's postgres.env and polvo.env they"
+  human "cannot be used again; a backup file made with polvo backup is the way to keep the data."
+  if [ "$DRY" -eq 1 ]; then
+    note "[dry-run] would run: $RT_CLI volume rm$doomed"
+    step orphans finished "dry run: nothing deleted"
+    exit 0
+  fi
+  if [ "$YES" -eq 1 ]; then
+    answer=delete
+  elif interactive; then
+    printf 'Type "delete" to delete%s: ' "$doomed" >&2
+    read -r answer <"$TTY" || answer=""
+  else
+    fail "deleting needs a terminal to type \"delete\", or --yes; nothing was deleted"
+  fi
+  [ "$answer" = delete ] || fail "cancelled; nothing was deleted"
+  for v in $doomed; do
+    rt volume rm "$v" >/dev/null || fail "could not delete $v (in use?); the ones before it are deleted"
+    note "deleted volume $v"
+  done
+  step orphans finished "deleted:$doomed"
+  exit 0
+}
+
 # ── Main ────────────────────────────────────────────────────────────────────────────────────
 EXISTING=0
 EXISTING_DIR=0
 [ ! -f "$DIR/.polvo-install" ] || EXISTING_DIR=1
 main() {
   [ "$UNINSTALL" -eq 0 ] || uninstall
+  [ "$ORPHANS" -eq 0 ] || delete_orphan_volumes
   [ "$DRY" -eq 0 ] || human "Dry run: nothing will be changed; every change is printed instead."
   check_platform
   check_tools

@@ -675,7 +675,8 @@ EOF
     [ -z "$kept" ] || warn "if you are sure that$kept belong to this polvo and to nothing else, delete them yourself: $RT_CLI volume rm$kept"
   else
     say "kept the volumes $DATA_VOLUME, $PG_VOLUME and $HARNESS_VOLUME"
-    say "to delete the data later (cannot be undone): $(printf '%s ' "$RT_CLI" volume rm "$DATA_VOLUME" "$PG_VOLUME" "$HARNESS_VOLUME")"
+    say "to delete the data later (cannot be undone): $DIR/bin/polvo uninstall --delete-data"
+    say "if you remove $DIR without that, the volumes stay, and only you can delete them: their install id goes with the folder, so no polvo command takes them as its own (a new install with project $PROJECT stops at them). Then: install.sh --project $PROJECT --delete-orphan-volumes, or $(printf '%s ' "$RT_CLI" volume rm "$DATA_VOLUME" "$PG_VOLUME" "$HARNESS_VOLUME" | sed 's/ $//')"
   fi
   say "the settings and secrets stay in $DIR. CREDENTIALS_MASTER_KEY in $DIR/polvo.env is the only key to the saved logins in any backup made without --include-secrets; keep a copy before you remove the folder: rm -rf $DIR"
   case $RT_OWNED in

@@ -597,6 +597,7 @@ and every variable of [Settings Compose reads](#settings-compose-reads)) are ign
 | `--no-open`, `--no-start` | Skip the browser; write files and settings only. |
 | `--json` | One JSON line per step on stdout, `{"step":"…","status":"start\|ok\|skip\|warn\|ask\|fail\|finished","message":"…"}`; all other output on stderr; no questions. For the Mac app that will wrap this script. |
 | `--uninstall [--delete-data]` | See [Uninstall](#uninstall). |
+| `--delete-orphan-volumes` | With `--project`: delete the volumes a removed install left behind. See [Uninstall](#uninstall). |
 | `--allow-unpinned` | A release install with no image digest (by tag only). |
 | `--allow-unverified` | A release install although `gh` could not verify its signature. |
 | `--allow-root` | Run as root anyway (refused by default). |
@@ -740,6 +741,22 @@ Backup files are never touched. It never removes the install dir (it holds
 `CREDENTIALS_MASTER_KEY`, the only key to backups made without secrets) or the runtime; it prints
 how (`rm -rf <dir>`; for a Colima it installed, `colima delete polvo` and
 `brew uninstall colima docker docker-compose`).
+
+**Removing the folder without `--delete-data` leaves the volumes behind**, and the install id
+that made them goes with the folder: no `polvo` command takes them as its own any more, and a new
+install with the same `--project` stops at them (exit 6, naming them and the id in their label).
+They cannot be used again without the old folder's `postgres.env` and `polvo.env`. Either put the
+old folder back, or delete them:
+
+```sh
+install.sh --project <name> --delete-orphan-volumes   # lists them, asks you to type "delete"
+```
+
+It looks only at the three volume names of that project, and deletes one only when it carries a
+polvo install id that is not the current install's, the folder it was made for (the label
+`org.polvera.polvo.dir`, on volumes made since that label exists) no longer holds an install with
+that id, and no container with that id is left. An unlabelled volume, or one with any other label,
+is never deleted. `--yes` is the answer to the question; `--dry-run` only lists.
 
 ### What has been tried
 
