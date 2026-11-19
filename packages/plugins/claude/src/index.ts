@@ -53,3 +53,4 @@ export {
   sandboxCacheRoot,
   type DevSandbox,
 } from "./settings.js";
+export { CLAUDE_CLI_PIN } from "./pin.js";

@@ -82,3 +82,4 @@ export {
   toolSummary,
   type CursorStreamState,
 } from "./stream.js";
+export { CURSOR_CLI_PIN } from "./pin.js";
