@@ -5,7 +5,7 @@ import { chmod, chown, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/p
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { SETPRIV_BIN } from "@polvo/kernel/harness";
+import { SETPRIV_BIN, execCapture } from "@polvo/kernel/harness";
 import { createWorkspaces } from "@polvo/workspaces";
 
 import { afterAll, afterEach, describe, expect, it } from "vitest";
@@ -73,41 +73,48 @@ describe.skipIf(!IN_CONTAINER)("isolation: removeRunDir as the run user", () => 
     expect(await readFile(f.files.scratch!, "utf8")).toBe("secret\n");
   });
 });
-
 // Review N1 and m7: another process of the run user (a second run of the space, a daemon) keeps
 // filling a folder of the run with a tree it opens to everyone (0777, so the host's own pass
-// really walks it) and swapping `a/b` for a link to a folder of the host's. Each round the run
-// folder is made again and removed.
+// really walks it) and swapping `a/b` for a link to a folder of the host's, while a second loop
+// of it refills the folder without pause. The run folder is made again and removed, round after
+// round, until the race is shown to have happened, under a generous time cap:
 //
 // - The control runs the old primitive, a recursive delete by path as the host (Node's `rm`,
-//   kept here only), against the same attacker: it must lose a file of the canary at least once,
-//   which proves the race is real and steers a path walk.
-// - Then `removeRunDir` against the same attacker, in the run's TMPDIR and in a host-owned
-//   harness folder (`cursor-config`, 2770): the canary survives every round, and a counter shows
-//   the host's own `find` pass started on attacker content in many rounds (a stand-in for
-//   setpriv lists the folder, as the host, right after the run user's pass).
+//   kept here only), against the same attacker, until it loses a file of the canary. That proves
+//   the race is real and steers a path walk on this machine.
+// - Then `removeRunDir`, with the attacker in the run's TMPDIR and in a host-owned harness folder
+//   (`cursor-config`, 2770), until the host's own `find` pass has started on attacker content in
+//   ENTERED rounds (a stand-in for setpriv lists the folder, as the host, right after the run
+//   user's pass) and SWAPS links were swapped in. The canary must be whole at the end.
 //
-// What it does not prove: that no interleaving at all can steer `find`. That rests on how GNU
-// find walks (fts: O_NOFOLLOW opens relative to the parent's fd, unlinkat), not on this test.
+// Each fails only when its cap passes first. What it does not prove: that no interleaving at all
+// can steer `find`. That rests on how GNU find walks (fts: O_NOFOLLOW opens relative to the
+// parent's fd, unlinkat), not on this test.
 //
-// Measured once in the development stack's container (Docker Desktop, arm64), with this file's
-// logic run by hand: the control lost canary files in 5 runs of 5 (4 to 29 files of 50); with a
-// 5 ms link hold instead of 20 it missed once in 4. removeRunDir: 519 and 537 rounds, 300 and
-// 285 links swapped in, the host's pass started on attacker content in 20 and 23 rounds, canary
-// whole. If the control fails on a machine, the race there is too slow to mean anything.
+// Measured in the development stack's container (Docker Desktop, arm64), this file's logic run by
+// hand: the control lost canary files within 2.6 to 3.9 s; removeRunDir reached its counts within
+// 2.6 to 5.4 s (180 to 384 rounds, 104 to 220 swaps), canary whole every time.
 const FILES = 50;
+const ENTERED = 20;
+const SWAPS = 50;
 const SWAPPER = [
   "n=0",
   "end=$(( $(date +%s) + $3 ))",
   'files=""; i=0; while [ $i -lt $4 ]; do files="$files f$i"; i=$((i + 1)); done',
-  'while [ "$(date +%s)" -lt "$end" ]; do',
+  // A function's $1.. are its own arguments: keep the control folder in a variable.
+  "ctl=$5",
+  'go() { [ ! -e "$ctl/stop" ] && [ "$(date +%s)" -lt "$end" ]; }',
+  // The refiller: something of the attacker's is in the folder at almost any moment.
+  '( while go; do mkdir -m 0777 "$1/z"; chmod 0777 "$1/z"; touch "$1/z/f" "$1/y"; sleep 0.01; done ) 2>/dev/null &',
+  "while go; do",
   '  chmod 0777 "$1"',
   '  mkdir -m 0777 "$1/a" "$1/a/b" "$1/a/b/c"',
   '  chmod 0777 "$1/a" "$1/a/b" "$1/a/b/c"',
   '  (cd "$1/a/b/c" && touch $files)',
-  '  mv "$1/a/b" "$1/a/old" && ln -s "$2" "$1/a/b" && n=$((n + 1)) && sleep 0.02',
+  '  mv "$1/a/b" "$1/a/old" && ln -s "$2" "$1/a/b" && n=$((n + 1)) && echo "$n" > "$ctl/swaps" && sleep 0.02',
   '  rm -f "$1/a/b"; mv "$1/a/old" "$1/a/x"; rm -rf "$1/a/x"',
   "done 2>/dev/null",
+  "wait",
   'echo "$n"',
   "exit 0",
 ].join("\n");
@@ -139,30 +146,70 @@ async function makeRunDir(runDir: string): Promise<void> {
   await chmod(cfg, 0o2770);
 }
 
-/** Makes and removes the run folder until the attacker in `dir` stops (or `until` holds). */
+interface RaceResult {
+  rounds: number;
+  swaps: number;
+  capped: boolean;
+  error: string | null;
+  stderr: string;
+}
+
+/**
+ * Makes and removes the run folder while the attacker works in `dir`, until `enough` holds or
+ * `capSeconds` pass. The attacker stops when told (a file in a folder it can read and write).
+ */
 async function race(o: {
   runDir: string;
   dir: string;
   canary: string;
-  seconds: number;
+  capSeconds: number;
   remove: () => Promise<void>;
-  until?: () => Promise<boolean>;
-}): Promise<{ rounds: number; swaps: number; error: string | null; stderr: string }> {
+  enough: (r: { rounds: number; swaps: number }) => Promise<boolean>;
+}): Promise<RaceResult> {
+  const ctl = path.join(DATA, "runs", `race-${newHex()}`);
+  extra.push(ctl);
+  await mkdir(ctl);
+  await chmod(ctl, 0o777);
+  const swapsNow = async () =>
+    Number((await readFile(path.join(ctl, "swaps"), "utf8").catch(() => "0")).trim()) || 0;
   await makeRunDir(o.runDir);
-  const swapper = shAs(A, SWAPPER, o.dir, o.canary, String(o.seconds), String(FILES));
-  let done = false;
-  void swapper.finally(() => {
-    done = true;
+  const attacker = execCapture(
+    "/bin/sh",
+    ["-c", SWAPPER, "sh", o.dir, o.canary, String(o.capSeconds), String(FILES), ctl],
+    {
+      env: { PATH: "/usr/bin:/bin", LC_ALL: "C", HOME: "/nonexistent" },
+      runAs: A,
+      timeoutMs: (o.capSeconds + 30) * 1000,
+      cwd: "/",
+    },
+  );
+  let over = false;
+  void attacker.finally(() => {
+    over = true;
   });
+  const until = Date.now() + o.capSeconds * 1000;
   let rounds = 0;
-  while (!done && !(await (o.until?.() ?? false))) {
+  let capped = false;
+  for (;;) {
+    if (await o.enough({ rounds, swaps: await swapsNow() })) break;
+    if (over || Date.now() > until) {
+      capped = true;
+      break;
+    }
     await makeRunDir(o.runDir);
     await new Promise((r) => setTimeout(r, 5));
     await o.remove();
     rounds += 1;
   }
-  const s = await swapper;
-  return { rounds, swaps: Number(s.stdout.trim()), error: s.error, stderr: s.stderr };
+  await writeFile(path.join(ctl, "stop"), "");
+  const s = await attacker;
+  return {
+    rounds,
+    swaps: Math.max(Number(s.stdout.trim()) || 0, await swapsNow()),
+    capped,
+    error: s.error,
+    stderr: s.stderr,
+  };
 }
 
 /**
@@ -209,17 +256,16 @@ describe.skipIf(!IN_CONTAINER)(
         runDir: f.dirs.runDir!,
         dir: path.join(f.dirs.runDir!, "cursor-config"),
         canary,
-        seconds: 12,
+        capSeconds: 60,
         remove: () => rm(f.dirs.runDir!, { recursive: true, force: true }).catch(() => undefined),
-        until: async () => (await canaryLeft(canary)) < FILES,
+        enough: async () => (await canaryLeft(canary)) < FILES,
       });
       expect(r.error, r.stderr).toBeNull();
-      expect(r.swaps, "links swapped in").toBeGreaterThan(0);
-      // If this fails, the race below proves nothing on this machine: say so, do not loosen it.
-      expect(await canaryLeft(canary), `canary intact after ${r.rounds} rounds`).toBeLessThan(
-        FILES,
-      );
-    }, 60_000);
+      // Capped: the race on this machine never steered the old delete, so the tests below would
+      // prove nothing here. Say so; do not loosen it.
+      expect(r.capped, `canary intact after ${r.rounds} rounds, ${r.swaps} swaps`).toBe(false);
+      expect(await canaryLeft(canary)).toBeLessThan(FILES);
+    }, 120_000);
 
     for (const where of ["tmp", "cursor-config"]) {
       it(`removeRunDir never steers into the canary (attacker in ${where})`, async () => {
@@ -232,21 +278,23 @@ describe.skipIf(!IN_CONTAINER)(
           runDir,
           dir: path.join(runDir, where === "tmp" ? path.basename(runTmpOf(runDir)) : where),
           canary,
-          seconds: 8,
+          capSeconds: 90,
           remove: () => removeRunDir(runDir, A, true, ws),
+          enough: async ({ swaps }) => swaps >= SWAPS && (await entered()) >= ENTERED,
         });
         await removeRunDir(runDir, A, true, ws);
 
         // What matters: the host's folder survived every round.
         expect(await canaryLeft(canary)).toBe(FILES);
         expect(await exists(runDir)).toBe(false);
-        // And it was raced: the attacker ran to its end swapping links in, and the host's own
-        // pass started on its content in many rounds.
+        // And it was raced: links were swapped in, and the host's own pass started on attacker
+        // content, enough times before the cap.
         expect(r.error, r.stderr).toBeNull();
-        expect(r.swaps, "links swapped in").toBeGreaterThan(20);
-        expect(r.rounds).toBeGreaterThan(10);
-        expect(await entered(), `of ${r.rounds} rounds`).toBeGreaterThan(5);
-      }, 60_000);
+        expect(
+          r.capped,
+          `cap reached: ${r.rounds} rounds, ${r.swaps} swaps, ${await entered()} entered`,
+        ).toBe(false);
+      }, 150_000);
     }
   },
 );
