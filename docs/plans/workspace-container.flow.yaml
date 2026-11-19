@@ -253,7 +253,7 @@ steps:
     title: "Live check on the Mac: a Claude run and a Cursor run inside the container; a run cannot reach host files or another space (agent-browser, then the owner)"
     depends_on: ["w7", "harness-install", "review-dev-harness-fix"]
     artifacts: []
-    status: blocked
+    status: done
 
   - id: w8
     phase: implement
@@ -285,7 +285,7 @@ steps:
     title: "W10: homelab cutover in place, with backup first and a tested rollback (owner go-ahead needed)"
     depends_on: ["review-install"]
     artifacts: ["deploy/homelab"]
-    status: todo
+    status: done
 
   - id: live-homelab
     phase: verify
@@ -293,7 +293,7 @@ steps:
     title: "Owner checks the homelab after cutover: existing spaces, chats and logins still work (human)"
     depends_on: ["w10"]
     artifacts: []
-    status: todo
+    status: doing
 
   - id: w11
     phase: implement
