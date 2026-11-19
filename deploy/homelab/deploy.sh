@@ -844,7 +844,7 @@ cmd_verify() {
   run_last=$((20000 + 100 * maxruns - 1))
   local chain
   chain=$(nft list chain inet polvo harness_out 2>/dev/null || true)
-  if grep -q "ip daddr 127.0.0.0/8 tcp dport 20000-$run_last accept" <<<"$chain"; then
+  if grep -q "ip daddr 127.0.0.1 tcp dport 20000-$run_last accept" <<<"$chain"; then
     pass "the run slots' rule opens loopback 20000-$run_last to the pool (POLVO_MAX_RUNS=$maxruns)"
   else fail "the loaded table has no rule for loopback 20000-$run_last: rerun install after changing POLVO_MAX_RUNS"; fi
   # The rule must expose nothing that is already there: no listener in the range. A run's own
@@ -863,9 +863,15 @@ cmd_verify() {
   if grep -q 'oifname "lo" ct direction reply accept' <<<"$chain"; then
     pass "loopback replies to a pool user's own connections pass (ct direction reply)"
   else fail "the loaded table has no loopback reply rule: rerun install"; fi
-  if grep -q "ip daddr 127.0.0.0/8 tcp dport $eph_first-$eph_last accept" <<<"$chain"; then
+  if grep -q "ip daddr 127.0.0.1 tcp dport $eph_first-$eph_last accept" <<<"$chain"; then
     pass "the ephemeral rule opens loopback $eph_first-$eph_last to the pool (ip_local_port_range)"
   else fail "the loaded table has no rule for loopback $eph_first-$eph_last (ip_local_port_range changed? rerun install)"; fi
+  # The port rules name 127.0.0.1 only, not the rest of 127.0.0.0/8 (foundation review B1:
+  # Docker's resolver listens on 127.0.0.11). The firewall's answer is "No route to host"; without
+  # it nothing listens there and the answer would be "Connection refused".
+  if as_pool "$uid" bash -c "exec 3<>/dev/tcp/127.0.0.2/$eph_last" 2>&1 | grep -q 'No route to host'; then
+    pass "$first_user is refused 127.0.0.2:$eph_last (the port rules name 127.0.0.1 only)"
+  else fail "$first_user was not refused by the firewall on 127.0.0.2:$eph_last: the table predates the 127.0.0.1-only rules (rerun install)"; fi
   rt_js='const net = require("net");
 const srv = net.createServer((s) => s.end("ok"));
 srv.on("error", (e) => { console.error(e.message); process.exit(2); });

@@ -216,9 +216,9 @@ How leads and children work: [orchestration.md](orchestration.md). From the orch
 space on the host is the owner's.
 
 - **Ephemeral loopback ports (M2).** `polvo.nft` lets pool users connect to the ephemeral port
-  range (`net.ipv4.ip_local_port_range`, read by `deploy.sh install`) on loopback addresses only
-  (`127.0.0.0/8`, `::1`), so a test server bound to port 0 works. That also reaches every other
-  loopback listener in the range, of any user: another space's test servers, the DevTools port of
+  range (`net.ipv4.ip_local_port_range`, read by `deploy.sh install`) on `127.0.0.1` and `::1`
+  only, so a test server bound to port 0 works. That also reaches every other listener on those
+  two addresses in the range, of any user: another space's test servers, the DevTools port of
   a headless browser an agent started with `--remote-debugging-port=0` (no authentication),
   and anything the owner runs on a random loopback port (language servers; Jupyter and VS Code
   server have their own keys or tokens). polvo binds no port 0 in production. `deploy.sh verify`

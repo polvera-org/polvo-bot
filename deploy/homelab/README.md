@@ -285,9 +285,11 @@ sudo chown root:polvo /etc/polvo/polvo.env && sudo chmod 0640 /etc/polvo/polvo.e
    - TCP to ports 4421 (tool proxy), 4422 (egress proxy) and 4423 (model proxy, which adds the
      Claude token host-side);
    - TCP to the test Postgres port (only when `POLVO_TEST_PG_URL` is set), the run slots' ports
-     and the ephemeral port range, each only to a loopback address (`127.0.0.0/8`, `::1`), not to
-     the host's own LAN or tailnet address. The slots' ports are where a run's own test servers
-     listen (`POLVO_PORT_BASE`); the ephemeral range is for a test server bound to port 0;
+     and the ephemeral port range. The slots' ports are where a run's own test servers listen
+     (`POLVO_PORT_BASE`); the ephemeral range is for a test server bound to port 0;
+   - every one of the above only to `127.0.0.1` or `::1`: not to the rest of `127.0.0.0/8` (in
+     the workspace container, Docker's DNS resolver listens on `127.0.0.11`), and not to the
+     host's own LAN or tailnet address;
    - reply packets (`ct direction reply`) of a connection someone else opened, so a pool user's
      own test server can answer its own client.
 
