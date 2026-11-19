@@ -105,10 +105,24 @@ environment and secrets), and with `NET_ADMIN` it can rewrite the firewall. Anyo
 ## The seccomp profile
 
 `seccomp.json` is Docker's default profile with three changes, and nothing else. The base is
-`seccomp/default.json` of `github.com/moby/profiles/seccomp` v0.1.0, the version Docker Engine
-29.1.3 builds in (its `go.mod`). The changes refuse namespace creation even to a process that
-holds `CAP_SYS_ADMIN`; Docker's default already refuses it to everyone else, and this container
-never has that capability:
+`seccomp/default.json` of `github.com/moby/profiles`, tag `seccomp/v0.3.0` (commit `4b8214f`, git
+blob `6e5e47e`), the newest release. Docker Engine 29.1.3 (Docker Desktop) builds in v0.1.0 and
+Docker Engine 29.9.3 (the homelab) builds in v0.2.4 (each engine's `go.mod`). The three versions
+differ only in the `socket` rule, and each is stricter than the one before, so the newest is at
+least as strict as the default of either engine everywhere:
+
+- v0.1.0 allows every socket family but `AF_VSOCK` (40);
+- v0.2.4 also refuses `AF_ALG` (38, the kernel crypto API) and every family above 45;
+- v0.3.0 also refuses the obsolete families `AF_AX25`, `AF_IPX`, `AF_APPLETALK`, `AF_NETROM`,
+  `AF_ROSE`, `AF_DECnet`, `AF_ECONET`, `AF_ATMSVC`, `AF_IRDA`, `AF_WANPIPE`, `AF_ISDN` and
+  `AF_CAIF`.
+
+v0.2.4 and v0.3.0 also add `SCMP_ARCH_LOONGARCH64` to `archMap`; an engine only reads the entry
+for its own architecture. No syscall name and no `includes`/`excludes` key is new since v0.1.0,
+and Docker Desktop 29.1.3 loads the file.
+
+The changes refuse namespace creation even to a process that holds `CAP_SYS_ADMIN`; Docker's
+default already refuses it to everyone else, and this container never has that capability:
 
 - `clone`, `clone3` and `unshare` are taken out of the rule that allows a list of syscalls to
   holders of `CAP_SYS_ADMIN`;
@@ -117,9 +131,19 @@ never has that capability:
 - the rule that makes `clone3` return `ENOSYS` (the C library then falls back to `clone`) no
   longer excludes holders of `CAP_SYS_ADMIN`.
 
-Diffed by script against that `default.json`, rule by rule: `defaultAction`, `defaultErrnoRet`
-(`EPERM`) and `archMap` are equal, both have 31 rules, and only rules 15 to 18 differ, as above.
-Re-diff when Docker Engine moves to another `moby/profiles/seccomp` version.
+`scripts/seccomp-profile.mjs` builds the file and checks it. It fetches each pinned upstream
+`default.json` (v0.1.0, v0.2.4, v0.3.0) by commit and refuses one whose blob hash differs, then
+checks two things: the file is exactly v0.3.0 with the three changes, and it allows no syscall rule
+or socket family that any of the three refuses. From the repository root:
+
+```sh
+node scripts/seccomp-profile.mjs           # check; exit 1 lists each difference
+node scripts/seccomp-profile.mjs --write   # rewrite seccomp.json from the newest pin
+```
+
+When Docker Engine moves to another `moby/profiles/seccomp` version, or upstream releases one, add
+it to `PINS` in the script (the last entry is the base), run `--write`, read the diff, and update
+this section.
 
 Why ship a profile at all: Podman's default lets any process create user namespaces, and the
 result must be the same on every runtime (design 14, amendment 4). Why Docker's and not Podman's
@@ -132,7 +156,9 @@ from kernel 4.8), `process_vm_readv`/`writev`, `pidfd_getfd`, `get_mempolicy`, `
 on a capability. All of those now follow Docker's rules. The `clone` rule reads the flags from the
 first argument, which is right on arm64 and amd64; s390 has its own rule. Checked on Docker Desktop
 (arm64): with this profile and no-new-privileges, `keyctl show @u` as a pool uid is refused, and
-`unshare --user` is refused. Not yet run under Podman.
+`unshare --user` is refused; so is an `AF_ALG` socket, which Docker Desktop's own default allows.
+The isolation suite (`privilege-drop.test.ts`) asserts the `unshare` and `AF_ALG` refusals as a
+pool uid. Not yet run under Podman.
 
 ## Health
 

@@ -72,6 +72,21 @@ describe.skipIf(!IN_CONTAINER)("isolation: the privilege drop", () => {
     expect(r.stderr).toMatch(/Operation not permitted/);
   });
 
+  it("refuses the child an AF_ALG socket, and still gives it AF_UNIX (seccomp profile)", async () => {
+    // AF_ALG (38) is the kernel crypto API; Docker's default refuses it from moby/profiles v0.2.4
+    // (deploy/workspace/README.md). It needs no capability, so EPERM here is the profile.
+    const open = (family: string) =>
+      as(A, "/usr/bin/python3", [
+        "-c",
+        `import socket; socket.socket(${family}, socket.SOCK_SEQPACKET)`,
+      ]);
+    const unix = await open("socket.AF_UNIX");
+    expect(unix.ok, unix.stderr).toBe(true);
+    const alg = await open("socket.AF_ALG");
+    expect(alg.ok).toBe(false);
+    expect(alg.stderr).toMatch(/Operation not permitted/);
+  });
+
   it("runs this suite with exactly the API's capabilities, and NET_ADMIN is in no set", async () => {
     const mine = statusFields(await readFile("/proc/self/status", "utf8"));
     const api = statusFields(await readFile(`/proc/${await apiPid()}/status`, "utf8"));
