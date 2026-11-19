@@ -70,6 +70,19 @@ async function withClient<T>(url: string, fn: (c: pg.Client) => Promise<T>): Pro
   }
 }
 
+/**
+ * Admin work on the test server, one at a time across every engine on it: provisioning a slot also
+ * revokes CONNECT on every open slot database, and two of those at once update the same catalog
+ * row ("tuple concurrently updated"). A session advisory lock, released when the client ends.
+ */
+const ADMIN_LOCK = 0x706f6c766f74; // "polvot"
+async function withAdminClient<T>(url: string, fn: (c: pg.Client) => Promise<T>): Promise<T> {
+  return withClient(url, async (c) => {
+    await c.query("select pg_advisory_lock($1)", [ADMIN_LOCK]);
+    return fn(c);
+  });
+}
+
 /** `url` with another database name. */
 function withDatabase(url: string, database: string): string {
   const u = new URL(url);
@@ -107,7 +120,10 @@ export function createTestDatabases(d: TestDatabasesDeps): TestDatabases {
   // The admin password is never handed out, but a driver error may quote the URL.
   const adminPassword = decodeURIComponent(new URL(d.adminUrl).password);
   const registerSecrets = () =>
-    d.redactor.setSource(REDACTOR_SOURCE, [adminPassword, ...[...passwords.values()].flat()].filter(Boolean));
+    d.redactor.setSource(
+      REDACTOR_SOURCE,
+      [adminPassword, ...[...passwords.values()].flat()].filter(Boolean),
+    );
   registerSecrets();
 
   async function prepareTemplate(): Promise<void> {
@@ -138,7 +154,7 @@ export function createTestDatabases(d: TestDatabasesDeps): TestDatabases {
 
   async function sweep(): Promise<void> {
     if (stopped || !started) return;
-    await withClient(d.adminUrl, closeSlotDatabases).catch((err: unknown) =>
+    await withAdminClient(d.adminUrl, closeSlotDatabases).catch((err: unknown) =>
       d.log.warn({ err: d.redactor.redactError(err) }, "test databases: the CONNECT sweep failed"),
     );
   }
@@ -155,7 +171,7 @@ export function createTestDatabases(d: TestDatabasesDeps): TestDatabases {
     const password = randomBytes(24).toString("hex");
     passwords.set(slot, [...(passwords.get(slot) ?? []), password].slice(-KEEP_PASSWORDS));
     registerSecrets();
-    await withClient(d.adminUrl, async (c) => {
+    await withAdminClient(d.adminUrl, async (c) => {
       // The test server restarted since start (tmpfs: empty again): template1 needs its
       // extensions back before the slot's database is copied from it.
       if (templateFor !== null) {
@@ -217,7 +233,8 @@ export function createTestDatabases(d: TestDatabasesDeps): TestDatabases {
       if (!Number.isInteger(slot) || slot < 0 || slot > MAX_SLOT)
         return Promise.reject(new Error(`no such slot: ${slot}`));
       // Never hand out an address on the live server, even if `start` was skipped.
-      if (sameServerAddress(d.adminUrl, d.liveUrl)) return Promise.reject(new Error(LIVE_SERVER_MESSAGE));
+      if (sameServerAddress(d.adminUrl, d.liveUrl))
+        return Promise.reject(new Error(LIVE_SERVER_MESSAGE));
       // Serialised per slot.
       const next = (chains.get(slot) ?? Promise.resolve())
         .catch(() => undefined)
@@ -277,7 +294,8 @@ export async function startTestDatabases(
 
   const ready = () => {
     reason = null;
-    if (failures > 0) o.log.info({ attempts: failures + 1 }, "test databases: started after retrying");
+    if (failures > 0)
+      o.log.info({ attempts: failures + 1 }, "test databases: started after retrying");
     o.onReady();
   };
   const failed = (err: unknown) => {
