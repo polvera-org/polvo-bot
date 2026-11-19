@@ -298,3 +298,55 @@ export const harnessInstallSchema = z.object({
   error: z.string().nullable(),
 });
 export type HarnessInstallDto = z.infer<typeof harnessInstallSchema>;
+
+/**
+ * `GET|POST /plugins/:id/sign-in`: signing a harness CLI in from the app (Claude Code's
+ * `setup-token`, run on the server). `available: false` with a `reason` where the server cannot
+ * (outside the workspace container) or while someone else is signing in; the page then offers
+ * pasting a token. `session` is the caller's own sign-in, running or just ended.
+ */
+export const harnessSignInStateSchema = z.enum([
+  "starting",
+  "waiting",
+  "checking",
+  "signed_in",
+  "failed",
+  "cancelled",
+  "expired",
+]);
+export type HarnessSignInState = z.infer<typeof harnessSignInStateSchema>;
+export const harnessSignInSchema = z.object({
+  pluginId: z.string(),
+  name: z.string(),
+  available: z.boolean(),
+  reason: z.string().nullable(),
+  /** The CLI is installed where the sign-in runs it; false: install it first. */
+  installed: z.boolean(),
+  session: z
+    .object({
+      id: z.string().uuid(),
+      state: harnessSignInStateSchema,
+      /** The sign-in link while the server waits for the code; always https on Claude's pages. */
+      url: z.string().url().nullable(),
+      expiresAt: z.string(),
+      /** What went wrong, written for the owner. */
+      error: z.string().nullable(),
+    })
+    .nullable(),
+});
+export type HarnessSignInDto = z.infer<typeof harnessSignInSchema>;
+
+/** `POST /plugins/:id/sign-in/code`: the code the sign-in page showed, pasted. Never echoed. */
+export const harnessSignInCodeInput = z.object({
+  sessionId: z.string().uuid(),
+  code: z
+    .string()
+    .min(1)
+    .max(1024)
+    .regex(/^[\x20-\x7e\t\r\n]+$/, "Paste the code as it was shown."),
+});
+export type HarnessSignInCodeInput = z.infer<typeof harnessSignInCodeInput>;
+
+/** `POST /plugins/:id/sign-in/cancel`. */
+export const harnessSignInCancelInput = z.object({ sessionId: z.string().uuid() });
+export type HarnessSignInCancelInput = z.infer<typeof harnessSignInCancelInput>;
