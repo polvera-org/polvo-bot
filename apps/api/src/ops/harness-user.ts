@@ -1,6 +1,6 @@
 // The agent user pool (architecture 14.2), moved out of the composition root (H-20).
 import { getSpace, isUniqueViolation, listSpaces, updateSpace, withLandlordDb } from "@polvo/db";
-import { uidHasProcesses } from "@polvo/engine";
+import { killUidProcesses } from "@polvo/engine";
 import type { SpaceRef } from "@polvo/kernel";
 
 import type { ApiConfig } from "../config.js";
@@ -12,15 +12,18 @@ import { heldUids } from "./held-uids.js";
  * extend it. Race-safe: `harness_uid` is unique, so a lost race retries with the next free uid. A
  * uid a deleted space still has files under is not free (held-uids.ts), and neither is one that
  * still runs a process (foundation review M1: a daemon a deleted space's agent left with `setsid`
- * would become the new space's run user). `busy` asks that as the uid itself (the API may not see
- * other uids' processes); tests replace it. When it cannot tell, the space does not open.
+ * would become the new space's run user). A pool uid no space owns has no legitimate process, so
+ * `stop` kills every process of it, as the uid itself (`kill -9 -1`), rather than looking: on the
+ * plain host /proc is hidepid (ProtectProc=invisible), and a non-dumpable process is invisible even
+ * to its own uid, while the signal still reaches it (re-check R2). A uid `stop` reports as not
+ * cleared is skipped; tests replace it. When it fails, the space does not open.
  */
 export async function ensureHarnessUser(
   config: Pick<ApiConfig, "isolation" | "agentPool" | "dataDir">,
   space: SpaceRef,
-  o: { busy?: (uid: number) => Promise<boolean> } = {},
+  o: { stop?: (uid: number) => Promise<boolean> } = {},
 ): Promise<void> {
-  const busy = o.busy ?? uidHasProcesses;
+  const stop = o.stop ?? killUidProcesses;
   if (config.isolation !== "users") return;
   for (let attempt = 0; attempt < 8; attempt++) {
     const row = await withLandlordDb((db) => getSpace(db, space.id));
@@ -34,16 +37,16 @@ export async function ensureHarnessUser(
     let uid: number | null = null;
     for (let u = config.agentPool.first; u <= config.agentPool.last; u++) {
       if (taken.has(u)) continue;
-      let running: boolean;
+      let cleared: boolean;
       try {
-        running = await busy(u);
+        cleared = await stop(u);
       } catch (err) {
         throw new Error(
-          `Could not check whether pool user ${u} still runs a process, so the space ${space.slug} gets no harness user yet: ${err instanceof Error ? err.message : String(err)}`,
+          `Could not stop the processes of pool user ${u}, so the space ${space.slug} gets no harness user yet: ${err instanceof Error ? err.message : String(err)}`,
           { cause: err },
         );
       }
-      if (running) continue;
+      if (!cleared) continue;
       uid = u;
       break;
     }

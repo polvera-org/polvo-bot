@@ -220,7 +220,9 @@ export async function killUidProcesses(uid: number): Promise<boolean> {
 /**
  * True while any process runs as `uid`, asked as that uid (BUSY_SCRIPT), so it holds where the
  * API cannot see other uids' processes (the homelab unit's ProtectProc=invisible). Rejects when
- * it cannot tell: setpriv refused, or the answer was not one of the two words.
+ * it cannot tell: setpriv refused, or the answer was not one of the two words. Diagnostics and
+ * tests only: under hidepid a non-dumpable process is hidden even from its own uid, so `false` is
+ * no proof (re-check R2). To clear a uid, `killUidProcesses`; its signal reaches such a process.
  */
 export async function uidHasProcesses(uid: number): Promise<boolean> {
   refuseOwnUid(uid);

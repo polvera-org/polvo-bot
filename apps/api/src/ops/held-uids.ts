@@ -5,7 +5,8 @@
 // uid stays taken while any of them is still on disk. Once they are all gone (the delete
 // succeeded, or someone removed the leftovers by hand), the hold is spent and the uid is free.
 // Processes are the other half (foundation review M1): the delete kills every process of the uid
-// first (purge.ts, `stopRunUser`), and ensureHarnessUser skips a uid that still runs one.
+// first (purge.ts, `stopRunUser`), and ensureHarnessUser kills any process of a uid before it hands
+// the uid out, and skips one it cannot clear.
 //
 //   DATA/held-uids.jsonl   one line per deleted space: {"uid":61001,"paths":["agent-home/<hex>",…]}
 //

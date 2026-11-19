@@ -29,7 +29,7 @@
 // space's run user, and could swap folders for links while the host removes them. Then the uid is
 // held (ops/held-uids.ts) before the database releases it, and stays held while any of its folders
 // is left: the next space never gets a uid that still owns files here. (ensureHarnessUser also
-// skips a uid that still runs a process.)
+// kills any process of a uid before it hands the uid out.)
 import { chmod, lstat, readdir, rm } from "node:fs/promises";
 import path from "node:path";
 
