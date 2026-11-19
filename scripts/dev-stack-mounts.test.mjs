@@ -205,14 +205,27 @@ test("the shape check passes on the allowlist and fails on anything else", () =>
   mkdirSync(path.join(view, "node_modules/.pnpm/.cache"));
   symlinkSync("/etc", path.join(view, "apps/api/dist/etc"));
   rmSync(path.join(view, "packages/db/package.json"));
+  // Review N2: secrets saved later into a live bind, a level or two down.
+  mkdirSync(path.join(view, "apps/api/dist/sub"));
+  writeFileSync(path.join(view, "apps/api/dist/sub/probe.env"), "SECRET=1\n");
+  writeFileSync(path.join(view, "apps/api/dist/sub/chunk.js"), "export {};\n");
+  mkdirSync(path.join(view, "node_modules/.pnpm/node_modules/.nebula"), { recursive: true });
+  writeFileSync(path.join(view, "node_modules/.pnpm/fastify@5.0.0/x.env"), "SECRET=1\n");
+  mkdirSync(path.join(view, "node_modules/.pnpm/fastify@5.0.0/node_modules/.vite"));
+  mkdirSync(path.join(view, "node_modules/.pnpm/fastify@5.0.0/node_modules/.bin"));
   const problems = checkShape(view).join("\n");
   assert.match(problems, /^\.env: in the container but not in the allowlist/m);
   assert.match(problems, /packages\/db\/dist\/hl\.txt: a hardlink/);
   assert.match(problems, /node_modules\/\.pnpm\/\.cache: not an entry of pnpm's store layout/);
   assert.match(problems, /apps\/api\/dist\/etc: not a plain file/);
   assert.match(problems, /packages\/db\/package\.json: in the allowlist but missing/);
-  // dist is build output: a plain file in it is not judged by its name.
-  assert.doesNotMatch(problems, /dist\/\.mcp\.json/);
+  assert.match(problems, /apps\/api\/dist\/\.mcp\.json: a dot-entry in a build output/);
+  assert.match(problems, /apps\/api\/dist\/sub\/probe\.env: not a name a build writes/);
+  assert.doesNotMatch(problems, /chunk\.js/);
+  assert.match(problems, /node_modules\/\.pnpm\/node_modules\/\.nebula: a dot-entry/);
+  assert.match(problems, /fastify@5\.0\.0\/x\.env: not an entry of pnpm's store layout/);
+  assert.match(problems, /fastify@5\.0\.0\/node_modules\/\.vite: a dot-entry/);
+  assert.doesNotMatch(problems, /\.bin/);
 });
 
 test("probes planted in the checkout (late, renamed, in src, hardlinked) never reach the view", () => {

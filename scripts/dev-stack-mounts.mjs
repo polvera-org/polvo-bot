@@ -283,9 +283,20 @@ export function mountOverride(root, p, tree, target) {
 }
 
 /**
+ * What a build writes into a `dist` (tsc, Vite, the ui kit's copied docs and fonts): never a
+ * dotfile, and one of these endings. A secret saved there by hand (`x.env`, `.npmrc`, `key.pem`)
+ * fails the check; one named like build output (`secret.json`) does not (docs/dev.md).
+ */
+export const BUILD_FILE =
+  /^[^.].*\.(?:m?js|cjs|map|d\.[mc]?ts|css|html|json|md|txt|svg|png|jpe?g|gif|webp|ico|woff2?|ttf|webmanifest)$/;
+
+/**
  * The check, run as a pool uid against the mounted tree: one line per problem, empty when the tree
  * holds exactly the allowlist. Bound folders are checked by shape: `dist` holds plain folders and
- * single-link files (a hardlink into it is refused), node_modules/.pnpm holds pnpm's own entries.
+ * single-link files with a build output's name (BUILD_FILE; a hardlink into it is refused).
+ * node_modules/.pnpm holds pnpm's own entries, two levels deep: `<name>@<version>/` holds only
+ * `node_modules`, and no `node_modules` there holds a dot-entry but `.bin`. The packages' own files
+ * below that are not read: the store holds tens of thousands, and the check runs at every start.
  * `absent`: checkout paths that must not exist in the container (the planted probes).
  */
 export function checkShape(root, absent = []) {
@@ -310,19 +321,37 @@ export function checkShape(root, absent = []) {
     for (const e of readdirSync(path.join(root, rel), { withFileTypes: true })) {
       const p = `${rel}/${e.name}`;
       const st = lstatSync(path.join(root, p));
-      if (st.isDirectory()) walkDist(p);
+      if (e.name.startsWith(".")) problems.push(`${p}: a dot-entry in a build output`);
+      else if (st.isDirectory()) walkDist(p);
       else if (!st.isFile()) problems.push(`${p}: not a plain file in a build output`);
+      else if (!BUILD_FILE.test(e.name))
+        problems.push(`${p}: not a name a build writes (BUILD_FILE)`);
       else if (st.nlink > 1)
         problems.push(`${p}: a hardlink (${st.nlink} links) in a build output`);
     }
   };
+  const ls = (rel) => readdirSync(path.join(root, rel), { withFileTypes: true });
+  /** A store `node_modules`: package and scope folders and links, `.bin`, nothing else dotted. */
+  const storeModules = (rel) => {
+    for (const e of ls(rel))
+      if (e.name.startsWith(".") && !(e.name === ".bin" && e.isDirectory()))
+        problems.push(`${rel}/${e.name}: a dot-entry in pnpm's store`);
+  };
   const checkStore = (rel) => {
-    for (const e of readdirSync(path.join(root, rel), { withFileTypes: true })) {
-      const ok =
-        (e.name === "lock.yaml" && e.isFile()) ||
-        (e.name === "node_modules" && e.isDirectory()) ||
-        (!e.name.startsWith(".") && e.name.includes("@") && e.isDirectory());
-      if (!ok) problems.push(`${rel}/${e.name}: not an entry of pnpm's store layout`);
+    for (const e of ls(rel)) {
+      const p = `${rel}/${e.name}`;
+      if (e.name === "lock.yaml" && e.isFile()) continue;
+      if (e.name === "node_modules" && e.isDirectory()) {
+        storeModules(p);
+        continue;
+      }
+      if (e.name.startsWith(".") || !e.name.includes("@") || !e.isDirectory()) {
+        problems.push(`${p}: not an entry of pnpm's store layout`);
+        continue;
+      }
+      for (const inner of ls(p))
+        if (inner.name === "node_modules" && inner.isDirectory()) storeModules(`${p}/node_modules`);
+        else problems.push(`${p}/${inner.name}: not an entry of pnpm's store layout`);
     }
   };
   const walk = (rel) => {

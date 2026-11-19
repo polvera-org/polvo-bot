@@ -159,11 +159,20 @@ checkout is never mounted. The container sees an allowlist of it:
 - **The check proves it.** `node scripts/dev-stack.mjs check` (also run at every start) plants four
   probe files in the checkout (one at the root made after the start, one saved by rename, one in
   `apps/api/src`, a hardlink of the first), then walks `/opt/polvo/current` as run user 61001. It
-  fails on anything beyond the allowlist, on a probe it can see, on a hardlink in a `dist`, and on
-  a non-store entry in `node_modules/.pnpm`. The probes are removed afterwards.
+  fails on anything beyond the allowlist, on a probe it can see, on a hardlink in a `dist`, on a
+  file in a `dist` whose name a build does not write (a dotfile, or an ending other than the
+  scripts, maps, types, styles, pages, images and fonts in `BUILD_FILE`), and on a non-store entry
+  in `node_modules/.pnpm` two levels deep. The probes are removed afterwards.
 
-What stays visible is build output and installed dependencies. Do not write secrets into a
-`dist` folder.
+What stays visible is build output and installed dependencies, live: a file saved into a bound
+folder after the start is readable by every run user at once. The check runs at start and when
+you run it; it does not watch. What it cannot see:
+
+- a file in a `dist` named like build output (`secret.json`, `notes.md`);
+- anything inside an installed package in `node_modules/.pnpm` (it reads two levels, not the
+  tens of thousands of files below, to keep the start fast).
+
+Do not write secrets into a `dist` folder or into `node_modules`.
 
 ## Moving from polvo-pg
 
