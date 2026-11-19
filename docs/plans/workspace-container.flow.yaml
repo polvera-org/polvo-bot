@@ -259,9 +259,9 @@ steps:
     phase: implement
     agent: ada
     title: "W8: installer script (detect Docker or Podman, help install, start, health check, open the browser), polvo wrapper, volume backup"
-    depends_on: ["w5", "live-mac", "s7s8"]
+    depends_on: ["w5", "w9", "review-dev-harness-fix"]
     artifacts: ["deploy/install.sh", "deploy/homelab/backup.sh"]
-    status: todo
+    status: doing
 
   - id: w9
     phase: implement
@@ -269,7 +269,7 @@ steps:
     title: "W9: multi-arch image publishing; POLVO_ISOLATION=none behind an explicit unsafe flag"
     depends_on: ["w4", "w2", "review-dev-harness-fix"]
     artifacts: [".github/workflows", "apps/api/src/config.ts"]
-    status: doing
+    status: done
 
   - id: review-install
     phase: verify
