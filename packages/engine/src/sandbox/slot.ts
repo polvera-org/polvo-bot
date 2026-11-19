@@ -62,12 +62,49 @@ const WIPE_SCRIPT = [
   "done",
 ].join("\n");
 /**
- * Kills every process of the slot's uid, as that uid (R-08). `kill -9 -1` reaches every process
- * the caller may signal except itself, so a double fork or `setsid` does not escape it. It fails
- * once nothing is left, which is the success case here. The API cannot see the slot's processes
- * (ProtectProc=invisible), so the slot looks for itself.
+ * `left <uid>`: whether a process of that uid other than this shell is left (zombies aside), from
+ * /proc, as that uid. The API cannot see other uids' processes on the homelab
+ * (ProtectProc=invisible), but a uid sees its own. Builtins only, so the scan forks nothing that
+ * would count itself. A status file that vanishes mid-scan is skipped.
  */
-const KILL_SCRIPT = "i=0; while [ $i -lt 20 ]; do kill -9 -1 2>/dev/null || exit 0; i=$((i+1)); sleep 0.1; done; exit 1";
+const LEFT_FN = [
+  "left() {",
+  '  for f in /proc/[0-9]*/status; do',
+  '    p=${f#/proc/}; p=${p%/status}; [ "$p" = "$$" ] && continue',
+  "    z=",
+  "    while read -r k a b c d; do",
+  "      case $k in",
+  '        State:) [ "$a" = Z ] && z=1 ;;',
+  '        Uid:) [ -z "$z" ] && { [ "$a" = "$1" ] || [ "$b" = "$1" ] || [ "$c" = "$1" ] || [ "$d" = "$1" ]; } && return 0; break ;;',
+  "      esac",
+  '    done 2>/dev/null < "$f"',
+  "  done",
+  "  return 1",
+  "}",
+  // No /proc to read: nothing can be told, which must never read as "none left".
+  "[ -r /proc/self/status ] || exit 3",
+].join("\n");
+/**
+ * Kills every process of the slot's uid, as that uid (R-08), then checks that none is left.
+ * `kill -9 -1` reaches every process the caller may signal except itself, so a double fork or
+ * `setsid` does not escape it. Its exit status cannot say whether anything was left: the kernel
+ * answers success while any other process exists in the PID namespace, signalled or not (found
+ * while fixing foundation review M1), so `left` asks /proc. Argument: the uid.
+ */
+const KILL_SCRIPT = `${LEFT_FN}
+i=0
+while [ $i -lt 20 ]; do
+  kill -9 -1 2>/dev/null
+  left "$1" || exit 0
+  i=$((i+1)); sleep 0.1
+done
+exit 1`;
+/**
+ * Whether any process of the uid is left, asked as that uid (LEFT_FN). A word on stdout, because
+ * setpriv failing also exits non-zero, and that must not read as "nothing is left".
+ */
+const BUSY_SCRIPT = `${LEFT_FN}
+if left "$1"; then echo busy; else echo free; fi`;
 
 const SHIM = `#!/bin/sh
 # polvo sandbox: pnpm through corepack, for slots on a host without a global pnpm.
@@ -152,19 +189,46 @@ export function defaultSlotOps(): SlotOps {
     lchown: (p, uid, gid) => lchown(p, uid, gid),
     writeFile: (p, data, mode) => writeFile(p, data, { mode, flag: "wx" }),
     rename: (a, b) => rename(a, b),
-    async killUid(uid) {
-      // Always through setpriv, whatever `command` a caller swapped in: as the API's own user this
-      // would kill the API itself.
-      if (uid === 0 || uid === process.getuid?.()) throw new Error("refusing to kill as the API's own uid");
-      const cmd = privilegedCommand("/bin/sh", ["-c", KILL_SCRIPT], { uid, gid: uid });
-      const r = await run(cmd, { cwd: "/", env: { PATH: BASE_PATH.join(":") }, timeoutMs: 30_000 });
-      return r.code === 0;
-    },
+    killUid: (uid) => killUidProcesses(uid),
     selfUid: process.getuid?.() ?? 0,
   };
 }
 
 // --- processes ---------------------------------------------------------------------------------
+
+/** As root or as the API's own uid, `kill -1` would reach the API itself. */
+function refuseOwnUid(uid: number): void {
+  if (!Number.isInteger(uid) || uid <= 0 || uid === process.getuid?.())
+    throw new Error("refusing to signal as uid 0 or the API's own uid");
+}
+
+/**
+ * Kills every process of `uid`, as `uid` (KILL_SCRIPT, through setpriv: no `command` a caller
+ * swapped in), until none is left. True when none is. Used for a sandbox slot after each step
+ * and for a deleted space's run user (apps/api purge.ts, foundation review M1). Throws for uid 0
+ * and the API's own uid.
+ */
+export async function killUidProcesses(uid: number): Promise<boolean> {
+  refuseOwnUid(uid);
+  const cmd = privilegedCommand("/bin/sh", ["-c", KILL_SCRIPT, "polvo-kill", String(uid)], { uid, gid: uid });
+  const r = await run(cmd, { cwd: "/", env: { PATH: BASE_PATH.join(":") }, timeoutMs: 30_000 });
+  return r.code === 0;
+}
+
+/**
+ * True while any process runs as `uid`, asked as that uid (BUSY_SCRIPT), so it holds where the
+ * API cannot see other uids' processes (the homelab unit's ProtectProc=invisible). Rejects when
+ * it cannot tell: setpriv refused, or the answer was not one of the two words.
+ */
+export async function uidHasProcesses(uid: number): Promise<boolean> {
+  refuseOwnUid(uid);
+  const cmd = privilegedCommand("/bin/sh", ["-c", BUSY_SCRIPT, "polvo-busy", String(uid)], { uid, gid: uid });
+  const r = await run(cmd, { cwd: "/", env: { PATH: BASE_PATH.join(":") }, timeoutMs: 30_000 });
+  const word = r.output.trim();
+  if (r.code === 0 && word === "busy") return true;
+  if (r.code === 0 && word === "free") return false;
+  throw new Error(`could not tell whether uid ${uid} runs a process: ${word.slice(0, 160) || `exit ${r.code}`}`);
+}
 
 /** Keeps the last `max` bytes. */
 export function tail(max: number) {

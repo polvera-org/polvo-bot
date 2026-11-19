@@ -35,7 +35,15 @@ import {
   type SlotPaths,
 } from "./slot.js";
 
-export { SANDBOX_OUTPUT_BYTES, SLOT_LIMITS, defaultSlotOps, slotPaths, type SlotOps } from "./slot.js";
+export {
+  SANDBOX_OUTPUT_BYTES,
+  SLOT_LIMITS,
+  defaultSlotOps,
+  killUidProcesses,
+  slotPaths,
+  uidHasProcesses,
+  type SlotOps,
+} from "./slot.js";
 
 export const MAX_SANDBOX_STEPS = 20;
 
