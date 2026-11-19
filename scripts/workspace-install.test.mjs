@@ -939,7 +939,10 @@ test("N5: another version's files (an upgrade) are checked against the sums stam
   rehash(v2);
   r = run(w, args, { extraEnv: RELEASE_ENV });
   assert.equal(r.code, 0, r.all);
-  assert.match(r.all, /match the checksums built into the release's own install\.sh and SHA256SUMS/);
+  assert.match(
+    r.all,
+    /match the checksums built into the release's own install\.sh and SHA256SUMS/,
+  );
 });
 
 // ── Hostile input, root, test hooks (m2, m3, m4, m8, m9, m12) ───────────────────────────────
@@ -1089,7 +1092,10 @@ test("N2: piped, an install.sh never installs from a clone planted two folders a
     cwd: path.join(planted, "a/b"),
   });
   assert.equal(r.code, 0, r.all);
-  assert.match(r.all, /Fetching the files of polvo 0\.1\.0 from .*\(source: the release, since this install\.sh is not a clone's own file/);
+  assert.match(
+    r.all,
+    /Fetching the files of polvo 0\.1\.0 from .*\(source: the release, since this install\.sh is not a clone's own file/,
+  );
   assert.doesNotMatch(r.all, /Copying the files|6\.6\.6/);
   assert.doesNotMatch(log(w), MUTATING);
 });
@@ -1108,7 +1114,9 @@ test("N2: a downloaded install.sh ignores a clone two folders above it; inside a
   assert.equal(r.code, 0, r.all);
   assert.match(
     r.all,
-    new RegExp(`Copying the files of polvo 6\\.6\\.6 from the clone at ${planted} \\(source: this install\\.sh is that clone's own file`),
+    new RegExp(
+      `Copying the files of polvo 6\\.6\\.6 from the clone at ${planted} \\(source: this install\\.sh is that clone's own file`,
+    ),
   );
   // --source <clone> still works from anywhere, and is named as the reason.
   r = run(w, ["--dry-run", "--source", planted], { piped: true, cwd: w.base });
@@ -1125,7 +1133,10 @@ test("N2: a release's own install.sh, even inside a clone, installs the release"
     extraEnv: RELEASE_ENV,
   });
   assert.equal(r.code, 0, r.all);
-  assert.match(r.all, /Fetching the files of polvo 0\.1\.0 from https:\/\/example\.test\/rel\/v0\.1\.0\//);
+  assert.match(
+    r.all,
+    /Fetching the files of polvo 0\.1\.0 from https:\/\/example\.test\/rel\/v0\.1\.0\//,
+  );
   assert.doesNotMatch(r.all, /6\.6\.6/);
 });
 
@@ -1287,14 +1298,20 @@ test("N1: an install from before labels claims an unlabelled container only when
     r = polvo(w, args);
     assert.equal(r.code, 1, `${args.join(" ")}: ${r.all}`);
     assert.match(r.all, /holds objects this install did not create: container polvo-ws-other-1/);
-    assert.match(r.all, /made before install labels: an unlabelled container counts as its own only when Compose made it from /);
+    assert.match(
+      r.all,
+      /made before install labels: an unlabelled container counts as its own only when Compose made it from /,
+    );
   }
   r = run(w, ["--yes", "--no-open"]);
   assert.equal(r.code, 6, r.all);
   assert.match(r.all, /container polvo-ws-other-1 \(no install label\)/);
   assert.match(r.all, /remove them yourself \(docker rm -f <name>/);
   assert.doesNotMatch(log(w), /compose .* down\b/);
-  assert.match(objects(w), /^container fx9 polvo-ws-other-1 polvo-ws other - running \/srv\/homelab$/m);
+  assert.match(
+    objects(w),
+    /^container fx9 polvo-ws-other-1 polvo-ws other - running \/srv\/homelab$/m,
+  );
 });
 
 test("N3: a runtime that cannot list containers, networks or volumes stops the installer and polvo (fail closed)", async () => {
@@ -1336,7 +1353,10 @@ test("N4: after uninstall and rm -rf of the folder, a reinstall names the left v
   const w = await installed();
   let r = polvo(w, ["uninstall", "--yes"]);
   assert.equal(r.code, 0, r.all);
-  assert.match(r.all, /if you remove .* without that, the volumes stay, and only you can delete them/);
+  assert.match(
+    r.all,
+    /if you remove .* without that, the volumes stay, and only you can delete them/,
+  );
   assert.match(r.all, /install\.sh --project polvo-ws --delete-orphan-volumes/);
   const oldId = envOf(path.join(w.dir, ".env")).POLVO_INSTALL_ID;
   rmSync(w.dir, { recursive: true, force: true });
@@ -1351,7 +1371,10 @@ test("N4: after uninstall and rm -rf of the folder, a reinstall names the left v
   // No terminal and no --yes: nothing deleted.
   r = run(w, ["--delete-orphan-volumes"]);
   assert.equal(r.code, 1, r.all);
-  assert.match(r.all, /Deleting these volumes cannot be undone: polvo-ws_data polvo-ws_harness polvo-ws_pgdata/);
+  assert.match(
+    r.all,
+    /Deleting these volumes cannot be undone: polvo-ws_data polvo-ws_harness polvo-ws_pgdata/,
+  );
   assert.match(r.all, /needs a terminal to type "delete", or --yes; nothing was deleted/);
   // The wrong word: nothing deleted.
   r = run(w, ["--delete-orphan-volumes"], { tty: "yes\n" });
@@ -1780,17 +1803,28 @@ test("N8: a held lock stops uninstall, start, stop, restart and an install.sh re
     mkdirSync(lock);
     writeFileSync(path.join(lock, "pid"), `${holder.pid}\n`);
     const before = log(w).length;
-    for (const args of [["uninstall", "--delete-data", "--yes"], ["start"], ["stop"], ["restart"]]) {
+    for (const args of [
+      ["uninstall", "--delete-data", "--yes"],
+      ["start"],
+      ["stop"],
+      ["restart"],
+    ]) {
       const r = polvo(w, args);
       assert.equal(r.code, 1, `${args.join(" ")}: ${r.all}`);
-      assert.match(r.all, new RegExp(`another polvo command .* is running on this install, pid ${holder.pid}`));
+      assert.match(
+        r.all,
+        new RegExp(`another polvo command .* is running on this install, pid ${holder.pid}`),
+      );
     }
     let r = run(w, ["--yes", "--no-open"]);
     assert.equal(r.code, 1, r.all);
     assert.match(r.all, /is running on this install, pid/);
     r = run(w, ["--uninstall", "--yes"]);
     assert.equal(r.code, 1, r.all);
-    assert.doesNotMatch(log(w).slice(before), /compose .* (down|stop|up)\b|volume rm|volume create/);
+    assert.doesNotMatch(
+      log(w).slice(before),
+      /compose .* (down|stop|up)\b|volume rm|volume create/,
+    );
     assert.ok(existsSync(path.join(lock, "pid")), "the holder's lock was removed");
   } finally {
     holder.kill();
@@ -1805,7 +1839,10 @@ test("N8: a lock left by a killed command (its pid gone) is taken over with a wa
   writeFileSync(path.join(lock, "pid"), `${dead}\n`);
   let r = polvo(w, ["stop"]);
   assert.equal(r.code, 0, r.all);
-  assert.match(r.all, new RegExp(`took over a stale lock: pid ${dead}, which held it, no longer runs`));
+  assert.match(
+    r.all,
+    new RegExp(`took over a stale lock: pid ${dead}, which held it, no longer runs`),
+  );
   assert.ok(!existsSync(lock), "the lock was left behind");
   mkdirSync(lock);
   writeFileSync(path.join(lock, "pid"), `${dead}\n`);
