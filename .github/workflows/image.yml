@@ -3,8 +3,13 @@
 # docs/plans/workspace-container.design.md 4.3 and step W9; deploy/workspace/README.md, "Published
 # images", is the reader's guide.
 #
-# - Runs on a version tag `v<version>`, or by hand with the version. Never on pull requests: no PR
+# - Runs on a version tag `v<version>`, or by hand with the version, and then only from that tag
+#   (Use workflow from: v<version>); a run from a branch is refused. Never on pull requests: no PR
 #   code ever holds a token that can write packages.
+# - `publish` and `release` run in the environment `release`. Its protection is set by the owner in
+#   the repository's settings, not here: required reviewers, and deployments only from tags `v*`.
+#   A tag ruleset that lets only maintainers create `v*` tags belongs with it. Until those exist,
+#   anyone who can push a tag can publish.
 # - <version> must equal API_VERSION in apps/api/src/compose.ts (what /health and /api/about
 #   report). package.json's 0.0.0 is not a version anything reads. A version already published is
 #   refused: a tag is never moved, and there is no `latest`.
@@ -14,9 +19,15 @@
 #   and a scan of the image's files for secrets. Only when both pass does `publish` put the
 #   version tag on a manifest list of the two. The job summary prints the digest installs pin
 #   (POLVO_IMAGE_DIGEST).
-# - Provenance (mode=max) and SBOM attestations are attached by buildx. No signing, so no
-#   id-token. The build takes no secret argument; the only secret here is GITHUB_TOKEN, used to
-#   log in to ghcr.io.
+# - `release` then builds install.sh's release files with deploy/workspace/release-assets.sh
+#   (install.sh stamped with the version, that digest and the sha256 of the other files, plus
+#   SHA256SUMS), signs them with a GitHub artifact attestation (Sigstore, keyless: the only job
+#   with id-token), and attaches them and the signature bundle SHA256SUMS.sigstore.json to a DRAFT
+#   release v<version>. The owner reads it and publishes it; install.sh --source release cannot
+#   fetch a draft. install.sh checks the bundle with `gh attestation verify` against this file and
+#   the tag.
+# - Provenance (mode=max) and SBOM attestations of the image are attached by buildx. The build
+#   takes no secret argument; the only secret here is GITHUB_TOKEN.
 # - Whether the package is public is the owner's decision (design D1), made in the package's
 #   settings on GitHub. This workflow never changes it.
 # - Every action is pinned by full commit SHA.
@@ -32,7 +43,8 @@
 # the fallback is QEMU on ubuntu-24.04 (docker/setup-qemu-action) with the smoke steps limited to
 # amd64.
 #
-# Not run yet: written and checked for syntax only. Nothing in it has built or pushed an image.
+# Not run yet: written and checked for syntax only. Nothing in it has built or pushed an image,
+# attested a file or drafted a release.
 name: Image
 
 on:
@@ -49,7 +61,8 @@ permissions: {}
 
 concurrency:
   # One run per version at a time, never cancelled half-way (a half-published version is worse).
-  group: image-${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
+  # The same group for the tag push and a run by hand: image-v<version>.
+  group: image-${{ github.event_name == 'workflow_dispatch' && format('v{0}', inputs.version) || github.ref_name }}
   cancel-in-progress: false
 
 env:
@@ -78,12 +91,19 @@ jobs:
         id: v
         env:
           EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
           REF_NAME: ${{ github.ref_name }}
           INPUT_VERSION: ${{ inputs.version }}
         run: |
           if [ "$EVENT" = workflow_dispatch ]; then version=$INPUT_VERSION; else version=${REF_NAME#v}; fi
           if ! [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
             echo "::error::\"$version\" is not a version like 1.2.3 or 1.2.3-rc.1"
+            exit 1
+          fi
+          # Only the tag publishes it, whichever way the run started: a branch's workflow file is
+          # not the one the release's signature names.
+          if [ "$REF" != "refs/tags/v$version" ]; then
+            echo "::error::runs only from the tag v$version (this run is on $REF). Push the tag, or choose it under \"Use workflow from\"."
             exit 1
           fi
           api=$(sed -n 's/^const API_VERSION = "\([^"]*\)";$/\1/p' apps/api/src/compose.ts)
@@ -314,9 +334,12 @@ jobs:
           exit "$status"
 
       # Nothing secret in any layer (design 4.3): the image's whole filesystem, as an install gets
-      # it. Fails on .env files, a .git folder, SSH keys by name, any .pem or .key file holding a
-      # private key (CA certificates are .pem too, so the content decides), and an .npmrc with a
-      # credential in it.
+      # it. Fails on .env files (not the .env.example, .env.sample, .env.template, .env.defaults
+      # and .env.dist that packages ship), a .git folder, SSH keys by name, credential files by
+      # name (.netrc, .pgpass, .git-credentials, .aws/credentials, .docker/config.json, Cursor's
+      # and Claude's sign-in files), any .pem or .key file holding a private key (CA certificates
+      # are .pem too, so the content decides), and an .npmrc with a credential in it. It reads
+      # names and those files only: a secret inside another file is not found.
       - name: No secrets in the image
         run: |
           dir=$RUNNER_TEMP/rootfs
@@ -326,7 +349,8 @@ jobs:
           docker rm "$cid" >/dev/null
           tar -tf "$RUNNER_TEMP/rootfs.tar" > "$RUNNER_TEMP/files.txt"
           echo "$(wc -l < "$RUNNER_TEMP/files.txt") paths in the image"
-          found=$(grep -E '(^|/)\.env(\.[^/]*)?$|(^|/)\.git(/|$)|(^|/)id_(rsa|dsa|ecdsa|ed25519)(\.pub)?$' "$RUNNER_TEMP/files.txt" || true)
+          found=$(grep -E '(^|/)\.env(\.[^/]*)?$|(^|/)\.git(/|$)|(^|/)id_(rsa|dsa|ecdsa|ed25519)(\.pub)?$|(^|/)\.(netrc|pgpass|git-credentials)$|(^|/)\.aws/credentials$|(^|/)\.docker/config\.json$|(^|/)\.config/cursor/auth\.json$|(^|/)\.cursor/auth\.json$|(^|/)\.claude/\.credentials\.json$' "$RUNNER_TEMP/files.txt" |
+            grep -vE '(^|/)\.env\.(example|sample|template|defaults|dist)$' || true)
           tar -xf "$RUNNER_TEMP/rootfs.tar" -C "$dir" --wildcards --no-anchored '.npmrc' '*.pem' '*.key' 2>/dev/null || true
           keys=$(find "$dir" -type f \( -name '*.pem' -o -name '*.key' \) -exec grep -l 'PRIVATE KEY' {} + 2>/dev/null || true)
           npmrc=$(find "$dir" -type f -name '.npmrc' -exec grep -lE '_authToken|_auth[[:space:]]*=|_password|//[^[:space:]]*:_' {} + 2>/dev/null || true)
@@ -337,7 +361,7 @@ jobs:
             printf '%s\n' "$bad" | sed 's/^/  /'
             exit 1
           fi
-          echo "no .env, .git, SSH key, private key or .npmrc credential found"
+          echo "no .env, .git, SSH key, credential file, private key or .npmrc credential found"
 
       - name: Record the digest
         env:
@@ -359,8 +383,12 @@ jobs:
     needs: [version, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    # Required reviewers and the v* tag rule live on this environment (repository settings).
+    environment: release
     permissions:
       packages: write
+    outputs:
+      digest: ${{ steps.report.outputs.digest }}
     defaults:
       run:
         shell: bash
@@ -414,10 +442,12 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Report
+        id: report
         run: |
           digest=$(docker buildx imagetools inspect --format '{{json .Manifest}}' "$IMAGE:$VERSION" | jq -r .digest)
           [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::no digest for $IMAGE:$VERSION"; exit 1; }
           echo "$IMAGE:$VERSION is $digest"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
           platforms=$PLATFORMS
           attestations=$ATTESTATIONS
           {
@@ -435,4 +465,77 @@ jobs:
             echo '```'
             echo
             echo "Visibility is the owner's decision (design D1), set in the package's settings on GitHub; this workflow does not change it. A private package needs \`docker login ghcr.io\` to pull."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # install.sh's files for `--source release`, signed, on a draft release the owner publishes.
+  release:
+    name: release
+    needs: [version, publish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: release
+    permissions:
+      contents: write # the draft release and its files
+      id-token: write # the Sigstore certificate of the attestation (keyless)
+      attestations: write
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      DIGEST: ${{ needs.publish.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # install.sh stamped with the version, the digest just published and the sha256 of the
+      # other eight files; SHA256SUMS of all nine.
+      - name: Release files
+        run: |
+          [[ $DIGEST =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::no digest from publish: \"$DIGEST\""; exit 1; }
+          deploy/workspace/release-assets.sh "$VERSION" "$DIGEST" "$RUNNER_TEMP/release"
+
+      # One attestation whose subjects are the nine files and SHA256SUMS, signed by this workflow
+      # on this tag. install.sh verifies SHA256SUMS against it (gh attestation verify --bundle).
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        id: attest
+        with:
+          subject-path: ${{ runner.temp }}/release/*
+
+      - name: Draft the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: |
+          dir=$RUNNER_TEMP/release
+          cp "$BUNDLE" "$dir/SHA256SUMS.sigstore.json"
+          notes=$RUNNER_TEMP/notes.md
+          {
+            echo "polvo $VERSION. Image \`$IMAGE:$VERSION@$DIGEST\` (linux/amd64, linux/arm64)."
+            echo
+            echo "Install (deploy/workspace/README.md, Install). Read the script first, and check its signature with the GitHub CLI:"
+            echo
+            echo '```sh'
+            echo "curl -fsSLO https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION/install.sh"
+            echo "gh attestation verify install.sh --repo $GITHUB_REPOSITORY --signer-workflow $GITHUB_REPOSITORY/.github/workflows/image.yml --source-ref refs/tags/v$VERSION"
+            echo "bash install.sh"
+            echo '```'
+            echo
+            echo "Upgrade an install: \`polvo upgrade $VERSION --digest $DIGEST\`"
+            echo
+            echo '```'
+            cat "$dir/SHA256SUMS"
+            echo '```'
+          } > "$notes"
+          # A draft: nobody can fetch its files until the owner publishes it. --verify-tag: the
+          # tag must exist; this job never creates one.
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+            --title "polvo $VERSION" --notes-file "$notes" "$dir"/*
+          {
+            echo "### Draft release v$VERSION"
+            echo
+            echo "Files: $(cd "$dir" && ls | tr '\n' ' ')"
+            echo
+            echo "Read it, then publish it on GitHub. install.sh --source release fetches nothing from a draft."
           } >> "$GITHUB_STEP_SUMMARY"
