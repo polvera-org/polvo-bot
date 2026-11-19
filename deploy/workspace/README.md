@@ -92,7 +92,10 @@ Also: `--security-opt no-new-privileges`, `--security-opt seccomp=deploy/workspa
 and an init process (`--init`, or `init: true` in compose) to reap orphaned harness children.
 
 A `docker exec` shell is root with the container's six capabilities, `NET_ADMIN` included, as on
-any host where you are root. It has no `DAC_OVERRIDE`, so it cannot read `polvo`'s files.
+any host where you are root. Treat it as root: it can read everything in the container (it has
+`CAP_CHOWN` and `CAP_SETUID`, so it can take any file, or become `polvo` and read the API's
+environment and secrets), and with `NET_ADMIN` it can rewrite the firewall. Anyone who can run
+`docker exec` already controls the runtime.
 
 ## The seccomp profile
 
