@@ -37,6 +37,7 @@ area's folder. Tests live in `test/<area>/`.
 | `src/checks`     | `orchestration` | The folder's check command (`createChecks`)                   |
 | `src/testdb`     | `orchestration` | A test database per run slot (`POLVO_TEST_PG_URL`)            |
 | `src/isolation`  | `workspace-container` | The boot self-test of the walls; `isolationProven` (design 9.3) |
+| `src/harness-install` | `workspace-container` | Installs the pinned Claude Code and Cursor CLIs under `/opt/polvo-harness` in the container: download, signature or pinned hash, atomic `current` switch |
 
 Tests that need Postgres read `TEST_DATABASE_URL` (else `POLVO_TEST_DATABASE_URL`, which a run
 slot provides) and skip (saying so) without it:

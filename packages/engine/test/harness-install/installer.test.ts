@@ -1,0 +1,401 @@
+// The harness CLI installer against a fake download server on loopback: the signed Claude
+// manifest (a throwaway gpg key made here), the pinned Cursor hash, the atomic switch, one install
+// at a time, and every failure leaving the previous version current. The CLIs are shell scripts
+// that print their version. Needs `gpg` and `gpgv` on the machine for the Claude cases.
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { createServer } from "node:http";
+import type { Server } from "node:http";
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  readlink,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+import { createMemoryLogger } from "@polvo/kernel/testing";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+
+import {
+  claudeRecipe,
+  createHarnessInstaller,
+  cursorRecipe,
+  dearmor,
+  hostArch,
+} from "../../src/harness-install/index.js";
+import type { HarnessRecipe } from "../../src/harness-install/index.js";
+
+const has = (bin: string): boolean => {
+  try {
+    execFileSync(bin, ["--version"], { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+};
+const GPG = has("gpg") && has("gpgv");
+const arch = hostArch() ?? "x64";
+const sha = (b: Buffer | string) => createHash("sha256").update(b).digest("hex");
+const script = (out: string) => Buffer.from(`#!/bin/sh\necho "${out}"\n`);
+
+// ── The fake download server ─────────────────────────────────────────────────────────────────
+const files = new Map<string, Buffer | number>();
+const hits = new Map<string, number>();
+let server: Server;
+let base = "";
+/** Requests to this path wait until `release()`. */
+let holdPath: string | null = null;
+let release: () => void = () => undefined;
+
+beforeAll(async () => {
+  server = createServer((req, res) => {
+    const p = req.url ?? "";
+    hits.set(p, (hits.get(p) ?? 0) + 1);
+    const send = () => {
+      const f = files.get(p);
+      if (f === undefined || typeof f === "number") {
+        res.writeHead(typeof f === "number" ? f : 404).end();
+        return;
+      }
+      res.writeHead(200, { "content-length": String(f.length) }).end(f);
+    };
+    if (p === holdPath) {
+      new Promise<void>((r) => (release = r)).then(send, send);
+      return;
+    }
+    send();
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+});
+afterAll(async () => {
+  server.closeAllConnections();
+  await new Promise((r) => server.close(r));
+});
+
+// ── A signing key of our own ─────────────────────────────────────────────────────────────────
+let gnupg = "";
+let key = { publicKey: "", fingerprint: "" };
+let otherKey = { publicKey: "", fingerprint: "" };
+const gpg = (args: string[], input?: string) =>
+  execFileSync("gpg", ["--batch", "--homedir", gnupg, ...args], {
+    input,
+    encoding: "utf8",
+    stdio: ["pipe", "pipe", "ignore"],
+  });
+
+function makeKey(uid: string): { publicKey: string; fingerprint: string } {
+  gpg(["--passphrase", "", "--quick-gen-key", uid, "ed25519", "sign", "never"]);
+  const fpr = /^fpr:+([0-9A-F]{40}):/m.exec(gpg(["--with-colons", "--list-keys", uid]))![1]!;
+  return { publicKey: gpg(["--armor", "--export", fpr]), fingerprint: fpr };
+}
+
+beforeAll(async () => {
+  if (!GPG) return;
+  gnupg = await mkdtemp(path.join(tmpdir(), "polvo-gpg-"));
+  key = makeKey("Polvo Test Release <release@example.invalid>");
+  otherKey = makeKey("Someone Else <else@example.invalid>");
+}, 60_000);
+afterAll(async () => {
+  if (!gnupg) return;
+  try {
+    execFileSync("gpgconf", ["--homedir", gnupg, "--kill", "gpg-agent"], { stdio: "ignore" });
+  } catch {
+    // No agent was started.
+  }
+  await rm(gnupg, { recursive: true, force: true });
+});
+
+/** Publishes a Claude release on the fake server, its manifest signed by `signer`. */
+async function publishClaude(
+  v: string,
+  o: { signer?: string; body?: Buffer; checksum?: string } = {},
+) {
+  const body = o.body ?? script(`${v} (Claude Code)`);
+  const manifest = JSON.stringify({
+    version: v,
+    platforms: {
+      [`linux-${arch}`]: { binary: "claude", checksum: o.checksum ?? sha(body), size: body.length },
+    },
+  });
+  const dir = await mkdtemp(path.join(tmpdir(), "polvo-manifest-"));
+  await writeFile(path.join(dir, "m.json"), manifest);
+  gpg([
+    "--local-user",
+    o.signer ?? key.fingerprint,
+    "--detach-sign",
+    "-o",
+    path.join(dir, "m.sig"),
+    path.join(dir, "m.json"),
+  ]);
+  files.set(`/claude/${v}/manifest.json`, Buffer.from(manifest));
+  files.set(`/claude/${v}/manifest.json.sig`, await readFile(path.join(dir, "m.sig")));
+  files.set(`/claude/${v}/linux-${arch}/claude`, body);
+  await rm(dir, { recursive: true, force: true });
+}
+
+const claude = (v: string): HarnessRecipe =>
+  claudeRecipe({ version: v, ...key }, { base: `${base}/claude` });
+
+let root = "";
+beforeEach(async () => {
+  root = await mkdtemp(path.join(tmpdir(), "polvo-harness-"));
+  files.clear();
+  hits.clear();
+  holdPath = null;
+  return () => rm(root, { recursive: true, force: true });
+});
+
+const installerFor = (recipes: HarnessRecipe[], over: { managed?: boolean } = {}) =>
+  createHarnessInstaller({
+    root,
+    managed: over.managed ?? true,
+    recipes,
+    log: createMemoryLogger(),
+    arch,
+    scheme: "http:",
+    stallMs: 5_000,
+  });
+
+async function installed(i: ReturnType<typeof installerFor>, id: string) {
+  await i.install(id);
+  await i.settled(id);
+  return (await i.status(id))!;
+}
+
+const leftovers = async (id: string) =>
+  (await readdir(path.join(root, id))).filter((e) => e.startsWith("."));
+
+describe.skipIf(!GPG)("harness installer: Claude Code (signed manifest)", () => {
+  it("installs the pinned version, checked, readable and runnable by all, writable by no one else", async () => {
+    await publishClaude("2.1.322");
+    const i = installerFor([claude("2.1.322")]);
+    const s = await installed(i, "claude");
+    expect(s).toMatchObject({
+      managed: true,
+      pinned: "2.1.322",
+      installed: "2.1.322",
+      state: "idle",
+      error: null,
+    });
+    expect(await readlink(path.join(root, "claude", "current"))).toBe("2.1.322");
+    expect(s.bin).toBe(path.join(root, "claude", "current", "claude"));
+    expect(execFileSync(s.bin, ["--version"], { encoding: "utf8" }).trim()).toBe(
+      "2.1.322 (Claude Code)",
+    );
+    expect((await stat(path.join(root, "claude"))).mode & 0o777).toBe(0o755);
+    expect((await stat(path.join(root, "claude", "2.1.322"))).mode & 0o777).toBe(0o755);
+    expect((await stat(path.join(root, "claude", "2.1.322", "claude"))).mode & 0o777).toBe(0o755);
+    expect(await leftovers("claude")).toEqual([]);
+  });
+
+  it("does nothing when the pinned version is already current", async () => {
+    await publishClaude("2.1.322");
+    const i = installerFor([claude("2.1.322")]);
+    await installed(i, "claude");
+    hits.clear();
+    expect((await installed(i, "claude")).installed).toBe("2.1.322");
+    expect(hits.size).toBe(0);
+  });
+
+  it("two clicks at once make one download; the second gets the running install", async () => {
+    await publishClaude("2.1.322");
+    holdPath = `/claude/2.1.322/linux-${arch}/claude`;
+    const i = installerFor([claude("2.1.322")]);
+    const first = await i.install("claude");
+    await expect.poll(() => hits.get(holdPath!) ?? 0).toBe(1);
+    const second = await i.install("claude");
+    expect(first?.state).toBe("installing");
+    expect(second?.state).toBe("installing");
+    expect((await i.status("claude"))?.phase).toBe("download");
+    release();
+    await i.settled("claude");
+    expect(hits.get(holdPath)).toBe(1);
+    expect((await i.status("claude"))?.installed).toBe("2.1.322");
+  });
+
+  it("refuses a manifest signed by another key, and installs nothing", async () => {
+    await publishClaude("2.1.322", { signer: otherKey.fingerprint });
+    const i = installerFor([claude("2.1.322")]);
+    const s = await installed(i, "claude");
+    expect(s.state).toBe("failed");
+    expect(s.error).toMatch(/not signed by Anthropic's release key/);
+    expect(s.installed).toBeNull();
+    expect(hits.get(`/claude/2.1.322/linux-${arch}/claude`)).toBeUndefined();
+    expect(await leftovers("claude")).toEqual([]);
+  });
+
+  it("a binary that does not match the signed checksum leaves the previous version current", async () => {
+    await publishClaude("2.1.300");
+    const i1 = installerFor([claude("2.1.300")]);
+    await installed(i1, "claude");
+    await publishClaude("2.1.322", { checksum: sha("something else") });
+    const i2 = installerFor([claude("2.1.322")]);
+    const s = await installed(i2, "claude");
+    expect(s).toMatchObject({ state: "failed", installed: "2.1.300" });
+    expect(s.error).toMatch(/does not match its signed checksum/);
+    expect(await readdir(path.join(root, "claude"))).toEqual(
+      expect.not.arrayContaining(["2.1.322"]),
+    );
+    expect(await leftovers("claude")).toEqual([]);
+  });
+
+  it("a CLI that does not print the pinned version is not switched to", async () => {
+    await publishClaude("2.1.322", { body: script("9.9.9 (Claude Code)") });
+    const s = await installed(installerFor([claude("2.1.322")]), "claude");
+    expect(s.state).toBe("failed");
+    expect(s.error).toMatch(/did not start on this server/);
+    expect(s.installed).toBeNull();
+  });
+
+  it("an upgrade switches current and keeps only the new and the previous version", async () => {
+    for (const v of ["2.1.300", "2.1.310", "2.1.322"]) {
+      await publishClaude(v);
+      expect((await installed(installerFor([claude(v)]), "claude")).installed).toBe(v);
+    }
+    expect((await readdir(path.join(root, "claude"))).sort()).toEqual([
+      "2.1.310",
+      "2.1.322",
+      "current",
+    ]);
+    expect((await lstat(path.join(root, "claude", "current"))).isSymbolicLink()).toBe(true);
+  });
+
+  it("a failure clears on the next good install", async () => {
+    files.set(`/claude/2.1.322/manifest.json`, 503);
+    const i = installerFor([claude("2.1.322")]);
+    expect((await installed(i, "claude")).error).toMatch(/answered 503/);
+    await publishClaude("2.1.322");
+    expect(await installed(i, "claude")).toMatchObject({
+      state: "idle",
+      error: null,
+      installed: "2.1.322",
+    });
+  });
+});
+
+describe("harness installer: Cursor CLI (pinned hash)", () => {
+  async function publishCursor(build: string, out = build): Promise<string> {
+    const src = await mkdtemp(path.join(tmpdir(), "polvo-cursor-src-"));
+    await mkdir(path.join(src, "dist-package", "lib"), { recursive: true });
+    await writeFile(path.join(src, "dist-package", "cursor-agent"), script(out), { mode: 0o700 });
+    await writeFile(path.join(src, "dist-package", "lib", "index.js"), "// bundled\n", {
+      mode: 0o600,
+    });
+    const tgz = path.join(src, "pkg.tar.gz");
+    execFileSync("tar", ["-czf", tgz, "-C", src, "dist-package"]);
+    const body = await readFile(tgz);
+    files.set(`/cursor/${build}/linux/${arch}/agent-cli-package.tar.gz`, body);
+    await rm(src, { recursive: true, force: true });
+    return sha(body);
+  }
+  const cursor = (build: string, hash: string) =>
+    cursorRecipe({ build, sha256: { arm64: hash, x64: hash } }, { base: `${base}/cursor` });
+
+  it("installs and unpacks the pinned build with modes pool users can read and run", async () => {
+    const hash = await publishCursor("2026.11.17-f532c45");
+    const s = await installed(installerFor([cursor("2026.11.17-f532c45", hash)]), "cursor");
+    expect(s).toMatchObject({ installed: "2026.11.17-f532c45", state: "idle" });
+    const v = path.join(root, "cursor", "2026.11.17-f532c45");
+    expect((await stat(path.join(v, "cursor-agent"))).mode & 0o777).toBe(0o755);
+    expect((await stat(path.join(v, "lib"))).mode & 0o777).toBe(0o755);
+    expect((await stat(path.join(v, "lib", "index.js"))).mode & 0o777).toBe(0o644);
+    expect(execFileSync(s.bin, [], { encoding: "utf8" }).trim()).toBe("2026.11.17-f532c45");
+  });
+
+  it("refuses a tarball whose hash is not the pinned one", async () => {
+    await publishCursor("2026.11.17-f532c45");
+    const s = await installed(
+      installerFor([cursor("2026.11.17-f532c45", sha("not it"))]),
+      "cursor",
+    );
+    expect(s.state).toBe("failed");
+    expect(s.error).toMatch(/does not match the checksum pinned/);
+    expect(s.installed).toBeNull();
+    expect(await leftovers("cursor")).toEqual([]);
+  });
+});
+
+describe("harness installer: failures and refusals", () => {
+  const fake = (over: Partial<HarnessRecipe>): HarnessRecipe => ({
+    id: "fake",
+    name: "Fake CLI",
+    version: "1.0.0",
+    bin: "fake",
+    sizeMb: 10,
+    versionMatches: (out) => out.trim() === "1.0.0",
+    fetch: async (dir) => writeFile(path.join(dir, "fake"), script("1.0.0"), { mode: 0o700 }),
+    ...over,
+  });
+
+  it("no network: says it could not reach the host", async () => {
+    const recipe = claudeRecipe(
+      { version: "2.1.322", ...key },
+      { base: "http://127.0.0.1:9/claude" },
+    );
+    const s = await installed(installerFor([recipe]), "claude");
+    expect(s.error).toMatch(
+      /^Could not reach 127\.0\.0\.1:9\. Check that this server can reach the internet/,
+    );
+  });
+
+  it("a full disk: says so, with the size it needs", async () => {
+    const s = await installed(
+      installerFor([
+        fake({
+          fetch: () => Promise.reject(Object.assign(new Error("write"), { code: "ENOSPC" })),
+        }),
+      ]),
+      "fake",
+    );
+    expect(s.error).toMatch(/^The disk is full\. Fake CLI needs about 10 MB free/);
+    expect(await leftovers("fake")).toEqual([]);
+  });
+
+  it("refuses a download that redirects or is not over the expected scheme", async () => {
+    const i = createHarnessInstaller({
+      root,
+      managed: true,
+      recipes: [claudeRecipe({ version: "2.1.322", ...key }, { base: `${base}/claude` })],
+      log: createMemoryLogger(),
+      arch,
+    });
+    const s = await installed(i, "claude");
+    expect(s.error).toMatch(/not https:/);
+    expect(hits.size).toBe(0);
+  });
+
+  it("outside the container: nothing installs, status says the owner manages it", async () => {
+    const i = installerFor([fake({})], { managed: false });
+    await expect(i.install("fake")).rejects.toThrow(/you install Fake CLI yourself/);
+    expect(await i.status("fake")).toMatchObject({
+      managed: false,
+      installed: null,
+      state: "idle",
+    });
+    expect(await i.status("nope")).toBeNull();
+    expect(await i.install("nope")).toBeNull();
+  });
+
+  it("removes a stage a crash left behind", async () => {
+    await mkdir(path.join(root, "fake", ".stage-1.0.0-old"), { recursive: true });
+    expect((await installed(installerFor([fake({})]), "fake")).installed).toBe("1.0.0");
+    expect(await leftovers("fake")).toEqual([]);
+  });
+});
+
+describe("dearmor", () => {
+  it("decodes the armoured body and drops headers and the checksum line", () => {
+    const body = Buffer.from("hello, packets");
+    const armored = `-----BEGIN PGP PUBLIC KEY BLOCK-----\nComment: x\n\n${body.toString("base64")}\n=abcd\n-----END PGP PUBLIC KEY BLOCK-----\n`;
+    expect(dearmor(armored).equals(body)).toBe(true);
+  });
+});
