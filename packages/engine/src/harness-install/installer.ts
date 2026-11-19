@@ -24,6 +24,7 @@ import {
   readlink,
   rename,
   rm,
+  rmdir,
   stat,
   symlink,
 } from "node:fs/promises";
@@ -96,10 +97,21 @@ export interface HarnessInstallerOptions {
   /** Default: this machine's (`os.arch()`). */
   arch?: HarnessArch;
   /**
-   * Runs the new CLI's `--version` as this user (the first pool uid), so the check also proves a
-   * pool uid can run it. Null: as this process (development, tests).
+   * Runs the new CLI's `--version` as this user: the reserved check uid (POLVO_HARNESS_CHECK_UID,
+   * the image's `polvo-harness-check`), which no space ever holds and the firewall refuses
+   * everything (review M3). Null: as this process (development, tests).
    */
   versionAs?: RunAs | null;
+  /**
+   * Kills every process of a uid, as that uid (`killUidProcesses`); true when it cleared. Run on
+   * `versionAs` before and after each check, so nothing the CLI left behind outlives it.
+   */
+  stopUid?: (uid: number) => Promise<boolean>;
+  /** Tests: the command runner and chown (a second uid cannot be had on every machine). */
+  ops?: {
+    exec?: typeof execCapture;
+    chown?: (p: string, uid: number, gid: number) => Promise<void>;
+  };
   /** Tests: loopback servers speak `http:`. Production: `https:` only. */
   scheme?: "https:" | "http:";
   fetch?: typeof fetch;
@@ -156,24 +168,77 @@ const exists = (p: string) =>
     () => false,
   );
 
-/** `--version` of the staged CLI, with a throwaway HOME, as `versionAs` when set. */
-async function checkRuns(r: HarnessRecipe, bin: string, versionAs: RunAs | null): Promise<void> {
-  const home = await mkdtemp(path.join(tmpdir(), "polvo-harness-check-"));
+/** What `checkRuns` needs besides the recipe and the binary. */
+interface CheckContext {
+  root: string;
+  versionAs: RunAs | null;
+  stopUid: ((uid: number) => Promise<boolean>) | null;
+  exec: typeof execCapture;
+  chown: (p: string, uid: number, gid: number) => Promise<void>;
+  log: Logger;
+}
+
+/** The folder of the check's HOMEs: polvo's, 0711, so the check uid can enter its own HOME only. */
+const checkParent = (root: string) => path.join(root, ".check");
+
+/**
+ * Empties a check HOME as the check uid (`find -delete` never follows a link), then removes the
+ * folder itself as this process with `rmdir`: never a recursive delete by polvo of a tree another
+ * uid wrote (review M3). A HOME that will not empty is left (and logged); the next check retries.
+ */
+async function clearCheckHome(c: CheckContext, home: string): Promise<void> {
+  if (c.versionAs)
+    await c.exec("/usr/bin/find", [home, "-mindepth", "1", "-delete"], {
+      env: { PATH: "/usr/bin:/bin" },
+      runAs: c.versionAs,
+      timeoutMs: 30_000,
+      cwd: "/",
+    });
+  await rmdir(home).catch((err: NodeJS.ErrnoException) => {
+    if (err.code !== "ENOENT")
+      c.log.warn({ home: path.basename(home), code: err.code }, "a harness check HOME was left");
+  });
+}
+
+/** Kills the check uid's processes; refuses to go on when they did not clear. */
+async function stopCheckUid(c: CheckContext): Promise<void> {
+  if (!c.versionAs || !c.stopUid) return;
+  if (!(await c.stopUid(c.versionAs.uid)))
+    throw new InstallFailure("other", "The check user still runs a process. Nothing was changed.");
+}
+
+/**
+ * `--version` of the staged CLI, with a throwaway HOME, as `versionAs` when set. With a check uid
+ * the HOME is made by this process in `<root>/.check` (its own, 0711) and only then given to that
+ * uid; the uid's processes are killed before and after, and the HOME is emptied by the uid itself.
+ */
+async function checkRuns(r: HarnessRecipe, bin: string, c: CheckContext): Promise<void> {
+  let home: string;
+  if (c.versionAs) {
+    const parent = checkParent(c.root);
+    await mkdir(parent, { recursive: true });
+    await chmod(parent, 0o711);
+    await stopCheckUid(c);
+    // HOMEs an earlier check could not empty (a crash, a process that kept writing).
+    for (const e of await readdir(parent)) await clearCheckHome(c, path.join(parent, e));
+    home = await mkdtemp(path.join(parent, "home-"));
+    await chmod(home, 0o700);
+    await c.chown(home, c.versionAs.uid, c.versionAs.gid);
+  } else home = await mkdtemp(path.join(tmpdir(), "polvo-harness-check-"));
   try {
-    if (versionAs) {
-      await chmod(home, 0o700);
-      await chown(home, versionAs.uid, versionAs.gid);
-    }
-    const res = await execCapture(bin, ["--version"], {
+    const res = await c.exec(bin, ["--version"], {
       env: {
         HOME: home,
+        TMPDIR: home,
         PATH: "/usr/bin:/bin",
         LANG: "C.UTF-8",
         DISABLE_AUTOUPDATER: "1",
         DISABLE_UPDATES: "1",
+        NODE_DISABLE_COMPILE_CACHE: "1",
       },
       timeoutMs: 60_000,
-      runAs: versionAs,
+      runAs: c.versionAs,
+      cwd: home,
     });
     if (!res.ok || !r.versionMatches(res.stdout))
       throw new InstallFailure(
@@ -181,15 +246,10 @@ async function checkRuns(r: HarnessRecipe, bin: string, versionAs: RunAs | null)
         `The downloaded ${r.name} did not start on this server (${res.error ?? `it printed "${res.stdout.trim().slice(0, 80)}"`}). Nothing was changed.`,
       );
   } finally {
-    // What the CLI wrote there belongs to the pool uid, which this process cannot list: that uid
-    // removes it. A leftover in /tmp is not worth failing a checked install for.
-    if (versionAs)
-      await execCapture("/bin/rm", ["-rf", home], {
-        env: { PATH: "/usr/bin:/bin" },
-        runAs: versionAs,
-        timeoutMs: 30_000,
-      });
-    await rm(home, { recursive: true, force: true }).catch(() => undefined);
+    if (c.versionAs) {
+      await c.stopUid?.(c.versionAs.uid).catch(() => false);
+      await clearCheckHome(c, home);
+    } else await rm(home, { recursive: true, force: true }).catch(() => undefined);
   }
 }
 
@@ -210,6 +270,22 @@ export function createHarnessInstaller(o: HarnessInstallerOptions): HarnessInsta
     stallMs: o.stallMs ?? 60_000,
     scheme: o.scheme ?? "https:",
     ...(o.fetch ? { fetch: o.fetch } : {}),
+  };
+
+  const check: CheckContext = {
+    root,
+    versionAs: o.versionAs ?? null,
+    stopUid: o.stopUid ?? null,
+    exec: o.ops?.exec ?? execCapture,
+    chown: o.ops?.chown ?? ((p, uid, gid) => chown(p, uid, gid)),
+    log: o.log,
+  };
+  // One check at a time: the check uid is shared, and each check kills its processes.
+  let checking: Promise<void> = Promise.resolve();
+  const checkOnce = (r: HarnessRecipe, bin: string): Promise<void> => {
+    const next = checking.then(() => checkRuns(r, bin, check));
+    checking = next.catch(() => undefined);
+    return next;
   };
 
   const dirOf = (r: HarnessRecipe) => path.join(root, r.id);
@@ -284,7 +360,7 @@ export function createHarnessInstaller(o: HarnessInstallerOptions): HarnessInsta
         await r.fetch(pkg, step);
         await openUp(pkg);
         job.phase = "verify";
-        await checkRuns(r, path.join(pkg, r.bin), o.versionAs ?? null);
+        await checkOnce(r, path.join(pkg, r.bin));
         await rename(pkg, final);
       } finally {
         await rm(stage, { recursive: true, force: true });

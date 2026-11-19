@@ -4,7 +4,7 @@
 // `current` elsewhere. The CLI is a script the test's recipe writes, so nothing is downloaded.
 // A real Claude Code install, when there is one, is checked the same way.
 import { randomBytes } from "node:crypto";
-import { chmod, mkdir, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { createMemoryLogger } from "@polvo/kernel/testing";
@@ -12,7 +12,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { createHarnessInstaller, HARNESS_ROOT } from "../../src/harness-install/index.js";
 import type { HarnessRecipe } from "../../src/harness-install/index.js";
-import { A, DENIED, IN_CONTAINER, as, exists, shAs } from "./support.js";
+import { killUidProcesses, uidHasProcesses } from "../../src/sandbox/index.js";
+import { A, CHECK, DENIED, IN_CONTAINER, as, exists, shAs } from "./support.js";
 
 const recipe: HarnessRecipe = {
   id: "fake",
@@ -22,7 +23,22 @@ const recipe: HarnessRecipe = {
   sizeMb: 1,
   versionMatches: (out) => out.trim() === "1.0.0 (fake)",
   fetch: async (dir) => {
-    await writeFile(path.join(dir, "fake"), '#!/bin/sh\necho "1.0.0 (fake)"\n', { mode: 0o700 });
+    // Like a real CLI's first start, in the check: it writes a tree (and a link) into its HOME and
+    // leaves a process behind. Run by a pool uid below it only prints the version.
+    await writeFile(
+      path.join(dir, "fake"),
+      [
+        "#!/bin/sh",
+        // Only the installer's check sets TMPDIR to the HOME.
+        'if [ -n "${TMPDIR:-}" ] && [ "$TMPDIR" = "$HOME" ]; then',
+        '  mkdir -p "$HOME/.cfg/deep" && echo x >"$HOME/.cfg/deep/f" && ln -s / "$HOME/root-link"',
+        "  (sleep 300 >/dev/null 2>&1 &)",
+        "fi",
+        'echo "1.0.0 (fake)"',
+        "",
+      ].join("\n"),
+      { mode: 0o700 },
+    );
     await mkdir(path.join(dir, "lib"));
     await writeFile(path.join(dir, "lib", "data.js"), "// data\n", { mode: 0o600 });
   },
@@ -42,8 +58,10 @@ describe.skipIf(!IN_CONTAINER)("isolation: the harness CLI install root against 
       managed: true,
       recipes: [recipe],
       log: createMemoryLogger(),
-      // The installer's own `--version` check runs as the pool uid, as the API configures it.
-      versionAs: A,
+      // The installer's own `--version` check runs as the reserved check uid, as the API configures
+      // it (review M3), and kills that uid's processes before and after.
+      versionAs: CHECK,
+      stopUid: killUidProcesses,
     });
     await installer.install("fake");
     await installer.settled("fake");
@@ -62,6 +80,26 @@ describe.skipIf(!IN_CONTAINER)("isolation: the harness CLI install root against 
     expect(r.ok).toBe(false);
     expect(r.stderr).toMatch(DENIED);
     expect(await exists(path.join(HARNESS_ROOT, "planted"))).toBe(false);
+  });
+
+  it("the check ran as the check uid, which left no file and no process behind (review M3)", async () => {
+    const parent = path.join(root, ".check");
+    const st = await stat(parent);
+    expect(st.uid).toBe(process.getuid!());
+    expect(st.mode & 0o777).toBe(0o711);
+    // Its HOME was emptied by the check uid and removed with rmdir: nothing is left.
+    expect(await readdir(parent)).toEqual([]);
+    expect(await uidHasProcesses(CHECK.uid)).toBe(false);
+    // A pool uid cannot list the check's folder.
+    const r = await as(A, "/bin/ls", [parent]);
+    expect(r.ok).toBe(false);
+    expect(r.stderr).toMatch(DENIED);
+  });
+
+  it("the check uid is not a pool uid and not the service user", () => {
+    const pool = (process.env.POLVO_AGENT_POOL ?? "").split("-").map(Number);
+    expect(CHECK.uid < pool[0]! || CHECK.uid > pool[1]!).toBe(true);
+    expect(CHECK.uid).not.toBe(process.getuid!());
   });
 
   it("a pool uid runs the installed CLI through current", async () => {

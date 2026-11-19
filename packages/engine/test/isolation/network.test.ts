@@ -12,7 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { defaultIsolationProbes } from "../../src/isolation/index.js";
 import type { ConnectOutcome, ProbeListener } from "../../src/isolation/index.js";
-import { A, IN_CONTAINER, LAST, OUTSIDE_POOL, UNTRUSTED, as, shAs } from "./support.js";
+import { A, CHECK, IN_CONTAINER, LAST, OUTSIDE_POOL, UNTRUSTED, as, shAs } from "./support.js";
 
 const probes = defaultIsolationProbes();
 const MS = 3000;
@@ -206,6 +206,16 @@ describe.skipIf(!IN_CONTAINER)("isolation: the network wall", () => {
         REFUSED,
       );
     expect(await probes.connectAs(UNTRUSTED, "1.1.1.1", 443, MS)).toEqual(REFUSED);
+  });
+
+  it("the harness check uid is refused everything: the proxies included (review M3)", async () => {
+    for (const port of [4420, 4421, 4422, 4423, testPgPort(), slot.port, ephemeral.port])
+      expect(await probes.connectAs(CHECK, "127.0.0.1", port, MS), `127.0.0.1:${port}`).toEqual(
+        REFUSED,
+      );
+    expect(await probes.connectAs(CHECK, "::1", 4422, MS)).toEqual(REFUSED);
+    expect(await probes.connectAs(CHECK, "1.1.1.1", 443, MS)).toEqual(REFUSED);
+    expect(await probes.datagramAs(CHECK, "127.0.0.11", 53, MS)).toEqual(UDP_REFUSED);
   });
 
   it('the refusal reads as "No route to host" in the run\'s own shell', async () => {

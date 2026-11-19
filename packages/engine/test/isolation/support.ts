@@ -4,6 +4,7 @@
 // engine's folder helpers. Outside the container they skip; with POLVO_REQUIRE_ISOLATION=1 they
 // fail instead (vitest.shared.ts).
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { randomBytes, randomUUID } from "node:crypto";
 import { chmod, chown, lstat, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -48,6 +49,19 @@ export const B = runAs((pool?.first ?? 61001) + 1);
 export const UNTRUSTED = runAs(untrusted?.first ?? 62001);
 /** The last uid of the pool: the firewall matches the whole range, so both ends are checked. */
 export const LAST = runAs(pool?.last ?? 61008);
+/**
+ * The harness installer's check uid (Dockerfile CHECK_UID; the entrypoint passes it to the API as
+ * POLVO_HARNESS_CHECK_UID): no space holds it, and the firewall refuses it everything (review M3).
+ * The suites run through `docker compose exec`, not the entrypoint, so it is read from the image.
+ */
+function imageCheckUid(): number {
+  const m = /^IMAGE_CHECK_UID=(\d+)$/m.exec(readFileSync("/opt/polvo/workspace/image.env", "utf8"));
+  if (!m)
+    throw new Error("/opt/polvo/workspace/image.env has no IMAGE_CHECK_UID: rebuild the image");
+  return Number(m[1]);
+}
+export const CHECK = runAs(IN_CONTAINER ? imageCheckUid() : 60998);
+
 /**
  * A uid the image has (Dockerfile, AGENT_UIDS 61000-61255) but the pool does not: the firewall
  * has no rule for it. The top of the image's range, which `pnpm test:isolation`'s pool never reaches.

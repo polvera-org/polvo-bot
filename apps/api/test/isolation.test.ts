@@ -177,6 +177,17 @@ describe("POLVO_REQUIRE_ISOLATION", () => {
       /needs POLVO_ISOLATION=users/,
     );
   });
+
+  it("POLVO_HARNESS_CHECK_UID is a uid outside both pools (review M3)", () => {
+    expect(loadConfig(BASE).harnessCheckUid).toBeNull();
+    expect(loadConfig({ ...BASE, POLVO_HARNESS_CHECK_UID: "60998" }).harnessCheckUid).toBe(60998);
+    expect(problems({ POLVO_HARNESS_CHECK_UID: "61003" })).toMatch(/must lie outside POLVO_AGENT_POOL/);
+    expect(
+      problems({ POLVO_UNTRUSTED_POOL: "62000-62003", POLVO_HARNESS_CHECK_UID: "62000" }),
+    ).toMatch(/must lie outside/);
+    expect(problems({ POLVO_HARNESS_CHECK_UID: "abc" })).toMatch(/must be a uid/);
+    expect(problems({ POLVO_HARNESS_CHECK_UID: "0" })).toMatch(/must be a uid/);
+  });
 });
 
 describe("polvo verify", () => {

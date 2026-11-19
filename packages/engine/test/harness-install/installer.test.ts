@@ -21,6 +21,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import { execCapture } from "@polvo/kernel/harness";
 import { createMemoryLogger } from "@polvo/kernel/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
@@ -389,6 +390,87 @@ describe("harness installer: failures and refusals", () => {
     await mkdir(path.join(root, "fake", ".stage-1.0.0-old"), { recursive: true });
     expect((await installed(installerFor([fake({})]), "fake")).installed).toBe("1.0.0");
     expect(await leftovers("fake")).toEqual([]);
+  });
+});
+
+describe("harness installer: the --version check as the reserved check uid (review M3)", () => {
+  const CHECK = { uid: 60998, gid: 60998 };
+  // The CLI writes a tree into its HOME on its first start, as the real ones do.
+  const writer: HarnessRecipe = {
+    id: "fake",
+    name: "Fake CLI",
+    version: "1.0.0",
+    bin: "fake",
+    sizeMb: 1,
+    versionMatches: (out) => out.trim() === "1.0.0",
+    fetch: async (dir) =>
+      writeFile(
+        path.join(dir, "fake"),
+        '#!/bin/sh\nmkdir -p "$HOME/.cfg/deep" && echo x >"$HOME/.cfg/deep/f"\necho 1.0.0\n',
+        { mode: 0o700 },
+      ),
+  };
+
+  /** An installer whose "as the check uid" commands run as this process, recording each call. */
+  function checked(o: { emptyHome: boolean; stopOk?: boolean }) {
+    const calls: string[] = [];
+    const log = createMemoryLogger();
+    const i = createHarnessInstaller({
+      root,
+      managed: true,
+      recipes: [writer],
+      log,
+      arch,
+      versionAs: CHECK,
+      stopUid: (uid) => {
+        calls.push(`stop ${uid}`);
+        return Promise.resolve(o.stopOk ?? true);
+      },
+      ops: {
+        chown: (p, uid) => Promise.resolve(void calls.push(`chown ${path.basename(p)} ${uid}`)),
+        exec: (bin, args, opts) => {
+          calls.push(`exec ${path.basename(bin)} ${args[0]} as ${opts.runAs?.uid ?? "self"}`);
+          // The check uid's own cleanup: done for real, or not at all (a uid that cannot empty it).
+          if (bin === "/usr/bin/find" && !o.emptyHome)
+            return Promise.resolve({ ok: true, code: 0, stdout: "", stderr: "", error: null });
+          const { runAs: _ignored, ...rest } = opts;
+          return execCapture(bin, args, rest);
+        },
+      },
+    });
+    return { i, calls, log };
+  }
+
+  it("makes the HOME in its own 0711 folder, gives only that to the uid, kills before and after, empties as the uid", async () => {
+    const { i, calls } = checked({ emptyHome: true });
+    expect((await installed(i, "fake")).installed).toBe("1.0.0");
+    const home = /^chown (home-\S+) 60998$/.exec(calls.find((c) => c.startsWith("chown"))!)![1];
+    expect(calls).toEqual([
+      "stop 60998",
+      `chown ${home} 60998`,
+      "exec fake --version as 60998",
+      "stop 60998",
+      "exec find " + path.join(root, ".check", home!) + " as 60998",
+    ]);
+    const parent = await stat(path.join(root, ".check"));
+    expect(parent.mode & 0o777).toBe(0o711);
+    expect(await readdir(path.join(root, ".check"))).toEqual([]);
+  });
+
+  it("never deletes the uid's tree itself: a HOME the uid did not empty is left, and logged", async () => {
+    const { i, log } = checked({ emptyHome: false });
+    expect((await installed(i, "fake")).installed).toBe("1.0.0");
+    const left = await readdir(path.join(root, ".check"));
+    expect(left).toHaveLength(1);
+    expect(await readFile(path.join(root, ".check", left[0]!, ".cfg/deep/f"), "utf8")).toBe("x\n");
+    expect(JSON.stringify(log.entries)).toMatch(/a harness check HOME was left/);
+  });
+
+  it("a check uid that still runs a process after the kill fails the install, nothing changed", async () => {
+    const { i } = checked({ emptyHome: true, stopOk: false });
+    const s = await installed(i, "fake");
+    expect(s.installed).toBeNull();
+    expect(s.error).toMatch(/check user still runs a process/);
   });
 });
 

@@ -42,6 +42,7 @@ import {
   engineConfigFromEnv,
   isSensitivePath,
   isWorkspaceContainer,
+  killUidProcesses,
 } from "@polvo/engine";
 import type {
   EgressProxy,
@@ -468,15 +469,20 @@ export async function compose(config: ApiConfig, opts: ComposeOptions = {}): Pro
 
   // The harness CLIs: in the workspace container this process installs them (design amendment
   // 1), and the plugins run `/opt/polvo-harness/<id>/current/<bin>` unless POLVO_*_BIN says
-  // otherwise. The new CLI's `--version` runs as the first pool uid. Elsewhere the owner installs.
+  // otherwise. The new CLI's `--version` runs as the reserved check uid, never a space's (review
+  // M3): the entrypoint always sets it in the container. Elsewhere the owner installs.
   const managedHarness = isWorkspaceContainer(env);
+  const checkUid = config.harnessCheckUid ?? null;
+  if (managedHarness && config.isolation === "users" && checkUid === null)
+    throw new Error("POLVO_HARNESS_CHECK_UID is not set: the workspace entrypoint sets it from the image. Rebuild the image.");
   const harnessInstaller =
     opts.harnessInstaller ??
     createHarnessInstaller({
       managed: managedHarness,
       recipes: harnessRecipes(),
       log: log.child({ area: "harness-install" }),
-      versionAs: managedHarness && config.agentPool ? { uid: config.agentPool.first, gid: config.agentPool.first } : null,
+      versionAs: managedHarness && checkUid !== null ? { uid: checkUid, gid: checkUid } : null,
+      stopUid: killUidProcesses,
     });
   const harnessEnv = managedHarness ? withInstalledBins(env, harnessInstaller) : env;
 

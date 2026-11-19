@@ -3,7 +3,8 @@
 #
 # TEMPLATE. `deploy.sh install` replaces @POOL_FIRST@ and @POOL_LAST@ with the range in
 # POLVO_AGENT_POOL, and @UNTRUSTED_FIRST@/@UNTRUSTED_LAST@ with POLVO_UNTRUSTED_POOL (lines with
-# those two are removed when it is empty), checks the result with `nft -c -f`, and writes
+# those two are removed when it is empty), removes the @CHECK_UID@ line (the workspace entrypoint
+# fills it with the image's harness check uid instead), checks the result with `nft -c -f`, and writes
 # /etc/polvo/polvo.nft. polvo-firewall.service loads it; polvo-api.service refuses to start while
 # the table is missing. It also fills in the test Postgres port from POLVO_TEST_PG_PORT (that
 # line is removed when POLVO_TEST_PG_URL is empty) and the run slots' port range from
@@ -103,5 +104,9 @@ table inet polvo {
 		type filter hook output priority filter; policy accept;
 		meta skuid @POOL_FIRST@-@POOL_LAST@ jump harness_out
 		meta skuid @UNTRUSTED_FIRST@-@UNTRUSTED_LAST@ jump untrusted_out
+		# The harness installer's check uid (review M3; the workspace container fills it in from its
+		# image, deploy.sh removes the line): it runs a just-downloaded CLI's `--version` and needs
+		# no network at all, loopback included.
+		meta skuid @CHECK_UID@ counter reject with icmpx type admin-prohibited
 	}
 }

@@ -52,6 +52,12 @@ export interface ApiConfig {
   isolation: Isolation;
   /** `POLVO_AGENT_POOL`: the OS user pool range, `first-last` uids. Null with isolation `none`. */
   agentPool: { first: number; last: number } | null;
+  /**
+   * `POLVO_HARNESS_CHECK_UID`: the uid the harness installer runs a new CLI's `--version` as (review
+   * M3). The workspace entrypoint sets it from the image (`polvo-harness-check`); no space ever
+   * holds it, and the firewall refuses it everything. Null outside the container.
+   */
+  harnessCheckUid?: number | null;
   /** `POLVO_EGRESS_ALLOW`: extra hosts runs may reach with network off. */
   egressAllow: string[];
   /** `POLVO_WEB_DIST`: the built web app to serve. Null: the API serves no static files. */
@@ -200,6 +206,20 @@ export function loadConfig(env: Env): ApiConfig {
     else if (agentPool && first <= agentPool.last && last >= agentPool.first)
       problems.push("POLVO_UNTRUSTED_POOL must not overlap POLVO_AGENT_POOL.");
   }
+  let harnessCheckUid: number | null = null;
+  const rawCheck = str("POLVO_HARNESS_CHECK_UID");
+  if (rawCheck) {
+    const uid = /^\d+$/.test(rawCheck) ? Number(rawCheck) : NaN;
+    const inRange = (r: string | null) => {
+      const m = r ? /^(\d+)-(\d+)$/.exec(r) : null;
+      return m ? uid >= Number(m[1]) && uid <= Number(m[2]) : false;
+    };
+    if (!Number.isInteger(uid) || uid < 1 || uid > 65533)
+      problems.push(`POLVO_HARNESS_CHECK_UID must be a uid (got "${rawCheck}").`);
+    else if (inRange(rawPool) || inRange(rawUntrusted))
+      problems.push("POLVO_HARNESS_CHECK_UID must lie outside POLVO_AGENT_POOL and POLVO_UNTRUSTED_POOL.");
+    else harnessCheckUid = uid;
+  }
 
   const egressAllow = (str("POLVO_EGRESS_ALLOW") ?? "")
     .split(",")
@@ -268,6 +288,7 @@ export function loadConfig(env: Env): ApiConfig {
     testPgUrl,
     isolation,
     agentPool,
+    harnessCheckUid,
     egressAllow,
     webDist: str("POLVO_WEB_DIST"),
     production: env.NODE_ENV === "production",

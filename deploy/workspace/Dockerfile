@@ -111,7 +111,14 @@ ARG POLVO_UID=60999
 ARG POLVO_GID=60999
 ARG AGENT_UIDS=61000-61255
 ARG UNTRUSTED_UIDS=62000-62063
+# The harness installer's `--version` check (review M3): a uid of its own, outside both ranges, so
+# no space ever holds it; polvo.nft refuses it every packet. No group polvo is in.
+ARG CHECK_UID=60998
 RUN set -eu; \
+    for r in "$AGENT_UIDS" "$UNTRUSTED_UIDS"; do \
+      if [ "$CHECK_UID" -ge "${r%-*}" ] && [ "$CHECK_UID" -le "${r#*-}" ]; then echo "CHECK_UID $CHECK_UID lies in $r" >&2; exit 1; fi; \
+    done; \
+    [ "$CHECK_UID" != "$POLVO_UID" ] || { echo "CHECK_UID is POLVO_UID" >&2; exit 1; }; \
     groupadd --gid "$POLVO_GID" polvo; \
     useradd --no-log-init --uid "$POLVO_UID" --gid polvo --no-create-home --home-dir /var/lib/polvo \
       --shell /usr/sbin/nologin --comment "polvo-bot service" polvo; \
@@ -128,11 +135,14 @@ RUN set -eu; \
       useradd --no-log-init --uid "$uid" --gid "$uid" --no-create-home --home-dir /nonexistent \
         --shell /usr/sbin/nologin --comment "polvo sandbox slot" "polvo-untrusted-$uid"; \
     done; \
+    groupadd --gid "$CHECK_UID" polvo-harness-check; \
+    useradd --no-log-init --uid "$CHECK_UID" --gid "$CHECK_UID" --no-create-home --home-dir /nonexistent \
+      --shell /usr/sbin/nologin --comment "polvo harness version check" polvo-harness-check; \
     # The harness CLIs' install root (amendment 1): written by polvo only, read by the pool.
     install -d -o polvo -g polvo -m 0755 /opt/polvo-harness; \
     install -d -o root -g root -m 0755 /opt/polvo/workspace; \
-    printf 'IMAGE_POLVO_UID=%s\nIMAGE_POLVO_GID=%s\nIMAGE_AGENT_UIDS=%s\nIMAGE_UNTRUSTED_UIDS=%s\n' \
-      "$POLVO_UID" "$POLVO_GID" "$AGENT_UIDS" "$UNTRUSTED_UIDS" >/opt/polvo/workspace/image.env
+    printf 'IMAGE_POLVO_UID=%s\nIMAGE_POLVO_GID=%s\nIMAGE_AGENT_UIDS=%s\nIMAGE_UNTRUSTED_UIDS=%s\nIMAGE_CHECK_UID=%s\n' \
+      "$POLVO_UID" "$POLVO_GID" "$AGENT_UIDS" "$UNTRUSTED_UIDS" "$CHECK_UID" >/opt/polvo/workspace/image.env
 
 # The firewall template stays where it is (deploy/homelab/polvo.nft); the entrypoint renders it.
 COPY --chmod=0644 deploy/homelab/polvo.nft /opt/polvo/workspace/polvo.nft
