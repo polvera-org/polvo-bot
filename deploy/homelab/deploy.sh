@@ -905,7 +905,10 @@ cmd_verify() {
   # The port rules name 127.0.0.1 only, not the rest of 127.0.0.0/8 (foundation review B1:
   # Docker's resolver listens on 127.0.0.11). The firewall's answer is "No route to host"; without
   # it nothing listens there and the answer would be "Connection refused".
-  if as_pool "$uid" bash -c "exec 3<>/dev/tcp/127.0.0.2/$eph_last" 2>&1 | grep -q 'No route to host'; then
+  # Captured first: under pipefail a `| grep -q` takes the failed connect's exit 1 and never passes.
+  local refused
+  refused=$(as_pool "$uid" bash -c "exec 3<>/dev/tcp/127.0.0.2/$eph_last" 2>&1 || true)
+  if grep -q 'No route to host' <<<"$refused"; then
     pass "$first_user is refused 127.0.0.2:$eph_last (the port rules name 127.0.0.1 only)"
   else fail "$first_user was not refused by the firewall on 127.0.0.2:$eph_last: the table predates the 127.0.0.1-only rules (rerun install)"; fi
   rt_js='const net = require("net");
@@ -978,7 +981,8 @@ setTimeout(() => { console.error("timed out"); process.exit(1); }, 5000);'
     # pnpm as the sandbox finds it (R-04): a global one runs. The engine's shim, last on the
     # PATH, only says that pnpm is missing and exits 127, so this runs pnpm rather than look for it.
     local spnpm
-    if spnpm=$(as_pool "$suid" env -i PATH="/usr/local/bin:/usr/bin:/bin:$DATA/untrusted/bin" HOME=/nonexistent CI=1 \
+    # From /: pnpm reads the working directory, and a slot user cannot enter the admin's clone.
+    if spnpm=$(cd / && as_pool "$suid" env -i PATH="/usr/local/bin:/usr/bin:/bin:$DATA/untrusted/bin" HOME=/nonexistent CI=1 \
       npm_config_manage_package_manager_versions=false pnpm --version 2>/dev/null); then
       pass "pnpm $spnpm runs on the sandbox PATH for $slot_user"
     else fail "no pnpm on the sandbox PATH: sudo npm install -g pnpm@<packageManager in package.json> (README.md, Sandboxed checks)"; fi
