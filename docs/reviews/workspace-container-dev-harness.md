@@ -502,3 +502,191 @@ nothing was pruned.
 
 For the Linux box, after the N1 fix:
 `pnpm --filter @polvo/engine exec vitest run test/runs/run-dir.test.ts && pnpm test:isolation`.
+
+## Second re-check, 2026-11-19 (Nebula)
+
+Scope: `778c0d5..3885263` outside `apps/www`, `docs/plans` and `packages/ui`. The fix commits are
+4a22389, ee5520b, 32378a4, e1af12a, 0d3c694 and 6e9bbc4. The test fixes are dbe40c7, 9506cb2,
+461a8f9 and 3885263. For every privileged call on a path, I checked who owns each path component
+at the time of the call.
+
+### Verdict
+
+**FAIL, on one new Major (N7). It is narrow and affects only the plain homelab host.** N1 is
+closed by construction. No site left in users mode deletes recursively by path in a tree a run uid
+can write, and the remaining `find -delete` cannot be steered (details below). N2 to N6 are
+closed. The three test relaxations are honest. The new race test proves nothing: it would pass
+against the old code too (m7). N7 is a side effect of the N4 fix. polvo's TMPDIR now sits inside
+the data folder. That folder is archived by `polvo-backup`, and it is not wiped at service start.
+Plaintext SSH deploy keys and CLI tokens can therefore end up in backups, and a crash leaves them
+behind across restarts. Fix N7 before the next plain-host deploy that runs `deploy.sh install`.
+It does not block the dev stack.
+
+### Old findings
+
+| # | Status | Evidence |
+| --- | --- | --- |
+| N1 | **Closed** | See "N1, site by site" below. |
+| N2 | **Closed** | `walkDist` refuses dot-entries and any name outside `BUILD_FILE`. `checkStore` reads two levels and allows only `.bin` among the dot-entries. Two gaps remain, both documented and accepted: a secret named like build output (`secret.json`), and files deeper in the store or inside `.bin`. |
+| N3 | **Closed** | `checkBinds` compares `docker inspect` `.Mounts` with the override. It fails on a foreign bind, a writable bind or a missing bind. `wallCheck` now fails on it. One edge remains: a named volume whose driver_opts bind a host path shows as `Type: volume` and is skipped (Note). |
+| N4 | **Closed, with a new issue (N7)** | `TMPDIR=$DATA/tmp` (0700 polvo) is set in the entrypoint, and `TMPDIR=/var/lib/polvo/tmp` with `NODE_DISABLE_COMPILE_CACHE=1` is set in the unit. Probes pass `tmpdir: home`. Child processes never inherit the service env (`proc.ts`, `kernel/harness/env.ts` build it from scratch). `docker compose exec -u polvo … polvo verify` does not get TMPDIR, but `verify` only asks the running API over the ops socket, so this does not matter. |
+| N5 | **Closed** | The placeholders are out of the `polvo.nft` header comment. `scripts/polvo-nft-render.test.mjs` compares both renderers (it passes, see below). |
+| N6 | **Closed** | `writeTree` refuses a tracked file that is not a plain file. `compose.isolation.yaml` carries the "test only, never real tokens" warning. |
+
+### N1, site by site
+
+GNU find 4.9.0 (Debian bookworm, the image's base; I read this, I could not run it, see below)
+walks with gnulib fts and `FTS_PHYSICAL|FTS_CWDFD|FTS_TIGHT_CYCLE_CHECK`, plus `FTS_XDEV` for
+`-xdev`. It opens each folder relative to its parent with `O_NOFOLLOW|O_DIRECTORY`. It goes back up
+through its ring of held parent fds. When the ring is exhausted, it opens `..` and checks it against
+the parent's recorded dev/ino; on a mismatch it stops that subtree with ENOENT. It deletes with
+`unlinkat(parent_fd, name)`.
+
+- A folder renamed out of the tree mid-walk takes only its own contents with it.
+- A folder swapped for a link is unlinked as a link.
+
+The old path-walk CVEs (fileutils `rm` CVE-2002-0435, Rust's `remove_dir_all` CVE-2022-21658)
+need a delete by path or a `chdir("..")`. Neither happens here.
+
+Can a run uid bring a folder it does not own into the walk? Moving a folder to another parent
+needs write permission on that folder (for its `..` entry). Moving it inside the same parent needs
+write on that parent and, for host-owned entries, no sticky bit. I checked every host-owned folder
+the space's group can write:
+
+- untrusted `home/` 2770;
+- `cursor-home-*` and `.cursor` 3770;
+- the Cursor `<key>` 2770;
+- the memory `<agent>/` 2770;
+- `checkouts/<hex>/` 2770.
+
+Each one sits in a parent the run uid cannot write, or in a sticky parent. So the host walk can only
+ever meet folders the run uid could already empty itself.
+
+| Site | Each path component at the moment of the privileged call | Verdict |
+| --- | --- | --- |
+| `removeRunDir` (`run-dir.ts:91-109`) | `runs/` polvo 0711 → `<runId>/` polvo:gid 0710. The run uid cannot add, rename or replace any child. Children: `removeTree`. Own entries: `unlink`/`rmdir` one level. | Safe |
+| `removeTree` start path and the final `rmdir` (`workspaces.ts:382-404`) | The start's parent is a host-only folder (runDir, `untrusted/<runId>`), or `checkouts/<hex>` / `scratch/<hex>` (2770, writable by the space's group, made by `ensureParent`). In the 2770 case the run uid can rename the start between `realDir` and `find`. A link: `-P` does not follow the start, `rmdir` gives ENOTDIR, the call throws `conflict`. A folder: only a sibling of the same space, all of them run-uid-owned checkouts. The parent folders above are polvo's and the space's group cannot write them. | Safe (deleting a sibling checkout is something the uid could do itself) |
+| Untrusted HOME, at run end and on retry (`runner.ts:1158-1172`) | `untrusted/` 0711 → `<runId>/` polvo:gid 0710 → `home/` polvo:gid 2770. `removeTree(home)`, then `rmdir(<runId>)`. A refill throws and fails the retry (fail closed). | Safe |
+| Cursor `removeRunFiles` and `writeConfigFile` (`files.ts:63-68, 162-175, 385-390`) | `removeEntry` does `unlink` or `rmdir` only. `cli-config.json` uses `O_EXCL` plus fd `chown`/`chmod`. The kept `<key>` sits under `cursor/` 2750 (not writable by the group). | Safe |
+| `.polvo/pr` via `tee` as the run uid (`workspaces.ts:1345-1351`) | Absolute host path, after `--`, no shell, env from scratch, `cwd /`. A link only redirects the write to somewhere that uid can already write. Output is capped at 64 MiB, which is more than the 2 MiB diff. The mode is now 0660 (umask 0007) in the setgid folder instead of 0644. Only the run reads it. | Safe |
+| Claude `removeRunFiles` (`claude/src/files.ts:144-146`, host `rm` recursive, unchanged) | `claude-plugin/` and its subfolders are host-made 0750, so the run's group cannot write them. The run uid owns only the 0600 files. Nobody but the host can change the folder structure. | Safe (the fixer did not list it; I checked it) |
+| `ensureHome` (`context.ts:307`, CAP_CHOWN by path) | `agent-home/` polvo 0711. The run uid cannot replace `<hex>`, so `chown` follows no planted link. | Safe |
+| `ensureMemory` (`workspaces.ts:1890-1922`) | `real` is chmodded 0750 (the group cannot write it). `<agent>` is `lstat`ed, then `chown`ed. Swapping it needs write on `real`. | Safe |
+| `ensureHarnessState`, `makeRunTmp`, sandbox slot, mirror (`shareReadOnly`), attachments (`tee` as the uid, the host only `readdir`/`realpath`s), purge (uid killed and held first) | Each privileged path step sits in a parent only the host can write, or runs as the uid itself. | Safe, I agree with the fixer |
+
+Why does the host still need its own `find` pass? Because of host-owned files in sticky folders
+that the run uid cannot delete. The main one is `cursor-home-*/.cursor/mcp.json`, which holds the
+run's MCP token. That pass could be avoided by listing `mcp.json` in `written` ahead of the HOME,
+so `removeEntry` unlinks it first (Note). Keeping the pass is fine: it is safe as shown above.
+
+### New findings
+
+**N7 (Major, security; plain host): polvo's TMPDIR is now inside the backed-up data folder and
+nothing wipes it**
+
+- **Where:**
+  - `deploy/homelab/systemd/polvo-api.service:36` (`TMPDIR=/var/lib/polvo/tmp`);
+  - `deploy.sh:414`;
+  - `deploy/workspace/entrypoint.sh:208`;
+  - `deploy/homelab/backup.sh:131-134` (`tar … --exclude=./runs -C $DATA_DIR .`).
+- **What goes there now:**
+  - `remote.ts:177` writes the plaintext SSH private key `id`, `known_hosts` and `askpass.sh` into
+    `$(os.tmpdir())/polvo-git-auth-*` for every fetch and push. No `tmpDir` is passed, so this is
+    the new TMPDIR.
+  - The Claude and Cursor probes, `listLiveModels`, `readCliVersion` and the resume check make
+    HOMEs there, and a CLI may write its tokens into them (Cursor exchanges an API key for tokens
+    under HOME).
+- **Why it matters:**
+  1. The nightly data backup archives `tmp/`. If it runs during a fetch or a probe, a plaintext key
+     or token lands in `/var/backups/polvo` and in every off-box copy. `backup.sh` is designed to
+     never hold a usable credential: it excludes `polvo.env` and says `CREDENTIALS_MASTER_KEY` must
+     be kept elsewhere. This breaks that design.
+  2. Before, these files lived in the unit's `PrivateTmp`, which systemd discards at every stop.
+     Now a crash, an OOM kill or a SIGKILL inside the `finally` leaves them in `/var/lib/polvo/tmp`
+     for good, and every later backup carries them.
+- **Fix (pick one):**
+  - **Preferred, plain host:** `RuntimeDirectory=polvo` and `RuntimeDirectoryMode=0700` in the
+    unit, with `TMPDIR=/run/polvo`. It is tmpfs, made by systemd before start, removed at stop and
+    never in a backup. `deploy.sh install` then no longer needs to create it, so a deploy ordering
+    problem is impossible.
+  - **Alternative:** `--exclude=./tmp` in `backup.sh`, plus an
+    `ExecStartPre=/usr/bin/find /var/lib/polvo/tmp -mindepth 1 -delete` as polvo.
+  - **Container:** wipe `$DATA/tmp` in the entrypoint before the drop. Better, put it on a tmpfs
+    (`tmpfs: /var/lib/polvo/tmp:mode=0700,uid=…`), or point TMPDIR at a tmpfs under `/run`.
+  - In both cases, add a line to `deploy.sh verify`: the TMPDIR is polvo 0700 and holds nothing
+    older than one day.
+- **Dev stack:** not affected in practice. There is no backup job, and the folder is 0700 polvo,
+    which pool uids cannot enter. Leftovers persist in the dev data volume only.
+
+**m7 (Minor): the symlink-swap race test cannot fail, with the old code or the new**
+
+- **Where:** `packages/engine/test/isolation/run-dir.test.ts:72-131`.
+- **Why it proves nothing:** the swapper works in `<runDir>/tmp`, which `makeRunTmp` makes `A:A
+  0700`. The host has no DAC override (the file's own "control" test asserts exactly that). So the
+  host can never enter `tmp`, whether the old Node `rm` or the new `find` does the walk: its pass
+  stops at EACCES before reaching any swapped link. The run uid's pass cannot delete the canary
+  either (polvo 0755, files 0644). With the old code (`rm -rf` as the uid, then Node `rm(real)` and
+  `hostRm(runDir)`), every assertion still holds. The "> 20 swaps" count proves the attacker ran,
+  not that anything was at risk.
+- **Fix:**
+  - in the swapper, `chmod 0777 "$1"` and `mkdir -m 0777` for `a` and `a/b`, so the host's pass
+    really walks the raced tree;
+  - add a second variant inside `cursor-config` (host-owned 2770: the host walks it by design);
+  - optionally, a control that runs the same loop with `rm(…, {recursive:true})` as the host and
+    records whether the canary was ever reached. It may be flaky, so do not gate on it; run it once
+    and write the result in the test's comment.
+- **Why only Minor:** the safety comes from fts, by construction. The unit test
+  `workspaces/test/remove-tree.test.ts` does pin the right argv and shows that a link or a
+  link-start is never followed.
+
+**Notes**
+
+- `.polvo/pr` files are now 0660 owned by the run uid instead of 0644 owned by the host. Nothing
+  else reads them, so there is no functional change.
+- `checkBinds` skips `Type: volume`. A local-driver volume with `o: bind, device: /Users/…` would
+  bypass it. Optional: fail on any volume whose `Source` lies outside Docker's volume root.
+- The remaining host `find` pass mainly exists for Cursor's `mcp.json`. Put it in `written` first
+  (see above), so the token goes as soon as the run ends rather than at the runDir sweep.
+
+### Plain host (homelab, users mode, no container)
+
+- `deploy.sh install` creates `$DATA/tmp` (line 414) before it installs the units (line 448) and
+  restarts them (line 511), so the ordering is right.
+- `deploy.sh release` alone keeps the old unit (no TMPDIR) and warns that the unit file differs.
+  That combination is consistent and works.
+- `DATA` is hardcoded to `/var/lib/polvo` in `deploy.sh`, so it matches the unit.
+  `ReadWritePaths=/var/lib/polvo` covers the folder.
+- Nothing breaks the next deploy except N7's backup and persistence problem. With
+  `RuntimeDirectory`, the install step would not even be needed.
+
+### What I verified
+
+**By running** (Node 26.12.0; forks, maxForks 2):
+
+| Check | Result |
+| --- | --- |
+| `workspaces` `test/remove-tree.test.ts` (BSD find on macOS) | 3 passed |
+| engine `test/runs/run-dir.test.ts`, `test/runs/untrusted-home.test.ts` | 9 passed |
+| plugin-cursor `chat-store`, `repo-permissions` | 41 passed |
+| `node --test scripts/dev-stack-mounts.test.mjs scripts/polvo-nft-render.test.mjs` | 10 passed |
+
+**By reading:**
+- every fix commit;
+- all of the host's remaining recursive `rm` sites (`grep "recursive: true, force: true"`);
+- `realDir`, `ensureParent`, `ensureHome`, `ensureMemory`, `ensureHarnessState`, `makeRunTmp`,
+  the Claude and Cursor run files, attachments, the sandbox slot, purge, `remote.ts`,
+  `backup.sh`, the unit and `deploy.sh install`;
+- the three test relaxations:
+  - Cursor still requires EACCES on `.cursor/{mcp,hooks}.json`;
+  - Slack waits, then asserts the exact "Connected as" message;
+  - purge asserts the new `find` argv. All three are honest.
+
+**Not done:**
+- No container experiment: the `polvo-workspace` image is not on this Mac (`docker images` shows
+  none) and builds were out of scope. So neither the findutils version in the image nor the race
+  was observed live.
+- No Linux suites (the owner reported 38 tasks and the isolation suites green at HEAD).
+
+For the Linux box, after N7 and m7: `pnpm --filter @polvo/engine exec vitest run
+test/isolation/run-dir.test.ts` in the isolation container, and `dpkg -s findutils | grep Version`
+in the image (expect `4.9.0-4`).
