@@ -223,6 +223,14 @@ steps:
     artifacts: ["apps/api/src", "apps/web/src", "packages/plugins"]
     status: done
 
+  - id: review-dev-harness
+    phase: verify
+    agent: nebula
+    title: "Review W7 and the harness install: secrets behind the dev mount, download verification, who can write the CLIs, the install route"
+    depends_on: ["w7", "harness-install"]
+    artifacts: ["docs/reviews/workspace-container-dev-harness.md"]
+    status: doing
+
   - id: live-mac
     phase: verify
     agent: nova
