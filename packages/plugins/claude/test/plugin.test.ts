@@ -117,6 +117,7 @@ describe("claude plugin", () => {
           "MCP_TOOL_TIMEOUT",
           "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
           "DISABLE_AUTOUPDATER",
+          "DISABLE_UPDATES",
           "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
           ...Object.keys(sandboxCacheEnv(req)),
         ]),

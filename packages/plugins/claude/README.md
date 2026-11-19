@@ -59,7 +59,7 @@ claude -p --output-format stream-json --verbose --include-partial-messages
   [--append-system-prompt-file <runDir>/claude-instructions.md] [--plugin-dir <runDir>/claude-plugin]
 ```
 
-Prompt and attachment paths go on stdin. Env adds `MCP_TOOL_TIMEOUT=660000`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, `DISABLE_AUTOUPDATER=1` (`req.env` wins over these), and `POLVO_BUILD_PATH` in front of the run's PATH.
+Prompt and attachment paths go on stdin. Env adds `MCP_TOOL_TIMEOUT=660000`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, `DISABLE_AUTOUPDATER=1`, `DISABLE_UPDATES=1` (`req.env` wins over these), and `POLVO_BUILD_PATH` in front of the run's PATH.
 
 `--settings` applies even with `--setting-sources ""`; it is the only settings layer a run sees. It always holds `autoMemoryEnabled: false` and `permissions.disableBypassPermissionsMode: "disable"`. Verified: with both off switches, `system/init` lists no memory paths; through a logging CONNECT proxy only `api.anthropic.com` was reached (nonessential traffic on, a telemetry host was reached too).
 

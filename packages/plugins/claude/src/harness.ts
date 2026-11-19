@@ -72,6 +72,9 @@ export const CLAUDE_ADAPTER_ENV: Readonly<Record<string, string>> = {
   // Belt and braces with `autoMemoryEnabled: false` in the settings file.
   CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
   DISABLE_AUTOUPDATER: "1",
+  // DISABLE_AUTOUPDATER stops only the background check; this also refuses `claude update` and
+  // `claude install`, which would otherwise put a second ~350 MB copy in the run's HOME (spike S6).
+  DISABLE_UPDATES: "1",
 };
 
 export interface ClaudeHarnessOptions {
