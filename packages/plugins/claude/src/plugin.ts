@@ -32,7 +32,9 @@ import { CLAUDE_MODELS } from "./models.js";
 import type { DevSandbox } from "./settings.js";
 
 export const CLAUDE_PLUGIN_ID = "claude";
-const TOKEN_SLOT = "token";
+/** The secret field a pasted token, or one from signing in on the page, is stored in. */
+export const CLAUDE_TOKEN_SLOT = "token";
+const TOKEN_SLOT = CLAUDE_TOKEN_SLOT;
 
 /** What the plugins page says about Claude Code, also while it is off. */
 export const CLAUDE_FACTS: PluginFacts = {
@@ -44,7 +46,7 @@ export const CLAUDE_FACTS: PluginFacts = {
   ],
   needs: [
     "Claude Code installed on this machine.",
-    "A Claude sign-in: signed in on this machine, or a token pasted below.",
+    "A Claude sign-in: signed in on this machine, signed in from this page, or a token pasted below.",
   ],
   contributes: () => ({
     harnesses: [
@@ -205,7 +207,7 @@ export function createClaudePlugin(): Plugin {
             key: TOKEN_SLOT,
             kind: "secret",
             label: "Claude Code token",
-            help: "Run `claude setup-token` and paste the result. An Anthropic API key also works. In development the account you are signed in with is used when this is empty.",
+            help: "A token from `claude setup-token`, run on any computer with Claude Code, or an Anthropic API key. Signing in with your Claude account on this page fills it for you where the page offers that. In development the account you are signed in with is used when this is empty.",
             credentialType: "token",
           },
           {
