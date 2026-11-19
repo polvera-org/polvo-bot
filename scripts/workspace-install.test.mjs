@@ -894,7 +894,7 @@ test("M3: with gh, the signature is checked against image.yml on the tag; a fail
 
 // ── Hostile input, root, test hooks (m2, m3, m4, m8, m9, m12) ───────────────────────────────
 
-test("m3: --version, --image, --subnet and --dir are checked before anything runs", () => {
+test("m3, N7: --version, --image, --subnet, --dir and --digest are checked before anything runs", () => {
   for (const args of [
     ["--version", "1.0.0/../../../evil/repo"],
     ["--version", "0.1.0\nPOLVO_IMAGE=evil"],
@@ -904,6 +904,11 @@ test("m3: --version, --image, --subnet and --dir are checked before anything run
     ["--subnet", "172.30.300.0/24"],
     ["--subnet", "172.30.50.0/24\nX=1"],
     ["--dir", "/tmp/a\nb"],
+    // N7: exactly sha256: and 64 lower-case hex.
+    ["--digest", `sha256:a${"$".repeat(63)}`],
+    ["--digest", `sha256:${"a".repeat(63)} `],
+    ["--digest", `sha256:${"A".repeat(64)}`],
+    ["--digest", `sha256:${"a".repeat(65)}`],
   ]) {
     const w = world();
     const r = run(w, ["--yes", "--no-open", ...args]);
@@ -1607,6 +1612,9 @@ test("m6: an account count that fails for any reason but a missing table stops t
 
 test("upgrade: backup first; a failed wall check rolls back to the previous version", async () => {
   const w = await installed();
+  const bad = polvo(w, ["upgrade", "0.2.0", "--digest", `sha256:a${"@".repeat(63)}`]);
+  assert.equal(bad.code, 1, bad.all);
+  assert.match(bad.all, /--digest is sha256:<64 hex>/);
   writeFileSync(path.join(w.state, "verify-fail"), "");
   const r = polvo(w, ["upgrade", "0.2.0"]);
   assert.equal(r.code, 1, r.all);

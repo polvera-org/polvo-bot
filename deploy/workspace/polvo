@@ -548,6 +548,7 @@ cmd_upgrade() {
     esac
     shift
   done
+  [ -z "$digest" ] || [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] || die "--digest is sha256:<64 hex>, from the release notes"
   if [ -z "$new" ]; then
     case $SOURCE in
       release | "") die "give the version to upgrade to: polvo upgrade <version> [--digest sha256:...] (the release notes list both)" ;;

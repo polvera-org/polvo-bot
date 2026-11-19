@@ -284,8 +284,7 @@ for p in "$PORT" "$PAGES_PORT"; do
   case $p in "") ;; *[!0-9]*) usage_fail "a port is a number" ;; *) [ "$p" -ge 1024 ] && [ "$p" -le 65535 ] || usage_fail "ports must be 1024-65535" ;; esac
 done
 case $PROJECT in "") ;; *[!a-z0-9_-]* | [!a-z0-9]*) usage_fail "--project: lower-case letters, digits, '-' and '_', starting with a letter or digit" ;; esac
-case $DIGEST in "" | sha256:[0-9a-f]*) ;; *) usage_fail "--digest is sha256:<64 hex>" ;; esac
-[ -z "$DIGEST" ] || [ ${#DIGEST} -eq 71 ] || usage_fail "--digest is sha256:<64 hex>"
+[ -z "$DIGEST" ] || [[ $DIGEST =~ ^sha256:[0-9a-f]{64}$ ]] || usage_fail "--digest is sha256:<64 hex>"
 # Every value below ends up in .env (one KEY=value line each) or in a URL: nothing but the
 # characters each one needs.
 VERSION_RE='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
