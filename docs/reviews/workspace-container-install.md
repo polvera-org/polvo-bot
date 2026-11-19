@@ -851,3 +851,39 @@ $SRC/deploy/workspace/install.sh --dir /tmp/n4 --project n4x --image $R --source
 docker volume ls --filter label=org.polvera.polvo.install --format '{{.Name}} {{.Labels}}' | grep n4x
 docker volume rm n4x_data n4x_harness n4x_pgdata; rm -rf /tmp/n4
 ```
+
+## Fixes, round 2
+
+Step `fix-install` round 2 (Ada), against the Re-check above. Stub suite
+`scripts/workspace-install.test.mjs`: 50 tests before, 61 after (71 with the other script tests,
+`node --test scripts/*.test.mjs`), all passing on macOS (bash 3.2); `shellcheck -S warning` clean
+on the five scripts; prettier and eslint clean on the test file. Nothing below has run against a
+real runtime yet; the Linux commands are with the orchestrator.
+
+| # | Status | Commit | How |
+| --- | --- | --- | --- |
+| N2 | fixed | `9b50ac4` | The clone probe reads `BASH_SOURCE`, not `$0`. Clone mode is taken only when that file exists and `-ef` the probed root's `deploy/workspace/install.sh`; never from stdin or `bash -c`, never when `RELEASE_SUMS` is stamped, never for the installed copy. Otherwise the recorded source, else release; `--source <dir>` stays explicit. The `files` step names the source and why ("no release checks apply to a clone" for a clone). Tests: piped from `<planted>/a/b`, a download two levels below a planted clone, a stamped `install.sh` placed inside a clone, and the positive case (the clone's own file). |
+| N3 | fixed | `4b73899` | `ps`, `network ls` and `volume ls` are captured with `\|\| return 1`; `install.sh` stops (exit 1, nothing written) and `polvo` refuses when the runtime cannot list. An object listed but not readable with the template is checked with a plain `inspect`: still there means "(cannot be read)", counted as not ours; gone means skipped. Volumes are looked up in one `volume ls` first, so a failed `inspect` of a listed volume is not read as "absent". |
+| N1 | fixed | `4b73899` | Legacy (no id) claims an unlabelled container only when `com.docker.compose.project.working_dir` equals the install dir, an unlabelled network only as `<project>_polvo_net` (its containers are checked separately, so another stack under the name is refused by those), an unlabelled volume only because `.env` names it (never deleted, as before). Refusal adds the way on: `docker rm -f` it when it is this install's own (containers hold no data), else another `--project`. Not dropped altogether: a pre-label dev install keeps working when its containers came from its own dir. |
+| N4 | fixed | `eaee3fd` | `foreign_objects` tells "(polvo install `<id>`)" from unlabelled or other labels. When only volumes of another polvo id are in the way, exit 6 names them with the id and gives both ways out: put the old folder back, or `install.sh --project <name> --delete-orphan-volumes`. That command looks only at the project's three names and deletes a volume only when its label is a 32-hex polvo id, not the current install's, the folder in the new label `org.polvera.polvo.dir` (set on volume create from now on) does not hold an install with that id, and no container carries the id; it lists them, then needs `delete` typed (or `--yes`); `--dry-run` lists only. Unlabelled and otherwise labelled volumes are never deleted. `polvo uninstall` without `--delete-data` now says what removing the folder leaves and prints both commands. Volumes made before this commit have no dir label; for those the container check is the only proof the install is gone. |
+| N8 | fixed | `1724ecc` | `take_lock` in `start`, `stop`, `restart`, `uninstall` (before `require_own`), and in `install.sh` (early for an existing install, after `prepare_dir` for a new one; not in `--dry-run`). The holder exports `POLVO_LOCK_OWNER=<its pid>`; a child that finds the lock's pid equal to it shares it (install.sh's `polvo start`, polvo upgrade's `install.sh`), so `--from-upgrade` needs no special case. A pid that answers `kill -0` refuses with that pid; a dead one is moved aside to `.polvo.lock.stale.<pid>`, re-checked, removed and the lock retaken with a warning; no pid at all refuses with the `rm -r`. Not covered: a pid reused by an unrelated process reads as live (the message says to `rm -r` if it is not polvo). |
+| m10 (f) | fixed in code; owner steps remain | `8203073` | `build` runs in environment `release` too, so no push (not even by digest) happens before the environment's rules. Header and README say the `version` job's tag check is not a gate. Effect: with required reviewers, a run asks at build and again at publish and release (not tried). |
+| N7 | fixed | `285367d` | `[[ $DIGEST =~ ^sha256:[0-9a-f]{64}$ ]]` in `install.sh`, and the same check in `polvo upgrade --digest` before anything runs. |
+| N6 | fixed | `70a5aa4` | The fifteen paths listed in N6 added to `SIGN_IN_FILES` (`deploy/homelab/backup.sh`) and the README list; eight of them in the M2 test. |
+| N5 | partly | `aec97cd`, `8372a8a` | For a version other than the script's own (upgrade, `--version`), the eight files are also checked against `RELEASE_SUMS` stamped into the fetched release's `install.sh` when its `DEFAULT_VERSION` matches. Same origin, so it only catches files swapped without their `install.sh`; the commit and README say so. README: "anchors the rest" now adds "provided that file is the release's own", with `gh attestation verify`. |
+
+Deferred, and why:
+
+- **N5, the rest:** requiring `gh` (or `--allow-unverified`) for a release upgrade, and taking
+  `DEFAULT_DIGEST` from the verified new `install.sh`. Both change the upgrade's trust flow and
+  depend on `gh attestation verify --bundle` behaviour that has never run (owner steps in M3);
+  better done with one real signed release in hand.
+- **N9:** loading the dump as a non-superuser, or an `internal` network for `db`. Both change the
+  compose file and the restore path; needs a real runtime to prove the stack and restore still
+  work.
+- **N10:** `require_own` on `backup` and `verify`, `require_volumes` on restart/upgrade/rollback,
+  stopping a db the upgrade started when it fails, and the legacy network label change. Left as
+  the orchestrator scoped this round to the cheap notes; each is small but changes command
+  behaviour that wants its own test.
+- **m10 (b):** pinning base images by digest, unchanged from round 1.
+- **SC2015 at `release-assets.sh:63`** (info only, harmless as the re-check says): left.
