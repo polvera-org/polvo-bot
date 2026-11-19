@@ -525,7 +525,14 @@ pull" until it is.
    is `polvo` with the volume `polvo_pgdata`; a folder called `polvo` gives a hand-run Compose
    project that name too) is never adopted, stopped or removed: choose another `--project`. An
    install made before labels existed is kept as it is (`POLVO_INSTALL_LEGACY=1`), with a
-   warning; its unlabelled volumes are never deleted by `polvo`.
+   warning; its unlabelled volumes are never deleted by `polvo`. Such an install claims an
+   unlabelled container only when Compose made it from its own install dir (the label
+   `com.docker.compose.project.working_dir`), and an unlabelled network only under its own Compose
+   name (`<project>_polvo_net`); any other unlabelled container in the project is refused, with
+   the way on (remove it yourself when it is this install's, else another `--project`). When the
+   runtime cannot list containers, networks or volumes, or lists one it then cannot read, the
+   installer stops (exit 1, or 6 for the unreadable one) instead of taking that as "nothing
+   there".
 5. **Resources.** The runtime's memory sizes `POLVO_MEMORY` (three quarters, 2 to 6 GB) and
    `POLVO_MAX_RUNS` (4 at 6 GB, 2 at 4-5 GB, else 1); a warning below 6 GB of memory or 20 GB free
    on the install's disk.

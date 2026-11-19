@@ -50,7 +50,9 @@ reachable() {
 }
 key() { printf '%s' "$*" | tr -c 'A-Za-z0-9._-' '_'; }
 # Containers and networks live in $S/objects, one per line:
-#   <kind> <id> <name> <project> <service> <install label or -> <running|exited|->
+#   <kind> <id> <name> <project> <service> <install label or -> <running|exited|-> [<compose working dir>]
+# Failure hooks (files in $S): ps-fail, netls-fail, volls-fail (the listing fails), inspect-fail
+# (a container is there but inspect --format fails, as with a template a runtime does not know).
 objects() { cat "$S/objects" 2>/dev/null || true; }
 set_objects() { cat >"$S/objects.new"; mv "$S/objects.new" "$S/objects"; }
 case $1 in
@@ -75,7 +77,8 @@ case $1 in
   compose)
     shift
     proj=""
-    while [ $# -gt 0 ]; do case $1 in --project-directory | -f) shift 2 ;; -p) proj=$2; shift 2 ;; *) break ;; esac; done
+    wd=""
+    while [ $# -gt 0 ]; do case $1 in --project-directory) wd=$2; shift 2 ;; -f) shift 2 ;; -p) proj=$2; shift 2 ;; *) break ;; esac; done
     case $1 in
       version) if [ "$mode" = colima ] || [ "$mode" = podman ]; then exit 1; fi; echo "2.40.3-desktop.1"; exit 0 ;;
       ps) [ -f "$S/up" ] && echo "abc123"; exit 0 ;;
@@ -85,7 +88,7 @@ case $1 in
         touch "$S/up"
         id=$(sed -n 's/^POLVO_INSTALL_ID=//p' "$STUB_DIR_ENV" 2>/dev/null | tail -n 1)
         { objects | awk -v p="$proj" '$4 != p'
-          for svc in workspace db test-db; do echo "container $proj-$svc-1 $proj-$svc-1 $proj $svc ${"${id:--}"} running"; done
+          for svc in workspace db test-db; do echo "container $proj-$svc-1 $proj-$svc-1 $proj $svc ${"${id:--}"} running $wd"; done
           echo "network ${"${proj}"}_polvo_net ${"${proj}"}_polvo_net $proj - ${"${id:--}"} -"
         } | set_objects
         exit 0 ;;
@@ -110,11 +113,16 @@ case $1 in
         shift 2; label=""
         while [ $# -gt 1 ]; do case $1 in --label) label=${"${2#*=}"}; shift ;; esac; shift; done
         printf '%s' "$label" >"$S/vol-$(key "$1")"; echo "$1"; exit 0 ;;
-      rm) rm -f "$S/vol-$(key "$3")"; exit 0 ;;
+      rm) rm -f "$S/vol-$(key "$3")" "$S/voldir-$(key "$3")"; exit 0 ;;
+      ls)
+        [ -f "$S/volls-fail" ] && { echo "Cannot connect to the Docker daemon" >&2; exit 1; }
+        for f in "$S"/vol-*; do [ -e "$f" ] && echo "${"${f##*/vol-}"}"; done
+        exit 0 ;;
     esac ;;
   container)
     [ "$2" = inspect ] || exit 0
-    objects | awk -v i="$3" '$1 == "container" && $2 == i { l = $6 == "-" ? "" : $6; print "/" $3 "|" l; f = 1 } END { exit !f }'
+    case "$*" in *--format*) [ -f "$S/inspect-fail" ] && { echo "template: :1: function \"index\" not defined" >&2; exit 1; } ;; esac
+    objects | awk -v i="$3" '$1 == "container" && $2 == i { l = $6 == "-" ? "" : $6; wd = $8; for (k = 9; k <= NF; k++) wd = wd " " $k; print "/" $3 "|" l "|" wd; f = 1 } END { exit !f }'
     exit ;;
   image) [ -f "$S/img-$(key "$3")" ]; exit ;;
   pull)
@@ -124,6 +132,7 @@ case $1 in
   network)
     case $2 in
       ls)
+        [ -f "$S/netls-fail" ] && { echo "Cannot connect to the Docker daemon" >&2; exit 1; }
         case "$*" in
           *label=com.docker.compose.project=*) p=${"${*##*label=com.docker.compose.project=}"}; objects | awk -v p="${"${p%% *}"}" '$1 == "network" && $4 == p { print $2 }' ;;
           *) cat "$S/networks" 2>/dev/null ;;
@@ -137,9 +146,10 @@ case $1 in
         exit 0 ;;
     esac ;;
   ps)
+    [ -f "$S/ps-fail" ] && { echo "Cannot connect to the Docker daemon" >&2; exit 1; }
     shift; all=0; filters=""
     while [ $# -gt 0 ]; do case $1 in -a) all=1 ;; --filter) filters="$filters $2"; shift ;; esac; shift; done
-    objects | while read -r kind id name proj svc inst state; do
+    objects | while read -r kind id name proj svc inst state wd; do
       [ "$kind" = container ] || continue
       [ "$all" = 1 ] || [ "$state" = running ] || continue
       ok=1
@@ -147,6 +157,7 @@ case $1 in
         case $f in
           label=com.docker.compose.project=*) [ "$proj" = "${"${f#label=com.docker.compose.project=}"}" ] || ok=0 ;;
           label=com.docker.compose.service=*) [ "$svc" = "${"${f#label=com.docker.compose.service=}"}" ] || ok=0 ;;
+          label=org.polvera.polvo.install=*) [ "$inst" = "${"${f#label=org.polvera.polvo.install=}"}" ] || ok=0 ;;
         esac
       done
       [ "$ok" = 1 ] && echo "$id"
@@ -1160,12 +1171,8 @@ test("B1: a re-run refuses a volume that another install labelled; an install fr
   assert.equal(r.code, 6, r.all);
   assert.match(r.all, /were not created by it/);
   // An install made before labels: no POLVO_INSTALL_ID, unlabelled volumes and containers.
-  const w2 = await installed();
+  const w2 = await legacyInstall();
   const envFile = path.join(w2.dir, ".env");
-  writeFileSync(envFile, readFileSync(envFile, "utf8").replace(/^POLVO_INSTALL_ID=.*\n/m, ""));
-  for (const v of ["data", "harness", "pgdata"])
-    writeFileSync(path.join(w2.state, `vol-polvo-ws_${v}`), "");
-  writeFileSync(path.join(w2.state, "objects"), objects(w2).replace(/ [0-9a-f]{32} /g, " - "));
   r = run(w2, ["--yes", "--no-open"]);
   assert.equal(r.code, 0, r.all);
   assert.match(r.all, /made before install labels/);
@@ -1179,6 +1186,77 @@ test("B1: a re-run refuses a volume that another install labelled; an install fr
     r.all,
     /delete them yourself: docker volume rm polvo-ws_data polvo-ws_pgdata polvo-ws_harness/,
   );
+});
+
+/** An install made before labels: no POLVO_INSTALL_ID, unlabelled volumes and containers. */
+async function legacyInstall() {
+  const w = await installed();
+  const envFile = path.join(w.dir, ".env");
+  writeFileSync(envFile, readFileSync(envFile, "utf8").replace(/^POLVO_INSTALL_ID=.*\n/m, ""));
+  for (const v of ["data", "harness", "pgdata"])
+    writeFileSync(path.join(w.state, `vol-polvo-ws_${v}`), "");
+  writeFileSync(path.join(w.state, "objects"), objects(w).replace(/ [0-9a-f]{32} /g, " - "));
+  return w;
+}
+
+test("N1: an install from before labels claims an unlabelled container only when Compose made it from its own dir", async () => {
+  const w = await legacyInstall();
+  // Its own unlabelled containers (made from this dir) still count as its own.
+  let r = polvo(w, ["stop"]);
+  assert.equal(r.code, 0, r.all);
+  // Another stack's unlabelled container in the same project, made from elsewhere.
+  writeFileSync(
+    path.join(w.state, "objects"),
+    "container fx9 polvo-ws-other-1 polvo-ws other - running /srv/homelab\n",
+    { flag: "a" },
+  );
+  for (const args of [["start"], ["stop"], ["uninstall", "--yes"]]) {
+    r = polvo(w, args);
+    assert.equal(r.code, 1, `${args.join(" ")}: ${r.all}`);
+    assert.match(r.all, /holds objects this install did not create: container polvo-ws-other-1/);
+    assert.match(r.all, /made before install labels: an unlabelled container counts as its own only when Compose made it from /);
+  }
+  r = run(w, ["--yes", "--no-open"]);
+  assert.equal(r.code, 6, r.all);
+  assert.match(r.all, /container polvo-ws-other-1 \(no install label\)/);
+  assert.match(r.all, /remove them yourself \(docker rm -f <name>/);
+  assert.doesNotMatch(log(w), /compose .* down\b/);
+  assert.match(objects(w), /^container fx9 polvo-ws-other-1 polvo-ws other - running \/srv\/homelab$/m);
+});
+
+test("N3: a runtime that cannot list containers, networks or volumes stops the installer and polvo (fail closed)", async () => {
+  for (const hook of ["ps-fail", "netls-fail", "volls-fail"]) {
+    const w = world();
+    writeFileSync(path.join(w.state, hook), "");
+    const r = run(w, ["--yes", "--no-open"]);
+    assert.equal(r.code, 1, `${hook}: ${r.all}`);
+    assert.match(r.all, /cannot list the containers, networks or volumes on the runtime/);
+    assert.ok(!existsSync(w.dir), `${hook}: the install dir was created`);
+    assert.doesNotMatch(log(w), MUTATING);
+  }
+  const w = await installed();
+  for (const hook of ["ps-fail", "netls-fail"]) {
+    writeFileSync(path.join(w.state, hook), "");
+    for (const args of [["stop"], ["uninstall", "--yes"]]) {
+      const r = polvo(w, args);
+      assert.equal(r.code, 1, `${hook} ${args.join(" ")}: ${r.all}`);
+      assert.match(r.all, /cannot list the containers and networks of project polvo-ws/);
+    }
+    rmSync(path.join(w.state, hook));
+  }
+  assert.doesNotMatch(log(w), /compose .* (down|stop)\b/);
+});
+
+test("N3: a container that is there but cannot be read counts as not this install's", async () => {
+  const w = await installed();
+  writeFileSync(path.join(w.state, "inspect-fail"), "");
+  let r = polvo(w, ["uninstall", "--yes"]);
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.all, /container polvo-ws-workspace-1 \(cannot be read\)/);
+  r = run(w, ["--yes", "--no-open"]);
+  assert.equal(r.code, 6, r.all);
+  assert.match(r.all, /container polvo-ws-workspace-1 \(cannot be read\)/);
+  assert.doesNotMatch(log(w), /compose .* down\b/);
 });
 
 // ── The polvo command: backup, restore, upgrade, uninstall ──────────────────────────────────

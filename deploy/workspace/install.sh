@@ -1069,32 +1069,73 @@ volume_names() {
   pgdata=$(kv_get "$DIR/.env" POLVO_PG_VOLUME)
   printf '%s\n' "${data:-${PROJECT}_data}" "${harness:-${PROJECT}_harness}" "${pgdata:-${PROJECT}_pgdata}"
 }
-# is_ours <label value>: the object carries this install's id; an unlabelled one counts only for an
-# install made before labels existed (POLVO_INSTALL_LEGACY=1), whose objects were never labelled.
+# is_ours <label value> <1 when the object is provably this install's>: the object carries this
+# install's id. An unlabelled one counts only for an install made before labels existed
+# (POLVO_INSTALL_LEGACY=1), and only when it can be tied to this install: a container Compose made
+# from this install dir (com.docker.compose.project.working_dir), the network of its Compose name,
+# a volume .env names (N1).
 is_ours() {
-  if [ -n "$1" ]; then [ "$1" = "$INSTALL_ID" ]; else [ "$LEGACY" -eq 1 ]; fi
+  if [ -n "$1" ]; then [ "$1" = "$INSTALL_ID" ]; else [ "$LEGACY" -eq 1 ] && [ "${2:-}" = 1 ]; fi
 }
+no_value() { printf '%s' "$1" | sed 's/^<no value>$//'; }
 # Prints one line per container, network or volume that has this install's project or volume
-# names but is not this install's. Read-only.
+# names but is not this install's. Read-only. Fails (status 1) when the runtime cannot list them:
+# an empty list must mean "nothing there", never "could not look" (N3). An object that is listed
+# but cannot be read is counted as not this install's, unless it was removed in between.
 foreign_objects() {
-  local id line v
-  for id in $(rt ps -a -q --filter "label=com.docker.compose.project=$PROJECT" 2>/dev/null); do
-    line=$(rt container inspect "$id" --format "{{.Name}}|{{index .Config.Labels \"$INSTALL_LABEL\"}}" 2>/dev/null) || continue
-    is_ours "$(printf '%s' "${line#*|}" | sed 's/^<no value>$//')" || printf 'container %s\n' "${line%%|*}" | sed 's#container /#container #'
+  local ids id line name rest label wd vols v
+  ids=$(rt ps -a -q --filter "label=com.docker.compose.project=$PROJECT" 2>/dev/null) || return 1
+  for id in $ids; do
+    if ! line=$(rt container inspect "$id" --format "{{.Name}}|{{index .Config.Labels \"$INSTALL_LABEL\"}}|{{index .Config.Labels \"com.docker.compose.project.working_dir\"}}" 2>/dev/null); then
+      if rt container inspect "$id" >/dev/null 2>&1; then printf 'container %s (cannot be read)\n' "$id"; fi
+      continue
+    fi
+    name=${line%%|*}
+    name=${name#/}
+    rest=${line#*|}
+    label=$(no_value "${rest%%|*}")
+    wd=$(no_value "${rest#*|}")
+    [ "$wd" = "$DIR" ] && wd=1
+    is_ours "$label" "$wd" && continue
+    if [ -n "$label" ]; then
+      printf 'container %s (install label %s)\n' "$name" "$label"
+    else
+      printf 'container %s (no install label)\n' "$name"
+    fi
   done
-  for id in $(rt network ls -q --filter "label=com.docker.compose.project=$PROJECT" 2>/dev/null); do
-    line=$(rt network inspect "$id" --format "{{.Name}}|{{index .Labels \"$INSTALL_LABEL\"}}" 2>/dev/null) || continue
-    is_ours "$(printf '%s' "${line#*|}" | sed 's/^<no value>$//')" || printf 'network %s\n' "${line%%|*}"
+  ids=$(rt network ls -q --filter "label=com.docker.compose.project=$PROJECT" 2>/dev/null) || return 1
+  for id in $ids; do
+    if ! line=$(rt network inspect "$id" --format "{{.Name}}|{{index .Labels \"$INSTALL_LABEL\"}}" 2>/dev/null); then
+      if rt network inspect "$id" >/dev/null 2>&1; then printf 'network %s (cannot be read)\n' "$id"; fi
+      continue
+    fi
+    name=${line%%|*}
+    label=$(no_value "${line#*|}")
+    # An unlabelled network is provably this project's own only by its Compose name; its
+    # containers are checked above, so another stack under this name is refused by those.
+    is_ours "$label" "$([ "$name" = "${PROJECT}_polvo_net" ] && echo 1)" || printf 'network %s\n' "$name"
   done
+  vols=$(rt volume ls -q 2>/dev/null) || return 1
   for v in $(volume_names); do
-    line=$(rt volume inspect "$v" --format "{{index .Labels \"$INSTALL_LABEL\"}}" 2>/dev/null) || continue
-    is_ours "$(printf '%s' "$line" | sed 's/^<no value>$//')" || printf 'volume %s\n' "$v"
+    in_list "$v" "$vols" || continue
+    if ! label=$(rt volume inspect "$v" --format "{{index .Labels \"$INSTALL_LABEL\"}}" 2>/dev/null); then
+      printf 'volume %s (cannot be read)\n' "$v"
+      continue
+    fi
+    label=$(no_value "$label")
+    # An unlabelled volume of an install from before labels: .env names it (it is never deleted).
+    is_ours "$label" 1 && continue
+    case $label in
+      "") printf 'volume %s (no install label)\n' "$v" ;;
+      *[!0-9a-f]*) printf 'volume %s (install label %s)\n' "$v" "$label" ;;
+      *) printf 'volume %s (polvo install %s)\n' "$v" "$label" ;;
+    esac
   done
 }
 
 # Before anything is written: the project and volume names must be free, or this install's own.
 check_ownership() {
-  local bad
+  local bad lines hint
   CUR_STEP=ownership
   INSTALL_ID=""
   LEGACY=0
@@ -1106,10 +1147,16 @@ check_ownership() {
     INSTALL_ID=$(openssl rand -hex 16)
   fi
   case $INSTALL_ID in *[!0-9a-f]* | "") fail "POLVO_INSTALL_ID in $DIR/.env is not hex; restore it from your copy of .env" ;; esac
-  bad=$(foreign_objects | tr '\n' ',' | sed -e 's/,$//' -e 's/,/, /g')
+  lines=$(foreign_objects) ||
+    fail "cannot list the containers, networks or volumes on the runtime ($(endpoint_desc)), so it is not known whether the project $PROJECT and its volume names are free. Nothing was changed. Check that the runtime answers ($RT_CLI ps -a; $RT_CLI volume ls), then run this again."
+  bad=$(printf '%s\n' "$lines" | sed '/^$/d' | tr '\n' ',' | sed -e 's/,$//' -e 's/,/, /g')
   if [ -n "$bad" ]; then
+    hint=""
+    if [ "$LEGACY" -eq 1 ] && case $lines in *"(no install label)"*) true ;; *) false ;; esac; then
+      hint=" This install was made before install labels: a container without the label counts as its own only when Compose made it from $DIR. If the unlabelled ones are this install's (made from another folder), remove them yourself ($RT_CLI rm -f <name>; containers hold no data, the volumes stay) and run this again."
+    fi
     if [ "$EXISTING_DIR" -eq 1 ]; then
-      fail "these carry this install's names but were not created by it (install id $INSTALL_ID): $bad. polvo does not use, stop or remove them; nothing was changed. Check what they are (docker ps -a, docker volume inspect)." 6
+      fail "these carry this install's names but were not created by it (install id $INSTALL_ID): $bad. polvo does not use, stop or remove them; nothing was changed. Check what they are ($RT_CLI ps -a, $RT_CLI volume inspect).$hint" 6
     fi
     fail "the Compose project \"$PROJECT\" or its volume names are already in use on this runtime by something this installer did not create: $bad. polvo never adopts, stops or removes another stack's containers or volumes; nothing was changed. Install under another name: --project <name> (volumes <name>_data, <name>_harness, <name>_pgdata)." 6
   fi
