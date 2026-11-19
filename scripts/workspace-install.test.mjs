@@ -320,7 +320,8 @@ function world({
   return { base, home, bin, state, dir, engine, brewable };
 }
 
-function run(w, args, { tty, extraEnv = {}, cmd = INSTALL } = {}) {
+/** piped: the script is fed on stdin (`curl … | bash -s -- <args>`), from the folder `cwd`. */
+function run(w, args, { tty, extraEnv = {}, cmd = INSTALL, cwd, piped = false } = {}) {
   const env = {
     PATH: `${w.bin}:${realTools()}`,
     HOME: w.home,
@@ -340,7 +341,15 @@ function run(w, args, { tty, extraEnv = {}, cmd = INSTALL } = {}) {
     writeFileSync(f, tty);
     env.POLVO_TTY = f;
   }
-  const r = spawnSync("/bin/bash", [cmd, ...args], { env, encoding: "utf8", timeout: 60_000 });
+  const r = piped
+    ? spawnSync("/bin/bash", ["-s", "--", ...args], {
+        env,
+        cwd,
+        input: readFileSync(cmd),
+        encoding: "utf8",
+        timeout: 60_000,
+      })
+    : spawnSync("/bin/bash", [cmd, ...args], { env, cwd, encoding: "utf8", timeout: 60_000 });
   return { code: r.status, out: r.stdout, err: r.stderr, all: r.stdout + r.stderr };
 }
 
@@ -964,6 +973,79 @@ test("m4: the installed install.sh ignores a polvo clone planted above the insta
   assert.equal(env.POLVO_VERSION, "0.1.0");
   assert.equal(env.POLVO_SOURCE, ROOT);
   assert.notEqual(readFileSync(path.join(w.dir, "compose.yaml"), "utf8"), "planted");
+});
+
+/** A fake polvo clone at `root`: every file the installer copies, at version 6.6.6. */
+function fakeClone(root, installSh = INSTALL) {
+  const files = [
+    ...[
+      "compose.yaml",
+      "seccomp.json",
+      "env.example",
+      "postgres.env.example",
+      "test-postgres.env.example",
+      "polvo",
+    ].map((f) => [`deploy/workspace/${f}`, path.join(ROOT, "deploy/workspace", f)]),
+    ["deploy/workspace/install.sh", installSh],
+    ["deploy/homelab/backup.sh", path.join(ROOT, "deploy/homelab/backup.sh")],
+    ["deploy/homelab/restore.sh", path.join(ROOT, "deploy/homelab/restore.sh")],
+  ];
+  for (const [rel, from] of files) {
+    mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+    writeFileSync(path.join(root, rel), readFileSync(from));
+  }
+  mkdirSync(path.join(root, "apps/api/src"), { recursive: true });
+  writeFileSync(path.join(root, "apps/api/src/compose.ts"), 'const API_VERSION = "6.6.6";\n');
+  mkdirSync(path.join(root, "a/b"), { recursive: true });
+  return root;
+}
+
+test("N2: piped, an install.sh never installs from a clone planted two folders above the current one", () => {
+  const w = world();
+  const planted = fakeClone(path.join(w.base, "shared"));
+  const r = run(w, ["--dry-run", "--allow-unpinned", "--project", "n2x"], {
+    piped: true,
+    cwd: path.join(planted, "a/b"),
+  });
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, /Fetching the files of polvo 0\.1\.0 from .*\(source: the release, since this install\.sh is not a clone's own file/);
+  assert.doesNotMatch(r.all, /Copying the files|6\.6\.6/);
+  assert.doesNotMatch(log(w), MUTATING);
+});
+
+test("N2: a downloaded install.sh ignores a clone two folders above it; inside a clone, only that clone's own file uses it", () => {
+  const w = world();
+  const planted = fakeClone(path.join(w.base, "shared"));
+  const dl = path.join(planted, "a/b/install.sh");
+  writeFileSync(dl, readFileSync(INSTALL));
+  let r = run(w, ["--dry-run", "--allow-unpinned"], { cmd: dl, cwd: path.join(planted, "a/b") });
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, /Fetching the files of polvo 0\.1\.0/);
+  assert.doesNotMatch(r.all, /6\.6\.6/);
+  // The clone's own file: that clone, and it says so.
+  r = run(w, ["--dry-run"], { cmd: path.join(planted, "deploy/workspace/install.sh") });
+  assert.equal(r.code, 0, r.all);
+  assert.match(
+    r.all,
+    new RegExp(`Copying the files of polvo 6\\.6\\.6 from the clone at ${planted} \\(source: this install\\.sh is that clone's own file`),
+  );
+  // --source <clone> still works from anywhere, and is named as the reason.
+  r = run(w, ["--dry-run", "--source", planted], { piped: true, cwd: w.base });
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, /Copying the files of polvo 6\.6\.6 .*\(source: --source /);
+});
+
+test("N2: a release's own install.sh, even inside a clone, installs the release", () => {
+  const w = world();
+  const rel = release(w);
+  const clone = fakeClone(path.join(w.base, "clone"), path.join(rel, "install.sh"));
+  const r = run(w, ["--dry-run"], {
+    cmd: path.join(clone, "deploy/workspace/install.sh"),
+    extraEnv: RELEASE_ENV,
+  });
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, /Fetching the files of polvo 0\.1\.0 from https:\/\/example\.test\/rel\/v0\.1\.0\//);
+  assert.doesNotMatch(r.all, /6\.6\.6/);
 });
 
 // ── B1: never adopt or remove another stack's project or volumes ────────────────────────────

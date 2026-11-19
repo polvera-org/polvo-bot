@@ -453,7 +453,15 @@ deploy/workspace/install.sh              # asks before anything that changes you
 Run it as yourself, not as root or with `sudo` (refused unless `--allow-root`): it installs into
 your HOME and asks for `sudo` itself only to install Docker on Linux, after your yes.
 
-Without a clone, the script fetches its files from a release, `POLVO_RELEASE_BASE_URL` (default
+Where the files come from, said on the `files` step of every run: the clone only when the script
+you run is that clone's own `deploy/workspace/install.sh`; else, on a re-run, the source the install
+recorded; else the release. A script piped into `bash` (`curl … | bash`), a downloaded copy and a
+release's own `install.sh` never take files from a folder around them, even inside a clone: a
+clone's files are installed without the release checks below, and a folder above your download
+or your current directory may be anyone's. `--source <clone dir>` installs from a clone
+explicitly.
+
+From a release, the script fetches its files from `POLVO_RELEASE_BASE_URL` (default
 `https://github.com/polvera-org/polvo-bot/releases/download`) + `/v<version>/` (see
 [Releases](#releases)), and checks them before anything is installed:
 
@@ -576,7 +584,7 @@ and every variable of [Settings Compose reads](#settings-compose-reads)) are ign
 | `--port`, `--pages-port`, `--subnet` | See step 7. |
 | `--install-runtime=colima\|docker-desktop\|get-docker\|none` | Your consent to install that runtime when none is there. |
 | `--wait-runtime[=<secs>]` | Wait for an installed runtime to start (default 300 s). |
-| `--source <clone dir>\|release` | Where the files come from. |
+| `--source <clone dir>\|release` | Where the files come from (default: see [Install](#install)). Files from a clone get none of the release checks. |
 | `--yes`, `-y` | Yes to the questions about polvo's own dir, ports and files. Never to installing a runtime. With `--uninstall --delete-data` it is the yes to deleting the volumes (`--delete-data` is the ask); `--yes` alone never deletes data. |
 | `--dry-run` | Print every action, change nothing. Read-only probes of the runtime still run. |
 | `--no-open`, `--no-start` | Skip the browser; write files and settings only. |

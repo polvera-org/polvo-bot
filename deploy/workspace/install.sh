@@ -196,8 +196,10 @@ install.sh: install, repair, upgrade or remove polvo in a container (deploy/work
                             get-docker (Linux), or none. This is your consent; --yes is not.
   --wait-runtime[=<secs>]   when the runtime is installed but not running, wait for it (300 s)
   --source <clone|release>  where the files come from: a clone's root folder, or "release"
-                            (POLVO_RELEASE_BASE_URL/v<version>/). Default: the clone this
-                            script is in, else what the install recorded, else release
+                            (POLVO_RELEASE_BASE_URL/v<version>/). Default: the clone when this
+                            file is that clone's own deploy/workspace/install.sh, else what the
+                            install recorded, else release. Piped (curl | bash) or downloaded,
+                            it is release unless you give --source <clone>
   --yes, -y                 answer yes to questions about polvo's own files and ports
   --dry-run                 print every action; change nothing
   --no-open                 do not open the browser at the end
@@ -905,8 +907,14 @@ existing_parent() {
 }
 
 # ── 4. The install dir and its files ────────────────────────────────────────────────────────
-SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+# The file this script is read from; empty when it comes on stdin (curl | bash) or from bash -c.
+# $0 is no guide: piped, it is "bash", and its folder would be the current directory (N2).
+SELF=${BASH_SOURCE[0]:-}
+[ -n "$SELF" ] && [ -f "$SELF" ] || SELF=""
+SCRIPT_DIR=""
+[ -z "$SELF" ] || SCRIPT_DIR=$(cd "$(dirname "$SELF")" && pwd)
 SOURCE=""
+SOURCE_WHY=""
 clone_root_of() {
   local root
   root=$(cd "$1" 2>/dev/null && pwd) || return 1
@@ -918,23 +926,45 @@ clone_version() {
   sed -n 's/^const API_VERSION = "\([^"]*\)";.*/\1/p' "$1/apps/api/src/compose.ts" | head -n 1
 }
 
+# own_clone: the clone this very file belongs to (its deploy/workspace/install.sh), else fails.
+# Never for a script read from stdin, never for a release's own install.sh (RELEASE_SUMS stamped),
+# never for the installed copy: a folder two levels above a download, the current directory or
+# the install dir may be anyone's, and a clone's files are installed without the release checks
+# (N2, m4).
+own_clone() {
+  local root
+  [ -z "$RELEASE_SUMS" ] && [ -n "$SELF" ] && [ ! -f "$SCRIPT_DIR/.polvo-install" ] || return 1
+  root=$(clone_root_of "$SCRIPT_DIR/../..") || return 1
+  [ "$SELF" -ef "$root/deploy/workspace/install.sh" ] || return 1
+  echo "$root"
+}
+
 choose_source() {
   local recorded
   recorded=$(kv_get "$DIR/.env" POLVO_SOURCE)
   case $SOURCE_ARG in
-    release) SOURCE=release ;;
+    release)
+      SOURCE=release
+      SOURCE_WHY="--source release"
+      ;;
     "")
-      # The installed copy ($DIR/install.sh) never looks at $DIR/../..: a folder above the install
-      # may be anyone's (m4). It uses what the install recorded.
-      if [ ! -f "$SCRIPT_DIR/.polvo-install" ] && SOURCE=$(clone_root_of "$SCRIPT_DIR/../.."); then
-        :
+      if SOURCE=$(own_clone); then
+        SOURCE_WHY="this install.sh is that clone's own file"
       elif [ -n "$recorded" ] && [ "$recorded" != release ]; then
         SOURCE=$(clone_root_of "$recorded") || usage_fail "the recorded source $recorded is not a clone any more; use --source release or --source <clone>"
+        SOURCE_WHY="the clone this install recorded, POLVO_SOURCE in $DIR/.env"
+      elif [ "$recorded" = release ]; then
+        SOURCE=release
+        SOURCE_WHY="the release, as this install recorded"
       else
         SOURCE=release
+        SOURCE_WHY="the release, since this install.sh is not a clone's own file (piped, downloaded or a release's); --source <clone dir> installs from a clone"
       fi
       ;;
-    *) SOURCE=$(clone_root_of "$SOURCE_ARG") || usage_fail "--source $SOURCE_ARG is not a polvo clone (no deploy/workspace/compose.yaml)" ;;
+    *)
+      SOURCE=$(clone_root_of "$SOURCE_ARG") || usage_fail "--source $SOURCE_ARG is not a polvo clone (no deploy/workspace/compose.yaml)"
+      SOURCE_WHY="--source $SOURCE_ARG"
+      ;;
   esac
   if [ -z "$VERSION" ]; then
     if [ "$FROM_UPGRADE" -eq 0 ] && [ -f "$DIR/.env" ] && [ "$SOURCE" = release ]; then
@@ -992,9 +1022,9 @@ fetch_files() {
   local stage f url sum want
   CUR_STEP=files
   if [ "$SOURCE" = release ]; then
-    step files start "Fetching the files of polvo $VERSION from $RELEASE_BASE_URL/v$VERSION/"
+    step files start "Fetching the files of polvo $VERSION from $RELEASE_BASE_URL/v$VERSION/ (source: $SOURCE_WHY)"
   else
-    step files start "Copying the files of polvo $VERSION from the clone at $SOURCE"
+    step files start "Copying the files of polvo $VERSION from the clone at $SOURCE (source: $SOURCE_WHY; no release checks apply to a clone)"
   fi
   if [ "$DRY" -eq 1 ]; then
     for f in $SHIPPED_FILES; do
