@@ -23,15 +23,19 @@
 // HOME (agent-home/<hex>, 0700) and harness state, and in run folders; the host has no DAC
 // override, so it cannot empty those. Each such folder is first removed as the run user, the way
 // the engine removes a checkout or a run folder (`workspaces.removeDirectory`, `removeRunDir`),
-// then by the host. The space's uid is held (ops/held-uids.ts) before the database releases it,
-// and stays held while any of its folders is left: the next space never gets a uid that still
-// owns files here.
+// then by the host. Before that, every process still running as the space's uid is killed, as
+// that uid (a daemon an agent left with `setsid` outlives the run's process group: foundation
+// review M1), and the delete stops if one is left: such a process would otherwise become the next
+// space's run user, and could swap folders for links while the host removes them. Then the uid is
+// held (ops/held-uids.ts) before the database releases it, and stays held while any of its folders
+// is left: the next space never gets a uid that still owns files here. (ensureHarnessUser also
+// skips a uid that still runs a process.)
 import { chmod, lstat, readdir, rm } from "node:fs/promises";
 import path from "node:path";
 
 import { listSpaces, purgeInstance, purgeSpace, runs, withLandlordDb, withSpaceDb } from "@polvo/db";
 import type { Space } from "@polvo/db";
-import { removeRunDir } from "@polvo/engine";
+import { killUidProcesses, removeRunDir } from "@polvo/engine";
 import type { RunAs } from "@polvo/kernel";
 import type { FastifyBaseLogger } from "fastify";
 
@@ -144,6 +148,23 @@ export function runUserOf(deps: Pick<ApiDeps, "config" | "workspaces">, space: P
 }
 
 /**
+ * Kills every process of the space's run user, as that uid (the sandbox's `killUidProcesses`:
+ * never uid 0 or the API's own), and throws when one is left, so nothing is released or removed
+ * while it runs. No run user (isolation none): nothing to do.
+ */
+export async function stopRunUser(
+  as: Pick<AsRunUser, "runAs"> | null,
+  kill: (uid: number) => Promise<boolean> = killUidProcesses,
+): Promise<void> {
+  if (!as) return;
+  const uid = as.runAs.uid;
+  if (!(await kill(uid).catch(() => false)))
+    throw new Error(
+      `Processes of the space's run user (uid ${uid}) could not be stopped, so nothing was deleted. Try again; if it repeats, stop that user's processes by hand.`,
+    );
+}
+
+/**
  * Before the database lets go of the space's uid: hold it while its folders exist (ops/held-uids.ts).
  * Throws when it cannot, so nothing is released that could hand its files to the next space.
  */
@@ -159,17 +180,19 @@ async function holdSpaceUid(dataDir: string, space: Space, rels: string[]): Prom
 export async function deleteSpace(deps: ApiDeps, space: Space, log: Log): Promise<string[]> {
   const runIds = await runIdsOf(space);
   const folders = spaceFolders(space, runIds);
+  const as = runUserOf(deps, space);
   await deps.spaces.close(space.id).catch((err: unknown) => {
     log.warn({ spaceId: space.id, err: errCode(err) }, "delete: closing the space failed; deleting anyway");
   });
   try {
+    await stopRunUser(as);
     await holdSpaceUid(deps.config.dataDir, space, folders);
     await purgeSpace(space.id);
   } catch (err) {
     if (!space.archivedAt) await deps.spaces.open(spaceRefOf(space)).catch(() => undefined);
     throw err;
   }
-  return removeAll(deps.config.dataDir, folders, log, runUserOf(deps, space));
+  return removeAll(deps.config.dataDir, folders, log, as);
 }
 
 /** Every entry of the install roots, relative to the data folder. */
@@ -200,7 +223,10 @@ export async function deleteInstall(deps: ApiDeps, log: Log): Promise<string[]> 
     });
   }
   try {
-    for (const s of all) await holdSpaceUid(deps.config.dataDir, s, folders.get(s.id) ?? []);
+    for (const s of all) {
+      await stopRunUser(runUserOf(deps, s));
+      await holdSpaceUid(deps.config.dataDir, s, folders.get(s.id) ?? []);
+    }
     await purgeInstance();
   } catch (err) {
     for (const s of all) if (!s.archivedAt) await deps.spaces.open(spaceRefOf(s)).catch(() => undefined);

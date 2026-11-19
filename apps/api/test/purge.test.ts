@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { heldUids, holdUid } from "../src/ops/held-uids.js";
 import type { AsRunUser } from "../src/purge.js";
-import { removeUnder, runUserOf, spaceFolders } from "../src/purge.js";
+import { removeUnder, runUserOf, spaceFolders, stopRunUser } from "../src/purge.js";
 
 const made: string[] = [];
 const temp = () => {
@@ -187,6 +187,22 @@ describe("purge: users isolation", () => {
     chmodSync(path.join(root, "agent-home"), 0o755);
     expect(await removeUnder(root, `agent-home/${HEX}`, undefined, as)).toBe(true);
     expect(await heldUids(root)).toEqual(new Set());
+  });
+
+  it("kills the run user's processes before anything is released, and stops the delete when one is left", async () => {
+    const as = { runAs: RUN_AS };
+    const kill = vi.fn((uid: number) => Promise.resolve(uid === RUN_AS.uid));
+    await stopRunUser(as, kill);
+    expect(kill).toHaveBeenCalledWith(RUN_AS.uid);
+    // Something survived the kill, or the kill could not run: nothing may be released.
+    await expect(stopRunUser(as, () => Promise.resolve(false))).rejects.toThrow(
+      /Processes of the space's run user \(uid 61001\) could not be stopped/,
+    );
+    await expect(stopRunUser(as, () => Promise.reject(new Error("setpriv: ENOENT")))).rejects.toThrow(/could not be stopped/);
+    // No run user (isolation none): nothing to kill.
+    const none = vi.fn(() => Promise.resolve(true));
+    await stopRunUser(null, none);
+    expect(none).not.toHaveBeenCalled();
   });
 
   it("a hold names only folders inside the data folder, and a line it cannot read holds nothing", async () => {
