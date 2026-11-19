@@ -267,9 +267,9 @@ steps:
     phase: implement
     agent: ada
     title: "W9: multi-arch image publishing; POLVO_ISOLATION=none behind an explicit unsafe flag"
-    depends_on: ["w4", "w2", "live-mac"]
+    depends_on: ["w4", "w2", "review-dev-harness-fix"]
     artifacts: [".github/workflows", "apps/api/src/config.ts"]
-    status: todo
+    status: doing
 
   - id: review-install
     phase: verify
