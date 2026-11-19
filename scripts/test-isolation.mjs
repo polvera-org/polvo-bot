@@ -302,7 +302,13 @@ function diagnostics() {
       'for s in /proc/[0-9]*/status; do awk \'/^(Name|Uid|CapInh|CapPrm|CapEff|CapBnd|CapAmb|NoNewPrivs):/ {printf "%s ", $0} END {print ""}\' "$s"; done',
     ),
   );
-  sh("ruleset", compose("exec", "-T", "workspace", "nft", "list", "ruleset"));
+  // As root: the entrypoint drops NET_ADMIN from the API's bounding set only, and a fresh exec as
+  // root gets the container's configured capabilities (which include NET_ADMIN). Absolute path: the
+  // exec's PATH has no sbin (the entrypoint uses /usr/sbin/nft too).
+  sh(
+    "ruleset",
+    compose("exec", "-T", "-u", "root", "workspace", "/usr/sbin/nft", "list", "ruleset"),
+  );
   sh("logs (last 80 lines)", compose("logs", "--no-color", "--tail", "80"));
 }
 
