@@ -1,25 +1,36 @@
-# Running polvo on a Mac, for development
+# Running polvo for development
 
-This is the setup that has been run and checked, on macOS.
+This is the setup that has been run and checked, on macOS with Docker Desktop (arm64). Colima and
+Linux Docker go through the same commands; they have not been run with it yet.
 
-One command starts the whole product for development; one stops it.
+One command starts the whole product for development; one stops it. The API runs in the
+**workspace container** with `POLVO_ISOLATION=users`, the path a deployed polvo runs: every space's
+runs as its own Linux user behind the per-user firewall. The web app and the landing page run on
+your machine with Vite, as before.
+
+```
+your machine                                   workspace container (project polvo-dev)
+  tsc builds apps/api/dist, packages/*/dist ──▶ /opt/polvo/current: this checkout, read-only
+  Vite on 4410, proxies /api to 4420       ──▶ node --watch apps/api/dist/main.js   :4420 :4430
+  browser: http://localhost:4410                runs as pool users 61001-61008, firewall loaded
+                                                volumes polvo-dev_data, _harness, _pgdata
+```
 
 ## Before the first start
 
+- A container runtime with Compose v2: Docker Desktop, Colima or Docker Engine (Engine 25 or
+  newer, Compose 2.17 or newer). The script uses whichever your current Docker context names and
+  never changes it; to pick another, `DOCKER_CONTEXT=colima pnpm dev:stack` (`docker context ls`).
+- Node 26 and pnpm 10.30.3 on the host.
+
 ```sh
 pnpm install
-pnpm build            # the API runs from apps/api/dist
+pnpm build            # the container runs apps/api/dist from this checkout
 ```
 
-Postgres runs in a Docker container named `polvo-pg` (port 5440). The script starts that
-container if it is stopped. It never creates a container and never builds an image, so on a new
-machine create it once (Postgres 17 with pgvector, user and password `polvo`, local only):
-
-```sh
-docker run -d --name polvo-pg -p 127.0.0.1:5440:5432 \
-  -e POSTGRES_USER=polvo -e POSTGRES_PASSWORD=polvo -e POSTGRES_DB=polvo \
-  pgvector/pgvector:0.8.0-pg17
-```
+The first start builds the image's `base` target (`polvo-dev:base`, about 920 MB; a few minutes).
+Later starts reuse it. After a change to `deploy/workspace/Dockerfile` or `entrypoint.sh`:
+`node scripts/dev-stack.mjs start --build`.
 
 ## Start
 
@@ -29,29 +40,62 @@ pnpm dev:stack
 
 It does, in order:
 
-1. Checks `polvo-pg` is running (starts it if it is stopped) and creates the database `polvo` if it is missing.
-2. Writes `apps/api/.env` from `apps/api/.env.example` the first time only, with fresh random
-   secrets. The file is git-ignored, readable only by you, and never printed.
-3. Runs the database migrations.
-4. Starts the API, the web app (against the real API, `VITE_MOCK=0`) and the landing page.
+1. Checks the runtime and Compose, and that `apps/api/dist` is built.
+2. Writes the stack's settings and secrets the first time only, into `~/.polvo-dev-stack/`
+   (`POLVO_DEV_STACK_DIR` to move it), outside the checkout: `polvo.env`, `postgres.env`,
+   `test-postgres.env`, each readable only by you, never printed. If `apps/api/.env` exists, its
+   `BETTER_AUTH_SECRET`, `CREDENTIALS_MASTER_KEY` and optional service keys
+   (`POLVO_OPENROUTER_API_KEY`, `POLVO_TAVILY_API_KEY`, the router models) are carried over.
+3. Covers every secret file of the checkout inside the container (see "What a run user can read").
+4. Starts the Compose project `polvo-dev`: `workspace`, `db` and `test-db`
+   (`deploy/workspace/compose.yaml` with `compose.dev.yaml`). It waits until all three are
+   healthy; the workspace runs the migrations, then the API.
+5. Checks the walls, as run user 61001: no secret readable through the checkout, no other user's
+   environment readable, and `node`, `pnpm` and `git` run. Then `polvo verify`, the API's boot
+   self-test of the firewall and the privilege drop. Any failure stops here with the reason.
+6. Starts the web app (against the real API, `VITE_MOCK=0`) and the landing page on the host.
+   When port 4400 is taken by something else, the landing page is skipped with a note.
 
 Running it again is safe: anything already running is left alone.
 
 Then open **http://localhost:4410**. The first visit runs setup: the owner account, your main
-agent and its team, the first space ([onboarding.md](onboarding.md)).
+agent and its team, the first space ([onboarding.md](onboarding.md)). Setup asks for a code, as on
+a deployed polvo: it is `POLVO_SETUP_TOKEN` in `~/.polvo-dev-stack/polvo.env`.
 
 | Port | What | Open it? |
 | --- | --- | --- |
-| 4400 | landing page | http://localhost:4400 |
-| 4410 | the app (Vite; proxies `/api` to 4420) | **yes**, this is the product |
-| 4420 | API | no, the app talks to it |
-| 4421 | tool proxy for agents (MCP), loopback only | no |
-| 4430 | published pages | links from the app |
+| 4400 | landing page (host) | http://localhost:4400 |
+| 4410 | the app (Vite on the host; proxies `/api` to 4420) | **yes**, this is the product |
+| 4420 | API (container, published on `127.0.0.1`) | no, the app talks to it |
+| 4421 | tool proxy for agents (MCP), inside the container only | no |
+| 4430 | published pages (container, published on `127.0.0.1`) | links from the app |
+| 5440 | the stack's Postgres (`db`), user and password `polvo` | for tools and tests |
 
 Use `localhost`, not `127.0.0.1`, in the browser: the sign-in cookie belongs to a host name, and
 `localhost` is what lets the same cookie reach the pages on 4430.
 
-Status: `pnpm dev:stack:status`. The API alone, in the foreground: `pnpm dev:api`.
+An installed polvo (`deploy/workspace`, project `polvo`) uses 4420 and 4430 too: the two cannot
+run at the same time.
+
+## The loop
+
+The container runs what you build on the host, under `node --watch`: when a built file of the API
+or of any package it imports changes, the API restarts (about 1.5 s). So rebuild what you changed:
+
+```sh
+pnpm turbo run build --filter=@polvo/api...                  # once, after a change
+pnpm --filter @polvo/engine exec tsc -p tsconfig.build.json --watch   # or keep one package building
+```
+
+- Do not run `pnpm dev` beside the stack: the API's `dev` script starts a second API on the host
+  (`tsx watch`, port 4420).
+- A tool that saves by writing a new file and renaming it over the old one defeats `--watch`
+  (spike S2; `tsc` writes in place). When a rebuild did not restart the API, or after a new
+  migration (migrations run at container start): `node scripts/dev-stack.mjs restart`.
+- The web app reloads as before (Vite).
+
+Status: `pnpm dev:stack:status` (host processes, the three containers, the database's port).
+The wall check again, at any time: `node scripts/dev-stack.mjs check`.
 
 ## Stop
 
@@ -59,54 +103,116 @@ Status: `pnpm dev:stack:status`. The API alone, in the foreground: `pnpm dev:api
 pnpm dev:stack:stop
 ```
 
-It stops exactly what `dev:stack` started (by the pid files in `.dev/`), and the agents those
-processes were running. It does not stop the `polvo-pg` container.
+It stops the web app and the landing page (by the pid files in `.dev/`), then removes the three
+containers and the stack's network. The volumes (your data) and the image stay. It does not touch
+anything else, `polvo-pg` included.
 
 ## Logs
 
-`.dev/api.log`, `.dev/web.log`, `.dev/www.log` (git-ignored). The API logs one JSON line per event;
-secrets are redacted before anything is written.
+```sh
+docker compose -p polvo-dev logs -f workspace     # the API, one JSON line per event
+```
+
+`.dev/web.log` and `.dev/www.log` for Vite (git-ignored). Secrets are redacted before the API
+writes anything.
 
 ## Reset to a fresh install
-
-One command stops the stack, empties the database and removes the data folder; then start again:
 
 ```sh
 pnpm dev:stack:reset --yes
 pnpm dev:stack
 ```
 
-Without `--yes` it only says what it would delete. By hand it is the same four steps (published
-page versions are stored read-only, hence the `chmod`):
+It stops the stack and deletes its three volumes: `polvo-dev_data` (spaces, agent homes, pages),
+`polvo-dev_harness` (installed harness CLIs) and `polvo-dev_pgdata` (the database). Without `--yes`
+it only says what it would delete. The secrets in `~/.polvo-dev-stack/` and the image are kept; to
+also get new secrets, delete that folder before `pnpm dev:stack`.
+
+This deletes the owner account, every agent, chat, page and file the agents made.
+
+## What a run user can read
+
+From macOS a bind mount keeps no owners: inside the container every user can read every file of
+the mounted checkout, whatever its mode on your Mac (spike S1). An agent runs as a pool user, so
+nothing secret may be readable through that mount:
+
+- **The stack's secrets are not in the checkout.** They live in `~/.polvo-dev-stack/` and reach
+  the API as environment variables (Compose `env_file`). A run user cannot read another user's
+  environment.
+- **The checkout is mounted read-only, and its secret files are covered.** At every start the
+  script lists the checkout's `.env`, `.env.*`, `*.env`, key and token files (`.npmrc`, `.netrc`,
+  `*.pem`, `*.key`, `id_*` and the rest of `.dockerignore`'s list; `*.example` templates stay
+  visible) and mounts an empty read-only file over each. `.git`, `.dev`, `.claude` and `.cursor` get
+  an empty tmpfs only root can open. `node_modules` is left as it is: agents need it for
+  `polvo-site`.
+- **Everything that is written lives in named volumes**, never on the mount: data and agent homes
+  (`/var/lib/polvo`), installed harness CLIs (`/opt/polvo-harness`), the database. A volume is a
+  Linux filesystem, so the owners and modes the isolation relies on hold.
+- **The check fails on a leak.** `node scripts/dev-stack.mjs check` (also run at every start) walks
+  the checkout as run user 61001 and fails on any secret-named file it can read or tool folder it
+  can list. A secret file created after the start is only covered at the next start; the check
+  finds it meanwhile. The rule that matters: keep secrets out of the checkout.
+
+On Linux the mount keeps your owners and modes, and the same covers apply.
+
+## Moving from polvo-pg
+
+Before this stack, development used a `polvo-pg` container on port 5440 and data in
+`~/.polvo-dev`. The script detects `polvo-pg`, says so, and never starts, stops or deletes it or
+its volume `polvo-pg-data`. While it holds 5440, this stack's database is published on a free
+port instead (`pnpm dev:stack:status` shows it).
+
+Starting fresh is the simple way: stop `polvo-pg` yourself when you no longer need it
+(`docker stop polvo-pg`), then `pnpm dev:stack:stop && pnpm dev:stack` to publish the stack's
+database on 5440.
+
+To carry the database across instead (not yet run end to end):
 
 ```sh
-pnpm dev:stack:stop
-docker exec polvo-pg dropdb -U polvo --force polvo
-docker exec polvo-pg createdb -U polvo polvo
-chmod -R u+w ~/.polvo-dev && rm -rf ~/.polvo-dev
+pnpm dev:stack                                               # once: the stack and its empty database
+docker exec polvo-pg pg_dump -U polvo -Fc polvo > /tmp/polvo-dev.dump
+docker compose -p polvo-dev exec -T db dropdb -U polvo --force polvo
+docker compose -p polvo-dev exec -T db createdb -U polvo polvo
+docker compose -p polvo-dev exec -T db pg_restore -U polvo -d polvo --no-owner < /tmp/polvo-dev.dump
+node scripts/dev-stack.mjs restart                           # runs the migrations again
+rm /tmp/polvo-dev.dump
 ```
 
-This deletes the owner account, every agent, chat, page and file the agents made. Keep
-`apps/api/.env` (its keys still work on an empty database). To also get new secrets, delete
-`apps/api/.env` before `pnpm dev:stack`; anything stored with the old key is gone anyway after a
-reset.
+Sessions and saved logins stay readable only with the same `BETTER_AUTH_SECRET` and
+`CREDENTIALS_MASTER_KEY`, which the first start carries over from `apps/api/.env`. Files under
+`~/.polvo-dev` (repositories, checkouts, agent homes, pages) do not move: the container keeps them
+under `/var/lib/polvo` in its own volume, and chats keyed by the old paths do not continue.
 
-## What "development mode" means
+## Trying an agent run
 
-The generated `.env` sets `POLVO_ISOLATION=none`. In plain words:
+No harness CLI is in the image (they are installed from the plugin's settings page, into
+`polvo-dev_harness`), and a run needs a login: a Claude token from `claude setup-token` or a
+Cursor API key, pasted into the plugin's settings. Your Claude Code login on the Mac is not used.
+That path has not been run in the development stack yet.
 
-- **Agents run as you.** They use your Mac user account and your own Claude Code login, so what
-  they spend comes out of your Claude plan.
-- **There is no separate user and no network filter.** On a server, every agent gets its own
-  restricted system user and its internet access goes through a filter. Here neither exists.
-- **What still protects you:** Claude Code's own sandbox around every shell command an agent
-  runs, edits limited to the agent's own folder, and polvo asking you before anything that
-  needs permission (you approve in the app). Agents never see stored credentials.
-- **Everything listens on this Mac only** (`127.0.0.1` / `localhost`). Nothing is reachable from
-  the network.
+## Without the container (unsafe)
 
-So: fine for trying the product with your own projects; do not point agents at folders or
-accounts you would not hand to a careful assistant working under your name.
+`POLVO_ISOLATION=none` still works by hand, on the host. It is the explicit unsafe option:
+
+- **Agents run as you.** They use your user account and your own Claude Code login.
+- **There is no separate user and no network filter.** What still protects you: Claude Code's
+  own sandbox around every shell command, edits limited to the agent's folder, and polvo asking you
+  before anything that needs permission.
+
+Only with the container stack stopped (both want 4420), and with a Postgres the host reaches,
+such as `polvo-pg` (the stack's `db` is removed by `pnpm dev:stack:stop`):
+
+```sh
+cp apps/api/.env.example apps/api/.env && chmod 600 apps/api/.env
+#   fill in DATABASE_URL, POLVO_DATA_DIR (an absolute folder that exists), POLVO_PUBLIC_URL=
+#   http://localhost:4410, BETTER_AUTH_SECRET and CREDENTIALS_MASTER_KEY (openssl rand -hex 32);
+#   POLVO_ISOLATION=none is already set
+node --env-file=apps/api/.env apps/api/bin/polvo.mjs migrate
+pnpm dev:api                            # the API, in the foreground
+VITE_MOCK=0 VITE_DEV_API_TARGET=http://127.0.0.1:4420 pnpm --filter @polvo/web dev
+```
+
+The container stack never reads `apps/api/.env`, and covers it inside the container.
 
 ## Tests
 
@@ -116,8 +222,10 @@ pnpm --filter @polvo/api test     # unit, contract and end-to-end tests, in one 
 pnpm test                         # every package (turbo; unchanged packages come from cache)
 ```
 
-The end-to-end tests need `TEST_DATABASE_URL` pointing at a scratch database on `polvo-pg` (never
-`polvo`), for example `postgres://polvo:polvo@127.0.0.1:5440/polvo_api`. Each test file makes
+The end-to-end tests need `TEST_DATABASE_URL` pointing at a scratch database (never `polvo`), for
+example `postgres://polvo:polvo@127.0.0.1:5440/polvo_api`. Port 5440 is the stack's `db` (create
+the scratch database with `docker compose -p polvo-dev exec db createdb -U polvo polvo_api`), or
+`polvo-pg` while it still holds the port. Each test file makes
 its own throwaway database there and drops it afterwards. They use a fake agent harness and a
 stand-in `claude` binary: they never call a model and cost nothing. Through turbo, the API's
 tests build what they need first: one file starts the built `apps/api/dist/main.js`.
