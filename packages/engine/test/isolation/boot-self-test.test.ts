@@ -9,6 +9,7 @@ import path from "node:path";
 import { dropPrivileges, probeChildCaps } from "@polvo/kernel/harness";
 import { afterAll, describe, expect, it, vi } from "vitest";
 
+import { isWorkspaceContainer } from "../../src/core/context.js";
 import {
   ISOLATION_CHECK_IDS,
   REFUSED_PORT_CANDIDATES,
@@ -806,8 +807,15 @@ describe("real probes through a stub setpriv", () => {
     );
     // No /proc here: a loopback resolver's ports cannot be read, so the DNS line fails closed.
     expect(lineOf(r, "dns-refused")).toMatchObject({ ok: false });
-    // No unshare refusal, no /proc/self/status, no gateway here: never a pass.
-    expect(lineOf(r, "userns-refused")).toMatchObject({ ok: false });
+    // The user namespace wall is the container's seccomp profile, not setpriv or the firewall, so
+    // the stub does not remove it: refused (a pass) in the workspace container, created (a fail) elsewhere.
+    if (isWorkspaceContainer(process.env)) {
+      expect(lineOf(r, "userns-refused")).toMatchObject({ ok: true });
+      expect(lineOf(r, "userns-refused").reason).toMatch(/unshare failed: Operation not permitted/);
+    } else {
+      expect(lineOf(r, "userns-refused")).toMatchObject({ ok: false });
+    }
+    // No gateway found here, and the bounding set of this process is not the API's: never a pass.
     expect(lineOf(r, "api-bounding-set")).toMatchObject({ ok: false });
     expect(lineOf(r, "gateway-refused")).toMatchObject({ ok: false });
     expect(lineOf(r, "egress-reachable")).toMatchObject({ ok: true });
