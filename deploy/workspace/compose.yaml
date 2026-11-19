@@ -18,10 +18,14 @@ name: polvo
 
 services:
   workspace:
-    image: ${POLVO_IMAGE:-ghcr.io/polvera-org/polvo}:${POLVO_VERSION:?set POLVO_VERSION (README.md)}
+    # An install without the repository pulls the published image (`.github/workflows/image.yml`):
+    # POLVO_VERSION is its release tag, and POLVO_IMAGE_DIGEST (sha256:..., from the release's job
+    # summary) pins it, so the tag can never be swapped under you. No `latest`: an upgrade is a
+    # deliberate edit of both.
+    image: ${POLVO_IMAGE:-ghcr.io/polvera-org/polvo}:${POLVO_VERSION:?set POLVO_VERSION (README.md)}${POLVO_IMAGE_DIGEST:+@${POLVO_IMAGE_DIGEST}}
     build:
-      # From a clone of the repository: `docker compose build workspace`. An install without the
-      # repository pulls the image instead and never builds.
+      # From a clone of the repository: `docker compose build workspace` builds it here instead,
+      # under the same name (set POLVO_VERSION to something like `dev`, and no digest).
       context: ../..
       dockerfile: deploy/workspace/Dockerfile
       args:
@@ -45,7 +49,9 @@ services:
       POLVO_HOST: 0.0.0.0 # inside the container; the host side is 127.0.0.1 only (ports below)
       POLVO_PORT: "4420"
       POLVO_PAGES_PORT: "4430"
-      POLVO_ISOLATION: ${POLVO_ISOLATION:-users}
+      # Always users: the API refuses none inside the container (the unsafe option is for the
+      # by-hand host path only; apps/api/src/config.ts).
+      POLVO_ISOLATION: users
       # Requests through a published port come from the bridge gateway (spike S5), so that is the
       # proxy whose X-Forwarded-For counts. Never loopback: the API refuses it in the container.
       POLVO_TRUSTED_PROXY: ${POLVO_TRUSTED_PROXY:-${POLVO_NET_GATEWAY:-172.30.44.1}}

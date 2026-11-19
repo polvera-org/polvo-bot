@@ -18,7 +18,8 @@ child process dropped to a pool user. The design is
 | `env.example` | Template of `polvo.env`: the app's settings and secrets. |
 | `postgres.env.example` | Template of `postgres.env`: the live database's password. |
 | `test-postgres.env.example` | Template of `test-postgres.env`: the test database's superuser password. |
-| `../../.dockerignore` | Keeps secrets, host builds, data and docs out of the build context. |
+| `../../.dockerignore` | The build context, as an allowlist: what the image needs, minus secrets and host builds. |
+| `../../.github/workflows/image.yml` | Builds and publishes the image for both architectures on a release tag. |
 | `../homelab/polvo.nft` | The firewall template. Shared with `deploy.sh`, copied into the image unchanged. |
 
 ## Build
@@ -43,6 +44,7 @@ docker build -f deploy/workspace/Dockerfile \
   binaries for that platform. A multi-arch build is
   `docker buildx build --platform linux/arm64,linux/amd64 -f deploy/workspace/Dockerfile .`
   with a builder that can push or export a manifest list. Only arm64 has been built so far.
+  Releases are built by `.github/workflows/image.yml` (below).
 
 The app lives at `/opt/polvo/current` with the same layout as a homelab release (the repository
 tree, `apps/api/dist`, `apps/web/dist`, production `node_modules`), root-owned and read-only to
@@ -53,7 +55,38 @@ everyone else. No harness CLI is in the image: they are installed at run time, a
 Node is 26 (`node:26-bookworm-slim`), which has no corepack. pnpm is installed at build time with
 `npm install -g`, at the version `package.json`'s `packageManager` pins (read from the file, so a
 pin change rebuilds it), into `/usr/local/lib/node_modules` with `/usr/local/bin/pnpm`: root-owned,
-run by every user, written by none. No agent or sandbox slot downloads pnpm.
+run by every user, written by none. No agent or sandbox slot downloads pnpm. The tarball's sha512
+must equal the Dockerfile's `PNPM_INTEGRITY` before it is installed; a new `packageManager` version
+needs a new value there (`npm view pnpm@<version> dist.integrity`), or the build stops.
+
+The build context is an allowlist (`../../.dockerignore`): the root files the install and build
+read, `apps/`, `packages/`, and the two files of `deploy/` the image copies. Inside those, every
+dotfile and dot folder and every secret-looking name is out again. A new `COPY` of anything else
+needs a line there.
+
+## Published images
+
+`.github/workflows/image.yml` builds the `app` target for `linux/amd64` and `linux/arm64` and
+pushes `ghcr.io/polvera-org/polvo:<version>`, one manifest for both, with provenance and SBOM
+attestations. It runs on a tag `v<version>` (or by hand, given the version), never on pull
+requests. `<version>` must equal the version the API reports (`API_VERSION` in
+`apps/api/src/compose.ts`, what `/health` and `/api/about` return; 0.1.0 today); the root
+`package.json` says 0.0.0 and is not used. A release therefore needs: `API_VERSION` raised, that
+commit tagged `v<version>`, and the tag pushed. A version already published is refused, so a tag
+is never moved; there is no `latest`.
+
+Each architecture is built on a native runner, pushed by digest (untagged), pulled back, and
+tested before anything is tagged: the entrypoint starts with its firewall and refuses without
+`NET_ADMIN`, the API refuses `POLVO_ISOLATION=none` inside it, the whole stack becomes healthy
+with `POLVO_REQUIRE_ISOLATION=1` (so the boot self-test passed), `polvo verify` passes, `/health`
+reports the version, and no `.env*` file, private key, `id_*` key, `.git` folder or `.npmrc`
+holding a token is anywhere in the image. The job summary prints the digest to pin
+(`POLVO_IMAGE_DIGEST`). A failed run leaves its untagged digests in the package; delete them
+there.
+
+Whether the package is public is the owner's decision (design D1), set in the package's settings
+on GitHub, not by the workflow. Until then it is private, and pulling it needs a `docker login
+ghcr.io` with a token that may read it. The workflow has not run yet.
 
 ## What the entrypoint does, in order
 
@@ -220,7 +253,7 @@ install -m 0600 test-postgres.env.example test-postgres.env
 #    openssl rand -hex 32 for BETTER_AUTH_SECRET and CREDENTIALS_MASTER_KEY,
 #    openssl rand -hex 16 for POLVO_SETUP_TOKEN.
 
-# 3. The image: built here from the repository (or set POLVO_IMAGE/POLVO_VERSION and pull).
+# 3. The image: built here from the repository (or pull a release, below).
 echo "POLVO_VERSION=dev" >> .env
 echo "POLVO_BUILD=$(git rev-parse --short=12 HEAD)" >> .env
 docker compose build workspace
@@ -229,6 +262,20 @@ docker compose build workspace
 docker compose up -d --wait
 curl -fsS http://127.0.0.1:4420/health
 ```
+
+Without the repository, step 3 pulls a published release instead of building. Take the version
+and the digest from the release's job summary (`.github/workflows/image.yml`); no release has been
+published yet:
+
+```sh
+echo "POLVO_VERSION=<version>" >> .env
+echo "POLVO_IMAGE_DIGEST=sha256:<digest>" >> .env
+docker compose pull workspace
+```
+
+The rest of this folder (`compose.yaml`, `seccomp.json`, the three `*.example` templates) is still
+needed beside `.env`; until the installer exists (design W8), copy it from the repository at the
+release's tag.
 
 Then open `POLVO_PUBLIC_URL` (`http://localhost:4420`) and enter `POLVO_SETUP_TOKEN` on the setup
 screen. `polvo.env`, `postgres.env`, `test-postgres.env` and `.env` are ignored by git and by the
@@ -301,15 +348,15 @@ In the shell or in `.env` beside `compose.yaml` (not in `polvo.env`):
 
 | Variable | Default | What |
 | --- | --- | --- |
-| `POLVO_VERSION` | none, required | The image tag. |
+| `POLVO_VERSION` | none, required | The image tag: a release's version when pulling, anything (like `dev`) when building here. |
 | `POLVO_IMAGE` | `ghcr.io/polvera-org/polvo` | The image name. |
+| `POLVO_IMAGE_DIGEST` | empty | `sha256:...` from the release's job summary: pins the pulled image, so `POLVO_VERSION` alone cannot change what runs. Leave empty when building here. |
 | `POLVO_BUILD` | empty | Build id passed to `docker compose build` (`version.json`, image label). |
 | `POLVO_HOST_PORT` | `4420` | Host port of the app, on `127.0.0.1`. Change `POLVO_PUBLIC_URL` with it. |
 | `POLVO_HOST_PAGES_PORT` | `4430` | Host port of published pages, on `127.0.0.1`. Change `POLVO_PAGES_URL` with it. |
 | `POLVO_NET_SUBNET` | `172.30.44.0/24` | The stack's bridge network. Change it, and the gateway, when it collides with a network of yours or with another polvo stack on the same runtime (`docker network inspect`). |
 | `POLVO_NET_GATEWAY` | `172.30.44.1` | Its gateway: every request through a published port comes from it. |
 | `POLVO_TRUSTED_PROXY` | `POLVO_NET_GATEWAY` | The API's trusted proxies. The API refuses loopback in the container, `192.168.65.1` and anything wider than /24. |
-| `POLVO_ISOLATION` | `users` | `none` is the explicit unsafe option (design 14, amendment 2). |
 | `POLVO_MEMORY` | `6g` | The container's memory cap (`/tmp`, 2 GB of tmpfs, counts against it). |
 | `POLVO_CPUS` | `0` (no cap) | A CPU cap, like `2`. |
 | `POLVO_CONFIG_DIR` | `.` | Folder of `polvo.env`, `postgres.env` and `test-postgres.env`. |
@@ -319,8 +366,10 @@ In the shell or in `.env` beside `compose.yaml` (not in `polvo.env`):
 | `POLVO_PG_IMAGE` | `pgvector/pgvector:0.8.0-pg17` | Image of `db` and `test-db`. |
 
 Fixed in `compose.yaml`, whatever `polvo.env` says: `POLVO_DATA_DIR`, `POLVO_WEB_DIST`,
-`POLVO_HOST=0.0.0.0`, `POLVO_PORT=4420`, `POLVO_PAGES_PORT=4430`. `POLVO_WORKSPACE` is set only by
-the entrypoint.
+`POLVO_HOST=0.0.0.0`, `POLVO_PORT=4420`, `POLVO_PAGES_PORT=4430`, `POLVO_ISOLATION=users`.
+`POLVO_WORKSPACE` is set only by the entrypoint. `POLVO_ISOLATION=none`, the explicit unsafe option
+(design 14, amendment 2), exists only for the by-hand host path with `POLVO_UNSAFE_NO_ISOLATION=1`;
+the API refuses it inside the container, with or without that flag.
 
 A second stack next to this one (a development stack, a test run) needs its own project name
 (`docker compose -p <name>`), host ports, subnet and volume names.
