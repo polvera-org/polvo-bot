@@ -46,12 +46,14 @@ It does, in order:
    `test-postgres.env`, each readable only by you, never printed. If `apps/api/.env` exists, its
    `BETTER_AUTH_SECRET`, `CREDENTIALS_MASTER_KEY` and optional service keys
    (`POLVO_OPENROUTER_API_KEY`, `POLVO_TAVILY_API_KEY`, the router models) are carried over.
-3. Covers every secret file of the checkout inside the container (see "What a run user can read").
+3. Writes what the container may see of the checkout, an allowlist (see "What a run user can
+   read"). It stops when something the API needs is missing (a package's `dist`, `node_modules`).
 4. Starts the Compose project `polvo-dev`: `workspace`, `db` and `test-db`
    (`deploy/workspace/compose.yaml` with `compose.dev.yaml`). It waits until all three are
    healthy; the workspace runs the migrations, then the API.
-5. Checks the walls, as run user 61001: no secret readable through the checkout, no other user's
-   environment readable, and `node`, `pnpm` and `git` run. Then `polvo verify`, the API's boot
+5. Checks the walls, as run user 61001: the mount holds the allowlist and nothing else, four probe
+   files it plants in the checkout first are not there, no other user's environment is readable,
+   and `node`, `pnpm` and `git` run. Then `polvo verify`, the API's boot
    self-test of the firewall and the privilege drop. Any failure stops here with the reason.
 6. Starts the web app (against the real API, `VITE_MOCK=0`) and the landing page on the host.
    When port 4400 is taken by something else, the landing page is skipped with a note.
@@ -97,6 +99,10 @@ pnpm --filter @polvo/engine exec tsc -p tsconfig.build.json --watch   # or keep 
 Status: `pnpm dev:stack:status` (host processes, the three containers, the database's port).
 The wall check again, at any time: `node scripts/dev-stack.mjs check`.
 
+After `pnpm install` or a new migration, stop and start the stack: the container's copy of each
+`package.json`, its dependency links and the migrations is written at start. Built output (`dist`)
+is mounted live.
+
 ## Stop
 
 ```sh
@@ -133,27 +139,31 @@ This deletes the owner account, every agent, chat, page and file the agents made
 ## What a run user can read
 
 From macOS a bind mount keeps no owners: inside the container every user can read every file of
-the mounted checkout, whatever its mode on your Mac (spike S1). An agent runs as a pool user, so
-nothing secret may be readable through that mount:
+a mounted folder, whatever its mode on your Mac (spike S1). An agent runs as a pool user, so the
+checkout is never mounted. The container sees an allowlist of it:
 
 - **The stack's secrets are not in the checkout.** They live in `~/.polvo-dev-stack/` and reach
   the API as environment variables (Compose `env_file`). A run user cannot read another user's
   environment.
-- **The checkout is mounted read-only, and its secret files are covered.** At every start the
-  script lists the checkout's `.env`, `.env.*`, `*.env`, key and token files (`.npmrc`, `.netrc`,
-  `*.pem`, `*.key`, `id_*` and the rest of `.dockerignore`'s list; `*.example` templates stay
-  visible) and mounts an empty read-only file over each. `.git`, `.dev`, `.claude` and `.cursor` get
-  an empty tmpfs only root can open. `node_modules` is left as it is: agents need it for
-  `polvo-site`.
+- **Only what the API runs is mounted, read-only.** At every start `scripts/dev-stack-mounts.mjs`
+  follows `@polvo/api`'s workspace dependencies and writes a tree into
+  `~/.polvo-dev-stack/mounts/`: each package's `package.json`, the git-tracked files its `files`
+  and `bin` fields name (migrations, bundled content, the site kit's template), and its
+  `node_modules` rebuilt as dependency links only (no `.bin`, `.vite` or other cache folder). That
+  tree is `/opt/polvo/current`. Over it, each package's `dist`, the web app's `dist` and
+  `node_modules/.pnpm` are mounted live from the checkout. Nothing else: a file you create
+  anywhere else in the checkout, at any time and under any name, is not in the container.
 - **Everything that is written lives in named volumes**, never on the mount: data and agent homes
   (`/var/lib/polvo`), installed harness CLIs (`/opt/polvo-harness`), the database. A volume is a
   Linux filesystem, so the owners and modes the isolation relies on hold.
-- **The check fails on a leak.** `node scripts/dev-stack.mjs check` (also run at every start) walks
-  the checkout as run user 61001 and fails on any secret-named file it can read or tool folder it
-  can list. A secret file created after the start is only covered at the next start; the check
-  finds it meanwhile. The rule that matters: keep secrets out of the checkout.
+- **The check proves it.** `node scripts/dev-stack.mjs check` (also run at every start) plants four
+  probe files in the checkout (one at the root made after the start, one saved by rename, one in
+  `apps/api/src`, a hardlink of the first), then walks `/opt/polvo/current` as run user 61001. It
+  fails on anything beyond the allowlist, on a probe it can see, on a hardlink in a `dist`, and on
+  a non-store entry in `node_modules/.pnpm`. The probes are removed afterwards.
 
-On Linux the mount keeps your owners and modes, and the same covers apply.
+What stays visible is build output and installed dependencies. Do not write secrets into a
+`dist` folder.
 
 ## Moving from polvo-pg
 

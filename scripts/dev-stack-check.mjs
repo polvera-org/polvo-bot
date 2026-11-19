@@ -1,17 +1,18 @@
 #!/usr/bin/env node
 // Run INSIDE the development stack's workspace container as a pool uid, by
-// `node scripts/dev-stack.mjs check` (and at every start). Fails (exit 1) when that run user can:
-//   - read a secret-looking file or list a tool-state folder of the mounted checkout
-//     (dev-stack-secrets.mjs, checkSecrets);
-//   - read the environment of a process of another uid (the API's holds the stack's secrets);
+// `node scripts/dev-stack.mjs check` (and at every start). Fails (exit 1) when that run user:
+//   - finds anything under the mount beyond the allowlist dev-stack wrote (dev-stack-mounts.mjs,
+//     checkShape), or sees one of the probes dev-stack planted in the checkout just before;
+//   - can read the environment of a process of another uid (the API's holds the stack's secrets);
 // or when node, pnpm or git do not run for it. Prints one line per check, never a value.
 //
-//   node dev-stack-check.mjs [<checkout>]      default /opt/polvo/current
+//   node dev-stack-check.mjs [<mount> [<probe path>...]]      default /opt/polvo/current
 import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
-import { checkSecrets } from "./dev-stack-secrets.mjs";
+import { checkShape } from "./dev-stack-mounts.mjs";
 
 const root = process.argv[2] ?? "/opt/polvo/current";
+const probes = process.argv.slice(3);
 const uid = process.getuid();
 let failed = false;
 const line = (ok, s) => {
@@ -19,8 +20,11 @@ const line = (ok, s) => {
   process.stdout.write(`  ${ok ? "pass" : "FAIL"}  ${s}\n`);
 };
 
-const problems = checkSecrets(root);
-line(problems.length === 0, `uid ${uid} reads no secret through the checkout mount (${root})`);
+const problems = checkShape(root, probes);
+line(
+  problems.length === 0,
+  `uid ${uid} sees only the allowlist under ${root}${probes.length ? `, none of ${probes.length} planted probes` : ""}`,
+);
 for (const p of problems) process.stdout.write(`        ${p}\n`);
 
 // Other uids' environments: the API (polvo) and the entrypoint (root) carry the secrets.

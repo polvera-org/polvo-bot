@@ -8,10 +8,13 @@
 //   node scripts/dev-stack.mjs stop     web and www (by pid file), then the containers (`down`,
 //                                       volumes and image kept)
 //   node scripts/dev-stack.mjs status   what is running, and where the database is published
-//   node scripts/dev-stack.mjs check    the wall check again: as a run user, no secret readable
-//                                       through the checkout mount, node/pnpm/git run; `polvo verify`
+//   node scripts/dev-stack.mjs check    the wall check again: as a run user, only the allowlist is
+//                                       mounted and probes planted in the checkout stay invisible,
+//                                       node/pnpm/git run; `polvo verify`
 //   node scripts/dev-stack.mjs restart  restart the API's container (after a migration, or when a
 //                                       rebuild was missed: tools that save by rename defeat --watch)
+//                                       After `pnpm install` or a new migration: stop, then start
+//                                       (the mounted tree is written at start).
 //   node scripts/dev-stack.mjs reset --yes
 //                                       stop, then delete this stack's three volumes (data, harness
 //                                       CLIs, database). Secrets and image are kept.
@@ -28,8 +31,9 @@
 // The Docker context is never changed: set DOCKER_CONTEXT or DOCKER_HOST to pick a runtime.
 //
 // Secrets (generated once, never printed) live in POLVO_DEV_STACK_DIR (default ~/.polvo-dev-stack,
-// 0700), outside the checkout, so no run user can read them through the mount; the checkout's own
-// secret files are masked (dev-stack-secrets.mjs). Logs of web and www: .dev/ (git-ignored).
+// 0700), outside the checkout, so no run user can read them through the mount. Of the checkout, the
+// container sees only what the API runs: an allowlist generated at every start
+// (dev-stack-mounts.mjs). Logs of web and www: .dev/ (git-ignored).
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
@@ -46,7 +50,7 @@ import net from "node:net";
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { findMasks, maskOverride } from "./dev-stack-secrets.mjs";
+import { mountOverride, plan, plantProbes, staleTrees, writeTree } from "./dev-stack-mounts.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DEV = path.join(ROOT, ".dev");
@@ -54,8 +58,9 @@ const COMPOSE_DIR = path.join(ROOT, "deploy/workspace");
 const STACK_DIR = path.resolve(
   process.env.POLVO_DEV_STACK_DIR || path.join(homedir(), ".polvo-dev-stack"),
 );
-const MASKS = path.join(STACK_DIR, "compose.masks.yaml");
-const EMPTY = path.join(STACK_DIR, "empty");
+const MOUNTS = path.join(STACK_DIR, "compose.mounts.yaml");
+// The generated trees (dev-stack-mounts.mjs), one per distinct content.
+const TREES = path.join(STACK_DIR, "mounts");
 // Compose's own `.env` (interpolation) for this project: empty, so a product `.env` beside
 // compose.yaml never leaks in.
 const COMPOSE_ENV = path.join(STACK_DIR, "compose.env");
@@ -135,7 +140,7 @@ function composeEnv(pgPort) {
   return env;
 }
 
-/** `docker compose` arguments for this project; `masks` adds the generated mask file. */
+/** `docker compose` arguments for this project; `mounts` adds the generated mount file. */
 function compose(a, o = {}) {
   return [
     "compose",
@@ -147,7 +152,7 @@ function compose(a, o = {}) {
     path.join(COMPOSE_DIR, "compose.yaml"),
     "-f",
     path.join(COMPOSE_DIR, "compose.dev.yaml"),
-    ...(o.masks ? ["-f", MASKS] : []),
+    ...(o.mounts ? ["-f", MOUNTS] : []),
     ...a,
   ];
 }
@@ -323,7 +328,7 @@ async function stopHost(name) {
   rmSync(pidFile(name), { force: true });
 }
 
-// ── Secrets and masks, outside the checkout ─────────────────────────────────────────────────────
+// ── Secrets and mounts, outside the checkout ────────────────────────────────────────────────────
 
 /** KEY=value lines of an env file; the values are never printed. */
 function readEnvFile(file) {
@@ -343,7 +348,6 @@ function readEnvFile(file) {
 function ensureSecrets() {
   mkdirSync(STACK_DIR, { recursive: true, mode: 0o700 });
   chmodSync(STACK_DIR, 0o700);
-  writeFileSync(EMPTY, "", { mode: 0o644 });
   writeFileSync(COMPOSE_ENV, "", { mode: 0o600 });
   const polvoEnv = path.join(STACK_DIR, "polvo.env");
   if (existsSync(polvoEnv)) return;
@@ -392,13 +396,24 @@ function ensureSecrets() {
     say(`  carried over from apps/api/.env: ${[...carried, ...optional].join(", ")}`);
 }
 
-/** The mask override for this start: every secret file and tool-state folder of the checkout. */
-function writeMasks() {
-  const m = findMasks(ROOT);
-  writeFileSync(MASKS, maskOverride(m, { target: MOUNT, emptyFile: EMPTY }), { mode: 0o600 });
+/**
+ * The mounts for this start: the allowlist tree (written, or reused when unchanged) and the live
+ * binds over it. Fails when something the API needs is missing. Returns the tree's folder.
+ */
+function writeMounts() {
+  let p;
+  try {
+    p = plan(ROOT);
+  } catch (err) {
+    fail(`cannot build the mount allowlist: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  mkdirSync(TREES, { recursive: true, mode: 0o700 });
+  const tree = writeTree(ROOT, p, TREES);
+  writeFileSync(MOUNTS, mountOverride(ROOT, p, tree, MOUNT), { mode: 0o600 });
   say(
-    `masked in the container: ${m.files.length} secret files, ${m.dirs.length} tool folders (${MASKS})`,
+    `mounted in the container: ${p.files.length} files and ${p.links.length} dependency links (copied), ${p.binds.length} build folders (live); nothing else of the checkout`,
   );
+  return tree;
 }
 
 // ── Checks ──────────────────────────────────────────────────────────────────────────────────────
@@ -453,34 +468,45 @@ async function checkApiPorts(env) {
       );
 }
 
-/** As a pool uid: no secret through the mount, no other uid's environment, node/pnpm/git run. */
+/**
+ * As a pool uid: the mount holds only the allowlist and none of the probes planted in the checkout
+ * just before (a file made after the start, one saved by rename, one in a package's src, a
+ * hardlink: dev-harness review M1), no other uid's environment, node/pnpm/git run.
+ */
 function wallCheck(env) {
   say(`\n== as run user ${PROBE_UID}`);
-  const pool = run(
-    compose([
-      "exec",
-      "-T",
-      "-u",
-      "root",
-      "workspace",
-      "/usr/bin/setpriv",
-      `--reuid=${PROBE_UID}`,
-      `--regid=${PROBE_UID}`,
-      "--init-groups",
-      "--no-new-privs",
-      "--inh-caps=-all",
-      "--bounding-set=-all",
-      "--",
-      "/usr/bin/env",
-      "-i",
-      "PATH=/usr/local/bin:/usr/bin:/bin",
-      "HOME=/tmp",
-      "node",
-      `${MOUNT}/scripts/dev-stack-check.mjs`,
-      MOUNT,
-    ]),
-    env,
-  );
+  const probes = plantProbes(ROOT, randomBytes(4).toString("hex"));
+  let pool;
+  try {
+    pool = run(
+      compose([
+        "exec",
+        "-T",
+        "-u",
+        "root",
+        "workspace",
+        "/usr/bin/setpriv",
+        `--reuid=${PROBE_UID}`,
+        `--regid=${PROBE_UID}`,
+        "--init-groups",
+        "--no-new-privs",
+        "--inh-caps=-all",
+        "--bounding-set=-all",
+        "--",
+        "/usr/bin/env",
+        "-i",
+        "PATH=/usr/local/bin:/usr/bin:/bin",
+        "HOME=/tmp",
+        "node",
+        `${MOUNT}/scripts/dev-stack-check.mjs`,
+        MOUNT,
+        ...probes.paths,
+      ]),
+      env,
+    );
+  } finally {
+    probes.undo();
+  }
   say("\n== polvo verify (the API's boot self-test of the walls, run again)");
   const verify = run(
     compose([
@@ -509,7 +535,7 @@ async function start() {
   const pgPort = await pickPgPort(composeEnv());
   const env = composeEnv(pgPort);
   await checkApiPorts(env);
-  writeMasks();
+  const tree = writeMounts();
 
   const haveImage = capture(["image", "inspect", `${IMAGE}:${TAG}`]).code === 0;
   if (!haveImage || args.includes("--build")) {
@@ -521,13 +547,18 @@ async function start() {
   // The whole project, never one service: test-db joins the workspace's namespace (spike S4).
   if (
     run(
-      compose(["up", "-d", "--wait", "--wait-timeout", "240", "--remove-orphans"], { masks: true }),
+      compose(["up", "-d", "--wait", "--wait-timeout", "240", "--remove-orphans"], {
+        mounts: true,
+      }),
       env,
     ) !== 0
   )
     fail(
       `the stack did not become healthy. Logs: docker compose -p ${PROJECT} logs workspace (or \`pnpm dev:stack:status\`).`,
     );
+
+  // Trees of earlier starts: no container mounts them any more.
+  for (const t of staleTrees(TREES, tree)) rmSync(t, { recursive: true, force: true });
 
   if (!wallCheck(env))
     fail("the wall check failed (above). The stack is up; stop it with `pnpm dev:stack:stop`.");

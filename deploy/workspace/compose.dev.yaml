@@ -2,16 +2,18 @@
 # amendments of section 14). On top of compose.yaml, under its own project name (`polvo-dev`),
 # never the product's (`polvo`) or the isolation suite's (`polvo-isolation`):
 #
-# - The image is target `base` (the runtime without the app). The repository is mounted read-only
-#   at /opt/polvo/current, where a release keeps the app: the API runs from the host's own build
-#   (apps/api/dist, `tsc` on the host) under `node --watch`, which restarts it when a built file
-#   changes (spike S2: file events cross the mount).
-# - Nothing secret of the checkout is readable through that mount: from macOS a bind mount keeps
-#   no owners, so every uid in the container could read every file. dev-stack adds a third file,
-#   generated at each start outside the checkout, that covers each `.env`-like file with an empty
-#   file and each tool-state folder (`.git`, `.dev`, ...) with an empty tmpfs, then checks as a
-#   pool uid that nothing is left (scripts/dev-stack-secrets.mjs). The stack's own secrets live
-#   outside the checkout (POLVO_CONFIG_DIR, set by dev-stack) and reach the API as environment.
+# - The image is target `base` (the runtime without the app). The app at /opt/polvo/current, where a
+#   release keeps it, comes from the host's own build (apps/api/dist, `tsc` on the host) under
+#   `node --watch`, which restarts it when a built file changes (spike S2: file events cross the
+#   mount).
+# - The checkout itself is never mounted: from macOS a bind mount keeps no owners, so every uid in
+#   the container, a run user included, would read every file of it. dev-stack adds a third compose
+#   file, generated at each start outside the checkout, that mounts an allowlist read-only: a tree
+#   with what the API runs (each package's package.json, its shipped files, its dependency links)
+#   and live binds of each `dist` and of node_modules/.pnpm. A file made anywhere else in the
+#   checkout is not in the container, whatever its name and whenever it appears. A pool uid checks
+#   that shape at every start (scripts/dev-stack-mounts.mjs). The stack's own secrets live outside
+#   the checkout (POLVO_CONFIG_DIR, set by dev-stack) and reach the API as environment.
 # - Data, installed harness CLIs and the database are the project's own named volumes (real
 #   Linux owners, so the uid wall holds), never the mount. `down -v` deletes them and nothing else
 #   (`dev-stack reset`).
@@ -31,12 +33,7 @@ services:
       - /bin/sh
       - -c
       - node /opt/polvo/current/apps/api/bin/polvo.mjs migrate && exec node --watch /opt/polvo/current/apps/api/dist/main.js
-    volumes:
-      - type: bind
-        source: ../..
-        target: /opt/polvo/current
-        read_only: true
-        bind: { create_host_path: false }
+    # /opt/polvo/current: the mounts dev-stack generates (compose.mounts.yaml in POLVO_DEV_STACK_DIR).
 
   db:
     ports:
