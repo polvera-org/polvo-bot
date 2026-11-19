@@ -178,6 +178,22 @@ obvious, not less.
 reduced-motion setting (only `?still=1`), Tab order by hand, touch, Safari and Firefox, a
 screen reader, measured contrast of the live line.
 
+### C, second pass (owner approved C with four fixes)
+
+- **Folder tab fits its label.** The label is measured in its own mono face; the tab is cut to
+  that width plus padding, never narrower than 30% of the wall and never wider than 82%. Past
+  that the label truncates with an ellipsis; the full name stays in the note and the accessible
+  name. Try `?studio=api&plans=quarterly-investor-update-2026`.
+- **No kelp, no seabed, no fish.** The sections above that describe kelp reach no longer apply
+  to C. Water is one flat tone: `sky-tint` (`#d6f1f3` day, `#2b4a50` night), with one far reef
+  silhouette a step darker (`#c5e8ec` / `#264349`, raw). Pillars are neutral token greys and run
+  off the bottom edge of the frame: no ground and no fade. Three layers remain for parallax
+  (far reef and waterline; boat and Polvo's rock; the team).
+- **Waterline.** One gentle curve with a thin lighter band; no ripples, no motion.
+- **Boat.** A flat four-point hull with the owner's avatar in it: the landing page's "You"
+  disc (ink, a person glyph). Lime buoys still surface beside it.
+- On pale water the lime line and ring use `lime-line` by day so they keep an edge.
+
 ## Verdict
 
 **B is stronger.** In the two-second test on "two things need you" both pass on lime, but B
