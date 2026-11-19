@@ -181,7 +181,7 @@ steps:
     title: "Node 26: require it everywhere (.nvmrc, engines, image, CI, docs). Node 26 no longer ships corepack, so pnpm comes another way in deploy.sh and the engine's sandbox shim"
     depends_on: ["foundation-fix"]
     artifacts: [".nvmrc", "package.json", "deploy/workspace/Dockerfile", "deploy/homelab/deploy.sh"]
-    status: doing
+    status: done
 
   - id: homelab-suite
     phase: verify
@@ -189,7 +189,7 @@ steps:
     title: "Full run on the homelab (Linux Docker, amd64, Node 26): build, every test suite, and pnpm test:isolation in the real image"
     depends_on: ["foundation-fix", "node26"]
     artifacts: ["docs/research/workspace-container-homelab-run.md"]
-    status: todo
+    status: doing
 
   - id: review-foundation-fix
     phase: verify
