@@ -83,15 +83,19 @@ describe.skipIf(!IN_CONTAINER)("isolation: removeRunDir as the run user", () => 
     await mkdir(path.join(canary, "c"), { recursive: true, mode: 0o755 });
     await writeFile(path.join(canary, "c", "f"), "host's");
     await writeFile(path.join(canary, "keep"), "host's");
+    // `touch`, not `: >`: a redirection that fails on a special builtin (the folder was just
+    // removed) makes dash exit 2. It prints how many links it swapped in.
     const swapper = shAs(
       A,
       [
+        "n=0",
         "end=$(( $(date +%s) + $3 ))",
         'while [ "$(date +%s)" -lt "$end" ]; do',
-        '  mkdir -p "$1/a/b/c" && : > "$1/a/b/c/f" && : > "$1/a/keep"',
-        '  mv "$1/a/b" "$1/a/old" && ln -s "$2" "$1/a/b"',
+        '  mkdir -p "$1/a/b/c" && touch "$1/a/b/c/f" "$1/a/keep"',
+        '  mv "$1/a/b" "$1/a/old" && ln -s "$2" "$1/a/b" && n=$((n + 1))',
         '  mv "$1/a/old" "$1/a/x" ; rm -f "$1/a/b" ; rm -rf "$1/a/x"',
         "done 2>/dev/null",
+        'echo "$n"',
         "exit 0",
       ].join("\n"),
       runTmpOf(runDir),
@@ -112,12 +116,17 @@ describe.skipIf(!IN_CONTAINER)("isolation: removeRunDir as the run user", () => 
       await removeRunDir(runDir, A, true, workspaces);
       rounds += 1;
     }
-    expect((await swapper).error, (await swapper).stderr).toBeNull();
+    const s = await swapper;
     await removeRunDir(runDir, A, true, workspaces);
 
-    expect(rounds).toBeGreaterThan(10);
+    // What matters: the host's folder survived every round.
     expect(await readFile(path.join(canary, "c", "f"), "utf8")).toBe("host's");
     expect(await readFile(path.join(canary, "keep"), "utf8")).toBe("host's");
     expect(await exists(runDir)).toBe(false);
+    // And it was raced: the attacker ran to its end, swapping links in, while the folder was
+    // made and removed again and again.
+    expect(s.error, s.stderr).toBeNull();
+    expect(Number(s.stdout.trim()), "links swapped in").toBeGreaterThan(20);
+    expect(rounds).toBeGreaterThan(10);
   }, 60_000);
 });
