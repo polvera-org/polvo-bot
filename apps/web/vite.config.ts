@@ -67,7 +67,8 @@ export default defineConfig(({ mode }) => {
     preview: { port: 4410, strictPort: true },
     test: {
       ...jsdomStorage,
-      environment: "jsdom",
+      // jsdom, with Node's AbortController and AbortSignal: see the file for why.
+      environment: "./test/jsdom-environment.ts",
       setupFiles: ["./test/setup.ts"],
       css: false,
       include: ["test/**/*.test.{ts,tsx}"],
