@@ -4,7 +4,8 @@ One image runs polvo: the API, the web app, the engine and its proxies, and ever
 child process dropped to a pool user. The design is
 [docs/plans/workspace-container.design.md](../../docs/plans/workspace-container.design.md)
 (sections 3, 4, 5 and the amendments in 14). `compose.yaml` runs it with its database; see
-[Run the stack](#run-the-stack).
+[Run the stack](#run-the-stack). `install.sh` sets all of it up on a Mac or a Linux machine; see
+[Install](#install).
 
 | File | What it is |
 | --- | --- |
@@ -15,6 +16,9 @@ child process dropped to a pool user. The design is
 | `compose.dev.yaml` | The development stack `pnpm dev:stack` runs (target `base`, the repository mounted read-only with its secret files covered, project `polvo-dev`). See docs/dev.md. |
 | `compose.isolation.yaml` | The stack `pnpm test:isolation` runs the isolation suites in (target `base`, the repository mounted read-only, project `polvo-isolation`). See CONTRIBUTING.md. |
 | `compose.homelab.yaml` | The homelab's shape on top of it: bind-mounted data, Postgres on loopback, journald. Not yet used for a cutover. |
+| `install.sh` | The installer: finds or (with your yes) installs a runtime, writes the install dir, starts the stack, checks isolation. See [Install](#install). |
+| `polvo` | The command an install uses: start, stop, status, logs, verify, doctor, upgrade, rollback, backup, restore, uninstall. Installed as `<install dir>/bin/polvo`. |
+| `../homelab/backup.sh`, `../homelab/restore.sh` | Backups. Their `--volume` mode is what `polvo backup` and `polvo restore` run. |
 | `env.example` | Template of `polvo.env`: the app's settings and secrets. |
 | `postgres.env.example` | Template of `postgres.env`: the live database's password. |
 | `test-postgres.env.example` | Template of `test-postgres.env`: the test database's superuser password. |
@@ -274,8 +278,7 @@ docker compose pull workspace
 ```
 
 The rest of this folder (`compose.yaml`, `seccomp.json`, the three `*.example` templates) is still
-needed beside `.env`; until the installer exists (design W8), copy it from the repository at the
-release's tag.
+needed beside `.env`. [Install](#install) does all of this for you.
 
 Then open `POLVO_PUBLIC_URL` (`http://localhost:4420`) and enter `POLVO_SETUP_TOKEN` on the setup
 screen. `polvo.env`, `postgres.env`, `test-postgres.env` and `.env` are ignored by git and by the
@@ -397,3 +400,217 @@ DOCKER_HOST=unix://<the runtime's socket> docker compose up -d
 ```
 
 `docker context ls` lists the contexts. Checked so far only on Docker Desktop for Mac (arm64).
+
+## Install
+
+`install.sh` puts polvo on a Mac or a Linux machine, isolated (`POLVO_ISOLATION=users`, and
+`POLVO_REQUIRE_ISOLATION=1` in the `polvo.env` it writes, so the API refuses to start when the
+walls do not hold). Windows is not supported yet. Read the script before you run it. From a clone:
+
+```sh
+deploy/workspace/install.sh --dry-run    # every action printed, nothing changed
+deploy/workspace/install.sh              # asks before anything that changes your machine
+```
+
+Without a clone, the script fetches its files from a release, `POLVO_RELEASE_BASE_URL` (default
+`https://github.com/polvera-org/polvo-bot/releases/download`) + `/v<version>/`, and checks each
+against the release's `SHA256SUMS`. **No release is published yet**, and the release workflow does
+not attach these files yet, so this path fails with a message that says so; install from a clone
+until then. The image itself is not published either (see [Published images](#published-images)):
+the install stops at the image step with "could not pull" until it is.
+
+### What it does, in order
+
+1. **Platform.** macOS or Linux, arm64 or amd64; anything else stops.
+2. **Runtime.** The first that works, used as it is: the install's own recorded one on a re-run;
+   then `docker` at your current endpoint (`DOCKER_HOST`, else your current context: Docker
+   Desktop, Colima, OrbStack, Rancher Desktop, Docker Engine) with Compose v2 2.17 or newer; then
+   Podman (its machine on a Mac, `podman.socket` on Linux) with a Compose v2 (`docker compose`
+   or a standalone `docker-compose`; `podman-compose` is refused). OrbStack, Rancher, Podman, Lima,
+   snap Docker and rootless runtimes get a warning; rootless on Linux also needs 62100 ids in
+   `/etc/subuid`. Installed but not running: it says how to start it and stops (exit 3), or waits
+   when you say so (`--wait-runtime`). It never starts or stops a runtime it did not install.
+3. **No runtime at all.** It explains the choices and installs one only after your yes, typed at
+   the prompt or given as `--install-runtime=<choice>`; `--yes` alone never installs a runtime.
+   - macOS, `colima`: `brew install colima docker docker-compose`, then
+     `colima start polvo --activate=false --ssh-config=false --runtime docker --cpu <n> --memory <n>
+     --disk 40` (half the Mac's CPUs and memory, 2-4 CPUs, 4-8 GB). A profile of its own; your
+     current context does not change. `~/.ssh/config` is compared before and after start and put
+     back exactly when an older Colima without `--ssh-config` edited it. Refused when a `docker` is
+     already on PATH (Homebrew's would shadow it). Needs Homebrew; it does not install Homebrew.
+   - macOS, `docker-desktop`: `brew install --cask docker-desktop`, or without Homebrew it opens
+     the download page. You accept its licence in its window (free for personal use, education
+     and companies under 250 employees and $10M revenue); then run the installer again (exit 4).
+   - The Mac default is the constant `MAC_RUNTIME_DEFAULT` at the top of `install.sh`: `auto`
+     (Colima when Homebrew is there, else Docker Desktop). Owner decision D4 is open; set it to
+     `colima` or `docker-desktop` to fix the choice.
+   - Linux, `get-docker`: refused when any Docker, Podman, `docker.io`, `podman-docker` or snap
+     Docker is present. It downloads `https://get.docker.com` to a temp folder, prints its sha256,
+     runs it with `--dry-run` so you see the commands, then `sudo sh <file>`. It does not add you
+     to the `docker` group (that is root on the machine; your call): it prints the two ways on
+     (`sudo usermod -aG docker <you>` and a new login, or rootless Docker) and stops (exit 4).
+4. **Resources.** The runtime's memory sizes `POLVO_MEMORY` (three quarters, 2 to 6 GB) and
+   `POLVO_MAX_RUNS` (4 at 6 GB, 2 at 4-5 GB, else 1); a warning below 6 GB of memory or 20 GB free
+   on the install's disk.
+5. **Install dir** (`--dir`, default `~/.polvo`, or `POLVO_HOME`): mode 0700. A non-empty folder
+   that is not a polvo install is refused.
+6. **Files**: `compose.yaml`, `seccomp.json`, the three `*.example` templates, `install.sh`,
+   `backup.sh`, `restore.sh` and `bin/polvo`, from the clone or the release.
+7. **Ports**: 4420 and 4430 on 127.0.0.1 (`--port`, `--pages-port`). A port something else
+   listens on is left alone; the next free one is offered (taken with `--yes`). The stack's
+   network: 172.30.44.0/24, or the next free 172.30.50-59.0/24 when another Docker network has it
+   (`--subnet`).
+8. **Settings**: `.env` (what Compose reads, plus how `polvo` reaches the runtime:
+   `POLVO_DOCKER_CONTEXT` or `POLVO_DOCKER_HOST`, `POLVO_RUNTIME_CLI`, `POLVO_COMPOSE`, and
+   `POLVO_SOURCE`). No secrets in it.
+9. **Secrets**, once: `polvo.env`, `postgres.env`, `test-postgres.env`, mode 0600, from the
+   templates, with `openssl rand` for both database passwords, `BETTER_AUTH_SECRET`,
+   `CREDENTIALS_MASTER_KEY` and `POLVO_SETUP_TOKEN`. Never printed, never on a command line.
+   Never rewritten: a re-run keeps them, and stops when only some of the three are there.
+10. **Image, volumes, start**: `polvo pull` (the image by version, plus `@digest` with
+    `--digest`), then the three volumes (`<project>_data`, `_harness`, `_pgdata`) when missing,
+    then `polvo start`, which waits for `/health`.
+11. **Verify**: `polvo verify`. A failure stops the stack and exits 5.
+12. **Finish**: opens `http://localhost:<port>` (`open` on a Mac, `xdg-open` with a display;
+    `--no-open` skips it) and says where the one-time setup code is: the `POLVO_SETUP_TOKEN` line
+    of `<install dir>/polvo.env`.
+
+The `polvo` command is not put on your PATH and no shell file is edited; the installer prints the
+line to add (`export PATH="$HOME/.polvo/bin:$PATH"`).
+
+### What it never touches
+
+It addresses the runtime per process (`DOCKER_CONTEXT=<name>` or `DOCKER_HOST=<socket>` in the
+environment of each call), so it never runs `docker context use`, never edits
+`~/.docker/config.json`, `~/.ssh/config` or a shell rc file, never installs a second runtime next
+to one you have, never starts, stops, upgrades or prunes a runtime it did not install, never runs
+`sudo` without your yes, and never kills what holds a port. Containers, networks and volumes of
+other Compose projects are not touched. Compose settings exported in your shell (`COMPOSE_PROJECT_NAME`
+and every variable of [Settings Compose reads](#settings-compose-reads)) are ignored by `polvo`:
+`.env` in the install dir is its only source.
+
+### Flags
+
+| Flag | What |
+| --- | --- |
+| `--dir <path>` | Install dir (default `~/.polvo`). |
+| `--version <v>`, `--digest sha256:<hex>`, `--image <name>` | What to run. Default: the clone's `API_VERSION`, or the release's. |
+| `--project <name>` | Compose project, and the volume prefix (default `polvo`). A second install on one runtime needs its own, plus its own ports and `--subnet`. |
+| `--port`, `--pages-port`, `--subnet` | See step 7. |
+| `--install-runtime=colima\|docker-desktop\|get-docker\|none` | Your consent to install that runtime when none is there. |
+| `--wait-runtime[=<secs>]` | Wait for an installed runtime to start (default 300 s). |
+| `--source <clone dir>\|release` | Where the files come from. |
+| `--yes`, `-y` | Yes to the questions about polvo's own dir, ports and files. Not to installing a runtime, not to deleting data. |
+| `--dry-run` | Print every action, change nothing. Read-only probes of the runtime still run. |
+| `--no-open`, `--no-start` | Skip the browser; write files and settings only. |
+| `--json` | One JSON line per step on stdout, `{"step":"…","status":"start\|ok\|skip\|warn\|ask\|fail\|finished","message":"…"}`; all other output on stderr; no questions. For the Mac app that will wrap this script. |
+| `--uninstall [--delete-data]` | See [Uninstall](#uninstall). |
+
+Exit codes: 0 done; 1 failed; 2 bad usage; 3 no usable runtime (none, declined or not running);
+4 a runtime was installed and needs a step of yours, then a re-run; 5 the isolation check failed.
+
+### Run it again: repair
+
+Running the installer again on an install of the same version is a repair: the files come again,
+missing volumes are created, settings you changed in `.env` stay, the secrets are never rewritten,
+and the stack is started. With another `--version` it hands over to `polvo upgrade`.
+
+## The polvo command
+
+`<install dir>/bin/polvo`. It finds its install dir from where it is (or `POLVO_HOME`).
+
+| Command | What |
+| --- | --- |
+| `polvo start` | Pull the image when missing, `up -d --wait` for the whole project, wait for `/health`. Starts polvo's own Colima profile first when the installer created it. |
+| `polvo stop` | Stop the containers (kept, with their volumes). |
+| `polvo restart` | Stop, then start the whole project. |
+| `polvo status` | The containers, and whether `/health` answers. |
+| `polvo logs [workspace\|db\|test-db] [-f]` | The last 200 lines. |
+| `polvo verify` | The isolation self-test, line by line ([Check the walls](#check-the-walls)). |
+| `polvo doctor` | OS, runtime and endpoint, engine and Compose versions, image, ports, volumes, free disk, the secret files' modes (never their content), health and the self-test. |
+| `polvo pull` | The pinned image (and Postgres) when missing. |
+| `polvo upgrade [version] [--digest sha256:…]` | See [Upgrade](#upgrade). |
+| `polvo rollback` | Back to the version before the last upgrade. Migrations are not undone. |
+| `polvo backup [file] [--include-secrets]` | See [Backup and restore](#backup-and-restore). |
+| `polvo restore <file> [--force] [--yes]` | The same. |
+| `polvo uninstall [--delete-data] [--yes]` | See [Uninstall](#uninstall). |
+
+## Upgrade
+
+```sh
+polvo upgrade <version> --digest sha256:<digest>   # both from the release notes
+```
+
+In order: a backup (no secrets) into `<install dir>/backups/pre-upgrade-<old>-to-<new>-<time>.tar`;
+a copy of `.env`, the compose and seccomp files and the scripts into `<install dir>/rollback/`;
+the new version's files and settings (through `install.sh --no-start`, so secrets are untouched);
+the new image pulled before anything stops; `up -d --wait`, `/health` and `polvo verify`. When the
+pull fails nothing has stopped. When start, health or verify fails, the files from `rollback/`
+come back and the previous image starts again. The migrations the new version ran are not undone
+(as on the homelab); the backup taken first is the way back for the database
+(`polvo restore --force`). `polvo rollback` does the same switch by hand. On an install from a
+clone, `polvo upgrade` with no version takes the clone's.
+
+## Backup and restore
+
+```sh
+polvo backup                                   # <install dir>/backups/polvo-<project>-<time>.tar
+polvo backup ~/polvo-backup.tar --include-secrets
+polvo restore ~/polvo-backup.tar               # onto an empty install
+polvo restore ~/polvo-backup.tar --force       # onto one in use; a backup of it is taken first
+```
+
+The archive is one file, mode 0600, made by `../homelab/backup.sh --volume`: the database
+(`pg_dump -Fc` through `compose exec db`), the data volume (GNU tar with numeric owners, ACLs and
+xattrs, run in a throwaway `pgvector/pgvector` container and streamed out, so it works the same on
+every runtime; `runs/` and `tmp/` left out, as on the homelab), and a manifest. The harness volume
+is not in it: the CLIs are installed again from the plugin's page.
+
+**Secrets are left out by default.** The dump holds every saved login (Claude token, Cursor key,
+GitHub, Slack) encrypted with `CREDENTIALS_MASTER_KEY`. An archive with the key in it is as good
+as those logins in clear to whoever gets a copy, and backups get copied (cloud drives, other
+disks). So the default archive cannot decrypt them, as on the homelab: keep `polvo.env` in your
+password manager. `--include-secrets` adds `secrets.env` with exactly `CREDENTIALS_MASTER_KEY` and
+`BETTER_AUTH_SECRET` (not the database passwords; the target keeps its own), for a move to a new
+machine in one file; store that file like a password. The manifest always holds a 16-hex
+fingerprint of the key (a truncated sha256), so a restore can tell you whether this install's key
+matches.
+
+`polvo restore` (`../homelab/restore.sh --volume`): reads only the archive's four known members;
+refuses onto an install that has an account unless `--force`, which takes a full backup of it
+first (`<install dir>/backups/pre-restore-<time>.tar`); prints the plan, including whether saved
+logins will be readable; asks you to type `restore` (`--yes` skips that, for scripts); stops
+`workspace` and `test-db`; renames the database aside (`polvo_before_restore_<time>`, kept, the
+command to drop it is printed) and loads the dump, putting the old one back when that fails;
+empties the data volume and unpacks into it; with `secrets.env`, puts its two keys into
+`polvo.env` (the old file kept as `polvo.env.before-restore-<time>`; everyone signs in again);
+starts the stack and waits for `/health`. The restore needs the same `POLVO_AGENT_POOL` as the
+backup (numeric owners).
+
+## Uninstall
+
+```sh
+polvo uninstall                    # or: install.sh --uninstall
+polvo uninstall --delete-data      # asks you to type "delete"; --yes skips that
+```
+
+The containers and the network go; the volumes and the install dir stay. With `--delete-data` it
+lists exactly what is lost (the database volume: every account, space, chat and setting and every
+saved login; the data volume: repositories, checkouts, memory, pages, agent homes; the harness
+volume: the CLIs) and deletes the three volumes only after you type `delete`, or with `--yes`.
+Backup files are never touched. It never removes the install dir (it holds
+`CREDENTIALS_MASTER_KEY`, the only key to backups made without secrets) or the runtime; it prints
+how (`rm -rf <dir>`; for a Colima it installed, `colima delete polvo` and
+`brew uninstall colima docker docker-compose`).
+
+### What has been tried
+
+Run with stubs for every runtime, Homebrew, curl and sudo
+(`node --test scripts/workspace-install.test.mjs`, not part of `pnpm test`): runtime present,
+present but stopped, none and declined, none with each install choice, Podman only, a busy port,
+a re-run, a dry run, `--json`, a failed wall check, backup, restore, upgrade with rollback,
+uninstall. For real, on Docker Desktop for Mac: `--dry-run` (no change to Docker or the disk), and
+one install from a clone into a throwaway dir, which stopped at the image step (not published)
+and was then uninstalled. Not tried yet: a fresh Mac with Colima or Docker Desktop installed by
+the script, a Linux machine (get.docker.com, rootless, Podman), a whole install with a published
+image, and a real backup and restore.
