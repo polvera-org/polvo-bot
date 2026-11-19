@@ -147,6 +147,11 @@ export function runUserOf(deps: Pick<ApiDeps, "config" | "workspaces">, space: P
   return { runAs: { uid: space.harnessUid, gid: space.harnessGid }, removeDirectory: (o) => ws.removeDirectory(o) };
 }
 
+/** The kill `stopRunUser` uses: true when no process of the uid is left. */
+export interface StopOptions {
+  kill?: (uid: number) => Promise<boolean>;
+}
+
 /**
  * Kills every process of the space's run user, as that uid (the sandbox's `killUidProcesses`:
  * never uid 0 or the API's own), and throws when one is left, so nothing is released or removed
@@ -176,8 +181,9 @@ async function holdSpaceUid(dataDir: string, space: Space, rels: string[]): Prom
  * Hard-deletes one space: stops its runs and automations, drops its schema and rows (one
  * transaction), then removes its folders. Resolves with the folders that could not be removed.
  * When the database part fails the space is opened again and the error rethrown: nothing is lost.
+ * `o.kill` replaces `stopRunUser`'s kill (tests).
  */
-export async function deleteSpace(deps: ApiDeps, space: Space, log: Log): Promise<string[]> {
+export async function deleteSpace(deps: ApiDeps, space: Space, log: Log, o: StopOptions = {}): Promise<string[]> {
   const runIds = await runIdsOf(space);
   const folders = spaceFolders(space, runIds);
   const as = runUserOf(deps, space);
@@ -185,7 +191,7 @@ export async function deleteSpace(deps: ApiDeps, space: Space, log: Log): Promis
     log.warn({ spaceId: space.id, err: errCode(err) }, "delete: closing the space failed; deleting anyway");
   });
   try {
-    await stopRunUser(as);
+    await stopRunUser(as, o.kill);
     await holdSpaceUid(deps.config.dataDir, space, folders);
     await purgeSpace(space.id);
   } catch (err) {
@@ -212,8 +218,9 @@ async function installEntries(dataDir: string): Promise<string[]> {
  * Hard-deletes the whole install: every space as above, the owner, every session and sign-in, the
  * bootstrap claim (so first-run setup opens again), then every space's folders, every run folder,
  * unfinished page uploads and the known SSH hosts. Resolves with what could not be removed.
+ * `o.kill` replaces `stopRunUser`'s kill (tests).
  */
-export async function deleteInstall(deps: ApiDeps, log: Log): Promise<string[]> {
+export async function deleteInstall(deps: ApiDeps, log: Log, o: StopOptions = {}): Promise<string[]> {
   const all = await withLandlordDb((db) => listSpaces(db, { includeArchived: true }));
   const folders = new Map<string, string[]>();
   for (const s of all) folders.set(s.id, HEX_RE.test(s.schemaName.slice("space_".length)) ? spaceFolders(s, await runIdsOf(s)) : []);
@@ -224,7 +231,7 @@ export async function deleteInstall(deps: ApiDeps, log: Log): Promise<string[]> 
   }
   try {
     for (const s of all) {
-      await stopRunUser(runUserOf(deps, s));
+      await stopRunUser(runUserOf(deps, s), o.kill);
       await holdSpaceUid(deps.config.dataDir, s, folders.get(s.id) ?? []);
     }
     await purgeInstance();
