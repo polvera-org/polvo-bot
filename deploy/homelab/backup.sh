@@ -4,6 +4,10 @@
 #
 #   polvo-backup                         database dump + data archive, then retention
 #   polvo-backup --db-only [--label x]   database dump only (deploy.sh takes one before every release)
+#   backup.sh --volume --out <file> [--include-secrets]
+#                                        the container install (deploy/workspace): one archive of
+#                                        the database dump and the data volume. `polvo backup` in
+#                                        the install dir runs it; see "Volume mode" below.
 #
 # Writes (root-only, mode 0600, in directories of mode 0700):
 #   /var/backups/polvo/db/scheduled/polvo-db-<UTC time>.dump     pg_dump -Fc, newest POLVO_BACKUP_KEEP_DB kept
@@ -19,6 +23,24 @@
 #
 # This copies to the same disk only. Copy /var/backups/polvo off the machine (README.md, Backups).
 # Never prints secrets. Reads nothing from /etc/polvo/polvo.env.
+#
+# Volume mode (--volume) is for an install whose data is a named volume, which tar on the host
+# cannot read (design 5.2). It runs as you, not root, on macOS (bash 3.2) or Linux, and writes ONE
+# file, mode 0600, an uncompressed tar of:
+#   manifest        format, time, version, volume, whether secrets are in, the master key's
+#                   fingerprint (16 hex of a sha256 of it: tells a restore whether its key matches)
+#   db.dump         pg_dump -Fc through `compose exec db`, as above
+#   data.tar.gz     the data volume, by GNU tar in a throwaway container of POLVO_PG_IMAGE (it has
+#                   GNU tar and is always present), streamed out on stdout: the same flags and
+#                   excludes as the data archive above. The harness volume is not in it (the CLIs
+#                   are installed again from the plugin's page), nor runs/ and tmp/.
+#   secrets.env     only with --include-secrets: the CREDENTIALS_MASTER_KEY and BETTER_AUTH_SECRET
+#                   lines of polvo.env, nothing else (a restore keeps its own database password)
+# Without --include-secrets (the default) the archive holds no key to the saved logins in the
+# dump: whoever gets a copy of the file cannot use those logins. Keep polvo.env elsewhere.
+# It reads POLVO_COMPOSE_FILE, POLVO_CONFIG_DIR (polvo.env), POLVO_DATA_VOLUME, POLVO_PG_IMAGE,
+# POLVO_DOCKER_BIN (docker or podman), POLVO_COMPOSE_BIN ("docker compose" or docker-compose) and
+# POLVO_VERSION_LABEL, all set by `polvo backup`, and the runtime from DOCKER_CONTEXT/DOCKER_HOST.
 set -euo pipefail
 umask 077
 
@@ -36,13 +58,23 @@ die() {
   exit 1
 }
 
-usage() { die "usage: polvo-backup [--db-only [--label <name>]]"; }
+usage() { die "usage: polvo-backup [--db-only [--label <name>]] | --volume --out <file> [--include-secrets]"; }
 
 db_only=0
 label=""
+volume=0
+out=""
+include_secrets=0
 while [[ $# -gt 0 ]]; do
   case $1 in
     --db-only) db_only=1 ;;
+    --volume) volume=1 ;;
+    --include-secrets) include_secrets=1 ;;
+    --out)
+      [[ $# -ge 2 ]] || usage
+      out=$2
+      shift
+      ;;
     --label)
       [[ $# -ge 2 ]] || usage
       label=$2
@@ -56,6 +88,96 @@ done
 if [[ -n $label ]]; then
   [[ $label =~ ^[A-Za-z0-9._-]{1,64}$ ]] || die "label may use letters, digits, '.', '_' and '-' only"
 fi
+
+sha256_stdin() { if command -v sha256sum >/dev/null; then sha256sum | cut -d' ' -f1; else shasum -a 256 | cut -d' ' -f1; fi; }
+
+# The fingerprint of polvo.env's CREDENTIALS_MASTER_KEY: 16 hex characters of a sha256 of the key.
+# `printf` is a builtin, so the key is never in a process's arguments.
+master_key_fingerprint() {
+  local key
+  key=$(sed -n 's/^CREDENTIALS_MASTER_KEY=//p' "$1" 2>/dev/null | tail -n 1)
+  if [[ -z $key ]]; then
+    echo none
+    return 0
+  fi
+  printf 'polvo-master-key:%s' "$key" | sha256_stdin | cut -c1-16
+}
+
+# ── Volume mode ───────────────────────────────────────────────────────────────────────────
+volume_backup() {
+  local compose_file=${POLVO_COMPOSE_FILE:-} conf=${POLVO_CONFIG_DIR:-}
+  local vol=${POLVO_DATA_VOLUME:-polvo_data} img=${POLVO_PG_IMAGE:-pgvector/pgvector:0.8.0-pg17}
+  local docker=${POLVO_DOCKER_BIN:-docker} file=$out work rc members secrets_in=no fp
+  local -a vcompose
+  read -r -a vcompose <<<"${POLVO_COMPOSE_BIN:-docker compose}"
+  [[ -n $file ]] || die "--volume needs --out <file>"
+  [[ -r $compose_file ]] || die "POLVO_COMPOSE_FILE must name the install's compose.yaml (run it as: polvo backup)"
+  [[ -r $conf/polvo.env ]] || die "POLVO_CONFIG_DIR must hold polvo.env (run it as: polvo backup)"
+  case $file in /*) ;; *) file=$PWD/$file ;; esac
+  [[ -d $(dirname "$file") ]] || die "$(dirname "$file") does not exist"
+  [[ ! -e $file ]] || die "$file exists; choose another name"
+  vc() { "${vcompose[@]}" --project-directory "$(dirname "$compose_file")" -f "$compose_file" "$@"; }
+
+  work=$(mktemp -d "$(dirname "$file")/.polvo-backup.XXXXXX") || die "cannot write in $(dirname "$file")"
+  # shellcheck disable=SC2064 # both paths are fixed now
+  trap "rm -rf -- '$work' '$file.partial'" EXIT
+
+  log "dumping the database"
+  vc exec -T db pg_dump -U polvo -d polvo -Fc >"$work/db.dump" || die "pg_dump failed (is the stack running? polvo status)"
+  [[ -s $work/db.dump ]] || die "pg_dump wrote nothing"
+  vc exec -T db pg_restore --list <"$work/db.dump" >/dev/null || die "the new dump does not read back; kept nothing"
+
+  log "archiving the volume $vol"
+  rc=0
+  "$docker" run --rm --network none --entrypoint tar -v "$vol:/var/lib/polvo:ro" "$img" \
+    --create --gzip --file - \
+    --numeric-owner --acls --xattrs \
+    --exclude=./runs \
+    --exclude=./tmp \
+    --warning=no-file-changed --warning=no-file-removed \
+    -C /var/lib/polvo . >"$work/data.tar.gz" || rc=$?
+  case $rc in
+    0) ;;
+    1) warn "some files changed while being archived (an agent was working); the archive is kept" ;;
+    *) die "archiving the volume failed with exit code $rc; kept nothing" ;;
+  esac
+  [[ -s $work/data.tar.gz ]] || die "the volume archive is empty; kept nothing"
+
+  members="manifest db.dump data.tar.gz"
+  if [[ $include_secrets -eq 1 ]]; then
+    grep -E '^(CREDENTIALS_MASTER_KEY|BETTER_AUTH_SECRET)=' "$conf/polvo.env" >"$work/secrets.env" || true
+    [[ $(grep -c . "$work/secrets.env") -eq 2 ]] || die "polvo.env lacks CREDENTIALS_MASTER_KEY or BETTER_AUTH_SECRET"
+    chmod 0600 "$work/secrets.env"
+    members="$members secrets.env"
+    secrets_in=yes
+  fi
+  fp=$(master_key_fingerprint "$conf/polvo.env")
+  {
+    echo "format=polvo-volume-backup/1"
+    echo "created=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    echo "polvo_version=${POLVO_VERSION_LABEL:-unknown}"
+    echo "data_volume=$vol"
+    echo "includes_secrets=$secrets_in"
+    echo "master_key_fingerprint=$fp"
+  } >"$work/manifest"
+  # shellcheck disable=SC2086 # fixed member names
+  COPYFILE_DISABLE=1 tar -cf "$file.partial" -C "$work" $members || die "writing $file failed"
+  chmod 0600 "$file.partial"
+  mv -- "$file.partial" "$file"
+  log "backup ok: $file ($(du -h "$file" | cut -f1), mode 0600)"
+  if [[ $secrets_in == yes ]]; then
+    warn "this file holds CREDENTIALS_MASTER_KEY: anyone with it can read every saved login in it. Store it like a password."
+  else
+    log "no secrets in it. A restore needs this install's CREDENTIALS_MASTER_KEY (polvo.env) to read the saved logins; keep a copy of polvo.env apart from the backup."
+  fi
+}
+
+if [[ $volume -eq 1 ]]; then
+  [[ $db_only -eq 0 && -z $label ]] || usage
+  volume_backup
+  exit 0
+fi
+[[ -z $out && $include_secrets -eq 0 ]] || usage
 
 [[ $EUID -eq 0 ]] || die "run as root: the data directory holds files of every harness user"
 [[ -r $COMPOSE_FILE ]] || die "$COMPOSE_FILE missing (run deploy.sh install)"
