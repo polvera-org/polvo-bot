@@ -268,7 +268,6 @@ function kernelEnv(env: Env, config: ApiConfig, buildPath: string[]): Record<str
     "POLVO_SLACK_API_BASE",
     "POLVO_GITHUB_API_BASE",
     "POLVO_GITHUB_GIT_BASE",
-    "COREPACK_HOME",
   ])
     if (env[k]?.trim()) out[k] = env[k];
   // The GitHub plugin's loop-guard mark key (review R-05): HKDF-SHA256 of the credentials master

@@ -320,7 +320,7 @@ describe("what a run with polvo's tools gets", () => {
     expect(p.env.HOME).not.toBe(space);
     expect(p.env.npm_config_cache).toBe(join(space, ".npm"));
     expect(p.env.XDG_CACHE_HOME).toBe(join(space, ".cache"));
-    expect(p.env.COREPACK_HOME).toBe(join(space, ".cache", "node", "corepack"));
+    expect(p.env.COREPACK_HOME).toBeUndefined();
     expect(p.env.npm_config_store_dir?.startsWith(space)).toBe(true);
     expect(p.env.XDG_CONFIG_HOME).toBeUndefined();
     // Runs without tools keep their HOME, so get nothing added.
@@ -334,7 +334,6 @@ describe("what a run with polvo's tools gets", () => {
     expect(withSpaceCaches({}, "/s", "linux")).toEqual({
       npm_config_cache: "/s/.npm",
       XDG_CACHE_HOME: "/s/.cache",
-      COREPACK_HOME: "/s/.cache/node/corepack",
       npm_config_store_dir: "/s/.local/share/pnpm/store",
     });
     expect(withSpaceCaches({}, "/s", "darwin").npm_config_store_dir).toBe("/s/Library/pnpm/store");
@@ -345,7 +344,6 @@ describe("what a run with polvo's tools gets", () => {
     );
     expect(set).toMatchObject({
       XDG_CACHE_HOME: "/c",
-      COREPACK_HOME: "/c/node/corepack",
       npm_config_cache: "/n",
       npm_config_store_dir: "/d/pnpm/store",
     });

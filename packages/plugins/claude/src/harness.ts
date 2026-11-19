@@ -223,7 +223,7 @@ export function createClaudeHarness(o: ClaudeHarnessOptions = {}): Harness {
     const proxied = req.modelProxy ?? null;
     const bin = resolveBin(binName, [req.env.PATH, o.searchPath]);
     // Development: the space's own package caches, the only writable place besides the checkout.
-    const cacheEnv = o.sandbox ? sandboxCacheEnv(req, o.sandbox) : {};
+    const cacheEnv = o.sandbox ? sandboxCacheEnv(req) : {};
     if (o.sandbox)
       await Promise.all(
         Object.values(sandboxCacheDirs(req)).map((d) => mkdir(d, { recursive: true, mode: 0o700 })),

@@ -47,7 +47,6 @@ export {
 } from "./stream.js";
 export {
   claudeSettings,
-  corepackHome,
   DEFAULT_SANDBOX_DOMAINS,
   sandboxCacheDirs,
   sandboxCacheEnv,

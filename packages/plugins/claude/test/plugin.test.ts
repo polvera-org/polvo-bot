@@ -118,7 +118,7 @@ describe("claude plugin", () => {
           "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
           "DISABLE_AUTOUPDATER",
           "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
-          ...Object.keys(sandboxCacheEnv(req, { home: "/Users/dev", buildPath: [] })),
+          ...Object.keys(sandboxCacheEnv(req)),
         ]),
       ].sort(),
     );
@@ -200,21 +200,15 @@ describe("claude plugin", () => {
         expect(touches(fs.allowWrite!, owner), owner).toBe(false);
       for (const owner of [".npm", "Library/Caches/pnpm"])
         expect(touches(fs.allowRead!, owner), owner).toBe(false);
-      // Of ~/.cache (other tools keep tokens there) only corepack's folder is readable.
-      expect(fs.allowRead!.filter((x) => inside(x, join(home, ".cache")))).toEqual([
-        join(home, ".cache", "node", "corepack"),
-      ]);
+      // Nothing of ~/.cache (other tools keep tokens there) is readable.
+      expect(fs.allowRead!.filter((x) => inside(x, join(home, ".cache")))).toEqual([]);
       // pnpm's own folder (it holds the `pnpm` program) is on the build path: read, never written.
       expect(touches(fs.allowWrite!, "Library/pnpm"), "Library/pnpm").toBe(false);
       expect(fs.allowRead).toContain(join(home, "Library", "pnpm"));
-      // corepack's own folder (it holds the pnpm node's shim runs): read, never written.
-      const corepack = join(home, ".cache", "node", "corepack");
-      expect(fs.allowRead).toContain(corepack);
-      expect(touches(fs.allowWrite!, ".cache/node/corepack")).toBe(false);
-      expect(p.env.COREPACK_HOME).toBe(corepack);
-      expect(p.env.COREPACK_DEFAULT_TO_LATEST).toBe("0");
+      // Node 26 has no corepack: nothing points a run at one.
+      expect(Object.keys(p.env).some((k) => k.startsWith("COREPACK_"))).toBe(false);
       // Every other cache variable points into the space's caches, and the folders exist.
-      const env = sandboxCacheEnv(dirs, { home, buildPath: [] });
+      const env = sandboxCacheEnv(dirs);
       for (const [k, v] of Object.entries(env)) {
         expect(p.env[k], k).toBe(v);
         if (/^(npm_config_cache|npm_config_.*_dir|XDG_)/.test(k)) {
@@ -228,12 +222,8 @@ describe("claude plugin", () => {
           "npm_config_store_dir",
           "npm_config_cache_dir",
           "XDG_CACHE_HOME",
-          "COREPACK_HOME",
         ]),
       );
-      expect(
-        sandboxCacheEnv(dirs, { home, buildPath: [], corepackHome: "/opt/corepack" }).COREPACK_HOME,
-      ).toBe("/opt/corepack");
     } finally {
       rmSync(home, { recursive: true, force: true });
     }

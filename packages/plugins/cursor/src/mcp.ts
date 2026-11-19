@@ -22,7 +22,7 @@ export const RUN_HOME_PREFIX = "cursor-home-";
 
 /**
  * Package caches a run's tools HOME would otherwise start empty every time: npm, pnpm (its store
- * and metadata), corepack and anything else under XDG_CACHE_HOME. Pointed back at the HOME the
+ * and metadata) and anything else under XDG_CACHE_HOME. Pointed back at the HOME the
  * run would otherwise use, where runs without tools keep them. A value the env already sets wins.
  * XDG_CONFIG_HOME is left alone: Cursor reads its login from there.
  */
@@ -39,7 +39,6 @@ export function withSpaceCaches(
   const defaults: Record<string, string> = {
     npm_config_cache: join(spaceHome, ".npm"),
     XDG_CACHE_HOME: cacheHome,
-    COREPACK_HOME: join(cacheHome, "node", "corepack"),
     npm_config_store_dir: env.XDG_DATA_HOME ? join(env.XDG_DATA_HOME, "pnpm", "store") : pnpmStore,
   };
   const out = { ...env };

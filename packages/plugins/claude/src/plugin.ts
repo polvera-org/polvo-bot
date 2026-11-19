@@ -11,8 +11,6 @@
 //   POLVO_BUILD_PATH       directories of node, npm/pnpm and git (PATH syntax), put first on each
 //                          run's PATH and readable inside the sandbox
 //   POLVO_SANDBOX_DOMAINS  comma-separated hosts shell commands may reach when a run has network
-//   COREPACK_HOME          the owner's corepack folder, read-only in the sandbox (default
-//                          ~/.cache/node/corepack)
 //   PATH                   where to find `claude` when the setting is a bare name; never given to runs
 //   POLVO_CLAUDE_BIN       default binary path, overridden by the plugin setting
 import { mkdtemp, rm } from "node:fs/promises";
@@ -92,7 +90,6 @@ export function hostSettings(env: Readonly<Record<string, string | undefined>>):
           home: env.HOME,
           buildPath,
           ...(domains.length ? { allowedDomains: domains } : {}),
-          ...(env.COREPACK_HOME ? { corepackHome: env.COREPACK_HOME } : {}),
         }
       : null;
   return {
