@@ -3,6 +3,10 @@
 // child's. The service is made with the session actions (it reads and commits chats' copies with
 // them): `engine.internals.actions.proposals`. The agent tools (S6), the routes (S7) and the
 // watcher (S8) use the functions below.
+//
+// The agent's tools and guide are the `proposals` extension (`createProposalExtension`, tools.ts).
+// `createOrchestration` registers it with the engine, so it comes with orchestration wherever that
+// is registered (the API, the tests' crews), with the lead chats' lock shared.
 export {
   PROPOSAL_BODY_MAX,
   PROPOSAL_LIVE_PER_LEAD,
@@ -42,3 +46,24 @@ export {
   stackOrder,
 } from "./stack.js";
 export type { ResolvedBase } from "./stack.js";
+export {
+  createProposalExtension,
+  gitStatusInput,
+  lineOfProposal,
+  listPullRequestsInput,
+  proposalTools,
+  proposalsGuide,
+  proposePullRequestInput,
+  stateSentence,
+  updatePullRequestInput,
+  withdrawPullRequestInput,
+} from "./tools.js";
+export type {
+  ProposalLine,
+  ProposalToolsOptions,
+  ProposePullRequestInput,
+  UpdatePullRequestInput,
+  WithdrawPullRequestInput,
+} from "./tools.js";
+export { PROPOSAL_TOOL_REFUSALS, refusalOf as proposalRefusalOf } from "./refusals.js";
+export type { ProposalToolRefusal, ProposalToolRefusalReason } from "./refusals.js";
