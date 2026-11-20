@@ -3,11 +3,13 @@
 // engines run without isolation, so the gate never says yes here; the test claims the run working
 // without asking through the guard the engine is given. The guard's own answers, both directions
 // and two starts interleaved, are pinned in runs/autonomy.test.ts.
+import { existsSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createFakeHarness, fakeScripts } from "@polvo/kernel/testing";
 import type { FakeHarness } from "@polvo/kernel/testing";
 import type { RunEvent, UpstreamAuth } from "@polvo/kernel";
 
+import { enginePaths } from "../../src/index.js";
 import { AUTONOMY_YIELDS, createRunEnvGuard, credentialRefused } from "../../src/runs/autonomy.js";
 import { owner, startEngine, until } from "../support/engine.js";
 import type { TestEngine } from "../support/engine.js";
@@ -86,8 +88,10 @@ describe.skipIf(!reachable)("a credential and work without asking, one space at 
       /^Not started: .*Send it again once the run working without asking ends\.$/,
     );
     expect(status(await t.events(refused.runId))).toMatchObject({ status: "failed", error: why });
-    // Never fell back to starting it.
+    // Never fell back to starting it, and its run folder is gone.
     expect(keyed.calls.some((c) => c.req.runId === refused.runId)).toBe(false);
+    const paths = enginePaths(t.dataDir, t.space.schemaName.slice("space_".length));
+    expect(existsSync(paths.runDir(refused.runId))).toBe(false);
 
     guard.release(t.space.id, AUTO);
     const ok = await send(ref.threadId, "again");

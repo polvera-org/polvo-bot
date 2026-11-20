@@ -1659,11 +1659,11 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       await forgetConversation(a);
     const built = await requestOf();
     let { req, closeNetwork, autonomy } = built;
+    a.runDir = req.runDir;
     // Review N1: never started next to a run working without asking; its harness never ran.
     if (built.refused) return end(a, { state: "failed", endReason: "error", error: built.refused });
     // Before the harness starts: an autonomous run is never served the `permission` tool.
     scope.autonomous = autonomy.on;
-    a.runDir = req.runDir;
     a.env = req.env;
     a.network = req.network ? "on" : "off";
     const revokeScope = a.revoke;
