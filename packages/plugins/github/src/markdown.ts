@@ -96,10 +96,15 @@ function where(f: GithubFinding): string {
   return ` (${inlineText(f.path, 400)}${f.line ? `, line ${f.line}` : ""})`;
 }
 
-function findingLines(f: GithubFinding, redact: (s: string) => string): string[] {
+/** A `major` finding's decision (version 2), or null. */
+const decisionOf = (f: GithubFinding): string | null => ("decision" in f ? f.decision : null);
+
+function findingLines(f: GithubFinding, redact: (s: string) => string, o: { decision?: boolean } = {}): string[] {
   const lines = [`- **${inlineText(redact(f.title), 120)}**${where(f)} · ${f.category}`];
   lines.push(`  ${toGithubMarkdown(redact(f.body), 2000).replace(/\n/g, "\n  ")}`);
   if (f.fix) lines.push(`  Fix: ${toGithubMarkdown(redact(f.fix), 1000).replace(/\n/g, "\n  ")}`);
+  const decision = o.decision === false ? null : decisionOf(f);
+  if (decision) lines.push(`  Decision: ${toGithubMarkdown(redact(decision), 500).replace(/\n/g, "\n  ")}`);
   return lines;
 }
 
@@ -110,7 +115,8 @@ export interface BuiltReview {
 
 /**
  * One COMMENT review: inline comments for findings whose path and line are in the diff, the rest
- * in the body, which ends with the run's marker.
+ * in the body, which ends with the run's marker. Version 2 adds `major` findings, their count and
+ * each one's decision; a version 1 review reads as it always did.
  */
 export function buildReview(o: {
   findings: GithubFindings;
@@ -123,11 +129,13 @@ export function buildReview(o: {
   const rest: GithubFinding[] = [];
   for (const f of findings.findings) {
     if (f.path && f.line && diff.get(f.path)?.has(f.line)) {
+      const decision = decisionOf(f);
       const body = [
         `**${SEVERITY[f.severity]} · ${f.category}:** ${inlineText(redact(f.title), 120)}`,
         "",
         toGithubMarkdown(redact(f.body), 2000),
         ...(f.fix ? ["", `Fix: ${toGithubMarkdown(redact(f.fix), 1000)}`] : []),
+        ...(decision ? ["", `Decision: ${toGithubMarkdown(redact(decision), 500)}`] : []),
       ].join("\n");
       inline.push({ path: f.path, line: f.line, side: "RIGHT", body });
     } else rest.push(f);
@@ -138,9 +146,11 @@ export function buildReview(o: {
     "",
     findings.summary ? toGithubMarkdown(redact(findings.summary), 1500) : "No summary.",
     "",
-    `Minor: ${counts("minor")} · Needs a person: ${counts("needs_human")}`,
+    findings.version === 2
+      ? `Major: ${counts("major")} · Minor: ${counts("minor")} · Needs a person: ${counts("needs_human")}`
+      : `Minor: ${counts("minor")} · Needs a person: ${counts("needs_human")}`,
   ];
-  for (const sev of ["needs_human", "minor"] as const) {
+  for (const sev of ["needs_human", "major", "minor"] as const) {
     const list = rest.filter((f) => f.severity === sev);
     if (!list.length) continue;
     parts.push("", `**${SEVERITY[sev]}**`, ...list.flatMap((f) => findingLines(f, redact)));
@@ -239,8 +249,9 @@ export type FixPrChecks =
   | { kind: "dev_mode" };
 
 /**
- * The stacked fix PR's body: which findings, a link to the review, what the checks said, and the
- * run's marker. Finding text is untrusted and escaped like a review's.
+ * The stacked fix PR's body, or (`landed`) the comment on the PR a fix commit was added to: which
+ * findings, a link to the review, the decisions taken on `major` findings (design §2.5), what the
+ * checks said, and the run's marker. Finding text is untrusted and escaped like a review's.
  */
 export function buildFixPr(o: {
   prNumber: number;
@@ -249,6 +260,8 @@ export function buildFixPr(o: {
   checks: FixPrChecks;
   ledgerId: string;
   redact: (s: string) => string;
+  /** The fix commit landed on the PR's own branch (no fix PR). */
+  landed?: { sha: string; branch: string };
 }): string {
   const review = webUrl(o.reviewUrl);
   const n = o.findings.length;
@@ -258,13 +271,21 @@ export function buildFixPr(o: {
       : o.checks.kind === "none"
         ? [`**${NO_CHECKS}**`]
         : buildChecksTable(o.checks);
+  const from = `${n} finding${n === 1 ? "" : "s"} from ${review ? `polvo's [review](${review})` : "polvo's review"} of #${o.prNumber}`;
+  const decisions = o.findings.flatMap((f) => {
+    const d = decisionOf(f);
+    return d ? [`- ${inlineText(o.redact(f.title), 120)}: ${toGithubMarkdown(o.redact(d), 500).replace(/\n/g, " ")}`] : [];
+  });
   return [
     "### polvo fix",
     "",
-    `Fixes ${n} finding${n === 1 ? "" : "s"} from ${review ? `polvo's [review](${review})` : "polvo's review"} of #${o.prNumber}. This pull request goes into the branch of #${o.prNumber}: merging it adds the fix there.`,
+    o.landed
+      ? `polvo added ${code(o.landed.sha.slice(0, 12))} to ${code(o.landed.branch)}, a branch it opened, after its checks passed. It fixes ${from}.`
+      : `Fixes ${from}. This pull request goes into the branch of #${o.prNumber}: merging it adds the fix there.`,
     "",
     "**Findings**",
-    ...o.findings.flatMap((f) => findingLines(f, o.redact)),
+    ...o.findings.flatMap((f) => findingLines(f, o.redact, { decision: false })),
+    ...(decisions.length ? ["", "**Decisions**", ...decisions] : []),
     "",
     "**Checks**",
     ...checks,

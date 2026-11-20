@@ -17,6 +17,7 @@ import { countFindings, parseFindings } from "../src/findings.js";
 import { isOwnCommit, markKeyOf, runMark } from "../src/mark.js";
 import {
   buildEscalation,
+  buildFixPr,
   buildReview,
   diffIndex,
   fixCommitMessage,
@@ -153,6 +154,56 @@ describe("buildReview", () => {
     expect(built.body).not.toMatch(/@[a-z]/);
     expect(built.body.trim().endsWith(`<!-- polvo:review run=${ID} -->`)).toBe(true);
     expect(POLVO_MARKER_RE.test(built.body)).toBe(true);
+  });
+
+  it("version 1 keeps its counts line; version 2 counts, lists and decides major findings, in the diff or not", () => {
+    const v1 = buildReview({ findings: { version: 1, summary: "s", findings: [finding()] }, diff, ledgerId: ID, redact: (s) => s });
+    expect(v1.body).toContain("\nMinor: 1 · Needs a person: 0\n");
+    expect(v1.body).not.toContain("Major");
+
+    const major = (o: Record<string, unknown>) => ({ ...finding(), severity: "major" as const, category: "bug" as const, question: null, options: null, recommended: null, ...o });
+    const built = buildReview({
+      findings: {
+        version: 2,
+        summary: "s",
+        findings: [
+          major({ title: "Off the diff", path: "src/z.ts", line: 40, decision: "Chose a guard over a rewrite because @dev said so" }),
+          major({ title: "On the diff", line: 2, decision: "Chose X over Y because Z" }),
+          major({ title: "Whole PR", path: null, line: null, decision: "Chose tests over docs" }),
+          { ...finding({ title: "Small" }), path: "src/q.ts", question: null, options: null, recommended: null, decision: null },
+        ],
+      },
+      diff,
+      ledgerId: ID,
+      redact: (s) => s.replace("SECRET", "[redacted]"),
+    });
+    expect(built.body).toContain("\nMajor: 3 · Minor: 1 · Needs a person: 0\n");
+    // Off-diff majors are in the body, under their own heading, before the minor ones, with their decision.
+    const body = built.body;
+    expect(body.indexOf("**Major**")).toBeGreaterThan(0);
+    expect(body.indexOf("**Major**")).toBeLessThan(body.indexOf("**Minor**"));
+    expect(body).toContain("Off the diff");
+    expect(body).toContain("Whole PR");
+    expect(body).toContain(`Decision: Chose a guard over a rewrite because @${ZWSP}dev said so`);
+    expect(body).toContain("Decision: Chose tests over docs");
+    // The in-diff one is inline, with its decision.
+    expect(built.comments).toHaveLength(1);
+    expect(built.comments[0]!.body).toMatch(/^\*\*Major · bug:\*\* On the diff/);
+    expect(built.comments[0]!.body).toContain("Decision: Chose X over Y because Z");
+    expect(body).not.toContain("On the diff");
+  });
+
+  it("puts the decisions in a fix's body, and says where a landed fix went", () => {
+    const f2 = { ...finding({ title: "Guard it" }), severity: "major" as const, question: null, options: null, recommended: null, decision: "Chose a guard over a rewrite because it is local" };
+    const base = { prNumber: 3, reviewUrl: null, findings: [f2, finding()], checks: { kind: "none" as const }, ledgerId: ID, redact: (s: string) => s };
+    const stacked = buildFixPr(base);
+    expect(stacked).toContain("**Decisions**\n- Guard it: Chose a guard over a rewrite because it is local");
+    expect(stacked).toContain("This pull request goes into the branch of #3");
+    expect(buildFixPr({ ...base, findings: [finding()] })).not.toContain("**Decisions**");
+    const landed = buildFixPr({ ...base, landed: { sha: "c".repeat(40), branch: "polvo/chat-tabs" } });
+    expect(landed).toContain("polvo added `cccccccccccc` to `polvo/chat-tabs`, a branch it opened, after its checks passed.");
+    expect(landed).not.toContain("This pull request goes into");
+    expect(landed).toContain(`<!-- polvo:fix run=${ID} -->`);
   });
 
   it("knows which head lines a patch shows", () => {
