@@ -65,8 +65,8 @@ import {
   type CheckResult,
   type CheckRow,
 } from "./checks.js";
-import { storedScopes, TOKEN_SLOT } from "./connection.js";
-import { actedOn, isGreen, landedText, landing, resolves, roundsText, sayLanded, sayRoundsUsed } from "./deliver.js";
+import { TOKEN_SLOT } from "./connection.js";
+import { actedOn, cannotPush, isGreen, landedText, landing, resolves, roundsText, sayLanded, sayRoundsUsed } from "./deliver.js";
 import { cloneUrlOf } from "./env.js";
 import {
   buildFixPr,
@@ -78,7 +78,7 @@ import {
   type FixPrChecks,
 } from "./markdown.js";
 import { fixPrompt } from "./prompt.js";
-import { answeredFindings, markFixed, type AnsweredFinding } from "./questions.js";
+import { answersFor, markFixed, type AnsweredFinding } from "./questions.js";
 import { CURSOR_REFUSED, errorText, isFork, PLUGIN_ID, UNTRUSTED_HARNESSES } from "./review.js";
 import { emitRun, markOf, pauseOf, redactorOf, withApi, type Scope } from "./scope.js";
 import { dayOf } from "./store.js";
@@ -212,12 +212,8 @@ class Fix {
  * The fix of `review` on `head`. For `answered`, the config's questions on this PR in `states`:
  * `answered` at the gate, and `fixed` too once the fix took them.
  */
-async function fixOf(s: Scope, ctx: Ctx, review: GhRun, head: string, states: string[]): Promise<Fix> {
-  const target = { ...review, headSha: head.toLowerCase() };
-  if (ctx.config.findings !== "answered") return new Fix(s, ctx, target);
-  const answered = await answeredFindings(s, { fullName: review.fullName, prNumber: review.prNumber }, ctx.config.questionIds ?? [], states);
-  return new Fix(s, ctx, target, answered);
-}
+const fixOf = async (s: Scope, ctx: Ctx, review: GhRun, head: string, states: string[]): Promise<Fix> =>
+  new Fix(s, ctx, { ...review, headSha: head.toLowerCase() }, await answersFor(s, ctx.config, review, states));
 
 const earlier = (s: Scope, ctx: Ctx) =>
   s.deps.store.run(s.space, (db) =>
@@ -234,14 +230,6 @@ async function approvedFor(ctx: Ctx, review: GhRun): Promise<boolean> {
   if (!approval || approval.status !== "approved") return false;
   const binding = approval.binding as { reviewId?: unknown; headSha?: unknown } | null;
   return binding?.reviewId === review.id && binding.headSha === review.headSha;
-}
-
-/** What the token is known to lack for a push here. Unknown is not lacking: the push says. */
-async function cannotPush(s: Scope, repo: { permissions?: { push?: boolean } | undefined }): Promise<boolean> {
-  if (repo.permissions?.push === false) return true;
-  const identity = await s.deps.store.run(s.space, (db) => getGhIdentity(db));
-  const contents = storedScopes(identity?.scopes).find((x) => x.permission === "contents")?.access;
-  return contents === "none" || contents === "read";
 }
 
 /** Reads the PR, or the gate's answer for why it cannot. */

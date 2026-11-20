@@ -22,7 +22,13 @@ import {
   type GhRun,
 } from "@polvo/db/github";
 import type { ScopedServices } from "@polvo/kernel";
-import { githubFindingsSchema, type GithubAnswerer, type GithubFinding, type GithubFindings } from "@polvo/shared";
+import {
+  githubFindingsSchema,
+  type GithubAnswerer,
+  type GithubFinding,
+  type GithubFindings,
+  type GithubFixNodeConfig,
+} from "@polvo/shared";
 
 import type { GhPrFile, GhThread } from "./api.js";
 import { buildQuestion, diffIndex, questionMarker } from "./markdown.js";
@@ -278,6 +284,15 @@ export async function answeredFindings(
   }
   return out;
 }
+
+/** The fix config's answered questions on this review's PR; none for any other scope. */
+export const answersFor = (
+  s: Scope,
+  cfg: Pick<GithubFixNodeConfig, "findings" | "questionIds">,
+  review: Pick<GhRun, "fullName" | "prNumber">,
+  states: string[],
+): Promise<AnsweredFinding[]> =>
+  cfg.findings === "answered" ? answeredFindings(s, review, cfg.questionIds ?? [], states) : Promise.resolve([]);
 
 /** The answered questions a fix round took: `fixed`, so they are not fired again. */
 export async function markFixed(s: Scope, ids: string[]): Promise<void> {

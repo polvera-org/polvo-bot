@@ -71,3 +71,60 @@ export function threadsAnswer(
     },
   };
 }
+
+/** The threads of one fake GitHub: open, reply, resolve, and the two REST routes that open them. */
+export function fakeThreads(threads: FakeThread[], nextId: () => number) {
+  let nextThread = 1;
+  const open = (repo: string, pr: number, user: FakeThreadUser, body: string, at: { path?: string; line?: number | null } = {}): FakeThread => {
+    const t: FakeThread = {
+      id: `PRRT_fake_${nextThread++}`,
+      repo,
+      pr,
+      path: at.path ?? "",
+      line: at.line ?? null,
+      isResolved: false,
+      resolvedBy: null,
+      comments: [{ id: nextId(), body, user: { login: user.login, id: user.id } }],
+    };
+    threads.push(t);
+    return t;
+  };
+  const find = (id: string) => {
+    const t = threads.find((x) => x.id === id);
+    if (!t) throw new Error(`fake GitHub: no thread ${id}`);
+    return t;
+  };
+  return {
+    open,
+    list: (repo: string, pr: number) => threads.filter((t) => t.repo === repo && t.pr === pr),
+    reply: (threadId: string, user: FakeThreadUser, body: string): FakeThreadComment => {
+      const c: FakeThreadComment = { id: nextId(), body, user: { login: user.login, id: user.id } };
+      find(threadId).comments.push(c);
+      return c;
+    },
+    resolve: (threadId: string, user: FakeThreadUser): FakeThread => {
+      const t = find(threadId);
+      t.isResolved = true;
+      t.resolvedBy = { login: user.login, id: user.id };
+      return t;
+    },
+    /** `POST /pulls/:n/comments`: one comment, its own thread, on a line or (`subject_type`) a file. */
+    comment(o: { repo: string; pr: number; files: { filename: string }[] | undefined; user: FakeThreadUser; body: unknown; url: string }): { status: number; body: unknown } {
+      const b = (o.body ?? {}) as { body?: unknown; commit_id?: unknown; path?: unknown; line?: unknown; subject_type?: unknown };
+      if (typeof b.body !== "string" || typeof b.commit_id !== "string" || typeof b.path !== "string")
+        return { status: 422, body: { message: "Validation Failed" } };
+      if (b.line === undefined && b.subject_type !== "file") return { status: 422, body: { message: "Validation Failed: line or subject_type" } };
+      const path = b.path;
+      if (o.files && !o.files.some((f) => f.filename === path)) return { status: 422, body: { message: "Validation Failed: path is not part of the diff" } };
+      const c = open(o.repo, o.pr, o.user, b.body, { path, line: typeof b.line === "number" ? b.line : null }).comments[0]!;
+      return { status: 201, body: { id: c.id, node_id: `PRRC_fake_${c.id}`, html_url: `${o.url}/${o.repo}/pull/${o.pr}#discussion_r${c.id}`, body: c.body, user: c.user } };
+    },
+    /** A review's inline comments each open a thread, as on GitHub. */
+    fromReview(repo: string, pr: number, user: FakeThreadUser, body: unknown): void {
+      const r = (body ?? {}) as { comments?: { path?: unknown; line?: unknown; body?: unknown }[] };
+      for (const k of r.comments ?? [])
+        if (typeof k.body === "string" && typeof k.path === "string")
+          open(repo, pr, user, k.body, { path: k.path, line: typeof k.line === "number" ? k.line : null });
+    },
+  };
+}

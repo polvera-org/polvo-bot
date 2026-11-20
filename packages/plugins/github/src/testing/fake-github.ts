@@ -9,45 +9,17 @@
 // through `POST /graphql`.
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 
+import { NEEDS, RANK } from "./fake-access.js";
+import { commitFiles, runGit } from "./fake-git.js";
 import { pushCommands, refUpdatesOf, type FakeRefUpdate } from "./fake-push.js";
-import { threadsAnswer, type FakeThread, type FakeThreadComment, type FakeThreadUser } from "./fake-threads.js";
+import { fakeThreads, threadsAnswer, type FakeThread, type FakeThreadComment, type FakeThreadUser } from "./fake-threads.js";
 
-/** git with no user or system config, as a fixed author. Throws on failure. */
-function runGit(cwd: string, ...args: string[]): string {
-  const r = spawnSync("git", args, {
-    cwd,
-    encoding: "utf8",
-    env: {
-      PATH: process.env.PATH ?? "/usr/bin:/bin",
-      GIT_CONFIG_GLOBAL: "/dev/null",
-      GIT_CONFIG_NOSYSTEM: "1",
-      GIT_AUTHOR_NAME: "dev",
-      GIT_AUTHOR_EMAIL: "dev@example.invalid",
-      GIT_COMMITTER_NAME: "dev",
-      GIT_COMMITTER_EMAIL: "dev@example.invalid",
-    },
-  });
-  if (r.status !== 0) throw new Error(`fake GitHub: git ${args[0]} failed: ${r.stderr}`);
-  return r.stdout.trim();
-}
-
-/** Writes the files in a work tree and commits them; answers the new sha. */
-function commitFiles(work: string, files: Record<string, string>, message: string): string {
-  for (const [rel, body] of Object.entries(files)) {
-    const file = join(work, rel);
-    mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, body);
-  }
-  runGit(work, "add", "-A");
-  runGit(work, "commit", "-q", "--allow-empty", "-m", message);
-  return runGit(work, "rev-parse", "HEAD");
-}
 
 export type { FakeRefUpdate, FakeThread, FakeThreadComment, FakeThreadUser };
 
@@ -203,19 +175,6 @@ async function readBody(req: IncomingMessage): Promise<unknown> {
   }
 }
 
-const NEEDS: { re: RegExp; method?: string; perm: "contents" | "pull_requests" | "issues" | "metadata"; access: "read" | "write" }[] = [
-  { re: /\/pulls\/\d+\/reviews$/, method: "POST", perm: "pull_requests", access: "write" },
-  { re: /\/pulls\/\d+\/comments$/, method: "POST", perm: "pull_requests", access: "write" },
-  { re: /^\/graphql$/, perm: "pull_requests", access: "read" },
-  { re: /\/pulls$/, method: "POST", perm: "pull_requests", access: "write" },
-  { re: /\/pulls\/\d+$/, method: "PATCH", perm: "pull_requests", access: "write" },
-  { re: /\/issues\/\d+\/(comments|labels)/, method: "POST", perm: "issues", access: "write" },
-  { re: /\/issues\/\d+\/labels\//, method: "DELETE", perm: "issues", access: "write" },
-  { re: /\/pulls/, perm: "pull_requests", access: "read" },
-  { re: /\/commits\//, perm: "contents", access: "read" },
-  { re: /\/issues\/\d+\/comments$/, perm: "issues", access: "read" },
-];
-const RANK = { none: 0, read: 1, write: 2 } as const;
 
 function pullJson(repo: FakeRepo, p: FakePull, url: string) {
   return {
@@ -238,18 +197,7 @@ function pullJson(repo: FakeRepo, p: FakePull, url: string) {
 }
 
 export async function startFakeGithub(o: { gitRoot?: string; port?: number } = {}): Promise<FakeGithub> {
-  const state: FakeGithubState = {
-    tokens: {},
-    repos: {},
-    requests: [],
-    writes: [],
-    rateRemaining: 5000,
-    failNext: [],
-    pushes: [],
-    refUpdates: [],
-    threads: [],
-    users: [],
-  };
+  const state: FakeGithubState = { tokens: {}, repos: {}, requests: [], writes: [], rateRemaining: 5000, failNext: [], pushes: [], refUpdates: [], threads: [], users: [] };
   /** Push access: the repo says so, else the token's Contents permission. */
   const canPush = (repo: FakeRepo, t: FakeToken) => repo.push ?? RANK[t.permissions?.contents ?? "write"] >= RANK.write;
   const bareOf = (fullName: string) => (o.gitRoot ? join(o.gitRoot, `${fullName}.git`) : null);
@@ -266,27 +214,7 @@ export async function startFakeGithub(o: { gitRoot?: string; port?: number } = {
   }
   let url = "";
   let nextId = 1000;
-  let nextThread = 1;
-  const openThread: FakeGithub["openThread"] = (fullName, number, user, body, at = {}) => {
-    const id = nextId++;
-    const t: FakeThread = {
-      id: `PRRT_fake_${nextThread++}`,
-      repo: fullName,
-      pr: number,
-      path: at.path ?? "",
-      line: at.line ?? null,
-      isResolved: false,
-      resolvedBy: null,
-      comments: [{ id, body, user: { login: user.login, id: user.id } }],
-    };
-    state.threads.push(t);
-    return t;
-  };
-  const threadOf = (id: string) => {
-    const t = state.threads.find((x) => x.id === id);
-    if (!t) throw new Error(`fake GitHub: no thread ${id}`);
-    return t;
-  };
+  const threads = fakeThreads(state.threads, () => nextId++);
 
   function rateHeaders(): Record<string, string> {
     return {
@@ -310,7 +238,6 @@ export async function startFakeGithub(o: { gitRoot?: string; port?: number } = {
       return send(res, fail.status, { message: `fake failure ${fail.status}` }, rateHeaders());
     }
     const h = rateHeaders();
-    const t0 = () => ({ login: t.user.login, id: t.user.id });
     const body = method === "GET" ? null : await readBody(req);
     if (method !== "GET") state.writes.push({ method, path, body, token });
     const need = NEEDS.find((n) => n.re.test(path) && (!n.method || n.method === method));
@@ -450,25 +377,14 @@ export async function startFakeGithub(o: { gitRoot?: string; port?: number } = {
     }
     pm = /^\/pulls\/(\d+)\/comments$/.exec(rest);
     if (pm && method === "POST") {
-      const n = Number(pm[1]);
-      const p = repo.pulls.find((x) => x.number === n);
-      const b = (body ?? {}) as { body?: unknown; commit_id?: unknown; path?: unknown; line?: unknown; subject_type?: unknown };
+      const p = repo.pulls.find((x) => x.number === Number(pm![1]));
       if (!p) return send(res, 404, { message: "Not Found" }, h);
-      if (typeof b.body !== "string" || typeof b.commit_id !== "string" || typeof b.path !== "string")
-        return send(res, 422, { message: "Validation Failed" }, h);
-      if (b.line === undefined && b.subject_type !== "file") return send(res, 422, { message: "Validation Failed: line or subject_type" }, h);
-      if (p.files && !p.files.some((f) => f.filename === b.path))
-        return send(res, 422, { message: "Validation Failed: path is not part of the diff" }, h);
-      const t = openThread(full, n, t0(), b.body, { path: b.path, line: typeof b.line === "number" ? b.line : null });
-      const c = t.comments[0]!;
-      return send(res, 201, { id: c.id, node_id: `PRRC_fake_${c.id}`, html_url: `${url}/${full}/pull/${n}#discussion_r${c.id}`, body: c.body, user: c.user }, h);
+      const a = threads.comment({ repo: full, pr: p.number, files: p.files, user: t.user, body, url });
+      return send(res, a.status, a.body, h);
     }
     pm = /^\/pulls\/(\d+)\/reviews$/.exec(rest);
     if (pm && method === "POST") {
-      const r = (body ?? {}) as { comments?: { path?: unknown; line?: unknown; body?: unknown }[] };
-      for (const k of r.comments ?? [])
-        if (typeof k.body === "string" && typeof k.path === "string")
-          openThread(full, Number(pm[1]), t0(), k.body, { path: k.path, line: typeof k.line === "number" ? k.line : null });
+      threads.fromReview(full, Number(pm[1]), t.user, body);
       const id = nextId++;
       return send(res, 200, { id, html_url: `${url}/${repo.full_name}/pull/${pm[1]}#pullrequestreview-${id}` }, h);
     }
@@ -740,19 +656,10 @@ export async function startFakeGithub(o: { gitRoot?: string; port?: number } = {
       }
       return update;
     },
-    threads: (fullName, number) => state.threads.filter((t) => t.repo === fullName && t.pr === number),
-    openThread,
-    reply(threadId, user, body) {
-      const c: FakeThreadComment = { id: nextId++, body, user: { login: user.login, id: user.id } };
-      threadOf(threadId).comments.push(c);
-      return c;
-    },
-    resolve(threadId, user) {
-      const t = threadOf(threadId);
-      t.isResolved = true;
-      t.resolvedBy = { login: user.login, id: user.id };
-      return t;
-    },
+    threads: threads.list,
+    openThread: threads.open,
+    reply: threads.reply,
+    resolve: threads.resolve,
     close: () =>
       new Promise<void>((resolve, reject) => {
         server.closeAllConnections();
