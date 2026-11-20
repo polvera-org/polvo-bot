@@ -104,6 +104,31 @@ either way, because they start no process that could read the environment. On th
 check one chat prompt and the Claude plugin's "Run a test prompt" after each release. If either
 fails, set `POLVO_MODEL_PROXY=off`, restart, and report which route or status failed.
 
+## Work without asking: one space, no secrets beside it
+
+Every run of a space runs as the same user, so a run that works without asking can read another
+run's environment (`/proc/<pid>/environ`) with nothing to ask first. Autonomy therefore relies on
+no harness credential being in any process of the space while such a run works. The engine keeps
+the two apart in time (`createRunEnvGuard` in `packages/engine/src/runs/autonomy.ts`):
+
+- A run carries a credential unless its request has a per-run model proxy grant
+  (`carriesRawCredential`). That covers a Cursor run with a stored key, a Claude run whose grant
+  failed, and any harness polvo knows nothing about.
+- While such a run is active in the space, a run that would work without asking asks as usual,
+  and the chat says why.
+- While a run that works without asking is active in the space, a run that would carry a
+  credential is not started. It ends failed with a line saying so; send it again once that run
+  ends. It never falls back to starting.
+- The check and the record are one synchronous step, taken when every start path (a turn, its
+  fresh-chat retry, a child or helper run, a short ask) builds its request, and released when the
+  process has ended. Two runs starting together cannot both pass.
+
+**What stays open.** Same-user processes can still read each other's memory and files in general.
+A run that works without asking can read the per-run model proxy token and egress token of
+another run of its space. Its own tokens are per-run and revoked when it ends, but a sibling's
+egress token can carry it past its own folders' network setting while that sibling works. An OS
+user or PID namespace per run would close this.
+
 ## Other fixes this round
 
 | Finding | What changed |
