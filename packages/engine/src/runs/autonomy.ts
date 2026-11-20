@@ -196,7 +196,12 @@ export interface RunEnvGuard {
    * starts. Synchronous, so no other claim can come between the check and the record. A later
    * claim for the same run (the fresh-chat retry) replaces its earlier one.
    */
-  claim(spaceId: string, runId: string, req: Pick<RunRequest, "modelProxy">, gate: AutonomyDecision): EnvClaim;
+  claim(
+    spaceId: string,
+    runId: string,
+    req: Pick<RunRequest, "modelProxy">,
+    gate: AutonomyDecision,
+  ): EnvClaim;
   /** The run's process has ended. Safe to call more than once, or for a run never claimed. */
   release(spaceId: string, runId: string): void;
 }

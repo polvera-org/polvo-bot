@@ -2478,7 +2478,10 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       runDir = built.req.runDir;
       if (built.refused) {
         // The caller has its own fallback; there is no chat line to write for an ask.
-        log.warn({ sessionId, ref: o.ref }, "a short ask was not started: a run in this space works without asking");
+        log.warn(
+          { sessionId, ref: o.ref },
+          "a short ask was not started: a run in this space works without asking",
+        );
         return null;
       }
       const asked = summaryRequest(built.req);

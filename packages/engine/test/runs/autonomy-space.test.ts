@@ -8,11 +8,7 @@ import { createFakeHarness, fakeScripts } from "@polvo/kernel/testing";
 import type { FakeHarness } from "@polvo/kernel/testing";
 import type { RunEvent, UpstreamAuth } from "@polvo/kernel";
 
-import {
-  AUTONOMY_YIELDS,
-  createRunEnvGuard,
-  credentialRefused,
-} from "../../src/runs/autonomy.js";
+import { AUTONOMY_YIELDS, createRunEnvGuard, credentialRefused } from "../../src/runs/autonomy.js";
 import { owner, startEngine, until } from "../support/engine.js";
 import type { TestEngine } from "../support/engine.js";
 import { SKIP_MESSAGE, openTestDb, postgresReachable } from "../support/safety-db.js";
@@ -86,7 +82,9 @@ describe.skipIf(!reachable)("a credential and work without asking, one space at 
     const refused = await send(ref.threadId, "go");
     expect(refused.outcome).toMatchObject({ state: "failed", endReason: "error" });
     const why = credentialRefused("Keyed");
-    expect(why).toMatch(/^Not started: .*Send it again once the run working without asking ends\.$/);
+    expect(why).toMatch(
+      /^Not started: .*Send it again once the run working without asking ends\.$/,
+    );
     expect(status(await t.events(refused.runId))).toMatchObject({ status: "failed", error: why });
     // Never fell back to starting it.
     expect(keyed.calls.some((c) => c.req.runId === refused.runId)).toBe(false);
@@ -148,7 +146,9 @@ describe.skipIf(!reachable)("a credential and work without asking, one space at 
         "resume",
       ]);
       expect(sent.outcome).toMatchObject({ state: "failed", endReason: "error" });
-      expect(status(await t.events(sent.runId))).toMatchObject({ error: credentialRefused("Proxied") });
+      expect(status(await t.events(sent.runId))).toMatchObject({
+        error: credentialRefused("Proxied"),
+      });
     } finally {
       guard.release(t.space.id, AUTO);
     }
@@ -171,7 +171,9 @@ describe.skipIf(!reachable)("a credential and work without asking, one space at 
       expect(result).toMatchObject({ ok: true });
       expect(keyed.calls.length).toBe(before);
       expect(
-        t.log.entries.some((e) => /a short ask was not started: a run in this space works without asking/.test(e.msg)),
+        t.log.entries.some((e) =>
+          /a short ask was not started: a run in this space works without asking/.test(e.msg),
+        ),
       ).toBe(true);
     } finally {
       guard.release(t.space.id, AUTO);

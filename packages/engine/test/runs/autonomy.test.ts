@@ -235,7 +235,9 @@ describe("POLVO_AUTONOMY", () => {
 // Review N1: every run of a space is the same user, so a run working without asking could read
 // another run's environment. A run with a credential there and an autonomous run never overlap.
 describe("one space at a time: credentials and work without asking (review N1)", () => {
-  const GRANT = { modelProxy: { url: "http://127.0.0.1:4423", token: "polvo-run-not-a-real-token" } };
+  const GRANT = {
+    modelProxy: { url: "http://127.0.0.1:4423", token: "polvo-run-not-a-real-token" },
+  };
   const NO_GRANT = { modelProxy: null };
   const ON: AutonomyDecision = { on: true, reason: null };
   const NOT_ASKED: AutonomyDecision = { on: false, reason: null };
@@ -247,8 +249,12 @@ describe("one space at a time: credentials and work without asking (review N1)",
     // grant failed: none has a grant, so each counts as carrying one.
     expect(carriesRawCredential({})).toBe(true);
     expect(carriesRawCredential(NO_GRANT)).toBe(true);
-    expect(carriesRawCredential({ modelProxy: { url: "http://127.0.0.1:4423", token: "" } })).toBe(true);
-    const unknown = tempRunRequest({ env: { PATH: "/usr/bin", SOME_TOOL_TOKEN: "not-a-real-key" } });
+    expect(carriesRawCredential({ modelProxy: { url: "http://127.0.0.1:4423", token: "" } })).toBe(
+      true,
+    );
+    const unknown = tempRunRequest({
+      env: { PATH: "/usr/bin", SOME_TOOL_TOKEN: "not-a-real-key" },
+    });
     try {
       expect(carriesRawCredential(unknown)).toBe(true);
     } finally {
