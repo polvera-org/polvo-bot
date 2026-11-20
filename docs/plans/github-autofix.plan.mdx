@@ -62,16 +62,15 @@ Steps sitting side-by-side run in parallel; arrows are real dependencies.
 
 ## Risks & open questions
 
-Open questions, each with the default I will use unless you say otherwise:
+Decided with the owner (2026-11-20):
 
-1. **Land fixes directly on pull requests Polvo opened itself?** Default: yes, for the new option
-   only, fast-forward, with green checks. Otherwise every round needs a merge by hand. This changes
-   the promise "never pushes to your branch", limited to bot-opened `polvo/*` and `agent/*` branches.
-2. **Who may answer?** Default: a list of GitHub logins you type on the GitHub screen; empty until
-   you add yourself.
-3. **Small fix with no checks declared opens as a draft?** Default: yes.
-4. **After the last failed attempt, open a draft or nothing?** Default: draft (new option only).
-5. **Answer inside the app as well?** Default: later; v1 links from the Review page to the thread.
+1. Fixes land directly on pull requests Polvo opened itself: new option only, fast-forward, green
+   checks, bot-opened `polvo/*` and `agent/*` branches.
+2. Who may answer: a list of GitHub logins typed on the GitHub screen. **An empty list means
+   anyone**: whoever resolves the thread answers, and every comment in it is read.
+3. A small fix with no checks declared opens as a draft.
+4. After the last failed attempt the new option opens a draft.
+5. Answering inside the app comes later; v1 links from the Review page to the thread.
 
 Risks:
 

@@ -205,16 +205,20 @@ poll, only for pull requests with open questions in `gh_questions`, the plugin r
 no webhook, no public address. A question is answered when:
 
 - its thread is resolved, **and**
-- `resolvedBy` is in the repository's **answerers**.
+- `resolvedBy` is in the repository's **answerers**, or the answerers list is empty (anyone).
 
 **Who may answer.** A new parameter, `answerers`: GitHub logins the owner types on the GitHub
 screen, resolved to numeric user ids when saved and matched by id (a login can be renamed or
-re-registered). Empty list: the preset cannot be switched on. Rejected: `author_association`
-(OWNER or MEMBER covers a whole organization), and "whoever resolved it" (anyone with write
-access can).
+re-registered). **Empty list means anyone (owner's decision, 2026-11-20):** whoever resolves the
+thread answers it, and every comment written in the thread after the bot's question is given to
+the fixer. GitHub itself lets only the pull request's author and people with write or triage
+access resolve a thread, so that is the gate in this mode. The GitHub screen says so in plain
+words next to the empty field ("Anyone who can resolve a thread can answer; anyone's comment in
+it is read"), and names the stricter option. With a list, only listed people count. Rejected:
+`author_association` (OWNER or MEMBER covers a whole organization).
 
-**What the agent is given.** Only comments in that thread written by an answerer after the bot's
-question, at most 4000 characters, as JSON between nonce markers, introduced as "the owner's
+**What the agent is given.** Only comments in that thread written by an answerer (with an empty
+list: by anyone) after the bot's question, at most 4000 characters, as JSON between nonce markers, introduced as "the owner's
 decision on this finding". Every other comment, the pull request's description included, is left
 out of the fix prompt as today. A thread resolved by an answerer with no comment means "drop it":
 the question closes and nothing is fixed. A comment without resolving does nothing; the thread's
@@ -309,8 +313,11 @@ Entries close themselves from the poll (merged, closed, resolved, new head).
   cgroup per check).
 - **Secrets in output:** the sandbox has none to leak; its output is redacted anyway and never
   posted to GitHub.
-- **Prompt injection through comments:** only an answerer's comments in the bot's own thread
-  reach the fixer, matched by numeric id. The thread is found by the bot's id plus the question's
+- **Prompt injection through comments:** with a list, only an answerer's comments in the bot's
+  own thread reach the fixer, matched by numeric id. With an empty list (anyone), a stranger's
+  comment in that thread reaches the fixer once someone with access resolves it; on a public
+  repository this is a real steering path, bounded by the untrusted run (no shell, no network),
+  the push guard, the checks and the round caps. The screen states it. The thread is found by the bot's id plus the question's
   marker (as R-10). An answerer whose account is taken over can steer a fix inside the push guard;
   that is accepted, the same account can already merge.
 - **Token:** still no Workflows permission, so a fix that needs `.github/` becomes a `Guarded`
@@ -408,9 +415,9 @@ token); a database in the sandbox; per-test flake quarantine; webhooks.
 | **S1** | Shared schemas and DB migration 0015 (section 3, Shared and DB) | none | Schemas parse old and new shapes; version 1 findings still parse; migration applies to a tenant with rows; `pnpm --filter @polvo/shared test`, `--filter @polvo/db test` green |
 | **S2** | Checks: `checks.ts`, baseline cache, comparison table, flaky retry, attempts loop in `fix.ts`, draft when none declared | S1 | With the fake sandbox: each row of the 2.1 table gives the stated outcome for both presets; red-by-fix retries exactly `attempts` times then stops; baseline is run once per head; the PR body lists each command with both results; no output text reaches a GitHub call |
 | **S3** | Rubric and findings v2: `prompt.ts`, `findings.ts`, `review.ts` rubric switch, ledger lines in the prompt, Fixer agent | S1 | The autonomous prompt contains the 2.5 text; a `needs_human` without `question`, `options`, `recommended` is `invalid_output`; `major` findings require `decision`; standard rubric output is unchanged byte for byte |
-| **S4** | Questions and answers: `api.ts` additions, fake GitHub threads and GraphQL, `questions.ts`, `answered` event in `trigger.ts`, fix scope `answered` | S2, S3 | One thread per question, found again by bot id and marker; resolved by an answerer fires once; resolved by anyone else never fires; a non-answerer's comment never appears in a prompt; resolved with no comment drops the question and runs nothing; two threads resolved inside the debounce make one run; label added and removed |
+| **S4** | Questions and answers: `api.ts` additions, fake GitHub threads and GraphQL, `questions.ts`, `answered` event in `trigger.ts`, fix scope `answered` | S2, S3 | One thread per question, found again by bot id and marker; with a list: resolved by an answerer fires once, resolved by anyone else never fires, a non-answerer's comment never appears in a prompt; with an empty list: any resolver fires once and every comment after the question is given, inside the same markers and length cap; resolved with no comment drops the question and runs nothing; two threads resolved inside the debounce make one run; label added and removed |
 | **S5** | Landing: `publishFix` `land` mode, guards, the one verifying review, round caps | S2 | Lands only when bot-opened, `polvo/*` or `agent/*`, checks green; a moved head, a person's PR, a fork, a protected or default branch, a CI path each fall back or refuse as stated; never a forced push (asserted on the fake's received refs); the landed head gets exactly one review; the loop stops at `fixPrsPerPr` |
-| **S6** | Preset, API, GitHub screen: bundle graph `github/review-resolve-prs`, `applySwitches`, repo DTO, select, Checks and Answerers fields | S3 (bundle), S4 and S5 for the full graph | Switching modes installs and enables the right automation and disables the other; "Everything it can" is refused without a check or an answerer; an existing `review_fix` install is untouched after deploy; screen checked in light and dark with `agent-browser` |
+| **S6** | Preset, API, GitHub screen: bundle graph `github/review-resolve-prs`, `applySwitches`, repo DTO, select, Checks and Answerers fields | S3 (bundle), S4 and S5 for the full graph | Switching modes installs and enables the right automation and disables the other; "Everything it can" is refused without a check; an empty Answerers field is allowed and shows the "anyone" notice; an existing `review_fix` install is untouched after deploy; screen checked in light and dark with `agent-browser` |
 | **S7** | Review page entries and the ready comment; proposal chats whose remote branch moved | S4, S5 | Each row of the 2.6 table appears and closes from the poll; the queue count includes them; a proposal chat whose remote branch gained a commit says so and offers the sync, and its next update is not a refused push |
 | **S8** | Nebula: QA and security review against sections 2.2, 2.4, 2.7; live run on the homelab with the real commands of this repository | S6, S7 | Findings fixed or accepted in writing; the four commands run inside the slot limits or the limits are changed and recorded; one real pull request goes review, fix, land, ready |
 | **S9** | Rosetta: docs | S8 | Every command, path and setting in the docs exists in the code |
@@ -457,8 +464,7 @@ Separate, small, outside this flow: the CI lint scope of 1.1 and the failing cha
 
 1. **Land fixes directly on pull requests Polvo opened itself** (2.2)? Recommended: yes, for
    "Review and fix issues" only, with green checks. Otherwise every round needs a merge by hand.
-2. **Who may answer?** Recommended: a list you type on the GitHub screen, starting with your own
-   login; nobody by default.
+2. **Who may answer?** Decided: a list you type on the GitHub screen; an empty list means anyone.
 3. **Small fix with no checks declared opens as a draft** from now on? Recommended: yes.
 4. **After the last failed attempt, open a draft fix** (aggressive preset) or open nothing?
    Recommended: draft, so the work is not lost and the failure is stated.
