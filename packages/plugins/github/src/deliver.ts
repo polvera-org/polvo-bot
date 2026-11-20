@@ -1,12 +1,13 @@
 // How a fix is delivered (github-autofix design §2.2, §2.4 loop limits): whether a checked fix lands
 // on the pull request's own branch or stays a stacked PR, what a fix row records of the findings it
 // acted on, and the one comment when "Review and fix issues" used its fix rounds. `fix.ts` drives.
-import { listGhRuns, type GhRun } from "@polvo/db/github";
+import { getGhIdentity, listGhRuns, type GhRun } from "@polvo/db/github";
 import type { NodeRunContext } from "@polvo/kernel";
 import { githubFindingsSchema, type GithubFinding, type GithubFindings, type GithubFixNodeConfig } from "@polvo/shared";
 
 import type { GhPull } from "./api.js";
 import type { CheckRow } from "./checks.js";
+import { storedScopes } from "./connection.js";
 import { buildRoundsUsed, roundsMarker } from "./markdown.js";
 import { errorText, isFork } from "./review.js";
 import { botUserId, redactorOf, withApi, type Scope } from "./scope.js";
@@ -33,6 +34,14 @@ export function actedOn(review: GhRun, findings: GithubFinding[]): GithubFinding
   const parsed = githubFindingsSchema.safeParse(review.findings);
   if (!parsed.success) return null;
   return { ...parsed.data, summary: "", findings } as GithubFindings;
+}
+
+/** What the token is known to lack for a push here. Unknown is not lacking: the push says. */
+export async function cannotPush(s: Scope, repo: { permissions?: { push?: boolean } | undefined }): Promise<boolean> {
+  if (repo.permissions?.push === false) return true;
+  const identity = await s.deps.store.run(s.space, (db) => getGhIdentity(db));
+  const contents = storedScopes(identity?.scopes).find((x) => x.permission === "contents")?.access;
+  return contents === "none" || contents === "read";
 }
 
 /** A branch Polvo's server named: `agent/<slug>`, or `polvo/<slug>` of at most 60 characters. */

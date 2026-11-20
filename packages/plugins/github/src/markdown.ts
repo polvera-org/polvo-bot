@@ -86,6 +86,8 @@ export function diffIndex(files: { filename: string; patch?: string }[]): Map<st
 
 export const reviewMarker = (ledgerId: string) => `<!-- polvo:review run=${ledgerId} -->`;
 export const escalateMarker = (reviewId: string) => `<!-- polvo:escalate review=${reviewId} -->`;
+/** The bot's question thread (github-autofix design §2.4): found again by the bot's id and this. */
+export const questionMarker = (questionId: string) => `<!-- polvo:question id=${questionId} -->`;
 /** Any polvo marker: comments and reviews carrying one are polvo's own and are never fed back. */
 export const POLVO_MARKER_RE = /<!-- polvo:[a-z]+ [a-z]+=[0-9a-f-]{36} -->/;
 
@@ -99,12 +101,24 @@ function where(f: GithubFinding): string {
 /** A `major` finding's decision (version 2), or null. */
 const decisionOf = (f: GithubFinding): string | null => ("decision" in f ? f.decision : null);
 
+/** A question's options (version 2 `needs_human`), each one line, the recommended one marked. */
+function optionLines(f: GithubFinding, redact: (s: string) => string): string[] {
+  if (!("question" in f) || !f.question || !f.options) return [];
+  return [
+    `**${inlineText(redact(f.question), 300)}**`,
+    "",
+    ...f.options.map((o) => `- ${inlineText(redact(o), 200)}${o === f.recommended ? " · polvo would pick this" : ""}`),
+  ];
+}
+
 function findingLines(f: GithubFinding, redact: (s: string) => string, o: { decision?: boolean } = {}): string[] {
   const lines = [`- **${inlineText(redact(f.title), 120)}**${where(f)} · ${f.category}`];
   lines.push(`  ${toGithubMarkdown(redact(f.body), 2000).replace(/\n/g, "\n  ")}`);
   if (f.fix) lines.push(`  Fix: ${toGithubMarkdown(redact(f.fix), 1000).replace(/\n/g, "\n  ")}`);
   const decision = o.decision === false ? null : decisionOf(f);
   if (decision) lines.push(`  Decision: ${toGithubMarkdown(redact(decision), 500).replace(/\n/g, "\n  ")}`);
+  const options = optionLines(f, redact);
+  if (options.length) lines.push("", ...options.map((l) => (l ? `  ${l}` : l)));
   return lines;
 }
 
@@ -116,19 +130,23 @@ export interface BuiltReview {
 /**
  * One COMMENT review: inline comments for findings whose path and line are in the diff, the rest
  * in the body, which ends with the run's marker. Version 2 adds `major` findings, their count and
- * each one's decision; a version 1 review reads as it always did.
+ * each one's decision, and a question's options with the one polvo would pick; a version 1 review
+ * reads as it always did. `questionsApart`: the questions get threads of their own
+ * (`buildQuestion`), so the body only lists them.
  */
 export function buildReview(o: {
   findings: GithubFindings;
   diff: Map<string, Set<number>>;
   ledgerId: string;
   redact: (s: string) => string;
+  questionsApart?: boolean;
 }): BuiltReview {
   const { findings, diff, redact } = o;
   const inline: BuiltReview["comments"] = [];
   const rest: GithubFinding[] = [];
   for (const f of findings.findings) {
-    if (f.path && f.line && diff.get(f.path)?.has(f.line)) {
+    if (o.questionsApart && f.severity === "needs_human") rest.push(f);
+    else if (f.path && f.line && diff.get(f.path)?.has(f.line)) {
       const decision = decisionOf(f);
       const body = [
         `**${SEVERITY[f.severity]} · ${f.category}:** ${inlineText(redact(f.title), 120)}`,
@@ -136,6 +154,7 @@ export function buildReview(o: {
         toGithubMarkdown(redact(f.body), 2000),
         ...(f.fix ? ["", `Fix: ${toGithubMarkdown(redact(f.fix), 1000)}`] : []),
         ...(decision ? ["", `Decision: ${toGithubMarkdown(redact(decision), 500)}`] : []),
+        ...(optionLines(f, redact).length ? ["", ...optionLines(f, redact)] : []),
       ].join("\n");
       inline.push({ path: f.path, line: f.line, side: "RIGHT", body });
     } else rest.push(f);
@@ -153,11 +172,59 @@ export function buildReview(o: {
   for (const sev of ["needs_human", "major", "minor"] as const) {
     const list = rest.filter((f) => f.severity === sev);
     if (!list.length) continue;
-    parts.push("", `**${SEVERITY[sev]}**`, ...list.flatMap((f) => findingLines(f, redact)));
+    const apart = o.questionsApart && sev === "needs_human";
+    parts.push(
+      "",
+      `**${SEVERITY[sev]}**`,
+      ...(apart ? ["", `Each question has its own thread on this pull request. ${HOW_TO_ANSWER}`, ""] : []),
+      ...list.flatMap((f) => findingLines(f, redact)),
+    );
   }
   parts.push("", "_Posted by polvo. Its findings are an agent's reading, not a verdict._", reviewMarker(o.ledgerId));
   return { body: parts.join("\n"), comments: inline };
 }
+
+/** How the owner answers a question thread, said the same way everywhere. */
+export const HOW_TO_ANSWER =
+  "To answer, reply in the thread with what you decided, then resolve it. Resolving it with no reply drops the question and nothing is changed for it. A reply without resolving does nothing.";
+
+/**
+ * One question as its own review comment (github-autofix design §2.4): the finding, the question,
+ * its options with the one polvo would pick, how to answer, and the question's marker. `wholePr`:
+ * posted on a file only because the question is about the pull request as a whole.
+ */
+export function buildQuestion(o: {
+  finding: GithubFinding;
+  questionId: string;
+  redact: (s: string) => string;
+  wholePr?: boolean;
+}): string {
+  const f = o.finding;
+  return [
+    ...(o.wholePr ? ["About this pull request as a whole.", ""] : []),
+    `**Question for you · ${f.category}:** ${inlineText(o.redact(f.title), 120)}${o.wholePr ? "" : where(f)}`,
+    "",
+    toGithubMarkdown(o.redact(f.body), 2000),
+    "",
+    ...optionLines(f, o.redact),
+    "",
+    `_${HOW_TO_ANSWER}_`,
+    questionMarker(o.questionId),
+  ].join("\n");
+}
+
+export const reviewsMarker = (ledgerId: string) => `<!-- polvo:reviews run=${ledgerId} -->`;
+export const REVIEWS_MARKER_RE = /<!-- polvo:reviews run=[0-9a-f-]{36} -->/;
+
+/** The one comment when the per-PR review cap stopped "Review and fix issues" on a PR. */
+export const buildReviewsUsed = (o: { reviews: number; ledgerId: string }) =>
+  [
+    "### Review rounds used",
+    "",
+    `polvo made its ${o.reviews} review${o.reviews === 1 ? "" : "s"} on this pull request and stops reviewing it here. New commits are not reviewed again.`,
+    "",
+    reviewsMarker(o.ledgerId),
+  ].join("\n");
 
 export const fixMarker = (ledgerId: string) => `<!-- polvo:fix run=${ledgerId} -->`;
 

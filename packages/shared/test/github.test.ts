@@ -206,6 +206,12 @@ describe("github nodes", () => {
     expect(
       githubPullRequestTriggerConfig.parse({ repo: "a/b", events: ["new_commit", "answered"] }).events,
     ).toEqual(["new_commit", "answered"]);
+    // Who may answer: ids and logins; none (anyone) by default.
+    expect(githubPullRequestTriggerConfig.parse({ repo: "a/b" }).answerers).toEqual([]);
+    expect(githubPullRequestTriggerConfig.parse({ repo: "a/b", answerers: [{ id: 7, login: "nicolas" }] }).answerers).toEqual([
+      { id: 7, login: "nicolas" },
+    ]);
+    expect(githubPullRequestTriggerConfig.safeParse({ repo: "a/b", answerers: ["nicolas"] }).success).toBe(false);
   });
 
   it("the trigger payload is strict", () => {
@@ -228,6 +234,8 @@ describe("github nodes", () => {
     const answered = { ...p, event: "answered", questionIds: [ID] };
     expect(githubPullRequestPayload.safeParse(answered).success).toBe(true);
     expect(githubPullRequestPayload.safeParse({ ...answered, questionIds: ["x"] }).success).toBe(false);
+    expect(githubPullRequestPayload.safeParse({ ...answered, reviewId: ID }).success).toBe(true);
+    expect(githubPullRequestPayload.safeParse({ ...answered, reviewId: "x" }).success).toBe(false);
   });
 });
 

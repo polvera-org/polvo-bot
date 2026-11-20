@@ -4,7 +4,9 @@
 // The rubric (github-autofix design §2.5) picks the prompt and the findings version; the autonomous
 // one also gets the ledger of earlier heads of the PR, so it does not raise a settled finding again.
 // A fix commit that landed on the PR's own branch (design §2.2) is polvo's own head, but the
-// autonomous rubric gives it one verifying review, counted against the caps like any other.
+// autonomous rubric gives it one verifying review, counted against the caps like any other. The
+// autonomous rubric puts each question in a thread of its own (`questions.ts`, design §2.4), and
+// says once when the per-PR review cap stops it.
 import {
   findGhRunForHead,
   findGhRunOfNode,
@@ -12,6 +14,7 @@ import {
   getGhPr,
   getGhRun,
   insertGhRun,
+  listGhQuestions,
   listGhRuns,
   seeGhPr,
   setGhPrRerun,
@@ -42,8 +45,9 @@ import { isGithubError, type GhPull } from "./api.js";
 import { markedLedgerId } from "./mark.js";
 import { cloneUrlOf } from "./env.js";
 import { countFindings, parseFindings } from "./findings.js";
-import { buildReview, diffIndex, POLVO_MARKER_RE } from "./markdown.js";
+import { buildReview, buildReviewsUsed, diffIndex, POLVO_MARKER_RE, REVIEWS_MARKER_RE } from "./markdown.js";
 import { LEDGER_LINES, reviewPrompt, type LedgerLine } from "./prompt.js";
+import { askQuestions } from "./questions.js";
 import { botUserId, emitRun, ownCommit, pauseOf, redactorOf, withApi, type Scope } from "./scope.js";
 import { dayOf } from "./store.js";
 
@@ -223,8 +227,11 @@ async function counters(c: Ctx, pull: GhPull): Promise<{ stop: ReviewStep } | { 
     source = "manual";
     await s.deps.store.run(s.space, (db) => setGhPrRerun(db, req.repo, req.prNumber, null));
   }
-  if ((pr?.reviews ?? 0) >= req.reviewsPerPr)
-    return { stop: await end(c, "skipped", "pr_cap", message("pr_cap", { pr: req.reviewsPerPr })) };
+  if ((pr?.reviews ?? 0) >= req.reviewsPerPr) {
+    const stop = await end(c, "skipped", "pr_cap", message("pr_cap", { pr: req.reviewsPerPr }));
+    await sayReviewsUsed(c, stop.row.id);
+    return { stop };
+  }
   if (daily.reviews >= req.reviewsPerDay)
     return { stop: await end(c, "skipped", "daily_cap", message("daily_cap", { day: req.reviewsPerDay })) };
   if ((pull.additions ?? 0) + (pull.deletions ?? 0) > req.maxDiffLines)
@@ -324,14 +331,40 @@ async function launch(c: Ctx, pull: GhPull, source: "automation" | "tool" | "man
       if (err instanceof QuotaRefused) return err.reason;
       throw err;
     });
-  if (refused)
-    return step(await settle(c, row.id, { state: "skipped", reason: refused, message: message(refused, { day: req.reviewsPerDay, pr: req.reviewsPerPr }), finishedAt: s.deps.now() }));
+  if (refused) {
+    const done = step(await settle(c, row.id, { state: "skipped", reason: refused, message: message(refused, { day: req.reviewsPerDay, pr: req.reviewsPerPr }), finishedAt: s.deps.now() }));
+    if (refused === "pr_cap") await sayReviewsUsed(c, row.id);
+    return done;
+  }
   return run(c, pull, row);
 }
 
 class QuotaRefused extends Error {
   constructor(readonly reason: "daily_cap" | "pr_cap") {
     super(reason);
+  }
+}
+
+/**
+ * "Review and fix issues" at its per-PR review cap: one plain comment on the PR, once (an earlier
+ * row of this PR already stopped at the cap, or the comment is there: nothing). Never fails the
+ * review; a failure is logged.
+ */
+async function sayReviewsUsed(c: Ctx, ledgerId: string): Promise<void> {
+  const { s, req } = c;
+  if (req.rubric !== "autonomous") return;
+  try {
+    const runs = await s.deps.store.run(s.space, (db) => listGhRuns(db, { fullName: req.repo, prNumber: req.prNumber, limit: 100 }));
+    const mine = runs.find((r) => r.id === ledgerId);
+    const before = (r: GhRun) =>
+      !mine || r.createdAt < mine.createdAt || (r.createdAt.getTime() === mine.createdAt.getTime() && r.id < mine.id);
+    if (runs.some((r) => r.kind === "review" && r.reason === "pr_cap" && r.id !== ledgerId && before(r))) return;
+    const bot = await botUserId(s).catch(() => null);
+    const said = await withApi(s, (api) => api.comments(req.repo, req.prNumber));
+    if (said.some((k) => k.user?.id === bot && REVIEWS_MARKER_RE.test(k.body ?? ""))) return;
+    await withApi(s, (api) => api.comment(req.repo, req.prNumber, buildReviewsUsed({ reviews: req.reviewsPerPr, ledgerId })));
+  } catch (err) {
+    s.ctx.log.warn({ err: errorText(err) }, "github: could not say the review rounds are used");
   }
 }
 
@@ -399,12 +432,19 @@ async function run(c: Ctx, pull: GhPull, row: GhRun): Promise<ReviewStep> {
 /**
  * What earlier reviews of this PR (other heads) found and what became of it, newest first: a
  * finding a fix acted on and delivered is `fixed`, a `major` left with its decision is `decided`, a
- * question is `asked`. Minor findings nobody fixed are left out: raising them again is fair.
- * Answers to questions (S4) will come from `gh_questions`. A fix row lists the findings it acted
- * on; an older row without that list stands for every finding of its review, as it did.
+ * question is `asked` until the owner answers or drops it in its thread (`gh_questions`), then
+ * `answered`. Minor findings nobody fixed are left out: raising them again is fair. A fix row lists
+ * the findings it acted on; an older row without that list stands for every finding of its review,
+ * as it did.
  */
 export async function ledgerOf(s: Scope, row: Pick<GhRun, "fullName" | "prNumber" | "headSha">): Promise<LedgerLine[]> {
-  const runs = await s.deps.store.run(s.space, (db) => listGhRuns(db, { fullName: row.fullName, prNumber: row.prNumber, limit: 100 }));
+  const { runs, questions } = await s.deps.store.run(s.space, async (db) => ({
+    runs: await listGhRuns(db, { fullName: row.fullName, prNumber: row.prNumber, limit: 100 }),
+    questions: await listGhQuestions(db, { fullName: row.fullName, prNumber: row.prNumber }),
+  }));
+  const settled = new Set(
+    questions.filter((q) => ["answered", "fixed", "dropped"].includes(q.state)).map((q) => `${q.reviewRunId}:${q.findingIndex}`),
+  );
   const keyOf = (f: { path: string | null; title: string }) => `${f.path ?? ""}\n${f.title}`;
   const fixedKeys = new Map<string, Set<string> | "all">();
   for (const r of runs) {
@@ -428,10 +468,12 @@ export async function ledgerOf(s: Scope, row: Pick<GhRun, "fullName" | "prNumber
     if (r.kind !== "review" || r.headSha === row.headSha || !["posted", "escalated"].includes(r.state)) continue;
     const parsed = githubFindingsSchema.safeParse(r.findings);
     if (!parsed.success) continue;
-    for (const f of parsed.data.findings) {
+    for (const [i, f] of parsed.data.findings.entries()) {
       const decision = "decision" in f ? f.decision : null;
       const status: LedgerLine["status"] | null =
-        f.severity === "needs_human" ? "asked" : isFixed(r.id, f) ? "fixed" : decision !== null ? "decided" : null;
+        f.severity === "needs_human"
+          ? settled.has(`${r.id}:${i}`) ? "answered" : "asked"
+          : isFixed(r.id, f) ? "fixed" : decision !== null ? "decided" : null;
       const key = keyOf(f);
       if (!status || seen.has(key)) continue;
       seen.add(key);
@@ -467,7 +509,7 @@ export async function finishReview(
   const counts = countFindings(parsed.findings);
   const kept = { findings: parsed.findings, minor: counts.minor, needsHuman: counts.needsHuman };
   if (await pauseOf(s, row.fullName)) return done({ ...kept, state: "skipped", reason: "paused", message: "Paused before the review was posted." });
-  return post(c, row, { ...kept, major: counts.major, done });
+  return post(c, row, { ...kept, major: counts.major, rubric, done });
 }
 
 function requestOf(row: GhRun): ReviewRequest {
@@ -497,6 +539,7 @@ async function post(
     /** Version 2 only; 0 for the standard rubric. */
     major: number;
     needsHuman: number;
+    rubric: GithubReviewRubric;
     done: (patch: Parameters<typeof updateGhRun>[2]) => Promise<ReviewStep>;
   },
 ): Promise<ReviewStep> {
@@ -507,8 +550,14 @@ async function post(
     if (pull.state !== "open" || pull.head.sha.toLowerCase() !== row.headSha)
       return o.done({ ...kept, state: "skipped", reason: "stale_head", message: "The pull request moved on while the review ran; nothing was posted." });
     const files = await withApi(s, (api) => api.pullFiles(row.fullName, row.prNumber));
-    const built = buildReview({ findings: o.findings, diff: diffIndex(files), ledgerId: row.id, redact: redactorOf(services) });
+    // The autonomous rubric asks each question in a thread of its own; a fork gets no answer loop.
+    const threads = o.rubric === "autonomous" && !row.fromFork && o.needsHuman > 0;
+    const built = buildReview({ findings: o.findings, diff: diffIndex(files), ledgerId: row.id, redact: redactorOf(services), questionsApart: threads });
     const posted = await withApi(s, (api) => api.review(row.fullName, row.prNumber, { commitId: row.headSha, ...built }));
+    if (threads)
+      await askQuestions(s, services, { review: row, findings: o.findings, files }).catch((err: unknown) =>
+        s.ctx.log.warn({ err: errorText(err) }, "github: could not ask the review's questions"),
+      );
     const escalated = o.needsHuman > 0;
     const result = await o.done({
       ...kept,

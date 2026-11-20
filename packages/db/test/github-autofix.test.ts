@@ -8,7 +8,18 @@ import { migrate } from "drizzle-orm/node-postgres/migrator";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { getGhChecks, getGhPr, getGhRun, insertGhRun, saveGhChecks } from "../src/github.js";
+import {
+  getGhChecks,
+  getGhPr,
+  getGhQuestions,
+  getGhRun,
+  insertGhQuestions,
+  insertGhRun,
+  listGhQuestions,
+  saveGhChecks,
+  syncGhPrOpenQuestions,
+  updateGhQuestion,
+} from "../src/github.js";
 import { TENANT_MIGRATIONS, dropSpaceSchema, migrateLandlord, migrateTenant, schemaNameForSpace } from "../src/index.js";
 import type { TenantDb } from "../src/index.js";
 import * as researchSchema from "../src/schema/research.js";
@@ -165,5 +176,35 @@ describe.skipIf(!reachable)("tenant 0015: github autofix", () => {
     await saveGhChecks(db, { ...key, results: second });
     expect((await getGhChecks(db, key))?.results).toEqual(second);
     expect(await getGhChecks(db, { ...key, commandsHash: "h4" })).toBeNull();
+  });
+
+  it("asks a review's questions once, changes a state once, and counts the open ones on the PR", async () => {
+    const review = await insertGhRun(db, {
+      kind: "review",
+      source: "automation",
+      harness: "claude",
+      fullName: "acme/app",
+      prNumber: 7,
+      prTitle: "Add a thing",
+      prUrl: "https://github.com/acme/app/pull/7",
+      headSha: SHA,
+      fromFork: false,
+      state: "escalated",
+      reason: "needs_human",
+    });
+    const rows = (i: number) => ({ fullName: "acme/app", prNumber: 7, reviewRunId: review.id, findingIndex: i });
+    const first = await insertGhQuestions(db, [rows(0), rows(2)]);
+    expect(first.map((q) => [q.findingIndex, q.state])).toEqual([[0, "asked"], [2, "asked"]]);
+    // Asked again (a retried review): the same rows, nothing new.
+    const again = await insertGhQuestions(db, [rows(0), rows(2)]);
+    expect(again.map((q) => q.id)).toEqual(first.map((q) => q.id));
+    const before = (await listGhQuestions(db, { fullName: "acme/app", prNumber: 7, states: ["asked"] })).length;
+    const at = new Date();
+    expect(await updateGhQuestion(db, first[0]!.id, { state: "answered", answeredBy: 9, answeredAt: at }, ["asked"])).toMatchObject({ state: "answered", answeredBy: 9 });
+    expect(await updateGhQuestion(db, first[0]!.id, { state: "dropped" }, ["asked"])).toBeNull();
+    expect(await syncGhPrOpenQuestions(db, "acme/app", 7)).toBe(before - 1);
+    expect((await getGhPr(db, "acme/app", 7))?.openQuestions).toBe(before - 1);
+    expect((await getGhQuestions(db, [first[0]!.id]))[0]).toMatchObject({ state: "answered" });
+    expect(await getGhQuestions(db, [])).toEqual([]);
   });
 });

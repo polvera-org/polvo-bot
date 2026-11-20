@@ -179,6 +179,27 @@ export const githubCheckCommand = z
 // "{{trigger.prNumber}}"` arrives as a number. The `…Output` schemas are what templates may
 // reference downstream; the trigger's output is its payload.
 
+// --- answerers ----------------------------------------------------------------------------------
+
+/** The most answerers a repo can list. */
+export const GITHUB_MAX_ANSWERERS = 20;
+
+/** A GitHub user login. Same shape as an owner's. */
+export const githubLogin = z.string().regex(GITHUB_OWNER_RE);
+
+/**
+ * Someone whose resolved thread answers the bot's question. Matched by `id` (a login can be
+ * renamed or re-registered); `login` is for display, as it was when saved.
+ */
+export const githubAnswererSchema = z.strictObject({
+  id: z.number().int().positive(),
+  login: githubLogin,
+});
+export type GithubAnswerer = z.infer<typeof githubAnswererSchema>;
+
+/** Empty means anyone who can resolve a thread (GitHub's own gate: the author, write or triage). */
+const answerersField = z.array(githubAnswererSchema).max(GITHUB_MAX_ANSWERERS);
+
 export const GITHUB_NODE_TYPES = {
   pullRequest: "github.pull_request",
   review: "github.review",
@@ -246,6 +267,15 @@ export const githubPullRequestTriggerConfig = z.strictObject({
   }),
   /** After a wake-up, at most this many PRs fire from the backlog, newest head first. */
   catchUp: z.number().int().min(1).max(20).default(5).meta({ title: "Catch-up limit", advanced: true }),
+  /**
+   * `answered` only: whose resolved thread answers the bot's question, matched by id. Empty: anyone
+   * who resolves it, and every comment in the thread after the question is read.
+   */
+  answerers: answerersField.default([]).meta({
+    title: "Who may answer",
+    description: "GitHub users whose resolved thread answers polvo's question. Empty: anyone who can resolve it.",
+    advanced: true,
+  }),
 });
 export type GithubPullRequestTriggerConfig = z.infer<typeof githubPullRequestTriggerConfig>;
 
@@ -269,6 +299,8 @@ export const githubPullRequestPayload = z.strictObject({
   seenAt: isoDate,
   /** `answered` only: the `gh_questions` rows this firing answers. */
   questionIds: z.array(z.uuid()).min(1).max(50).optional(),
+  /** `answered` only: the newest review those questions came from, for the fix step's `reviewId`. */
+  reviewId: z.uuid().optional(),
 });
 export type GithubPullRequestPayload = z.infer<typeof githubPullRequestPayload>;
 
@@ -514,25 +546,6 @@ export const GITHUB_BUNDLE_KEYS = {
 export const GITHUB_PRESETS = ["none", "review", "review_fix", "review_resolve"] as const;
 export const githubPreset = z.enum(GITHUB_PRESETS);
 export type GithubPreset = z.infer<typeof githubPreset>;
-
-/** The most answerers a repo can list. */
-export const GITHUB_MAX_ANSWERERS = 20;
-
-/** A GitHub user login. Same shape as an owner's. */
-export const githubLogin = z.string().regex(GITHUB_OWNER_RE);
-
-/**
- * Someone whose resolved thread answers the bot's question. Matched by `id` (a login can be
- * renamed or re-registered); `login` is for display, as it was when saved.
- */
-export const githubAnswererSchema = z.strictObject({
-  id: z.number().int().positive(),
-  login: githubLogin,
-});
-export type GithubAnswerer = z.infer<typeof githubAnswererSchema>;
-
-/** Empty means anyone who can resolve a thread (GitHub's own gate: the author, write or triage). */
-const answerersField = z.array(githubAnswererSchema).max(GITHUB_MAX_ANSWERERS);
 
 /**
  * The parameters of a managed automation, written into its graph at install (`{ "$param": … }`
