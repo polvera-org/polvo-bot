@@ -6,6 +6,7 @@ import type {
   ProposalList,
   ProposalOutcome,
   ProposalPatchInput,
+  ProposalStackInput,
   ProposalStackResult,
   ProposalState,
 } from "@polvo/shared";
@@ -26,9 +27,13 @@ import { spaceKey } from "./queryClient";
  * - `POST /api/threads/:id/proposals` `{ workspaceId?, title?, body?, draft?, stack }` → 201 the
  *   proposal (owner). `stack: "none"` targets the folder's base branch.
  * - `GET /api/proposals/:id`; `PATCH /api/proposals/:id` `{ title?, body?, draft?, refresh? }`.
- * - `POST /api/proposals/:id/decision` `{ decision: approve | reject | retry, note? }` →
- *   `{ proposal, outcome }`; `POST /api/proposals/:id/approve-stack` → `{ items }`, one decision
- *   per proposal from the bottom of the stack up to this one; `POST /api/proposals/:id/withdraw`.
+ * - `POST /api/proposals/:id/decision` `{ decision: approve | reject | retry, note?, tipSha?,
+ *   textVersion? }` → `{ proposal, outcome }`; `POST /api/proposals/:id/approve-stack`
+ *   `{ items: [{ id, tipSha, textVersion }] }` → `{ items }`, one decision per proposal from the
+ *   bottom of the stack up to this one; `POST /api/proposals/:id/withdraw`.
+ * - An approval carries what the card on screen showed: the commit (`tipSha`) and the text
+ *   version. When the proposal moved or its text changed since, the answer is `changed`, nothing
+ *   goes out, and the card is read again for the owner to look at.
  * - Refusals are 409 `{ error: { code: "conflict", message, details: { reason } } }`: the
  *   `message` is written for the owner.
  */
@@ -39,9 +44,16 @@ export type {
   ProposalDecisionResult,
   ProposalOutcome,
   ProposalPatchInput,
+  ProposalStackInput,
   ProposalStackResult,
   ProposalState,
 };
+
+/** What a card showed, sent with its approval: `{ tipSha, textVersion }`. */
+export const seenOf = (p: Pick<Proposal, "tipSha" | "textVersion">) => ({
+  tipSha: p.tipSha,
+  textVersion: p.textVersion,
+});
 
 const proposal = (id: string) => `/proposals/${encodeURIComponent(id)}`;
 
@@ -57,8 +69,8 @@ export const updateProposal = (id: string, body: ProposalPatchInput) =>
   request<Proposal>(proposal(id), { method: "PATCH", body });
 export const decideProposal = (id: string, body: ProposalDecisionInput) =>
   request<ProposalDecisionResult>(`${proposal(id)}/decision`, { method: "POST", body });
-export const approveProposalStack = (id: string) =>
-  request<ProposalStackResult>(`${proposal(id)}/approve-stack`, { method: "POST" });
+export const approveProposalStack = (id: string, body: ProposalStackInput) =>
+  request<ProposalStackResult>(`${proposal(id)}/approve-stack`, { method: "POST", body });
 export const withdrawProposal = (id: string) =>
   request<Proposal>(`${proposal(id)}/withdraw`, { method: "POST" });
 
@@ -141,5 +153,7 @@ export const useDecideProposal = () =>
     decideProposal(id, body),
   );
 export const useApproveProposalStack = () =>
-  useProposalMutation((id: string) => approveProposalStack(id));
+  useProposalMutation(({ id, ...body }: ProposalStackInput & { id: string }) =>
+    approveProposalStack(id, body),
+  );
 export const useWithdrawProposal = () => useProposalMutation((id: string) => withdrawProposal(id));

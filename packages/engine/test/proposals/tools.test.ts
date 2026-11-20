@@ -105,6 +105,12 @@ describe.skipIf(!reachable)("pull request tools", () => {
   let t: Crew;
   let restore: () => void;
   const p = (): Proposals => t.engine.internals.actions.proposals;
+  const by = () => ({ userId: t.ownerId });
+  /** What a card shows now: its commit and its text version. */
+  const seenOf = (v: { tipSha: string; textVersion: string }) => ({ tipSha: v.tipSha, textVersion: v.textVersion });
+  /** The owner approves the proposal as it is now (as the card in front of them shows it). */
+  const approve = async (id: string, decision: "approve" | "retry" = "approve") =>
+    p().decide(t.space, id, { decision, seen: seenOf((await p().get(t.space, id))!), by: by() });
 
   beforeAll(async () => {
     db = await openTestDb();
@@ -206,7 +212,7 @@ describe.skipIf(!reachable)("pull request tools", () => {
     expect(heads(remote)).toBe("");
 
     // The owner approves in the app: published, and git_status says where.
-    await p().decide(t.space, proposed.proposal.id, { decision: "approve", by: { userId: t.ownerId } });
+    await approve(proposed.proposal.id);
     await t.settle();
     await play(agent, [toolStep("git_status", {}), toolStep("withdraw_pull_request", {})]);
     const after = last<GitStatusOutput>("git_status");

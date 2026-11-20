@@ -10,6 +10,7 @@ import { Link, useSearchParams } from "react-router";
 import {
   errorMessage,
   isLiveProposal,
+  seenOf,
   useApproveProposalStack,
   useDecideProposal,
   useProposeFromThread,
@@ -92,7 +93,7 @@ function stackOutcome(res: ProposalStackResult): {
   const moved = res.items.find((r) => r.outcome === "changed");
   if (moved)
     return {
-      title: `${moved.proposal.title} changed since you looked; review it again. The ones under it are approved.`,
+      title: `${moved.proposal.title} changed since you looked, so it and the ones above it did not go out. Look at it again. The ones under it are approved.`,
       variant: "warning",
     };
   const n = res.items.length;
@@ -126,19 +127,25 @@ export function ProposalStack({ threadId }: { threadId: string }) {
 
   const sendStack = () => {
     if (!confirming) return;
-    approveStack.mutate(confirming.top.id, {
-      onSuccess: (res) => {
-        setConfirming(null);
-        toast(stackOutcome(res));
+    // Each for what its card showed when "Approve stack" was pressed: one that changed since is
+    // `changed`, and nothing above it goes.
+    const items = confirming.goes.map((p) => ({ id: p.id, ...seenOf(p) }));
+    approveStack.mutate(
+      { id: confirming.top.id, items },
+      {
+        onSuccess: (res) => {
+          setConfirming(null);
+          toast(stackOutcome(res));
+        },
+        onError: (err) => {
+          setConfirming(null);
+          toast({
+            title: errorMessage(err, "Couldn't approve the stack. Try again."),
+            variant: "danger",
+          });
+        },
       },
-      onError: (err) => {
-        setConfirming(null);
-        toast({
-          title: errorMessage(err, "Couldn't approve the stack. Try again."),
-          variant: "danger",
-        });
-      },
-    });
+    );
   };
 
   return (
@@ -421,9 +428,10 @@ function ProposalActions({
   const fail = (err: unknown, fallback: string) =>
     toast({ title: errorMessage(err, fallback), variant: "danger" });
 
+  // The approval is for this card as drawn: its commit and its text. Another one is `changed`.
   const run = (decision: "approve" | "retry", fallback: string) =>
     decide.mutate(
-      { id: p.id, decision },
+      { id: p.id, decision, ...seenOf(p) },
       {
         onSuccess: (res) => {
           toast(proposalOutcomeWords(res.outcome));

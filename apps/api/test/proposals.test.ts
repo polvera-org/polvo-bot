@@ -3,10 +3,17 @@
 // whole stack and withdraws; refusals carry the engine's reason and sentence; reading is open to a
 // member and every change is the owner's.
 import { execFileSync } from "node:child_process";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-import { addMember, updateAgent, updateWorkspace, withLandlordDb, withSpaceDb } from "@polvo/db";
+import {
+  addMember,
+  ensureCurrentSegment,
+  updateAgent,
+  updateWorkspace,
+  withLandlordDb,
+  withSpaceDb,
+} from "@polvo/db";
 import type { Orchestration } from "@polvo/engine";
 import type { SpaceRef } from "@polvo/kernel";
 import { fakeScripts } from "@polvo/kernel/testing";
@@ -30,6 +37,10 @@ const reachable = await dbReachable();
 if (!reachable) console.warn(SKIP_MESSAGE);
 
 const NONE = "00000000-0000-4000-8000-000000000000";
+/** A card's commit and text version that match nothing. */
+const SEEN_NONE = { tipSha: "a".repeat(40), textVersion: "0000000000000000" };
+/** What a card shows: its commit and text version, as an approval sends them. */
+const seenOf = (p: ProposalDto) => ({ tipSha: p.tipSha, textVersion: p.textVersion });
 
 describe.skipIf(!reachable)("proposal routes", () => {
   let w: World;
@@ -143,8 +154,13 @@ describe.skipIf(!reachable)("proposal routes", () => {
     expect((await call("GET", `/api/threads/${NONE}/proposals`)).statusCode).toBe(404);
     expect((await call("POST", `/api/threads/${NONE}/proposals`, {})).statusCode).toBe(404);
     expect((await call("PATCH", `/api/proposals/${NONE}`, { title: "x" })).statusCode).toBe(404);
-    expect((await call("POST", `/api/proposals/${NONE}/decision`, { decision: "approve" })).statusCode).toBe(404);
-    expect((await call("POST", `/api/proposals/${NONE}/approve-stack`)).statusCode).toBe(404);
+    expect((await call("POST", `/api/proposals/${NONE}/decision`, { decision: "approve", ...SEEN_NONE })).statusCode).toBe(404);
+    expect(
+      (await call("POST", `/api/proposals/${NONE}/approve-stack`, { items: [{ id: NONE, ...SEEN_NONE }] })).statusCode,
+    ).toBe(404);
+    // An approval that does not say what it saw is a 400.
+    expect((await call("POST", `/api/proposals/${NONE}/decision`, { decision: "approve" })).statusCode).toBe(400);
+    expect((await call("POST", `/api/proposals/${NONE}/approve-stack`)).statusCode).toBe(400);
     expect((await call("POST", `/api/proposals/${NONE}/withdraw`)).statusCode).toBe(404);
     expect((await call("GET", "/api/proposals/not-a-uuid")).statusCode).toBe(400);
   });
@@ -207,8 +223,9 @@ describe.skipIf(!reachable)("proposal routes", () => {
       outcome: "rejected",
       proposal: { id: lower.id, state: "rejected", note: "Not this one." },
     });
-    expect(proposalSchema.parse((await call("GET", `/api/proposals/${upper.id}`)).json()).state).toBe("blocked");
-    const refused = await call("POST", `/api/proposals/${upper.id}/decision`, { decision: "approve" });
+    const blocked = proposalSchema.parse((await call("GET", `/api/proposals/${upper.id}`)).json());
+    expect(blocked.state).toBe("blocked");
+    const refused = await call("POST", `/api/proposals/${upper.id}/decision`, { decision: "approve", ...seenOf(blocked) });
     expect(refused.statusCode).toBe(409);
     const err = refused.json<{ error: { code: string; message: string; details: { reason: string } } }>();
     expect(err.error).toMatchObject({ code: "conflict", details: { reason: "blocked" } });
@@ -221,7 +238,8 @@ describe.skipIf(!reachable)("proposal routes", () => {
       stack: "none",
     });
     expect(flat.statusCode, flat.body).toBe(201);
-    expect(proposalSchema.parse(flat.json())).toMatchObject({
+    const flatView = proposalSchema.parse(flat.json());
+    expect(flatView).toMatchObject({
       id: upper.id,
       state: "proposed",
       baseKind: "folder",
@@ -230,7 +248,7 @@ describe.skipIf(!reachable)("proposal routes", () => {
       files: 2,
     });
 
-    const yes = await call("POST", `/api/proposals/${upper.id}/decision`, { decision: "approve" });
+    const yes = await call("POST", `/api/proposals/${upper.id}/decision`, { decision: "approve", ...seenOf(flatView) });
     expect(yes.statusCode, yes.body).toBe(200);
     expect(proposalDecisionResult.parse(yes.json())).toMatchObject({ outcome: "publishing" });
     await settle();
@@ -259,7 +277,8 @@ describe.skipIf(!reachable)("proposal routes", () => {
     expect(made.statusCode, made.body).toBe(201);
     const upper = proposalSchema.parse(made.json());
     expect(upper.baseKind).toBe("stack");
-    const pressed = await call("POST", `/api/proposals/${upper.id}/approve-stack`);
+    const items = (await stackOf(leadThreadId)).map((p) => ({ id: p.id, ...seenOf(p) }));
+    const pressed = await call("POST", `/api/proposals/${upper.id}/approve-stack`, { items });
     expect(pressed.statusCode, pressed.body).toBe(200);
     const r = proposalStackResult.parse(pressed.json());
     expect(r.items.map((i) => i.proposal.id)).toEqual([upper.parentId, upper.id]);
@@ -277,6 +296,48 @@ describe.skipIf(!reachable)("proposal routes", () => {
       [lower.remoteBranch, "main"],
       [upper.remoteBranch, lower.remoteBranch],
     ]);
+  });
+
+  it("an approval is for the commit and text its card showed: a later edit or commit answers changed, nothing goes out", async () => {
+    const kid = await child("tokens", []);
+    const made = proposalSchema.parse(
+      (await call("POST", `/api/threads/${kid.threadId}/proposals`, { title: "Tokens", body: "As shown.", stack: "none" })).json(),
+    );
+    const before = heads();
+    const pushes = opened.length;
+
+    // The text changed after the card was drawn (the agent, or another tab).
+    const edited = await call("PATCH", `/api/proposals/${made.id}`, { body: "Changed later." });
+    expect(edited.statusCode, edited.body).toBe(200);
+    const r1 = await call("POST", `/api/proposals/${made.id}/decision`, { decision: "approve", ...seenOf(made) });
+    expect(r1.statusCode, r1.body).toBe(200);
+    expect(proposalDecisionResult.parse(r1.json())).toMatchObject({
+      outcome: "changed",
+      proposal: { id: made.id, state: "proposed", body: "Changed later." },
+    });
+
+    // A new commit was pinned after the card was drawn.
+    const shown = proposalSchema.parse(edited.json());
+    const session = await withSpaceDb(tenant(), (db) => ensureCurrentSegment(db, kid.threadId));
+    writeFileSync(path.join(session.checkoutPath!, "late.md"), "late\n");
+    const kept = await call("POST", `/api/sessions/${session.id}/commit`, { message: "docs: late" });
+    expect(kept.statusCode, kept.body).toBe(200);
+    const refreshed = proposalSchema.parse((await call("PATCH", `/api/proposals/${made.id}`, { refresh: true })).json());
+    expect(refreshed.tipSha).not.toBe(shown.tipSha);
+    const r2 = await call("POST", `/api/proposals/${made.id}/decision`, { decision: "approve", ...seenOf(shown) });
+    expect(proposalDecisionResult.parse(r2.json())).toMatchObject({ outcome: "changed", proposal: { state: "proposed" } });
+    const r3 = await call("POST", `/api/proposals/${made.id}/approve-stack`, { items: [{ id: made.id, ...seenOf(shown) }] });
+    expect(r3.statusCode, r3.body).toBe(200);
+    expect(proposalStackResult.parse(r3.json()).items.map((i) => i.outcome)).toEqual(["changed"]);
+    await settle();
+    expect(heads()).toBe(before);
+    expect(opened).toHaveLength(pushes);
+
+    // The card as it is now goes out.
+    const now = await call("POST", `/api/proposals/${made.id}/decision`, { decision: "approve", ...seenOf(refreshed) });
+    expect(proposalDecisionResult.parse(now.json()).outcome).toBe("publishing");
+    await settle();
+    expect(opened.at(-1)).toMatchObject({ branch: refreshed.remoteBranch, body: "Changed later." });
   });
 
   it("the owner withdraws a proposal; a chat with no copy or nothing to send is refused with the reason", async () => {
@@ -321,8 +382,8 @@ describe.skipIf(!reachable)("proposal routes", () => {
       for (const [method, url, body] of [
         ["POST", `/api/threads/${leadThreadId}/proposals`, {}],
         ["PATCH", `/api/proposals/${NONE}`, { title: "x" }],
-        ["POST", `/api/proposals/${NONE}/decision`, { decision: "approve" }],
-        ["POST", `/api/proposals/${NONE}/approve-stack`, undefined],
+        ["POST", `/api/proposals/${NONE}/decision`, { decision: "approve", ...SEEN_NONE }],
+        ["POST", `/api/proposals/${NONE}/approve-stack`, { items: [{ id: NONE, ...SEEN_NONE }] }],
         ["POST", `/api/proposals/${NONE}/withdraw`, undefined],
       ] as const) {
         const r = await call(method, url, body);
@@ -334,7 +395,10 @@ describe.skipIf(!reachable)("proposal routes", () => {
     } finally {
       await withLandlordDb((db) => addMember(db, { spaceId: space, userId, role: "owner" }));
     }
-    const anon = await w.call("POST", `/api/proposals/${NONE}/decision`, { space, body: { decision: "approve" } });
+    const anon = await w.call("POST", `/api/proposals/${NONE}/decision`, {
+      space,
+      body: { decision: "approve", ...SEEN_NONE },
+    });
     expect(anon.statusCode).toBe(401);
     expect((await w.call("GET", "/api/proposals", { space })).statusCode).toBe(401);
   });

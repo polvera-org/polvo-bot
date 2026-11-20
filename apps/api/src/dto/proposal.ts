@@ -29,6 +29,7 @@ export function proposalDto(v: ProposalView): ProposalDto {
     baseSha: v.baseSha,
     title: v.title,
     body: v.body,
+    textVersion: v.textVersion,
     files: v.files,
     lines: v.lines,
     reasons: v.reasons as ProposalDto["reasons"],

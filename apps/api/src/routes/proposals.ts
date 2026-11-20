@@ -13,6 +13,7 @@ import {
   proposalListSchema,
   proposalPatchInput,
   proposalSchema,
+  proposalStackInput,
   proposalStackResult,
 } from "@polvo/shared";
 import type { FastifyRequest } from "fastify";
@@ -108,9 +109,14 @@ export function proposalRoutes(app: ZApp, ctx: RouteContext): void {
     },
     async (req) => {
       await requireSpaceOwner(req, "Only the space's owner can decide a pull request proposal.");
+      const b = req.body;
+      // An approval holds for what the owner's card showed: another commit or text is `changed`.
       const r = await proposals().decide(spaceOf(req), req.params.id, {
-        decision: req.body.decision,
-        ...(req.body.note ? { note: req.body.note } : {}),
+        decision: b.decision,
+        ...(b.note ? { note: b.note } : {}),
+        ...(b.tipSha && b.textVersion
+          ? { seen: { tipSha: b.tipSha, textVersion: b.textVersion } }
+          : {}),
         by: { userId: userOf(req).id },
       });
       return { proposal: proposalDto(r.proposal), outcome: r.outcome };
@@ -118,13 +124,20 @@ export function proposalRoutes(app: ZApp, ctx: RouteContext): void {
   );
 
   // "Approve stack" (design 2.4): an approval for each proposal from the bottom of the stack up
-  // to this one, each for its own commit. Stops at the first whose branch moved (`changed`).
+  // to this one, each for the commit and text its card showed (`items`). Stops at the first that
+  // moved, changed or was not shown (`changed`).
   app.post(
     "/api/proposals/:id/approve-stack",
-    { schema: { params: idParam, response: { 200: proposalStackResult } } },
+    {
+      schema: { params: idParam, body: proposalStackInput, response: { 200: proposalStackResult } },
+    },
     async (req) => {
       await requireSpaceOwner(req, "Only the space's owner can approve a stack.");
+      const seen = new Map(
+        req.body.items.map((i) => [i.id, { tipSha: i.tipSha, textVersion: i.textVersion }]),
+      );
       const results = await proposals().approveStack(spaceOf(req), req.params.id, {
+        seen,
         by: { userId: userOf(req).id },
       });
       return {

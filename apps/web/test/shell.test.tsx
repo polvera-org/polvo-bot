@@ -227,6 +227,14 @@ describe("shell: the chat list", () => {
       for (const e of queue.entries) {
         if (e.from.label === "Lesson Writer") continue;
         const close = e.kind === "ready_child" || e.kind === "child_pr";
+        // An approval names the commit and text the owner saw.
+        const seen =
+          e.kind === "proposal"
+            ? ((await (await server.fetch(`/api/proposals/${e.sourceId}`, { headers })).json()) as {
+                tipSha: string;
+                textVersion: string;
+              })
+            : null;
         const [to, body] =
           e.kind === "approval"
             ? [`/approvals/${e.sourceId}/decision`, { decision: "deny" }]
@@ -240,7 +248,13 @@ describe("shell: the chat list", () => {
                     ? [
                         `/proposals/${e.sourceId}/decision`,
                         // An open pull request's new commits are sent; anything else is rejected.
-                        { decision: e.actions.includes("reject") ? "reject" : "approve" },
+                        e.actions.includes("reject")
+                          ? { decision: "reject" }
+                          : {
+                              decision: "approve",
+                              tipSha: seen?.tipSha,
+                              textVersion: seen?.textVersion,
+                            },
                       ]
                     : [null, null];
         if (to)

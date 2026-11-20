@@ -32,6 +32,7 @@ import {
   canMoveProposal,
   proposalCreateInput,
   proposalDecisionInput,
+  proposalStackInput,
   proposalPatchInput,
   proposalSchema,
 } from "../src/index.js";
@@ -285,9 +286,22 @@ describe("pull request proposals", () => {
     expect(proposalPatchInput.safeParse({ refresh: false }).success).toBe(false);
   });
 
-  it("decisions are approve, reject or retry", () => {
-    expect(proposalDecisionInput.safeParse({ decision: "approve" }).success).toBe(true);
-    expect(proposalDecisionInput.safeParse({ decision: "merge" }).success).toBe(false);
+  it("decisions are approve, reject or retry; an approval names the commit and text it saw", () => {
+    const seen = { tipSha: "c".repeat(40), textVersion: "0123abcd" };
+    expect(proposalDecisionInput.safeParse({ decision: "approve", ...seen }).success).toBe(true);
+    expect(proposalDecisionInput.safeParse({ decision: "retry", ...seen }).success).toBe(true);
+    expect(proposalDecisionInput.safeParse({ decision: "reject" }).success).toBe(true);
+    expect(proposalDecisionInput.safeParse({ decision: "approve" }).success).toBe(false);
+    expect(proposalDecisionInput.safeParse({ decision: "retry", tipSha: seen.tipSha }).success).toBe(false);
+    expect(
+      proposalDecisionInput.safeParse({ decision: "approve", ...seen, tipSha: "main" }).success,
+    ).toBe(false);
+    expect(proposalDecisionInput.safeParse({ decision: "merge", ...seen }).success).toBe(false);
+    expect(proposalStackInput.safeParse({ items: [] }).success).toBe(false);
+    expect(proposalStackInput.safeParse({ items: [{ id: A, ...seen }] }).success).toBe(true);
+    expect(proposalStackInput.safeParse({ items: [{ id: A, tipSha: seen.tipSha }] }).success).toBe(
+      false,
+    );
   });
 
   it("the state machine: closed states go nowhere, live states may update in place", () => {
@@ -324,6 +338,7 @@ describe("pull request proposals", () => {
       baseSha: "a".repeat(40),
       title: "Fix",
       body: "",
+      textVersion: "0123abcd",
       files: 1,
       lines: 2,
       reasons: ["ci"],

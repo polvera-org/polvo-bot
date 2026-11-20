@@ -4,6 +4,7 @@ import {
   proposalCreateInput,
   proposalDecisionInput,
   proposalPatchInput,
+  proposalStackInput,
   type ProposalDecisionResult,
   type ProposalDto,
   type ProposalOutcome,
@@ -58,6 +59,23 @@ const BLOCKED_REFUSAL =
 const refuse = (reason: string, message: string) => new HttpError("conflict", message, { reason });
 const table = (ctx: Pick<MockContext, "db">) => ctx.db.table<ProposalRow>(PROPOSALS);
 
+/**
+ * The text's version, as the engine's (a hash of title, body and draft; FNV-1a here, the browser
+ * has no sync sha256). Only equality matters: an approval names the version its card showed.
+ */
+export function mockTextVersion(p: Pick<ProposalDto, "title" | "body" | "draft">): string {
+  let h = 0x811c9dc5;
+  for (const ch of JSON.stringify([p.title, p.body, p.draft])) {
+    h ^= ch.codePointAt(0) ?? 0;
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16).padStart(8, "0");
+}
+
+/** The row is still what the owner's card showed. */
+const sameAsSeen = (row: ProposalRow, seen: { tipSha?: string; textVersion?: string }) =>
+  row.tipSha === seen.tipSha && row.textVersion === seen.textVersion;
+
 /** Live ones bottom-up (each right after the one it sits on), then the last ten that ended. */
 function ordered(rows: readonly ProposalRow[]): ProposalRow[] {
   const live = rows.filter(isLive).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
@@ -92,7 +110,14 @@ const one = (ctx: MockContext, id: string) =>
   getInSpace<ProposalRow>(ctx, PROPOSALS, id, "Pull request proposal");
 
 function move(ctx: MockContext, row: ProposalRow, patch: Partial<ProposalRow>): ProposalRow {
-  return table(ctx).update(row.id, { ...patch, updatedAt: ctx.now() }) ?? row;
+  const next = { ...row, ...patch };
+  return (
+    table(ctx).update(row.id, {
+      ...patch,
+      textVersion: mockTextVersion(next),
+      updatedAt: ctx.now(),
+    }) ?? row
+  );
 }
 
 /** Proposals that sit on `row` and have not gone out become `blocked`, and the ones on those. */
@@ -352,6 +377,7 @@ function newRow(
     baseSha: sha(ctx),
     title,
     body: `The changes of ${title}.`,
+    textVersion: "",
     files: Math.max(1, o.child?.files ?? 0),
     lines: o.child ? o.child.additions + o.child.deletions : 10,
     reasons: [],
@@ -419,11 +445,8 @@ function propose(ctx: MockContext): ProposalRow {
       "limit",
       `This chat has ${PROPOSAL_LIVE_PER_LEAD} live pull request proposals, the most allowed. Withdraw one first.`,
     );
-  return table(ctx).insert({
-    ...newRow(ctx, { thread, child, lead, workspaceId }),
-    ...place,
-    ...text,
-  });
+  const row = { ...newRow(ctx, { thread, child, lead, workspaceId }), ...place, ...text };
+  return table(ctx).insert({ ...row, textVersion: mockTextVersion(row) });
 }
 
 /** Bottom of `top`'s stack first, up to `top`. */
@@ -482,6 +505,9 @@ export const routes = [
   route("POST", "/proposals/:id/decision", (ctx): ProposalDecisionResult => {
     const v = parse(proposalDecisionInput, ctx.body);
     const row = one(ctx, ctx.params.id ?? "");
+    // An approval holds for what the card showed: another commit or text is `changed`.
+    if (v.decision !== "reject" && !sameAsSeen(row, v))
+      return { proposal: strip(row), outcome: "changed" };
     if (v.decision !== "reject")
       return approve(ctx, row, {
         ...(v.note ? { note: v.note } : {}),
@@ -499,6 +525,8 @@ export const routes = [
   }),
 
   route("POST", "/proposals/:id/approve-stack", (ctx) => {
+    const v = parse(proposalStackInput, ctx.body);
+    const seen = new Map(v.items.map((i) => [i.id, i]));
     const top = one(ctx, ctx.params.id ?? "");
     const items: ProposalDecisionResult[] = [];
     for (const p of chainTo(ctx, top)) {
@@ -509,6 +537,11 @@ export const routes = [
         row.state === "failed" ||
         (row.state === "open" && row.unpushed);
       if (!waits) continue;
+      const shown = seen.get(row.id);
+      if (!shown || !sameAsSeen(row, shown)) {
+        items.push({ proposal: strip(row), outcome: "changed" });
+        break;
+      }
       const r = approve(ctx, row, {});
       items.push(r);
       if (r.outcome === "changed") break;

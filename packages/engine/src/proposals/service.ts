@@ -6,6 +6,13 @@
 //
 // Every change of one lead chat's proposals runs inside `locks` of that lead chat; publishing runs
 // outside it (it talks to the remote) and moves rows only by compare-and-set on the state.
+//
+// An owner's approval names what the owner looked at: the commit (`tipSha`) and the text's version
+// (`textVersion`, a hash of title, body and draft). A row that moved or was rewritten since is
+// answered `changed` inside the lock, before anything moves, so an agent's late refresh or edit is
+// never sent under an approval the owner gave to something else.
+import { createHash } from "node:crypto";
+
 import type { Disposable, EventBus, Logger, SpaceRef } from "@polvo/kernel";
 import {
   PROPOSAL_LIVE_UQ,
@@ -195,6 +202,27 @@ export interface ProposalUpdate {
 export type ProposalDecision = "approve" | "reject" | "retry";
 export type ProposalOutcome = "publishing" | "waiting_parent" | "changed" | "rejected";
 
+/** What the owner's card showed: the commit and the text's version. An approval holds for these. */
+export interface ProposalSeen {
+  tipSha: string;
+  textVersion: string;
+}
+
+/**
+ * The version of a proposal's text: title, body and draft, hashed. Any edit changes it, so an
+ * approval of one text is `changed` for another.
+ */
+export function proposalTextVersion(p: { title: string; body: string; draft: boolean }): string {
+  return createHash("sha256")
+    .update(JSON.stringify([p.title, p.body, p.draft]))
+    .digest("hex")
+    .slice(0, 16);
+}
+
+/** The row is still what the owner saw. */
+const sameAsSeen = (row: Proposal, seen: ProposalSeen): boolean =>
+  row.tipSha === seen.tipSha && proposalTextVersion(row) === seen.textVersion;
+
 /** The fields of the shared `ProposalDto`, with `Date` where the DTO has an ISO string. */
 export interface ProposalView {
   id: string;
@@ -212,6 +240,8 @@ export interface ProposalView {
   baseSha: string;
   title: string;
   body: string;
+  /** `proposalTextVersion` of title, body and draft: an approval sends it back. */
+  textVersion: string;
   files: number;
   lines: number;
   reasons: string[];
@@ -1025,14 +1055,17 @@ export function createProposals(d: ProposalDeps) {
    * proposal under it (`waiting_parent`), or finds the branch moved since (`changed`: re-pinned,
    * back to `proposed`). On an `open` row with new commits it pushes them. `retry` is `approve` for
    * a `failed` row. `reject` closes it; proposals stacked on it become `blocked`. Call only from
-   * the owner's route.
+   * the owner's route. `approve` and `retry` need `seen`, what the owner's card showed: a row whose
+   * commit or text differs from it is `changed` and nothing moves.
    */
   async function decide(
     space: SpaceRef,
     id: string,
-    o: { decision: ProposalDecision; note?: string; by: { userId: string } },
+    o: { decision: ProposalDecision; note?: string; seen?: ProposalSeen; by: { userId: string } },
   ): Promise<{ proposal: ProposalView; outcome: ProposalOutcome }> {
     await ready(space);
+    if (o.decision !== "reject" && !o.seen)
+      throw new EngineError("invalid", "Say which commit and text you approve.");
     const found = await mustRow(space, id);
     const r = await locks.run(found.leadThreadId, () => decideLocked(space, id, { ...o, wait: false }));
     return { proposal: await viewOf(space, r.proposal), outcome: r.outcome };
@@ -1046,8 +1079,8 @@ export function createProposals(d: ProposalDeps) {
       note?: string;
       by: { userId: string };
       wait: boolean;
-      /** The commit an approval card was for: another one is `changed`. */
-      expectTip?: string;
+      /** What the owner's card showed. Another commit or text is `changed`; required to approve. */
+      seen?: ProposalSeen | ((row: Proposal) => boolean);
     },
   ): Promise<{ proposal: Proposal; outcome: ProposalOutcome }> {
     const row = await mustRow(space, id);
@@ -1064,7 +1097,11 @@ export function createProposals(d: ProposalDeps) {
       await blockAbove(space, now);
       return { proposal: now, outcome: "rejected" };
     }
-    if (o.expectTip && row.tipSha !== o.expectTip) return { proposal: row, outcome: "changed" };
+    // Checked under the lead's lock, as every change of the row is: nothing can slip in between.
+    const seen = o.seen;
+    if (!seen) throw new EngineError("invalid", "Say which commit and text you approve.");
+    if (!(typeof seen === "function" ? seen(row) : sameAsSeen(row, seen)))
+      return { proposal: row, outcome: "changed" };
     return approveLocked(space, row, {
       userId: o.by.userId,
       ...(o.note !== undefined ? { note: o.note } : {}),
@@ -1075,12 +1112,14 @@ export function createProposals(d: ProposalDeps) {
 
   /**
    * "Approve stack": one approval per proposal, from the bottom of `id`'s stack up to `id`, each
-   * pinned to its own commit. Stops at the first that is not approved (moved, blocked, refused).
+   * pinned to the commit and text the owner saw (`seen`, by proposal id). Stops at the first that is
+   * not approved: one the owner did not see, or that moved or was rewritten since (`changed`), or
+   * one refused (blocked).
    */
   async function approveStack(
     space: SpaceRef,
     id: string,
-    o: { by: { userId: string } },
+    o: { seen: ReadonlyMap<string, ProposalSeen>; by: { userId: string } },
   ): Promise<{ proposal: ProposalView; outcome: ProposalOutcome }[]> {
     await ready(space);
     const found = await mustRow(space, id);
@@ -1095,10 +1134,13 @@ export function createProposals(d: ProposalDeps) {
           row.state === "failed" ||
           (row.state === "open" && !!row.pushedSha && row.pushedSha !== row.tipSha);
         if (!waits) continue;
-        const r = await approveLocked(space, (await mustRow(space, row.id)), {
-          userId: o.by.userId,
-          wait: false,
-        });
+        const now = await mustRow(space, row.id);
+        const seen = o.seen.get(row.id);
+        if (!seen || !sameAsSeen(now, seen)) {
+          out.push({ proposal: now, outcome: "changed" });
+          break;
+        }
+        const r = await approveLocked(space, now, { userId: o.by.userId, wait: false });
         out.push(r);
         if (r.outcome === "changed") break;
       }
@@ -1111,12 +1153,13 @@ export function createProposals(d: ProposalDeps) {
 
   /**
    * The legacy approval card of the owner's "Open a pull request" (`requestPr`), approved: the same
-   * decision as `decide("approve")`, for the commit the card showed, and waits for the publish.
+   * decision as `decide("approve")`, for the commit, title and description the card showed (and
+   * its text version when the card has one), and waits for the publish.
    */
   async function approveFromCard(
     space: SpaceRef,
     id: string,
-    o: { userId: string; tipSha: string },
+    o: { userId: string; tipSha: string; title: string; body: string; textVersion?: string },
   ): Promise<ProposalOutcome> {
     await ready(space);
     const found = await mustRow(space, id);
@@ -1125,7 +1168,11 @@ export function createProposals(d: ProposalDeps) {
         decision: found.state === "failed" ? "retry" : "approve",
         by: { userId: o.userId },
         wait: false,
-        expectTip: o.tipSha,
+        seen: (row) =>
+          row.tipSha === o.tipSha &&
+          row.title === o.title &&
+          row.body === o.body &&
+          (o.textVersion === undefined || proposalTextVersion(row) === o.textVersion),
       }),
     );
     await tasks.idle();
@@ -1666,6 +1713,7 @@ function viewOfRow(
     baseSha: r.baseSha,
     title: r.title,
     body: r.body,
+    textVersion: proposalTextVersion(r),
     files: r.files,
     lines: r.lines,
     reasons: [...r.reasons],

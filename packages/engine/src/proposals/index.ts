@@ -21,6 +21,7 @@ export {
   cleanTitle,
   createProposals,
   isWaiting,
+  proposalTextVersion,
 } from "./service.js";
 export type {
   ProposalActor,
@@ -29,6 +30,7 @@ export type {
   ProposalDeps,
   ProposalOutcome,
   ProposalRefusal,
+  ProposalSeen,
   ProposalSessionOps,
   ProposalUpdate,
   ProposalView,

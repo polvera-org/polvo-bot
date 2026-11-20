@@ -34,6 +34,13 @@ describe.skipIf(!reachable)("pull request watcher", () => {
   let credentialId: string;
   const p = (): Proposals => t.engine.internals.actions.proposals;
   const by = () => ({ userId: t.ownerId });
+  /** What a card shows now: its commit and its text version. */
+  const seenOf = (v: { tipSha: string; textVersion: string }) => ({ tipSha: v.tipSha, textVersion: v.textVersion });
+  /** The owner approves the proposal as it is now (as the card in front of them shows it). */
+  const approve = async (id: string, decision: "approve" | "retry" = "approve") =>
+    p().decide(t.space, id, { decision, seen: seenOf((await p().get(t.space, id))!), by: by() });
+  /** Every live card of the space, as the owner sees them now. */
+  const seenAll = async () => new Map((await p().list(t.space)).map((v) => [v.id, seenOf(v)]));
   const owner = () => ({ kind: "owner" as const, userId: t.ownerId });
 
   /** GitHub's side: the pull requests by number, and every call. */
@@ -157,7 +164,7 @@ describe.skipIf(!reachable)("pull request watcher", () => {
       body: "",
       by: owner(),
     });
-    await p().approveStack(t.space, upper.id, { by: by() });
+    await p().approveStack(t.space, upper.id, { seen: await seenAll(), by: by() });
     await t.settle();
     const [lower, up] = await Promise.all([p().get(t.space, upper.parentId!), p().get(t.space, upper.id)]);
     expect([lower!.state, up!.state]).toEqual(["open", "open"]);
@@ -223,7 +230,7 @@ describe.skipIf(!reachable)("pull request watcher", () => {
     put(f.childDir, "synced.md", "synced\n");
     await p().propose(t.space, { sourceThreadId: f.child.childThreadId, title: "Upper, synced", body: "Now on main.", by: owner() });
     patches = [];
-    await p().decide(t.space, upperId, { decision: "approve", by: by() });
+    await approve(upperId);
     await t.settle();
     const after = (await p().get(t.space, upperId))!;
     expect(after).toMatchObject({ state: "open", unpushed: false, note: null });
@@ -255,7 +262,7 @@ describe.skipIf(!reachable)("pull request watcher", () => {
     const f = await family(t, { leadSteps: [{ writeFile: { path: "lead.md", content: "lead\n" } }] });
     put(f.childDir, "child.md", "child\n");
     const upper = await p().propose(t.space, { sourceThreadId: f.child.childThreadId, title: "Up", body: "", by: owner() });
-    await p().decide(t.space, upper.parentId!, { decision: "approve", by: by() });
+    await approve(upper.parentId!);
     await t.settle();
     const lower = (await p().get(t.space, upper.parentId!))!;
     expect(lower.state).toBe("open");
@@ -270,7 +277,7 @@ describe.skipIf(!reachable)("pull request watcher", () => {
     const f = await family(t, { leadSteps: [{ writeFile: { path: "lead.md", content: "lead\n" } }] });
     put(f.childDir, "child.md", "child\n");
     const upper = await p().propose(t.space, { sourceThreadId: f.child.childThreadId, title: "Later", body: "", by: owner() });
-    await p().decide(t.space, upper.parentId!, { decision: "approve", by: by() });
+    await approve(upper.parentId!);
     await t.settle();
     const lower = (await p().get(t.space, upper.parentId!))!;
     merge(lower.prNumber!, "merge");
@@ -285,7 +292,7 @@ describe.skipIf(!reachable)("pull request watcher", () => {
     await leadRun(t, lead, [{ writeFile: { path: "solo.md", content: "solo\n" } }]);
     const { threadId } = await t.engine.threads.open(t.space, lead.id);
     const made = await p().propose(t.space, { sourceThreadId: threadId, title: "Solo", body: "", by: owner() });
-    await p().decide(t.space, made.id, { decision: "approve", by: by() });
+    await approve(made.id);
     await t.settle();
     const row = (await p().get(t.space, made.id))!;
     expect(row.state).toBe("open");

@@ -113,6 +113,11 @@ export const proposalSchema = z.object({
   baseSha: z.string(),
   title: z.string(),
   body: z.string(),
+  /**
+   * The version of title, body and draft (a hash). An approval sends it back with `tipSha`: the
+   * server answers `changed` when either moved since the owner's card was drawn.
+   */
+  textVersion: z.string(),
   files: z.number().int().nonnegative(),
   lines: z.number().int().nonnegative(),
   /** Warnings, as the review queue's reasons. */
@@ -171,19 +176,53 @@ export const proposalPatchInput = z
   });
 export type ProposalPatchInput = z.input<typeof proposalPatchInput>;
 
-/** POST /api/proposals/:id/decision. Owner only. `retry` is for a `failed` proposal. */
+const sha = z.string().regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/, "A full commit id.");
+const textVersion = z.string().min(1).max(64);
+
+/** What the owner's card showed: the commit and the text version. An approval holds for these. */
+export const proposalSeenSchema = z.object({ tipSha: sha, textVersion });
+export type ProposalSeen = z.infer<typeof proposalSeenSchema>;
+
+/**
+ * POST /api/proposals/:id/decision. Owner only. `retry` is for a `failed` proposal. `approve` and
+ * `retry` carry what the card showed (`tipSha`, `textVersion`): when the proposal moved or its
+ * text changed since, the answer is `changed` and nothing goes out.
+ */
 export const PROPOSAL_DECISIONS = ["approve", "reject", "retry"] as const;
 export type ProposalDecision = (typeof PROPOSAL_DECISIONS)[number];
-export const proposalDecisionInput = z.object({
-  decision: z.enum(PROPOSAL_DECISIONS),
-  note: z.string().trim().max(4000).optional(),
-});
+export const proposalDecisionInput = z
+  .object({
+    decision: z.enum(PROPOSAL_DECISIONS),
+    note: z.string().trim().max(4000).optional(),
+    tipSha: sha.optional(),
+    textVersion: textVersion.optional(),
+  })
+  .refine(
+    (v) => v.decision === "reject" || (v.tipSha !== undefined && v.textVersion !== undefined),
+    {
+      message: "Approving needs the commit and text version the card showed.",
+      path: ["tipSha"],
+    },
+  );
 export type ProposalDecisionInput = z.input<typeof proposalDecisionInput>;
 
 /**
+ * POST /api/proposals/:id/approve-stack: what each card of the stack showed. A proposal the stack
+ * would approve that is not listed, or that moved or changed since, stops it with `changed`.
+ */
+export const proposalStackInput = z.object({
+  items: z
+    .array(proposalSeenSchema.extend({ id: z.uuid() }))
+    .min(1)
+    .max(50),
+});
+export type ProposalStackInput = z.input<typeof proposalStackInput>;
+
+/**
  * What a decision did. `publishing`: approved and on its way out. `waiting_parent`: approved; it
- * publishes when the proposal under it is open. `changed`: the branch moved since it was
- * proposed, so it went back to `proposed`. `rejected`: the owner said no.
+ * publishes when the proposal under it is open. `changed`: the commit or the text is not what the
+ * owner's card showed (or the branch moved since it was proposed, and it went back to
+ * `proposed`): nothing went out; look again. `rejected`: the owner said no.
  */
 export const PROPOSAL_OUTCOMES = ["publishing", "waiting_parent", "changed", "rejected"] as const;
 export type ProposalOutcome = (typeof PROPOSAL_OUTCOMES)[number];

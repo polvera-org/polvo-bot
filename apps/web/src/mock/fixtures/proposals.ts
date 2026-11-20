@@ -1,6 +1,6 @@
 import type { ProposalDto } from "@polvo/shared";
 
-import type { ProposalRow } from "../domains/proposals";
+import { mockTextVersion, type ProposalRow } from "../domains/proposals";
 import { fid } from "../ids";
 import { AGENT, ago, K, SPACE, WORKSPACE } from "./ids";
 import { CHAT, CHILD, CHILD_CHAT } from "./orchestration";
@@ -37,7 +37,7 @@ const base = (
     Partial<ProposalDto> & { minutesAgo: number },
 ): ProposalRow => {
   const { minutesAgo, ...rest } = o;
-  return {
+  const row: ProposalRow = {
     spaceId: SPACE.polvera,
     childId: null,
     parentId: null,
@@ -61,8 +61,10 @@ const base = (
     createdAt: ago(0, 0, minutesAgo),
     updatedAt: ago(0, 0, minutesAgo),
     decidedAt: null,
+    textVersion: "",
     ...rest,
   };
+  return { ...row, textVersion: mockTextVersion(row) };
 };
 
 const lesson = (threadId: string, title: string) => ({

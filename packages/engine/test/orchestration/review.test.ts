@@ -392,6 +392,7 @@ describe.skipIf(!reachable)("an independent child", () => {
     });
     const decided = await proposals().decide(t.space, proposal!.id, {
       decision: "approve",
+      seen: { tipSha: proposal!.tipSha, textVersion: proposal!.textVersion },
       by: by(t),
     });
     expect(decided.outcome).toBe("publishing");

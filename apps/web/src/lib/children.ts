@@ -445,7 +445,7 @@ export function proposalOutcomeWords(outcome: ProposalOutcome): {
       };
     case "changed":
       return {
-        title: "It changed since you looked. Review it again.",
+        title: "It changed since you looked, so nothing went out. Look at it again.",
         variant: "warning",
       };
     case "rejected":

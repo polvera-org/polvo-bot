@@ -47,6 +47,7 @@ function proposal(n: number, o: Partial<ProposalDto> = {}): ProposalDto {
     baseSha: "b".repeat(40),
     title: `Task ${n}`,
     body: "What it does.",
+    textVersion: `v${n}`,
     files: 2,
     lines: 30,
     reasons: [],
@@ -137,9 +138,10 @@ describe("the proposal calls, as the API takes them", () => {
     await proposeFromThread(LEAD_CHAT, { workspaceId: WS, stack: "none" });
     await getProposal(id(1));
     await updateProposal(id(1), { title: "New", draft: true });
+    const seen = { tipSha: "a".repeat(40), textVersion: "v1" };
     await decideProposal(id(1), { decision: "reject", note: "No." });
-    await decideProposal(id(1), { decision: "retry" });
-    await approveProposalStack(id(1));
+    await decideProposal(id(1), { decision: "retry", ...seen });
+    await approveProposalStack(id(1), { items: [{ id: id(1), ...seen }] });
     await withdrawProposal(id(1));
     expect(calls.map((c) => [c.method, c.path, c.body])).toEqual([
       ["GET", `/api/threads/${LEAD_CHAT}/proposals`, undefined],
@@ -147,8 +149,8 @@ describe("the proposal calls, as the API takes them", () => {
       ["GET", `/api/proposals/${id(1)}`, undefined],
       ["PATCH", `/api/proposals/${id(1)}`, { title: "New", draft: true }],
       ["POST", `/api/proposals/${id(1)}/decision`, { decision: "reject", note: "No." }],
-      ["POST", `/api/proposals/${id(1)}/decision`, { decision: "retry" }],
-      ["POST", `/api/proposals/${id(1)}/approve-stack`, undefined],
+      ["POST", `/api/proposals/${id(1)}/decision`, { decision: "retry", ...seen }],
+      ["POST", `/api/proposals/${id(1)}/approve-stack`, { items: [{ id: id(1), ...seen }] }],
       ["POST", `/api/proposals/${id(1)}/withdraw`, undefined],
     ]);
   });
@@ -168,19 +170,57 @@ describe("the stack against the API's answers", () => {
     return { u, stack };
   }
 
-  it("a branch that moved since: says to look again", async () => {
-    stubApi(
+  it("approve sends what the card showed; changed since: reads it again and says to look again", async () => {
+    let shown = proposal(1);
+    const calls = stubApi(
       (c) =>
-        list([proposal(1)])(c) ??
+        list([shown])(c) ??
         (c.path.endsWith("/decision")
-          ? { body: { proposal: proposal(1, { note: "It changed." }), outcome: "changed" } }
+          ? { body: { proposal: proposal(1, { title: "Task 1, rewritten" }), outcome: "changed" } }
           : undefined),
     );
     const { u, stack } = await open();
+    // The agent rewrote it after this card was drawn: the next read shows the new text.
+    shown = proposal(1, { title: "Task 1, rewritten", textVersion: "v1b" });
     await u.click(within(stack).getByRole("button", { name: "Approve" }));
     expect(
-      await screen.findByText("It changed since you looked. Review it again."),
+      await screen.findByText(
+        "It changed since you looked, so nothing went out. Look at it again.",
+      ),
     ).toBeInTheDocument();
+    expect(calls.find((c) => c.path.endsWith("/decision"))?.body).toEqual({
+      decision: "approve",
+      tipSha: "a".repeat(40),
+      textVersion: "v1",
+    });
+    await waitFor(() => expect(within(stack).getByText("Task 1, rewritten")).toBeInTheDocument());
+  });
+
+  it("approve stack sends each card's commit and text, bottom first", async () => {
+    const calls = stubApi(
+      (c) =>
+        list([
+          proposal(1),
+          proposal(2, {
+            parentId: id(1),
+            baseKind: "stack",
+            baseBranch: "polvo/task-1",
+            tipSha: "c".repeat(40),
+          }),
+        ])(c) ?? (c.path.endsWith("/approve-stack") ? { body: { items: [] } } : undefined),
+    );
+    const { u, stack } = await open();
+    await u.click(within(stack).getByRole("button", { name: "Approve stack" }));
+    const dialog = await screen.findByRole("dialog", { name: "Approve these 2 pull requests?" });
+    await u.click(within(dialog).getByRole("button", { name: "Approve 2" }));
+    await waitFor(() =>
+      expect(calls.find((c) => c.path.endsWith("/approve-stack"))?.body).toEqual({
+        items: [
+          { id: id(1), tipSha: "a".repeat(40), textVersion: "v1" },
+          { id: id(2), tipSha: "c".repeat(40), textVersion: "v2" },
+        ],
+      }),
+    );
   });
 
   it("an upper one approved before the lower one is open: says it waits", async () => {

@@ -78,10 +78,13 @@ export interface PrBinding {
   body: string;
   /**
    * The owner's "Open a pull request" makes a proposal and this card approves it (pr-proposals
-   * design 2.3): approving the card is `proposals.decide("approve")` for `tipSha`. Absent on a
-   * "Push branch" card, a card of an extra folder, and cards made before proposals.
+   * design 2.3): approving the card is `proposals.decide("approve")` for `tipSha`, `title` and
+   * `body`. Absent on a "Push branch" card, a card of an extra folder, and cards made before
+   * proposals.
    */
   proposalId?: string;
+  /** The proposal's text version when the card was made (title, body and draft). */
+  textVersion?: string;
 }
 
 /** What an approved push or pull request did (orchestration design 12.3, `onPublished`). */
@@ -653,6 +656,7 @@ export function createSessionActions(d: SessionActionsDeps) {
         title: p.title,
         body: p.body,
         proposalId: p.id,
+        textVersion: p.textVersion,
       };
       const stacked = p.baseKind === "stack";
       return approvals.request(space, {
@@ -888,11 +892,14 @@ export function createSessionActions(d: SessionActionsDeps) {
       const outcome = await proposals.approveFromCard(space, proposalId, {
         userId: approval.decidedBy ?? "",
         tipSha: b.tipSha,
+        title: b.title,
+        body: b.body,
+        ...(b.textVersion ? { textVersion: b.textVersion } : {}),
       });
       if (outcome === "changed") {
-        error = "the branch changed after the approval";
+        error = "the branch or its text changed after the card was made";
         await say(
-          "Nothing was pushed: the branch changed after you approved. Ask again to push the new state.",
+          "Nothing was pushed: the branch or the pull request's text changed after this card was made. Ask again to see and approve what would go out now.",
         );
       } else if (outcome === "waiting_parent")
         await say("Approved. It goes out once the pull request under it is open.");

@@ -45,6 +45,7 @@ import type { FakeHarness, FakeScript, FakeStep, FakeToolResult } from "@polvo/k
 import {
   childListSchema,
   proposalDecisionResult,
+  proposalSchema,
   reviewDecisionResult,
   reviewListSchema,
 } from "@polvo/shared";
@@ -581,7 +582,13 @@ describe.skipIf(!reachable)("orchestration end to end", () => {
       actions: ["approve", "reject", "open"],
       state: "waiting",
     });
-    const yes = await c.post(`/api/proposals/${entry.sourceId}/decision`, { decision: "approve" });
+    // The approval names the commit and text of the card the owner looked at.
+    const shown = proposalSchema.parse((await c.get(`/api/proposals/${entry.sourceId}`)).json);
+    const yes = await c.post(`/api/proposals/${entry.sourceId}/decision`, {
+      decision: "approve",
+      tipSha: shown.tipSha,
+      textVersion: shown.textVersion,
+    });
     expect(yes.status, yes.text).toBe(200);
     expect(proposalDecisionResult.parse(yes.json).outcome).toBe("publishing");
     const pr = await until(async () => {
