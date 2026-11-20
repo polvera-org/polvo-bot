@@ -2,7 +2,9 @@
 // (`POLVO_GITHUB_API_BASE`). State is plain data the test edits; every write is recorded. With
 // `gitRoot` it also serves bare repositories over smart HTTP through `git http-backend`, so a
 // managed workspace can clone from it and a fix branch can be pushed to it
-// (`POLVO_GITHUB_GIT_BASE`); `gitPull` and `pushToHead` make real pull requests there.
+// (`POLVO_GITHUB_GIT_BASE`); `gitPull` and `pushToHead` make real pull requests there. Every ref
+// update a push asks for (over smart HTTP, or `receive` without a bare repository) is recorded in
+// `refUpdates` with whether it was a fast-forward, so a test can assert nothing was ever forced.
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -10,6 +12,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { gunzipSync } from "node:zlib";
 
 /** git with no user or system config, as a fixed author. Throws on failure. */
 function runGit(cwd: string, ...args: string[]): string {
@@ -124,6 +127,22 @@ export interface FakeGithubState {
   failNext: { prefix: string; status: number; count: number }[];
   /** Every push over smart HTTP: the repo and whether the token was accepted. */
   pushes: { repo: string; token: string | null; accepted: boolean }[];
+  /** Every ref update a push asked for, smart HTTP or `receive`, in order. */
+  refUpdates: FakeRefUpdate[];
+}
+
+export interface FakeRefUpdate {
+  repo: string;
+  /** `refs/heads/<branch>`. */
+  ref: string;
+  /** The tip before; null: the push created the ref. */
+  before: string | null;
+  /** The tip asked for; null: the push deleted the ref. */
+  after: string | null;
+  /** The old tip is not an ancestor of the new one (a forced update), or the ref was deleted. */
+  forced: boolean;
+  /** The ref holds `after` now. */
+  applied: boolean;
 }
 
 export interface FakeGithub {
@@ -149,6 +168,12 @@ export interface FakeGithub {
   ): FakePull;
   /** With `gitRoot`: the author pushes again to the PR's branch (its head moves). */
   pushToHead(fullName: string, number: number, files: Record<string, string>, message?: string): FakePull;
+  /**
+   * Without a bare repository: a push of `commit` to `branch`, as GitHub takes it. A branch that
+   * exists moves only by a fast-forward (its tip is one of the commit's parents) unless `force`.
+   * Open PRs on that branch get the new head. Recorded in `refUpdates`. Throws when refused.
+   */
+  receive(fullName: string, branch: string, commit: FakeCommit, o?: { force?: boolean }): FakeRefUpdate;
   close(): Promise<void>;
 }
 
@@ -206,7 +231,7 @@ function pullJson(repo: FakeRepo, p: FakePull, url: string) {
 }
 
 export async function startFakeGithub(o: { gitRoot?: string; port?: number } = {}): Promise<FakeGithub> {
-  const state: FakeGithubState = { tokens: {}, repos: {}, requests: [], writes: [], rateRemaining: 5000, failNext: [], pushes: [] };
+  const state: FakeGithubState = { tokens: {}, repos: {}, requests: [], writes: [], rateRemaining: 5000, failNext: [], pushes: [], refUpdates: [] };
   /** Push access: the repo says so, else the token's Contents permission. */
   const canPush = (repo: FakeRepo, t: FakeToken) => repo.push ?? RANK[t.permissions?.contents ?? "write"] >= RANK.write;
   const bareOf = (fullName: string) => (o.gitRoot ? join(o.gitRoot, `${fullName}.git`) : null);
@@ -450,7 +475,59 @@ export async function startFakeGithub(o: { gitRoot?: string; port?: number } = {
         res.writeHead(403, { "content-type": "text/plain" });
         return void res.end("Permission to push denied.");
       }
+      if (path.endsWith("/git-receive-pack") && repo) return void receivePack(req, res, path, query, repo.full_name);
     }
+    backend(req, res, path, query);
+  }
+
+  /** The commands of a receive-pack request: `<old> <new> <ref>` pkt-lines up to the flush. */
+  function pushCommands(body: Buffer, gzip: boolean): { before: string; after: string; ref: string }[] {
+    let data: Buffer;
+    try {
+      data = gzip ? gunzipSync(body) : body;
+    } catch {
+      return [];
+    }
+    const out: { before: string; after: string; ref: string }[] = [];
+    let at = 0;
+    while (at + 4 <= data.length) {
+      const len = parseInt(data.subarray(at, at + 4).toString("ascii"), 16);
+      if (!Number.isFinite(len) || len === 0) break;
+      const line = data.subarray(at + 4, at + len).toString("utf8").split("\0")[0]!.trim();
+      at += len;
+      const c = /^([0-9a-f]{40}) ([0-9a-f]{40}) (refs\/\S+)$/.exec(line);
+      if (c) out.push({ before: c[1]!, after: c[2]!, ref: c[3]! });
+    }
+    return out;
+  }
+
+  /** A push over smart HTTP: the body is read whole, its ref updates recorded once it lands. */
+  function receivePack(req: IncomingMessage, res: ServerResponse, path: string, query: string, fullName: string): void {
+    const chunks: Buffer[] = [];
+    req.on("data", (c: Buffer) => chunks.push(c));
+    req.on("end", () => {
+      const body = Buffer.concat(chunks);
+      const commands = pushCommands(body, /gzip/i.test(String(req.headers["content-encoding"] ?? "")));
+      backend(req, res, path, query, body, () => {
+        const bare = bareOf(fullName)!;
+        const tip = (ref: string) => {
+          const r = spawnSync("git", ["--git-dir", bare, "rev-parse", "--verify", "-q", ref], { encoding: "utf8" });
+          return r.status === 0 ? r.stdout.trim() : null;
+        };
+        for (const c of commands) {
+          const before = /^0+$/.test(c.before) ? null : c.before;
+          const after = /^0+$/.test(c.after) ? null : c.after;
+          const ff =
+            after !== null &&
+            (before === null || spawnSync("git", ["--git-dir", bare, "merge-base", "--is-ancestor", before, after]).status === 0);
+          state.refUpdates.push({ repo: fullName, ref: c.ref, before, after, forced: !ff, applied: tip(c.ref) === after });
+        }
+      });
+    });
+  }
+
+  /** `git http-backend` (CGI) for one request. `body`: already read; `done`: after the response. */
+  function backend(req: IncomingMessage, res: ServerResponse, path: string, query: string, body?: Buffer, done?: () => void): void {
     const cgi = spawn("git", ["http-backend"], {
       env: {
         ...process.env,
@@ -463,7 +540,8 @@ export async function startFakeGithub(o: { gitRoot?: string; port?: number } = {
         REMOTE_USER: "fake",
       },
     });
-    req.pipe(cgi.stdin);
+    if (body) cgi.stdin.end(body);
+    else req.pipe(cgi.stdin);
     let head = Buffer.alloc(0);
     let headersDone = false;
     cgi.stdout.on("data", (chunk: Buffer) => {
@@ -484,7 +562,10 @@ export async function startFakeGithub(o: { gitRoot?: string; port?: number } = {
       res.statusCode = status;
       res.write(head.subarray(end + 4));
     });
-    cgi.on("close", () => res.end());
+    cgi.on("close", () => {
+      done?.();
+      res.end();
+    });
     cgi.on("error", () => {
       if (!res.headersSent) res.writeHead(500);
       res.end();
@@ -607,6 +688,23 @@ export async function startFakeGithub(o: { gitRoot?: string; port?: number } = {
       } finally {
         rmSync(work, { recursive: true, force: true });
       }
+    },
+    receive(fullName, branch, commit, o = {}) {
+      const repo = state.repos[fullName] ?? addRepo(fullName);
+      const ref = `refs/heads/${branch}`;
+      const open = repo.pulls.filter((p) => p.head.ref === branch && (p.state ?? "open") === "open" && p.head.repo?.full_name === fullName);
+      const before = repo.branches?.[branch]?.sha ?? open[0]?.head.sha ?? null;
+      const ff = before === null || (commit.parents ?? []).includes(before);
+      const update: FakeRefUpdate = { repo: fullName, ref, before, after: commit.sha, forced: !ff, applied: ff || o.force === true };
+      state.refUpdates.push(update);
+      if (!update.applied) throw new Error(`fake GitHub: ${ref} is not a fast-forward of ${before}; refused`);
+      repo.branches = { ...repo.branches, [branch]: { sha: commit.sha, message: commit.message, ...(commit.parents ? { parents: commit.parents } : {}) } };
+      if (!repo.commits.some((c) => c.sha === commit.sha)) repo.commits.push(commit);
+      for (const p of open) {
+        p.head = { ...p.head, sha: commit.sha };
+        p.updated_at = now();
+      }
+      return update;
     },
     close: () =>
       new Promise<void>((resolve, reject) => {

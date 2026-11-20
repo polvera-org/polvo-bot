@@ -102,12 +102,59 @@ describe.skipIf(!hasGit)("fake GitHub over git", () => {
     expect(refused.status).toBe(403);
   });
 
+  it("records every ref a push asks for, and tells a fast-forward from a forced update", async () => {
+    const url = `${gh.gitUrl}/acme/app.git`;
+    const authed = url.replace("http://", `http://x-access-token:${TOKEN}@`);
+    const c = join(work, "c");
+    const from = gh.state.refUpdates.length;
+    expect((await git(c, "checkout", "-q", "-b", "polvo/landing", "FETCH_HEAD")).status).toBe(0);
+    expect((await git(c, "push", "-q", authed, "HEAD:refs/heads/polvo/landing")).status).toBe(0);
+    writeFileSync(join(c, "src", "a.ts"), "export const a = 3;\n");
+    expect((await git(c, "commit", "-qam", "fix")).status).toBe(0);
+    expect((await git(c, "push", "-q", authed, "HEAD:refs/heads/polvo/landing")).status).toBe(0);
+    expect((await git(c, "reset", "-q", "--hard", "HEAD~1")).status).toBe(0);
+    writeFileSync(join(c, "src", "a.ts"), "export const a = 4;\n");
+    expect((await git(c, "commit", "-qam", "rewrite")).status).toBe(0);
+    // Not a fast-forward: git refuses it without force; with force the fake records it as forced.
+    expect((await git(c, "push", "-q", authed, "HEAD:refs/heads/polvo/landing")).status).not.toBe(0);
+    expect((await git(c, "push", "-q", "-f", authed, "HEAD:refs/heads/polvo/landing")).status).toBe(0);
+    const got = gh.state.refUpdates.slice(from);
+    expect(got.map((u) => [u.ref, u.before === null, u.forced, u.applied])).toEqual([
+      ["refs/heads/polvo/landing", true, false, true],
+      ["refs/heads/polvo/landing", false, false, true],
+      ["refs/heads/polvo/landing", false, true, true],
+    ]);
+  });
+
   it("moves a PR's head when the author pushes again", () => {
     const before = gh.state.repos["acme/app"]!.pulls.find((p) => p.number === 1)!.head.sha;
     const after = gh.pushToHead("acme/app", 1, { "src/b.ts": "b\n" });
     expect(after.head.sha).not.toBe(before);
     const r = spawnSync("git", ["--git-dir", join(root, "acme/app.git"), "rev-parse", "refs/pull/1/head"], { encoding: "utf8" });
     expect(r.stdout.trim()).toBe(after.head.sha);
+  });
+});
+
+describe("fake GitHub receiving a push without a bare repository", () => {
+  let gh: FakeGithub;
+  beforeAll(async () => {
+    gh = await startFakeGithub();
+  });
+  afterAll(async () => {
+    await gh?.close();
+  });
+
+  it("moves a branch and its open PR's head only by a fast-forward, and records each update", () => {
+    const a = "a".repeat(40);
+    const b = "b".repeat(40);
+    const c = "c".repeat(40);
+    gh.pull("acme/app", { number: 1, sha: a, head: { ref: "polvo/work", sha: a, repo: { full_name: "acme/app" } } });
+    expect(gh.receive("acme/app", "polvo/work", { sha: b, message: "fix", parents: [a] })).toMatchObject({ before: a, after: b, forced: false, applied: true });
+    expect(gh.state.repos["acme/app"]!.pulls[0]!.head.sha).toBe(b);
+    expect(() => gh.receive("acme/app", "polvo/work", { sha: c, message: "rewrite", parents: [a] })).toThrow(/not a fast-forward/);
+    expect(gh.state.repos["acme/app"]!.pulls[0]!.head.sha).toBe(b);
+    expect(gh.state.refUpdates.at(-1)).toMatchObject({ before: b, after: c, forced: true, applied: false });
+    expect(gh.receive("acme/app", "polvo/work", { sha: c, message: "rewrite", parents: [a] }, { force: true })).toMatchObject({ forced: true, applied: true });
   });
 });
 
