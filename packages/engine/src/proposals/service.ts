@@ -96,6 +96,8 @@ const ALL: readonly ProposalState[] = [
 /** What the owner may reject, and what whoever proposed it may withdraw. */
 const REJECTABLE: readonly ProposalState[] = ["proposed", "approved", "failed", "blocked"];
 const WITHDRAWABLE: readonly ProposalState[] = ["proposed", "failed", "blocked"];
+/** What moves onto the next base down when the proposal under it merged. */
+const RETARGETABLE: readonly ProposalState[] = ["open", "proposed", "approved", "failed"];
 
 /**
  * `EngineError.detail.reason` of a refused proposal call. The agent tools (S6) turn them into tool
@@ -137,6 +139,13 @@ export const STALE_NOTE = "The branch changed after it was proposed. Approve the
 /** An approval refused because the chat's folder has unsaved changes (they could not go out). */
 export const UNSAVED_NOTE =
   "The folder has unsaved changes. Keep or discard them first, then approve again.";
+/**
+ * The pull request under it merged as a squash or a rebase: this branch still holds the lower
+ * one's original commits, so its pull request lists them too until the chat is synced with its new
+ * base (design 2.5: v1 says so; it never rewrites the branch).
+ */
+export const NEEDS_SYNC_NOTE =
+  "The pull request under it was squashed or rebased when it merged, so this one still lists those commits. Fetch and sync this chat, then approve the update.";
 const BLOCKED_NOTE = "The pull request under it will not land.";
 const INTERRUPTED = "A restart interrupted the push. Retry it.";
 
@@ -1168,6 +1177,29 @@ export function createProposals(d: ProposalDeps) {
     ).then(() => undefined);
 
   /**
+   * The title and body of an open pull request, as approved, sent with its update (`PATCH`). A
+   * folder without a token credential sends nothing; a refusal is logged and the push still counts.
+   */
+  async function sendText(space: SpaceRef, workspace: Workspace, row: Proposal, number: number) {
+    const remoteUrl = workspace.remoteUrl;
+    if (!workspace.pushCredentialId || !remoteUrl) return;
+    try {
+      const r = await d.credentials.withGitAuth(space, workspace.pushCredentialId, (auth) =>
+        auth.kind === "token"
+          ? workspaces.updatePr({ remoteUrl, number, token: auth.token, title: row.title, body: row.body })
+          : Promise.resolve(null),
+      );
+      if (r && !r.ok)
+        log.warn(
+          { proposalId: row.id, reason: r.reason, status: r.status },
+          "the pull request's title and body were not updated",
+        );
+    } catch (err) {
+      log.warn({ proposalId: row.id, err: redactErr(err) }, "the pull request's title and body were not updated");
+    }
+  }
+
+  /**
    * Pushes a `publishing` row's pinned commit and opens its pull request; `open` or `failed` after.
    * The source chat hears how it went (as the approval cards did), and the proposals that waited
    * on this one go out next, bottom-up.
@@ -1208,6 +1240,8 @@ export function createProposals(d: ProposalDeps) {
       });
       const prUrl = out.prUrl ?? row.prUrl;
       const prNumber = out.prNumber ?? row.prNumber;
+      // An approved update of an open pull request also sends the title and body it was approved with.
+      if (update && prNumber) await sendText(space, workspace, row, prNumber);
       // The chat hears it first: by the time anyone sees the row open, the note is there.
       const opened = { ...(out.prUrl ? { prUrl: out.prUrl, changes: "pr_open" as const } : {}), tipSha: row.tipSha };
       await db(space, (t) => updateSession(t, pin.session.id, opened)).catch((err: unknown) =>
@@ -1239,6 +1273,8 @@ export function createProposals(d: ProposalDeps) {
           prNumber,
           error: null,
         },
+        // The update the note asked for went out.
+        ...(update && row.note === NEEDS_SYNC_NOTE ? { note: null } : {}),
         actor: by,
         action: "proposal.publish",
         detail: { ok: true, remoteBranch: out.remoteBranch, prUrl, update },
@@ -1366,6 +1402,99 @@ export function createProposals(d: ProposalDeps) {
     if (row.state === "open") await publishAbove(space, row);
   }
 
+  /**
+   * The proposal `lower` merged (the watcher, S8): `id`, stacked on it, now sits on what `lower`
+   * sat on (its own lower proposal, or the folder's base branch). On an `open` row the watcher has
+   * moved the pull request's base on GitHub first (`prMoved`); this moves no code. `needsSync`:
+   * `lower` was squashed or rebased, so this branch still holds its commits: the row says so
+   * (`NEEDS_SYNC_NOTE`), and an approved one goes back to `proposed` for a fresh look. An approved
+   * one that may go out now does. Audited (`proposal.retarget`, from and to), and the lead chat
+   * hears it. Null when the row no longer sits on `lower`.
+   */
+  async function retarget(
+    space: SpaceRef,
+    id: string,
+    o: { lower: Proposal; needsSync: boolean; prMoved: boolean },
+  ): Promise<Proposal | null> {
+    await ready(space);
+    const found = await mustRow(space, id);
+    const { lower } = o;
+    return locks.run(found.leadThreadId, async () => {
+      const row = await mustRow(space, id);
+      if (row.parentId !== lower.id || !RETARGETABLE.includes(row.state as ProposalState)) return null;
+      const stacked = lower.baseKind === "stack" && lower.parentId !== null;
+      const patch: ProposalPatch = {
+        parentId: stacked ? lower.parentId : null,
+        baseKind: stacked ? "stack" : "folder",
+        baseBranch: lower.baseBranch,
+      };
+      const state = row.state as ProposalState;
+      const to: ProposalState = state === "approved" && o.needsSync ? "proposed" : state;
+      const now = await move(space, row, to, {
+        from: [state],
+        patch,
+        ...(o.needsSync ? { note: NEEDS_SYNC_NOTE } : {}),
+        actor: { kind: "system" },
+        action: "proposal.retarget",
+        detail: {
+          lowerId: lower.id,
+          lowerPr: lower.prNumber,
+          from: row.baseBranch,
+          to: lower.baseBranch,
+          needsSync: o.needsSync,
+          prMoved: o.prMoved,
+          prNumber: row.prNumber,
+        },
+      });
+      if (!now) return null;
+      await tellLead(space, now, retargetSentence(now, lower, row.baseBranch, o.needsSync));
+      if (now.state === "approved") {
+        const parent = now.parentId ? await db(space, (t) => getProposal(t, now.parentId!)) : null;
+        if (parentReady(now, parent)) {
+          const next = await toPublishing(space, now, parent);
+          if (next) await startPublish(space, next, false);
+        }
+      }
+      return now;
+    });
+  }
+
+  /** A system note on the lead chat's current segment. A failure is logged. */
+  async function tellLead(space: SpaceRef, row: Proposal, text: string): Promise<void> {
+    try {
+      const session = await db(space, (t) => ensureCurrentSegment(t, row.leadThreadId));
+      await say(space, session.id, text);
+      d.events.emit("thread.changed", { spaceId: space.id, threadId: row.leadThreadId });
+    } catch (err) {
+      log.warn({ proposalId: row.id, err: redactErr(err) }, "the lead chat could not be told");
+    }
+  }
+
+  /**
+   * The watcher read an `open` row's pull request at `at` (a later `at` puts the next read off).
+   * `error`: a reading error to show, or null to clear one; absent leaves it.
+   */
+  async function checked(
+    space: SpaceRef,
+    id: string,
+    o: { at: Date; error?: string | null },
+  ): Promise<Proposal | null> {
+    const row = await db(space, (t) =>
+      updateProposal(
+        t,
+        id,
+        { checkedAt: o.at, ...(o.error !== undefined ? { error: o.error } : {}) },
+        { states: ["open"] },
+      ),
+    );
+    if (row && o.error !== undefined) {
+      d.events.emit("thread.changed", { spaceId: space.id, threadId: row.leadThreadId });
+      if (row.sourceThreadId !== row.leadThreadId)
+        d.events.emit("thread.changed", { spaceId: space.id, threadId: row.sourceThreadId });
+    }
+    return row;
+  }
+
   // --- recovery ---------------------------------------------------------------------------------
 
   /**
@@ -1488,6 +1617,8 @@ export function createProposals(d: ProposalDeps) {
     approveFromCard,
     settle,
     parentOpened,
+    retarget,
+    checked,
     blockAbove: async (space: SpaceRef, id: string) => blockAbove(space, await mustRow(space, id)),
     recover,
     list,
@@ -1550,4 +1681,20 @@ function viewOfRow(
     updatedAt: r.updatedAt,
     decidedAt: r.decidedAt,
   };
+}
+
+/** What the lead chat hears when a proposal moved onto the next base down. */
+function retargetSentence(
+  row: Proposal,
+  lower: Proposal,
+  fromBase: string,
+  needsSync: boolean,
+): string {
+  const lowerName = lower.prNumber ? `#${lower.prNumber}` : `"${lower.title}"`;
+  const head =
+    row.state === "open" && row.prNumber
+      ? `Pull request #${row.prNumber} ("${row.title}") now goes into ${row.baseBranch} instead of ${fromBase}: ${lowerName} under it merged.`
+      : `The proposal "${row.title}" now goes into ${row.baseBranch} instead of ${fromBase}: ${lowerName} under it merged.`;
+  if (!needsSync) return head;
+  return `${head} ${lowerName} was squashed or rebased, so this branch still holds its commits. Fetch and sync that chat, then approve the update.`;
 }

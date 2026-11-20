@@ -2,7 +2,8 @@
 // out as a pull request once the owner approves it, stacked on its lead's when it is a stacked
 // child's. The service is made with the session actions (it reads and commits chats' copies with
 // them): `engine.internals.actions.proposals`. The agent tools (S6), the routes (S7) and the
-// watcher (S8) use the functions below.
+// watcher (S8, `watch.ts`) use the functions below. `createOrchestration` starts the watcher and
+// stops it with `dispose`.
 //
 // The agent's tools and guide are the `proposals` extension (`createProposalExtension`, tools.ts).
 // `createOrchestration` registers it with the engine, so it comes with orchestration wherever that
@@ -13,6 +14,7 @@ export {
   PROPOSAL_LIVE_PER_SPACE,
   PROPOSAL_REFUSALS,
   PROPOSAL_TITLE_MAX,
+  NEEDS_SYNC_NOTE,
   STALE_NOTE,
   UNSAVED_NOTE,
   cleanBody,
@@ -66,5 +68,15 @@ export type {
   UpdatePullRequestInput,
   WithdrawPullRequestInput,
 } from "./tools.js";
+export {
+  WATCH_AUTH_ERROR,
+  WATCH_BATCH,
+  WATCH_GONE_ERROR,
+  WATCH_INTERVAL_MS,
+  WATCH_MAX_BACKOFF_MS,
+  WATCH_REFUSED_RETRY_MS,
+  createProposalWatcher,
+} from "./watch.js";
+export type { ProposalWatcher, ProposalWatcherDeps, WatchReport } from "./watch.js";
 export { PROPOSAL_TOOL_REFUSALS, refusalOf as proposalRefusalOf } from "./refusals.js";
 export type { ProposalToolRefusal, ProposalToolRefusalReason } from "./refusals.js";

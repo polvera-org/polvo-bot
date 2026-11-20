@@ -15,6 +15,7 @@ import { Tasks } from "../core/util.js";
 import { helperKeeps, intersectGrants, ownGrants } from "../delegation/grants.js";
 import type { EngineExtension } from "../extension/index.js";
 import { createProposalExtension } from "../proposals/tools.js";
+import { createProposalWatcher } from "../proposals/watch.js";
 import { leadGuide } from "./guide.js";
 import { listenMerge, mergeApproved, ownerMerge } from "./merge.js";
 import type { MergeOutcome } from "./merge.js";
@@ -94,6 +95,16 @@ export function createOrchestration(
   const handles = [...listen(ctx), ...listenMerge(ctx)];
   // The agents' pull request tools (pr-proposals design 2.6), under the same lead-chat lock.
   engine.extend(createProposalExtension(engine, { leadLocks: ctx.leadLocks }));
+  // Their pull requests on GitHub, read about once a minute (merged, closed, retargeted).
+  const watcher = createProposalWatcher({
+    proposals: actions.proposals,
+    workspaces: deps.workspaces,
+    credentials: deps.credentials,
+    redactor: deps.redactor,
+    log: deps.log.child({ area: "proposals" }),
+    spaces: () => spaces.all().map((rt) => rt.space),
+  });
+  watcher.start();
 
   const extension: EngineExtension = {
     name: "orchestration",
@@ -167,6 +178,7 @@ export function createOrchestration(
       await ctx.reports.idle();
     },
     dispose() {
+      void watcher.stop();
       for (const h of handles) void h.dispose();
       ctx.reports.dispose();
     },
