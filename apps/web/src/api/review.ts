@@ -1,4 +1,7 @@
 import type {
+  QueueAction,
+  QueueEntryDto,
+  QueueKind,
   ReviewDecisionInput,
   ReviewDecisionResult,
   ReviewItemDto,
@@ -12,18 +15,22 @@ import { useInvalidateSpace } from "./hooks";
 import { spaceKey } from "./queryClient";
 
 /**
- * The owner's review queue, on the real API (`apps/api/src/routes/review.ts`; design 4.3, 12.6):
- * a child's merge past a limit or touching a sensitive path, and an independent child's pull
- * request to tick off.
+ * The owner's review queue, on the real API (`apps/api/src/routes/review.ts`; design 2.9, 4.3):
+ * one queue of everything that waits on the owner, whatever its source.
  *
- * - `GET /api/review` → `{ items, open }`: items open or approved (still merging), oldest first;
- *   `open` is the dock's badge.
+ * - `GET /api/review` → `{ entries, count, ... }`: `entries` in the server's order (blocking
+ *   first, then the soonest to expire, then the oldest); `count` is what waits on the owner, the
+ *   number the strip's badge and the sidebar's pill both show. A decision goes to the route of
+ *   the entry's kind with its `sourceId`: `approval` → `POST /api/approvals/:id/decision`;
+ *   `merge`, `pr_tick` → `POST /api/review/:id/decision`; `ready_child`, `child_pr` →
+ *   `POST /api/children/:id/merge`, closed with `POST /api/children/:id/stop` `{ discard: true }`.
  * - `POST /api/review/:id/decision` `{ decision, note? }` → `{ item, outcome }`. `approve`,
  *   `reject`, `send_back` for a `child_merge` item, `done` for a `pull_request` item. 400 for a
  *   send back without a note; 404; 409 `not_open` (already decided) or `wrong_kind`.
  */
 export type ReviewItem = ReviewItemDto;
-export type { ReviewDecisionInput, ReviewDecisionResult };
+export type QueueEntry = QueueEntryDto;
+export type { QueueAction, QueueKind, ReviewDecisionInput, ReviewDecisionResult };
 
 export const listReview = () => request<ReviewList>("/review");
 export const decideReview = (id: string, body: ReviewDecisionInput) =>
@@ -44,6 +51,12 @@ export function useReview() {
     refetchInterval: REVIEW_REFRESH_MS,
   });
 }
+
+/**
+ * What waits on the owner: the server's `count`. The strip's badge and the sidebar's pill read it
+ * from the same query, so they always agree.
+ */
+export const useReviewCount = () => useReview().data?.count ?? 0;
 
 export function useDecideReview() {
   const invalidate = useInvalidateSpace();
